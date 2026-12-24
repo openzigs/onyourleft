@@ -404,6 +404,19 @@ export interface TerrainMesh {
    */
   readonly undrawn?: Uint8Array | undefined;
   /**
+   * #4703: `true` where the last row's outer columns were moved off its
+   * cross-section, along the edge of another leg's ground
+   * ({@link joinFarEnd}); absent in every other frame. Said by the join
+   * itself, where it is done, and not read back off the vertices: a Float32
+   * position 20 km from the origin cannot tell a moved row from one that was
+   * rounded.
+   *
+   * ⚠️ **Whoever reads the ground by pairs of cross-sections reads it**: the
+   * last pair's ground lies past both of its rows' cross-sections.
+   * @see fannedPairs
+   */
+  readonly joined?: true | undefined;
+  /**
    * How many cross-sections there are: the corridor's own centreline points.
    * Vertex `(row, side, column)` is at `row · 2 · columns + side · columns +
    * column`, side 0 the normal's — the RIGHT, since #583 — and 1 the left,
@@ -733,6 +746,16 @@ export function terrainCorridor(
   // role is `KEPT`, 0.
   const roles = retracedRoles(centre, normals2d, corridor.retraced, lent);
   const retraced = lent.roles;
+  // #4703: a frame that holds two passes of one road, with the corridor
+  // ending on a stretch of drawn road. Nothing this asks for is done in any
+  // other, so a ride with no turnaround is built as it was. @see joinFarEnd
+  const endsOnRoad =
+    rows > 2 &&
+    corridor.retraced.includes(1) &&
+    corridor.retraced[rows - 1] !== 1 &&
+    corridor.retraced[rows - 2] !== 1 &&
+    retraced[rows - 1] === KEPT &&
+    retraced[rows - 2] === KEPT;
   // ⚠️ **The erosion and the taper run BEFORE `clearReach`** (#2097's review).
   // `clearReach` only vouches for the laterals it probes, and a taper after it
   // lowered a row's reach to one it never did: ground stood 8.6 m over a
@@ -751,6 +774,8 @@ export function terrainCorridor(
     ),
     retraced,
     stepsOffTheRoad(corridor),
+    corridor.unmoved !== undefined,
+    endsOnRoad,
   );
   // #2101: where another leg of this road takes over each side, from the
   // reach every side ends up with — the other leg's ground has to be there.
@@ -932,6 +957,13 @@ export function terrainCorridor(
   // short of the bend's centre. @see closeFans
   closeFans(centre, normals2d, reach, lent.folds, vertices, fields);
 
+  // #4703: and the far pass's ground brought round to the nearer pass's
+  // where the corridor ends on it. @see joinFarEnd
+  const joined =
+    endsOnRoad && joinFarEnd(centre, normals2d, corridor.retraced, retraced, lent, land)
+      ? true
+      : undefined;
+
   // #1996: and the other pass's points, sunk out of sight, and the ground
   // round the turning point. ⚠️ **Last, after `closeFans`** (#2205): it is
   // the one writer of a row another pass takes, and writes the whole row.
@@ -958,6 +990,7 @@ export function terrainCorridor(
     surfaces,
     indices,
     undrawn,
+    joined,
     rows,
     indicesPerBand: Math.max(0, rows - 1) * 2 * 6,
     fieldSpan: fieldSpanMetres(profile),
@@ -974,6 +1007,167 @@ export function terrainCorridor(
         : { roles, anchor: lent.capAnchor, angle: lent.capAngle, way: lent.capWay },
     lease: terrainLease,
   };
+}
+
+/**
+ * Lay the outer side of the corridor's last row along the edge of the other
+ * leg's ground that its road ends beside — #4703.
+ *
+ * ⚠️ **What closes the wedge beside the far end of the corridor.** Coming up
+ * to a turnaround the corridor runs to the turn and back down the far pass,
+ * and ends on it, beside the rider's own pass and ahead of the rider. Every
+ * row's ground is a cross-section of its own leg, and the two legs' are not
+ * parallel: 8° apart at a 172° turn. The rider's rows whose cross-section
+ * meets the far pass's road stop a clearance short of it ({@link clearReach}),
+ * and past that road the ground is the far pass's, which begins at its last
+ * row's cross-section. So between that cross-section and the last of the
+ * rider's rows that the road does not stop there was a wedge with no ground,
+ * from the end of the far pass's road out to the ground's reach: 42 m wide
+ * 300 m out at 172°, 90 m at 163°. With the rider 230 m before a 172° turn it
+ * is 60 m ahead and to the side; a sunk row's skirt stood in it until #4599
+ * stopped drawing those, and then the sky's colour did.
+ *
+ * The rider's ground ends there on one straight edge. A stopped row's columns
+ * past its reach all stand on its reach (@see columnLaterals), so the quads
+ * between the last row the road does not stop and the first it does are a fan
+ * from the stopped row's end, and the fan's far edge runs from that end to the
+ * other row's outermost point. So the last row's outer columns stand ALONG
+ * THAT EDGE, from where it is as far out as the far road's own verge to its
+ * far end, the outermost on the corner itself. The quads between the
+ * corridor's last two rows then cover the wedge.
+ *
+ * ⚠️ **And at a turn of 167° and less, more than the wedge: some of them fold
+ * back.** The edge leaves the far road at the angle between the two legs, so
+ * at the wider angles it starts on the turn's side of the last two rows'
+ * cross-sections and crosses them on its way out: up to nine of the last
+ * row's columns then stand behind the row before, by up to 30 m, and the
+ * quads to them are turned over. Measured every 2 m from 300 m to 200 m
+ * before the turn, in plan: 2 m² at most in a frame at 177°, 16 m² at 172°,
+ * 378 m² at 167°, 2 037 m² at 163°, 1 713 m² at 156° and 1 725 m² at 151°.
+ * They are not seen: the ground's material is one-sided, so a quad turned
+ * over draws nothing, and it lies over ground the far pass's earlier rows
+ * already draw. The reader does take them for ground ({@link fannedPairs}
+ * flags the pair), at the edge's heights. Not stopped here: starting the
+ * columns where the edge crosses the row before moves every triangle of the
+ * wedge, and nothing measured says that is no worse. #4769.
+ *
+ * ⚠️ **On the edge and not on the unstopped row's cross-section.** Laid along
+ * the row itself the far pass's ground lay under the whole fan, the two a few
+ * millimetres apart beside the row: 18 more points within depth-fight
+ * distance on `reversalRoute(168)`, measured.
+ *
+ * The patchwork's own co-ordinates are left as the last row's: its columns'
+ * offsets, which are the edge's to within the angle between the two legs.
+ * The bare ground a moved column stands on (#2700) is read again where it now
+ * lies: left as it was, a mapped beach beside the last row's old cross-section
+ * was drawn across the wedge.
+ *
+ * Only in a frame that holds two passes of one road and ends on drawn road.
+ *
+ * @returns Whether the row was moved: {@link TerrainMesh.joined}. Every
+ * `return false` is before the first write.
+ */
+function joinFarEnd(
+  centre: readonly CorridorPoint[],
+  normals2d: Float64Array,
+  pass: Uint8Array,
+  roles: Uint8Array,
+  lent: NonNullable<typeof terrainScratch>,
+  land: LandClassMask,
+): boolean {
+  const { vertices, colours, surfaces } = lent;
+  const mapped = land.bytes > 0;
+  const last = centre.length - 1;
+  const perRow = COLUMNS * 2;
+  const end = centre[last] as CorridorPoint;
+  const endX = normals2d[last * 2] as number;
+  const endZ = normals2d[last * 2 + 1] as number;
+  const drawn = (row: number): boolean => roles[row] === KEPT && pass[row] !== 1;
+  // The run of drawn road the corridor ends on: its last two rows at least.
+  let run = last - 1;
+  while (run > 0 && drawn(run - 1)) run -= 1;
+  // The first row, in order, whose cross-section meets the line of the last
+  // stretch of road short of its end.
+  const ahead = centre[last - 1] as CorridorPoint;
+  const alongX = end.x - ahead.x;
+  const alongZ = end.z - ahead.z;
+  const meets = (row: number): boolean => {
+    const point = centre[row] as CorridorPoint;
+    const nx = normals2d[row * 2] as number;
+    const nz = normals2d[row * 2 + 1] as number;
+    const across = nx * alongZ - nz * alongX;
+    // `u` along the stretch to where the two lines meet: 1 at its end.
+    return across !== 0 && ((ahead.x - point.x) * nz - (ahead.z - point.z) * nx) / across <= 1;
+  };
+  let first = 0;
+  while (first < run && !(drawn(first) && meets(first))) first += 1;
+  const point = centre[first] as CorridorPoint;
+  // That row's side that the end of the road is on, and the last row's side
+  // that faces away from that row's road.
+  const side =
+    (end.x - point.x) * (normals2d[first * 2] as number) +
+      (end.z - point.z) * (normals2d[first * 2 + 1] as number) >=
+    0
+      ? 0
+      : 1;
+  const outer = (point.x - end.x) * endX + (point.z - end.z) * endZ > 0 ? 1 : 0;
+  const sign = outer === 0 ? 1 : -1;
+  const outermost = (row: number): number => (row * perRow + side * COLUMNS + COLUMNS - 1) * 3;
+  // Whether a row's ground on that side ends short of the far road's own
+  // verge: the road stopped it (@see clearReach).
+  const out = (row: number): number =>
+    (((vertices[outermost(row)] as number) - end.x) * endX +
+      ((vertices[outermost(row) + 2] as number) - end.z) * endZ) *
+    sign;
+  const short = (row: number): boolean => out(row) < ROAD_CLEARANCE_METRES;
+  // The last row before it that is not stopped: a row whose cross-section
+  // passes within a clearance of the road is stopped without meeting it. None
+  // where the corridor's first row meets it or is stopped: the road ends
+  // beside ground this frame does not hold, as a return 3 m over does 120 m
+  // before its turn, 160 m behind the rider.
+  let before = first - 1;
+  while (before >= 0 && drawn(before) && short(before)) before -= 1;
+  if (before < 0 || !drawn(before)) return false;
+  // And on from it to the first that is: a row whose probes passed either
+  // side of the road is not stopped by it, and its ground runs on beyond.
+  while (before + 1 < run && drawn(before + 1) && !short(before + 1)) before += 1;
+  if (before + 1 >= run || !drawn(before + 1)) return false;
+  // Every column of a stopped row past its reach stands on its reach, so the
+  // ground between the two rows ends on the straight edge from the one row's
+  // outermost point to the other's.
+  const far = outermost(before);
+  const near = outermost(before + 1);
+  const farOut = out(before);
+  const nearOut = out(before + 1);
+  const to = last * perRow + outer * COLUMNS;
+  // The last row's columns along that edge, from where it is as far out as
+  // the far road's own verge to its far end: on one line with it, so the two
+  // edges are one, and the outermost on the corner itself.
+  const reached = (ROAD_CLEARANCE_METRES - nearOut) / (farOut - nearOut);
+  const inner = TERRAIN_COLUMN_OFFSETS[2] as number;
+  const width = (TERRAIN_COLUMN_OFFSETS[COLUMNS - 1] as number) - inner;
+  for (let column = 2; column < COLUMNS; column += 1) {
+    const across = ((TERRAIN_COLUMN_OFFSETS[column] as number) - inner) / width;
+    const share = reached + (1 - reached) * across;
+    for (let k = 0; k < 3; k += 1) {
+      vertices[(to + column) * 3 + k] =
+        (vertices[near + k] as number) +
+        ((vertices[far + k] as number) - (vertices[near + k] as number)) * share;
+      colours[(to + column) * 3 + k] =
+        (colours[near + k] as number) +
+        ((colours[far + k] as number) - (colours[near + k] as number)) * share;
+    }
+    // #2700: and the bare ground it stands on now, not where it stood.
+    if (mapped) {
+      surfaces[to + column] = surfaceByte(
+        land.bareSurfaceAt(
+          vertices[(to + column) * 3] as number,
+          vertices[(to + column) * 3 + 2] as number,
+        ),
+      );
+    }
+  }
+  return true;
 }
 
 /** {@link retracedGround}'s roles: a row drawn as it always was, sunk, or turned round a turning point. */
@@ -2143,6 +2337,26 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * stands above it. It is kept or dropped as any other item is, and keeps its
  * own `y`, the same object.
  *
+ * ⚠️ **And a long piece along the ground under its two ends — #4740, #4774.**
+ * A wall, hedge or fence is one 8 m piece ({@link GroundedRuns}, `runs`).
+ * Stood level at the ground under its middle, its downhill end left the
+ * ground on anything steeper than one in ten: a piece of drystone wall on a
+ * 22 % hillside hung 0.34 m in the air, a grey object beside a house. #4740
+ * lowered it onto its lower end and dropped it past a limit, so a wall
+ * stepped down a hill and a piece was missing across a bank. Since #4774 it
+ * follows the slope instead ({@link runAlong}): it stands at the middle of
+ * the line between the ground under its two ends, and the belt that draws it
+ * shears it by that line's slope (`slopes`, {@link RunSlopes}), so each end
+ * meets its ground and the next piece's end, and its uprights stay plumb.
+ * Nothing is dropped for a slope, so nothing comes and goes at a limit. One
+ * is left out only where an end would hang over another leg's sheet.
+ * ⚠️ The slope is NOT a field on the item: an eighth optional field is one
+ * more shape of object in a frame's scenery, and the renderer's reads of an
+ * item's place then allocate on every frame (`mapped-blobs.test.ts`
+ * §"allocates nothing" went red). Nor does the belt ask the ground again:
+ * every height read here is a number allocated. It is written beside the
+ * kept list, in its order, into storage the caller lends.
+ *
  * Lent storage, like {@link terrainCorridor}'s: valid for the mesh it was
  * asked about, and asked about in the same frame it was built in.
  */
@@ -2158,27 +2372,44 @@ export function standingOnGround<
   mesh: TerrainMesh,
   footprintOf?: (item: T) => GroundedFootprint | undefined,
   onItsOwn?: (item: T) => boolean,
+  runs?: GroundedRuns<T>,
+  slopes?: RunSlopes,
 ): readonly T[] {
-  const across = rowCrossings(mesh);
-  const fanned = fannedPairs(mesh);
-  const bounds = blockBounds(mesh);
-  const limits = rowLimits(mesh, across, fanned, bounds);
+  if (slopes !== undefined && slopes.values.length < items.length) {
+    slopes.values = new Float32Array(Math.max(items.length, slopes.values.length * 2));
+  }
+  groundTables(mesh);
+  const across = crossings;
+  const fanned = fannedRows;
+  const bounds = blocks;
+  const limits = limitsLent;
   const kept: T[] = [];
   for (const item of items) {
     const y = groundTop(mesh, across, fanned, bounds, limits, item.x, item.z);
     if (Number.isNaN(y)) continue;
+    if (slopes !== undefined) slopes.values[kept.length] = 0;
     if (onItsOwn?.(item) === true) {
       kept.push(item);
       continue;
     }
     let stands = y;
     const footprint = footprintOf?.(item);
-    if (footprint !== undefined) {
+    if (footprint?.cut !== undefined) {
+      // #4775: a level floor on a footing. @see footedOn
+      stands = footedOn(mesh, across, fanned, bounds, limits, item, footprint, footprint.cut, y);
+    } else if (footprint !== undefined) {
       // How far its foot would stand above the lowest ground under its corners.
       const fall =
         y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, limits, item, footprint);
       if (fall > footprint.depth) continue;
       if (fall > 0) stands = y - fall;
+    }
+    const half = runs?.halfOf(item);
+    if (runs !== undefined && half !== undefined) {
+      // #4774: along the ground under its two ends. @see runAlong
+      if (!runAlong(mesh, across, fanned, bounds, limits, item, half, y, runs)) continue;
+      stands = RUN[0] as number;
+      if (slopes !== undefined) slopes.values[kept.length] = RUN[1] as number;
     }
     kept.push(stands === item.y ? item : { ...item, y: stands });
   }
@@ -2207,10 +2438,11 @@ export function groundHeightsUnder(
   points: ArrayLike<number>,
   into: Float64Array,
 ): Float64Array {
-  const across = rowCrossings(mesh);
-  const fanned = fannedPairs(mesh);
-  const bounds = blockBounds(mesh);
-  const limits = rowLimits(mesh, across, fanned, bounds);
+  groundTables(mesh);
+  const across = crossings;
+  const fanned = fannedRows;
+  const bounds = blocks;
+  const limits = limitsLent;
   const count = Math.min(into.length, Math.floor(points.length / 2));
   for (let point = 0; point < count; point += 1) {
     into[point] = groundTop(
@@ -2246,14 +2478,50 @@ const readers = new WeakMap<TerrainMesh, (x: number, z: number) => number>();
 export function groundHeightReader(mesh: TerrainMesh): (x: number, z: number) => number {
   const known = readers.get(mesh);
   if (known !== undefined) return known;
-  const across = Float64Array.from(rowCrossings(mesh));
-  const fanned = Uint8Array.from(fannedPairs(mesh));
-  const bounds = Float64Array.from(blockBounds(mesh));
-  const limits = Float64Array.from(rowLimits(mesh, across, fanned, bounds));
+  groundTables(mesh);
+  const across = Float64Array.from(crossings);
+  const fanned = Uint8Array.from(fannedRows);
+  const bounds = Float64Array.from(blocks);
+  const limits = Float64Array.from(limitsLent);
   const reader = (x: number, z: number): number =>
     groundTop(mesh, across, fanned, bounds, limits, x, z);
   readers.set(mesh, reader);
   return reader;
+}
+
+/**
+ * The ground the four lent tables a reading goes by — {@link crossings},
+ * {@link fannedRows}, {@link blocks} and {@link limitsLent} — were last made
+ * for, unless one of them has been made for another since — #4768.
+ */
+let tabled: TerrainMesh | undefined;
+
+/**
+ * Makes the four lent tables for `mesh`, once for each build of the ground
+ * and not once a reading — #4768. A frame reads its one ground four to eight
+ * times ({@link standingOnGround} for the scatter, the footways and the
+ * people, {@link groundHeightsUnder} for the footways' ribbons, a
+ * {@link groundHeightReader}), and each reading made all four again from the
+ * same vertices: 8.5 µs a time on the made-up street grid's 135 rows, 27 to
+ * 37 µs a frame after the first, which was 1.2 to 1.5 % of the frame's scene
+ * mid-town and 3.1 % at its road's end.
+ *
+ * ⚠️ **Kept only while the ground's {@link TerrainMesh.lease} is the last
+ * build's**: its vertices are what that build wrote until the next one, and
+ * the next one is a new lease and a new mesh. A mesh with no lease is
+ * somebody's own and may be written between two readings, and one with an
+ * older lease shows a newer build's ground: the tables of either are made at
+ * every reading, as they were for every ground. So every reading is the same
+ * to the bit: a table that is kept is the one that would have been made. A
+ * copy that is to be written drops the lease, as `frame-testing.ts`
+ * §`retainedFrame` does.
+ */
+function groundTables(mesh: TerrainMesh): void {
+  if (mesh === tabled && mesh.lease === terrainLease) return;
+  const across = rowCrossings(mesh);
+  const fanned = fannedPairs(mesh);
+  rowLimits(mesh, across, fanned, blockBounds(mesh));
+  tabled = mesh;
 }
 
 /**
@@ -2329,6 +2597,217 @@ export interface GroundedFootprint {
   readonly back: number;
   readonly front: number;
   readonly depth: number;
+  /**
+   * #4775: for a building with a level floor and a footing under it, how far
+   * the ground may stand above that floor at a corner. With it the outline
+   * is stood by {@link footedOn}, and `depth` is how far its footing reaches
+   * below its floor; without it, as #2761 stands one.
+   */
+  readonly cut?: number;
+  /**
+   * The same at its two BACK corners, where it is more than `cut`: a house
+   * whose ground floor is raised over its base may have the ground behind it
+   * up to just under that floor, where its front has a door at the foot of
+   * its steps. `cut` where it is not given.
+   */
+  readonly cutBehind?: number;
+}
+
+/**
+ * The floor of a building on a footing — #4775, the one rule the frame
+ * ({@link footedOn}) and the plan (`settlements.ts` §`modelStands`) both
+ * apply: on the `lowest` ground under it while that buries its front no
+ * more than `cut` and its back no more than `cutBehind`, otherwise that far
+ * under the higher of them — and never further above the lowest than its
+ * footing reaches, `depth`, so nothing under it is over air.
+ *
+ * `front` and `behind` are the highest ground at its two front corners and
+ * its two back ones; `-Infinity` for a pair with no ground under it.
+ */
+export function footedFloor(
+  lowest: number,
+  front: number,
+  behind: number,
+  depth: number,
+  cut: number,
+  cutBehind: number,
+): number {
+  return Math.min(Math.max(lowest, front - cut, behind - cutBehind), lowest + depth);
+}
+
+/**
+ * Where a building with a footing stands on this frame's ground — #4775, as
+ * a house on a sloping plot does: its floor level, by {@link footedFloor}
+ * over the ground under its four corners and its point — its low side on its
+ * footing, its front in the ground by no more than `cut` and its back by no
+ * more than `footprint.cutBehind`, and no corner over air whatever the
+ * ground does.
+ *
+ * ⚠️ **Never left out, unlike a building drawn as its kind (#2761).**
+ * `settlements.ts` §`modelStands` keeps a model off a plot that falls more
+ * than its cut and its footing hold when the plot is PLANNED, so past that
+ * here is a plot whose drawn ground is not the ground it was planned on: a
+ * village along a way out of an open-world junction, on the ground of the
+ * road being ridden, or another leg's sheet at a hairpin. Left out there, 17
+ * of a frame's 57 models went, and came back as the rider moved; set deeper
+ * into its uphill ground than `cut`, a house stays where it is.
+ *
+ * Continuous in every height it reads, so the house does not step between
+ * frames as the drawn ground's rows move under it. A corner over no ground
+ * is no evidence either way. @see lowestUnder
+ */
+function footedOn(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  item: { readonly x: number; readonly z: number; readonly rotation?: number },
+  footprint: GroundedFootprint,
+  cut: number,
+  middle: number,
+): number {
+  const rotation = item.rotation ?? 0;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  let lowest = middle;
+  let front = Number.NEGATIVE_INFINITY;
+  let behind = Number.NEGATIVE_INFINITY;
+  for (let corner = 0; corner < 4; corner += 1) {
+    const ahead = corner < 2 ? footprint.back : footprint.front;
+    const sideways = corner % 2 === 0 ? -footprint.x : footprint.x;
+    const ground = groundTop(
+      mesh,
+      across,
+      fanned,
+      bounds,
+      limits,
+      item.x + sideways * cos + ahead * sin,
+      item.z - sideways * sin + ahead * cos,
+    );
+    // Over no ground it is `NaN`, which is neither lower nor higher.
+    if (ground < lowest) lowest = ground;
+    if (corner < 2) {
+      if (ground > behind) behind = ground;
+    } else if (ground > front) {
+      front = ground;
+    }
+  }
+  return footedFloor(lowest, front, behind, footprint.depth, cut, footprint.cutBehind ?? cut);
+}
+
+/**
+ * Which items are long pieces that follow the ground along their length —
+ * #4740, #4774, as `settlements.ts` §`BOUNDARY_RUNS` writes it: `halfOf` an
+ * item is half its length along the way it faces, either side of its point,
+ * or `undefined` for an item that is no such piece; `footPerMetre` is how far
+ * above the ground under its middle its point may stand and its foot still be
+ * in that ground; and `steepest` is the steepest ground it follows, as a rise
+ * for a metre along it. The first is for every metre of that half.
+ * @see runAlong
+ */
+export interface GroundedRuns<T> {
+  readonly halfOf: (item: T) => number | undefined;
+  readonly footPerMetre: number;
+  readonly steepest: number;
+}
+
+/** Where {@link runAlong} writes a piece: the height of its point, then its slope. Lent. */
+const RUN = new Float64Array(2);
+
+/**
+ * Where a long piece stands along this frame's ground — #4774: written into
+ * {@link RUN}, the height of its point and the slope it is drawn sheared by,
+ * a rise for a metre toward its front. `middle` is the ground under its
+ * point, which the caller has read and found. `false`, and nothing written,
+ * for a piece to be left out. @see RunSlopes
+ *
+ * Its line runs from the ground under its back end to the ground under its
+ * front, so a piece's end is on the same ground as the end of the piece that
+ * follows it. Three things bend that:
+ *
+ * - **An end more than `steepest` off its middle is no evidence.** On the
+ *   inside of a hairpin the ground under an end may be another leg's sheet,
+ *   18 m below; a piece that followed it would be a sail.
+ * - **Nor is an end over no ground.** With one end's evidence the line runs
+ *   straight through the middle from the other, and level with neither's.
+ * - **A dip under its middle deeper than its foot is not bridged**: the
+ *   higher end is lowered into its ground until the middle's foot meets the
+ *   ground there, as far as level with the lower end and then the two
+ *   together. The higher end first, and not the whole piece: the lower end
+ *   stays where the next piece's is, and where one end's ground steps up
+ *   between two frames (a sheet of ground that comes over it at a bend) the
+ *   piece moves by twice its foot at most, and its other end not at all.
+ *
+ * ⚠️ **An end with no evidence and its ground further below it than the foot
+ * reaches is in the air, and the piece is left out** — #4774's review. That is
+ * the edge of one leg's sheet over a lower one, where no straight piece has
+ * both its ends in the ground: drawn on through its middle, one stood 17.5 m
+ * up on a 40 m hairpin. Ground ABOVE such an end hides it, and it stays.
+ *
+ * ⚠️ Every part of that is continuous in the three heights it reads, but for
+ * an end's evidence coming or going. #4740's limit was on a slope, which
+ * drifts, so a piece came and went at it between frames, close ahead of the
+ * rider. A sheet comes over an end by a step, metres at once
+ * (`boundary-ends.test.ts` §"frame by frame").
+ * ⚠️ Three heights: a sliver of a lower sheet between them is not looked for.
+ *
+ * Ahead is `(sin, cos)`, as three turns a yaw. @see lowestUnder
+ */
+function runAlong<T extends { readonly x: number; readonly z: number; readonly rotation?: number }>(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  item: T,
+  half: number,
+  middle: number,
+  runs: GroundedRuns<T>,
+): boolean {
+  const dx = Math.sin(item.rotation ?? 0) * half;
+  const dz = Math.cos(item.rotation ?? 0) * half;
+  const most = runs.steepest * half;
+  // Each end's ground above its middle's.
+  const underBack =
+    groundTop(mesh, across, fanned, bounds, limits, item.x - dx, item.z - dz) - middle;
+  const underFront =
+    groundTop(mesh, across, fanned, bounds, limits, item.x + dx, item.z + dz) - middle;
+  // Over no ground it is `NaN`, which is within no limit.
+  const backKnown = Math.abs(underBack) <= most;
+  const frontKnown = Math.abs(underFront) <= most;
+  let back = backKnown ? underBack : frontKnown ? -underFront : 0;
+  let front = frontKnown ? underFront : -back;
+  const foot = runs.footPerMetre * half;
+  const over = back + front - 2 * foot;
+  if (over > 0) {
+    // The higher end down to the lower, and then the two together.
+    const lean = Math.min(over, Math.abs(back - front));
+    if (back > front) back -= lean;
+    else front -= lean;
+    back -= (over - lean) / 2;
+    front -= (over - lean) / 2;
+  }
+  // An end with evidence is on its ground or in it. One without may be over a
+  // sheet far below: in the air. Over no ground it is `NaN`, which is no more
+  // than anything.
+  if (back - underBack > foot || front - underFront > foot) return false;
+  RUN[0] = middle + (back + front) / 2;
+  RUN[1] = (front - back) / (2 * half);
+  return true;
+}
+
+/**
+ * Where {@link standingOnGround} writes the slope each item it keeps is drawn
+ * sheared by, one number an item in the kept list's order — #4774: a long
+ * piece's ({@link GroundedRuns}) rise for a metre toward its front, and
+ * nought for everything else. The caller's own storage, lent to whoever it
+ * hands it: `values` is replaced by a longer array, doubling, when a list
+ * outgrows it, and otherwise written in place, so nothing is allocated a
+ * frame. Numbers past the list's length are an earlier list's.
+ */
+export interface RunSlopes {
+  values: Float32Array;
 }
 
 /**
@@ -2427,10 +2906,25 @@ function rowCrossings(mesh: TerrainMesh): Float64Array {
  * every item and placing none differently. A fan never moves column 0, the
  * road's edge ({@link closeFan} moves from column 3 out), so two rows whose
  * road edges are one point are not a fan's.
+ *
+ * ⚠️ **And the corridor's last pair, where its last row was laid along
+ * another leg's edge** — #4703, {@link joinFarEnd}. Its columns stand up to
+ * 90 m past its own cross-section, so for the pair's drawn ground the reader
+ * found none: 13 126 m² of it 230 m before `reversalRoute(172)`'s turn.
+ * ⚠️ **By {@link TerrainMesh.joined}, which the join sets, and not by where
+ * the row's vertices stand.** It was first read off the row, by how far its
+ * outermost column stood from the line of its first two with half a metre
+ * allowed: two Float32 points 0.6 m apart followed 420 m out, so 20 km from
+ * the origin and more, on a road not square to the axes, an ordinary last
+ * row was off by more than that from rounding alone. Its pair was flagged on
+ * every frame, {@link rowLimits} gives a flagged pair's box no limit, and a
+ * reading cost twice as much a point: 160 ns against 82, 30 km out at 33°.
  */
 let fannedRows = new Uint8Array(0);
 
 export function fannedPairs(mesh: TerrainMesh): Uint8Array {
+  // #4768: whoever asks, the lent table is this mesh's from here on.
+  tabled = undefined;
   const { vertices, rows } = mesh;
   if (fannedRows.length !== rows) fannedRows = new Uint8Array(rows);
   fannedRows.fill(0);
@@ -2450,6 +2944,8 @@ export function fannedPairs(mesh: TerrainMesh): Uint8Array {
       if (row + 2 < rows) fannedRows[row + 1] = 1;
     }
   }
+  // #4703: the join says so itself, so no ordinary row is taken for one.
+  if (mesh.joined === true && rows > 1) fannedRows[rows - 2] = 1;
   return fannedRows;
 }
 
@@ -2513,7 +3009,8 @@ const BLOCK_SLACK_METRES = 1;
  * beside a road running north), and `topOfRowPair`, the scene's largest named
  * cost in the made-up street grid (#4748), went from 7.4 to 9.0 % of its
  * profile to 5.0 to 6.2 %. Making the boxes adds about 1 µs to each reading
- * of a ground, of which a frame makes four or five, and 8.6 kB to a frame's
+ * of a ground, of which a frame made four or five until #4768
+ * ({@link groundTables}), and 8.6 kB to a frame's
  * table. Two boxes a side were measured too: a point took 3 to 22 % less
  * again, under 6 % on half of the roads, a reading 1.4 µs more and the table
  * twice as much more, on a machine busy enough that one reading compiled two
@@ -4474,6 +4971,18 @@ export function clearReach(
   retraced: Uint8Array,
   /** #4594: stretches, by their first row, that are no road: nothing stops short of them either. @see stepsOffTheRoad */
   roadless?: Uint8Array,
+  /**
+   * #4703: the frame moved points of this road (`RoadCorridor.unmoved`), so a
+   * stretch need not run square to the normals its road is laid across, and
+   * its verge stands nearer its centreline than the clearance. @see vergeShare
+   */
+  moved = false,
+  /**
+   * #4703: the corridor's last point ends its road square, as the first
+   * point of a drawn run does, so a row whose cross-section passes beyond
+   * the end of the road is not stopped by it. @see joinFarEnd
+   */
+  endsSquare = false,
 ): Float64Array {
   // ⚠️ **A grid of the segments, so a point is only ever measured against the
   // few whose boxes — grown by the clearance — reach its cell.** Nearly every
@@ -4563,11 +5072,18 @@ export function clearReach(
       // road the frame does not hold; and the END of a run is as it was, no
       // frame measured asking.
       if (along < 0 && segment > 0) continue;
+      // #4703: and, where asked, the corridor ends square at its last point.
+      if (along > 1 && endsSquare && segment + 2 === centre.length) continue;
       const t = Math.min(1, Math.max(0, along));
       const ox = x - (from.x + dx * t);
       const oz = z - (from.z + dz * t);
-      if (ox * ox + oz * oz < clearance) {
-        return false;
+      const square = ox * ox + oz * oz;
+      if (square < clearance) {
+        // #4703: only a probe inside the whole clearance asks how much of it
+        // the verge takes, which is never more than all of it.
+        if (!moved || span === 0) return false;
+        const share = vergeShare(normals, segment, dx, dz, span, t);
+        if (square < clearance * share * share) return false;
       }
     }
     return true;
@@ -4603,6 +5119,40 @@ export function clearReach(
     }
   }
   return reach;
+}
+
+/**
+ * How far from a stretch of road its verge's foot stands, square to the
+ * stretch, as a share of {@link ROAD_CLEARANCE_METRES}: `t` of the way along
+ * the stretch that starts at point `segment` and runs `(dx, dz)` — #4703.
+ *
+ * A road is laid across its route's normals (`terrain.ts` §`corridorNormals`),
+ * and coming up to a turnaround the far pass's drawn points are moved towards
+ * the pass the rider is on while those normals stay the route's (#4594). So
+ * where the moved points run at an angle to the route, up to 48° on
+ * `reversalRoute(163)`, the road is drawn sheared: its verge's foot is 4.1 m
+ * from the centreline ALONG the normal and only the cosine of the shear of
+ * that square to the stretch, 3.5 m there. {@link clearReach} kept the other
+ * pass's ground the whole 4.1 m from the centreline, so a strip up to 0.7 m
+ * wide between the two verges had no ground: a hole beside the road 5 m from
+ * the camera, 0.27 % of the view with the rider 34 m before a 163° turn,
+ * which a sunk row's skirt stood behind until #4599 stopped drawing those.
+ */
+function vergeShare(
+  normals: Float64Array,
+  segment: number,
+  dx: number,
+  dz: number,
+  span: number,
+  t: number,
+): number {
+  const from = Math.abs(
+    (normals[segment * 2] as number) * dz - (normals[segment * 2 + 1] as number) * dx,
+  );
+  const to = Math.abs(
+    (normals[segment * 2 + 2] as number) * dz - (normals[segment * 2 + 3] as number) * dx,
+  );
+  return (from + (to - from) * t) / Math.sqrt(span);
 }
 
 /** {@link seamReach}'s: how far each row faces the way the row asked about does. Lent, #469. */

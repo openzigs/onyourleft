@@ -107,11 +107,14 @@
  *   NOT004  a reviewed entry is stale: its package is not in the closure, now
  *           ships its own licence file, or its excerpt marker is not there
  *   NOT005  the native list, the copied-file list, the vendored-into-bundle
- *           list or the committed-font list names something this generator
- *           cannot render: a licence with no text here, a project whose package
- *           is not in the closure, a copied or bundled file not in its package,
- *           a vendored work with no licence text, a committed font file or its
- *           licence file not in the repository (#991)
+ *           list, the committed-font list or the separate-document list names
+ *           something this generator cannot render: a licence with no text
+ *           here, a project whose package is not in the closure, a copied or
+ *           bundled file not in its package, a vendored work with no licence
+ *           text, a committed font file or its licence file not in the
+ *           repository (#991), a document of its own that is not a `.txt` one
+ *           directory deep, is another work's, or sits beside no file the
+ *           build copies out of its package (#4777)
  *   NOT006  the committed document is not what the generator writes
  *   NOT007  the committed document is not there
  *   NOT008  a package whose code the bundler writes into the build (Vite's
@@ -177,9 +180,9 @@ export const DOCUMENT = 'apps/web/public/licences/third-party.txt';
  * synchronously from what is in the bundle, like the rest of Credits (#358) —
  * so the accessibility gate audits the list rather than a loading state, and
  * the list is there offline and inside the APK with no second request. The
- * whole document is about 125 KiB of licence text, which would have gone into
+ * whole document is about 205 KiB of licence text, which would have gone into
  * the entry chunk every rider downloads on every launch to render a list of
- * names; the contents are about 5 KiB. Both files are this generator's
+ * names; the contents are about 10 KiB. Both files are this generator's
  * output and NOT006 compares both, so they cannot drift apart.
  */
 export const CONTENTS = 'apps/web/src/credits/third-party-contents.txt';
@@ -198,6 +201,18 @@ export const CONTENTS = 'apps/web/src/credits/third-party-contents.txt';
  * downloaded with that file, the Android app carries it like every other file,
  * and the document names it. Nothing is dropped: every text is in one file or
  * the other, and NOT006 holds both to what this generator writes.
+ *
+ * ⚠️ **Two kinds of work can have one.** A vendored work names its `document`
+ * in its `copiedIntoBuild` entry (#2734). A PACKAGE in the closure is named
+ * in `separateDocuments`, by name and never by version (#4777): where a
+ * package's notices are written does not change when its version does, and
+ * what they are is still read from the installed files, so a bump that brings
+ * a megabyte of `NOTICE` (`@mediapipe/tasks-vision` 1.5.0, 1.4 MB of it)
+ * brings it to the document of its own and not to the precached one. Such a
+ * document must sit in a directory that holds a file the build copies out of
+ * that package (`copiedIntoBuild`), so "beside the file it covers" is read off
+ * the reviewed list and not assumed; and an entry naming a package that is
+ * not in the closure is stale (NOT004).
  */
 const SEPARATE_DOCUMENT = /^[a-z0-9-]+\/[a-z0-9.-]+\.txt$/;
 
@@ -426,6 +441,18 @@ function licenceText(root, licence) {
   return file === undefined ? undefined : normalised(readFileSync(join(root, file), 'utf8'));
 }
 
+/** A licence's canonical text, as the appendix that closes a document of the app's. */
+function appendix(root, licence) {
+  return [
+    SEPARATOR,
+    `Appendix: ${licence}`,
+    `(${LICENCE_TEXTS[licence]} in this app's source repository)`,
+    '',
+    licenceText(root, licence),
+    '',
+  ].join('\n');
+}
+
 /** One rendered entry. `sections` are `{ heading, text }`. */
 function entry({ name, version, licence, part, sections }) {
   const lines = [
@@ -642,11 +669,22 @@ export function renderNotices(root) {
   const used = new Set();
   const appendices = new Set();
   const entries = [];
+  // #2734, #4777: the notices written to a document of their own, by its path
+  // under apps/web/public. A vendored work's and a package's share the map, so
+  // two works cannot be given one file.
+  const separateDocuments = new Map();
+  // #4777: the packages whose notices are written to one, by NAME.
+  const ownDocuments = web.separateDocuments ?? {};
+  const ownDocumentsUsed = new Set();
 
   for (const dependency of union) {
     const key = `${dependency.name}@${dependency.version}`;
     const files = licenceFiles(dependency.directory);
     const reviewed = supplied[key];
+    const own = ownDocuments[dependency.name];
+    if (own !== undefined) ownDocumentsUsed.add(dependency.name);
+    // The canonical texts this package's own document appends, where it has one.
+    const ownAppendices = new Set();
     const sections = files.map((file) => ({
       heading: `${file} (from the package)`,
       text: normalised(readFileSync(join(dependency.directory, file), 'utf8')),
@@ -705,7 +743,7 @@ export function renderNotices(root) {
           );
           continue;
         }
-        appendices.add(reviewed.licenceText);
+        (own === undefined ? appendices : ownAppendices).add(reviewed.licenceText);
         sections.push({
           heading: `${reviewed.licenceText}`,
           text: `The full text of ${reviewed.licenceText} is reproduced once, at the end of this document.`,
@@ -716,15 +754,88 @@ export function renderNotices(root) {
         continue;
       }
     }
+    const rendered = {
+      name: dependency.name,
+      version: dependency.version,
+      licence: dependency.licence || '(none declared)',
+      part: 'app',
+    };
+    if (own === undefined) {
+      entries.push(entry({ ...rendered, sections }));
+      continue;
+    }
+
+    // #4777: this package's notices go to a document of its own, and the
+    // document names each one and the file it is in.
+    const directory = String(own.document).slice(0, String(own.document).indexOf('/') + 1);
+    const beside = (web.copiedIntoBuild ?? [])
+      .filter((file) => file.package === dependency.name && file.path.startsWith(directory))
+      .map((file) => file.path)
+      .sort(byCodePoint);
+    if (
+      typeof own.document !== 'string' ||
+      !SEPARATE_DOCUMENT.test(own.document) ||
+      `apps/web/public/${own.document}` === DOCUMENT ||
+      separateDocuments.has(own.document) ||
+      beside.length === 0
+    ) {
+      problems.push(
+        `NOT005 ${key}'s notices are to be written to ${String(own.document)}, which is not a ` +
+          '.txt one directory deep under apps/web/public, is the document itself, is another ' +
+          "work's, or is in a directory that holds no file the build copies out of that package " +
+          `(${WEB_INPUTS} §copiedIntoBuild).`,
+      );
+      continue;
+    }
+    separateDocuments.set(own.document, {
+      file: `apps/web/public/${own.document}`,
+      text: [
+        'THIRD-PARTY NOTICES IN ON YOUR LEFT: THE LICENCE TEXTS OF ONE PACKAGE',
+        '',
+        "Part of this app's third-party notices (licences/third-party.txt),",
+        'which name the package these texts travel with:',
+        '',
+        `  ${dependency.name} ${dependency.version}`,
+        '',
+        'This document reproduces them word for word. The Android and iOS apps',
+        'carry it, and the app serves it beside what the build copies out of',
+        'that package:',
+        '',
+        ...beside.map((path) => `  ${path}`),
+        '',
+        'Generated from the installed dependency tree by',
+        'scripts/check-third-party-notices.mjs. Do not edit it by hand.',
+        '',
+        entry({ ...rendered, sections }),
+        ...[...ownAppendices].sort(byCodePoint).map((licence) => appendix(root, licence)),
+      ].join('\n'),
+    });
     entries.push(
       entry({
-        name: dependency.name,
-        version: dependency.version,
-        licence: dependency.licence || '(none declared)',
-        part: 'app',
-        sections,
+        ...rendered,
+        sections: [
+          {
+            heading: 'Its licence texts',
+            text:
+              (sections.length === 1
+                ? 'The one text is'
+                : `All ${String(sections.length)} of them are`) +
+              ` reproduced in full, word for word, in ${own.document}, which the app serves ` +
+              'and the Android and iOS apps carry:\n' +
+              sections.map((section) => `  ${section.heading}`).join('\n'),
+          },
+        ],
       }),
     );
+  }
+
+  for (const name of Object.keys(ownDocuments).sort(byCodePoint)) {
+    if (!ownDocumentsUsed.has(name)) {
+      problems.push(
+        `NOT004 ${name} has a \`separateDocuments\` entry in ${WEB_INPUTS} and is not in the ` +
+          "app's distributed closure — delete the entry.",
+      );
+    }
   }
 
   for (const key of Object.keys(supplied).sort(byCodePoint)) {
@@ -819,8 +930,6 @@ export function renderNotices(root) {
   // MIT `three` — carries its own notice, rendered once per work however many
   // of its files are copied. Its package's own licence field cannot say it.
   const vendoredEntries = new Map();
-  // #2734: the notices of a work whose entry names its own `document`.
-  const separateDocuments = new Map();
   /** One notice per vendored work, however many of its files ship. */
   function noticeVendored(label, source, vendored) {
     const key = `${vendored.name}@${vendored.version}`;
@@ -1166,18 +1275,7 @@ export function renderNotices(root) {
 
   if (problems.length > 0) return { problems };
 
-  const appendixText = [...appendices]
-    .sort(byCodePoint)
-    .map((licence) =>
-      [
-        SEPARATOR,
-        `Appendix: ${licence}`,
-        `(${LICENCE_TEXTS[licence]} in this app's source repository)`,
-        '',
-        licenceText(root, licence),
-        '',
-      ].join('\n'),
-    );
+  const appendixText = [...appendices].sort(byCodePoint).map((licence) => appendix(root, licence));
 
   const contents = [
     'THIRD-PARTY SOFTWARE IN ON YOUR LEFT',

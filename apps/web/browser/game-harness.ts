@@ -114,6 +114,7 @@ import {
   EDGE_LINE_WIDTH_METRES,
   ROAD_COLOUR,
   ROAD_WIDTH_METRES,
+  VIEW_AHEAD_METRES,
   corridorOrigin,
   drawnRoadFrame,
   roadCorridor,
@@ -163,6 +164,13 @@ import {
   type FurnitureKind,
 } from '../src/game/streets';
 import { waterways } from '../src/game/waterways';
+import {
+  COVER_CHUNK_METRES,
+  coverChunk,
+  coverList,
+  type CoverGround,
+  type GroundCoverInView,
+} from '../src/game/ground-cover';
 import { landClassMask, NO_LAND_CLASS } from '../src/game/land-class';
 import { TRIM_PAINTS } from '../src/game/building-paint';
 import {
@@ -231,6 +239,12 @@ import {
   VERGE_BREAKUP_FADE_METRES,
 } from '../src/game/realistic-look';
 import type { ParkedCar } from '../src/game/parked-cars';
+import type { MovingCar } from '../src/game/moving-car-frame';
+import type { FootwayPiece } from '../src/game/footway-surfaces';
+import type { Embankment } from '../src/game/overpasses';
+import type { DressingPiece } from '../src/game/course-dressing';
+import type { ParkPiece } from '../src/game/park-dressing';
+import type { SignalPost } from '../src/game/traffic-lights';
 import { srgbByteToLinear } from '../src/game/scenery-palette';
 import { buildingPlan, glassPanesOf, onFace, OPENING_RECESS_METRES } from '../src/game/buildings';
 import {
@@ -257,8 +271,12 @@ import {
   nearTreeFadeOf,
   foliageOrderedOf,
   sceneMaterialsOf,
+  skyBackdropProbe,
+  skyDrawnLastOf,
+  type SkyBackdropReading,
   type DrawnPiece,
   sceneryDrawnOf,
+  slopedSceneryOf,
   realisticVegetationPlacesOf,
   realisticShouldersOf,
   realisticRidersShownOf,
@@ -307,6 +325,7 @@ import {
   mappedBuildingStatsOf,
   setMappedBuildingsMerged,
   setMappedFacadeShown,
+  programsOf,
   sideRoadMeshOf,
   sideRoadsShownOf,
   wordmarkOrientationOf,
@@ -572,6 +591,17 @@ interface SettlementMeasurement {
   readonly withoutMs: number;
   /** #1535: the village's pavement, in the stylised world. @see pavementProbe */
   readonly pavement: PavementMeasurement;
+  /**
+   * #4774: on a frame of a made-up hill (`route-fixtures-testing.ts`
+   * §`hillRoute` at 1 250 m, its fields' ground falling as steeply as 29 %),
+   * the walls, hedges and fences the frame holds on a slope, and how many
+   * the stylised view drew sheared along it — the line in `render` that hands
+   * the belts the frame's slopes, which jsdom cannot reach because it has no
+   * view without a GL context. The realistic world's is the nightly run's
+   * (`RealisticMeasurement.slopedDrawnRealistic`).
+   */
+  readonly slopedOnTheHill: number;
+  readonly slopedDrawn: number;
 }
 
 /** What {@link shadowMapProbe} publishes. */
@@ -684,6 +714,12 @@ declare global {
       readonly world: WorldStyle;
       /** Well above the horizon: the sky, which nothing fogs. */
       readonly skyPixel: Pixel;
+      /**
+       * #4772: a realistic sky's first frame through the product's own
+       * backdrop, against three's own background, and the same with three's
+       * record of its cube kept from it. The plain load's. @see skyBackdropProbe
+       */
+      readonly skyBackdrop: SkyBackdropReading;
       /** Low and far to the side: ground, outside the 7 m road. */
       readonly groundPixel: Pixel;
       /** Dead centre, which the chase camera puts on the road ahead. */
@@ -3496,6 +3532,8 @@ function settlementProbe(): SettlementMeasurement {
     withMs: 0,
     withoutMs: 0,
     pavement: NO_PAVEMENT,
+    slopedOnTheHill: 0,
+    slopedDrawn: 0,
   };
   countingDrawCalls((calls) => {
     const view = threeGameRenderer.create(canvas, NO_RIDER_SHADOWS);
@@ -3541,6 +3579,18 @@ function settlementProbe(): SettlementMeasurement {
   const pavementGl = pavementCanvas.getContext('webgl2');
   if (pavementGl !== null) {
     measured = { ...measured, pavement: pavementProbe(pavementView, pavementGl, pavementCanvas) };
+    // #4774, through the same view: one frame on a hill.
+    const hillProfile = hillRoute();
+    const onTheHill = atStartLine(hillProfile);
+    const hill = sceneFrame({
+      profile: hillProfile,
+      origin: corridorOrigin(hillProfile),
+      state: { ...onTheHill, ride: { ...onTheHill.ride, distance: metres(1_250) } },
+    });
+    const slopes = hill.scatterSlopes ?? [];
+    const slopedOnTheHill = hill.scatter.filter((_, at) => (slopes[at] ?? 0) !== 0).length;
+    pavementView.render(hill);
+    measured = { ...measured, slopedOnTheHill, slopedDrawn: slopedSceneryOf(pavementView) };
   }
   pavementView.destroy();
   return measured;
@@ -4369,6 +4419,8 @@ function sceneryCyclistsProbe(
   view: ReturnType<typeof threeGameRenderer.create>,
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
+  /** The view's size, which it is put back to before a pixel is read. */
+  size: { readonly width: number; readonly height: number },
 ): SceneryCyclistsMeasurement {
   const profile = windingRoute(12_000);
   const origin = corridorOrigin(profile);
@@ -4466,6 +4518,11 @@ function sceneryCyclistsProbe(
   };
   let drawnInRaceModes = 0;
   let drawnPeopleOff = 0;
+  // #4736: everything down to the pixels round the nearest cyclist is read
+  // back off what the view placed and counted, never off a pixel, so it is
+  // drawn at a sixteenth of them and the same shape (#644; `drawnUnread`).
+  // Some fifty frames of the nightly's longest load.
+  view.resize(size.width / 4, size.height / 4);
   for (const along of [...levelAt, ...ofKind.values()]) {
     const frame = builtSceneFrame(inputAt(along));
     read(frame, false);
@@ -4539,6 +4596,7 @@ function sceneryCyclistsProbe(
     // The same frame with nobody on the pavements.
     alone = cost({ ...frame, people: { near: [], far: [] } });
   }
+  view.resize(size.width, size.height);
   const aheadAt = ofKind.values().next().value ?? 0;
   const rebuilt = builtSceneFrame(inputAt(aheadAt));
   // The pixels round the nearest cyclist, with no scenery in front of it.
@@ -7476,6 +7534,8 @@ const NO_SETTLEMENT: SettlementMeasurement = {
   withMs: 0,
   withoutMs: 0,
   pavement: NO_PAVEMENT,
+  slopedOnTheHill: 0,
+  slopedDrawn: 0,
 };
 
 /** What {@link waterProbe} reports when it did not run. */
@@ -7707,6 +7767,12 @@ export interface RideStartMeasurement {
   readonly parallelCompile: boolean;
   /** Programs linked inside `prepare` — the work moved out of the ride. */
   readonly linksInPrepare: number;
+  /**
+   * The compile or link log of every program the prepared view holds whose
+   * `LINK_STATUS` is false — #4750: none. three says nothing of a program that
+   * is prepared and never drawn with, so `shaderErrors` cannot see one.
+   */
+  readonly failedPrograms: readonly string[];
   /** Milliseconds `prepare` took to settle, wall clock; the main thread is free between polls. */
   readonly prepareMs: number;
   /** Programs linked in the first {@link RIDE_START_FRAMES} frames after `prepare`. */
@@ -7722,6 +7788,7 @@ const NO_RIDE_START: RideStartMeasurement = {
   measured: false,
   parallelCompile: false,
   linksInPrepare: 0,
+  failedPrograms: [],
   prepareMs: 0,
   preparedLinks: 0,
   preparedFrameMs: [],
@@ -7751,6 +7818,33 @@ async function countingLinks<T>(body: (links: () => number) => Promise<T>): Prom
   } finally {
     gl.linkProgram = original;
   }
+}
+
+/**
+ * Wraps `gl`'s own `linkProgram`, and answers with a reading of every program
+ * handed to it since that is still held and did not link, by its log. Asks
+ * the driver, so it waits for a link: read it once the timing is done.
+ */
+function watchingFailedPrograms(gl: WebGL2RenderingContext | null): () => string[] {
+  if (gl === null) return () => ['no WebGL 2 context to read'];
+  const linked = new Set<WebGLProgram>();
+  const link = gl.linkProgram.bind(gl);
+  gl.linkProgram = (program) => {
+    linked.add(program);
+    link(program);
+  };
+  return () =>
+    [...linked]
+      .filter((program) => gl.isProgram(program))
+      .filter((program) => gl.getProgramParameter(program, gl.LINK_STATUS) !== true)
+      .map((program) =>
+        [
+          gl.getProgramInfoLog(program),
+          ...(gl.getAttachedShaders(program) ?? []).map((shader) => gl.getShaderInfoLog(shader)),
+        ]
+          .filter((log) => log !== null && log !== '')
+          .join('; '),
+      );
 }
 
 /**
@@ -7807,6 +7901,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
       view.resize(600, 400);
       const gl = canvas.getContext('webgl2');
       const parallelCompile = gl?.getExtension('KHR_parallel_shader_compile') != null;
+      const failed = watchingFailedPrograms(gl);
       const beforePrepare = links();
       const prepareStarted = performance.now();
       if (prepared) {
@@ -7824,8 +7919,9 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
         frameMs.push(performance.now() - started);
       }
       const frameLinks = links() - beforeFrames;
+      const failedPrograms = failed();
       view.destroy();
-      return { parallelCompile, prepareMs, linksInPrepare, frameLinks, frameMs };
+      return { parallelCompile, prepareMs, linksInPrepare, failedPrograms, frameLinks, frameMs };
     });
   // The control first, so the product's view is never the first to build a
   // program this page's GPU process has not seen.
@@ -7835,90 +7931,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
     measured: true,
     parallelCompile: prepared.parallelCompile,
     linksInPrepare: prepared.linksInPrepare,
-    prepareMs: prepared.prepareMs,
-    preparedLinks: prepared.frameLinks,
-    preparedFrameMs: prepared.frameMs,
-    unpreparedLinks: unprepared.frameLinks,
-    unpreparedFrameMs: unprepared.frameMs,
-  };
-}
-
-/**
- * **The realistic world arriving mid-ride, drawn at once and prepared first**
- * — #2663, the browser half of its third criterion.
- *
- * A realistic ride's view is made and prepared on the stylised world, which
- * it draws while the realistic set arrives (#475); a lap race's ten-second
- * countdown runs meanwhile (#2546). On arrival `GameView` hands the view its
- * realistic rung, and until #2663 the next shown frame built the realistic
- * world: every program, every texture's first upload, every buffer, inside
- * one frame. Two fresh views here, each on its own canvas and so its own
- * context (`rideStartProbe` says why the GPU process's cache is not a
- * shortcut), are made at {@link QUALITY_LADDER}'s top, prepared and drawn on
- * the stylised world, and then handed {@link REALISTIC_LADDER}'s top:
- *
- * - **the control** draws the next {@link RIDE_START_FRAMES} frames at once,
- *   as `GameView` did before #2663 — the stall, reproduced;
- * - **the product's order** awaits `prepare` with the next frame first, as
- *   `GameView` now does, and then draws them.
- *
- * ⚠️ **Made at the stylised top, where `GameView` makes it at the realistic
- * rung with no world loaded.** This page's world is already loaded, and a
- * view made at a realistic rung would draw it from its first frame. Both
- * halves take the same step, so the difference between them is `prepare`
- * alone. Each frame is timed with the GPU awaited; links are counted at
- * WebGL's own `linkProgram`. A software rasteriser's milliseconds are not the
- * tablet's: its moving-ride frame check is the measurement of the stall.
- */
-async function worldArrivalProbe(
-  frameAt: (distance: number) => SceneFrame,
-): Promise<RideStartMeasurement> {
-  const WIDTH = 320;
-  const HEIGHT = 180;
-  const arriving = async (prepared: boolean) =>
-    countingLinks(async (links) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = WIDTH;
-      canvas.height = HEIGHT;
-      const view = threeGameRenderer.create(canvas, QUALITY_LADDER[0] as QualitySettings);
-      view.resize(WIDTH, HEIGHT);
-      const gl = canvas.getContext('webgl2');
-      const parallelCompile = gl?.getExtension('KHR_parallel_shader_compile') != null;
-      // The ride so far: prepared and drawn on the stylised world.
-      await view.prepare(frameAt(0));
-      view.render(frameAt(SWEEP_STEP_METRES));
-      awaitTheGpu(gl);
-      // The arrival, as `GameView` hands it over.
-      view.setQuality(REALISTIC_LADDER[0] as QualitySettings);
-      const beforePrepare = links();
-      const prepareStarted = performance.now();
-      if (prepared) {
-        // As `GameView` does: the next frame it builds is the one it prepares with.
-        await view.prepare(frameAt(2 * SWEEP_STEP_METRES));
-      }
-      const prepareMs = performance.now() - prepareStarted;
-      const linksInPrepare = links() - beforePrepare;
-      const beforeFrames = links();
-      const frameMs: number[] = [];
-      for (let index = 1; index <= RIDE_START_FRAMES; index += 1) {
-        const started = performance.now();
-        view.render(frameAt((index + 2) * SWEEP_STEP_METRES));
-        awaitTheGpu(gl);
-        frameMs.push(performance.now() - started);
-      }
-      const frameLinks = links() - beforeFrames;
-      const world = drawnWorldOf(view);
-      view.destroy();
-      return { parallelCompile, prepareMs, linksInPrepare, frameLinks, frameMs, world };
-    });
-  // The control first, as in `rideStartProbe`.
-  const unprepared = await arriving(false);
-  const prepared = await arriving(true);
-  return {
-    // Both halves drew the realistic world after the swap, or neither measured it.
-    measured: unprepared.world === 'realistic' && prepared.world === 'realistic',
-    parallelCompile: prepared.parallelCompile,
-    linksInPrepare: prepared.linksInPrepare,
+    failedPrograms: prepared.failedPrograms,
     prepareMs: prepared.prepareMs,
     preparedLinks: prepared.frameLinks,
     preparedFrameMs: prepared.frameMs,
@@ -7934,10 +7947,22 @@ export interface StreetArrivalMeasurement {
   readonly piecesBefore: number;
   /** Pieces drawn on the street's frame, by kind. */
   readonly pieces: Readonly<Record<string, number>>;
-  /** Parked cars drawn on the street's frame. */
-  readonly cars: number;
+  /**
+   * Moving cars drawn on the street's frame — #4721: the ride's first car, on
+   * a ride whose frames had carried no parked cars' view.
+   */
+  readonly movingCars: number;
+  /**
+   * Side road triangles drawn on the last frame before the street's, none, and
+   * on the street's frame — #4721: the village's crossroads, the side roads'
+   * belt's first piece.
+   */
+  readonly sideRoadTrianglesBefore: number;
+  readonly sideRoadTriangles: number;
   /** Programs linked inside the street's frame by a view prepared first, as `GameView` prepares it. */
   readonly preparedLinks: number;
+  /** three's name for each of them, with its place in the renderer's list (`programsOf`). */
+  readonly preparedPrograms: readonly string[];
   /** And by a view drawn at once: the control, whose street's frame must build some. */
   readonly unpreparedLinks: number;
   /** Programs linked while the prepared view was prepared: all of them, before the ride. */
@@ -7949,21 +7974,106 @@ export interface StreetArrivalMeasurement {
   readonly pixelsDrawn: number;
   /** The comparison's control: how many the same view's frame before the street's differs by. */
   readonly pixelsMovedOn: number;
+  /** The prepared view's picture of the street's frame, hashed. @see BeltArrival.picture */
+  readonly picture: number;
+  /**
+   * #4721: each belt's first piece, brought into view a frame at a time after
+   * the street's, the rider standing where the street's frame left them.
+   * None where {@link alreadyInView} names a belt.
+   */
+  readonly arrivals: readonly BeltArrival[];
+  /**
+   * #4779: the belts of {@link BELT_ARRIVALS} that the street's frame already
+   * carries a piece of, by name. None, or the probe's piece is not that
+   * belt's first and its frame says nothing: the spec reads this first, so
+   * that a fixture that moved fails with the belt's name and not with an
+   * empty list of arrivals.
+   */
+  readonly alreadyInView: readonly (typeof BELT_ARRIVALS)[number][];
+  /**
+   * #2663, read here since #4736: the ride's first {@link RIDE_START_FRAMES}
+   * frames in the realistic world, on the same two views, before the street.
+   */
+  readonly firstFrames: RideStartMeasurement;
+}
+
+/** The belts whose first piece {@link streetArrivalProbe} brings into view, in the order it does — #4721. */
+export const BELT_ARRIVALS = [
+  'a parked car',
+  'an embankment',
+  'a footway',
+  'course dressing',
+  // #4779: the two belts the view built on the first frame that carried a piece.
+  'a park piece',
+  'a traffic light',
+  'ground cover',
+] as const;
+
+/** One belt's first piece coming into view, on both of {@link streetArrivalProbe}'s views — #4721. */
+export interface BeltArrival {
+  readonly belt: (typeof BELT_ARRIVALS)[number];
+  /** Programs linked inside the piece's frame by the view prepared first: none. */
+  readonly preparedLinks: number;
+  /** three's name for each of them, with its place in the renderer's list (`programsOf`). */
+  readonly preparedPrograms: readonly string[];
+  /** And by the view drawn at once, which has drawn every frame before this one too. */
+  readonly unpreparedLinks: number;
+  /** How many pixels the piece changed of the frame before it, on the prepared view: that it was drawn. */
+  readonly pixelsChanged: number;
+  /** How many pixels the two views' pictures of the piece's frame disagree about. */
+  readonly pixelsDiffering: number;
+  /** The prepared view's picture of the frame, hashed: the same number is the same picture. */
+  readonly picture: number;
 }
 
 const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
   measured: false,
   piecesBefore: 0,
   pieces: {},
-  cars: 0,
+  movingCars: 0,
+  sideRoadTrianglesBefore: 0,
+  sideRoadTriangles: 0,
   preparedLinks: 0,
+  preparedPrograms: [],
   unpreparedLinks: 0,
   linksInPrepare: 0,
   pixels: 0,
   pixelsDiffering: 0,
   pixelsDrawn: 0,
   pixelsMovedOn: 0,
+  picture: 0,
+  arrivals: [],
+  alreadyInView: [],
+  firstFrames: NO_RIDE_START,
 };
+
+/** A picture's bytes as one number (FNV-1a, 32 bits): two pictures with the same are the same. */
+function pictureHash(pixels: Uint8Array): number {
+  let hash = 0x811c9dc5;
+  for (const byte of pixels) hash = Math.imul(hash ^ byte, 0x01000193);
+  return hash >>> 0;
+}
+
+/**
+ * A level slab `half` metres each way about `(x, z)` at height `y`, as two
+ * triangles facing up and two facing down, so whichever side a material draws
+ * is in the picture: `x, y, z` a corner.
+ */
+function slabAt(
+  at: { readonly x: number; readonly y: number; readonly z: number },
+  half: number,
+): { readonly positions: Float32Array; readonly indices: Uint32Array } {
+  const { x, y, z } = at;
+  return {
+    positions: new Float32Array([
+      ...[x - half, y, z - half],
+      ...[x + half, y, z - half],
+      ...[x + half, y, z + half],
+      ...[x - half, y, z + half],
+    ]),
+    indices: new Uint32Array([0, 2, 1, 0, 3, 2, 0, 1, 2, 0, 2, 3]),
+  };
+}
 
 /**
  * **A street's furniture and a parked car coming into view mid-ride** —
@@ -7976,9 +8086,8 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
  * and the parked cars' belt was not made until its first car. Two fresh
  * realistic views here, each on its own canvas and so its own context
  * ({@link rideStartProbe} says why), ride open country — no street in reach,
- * and a parked cars' view with no car, as a ride with a mapped corridor hands
- * every frame — and then draw ONE frame beside a village with a car parked at
- * its kerb:
+ * and since #4721 no parked cars' view and no car — and then draw ONE frame
+ * beside a village with a car driving towards the rider:
  *
  * - **the control** draws at once, and must link programs inside the
  *   street's frame — the stall's cause, reproduced;
@@ -7987,6 +8096,47 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
  *
  * Links are counted at WebGL's own `linkProgram`. Milliseconds are not
  * asserted: a software rasteriser's are not the tablet's.
+ *
+ * ## And each belt's first piece — #4721
+ *
+ * #4709 left four belts unprobed that start with a mesh of no attribute, and
+ * a ride whose first car is a moving one. So the street's frame now carries
+ * that ride's first car — a moving one, on frames that never carried a
+ * parked cars' view — beside the village's crossroads, which is the side
+ * roads' belt's first piece (`sideRoadTriangles`). And {@link BELT_ARRIVALS}
+ * follow it a frame each, the rider standing still, each one more thing in
+ * view: the first parked car, an overpass's embankment, a mapped footway and
+ * a piece of course dressing, each made up here and stood by the drawn road,
+ * and since #4642 the ground cover beside the road (`ground-cover.ts`), the
+ * placer's own pieces about the rider on frames that never carried any: its
+ * belt is built hidden on the first realistic frame, every attribute a card
+ * has already on it, so `prepare` builds the program its cards are drawn by.
+ * Each frame's links are counted on both views and its picture read back:
+ * the piece is in the picture (it changes pixels of the frame before), the
+ * prepared view links none, and the two views draw it alike.
+ *
+ * What it found on `main`, the furniture and the pavements already warmed:
+ * the first moving car linked one program and the first footway one; the
+ * first side road, embankment and piece of dressing linked none. A side
+ * road and an embankment wear the road's and the ground's material, so the
+ * control links none for them either — that they are drawn is what the
+ * pixels say.
+ *
+ * ## And the two belts the view built on their first piece — #4779
+ *
+ * The park dressing's and the traffic lights' belts were not in the scene
+ * until a frame carried a piece of theirs, so `prepare` built no program for
+ * either. Two more frames follow the first four: a headstone and a light at a
+ * mapped signal, made up as the others are. What it found on `main`: each
+ * linked one program inside its frame, on the prepared view as on the
+ * control. Both belts are now built on the view's first realistic frame, as
+ * the cars' is, and the prepared view links none. The two frames a view add
+ * about half a second to a second to this probe's 15 s, measured.
+ *
+ * {@link StreetArrivalMeasurement.alreadyInView} names any belt the street's
+ * frame already carries a piece of: the spec reads it before the arrivals,
+ * so a fixture that moved says which belt, where it said only that the list
+ * of arrivals was empty.
  *
  * ## And the view built a part a task draws the control's picture — #4709
  *
@@ -8001,7 +8151,24 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
  * that tie by the order they were made in; and a program prepared against
  * another set of lamps would be built again inside the street's frame, which
  * the link count above already holds at none. No view is built for this that
- * was not built before: the nightly's load pays nothing more for it.
+ * was not built before: the nightly's load pays nothing more for it, and
+ * #4721's four frames a view, #4779's two and #4642's one are drawn by the same two.
+ *
+ * ## And the ride's first frames build nothing and pay no stall — #2663
+ *
+ * Until #4736 a probe of its own held this on `?realistic`, 23 s to 24 s of
+ * that load on the slowest runner: two fresh STYLISED views, drawn, handed
+ * the realistic rung and then drawn at once or prepared first, as a ride was
+ * when its world arrived mid-ride (#475). No ride is since #4362: its view
+ * is built holding the world and prepared with the ride's first frame, which
+ * is how the two views here are made. So their first
+ * {@link RIDE_START_FRAMES} frames are read here instead, each timed with
+ * the GPU awaited, for nothing but those frames: the prepared view links no
+ * program in them, none of its programs failed to link (#4750), and its
+ * first frame keeps under half the control's excess (`ride-start.ts`).
+ * ⚠️ What went with the old probe: a view that has DRAWN the stylised world
+ * and is then handed the realistic rung is drawn by no browser case now.
+ * The stylised programs' links are `rideStartProbe`'s, required.
  */
 async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const WIDTH = 320;
@@ -8016,15 +8183,14 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const paved = pavedPlotAlong(villages, seed);
   if (paved === undefined) return NO_STREET_ARRIVAL;
   const start = atStartLine(profile);
-  const frameAt = (distance: number, cars: readonly ParkedCar[] = []): SceneFrame => ({
-    ...lentSceneFrame({
+  // #4721: no parked cars' view on any frame until a step hands one, so the
+  // ride's first car is a moving one and the belt has no view to be built on.
+  const frameAt = (distance: number): SceneFrame =>
+    lentSceneFrame({
       profile,
       origin,
       state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
-    }),
-    // A ride with a mapped corridor hands every frame its view, empty or not.
-    parkedCars: { cars },
-  });
+    });
   // Open country: the first stretch of the road with no street in view at all.
   let open = -1;
   for (let distance = 200; distance < profile.totalDistance - 200 && open < 0; distance += 50) {
@@ -8034,6 +8200,128 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   }
   if (open < 0) return NO_STREET_ARRIVAL;
   const beside = paved.along - 20;
+  // What comes into view, each stood by the drawn road of the street's frame
+  // (`onTheRoad` answers in numbers, so the lent frame may be built again).
+  const streetFrame = frameAt(beside);
+  const lane = onTheRoad(streetFrame, 26, -1.8);
+  const kerb = onTheRoad(streetFrame, 20, KERB_LATERAL_METRES - 1.2);
+  const bank = onTheRoad(streetFrame, 16, -9);
+  const path = onTheRoad(streetFrame, 9, -5);
+  const flag = onTheRoad(streetFrame, 14, 4.5);
+  const grave = onTheRoad(streetFrame, 11, 6.5);
+  const signal = onTheRoad(streetFrame, 22, 4.2);
+  // Nothing of these belts' own in the street's frame, or a step below is not
+  // a first piece. #4779: by name, so that the spec can say which.
+  const carried: Readonly<Record<(typeof BELT_ARRIVALS)[number], number>> = {
+    'a parked car': streetFrame.parkedCars?.cars.length ?? 0,
+    'an embankment': streetFrame.terrain.embankments.length,
+    'a footway': streetFrame.footways.length,
+    'course dressing': streetFrame.dressing?.length ?? 0,
+    'a park piece': streetFrame.parkDressing?.pieces.length ?? 0,
+    'a traffic light': streetFrame.signalPosts?.length ?? 0,
+    'ground cover': streetFrame.groundCover?.list.pieces.length ?? 0,
+  };
+  const alreadyInView = BELT_ARRIVALS.filter((belt) => carried[belt] > 0);
+  const clear = alreadyInView.length === 0;
+  // The ride's first car: one driving towards the rider, and no parked cars' view.
+  const driving: MovingCar = {
+    kind: 'oncoming',
+    x: lane.x,
+    y: lane.y,
+    z: lane.z,
+    heading: Math.PI,
+    pitch: 0,
+    look: 0,
+    travelled: 0,
+    speed: 8,
+    curvature: 0,
+  };
+  const car: ParkedCar = {
+    x: kerb.x,
+    y: kerb.y,
+    z: kerb.z,
+    heading: 0,
+    pitch: 0,
+    spot: 'kerb',
+    level: 'near',
+    look: 0,
+  };
+  // An overpass's bank, a slab of the ground's own over the verge.
+  const bankSlab = slabAt({ ...bank, y: bank.y + 1.2 }, 3);
+  const embankment: Embankment = {
+    ...bankSlab,
+    normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    colours: new Float32Array(12).fill(0.5),
+    fields: new Float32Array([beside, -9, beside, -9, beside, -9, beside, -9]),
+  };
+  const footway: FootwayPiece = {
+    kind: 'footway',
+    ...slabAt({ ...path, y: path.y + 0.4 }, 1.5),
+    colours: new Float32Array(12).fill(0.6),
+    revision: 0,
+  };
+  const dressing: DressingPiece = {
+    kind: 'flag',
+    x: flag.x,
+    y: flag.y,
+    z: flag.z,
+    rotation: 0,
+    along: beside + 14,
+    side: 1,
+    height: 4.2,
+    palette: 0,
+    rank: 0,
+  };
+  // #4779: a headstone, as a cemetery's are, and a light at a mapped signal.
+  const stone: ParkPiece = {
+    kind: 'headstone',
+    x: grave.x,
+    y: grave.y,
+    z: grave.z,
+    lift: 0,
+    yaw: 0,
+    width: 1.4,
+    height: 1.6,
+    depth: 0.4,
+    colour: 0x8a8d90,
+  };
+  const light: SignalPost = {
+    x: signal.x,
+    y: signal.y,
+    z: signal.z,
+    rotation: 0,
+    along: beside + 22,
+  };
+  // #4642: the ground cover about the rider, by the placer itself and kept
+  // off nothing but the road, which is all this frame needs of it.
+  const riderChunk = Math.floor(beside / COVER_CHUNK_METRES);
+  const coverGround: CoverGround = {
+    profile,
+    origin,
+    seed,
+    land: NO_LAND_CLASS,
+    road: () => Number.POSITIVE_INFINITY,
+    clear: () => true,
+  };
+  const groundCover: GroundCoverInView = {
+    list: coverList(riderChunk, (index) => coverChunk(coverGround, index)),
+    riderAlong: beside,
+  };
+  // The street's frame, and then each belt's first piece on top of the last.
+  const streetWith = (pieces: number): SceneFrame => {
+    const frame = frameAt(beside);
+    return {
+      ...frame,
+      movingCars: [driving],
+      ...(pieces >= 1 ? { parkedCars: { cars: [car] } } : {}),
+      ...(pieces >= 2 ? { terrain: { ...frame.terrain, embankments: [embankment] } } : {}),
+      ...(pieces >= 3 ? { footways: [footway] } : {}),
+      ...(pieces >= 4 ? { dressing: [dressing] } : {}),
+      ...(pieces >= 5 ? { parkDressing: { pieces: [stone], ground: undefined } } : {}),
+      ...(pieces >= 6 ? { signalPosts: [light] } : {}),
+      ...(pieces >= 7 ? { groundCover } : {}),
+    };
+  };
   const arriving = async (prepared: boolean) =>
     countingLinks(async (links) => {
       const canvas = document.createElement('canvas');
@@ -8049,42 +8337,78 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       const gl = canvas.getContext('webgl2');
       const read = (): Uint8Array =>
         gl === null ? new Uint8Array(0) : readRegion(gl, 0, 0, canvas.width, canvas.height);
+      const failed = watchingFailedPrograms(gl);
       const beforePrepare = links();
+      const prepareStarted = performance.now();
       if (prepared) {
         // As `GameView` does: the first frame it builds is the one it prepares with.
         await view.prepare(frameAt(open));
       }
+      const prepareMs = performance.now() - prepareStarted;
       const linksInPrepare = links() - beforePrepare;
-      view.render(frameAt(open + 1));
-      view.render(frameAt(open + 2));
+      // #2663: the ride's first frames in the realistic world, each timed
+      // with the GPU awaited. The second frame's place is drawn again for
+      // the rest, so the street's frame follows the same picture as before.
+      const beforeFrames = links();
+      const frameMs: number[] = [];
+      for (let index = 1; index <= RIDE_START_FRAMES; index += 1) {
+        const started = performance.now();
+        view.render(frameAt(open + Math.min(index, 2)));
+        awaitTheGpu(gl);
+        frameMs.push(performance.now() - started);
+      }
+      const firstLinks = links() - beforeFrames;
       // Read back, which waits for the GPU as well.
       const openCountry = read();
       const before = Object.values(furnitureCountsOf(view)).reduce((sum, each) => sum + each, 0);
-      // The street's frame: the village's furniture, and a car at its kerb.
-      const kerb = onTheRoad(frameAt(beside), 20, KERB_LATERAL_METRES - 1.2);
-      const car: ParkedCar = {
-        x: kerb.x,
-        y: kerb.y,
-        z: kerb.z,
-        heading: 0,
-        pitch: 0,
-        spot: 'kerb',
-        level: 'near',
-        look: 0,
+      const sideRoadTriangles = (): number => {
+        const mesh = sideRoadMeshOf(view)?.sideRoads;
+        return mesh?.visible === true ? (mesh.geometry.index?.count ?? 0) / 3 : 0;
       };
+      const sideRoadsBefore = sideRoadTriangles();
+      // Which programs a frame built: three's name for each the renderer did not hold before it.
+      const built = (held: ReadonlySet<string>): string[] =>
+        (programsOf(view)?.names ?? []).filter((name) => !held.has(name));
+      // The street's frame: the village's furniture and its crossroads' side
+      // road, and the ride's first car, driving.
+      let held = new Set(programsOf(view)?.names ?? []);
       const linked = links();
-      view.render(frameAt(beside, [car]));
+      view.render(streetWith(0));
       const street = read();
       const streetLinks = links() - linked;
+      const streetPrograms = built(held);
+      const pieces = { ...furnitureCountsOf(view) };
+      const movingCars = parkedCarStatsOf(view)?.moving ?? 0;
+      const sideRoads = sideRoadTriangles();
+      // #4721: and each belt's first piece, a frame each, the rider where they are.
+      const steps: { links: number; programs: string[]; picture: Uint8Array }[] = [];
+      for (let step = 1; step <= BELT_ARRIVALS.length; step += 1) {
+        held = new Set(programsOf(view)?.names ?? []);
+        const from = links();
+        view.render(streetWith(step));
+        // Read back before the count is taken: it waits for the GPU as well.
+        const picture = read();
+        steps.push({ links: links() - from, programs: built(held), picture });
+      }
       const drawn = {
         world: drawnWorldOf(view),
         before,
-        pieces: { ...furnitureCountsOf(view) },
-        cars: parkedCarStatsOf(view)?.cars ?? 0,
+        pieces,
+        movingCars,
+        sideRoadsBefore,
+        sideRoads,
         streetLinks,
+        streetPrograms,
         linksInPrepare,
         openCountry,
         street,
+        steps,
+        parallelCompile: gl?.getExtension('KHR_parallel_shader_compile') != null,
+        prepareMs,
+        firstLinks,
+        frameMs,
+        // Asks the driver, so it is read once every frame is timed.
+        failedPrograms: failed(),
       };
       view.destroy();
       return drawn;
@@ -8093,6 +8417,11 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const unprepared = await arriving(false);
   const prepared = await arriving(true);
   if (unprepared === undefined || prepared === undefined) return NO_STREET_ARRIVAL;
+  const measured =
+    unprepared.world === 'realistic' &&
+    prepared.world === 'realistic' &&
+    prepared.street.length === WIDTH * HEIGHT * 4 &&
+    unprepared.street.length === prepared.street.length;
   const first = prepared.street.slice(0, 4);
   let pixelsDrawn = 0;
   for (let at = 0; at < prepared.street.length; at += 4) {
@@ -8106,21 +8435,48 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   }
   return {
     // Both halves drew the realistic world and were read back, or neither measured it.
-    measured:
-      unprepared.world === 'realistic' &&
-      prepared.world === 'realistic' &&
-      prepared.street.length === WIDTH * HEIGHT * 4 &&
-      unprepared.street.length === prepared.street.length,
+    measured,
+    firstFrames: {
+      measured,
+      parallelCompile: prepared.parallelCompile,
+      linksInPrepare: prepared.linksInPrepare,
+      failedPrograms: prepared.failedPrograms,
+      prepareMs: prepared.prepareMs,
+      preparedLinks: prepared.firstLinks,
+      preparedFrameMs: prepared.frameMs,
+      unpreparedLinks: unprepared.firstLinks,
+      unpreparedFrameMs: unprepared.frameMs,
+    },
     piecesBefore: prepared.before,
     pieces: prepared.pieces,
-    cars: prepared.cars,
+    movingCars: prepared.movingCars,
+    sideRoadTrianglesBefore: prepared.sideRoadsBefore,
+    sideRoadTriangles: prepared.sideRoads,
     preparedLinks: prepared.streetLinks,
+    preparedPrograms: prepared.streetPrograms,
     unpreparedLinks: unprepared.streetLinks,
     linksInPrepare: prepared.linksInPrepare,
     pixels: prepared.street.length / 4,
     pixelsDiffering: pixelsChanged(unprepared.street, prepared.street),
     pixelsDrawn,
     pixelsMovedOn: pixelsChanged(prepared.openCountry, prepared.street),
+    picture: pictureHash(prepared.street),
+    arrivals: clear
+      ? BELT_ARRIVALS.map((belt, step) => {
+          const now = prepared.steps[step]?.picture ?? new Uint8Array(0);
+          const last = step === 0 ? prepared.street : prepared.steps[step - 1]?.picture;
+          return {
+            belt,
+            preparedLinks: prepared.steps[step]?.links ?? Number.NaN,
+            preparedPrograms: prepared.steps[step]?.programs ?? [],
+            unpreparedLinks: unprepared.steps[step]?.links ?? Number.NaN,
+            pixelsChanged: pixelsChanged(last ?? now, now),
+            pixelsDiffering: pixelsChanged(unprepared.steps[step]?.picture ?? now, now),
+            picture: pictureHash(now),
+          };
+        })
+      : [],
+    alreadyInView,
   };
 }
 
@@ -8941,6 +9297,21 @@ const SHADING_FRAMES = 60;
 const SHADOW_MAP_LOAD_FRAMES = 30;
 
 /**
+ * How many frames each of the `?realistic` load's two frame-cost means is
+ * taken over — the realistic world's and the stylised one's beside it:
+ * **15**, a quarter of {@link SHADING_FRAMES} (#4736).
+ *
+ * ⚠️ **Fewer samples, as #2775 took, and of a figure nothing bounds.** Both
+ * means are published and never asserted (`RealisticMeasurement`
+ * §`realisticFrameMs`). At sixty frames they were the longest stretch of the
+ * nightly's longest load: 60 × (380 + 39) ms, 25 s of the 254 s it read
+ * against its 275 s on the slowest runner (run 51501798544). The fifteen
+ * drawn are the last fifteen of the sixty that were, so each view is left on
+ * the frame it was left on and nothing read after them moves.
+ */
+const REALISTIC_TIMING_FRAMES = 15;
+
+/**
  * How many times each shading is timed, so the two alternate: **4**.
  *
  * ⚠️ **Alternating matters more than the count does.** A machine that is
@@ -9007,6 +9378,28 @@ function awaitTheGpu(gl: WebGL2RenderingContext | WebGLRenderingContext | null):
 }
 
 /**
+ * Draws `frame` `times` over where nothing reads a pixel of it back — #4736,
+ * as #644 counted its trees (`realisticTreesRun` §`COUNTED`): at a sixteenth
+ * of `size`'s pixels and the same shape, and then the view is `size` again.
+ *
+ * What a view culls, ranks and hands over between levels depends on the
+ * frame's shape and on how many frames it has drawn, not on how large they
+ * were, and SwiftShader pays for every pixel: a realistic frame of this load
+ * is 380 ms on the slowest runner. For frames drawn only to settle a view, or
+ * to count what it drew.
+ */
+function drawnUnread(
+  view: { render: (frame: SceneFrame) => void; resize: (width: number, height: number) => void },
+  frame: SceneFrame,
+  times: number,
+  size: { readonly width: number; readonly height: number },
+): void {
+  view.resize(size.width / 4, size.height / 4);
+  for (let at = 0; at < times; at += 1) view.render(frame);
+  view.resize(size.width, size.height);
+}
+
+/**
  * Drives `frames` frames — a required count, so that what a caller reports and
  * what it timed cannot drift apart (#2775) — and returns the mean milliseconds each.
  *
@@ -9063,16 +9456,52 @@ export interface FoliageOrder {
 
 /**
  * Counts a frame's opaque-pass draws: the transparent pass comes after every
- * opaque draw whatever the order, so it is left out.
+ * opaque draw whatever the order, so it is left out. So is the backdrop since
+ * #4750, the sky and the hills, which is drawn after the canopy on purpose:
+ * what the canopy must follow is the opaque WORLD.
  */
 function foliageOrderOf(pieces: readonly DrawnPiece[]): FoliageOrder {
-  const opaquePass = pieces.filter((piece) => !piece.transparent);
+  const opaquePass = pieces.filter((piece) => !piece.transparent && !piece.backdrop);
   const lastOpaque = opaquePass.map((piece) => !piece.cut).lastIndexOf(true);
   return {
     cut: opaquePass.filter((piece) => piece.cut).length,
     opaque: opaquePass.filter((piece) => !piece.cut).length,
     cutBeforeOpaque: opaquePass.slice(0, Math.max(0, lastOpaque)).filter((piece) => piece.cut)
       .length,
+  };
+}
+
+/** One frame's backdrop draws, counted — #4750. @see backdropOrderOf */
+export interface BackdropOrder {
+  /**
+   * The scene's backdrop draws: the sky drawn last and the hills, so two; or
+   * the hills alone when the sky is three's own background, which is no mesh
+   * of the scene's.
+   */
+  readonly backdrops: number;
+  /** The opaque world's draws, leaves and billboards included. */
+  readonly world: number;
+  /** How many of those were made before the FIRST backdrop draw. */
+  readonly worldBeforeBackdrop: number;
+  /** The transparent pass's draws. */
+  readonly transparent: number;
+  /** How many of those were made before the LAST backdrop draw. */
+  readonly transparentBeforeBackdrop: number;
+}
+
+/** Where a frame's backdrop draws fall among the rest. */
+function backdropOrderOf(pieces: readonly DrawnPiece[]): BackdropOrder {
+  const first = pieces.findIndex((piece) => piece.backdrop);
+  const last = pieces.map((piece) => piece.backdrop).lastIndexOf(true);
+  const world = (piece: DrawnPiece): boolean => !piece.transparent && !piece.backdrop;
+  return {
+    backdrops: pieces.filter((piece) => piece.backdrop).length,
+    world: pieces.filter(world).length,
+    worldBeforeBackdrop: pieces.slice(0, Math.max(0, first)).filter(world).length,
+    transparent: pieces.filter((piece) => piece.transparent).length,
+    transparentBeforeBackdrop: pieces
+      .slice(0, Math.max(0, last))
+      .filter((piece) => piece.transparent).length,
   };
 }
 
@@ -9943,13 +10372,9 @@ export interface RealisticMeasurement {
   /** #618: what the textures were handed to the GPU as, and the RGBA8 control. @see textureProbe */
   readonly textures: TextureMeasurement;
   /**
-   * #2663: the first frames after the realistic world arrives mid-ride, drawn
-   * at once and after `prepare`. @see worldArrivalProbe
-   */
-  readonly worldArrival: RideStartMeasurement;
-  /**
    * #4709: a street's furniture and a parked car coming into view, on a view
    * drawn at once and on one prepared first. @see streetArrivalProbe
+   * ⚠️ Measured by `?realistic&town` alone since #4736, as the town is.
    */
   readonly streetArrival: StreetArrivalMeasurement;
   /**
@@ -10037,6 +10462,16 @@ export interface RealisticMeasurement {
   /** #619 lever 1: pixels that differ between the two orders' frames. Zero: the order is a cost, not a picture. */
   readonly foliageOrderChangedPixels: number;
   /**
+   * #4750: the wooded frame's backdrop draws among the rest, as the product
+   * draws them (the sky after the world, the hills after the sky), and
+   * `…Control`, the sky as three's own background (`skyDrawnLastOf(view,
+   * false)`), whose hills are the frame's first draw.
+   */
+  readonly skyOrder: BackdropOrder;
+  readonly skyOrderControl: BackdropOrder;
+  /** #4750: pixels that differ between the two orders' frames. Zero: three's own sky, drawn later. */
+  readonly skyOrderChangedPixels: number;
+  /**
    * #619 lever 2: the share of the wooded frame that changes when a rung's
    * texture bias is taken to 0 — at the realistic floor (rung 4 since #3282,
    * the second rung before), which carries one, and at the top rung, the
@@ -10053,6 +10488,16 @@ export interface RealisticMeasurement {
   readonly sceneryProbeBudget: number;
   readonly sceneryDrawnTop: number;
   readonly sceneryDrawnBudgeted: number;
+  /**
+   * #4774: the walls, hedges and fences each world drew sheared along the
+   * ground on a frame of a made-up hill (`route-fixtures-testing.ts`
+   * §`hillRoute`, at 1 250 m, where the fields' ground falls as steeply as
+   * 29 %), and how many pieces that frame holds on a slope at all — the line
+   * in `render` that hands each world's belts the frame's slopes, which jsdom
+   * cannot reach because it has no view without a GL context.
+   */
+  readonly slopedOnTheHill: number;
+  readonly slopedDrawnRealistic: number;
   /** After stepping down to the stylised ladder: which world, and how many physically based meshes remain visible. */
   readonly afterStepDownWorld: string;
   /** #629: whether the water still reflected the environment map after the step down — it must not. */
@@ -11067,6 +11512,13 @@ export interface DistanceFadeMeasurement {
   /** The grass past the worn verge, with the variation and without: the grass's tone. */
   readonly grass: FadeMeasurement;
   /**
+   * THE CONTROL for {@link grass} — #4766: the same strips on grey ground and
+   * on black, a pixel counted when it moves by more than
+   * {@link GROUND_FOLLOWS_BYTES}. Ground follows the ground's colour, pixel
+   * for pixel, and the sky past the end of the ground does not.
+   */
+  readonly grassGround: readonly FadeStation[];
+  /**
    * The worn verge on black ground, where it is all that is drawn, from where
    * the rider is against from {@link FADE_SHIFT_METRES} further up the road:
    * the verge's break-up, which is new every metre.
@@ -11076,6 +11528,12 @@ export interface DistanceFadeMeasurement {
   readonly snow: FadeMeasurement;
   /** THE CONTROL for {@link snow}: the same strips with no snow, the two photographs again. */
   readonly snowless: readonly FadeStation[];
+  /**
+   * #4766: metres in front of the camera of the far end of the road that was
+   * drawn, which is where the ground beside it ends too. No strip is read
+   * past it: there is neither road nor ground there to move.
+   */
+  readonly roadEnds: number;
 }
 
 const NO_FADE: FadeMeasurement = { metres: [0, 0], stations: [] };
@@ -11083,9 +11541,11 @@ const NO_FADE: FadeMeasurement = { metres: [0, 0], stations: [] };
 const NO_DISTANCE_FADES: DistanceFadeMeasurement = {
   tarmac: NO_FADE,
   grass: NO_FADE,
+  grassGround: [],
   verge: NO_FADE,
   snow: NO_FADE,
   snowless: [],
+  roadEnds: 0,
 };
 
 /**
@@ -11099,12 +11559,22 @@ const FADE_SHIFT_METRES = 0.6;
  * How many times the page's own frame {@link distanceFadeProbe} draws on,
  * each way: **2**, so 1 280 × 720. On the page's 640 × 360 a row of pixels
  * 165 m out is 50 m of road, and the tarmac past its fade's end was four
- * pixels (#4737's review). Here it is 38, of which a fade that never begins
- * moves 10. ⚠️ Not 3: that read 100 and moved 34, and the probe then took
+ * pixels (#4737's review). Here it is 30, of which a fade that never begins
+ * moves 10 (38 were counted until #4766, 8 of them past the end of the
+ * road). ⚠️ Not 3: that read 100 and moved 34, counted the same way before
+ * #4766, and the probe then took
  * 22.8 s of the page's load on CI's runner, where at the page's own frame
  * it took 2.3 s. The load's budget is not this probe's to spend.
  */
 const FADE_FRAME_SCALE = 2;
+
+/**
+ * #4766: how many bytes a pixel must move between grey ground and black to
+ * be counted as ground: **40**. Measured in the pinned Chromium on
+ * 2026-12-24: 86 to 111 on ground from 11 m to 403 m out, and 1 on the sky
+ * past the end of the ground, which takes that much of the ground's colour.
+ */
+const GROUND_FOLLOWS_BYTES = 40;
 
 /** Metres up the road from the rider, `count` of them from `from` every `step`. */
 const stationsAhead = (from: number, step: number, count: number): number[] =>
@@ -11123,7 +11593,15 @@ const stationsAhead = (from: number, step: number, count: number): number[] =>
  * The level road with nothing standing beside it and NO FOG (the frame's
  * world is handed with a fog density of nought), so that what a term draws
  * 200 m away reaches the screen as strongly as what it draws beside the
- * camera. Each strip is part of one row of pixels about a point on the ground,
+ * camera. ⚠️ **Nothing lying across it either — #4766.** A village's side
+ * road crosses this road 457 m along the route, 54 m to 60 m up it from the
+ * rider, both arms, 5.5 m wide. It is no ground: the photograph is not drawn
+ * on it, so with no snow three of the snow's strips (60 m, 63 m and half of
+ * 67 m, 46 pixels) did not move when the photograph was swapped, and under
+ * snow they could not have. The frames here are handed no side road, and
+ * the spec holds that the swap moves every strip of the control.
+ *
+ * Each strip is part of one row of pixels about a point on the ground,
  * on a frame {@link FADE_FRAME_SCALE} times the page's each way. Its metres
  * are the depth along the camera's line of sight of the ground at the MIDDLE
  * of that row, worked out from the camera's rig: a fragment is shaded at its
@@ -11135,7 +11613,39 @@ const stationsAhead = (from: number, step: number, count: number): number[] =>
  * So past each fade's end a point is
  * asked for every metre, each pixel is counted ONCE whatever the number of
  * points that land on it, and a strip is past the end only if its row's
- * middle is. A fade is read as the difference between frames that differ in
+ * middle is.
+ *
+ * ⚠️ **The far read stops where the drawn road does — #4766.** The corridor
+ * ends `VIEW_AHEAD_METRES` (400 m) up the road from the rider, 403.6 m in
+ * front of this camera, and the ground beside it ends there too: a hard edge
+ * that fog hides in a ride, and there is no fog here. The rows past it hold
+ * sky, which no fade moves. Until #4766 points were asked for up to 600 m,
+ * and the two rows whose middles are 445 m and 782 m out on a level road
+ * were counted as "past the end": 8 of the tarmac's 38 far pixels and 36 of
+ * the grass's 60. So points are asked for up to the view's reach, and a
+ * strip is kept only where ALL the ground of its row is nearer than the
+ * corridor's last point ({@link DistanceFadeMeasurement.roadEnds}): a point
+ * 400 m up the road rounds to the 445 m row, so stopping the points alone
+ * would not do.
+ *
+ * ⚠️ **And the grass past its fade's end is read pixel by pixel, not by
+ * strips — #4766.** Its other 24 far pixels, a strip called 311 m out, were
+ * 11 of ground and 13 of sky. The ground right of the road is level, a
+ * quarter of a metre under it, for 12 m, and then falls 6.5 cm a metre. Lower
+ * ground in a row of pixels is further ground: at the 0.78 m under the road
+ * that the strip's point stood at, the row called 311 m is 432 m out, which
+ * is past the corridor's end, where `groundUnder` finds nothing and the
+ * road's own height was taken in its place. `groundPast` walks the ground
+ * that was drawn and keeps the pixels whose middle is on it and whose
+ * nearest ground is past the fade's end: 55 of them on five rows, 300 m to
+ * 403 m out. THE CONTROL is the same pixels on grey ground and on black:
+ * ground follows the ground's colour, and every one of the 55 does.
+ *
+ * What is read past each end: the tarmac's 30 pixels (the rows 194 m, 239 m
+ * and 311 m out, both lanes), the grass's 55, the verge's 38 and the snow's
+ * 543.
+ *
+ * A fade is read as the difference between frames that differ in
  * the one thing it fades:
  *
  * - **the tarmac's tone, the grass's tone**: the surfaces' variation built
@@ -11171,6 +11681,8 @@ function distanceFadeProbe(
     ...frame,
     markers: [],
     scatter: [],
+    // #4766: the village's side road 54 m up the road is no ground.
+    sideRoads: [],
     streets: [],
     world: { ...frame.world, fogDensity: 0, groundColour },
   });
@@ -11199,6 +11711,10 @@ function distanceFadeProbe(
       ? { ...flat, y: under.y }
       : flat;
   };
+  // #4766: where the road that was drawn stops, off the corridor's own last
+  // point, and the ground beside it with it. Nothing is read past it.
+  const roadsEnd = grey.corridor.centre.at(-1);
+  const roadEnds = roadsEnd === undefined ? 0 : depthOf(roadsEnd);
   /**
    * Strips about points `aheads` metres up the road and `across` metres right
    * of its centre line, `reach` metres wide either side. `seen` is the pixels
@@ -11231,11 +11747,17 @@ function distanceFadeProbe(
       // Ground is not level away from the road, and higher ground in a row is
       // nearer ground: the strip's metres are its NEAREST, of its middle and
       // its two ends, so that "past a fade's end" is true of all of it.
-      const metres = Math.min(
+      const depths = [
         depthAt(drawn.y),
         depthAt(onGround(there, across - reach).y),
         depthAt(onGround(there, across + reach).y),
-      );
+      ];
+      const metres = Math.min(...depths);
+      // #4766: and its FURTHEST is still road or ground that was drawn, at the
+      // height of the point asked for too: past the corridor's end `onGround`
+      // finds no ground and answers with the road's height, which is nearer.
+      // A row whose middle is past that end holds sky.
+      if (Math.max(depthAt(asked.y), ...depths) >= roadEnds) return [];
       // `reach` metres either side as whole pixels, the outermost one's far
       // edge within the reach; at least the one pixel.
       const half = Math.max(
@@ -11265,10 +11787,13 @@ function distanceFadeProbe(
     view.render(scene);
     return readRegion(gl, 0, 0, canvas.width, canvas.height);
   };
+  // A pixel counts as changed when a channel of it moves by more than
+  // `moreThan` bytes: at all, unless a control says otherwise.
   const compared = (
     places: ReturnType<typeof stations>,
     one: Uint8Array,
     other: Uint8Array,
+    moreThan = 0,
   ): FadeStation[] =>
     places.map(({ metres, y, columns, inFrame }) => {
       let most = 0;
@@ -11284,7 +11809,7 @@ function distanceFadeProbe(
             );
           }
           most = Math.max(most, apart);
-          if (apart > 0) changed += 1;
+          if (apart > moreThan) changed += 1;
         }
       }
       return { metres, most, changed, pixels: columns.length, inFrame };
@@ -11294,22 +11819,73 @@ function distanceFadeProbe(
   // "past the end" the strips whose own metres are.
   const past = (fade: readonly [number, number], until: number): number[] =>
     stationsAhead(fade[1], 1, until - fade[1] + 1);
+  // #4766: as far as the view reaches up the road, and no further.
+  const upTo = VIEW_AHEAD_METRES;
+  /**
+   * #4766: the ground right of the road further than `beyond` metres from the
+   * camera, PIXEL BY PIXEL, a strip a row. The ground there is no level
+   * field: 12 m from the centre line it starts to fall, 6.5 cm a metre, and
+   * lower ground in a row of pixels is further ground. A strip about one
+   * point, laid out as if all of it were at that point's depth, was wrong at
+   * both ends: the grass's old far strip was called 311 m out and held 11
+   * pixels of ground and 13 of sky.
+   *
+   * So the ground itself is walked, every 0.3 m across from `from` to `to`
+   * and every 2 m up the road, and each point is put in the pixel it is drawn
+   * in. A pixel is kept when ground was found in its upper half, so its
+   * middle, where its fragment is shaded, is on ground that was drawn; and
+   * when the NEAREST ground found in it is past `beyond`, so all of it is.
+   * The walk starts 100 m short of `beyond`, which is more than a row of
+   * pixels holds there, so that a pixel's nearest ground is found.
+   */
+  const groundPast = (beyond: number, from: number, to: number, seen: Set<number>) => {
+    const nearest = new Map<number, number>();
+    const reached = new Set<number>();
+    for (let across = from; across <= to; across += 0.3) {
+      for (let ahead = beyond - 100; ahead < upTo; ahead += 2) {
+        const flat = onTheRoad(grey, ahead, across);
+        if (!groundUnder(grey.terrain.mesh, grey.corridor.centre, flat.x, flat.z, under)) continue;
+        const point = { ...flat, y: under.y };
+        const at = pixelFor(grey, canvas, point);
+        const column = Math.floor(at.x);
+        const row = Math.floor(at.y);
+        if (column < 0 || row < 0 || column >= canvas.width || row >= canvas.height) continue;
+        const pixel = row * canvas.width + column;
+        nearest.set(
+          pixel,
+          Math.min(nearest.get(pixel) ?? Number.POSITIVE_INFINITY, depthOf(point)),
+        );
+        if (at.y - row >= 0.5) reached.add(pixel);
+      }
+    }
+    const rows = new Map<number, { metres: number; columns: number[] }>();
+    for (const [pixel, metres] of nearest) {
+      if (metres <= beyond || !reached.has(pixel) || seen.has(pixel)) continue;
+      seen.add(pixel);
+      const y = Math.floor(pixel / canvas.width);
+      const row = rows.get(y) ?? { metres: Number.POSITIVE_INFINITY, columns: [] };
+      row.metres = Math.min(row.metres, metres);
+      row.columns.push(pixel - y * canvas.width);
+      rows.set(y, row);
+    }
+    return [...rows].map(([y, { metres, columns }]) => ({ metres, y, columns, inFrame: true }));
+  };
   // The left lane, clear of the rider, of both painted lines and of the verge.
   // Past the fade's end both lanes, and each from 0.3 m off the centre line to
   // 3.1 m: a lane is only a few pixels wide out there, and that far up the
   // road it is seen over the rider's head. The grass right of the road,
-  // past the worn verge, and a wider strip of it where it is far and a metre
-  // is a pixel or two. The worn verge beside the road's left edge.
+  // past the worn verge, and past its fade's end every pixel of it that is
+  // ground (@see groundPast). The worn verge beside the road's left edge.
   const laneSeen = new Set<number>();
   const lane = [
     ...stations(-1.7, 1, [6, 12, 20, 30, 45], laneSeen),
-    ...stations(-1.7, 1.4, past(TARMAC_TONE_FADE_METRES, 600), laneSeen),
-    ...stations(1.7, 1.4, past(TARMAC_TONE_FADE_METRES, 600), laneSeen),
+    ...stations(-1.7, 1.4, past(TARMAC_TONE_FADE_METRES, upTo), laneSeen),
+    ...stations(1.7, 1.4, past(TARMAC_TONE_FADE_METRES, upTo), laneSeen),
   ];
   const fieldSeen = new Set<number>();
   const field = [
     ...stations(10, 2.5, [6, 12, 20, 30, 45, 60, 80], fieldSeen),
-    ...stations(20, 10, past(GRASS_TONE_FADE_METRES, 600), fieldSeen),
+    ...groundPast(GRASS_TONE_FADE_METRES[1], 7.5, 60, fieldSeen),
   ];
   // The worn verge left of the road: 1.2 m off its edge and 0.3 m either side
   // near the camera, and past the fade's end both verges, 1.5 m off and 0.6 m
@@ -11365,9 +11941,11 @@ function distanceFadeProbe(
   const measured: DistanceFadeMeasurement = {
     tarmac: { metres: TARMAC_TONE_FADE_METRES, stations: compared(lane, varied, plain) },
     grass: { metres: GRASS_TONE_FADE_METRES, stations: compared(field, varied, plain) },
+    grassGround: compared(field, varied, earth, GROUND_FOLLOWS_BYTES),
     verge: { metres: VERGE_BREAKUP_FADE_METRES, stations: compared(worn, earth, earthFurther) },
     snow: { metres: SNOW_GRAIN_FADE_METRES, stations: compared(snowy, ownSnowed, otherSnowed) },
     snowless: compared(snowy, varied, otherGrass),
+    roadEnds,
   };
   view.resize(page.width, page.height);
   view.render(base);
@@ -13057,7 +13635,6 @@ const NO_REALISTIC: RealisticMeasurement = {
     stylisedFogged: 0,
   },
   textures: NO_TEXTURES,
-  worldArrival: NO_RIDE_START,
   streetArrival: NO_STREET_ARRIVAL,
   firstFrameMs: 0,
   fallbackWorld: '',
@@ -13101,11 +13678,28 @@ const NO_REALISTIC: RealisticMeasurement = {
   foliageOrder: { cut: 0, opaque: 0, cutBeforeOpaque: 0 },
   foliageOrderControl: { cut: 0, opaque: 0, cutBeforeOpaque: 0 },
   foliageOrderChangedPixels: 0,
+  skyOrder: {
+    backdrops: 0,
+    world: 0,
+    worldBeforeBackdrop: 0,
+    transparent: 0,
+    transparentBeforeBackdrop: 0,
+  },
+  skyOrderControl: {
+    backdrops: 0,
+    world: 0,
+    worldBeforeBackdrop: 0,
+    transparent: 0,
+    transparentBeforeBackdrop: 0,
+  },
+  skyOrderChangedPixels: 0,
   textureBiasReducedShare: 0,
   textureBiasTopShare: 0,
   sceneryProbeBudget: 0,
   sceneryDrawnTop: 0,
   sceneryDrawnBudgeted: 0,
+  slopedOnTheHill: 0,
+  slopedDrawnRealistic: 0,
   afterStepDownWorld: '',
   waterReflectsAfterStepDown: false,
   afterStepDownStandard: 0,
@@ -13646,6 +14240,8 @@ function tintProbe(
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
   base: SceneFrame,
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): TintMeasurement {
   const frame: SceneFrame = { ...base, markers: [] };
   const pose = frame.camera;
@@ -13699,7 +14295,8 @@ function tintProbe(
     FOLIAGE_TINT,
   );
   const settle = (scene: SceneFrame): void => {
-    for (let at = 0; at < 12; at += 1) view.render(scene);
+    drawnUnread(view, scene, 11, size);
+    view.render(scene);
   };
   settle({ ...frame, scatter: fillers });
   const bare = whole();
@@ -13852,6 +14449,8 @@ function groundBlobProbe(
   canvas: HTMLCanvasElement,
   base: SceneFrame,
   top: QualitySettings,
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): Omit<GroundBlobMeasurement, 'woodedBlobs' | 'woodedTriangles'> {
   const frame: SceneFrame = { ...base, markers: [] };
   const pose = frame.camera;
@@ -13923,7 +14522,8 @@ function groundBlobProbe(
     );
   };
   const settle = (): void => {
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    drawnUnread(view, scene, 3, size);
+    view.render(scene);
   };
   showGroundBlobsOf(view, true);
   settle();
@@ -13967,7 +14567,8 @@ function groundBlobProbe(
   settle();
   const withTrees = readRegion(gl, 0, 0, canvas.width, canvas.height);
   const bare: SceneFrame = { ...scene, scatter: [] };
-  for (let at = 0; at < 4; at += 1) view.render(bare);
+  drawnUnread(view, bare, 3, size);
+  view.render(bare);
   const withoutTrees = readRegion(gl, 0, 0, canvas.width, canvas.height);
   showGroundBlobsOf(view, true);
   settle();
@@ -14050,6 +14651,8 @@ function groundBlobProbe(
   const vergeShown = meanAround(verge, 1);
   let drawCalls = 0;
   let drawCallsHidden = 0;
+  // #4736: counted, never read back: drawn small. @see drawnUnread
+  view.resize(size.width / 4, size.height / 4);
   countingNonEmptyDrawCalls((calls) => {
     view.render(scene);
     const before = calls();
@@ -14061,11 +14664,12 @@ function groundBlobProbe(
     view.render(scene);
     drawCallsHidden = calls() - middle;
   });
+  view.resize(size.width, size.height);
   settle();
   const vergeHidden = meanAround(verge, 1);
   showGroundBlobsOf(view, true);
   view.render(scene);
-  const clip = groundBlobClip(view, gl, canvas, scene, a, right, clearOfTrees, grounded);
+  const clip = groundBlobClip(view, gl, canvas, scene, a, right, clearOfTrees, grounded, size);
 
   // The probe and the reference, last, on evened ground. 16 is past every
   // map's smallest mip, so each photograph is drawn as its mean.
@@ -14131,6 +14735,8 @@ function nearSnowProbe(
   canvas: HTMLCanvasElement,
   base: SceneFrame,
   top: QualitySettings,
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): NearSnowMeasurement {
   const frame: SceneFrame = { ...base, markers: [], scatter: [], streets: [] };
   const under = { y: 0, nx: 0, ny: 1, nz: 0 };
@@ -14160,7 +14766,8 @@ function nearSnowProbe(
     world: { ...frame.world, snow, groundColour: groundColourIn({ snow }, 0) },
   };
   const read = (scene: SceneFrame): Uint8Array => {
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    drawnUnread(view, scene, 3, size);
+    view.render(scene);
     return readRegion(gl, left, bottom, NEAR_SNOW_BLOCK.width, NEAR_SNOW_BLOCK.height);
   };
   const lying = groundGrain(read(snowed), NEAR_SNOW_BLOCK.width);
@@ -14281,6 +14888,8 @@ function groundBlobClip(
   right: { readonly x: number; readonly z: number },
   clearOfTrees: (point: { x: number; y: number; z: number }, halfWidth?: number) => boolean,
   grounded: (point: { x: number; z: number }) => { x: number; y: number; z: number },
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): GroundBlobClipMeasurement {
   const none: GroundBlobClipMeasurement = {
     measured: false,
@@ -14341,7 +14950,8 @@ function groundBlobClip(
     forcedSecond.array.set([0, 0, -1], 0);
     geometry.setAttribute('blobClipFirst', forcedFirst);
     geometry.setAttribute('blobClipSecond', forcedSecond);
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    drawnUnread(view, scene, 3, size);
+    view.render(scene);
     const read = [mean(keptAt), mean(clippedAt)];
     geometry.setAttribute('blobClipFirst', first);
     geometry.setAttribute('blobClipSecond', second);
@@ -14350,11 +14960,13 @@ function groundBlobClip(
   const [keptForced, clippedForced] = drawWith([right.x, right.z, 0]);
   const [keptControl, clippedControl] = drawWith([0, 0, -1]);
   showGroundBlobsOf(view, false);
-  for (let at = 0; at < 4; at += 1) view.render(scene);
+  drawnUnread(view, scene, 3, size);
+  view.render(scene);
   const keptHidden = mean(keptAt);
   const clippedHidden = mean(clippedAt);
   showGroundBlobsOf(view, true);
-  for (let at = 0; at < 4; at += 1) view.render(scene);
+  drawnUnread(view, scene, 3, size);
+  view.render(scene);
   const point = (
     at: { x: number; y: number; z: number; metres: number; pixels: number },
     forced: number[] | undefined,
@@ -14680,6 +15292,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
       markers: [rider, behind(rider, FADE_PROBE_BEHIND_METRES, 0)],
     };
     let counted = { alone: 0, faded: 0, whole: 0 };
+    // #4736: counted, never read back: drawn small. @see drawnUnread
+    view.resize(WIDTH / 4, HEIGHT / 4);
     countingNonEmptyDrawCalls((calls) => {
       const of = (frame: SceneFrame): number => {
         view.render(frame);
@@ -14693,6 +15307,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
       riderFadeOf(view, 'fade');
       counted = { alone: of(alone), faded, whole };
     });
+    view.resize(WIDTH, HEIGHT);
     return counted;
   })();
   phaseEnds('realistic: rider fade — #2596');
@@ -14949,7 +15564,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   let kit: ReturnType<typeof kitProbe>;
   try {
     // #621, on the same view and the level road.
-    tint = tintProbe(view, gl, canvas, riding(level, 400));
+    tint = tintProbe(view, gl, canvas, riding(level, 400), { width: WIDTH, height: HEIGHT });
     phaseEnds('realistic: seeded tints');
 
     // #1535, on the same view: a village's pavement, in ambientCG's paving.
@@ -14965,7 +15580,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     phaseEnds('realistic: people — #1541');
 
     // #2722, on the same view: the scenery cyclists, on a winding road.
-    sceneryCyclists = sceneryCyclistsProbe(view, gl, canvas);
+    sceneryCyclists = sceneryCyclistsProbe(view, gl, canvas, { width: WIDTH, height: HEIGHT });
     phaseEnds('realistic: scenery cyclists — #2722');
 
     // #1547, on the same view: the ground under a mapped town, levelled.
@@ -14985,7 +15600,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
 
   // #620, on the same view and the same road; then what a whole wooded frame
   // spends on its blobs.
-  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top);
+  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top, {
+    width: WIDTH,
+    height: HEIGHT,
+  });
   view.render(wooded);
   view.render(wooded);
   const woodedBlobs = groundBlobsOf(view);
@@ -14997,7 +15615,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   phaseEnds('realistic: ground blobs');
 
   // #4728, on the same view and the same road: the snow beside the rider.
-  const nearSnow = nearSnowProbe(view, gl, canvas, riding(level, 400), top);
+  const nearSnow = nearSnowProbe(view, gl, canvas, riding(level, 400), top, {
+    width: WIDTH,
+    height: HEIGHT,
+  });
   phaseEnds('realistic: near snow — #4728');
 
   // The same frame in the stylised world, on a view of its own: how much of the
@@ -15033,6 +15654,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
 
   // #478: the same frame at the top rung and at a rung with a budget of six.
   // Only the budget differs, so the world is not rebuilt between the two.
+  // #4736: both counted, never read back: drawn small. @see drawnUnread
+  view.resize(WIDTH / 4, HEIGHT / 4);
   view.render(wooded);
   const sceneryDrawnTop = sceneryDrawnOf(view);
   view.setQuality({
@@ -15043,6 +15666,21 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   view.render(wooded);
   const sceneryDrawnBudgeted = sceneryDrawnOf(view);
   view.setQuality(top);
+  view.resize(WIDTH, HEIGHT);
+
+  // #4774: a frame on a made-up hill, in each world's own view. Each frame
+  // is built and drawn before the next is: its slopes are lent.
+  const slopedIn = (drawn: GameView): number => {
+    const hill = riding(hillRoute(), 1_250);
+    drawn.render(hill);
+    return slopedSceneryOf(drawn);
+  };
+  const slopedDrawnRealistic = slopedIn(view);
+  const slopedOnTheHill = (() => {
+    const hill = riding(hillRoute(), 1_250);
+    const slopes = hill.scatterSlopes ?? [];
+    return hill.scatter.filter((_, at) => (slopes[at] ?? 0) !== 0).length;
+  })();
 
   // #619. ⚠️ Every comparison below reads two frames of ONE settled hand-over
   // (#617 walks a tree between levels over ten frames): the frame is rendered
@@ -15051,8 +15689,9 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   // is paid twice — once here and once after the rung change below, whose
   // budget re-ranks the trees — because this load is already the browser
   // gate's longest (#644).
+  // #4736: and at a sixteenth of the pixels, which no hand-over reads. @see drawnUnread
   const settle = (frame: SceneFrame): void => {
-    for (let at = 0; at < 11; at += 1) view.render(frame);
+    drawnUnread(view, frame, 11, { width: WIDTH, height: HEIGHT });
   };
   const drawnOnce = (): Uint8Array => {
     view.render(wooded);
@@ -15069,6 +15708,16 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const unorderedPixels = whole();
   foliageOrderedOf(view, true);
   const foliageOrderChangedPixels = pixelsChanged(orderedPixels, unorderedPixels);
+  // #4750: the sky after the world and the hills after the sky — then the
+  // control, three's own background, drawn first, which must draw the same
+  // picture. The switch is read by the next frame, which `drawOrderOf` draws.
+  const skyOrder = backdropOrderOf(drawOrderOf(view, wooded));
+  const skyLastPixels = whole();
+  skyDrawnLastOf(view, false);
+  const skyOrderControl = backdropOrderOf(drawOrderOf(view, wooded));
+  const skyFirstPixels = whole();
+  skyDrawnLastOf(view, true);
+  const skyOrderChangedPixels = pixelsChanged(skyLastPixels, skyFirstPixels);
   // #619 lever 2: a rung's frame against the same rung with its bias taken to
   // 0. Only the bias differs between the two, so no budget moves between them.
   const shareChanged = (a: Uint8Array, b: Uint8Array): number =>
@@ -15086,10 +15735,12 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const textureBiasReducedShare = shareChanged(reducedPixels, drawnOnce());
   view.setQuality(top);
 
+  // #4736: the last fifteen frames of the sixty this stretch was. @see REALISTIC_TIMING_FRAMES
+  const timedFrom = 800 + (SHADING_FRAMES - REALISTIC_TIMING_FRAMES) * SWEEP_STEP_METRES;
   const frameAt = (distance: number, build: FrameBuild): SceneFrame =>
-    riding(valleyRoute(), 800 + distance, build);
-  const realisticFrameMs = timeFrames(view, frameAt, gl, SHADING_FRAMES);
-  const stylisedFrameMs = timeFrames(plain, frameAt, plainGl, SHADING_FRAMES);
+    riding(valleyRoute(), timedFrom + distance, build);
+  const realisticFrameMs = timeFrames(view, frameAt, gl, REALISTIC_TIMING_FRAMES);
+  const stylisedFrameMs = timeFrames(plain, frameAt, plainGl, REALISTIC_TIMING_FRAMES);
   phaseEnds('realistic: budget and frame timing');
   // #475: each view's last frame was its own world's. @see waterSkyOf
   const waterSkyRealistic = waterSkyOf(view);
@@ -15162,16 +15813,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   view.destroy();
   phaseEnds('realistic: a lap race’s bots, lit — #3176');
 
-  // #2663: the world arriving mid-ride, on fresh views — the valley's wooded
-  // stretch, every frame lent as `GameView`'s are.
-  const worldArrival = await worldArrivalProbe((distance) =>
-    riding(valleyRoute(), 900 + distance, lentSceneFrame),
-  );
-  phaseEnds('realistic: the world arriving mid-ride — #2663');
-
-  // #4709: and a street's furniture and a parked car arriving, on fresh views.
-  const streetArrival = await streetArrivalProbe();
-  phaseEnds('realistic: a street arriving mid-ride — #4709');
+  // #4736: #4709's street arriving is `?realistic&town`'s, and #2663's first
+  // frames are read there on its two views. @see streetArrivalProbe
 
   console.log(
     `realistic: loaded in ${loadMs.toFixed(0)} ms; a frame ${realisticFrameMs.toFixed(1)} ms against ` +
@@ -15201,8 +15844,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     edgeSmoothing,
     waterReflectsAfterStepDown,
     textures,
-    worldArrival,
-    streetArrival,
+    streetArrival: NO_STREET_ARRIVAL,
     firstFrameMs,
     fallbackWorld,
     failedLoad: failed.loaded
@@ -15241,11 +15883,16 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     foliageOrder,
     foliageOrderControl,
     foliageOrderChangedPixels,
+    skyOrder,
+    skyOrderControl,
+    skyOrderChangedPixels,
     textureBiasReducedShare,
     textureBiasTopShare,
     sceneryProbeBudget: REALISTIC_PROBE_BUDGET,
     sceneryDrawnTop,
     sceneryDrawnBudgeted,
+    slopedOnTheHill,
+    slopedDrawnRealistic,
     afterStepDownWorld,
     afterStepDownStandard,
     bridgesWearStone,
@@ -15729,6 +16376,15 @@ async function treeLevelRun(): Promise<TreeLevelMeasurement> {
   };
 }
 
+/** #4772: a sky nothing drew, which no case passes on. @see skyBackdropProbe */
+const NO_SKY_BACKDROP: SkyBackdropReading = {
+  pixels: 0,
+  lit: 0,
+  firstFrameChanged: Number.NaN,
+  drawnLast: false,
+  withNoCube: { firstFrameBlack: 0, nextFrameChanged: Number.NaN, drawnLast: true },
+};
+
 function emptyHarness(errors: readonly string[]): NonNullable<Window['__oylGameHarness']> {
   return {
     created: false,
@@ -15742,6 +16398,7 @@ function emptyHarness(errors: readonly string[]): NonNullable<Window['__oylGameH
     markerKinds: [],
     world: NO_WORLD,
     skyPixel: NOWHERE,
+    skyBackdrop: NO_SKY_BACKDROP,
     groundPixel: NOWHERE,
     roadPixel: NOWHERE,
     roadFarPixel: NOWHERE,
@@ -15988,10 +16645,17 @@ async function realisticTownRun(): Promise<TownRun> {
   const nearFieldWall = nearFieldStreetProbe(1_200, 200, top, 'mapped building');
   const nearFieldPerson = nearFieldStreetProbe(1_200, 200, top, 'person');
   phaseEnds('near field, the street');
+  // #4709: a street's furniture and a parked car arriving, on fresh views.
+  // #4736: here with the streets, and no longer in `?realistic`, as #1947
+  // moved the town: that load had read 254 s of its 275 s, and this probe
+  // was 24 s of it. Two views of its own, so it reads the same on either page.
+  const streetArrival = await streetArrivalProbe();
+  phaseEnds('town: a street arriving mid-ride — #4709');
   return {
     realistic: {
       ...NO_REALISTIC,
       ...town,
+      streetArrival,
       measured: gl !== null,
       loaded: outcome.loaded,
       drawnWorld,
@@ -16207,6 +16871,7 @@ async function run(): Promise<void> {
   let markerKinds: readonly string[] = [];
   let world: WorldStyle = NO_WORLD;
   let skyPixel: Pixel = NOWHERE;
+  let skyBackdrop = NO_SKY_BACKDROP;
   let groundPixel: Pixel = NOWHERE;
   let roadPixel: Pixel = NOWHERE;
   let roadFarPixel: Pixel = NOWHERE;
@@ -16875,6 +17540,9 @@ async function run(): Promise<void> {
       phaseEnds('default: colours');
     }
     if (!SHADOW_MAP_LOAD) {
+      // #4772, on a canvas of its own. @see skyBackdropProbe
+      skyBackdrop = skyBackdropProbe(document.createElement('canvas'));
+      phaseEnds('default: the realistic sky’s first frame');
       // #458, on a canvas of its own. @see gradientProbe
       gradient = gradientProbe();
       phaseEnds('default: gradient');
@@ -16944,6 +17612,7 @@ async function run(): Promise<void> {
     markerKinds,
     world,
     skyPixel,
+    skyBackdrop,
     groundPixel,
     roadPixel,
     roadFarPixel,

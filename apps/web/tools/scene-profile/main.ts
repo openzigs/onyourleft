@@ -11,7 +11,7 @@
  *     pnpm run scene:profile
  *     pnpm run scene:profile -- --heading 0,20,45
  *     pnpm run scene:profile -- --heading 20 --from 2460 --to end
- *     pnpm run scene:profile -- --length 2150 --from 1610 --to end --out <directory>
+ *     pnpm run scene:profile -- --length 2200 --from 1660 --to end --out <directory>
  *
  * - The town is `footprint-fixtures-testing.ts` §`neighbourhoodFixture`,
  *   planned and lotted as a ride's corridor is, and each frame is built by
@@ -24,8 +24,10 @@
  *   the axes: profile another as well.
  * - `--to end` rides to the road's end, and `--length` puts that end where
  *   the town still stands: its streets end at 2 100 m, and a road no shorter
- *   than 2 200 m holds all of it.
- * - `--out` writes each heading's `.cpuprofile`, for a browser's profiler.
+ *   than 2 200 m holds all of it. A shorter one is a command it cannot read.
+ * - `--out` writes each ride's `.cpuprofile`, for a browser's profiler, named
+ *   by the heading that was ridden, and says where: a second ride on one
+ *   heading is `-2`, and does not replace the first.
  *
  * It measures the scene's own CPU time on this machine and no drawing: no
  * frame is drawn. Numbers from two machines, or from one that was busy, do
@@ -49,6 +51,7 @@ import { REALISTIC_LADDER, type QualitySettings } from '../../src/game/quality';
 import {
   askedOf,
   frameDistances,
+  profileFileName,
   reportLines,
   USAGE,
   type Measured,
@@ -119,12 +122,21 @@ export function rideTown(town: ReturnType<typeof townAt>, asked: ProfileAsked): 
   };
 }
 
-/** One heading's rides, profiled: one to warm up, then `asked.rides` under the profiler. */
+/**
+ * One heading's rides, profiled: one to warm up, then `asked.rides` under the profiler.
+ *
+ * ⚠️ **Never in a test's own process** — #4768. Enabling the profiler and
+ * letting the session go turns the whole isolate's coverage from exact counts
+ * to best effort, whichever session started it, and Vitest's V8 coverage is
+ * another session on the same isolate: every file that test's worker ran then
+ * read each function it had called as covered throughout. `main.test.ts` runs
+ * the command in a process of its own, and refuses a session in the worker.
+ */
 async function measure(asked: ProfileAsked, heading: number): Promise<Measured> {
+  const session = new Session();
   const town = townAt(heading, asked.length);
   const ride = rideTown(town, asked);
   let frames = ride();
-  const session = new Session();
   session.connect();
   await session.post('Profiler.enable');
   await session.post('Profiler.setSamplingInterval', { interval: 200 });
@@ -164,15 +176,18 @@ export async function main(args: readonly string[], options: ProfileOptions = {}
       'top realistic rung, Node ' +
       process.version,
   );
+  // How many of this run's rides were on each heading, for their files' names.
+  const ridden = new Map<number, number>();
   for (const heading of asked.headings) {
     const measured = await (options.measure ?? measure)(asked, heading);
     for (const line of reportLines(asked, measured)) print(line);
     if (asked.out !== undefined) {
+      const nth = (ridden.get(measured.heading) ?? 0) + 1;
+      ridden.set(measured.heading, nth);
+      const file = join(asked.out, profileFileName(measured.heading, nth));
       await mkdir(asked.out, { recursive: true });
-      await writeFile(
-        join(asked.out, `scene-heading-${String(heading)}.cpuprofile`),
-        JSON.stringify(measured.profile),
-      );
+      await writeFile(file, JSON.stringify(measured.profile));
+      print(`profile written to ${file}`);
     }
   }
   return 0;

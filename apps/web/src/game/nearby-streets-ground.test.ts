@@ -666,6 +666,74 @@ describe('a side street follows the ground in place — #4349', () => {
     expect(positions[2 * 3 + 1] as number).toBeCloseTo((under[3] as number) + lift, 4);
   });
 
+  it('carries it from the one listed after it where two are as near in plan — #4740', () => {
+    const real = streetsOf(frameAt(600)).find((road) => road.laid !== undefined);
+    if (real === undefined) throw new Error('no laid street');
+    // On the carriageway 650 m along the way back, where nothing is drawn, and
+    // the same step either way from it to the ground beside the road: 50 m
+    // back and 30 m left, 50 m on and 30 m right. Quarter metres, which a
+    // vertex keeps exactly, so the two are as near to the bit.
+    const quarter = (value: number): number => Math.round(value * 4) / 4;
+    const [cx, cz] = besideWayBack(650, 0).map(quarter) as [number, number];
+    const [tx, tz] = besideWayBack(700, 30);
+    const [dx, dz] = [quarter(tx - cx), quarter(tz - cz)];
+    const positions = Float32Array.from([cx - dx, 0, cz - dz, cx, 0, cz, cx + dx, 0, cz + dz]);
+    const lift = NEARBY_STREET_LIFT_METRES;
+    const road: SideRoad = {
+      ...real,
+      mesh: { ...real.mesh, positions, indices: Uint32Array.from([0, 1, 2]) },
+      laid: { lifts: new Float32Array(3).fill(lift), ground: new Float64Array(3).fill(Number.NaN) },
+    };
+    const ground = groundAbout(600);
+    const under = groundUnder(road, ground);
+    // The control: ground under the two ends and not the middle, far enough
+    // apart that which was carried is plain.
+    expect(Number.isNaN(under[1])).toBe(true);
+    expect(Number.isNaN(under[0])).toBe(false);
+    expect(Number.isNaN(under[2])).toBe(false);
+    expect(Math.abs((under[2] as number) - (under[0] as number))).toBeGreaterThan(1);
+    layOnDrawnGround([road], ground);
+    expect(positions[1 * 3 + 1] as number).toBeCloseTo((under[2] as number) + lift, 4);
+  });
+
+  it.each([
+    // Listed before it: 10 m to its side. Listed after: 40 m on down the road, 8 m out.
+    ['the one before it', [650, 10], [690, 8], 0],
+    // Listed before it: abreast of it, 40 m out. Listed after: 10 m on, 8 m out.
+    ['the one after it', [652, 40], [660, 8], 2],
+  ] as const)(
+    'carries it from the nearer in plan, along the road and across it both: %s — #4740',
+    (_name, before, after, nearer) => {
+      const real = streetsOf(frameAt(600)).find((road) => road.laid !== undefined);
+      if (real === undefined) throw new Error('no laid street');
+      const points = [
+        besideWayBack(before[0], before[1]),
+        besideWayBack(650, 0),
+        besideWayBack(after[0], after[1]),
+      ];
+      const positions = Float32Array.from(points.flatMap(([x, z]) => [x, 0, z]));
+      const lift = NEARBY_STREET_LIFT_METRES;
+      const road: SideRoad = {
+        ...real,
+        mesh: { ...real.mesh, positions, indices: Uint32Array.from([0, 1, 2]) },
+        laid: {
+          lifts: new Float32Array(3).fill(lift),
+          ground: new Float64Array(3).fill(Number.NaN),
+        },
+      };
+      const ground = groundAbout(600);
+      const under = groundUnder(road, ground);
+      // The control: none under the one on the carriageway, and the other
+      // two's far enough apart that which was carried is plain.
+      expect(Number.isNaN(under[1])).toBe(true);
+      expect(Number.isNaN(under[0])).toBe(false);
+      expect(Number.isNaN(under[2])).toBe(false);
+      expect(Math.abs((under[2] as number) - (under[0] as number))).toBeGreaterThan(0.5);
+      layOnDrawnGround([road], ground);
+      expect(positions[1 * 3 + 1] as number).toBeCloseTo((under[nearer] as number) + lift, 4);
+    },
+  );
+
   it('leaves an overpass’s street and anything else not laid as it was built', () => {
     const bridge: StreetFeature = {
       kind: 'minor_road',

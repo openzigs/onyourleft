@@ -1586,6 +1586,11 @@ function beginWaitingRound(waiting: { current: (() => void) | undefined }): void
   begin?.();
 }
 
+/** Whether a rung draws the ground cover beside the road, and so whether a frame plans it (#4642). */
+function drawsGroundCover(rung: QualitySettings): boolean {
+  return rung.world === 'realistic' && rung.scenery.groundCover;
+}
+
 /** Whether a rung draws the cars driving on the road: it draws people, and the parked cars (#4554). */
 function drawsMovingCars(rung: QualitySettings): boolean {
   return rung.world === 'realistic' && rung.people > 0 && rung.scenery.parkedCars;
@@ -3093,6 +3098,11 @@ function GameScreen({
   const roundCarsDrawnRef = useRef<boolean>(
     drawsMovingCars(qualitySettings(INITIAL_QUALITY.level)),
   );
+  /**
+   * #4642: whether the rung draws the ground cover beside the road, held the
+   * way {@link scatterItemsRef} is: off, no frame plans a piece nobody sees.
+   */
+  const groundCoverRef = useRef<boolean>(drawsGroundCover(qualitySettings(INITIAL_QUALITY.level)));
   /**
    * The rung's frame cap — #476 — held the way {@link scatterItemsRef} is, for
    * the same reason: the loop does not re-run on a rung change.
@@ -5460,28 +5470,85 @@ function GameScreen({
             const build = { stopped: false };
             viewBuildRef.current = build;
             const viewTimed = loadPart('view');
-            void renderer
-              .createInParts(canvas, rung(), () => build.stopped)
-              .then((view) => {
-                viewTimed();
-                if (viewBuildRef.current === build) viewBuildRef.current = undefined;
-                if (view === undefined) return;
-                if (build.stopped || viewRef.current !== undefined) {
-                  view.destroy();
-                  return;
-                }
-                // *Start in the simple world*, pressed while it was built:
-                // the rung the ride is on now, as a view built now would be.
-                if (!qualityRef.current.realistic) view.setQuality(rung());
+            /**
+             * Destroys a view that failed. One that cannot be destroyed
+             * either stops nothing that comes after it: the next view is
+             * still built and the wait still ended (#4736).
+             */
+            const letGo = (view: RendererView, context?: 'kept'): void => {
+              try {
+                view.destroy(context);
+              } catch {
+                // Nothing more can be done with it.
+              }
+            };
+            /**
+             * The view in one go, as every view was until #4709, where it
+             * could not be built in parts or taken: the ride is not left
+             * without one. #4736: and it is the **simple world's**, said
+             * with the sentence a world that did not load is said with. A
+             * realistic view built again would most likely fail again, and
+             * the failed one has been let go with its canvas's context kept
+             * for this one (`port.ts` §`destroy`), so this one draws. Where
+             * it fails as well the ride is not left on its loading screen
+             * either: it starts as a ride with no renderer does, on its HUD.
+             */
+            const inOneGo = (): void => {
+              if (build.stopped || viewRef.current !== undefined) return;
+              if (qualityRef.current.realistic) {
+                // The rung `create` is asked for; `begin` does the rest of
+                // the step down when the wait ends as `simple`.
+                qualityRef.current = STYLISED_START;
+                const text = realisticWorldNotice({ loaded: false, offline: false, detail: '' });
+                if (text !== undefined) setWorldNotice({ text, from: 0 });
+              }
+              let view: RendererView | undefined;
+              try {
+                view = renderer.create(canvas, rung());
                 take(view);
-              })
-              .catch(() => {
-                // Built in parts it failed: in one go, as every view was
-                // until #4709, so the ride is not left without a world.
-                if (viewBuildRef.current === build) viewBuildRef.current = undefined;
-                if (build.stopped || viewRef.current !== undefined) return;
-                take(renderer.create(canvas, rung()));
-              });
+              } catch {
+                if (view !== undefined && viewRef.current === view) viewRef.current = undefined;
+                if (view !== undefined) letGo(view);
+              } finally {
+                worldHeldRef.current?.end({ kind: 'simple' });
+              }
+            };
+            void renderer
+              // #4736: `rung` is asked between parts, so the belts of a world
+              // the rider has left for the simple one are built no further.
+              .createInParts(canvas, rung(), () => build.stopped, rung)
+              .then(
+                (view) => {
+                  viewTimed();
+                  if (viewBuildRef.current === build) viewBuildRef.current = undefined;
+                  if (view === undefined) return;
+                  if (build.stopped || viewRef.current !== undefined) {
+                    view.destroy();
+                    return;
+                  }
+                  try {
+                    // *Start in the simple world*, pressed while it was built:
+                    // the rung the ride is on now, as a view built now would
+                    // be. A renderer that was asked `rung` has done it.
+                    if (!qualityRef.current.realistic) view.setQuality(rung());
+                    take(view);
+                  } catch {
+                    // #4736: whole, and it could not be put on its rung or
+                    // dressed. Destroyed before another is built on its
+                    // canvas, and never left as the ride's.
+                    // Its context is kept for that one.
+                    if (viewRef.current === view) viewRef.current = undefined;
+                    letGo(view, 'kept');
+                    inOneGo();
+                  }
+                },
+                () => {
+                  // Built in parts it failed, and the renderer has destroyed
+                  // what it built (`port.ts` §`createInParts`).
+                  if (viewBuildRef.current === build) viewBuildRef.current = undefined;
+                  inOneGo();
+                },
+              );
             return;
           }
           take(renderer.create(canvas, rung()));
@@ -6814,6 +6881,9 @@ function GameScreen({
           structureItems: structureItemsRef.current,
           // #1541: the people the rung draws — none but on the realistic top rung.
           people: peopleRef.current,
+          // #4642: the tufts, flowers, leaves and stones beside the road, on a
+          // rung that draws them. Scenery only.
+          groundCover: groundCoverRef.current,
           // #2969: and on both verges of a built-in level's round, which maps
           // no footway and builds no village street.
           vergeWalkers: deliveryRef.current?.onLevel === true,
@@ -7415,6 +7485,7 @@ function GameScreen({
     structureItemsRef.current = settings.structureItems;
     peopleRef.current = settings.people;
     roundCarsDrawnRef.current = drawsMovingCars(settings);
+    groundCoverRef.current = drawsGroundCover(settings);
     // #476: the loop reads this on its next animation frame.
     frameCapRef.current = settings.frameCap;
     viewRef.current?.setQuality(settings);

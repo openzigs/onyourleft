@@ -16,10 +16,21 @@
  *
  * ⚠️ **A FRESH `three-renderer` a case** (`vi.resetModules`): the world and
  * the load in flight are module state.
+ *
+ * ⚠️ **The renderer is imported once here, at the file's own import, and not
+ * first inside a case** — #4761. A case's fresh copy is a dynamic import, and
+ * the first one of a run has the renderer and everything it imports
+ * transformed: about 4.4 s on a development machine, which is what the first
+ * case waited for, 4.9 s of its 5 s with the load itself a few milliseconds
+ * (the second case, 65 ms, is the measure of that). So the first case went
+ * over its stop on a loaded machine, and whenever the load's steps each took
+ * a task of their own. Imported here, that work is the file's and no case's:
+ * a fresh copy is then evaluated again and nothing is transformed twice.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import './three-renderer';
 import type * as Renderer from './three-renderer';
 
 /** A fresh copy of the renderer module, holding no realistic world. */

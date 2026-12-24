@@ -133,6 +133,18 @@ interface GameHarnessResult {
     };
   };
   readonly skyPixel: Pixel;
+  /** #4772. @see three-renderer.ts §`skyBackdropProbe` */
+  readonly skyBackdrop: {
+    readonly pixels: number;
+    readonly lit: number;
+    readonly firstFrameChanged: number;
+    readonly drawnLast: boolean;
+    readonly withNoCube: {
+      readonly firstFrameBlack: number;
+      readonly nextFrameChanged: number;
+      readonly drawnLast: boolean;
+    };
+  };
   readonly groundPixel: Pixel;
   readonly roadPixel: Pixel;
   readonly roadFarPixel: Pixel;
@@ -232,6 +244,9 @@ interface GameHarnessResult {
     readonly withMs: number;
     readonly withoutMs: number;
     readonly pavement: RealisticMeasurement['pavement'];
+    /** #4774: the pieces a frame of a made-up hill holds on a slope, and the stylised view's drawn sheared. */
+    readonly slopedOnTheHill: number;
+    readonly slopedDrawn: number;
   };
   readonly water: {
     readonly crossings: number;
@@ -911,6 +926,37 @@ async function harness(
  * street. Those and the near field are `?realistic&town` now
  * (§`TOWN_LOAD_BUDGET_MS`, `game-harness.ts` §`realisticTownRun`), and this
  * load took 169 s on the 7763 after it (41158480746), 61 % of this budget.
+ *
+ * ⚠️ **#4736: by December 24 the load had read 254 s on the 7763** (run
+ * 51501798544, 92 % of this budget), and #4723's fades had since added about
+ * 7 s there. The answer was #644's and #1947's again, and the budget did not
+ * move. Three things, each stated where it is done: the two published frame
+ * means are taken over fifteen frames, not sixty (`game-harness.ts`
+ * §`REALISTIC_TIMING_FRAMES`); the frames a probe draws only to settle a
+ * view, or to count what it placed, are drawn at a sixteenth of the pixels
+ * (§`drawnUnread`: the scenery cyclists, the budget phase's settles, the
+ * seeded tints, the ground blobs); and #4709's street arriving is
+ * `?realistic&town`'s. On the 7763 the load then read **180 s and 184 s**
+ * (runs 51525032978 and 51528033979): the budget phase 36.4 s to 10.9 s, the
+ * cyclists 20.8 s to 6.6 s, the tints 7.5 s to 2.1 s, the ground blobs
+ * 11.4 s to 6.7 s, and no phase left alone moved by more than a second.
+ * 275 s is 1.53 and 1.49 times those, the second a second outside the
+ * margin, so thirty more frames nobody reads were drawn small after them:
+ * the ground blobs' clip and their counted calls, the near snow's settles,
+ * the rider fade's counted calls and the budget phase's two counted frames.
+ * Every figure the page reports but its timings was the same before and
+ * after each of these, leaf for leaf, on the pinned Chromium. ⚠️ No run drew
+ * the 7763 with those thirty frames small: about 181 s there is an estimate.
+ *
+ * ⚠️ **And #2663's probe went, the largest phase left** (23.2 s and 23.9 s
+ * on the 7763 in the runs above; `game-harness.ts` §`streetArrivalProbe`
+ * says what it drew and why no ride does that since #4362). Its case reads
+ * the first frames of two views `?realistic&town` already builds, and five
+ * faults that turned the old case red were each seen to turn that case or
+ * #547's required one red (#4736's pull request lists them). By the
+ * arithmetic that leaves this load near 157 s on the 7763, 1.75 times
+ * under this budget. ⚠️ That is 181 less 24, not a reading: the pull
+ * request says which runner its nightly drew.
  */
 const REALISTIC_LOAD_BUDGET_MS = 275_000;
 
@@ -978,6 +1024,14 @@ const TOWN_QUERY = '?realistic&town';
  * was 23.7 s, because a new page compiles and uploads what `realisticProbe`'s
  * earlier phases had. 225 s is 1.49 times 151, the margin every budget in
  * this file keeps.
+ *
+ * ⚠️ **#4736 gave it #4709's street arriving** (`game-harness.ts`
+ * §`streetArrivalProbe`: two views of its own, 23.3 s on the 7763), which
+ * `?realistic` had no room left for. This load had read 108 s there (run
+ * 51501798544) and read 126 s and 131 s with it (runs 51525032978 and
+ * 51528033979): 225 s is 1.72 times the slower. #2663's case reads the same
+ * two views' first frames since, sixteen frames more of 320 by 180 and no
+ * view more.
  */
 const TOWN_LOAD_BUDGET_MS = 225_000;
 
@@ -1983,6 +2037,12 @@ test.describe('a village and its fields — #460', () => {
     expect(settlement.drawCalls - settlement.drawCallsBare).toBeLessThan(settlement.structures);
     // Published, never bounded — validation 0002 Part X is the phone.
     expect(settlement.withMs).toBeGreaterThan(0);
+    // #4774: a wall, hedge or fence on a hillside is drawn sheared along its
+    // ground, through the view's own `render`. The control: the frame holds
+    // pieces on a slope, and no more are sheared than it holds.
+    expect(settlement.slopedOnTheHill).toBeGreaterThan(10);
+    expect(settlement.slopedDrawn).toBeGreaterThan(5);
+    expect(settlement.slopedDrawn).toBeLessThanOrEqual(settlement.slopedOnTheHill);
   });
 
   test('lays a kerbed pavement through a village, in one call, and none in open country — #1535', async ({
@@ -2622,6 +2682,9 @@ test.describe('the world is lit, and can stop being — #286', () => {
     // And `prepare` is where they went — not somewhere nobody measured.
     expect(start.linksInPrepare).toBeGreaterThanOrEqual(start.unpreparedLinks);
     expect(start.preparedLinks).toBe(0);
+    // And every one of them linked — #4750: a program prepared for something
+    // hidden is never drawn with, and three reports a failed one only then.
+    expect(start.failedPrograms).toEqual([]);
     expect(start.preparedFrameMs).toHaveLength(start.unpreparedFrameMs.length);
     // And the first frame's COST went, not only its links: the prepared first
     // frame keeps under half the control's first-frame excess. Measured on this
@@ -3872,6 +3935,52 @@ test.describe('the default world compiles its shaders and fetches none of the re
   });
 });
 
+/**
+ * The realistic sky's cube, before every merge — #4772.
+ *
+ * The realistic sky is a mesh of the view's own, and the cube it samples is
+ * read off three's internal record of its material (`three-renderer.ts`
+ * §`SkyBackdrop`). A three that no longer leaves it there draws that sky
+ * black. §"#4750" below would see it, in a whole realistic frame, but it is
+ * nightly, and a nightly case cannot stop the merge that upgrades three.
+ *
+ * So the product's backdrop draws a photograph of eight colours here, on a
+ * canvas of its own on the plain load every describe above already pays for,
+ * with no realistic file fetched. It is held to three's own background, which
+ * asks three for the same cube by three's own road.
+ *
+ * ⚠️ **The FIRST frame is the claim.** Since #4772 the backdrop hands the sky
+ * back to three once it finds no cube, so every frame after the first is
+ * right on a three that broke the contract, and proves nothing.
+ */
+test.describe('the realistic sky is drawn with three’s cube, or by three — #4772', () => {
+  paysForTheLoad('', PLAIN_LOAD_BUDGET_MS);
+
+  test('draws its first frame as three’s own background does, pixel for pixel', async ({
+    harnessRun,
+  }) => {
+    const { skyBackdrop: sky } = await harness(harnessRun);
+    // Non-vacuity: a frame was read, and three's own background lit all of it.
+    expect(sky.pixels).toBe(16 * 8);
+    expect(sky.lit).toBe(sky.pixels);
+    // THE CLAIM: three's cube reached the mesh's program on the frame it was first drawn in.
+    expect(sky.firstFrameChanged).toBe(0);
+    // And the mesh is still what draws the sky, so #4750's saving is kept.
+    expect(sky.drawnLast).toBe(true);
+  });
+
+  test('control: with no cube in three’s record it is black for one frame, and three’s own background after', async ({
+    harnessRun,
+  }) => {
+    const { skyBackdrop: sky } = await harness(harnessRun);
+    // The defect, made: the whole first frame is black, which the case above would refuse.
+    expect(sky.withNoCube.firstFrameBlack).toBe(sky.pixels);
+    // The fallback: the next frame is three's own background, drawn by three.
+    expect(sky.withNoCube.nextFrameChanged).toBe(0);
+    expect(sky.withNoCube.drawnLast).toBe(false);
+  });
+});
+
 test.describe(
   'scenery the camera passes is not cut by the near plane — #545',
   { tag: NIGHTLY },
@@ -4039,15 +4148,24 @@ const SHADE_REBAKE_TOLERANCE = 2;
 
 /**
  * #4723: the fewest pixels to read past a fade's end before "not one of them
- * moved" says anything about the fade: **19**. DISTINCT pixels: the probe
+ * moved" says anything about the fade: **15**. DISTINCT pixels: the probe
  * counts each pixel of the drawing buffer once, however many of its points
  * land on it (#4737's review: the first version asked for a point every 5 m
  * where a row of pixels is 50 m of road, and its 19 for the tarmac were 4).
- * The fewest any of the four reads is 38, the tarmac's and the verge's: a
- * lane is a few pixels wide out there. Half of that, so that a change to the frame that
- * halves what is read is seen here and not as a check gone quiet.
+ *
+ * ⚠️ **And pixels of road or ground that was DRAWN — #4766.** It was 19, half
+ * of a fewest of 38, while the far read ran past the end of the road: 8 of
+ * the tarmac's 38 were sky, and of the grass's 60 all but 11, so the grass's
+ * check would have stayed green with not one pixel of its fade read. The
+ * probe now stops at the corridor's end (`game-harness.ts`
+ * §`distanceFadeProbe`): the tarmac's test holds that it did, and the
+ * grass's that every pixel it counts follows the ground's colour. The fewest
+ * any of the four then reads is the tarmac's 30 (the verge reads 38, the
+ * grass 55 and the snow 543): a lane is a few pixels wide out there. Half of
+ * that, so that a change to the frame that halves what is read is seen here
+ * and not as a check gone quiet.
  */
-const FADE_FAR_PIXELS = 19;
+const FADE_FAR_PIXELS = 15;
 
 /**
  * #4723: how near the camera the snow's grain is read as "still there", in
@@ -4070,6 +4188,9 @@ const fadeRead = (fade: FadeMeasurement, nearerThan: number = fade.metres[0]) =>
     strips: stations.length,
     pixels: stations.reduce((sum, each) => sum + each.pixels, 0),
     changed: stations.reduce((sum, each) => sum + each.changed, 0),
+    // #4766: how many strips nothing moved in, and the metres of the furthest.
+    still: stations.filter((each) => each.changed === 0).length,
+    furthest: Math.max(0, ...stations.map((each) => each.metres)),
   });
   return {
     inFrame: fade.stations.length > 0 && fade.stations.every((each) => each.inFrame),
@@ -4207,30 +4328,41 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
   });
 
   /**
-   * **No stall when the realistic world arrives mid-ride — #2663.** The
+   * **No stall in the first frames of a realistic ride — #2663.** The
    * tablet logged one frame of 1.5–3 s around a lap race's start, whose
-   * countdown is when a realistic ride's set lands. `game-harness.ts`
-   * §`worldArrivalProbe` hands two fresh stylised views the realistic rung,
-   * as `GameView` does on arrival, and draws the next frames: at once — the
-   * control, as before #2663, which must build programs inside them and pay
-   * for it in its first frame — and after `prepare`, as `GameView` does now,
-   * which must build none and keep under half the control's first-frame
-   * excess (`ride-start.ts` §`prepareTookTheStall`, #547's rule).
+   * countdown was when a realistic ride's set landed. `game-harness.ts`
+   * §`streetArrivalProbe` draws the first frames of two fresh realistic
+   * views: at once — the control, as before #2663, which must build programs
+   * inside them and pay for it in its first frame — and after `prepare`, as
+   * `GameView` does, which must build none and keep under half the control's
+   * first-frame excess (`ride-start.ts` §`prepareTookTheStall`, #547's rule).
+   *
+   * ⚠️ **Read off `?realistic&town` since #4736, on the street arrival's two
+   * views, and a reviewer who remembers `worldArrivalProbe` is reading the
+   * old file.** That probe drew two stylised views and then handed them the
+   * realistic rung, as a ride was handed it mid-ride until #4362; it was the
+   * largest phase left on `?realistic` (§`REALISTIC_LOAD_BUDGET_MS`). The
+   * views here are built holding the world, as a ride's is now. Each of five
+   * faults that turned the old case red turns this one, or #547's required
+   * one, red: #4736's pull request lists them.
    *
    * ⚠️ That `GameView` takes the prepared order is
    * `realistic-arrival-wiring.test.tsx`'s, required; this is what the order
    * buys, on SwiftShader, which is not the tablet.
    */
-  test('builds no GPU program in the first frames after the realistic world arrives mid-ride — #2663', async ({
+  test('builds no GPU program in the first frames of a realistic ride — #2663', async ({
     harnessRun,
   }, testInfo) => {
-    const { worldArrival: arrival } = await realistic(harnessRun);
+    const arrival = (await realisticTown(harnessRun)).streetArrival.firstFrames;
     expect(arrival.measured).toBe(true);
-    // The control reproduces the stall's cause: the swap's first frames build programs.
+    // The control reproduces the stall's cause: the ride's first frames build programs.
     expect(arrival.unpreparedLinks).toBeGreaterThan(0);
     // And `prepare` is where they went.
     expect(arrival.linksInPrepare).toBeGreaterThanOrEqual(arrival.unpreparedLinks);
     expect(arrival.preparedLinks).toBe(0);
+    // Of the realistic view's programs, none failed to link — #4750. The
+    // stylised world's are #547's, required.
+    expect(arrival.failedPrograms).toEqual([]);
     expect(arrival.preparedFrameMs).toHaveLength(arrival.unpreparedFrameMs.length);
     const preparedExcess = firstFrameExcess(arrival.preparedFrameMs);
     const controlExcess = firstFrameExcess(arrival.unpreparedFrameMs);
@@ -4249,10 +4381,10 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       `${Math.max(...arrival.preparedFrameMs).toFixed(1)} ms, ms ${list(arrival.preparedFrameMs)}; ` +
       `first-frame excess ${preparedExcess.toFixed(1)} ms against the control's ${controlExcess.toFixed(1)} ms`;
     testInfo.annotations.push({
-      type: 'the realistic world arriving mid-ride',
+      type: 'a realistic ride’s first frames',
       description: measured,
     });
-    console.log(`the realistic world arriving mid-ride — ${measured}`);
+    console.log(`a realistic ride’s first frames — ${measured}`);
   });
 
   /**
@@ -4262,15 +4394,24 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
    * another on the first parked car: 20 ms a frame alone and 195 to 282 ms
    * with the graphics process busy. `game-harness.ts` §`streetArrivalProbe`
    * rides two fresh realistic views through open country and then draws one
-   * frame beside a village with a car at its kerb: at once — the control,
+   * frame beside a village with a car on its road: at once — the control,
    * which must build programs inside that frame — and after `prepare`, which
    * must build none: the programs `prepare` built for the furniture's empty
-   * meshes and the parked cars' are the ones their pieces are drawn with.
+   * meshes and the cars' are the ones their pieces are drawn with.
+   *
+   * #4721: that car is a MOVING one, the ride's first, and no frame before
+   * it carried a parked cars' view: the cars' belt was then built on that
+   * frame, and its program with it. And the village's crossroads is the side
+   * roads' belt's first piece, in the same frame.
+   *
+   * ⚠️ **Read off `?realistic&town` since #4736**, with the case after it:
+   * the probe builds two views of its own and reads the same on either page,
+   * and `?realistic` had no room left for it (§`REALISTIC_LOAD_BUDGET_MS`).
    */
-  test('builds no GPU program in the frame a street’s furniture and a parked car come into view — #4709', async ({
+  test('builds no GPU program in the frame a street’s furniture, its side road and the ride’s first car, a moving one, come into view — #4709, #4721', async ({
     harnessRun,
   }, testInfo) => {
-    const { streetArrival: arrival } = await realistic(harnessRun);
+    const { streetArrival: arrival } = await realisticTown(harnessRun);
     expect(arrival.measured).toBe(true);
     // The fixture: nothing of a street before its frame, and in it furniture
     // on both surfaces' meshes and a parked car.
@@ -4281,17 +4422,92 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       (arrival.pieces.bin ?? 0);
     expect(painted).toBeGreaterThan(0);
     expect(arrival.pieces.bench ?? 0).toBeGreaterThan(0);
-    expect(arrival.cars).toBe(1);
+    expect(arrival.movingCars).toBe(1);
+    // #4721: and the side roads' first piece, the village's crossroads.
+    expect(arrival.sideRoadTrianglesBefore).toBe(0);
+    expect(arrival.sideRoadTriangles).toBeGreaterThan(0);
     // The control reproduces the cause: the street's frame builds programs.
     expect(arrival.unpreparedLinks).toBeGreaterThan(0);
     // And `prepare` had built every one of them.
+    expect(arrival.preparedPrograms).toEqual([]);
     expect(arrival.preparedLinks).toBe(0);
     const measured =
-      `pieces ${JSON.stringify(arrival.pieces)} and ${String(arrival.cars)} parked car in the ` +
-      `street's frame, ${String(arrival.piecesBefore)} before it; drawn at once it linked ` +
-      `${String(arrival.unpreparedLinks)} programs, prepared first ${String(arrival.preparedLinks)}`;
+      `pieces ${JSON.stringify(arrival.pieces)}, ${String(arrival.sideRoadTriangles)} side road ` +
+      `triangles and ${String(arrival.movingCars)} moving car in the street's frame, ` +
+      `${String(arrival.piecesBefore)} pieces before it; drawn at once it linked ` +
+      `${String(arrival.unpreparedLinks)} programs, prepared first ${String(arrival.preparedLinks)}; ` +
+      `picture ${String(arrival.picture)}`;
     testInfo.annotations.push({ type: 'a street arriving mid-ride', description: measured });
     console.log(`a street arriving mid-ride — ${measured}`);
+  });
+
+  /**
+   * **And none when a belt's first piece comes into view — #4721.** #4709
+   * left four belts unprobed whose empty mesh carried no attribute. The same
+   * two views, after the street's frame, draw a frame each for the first
+   * parked car, an overpass's embankment, a mapped footway, a piece of
+   * course dressing and, since #4642, the ground cover beside the road
+   * (`game-harness.ts` §`BELT_ARRIVALS`). On `main` the first
+   * footway linked a program inside its frame; the embankment and the
+   * dressing linked none, and they are held here so that neither starts to.
+   *
+   * #4779: and two frames more, for the two belts the view built on the
+   * frame of their first piece: a headstone, which is the park dressing's,
+   * and a traffic light. Each linked one program inside its frame, on both
+   * views. Both belts are now in the scene from the first realistic frame,
+   * so `prepare` builds their programs and the ride builds none.
+   *
+   * Read off `?realistic&town` with the case before it — #4736.
+   */
+  test('builds no GPU program in the frame each belt’s first piece comes into view — #4721', async ({
+    harnessRun,
+  }, testInfo) => {
+    const { streetArrival: arrival } = await realisticTown(harnessRun);
+    expect(arrival.measured).toBe(true);
+    const measured = arrival.arrivals
+      .map(
+        (each) =>
+          `${each.belt}: prepared ${String(each.preparedLinks)}, at once ${String(each.unpreparedLinks)}, ` +
+          `${String(each.pixelsChanged)} pixels changed, ${String(each.pixelsDiffering)} differ, ` +
+          `picture ${String(each.picture)}`,
+      )
+      .join('; ');
+    testInfo.annotations.push({ type: 'each belt’s first piece', description: measured });
+    console.log(`each belt’s first piece — ${measured}`);
+    // #4779: the fixture first, by name. A belt whose piece the street's frame
+    // already carries is not brought in by the probe, and no arrival is read.
+    expect(
+      arrival.alreadyInView,
+      'belts the street’s frame already carries a piece of, so the probe’s piece is not their first',
+    ).toEqual([]);
+    // Every belt the probe brings in, in its order.
+    expect(arrival.arrivals.map((each) => each.belt)).toEqual([
+      'a parked car',
+      'an embankment',
+      'a footway',
+      'course dressing',
+      'a park piece',
+      'a traffic light',
+      'ground cover',
+    ]);
+    for (const each of arrival.arrivals) {
+      // The piece is in the picture, or its frame built nothing because it drew nothing.
+      expect(each.pixelsChanged, each.belt).toBeGreaterThan(0);
+      expect(each.preparedPrograms, each.belt).toEqual([]);
+      expect(each.preparedLinks, each.belt).toBe(0);
+      // And the view built and prepared a part a task draws it as the one built in one go does.
+      expect(each.pixelsDiffering, each.belt).toBe(0);
+    }
+    // The count sees a belt's program: the footways' material is its own, and
+    // the view drawn at once builds it inside the first footway's frame.
+    // #4779: and the park dressing's and the traffic lights', each its own.
+    for (const own of ['a footway', 'a park piece', 'a traffic light']) {
+      const drawnAtOnce = arrival.arrivals.find((each) => each.belt === own);
+      expect(drawnAtOnce?.unpreparedLinks, own).toBeGreaterThan(0);
+    }
+    // #4642: and the ground cover's, whose cards wear a material of their own.
+    const cover = arrival.arrivals.find((each) => each.belt === 'ground cover');
+    expect(cover?.unpreparedLinks).toBeGreaterThan(0);
   });
 
   /**
@@ -4307,7 +4523,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
   test('draws the same picture with a view built and prepared a part a task as with one built in one go — #4709', async ({
     harnessRun,
   }, testInfo) => {
-    const { streetArrival: arrival } = await realistic(harnessRun);
+    const { streetArrival: arrival } = await realisticTown(harnessRun);
     expect(arrival.measured).toBe(true);
     // Non-vacuity: the programs were built in `prepare`, the picture is one,
     // and the same comparison sees a picture that is another.
@@ -4348,6 +4564,12 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(measured.sceneryDrawnTop).toBeGreaterThan(measured.sceneryProbeBudget);
     expect(measured.sceneryDrawnBudgeted).toBeGreaterThan(0);
     expect(measured.sceneryDrawnBudgeted).toBeLessThanOrEqual(measured.sceneryProbeBudget);
+    // #4774: a wall, hedge or fence on a hillside is drawn sheared along its
+    // ground in the realistic world too, through the view's own `render`
+    // (the stylised world's is the required run's: `settlement.slopedDrawn`).
+    expect(measured.slopedOnTheHill).toBeGreaterThan(10);
+    expect(measured.slopedDrawnRealistic).toBeGreaterThan(5);
+    expect(measured.slopedDrawnRealistic).toBeLessThanOrEqual(measured.slopedOnTheHill);
     // #475: the water on a realistic rung reflects the realistic sky — a
     // different colour at the brightness the stylised water was tuned to.
     const luminance = (rgb: readonly number[]): number =>
@@ -5488,9 +5710,12 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(snow.inFrame).toBe(true);
     // THE CONTROLS. Another photograph is another picture: under the snow
     // beside the camera, and with no snow at every distance. So the swap
-    // works, and the far strips are of ground that a photograph is drawn on.
+    // works, and the far strips are of ground that a photograph is drawn on:
+    // EVERY one of them, #4766. A village's side road lay across three (60 m,
+    // 63 m and 67 m), and the swap moved nothing in two and half of the third.
     expect(snow.near.changed).toBeGreaterThan(0);
     expect(snowless.far.changed).toBeGreaterThan(0);
+    expect(snowless.far.still).toBe(0);
     // Past the fade's end the snow is drawn from the photograph's mean over
     // itself, which is 1 whatever the photograph: not one byte moves. A fade
     // that never begins leaves the grain there, and this is red.
@@ -5507,9 +5732,12 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(tarmac.inFrame).toBe(true);
     // THE CONTROL: nearer than the fade begins the tone moves the carriageway.
     expect(tarmac.near.changed).toBeGreaterThan(0);
+    // #4766: every strip past the fade's end is of road that was drawn. Two
+    // rows past the corridor's end were read until then, 8 pixels of sky.
+    expect(tarmac.far.furthest).toBeLessThan(fades.roadEnds);
     // Past its end the tone is not run, so the road is the road without it to
     // the byte. A fade that never begins tones the road there, 10 pixels of
-    // the 38 measured, each by one level, and this is red.
+    // the 30 measured, each by one level, and this is red.
     expect(tarmac.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
     expect(tarmac.far.changed).toBe(0);
   });
@@ -5519,13 +5747,21 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
   }) => {
     const { distanceFades: fades } = await realistic(harnessRun);
     const grass = fadeRead(fades.grass);
-    console.log(fadeLine('grass', fades.grass.stations, grass));
+    const ground = fadeRead({ metres: fades.grass.metres, stations: fades.grassGround });
+    console.log(
+      `${fadeLine('grass', fades.grass.stations, grass)}\n` +
+        fadeLine('grass, grey ground against black', fades.grassGround, ground),
+    );
     expect(grass.inFrame).toBe(true);
     // THE CONTROL: nearer than the fade begins the tone moves the grass.
     expect(grass.near.changed).toBeGreaterThan(0);
+    // #4766, THE CONTROL past the end: every pixel counted there is ground
+    // that was drawn. Each follows the ground's colour, and sky does not: of
+    // the 60 read until then 49 were sky, and they met the floor below.
+    expect(ground.far.changed).toBe(grass.far.pixels);
     // Past its end the tone is not run, so the grass is the grass without it
-    // to the byte. A fade that never begins tones the grass there, 7 pixels
-    // of the 60 measured, and this is red.
+    // to the byte. A fade that never begins tones the grass there, 49 pixels
+    // of the 55 measured, and this is red.
     expect(grass.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
     expect(grass.far.changed).toBe(0);
   });
@@ -5837,6 +6073,39 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // And the order is a cost, never a picture: the depth test keeps the
     // nearest fragment whichever arrives first.
     expect(measured.foliageOrderChangedPixels).toBe(0);
+  });
+
+  test('draws the sky after the world and the hills after the sky, and the frame is the same picture — #4750', async ({
+    harnessRun,
+  }) => {
+    const measured = await realistic(harnessRun);
+    const { skyOrder: last, skyOrderControl: control } = measured;
+    // Non-vacuity: the wooded frame has an opaque world to draw the sky after,
+    // and a transparent pass that must still follow it.
+    expect(last.world).toBeGreaterThan(0);
+    expect(last.transparent).toBeGreaterThan(0);
+    // The sky and the hills, after every opaque draw and every leaf…
+    expect(last.backdrops).toBe(2);
+    expect(last.worldBeforeBackdrop).toBe(last.world);
+    // …and before everything transparent, which is blended over them.
+    expect(last.transparentBeforeBackdrop).toBe(0);
+    // THE CONTROL: the sky as three's own background, which is no mesh of the
+    // scene's, so the hills are the one backdrop draw, and the frame's first.
+    expect(control.backdrops).toBe(1);
+    expect(control.worldBeforeBackdrop).toBe(0);
+    expect(control.world).toBe(last.world);
+    expect(control.transparent).toBe(last.transparent);
+    // And the order is a cost, never a picture: it is three's own program and
+    // three's own cube, at the far plane. A sky that reached no cube (three's
+    // internal contract, `SkyBackdrop`) would be black here, and a sky that
+    // covered the hills would differ along the whole horizon.
+    expect(measured.skyOrderChangedPixels).toBe(0);
+    console.log(
+      `#4750: the sky and the hills after ${String(last.worldBeforeBackdrop)} of ` +
+        `${String(last.world)} opaque draws and before ${String(last.transparent)} transparent; ` +
+        `unasked, the hills before all ${String(control.world)}; ` +
+        `${String(measured.skyOrderChangedPixels)} pixels differ`,
+    );
   });
 
   test('samples the photographs one mip coarser on the realistic floor only — #619 lever 2', async ({

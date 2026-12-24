@@ -98,7 +98,7 @@ bash scripts/check-pr-text.test.sh
 # No box and no network. CI's `vps` shard runs both suites and shellchecks
 # the scripts. How to run the two scripts for real: docs/self-hosting/vps.md.
 bash apps/instance/deploy/vps/bootstrap.test.sh
-bash apps/instance/deploy/vps/check.test.sh   # every case; CI runs --part host, backup and outside side by side
+bash apps/instance/deploy/vps/check.test.sh   # every case; CI runs --part host, stack, cap, backup and outside side by side
 
 # The hosted box's alerting (#3732): the PAM login push, the daily check,
 # host-metrics.sh and alerting.sh, with a fake `curl` that records what would
@@ -486,10 +486,10 @@ pnpm run build
 # them in a real headless Chromium through Playwright. ⚠️ **Two builds and two
 # preview servers since #408**: an offline claim about the PRODUCT cannot be
 # measured against the harness, so `playwright.config.ts` serves `dist` on 4320
-# beside `browser/dist` on 4319, and since #1648 `demo/dist` on 4321. ⚠️ FIVE CI jobs since #2376 — the shards
-# `browser-1` to `browser-5`, which the job named `Repository rules` waits for
-# (§4c §"Five browser shards — #2376") — and each runs its own spec files of
-# this command, as `test:browser:shard-1` to `-5` below; this is the whole. ⚠️ Two Playwright PROJECTS
+# beside `browser/dist` on 4319, and since #1648 `demo/dist` on 4321. ⚠️ SIX CI jobs since #4797 (five since #2376) — the shards
+# `browser-1` to `browser-6`, which the job named `Repository rules` waits for
+# (§4c §"Six browser shards — #4797") — and each runs its own spec files of
+# this command, as `test:browser:shard-1` to `-6` below; this is the whole. ⚠️ Two Playwright PROJECTS
 # since #651 — `chromium`, and `game` LAST — in one run and one browser; §4c
 # says why the game spec is last and why it is not split further. ⚠️ Since
 # #1128 they are TWO runs in this one command: `chromium` on three workers,
@@ -549,17 +549,20 @@ pnpm run test:browser:nightly:shard-3
 pnpm run test:browser:nightly:shard-4
 pnpm run test:browser:nightly:shard-5
 
-# The browser gate as CI runs it, in five parts (#2376, §4c §"Five browser
-# shards"): each builds both pages and runs the `chromium` project over the
-# spec files it names, on the whole gate's workers and stop; the third runs
-# the `game` project after its part. Together they are `test:browser`, every
-# spec in exactly one, which `nightly-split.test.ts` holds: a NEW spec file
-# goes into one of these lists in the same pull request, or that test is red.
+# The browser gate as CI runs it, in six parts (#4797, §4c §"Six browser
+# shards"; five since #2376): each builds both pages and runs the `chromium`
+# project over the spec files it names, on the whole gate's workers and stop;
+# the third runs the `game` project after its part. Together they are
+# `test:browser`, every spec in exactly one, which `nightly-split.test.ts`
+# holds: a NEW spec file goes into one of these lists in the same pull request
+# (§4c says which), or that test is red. Each run ends with the share of its
+# stop it used, and warns from 80 % (`browser/near-stop-reporter.ts`, #4797).
 pnpm run test:browser:shard-1
 pnpm run test:browser:shard-2
 pnpm run test:browser:shard-3
 pnpm run test:browser:shard-4
 pnpm run test:browser:shard-5
+pnpm run test:browser:shard-6
 
 # The same gate with its HOSTED block turned on (#63). Renders the same harness
 # page against a real PMTiles archive over the internet and prints #63's eighth

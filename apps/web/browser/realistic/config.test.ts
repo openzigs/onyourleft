@@ -126,6 +126,22 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(() => parseConfig('?route=out-and-back&town=mixed')).toThrow(/route and town/);
   });
 
+  it('rides a turnaround at one point as sharp as asked, and refuses a turn of no hand or no road — #4703', () => {
+    expect(parseConfig('?route=reversal').route).toBe('reversal');
+    expect(parseConfig('?route=reversal').turn).toBeUndefined();
+    expect(parseConfig('?route=reversal&turn=163').turn).toBe(163);
+    expect(parseConfig('?route=reversal&turn=-163').turn).toBe(-163);
+    expect(configQuery(parseConfig('?route=reversal&turn=163&at=966'))).toBe(
+      '?at=966&route=reversal&turn=163',
+    );
+    for (const turn of ['', '180', '-180', '89', '172.5', 'left', '0163', '-0163']) {
+      expect(() => parseConfig(`?route=reversal&turn=${turn}`), turn).toThrow(/turn is whole/);
+    }
+    expect(() => parseConfig('?turn=163')).toThrow(/ask for both/);
+    expect(() => parseConfig('?route=out-and-back&turn=163')).toThrow(/ask for both/);
+    expect(() => parseConfig('?route=reversal&town=mixed')).toThrow(/route and town/);
+  });
+
   it('rides through the mixed town only when asked, and refuses any other — #1581', () => {
     expect(parseConfig('').town).toBeUndefined();
     expect(parseConfig('?town=mixed').town).toBe('mixed');
@@ -276,6 +292,22 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(parseConfig('').leversOff).toEqual([]);
     expect(() => parseConfig('?levers=-texture')).toThrow(/levers is a comma-separated list/);
     expect(() => parseConfig('?levers=texture-bias')).toThrow(/levers is a comma-separated list/);
+  });
+
+  it('draws the sky last, as the product does, unless #4750’s lever draws it first, and hands that to the page', () => {
+    expect(LEVERS).toContain('sky-last');
+    expect(parseConfig('').leversOff).not.toContain('sky-last');
+    expect(parseConfig('?levers=-sky-last,-foliage-order').leversOff).toEqual([
+      'foliage-order',
+      'sky-last',
+    ]);
+    // Read as text: the harness is a page entry that cannot be imported.
+    // Deleting the call, or losing its `!`, leaves the parse green.
+    const harness = readFileSync(
+      fileURLToPath(new URL('../realistic-harness.ts', import.meta.url)),
+      'utf8',
+    );
+    expect(harness).toContain("skyDrawnLastOf(view, !config.leversOff.includes('sky-last'));");
   });
 
   it('builds the mapped windows’ reveals, as the product does, unless #1659’s lever takes them out', () => {

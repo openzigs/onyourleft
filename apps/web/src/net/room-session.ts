@@ -164,8 +164,13 @@
  *   whichever of the two the rider made last.
  * - An acknowledgement says the strength REACHED the room, not that the
  *   room took it: the room takes at most eight in a second (this client
- *   says at most two) and none on a seat it holds for a rejoin. A frame
- *   names no strength, so the next welcome is what puts that right.
+ *   says at most two) and none on a seat it holds for a rejoin. Since
+ *   #4716 the room keeps the newest one past the eight and takes it when
+ *   that second has passed, or at the seat's next welcome if that comes
+ *   first, so a room on that code ends on the last figure it was sent. A
+ *   frame names no strength, so for one a room did not take — on a seat
+ *   it held, or past the eight in a room from before #4716 — the next
+ *   welcome is what puts that right.
  */
 
 import { draftAtStrength, fieldDraftFactors } from '@onyourleft/physics';

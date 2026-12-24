@@ -55,10 +55,12 @@ import {
   sampledCornerRoute,
   steadyClimb,
 } from './route-fixtures-testing';
+import { clearanceOf, runOver } from './boundary-runs-testing';
+import { footedOver } from './house-footing-testing';
 import { cameraRig, horizontalSpread, projectToFrame } from './camera';
-import { scatterSeed } from './scatter';
+import { scatterSeed, type StructureKind } from './scatter';
 import { sceneFrame } from './scene';
-import { groundedFootprintOf } from './settlements';
+import { BOUNDARY_FOOT_METRES, BOUNDARY_KINDS, groundedFootprintOf } from './settlements';
 import { atStartLine } from './simulation';
 import { ROAD_COLUMNS, corridorOrigin, roadCorridor, type RoadCorridor } from './terrain';
 import { waterways } from './waterways';
@@ -727,6 +729,7 @@ describe('the scenery stands on the ground — #458', () => {
     // is the triangles. Before #458 every item stood at the road's height, so
     // on a hillside it floated or was buried by metres.
     let stood = 0;
+    let modelled = 0;
     let worst = 0;
     const cases: readonly (readonly [RouteProfile, number])[] = [
       [rollingRoute(), SMOOTH_STANDING_TOLERANCE_METRES],
@@ -742,19 +745,51 @@ describe('the scenery stands on the ground — #458', () => {
           origin,
           state: { ...start, ride: { ...start.ride, distance: metres(at) } },
         });
-        for (const each of frame.scatter) {
+        for (const [index, each] of frame.scatter.entries()) {
           const ground = meshHeightAt(frame.terrain.mesh, each.x, each.z);
           if (ground === undefined) continue;
           // #2761: a building drawn as its kind is lowered onto the lowest ground
           // under its corners, by at most its foundation, so it may stand below
           // the ground at its middle by that, and never above it.
           const footprint = groundedFootprintOf(each);
+          if (footprint?.cut !== undefined) {
+            // #4775: a house model's level floor is no more than its deeper cut
+            // under the ground at its point, and no more than its footing above it.
+            expect(ground - each.y, `${each.kind} at ${String(at)}`).toBeLessThan(
+              (footprint.cutBehind ?? footprint.cut) + tolerance,
+            );
+            expect(each.y - ground, `${each.kind} at ${String(at)}`).toBeLessThan(
+              footprint.depth + tolerance,
+            );
+            modelled += 1;
+            continue;
+          }
           if (footprint !== undefined) {
             expect(each.y - ground, `${each.kind} at ${String(at)}`).toBeLessThan(tolerance);
             expect(ground - each.y, `${each.kind} at ${String(at)}`).toBeLessThan(
               footprint.depth + tolerance,
             );
             stood += 1;
+            continue;
+          }
+          // #4740, #4774: a wall, hedge or fence stands at the middle of the
+          // line between the ground under its two ends, which is above or
+          // below the ground at its middle wherever that is not one slope
+          // (`boundary-ends.test.ts`, `boundary-runs-testing.ts`).
+          if (BOUNDARY_KINDS.has(each.kind as StructureKind)) {
+            const under = (x: number, z: number): number =>
+              meshHeightAt(frame.terrain.mesh, x, z) ?? Number.NaN;
+            expect(
+              Math.abs(each.y - (runOver(under, each)?.y as number)),
+              `${each.kind} at ${String(at)}`,
+            ).toBeLessThan(tolerance);
+            // And of the ground alone, with nothing of that rule: no part of
+            // its line in the air, and its middle not buried.
+            const clear = clearanceOf(under, each, frame.scatterSlopes?.[index] as number);
+            expect(
+              Math.max(clear.ends, clear.between, clear.buried),
+              `${each.kind} at ${String(at)}`,
+            ).toBeLessThan(tolerance + BOUNDARY_FOOT_METRES * each.scale);
             continue;
           }
           expect(Math.abs(each.y - ground), `${each.kind} at ${String(at)}`).toBeLessThan(
@@ -768,6 +803,7 @@ describe('the scenery stands on the ground — #458', () => {
       }
     }
     expect(stood).toBeGreaterThan(500);
+    expect(modelled).toBeGreaterThan(40);
     expect(worst).toBeGreaterThan(0);
   });
 });
@@ -1004,12 +1040,37 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
       for (let at = bend - 200; at <= bend + 200; at += 13) {
         const frame = sceneAt(profile, at);
         const ground = frame.terrain.mesh;
-        for (const each of frame.scatter) {
+        for (const [index, each] of frame.scatter.entries()) {
           const hits = heightsOver(ground, each.x, each.z, -1e-6);
           // #2099: nothing stands over no ground at all.
           expect(hits.length, `${each.kind} at ${String(at)}`).toBeGreaterThan(0);
           const top = Math.max(...hits.map((hit) => hit.height));
-          expect(Math.abs(each.y - top), `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(0.3);
+          // #4740, #4774: a wall, hedge or fence stands at the middle of the
+          // line between the ground under its two ends (`boundary-ends.test.ts`).
+          const under = (x: number, z: number): number => topHeightAt(ground, x, z) ?? Number.NaN;
+          const long = BOUNDARY_KINDS.has(each.kind as StructureKind);
+          const stands = long ? (runOver(under, each)?.y ?? top) : top;
+          if (long) {
+            // And of the ground alone, with nothing of that rule: neither end
+            // in the air, and its middle not buried.
+            const clear = clearanceOf(under, each, frame.scatterSlopes?.[index] as number);
+            expect(clear.ends, `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(
+              0.3 + BOUNDARY_FOOT_METRES * each.scale,
+            );
+            expect(clear.buried, `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(2);
+          }
+          // #4775: a house model stands on its level floor instead (`house-footing.test.ts`).
+          const outline = groundedFootprintOf(each);
+          if (outline?.cut !== undefined) {
+            const floor = footedOver(under, each, { ...outline, cut: outline.cut })?.floor ?? top;
+            expect(Math.abs(each.y - floor), `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(
+              0.3,
+            );
+            continue;
+          }
+          expect(Math.abs(each.y - stands), `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(
+            0.3,
+          );
           items += 1;
           const alongs = hits.map(
             (hit) => (frame.corridor.centre[hit.row] as { along: number }).along,

@@ -15,7 +15,7 @@ It has the same authority as the root file. Where the text below says "this file
 ⚠️ **Since [#1285](https://github.com/openzigs/onyourleft/issues/1285) `Repository rules` is
 shards side by side — `checks`, `lint` (since #3019, §"Three Vitest shards — #3019"), the Vitest suite in four parts, `tests-1` to `tests-4` (§"Four Vitest
 shards — #3548"; three since #3019, two since #2154, one `tests` shard until then), and, since [#1362](https://github.com/openzigs/onyourleft/issues/1362),
-the browser gate in five parts, `browser-1` to `browser-5` (§"Five browser shards — #2376"; three since #1720) — and one
+the browser gate in six parts, `browser-1` to `browser-6` (§"Six browser shards — #4797"; five since #2376, three since #1720) — and one
 more job that carries the required name and fails unless every shard succeeded.** A reviewer who remembers one job of
 twenty-odd minutes is reading the old file, and so is every "in this same job", "the job's stop"
 and "a second job could not block a merge" in the dated sections below: each was true when it was
@@ -994,7 +994,13 @@ against it:
   made-up street grid and lists each function's own time, `--to end` rides to the road's end, and
   its first line says which way the road ran. A road due north is the cheapest there is for a box
   square to the axes: #4709's row scan measured 0.26 ms a frame on it, 0.87 ms turned 20° and
-  1.44 ms at 45°.
+  1.44 ms at 45°. Since #4768 a share is of the profile without the profiler's own calls and idle
+  time, so two rides' shares compare; a function is one line, by its script, line and column; and
+  `--length` takes no road under 2 200 m, the shortest that holds the town.
+  Since #4768 too, a ground's four tables are made once a build and not once a reading
+  (§`groundTables`, `landform-tables.test.ts`): a frame reads its one ground four to eight times,
+  and making them again was 27 to 37 µs a frame. They are kept only while the mesh's `lease` is
+  the last build's, so ⚠️ **a copy of a ground that is to be written drops the lease**.
 - **Parsing a file that cannot match.** The two walks read a file's imports only if its text holds
   one of the names, or a backslash that could spell one.
 
@@ -2331,6 +2337,22 @@ them reading `?realistic` is reading the old file.** They had grown the `?realis
 `?realistic` publishes the town's fields as their `NO_*` defaults, so a case pointed at the wrong load
 goes red. As #644's did, the new load asserts the realistic world loaded and drew (`loaded`,
 `drawnWorld`, in the describe's `measuredBy`), which the shared load had asserted for them.
+⚠️ **Since [#4736](https://github.com/openzigs/onyourleft/issues/4736) #4709's two street-arrival
+cases read `?realistic&town` too**, and the `?realistic` load draws at a sixteenth of the pixels the
+frames a probe only settles a view on or counts (`game-harness.ts` §`drawnUnread`) and takes its two
+published frame means over fifteen frames (§`REALISTIC_TIMING_FRAMES`). It had read 254 s of its
+275 s on the AMD EPYC 7763 and read 180 s and 184 s after; the town's load read 108 s and then
+126 s and 131 s of its 225 s. Neither budget moved (`game.browser.spec.ts` §`REALISTIC_LOAD_BUDGET_MS`). Before adding a
+probe to either load, ask whether a pixel of each frame it draws is read back.
+⚠️ **And #2663's `worldArrivalProbe` is gone from `?realistic`** (23 s to 24 s of it on the 7763):
+its case reads the first frames of the two views `streetArrivalProbe` already builds on
+`?realistic&town`, built holding the world as a ride's view is since #4362. What went with it is
+stated there: no browser case draws a view that drew the stylised world first and was then handed
+the realistic rung.
+⚠️ **`open-world.browser.spec.ts` §"#4736" is REQUIRED and loads the realistic world's files**
+(`open-world.html?world=realistic&build=parts` and `&build=dress`): the real `GameView` on the real
+renderer with the build of a held ride's view made to fail, and the stage's pixels read back. It
+builds no realistic view whole and draws the simple world, 2.4 s and 3.4 s a case on a Mac.
 ⚠️ **Since [#651](https://github.com/openzigs/onyourleft/issues/651) every load has a budget of
 its own, every describe pays for the load it reads, the game spec runs LAST, and the whole gate
 has a `globalTimeout`** — a reviewer who remembers the plain page and `?shadow-map` loaded inside a
@@ -3224,7 +3246,7 @@ within five minutes of its stop**, find the slow step in that run's log; do not 
 #### The full tests run in the merge queue — #4676
 
 ⚠️ **Since [#4676](https://github.com/openzigs/onyourleft/issues/4676) no pull request runs `tests-1`
-to `tests-4` or `browser-1` to `browser-5`, whatever it changes**, and a reviewer who remembers them on
+to `tests-4` or `browser-1` to `browser-6` (`-5` until #4797), whatever it changes**, and a reviewer who remembers them on
 a pull request is reading the old file. The owner's decision of 2026-12-22: every pull request ran
 nearly all of `rules.yml` twice, on itself and again in the queue, and the wait for runners had become
 the main delay.
@@ -3232,7 +3254,7 @@ the main delay.
 | | Pull request | Merge queue | Push to `main` (until #4676: everything, again) | Nightly (`nightly.yml`) |
 |---|---|---|---|---|
 | `checks`, `lint`, `bare-clone`, `vps`, `changes` | yes | yes | only when the queue did not pass the commit | no |
-| `tests-1` to `-4`, `browser-1` to `-5` | **no** (until #4676: when the change could affect them, #3767) | yes, every change | only when the queue did not pass the commit | the same Vitest files again under coverage, and the `@nightly` browser checks |
+| `tests-1` to `-4`, `browser-1` to `-6` | **no** (until #4676: when the change could affect them, #3767) | yes, every change | only when the queue did not pass the commit | the same Vitest files again under coverage, and the `@nightly` browser checks |
 | `ios` | when the filter asks for it (§"The iOS shard — #1756") | the same | only when the queue did not pass the commit, and by the filter | always |
 | The box's git package, saved for every branch | no | no | yes (`after-merge.yml`) | no |
 | The nightly's own jobs | when it, or what only it tests, changed (until #4676: many shared files too) | no | no | yes |
@@ -3260,9 +3282,10 @@ and the first run is `after-merge.yml`'s, on `main`. Do not switch it off to lan
 What is missed there is found in the queue: the pull request leaves it, the entries behind it are
 tested again without it, and `main` never sees it.
 
-- **How it is written.** The nine jobs have `if: github.event_name != 'pull_request'` and `needs`
+- **How it is written.** The nine jobs (ten since #4797, which added `browser-6`) have
+  `if: github.event_name != 'pull_request'` and `needs`
   nothing, so no other job's failure can skip them in the queue. The aggregating job's `SKIP_ALLOWED`
-  names the nine, one by one, only when the event is `pull_request` and `changes` succeeded. Under
+  names them, one by one, only when the event is `pull_request` and `changes` succeeded. Under
   `merge_group` and `push` that half is empty, so a skipped test shard fails the required check there;
   a failed or cancelled one fails it on every event; and a skipped `checks`, `lint`, `bare-clone`, `vps`
   or `changes` fails it everywhere.
@@ -3501,7 +3524,9 @@ shard red on the one case that reads this table, before it had its `bare-clone` 
 (`the table has a "bare-clone" column`); every other case passed and each duration is the whole
 job's. Columns as in §"Three browser shards — #1720". **This is the table `nightly-split.test.ts`
 reads**: a row added here moves every bound, a cell that is not a whole number fails the test, and a
-shard with no column fails it too.
+shard with no column fails it too. ⚠️ Since #4797 the browser parts are read from a table of their
+own, in §"Six browser shards — #4797", as `ios` is from its own: the `browser-*` columns and `Gate
+starts` here are the record of the five lists that section replaced.
 
 <!-- shard-measurements:start -->
 | Run | Wall | `checks` on | checks | `lint` on | lint | `bare-clone` on | bare-clone | `vps` on | vps | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `tests-4` on | tests-4 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
@@ -3517,7 +3542,8 @@ shard with no column fails it too.
   checklist suite was 250 to 397 s of it every time: it is the column to watch. #3863 divides
   that suite in three (`--part`) and adds two suites of its own, all `vps` entries;
   `nightly-split.test.ts` fails a suite of `apps/instance/deploy/vps/` that runs anywhere else,
-  and requires the checklist suite as exactly its three parts. Its `host` part keeps nearly all of today's inside cases, which took 416 of the
+  and requires the checklist suite as exactly its parts (three then; five, read from the suite, since
+  #4786: §"The VPS shard's time — #4786"). Its `host` part keeps nearly all of today's inside cases, which took 416 of the
   suite's 448 s on run 47748193988, so dividing it does not by itself shorten this column.
 - **`bare-clone` took 241 to 282 s**, check-repo-rules' fixture suite 230 to 272 s of it.
 - **Two more runners per required run**: fourteen shard jobs with `ios`, and `rules`, each Linux job
@@ -3529,7 +3555,118 @@ shard with no column fails it too.
   table (§"The iOS shard — #1756") and the bound on `Wall` is 900 s.
 
 ⚠️ **When a row of this table brings `vps` or `bare-clone` within five minutes of its stop**, divide
-its long suite or move an entry to the other no-install shard. Not a longer stop.
+its long suite or move an entry to the other no-install shard. Not a longer stop. **Since #4786 the
+`vps` column here is history**: the bounds read `vps` from the table of its own in §"The VPS shard's
+time — #4786", because this one still said 404 s on the day the job took 713.
+
+#### The VPS shard's time — #4786
+
+⚠️ **On 2026-12-24 `vps` was stopped at its twelve minutes with every suite green**, in the merge
+queue, under a pull request that touched none of them: run
+[51553177935](https://github.com/openzigs/onyourleft/actions/runs/51553177935), on the EPYC 7763. The
+job had taken 528 to 660 s in the four runs before, so any slower machine did it again. **No stop
+moved, no case was dropped and no script that runs on the box changed**
+([#4786](https://github.com/openzigs/onyourleft/issues/4786)): the suites start fewer processes, and
+the long one runs as three.
+
+**Where the time went**, from `run-concurrently.sh`'s summary of the stopped run (whole seconds from a
+command's start to its output closing, eleven commands on two cores of two threads):
+
+| Entry | s | Cases |
+|---|--:|--:|
+| `vps checklist tests` (`check.test.sh --part host`) | 713 | 172 |
+| `vps deploy tests` | 370 | 267 |
+| `vps bootstrap tests` | 358 | 147 |
+| `vps runbooks tests` | 358 | 103 |
+| `vps checklist outside tests` | 317 | 144 |
+| `vps checklist backup tests` | 241 | 65 |
+| shellcheck, restore drill, release, alerting, off-box backup | 54 to 72 each | 350 |
+
+- **The step is as long as its longest entry, and that was one bash process running 172 cases in
+  turn.** It was still at 3.2 s a case for its last 344 s, when every other suite had finished and it
+  had the machine to itself: more CPUs would not have shortened it.
+- **None of the suites waits for anything.** Each of the six longest was run alone, and its CPU time
+  was its wall time or more, all but a tenth of the deploy suite's. The waits the scripts do have were already as short as a suite can set them:
+  `deploy.sh`'s wait for `/ready` at 2 s (one probe, one sleep), `bootstrap.sh`'s proof wait at 0, and
+  `check.sh`'s TLS bound at 1 s in the one case that is about it. Nothing was shortened in a script.
+- **The time is processes.** Every case runs the real script against fakes on `PATH`. One run of
+  `check.sh`'s lines before the backup's starts about 1 500 processes, the fakes about a hundred times,
+  and each of those was a `bash`, a `basename` and a `cat`. On top of that the checklist suite built
+  its all-good fixture again for every case, some 400 processes more, a `put` a file. `deploy.sh` is
+  run about 380 times and `bootstrap.sh` 76 by their suites; `runbooks.test.sh` runs its derivation 54
+  times, each over all of `apps/instance/src`, which is `awk` and not processes, and is as it was.
+
+**What changed**, in the suites alone:
+
+1. **`check.test.sh` builds each all-good fixture once** and gives every later case a copy
+   (`fresh`): the builder's files as they were before any case touched them, copied without `-p` so
+   each file is as new as the builder would have made it. Processes started by one part run alone in
+   a Linux container, by the kernel's fork counter, on `main` and with this and the next change:
+   `host` 344 874 to 246 802, `backup` 43 059 to 12 562, `outside` 108 386 to 74 456.
+2. **The fakes of `check.test.sh` and `bootstrap.test.sh` read their own name by expansion**
+   (`${0##*/}`), not a `basename` process.
+3. **`--part host` is three parts**: `host` (the host's own lines, 66 cases), `stack` (the compose
+   stack's and alerting's, 76) and `cap` (the connection cap's, 32). Five entries, where there were
+   three; a part starts from what the one before it leaves in the shell, so the whole suite and the
+   five parts run each case alike. `nightly-split.test.ts` reads the parts from the suite's own
+   `if part <name>; then` lines, so a part added there and run by no job is a red case.
+
+**1 248 cases before, 1 252 after**, by `passed` line of the stopped run and of this change's first
+run: every case of the stopped run is in the new one by name, with four new ones (two for each
+fixture: a copy is the builder's files byte for byte, and what a case does to its copy reaches no
+later case). Two names differ, and that is a defect the copy uncovered: the three cases
+`outside: /<path> answers something else than 404` had all tested `/setup` since they were written,
+because the fixture builder's own loop used the same variable and ran again inside theirs. They now
+test `/metrics`, `/admin` and `/setup`, and the builder's variable is its own.
+
+**Measured** on this change's pull request
+([#4794](https://github.com/openzigs/onyourleft/pull/4794)): the `VPS shell suites` job of run
+[51570532926](https://github.com/openzigs/onyourleft/actions/runs/51570532926), attempts 1 to 5, each
+the job's `started_at` to `completed_at`, on the machine the attempt drew; none was left out and none
+was run again for a better one. **This is the table `nightly-split.test.ts` reads for `vps`**, as it
+reads the shared one for the other shards: a cell that is not a whole number fails it, and so do
+fewer than five rows.
+
+<!-- vps-measurements:start -->
+| Run | `vps` on | vps | Longest entry | Its s |
+|---|---|--:|---|--:|
+| [51570532926](https://github.com/openzigs/onyourleft/actions/runs/51570532926) attempt 1 | Xeon 6975P-C | 220 | `vps deploy tests` | 201 |
+| attempt 2 | Xeon Platinum 8370C | 305 | `vps deploy tests` | 292 |
+| attempt 3 | Xeon Platinum 8573C | 261 | `vps deploy tests` | 247 |
+| attempt 4 | EPYC 9V74 | 308 | `vps deploy tests` | 290 |
+| attempt 5 | EPYC 9V74 | 308 | `vps deploy tests` | 296 |
+<!-- vps-measurements:end -->
+
+- **`vps` took 220 to 308 s, 412 s inside its 720 s stop at the slowest**, against 528 to 713 s and
+  stopped. The longest entry is now the deploy suite's every time, a
+  suite this change did not touch, and the others end close behind it: on attempt 1 the seven long
+  entries ended between 117 and 201 s, where the stopped run's ended between 241 and 713.
+- **Two bounds are held on this table by `nightly-split.test.ts`.** #4786's: no reading above two
+  thirds of the stop, 480 s, on at least five readings (`keeps the slowest of the vps shard's
+  measured runs within two thirds of its stop`). And every shard's: five minutes clear of the stop,
+  which at twelve minutes is 420 s and so the tighter of the two. It was no help on the day because
+  it read the shared table's `vps` column, last measured at 404 s; it reads this table now. Add a row
+  when the job is measured again; do not replace one.
+- **Not measured: the EPYC 7763**, the machine of the stopped run. No attempt drew one. The nearest
+  is the EPYC 9V74 of attempts 4 and 5: on #3874's rows above the 7763 took 404 s where the 9V74 took
+  363, a ninth longer, which would put it near 340 s here. That is a projection, not a reading: add
+  the row when a run draws one.
+
+**`vps` still runs on every pull request, whatever it changes.** #4786 asked whether it should run
+only for a change that can reach what it tests, by the `changes` filter. It does not, for three
+reasons. What the suites read is wider than their folder: `runbooks.test.sh` reads every `.ts` under
+`apps/instance/src` and `docs/self-hosting/vps-runbooks.md`, `deploy.test.sh` reads every file under
+`.github/workflows/` and `scripts/check-image-layers.sh`, and the job itself reads
+`scripts/run-concurrently.sh`, `scripts/with-box-git.sh` and its pin. The job is no longer the long
+one of a pull request's run (`checks` and `lint` take as long), so skipping it would shorten nothing
+and the runner is free. And a filter is one more way for the required check to pass with a shard not
+run. If it is ever wanted, that list has to be derived by a test rather than typed, and the verdict
+has to tell "skipped on purpose" from "did not run" as it does for `ios` (`SKIP_ALLOWED`).
+
+⚠️ **When a row of this table brings `vps` within five minutes of its stop**, the next step is a second no-install job on
+a runner of its own, not a longer stop and not a narrower case: the checklist suite's five parts in
+one job and every other suite in the other, about half the work each, both needed by `Repository
+rules`. Dividing an entry further will not help by then: the entries already fill the runner.
 
 #### The box's git package, cached — #3884
 
@@ -3578,3 +3715,139 @@ pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
   wrapper or out of `vps` to get a merge through: the box's git 2.43 is what caught #3871. A pull
   request that changes the pin waits for the archive whatever happens, since nothing else can check a
   new pin.
+
+#### Six browser shards — #4797
+
+⚠️ **The browser gate is six jobs since [#4797](https://github.com/openzigs/onyourleft/issues/4797),
+`browser-1` to `browser-6`, and a reviewer who remembers five, or the lists of §"Five browser shards
+— #2376" and §"Browser shard 4's headroom — #3544", is reading the old file.** On 2026-12-24
+`browser-5`'s `chromium` run reached its 720 s stop on an EPYC 7763 with 941 cases passed, 39 not
+run and none failed (merge-queue run [51571294941](https://github.com/openzigs/onyourleft/actions/runs/51571294941)), and put a pull request that changes
+nothing in that part out of the queue. **No stop moved**: each part keeps 720 s and three workers,
+the game run 85 s, the wrapper 825 s and its 14 minutes, each job its 25 minutes and the browser
+install its ten. No file was divided and no case changed; nothing left the gate, moved to nightly
+or is retried. `playwright test --list --project chromium` over each script's file filters gives
+the same 3 468 titles before and after, compared sorted as `file › title`, and they are the whole
+`chromium` project.
+
+**Before**, each part's `chromium` run (Playwright's own `passed (…)` figure) on the two slowest
+CPUs, over the 34 merge-queue runs from 51399824041 to 51572061618 (2026-12-23 and -24, 170 jobs):
+
+| Part | On an EPYC 7763 | Of its 720 s | On a Xeon 8370C |
+|---|--:|--:|--:|
+| `browser-1` | 522 to 564 s (11 runs) | 73 to 78 % | 558 s (1 run) |
+| `browser-2` | 552 to 612 s (9) | 77 to 85 % | 588 s (1) |
+| `browser-3` | 486 to 510 s (7) | 68 to 71 % | 504 to 522 s (4) |
+| `browser-4` | 480 to 504 s (6) | 67 to 70 % | none drawn |
+| `browser-5` | 636 to 720 s (10) | 88 to 100 % | 654 s (1) |
+
+On those runs the Xeon 8370C ran every file of over 150 s within 8 % of the EPYC 7763's time, 3 %
+slower at the median, not the 15 % that #2376 read, so the 7763 stands for both below.
+
+**Why five parts cannot hold it.** Each spec file's time in its worker (the first case's start to
+the last case's end, from the list reporter's lines, as #2376 read them), at the slowest reading on
+either CPU, sums to about 7 800 s. Fifteen workers average 520 s of that, 72 %, and the best five
+lists a search found had every part at 538 to 549 s (75 to 76 %) at those times, with 24 files
+moved and nothing to spare for a file that grows. Eighteen workers average 433 s.
+
+**What decides a part's time is when its long file starts, and what runs beside it.**
+
+- Playwright takes the files in path order, each to the first of three workers to come free. That
+  queue, simulated from each job's own per-file times, came within 4 % of all 170 jobs' spans and
+  within 20 s of every file's start. In the old lists the long file often sorted late:
+  `browser-5`'s `rideview` started at about 275 s on the 7763, behind `ride-chrome`,
+  `ride-hud-group`, `ride-laps`, `ride-workout` and `ride`; `browser-2`'s `pre-ride` at about 215 s;
+  `browser-3`'s `list-detail` at about 170 s; and `browser-1`'s `ride-room` when `open-world`
+  ended, which was 21 s until the morning of 2026-12-24 and 72 s after. **So in each new list at
+  most two files of more than a few seconds sort before its longest.**
+- A file's time is not its own (§"Browser shard 4's headroom — #3544"), and the gain is largest
+  when a file runs alone. `rideview` took 375 to 391 s on the 7763 in the old `browser-5`, where
+  its last 200 s ran with the other two workers idle, and 513 s beside `shell`, `ride`,
+  `street-map` and `sidecamera` (below), where only its last 100 s did. `ride-room` took 470 to
+  526 s on the 7763 in the old `browser-1` with three workers busy to the end, and 436 s in the new
+  one, whose other two workers are done at about 380 s. **So `browser-1` and `browser-5` are each
+  one long file and two workers that finish well before it, on purpose**: they are not the parts
+  with room for a new file.
+
+**The lists.** Seventeen of the 79 spec files moved; the rest stay where they were.
+
+| Script | Job | Spec files | Cases | Longest files (s on the 7763, readings below) | Came from another part |
+|---|---|--:|--:|---|---|
+| `test:browser:shard-1` | `browser-1` | 5 | 472 | `ride-room` 436, `controls-first` 368, `ride-targets` 209 | none (`open-world` and `ride-conditions` left) |
+| `test:browser:shard-2` | `browser-2` | 16 | 379 | `ride-hud-group` 265, `ride-laps` 264, `ride-notices` 167, `delivery` 166 | `ride-chrome`, `ride-hud-group`, `ride-laps` (5) |
+| `test:browser:shard-3` | `browser-3` | 26, then the `game` run | 497 | `links` 216, `shell-demo` 169, `corridor` 134, `controls` 123 | `links`, `look`, `zones` (2), `open-world` (1), `sidecamera` (4) |
+| `test:browser:shard-4` | `browser-4` | 16 | 587 | `list-detail` 417, `ride-hud-panels` 284, `ride-hud-layout` 280 | `list-detail` (3) |
+| `test:browser:shard-5` | `browser-5` | 9 | 967 | `rideview` 469, `shell` 340, `ride` 253 | `shell` (4) |
+| `test:browser:shard-6` | `browser-6` | 7 | 566 | `pre-ride` 309, `ride-workout` 304, `ride-conditions` 280 | `lap-race-hud`, `metric-numerals`, `pre-ride`, `ride-chooser`, `sections` (2), `ride-conditions` (1), `ride-workout` (5) |
+
+The cases are 472 + 379 + 497 + 587 + 967 + 566 = 3 468. The demo's two specs are still in
+`browser-3` with no spec that reaches the ride harness, and the `game` run still follows its part
+(`nightly-split.test.ts` holds both, as before).
+
+**Two lists were measured and dropped first**, each on the measuring branch described below:
+
+| Lists | Run | What went wrong |
+|---|---|---|
+| the six above, but `list-detail` in `browser-5` beside `rideview`, and `shell`, `street-map` and `sidecamera` where they were | [51577719625](https://github.com/openzigs/onyourleft/actions/runs/51577719625) | no part of it drew a 7763 but `browser-6`. `browser-5` took 389 s on an EPYC 9V45, and `rideview` 372 s of it against 241 to 294 s on that CPU before, with `list-detail` (338 s) busy beside it nearly to its end: the same share more on a 7763 is past 500 s |
+| `list-detail` to `browser-4` and `shell` to `browser-5`, with `street-map` and `sidecamera` | [51582021673](https://github.com/openzigs/onyourleft/actions/runs/51582021673) | `browser-5` **534 s on the EPYC 7763, 74 %**, and 499 s on a Xeon 8573C: `rideview` 513 and 480 s, alone only for its last 100 s on the 7763. `street-map` went back to `browser-4` and `sidecamera` to `browser-3` |
+
+**Measured.** No pull request runs the browser parts (§"The full tests run in the merge queue —
+#4676"), so the readings are from a branch, `measure/issue-4797`, deleted since, whose one extra
+file was a workflow that ran on a push to it: on run 51577719625 it called all of `rules.yml`, so
+those are the six jobs themselves, and on runs 51582021673 and [51586476744](https://github.com/openzigs/onyourleft/actions/runs/51586476744) it ran the six
+jobs' own steps, command for command, as a matrix, six at a time. `browser-1`, `-2` and `-6` have
+had the lists above since the first of those runs: their readings 1 to 3 are run 51582021673's and
+reading 4 is run 51577719625's. `browser-3`, `-4` and `-5` are run 51586476744's four readings, on
+the lists above. Each part's `chromium` run against its 720 s stop, as `near-stop-reporter.ts`
+printed it; the `game` run after `browser-3`'s part against its 85 s:
+
+| Reading | `browser-1` | `browser-2` | `browser-3` | `browser-4` | `browser-5` | `browser-6` | `game` run |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| 1 | 414 s on a Xeon 8573C, 57 % | 308 s on a Xeon 6975P-C, 42 % | 456 s on the **EPYC 7763**, 63 % | 405 s on an EPYC 9V74, 56 % | 372 s on an EPYC 9V74, 51 % | 357 s on an EPYC 9V74, 49 % | 61 s |
+| 2 | 444 s on the **EPYC 7763**, 61 % | 455 s on the **EPYC 7763**, 63 % | 434 s on a Xeon 8573C, 60 % | 352 s on an EPYC 9V45, 48 % | 434 s on an EPYC 9V74, 60 % | 326 s on a Xeon 6975P-C, 45 % | 59 s |
+| 3 | 360 s on an EPYC 9V74, 50 % | 355 s on a Xeon 8573C, 49 % | 486 s on the **EPYC 7763**, 67 % | 497 s on the **EPYC 7763**, 69 % | 479 s on the **EPYC 7763**, 66 % | 359 s on an EPYC 9V74, 49 % | 63 s |
+| 4 | 322 s on an EPYC 9V45, 44 % | 354 s on an EPYC 9V74, 49 % | 314 s on an EPYC 9V45, 43 % | 497 s on the **EPYC 7763**, 69 % | 491 s on the **EPYC 7763**, 68 % | 440 s on the **EPYC 7763**, 61 % | 36 s |
+
+**Every part was read on the EPYC 7763 at least once, and the slowest is 497 s, 69 %**
+(`browser-4`, twice). On that CPU: `browser-1` 444 s (522 to 564 s before), `browser-2` 455 s
+(552 to 612), `browser-3` 456 and 486 s (486 to 510), `browser-4` 497 s twice (480 to 504),
+`browser-5` 479 and 491 s (636 to 720), `browser-6` 440 s. All 36 jobs of the three runs that ran
+a browser part were green. ⚠️ No reading landed on a Xeon 8370C; see "Before" for how it compares.
+⚠️ The `game` run took 61 and 63 s of its 85 s on the 7763, 71 and 74 %: this change does not
+touch it, and it is the run nearest its stop now.
+
+**This is the table `nightly-split.test.ts` reads for the browser parts**: the whole job's
+seconds (`browser-N`, held five minutes inside the job's stop), the latest the gate's step started
+(`Gate starts`), and the `chromium` run's seconds (`browser-N chromium`, held inside 80 % of 720 s,
+576 s). A row added here moves every bound, a cell that is not a whole number fails the test, and a
+part with no column fails it too.
+
+<!-- browser-measurements:start -->
+| Reading | Gate starts | `browser-1` on | browser-1 | browser-1 chromium | `browser-2` on | browser-2 | browser-2 chromium | `browser-3` on | browser-3 | browser-3 chromium | `browser-4` on | browser-4 | browser-4 chromium | `browser-5` on | browser-5 | browser-5 chromium | `browser-6` on | browser-6 | browser-6 chromium |
+|---|--:|---|--:|--:|---|--:|--:|---|--:|--:|---|--:|--:|---|--:|--:|---|--:|--:|
+| 1 | 28 | Xeon 8573C | 457 | 414 | Xeon 6975P-C | 346 | 308 | **EPYC 7763** | 558 | 456 | EPYC 9V74 | 444 | 405 | EPYC 9V74 | 413 | 372 | EPYC 9V74 | 395 | 357 |
+| 2 | 27 | **EPYC 7763** | 482 | 444 | **EPYC 7763** | 498 | 455 | Xeon 8573C | 534 | 434 | EPYC 9V45 | 383 | 352 | EPYC 9V74 | 472 | 434 | Xeon 6975P-C | 359 | 326 |
+| 3 | 33 | EPYC 9V74 | 408 | 360 | Xeon 8573C | 393 | 355 | **EPYC 7763** | 589 | 486 | **EPYC 7763** | 536 | 497 | **EPYC 7763** | 520 | 479 | EPYC 9V74 | 398 | 359 |
+| 4 | 28 | EPYC 9V45 | 358 | 322 | EPYC 9V74 | 395 | 354 | EPYC 9V45 | 382 | 314 | **EPYC 7763** | 542 | 497 | **EPYC 7763** | 530 | 491 | **EPYC 7763** | 477 | 440 |
+<!-- browser-measurements:end -->
+
+**A run says how near its stop it came.** `apps/web/browser/near-stop-reporter.ts` is a reporter
+of every run the config makes, beside `list` and `not-run-reporter.ts`. Each run with a stop ends
+with one line, `The chromium run took 497 s of its 720 s stop, 69 % — #4797.`, and from 80 % (576 s
+of a part's 720 s, 68 s of the game run's 85 s) it also files one `::warning` annotation on
+Actions, which the run's summary page shows while the run is still green. It never fails a run:
+the stop does that, and `not-run-reporter.ts` names what it cut off. The old `browser-5` would have
+warned on each of the ten EPYC 7763s it drew in the runs read above, nine of them green.
+
+⚠️ **A NEW spec file goes into `browser-2`, `-3`, `-4` or `-6`: the one whose slowest `chromium`
+cell above is smallest**, in the same pull request, or `nightly-split.test.ts` is red. Never a
+spec that reaches the ride harness into `browser-3`, and not into `browser-1` or `browser-5`,
+for the reason above.
+
+⚠️ **When a run warns, or a row brings a part past 576 s**, read each file's time in its worker
+from that run's log and draw the lists again the same way, by measuring. If one file is the floor,
+divide it by section with nothing changed inside a case (#1414's way): `ride-room` at §"a race's
+voice button on its line — #875", as §"Five browser shards — #2376" sets out, and `rideview`,
+which is 498 cases in one worker, are the two longest. Or add a seventh part: a script, a job
+copied from `browser-6`, the job in `needs:` and in `SKIP_ALLOWED`, and its columns here. Not a
+longer stop.

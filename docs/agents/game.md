@@ -633,6 +633,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (§`ribbonNormals`). `out-and-back.test.ts` holds it on
                         `route-fixtures-testing.ts` §`outAndBackRoute`, which
                         the realistic page rides as `route=out-and-back`
+                        ⚠️ Since #4703 the page also rides a turnaround AT ONE
+                        POINT, §`reversalRoute`, as `route=reversal`, with
+                        `turn=` for the whole degrees (90 to 179, 172 if left
+                        out) and a minus sign for the left: an out-and-back
+                        turns round a loop and hides what one point shows.
+                        `turn` without that road is refused
     src/game/world.ts   the ground, the sky and the depth cue (#241), and since
                         #286 the one light direction — the two axes a route is
                         read on, the one number that is physics rather than
@@ -2255,6 +2261,26 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         that step was a hole in the view 15 m ahead. Most of
                         it is gone before that: §`meetAnchor` brings the
                         turned ground to its anchor's height at both ends.
+                        ⚠️ **Since #4703 a row's columns can stand OFF its
+                        cross-section outside a fan.** In a frame that holds
+                        two passes of one road and ends on drawn road, the
+                        corridor's LAST row is laid along the edge the nearer
+                        pass's ground ends on (§`joinFarEnd`), up to 90 m past
+                        its own cross-section, to close the wedge between the
+                        two legs. `TerrainMesh.joined` says so, set by the
+                        join itself, and §`fannedPairs` flags the last pair
+                        from it, so the ground readers ask that pair wherever
+                        the point is. ⚠️ Read the flag, never the vertices: a
+                        Float32 row 20 km from the origin is off its own line
+                        by more than any allowance, and the first form of
+                        this took every far road for a joined one. From 167°
+                        down some of those quads are turned over and draw
+                        nothing (the docstring has the areas). A moved
+                        column's bare-ground byte is read where it now lies.
+                        A frame with one pass is built as it was. In such a
+                        frame `clearReach` also takes a sheared far road's
+                        verge where it really stands (§`vergeShare`) and ends
+                        the corridor's last stretch square
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band
@@ -2457,7 +2483,75 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the lowest drawn ground under its corners, by at most
                         its foundation, or dropped (`landform.ts`
                         §`standingOnGround`, `groundedFootprintOf`): houses
-                        stood on stilts above falling ground by a shore
+                        stood on stilts above falling ground by a shore.
+                        ⚠️ **Since #4774 a wall, hedge or fence FOLLOWS THE
+                        SLOPE**: it stands at the middle of the line between
+                        the ground under its two ends (§`standingOnGround`'s
+                        `runs`, §`runAlong`, `settlements.ts`
+                        §`BOUNDARY_RUNS`) and its belt shears it by that
+                        line's slope (`three-renderer.ts` §`ScatterBelt.update`,
+                        §`shearAlong`), so each end meets its ground and the
+                        next piece's end, uprights plumb, and none is left
+                        out for a slope (#4740 lowered a piece onto its lower
+                        end and dropped it past 0.6 m: a wall stepped down a
+                        hill, and at bends a piece came and went at the
+                        limit). An end over no ground, or more than
+                        §`BOUNDARY_STEEPEST` off its middle (another leg's
+                        sheet at a hairpin), is no evidence, and the piece
+                        runs straight on through its middle, but is LEFT OUT
+                        where that end would hang above a lower sheet; a dip under its
+                        middle deeper than §`BOUNDARY_FOOT_METRES` (0.25 m:
+                        the chain-link reaches 0.29 m below its point, every
+                        other shape 0.4 m, `boundary-shapes.test.ts`) lowers
+                        its higher end. ⚠️ **The slope is a number BESIDE the
+                        frame's scatter** (`port.ts` §`SceneFrame.scatterSlopes`,
+                        lent storage, in the list's order), which a belt
+                        finds by the item itself (§`slopeAt`): a field on
+                        `ScatterItem` is one more shape of item in a frame's
+                        scenery, and the renderer's reads of an item's place
+                        then allocate every frame (`mapped-blobs.test.ts`
+                        §"allocates nothing"); asking the ground again in the
+                        belt allocates a number a height read. ⚠️ Lent: a
+                        frame's slopes are the next frame's once it is
+                        built, as its ground is. A sheared piece's top is
+                        lit as if level (three turns an instance's normals
+                        by its matrix's columns). `boundary-ends.test.ts`;
+                        the view's own hand-off is the browser gate's
+                        (`game.browser.spec.ts`, §`slopedSceneryOf`): the
+                        stylised world's in the required run
+                        (`settlement.slopedDrawn`), the realistic world's
+                        in the nightly one (`slopedDrawnRealistic`)
+                        ⚠️ **Since #4775 a village plot's HOUSE MODEL has a
+                        level floor on a footing** (§`footedOn`,
+                        §`footedFloor`, `settlements.ts`
+                        §`groundedFootprintOf`, §`modelFootingOf`): a model
+                        is 18 m to 24 m long with nothing under it, and stood
+                        on the ground under its point its far corner hung up
+                        to 2.5 m over air, or was 3.8 m in a rise. Its floor
+                        is on the lowest ground under its corners while that
+                        buries its DOOR END no more than 0.3 m
+                        (`house-footing.ts` §`HOUSE_CUT_METRES`) and, a
+                        house, its BACK no more than 0.9 m
+                        (§`HOUSE_CUT_BEHIND_METRES`: a house's ground floor
+                        is 1.0 m over its base, a shop's is on it), and its
+                        low side stands on a footing: every edge of the
+                        model on `y = 0` under a wall carried 2 m straight
+                        down (§`withHouseFooting`, §`HOUSE_FOOTING_METRES`),
+                        in the model's own mesh and price
+                        (`three-renderer.ts` §`VillageHouseBelt`), so no
+                        draw call. A plot whose PLANNED ground would put
+                        more than 1.7 m of footing under a corner, or more
+                        than 0.6 m under the door end
+                        (§`HOUSE_DOOR_FOOTING_METRES`), is its kind, the 9 m
+                        house (`settlements.ts` §`modelStands`,
+                        §`MODEL_PLOT_MARGIN_METRES`): 29 of 113 plots on the
+                        five made-up routes of the issue. ⚠️ **Never left
+                        out by a frame**: where the drawn ground is not the
+                        ground a plot was planned on (a way out of an
+                        open-world junction), the floor stays within the
+                        footing's reach of the lowest ground and the uphill
+                        side is cut in deeper; left out, 17 of one frame's
+                        57 models went and came back. `house-footing.test.ts`
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
                         (#4408, ADR 0116): planned in idle time, four
@@ -2557,7 +2651,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         cemetery's outline open at the road, and a flag at
                         each green, every one a box in ONE instanced call
                         (§`ParkDressingBelt`, built on the first realistic
-                        frame that carries one), ≤ `PARK_DRESSING_CAPACITY`
+                        frame, with a piece or none: #4779), ≤ `PARK_DRESSING_CAPACITY`
                         (512) nearest first, inside `realistic-budget.ts`
                         §`REALISTIC_PARK_DRESSING_TRIANGLES`. A green is kept
                         off the road and off every stand of trees
@@ -2725,6 +2819,54 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         so a held screenshot shows them as placed; name
                         `clock=` beside it for the same frame at another
                         moment.
+    src/game/ground-cover.ts
+                        the ground cover beside the road (#4642): grass tufts,
+                        wild flowers, fallen leaves and small stones, SCENERY,
+                        the realistic world only and its TOP RUNG only
+                        (`SCENERY_STOPS_AT.groundCover`, which settles #631:
+                        cover near the camera is the first thing the ladder
+                        sheds). Pure: seeded candidates a 4 m length of road
+                        (`coverCandidates`), the lengths counted in RIDE
+                        distance (`coverChunkAt`) so an open-world view change
+                        moves none (#3055; held by `scenery-anchor.test.ts`),
+                        chosen by land class (`COVER_MIX`:
+                        fewer in a built-up street, stones only on bare
+                        ground, none in water), each with its own reach of 8
+                        to 30 m. A length is planned ONCE, as it comes into
+                        reach (`scene.ts` §`groundCover`), and kept off every
+                        pass of the road, the mapped footways, the streets'
+                        paving, water and everything built by the functions
+                        the trees are kept off them by; **none on a
+                        procedural village's ground**, which is why the
+                        frozen village frame gains no call. A frame's list
+                        changes only where the rider enters another length,
+                        and a piece joins or leaves it at size nought
+                        (`coverListed`, held by `ground-cover.test.ts`), so
+                        nothing pops; the fade is by distance ALONG the road
+                        from the rider, in the vertex shader
+                        (`COVER_SCALE_GLSL`, its TypeScript twin `coverScale`
+                        run against it through `glsl-testing.ts`). Drawn by
+                        `three-renderer.ts` §`GroundCoverBelt`: ONE instanced
+                        call of two-triangle cut-out cards, 460 at most (920
+                        triangles, what the 300 000 ceiling had left), a
+                        512 × 256 picture PAINTED at start-up (`coverAtlas`,
+                        no file, no licence row), built on the first
+                        realistic frame whatever the rung so its program is
+                        compiled before the ride (held by the browser gate:
+                        `game-harness.ts` §`BELT_ARRIVALS` counts no program
+                        linked in the frame the first cover comes into
+                        view). A card stands square to
+                        the road, never turning to the camera, on the frame's
+                        own ground (`standCover`, about 0.03 ms a frame). The
+                        season picks the tiles (`coverShown`: flowers until
+                        autumn, leaves in it, 15 % of tufts and stones out of
+                        snow) and tufts take the ground's own colour.
+                        `SceneFrame.groundCover`, said by
+                        `SceneInput.groundCover` (`GameView`
+                        §`drawsGroundCover`); lever `-ground-cover`; the
+                        page publishes `groundCover: { pieces, triangles }`.
+                        ⚠️ Not done here: softened path edges and new kerbs
+                        (#4642's second criterion).
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming
@@ -3497,6 +3639,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the ground under every arm vertex every frame: 0.8 ms
                         of a 2.6 ms `sceneFrame` in a dense town on the
                         development machine, not measured on a tablet.
+                        ⚠️ **Since #4740 a vertex over no drawn ground takes
+                        the ground of the nearer IN PLAN of the two vertices
+                        listed either side of it that have some**
+                        (`nearby-streets.ts` §`carryAlong`), not the nearer
+                        in the list: an arm's mesh is its ribbon, then its
+                        skirts' feet back at its mouth, then the next arm,
+                        and the end of a farm track past the ground's edge
+                        took a foot's ground from 60 m behind it and stood
+                        4.6 m over its row, a pale sail on a hillside
+                        (`side-road-arm-end.test.ts`).
                         ⚠️ **Since #2660 a level crossing** wherever a mapped
                         railway (`WorldCorridor.rails`) crosses the route at
                         grade (§`levelCrossings`) is FOUND here; since #3253

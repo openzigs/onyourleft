@@ -46,6 +46,7 @@ import type { ParkDressingInView } from './park-dressing';
 import type { MovingCar } from './moving-car-frame';
 import type { ParkedCarsInView } from './parked-cars';
 import type { FieldLifeInView } from './field-life';
+import type { GroundCoverInView } from './ground-cover';
 import type { MappedBuildingsInView } from './mapped-buildings';
 import type { Embankment } from './overpasses';
 import type { PeopleInView } from './people';
@@ -460,6 +461,20 @@ export interface SceneFrame {
    */
   readonly scatter: readonly ScatterItem[];
   /**
+   * The slope each of {@link scatter}'s items is drawn sheared by, one number
+   * an item in that list's order — #4774: a wall, hedge or fence's rise for a
+   * metre toward its front along the frame's ground (`landform.ts`
+   * §`standingOnGround`, §`RunSlopes`), so each end meets its ground with its
+   * uprights plumb (`three-renderer.ts` §`ScatterBelt.update`); nought for
+   * everything else. Beside the list and not a field on an item:
+   * `landform.ts` §`standingOnGround` says why.
+   *
+   * ⚠️ **Lent, as the frame's ground is**: valid until the next frame is
+   * built, and longer than the list, the rest an earlier frame's. Absent on
+   * a frame built by hand, whose scenery is drawn level.
+   */
+  readonly scatterSlopes?: ArrayLike<number>;
+  /**
    * The ground either side of the road, and the hills on the horizon — #458.
    *
    * ⚠️ **It replaced a flat quad the renderer drew by itself**, so it is the
@@ -711,6 +726,18 @@ export interface SceneFrame {
    * `field-life-belt.test.ts` off the belt it fills.
    */
   readonly fieldLife?: FieldLifeInView | undefined;
+  /**
+   * The tufts, flowers, fallen leaves and stones beside the road about the
+   * rider — #4642 (`ground-cover.ts`), the realistic world's alone. Scenery:
+   * nothing but the drawing reads it, and nothing in it tells a rider
+   * anything. Absent on a frame that plans none: a rung that does not draw it
+   * (`scene.ts` §`SceneInput.groundCover`).
+   *
+   * ⚠️ **An optional field**, the hole `check-wiring.mjs` §Limits names:
+   * `ground-cover-scene.test.ts` reads it back off `sceneFrame`, and
+   * `ground-cover-belt.test.ts` off the belt it fills.
+   */
+  readonly groundCover?: GroundCoverInView | undefined;
 }
 
 /**
@@ -923,8 +950,18 @@ export interface GameView {
   setSeason(season: Season): void;
   /** Tell the renderer the canvas changed size. */
   resize(widthCssPixels: number, heightCssPixels: number): void;
-  /** Release the GL context and every buffer. */
-  destroy(): void;
+  /**
+   * Release the GL context and every buffer.
+   *
+   * `'kept'` — #4736: every buffer, and **not** the context, for a view that
+   * failed while a ride was held on its loading screen, when another is
+   * built on the same canvas straight after. A canvas has one context for
+   * its life: the view built on one whose context was released has none
+   * ({@link hasContext}) and the ride runs on a blank stage. Only where the
+   * next view follows at once; a context kept on a canvas nobody draws to is
+   * one of the handful a browser allows.
+   */
+  destroy(context?: 'kept'): void;
   /**
    * Whether a real drawing context was obtained.
    *
@@ -962,6 +999,18 @@ export interface GameRenderer {
    * `stopped` is asked between parts: once it answers true nothing more is
    * built, what was built is destroyed, and this settles with `undefined`.
    *
+   * `wanted` is the rung the ride is on now, asked between parts too — #4736.
+   * Once it asks for another world than `settings` does (the rider pressed
+   * *Start in the simple world* while the view was built), the parts of
+   * `settings`' world that are left are not built, and the view is handed
+   * over on the rung `wanted` answered. A renderer that does not ask builds
+   * every part, and `GameView` puts the view on its rung afterwards.
+   *
+   * ⚠️ **It rejects only with nothing left behind** — #4736: a part that
+   * throws has what was built destroyed first, because `GameView` then builds
+   * a view in one go on the same canvas. Destroyed with the canvas's context
+   * kept ({@link GameView.destroy}), or that view would have none.
+   *
    * ⚠️ **Optional**, unlike {@link loadRealisticWorld}: a renderer without it
    * is built by `create` in one task, which is slower and never wrong, and a
    * hundred test renderers need no part-built view. So a `threeGameRenderer`
@@ -977,6 +1026,7 @@ export interface GameRenderer {
     canvas: HTMLCanvasElement,
     settings: QualitySettings,
     stopped: () => boolean,
+    wanted?: () => QualitySettings,
   ): Promise<GameView | undefined>;
   /**
    * Loads the realistic world, all of it or none of it — #475, ADR 0026 D-7.

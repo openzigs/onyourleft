@@ -47,6 +47,26 @@ describe('where the build puts the in-browser routing engine — #2734', () => {
     );
   });
 
+  it('puts the chunk of the pose library’s licence texts under pose/, which the precache leaves out — #4777', () => {
+    expect(chunkFileName({ moduleIds: ['/repo/apps/web/public/pose/third-party.txt?raw'] })).toBe(
+      'pose/[name]-[hash].js',
+    );
+    expect(
+      chunkFileName({ moduleIds: ['C:\\repo\\apps\\web\\public\\pose\\third-party.txt?raw'] }),
+    ).toBe('pose/[name]-[hash].js');
+    // A module that only has the word in its path is an ordinary chunk.
+    expect(chunkFileName({ moduleIds: ['/repo/apps/web/src/camera/pose-estimator.ts'] })).toBe(
+      'assets/[name]-[hash].js',
+    );
+    expect(chunkFileName({ moduleIds: ['/repo/apps/web/src/public-pose/x.ts'] })).toBe(
+      'assets/[name]-[hash].js',
+    );
+    expect(PRECACHE_EXCLUSIONS.some((pattern) => pattern.test('pose/third-party-abc123.js'))).toBe(
+      true,
+    );
+    expect(PRECACHE_EXCLUSIONS.some((pattern) => pattern.test('pose/third-party.txt'))).toBe(true);
+  });
+
   it('is a directory the precache leaves out', () => {
     expect(
       PRECACHE_EXCLUSIONS.some((pattern) => pattern.test(`${ROUTING_RUNTIME_DIRECTORY}x.wasm`)),

@@ -23,6 +23,7 @@ import {
   RoadSignBelt,
   ScatterBelt,
   loadSceneryModels,
+  SkyBackdrop,
   SkyDome,
   TerrainBelt,
   WaterBelt,
@@ -95,11 +96,17 @@ function viewLikeScene(): {
   vegetation: RealisticVegetationBelt;
   primitives: ScatterBelt;
   signs: RoadSignBelt;
+  backdrop: SceneNode;
 } {
   const scene = new FakeScene();
   const into = scene as never;
   new SkyDome().addTo(into);
-  new HorizonRing().addTo(into);
+  // #4750: the realistic sky, a mesh of the scene's, and the hills it is drawn before.
+  const horizon = new HorizonRing();
+  const sky = new SkyBackdrop(horizon);
+  // Put in by the frame that draws it, as the view's is, and never by the view itself.
+  sky.draw(into, { colorSpace: 'srgb-linear' } as never, {} as never);
+  horizon.addTo(into);
   new TerrainBelt().addTo(into);
   new WaterBelt().addTo(into);
   new BridgeBelt().addTo(into);
@@ -125,7 +132,16 @@ function viewLikeScene(): {
   // only hands it to its material, and this file may not import `three`.
   const signs = new RoadSignBelt({ isTexture: true } as never);
   signs.addTo(into);
-  return { scene, road, catcher, stylised, vegetation, primitives, signs };
+  return {
+    scene,
+    road,
+    catcher,
+    stylised,
+    vegetation,
+    primitives,
+    signs,
+    backdrop: sky.mesh,
+  };
 }
 
 /** Draws one frame as `WebGLRenderer.render` does: everything shown, then `onBeforeRender`. */
@@ -315,16 +331,19 @@ describe('the realistic page’s layer switch — #616', () => {
 
   it('turns the sky off as the background AND the environment that lights the world', () => {
     install(['sky']);
-    const { scene } = viewLikeScene();
+    const { scene, backdrop } = viewLikeScene();
     frame(scene);
     expect(scene.background).toBeNull();
     expect(scene.environment).toBeNull();
+    // #4750: and as the mesh the realistic sky is drawn with, after the world.
+    expect(backdrop.visible).toBe(false);
     installed?.uninstall();
     install(['water']);
     const kept = viewLikeScene();
     frame(kept.scene);
     expect(kept.scene.background).not.toBeNull();
     expect(kept.scene.environment).not.toBeNull();
+    expect(kept.backdrop.visible).toBe(true);
   });
 
   it('says what it could not place, rather than leaving it drawn in silence', () => {

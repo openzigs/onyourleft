@@ -41,8 +41,18 @@ export const DEFAULT_ASKED: ProfileAsked = {
   out: undefined,
 };
 
+/**
+ * The shortest road the town can be asked for, metres: **2 200** — #4768. Its
+ * streets end at 2 100 m and its land at 2 150
+ * (`footprint-fixtures-testing.ts` §`neighbourhoodFixture`), and on a shorter
+ * road the fixture throws for want of a road under them. `main.test.ts` holds
+ * that the town is planned on a road of this length.
+ */
+export const SHORTEST_ROAD_METRES = 2_200;
+
 export const USAGE =
-  'usage: run.mjs [--heading <degrees>[,<degrees>]] [--length <metres>] [--from <metres>] ' +
+  'usage: run.mjs [--heading <degrees>[,<degrees>]] ' +
+  `[--length <metres, ${String(SHORTEST_ROAD_METRES)} or more>] [--from <metres>] ` +
   '[--to <metres>|end] [--step <metres>] [--rides <count>] [--top <count>] [--out <directory>]\n';
 
 /** `text` as a number that is one, or `undefined`. */
@@ -91,7 +101,7 @@ export function askedOf(args: readonly string[]): ProfileAsked | undefined {
   if (toEnd) asked = { ...asked, to: asked.length };
   const whole = (count: number): boolean => Number.isInteger(count) && count >= 1;
   const sound =
-    asked.length > 0 &&
+    asked.length >= SHORTEST_ROAD_METRES &&
     asked.from >= 0 &&
     asked.to > asked.from &&
     asked.to <= asked.length &&
@@ -114,7 +124,14 @@ export function frameDistances(asked: Pick<ProfileAsked, 'from' | 'to' | 'step'>
 export interface CpuProfile {
   readonly nodes: readonly {
     readonly id: number;
-    readonly callFrame: { readonly functionName: string; readonly url: string };
+    readonly callFrame: {
+      readonly functionName: string;
+      readonly scriptId: string;
+      /** Empty on some nodes of a function whose other nodes have it. @see selfTimes */
+      readonly url: string;
+      readonly lineNumber: number;
+      readonly columnNumber: number;
+    };
   }[];
   readonly samples?: readonly number[];
   readonly timeDeltas?: readonly number[];
@@ -127,16 +144,39 @@ export interface SelfTime {
   readonly microseconds: number;
 }
 
+/** Where the profiler's own calls are: `Session.post`, which starts it and stops it. */
+const PROFILER_SCRIPT = 'node:inspector';
+
+/** V8's name for the time the thread did nothing. */
+const IDLE = '(idle)';
+
 /**
  * Each function's own time in `profile`, the most first, and the time of the
- * whole. A function is its name and its file, so two of one name in two files
- * are two; where two are level the order is by name, so a report of the same
+ * whole. Where two are level the order is by name, so a report of the same
  * profile is the same text.
+ *
+ * **A function is its script, and the line and column it starts at** — #4768.
+ * V8 leaves the file name off some nodes of a function and keeps the other
+ * three: of the default ride's 1 505 nodes 595 had none, and by name and file
+ * `rowLimits` was two lines, and two functions of one name with no file were
+ * one. A function's file is its script's, from whichever node has it. The
+ * name is part of what a function is only for V8's own entries, `(program)`
+ * and `(garbage collector)`, which share script 0 and have no place in it.
+ *
+ * **The profiler's own calls and idle time are in neither the whole nor the
+ * list** — #4768. Starting the profiler is 120 to 280 ms inside
+ * `node:inspector` whatever is ridden: 1.6 % of a ride mid-town and 6.1 % of
+ * the last 54 m of a road, so every share of the cheaper ride read lower, and
+ * two rides' shares did not compare.
  */
 export function selfTimes(profile: CpuProfile): {
   readonly total: number;
   readonly times: readonly SelfTime[];
 } {
+  const urls = new Map<string, string>();
+  for (const { callFrame } of profile.nodes) {
+    if (callFrame.url !== '') urls.set(callFrame.scriptId, callFrame.url);
+  }
   const frames = new Map(profile.nodes.map((node) => [node.id, node.callFrame]));
   const byFunction = new Map<string, SelfTime>();
   const samples = profile.samples ?? [];
@@ -146,12 +186,17 @@ export function selfTimes(profile: CpuProfile): {
     const frame = frames.get(samples[at] as number);
     const microseconds = deltas[at] ?? 0;
     if (frame === undefined) continue;
+    const url = urls.get(frame.scriptId) ?? '';
+    if (frame.functionName === IDLE || url.startsWith(PROFILER_SCRIPT)) continue;
     total += microseconds;
     const name = frame.functionName === '' ? '(anonymous)' : frame.functionName;
-    const file = frame.url.slice(frame.url.lastIndexOf('/') + 1);
-    const key = `${name}\n${file}`;
+    const key = [frame.scriptId, frame.lineNumber, frame.columnNumber, name].join('\n');
     const before = byFunction.get(key)?.microseconds ?? 0;
-    byFunction.set(key, { name, file, microseconds: before + microseconds });
+    byFunction.set(key, {
+      name,
+      file: url.slice(url.lastIndexOf('/') + 1),
+      microseconds: before + microseconds,
+    });
   }
   const times = [...byFunction.values()].sort(
     (a, b) => b.microseconds - a.microseconds || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
@@ -168,6 +213,20 @@ export interface Measured {
   /** The scene's CPU time for each timed ride, milliseconds a frame. */
   readonly cpuMillisecondsAFrame: readonly number[];
   readonly profile: CpuProfile;
+}
+
+/** The line above the functions: what their shares are shares of. @see selfTimes */
+export const OWN_TIME_LINE =
+  "own time, ms a frame, and share of the profile without the profiler's own calls and idle time:";
+
+/**
+ * The name of the file a heading's profile is written to — #4768: by the
+ * heading that was ridden, as the report's first line is, and by `nth`, which
+ * of this run's rides on that heading it is, from 1. `--heading 20,20` wrote
+ * one file twice and said nothing.
+ */
+export function profileFileName(heading: number, nth: number): string {
+  return `scene-heading-${String(heading)}${nth > 1 ? `-${String(nth)}` : ''}.cpuprofile`;
 }
 
 /** `heading` in words: which way the town's road ran. */
@@ -195,7 +254,7 @@ export function reportLines(asked: ProfileAsked, measured: Measured): readonly s
       .sort((a, b) => a - b)
       .map((each) => each.toFixed(3))
       .join(' ')}`,
-    'own time, ms a frame, and share of the profile:',
+    OWN_TIME_LINE,
   ];
   for (const each of times.slice(0, asked.top)) {
     const share = total > 0 ? (each.microseconds / total) * 100 : 0;

@@ -161,6 +161,29 @@ describe('a frame held across another build — #469', () => {
   });
 });
 
+describe('the slopes a frame’s walls, hedges and fences are drawn along — #4774', () => {
+  it('are kept by a retained frame, one a scenery item, whatever is built after it', () => {
+    const profile = hillRoute();
+    const built = riding(profile, 1_250);
+    const kept = retainedFrame(built);
+    const slopes = Array.from(built.scatterSlopes ?? []).slice(0, built.scatter.length);
+    // The control: this frame has pieces on a slope.
+    expect(slopes.filter((slope) => slope !== 0).length).toBeGreaterThan(10);
+    riding(profile, 300);
+    // The borrowed storage now holds the later frame's…
+    expect(Array.from(built.scatterSlopes ?? []).slice(0, slopes.length)).not.toEqual(slopes);
+    // …and the retained copy still this one's, and no more than its list.
+    expect(Array.from(kept.scatterSlopes ?? [])).toEqual(slopes);
+  });
+
+  it('are absent from a retained frame that never had any', () => {
+    const built = riding(hillRoute(), 1_250);
+    const bare: SceneFrame = { ...built };
+    delete (bare as { scatterSlopes?: unknown }).scatterSlopes;
+    expect('scatterSlopes' in retainedFrame(bare)).toBe(false);
+  });
+});
+
 describe('the index list of a frame that leaves quads out — #4599', () => {
   // A turn back at one point: coming up to it, the frame leaves out the quads
   // between its sheets of ground, and which ones moves with the rider.
