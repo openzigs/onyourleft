@@ -3366,6 +3366,55 @@ function foldChannel(mesh: InstancedMesh, name: string, size = 1): InstancedBuff
   return channel;
 }
 
+/**
+ * The frame a belt's items are of — #4774: its whole scatter, and the slope
+ * each item of it is drawn sheared by, in that list's order
+ * (`port.ts` §`SceneFrame.scatterSlopes`). A frame itself is one, so a belt
+ * is handed the frame and nothing is made for it.
+ */
+export type ShearedScatter = Pick<SceneFrame, 'scatter' | 'scatterSlopes'>;
+
+/** Whether a kind is a wall, hedge or fence: the pieces drawn sheared. @see BOUNDARY_KINDS */
+function isBoundary(kind: SceneryKind): boolean {
+  return BOUNDARY_KINDS.has(kind as StructureKind);
+}
+
+/**
+ * Where `item` is in the frame's `scatter`, looked for from just past
+ * `after`, where the last one was found, and round to it again; −1 where it
+ * is not in the list at all, a marker post or an item of another frame's.
+ *
+ * ⚠️ **By the object, in step, and not by a map.** A belt's items are the
+ * frame's own objects in the frame's own order with some left out (the near
+ * plane's cull, the village's models, the mapped buildings' share), so the
+ * next piece is a few places on and one pass finds them all; a map a frame
+ * would be an allocation a frame. A list in another order is still found,
+ * by the walk round, which is what keeps this a matter of time and never of
+ * a piece drawn along another's slope.
+ */
+function slopeAt(scatter: readonly ScatterItem[], item: ScatterItem, after: number): number {
+  for (let at = after + 1; at < scatter.length; at += 1) if (scatter[at] === item) return at;
+  for (let at = 0; at <= after; at += 1) if (scatter[at] === item) return at;
+  return -1;
+}
+
+/**
+ * Shears an instance's matrix along the way it faces — #4774: `slope` metres
+ * up for each metre toward its front, so a piece built level along `z` runs
+ * along a slope with every upright in it still plumb, and each end
+ * `slope` × half its length above and below its point. `matrix` is
+ * `compose`d of a place, a yaw and one `scale`: its third column is where a
+ * metre of the shape's `z` goes, and a yaw leaves that column's `y` nought.
+ *
+ * ⚠️ three turns an instance's normals by the matrix's own three columns,
+ * which is exact for a turn and a scale and not for a shear: a sheared
+ * piece's top is lit as if it were level. On a 25 % slope that is 14° on a
+ * coping; its sides, which face across the piece, are lit exactly.
+ */
+function shearAlong(matrix: Matrix4, slope: number, scale: number): void {
+  if (slope !== 0) (matrix.elements as number[])[9] = slope * scale;
+}
+
 export class ScatterBelt {
   /**
    * One mesh per kind **per variant** — #367.
@@ -3649,6 +3698,22 @@ export class ScatterBelt {
   }
 
   /**
+   * How many of a kind's instances the last frame drew sheared along the
+   * ground — #4774, read off the matrices the GPU is handed.
+   *
+   * @test-facing held, through {@link slopedSceneryOf}, by the browser gate:
+   * the view's hand-off of a frame's slopes is a line jsdom cannot reach
+   */
+  shearedOf(kind: SceneryKind): number {
+    let sheared = 0;
+    for (const mesh of this.meshesOf(kind)) {
+      const matrices = mesh.instanceMatrix.array;
+      for (let at = 0; at < mesh.count; at += 1) if (matrices[at * 16 + 9] !== 0) sheared += 1;
+    }
+    return sheared;
+  }
+
+  /**
    * One mesh of several shapes — #3287: `parts` copied into one
    * `BatchedMesh`, in order, so a shape's geometry id is its place in the
    * list. Nothing of `parts` is kept or released: the loaded geometries are
@@ -3890,8 +3955,13 @@ export class ScatterBelt {
    * reports success where the read cannot see it — one layer below a frame.
    * That is why the counting pass looks up a mesh it does not otherwise need:
    * a guard the two passes do not share is a guard that can disagree.
+   *
+   * @param sheared #4774: the frame `items` are of, whose `scatterSlopes` say
+   * how far each wall, hedge and fence is sheared along the ground under its
+   * two ends ({@link shearAlong}, {@link slopeAt}). Absent, as for a caller
+   * with no frame, everything is drawn level.
    */
-  update(items: readonly ScatterItem[], pose: CameraPose): void {
+  update(items: readonly ScatterItem[], pose: CameraPose, sheared?: ShearedScatter): void {
     if (!this.#shown) {
       return;
     }
@@ -3942,6 +4012,8 @@ export class ScatterBelt {
       this.#batched.set(batch, 0);
     }
     admitted = 0;
+    // #4774: where in the frame's list the last sheared piece was found.
+    let found = -1;
     for (const item of items) {
       const key = this.#keyFor(item);
       const mesh = this.#meshes.get(key);
@@ -3986,6 +4058,12 @@ export class ScatterBelt {
       this.#quaternion.setFromAxisAngle(this.#up, item.rotation);
       this.#scale.setScalar(item.scale);
       this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
+      // #4774: along its ground. A wall, hedge or fence is built from numbers
+      // (`BOUNDARY_STYLE`), so it is never one of the batches above.
+      if (sheared !== undefined && isBoundary(item.kind)) {
+        found = slopeAt(sheared.scatter, item, found);
+        shearAlong(this.#matrix, sheared.scatterSlopes?.[found] ?? 0, item.scale);
+      }
       mesh.setMatrixAt(mesh.count, this.#matrix);
       if (this.#tint !== undefined && mesh.instanceColor !== null) {
         // #621: the tint; and since #1581 a lot's paint in the two channels a
@@ -7942,6 +8020,14 @@ export class WaterBelt {
   #indexCapacity = 0;
 
   constructor() {
+    // #4761: both attributes from the start, empty, and not from the first
+    // water in view. three keys a program on whether a mesh has positions, so
+    // a ride's warm-up built one for this mesh that no water was drawn with,
+    // and the first water's frame wrote and linked another: the rippled
+    // water's program of the tablet run of 2026-12-24 (#4709). `update`
+    // replaces both as soon as there is water to hold.
+    this.#geometry.setAttribute('position', new BufferAttribute(new Float32Array(0), 3));
+    this.#geometry.setAttribute('shore', new BufferAttribute(new Float32Array(0), 1));
     this.#mesh = new Mesh(this.#geometry, this.#shaded);
     // Rebuilt in world coordinates every frame, like the road.
     this.#mesh.frustumCulled = false;
@@ -12845,6 +12931,16 @@ export class GantryBelt {
       this.#boxes.geometry.setAttribute(GANTRY_SHAPE_ATTRIBUTE, this.#shapes);
     }
     this.#boxes.instanceMatrix.setUsage(DynamicDrawUsage);
+    // #4761: the boxes' instance colours, made here and not at the first
+    // gantry in view. three keys a program on whether a mesh has them, so a
+    // ride's warm-up built one for these boxes that no box was drawn with,
+    // and the first gantry's frame wrote and linked another: the untextured,
+    // instanced, coloured program of the tablet run of 2026-12-24 (#4709).
+    // White, as three itself fills them when `setColorAt` makes them.
+    this.#boxes.instanceColor = new InstancedBufferAttribute(
+      new Float32Array(GANTRY_BOX_CAPACITY * 3).fill(1),
+      3,
+    );
     this.#boxes.count = 0;
     this.#boxes.frustumCulled = false;
     this.#boxes.visible = false;
@@ -28317,8 +28413,15 @@ export class RealisticStructureBelts {
     for (const { belt } of this.#belts) belt.setBudget(items);
   }
 
-  update(items: readonly ScatterItem[], pose: CameraPose): void {
-    for (const { belt } of this.#belts) belt.update(items, pose);
+  /** @param sheared #4774: the frame the items are of. @see ScatterBelt.update */
+  update(items: readonly ScatterItem[], pose: CameraPose, sheared?: ShearedScatter): void {
+    for (const { belt } of this.#belts) belt.update(items, pose, sheared);
+  }
+
+  /** How many of a kind the last frame drew sheared, off its first surface's belt — #4774. @see ScatterBelt.shearedOf */
+  shearedOf(kind: StructureKind): number {
+    const first = this.#first.get(kind);
+    return first === undefined ? 0 : (this.beltOf(first)?.shearedOf(kind) ?? 0);
   }
 
   /**
@@ -32955,6 +33058,39 @@ export class ShadeWindow {
   }
 
   /**
+   * Writes this window's three programs ahead of its first bake — #4761.
+   *
+   * A bake draws with them the moment it writes them, so a ride's first
+   * window of shade, which {@link ThreeGameView.prepare} bakes whole as it
+   * stages the first frame, waited for all three in that one task. A view
+   * calls this as it is built, tasks earlier: a driver that links off the
+   * main thread, or as it is asked, has linked them by the bake.
+   *
+   * ⚠️ **Into a target, or they are three other programs.** three keys a
+   * program on the colour space it writes, which is the canvas's unless a
+   * target is bound (#703), and every pass here is drawn into one. So a
+   * target of one texel is bound for this and let go of: the shade's own are
+   * made at its first bake, as before, and a window that never bakes holds
+   * none. `realistic-textures.test.ts` holds that the first bake then writes
+   * no program.
+   *
+   * Nothing where the shade is off: a rung without it builds no program.
+   */
+  written(renderer: WebGLRenderer): void {
+    if (!this.#on) return;
+    const scratch = shadeTarget(1);
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(scratch);
+    try {
+      renderer.compile(this.#castScene, this.#camera);
+      renderer.compile(this.#softenScene, this.#camera);
+    } finally {
+      renderer.setRenderTarget(before);
+      scratch.dispose();
+    }
+  }
+
+  /**
    * The same two textures from a file — ADR 0117 D-5.6: wherever they cover
    * the rider they are what the programs read, and nothing is baked. This
    * window does not own `pictures` and does not dispose of them.
@@ -33633,8 +33769,13 @@ class RealisticDrawing {
     if (!on) this.shadows.setShown(false);
   }
 
-  /** Every scenery belt, handed the same frame. */
-  updateScenery(items: readonly ScatterItem[], pose: CameraPose): void {
+  /**
+   * Every scenery belt, handed the same frame.
+   *
+   * @param sheared #4774: that frame, for the walls, hedges and fences.
+   * @see ScatterBelt.update
+   */
+  updateScenery(items: readonly ScatterItem[], pose: CameraPose, sheared?: ShearedScatter): void {
     this.vegetation.update(items, pose);
     // #1566: the village houses in reach as models, inside the structures'
     // share, and the procedural belts handed the rest with what is left.
@@ -33645,7 +33786,7 @@ class RealisticDrawing {
       this.#villageLeft = left;
       this.#applyStructureBudget();
     }
-    this.structures.update(this.#procedural, pose);
+    this.structures.update(this.#procedural, pose, sheared);
     this.primitives.update(items, pose);
   }
 
@@ -34206,6 +34347,19 @@ export function realisticShouldersOf(
  */
 export function sceneryDrawnOf(view: GameView): number {
   return view instanceof ThreeGameView ? view.sceneryDrawn : 0;
+}
+
+/**
+ * How many walls, hedges and fences a view's last frame drew sheared along
+ * the ground, in whichever world it drew — #4774: the line in `render` that
+ * hands each world's belts the frame's slopes is one jsdom cannot reach,
+ * because it has no view without a GL context.
+ *
+ * @unwired reached only from the browser gate's harness; nothing in the render
+ * path needs to ask.
+ */
+export function slopedSceneryOf(view: GameView): number {
+  return view instanceof ThreeGameView ? view.scenerySloped : 0;
 }
 
 /**
@@ -36163,7 +36317,8 @@ class ThreeGameView implements GameView {
           this.#drawing === 'realistic' ? FOLIAGE_SWAY_METRES : 0,
         )
       : placed;
-    this.#scatter.update(scenery, frame.camera);
+    // #4774: a wall, hedge or fence along this frame's ground, in either world.
+    this.#scatter.update(scenery, frame.camera, frame);
     // #1835: the near pyramid the people and the mapped buildings are cleared
     // of — only in the realistic world, the one that draws them, and only with
     // the cull on.
@@ -36185,7 +36340,7 @@ class ThreeGameView implements GameView {
       frame.billboards.length,
       near,
     );
-    this.#realistic?.updateScenery(scenery, frame.camera);
+    this.#realistic?.updateScenery(scenery, frame.camera, frame);
     this.#realistic?.groundScenery(
       scenery,
       frame.camera,
@@ -36565,6 +36720,13 @@ class ThreeGameView implements GameView {
    *    `KHR_parallel_shader_compile` the links run off the main thread and
    *    {@link programsLinked} polls for them — until they link, the view is
    *    destroyed, the context is lost, or {@link PREPARE_FENCE_LIMIT_MS}.
+   *    **And each program's first use, a few a task** ({@link FirstUses},
+   *    #4761): three reads a program's uniforms back at its first draw, and
+   *    the driver answers once it has linked. Without that extension it
+   *    links on the main thread, so this is done as each program is written,
+   *    an object at a time; with it, after the links, where it waits for
+   *    none. Until #4761 the draw below did it for every program in its one
+   *    task: 1.9 s of a tablet's load with nothing drawn.
    * 3. **One render with the scissor at a single pixel, then a fence.** The
    *    draw is what the other two cannot reach: the depth programs the riders
    *    are cast into the map with, which three makes only inside
@@ -36586,9 +36748,10 @@ class ThreeGameView implements GameView {
    * NOTHING warms it just as well as one pixel does (a driver may skip a draw
    * that covers no pixel, which is why it is one), and SwiftShader offers no
    * `KHR_parallel_shader_compile`, so dropping {@link programsLinked} leaves the gate
-   * green — the programs are then linked, blocking, inside the warm-up render.
-   * What {@link programsLinked} buys is a main thread that keeps running while a
-   * phone links them, and only the tablet can show it.
+   * green — the programs are then linked, blocking, at their first use
+   * (since #4761 as each is written, a few a task, and no longer inside the
+   * warm-up render). What {@link programsLinked} buys is a main thread that
+   * keeps running while a phone links them, and only the tablet can show it.
    *
    * ⚠️ **It warms the CURRENT rung only.** A step down later — `surfaceDetail`
    * goes, and on the map rung `shadowMap.enabled` goes with it — still builds
@@ -36611,8 +36774,9 @@ class ThreeGameView implements GameView {
       const staged = loadPart('staging');
       this.#stage(frame);
       // #4682: the first window of shade whole, here where a ride is still
-      // loading, so that no ride's first frames are drawn unshaded and its
-      // three programs are among those this waits for.
+      // loading, so that no ride's first frames are drawn unshaded. Its
+      // three programs were written as the view was built (#4761,
+      // `ShadeWindow.written`), and are first used here.
       const placed = withMarkerPosts(frame, this.#drawing);
       for (let piece = 0; piece < SHADE_PIECES.length; piece += 1) {
         if (this.#bakeShade(placed, frame) === 'show') break;
@@ -36624,19 +36788,37 @@ class ThreeGameView implements GameView {
       // Not `compileAsync`: its own poll can neither be stopped nor survive the
       // view going away. @see programsLinked
       // #4709: and a slice a task, not the whole scene in this one.
+      const gl = renderer.getContext();
+      // #4761: each program's first use ahead of the draw. Where the driver
+      // links on the main thread, as each is written; where it links off it,
+      // once they have linked, so that no link is waited for here.
+      const uses = new FirstUses(() => renderer.info.programs ?? []);
+      const linksOffThread = gl.getExtension('KHR_parallel_shader_compile') !== null;
       const written = loadPart('programs');
-      await compiledInTasks(renderer, this.#scene, this.#camera, () => this.#destroyed);
+      await compiledInTasks(
+        renderer,
+        this.#scene,
+        this.#camera,
+        () => this.#destroyed,
+        linksOffThread ? undefined : uses,
+      );
       written();
       if (this.#destroyed) {
         return;
       }
       const linked = loadPart('links');
       await programsLinked(
-        renderer.getContext(),
+        gl,
         () => renderer.info.programs ?? [],
         () => this.#destroyed,
       );
       linked();
+      if (this.#destroyed) {
+        return;
+      }
+      const used = loadPart('first-use');
+      await usedInTasks(uses, () => this.#destroyed);
+      used();
       if (this.#destroyed) {
         return;
       }
@@ -36775,6 +36957,9 @@ class ThreeGameView implements GameView {
           this.#quality.structureItems,
         );
         this.#realistic.setRung(this.#quality);
+        // #4761: and the window of shade's three programs, written here and
+        // not in the task that stages the first frame and bakes with them.
+        this.#realistic.shade.written(this.#renderer);
       }
     }
     const drawing = realistic ? this.#realistic : undefined;
@@ -36825,6 +37010,15 @@ class ThreeGameView implements GameView {
   /** How many scenery items the last frame drew, in the world it drew. @see sceneryDrawnOf */
   get sceneryDrawn(): number {
     return this.#realistic?.sceneryDrawn ?? this.#scatter.drawnItems;
+  }
+
+  /** How many walls, hedges and fences the last frame drew sheared, in the world it drew. @see slopedSceneryOf */
+  get scenerySloped(): number {
+    let sloped = 0;
+    for (const kind of BOUNDARY_KINDS) {
+      sloped += this.#realistic?.structures.shearedOf(kind) ?? this.#scatter.shearedOf(kind);
+    }
+    return sloped;
   }
 
   /** Which world the last rung this view was given is drawn in. @see drawnWorldOf */
@@ -37833,6 +38027,13 @@ const PREPARE_FENCE_POLL_MS = 16;
 const COMPILE_BATCH = 8;
 
 /**
+ * And how many where each program is finished as it is written
+ * ({@link FirstUses}): **one**, so that what the page then waits for is that
+ * object's programs and no other's — #4761.
+ */
+const FINISHED_COMPILE_BATCH = 1;
+
+/**
  * A few of a scene's drawn objects, as three's `compile` walks an object that
  * is about to join a scene: it prepares a material for each object `traverse`
  * hands it, and counts the lights of the scene it is told they belong to.
@@ -37883,6 +38084,16 @@ function isCompiled(object: Object3D): boolean {
  * disposes materials, and a list made at the start would then prepare
  * programs for materials nothing draws.
  *
+ * ## And each program finished as it is written — #4761
+ *
+ * Handed `uses`, this hands three one object at a time
+ * ({@link FINISHED_COMPILE_BATCH}) and does the first use of the programs it
+ * wrote ({@link FirstUses}) before the next: for a driver that links on the
+ * main thread, where what the page waits for at a program's first use is
+ * every link asked for before it. What a slice wrote and had no time left to
+ * finish is finished at the start of the next, before anything more is
+ * written. The objects, their order and their target are the same.
+ *
  * Settles once nothing is left, or as soon as `stopped` answers true: the
  * view is gone, and nothing more is prepared.
  */
@@ -37891,27 +38102,130 @@ export async function compiledInTasks(
   scene: Object3D,
   camera: Camera,
   stopped: () => boolean,
+  uses?: FirstUses,
 ): Promise<void> {
   const prepared = new Set<Object3D>();
   const slice = new CompileSlice();
+  const batch = uses === undefined ? COMPILE_BATCH : FINISHED_COMPILE_BATCH;
   for (;;) {
     // The first of them too: what staged the frame is not run together with it.
     await nextTask();
     if (stopped()) return;
+    const until = performance.now() + LOADING_SLICE_MS;
+    // #4761: what an earlier slice wrote and had no time left to finish.
+    if (uses !== undefined && !uses.finishedBy(until)) continue;
     const left: Object3D[] = [];
     scene.traverse((object) => {
       if (isCompiled(object) && !prepared.has(object)) left.push(object);
     });
     if (left.length === 0) return;
-    const until = performance.now() + LOADING_SLICE_MS;
     let from = 0;
     do {
-      slice.drawn = left.slice(from, from + COMPILE_BATCH);
+      slice.drawn = left.slice(from, from + batch);
       for (const each of slice.drawn) prepared.add(each);
       renderer.compile(slice, camera, scene as Scene);
-      from += COMPILE_BATCH;
+      from += batch;
+      if (uses !== undefined && !uses.finishedBy(until)) break;
     } while (from < left.length && performance.now() < until);
     slice.drawn = [];
+  }
+}
+
+/** One of three's programs, as far as its first use is asked for. @see FirstUses */
+interface UsedProgram {
+  getUniforms(): unknown;
+}
+
+/**
+ * **Each program's first use, done ahead of the first draw** — #4761.
+ *
+ * three finishes a program the first time it draws with it: it reads the
+ * program's uniforms and attributes back from the driver, and the driver
+ * answers only once the program has linked. So the warm-up draw waited, in
+ * one task, for every program of the scene to link wherever the driver links
+ * on the main thread: 1.9 s and 1.8 s of a tablet's load with nothing drawn
+ * (the run of 2026-12-24 on #4709: `first-draw`, with `links` at nought and
+ * no `KHR_parallel_shader_compile` in the WebView).
+ *
+ * This asks three for a program's uniforms (`WebGLProgram.getUniforms`),
+ * which is that same first use: three keeps what it read, so the draw reads
+ * nothing again, and the program is the one it draws with. One program a
+ * call, so that the caller can put the work down between two
+ * ({@link compiledInTasks}, {@link usedInTasks}).
+ *
+ * ⚠️ **What it cannot reach**: a program three writes only as it draws with
+ * it. Three kinds are left, and why each is not written ahead:
+ *
+ * - **The one three turns the sky into a cube map with.** It is written and
+ *   drawn with inside `compile`, as the first program that reflects the sky
+ *   is written (`WebGLCubeRenderTarget.fromEquirectangularTexture`), from a
+ *   material made there.
+ * - **The sky's prefilter's three** ({@link prefilteredSky}).
+ *   `PMREMGenerator` keeps its materials to itself and makes two of them
+ *   only as it filters. Its one call that writes a program ahead
+ *   (`compileEquirectangularShader`) reaches the third alone, and writes it
+ *   for whatever is bound then, where the filter draws into targets of its
+ *   own (three keys a program on that: {@link ShadeWindow.written}). So the
+ *   filter's task would still wait for two.
+ * - **The shadow map's depth programs**, on the stylised world's top rung:
+ *   from materials `WebGLShadowMap` keeps to itself, each written at the
+ *   first caster it draws. A realistic ride has no shadow map, and its
+ *   warm-up draw writes no program at all (measured on a made-up street
+ *   grid in the pinned Chromium, 2026-12-24: 77 before it and 77 after).
+ *
+ * The window of shade's three were the fourth kind, and are written ahead
+ * since #4761 ({@link ShadeWindow.written}).
+ *
+ * `programs` is read again at every call: a rung that changes between two
+ * slices disposes programs, and three takes a disposed one off its list.
+ */
+export class FirstUses {
+  readonly #programs: () => readonly UsedProgram[];
+  readonly #done = new WeakSet<UsedProgram>();
+
+  constructor(programs: () => readonly UsedProgram[]) {
+    this.#programs = programs;
+  }
+
+  /**
+   * Does the first use of one program that has had none here, the earliest
+   * written. `false` once none is left, having done nothing.
+   */
+  next(): boolean {
+    for (const program of this.#programs()) {
+      if (this.#done.has(program)) continue;
+      this.#done.add(program);
+      program.getUniforms();
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * {@link next} until none is left, or until the clock passes `until`
+   * (`performance.now()`'s). At least one program is finished at every call
+   * that has one, so a slice that is already spent still moves on.
+   *
+   * @returns whether none is left
+   */
+  finishedBy(until: number): boolean {
+    while (this.next()) {
+      if (performance.now() >= until) return false;
+    }
+    return true;
+  }
+}
+
+/**
+ * Every program left in `uses` finished, a slice a task
+ * (`steps.ts` §`LOADING_SLICE_MS`) — #4761. Settles once none is left, or as
+ * soon as `stopped` answers true.
+ */
+export async function usedInTasks(uses: FirstUses, stopped: () => boolean): Promise<void> {
+  for (;;) {
+    await nextTask();
+    if (stopped()) return;
+    if (uses.finishedBy(performance.now() + LOADING_SLICE_MS)) return;
   }
 }
 

@@ -244,6 +244,9 @@ interface GameHarnessResult {
     readonly withMs: number;
     readonly withoutMs: number;
     readonly pavement: RealisticMeasurement['pavement'];
+    /** #4774: the pieces a frame of a made-up hill holds on a slope, and the stylised view's drawn sheared. */
+    readonly slopedOnTheHill: number;
+    readonly slopedDrawn: number;
   };
   readonly water: {
     readonly crossings: number;
@@ -2035,6 +2038,12 @@ test.describe('a village and its fields — #460', () => {
     expect(settlement.drawCalls - settlement.drawCallsBare).toBeLessThan(settlement.structures);
     // Published, never bounded — validation 0002 Part X is the phone.
     expect(settlement.withMs).toBeGreaterThan(0);
+    // #4774: a wall, hedge or fence on a hillside is drawn sheared along its
+    // ground, through the view's own `render`. The control: the frame holds
+    // pieces on a slope, and no more are sheared than it holds.
+    expect(settlement.slopedOnTheHill).toBeGreaterThan(10);
+    expect(settlement.slopedDrawn).toBeGreaterThan(5);
+    expect(settlement.slopedDrawn).toBeLessThanOrEqual(settlement.slopedOnTheHill);
   });
 
   test('lays a kerbed pavement through a village, in one call, and none in open country — #1535', async ({
@@ -4556,6 +4565,12 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(measured.sceneryDrawnTop).toBeGreaterThan(measured.sceneryProbeBudget);
     expect(measured.sceneryDrawnBudgeted).toBeGreaterThan(0);
     expect(measured.sceneryDrawnBudgeted).toBeLessThanOrEqual(measured.sceneryProbeBudget);
+    // #4774: a wall, hedge or fence on a hillside is drawn sheared along its
+    // ground in the realistic world too, through the view's own `render`
+    // (the stylised world's is the required run's: `settlement.slopedDrawn`).
+    expect(measured.slopedOnTheHill).toBeGreaterThan(10);
+    expect(measured.slopedDrawnRealistic).toBeGreaterThan(5);
+    expect(measured.slopedDrawnRealistic).toBeLessThanOrEqual(measured.slopedOnTheHill);
     // #475: the water on a realistic rung reflects the realistic sky — a
     // different colour at the brightness the stylised water was tuned to.
     const luminance = (rgb: readonly number[]): number =>

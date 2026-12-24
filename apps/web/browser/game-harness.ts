@@ -276,6 +276,7 @@ import {
   type SkyBackdropReading,
   type DrawnPiece,
   sceneryDrawnOf,
+  slopedSceneryOf,
   realisticVegetationPlacesOf,
   realisticShouldersOf,
   realisticRidersShownOf,
@@ -590,6 +591,17 @@ interface SettlementMeasurement {
   readonly withoutMs: number;
   /** #1535: the village's pavement, in the stylised world. @see pavementProbe */
   readonly pavement: PavementMeasurement;
+  /**
+   * #4774: on a frame of a made-up hill (`route-fixtures-testing.ts`
+   * §`hillRoute` at 1 250 m, its fields' ground falling as steeply as 29 %),
+   * the walls, hedges and fences the frame holds on a slope, and how many
+   * the stylised view drew sheared along it — the line in `render` that hands
+   * the belts the frame's slopes, which jsdom cannot reach because it has no
+   * view without a GL context. The realistic world's is the nightly run's
+   * (`RealisticMeasurement.slopedDrawnRealistic`).
+   */
+  readonly slopedOnTheHill: number;
+  readonly slopedDrawn: number;
 }
 
 /** What {@link shadowMapProbe} publishes. */
@@ -3520,6 +3532,8 @@ function settlementProbe(): SettlementMeasurement {
     withMs: 0,
     withoutMs: 0,
     pavement: NO_PAVEMENT,
+    slopedOnTheHill: 0,
+    slopedDrawn: 0,
   };
   countingDrawCalls((calls) => {
     const view = threeGameRenderer.create(canvas, NO_RIDER_SHADOWS);
@@ -3565,6 +3579,18 @@ function settlementProbe(): SettlementMeasurement {
   const pavementGl = pavementCanvas.getContext('webgl2');
   if (pavementGl !== null) {
     measured = { ...measured, pavement: pavementProbe(pavementView, pavementGl, pavementCanvas) };
+    // #4774, through the same view: one frame on a hill.
+    const hillProfile = hillRoute();
+    const onTheHill = atStartLine(hillProfile);
+    const hill = sceneFrame({
+      profile: hillProfile,
+      origin: corridorOrigin(hillProfile),
+      state: { ...onTheHill, ride: { ...onTheHill.ride, distance: metres(1_250) } },
+    });
+    const slopes = hill.scatterSlopes ?? [];
+    const slopedOnTheHill = hill.scatter.filter((_, at) => (slopes[at] ?? 0) !== 0).length;
+    pavementView.render(hill);
+    measured = { ...measured, slopedOnTheHill, slopedDrawn: slopedSceneryOf(pavementView) };
   }
   pavementView.destroy();
   return measured;
@@ -7508,6 +7534,8 @@ const NO_SETTLEMENT: SettlementMeasurement = {
   withMs: 0,
   withoutMs: 0,
   pavement: NO_PAVEMENT,
+  slopedOnTheHill: 0,
+  slopedDrawn: 0,
 };
 
 /** What {@link waterProbe} reports when it did not run. */
@@ -10462,6 +10490,16 @@ export interface RealisticMeasurement {
   readonly sceneryProbeBudget: number;
   readonly sceneryDrawnTop: number;
   readonly sceneryDrawnBudgeted: number;
+  /**
+   * #4774: the walls, hedges and fences each world drew sheared along the
+   * ground on a frame of a made-up hill (`route-fixtures-testing.ts`
+   * §`hillRoute`, at 1 250 m, where the fields' ground falls as steeply as
+   * 29 %), and how many pieces that frame holds on a slope at all — the line
+   * in `render` that hands each world's belts the frame's slopes, which jsdom
+   * cannot reach because it has no view without a GL context.
+   */
+  readonly slopedOnTheHill: number;
+  readonly slopedDrawnRealistic: number;
   /** After stepping down to the stylised ladder: which world, and how many physically based meshes remain visible. */
   readonly afterStepDownWorld: string;
   /** #629: whether the water still reflected the environment map after the step down — it must not. */
@@ -13662,6 +13700,8 @@ const NO_REALISTIC: RealisticMeasurement = {
   sceneryProbeBudget: 0,
   sceneryDrawnTop: 0,
   sceneryDrawnBudgeted: 0,
+  slopedOnTheHill: 0,
+  slopedDrawnRealistic: 0,
   afterStepDownWorld: '',
   waterReflectsAfterStepDown: false,
   afterStepDownStandard: 0,
@@ -15630,6 +15670,20 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   view.setQuality(top);
   view.resize(WIDTH, HEIGHT);
 
+  // #4774: a frame on a made-up hill, in each world's own view. Each frame
+  // is built and drawn before the next is: its slopes are lent.
+  const slopedIn = (drawn: GameView): number => {
+    const hill = riding(hillRoute(), 1_250);
+    drawn.render(hill);
+    return slopedSceneryOf(drawn);
+  };
+  const slopedDrawnRealistic = slopedIn(view);
+  const slopedOnTheHill = (() => {
+    const hill = riding(hillRoute(), 1_250);
+    const slopes = hill.scatterSlopes ?? [];
+    return hill.scatter.filter((_, at) => (slopes[at] ?? 0) !== 0).length;
+  })();
+
   // #619. ⚠️ Every comparison below reads two frames of ONE settled hand-over
   // (#617 walks a tree between levels over ten frames): the frame is rendered
   // until it has settled, and after that each change is one more render of the
@@ -15839,6 +15893,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     sceneryProbeBudget: REALISTIC_PROBE_BUDGET,
     sceneryDrawnTop,
     sceneryDrawnBudgeted,
+    slopedOnTheHill,
+    slopedDrawnRealistic,
     afterStepDownWorld,
     afterStepDownStandard,
     bridgesWearStone,
