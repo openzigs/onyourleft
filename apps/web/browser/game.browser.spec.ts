@@ -1342,8 +1342,12 @@ const EVENED_RANGE_MAXIMUM = 4;
  * | unevenness | 0.0453 | 0.0136 | no grain in the snow at all: 0.0036 |
  *
  * So the ceilings stand at 0.0048 and 0.0076 and the floor at 0.0068 on that
- * machine. ⚠️ CHOSEN, about half way in ratio between the product and the
- * fault: nothing but these readings says where a rider would see the line.
+ * machine. ⚠️ CHOSEN: nothing but these readings says where a rider would see
+ * the line. The streaks' ceiling and the unevenness's floor are about half way
+ * in ratio between the product and the fault. The tint's ceiling is not: it is
+ * twice the product and under a fifth of the fault, which would be 0.0079 half
+ * way. It was set when that fault read 0.0086, and left where it was when the
+ * blur came to follow the buffer and the fault to read three times that.
  *
  * ⚠️ **The snow's figures are this page's, not a rider's.** The grain is read
  * a number of mip levels down that follows the drawing buffer's height
@@ -5403,6 +5407,29 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // taken out of the snow altogether it read 0.0036, and evened it is nought.
     expect.soft(snow.unevenness).toBeGreaterThan(grass.unevenness * NEAR_SNOW_UNEVENNESS_SHARE);
     expect(evened.unevenness).toBeLessThan(snow.unevenness / 4);
+  });
+
+  test('lays half a cover of snow in patches, white and bare where the plants beside the road are told it is — #4759', async ({
+    harnessRun,
+  }) => {
+    // Ground beside a level road, read from two places on it, against
+    // `snowLyingAt` of the same places. @see partSnowProbe
+    const { places } = (await realistic(harnessRun)).partSnow;
+    const lights = (keep: (lying: number) => boolean): number[] =>
+      places.filter(({ lying }) => keep(lying)).map(({ light }) => light);
+    const white = lights((lying) => lying > 0.97);
+    const bare = lights((lying) => lying < 0.03);
+    console.log(
+      `#4759: ${String(places.length)} places; ${String(white.length)} white, light ` +
+        `${Math.min(...white).toFixed(0)} to ${Math.max(...white).toFixed(0)}; ` +
+        `${String(bare.length)} bare, light ${Math.min(...bare).toFixed(0)} to ${Math.max(...bare).toFixed(0)}`,
+    );
+    // Non-vacuity: some of each.
+    expect(white.length).toBeGreaterThan(10);
+    expect(bare.length).toBeGreaterThan(10);
+    // Every white place is lighter than every bare one, and by a long way.
+    // One even wash reads the same in both. White read 187 to 195, bare 102 to 118.
+    expect(Math.min(...white)).toBeGreaterThan(Math.max(...bare) * 1.25);
   });
 
   test('compiles every shader it draws with — #501, the realistic half', async ({ harnessRun }) => {

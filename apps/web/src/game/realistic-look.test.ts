@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
+import { verticalHalfTangent } from './camera';
 import { glslFunction } from './glsl-testing';
 import { AGX_WHITE_INPUT, type LinearColour } from './realistic-light';
 import {
@@ -38,6 +39,9 @@ import {
   SNOW_GRAIN_FADE_METRES,
   SNOW_GRAIN_FRAME,
   snowGrainBlurLevels,
+  snowGrainLevelsFor,
+  bufferPixelRatio,
+  pixelAcross,
   SNOW_TONE_CREST,
   SNOW_TONE_HOLLOW,
   SNOWED_TEXEL_GLSL,
@@ -61,6 +65,8 @@ import {
 } from './realistic-look';
 import { VERGE_BLEND_METRES } from './ground-blend';
 import { MAXIMUM_WEAR_SHARE } from './road-wear';
+import { SNOW_PATCH_MAIN, SNOW_SIGHT_PARS, SNOW_SIGHT_VERTEX } from './snow-patches';
+import { SURFACE_NOISE_GLSL } from './surface-noise';
 import { ROAD_COLOUR, ROAD_COLOUR_STEEPEST_CLIMB, ROAD_COLOUR_STEEPEST_DESCENT } from './terrain';
 import {
   photographicGroundMaterial,
@@ -479,6 +485,7 @@ const snowed = (
   blend: GroundBlend | undefined,
   varied = true,
 ): {
+  readonly vertex: string;
   readonly fragment: string;
   readonly uniforms: Record<string, { value: unknown } | undefined>;
 } => {
@@ -499,7 +506,11 @@ const snowed = (
   };
   (material.onBeforeCompile as unknown as (s: typeof shader) => void)(shader);
   material.dispose();
-  return { fragment: shader.fragmentShader, uniforms: shader.uniforms };
+  return {
+    vertex: shader.vertexShader,
+    fragment: shader.fragmentShader,
+    uniforms: shader.uniforms,
+  };
 };
 
 describe('the road’s program — #4639', () => {
@@ -587,7 +598,7 @@ describe('the ground’s program — #4639', () => {
       12,
     );
     expect(fragment).toContain(
-      'diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));',
+      'diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush * oylSnowShare));',
     );
     expect(fragment).toContain(
       'diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));',
@@ -747,10 +758,10 @@ describe('the road’s worn edge — #4642', () => {
     expect(EDGE_FADE_METRES).toEqual(VERGE_BREAKUP_FADE_METRES);
     // The soil is the VERGE's term alone, after the winter's slush is in it.
     const slushed = fragment.indexOf(
-      'vec3 oylVergeWorld = oylSlushedVerge(oylGroundWorld, oylVergeSlush);',
+      'vec3 oylVergeWorld = oylSlushedVerge(oylGroundWorld, oylVergeSlush * oylSnowShare);',
     );
     const soiled = fragment.indexOf(
-      'if (oylEdgeWear > 0.0) oylVergeWorld = mix(oylVergeWorld, oylEdgeSoilColour, oylEdgeSoil(oylEdgeNoise, oylVergeSlush, oylGroundSnow, oylEdgeWear));',
+      'if (oylEdgeWear > 0.0) oylVergeWorld = mix(oylVergeWorld, oylEdgeSoilColour, oylEdgeSoil(oylEdgeNoise, oylVergeSlush * oylSnowShare, oylSnowHere, oylEdgeWear));',
     );
     expect(soiled).toBeGreaterThan(slushed);
     expect(fragment.indexOf('* (oylVergeWorld * oylVergeTexel * oylVergeShare')).toBeGreaterThan(
@@ -906,7 +917,7 @@ describe('the ground under snow — #4710', () => {
         `float oylSnowFaded = smoothstep(${String(SNOW_GRAIN_FADE_METRES[0])}.0, ${String(SNOW_GRAIN_FADE_METRES[1])}.0, vViewPosition.z);`,
       );
       const cut = fragment.indexOf(
-        'oylTexel = oylSnowedTexel(oylTexel, oylNear, oylMean, oylSnowFaded, oylGroundSnow);',
+        'oylTexel = oylSnowedTexel(oylTexel, oylNear, oylMean, oylSnowFaded, oylSnowLit);',
       );
       const multiplied = fragment.indexOf('diffuseColor.rgb *= oylTexel / oylMean;');
       expect(mean).toBeGreaterThan(-1);
@@ -919,7 +930,7 @@ describe('the ground under snow — #4710', () => {
       // and by nothing with none; the mean is as it was.
       expect(
         fragment.split(
-          'vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylGroundSnow).rgb;',
+          'vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylSnowHere).rgb;',
         ),
       ).toHaveLength(2);
       expect(fragment.split('uniform float oylSnowGrainLevels;')).toHaveLength(2);
@@ -965,6 +976,106 @@ describe('the ground under snow — #4710', () => {
     expect(snowGrainBlurLevels(pixelsTall, halfTangent, 16)).toBe(0);
   });
 
+  it('works the levels out from the page’s height, the display’s pixel ratio, the rung’s scale and the frame’s shape — #4759', () => {
+    const page = { widthCssPixels: 1280, heightCssPixels: 800, devicePixelRatio: 1 };
+    const rung = { renderScale: 1, textureLodBias: 0 };
+    // The frame it was pictured on, and then one thing changed at a time.
+    expect(snowGrainLevelsFor(page, rung)).toBeCloseTo(3, 12);
+    expect(snowGrainLevelsFor({ ...page, devicePixelRatio: 2 }, rung)).toBeCloseTo(4, 12);
+    expect(snowGrainLevelsFor(page, { ...rung, renderScale: 0.5 })).toBeCloseTo(2, 12);
+    expect(
+      snowGrainLevelsFor({ ...page, devicePixelRatio: 2 }, { ...rung, renderScale: 0.5 }),
+    ).toBeCloseTo(3, 12);
+    expect(snowGrainLevelsFor(page, { ...rung, textureLodBias: 1 })).toBeCloseTo(2, 12);
+    // A whole number of pixels, as three sizes a drawing buffer.
+    expect(snowGrainLevelsFor(page, { ...rung, renderScale: 0.70063 })).toBeCloseTo(
+      3 + Math.log2(560 / 800),
+      12,
+    );
+    // An upright screen: more pixels tall, through a lens that sees more
+    // ground in each, by the camera's own.
+    const upright = { widthCssPixels: 800, heightCssPixels: 1280, devicePixelRatio: 1 };
+    const wider = verticalHalfTangent(800 / 1280) / verticalHalfTangent(1280 / 800);
+    expect(wider).toBeGreaterThan(1);
+    expect(snowGrainLevelsFor(upright, rung)).toBeCloseTo(
+      3 + Math.log2(1280 / 800) - Math.log2(wider),
+      12,
+    );
+    // Never less than one pixel of either, however the page is laid out.
+    expect(bufferPixelRatio(0.01, 0.5)).toBe(0.1);
+    expect(bufferPixelRatio(2, 0.75)).toBe(1.5);
+    // And a pixel's own width, which the patches of part snow are softened by.
+    expect(pixelAcross(page, 1)).toBeCloseTo((2 * verticalHalfTangent(1.6)) / 800, 15);
+    expect(pixelAcross({ ...page, devicePixelRatio: 2 }, 0.5)).toBeCloseTo(
+      pixelAcross(page, 1),
+      15,
+    );
+  });
+
+  it('is the ground’s program of before where no snow lies in patches: nothing of them is left in it — #4759', () => {
+    // What a GLSL compiler sees with `SNOW_PATCHES` not defined, its macros put in.
+    const seen = (text: string): string => {
+      const out: string[] = [];
+      const stack: boolean[] = [];
+      for (const line of text.split('\n')) {
+        const word = line.trim();
+        if (/^#if/.test(word)) stack.push(word !== '#ifdef SNOW_PATCHES');
+        else if (word === '#else') stack.push(!(stack.pop() ?? false));
+        else if (word === '#endif') stack.pop();
+        else if (stack.every(Boolean)) out.push(line);
+      }
+      return out
+        .filter((line) => !line.startsWith('#define oyl'))
+        .join('\n')
+        .replaceAll('oylVergeSlush * oylSnowShare', 'oylVergeSlush')
+        .replaceAll('oylParkSnow * oylSnowShare', 'oylParkSnow')
+        .replaceAll(/oylSnow(Here|Lit)\b/g, 'oylGroundSnow')
+        .replaceAll('oylGroundTint', 'vColor.rgb');
+    };
+    const { fragment } = snowed(ALL_SURFACES);
+    const before = seen(fragment);
+    for (const name of ['oylSnowOver', 'oylBareGround', 'oylSnowPatch', 'vOylSnowEdge']) {
+      expect(fragment, name).toContain(name);
+      expect(before, name).not.toContain(name);
+    }
+    expect(before).toContain('#include <color_fragment>');
+    expect(before).toContain(
+      'oylSnowedTexel(oylTexel, oylNear, oylMean, oylSnowFaded, oylGroundSnow)',
+    );
+    expect(before).not.toMatch(/oylSnow(Here|Share|Lit)/);
+  });
+
+  it('lays the patches first of all the ground does, by the uniforms every ground shares — #4759', () => {
+    const { vertex, fragment, uniforms } = snowed(ALL_SURFACES);
+    const other = snowed(ALL_SURFACES).uniforms;
+    for (const name of [
+      'oylSnowOver',
+      'oylSnowLine',
+      'oylSnowEven',
+      'oylSnowPixel',
+      'oylBareGround',
+      'oylSnowGround',
+    ]) {
+      expect(uniforms[name], name).toBeDefined();
+      expect(uniforms[name], name).toBe(other[name]);
+    }
+    const laid = fragment.indexOf(
+      'diffuseColor.rgb = mix(oylBareGround, oylSnowGround, oylSnowHere);',
+    );
+    expect(laid).toBeGreaterThan(0);
+    expect(fragment.indexOf('oylGroundWorld = diffuseColor.rgb;')).toBeGreaterThan(laid);
+    // By the noise off #4688's table, which `snow-patches.test.ts` holds the
+    // plants' to, and defined before the patches read it.
+    expect(fragment.split('float oylNoise(vec2 p) {')).toHaveLength(2);
+    const noise = fragment.indexOf(SURFACE_NOISE_GLSL);
+    expect(noise).toBeGreaterThan(-1);
+    expect(fragment.indexOf(SNOW_PATCH_MAIN)).toBeGreaterThan(noise);
+    // Off the vertices' own answer, worked out by text `snow-patches.test.ts` runs.
+    expect(vertex.split(SNOW_SIGHT_PARS)).toHaveLength(2);
+    expect(vertex.split(SNOW_SIGHT_VERTEX)).toHaveLength(2);
+    expect(vertex.indexOf(SNOW_SIGHT_VERTEX)).toBeGreaterThan(vertex.indexOf(SNOW_SIGHT_PARS));
+  });
+
   it('reads a depth that grows in front of the camera: three hands the fragment its view position negated', () => {
     // A point in front of three's camera has a NEGATIVE view-space z, and the
     // standard material's vertex shader negates it on the way to the fragment.
@@ -991,7 +1102,7 @@ describe('the ground under snow — #4710', () => {
   it('tones the snow by the noise the grass’s tone already read, and only where the variation is drawn', () => {
     const { fragment } = snowed(ALL_SURFACES);
     const toned = fragment.indexOf(
-      'diffuseColor.rgb *= oylSnowedTone(oylGrassTone(mix(0.5, oylMacro, oylToneNear)), mix(0.5, oylMacro, oylToneNear), oylGroundSnow);',
+      'diffuseColor.rgb *= oylSnowedTone(oylGrassTone(mix(0.5, oylMacro, oylToneNear)), mix(0.5, oylMacro, oylToneNear), oylSnowLit);',
     );
     const grass = fragment.indexOf(
       'diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));',
