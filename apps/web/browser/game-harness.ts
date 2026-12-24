@@ -4391,6 +4391,8 @@ function sceneryCyclistsProbe(
   view: ReturnType<typeof threeGameRenderer.create>,
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
+  /** The view's size, which it is put back to before a pixel is read. */
+  size: { readonly width: number; readonly height: number },
 ): SceneryCyclistsMeasurement {
   const profile = windingRoute(12_000);
   const origin = corridorOrigin(profile);
@@ -4488,6 +4490,11 @@ function sceneryCyclistsProbe(
   };
   let drawnInRaceModes = 0;
   let drawnPeopleOff = 0;
+  // #4736: everything down to the pixels round the nearest cyclist is read
+  // back off what the view placed and counted, never off a pixel, so it is
+  // drawn at a sixteenth of them and the same shape (#644; `drawnUnread`).
+  // Some fifty frames of the nightly's longest load.
+  view.resize(size.width / 4, size.height / 4);
   for (const along of [...levelAt, ...ofKind.values()]) {
     const frame = builtSceneFrame(inputAt(along));
     read(frame, false);
@@ -4561,6 +4568,7 @@ function sceneryCyclistsProbe(
     // The same frame with nobody on the pavements.
     alone = cost({ ...frame, people: { near: [], far: [] } });
   }
+  view.resize(size.width, size.height);
   const aheadAt = ofKind.values().next().value ?? 0;
   const rebuilt = builtSceneFrame(inputAt(aheadAt));
   // The pixels round the nearest cyclist, with no scenery in front of it.
@@ -7902,101 +7910,6 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
   };
 }
 
-/**
- * **The realistic world arriving mid-ride, drawn at once and prepared first**
- * — #2663, the browser half of its third criterion.
- *
- * A realistic ride's view is made and prepared on the stylised world, which
- * it draws while the realistic set arrives (#475); a lap race's ten-second
- * countdown runs meanwhile (#2546). On arrival `GameView` hands the view its
- * realistic rung, and until #2663 the next shown frame built the realistic
- * world: every program, every texture's first upload, every buffer, inside
- * one frame. Two fresh views here, each on its own canvas and so its own
- * context (`rideStartProbe` says why the GPU process's cache is not a
- * shortcut), are made at {@link QUALITY_LADDER}'s top, prepared and drawn on
- * the stylised world, and then handed {@link REALISTIC_LADDER}'s top:
- *
- * - **the control** draws the next {@link RIDE_START_FRAMES} frames at once,
- *   as `GameView` did before #2663 — the stall, reproduced;
- * - **the product's order** awaits `prepare` with the next frame first, as
- *   `GameView` now does, and then draws them.
- *
- * ⚠️ **Made at the stylised top, where `GameView` makes it at the realistic
- * rung with no world loaded.** This page's world is already loaded, and a
- * view made at a realistic rung would draw it from its first frame. Both
- * halves take the same step, so the difference between them is `prepare`
- * alone. Each frame is timed with the GPU awaited; links are counted at
- * WebGL's own `linkProgram`. A software rasteriser's milliseconds are not the
- * tablet's: its moving-ride frame check is the measurement of the stall.
- */
-async function worldArrivalProbe(
-  frameAt: (distance: number) => SceneFrame,
-): Promise<RideStartMeasurement> {
-  const WIDTH = 320;
-  const HEIGHT = 180;
-  const arriving = async (prepared: boolean) =>
-    countingLinks(async (links) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = WIDTH;
-      canvas.height = HEIGHT;
-      const view = threeGameRenderer.create(canvas, QUALITY_LADDER[0] as QualitySettings);
-      view.resize(WIDTH, HEIGHT);
-      const gl = canvas.getContext('webgl2');
-      const parallelCompile = gl?.getExtension('KHR_parallel_shader_compile') != null;
-      const failed = watchingFailedPrograms(gl);
-      // The ride so far: prepared and drawn on the stylised world.
-      await view.prepare(frameAt(0));
-      view.render(frameAt(SWEEP_STEP_METRES));
-      awaitTheGpu(gl);
-      // The arrival, as `GameView` hands it over.
-      view.setQuality(REALISTIC_LADDER[0] as QualitySettings);
-      const beforePrepare = links();
-      const prepareStarted = performance.now();
-      if (prepared) {
-        // As `GameView` does: the next frame it builds is the one it prepares with.
-        await view.prepare(frameAt(2 * SWEEP_STEP_METRES));
-      }
-      const prepareMs = performance.now() - prepareStarted;
-      const linksInPrepare = links() - beforePrepare;
-      const beforeFrames = links();
-      const frameMs: number[] = [];
-      for (let index = 1; index <= RIDE_START_FRAMES; index += 1) {
-        const started = performance.now();
-        view.render(frameAt((index + 2) * SWEEP_STEP_METRES));
-        awaitTheGpu(gl);
-        frameMs.push(performance.now() - started);
-      }
-      const frameLinks = links() - beforeFrames;
-      const failedPrograms = failed();
-      const world = drawnWorldOf(view);
-      view.destroy();
-      return {
-        parallelCompile,
-        prepareMs,
-        linksInPrepare,
-        failedPrograms,
-        frameLinks,
-        frameMs,
-        world,
-      };
-    });
-  // The control first, as in `rideStartProbe`.
-  const unprepared = await arriving(false);
-  const prepared = await arriving(true);
-  return {
-    // Both halves drew the realistic world after the swap, or neither measured it.
-    measured: unprepared.world === 'realistic' && prepared.world === 'realistic',
-    parallelCompile: prepared.parallelCompile,
-    linksInPrepare: prepared.linksInPrepare,
-    failedPrograms: prepared.failedPrograms,
-    prepareMs: prepared.prepareMs,
-    preparedLinks: prepared.frameLinks,
-    preparedFrameMs: prepared.frameMs,
-    unpreparedLinks: unprepared.frameLinks,
-    unpreparedFrameMs: unprepared.frameMs,
-  };
-}
-
 /** @see streetArrivalProbe */
 export interface StreetArrivalMeasurement {
   readonly measured: boolean;
@@ -8038,6 +7951,11 @@ export interface StreetArrivalMeasurement {
    * the street's, the rider standing where the street's frame left them.
    */
   readonly arrivals: readonly BeltArrival[];
+  /**
+   * #2663, read here since #4736: the ride's first {@link RIDE_START_FRAMES}
+   * frames in the realistic world, on the same two views, before the street.
+   */
+  readonly firstFrames: RideStartMeasurement;
 }
 
 /** The belts whose first piece {@link streetArrivalProbe} brings into view, in the order it does — #4721. */
@@ -8083,6 +8001,7 @@ const NO_STREET_ARRIVAL: StreetArrivalMeasurement = {
   pixelsMovedOn: 0,
   picture: 0,
   arrivals: [],
+  firstFrames: NO_RIDE_START,
 };
 
 /** A picture's bytes as one number (FNV-1a, 32 bits): two pictures with the same are the same. */
@@ -8175,6 +8094,22 @@ function slabAt(
  * the link count above already holds at none. No view is built for this that
  * was not built before: the nightly's load pays nothing more for it, and
  * #4721's four frames a view are drawn by the same two.
+ *
+ * ## And the ride's first frames build nothing and pay no stall — #2663
+ *
+ * Until #4736 a probe of its own held this on `?realistic`, 23 s to 24 s of
+ * that load on the slowest runner: two fresh STYLISED views, drawn, handed
+ * the realistic rung and then drawn at once or prepared first, as a ride was
+ * when its world arrived mid-ride (#475). No ride is since #4362: its view
+ * is built holding the world and prepared with the ride's first frame, which
+ * is how the two views here are made. So their first
+ * {@link RIDE_START_FRAMES} frames are read here instead, each timed with
+ * the GPU awaited, for nothing but those frames: the prepared view links no
+ * program in them, none of its programs failed to link (#4750), and its
+ * first frame keeps under half the control's excess (`ride-start.ts`).
+ * ⚠️ What went with the old probe: a view that has DRAWN the stylised world
+ * and is then handed the realistic rung is drawn by no browser case now.
+ * The stylised programs' links are `rideStartProbe`'s, required.
  */
 async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const WIDTH = 320;
@@ -8311,14 +8246,27 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       const gl = canvas.getContext('webgl2');
       const read = (): Uint8Array =>
         gl === null ? new Uint8Array(0) : readRegion(gl, 0, 0, canvas.width, canvas.height);
+      const failed = watchingFailedPrograms(gl);
       const beforePrepare = links();
+      const prepareStarted = performance.now();
       if (prepared) {
         // As `GameView` does: the first frame it builds is the one it prepares with.
         await view.prepare(frameAt(open));
       }
+      const prepareMs = performance.now() - prepareStarted;
       const linksInPrepare = links() - beforePrepare;
-      view.render(frameAt(open + 1));
-      view.render(frameAt(open + 2));
+      // #2663: the ride's first frames in the realistic world, each timed
+      // with the GPU awaited. The second frame's place is drawn again for
+      // the rest, so the street's frame follows the same picture as before.
+      const beforeFrames = links();
+      const frameMs: number[] = [];
+      for (let index = 1; index <= RIDE_START_FRAMES; index += 1) {
+        const started = performance.now();
+        view.render(frameAt(open + Math.min(index, 2)));
+        awaitTheGpu(gl);
+        frameMs.push(performance.now() - started);
+      }
+      const firstLinks = links() - beforeFrames;
       // Read back, which waits for the GPU as well.
       const openCountry = read();
       const before = Object.values(furnitureCountsOf(view)).reduce((sum, each) => sum + each, 0);
@@ -8364,6 +8312,12 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
         openCountry,
         street,
         steps,
+        parallelCompile: gl?.getExtension('KHR_parallel_shader_compile') != null,
+        prepareMs,
+        firstLinks,
+        frameMs,
+        // Asks the driver, so it is read once every frame is timed.
+        failedPrograms: failed(),
       };
       view.destroy();
       return drawn;
@@ -8372,6 +8326,11 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const unprepared = await arriving(false);
   const prepared = await arriving(true);
   if (unprepared === undefined || prepared === undefined) return NO_STREET_ARRIVAL;
+  const measured =
+    unprepared.world === 'realistic' &&
+    prepared.world === 'realistic' &&
+    prepared.street.length === WIDTH * HEIGHT * 4 &&
+    unprepared.street.length === prepared.street.length;
   const first = prepared.street.slice(0, 4);
   let pixelsDrawn = 0;
   for (let at = 0; at < prepared.street.length; at += 4) {
@@ -8385,11 +8344,18 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   }
   return {
     // Both halves drew the realistic world and were read back, or neither measured it.
-    measured:
-      unprepared.world === 'realistic' &&
-      prepared.world === 'realistic' &&
-      prepared.street.length === WIDTH * HEIGHT * 4 &&
-      unprepared.street.length === prepared.street.length,
+    measured,
+    firstFrames: {
+      measured,
+      parallelCompile: prepared.parallelCompile,
+      linksInPrepare: prepared.linksInPrepare,
+      failedPrograms: prepared.failedPrograms,
+      prepareMs: prepared.prepareMs,
+      preparedLinks: prepared.firstLinks,
+      preparedFrameMs: prepared.frameMs,
+      unpreparedLinks: unprepared.firstLinks,
+      unpreparedFrameMs: unprepared.frameMs,
+    },
     piecesBefore: prepared.before,
     pieces: prepared.pieces,
     movingCars: prepared.movingCars,
@@ -9239,6 +9205,21 @@ const SHADING_FRAMES = 60;
 const SHADOW_MAP_LOAD_FRAMES = 30;
 
 /**
+ * How many frames each of the `?realistic` load's two frame-cost means is
+ * taken over — the realistic world's and the stylised one's beside it:
+ * **15**, a quarter of {@link SHADING_FRAMES} (#4736).
+ *
+ * ⚠️ **Fewer samples, as #2775 took, and of a figure nothing bounds.** Both
+ * means are published and never asserted (`RealisticMeasurement`
+ * §`realisticFrameMs`). At sixty frames they were the longest stretch of the
+ * nightly's longest load: 60 × (380 + 39) ms, 25 s of the 254 s it read
+ * against its 275 s on the slowest runner (run 51501798544). The fifteen
+ * drawn are the last fifteen of the sixty that were, so each view is left on
+ * the frame it was left on and nothing read after them moves.
+ */
+const REALISTIC_TIMING_FRAMES = 15;
+
+/**
  * How many times each shading is timed, so the two alternate: **4**.
  *
  * ⚠️ **Alternating matters more than the count does.** A machine that is
@@ -9302,6 +9283,28 @@ function awaitTheGpu(gl: WebGL2RenderingContext | WebGLRenderingContext | null):
     return;
   }
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+}
+
+/**
+ * Draws `frame` `times` over where nothing reads a pixel of it back — #4736,
+ * as #644 counted its trees (`realisticTreesRun` §`COUNTED`): at a sixteenth
+ * of `size`'s pixels and the same shape, and then the view is `size` again.
+ *
+ * What a view culls, ranks and hands over between levels depends on the
+ * frame's shape and on how many frames it has drawn, not on how large they
+ * were, and SwiftShader pays for every pixel: a realistic frame of this load
+ * is 380 ms on the slowest runner. For frames drawn only to settle a view, or
+ * to count what it drew.
+ */
+function drawnUnread(
+  view: { render: (frame: SceneFrame) => void; resize: (width: number, height: number) => void },
+  frame: SceneFrame,
+  times: number,
+  size: { readonly width: number; readonly height: number },
+): void {
+  view.resize(size.width / 4, size.height / 4);
+  for (let at = 0; at < times; at += 1) view.render(frame);
+  view.resize(size.width, size.height);
 }
 
 /**
@@ -10277,13 +10280,9 @@ export interface RealisticMeasurement {
   /** #618: what the textures were handed to the GPU as, and the RGBA8 control. @see textureProbe */
   readonly textures: TextureMeasurement;
   /**
-   * #2663: the first frames after the realistic world arrives mid-ride, drawn
-   * at once and after `prepare`. @see worldArrivalProbe
-   */
-  readonly worldArrival: RideStartMeasurement;
-  /**
    * #4709: a street's furniture and a parked car coming into view, on a view
    * drawn at once and on one prepared first. @see streetArrivalProbe
+   * ⚠️ Measured by `?realistic&town` alone since #4736, as the town is.
    */
   readonly streetArrival: StreetArrivalMeasurement;
   /**
@@ -13534,7 +13533,6 @@ const NO_REALISTIC: RealisticMeasurement = {
     stylisedFogged: 0,
   },
   textures: NO_TEXTURES,
-  worldArrival: NO_RIDE_START,
   streetArrival: NO_STREET_ARRIVAL,
   firstFrameMs: 0,
   fallbackWorld: '',
@@ -14138,6 +14136,8 @@ function tintProbe(
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
   base: SceneFrame,
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): TintMeasurement {
   const frame: SceneFrame = { ...base, markers: [] };
   const pose = frame.camera;
@@ -14191,7 +14191,8 @@ function tintProbe(
     FOLIAGE_TINT,
   );
   const settle = (scene: SceneFrame): void => {
-    for (let at = 0; at < 12; at += 1) view.render(scene);
+    drawnUnread(view, scene, 11, size);
+    view.render(scene);
   };
   settle({ ...frame, scatter: fillers });
   const bare = whole();
@@ -14344,6 +14345,8 @@ function groundBlobProbe(
   canvas: HTMLCanvasElement,
   base: SceneFrame,
   top: QualitySettings,
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): Omit<GroundBlobMeasurement, 'woodedBlobs' | 'woodedTriangles'> {
   const frame: SceneFrame = { ...base, markers: [] };
   const pose = frame.camera;
@@ -14415,7 +14418,8 @@ function groundBlobProbe(
     );
   };
   const settle = (): void => {
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    drawnUnread(view, scene, 3, size);
+    view.render(scene);
   };
   showGroundBlobsOf(view, true);
   settle();
@@ -14459,7 +14463,8 @@ function groundBlobProbe(
   settle();
   const withTrees = readRegion(gl, 0, 0, canvas.width, canvas.height);
   const bare: SceneFrame = { ...scene, scatter: [] };
-  for (let at = 0; at < 4; at += 1) view.render(bare);
+  drawnUnread(view, bare, 3, size);
+  view.render(bare);
   const withoutTrees = readRegion(gl, 0, 0, canvas.width, canvas.height);
   showGroundBlobsOf(view, true);
   settle();
@@ -14542,6 +14547,8 @@ function groundBlobProbe(
   const vergeShown = meanAround(verge, 1);
   let drawCalls = 0;
   let drawCallsHidden = 0;
+  // #4736: counted, never read back: drawn small. @see drawnUnread
+  view.resize(size.width / 4, size.height / 4);
   countingNonEmptyDrawCalls((calls) => {
     view.render(scene);
     const before = calls();
@@ -14553,11 +14560,12 @@ function groundBlobProbe(
     view.render(scene);
     drawCallsHidden = calls() - middle;
   });
+  view.resize(size.width, size.height);
   settle();
   const vergeHidden = meanAround(verge, 1);
   showGroundBlobsOf(view, true);
   view.render(scene);
-  const clip = groundBlobClip(view, gl, canvas, scene, a, right, clearOfTrees, grounded);
+  const clip = groundBlobClip(view, gl, canvas, scene, a, right, clearOfTrees, grounded, size);
 
   // The probe and the reference, last, on evened ground. 16 is past every
   // map's smallest mip, so each photograph is drawn as its mean.
@@ -14623,6 +14631,8 @@ function nearSnowProbe(
   canvas: HTMLCanvasElement,
   base: SceneFrame,
   top: QualitySettings,
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): NearSnowMeasurement {
   const frame: SceneFrame = { ...base, markers: [], scatter: [], streets: [] };
   const under = { y: 0, nx: 0, ny: 1, nz: 0 };
@@ -14652,7 +14662,8 @@ function nearSnowProbe(
     world: { ...frame.world, snow, groundColour: groundColourIn({ snow }, 0) },
   };
   const read = (scene: SceneFrame): Uint8Array => {
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    drawnUnread(view, scene, 3, size);
+    view.render(scene);
     return readRegion(gl, left, bottom, NEAR_SNOW_BLOCK.width, NEAR_SNOW_BLOCK.height);
   };
   const lying = groundGrain(read(snowed), NEAR_SNOW_BLOCK.width);
@@ -14773,6 +14784,8 @@ function groundBlobClip(
   right: { readonly x: number; readonly z: number },
   clearOfTrees: (point: { x: number; y: number; z: number }, halfWidth?: number) => boolean,
   grounded: (point: { x: number; z: number }) => { x: number; y: number; z: number },
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): GroundBlobClipMeasurement {
   const none: GroundBlobClipMeasurement = {
     measured: false,
@@ -14833,7 +14846,8 @@ function groundBlobClip(
     forcedSecond.array.set([0, 0, -1], 0);
     geometry.setAttribute('blobClipFirst', forcedFirst);
     geometry.setAttribute('blobClipSecond', forcedSecond);
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    drawnUnread(view, scene, 3, size);
+    view.render(scene);
     const read = [mean(keptAt), mean(clippedAt)];
     geometry.setAttribute('blobClipFirst', first);
     geometry.setAttribute('blobClipSecond', second);
@@ -14842,11 +14856,13 @@ function groundBlobClip(
   const [keptForced, clippedForced] = drawWith([right.x, right.z, 0]);
   const [keptControl, clippedControl] = drawWith([0, 0, -1]);
   showGroundBlobsOf(view, false);
-  for (let at = 0; at < 4; at += 1) view.render(scene);
+  drawnUnread(view, scene, 3, size);
+  view.render(scene);
   const keptHidden = mean(keptAt);
   const clippedHidden = mean(clippedAt);
   showGroundBlobsOf(view, true);
-  for (let at = 0; at < 4; at += 1) view.render(scene);
+  drawnUnread(view, scene, 3, size);
+  view.render(scene);
   const point = (
     at: { x: number; y: number; z: number; metres: number; pixels: number },
     forced: number[] | undefined,
@@ -15172,6 +15188,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
       markers: [rider, behind(rider, FADE_PROBE_BEHIND_METRES, 0)],
     };
     let counted = { alone: 0, faded: 0, whole: 0 };
+    // #4736: counted, never read back: drawn small. @see drawnUnread
+    view.resize(WIDTH / 4, HEIGHT / 4);
     countingNonEmptyDrawCalls((calls) => {
       const of = (frame: SceneFrame): number => {
         view.render(frame);
@@ -15185,6 +15203,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
       riderFadeOf(view, 'fade');
       counted = { alone: of(alone), faded, whole };
     });
+    view.resize(WIDTH, HEIGHT);
     return counted;
   })();
   phaseEnds('realistic: rider fade — #2596');
@@ -15441,7 +15460,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   let kit: ReturnType<typeof kitProbe>;
   try {
     // #621, on the same view and the level road.
-    tint = tintProbe(view, gl, canvas, riding(level, 400));
+    tint = tintProbe(view, gl, canvas, riding(level, 400), { width: WIDTH, height: HEIGHT });
     phaseEnds('realistic: seeded tints');
 
     // #1535, on the same view: a village's pavement, in ambientCG's paving.
@@ -15457,7 +15476,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     phaseEnds('realistic: people — #1541');
 
     // #2722, on the same view: the scenery cyclists, on a winding road.
-    sceneryCyclists = sceneryCyclistsProbe(view, gl, canvas);
+    sceneryCyclists = sceneryCyclistsProbe(view, gl, canvas, { width: WIDTH, height: HEIGHT });
     phaseEnds('realistic: scenery cyclists — #2722');
 
     // #1547, on the same view: the ground under a mapped town, levelled.
@@ -15477,7 +15496,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
 
   // #620, on the same view and the same road; then what a whole wooded frame
   // spends on its blobs.
-  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top);
+  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top, {
+    width: WIDTH,
+    height: HEIGHT,
+  });
   view.render(wooded);
   view.render(wooded);
   const woodedBlobs = groundBlobsOf(view);
@@ -15489,7 +15511,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   phaseEnds('realistic: ground blobs');
 
   // #4728, on the same view and the same road: the snow beside the rider.
-  const nearSnow = nearSnowProbe(view, gl, canvas, riding(level, 400), top);
+  const nearSnow = nearSnowProbe(view, gl, canvas, riding(level, 400), top, {
+    width: WIDTH,
+    height: HEIGHT,
+  });
   phaseEnds('realistic: near snow — #4728');
 
   // The same frame in the stylised world, on a view of its own: how much of the
@@ -15525,6 +15550,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
 
   // #478: the same frame at the top rung and at a rung with a budget of six.
   // Only the budget differs, so the world is not rebuilt between the two.
+  // #4736: both counted, never read back: drawn small. @see drawnUnread
+  view.resize(WIDTH / 4, HEIGHT / 4);
   view.render(wooded);
   const sceneryDrawnTop = sceneryDrawnOf(view);
   view.setQuality({
@@ -15535,6 +15562,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   view.render(wooded);
   const sceneryDrawnBudgeted = sceneryDrawnOf(view);
   view.setQuality(top);
+  view.resize(WIDTH, HEIGHT);
 
   // #619. ⚠️ Every comparison below reads two frames of ONE settled hand-over
   // (#617 walks a tree between levels over ten frames): the frame is rendered
@@ -15543,8 +15571,9 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   // is paid twice — once here and once after the rung change below, whose
   // budget re-ranks the trees — because this load is already the browser
   // gate's longest (#644).
+  // #4736: and at a sixteenth of the pixels, which no hand-over reads. @see drawnUnread
   const settle = (frame: SceneFrame): void => {
-    for (let at = 0; at < 11; at += 1) view.render(frame);
+    drawnUnread(view, frame, 11, { width: WIDTH, height: HEIGHT });
   };
   const drawnOnce = (): Uint8Array => {
     view.render(wooded);
@@ -15588,10 +15617,12 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const textureBiasReducedShare = shareChanged(reducedPixels, drawnOnce());
   view.setQuality(top);
 
+  // #4736: the last fifteen frames of the sixty this stretch was. @see REALISTIC_TIMING_FRAMES
+  const timedFrom = 800 + (SHADING_FRAMES - REALISTIC_TIMING_FRAMES) * SWEEP_STEP_METRES;
   const frameAt = (distance: number, build: FrameBuild): SceneFrame =>
-    riding(valleyRoute(), 800 + distance, build);
-  const realisticFrameMs = timeFrames(view, frameAt, gl, SHADING_FRAMES);
-  const stylisedFrameMs = timeFrames(plain, frameAt, plainGl, SHADING_FRAMES);
+    riding(valleyRoute(), timedFrom + distance, build);
+  const realisticFrameMs = timeFrames(view, frameAt, gl, REALISTIC_TIMING_FRAMES);
+  const stylisedFrameMs = timeFrames(plain, frameAt, plainGl, REALISTIC_TIMING_FRAMES);
   phaseEnds('realistic: budget and frame timing');
   // #475: each view's last frame was its own world's. @see waterSkyOf
   const waterSkyRealistic = waterSkyOf(view);
@@ -15664,16 +15695,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   view.destroy();
   phaseEnds('realistic: a lap race’s bots, lit — #3176');
 
-  // #2663: the world arriving mid-ride, on fresh views — the valley's wooded
-  // stretch, every frame lent as `GameView`'s are.
-  const worldArrival = await worldArrivalProbe((distance) =>
-    riding(valleyRoute(), 900 + distance, lentSceneFrame),
-  );
-  phaseEnds('realistic: the world arriving mid-ride — #2663');
-
-  // #4709: and a street's furniture and a parked car arriving, on fresh views.
-  const streetArrival = await streetArrivalProbe();
-  phaseEnds('realistic: a street arriving mid-ride — #4709');
+  // #4736: #4709's street arriving is `?realistic&town`'s, and #2663's first
+  // frames are read there on its two views. @see streetArrivalProbe
 
   console.log(
     `realistic: loaded in ${loadMs.toFixed(0)} ms; a frame ${realisticFrameMs.toFixed(1)} ms against ` +
@@ -15703,8 +15726,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     edgeSmoothing,
     waterReflectsAfterStepDown,
     textures,
-    worldArrival,
-    streetArrival,
+    streetArrival: NO_STREET_ARRIVAL,
     firstFrameMs,
     fallbackWorld,
     failedLoad: failed.loaded
@@ -16503,10 +16525,17 @@ async function realisticTownRun(): Promise<TownRun> {
   const nearFieldWall = nearFieldStreetProbe(1_200, 200, top, 'mapped building');
   const nearFieldPerson = nearFieldStreetProbe(1_200, 200, top, 'person');
   phaseEnds('near field, the street');
+  // #4709: a street's furniture and a parked car arriving, on fresh views.
+  // #4736: here with the streets, and no longer in `?realistic`, as #1947
+  // moved the town: that load had read 254 s of its 275 s, and this probe
+  // was 24 s of it. Two views of its own, so it reads the same on either page.
+  const streetArrival = await streetArrivalProbe();
+  phaseEnds('town: a street arriving mid-ride — #4709');
   return {
     realistic: {
       ...NO_REALISTIC,
       ...town,
+      streetArrival,
       measured: gl !== null,
       loaded: outcome.loaded,
       drawnWorld,

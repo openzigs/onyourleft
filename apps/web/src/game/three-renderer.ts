@@ -33738,12 +33738,21 @@ class RealisticDrawing {
  * `PMREMGenerator` needs one, which is why a view builds it and not the load.
  * The generator is disposed as soon as the map exists, releasing its
  * ping-pong target (`realistic-budget.ts` §`environmentMapBytes`).
+ *
+ * ⚠️ **The map is a render target's texture, and three frees a render target
+ * only by the target's own `dispose`** — #4736. Disposing the texture, which
+ * is all its owner holds, freed nothing: in the pinned Chromium the
+ * renderer's texture count did not move, and the map stayed on the GPU until
+ * the view's context was lost. So the target goes with its texture.
  */
 function prefilteredSky(renderer: WebGLRenderer, sky: Texture): Texture {
   const generator = new PMREMGenerator(renderer);
-  const environment = generator.fromEquirectangular(sky).texture;
+  const target = generator.fromEquirectangular(sky);
   generator.dispose();
-  return environment;
+  target.texture.addEventListener('dispose', () => {
+    target.dispose();
+  });
+  return target.texture;
 }
 
 /**
@@ -36534,15 +36543,29 @@ class ThreeGameView implements GameView {
       if (this.#realistic === undefined) {
         // #4709: the sky's prefilter, then the drawing a belt at a time.
         const environment = prefilteredSky(this.#renderer, loaded.sky.texture);
-        yield undefined;
-        this.#realistic = yield* realisticDrawingSteps(
-          loaded,
-          this.#renderer.capabilities.getMaxAnisotropy(),
-          environment,
-          this.#terrain.fields,
-          this.#riderKit,
-          this.#surfacesDrawn(),
-        );
+        let whole = false;
+        try {
+          yield undefined;
+          this.#realistic = yield* realisticDrawingSteps(
+            loaded,
+            this.#renderer.capabilities.getMaxAnisotropy(),
+            environment,
+            this.#terrain.fields,
+            this.#riderKit,
+            this.#surfacesDrawn(),
+          );
+          whole = true;
+        } finally {
+          // #4736: put down for good ({@link viewInParts}, when the rider
+          // chose the simple world while the belts were built), or a belt
+          // threw. No drawing owns the prefilter, so it is let go here, and
+          // the sky it was made from with it: this view holds none of the
+          // realistic world, as one that leaves it does below.
+          if (!whole) {
+            environment.dispose();
+            evictRealisticWorldFromGpu();
+          }
+        }
         this.#realistic.addTo(this.#scene);
         this.#realistic.mappedBlobsShown(this.#mappedBlobsShown);
         this.#realistic.villageHouses.switchOn(this.#villageModelsShown);
@@ -37269,7 +37292,7 @@ class ThreeGameView implements GameView {
     this.#applySize();
   }
 
-  destroy(): void {
+  destroy(context?: 'kept'): void {
     this.#destroyed = true;
     this.#realistic?.dispose();
     this.#roadGeometry.dispose();
@@ -37304,8 +37327,16 @@ class ThreeGameView implements GameView {
     // `forceContextLoss` before `dispose` because a WebGL context is not
     // garbage-collected promptly and a browser allows only a handful at once —
     // a rider starting five rides in a session would otherwise run out.
-    this.#renderer?.forceContextLoss();
+    // #4736: unless another view is about to be built on this canvas
+    // (`port.ts` §`destroy`). A canvas has one context for its life, so a
+    // view made on one whose context was lost has none, and draws nothing.
+    // The context is the next view's then: three's `dispose` deletes every
+    // texture, target, geometry and vertex array this one put on it, and it
+    // is handed on in the state a new context is in, which a new
+    // `WebGLRenderer` takes for granted.
+    if (context !== 'kept') this.#renderer?.forceContextLoss();
     this.#edges.dispose();
+    if (context === 'kept') this.#renderer?.resetState();
     this.#renderer?.dispose();
   }
 
@@ -37795,19 +37826,56 @@ function upload(attribute: BufferAttribute, values: Float32Array | Uint32Array):
  *
  * Settles with nothing once `stopped` answers true, and whatever was built by
  * then is destroyed, its context with it.
+ *
+ * #4736: `wanted` is asked before every part too. Once it asks for another
+ * world than `settings` does — the rider chose the simple world — no belt
+ * more is built: the steps are put down for good, which lets go of what they
+ * held ({@link ThreeGameView.qualitySteps}), and the same view is handed over
+ * on that rung, applied in one go. The same view, because one destroyed takes
+ * its canvas's context with it. And a part that throws leaves no view
+ * behind: what was built is destroyed before this rejects, with the canvas's
+ * context kept for the view `GameView` builds in its place — unless the ride
+ * has gone meanwhile, when nothing will be built there and the context goes
+ * with the view.
  */
 async function viewInParts(
   canvas: HTMLCanvasElement,
   settings: QualitySettings,
   stopped: () => boolean,
+  wanted: () => QualitySettings = () => settings,
 ): Promise<GameView | undefined> {
   // What ran before this — the ride's stage being mounted — is not run
   // together with the context being made.
   await nextTask();
   if (stopped()) return undefined;
   const view = new ThreeGameView(canvas, settings, 'later');
-  await inTasks(view.qualitySteps(settings), stopped);
-  if (stopped()) {
+  const steps = view.qualitySteps(settings);
+  const asked: { other: QualitySettings | undefined } = { other: undefined };
+  let left: boolean;
+  try {
+    await inTasks(steps, () => {
+      if (stopped()) return true;
+      const now = wanted();
+      if (now.world !== settings.world) asked.other = now;
+      return asked.other !== undefined;
+    });
+    left = stopped();
+    if (!left && asked.other !== undefined) {
+      steps.return(undefined);
+      view.setQuality(asked.other);
+    }
+  } catch (error: unknown) {
+    // Asked once more, and guarded: the ask may be what threw.
+    let gone: boolean;
+    try {
+      gone = stopped();
+    } catch {
+      gone = false;
+    }
+    view.destroy(gone ? undefined : 'kept');
+    throw error;
+  }
+  if (left) {
     view.destroy();
     return undefined;
   }
