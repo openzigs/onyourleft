@@ -200,6 +200,7 @@ import {
   PMREMGenerator,
   Quaternion,
   ClampToEdgeWrapping,
+  ColorManagement,
   RepeatWrapping,
   RingGeometry,
   Scene,
@@ -224,6 +225,8 @@ import {
   UnsignedByteType,
   RedFormat,
   ShaderChunk,
+  ShaderLib,
+  SRGBTransfer,
   UniformsLib,
   UniformsUtils,
   Vector2,
@@ -6567,6 +6570,13 @@ function embankmentGeometry(embankments: readonly Embankment[]): BufferGeometry 
 }
 
 /**
+ * Where the hills are drawn when nothing is drawn after the world: first,
+ * behind three's own background's place and ahead of everything at 0. The
+ * stylised world's, and the control's. @see HorizonRing
+ */
+const HORIZON_FIRST_RENDER_ORDER = -2;
+
+/**
  * The realistic world's air in the linear light the horizon ring is coloured
  * in — #622: the sky's horizon table AS DRAWN, how far the fog leans towards
  * it, and the sky's turn. @see ATMOSPHERE
@@ -6601,6 +6611,12 @@ export interface RealisticAir {
  * so everything nearer is drawn over it whatever its height. It reaches down to
  * {@link HorizonRelief.base}, far below the route, so a ray that passes over
  * the edge of the corridor's ground meets hazed hillside rather than sky.
+ *
+ * ⚠️ **First in the stylised world only, since #4750.** In the realistic
+ * world the sky is drawn after the world and this ring after the sky
+ * ({@link SkyBackdrop}, {@link setDrawnAfterSky}): it is depth-tested, as it
+ * always was, so it is then drawn only where nothing nearer was, which is the
+ * same picture.
  */
 export class HorizonRing {
   readonly #geometry = new BufferGeometry();
@@ -6643,11 +6659,19 @@ export class HorizonRing {
     this.#geometry.setIndex(indices);
     this.#mesh = new Mesh(this.#geometry, this.#material);
     this.#mesh.frustumCulled = false;
-    this.#mesh.renderOrder = -2;
+    this.#mesh.renderOrder = HORIZON_FIRST_RENDER_ORDER;
   }
 
   addTo(scene: Scene): void {
     scene.add(this.#mesh);
+  }
+
+  /**
+   * Draws the ring after the realistic sky — #4750 — or first, as the stylised
+   * world and three's own background need it. @see BACKDROP_RENDER_ORDER
+   */
+  setDrawnAfterSky(on: boolean): void {
+    this.#mesh.renderOrder = on ? BACKDROP_RENDER_ORDER.hills : HORIZON_FIRST_RENDER_ORDER;
   }
 
   /** The one mesh. For `three-renderer.test.ts`. */
@@ -7147,6 +7171,194 @@ export class SkyDome {
       colours.setXYZ(vertex, this.#mixed.r, this.#mixed.g, this.#mixed.b);
     }
     colours.needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.#geometry.dispose();
+    this.#material.dispose();
+  }
+}
+
+/**
+ * The shader three draws an equirectangular scene background with. A
+ * constant so that a three without it fails where it is read, at load.
+ * @see SkyBackdrop
+ */
+const BACKGROUND_CUBE = ((): NonNullable<(typeof ShaderLib)[string]> => {
+  const shader = ShaderLib.backgroundCube;
+  if (shader === undefined) throw new Error('three has no backgroundCube shader');
+  return shader;
+})();
+
+/**
+ * The realistic sky, drawn LAST and only where nothing else was — #4750.
+ *
+ * ## Why it is not three's scene background
+ *
+ * `scene.background` is drawn first, over the whole picture, with no depth
+ * test, and the world is then drawn over it. On a made-up street of houses
+ * 71 % of those pixels are covered afterwards (spike 0053 §5), and on any
+ * road the ground and the road cover its lower half. Read on a desktop on
+ * 2026-12-23 (`EXT_disjoint_timer_query_webgl2`, the median of 120 held
+ * frames, twice a load): 0.42 to 0.56 ms less of the graphics chip's time a
+ * frame with the sky drawn last, 8 to 11 % of each of eighteen frames (open
+ * road, a street of houses, a town centre and a wood, by day, at dusk, in
+ * rain and in snow), and not one pixel of any of them drawn differently. The
+ * pull request for #4750 has the table.
+ *
+ * ## How it draws the same picture
+ *
+ * - **Three's own program.** `ShaderLib.backgroundCube`, the shader three
+ *   draws an equirectangular background with, fed what `WebGLBackground.js`
+ *   feeds it: the scene's `backgroundIntensity` and `backgroundRotation`, read
+ *   as it is drawn, and the tone mapping. The view goes on setting both on the
+ *   scene, as it did.
+ * - **Three's own cube.** Three samples such a background from a cube it
+ *   renders once from the photograph and keeps (`WebGLEnvironments.js`). The
+ *   material's `envMap` is the photograph, which is how three's own background
+ *   box asks for that cube ("so the renderer can evaluate it like for built-in
+ *   materials"), so it is the same texture whichever way the sky is drawn:
+ *   one cube a sky, made once, and released with the photograph.
+ * - **At the far plane, depth-tested.** The shader puts every vertex there
+ *   (`gl_Position.z = gl_Position.w`), where the cleared depth buffer already
+ *   is. With three's default test (less or equal) a fragment passes exactly
+ *   where nothing has written depth. It writes none, like three's own.
+ *
+ * ## What had to move with it
+ *
+ * **The hills on the horizon** ({@link HorizonRing}) write no depth and were
+ * drawn first, so a sky drawn after them would cover them. They are drawn
+ * after the sky instead ({@link BACKDROP_RENDER_ORDER}), depth-tested as they
+ * always were, and so only where they are seen: 97 % of their pixels were
+ * covered too. Nothing else in the opaque list writes no depth.
+ *
+ * ## What it should and should not do on the tablet
+ *
+ * Nothing here was read on the tablet. Its chip is tile-based
+ * ({@link FOLIAGE_RENDER_ORDER}): it may already throw away much of a hidden
+ * opaque fragment's work, whatever the order, so the saving there may be
+ * smaller than a desktop's, or nothing. What the order guarantees is the
+ * direction: this program never discards, so every sky fragment behind the
+ * road, the ground, a house or a leaf now fails the depth test before it is
+ * shaded, where before the chip had to find that out for itself. By count it
+ * costs nothing: the same one draw call, the same programs and textures, and
+ * two to four fewer state changes a frame (the depth test is no longer
+ * switched off for the sky and on again after it).
+ *
+ * ⚠️ **The realistic world only.** The stylised sky is {@link SkyDome}, drawn
+ * first with the hills after it, and its background is a colour, which costs
+ * a clear. {@link skyDrawnLastOf} is the control, for the browser gate and
+ * the owner's page.
+ *
+ * ⚠️ **`renderer.properties.get(material).envMap` is three's internal
+ * contract**, read at the pinned version (0.187.0): `WebGLRenderer.js`
+ * §`getProgram` leaves there the cube it resolved the material's `envMap` to,
+ * before the uniforms are uploaded, and uploads nothing for a
+ * `ShaderMaterial` itself. A three upgrade that moves it draws a black sky,
+ * and no jsdom test can see that. The browser gate does:
+ * `game.browser.spec.ts` §"#4750" reads a frame back drawn both ways and
+ * requires them identical.
+ *
+ * Exported for `sky-backdrop.test.ts`.
+ */
+export class SkyBackdrop {
+  readonly #geometry = new BoxGeometry(1, 1, 1);
+  readonly #material = new ShaderMaterial({
+    name: 'oyl-sky-backdrop',
+    uniforms: UniformsUtils.clone(BACKGROUND_CUBE.uniforms),
+    vertexShader: BACKGROUND_CUBE.vertexShader,
+    fragmentShader: BACKGROUND_CUBE.fragmentShader,
+    side: BackSide,
+    depthWrite: false,
+    fog: false,
+    allowOverride: false,
+  });
+  readonly #mesh: Mesh;
+  readonly #turn = new Matrix4();
+  readonly #hills: HorizonRing;
+  /** The photograph drawn, which three resolves to its cube. */
+  #sky: Texture | null = null;
+  /** The renderer that last drew the mesh, whose cube the uniform reads. */
+  #renderer: WebGLRenderer | undefined;
+  /** Whether a realistic sky is drawn last: always, but for the control. @see setDrawnLast */
+  #last = true;
+
+  /** @param hills the ring that is drawn after this sky, and first with none. */
+  constructor(hills: HorizonRing) {
+    this.#hills = hills;
+    this.#geometry.deleteAttribute('normal');
+    this.#geometry.deleteAttribute('uv');
+    const material = this.#material;
+    const uniforms = material.uniforms as {
+      envMap: { value: Texture | null };
+      backgroundIntensity: { value: number };
+      backgroundRotation: { value: Matrix3 };
+    };
+    Object.defineProperty(material, 'envMap', { get: () => this.#sky });
+    Object.defineProperty(uniforms.envMap, 'value', {
+      get: () =>
+        (this.#renderer?.properties.get(material) as { envMap?: Texture | null } | undefined)
+          ?.envMap ?? null,
+    });
+    this.#mesh = new Mesh(this.#geometry, material);
+    this.#mesh.frustumCulled = false;
+    this.#mesh.renderOrder = BACKDROP_RENDER_ORDER.sky;
+    this.#mesh.visible = false;
+    this.#mesh.onBeforeRender = (renderer, scene, camera) => {
+      this.#renderer = renderer;
+      // A box of one metre round the eye, as three's is.
+      this.#mesh.matrixWorld.copyPosition(camera.matrixWorld);
+      // three hands a lone object here when one is drawn with no scene.
+      if ((scene as Partial<Scene>).isScene !== true) return;
+      uniforms.backgroundIntensity.value = scene.backgroundIntensity;
+      // The cube is a render target's, so three's turn is the transpose and no more.
+      uniforms.backgroundRotation.value
+        .setFromMatrix4(this.#turn.makeRotationFromEuler(scene.backgroundRotation))
+        .transpose();
+    };
+  }
+
+  addTo(scene: Scene): void {
+    scene.add(this.#mesh);
+  }
+
+  /** The one mesh. For `sky-backdrop.test.ts`. */
+  get mesh(): Mesh {
+    return this.#mesh;
+  }
+
+  /**
+   * Draws a realistic sky last (the product's, and what a new backdrop does)
+   * or first, as three's own background. Read by the next {@link draw}.
+   * @see skyDrawnLastOf
+   */
+  setDrawnLast(on: boolean): void {
+    this.#last = on;
+  }
+
+  /**
+   * Puts the backdrop of `scene`'s next frame in its order.
+   *
+   * - **A realistic `sky`** (every realistic frame the product draws): this
+   *   mesh draws it after the world and the hills follow it. Three's own
+   *   background is left `plain`, a colour, which costs the clear it would
+   *   make anyway and no draw.
+   * - **A realistic `sky`, on the control** ({@link setDrawnLast}): three's
+   *   own background, first, and the hills straight after it.
+   * - **No `sky`** (the stylised world, or no realistic world loaded yet):
+   *   `plain` behind {@link SkyDome}, and the hills first.
+   */
+  draw(scene: Scene, sky: Texture | undefined, plain: Color): void {
+    const last = this.#last;
+    const drawn = last ? sky : undefined;
+    scene.background = sky === undefined || last ? plain : sky;
+    this.#sky = drawn ?? null;
+    this.#mesh.visible = drawn !== undefined;
+    this.#hills.setDrawnAfterSky(drawn !== undefined);
+    if (drawn !== undefined) {
+      // Three's own rule for a background: toned unless it is already display values.
+      this.#material.toneMapped = ColorManagement.getTransfer(drawn.colorSpace) !== SRGBTransfer;
+    }
   }
 
   dispose(): void {
@@ -10955,7 +11167,27 @@ const REALISTIC_ALPHA_CUTOFF = 0.5;
  * ⚠️ **The realistic world only**: the stylised belt sets none, so no stylised
  * draw moves.
  */
-const FOLIAGE_RENDER_ORDER = { near: 1, middle: 2, impostor: 3 } as const;
+export const FOLIAGE_RENDER_ORDER = { near: 1, middle: 2, impostor: 3 } as const;
+
+/**
+ * When the realistic world's backdrop is drawn — #4750: the sky after
+ * everything opaque and after every level of the foliage, and the hills on
+ * the horizon after the sky. Both are in three's opaque list, which it draws
+ * whole before anything transparent, so the shadows, the ground's blobs and
+ * the rain are still blended over a finished backdrop.
+ * `sky-backdrop.test.ts` holds the order. @see SkyBackdrop
+ *
+ * ⚠️ **The mapped buildings stay at 0, after the ground**, and that was
+ * measured too (#4750's pull request): drawn before the ground they take
+ * another 1 to 4 % off a street's frame on a desktop, and where a wall meets
+ * the ground the two are then at one depth in some frames and not in the
+ * next, so a pixel at the wall's foot turns from wall to grass and back as
+ * the rider moves. As it is, the wall is drawn later and keeps that pixel.
+ */
+export const BACKDROP_RENDER_ORDER = {
+  sky: FOLIAGE_RENDER_ORDER.impostor + 1,
+  hills: FOLIAGE_RENDER_ORDER.impostor + 2,
+} as const;
 
 /**
  * Where a vegetation mesh at a level is drawn: its level's place if it is
@@ -34126,6 +34358,21 @@ export function foliageOrderedOf(view: GameView, on: boolean): void {
 }
 
 /**
+ * Draws the realistic sky last, as the product does — #4750 — or, the
+ * control, as three's own scene background: first, over the whole picture,
+ * with the hills on the horizon straight after it. Takes effect on the next
+ * frame, and the two must read back identical: the order is a cost, never a
+ * picture. @see SkyBackdrop
+ *
+ * @test-facing the control switch the browser gate and the owner's page both
+ * use, read by `game-harness.ts` and `realistic-harness.ts`; the product never
+ * draws the sky first
+ */
+export function skyDrawnLastOf(view: GameView, on: boolean): void {
+  if (view instanceof ThreeGameView) view.skyDrawnLast(on);
+}
+
+/**
  * What a view's Delivery belt drew of `what` on its last frame — #1814, read
  * back off the instance matrices three uploads, not off the frame the view
  * was handed. Nothing on a view that has drawn no Delivery round.
@@ -34297,6 +34544,12 @@ export interface DrawnPiece {
   readonly cut: boolean;
   /** Whether three draws it in its transparent pass, after every opaque draw. */
   readonly transparent: boolean;
+  /**
+   * #4750: whether it is a backdrop, drawn in the opaque pass and writing no
+   * depth: the realistic sky drawn last, and the hills on the horizon. Three's
+   * own scene background is no mesh of the scene's and is never one of these.
+   */
+  readonly backdrop: boolean;
 }
 
 /**
@@ -34698,6 +34951,8 @@ class ThreeGameView implements GameView {
   readonly #horizon = new HorizonRing();
   /** The sky's gradient — #425. @see SkyDome */
   readonly #skyDome = new SkyDome();
+  /** #4750: the realistic sky, drawn last. @see SkyBackdrop */
+  readonly #skyBackdrop = new SkyBackdrop(this.#horizon);
   /** The streams and lakes — #459. @see WaterBelt */
   readonly #water = new WaterBelt();
   /** The bridges over them — #459. @see BridgeBelt */
@@ -34842,6 +35097,7 @@ class ThreeGameView implements GameView {
     // #458. The ring first, as the backdrop it is; the ground after it writes
     // depth like everything else.
     this.#skyDome.addTo(this.#scene);
+    this.#skyBackdrop.addTo(this.#scene);
     this.#horizon.addTo(this.#scene);
     this.#terrain.addTo(this.#scene);
     this.#water.addTo(this.#scene);
@@ -35660,8 +35916,7 @@ class ThreeGameView implements GameView {
     this.#road.material = drawing?.road ?? this.#roadMaterial;
     this.#terrain.setPhotographic(drawing?.ground);
     this.#bridges.setWorld(world, realistic ? loaded?.structures.get('stone') : undefined);
-    this.#scene.background =
-      drawing === undefined || loaded === undefined ? this.#sky : loaded.sky.texture;
+    this.#drawSky(drawing === undefined || loaded === undefined ? undefined : loaded.sky.texture);
     this.#scene.environment = drawing?.environment ?? null;
     this.#water.setEnvironment(drawing?.environment);
     if (this.#renderer !== undefined) {
@@ -36141,6 +36396,19 @@ class ThreeGameView implements GameView {
     return this.#water.reflectedSky;
   }
 
+  /**
+   * Draws the realistic `sky` behind this frame's world, or with `undefined`
+   * the stylised world's colour — #4750. @see SkyBackdrop.draw
+   */
+  #drawSky(sky: Texture | undefined): void {
+    this.#skyBackdrop.draw(this.#scene, sky, this.#sky);
+  }
+
+  /** @see skyDrawnLastOf */
+  skyDrawnLast(on: boolean): void {
+    this.#skyBackdrop.setDrawnLast(on);
+  }
+
   /** @see foliageOrderedOf */
   foliageOrdered(on: boolean): void {
     this.#realistic?.vegetation.setFoliageOrdered(on);
@@ -36187,6 +36455,7 @@ class ThreeGameView implements GameView {
           material.alphaTest > 0 ||
           (material as Partial<ShaderMaterial>).uniforms?.['strip'] !== undefined,
         transparent: material.transparent,
+        backdrop: !material.transparent && !material.depthWrite,
       };
       node.onBeforeRender = (...args) => {
         drawn.push(piece);
@@ -36350,6 +36619,7 @@ class ThreeGameView implements GameView {
     this.#terrain.dispose();
     this.#horizon.dispose();
     this.#skyDome.dispose();
+    this.#skyBackdrop.dispose();
     this.#water.dispose();
     this.#bridges.dispose();
     this.#roadMaterial.dispose();
@@ -36467,7 +36737,7 @@ class ThreeGameView implements GameView {
       const sky = this.#drawnSky() ?? loaded.sky;
       // PR #3409: darker in rain than under an overcast.
       const skyIntensity = intensity * realisticSkyShareIn(this.#weather);
-      this.#scene.background = sky.texture;
+      this.#drawSky(sky.texture);
       this.#scene.backgroundIntensity = skyIntensity;
       const turn = skyRotation(loaded.sky.sunU, world.sun.x, world.sun.z);
       this.#scene.backgroundRotation.set(0, turn, 0);

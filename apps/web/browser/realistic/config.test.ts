@@ -278,6 +278,22 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(() => parseConfig('?levers=texture-bias')).toThrow(/levers is a comma-separated list/);
   });
 
+  it('draws the sky last, as the product does, unless #4750’s lever draws it first, and hands that to the page', () => {
+    expect(LEVERS).toContain('sky-last');
+    expect(parseConfig('').leversOff).not.toContain('sky-last');
+    expect(parseConfig('?levers=-sky-last,-foliage-order').leversOff).toEqual([
+      'foliage-order',
+      'sky-last',
+    ]);
+    // Read as text: the harness is a page entry that cannot be imported.
+    // Deleting the call, or losing its `!`, leaves the parse green.
+    const harness = readFileSync(
+      fileURLToPath(new URL('../realistic-harness.ts', import.meta.url)),
+      'utf8',
+    );
+    expect(harness).toContain("skyDrawnLastOf(view, !config.leversOff.includes('sky-last'));");
+  });
+
   it('builds the mapped windows’ reveals, as the product does, unless #1659’s lever takes them out', () => {
     expect(LEVERS).toContain('window-reveals');
     expect(windowRevealsWithLevers([])).toBe(true);

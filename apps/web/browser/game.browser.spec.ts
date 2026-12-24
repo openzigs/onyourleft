@@ -5630,6 +5630,39 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(measured.foliageOrderChangedPixels).toBe(0);
   });
 
+  test('draws the sky after the world and the hills after the sky, and the frame is the same picture — #4750', async ({
+    harnessRun,
+  }) => {
+    const measured = await realistic(harnessRun);
+    const { skyOrder: last, skyOrderControl: control } = measured;
+    // Non-vacuity: the wooded frame has an opaque world to draw the sky after,
+    // and a transparent pass that must still follow it.
+    expect(last.world).toBeGreaterThan(0);
+    expect(last.transparent).toBeGreaterThan(0);
+    // The sky and the hills, after every opaque draw and every leaf…
+    expect(last.backdrops).toBe(2);
+    expect(last.worldBeforeBackdrop).toBe(last.world);
+    // …and before everything transparent, which is blended over them.
+    expect(last.transparentBeforeBackdrop).toBe(0);
+    // THE CONTROL: the sky as three's own background, which is no mesh of the
+    // scene's, so the hills are the one backdrop draw, and the frame's first.
+    expect(control.backdrops).toBe(1);
+    expect(control.worldBeforeBackdrop).toBe(0);
+    expect(control.world).toBe(last.world);
+    expect(control.transparent).toBe(last.transparent);
+    // And the order is a cost, never a picture: it is three's own program and
+    // three's own cube, at the far plane. A sky that reached no cube (three's
+    // internal contract, `SkyBackdrop`) would be black here, and a sky that
+    // covered the hills would differ along the whole horizon.
+    expect(measured.skyOrderChangedPixels).toBe(0);
+    console.log(
+      `#4750: the sky and the hills after ${String(last.worldBeforeBackdrop)} of ` +
+        `${String(last.world)} opaque draws and before ${String(last.transparent)} transparent; ` +
+        `unasked, the hills before all ${String(control.world)}; ` +
+        `${String(measured.skyOrderChangedPixels)} pixels differ`,
+    );
+  });
+
   test('samples the photographs one mip coarser on the realistic floor only — #619 lever 2', async ({
     harnessRun,
   }) => {

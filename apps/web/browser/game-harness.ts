@@ -249,6 +249,7 @@ import {
   nearTreeFadeOf,
   foliageOrderedOf,
   sceneMaterialsOf,
+  skyDrawnLastOf,
   type DrawnPiece,
   sceneryDrawnOf,
   realisticVegetationPlacesOf,
@@ -9055,16 +9056,52 @@ export interface FoliageOrder {
 
 /**
  * Counts a frame's opaque-pass draws: the transparent pass comes after every
- * opaque draw whatever the order, so it is left out.
+ * opaque draw whatever the order, so it is left out. So is the backdrop since
+ * #4750, the sky and the hills, which is drawn after the canopy on purpose:
+ * what the canopy must follow is the opaque WORLD.
  */
 function foliageOrderOf(pieces: readonly DrawnPiece[]): FoliageOrder {
-  const opaquePass = pieces.filter((piece) => !piece.transparent);
+  const opaquePass = pieces.filter((piece) => !piece.transparent && !piece.backdrop);
   const lastOpaque = opaquePass.map((piece) => !piece.cut).lastIndexOf(true);
   return {
     cut: opaquePass.filter((piece) => piece.cut).length,
     opaque: opaquePass.filter((piece) => !piece.cut).length,
     cutBeforeOpaque: opaquePass.slice(0, Math.max(0, lastOpaque)).filter((piece) => piece.cut)
       .length,
+  };
+}
+
+/** One frame's backdrop draws, counted — #4750. @see backdropOrderOf */
+export interface BackdropOrder {
+  /**
+   * The scene's backdrop draws: the sky drawn last and the hills, so two; or
+   * the hills alone when the sky is three's own background, which is no mesh
+   * of the scene's.
+   */
+  readonly backdrops: number;
+  /** The opaque world's draws, leaves and billboards included. */
+  readonly world: number;
+  /** How many of those were made before the FIRST backdrop draw. */
+  readonly worldBeforeBackdrop: number;
+  /** The transparent pass's draws. */
+  readonly transparent: number;
+  /** How many of those were made before the LAST backdrop draw. */
+  readonly transparentBeforeBackdrop: number;
+}
+
+/** Where a frame's backdrop draws fall among the rest. */
+function backdropOrderOf(pieces: readonly DrawnPiece[]): BackdropOrder {
+  const first = pieces.findIndex((piece) => piece.backdrop);
+  const last = pieces.map((piece) => piece.backdrop).lastIndexOf(true);
+  const world = (piece: DrawnPiece): boolean => !piece.transparent && !piece.backdrop;
+  return {
+    backdrops: pieces.filter((piece) => piece.backdrop).length,
+    world: pieces.filter(world).length,
+    worldBeforeBackdrop: pieces.slice(0, Math.max(0, first)).filter(world).length,
+    transparent: pieces.filter((piece) => piece.transparent).length,
+    transparentBeforeBackdrop: pieces
+      .slice(0, Math.max(0, last))
+      .filter((piece) => piece.transparent).length,
   };
 }
 
@@ -9979,6 +10016,16 @@ export interface RealisticMeasurement {
   readonly foliageOrderControl: FoliageOrder;
   /** #619 lever 1: pixels that differ between the two orders' frames. Zero: the order is a cost, not a picture. */
   readonly foliageOrderChangedPixels: number;
+  /**
+   * #4750: the wooded frame's backdrop draws among the rest, as the product
+   * draws them (the sky after the world, the hills after the sky), and
+   * `…Control`, the sky as three's own background (`skyDrawnLastOf(view,
+   * false)`), whose hills are the frame's first draw.
+   */
+  readonly skyOrder: BackdropOrder;
+  readonly skyOrderControl: BackdropOrder;
+  /** #4750: pixels that differ between the two orders' frames. Zero: three's own sky, drawn later. */
+  readonly skyOrderChangedPixels: number;
   /**
    * #619 lever 2: the share of the wooded frame that changes when a rung's
    * texture bias is taken to 0 — at the realistic floor (rung 4 since #3282,
@@ -12697,6 +12744,21 @@ const NO_REALISTIC: RealisticMeasurement = {
   foliageOrder: { cut: 0, opaque: 0, cutBeforeOpaque: 0 },
   foliageOrderControl: { cut: 0, opaque: 0, cutBeforeOpaque: 0 },
   foliageOrderChangedPixels: 0,
+  skyOrder: {
+    backdrops: 0,
+    world: 0,
+    worldBeforeBackdrop: 0,
+    transparent: 0,
+    transparentBeforeBackdrop: 0,
+  },
+  skyOrderControl: {
+    backdrops: 0,
+    world: 0,
+    worldBeforeBackdrop: 0,
+    transparent: 0,
+    transparentBeforeBackdrop: 0,
+  },
+  skyOrderChangedPixels: 0,
   textureBiasReducedShare: 0,
   textureBiasTopShare: 0,
   sceneryProbeBudget: 0,
@@ -14518,6 +14580,16 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const unorderedPixels = whole();
   foliageOrderedOf(view, true);
   const foliageOrderChangedPixels = pixelsChanged(orderedPixels, unorderedPixels);
+  // #4750: the sky after the world and the hills after the sky — then the
+  // control, three's own background, drawn first, which must draw the same
+  // picture. The switch is read by the next frame, which `drawOrderOf` draws.
+  const skyOrder = backdropOrderOf(drawOrderOf(view, wooded));
+  const skyLastPixels = whole();
+  skyDrawnLastOf(view, false);
+  const skyOrderControl = backdropOrderOf(drawOrderOf(view, wooded));
+  const skyFirstPixels = whole();
+  skyDrawnLastOf(view, true);
+  const skyOrderChangedPixels = pixelsChanged(skyLastPixels, skyFirstPixels);
   // #619 lever 2: a rung's frame against the same rung with its bias taken to
   // 0. Only the bias differs between the two, so no budget moves between them.
   const shareChanged = (a: Uint8Array, b: Uint8Array): number =>
@@ -14689,6 +14761,9 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     foliageOrder,
     foliageOrderControl,
     foliageOrderChangedPixels,
+    skyOrder,
+    skyOrderControl,
+    skyOrderChangedPixels,
     textureBiasReducedShare,
     textureBiasTopShare,
     sceneryProbeBudget: REALISTIC_PROBE_BUDGET,
