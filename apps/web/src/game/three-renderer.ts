@@ -11909,7 +11909,7 @@ const ATMOSPHERE = {
   oylValleyHaze: { value: 1 },
   oylValleyDepth: { value: REALISTIC_VALLEY_DEPTH_METRES },
   /** #4643: `far-air.ts` §`farAirEase` of the frame's fog. @see withFarAir */
-  oylFarAirEase: { value: 1 },
+  oylFogEase: { value: 1 },
 };
 
 /**
@@ -11980,7 +11980,7 @@ const ATMOSPHERE_FRAGMENT = /* glsl */ `
   #ifdef FOG_EXP2
     float oylDensity = fogDensity * (1.0 + (oylValleyHaze - 1.0) * oylBelow);
     #ifdef OYL_FAR_AIR
-      oylDensity *= oylFarAir(vFogDepth, oylFarAirEase);
+      oylDensity *= oylFogEased(vFogDepth, oylFogEase);
     #else
       oylDensity *= vFogDepth;
     #endif
@@ -12050,7 +12050,7 @@ uniform float oylValleyMiddle;
 uniform float oylValleyHaze;
 uniform float oylValleyDepth;
 #ifdef OYL_FAR_AIR
-uniform float oylFarAirEase;
+uniform float oylFogEase;
 ${FAR_AIR_GLSL}
 #endif
 #endif`,
@@ -36779,7 +36779,7 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylFogTable.value.set(this.#airOutput);
       ATMOSPHERE.oylFogShare.value = this.#air?.share ?? 0;
       ATMOSPHERE.oylSkyTurn.value = this.#air?.turn ?? 0;
-      ATMOSPHERE.oylFarAirEase.value = farAirEase(this.#fog.density);
+      ATMOSPHERE.oylFogEase.value = farAirEase(this.#fog.density);
       ATMOSPHERE.oylValleyMiddle.value = this.#valleyMiddle;
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
       // #4682: this view's window of shade, lighter under cloud as every sun shadow is.
@@ -37725,7 +37725,7 @@ class ThreeGameView implements GameView {
       share: ATMOSPHERE.oylFogShare.value,
       turn: ATMOSPHERE.oylSkyTurn.value,
       density: this.#fog.density,
-      farAirEase: ATMOSPHERE.oylFarAirEase.value,
+      farAirEase: ATMOSPHERE.oylFogEase.value,
       valleyMiddle: ATMOSPHERE.oylValleyMiddle.value,
       valleyHaze: ATMOSPHERE.oylValleyHaze.value,
     };

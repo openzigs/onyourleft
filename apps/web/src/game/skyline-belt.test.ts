@@ -24,10 +24,10 @@ import {
   SKYLINE_FACTS_A_FRAME,
   SKYLINE_HANDOVER_METRES,
   SKYLINE_LEAVES_METRES,
-  skylineCover,
   SkylineShapes,
 } from './skyline';
 import { drawnRoadPosition } from './terrain';
+import { skylineCovers, skylinePlace } from './testing/skyline-covers';
 import { cityCentreFixture, skylineFixture } from './testing/urban-fixtures';
 import {
   breathesTheAir,
@@ -48,11 +48,19 @@ const textures = new Map(
   ]),
 );
 
-const city = skylineFixture();
-const buildings = mappedBuildingsOf(
-  footprintPlans(city.corridor, landClassMask(city.corridor), city.profile, city.origin).plans,
-);
-const at = (along: number) => drawnRoadPosition(city.profile, city.origin, along);
+/** A made-up town, its buildings planned and its road to ride. */
+function townOf(fixture: ReturnType<typeof skylineFixture>) {
+  const { corridor, profile, origin } = fixture;
+  return {
+    buildings: mappedBuildingsOf(
+      footprintPlans(corridor, landClassMask(corridor), profile, origin).plans,
+    ),
+    at: (along: number) => drawnRoadPosition(profile, origin, along),
+  };
+}
+const country = townOf(skylineFixture());
+const centre = townOf(cityCentreFixture());
+const { buildings, at } = country;
 const room = REALISTIC_SKYLINE_TRIANGLES;
 
 const made: { dispose(): void }[] = [];
@@ -91,33 +99,24 @@ function places(skyline: SkylineBelt): Map<string, boolean> {
 }
 
 describe('nothing pops where the belt is refilled — #4643', () => {
-  /** What is seen of one building in one frame: the shape's cover, and whether the belt draws it. */
-  interface Seen {
-    readonly cover: number;
-    readonly own: boolean;
-  }
-  const NOTHING: Seen = { cover: 0, own: false };
-
   /** As `skyline.test.ts`' `GENTLE`: the most a cover may change over a metre ridden. */
   const GENTLE = 0.17;
 
   // Into a city from the country, and through the thick of one, where the
   // reach is short and the belt has no room for most of what is near.
   it.each([
-    { name: 'into a city', town: skylineFixture(), from: 1_080, to: 1_560 },
-    { name: 'through a city centre', town: cityCentreFixture(), from: 560, to: 920 },
+    { name: 'into a city', town: country, from: 1_080, to: 1_560 },
+    { name: 'through a city centre', town: centre, from: 560, to: 920 },
   ])(
     'as a rider rides $name, refill after refill of the product’s own belt',
     ({ town, from, to }) => {
-      const buildings = mappedBuildingsOf(
-        footprintPlans(town.corridor, landClassMask(town.corridor), town.profile, town.origin)
-          .plans,
-      );
-      const at = (along: number) => drawnRoadPosition(town.profile, town.origin, along);
+      const { buildings, at } = town;
       const belt = kept(new MappedBuildingBelt(buildings, textures));
       const shapes = new SkylineShapes(() => [1, 1, 1]);
       let refill = -1;
-      let before: Map<string, Seen> | undefined;
+      const places = buildings.plans.map(({ centroid }) => skylinePlace(centroid.x, centroid.z));
+      let coversBefore = new Map<number, number>();
+      let ownBefore = new Map<number, number>();
       let takenUp = 0;
       let letGo = 0;
       let gentlest = 0;
@@ -144,62 +143,31 @@ describe('nothing pops where the belt is refilled — #4643', () => {
           shapes.choose(buildings, own, x, z, MAPPED_BUILDING_TRIANGLES - belt.stats.triangles);
         }
         shapes.ride(x, z);
-        const now = new Map<string, Seen>();
-        const drawn = new Set<string>();
-        for (const index of own) {
-          const { centroid } = buildings.plans[index] as (typeof buildings.plans)[number];
-          const place = `${String(Math.fround(centroid.x))},${String(Math.fround(centroid.z))}`;
-          drawn.add(place);
-          now.set(place, { cover: 0, own: true });
-        }
-        let last = -1;
-        for (let vertex = 0; vertex < shapes.vertices; vertex += 3) {
-          // Once a building: its triangles are written one after another.
-          if (
-            last >= 0 &&
-            shapes.place[vertex * 4] === shapes.place[last * 4] &&
-            shapes.place[vertex * 4 + 2] === shapes.place[last * 4 + 2]
-          ) {
-            continue;
-          }
-          last = vertex;
-          const [px, , pz, tallness] = shapes.place.subarray(
-            vertex * 4,
-            vertex * 4 + 4,
-          ) as unknown as [number, number, number, number];
-          const place = `${String(px)},${String(pz)}`;
-          now.set(place, {
-            cover: skylineCover(
-              Math.hypot(px - x, pz - z),
-              Math.abs(tallness),
-              shapes.reach,
-              shapes.furthest,
-              tallness < 0,
-              shapes.ridden - (shapes.seed[vertex * 2 + 1] as number),
-            ),
-            own: drawn.has(place),
-          });
-        }
-        for (const place of new Set([...(before?.keys() ?? []), ...now.keys()])) {
-          if (before === undefined) break;
-          const was = before.get(place) ?? NOTHING;
-          const is = now.get(place) ?? NOTHING;
-          const step = Math.abs(is.cover - was.cover);
-          const label = `${place} at ${String(along)} m`;
-          const [px, pz] = place.split(',').map(Number) as [number, number];
-          if (was.own && !is.own) {
-            // The belt let it go in this frame, so its shape is there in this
-            // frame: whole, wherever a shape is ever drawn.
-            if (Math.hypot(px - x, pz - z) < SKYLINE_LEAVES_METRES[0]) continue;
-            letGo += 1;
-            if (is.cover <= 1 - GENTLE) steps.push(label);
-          } else {
-            if (is.own && !was.own && was.cover > 0.5) takenUp += 1;
-            gentlest = Math.max(gentlest, step);
-            if (step >= GENTLE) steps.push(label);
+        const covers = skylineCovers(shapes, x, z);
+        // Each building the belt draws, and which plan it is.
+        const drawn = new Map([...own].map((index) => [places[index] as number, index]));
+        const seen = new Set([...coversBefore.keys(), ...covers.keys(), ...drawn.keys()]);
+        for (const place of along === from ? [] : seen) {
+          const was = coversBefore.get(place) ?? 0;
+          const is = covers.get(place) ?? 0;
+          if (drawn.has(place) && !ownBefore.has(place) && was > 0.5) takenUp += 1;
+          gentlest = Math.max(gentlest, Math.abs(is - was));
+          if (Math.abs(is - was) >= GENTLE && (drawn.has(place) || !ownBefore.has(place))) {
+            steps.push(`${String(was)} to ${String(is)} at ${String(along)} m`);
           }
         }
-        before = now;
+        for (const [place, index] of ownBefore) {
+          if (drawn.has(place)) continue;
+          // The belt let it go in this frame, so its shape is there in this
+          // frame: whole, wherever a shape is ever drawn.
+          const { centroid } = buildings.plans[index] as FootprintPlan;
+          if (Math.hypot(centroid.x - x, centroid.z - z) < SKYLINE_LEAVES_METRES[0]) continue;
+          letGo += 1;
+          const is = covers.get(place) ?? 0;
+          if (is <= 1 - GENTLE) steps.push(`let go and ${String(is)} at ${String(along)} m`);
+        }
+        coversBefore = covers;
+        ownBefore = drawn;
       }
       expect(steps).toEqual([]);
       // Not vacuous: buildings whose shape stood there were taken up, and some let go.
@@ -240,10 +208,10 @@ describe('the air both forms of a building stand in — #4643', () => {
     const fog = shader.fragmentShader;
     expect(fog.match(/fogFactor =/g)).toHaveLength(2);
     expect(fog).toMatch(
-      /#ifdef OYL_FAR_AIR\s+oylDensity \*= oylFarAir\(vFogDepth, oylFarAirEase\);/,
+      /#ifdef OYL_FAR_AIR\s+oylDensity \*= oylFogEased\(vFogDepth, oylFogEase\);/,
     );
     expect(fog.match(/oylFogColour, (.*)\);/g)).toEqual(['oylFogColour, fogFactor);']);
-    expect(shader.uniforms).toHaveProperty('oylFarAirEase');
+    expect(shader.uniforms).toHaveProperty('oylFogEase');
   });
 });
 

@@ -68,7 +68,7 @@ export function farAirMetres(depth: number, ease: number): number {
 
 /** {@link farAirMetres} for a shader. */
 export const FAR_AIR_GLSL = /* glsl */ `
-float oylFarAir( float depth, float ease ) {
+float oylFogEased( float depth, float ease ) {
 	float past = max( depth - ${FAR_AIR_FROM_METRES.toFixed(1)}, 0.0 );
 	return min( depth, ${FAR_AIR_FROM_METRES.toFixed(1)} ) + ease * past / ( ease + past );
 }

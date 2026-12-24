@@ -33,6 +33,7 @@ import {
 } from './skyline';
 import { buildingsAlwaysPlanned } from './open-world/tile-buildings';
 import { drawnRoadPosition } from './terrain';
+import { skylineCovers } from './testing/skyline-covers';
 import { skylineFixture } from './testing/urban-fixtures';
 import { weathersRidden } from './testing/weathers';
 
@@ -266,7 +267,7 @@ describe('nothing in the distance pops — #4643', () => {
     room: (along: number) => number,
   ): { readonly step: number; readonly most: number } {
     const shapes = new SkylineShapes(paint);
-    const before = new Map<string, number>();
+    let before = new Map<number, number>();
     let step = 0;
     let most = 0;
     let late = false;
@@ -282,18 +283,16 @@ describe('nothing in the distance pops — #4643', () => {
         shapes.choose(now, whole(eye.x, eye.z), eye.x, eye.z, room(along), late);
       }
       shapes.ride(eye.x, eye.z);
-      const covers = new Map<string, number>(
-        drawn(shapes, eye).map(({ x, z, cover }) => [`${String(x)},${String(z)}`, cover]),
-      );
+      const covers = skylineCovers(shapes, eye.x, eye.z);
       most = Math.max(most, covers.size);
       if (!first || late) {
-        for (const key of new Set([...before.keys(), ...covers.keys()])) {
-          step = Math.max(step, Math.abs((covers.get(key) ?? 0) - (before.get(key) ?? 0)));
+        for (const [key, cover] of covers) {
+          step = Math.max(step, Math.abs(cover - (before.get(key) ?? 0)));
         }
+        for (const [key, cover] of before) if (!covers.has(key)) step = Math.max(step, cover);
       }
       first = false;
-      before.clear();
-      for (const [key, cover] of covers) before.set(key, cover);
+      before = covers;
     }
     return { step, most };
   }
@@ -407,7 +406,7 @@ describe('what the air leaves of a building — #4643', () => {
     const from = SKYLINE_REACH_METRES * (1 - SKYLINE_FADE_SHARE);
     for (const { name, density } of weathersRidden()) {
       const ease = farAirEase(density);
-      const deep = glslFunction(FAR_AIR_GLSL, 'oylFarAir');
+      const deep = glslFunction(FAR_AIR_GLSL, 'oylFogEased');
       let before = 0;
       for (let away = from; away > 20; away -= 5) {
         const left = Math.exp(-((density * (deep(away, ease) as number)) ** 2));

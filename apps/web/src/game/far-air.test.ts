@@ -62,7 +62,7 @@ describe('the air over the land — #4643', () => {
   });
 
   it('is worked out on the GPU by the same arithmetic', () => {
-    const shader = glslFunction(FAR_AIR_GLSL, 'oylFarAir');
+    const shader = glslFunction(FAR_AIR_GLSL, 'oylFogEased');
     for (const { density } of weathers) {
       const ease = farAirEase(density);
       for (let depth = 0; depth <= 2_000; depth += 50) {

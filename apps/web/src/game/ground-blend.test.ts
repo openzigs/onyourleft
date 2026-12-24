@@ -381,7 +381,7 @@ describe('the air over the photographic ground — #4643', () => {
   it('is the land’s, so the last of it is no paler than the hills behind it', () => {
     const { shader, material } = compiledGround(ALL_SURFACES);
     expect(breathesTheFarAir(material)).toBe(true);
-    expect(shader.uniforms).toHaveProperty('oylFarAirEase');
+    expect(shader.uniforms).toHaveProperty('oylFogEase');
     expect(shader.fragmentShader).toContain(FAR_AIR_GLSL);
     material.dispose();
   });
