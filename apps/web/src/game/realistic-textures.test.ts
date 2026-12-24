@@ -6668,9 +6668,9 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     if (top === undefined) throw new Error('no realistic rung');
     withoutAFrameClock();
     const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
-    let programs = 0;
     let clock = 0;
-    /** The test's clock at each draw the context was asked for. */
+    /** The test's clock at each program and each draw the context was asked for. */
+    const programsAt: number[] = [];
     const drawnAt: number[] = [];
     const counting = new Proxy(context, {
       get(target, property, receiver): unknown {
@@ -6678,12 +6678,9 @@ describe('the realistic world is made ready a part a task — #4709', () => {
         if (typeof answer !== 'function' || typeof property !== 'string') return answer;
         if (property !== 'createProgram' && !property.startsWith('draw')) return answer;
         return (...args: unknown[]): unknown => {
-          if (property === 'createProgram') programs += 1;
-          else {
-            // A tick of its own, so a draw is told from the read before it.
-            clock += 1;
-            drawnAt.push(clock);
-          }
+          // A tick of its own, so a call is told from the read before it.
+          clock += 1;
+          (property === 'createProgram' ? programsAt : drawnAt).push(clock);
           return (answer as (...given: unknown[]) => unknown)(...args);
         };
       },
@@ -6706,7 +6703,7 @@ describe('the realistic world is made ready a part a task — #4709', () => {
           structureItems: REALISTIC_STRUCTURE_ITEMS,
         }),
       );
-      const before = programs;
+      const before = programsAt.length;
       let settled = false;
       performance.clearMeasures();
       const prepared = view.prepare(frame).then(() => {
@@ -6716,18 +6713,18 @@ describe('the realistic world is made ready a part a task — #4709', () => {
       // Staged, and the scene's programs not begun: the thread is handed back
       // first. The three there are the window of shade's, whose first piece
       // is baked as the frame is staged (#4682).
-      const inTheCallingTask = programs - before;
+      const inTheCallingTask = programsAt.length - before;
       expect(inTheCallingTask).toBeLessThanOrEqual(3);
       const writtenIn: number[] = [];
       while (!settled) {
-        const had = programs;
+        const had = programsAt.length;
         await nextTask();
         for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
-        if (programs > had) writtenIn.push(programs - had);
+        if (programsAt.length > had) writtenIn.push(programsAt.length - had);
       }
       await prepared;
       // Non-vacuity: three did write programs, and over many tasks.
-      expect(programs - before - inTheCallingTask).toBeGreaterThan(20);
+      expect(programsAt.length - before - inTheCallingTask).toBeGreaterThan(20);
       expect(writtenIn.length).toBeGreaterThan(5);
       // Each step of it timed where a browser's tools read it, in the order
       // they ran (`load-marks.ts`): which one a tablet's load ends on is the
@@ -6743,16 +6740,34 @@ describe('the realistic world is made ready a part a task — #4709', () => {
         'first-draw',
         'gpu',
       ]);
-      // And the warm-up's draws fall inside the part named for them: every
-      // draw after the programs were written.
-      const [, written, , firstDraw] = timed;
-      if (written === undefined || firstDraw === undefined) throw new Error('a part is missing');
+      // Each ends before the next begins: a part's length is all that is read
+      // of it, so one that ran on into the next would be read as its work.
+      timed.reduce((earlier, later) => {
+        expect(
+          earlier.startTime + earlier.duration,
+          `${earlier.name} ends before ${later.name} begins`,
+        ).toBeLessThanOrEqual(later.startTime);
+        return later;
+      });
+      const [staging, written, , firstDraw] = timed;
+      if (staging === undefined || written === undefined || firstDraw === undefined) {
+        throw new Error('a part is missing');
+      }
+      const within = (part: PerformanceEntry, at: number): boolean =>
+        at >= part.startTime && at <= part.startTime + part.duration;
+      // The shade's programs fall inside the staging, and the scene's inside
+      // the part named for them. Two at most are three's to write only as it
+      // draws, one of them to turn the sky into a cube map: inside the draw.
+      const asked = programsAt.slice(before);
+      expect(asked.slice(0, inTheCallingTask).filter((at) => !within(staging, at))).toEqual([]);
+      const outside = asked.slice(inTheCallingTask).filter((at) => !within(written, at));
+      expect(outside.length).toBeLessThanOrEqual(2);
+      expect(outside.filter((at) => !within(firstDraw, at))).toEqual([]);
+      // And the warm-up's draws fall inside theirs: every draw after the
+      // programs were written.
       const warmUp = drawnAt.filter((at) => at > written.startTime + written.duration);
       expect(warmUp.length).toBeGreaterThan(10);
-      for (const at of warmUp) {
-        expect(at).toBeGreaterThanOrEqual(firstDraw.startTime);
-        expect(at).toBeLessThanOrEqual(firstDraw.startTime + firstDraw.duration);
-      }
+      expect(warmUp.filter((at) => !within(firstDraw, at))).toEqual([]);
     } finally {
       view.destroy();
       performance.clearMeasures();

@@ -628,6 +628,51 @@ describe('each part of a held ride’s load is timed — #4709', () => {
     expect(partsTimed()).toEqual([]);
   });
 
+  it('ends the files’ part as they arrive, before the plan they overtook is waited for', async () => {
+    holdPlanAt = 5;
+    await pressRide(true);
+    await settledWhen(() => planSteps === 5, 'the plan part made');
+    expect(partsTimed()).toEqual([]);
+    await act(async () => {
+      world?.({ loaded: true });
+      await Promise.resolve();
+    });
+    for (let turn = 0; turn < 3; turn += 1) await nextTask();
+    // The loading screen's second stage has begun, and waits on the plan.
+    expect(planSteps).toBe(5);
+    expect(partsTimed()).toEqual(['files']);
+    holdPlanAt = undefined;
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
+    expect(partsTimed()).toEqual(['files', 'plan']);
+  });
+
+  it('times the files of a load that failed', async () => {
+    await pressRide(true);
+    await actAndSettle(() => world?.({ loaded: false, offline: false, detail: 'no files' }));
+    expect(partsTimed()).toContain('files');
+  });
+
+  it('builds the first frame’s scene inside the part named for it', async () => {
+    mapped = false;
+    await pressRide(true);
+    await worldLoaded();
+    await pump(2);
+    let builtAt = -1;
+    let timedByThen: string[] = [];
+    onFrame = () => {
+      builtAt = performance.now();
+      timedByThen = partsTimed();
+    };
+    await actAndSettle(() => builds[0]?.hand(recordingView([])));
+    await pump(10);
+    const part = performance.getEntriesByName(`${LOAD_MARK_PREFIX}first-frame`)[0];
+    if (part === undefined) throw new Error('the first frame was not timed');
+    expect(part.startTime).toBeLessThanOrEqual(builtAt);
+    // Still being timed as the scene was built, whatever the clock's step.
+    expect(timedByThen).toContain('view');
+    expect(timedByThen).not.toContain('first-frame');
+  });
+
   it('forgets the load before at the press', async () => {
     performance.measure(`${LOAD_MARK_PREFIX}gpu`, { start: 1, end: 2 });
     await pressRide(true);
