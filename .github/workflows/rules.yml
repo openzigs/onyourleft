@@ -1720,7 +1720,13 @@ jobs:
   vps:
     name: VPS shell suites
     runs-on: ubuntu-latest
-    # @see the `checks` shard's stop.
+    # @see the `checks` shard's stop. This one was reached on 2026-12-24 with
+    # every suite green (#4786): the readings it is held against had gone
+    # stale. It has a table of its own now, of at least five, in
+    # docs/agents/ci.md section 4c "The VPS shard's time -- #4786", and
+    # nightly-split.test.ts holds every reading there five minutes clear of
+    # this stop and within two thirds of it. When one is not, the answer
+    # written there is a second job, not a longer stop.
     timeout-minutes: 12
     steps:
       - name: Check out the repository

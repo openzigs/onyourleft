@@ -3523,7 +3523,8 @@ shard with no column fails it too.
   checklist suite was 250 to 397 s of it every time: it is the column to watch. #3863 divides
   that suite in three (`--part`) and adds two suites of its own, all `vps` entries;
   `nightly-split.test.ts` fails a suite of `apps/instance/deploy/vps/` that runs anywhere else,
-  and requires the checklist suite as exactly its three parts. Its `host` part keeps nearly all of today's inside cases, which took 416 of the
+  and requires the checklist suite as exactly its parts (three then; five, read from the suite, since
+  #4786: §"The VPS shard's time — #4786"). Its `host` part keeps nearly all of today's inside cases, which took 416 of the
   suite's 448 s on run 47748193988, so dividing it does not by itself shorten this column.
 - **`bare-clone` took 241 to 282 s**, check-repo-rules' fixture suite 230 to 272 s of it.
 - **Two more runners per required run**: fourteen shard jobs with `ios`, and `rules`, each Linux job
@@ -3535,7 +3536,118 @@ shard with no column fails it too.
   table (§"The iOS shard — #1756") and the bound on `Wall` is 900 s.
 
 ⚠️ **When a row of this table brings `vps` or `bare-clone` within five minutes of its stop**, divide
-its long suite or move an entry to the other no-install shard. Not a longer stop.
+its long suite or move an entry to the other no-install shard. Not a longer stop. **Since #4786 the
+`vps` column here is history**: the bounds read `vps` from the table of its own in §"The VPS shard's
+time — #4786", because this one still said 404 s on the day the job took 713.
+
+#### The VPS shard's time — #4786
+
+⚠️ **On 2026-12-24 `vps` was stopped at its twelve minutes with every suite green**, in the merge
+queue, under a pull request that touched none of them: run
+[51553177935](https://github.com/openzigs/onyourleft/actions/runs/51553177935), on the EPYC 7763. The
+job had taken 528 to 660 s in the four runs before, so any slower machine did it again. **No stop
+moved, no case was dropped and no script that runs on the box changed**
+([#4786](https://github.com/openzigs/onyourleft/issues/4786)): the suites start fewer processes, and
+the long one runs as three.
+
+**Where the time went**, from `run-concurrently.sh`'s summary of the stopped run (whole seconds from a
+command's start to its output closing, eleven commands on two cores of two threads):
+
+| Entry | s | Cases |
+|---|--:|--:|
+| `vps checklist tests` (`check.test.sh --part host`) | 713 | 172 |
+| `vps deploy tests` | 370 | 267 |
+| `vps bootstrap tests` | 358 | 147 |
+| `vps runbooks tests` | 358 | 103 |
+| `vps checklist outside tests` | 317 | 144 |
+| `vps checklist backup tests` | 241 | 65 |
+| shellcheck, restore drill, release, alerting, off-box backup | 54 to 72 each | 350 |
+
+- **The step is as long as its longest entry, and that was one bash process running 172 cases in
+  turn.** It was still at 3.2 s a case for its last 344 s, when every other suite had finished and it
+  had the machine to itself: more CPUs would not have shortened it.
+- **None of the suites waits for anything.** Each of the six longest was run alone, and its CPU time
+  was its wall time or more, all but a tenth of the deploy suite's. The waits the scripts do have were already as short as a suite can set them:
+  `deploy.sh`'s wait for `/ready` at 2 s (one probe, one sleep), `bootstrap.sh`'s proof wait at 0, and
+  `check.sh`'s TLS bound at 1 s in the one case that is about it. Nothing was shortened in a script.
+- **The time is processes.** Every case runs the real script against fakes on `PATH`. One run of
+  `check.sh`'s lines before the backup's starts about 1 500 processes, the fakes about a hundred times,
+  and each of those was a `bash`, a `basename` and a `cat`. On top of that the checklist suite built
+  its all-good fixture again for every case, some 400 processes more, a `put` a file. `deploy.sh` is
+  run about 380 times and `bootstrap.sh` 76 by their suites; `runbooks.test.sh` runs its derivation 54
+  times, each over all of `apps/instance/src`, which is `awk` and not processes, and is as it was.
+
+**What changed**, in the suites alone:
+
+1. **`check.test.sh` builds each all-good fixture once** and gives every later case a copy
+   (`fresh`): the builder's files as they were before any case touched them, copied without `-p` so
+   each file is as new as the builder would have made it. Processes started by one part run alone in
+   a Linux container, by the kernel's fork counter, on `main` and with this and the next change:
+   `host` 344 874 to 246 802, `backup` 43 059 to 12 562, `outside` 108 386 to 74 456.
+2. **The fakes of `check.test.sh` and `bootstrap.test.sh` read their own name by expansion**
+   (`${0##*/}`), not a `basename` process.
+3. **`--part host` is three parts**: `host` (the host's own lines, 66 cases), `stack` (the compose
+   stack's and alerting's, 76) and `cap` (the connection cap's, 32). Five entries, where there were
+   three; a part starts from what the one before it leaves in the shell, so the whole suite and the
+   five parts run each case alike. `nightly-split.test.ts` reads the parts from the suite's own
+   `if part <name>; then` lines, so a part added there and run by no job is a red case.
+
+**1 248 cases before, 1 252 after**, by `passed` line of the stopped run and of this change's first
+run: every case of the stopped run is in the new one by name, with four new ones (two for each
+fixture: a copy is the builder's files byte for byte, and what a case does to its copy reaches no
+later case). Two names differ, and that is a defect the copy uncovered: the three cases
+`outside: /<path> answers something else than 404` had all tested `/setup` since they were written,
+because the fixture builder's own loop used the same variable and ran again inside theirs. They now
+test `/metrics`, `/admin` and `/setup`, and the builder's variable is its own.
+
+**Measured** on this change's pull request
+([#4794](https://github.com/openzigs/onyourleft/pull/4794)): the `VPS shell suites` job of run
+[51570532926](https://github.com/openzigs/onyourleft/actions/runs/51570532926), attempts 1 to 5, each
+the job's `started_at` to `completed_at`, on the machine the attempt drew; none was left out and none
+was run again for a better one. **This is the table `nightly-split.test.ts` reads for `vps`**, as it
+reads the shared one for the other shards: a cell that is not a whole number fails it, and so do
+fewer than five rows.
+
+<!-- vps-measurements:start -->
+| Run | `vps` on | vps | Longest entry | Its s |
+|---|---|--:|---|--:|
+| [51570532926](https://github.com/openzigs/onyourleft/actions/runs/51570532926) attempt 1 | Xeon 6975P-C | 220 | `vps deploy tests` | 201 |
+| attempt 2 | Xeon Platinum 8370C | 305 | `vps deploy tests` | 292 |
+| attempt 3 | Xeon Platinum 8573C | 261 | `vps deploy tests` | 247 |
+| attempt 4 | EPYC 9V74 | 308 | `vps deploy tests` | 290 |
+| attempt 5 | EPYC 9V74 | 308 | `vps deploy tests` | 296 |
+<!-- vps-measurements:end -->
+
+- **`vps` took 220 to 308 s, 412 s inside its 720 s stop at the slowest**, against 528 to 713 s and
+  stopped. The longest entry is now the deploy suite's every time, a
+  suite this change did not touch, and the others end close behind it: on attempt 1 the seven long
+  entries ended between 117 and 201 s, where the stopped run's ended between 241 and 713.
+- **Two bounds are held on this table by `nightly-split.test.ts`.** #4786's: no reading above two
+  thirds of the stop, 480 s, on at least five readings (`keeps the slowest of the vps shard's
+  measured runs within two thirds of its stop`). And every shard's: five minutes clear of the stop,
+  which at twelve minutes is 420 s and so the tighter of the two. It was no help on the day because
+  it read the shared table's `vps` column, last measured at 404 s; it reads this table now. Add a row
+  when the job is measured again; do not replace one.
+- **Not measured: the EPYC 7763**, the machine of the stopped run. No attempt drew one. The nearest
+  is the EPYC 9V74 of attempts 4 and 5: on #3874's rows above the 7763 took 404 s where the 9V74 took
+  363, a ninth longer, which would put it near 340 s here. That is a projection, not a reading: add
+  the row when a run draws one.
+
+**`vps` still runs on every pull request, whatever it changes.** #4786 asked whether it should run
+only for a change that can reach what it tests, by the `changes` filter. It does not, for three
+reasons. What the suites read is wider than their folder: `runbooks.test.sh` reads every `.ts` under
+`apps/instance/src` and `docs/self-hosting/vps-runbooks.md`, `deploy.test.sh` reads every file under
+`.github/workflows/` and `scripts/check-image-layers.sh`, and the job itself reads
+`scripts/run-concurrently.sh`, `scripts/with-box-git.sh` and its pin. The job is no longer the long
+one of a pull request's run (`checks` and `lint` take as long), so skipping it would shorten nothing
+and the runner is free. And a filter is one more way for the required check to pass with a shard not
+run. If it is ever wanted, that list has to be derived by a test rather than typed, and the verdict
+has to tell "skipped on purpose" from "did not run" as it does for `ios` (`SKIP_ALLOWED`).
+
+⚠️ **When a row of this table brings `vps` within five minutes of its stop**, the next step is a second no-install job on
+a runner of its own, not a longer stop and not a narrower case: the checklist suite's five parts in
+one job and every other suite in the other, about half the work each, both needed by `Repository
+rules`. Dividing an entry further will not help by then: the entries already fill the runner.
 
 #### The box's git package, cached — #3884
 

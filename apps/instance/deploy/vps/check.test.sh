@@ -2089,6 +2089,10 @@ new_outside() {
   TLS_WAIT=''
 }
 build_outside() {
+  # Its own `path`: the cases below loop over one of that name, and until
+  # #4786 this loop, run again for every case, left theirs at `setup`, so the
+  # /metrics and /admin cases both tested /setup.
+  local path
   write_fake
   mkdir -p "${F}" "${ROOT}"
   printf '192.0.2.10\n' | put dig-A
