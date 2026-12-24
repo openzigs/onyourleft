@@ -1250,6 +1250,31 @@ test.describe('an explorable map — #2003', () => {
     await expect.poll(() => lineAtCentre(page)).toBe(true);
   });
 
+  /**
+   * How long each case below leaves the map alone after its move, before it
+   * reads where the view came to rest.
+   *
+   * ⚠️ **A wait and not a poll, on purpose.** Each case asserts that the drag's
+   * last step did NOT move the map once the move had been asked for, and a poll
+   * cannot say that something did not happen: it is satisfied the moment the
+   * view is right, and never sees the frame that pulls it away afterwards. The
+   * fit does not animate; the zoom and the pan had stopped changing the view
+   * after about 500 ms here and the flight after about 250 ms (2026-12-24), so
+   * the rest is margin for a loaded runner.
+   */
+  const MOVE_REST_MS = 2_000;
+
+  /** What `MapView.show` brings a wider map in to: `maplibre.ts` §`SHOW_ZOOM`. */
+  const SHOWN_ZOOM = 13;
+
+  /** The zoom at which a map `pixels` wide shows `bounds`: MapLibre's world is 512 px at zoom 0. */
+  function zoomOf(
+    bounds: { readonly west: number; readonly east: number },
+    pixels: number,
+  ): number {
+    return Math.log2((360 * pixels) / (512 * (bounds.east - bounds.west)));
+  }
+
   /*
    * The move asked for in the very task that lets a drag go, so the drag's last
    * step is still waiting for its frame. MapLibre 6.17 stopped dropping it
@@ -1258,7 +1283,13 @@ test.describe('an explorable map — #2003', () => {
    */
   for (const move of ['fit', 'zoom in', 'pan north', 'show centre'] as const) {
     test(`a move asked for as a drag ends is the one that is made: ${move}`, async ({ page }) => {
-      await page.goto(`/?tiles=off&explorable&paintDeadline=${String(THEME_READ_DEADLINE_MS)}`);
+      // `show` zooms in and never out, and the harness's own line fits at about
+      // zoom 18: from there a flight to the centre changes nothing a read can
+      // see. `LABEL_TRACK`'s 5 km fit at about zoom 12, wider than `show` zooms to.
+      const track = move === 'show centre' ? `&track=${encodeURIComponent(LABEL_TRACK)}` : '';
+      await page.goto(
+        `/?tiles=off&explorable&paintDeadline=${String(THEME_READ_DEADLINE_MS)}${track}`,
+      );
       await mapLoad(page);
       const box = await page.locator('#map').boundingBox();
       if (box === null) throw new Error('the map has no box to drag');
@@ -1267,7 +1298,7 @@ test.describe('an explorable map — #2003', () => {
       await page.mouse.move(x, y);
       await page.mouse.down();
       const { fitted, released, settled } = await page.evaluate(
-        async ({ from, clientY, asked }) => {
+        async ({ from, clientY, asked, rest }) => {
           const read = () => {
             const bounds = window.__oylMapBounds?.();
             if (bounds === undefined) throw new Error('the harness has no map to read');
@@ -1286,10 +1317,10 @@ test.describe('an explorable map — #2003', () => {
           const atRelease = read();
           send('mouseup', from - 200, 0);
           window.__oylMapMove?.(asked);
-          await new Promise((resolve) => setTimeout(resolve, 2_000));
+          await new Promise((resolve) => setTimeout(resolve, rest));
           return { fitted: atFit, released: atRelease, settled: read() };
         },
-        { from: x, clientY: y, asked: move },
+        { from: x, clientY: y, asked: move, rest: MOVE_REST_MS },
       );
       const width = fitted.east - fitted.west;
       expect(released.west, 'the drag moved nothing').toBeGreaterThan(fitted.west);
@@ -1305,6 +1336,13 @@ test.describe('an explorable map — #2003', () => {
         expect((settled.east - settled.west) / width).toBeCloseTo(0.5, 2);
       } else if (move === 'pan north') {
         expect(settled.north).toBeGreaterThan(released.north);
+      } else {
+        // The flight itself: begun wider than `show` zooms to, and brought in to it.
+        expect(
+          zoomOf(fitted, box.width),
+          'the case began no wider than the move zooms to, so the move could not be seen',
+        ).toBeLessThan(SHOWN_ZOOM);
+        expect(zoomOf(settled, box.width), 'the map was not flown in').toBeCloseTo(SHOWN_ZOOM, 2);
       }
     });
   }
