@@ -251,6 +251,7 @@ const WEB_SHARDS = [
   'browser-3',
   'browser-4',
   'browser-5',
+  'browser-6',
 ];
 
 /**
@@ -1241,11 +1242,11 @@ describe('the required check is one job over every shard — #1285', () => {
   const FILTER = 'changes';
   /**
    * The verdict's allowance, as the `rules` job writes it: `ios` when the
-   * filter said `ios=false` (#3615), and the nine web shards on a pull
+   * filter said `ios=false` (#3615), and the ten web shards on a pull
    * request (#4676).
    */
   const SKIP_ALLOWED =
-    "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}";
+    "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5 browser-6' || '') }}";
   /**
    * #3924: the lookup that names `ios` when GitHub abandoned it with no runner
    * on a merge-queue run, and the allowance the verdict reads it through.
@@ -1374,7 +1375,7 @@ describe('the required check is one job over every shard — #1285', () => {
     const verdict = steps.find((step) => step.includes('check-shard-results.sh')) ?? '';
     expect(verdict).not.toMatch(/^ +(if|shell|continue-on-error):/m);
     expect(uncommented(aggregate).match(/^ +(if|shell):/gm)).toHaveLength(1);
-    // Across the file: the job-level `if:` above, the nine web shards'
+    // Across the file: the job-level `if:` above, the ten web shards’
     // (#4676) and `ios`'s (#3615), the cases below, are the only conditions
     // (the Docker logout's `always()` left with the Docker Hub login, #1231).
     // Any step-level `if:` can skip a gate command in a shard and the shard
@@ -1861,6 +1862,7 @@ describe('the required check is one job over every shard — #1285', () => {
       'browser-3': [25, 10, 14],
       'browser-4': [25, 10, 14],
       'browser-5': [25, 10, 14],
+      'browser-6': [25, 10, 14],
       changes: [5],
       ios: [25, 10, 8],
       'bare-clone': [12],
