@@ -6,6 +6,9 @@
  * and `onEnd` with the run's result, and reads back what it printed.
  */
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type { TestCase } from '@playwright/test/reporter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -74,9 +77,28 @@ describe('a browser run says how near its stop it came — #4797', () => {
   it('says a run at 80 % is near its stop, with what to do about it', () => {
     expect(run(576_000, CHROMIUM_PART_MS)).toEqual([
       'The chromium run took 576 s of its 720 s stop, 80 % — #4797. That is 80 % or more: ' +
-        'draw this part’s spec files again before a slow runner reaches the stop ' +
-        '(docs/agents/ci.md §4c). Do not raise the stop.',
+        'make this run room before a slow runner reaches the stop (docs/agents/ci.md §4c, ' +
+        '“When a run warns”, says how for each run). Do not raise the stop.',
     ]);
+  });
+
+  it('says the same of the game run, which has no spec files to draw again — #4808', () => {
+    const [line = ''] = run(71_000, GAME_PART_MS, ['game']);
+    expect(line).toMatch(/^The game run took 71 s of its 85 s stop, 83 % /);
+    expect(line).toContain('make this run room');
+    expect(line).not.toMatch(/\bpart\b|spec files/);
+  });
+
+  it('names a paragraph of ci.md that is there, and says what to do for each run', () => {
+    const [line = ''] = run(71_000, GAME_PART_MS, ['game']);
+    const named = /ci\.md §4c, “([^”]+)”/.exec(line)?.[1] ?? 'nothing named';
+    const paragraphs = readFileSync(
+      join(import.meta.dirname, '../../../docs/agents/ci.md'),
+      'utf8',
+    ).split('\n\n');
+    const told = paragraphs.filter((each) => each.startsWith(`⚠️ **${named}`)).join('\n');
+    expect(told).toContain('`chromium`');
+    expect(told).toContain('`game`');
   });
 
   it('files one warning annotation for it on CI, and only there', () => {
@@ -86,8 +108,9 @@ describe('a browser run says how near its stop it came — #4797', () => {
     expect(printed).toHaveLength(2);
     expect(printed[1]).toBe(
       '::warning title=A browser run used 94 %25 of its stop::The chromium run took 678 s of ' +
-        'its 720 s stop, 94 %25 — #4797. That is 80 %25 or more: draw this part’s spec files ' +
-        'again before a slow runner reaches the stop (docs/agents/ci.md §4c). Do not raise the stop.',
+        'its 720 s stop, 94 %25 — #4797. That is 80 %25 or more: make this run room before a ' +
+        'slow runner reaches the stop (docs/agents/ci.md §4c, “When a run warns”, says how for ' +
+        'each run). Do not raise the stop.',
     );
   });
 
