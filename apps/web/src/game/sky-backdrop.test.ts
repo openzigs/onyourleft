@@ -9,7 +9,12 @@
  * shader, and what the scene's own background is left as. No GL context is
  * needed for any of it. That the two orders draw the same picture, and that
  * three's cube reaches the program, needs a GPU: `game.browser.spec.ts`
- * §"#4750" reads a frame back drawn both ways.
+ * §"#4750" reads a frame back drawn both ways, nightly, and §"#4772" the
+ * sky's first frame, before every merge.
+ *
+ * #4772: and what the backdrop does when three leaves it no cube, which is
+ * to hand the sky back to three. That the frame is then three's own picture
+ * is §"#4772" too.
  *
  * ⚠️ **No `three` is imported here**, for `three-seam.test.ts`: a scene, a
  * camera and a renderer are plain objects with the fields the code reads.
@@ -57,6 +62,7 @@ interface BackdropMesh {
   readonly material: BackdropMaterial;
   readonly matrixWorld: { readonly elements: readonly number[] };
   onBeforeRender(renderer: unknown, scene: unknown, camera: unknown): void;
+  onAfterRender(renderer: unknown, scene: unknown, camera: unknown): void;
 }
 
 /** three's `LessEqualDepth` and `BackSide`, which this file may not import. */
@@ -114,6 +120,19 @@ function built(): {
     ring: hills.mesh as unknown as { renderOrder: number; material: BackdropMaterial },
     scene,
   };
+}
+
+/** One draw of the sky's mesh as three makes it: told before, and told after. */
+function drawnBy(sky: BackdropMesh, record: object): void {
+  const renderer = { properties: { get: () => record } };
+  const scene = {
+    isScene: true,
+    backgroundIntensity: 1,
+    backgroundRotation: { x: 0, y: 0, z: 0, order: 'XYZ' },
+  };
+  const camera = { matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] } };
+  sky.onBeforeRender(renderer, scene, camera);
+  sky.onAfterRender(renderer, scene, camera);
 }
 
 describe('the realistic sky is drawn last, and the hills after it — #4750', () => {
@@ -309,6 +328,44 @@ describe('the realistic sky is drawn last, and the hills after it — #4750', ()
     ]);
     expect(source).toContain('this.#skyBackdrop.draw(this.#scene, sky, this.#sky);');
     expect(source).toContain('this.#skyBackdrop.setDrawnLast(on);');
+  });
+
+  it.each([
+    ['holds no such property', {}],
+    ['holds nothing in it', { envMap: null }],
+  ])('hands the sky back to three when three’s record of its material %s — #4772', (_, record) => {
+    const { backdrop, sky, ring, scene } = built();
+    backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+    drawnBy(sky, record);
+    // That frame is drawn already, and black. Every frame after it is three's own…
+    backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+    expect(scene.background).toBe(PHOTOGRAPH);
+    expect(scene.children).toEqual([]);
+    expect(sky.material.envMap).toBeNull();
+    // …with the hills straight after it, as on the control.
+    expect(ring.renderOrder).toBeLessThan(0);
+    // And it stays three's: the mesh is not tried again, whatever is asked.
+    backdrop.setDrawnLast(true);
+    backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+    expect(scene.background).toBe(PHOTOGRAPH);
+    expect(scene.children).toEqual([]);
+    // The stylised world is the plain colour still.
+    backdrop.draw(scene as never, undefined, PLAIN);
+    expect(scene.background).toBe(PLAIN);
+  });
+
+  it('goes on drawing the sky last while three leaves the cube there — #4772', () => {
+    const { backdrop, sky, ring, scene } = built();
+    for (let frame = 0; frame < 3; frame += 1) {
+      backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+      drawnBy(sky, { envMap: { isCubeTexture: true } });
+    }
+    backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+    // Three is handed no sky to draw first: #4750's saving is kept.
+    expect(scene.background).toBe(PLAIN);
+    expect(scene.children).toEqual([sky]);
+    expect(sky.material.envMap).toBe(PHOTOGRAPH);
+    expect(ring.renderOrder).toBe(BACKDROP_RENDER_ORDER.hills);
   });
 
   it('reads nothing off an object drawn with no scene, and still follows the eye', () => {
