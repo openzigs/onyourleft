@@ -501,7 +501,11 @@ vec2 oylStoredAt( vec3 world, float upward ) {
 	return vec2( oylShadeLit( shade, 0.5, oylShadeShare ), mix( 1.0, indirect, near * oylStoredShare.x ) );
 }`;
 
-/** {@link LIGHT_UP_GLSL}'s first function. @test-facing `stored-light.test.ts` holds the GLSL to it. */
+/**
+ * {@link LIGHT_UP_GLSL}'s first function.
+ *
+ * @test-facing `stored-light.test.ts` holds the GLSL to it
+ */
 export function shadeUp(shade: readonly number[], up: number): number {
   const [a, b, c, d] = shade as readonly [number, number, number, number];
   const over = (from: number, to: number): number =>
@@ -512,7 +516,11 @@ export function shadeUp(shade: readonly number[], up: number): number {
   return held * (1 - over(H3, LIGHT_AIR_TOP_METRES));
 }
 
-/** {@link LIGHT_UP_GLSL}'s last function. @test-facing `stored-light.test.ts` holds the GLSL to it. */
+/**
+ * {@link LIGHT_UP_GLSL}'s last function.
+ *
+ * @test-facing `stored-light.test.ts` holds the GLSL to it
+ */
 export function indirectLight(cover: number, lost: number, upward: number): number {
   const sky = 1 - (1 - LIGHT_COVER_SKY) * cover;
   const ground = 1 - (1 - LIGHT_FLOOR_KEEPS) * lost;
@@ -546,7 +554,11 @@ export const LIGHT_GROUND_SAMPLE_GLSL = `	vec3 oylBounced = vec3( 0.0 );
 		oylBounced = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) * oylStoredBounce( oylStored.a * oylStoredShare.x, oylStored.g, oylStored.b );
 	}`;
 
-/** {@link LIGHT_GROUND_GLSL}'s arithmetic. @test-facing `stored-light.test.ts` holds the GLSL to it. */
+/**
+ * {@link LIGHT_GROUND_GLSL}'s arithmetic.
+ *
+ * @test-facing `stored-light.test.ts` holds the GLSL to it
+ */
 export function lightBounce(bounce: number, canopy: number, walls: number): readonly number[] {
   const leaves = canopy / Math.max(canopy + walls, 0.001);
   return LIGHT_WALL_BOUNCE.map(

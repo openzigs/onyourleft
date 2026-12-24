@@ -141,6 +141,9 @@ function before(at: number, side: number): number {
 /**
  * A block's squares as a file's bytes, not yet squeezed. `bx`, `bz` name the
  * block, and every square is one of its own.
+ *
+ * @test-facing no ride writes a file: `tools/light/pack.ts`, which is not
+ * shipped, does, and the tests and the browser gate make theirs with it
  */
 export function encodeStoredBlock(
   bx: number,

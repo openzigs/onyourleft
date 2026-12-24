@@ -4512,6 +4512,57 @@ what the GPU's clock and the script time a frame rise by; that Graphics memory r
 does not hold, the ladder already gives the shade up first; ADR 0117's *What would make this
 ADR wrong* names D-5.3 to D-5.5 as what to amend with the measurement.
 
+### #4641's rows — a built-in route's light, worked out offline
+
+[#4641](https://github.com/openzigs/onyourleft/issues/4641): `light:bake` works out a built-in
+route's sun shade, sky shade and one bounce in Blender, and a ride reads it 512 m of land at a time
+in place of the window of shade the device works out (#4682). ⚠️ **No light is committed**
+([ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md) is
+proposed), so these were measured with files made on the desktop that measured them.
+
+**On a desktop (2026-12-24, Chromium with Metal, 1280 × 720, the top rung, the
+Central Park loop)**. The machine was busy with other work throughout, so the spread is wide.
+
+- **The command**: Blender 4.4.3 on 4 cores, 140 s and 257 s for the whole 9,771 m in two runs. Both
+  wrote the same 27 files byte for byte: 667 109 bytes, 68 272 a kilometre. The scene was 2 001
+  plants, 126 models and 9 742 mapped buildings.
+- **GPU time a frame**, twenty frames to a reading, forty readings of each, the three interleaved.
+  The third is the device's light again, as the control:
+
+| Place | Device's light: median (quartiles), ms | Stored light | Device's light again |
+|---|---|---|---|
+| 0 m | 0.90 (0.74 to 1.23) | 1.01 (0.79 to 1.27) | 0.94 (0.70 to 1.29) |
+| 700 m | 0.84 (0.65 to 1.06) | 0.76 (0.61 to 1.10) | 0.86 (0.61 to 1.09) |
+| 3 600 m | 0.92 (0.84 to 1.02) | 0.93 (0.82 to 1.01) | 0.91 (0.83 to 1.03) |
+| 7 600 m | 0.67 (0.58 to 0.94) | 0.73 (0.60 to 0.83) | 0.73 (0.58 to 0.91) |
+
+  No difference shows over the spread. That is not a finding that there is none.
+- **Draw calls and triangles** are the same with either light at all four places: 43 / 106 221,
+  41 / 87 246, 36 / 86 532 and 34 / 103 145.
+- **Bakes on the device in a lap**: 381 with its own light, 12 and 13 with the stored. Page time a
+  frame over the lap, two laps of each in turn: median 1.5 and 1.6 ms against 1.5 and 1.7, 99th
+  percentile 3.1 and 3.2 against 3.0 and 3.5. The slowest frame of a lap with stored light was 6.2 ms.
+- **Texture memory**: 1 245 184 bytes more (`stored-light.ts` §`storedLightBytes`), beside the
+  device's window, which is kept.
+
+#### For the owner, on the tablet
+
+⚠️ **The rows below are empty.** #4641's scope says no tablet run, and they need a build with light
+in it, so they wait on ADR 0118. Each run is 600 s, for #4682's reason above.
+
+| Step | What to do |
+|---|---|
+| AH-4641-1 | **Before**: a whole lap of the Central Park loop on the product, realistic world, a clear day, in a build with no light files. `RUN=B1`, `B2` |
+| AH-4641-2 | **Cool again (AH3)**, the same lap in the same build with the loop's light. `RUN=A1`, `A2` |
+| AH-4641-3 | **By eye**, on `A1`: the first minute as the ride turns to the stored light, the start line passed a second time, and any pop or join between |
+
+| run | build | presents / s | present p50 / p90 / p95 / p99 ms | over 34 ms % | over 67 ms | GPU mean MHz | script ms / s | skin start / end °C | Graphics MiB |
+|---|---|---|---|---|---|---|---|---|---|
+| B1 | no light | | | | | | | | |
+| B2 | no light | | | | | | | | |
+| A1 | the loop's light | | | | | | | | |
+| A2 | the loop's light | | | | | | | | |
+
 ### #4739's rows — the stretch of a town ride where the slow frames cluster
 
 [#4739](https://github.com/openzigs/onyourleft/issues/4739): on a mapped town loop the tablet's

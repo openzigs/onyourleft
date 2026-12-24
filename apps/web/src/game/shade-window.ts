@@ -294,12 +294,12 @@ export class ShadeSchedule {
   }
 
   /**
-   * Whether what is shown is whole and is this rider's under this sun: that
-   * nothing is waiting to be drawn. What `stored-light.ts` asks before it
+   * Whether what is shown, which is always a whole window, is this rider's
+   * under this sun. What `stored-light.ts` asks before it
    * turns from a route's stored light to this window's.
    */
   ready(rider: ShadeVector, toward: ShadeVector): boolean {
-    return this.#pending === undefined && !shadeBakeDue(this.#shown, rider, toward);
+    return !shadeBakeDue(this.#shown, rider, toward);
   }
 
   /** How many bakes have been shown. */

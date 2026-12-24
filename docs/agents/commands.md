@@ -683,6 +683,17 @@ FONTTOOLS_PYTHON=… pnpm --filter @onyourleft/web run fonts:subset --check
 # the PNG's ASSETS.toml digest in the same commit.
 pnpm --filter @onyourleft/web run wordmark:generate
 
+# Work out a built-in route's light offline (#4641): rides the route as the app
+# draws it, from the published archive, has Blender work out the shade and one
+# bounce, and writes `public/light/<route>/` and `src/game/light-data/<route>.json`.
+# ⚠️ Git ignores both until ADR 0118 is accepted: they are worked out from
+# OpenStreetMap's data. Needs the pinned Blender (`BLENDER` names another place)
+# and the network; never in CI. Two to seven minutes for the Central Park loop.
+# Run it again when what is planted changes. `--metres` stops it early, `--check`
+# writes nothing and exits 1 where what it made is not what is on disk.
+pnpm --filter @onyourleft/web run light:bake -- central-park
+pnpm --filter @onyourleft/web run light:bake -- central-park --check
+
 # Regenerate the #29 synthetic FIT fixture corpus from its generator. It is
 # DETERMINISTIC: running it on a clean tree leaves `git status` clean, which is
 # what makes a corpus that is committed and generated the same corpus. It writes

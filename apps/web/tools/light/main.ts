@@ -18,6 +18,8 @@
  *
  * ⚠️ **Git ignores both.** They are worked out from OpenStreetMap's data, and
  * whether such files may be committed is ADR 0118's question to the owner.
+ * `check:repo` refuses them while they are there (`ASSET001`), and a build
+ * made then ships them: move them away before either.
  *
  * **Run it again whenever what is planted changes.** Nothing here knows what
  * is planted: a ride whose trees are not the ones the light was worked out
