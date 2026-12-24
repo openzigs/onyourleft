@@ -65,6 +65,8 @@ import {
 } from './realistic-look';
 import { VERGE_BLEND_METRES } from './ground-blend';
 import { MAXIMUM_WEAR_SHARE } from './road-wear';
+import { SNOW_PATCH_MAIN, SNOW_SIGHT_PARS, SNOW_SIGHT_VERTEX } from './snow-patches';
+import { SURFACE_NOISE_GLSL } from './surface-noise';
 import { ROAD_COLOUR, ROAD_COLOUR_STEEPEST_CLIMB, ROAD_COLOUR_STEEPEST_DESCENT } from './terrain';
 import {
   photographicGroundMaterial,
@@ -483,6 +485,7 @@ const snowed = (
   blend: GroundBlend | undefined,
   varied = true,
 ): {
+  readonly vertex: string;
   readonly fragment: string;
   readonly uniforms: Record<string, { value: unknown } | undefined>;
 } => {
@@ -503,7 +506,11 @@ const snowed = (
   };
   (material.onBeforeCompile as unknown as (s: typeof shader) => void)(shader);
   material.dispose();
-  return { fragment: shader.fragmentShader, uniforms: shader.uniforms };
+  return {
+    vertex: shader.vertexShader,
+    fragment: shader.fragmentShader,
+    uniforms: shader.uniforms,
+  };
 };
 
 describe('the road’s program — #4639', () => {
@@ -570,8 +577,11 @@ describe('the road’s program — #4639', () => {
     expect(noTone.fragment).toContain('oylTarmac(');
     expect(bare.fragment).not.toContain('oylTarmac');
     expect(new Set([drawn.key, noHue.key, noTone.key, bare.key]).size).toBe(4);
-    // The road before #4639 is the program it was, under the key it had.
-    expect(bare.key).toBe('oyl-photographic-road-worn|oyl-texture-lod-bias|oyl-atmosphere');
+    // The road before #4639 is the program it was, under the key it had, but
+    // for its paint's noise, which every worn road reads off #4688's table.
+    expect(bare.key).toBe(
+      'oyl-photographic-road-worn|oyl-noise-table|oyl-texture-lod-bias|oyl-atmosphere',
+    );
     // With no wear there is no tone to add: the same program whatever is asked.
     expect(road(false, true, true, true).key).toBe(road(false, true, true, false).key);
     expect(road(false, true, true, true).fragment).not.toContain('oylTarmacTone');
@@ -1024,13 +1034,7 @@ describe('the ground under snow — #4710', () => {
     };
     const { fragment } = snowed(ALL_SURFACES);
     const before = seen(fragment);
-    for (const name of [
-      'oylSnowOver',
-      'oylBareGround',
-      'oylSnowPatch',
-      'oylGroundTones',
-      'vOylSnowEdge',
-    ]) {
+    for (const name of ['oylSnowOver', 'oylBareGround', 'oylSnowPatch', 'vOylSnowEdge']) {
       expect(fragment, name).toContain(name);
       expect(before, name).not.toContain(name);
     }
@@ -1042,7 +1046,7 @@ describe('the ground under snow — #4710', () => {
   });
 
   it('lays the patches first of all the ground does, by the uniforms every ground shares — #4759', () => {
-    const { fragment, uniforms } = snowed(ALL_SURFACES);
+    const { vertex, fragment, uniforms } = snowed(ALL_SURFACES);
     const other = snowed(ALL_SURFACES).uniforms;
     for (const name of [
       'oylSnowOver',
@@ -1060,16 +1064,16 @@ describe('the ground under snow — #4710', () => {
     );
     expect(laid).toBeGreaterThan(0);
     expect(fragment.indexOf('oylGroundWorld = diffuseColor.rgb;')).toBeGreaterThan(laid);
-    // The noise `snow-patches.ts` §`snowNoise` tells the plants by, a step at a time.
-    for (const step of [
-      'p = fract(p * vec2(123.34, 456.21));',
-      'p += dot(p, p + 45.32);',
-      'return fract(p.x * p.y);',
-      'vec2 u = f * f * (3.0 - 2.0 * f);',
-    ])
-      expect(fragment).toContain(step);
-    // The tone takes its noise from the patches' own read.
-    expect(fragment).toContain('float oylMacro = oylGroundTones.x * 0.6 + oylGroundTones.y * 0.4;');
+    // By the noise off #4688's table, which `snow-patches.test.ts` holds the
+    // plants' to, and defined before the patches read it.
+    expect(fragment.split('float oylNoise(vec2 p) {')).toHaveLength(2);
+    const noise = fragment.indexOf(SURFACE_NOISE_GLSL);
+    expect(noise).toBeGreaterThan(-1);
+    expect(fragment.indexOf(SNOW_PATCH_MAIN)).toBeGreaterThan(noise);
+    // Off the vertices' own answer, worked out by text `snow-patches.test.ts` runs.
+    expect(vertex.split(SNOW_SIGHT_PARS)).toHaveLength(2);
+    expect(vertex.split(SNOW_SIGHT_VERTEX)).toHaveLength(2);
+    expect(vertex.indexOf(SNOW_SIGHT_VERTEX)).toBeGreaterThan(vertex.indexOf(SNOW_SIGHT_PARS));
   });
 
   it('reads a depth that grows in front of the camera: three hands the fragment its view position negated', () => {
@@ -1109,10 +1113,10 @@ describe('the ground under snow — #4710', () => {
     expect(fragment.lastIndexOf('if (oylGroundSnow > 0.0) {', toned)).toBeGreaterThan(
       fragment.indexOf('float oylMacro = '),
     );
-    // The snow's tone reads no noise of its own: the two reads the grass's tone made.
-    expect(
-      fragment.slice(fragment.indexOf('float oylMacro = '), grass).split('oylNoise('),
-    ).toHaveLength(3);
+    // The snow's tone reads no noise of its own: the one read the grass's tone made.
+    const tones = fragment.slice(fragment.indexOf('float oylMacro = '), grass);
+    expect(tones.split('oylGrassMacro(')).toHaveLength(2);
+    expect(tones).not.toContain('oylNoise(');
     // Without the variation there is no tone, the grass's or the snow's; the grain's fade stays.
     const plain = snowed(ALL_SURFACES, false);
     expect(plain.fragment).not.toContain('oylSnowedTone');

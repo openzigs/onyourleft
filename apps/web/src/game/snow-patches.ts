@@ -14,8 +14,7 @@
  * - **Noise in the world's own metres** ({@link snowNoise}), two scales of
  *   it. It holds still under a moving rider and joins across every seam of
  *   the drawn ground, because it is asked where a place IS and nothing about
- *   the mesh, the row or the frame. The large one is the grass tone's
- *   ({@link GRASS_TONE_SCALES}), which the ground's program reads already.
+ *   the mesh, the row or the frame.
  * - **Which way the ground leans.** Snow stays on a slope that faces away
  *   from the sun and goes from one that faces it ({@link SNOW_SHADE_TOWARD}).
  * - **Whether it is a hollow**, how far it lies below the ground about it
@@ -48,8 +47,8 @@
  * Trees carry no snow in this world, whole or part.
  */
 
-import { GRASS_TONE_SCALES } from './ground-blend';
 import { TERRAIN_COLUMN_OFFSETS, type TerrainMesh } from './landform';
+import { noiseCornerByte } from './noise-corners';
 import { SUN_AZIMUTH_DEGREES } from './world';
 
 /** A number as GLSL writes a float. */
@@ -61,28 +60,12 @@ function glsl(value: number): string {
  * The noise
  * -------------------------------------------------------------------------- */
 
-const f32 = Math.fround;
-
-/** The fraction of a float, as GLSL's `fract` of a single gives it. */
-function fract32(value: number): number {
-  return f32(value - Math.floor(value));
-}
-
 /**
- * `three-renderer.ts` §`DETAIL_COMMON`'s `oylHash`, a step at a time in single
- * precision. ⚠️ **Single, and not for speed.** `fract` of a lattice point
- * times 456.21 keeps only what single precision left of it: 20 km from the
- * route's start, worked out in doubles, it is another number altogether, and
- * a tuft would be told of a patch the ground beside it does not have.
+ * `oylNoise`: value noise in [0, 1] over a unit lattice, as the ground's
+ * program reads it off its table (`surface-noise.ts`): the same corners, to
+ * the byte, coming round again where the table does. So a tuft is told of the
+ * patch the ground beside it has however far down the route it stands.
  */
-function hash(column: number, row: number): number {
-  const x = fract32(f32(column * f32(123.34)));
-  const y = fract32(f32(row * f32(456.21)));
-  const dot = f32(f32(x * f32(x + f32(45.32))) + f32(y * f32(y + f32(45.32))));
-  return fract32(f32(f32(x + dot) * f32(y + dot)));
-}
-
-/** `oylNoise`: value noise in [0, 1] over a unit lattice, as the ground's program reads it. */
 export function snowNoise(x: number, y: number): number {
   const column = Math.floor(x);
   const row = Math.floor(y);
@@ -90,9 +73,9 @@ export function snowNoise(x: number, y: number): number {
   const down = y - row;
   const u = across * across * (3 - 2 * across);
   const v = down * down * (3 - 2 * down);
-  const near = hash(column, row) * (1 - u) + hash(column + 1, row) * u;
-  const far = hash(column, row + 1) * (1 - u) + hash(column + 1, row + 1) * u;
-  return near * (1 - v) + far * v;
+  const near = noiseCornerByte(column, row) * (1 - u) + noiseCornerByte(column + 1, row) * u;
+  const far = noiseCornerByte(column, row + 1) * (1 - u) + noiseCornerByte(column + 1, row + 1) * u;
+  return (near * (1 - v) + far * v) / 255;
 }
 
 /**
@@ -102,7 +85,8 @@ export function snowNoise(x: number, y: number): number {
  */
 export const SNOW_NOISE_SHARES: readonly [number, number] = [0.5, 0.38];
 
-/** The second scale, in cycles a metre: **0.11**, about 9 m. The first is the grass tone's large one. */
+/** The two scales, in cycles a metre: **0.045**, about 22 m, and **0.11**, about 9 m. */
+export const SNOW_LARGE_SCALE = 0.045;
 export const SNOW_BROKEN_SCALE = 0.11;
 
 /**
@@ -128,9 +112,8 @@ export function snowScore(large: number, broken: number, gone: number): number {
 
 /** {@link snowScore} of the ground at `x`, `z`, in the drawn frame's metres, seen from close to. */
 export function snowNoiseScore(x: number, z: number): number {
-  const large = GRASS_TONE_SCALES[0];
   return snowScore(
-    snowNoise(x * large, z * large),
+    snowNoise(x * SNOW_LARGE_SCALE, z * SNOW_LARGE_SCALE),
     snowNoise(x * SNOW_BROKEN_SCALE, z * SNOW_BROKEN_SCALE),
     0,
   );
@@ -141,9 +124,9 @@ export function snowNoiseScore(x: number, z: number): number {
  * -------------------------------------------------------------------------- */
 
 /**
- * The score each share of level ground is under, measured over 400 000 places
- * of a 16 km square: the noise's own distribution, so the share drawn white is
- * the share asked for. `snow-patches.test.ts` measures it again.
+ * The score each share of level ground is under, measured over 1 000 000 places
+ * of a 51 km square, over which the two scales come round together: the
+ * noise's own distribution, so the share drawn white is the share asked for. `snow-patches.test.ts` measures it again.
  *
  * ⚠️ The two ends are out of any score's reach, ground lean and all, so the
  * last of the snow goes and the last bare patch closes as the cover comes to
@@ -154,12 +137,12 @@ const SNOW_LINES: readonly (readonly [share: number, line: number])[] = [
   [0.01, 0.202],
   [0.05, 0.276],
   [0.1, 0.321],
-  [0.25, 0.403],
+  [0.25, 0.402],
   [0.5, 0.498],
-  [0.75, 0.594],
-  [0.9, 0.676],
-  [0.95, 0.722],
-  [0.99, 0.796],
+  [0.75, 0.593],
+  [0.9, 0.675],
+  [0.95, 0.721],
+  [0.99, 0.795],
   [1, 1.6],
 ];
 
@@ -324,9 +307,6 @@ export const SNOW_PATCH_GLSL = `float oylSnowPatch( float edge ) {
 	return lying * lying * ( 3.0 - 2.0 * lying );
 }`;
 
-/** Where the grass tone's second scale is laid (`three-renderer.ts` §`GROUND_VARIATION`). */
-const GRASS_TONE_OFFSET = 7.3;
-
 /**
  * Where the snow lies at this fragment, in the ground's own program: read
  * before anything that asks, and into
@@ -352,26 +332,20 @@ const GRASS_TONE_OFFSET = 7.3;
  * ride: the define is set as the frame is staged, before a ride's programs
  * are built (`three-renderer.ts` §`prepare`), and no ride changes it.
  *
- * The grass's tone takes its two scales of `oylNoise` from here, so the one
- * the patches share with it is read once. The other is the tone's alone and
- * read as far out as the tone goes (`toneNear`, a GLSL expression over nought
- * there), as it was.
+ * Two reads of the noise's table. The grass's tone cannot lend it one: since
+ * #4688 that is a single read of two scales already summed.
  */
-export function snowPatchMain(toneNear: string): string {
-  return `
+export const SNOW_PATCH_MAIN = `
 #ifdef SNOW_PATCHES
-  oylGroundTones.x = oylNoise(vOylGround.xz * ${glsl(GRASS_TONE_SCALES[0])});
-  if (${toneNear} > 0.0) oylGroundTones.y = oylNoise(vOylGround.xz * ${glsl(GRASS_TONE_SCALES[1])} + ${glsl(GRASS_TONE_OFFSET)});
-  oylSnowHere = oylSnowPatch(dot(vec3(oylGroundTones.x, oylNoise(vOylGround.xz * ${glsl(SNOW_BROKEN_SCALE)}), 1.0), vOylSnowEdge));
+  oylSnowHere = oylSnowPatch(dot(vec3(oylNoise(vOylGround.xz * ${glsl(SNOW_LARGE_SCALE)}), oylNoise(vOylGround.xz * ${glsl(SNOW_BROKEN_SCALE)}), 1.0), vOylSnowEdge));
   oylSnowShare = oylSnowHere * oylSnowOver;
   diffuseColor.rgb = mix(oylBareGround, oylSnowGround, oylSnowHere);
   oylGroundTint = mix(vColor.rgb, vec3(1.0), oylSnowHere);
   oylSnowLit = oylSnowGround.g * oylSnowHere / diffuseColor.g;
 #endif
 `;
-}
 
-/** What {@link snowPatchMain} reads and writes, and what its answers are where snow does not lie in patches: the frame's own. */
+/** What {@link SNOW_PATCH_MAIN} reads and writes, and what its answers are where snow does not lie in patches: the frame's own. */
 export const SNOW_PATCH_PARS = `
 #ifdef SNOW_PATCHES
 uniform float oylSnowOver;
@@ -382,7 +356,6 @@ float oylSnowHere = 0.0;
 float oylSnowShare = 1.0;
 float oylSnowLit = 0.0;
 vec3 oylGroundTint = vec3(1.0);
-vec2 oylGroundTones = vec2(0.5);
 ${SNOW_PATCH_GLSL}
 #else
 #define oylSnowHere oylGroundSnow

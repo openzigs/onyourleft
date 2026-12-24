@@ -14841,7 +14841,9 @@ function nearSnowProbe(
 
 /**
  * Part snow, as drawn — #4759: the level road under half a cover, from two
- * places on it 7 m apart, with nothing standing beside it. Ground beside the
+ * places on it, with nothing standing beside it: 400 m from the route's start,
+ * and 1 700 m, past the last corner the noise's table has once
+ * (`noise-corners.ts`), where the plants' noise and the ground's once parted. Ground beside the
  * road is read every 2 m up it and at three offsets either side, all inside
  * `snow-patches.ts` §`SNOW_LIE_METRES`, where the noise alone says what is
  * white. Each reading is handed back beside what §`snowLyingAt` says of the
@@ -15735,7 +15737,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   phaseEnds('realistic: near snow — #4728');
 
   // #4759, on the same view and the same road: half of it under snow, in patches.
-  const partSnow = partSnowProbe(view, gl, canvas, [riding(level, 400), riding(level, 407)], {
+  const partSnow = partSnowProbe(view, gl, canvas, [riding(level, 400), riding(level, 1_700)], {
     width: WIDTH,
     height: HEIGHT,
   });

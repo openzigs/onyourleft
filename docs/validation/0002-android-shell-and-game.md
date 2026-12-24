@@ -4360,6 +4360,73 @@ What the rows say:
 - Every run ended at thermal status 0. Graphics memory does not move (346 to 362 MiB on
   `town=streets` on both sides): nothing here adds a texture.
 
+### #4688's rows — the surfaces' variation read off a table
+
+[#4688](https://github.com/openzigs/onyourleft/issues/4688): the realistic road and ground read
+their noise off one small texture (`apps/web/src/game/surface-noise.ts`) where they worked it out
+at every pixel. The variation is still drawn, and `levers=-surface-variation` still takes it out.
+
+⚠️ **The tablet rows below are empty, and they are the owner's.** #4688's scope note of 2026-12-24
+ruled out the tablet for the lane that built it. **The aim, the frame rate of the run without the
+variation with the variation drawn, is not shown to be met**, and a desktop's share is not a
+prediction of the tablet's: the change trades arithmetic for texture reads, and how a phone's chip
+splits its time between the two was not measured.
+
+#### Measured on a desktop, 2026-12-24
+
+GPU time of one held frame (`EXT_disjoint_timer_query_webgl2`), the pinned Chromium on a desktop
+computer's own GPU, 1280 × 800, `&ladder=0&scale=0.83&smooth=fxaa`. Every variant's frame is drawn
+between two frames of `main`, and is read as a ratio to their mean; a round whose two frames of
+`main` differ by more than 4 % is dropped, because other work was using the same GPU. A cell is
+the median and its 95 % interval, from 73 to 112 rounds.
+
+| frame | `&town=streets&at=1300` | the valley road, `&at=2550` |
+|---|---|---|
+| `main`, a second copy (what the method cannot tell from nothing) | +0.4 % [−0.4, 1.5] | +0.4 % [−0.1, 0.9] |
+| **with #4688** | **−3.2 % [−4.9, −2.2]** | **−3.5 % [−3.9, −2.9]** |
+| the noise alone read off the table, each tone still two reads | −1.6 % [−2.7, −0.8] | −3.1 % [−3.5, −2.5] |
+| `main` with one octave of the grass's tone, and no table | −0.2 % [−1.6, 0.7] | −1.3 % [−1.6, −0.6] |
+| `main` without the variation | −6.3 % [−7.2, −5.0] | −6.9 % [−7.8, −6.1] |
+| #4688 without the variation | −6.3 % [−7.0, −4.9] | −7.1 % [−7.6, −5.8] |
+
+- **About half of what the variation costs is given back**, on both roads. What is left is the
+  reads themselves and the tints, the bands and the fades worked out about them.
+- The other lanes' use of the GPU is in the spread, not in the medians' order: earlier runs of
+  the same six on the same day read *with #4688* at −3.6 % in the town, and at −2.9 % on the valley
+  road.
+- The table is made once, when the realistic world is first built: 22 ms cold and 8 ms warm on the
+  same computer, in Node. Neither program is built at any other moment than it was, and no draw
+  call or triangle is added.
+
+#### For the owner, on the tablet
+
+AH-4639-5's reading again, before and after from two builds: `main` at `ea997eb14` and the build
+with #4688. Each run 240 s, as #4639's rows are.
+
+| Step | What to do |
+|---|---|
+| AH-4688-1 | **Before**: `main` at `ea997eb14`, AH1–AH7 on `&town=streets`, AH4's URL with `&ladder=0&scale=0.83&smooth=fxaa`. `RUN=Bs1`, `Bs2` |
+| AH-4688-2 | **Cool again (AH3)**, the build with #4688, the same. `RUN=As1`, `As2` |
+| AH-4688-3 | **Cool again**, the build with #4688 and `&levers=-surface-variation`: the row to reach. `RUN=Axs1`, `Axs2` |
+| AH-4688-4 | **Cool again**, all three on the valley road (no `town=`). `RUN=Bv1`, `Av1`, `Axv1` |
+| AH-4688-5 | **By eye**, one moving minute on each road: the grass, the tarmac and the soil at the road's edge do not swim, band or show a grid |
+
+| run | frame | road | presents / s | present p50 / p90 / p95 / p99 ms | > 20 ms % | over 34 ms % | GPU mean MHz | script ms / frame | skin start / end °C | Graphics MiB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Bs1 | before | `town=streets` | | | | | | | | |
+| Bs2 | before | `town=streets` | | | | | | | | |
+| As1 | with #4688 | `town=streets` | | | | | | | | |
+| As2 | with #4688 | `town=streets` | | | | | | | | |
+| Axs1 | without the variation | `town=streets` | | | | | | | | |
+| Axs2 | without the variation | `town=streets` | | | | | | | | |
+| Bv1 | before | the valley road | | | | | | | | |
+| Av1 | with #4688 | the valley road | | | | | | | | |
+| Axv1 | without the variation | the valley road | | | | | | | | |
+
+What to read off them: how much of the gap between *before* and *without the variation* closes, in
+MHz and in presents a second. If it is less than half, what is left is the texture reads, and the
+next saving is a read fewer and not a cheaper one.
+
 ### #4682's rows — soft shade worked out on the device
 
 [#4682](https://github.com/openzigs/onyourleft/issues/4682): the window of shade that follows the

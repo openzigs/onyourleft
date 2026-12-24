@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { metres } from '@onyourleft/domain';
 
 import { atStartLine } from './simulation';
+import { GlslProgram } from './glsl-program-testing';
 import { glslFunction } from './glsl-testing';
 import { COVER_BAND_METRES } from './ground-cover';
 import { RELIEF_CLEAR_METRES, TERRAIN_COLUMN_OFFSETS, type TerrainMesh } from './landform';
@@ -28,6 +29,7 @@ import {
   SNOW_NOISE_SHARES,
   SNOW_PATCH_GLSL,
   SNOW_PATCH_GONE_METRES,
+  SNOW_PATCH_MAIN,
   SNOW_PATCH_PARS,
   SNOW_SHADE_TOWARD,
   SNOW_SIGHT_GLSL,
@@ -41,9 +43,9 @@ import {
   snowNoise,
   snowNoiseScore,
   snowPatch,
-  snowPatchMain,
   snowScore,
 } from './snow-patches';
+import { SURFACE_NOISE_CELLS, SURFACE_NOISE_GLSL, surfaceNoiseTable } from './surface-noise';
 import { corridorOrigin } from './terrain';
 import { worldStyle } from './world';
 
@@ -72,8 +74,8 @@ function mean(values: readonly number[]): number {
 }
 
 describe('how much of level ground is white', () => {
-  it('is the cover asked for, near the route’s start and 18 km from it', () => {
-    for (const corner of [-1_500, 18_000]) {
+  it('is the cover asked for, near the route’s start and as far as 80 km from it', () => {
+    for (const corner of [-1_500, 18_000, 80_000]) {
       const square = [...places(corner, corner, 3_000, 17)];
       for (const cover of [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95]) {
         const share = mean(square.map(([x, z]) => snowLyingAt(x, z, cover)));
@@ -116,11 +118,13 @@ describe('how much of level ground is white', () => {
     expect(soft).toBeGreaterThan(100);
   });
 
-  it('does not repeat: no shift of up to 2 km lays the patches over themselves', () => {
+  it('does not repeat: no shift of up to 2.4 km lays the patches over themselves', () => {
     const square = [...places(0, 0, 400, 13)];
     const own = square.map(([x, z]) => snowLyingAt(x, z, 0.5));
     let closest = 0;
-    for (let shift = 60; shift <= 2_000; shift += 20) {
+    const shifts = Array.from({ length: 118 }, (_, at) => 60 + at * 20);
+    // And 2 327 m, where the noise's finer scale comes round by itself (`noise-corners.ts`).
+    for (const shift of [...shifts, SURFACE_NOISE_CELLS / 0.11]) {
       for (const [dx, dz] of [
         [shift, 0],
         [0, shift],
@@ -422,18 +426,10 @@ describe('the ground’s program and the plants’ arithmetic are one', () => {
   });
 
   it('reads the noise once at each scale, where the twin does, and hands it to the vertex’s weights in their order', () => {
-    const program = snowPatchMain('oylNear');
-    expect(program.split('oylNoise(')).toHaveLength(4);
-    expect(program).toContain('oylGroundTones.x = oylNoise(vOylGround.xz * 0.045)');
-    expect(program).toContain('oylGroundTones.y = oylNoise(vOylGround.xz * 0.013 + 7.3)');
-    expect(program).toContain(
-      'dot(vec3(oylGroundTones.x, oylNoise(vOylGround.xz * 0.11), 1.0), vOylSnowEdge)',
+    expect(SNOW_PATCH_MAIN.split('oylNoise(')).toHaveLength(3);
+    expect(SNOW_PATCH_MAIN).toContain(
+      'dot(vec3(oylNoise(vOylGround.xz * 0.045), oylNoise(vOylGround.xz * 0.11), 1.0), vOylSnowEdge)',
     );
-    const order = ['0.5, mix(', '0.38, 1.0 - oylBrokenGone'].map((each) =>
-      SNOW_SIGHT_VERTEX.indexOf(`oylSnowWeight(${each}`),
-    );
-    expect(order[0]).toBeGreaterThan(0);
-    expect(order[1]).toBeGreaterThan(order[0] as number);
     for (const [x, z] of [
       [12.5, -340],
       [-9_000, 4_321],
@@ -441,32 +437,189 @@ describe('the ground’s program and the plants’ arithmetic are one', () => {
       expect(snowNoiseScore(x, z)).toBe(snowScore(...scales(x, z), 0));
   });
 
-  it('hashes a corner of the lattice in the GPU’s single precision, so the two agree far from the start too', () => {
-    // `three-renderer.ts` §`oylHash`, every intermediate kept in a 32-bit float; its
-    // text is held by `realistic-look.test.ts` §"lays the patches first".
-    const cell = new Float32Array(1);
-    const single = (value: number): number => {
-      cell[0] = value;
-      return cell[0];
+  it('is told the noise the ground reads off its table, however far down the route', () => {
+    // Red, as the texture unit answers `oylNoise`: linear between the texels'
+    // middles, repeating, at the place the program's own text asks for.
+    const table = surfaceNoiseTable();
+    const coordinate = new GlslProgram(
+      SURFACE_NOISE_GLSL.slice(
+        SURFACE_NOISE_GLSL.indexOf('float oylNoise('),
+        SURFACE_NOISE_GLSL.indexOf('float oylGrassMacro('),
+      )
+        .replace('float oylNoise(', 'vec2 oylNoise(')
+        .replace(/textureLod\(oylNoiseTable, (.+), 0\.0\)\.r;/, '$1;'),
+    );
+    const cells = SURFACE_NOISE_CELLS;
+    const wrap = (n: number): number => ((n % cells) + cells) % cells;
+    const texel = (column: number, row: number): number =>
+      (table[(wrap(row) * cells + wrap(column)) * 4] as number) / 255;
+    const read = (x: number, y: number): number => {
+      const [s, t] = (coordinate.call('oylNoise', [x, y]) as [number, number]).map(
+        (each) => each * cells - 0.5,
+      ) as [number, number];
+      const [i, j] = [Math.floor(s), Math.floor(t)];
+      const row = (at: number): number => texel(i, at) * (1 - (s - i)) + texel(i + 1, at) * (s - i);
+      return row(j) * (1 - (t - j)) + row(j + 1) * (t - j);
     };
-    const hashed = (keep: (value: number) => number, i: number, j: number): number => {
-      const fraction = (value: number): number => keep(value - Math.floor(value));
-      const x = fraction(keep(i * keep(123.34)));
-      const y = fraction(keep(j * keep(456.21)));
-      const dot = keep(keep(x * keep(x + keep(45.32))) + keep(y * keep(y + keep(45.32))));
-      return fraction(keep(keep(x + dot) * keep(y + dot)));
-    };
-    let apart = 0;
-    for (const [i, j] of [
-      [3, -8],
-      [410, 777],
-      [-1_203, 902],
-    ] as const) {
-      expect(snowNoise(i, j)).toBe(hashed(single, i, j));
-      apart = Math.max(apart, Math.abs(hashed(single, i, j) - hashed((each) => each, i, j)));
+    let past = 0;
+    for (const corner of [0, 900, 1_300, 3_500, -20_000, 80_000]) {
+      for (const [x, z] of places(corner - 40, corner / 2, 250, 31)) {
+        for (const scale of [0.045, 0.11]) {
+          expect(snowNoise(x * scale, z * scale), `${String(x)}, ${String(z)}`).toBeCloseTo(
+            read(x * scale, z * scale),
+            6,
+          );
+          if (Math.abs(x * scale) > cells / 2) past += 1;
+        }
+      }
     }
-    // In doubles it is another number altogether, which is what this holds off.
-    expect(apart).toBeGreaterThan(0.1);
+    // Most of them past the last corner the table has once.
+    expect(past).toBeGreaterThan(300);
+  });
+
+  /** One of `SNOW_PATCHES`' blocks, its own statements, as the body of a function that returns `answer`. */
+  const block = (text: string, parameters: string, answer: string): string =>
+    `vec3 drawn(${parameters}) {\n${text
+      .replace('#ifdef SNOW_PATCHES', '')
+      .replace('#endif', '')
+      // The evaluator has no matrices: the ground's is where it stands and no turn.
+      .replaceAll('mat3(modelMatrix) * normal', 'normal')
+      .replaceAll('(modelMatrix * vec4(position, 1.0)).xyz', '(position + standing)')
+      .replaceAll('diffuseColor.rgb', 'diffuseColor')
+      .replaceAll('.rgb', '')
+      .replaceAll(/\.g\b/g, '.y')}\nreturn ${answer};\n}`;
+
+  it('puts a vertex’s own lean, hollow, offset and distance into the edge, as the twins do', () => {
+    const program = new GlslProgram(
+      `${SNOW_SIGHT_GLSL}\n${block(
+        `vec3 vOylSnowEdge = vec3(0.0);${SNOW_SIGHT_VERTEX}`,
+        'vec3 normal, vec3 position, vec3 standing, vec2 fields, vec3 cameraPosition, float oylSnowLine, float oylSnowPixel, float oylSnowEven',
+        'vOylSnowEdge',
+      )}`,
+    );
+    const cover = 0.4;
+    const camera = [3, 12, -5] as const;
+    const standing = [1, 2, -3] as const;
+    const across = 0.0014;
+    const pixels: number[] = [];
+    const lies: number[] = [];
+    for (const facing of [
+      [0, 1, 0],
+      [0.17, 0.98, 0.06],
+      [-0.12, 0.98, 0.15],
+      [0.5, 0.8, -0.3],
+    ]) {
+      const long = Math.hypot(...facing);
+      const [nx, ny, nz] = facing.map((each) => each / long) as [number, number, number];
+      for (const hollow of [-0.8, 0, 0.6]) {
+        // Either side of the road, a long way along it: a lateral is not its distance.
+        for (const lateral of [5, -20, 60, -200]) {
+          for (const ahead of [10, 150, 900]) {
+            // The normal as `markHollows` leaves it.
+            const normal = Float32Array.of(nx, ny, nz);
+            markHollows(normal, Float32Array.of(hollow), 1);
+            const position = [lateral, -4, ahead];
+            const weights = program.call(
+              'drawn',
+              [...normal],
+              position,
+              standing,
+              [7_777, lateral],
+              camera,
+              snowLine(cover),
+              across,
+              snowEven(cover),
+            ) as [number, number, number];
+            const sight = position.map(
+              (each, axis) => each + (standing[axis] as number) - (camera[axis] as number),
+            ) as [number, number, number];
+            const away = Math.hypot(...sight);
+            const cosine = Math.abs(nx * sight[0] + ny * sight[1] + nz * sight[2]) / away;
+            const pixel = (across * away) / Math.max(cosine, 0.01);
+            const lie = snowLie(
+              nx * SNOW_SHADE_TOWARD[0] + nz * SNOW_SHADE_TOWARD[1],
+              hollow,
+              Math.abs(lateral),
+            );
+            pixels.push(pixel);
+            lies.push(lie);
+            for (const [large, broken] of [
+              [0.3, 0.7],
+              [0.62, 0.35],
+            ] as const) {
+              const edge = large * weights[0] + broken * weights[1] + weights[2];
+              const score = snowScore(large, broken, smooth(...SNOW_BROKEN_GONE_METRES, pixel));
+              expect(smooth(0, 1, edge)).toBeCloseTo(
+                snowPatch(score - lie, snowLine(cover), pixel, cover),
+                5,
+              );
+            }
+          }
+        }
+      }
+    }
+    // Near and far, and leaning both ways: not one case many times over.
+    expect(Math.min(...pixels)).toBeLessThan(0.1);
+    expect(Math.max(...pixels)).toBeGreaterThan(SNOW_PATCH_GONE_METRES[1]);
+    expect(Math.min(...lies)).toBeLessThan(-0.1);
+    expect(Math.max(...lies)).toBeGreaterThan(0.1);
+  });
+
+  it('makes of a place’s snow its colour, its share of the frame’s, its share of the light and its tint', () => {
+    // Any two numbers of a place will do for the noise here; which scales it is asked at is held above.
+    const noise = (x: number, z: number): number => (Math.abs(x * 0.7 + z * 0.3) * 1.7) % 1;
+    const cover = 0.4;
+    const bare = [0.1, 0.2, 0.05];
+    const white = [0.8, 0.85, 0.9];
+    const tint = [0.7, 0.9, 1.3];
+    const answer = (of: string) => {
+      const program = new GlslProgram(
+        `float oylNoise(vec2 p) { return fract(abs(p.x * 0.7 + p.y * 0.3) * 1.7); }
+${SNOW_PATCH_GLSL}
+${block(
+  `float oylSnowHere = 0.0; float oylSnowShare = 1.0; float oylSnowLit = 0.0; vec3 oylGroundTint = vec3(1.0);${SNOW_PATCH_MAIN}`,
+  'vec3 vOylGround, vec3 vOylSnowEdge, vec3 diffuseColor, vec3 vColor, float oylSnowOver, vec3 oylBareGround, vec3 oylSnowGround',
+  of,
+)}`,
+      );
+      return (x: number, z: number): readonly number[] =>
+        program.call(
+          'drawn',
+          [x, 40, z],
+          [-2, -1.5, 2.2],
+          [9, 9, 9],
+          tint,
+          1 / cover,
+          bare,
+          white,
+        ) as readonly number[];
+    };
+    const [colour, shares, tinted] = [
+      answer('diffuseColor'),
+      answer('vec3(oylSnowHere, oylSnowShare, oylSnowLit)'),
+      answer('oylGroundTint'),
+    ];
+    const seen = new Set<number>();
+    for (const [x, z] of places(10, 300, 60, 7)) {
+      const here = smooth(
+        0,
+        1,
+        -2 * noise(x * 0.045, z * 0.045) - 1.5 * noise(x * 0.11, z * 0.11) + 2.2,
+      );
+      seen.add(Math.round(here * 4));
+      const drawn = colour(x, z);
+      const [whole, share, lit] = shares(x, z) as [number, number, number];
+      expect(whole).toBeCloseTo(here, 9);
+      // The frame's own snow times it is what lies here.
+      expect(share * cover).toBeCloseTo(here, 9);
+      [0, 1, 2].forEach((channel) => {
+        const [under, snow] = [bare[channel] as number, white[channel] as number];
+        expect(drawn[channel]).toBeCloseTo(under * (1 - here) + snow * here, 9);
+        expect(tinted(x, z)[channel]).toBeCloseTo((tint[channel] as number) * (1 - here) + here, 9);
+      });
+      expect(lit).toBeCloseTo(((white[1] as number) * here) / (drawn[1] as number), 9);
+    }
+    expect([...seen].sort()).toEqual([0, 1, 2, 3, 4]);
   });
 
   it('asks nothing where snow does not lie in patches: every answer is the frame’s own', () => {
@@ -477,7 +630,7 @@ describe('the ground’s program and the plants’ arithmetic are one', () => {
       '#define oylSnowLit oylGroundSnow',
       '#define oylGroundTint vColor.rgb',
     ]);
-    for (const text of [SNOW_PATCH_PARS, SNOW_SIGHT_PARS, SNOW_SIGHT_VERTEX, snowPatchMain('1.0')])
+    for (const text of [SNOW_PATCH_PARS, SNOW_SIGHT_PARS, SNOW_SIGHT_VERTEX, SNOW_PATCH_MAIN])
       expect(text.trim().startsWith('#ifdef SNOW_PATCHES')).toBe(true);
   });
 });

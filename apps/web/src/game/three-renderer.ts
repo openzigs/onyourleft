@@ -663,6 +663,7 @@ import {
   STREET_NAME_CHARSET,
   type StreetNamesInView,
 } from './street-names';
+import { SURFACE_NOISE_CELLS, SURFACE_NOISE_GLSL, surfaceNoiseTable } from './surface-noise';
 import { NO_FOOTWAYS, type FootwayPiece } from './footway-surfaces';
 import type { Embankment } from './overpasses';
 import {
@@ -734,7 +735,6 @@ import {
   WOOD_SWAY_SHARE,
 } from './foliage-light';
 import {
-  GRASS_TONE_SCALES,
   ROAD_EDGE_METRES,
   ROCK_SLOPE_DEGREES,
   SCREE_BAND_METRES,
@@ -839,7 +839,6 @@ import {
   TARMAC_GLSL,
   TARMAC_TONE_FADE_METRES,
   TARMAC_TONE_GLSL,
-  TARMAC_TONE_SCALES,
   SNOW_GRAIN_BLUR_LEVELS,
   SNOW_GRAIN_FADE_METRES,
   bufferPixelRatio,
@@ -862,7 +861,7 @@ import {
   markHollows,
   SNOW_SIGHT_PARS,
   SNOW_SIGHT_VERTEX,
-  snowPatchMain,
+  SNOW_PATCH_MAIN,
   SNOW_PATCH_PARS,
   snowIsPatchy,
   snowEven,
@@ -6596,7 +6595,7 @@ export class TerrainBelt {
     if (this.#photographic !== undefined) {
       this.#photographic.color.setHex(groundColour);
       // #4759: one cover a ride, so this builds a program where the others are
-      // built and never under a rider. @see snow-patches.ts §snowPatchMain
+      // built and never under a rider. @see snow-patches.ts §SNOW_PATCH_MAIN
       setDefine(this.#photographic, 'SNOW_PATCHES', bare !== undefined);
     }
     if (ground.vertices.length > this.#vertexCapacity) {
@@ -7048,13 +7047,16 @@ export const HORIZON_HAZE_SHARE = 0.7;
  * a quality rung switches (`QualitySettings.surfaceDetail`), so the road is
  * still one material and one draw call.
  */
-const DETAIL_COMMON = /* glsl */ `
+const DETAIL_HASH = /* glsl */ `
 float oylHash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
 }
-float oylNoise(vec2 p) {
+`;
+
+/** The noise itself. The realistic surfaces read it off a table: {@link withSurfaceNoise}. */
+const DETAIL_NOISE = /* glsl */ `float oylNoise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
@@ -7065,6 +7067,8 @@ float oylNoise(vec2 p) {
   );
 }
 `;
+
+const DETAIL_COMMON = `${DETAIL_HASH}${DETAIL_NOISE}`;
 
 /** What the road's fragment does with the grain, behind the define. */
 const ROAD_DETAIL = /* glsl */ `
@@ -7194,6 +7198,47 @@ function setDefine(material: Material, name: string, on: boolean): void {
   }
   material.defines = defines;
   material.needsUpdate = true;
+}
+
+/** {@link surfaceNoiseTable} as a texture, made when a realistic surface is first built. */
+let surfaceNoiseTexture: DataTexture | undefined;
+
+/**
+ * Has a realistic surface read its noise off a table, in place of working it
+ * out at every pixel — #4688, `surface-noise.ts`. Every `oylNoise` in the
+ * program is one texture read, and so is each of the two tones; what reads
+ * them, where and how they fade are as they were. Chained after everything
+ * that splices {@link DETAIL_COMMON} in.
+ *
+ * One table for every view, as {@link NO_SHADE} is: it never changes.
+ */
+function withSurfaceNoise(material: MeshStandardMaterial): MeshStandardMaterial {
+  if (surfaceNoiseTexture === undefined) {
+    const cells = SURFACE_NOISE_CELLS;
+    const table = new DataTexture(surfaceNoiseTable(), cells, cells, RGBAFormat, UnsignedByteType);
+    table.wrapS = RepeatWrapping;
+    table.wrapT = RepeatWrapping;
+    table.magFilter = LinearFilter;
+    table.minFilter = LinearFilter;
+    table.needsUpdate = true;
+    surfaceNoiseTexture = table;
+  }
+  const uniform = { value: surfaceNoiseTexture };
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.uniforms['oylNoiseTable'] = uniform;
+    shader.fragmentShader = replacedOrThrown(
+      shader.fragmentShader,
+      DETAIL_NOISE,
+      SURFACE_NOISE_GLSL,
+      'fragment',
+      "#4688's noise table",
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-noise-table`;
+  return material;
 }
 
 /** The realistic road, wet or dry — PR #3409. @see RealisticDrawing.setWet */
@@ -21387,7 +21432,9 @@ ${tarmacHue ? '  oylRoadMean = oylMeanTexel;' : ''}
         : 'oyl-photographic-road'
     }${tarmacHue ? '|tarmac-hue' : ''}${worn && varied ? '|tone' : ''}`;
   // #619 lever 2 and #622's air, chained after the assignment above; #4682's shade last.
-  const breathing = withAtmosphere(withTextureLodBias(material));
+  const breathing = withAtmosphere(
+    withTextureLodBias(worn ? withSurfaceNoise(material) : material),
+  );
   return shaded ? withShade(breathing) : breathing;
 }
 
@@ -21474,8 +21521,7 @@ function roadWearFragment(bounded: boolean, varied = false): string {
     float oylToneNear = 1.0 - smoothstep(${glslFloat(TARMAC_TONE_FADE_METRES[0])}, ${glslFloat(TARMAC_TONE_FADE_METRES[1])}, vViewPosition.z);
     if (oylToneNear > 0.0) {
       oylWorn += oylTarmacTone(
-        oylNoise(vRoadWorld * ${glslFloat(TARMAC_TONE_SCALES[0])}) * 0.7
-          + oylNoise(vRoadWorld * ${glslFloat(TARMAC_TONE_SCALES[1])} + 3.7) * 0.3,
+        oylRoadMacro(vRoadWorld),
         oylToneNear) * roadWear;
     }
   }`
@@ -21746,7 +21792,7 @@ function groundDerivatives(bounded: boolean, first: boolean): string {
  */
 function groundBlendShares(bounded: boolean, varied: boolean): string {
   return /* glsl */ `
-${snowPatchMain(varied ? GRASS_TONE_NEAR : '0.0')}
+${SNOW_PATCH_MAIN}
   oylGroundWorld = diffuseColor.rgb;
   float oylFromEdge = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   float oylVerge = (1.0 - smoothstep(${glslFloat(VERGE_BLEND_METRES[0])}, ${glslFloat(VERGE_BLEND_METRES[1])}, oylFromEdge)) * groundShares.x;
@@ -21827,15 +21873,12 @@ ${varied ? '  if (oylEdgeWear > 0.0) oylVergeWorld = mix(oylVergeWorld, oylEdgeS
 `;
 }
 
-/** How much of the grass's tone is left at this fragment's distance: past nought its noise is not read. */
-const GRASS_TONE_NEAR = `1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, vViewPosition.z)`;
-
 /**
  * The grass's tone and the worn verge: #4639, `realistic-look.ts`
  * §`grassTone` and §`wornVerge`. Before {@link groundBlendMix}, so it is the
  * GRASS that varies and wears: the verge's gravel, the rock and the parks'
- * paint are mixed in over it as they were. Two noise reads a fragment, a third
- * only inside the worn band, and no texture.
+ * paint are mixed in over it as they were. One read a fragment, a second only
+ * inside the worn band, both off #4688's table ({@link withSurfaceNoise}).
  *
  * Both fade with distance, as `GROUND_DETAIL`'s mottle does and for its
  * reason: noise at a grazing angle aliases. #4723: by `vViewPosition.z`,
@@ -21844,14 +21887,9 @@ const GRASS_TONE_NEAR = `1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])
  */
 const GROUND_VARIATION = /* glsl */ `
 {
-  float oylToneNear = ${GRASS_TONE_NEAR};
+  float oylToneNear = 1.0 - smoothstep(${glslFloat(GRASS_TONE_FADE_METRES[0])}, ${glslFloat(GRASS_TONE_FADE_METRES[1])}, vViewPosition.z);
   if (oylToneNear > 0.0) {
-#ifdef SNOW_PATCHES
-    float oylMacro = oylGroundTones.x * 0.6 + oylGroundTones.y * 0.4;
-#else
-    float oylMacro = oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[0])}) * 0.6
-      + oylNoise(vOylGround.xz * ${glslFloat(GRASS_TONE_SCALES[1])} + 7.3) * 0.4;
-#endif
+    float oylMacro = oylGrassMacro(vOylGround.xz);
     // #4710: under snow the snow's tone, by the same noise. The grass's own
     // line is the one it was, in a branch on a uniform.
     if (oylGroundSnow > 0.0) {
@@ -23869,7 +23907,9 @@ ${blended ? groundBlendShares(bounded, varied) : ''}
   // #460's patchwork, chained after the photograph rather than replacing it,
   // and #619 lever 2's bias after both; #4682's shade last.
   const breathing = withAtmosphere(
-    withTextureLodBias(withSurfaceDetail(material, 'ground', fieldSpan, fieldCount)),
+    withTextureLodBias(
+      withSurfaceNoise(withSurfaceDetail(material, 'ground', fieldSpan, fieldCount)),
+    ),
   );
   return shaded ? withShade(breathing) : breathing;
 }

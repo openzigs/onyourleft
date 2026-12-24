@@ -294,3 +294,19 @@ the questions stand below as they were asked.
   look must not take the grade (D-7 question 3).
 - #4682 finding that a window of shade cannot be re-baked without a late frame: then D-5.3 to
   D-5.5 are that issue's to amend, with its measurement.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-24** — **D-4.4's "No texture is sampled" stopped being true**, in
+  [#4688](https://github.com/openzigs/onyourleft/issues/4688). The noise the three variations read,
+  with the ground's mottle and the paint's fade, comes off one 256 × 256 texture made on the
+  device (`apps/web/src/game/surface-noise.ts`), 256 KiB counted inside the realistic world's
+  texture memory. The rest of D-4 stands: no draw call is added, and the shares, the tints, the
+  bands and the fades are the ones it gives. The patches are of the sizes it gives but for the
+  wider of each tone's two, about 79 m of grass where D-4.2 says 77 and about 36 m of tarmac where
+  D-4.1 says 37, so that the texture repeats without a seam. *Consequences*' 5.8 to 5.9 % of the
+  tablet's graphics clock was read before it and has not been read again.
