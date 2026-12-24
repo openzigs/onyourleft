@@ -48,7 +48,7 @@ import { bentValleyRoute, northRoute } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { GOLF_STAND_METRES, golfStandAt, scatterAt, scatterSeed } from './scatter';
 import { atStartLine } from './simulation';
-import { corridorOrigin } from './terrain';
+import { corridorOrigin, type CorridorOrigin } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** A level 6 km road due north: local `z` is distance along, `x` is across, the road on `x = 0`. */
@@ -260,6 +260,18 @@ describe('#2685 a cemetery: rows of headstones, paths and a wall', () => {
     const first = view(again, 80, 2_600);
     expect(view(again, 81, 2_601)).toBe(first);
     expect(view(again, 80, 2_640)).not.toBe(first);
+  });
+
+  it('keeps what it built while the origin is the same place, whichever object says so — #4807', () => {
+    const own = place(rectangle('cemetery', CEMETERY));
+    const ask = (origin: CorridorOrigin): ParkDressingInView =>
+      parkDressingInView(own.corridor, ROUTE, origin, SEED, own.land, 80, 2_600);
+    const first = ask(corridorOrigin(ROUTE));
+    expect(first.pieces.length).toBeGreaterThan(400);
+    expect(ask(corridorOrigin(ROUTE))).toBe(first);
+    // The control: another place is another dressing.
+    const elsewhere = { ...ORIGIN, longitude: ORIGIN.longitude + 0.001 } as CorridorOrigin;
+    expect(ask(elsewhere)).not.toBe(first);
   });
 });
 
@@ -518,6 +530,17 @@ describe('#2685 through sceneFrame', () => {
   it('hands the belt the same pieces while nothing under them changed, so it does not re-upload every frame', () => {
     const first = (frameAt(1_150).parkDressing as ParkDressingInView).pieces;
     const second = (frameAt(1_150).parkDressing as ParkDressingInView).pieces;
+    expect(first.length).toBeGreaterThan(100);
+    expect(second).toBe(first);
+  });
+
+  it('hands over the same pieces to a route ride, whose every frame makes its own origin — #4807', () => {
+    // As `GameView` asks: `corridorOrigin` answers a new object each time.
+    const origins = [corridorOrigin(town.profile), corridorOrigin(town.profile)] as const;
+    expect(origins[1]).not.toBe(origins[0]);
+    const [first, second] = origins.map(
+      (origin) => (frameAt(1_150, { origin }).parkDressing as ParkDressingInView).pieces,
+    ) as [readonly ParkPiece[], readonly ParkPiece[]];
     expect(first.length).toBeGreaterThan(100);
     expect(second).toBe(first);
   });
