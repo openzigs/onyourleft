@@ -45,7 +45,7 @@
  * Pure: no three, no DOM. `three-renderer.ts` applies what this decides.
  */
 
-import { MINIMUM_HORIZONTAL_SPREAD } from './camera';
+import { MINIMUM_HORIZONTAL_SPREAD, verticalHalfTangent } from './camera';
 import type { DeliveryWeatherFrame } from './port';
 import type { LinearColour } from './realistic-light';
 import { CLEAREST_FOG_SHARE } from './world';
@@ -704,6 +704,57 @@ export function snowGrainBlurLevels(
   const frames =
     pixelsTall / halfTangent / (SNOW_GRAIN_FRAME.pixelsTall / SNOW_GRAIN_FRAME.halfTangent);
   return Math.max(0, SNOW_GRAIN_BLUR_LEVELS + Math.log2(frames) - rungBias);
+}
+
+/**
+ * How many pixels of the drawing buffer a CSS pixel is, on a display of
+ * `devicePixelRatio` and a rung drawn at `renderScale` of it. Never under a
+ * tenth, so a scale gone wrong is a coarse picture and not an empty one.
+ */
+export function bufferPixelRatio(devicePixelRatio: number, renderScale: number): number {
+  return Math.max(0.1, devicePixelRatio * renderScale);
+}
+
+/** The frame a view draws, as the page gives it: its canvas, and the display's own pixels. */
+export interface FrameSize {
+  readonly widthCssPixels: number;
+  readonly heightCssPixels: number;
+  readonly devicePixelRatio: number;
+}
+
+/**
+ * {@link snowGrainBlurLevels} for a view drawing `frame` at a rung: the
+ * drawing buffer's height as three sizes it, a whole number of pixels, and the
+ * lens the frame's shape is drawn through.
+ *
+ * ⚠️ **The drawing buffer's height and not the CSS height**, which is the
+ * mistake #4728's review found: a display with a pixel ratio of 2 drew short
+ * streaks. Worked out here from what the page knows, so a suite with no
+ * WebGL holds it (#4759).
+ */
+export function snowGrainLevelsFor(
+  frame: FrameSize,
+  rung: { readonly renderScale: number; readonly textureLodBias: number },
+): number {
+  return snowGrainBlurLevels(
+    bufferPixelsTall(frame, rung.renderScale),
+    verticalHalfTangent(frame.widthCssPixels / frame.heightCssPixels),
+    rung.textureLodBias,
+  );
+}
+
+/** How wide a pixel of the drawing buffer is a metre in front of the camera, in metres — #4759. */
+export function pixelAcross(frame: FrameSize, renderScale: number): number {
+  return (
+    (2 * verticalHalfTangent(frame.widthCssPixels / frame.heightCssPixels)) /
+    bufferPixelsTall(frame, renderScale)
+  );
+}
+
+/** The drawing buffer's height as three sizes it. */
+function bufferPixelsTall(frame: FrameSize, renderScale: number): number {
+  const ratio = bufferPixelRatio(frame.devicePixelRatio, renderScale);
+  return Math.max(1, Math.floor(frame.heightCssPixels * ratio));
 }
 
 /** {@link snowedTexel} in GLSL. */

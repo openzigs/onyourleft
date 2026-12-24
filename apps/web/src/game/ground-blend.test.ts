@@ -91,7 +91,7 @@ describe('the realistic ground’s blend — #627', () => {
     expect(shader.fragmentShader).toContain('if (oylRockShare - oylCragShare > 0.0)');
     // The world's colour leads: each photograph over its own mean, times it.
     expect(shader.fragmentShader).toContain('/ max(textureLod(rockMap, vec2(0.5), 16.0).rgb');
-    expect(shader.fragmentShader).toContain('vec3 oylSurfaces = vColor.rgb');
+    expect(shader.fragmentShader).toContain('vec3 oylSurfaces = oylGroundTint');
     expect(shader.fragmentShader).toContain('+ oylGroundWorld * (oylRockTexel');
     // Mixed in after the patchwork, which the surface detail splices in after
     // `color_fragment`: #460's fields show where the grass does.
@@ -336,7 +336,7 @@ describe('the road’s edge line against a snowy verge — #1692', () => {
     expect(fragment).toContain('uniform float oylVergeSlush;');
     expect(shader.uniforms['oylVergeSlush']).toEqual({ value: 0 });
     expect(fragment).toContain(
-      'vec3 oylVergeWorld = oylSlushedVerge(oylGroundWorld, oylVergeSlush);',
+      'vec3 oylVergeWorld = oylSlushedVerge(oylGroundWorld, oylVergeSlush * oylSnowShare);',
     );
     expect(fragment).toContain('* (oylVergeWorld * oylVergeTexel * oylVergeShare');
     // Every ground shares the one uniform the view writes.
