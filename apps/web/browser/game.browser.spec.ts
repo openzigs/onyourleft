@@ -921,12 +921,17 @@ async function harness(
  * view, or to count what it placed, are drawn at a sixteenth of the pixels
  * (§`drawnUnread`: the scenery cyclists, the budget phase's settles, the
  * seeded tints, the ground blobs); and #4709's street arriving is
- * `?realistic&town`'s. On the 7763 the load then read **180 s** (run
- * 51525032978), so 275 s is 1.53 times it: the budget phase 36.4 s to
- * 10.9 s, the cyclists 20.8 s to 6.6 s, the tints 7.5 s to 2.1 s, the ground
- * blobs 11.4 s to 6.7 s, and no phase left alone moved by more than a second.
- * Every figure the page reports but its timings was the same before and
- * after, leaf for leaf, on the pinned Chromium.
+ * `?realistic&town`'s. On the 7763 the load then read **180 s and 184 s**
+ * (runs 51525032978 and 51528033979): the budget phase 36.4 s to 10.9 s, the
+ * cyclists 20.8 s to 6.6 s, the tints 7.5 s to 2.1 s, the ground blobs
+ * 11.4 s to 6.7 s, and no phase left alone moved by more than a second.
+ * 275 s is 1.53 and 1.49 times those, the second a second outside the
+ * margin, so thirty more frames nobody reads were drawn small after them:
+ * the ground blobs' clip and their counted calls, the near snow's settles,
+ * the rider fade's counted calls and the budget phase's two counted frames.
+ * What the load read with those is on #4736's pull request. Every figure the
+ * page reports but its timings was the same before and after each of these,
+ * leaf for leaf, on the pinned Chromium.
  */
 const REALISTIC_LOAD_BUDGET_MS = 275_000;
 
@@ -998,8 +1003,8 @@ const TOWN_QUERY = '?realistic&town';
  * ⚠️ **#4736 gave it #4709's street arriving** (`game-harness.ts`
  * §`streetArrivalProbe`: two views of its own, 23.3 s on the 7763), which
  * `?realistic` had no room left for. This load had read 108 s there (run
- * 51501798544) and read 126 s with it (run 51525032978): 225 s is 1.79
- * times that.
+ * 51501798544) and read 126 s and 131 s with it (runs 51525032978 and
+ * 51528033979): 225 s is 1.72 times the slower.
  */
 const TOWN_LOAD_BUDGET_MS = 225_000;
 

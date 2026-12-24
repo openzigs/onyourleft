@@ -2335,8 +2335,8 @@ goes red. As #644's did, the new load asserts the realistic world loaded and dre
 cases read `?realistic&town` too**, and the `?realistic` load draws at a sixteenth of the pixels the
 frames a probe only settles a view on or counts (`game-harness.ts` §`drawnUnread`) and takes its two
 published frame means over fifteen frames (§`REALISTIC_TIMING_FRAMES`). It had read 254 s of its
-275 s on the AMD EPYC 7763 and read 180 s after; the town's load read 108 s and then 126 s of its
-225 s. Neither budget moved (`game.browser.spec.ts` §`REALISTIC_LOAD_BUDGET_MS`). Before adding a
+275 s on the AMD EPYC 7763 and read 180 s and 184 s after; the town's load read 108 s and then
+126 s and 131 s of its 225 s. Neither budget moved (`game.browser.spec.ts` §`REALISTIC_LOAD_BUDGET_MS`). Before adding a
 probe to either load, ask whether a pixel of each frame it draws is read back.
 ⚠️ **Since [#651](https://github.com/openzigs/onyourleft/issues/651) every load has a budget of
 its own, every describe pays for the load it reads, the game spec runs LAST, and the whole gate

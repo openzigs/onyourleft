@@ -14103,6 +14103,8 @@ function groundBlobProbe(
   const vergeShown = meanAround(verge, 1);
   let drawCalls = 0;
   let drawCallsHidden = 0;
+  // #4736: counted, never read back: drawn small. @see drawnUnread
+  view.resize(size.width / 4, size.height / 4);
   countingNonEmptyDrawCalls((calls) => {
     view.render(scene);
     const before = calls();
@@ -14114,11 +14116,12 @@ function groundBlobProbe(
     view.render(scene);
     drawCallsHidden = calls() - middle;
   });
+  view.resize(size.width, size.height);
   settle();
   const vergeHidden = meanAround(verge, 1);
   showGroundBlobsOf(view, true);
   view.render(scene);
-  const clip = groundBlobClip(view, gl, canvas, scene, a, right, clearOfTrees, grounded);
+  const clip = groundBlobClip(view, gl, canvas, scene, a, right, clearOfTrees, grounded, size);
 
   // The probe and the reference, last, on evened ground. 16 is past every
   // map's smallest mip, so each photograph is drawn as its mean.
@@ -14184,6 +14187,8 @@ function nearSnowProbe(
   canvas: HTMLCanvasElement,
   base: SceneFrame,
   top: QualitySettings,
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): NearSnowMeasurement {
   const frame: SceneFrame = { ...base, markers: [], scatter: [], streets: [] };
   const under = { y: 0, nx: 0, ny: 1, nz: 0 };
@@ -14213,7 +14218,8 @@ function nearSnowProbe(
     world: { ...frame.world, snow, groundColour: groundColourIn({ snow }, 0) },
   };
   const read = (scene: SceneFrame): Uint8Array => {
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    drawnUnread(view, scene, 3, size);
+    view.render(scene);
     return readRegion(gl, left, bottom, NEAR_SNOW_BLOCK.width, NEAR_SNOW_BLOCK.height);
   };
   const lying = groundGrain(read(snowed), NEAR_SNOW_BLOCK.width);
@@ -14334,6 +14340,8 @@ function groundBlobClip(
   right: { readonly x: number; readonly z: number },
   clearOfTrees: (point: { x: number; y: number; z: number }, halfWidth?: number) => boolean,
   grounded: (point: { x: number; z: number }) => { x: number; y: number; z: number },
+  /** The view's size: the frames only settled on are drawn smaller — #4736. @see drawnUnread */
+  size: { readonly width: number; readonly height: number },
 ): GroundBlobClipMeasurement {
   const none: GroundBlobClipMeasurement = {
     measured: false,
@@ -14394,7 +14402,8 @@ function groundBlobClip(
     forcedSecond.array.set([0, 0, -1], 0);
     geometry.setAttribute('blobClipFirst', forcedFirst);
     geometry.setAttribute('blobClipSecond', forcedSecond);
-    for (let at = 0; at < 4; at += 1) view.render(scene);
+    drawnUnread(view, scene, 3, size);
+    view.render(scene);
     const read = [mean(keptAt), mean(clippedAt)];
     geometry.setAttribute('blobClipFirst', first);
     geometry.setAttribute('blobClipSecond', second);
@@ -14403,11 +14412,13 @@ function groundBlobClip(
   const [keptForced, clippedForced] = drawWith([right.x, right.z, 0]);
   const [keptControl, clippedControl] = drawWith([0, 0, -1]);
   showGroundBlobsOf(view, false);
-  for (let at = 0; at < 4; at += 1) view.render(scene);
+  drawnUnread(view, scene, 3, size);
+  view.render(scene);
   const keptHidden = mean(keptAt);
   const clippedHidden = mean(clippedAt);
   showGroundBlobsOf(view, true);
-  for (let at = 0; at < 4; at += 1) view.render(scene);
+  drawnUnread(view, scene, 3, size);
+  view.render(scene);
   const point = (
     at: { x: number; y: number; z: number; metres: number; pixels: number },
     forced: number[] | undefined,
@@ -14733,6 +14744,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
       markers: [rider, behind(rider, FADE_PROBE_BEHIND_METRES, 0)],
     };
     let counted = { alone: 0, faded: 0, whole: 0 };
+    // #4736: counted, never read back: drawn small. @see drawnUnread
+    view.resize(WIDTH / 4, HEIGHT / 4);
     countingNonEmptyDrawCalls((calls) => {
       const of = (frame: SceneFrame): number => {
         view.render(frame);
@@ -14746,6 +14759,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
       riderFadeOf(view, 'fade');
       counted = { alone: of(alone), faded, whole };
     });
+    view.resize(WIDTH, HEIGHT);
     return counted;
   })();
   phaseEnds('realistic: rider fade — #2596');
@@ -15053,7 +15067,10 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   phaseEnds('realistic: ground blobs');
 
   // #4728, on the same view and the same road: the snow beside the rider.
-  const nearSnow = nearSnowProbe(view, gl, canvas, riding(level, 400), top);
+  const nearSnow = nearSnowProbe(view, gl, canvas, riding(level, 400), top, {
+    width: WIDTH,
+    height: HEIGHT,
+  });
   phaseEnds('realistic: near snow — #4728');
 
   // The same frame in the stylised world, on a view of its own: how much of the
@@ -15089,6 +15106,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
 
   // #478: the same frame at the top rung and at a rung with a budget of six.
   // Only the budget differs, so the world is not rebuilt between the two.
+  // #4736: both counted, never read back: drawn small. @see drawnUnread
+  view.resize(WIDTH / 4, HEIGHT / 4);
   view.render(wooded);
   const sceneryDrawnTop = sceneryDrawnOf(view);
   view.setQuality({
@@ -15099,6 +15118,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   view.render(wooded);
   const sceneryDrawnBudgeted = sceneryDrawnOf(view);
   view.setQuality(top);
+  view.resize(WIDTH, HEIGHT);
 
   // #619. ⚠️ Every comparison below reads two frames of ONE settled hand-over
   // (#617 walks a tree between levels over ten frames): the frame is rendered
