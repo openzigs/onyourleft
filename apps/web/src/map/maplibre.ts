@@ -158,10 +158,24 @@ function sourceDataFor(track: TrackFeature | undefined): unknown {
   return track ?? EMPTY_TRACK;
 }
 
+/**
+ * Ends a rider's drag before the app moves the map itself.
+ *
+ * Until MapLibre 6.17 every camera method did this. Since then only `Map.stop`
+ * does: a drag let go just before a button's move still had its last step to
+ * draw, and that step ended the button's zoom or pan before it began, or moved
+ * a map *Whole route* had just fitted. `map.browser.spec.ts` §"a move asked for
+ * as a drag ends" is the proof.
+ */
+function endGesture(map: MapLibreMap): void {
+  map.stop();
+}
+
 function fit(map: MapLibreMap, bounds: TrackBounds | undefined): void {
   if (bounds === undefined) {
     return;
   }
+  endGesture(map);
   map.fitBounds(
     [
       [bounds.west, bounds.south],
@@ -693,6 +707,7 @@ const renderer: MapRenderer = {
       zoom(direction: MapZoomDirection): void {
         // Animated unless the device asks for reduced motion, which MapLibre's
         // camera honours on its own.
+        endGesture(map);
         if (direction === 'in') {
           map.zoomIn();
         } else {
@@ -709,6 +724,7 @@ const renderer: MapRenderer = {
           east: [x, 0],
           west: [-x, 0],
         };
+        endGesture(map);
         map.panBy(offset[direction]);
       },
       fitTrack(): void {
@@ -721,6 +737,7 @@ const renderer: MapRenderer = {
         return positionOf(map.getCenter());
       },
       show(position: GeographicPosition): void {
+        endGesture(map);
         map.flyTo({
           center: [position.longitude, position.latitude],
           zoom: Math.max(map.getZoom(), SHOW_ZOOM),

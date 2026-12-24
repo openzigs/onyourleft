@@ -273,7 +273,14 @@ export type MapEdit =
 
 /** One press of an explorable map's buttons (#2003), as `MapPanel.tsx` makes it. */
 export type MapMove =
-  'zoom in' | 'zoom out' | 'pan north' | 'pan south' | 'pan east' | 'pan west' | 'fit';
+  | 'zoom in'
+  | 'zoom out'
+  | 'pan north'
+  | 'pan south'
+  | 'pan east'
+  | 'pan west'
+  | 'show centre'
+  | 'fit';
 
 declare global {
   interface Window {
@@ -988,6 +995,7 @@ function run(): void {
       const [verb, direction] = move.split(' ');
       if (verb === 'zoom') view.zoom(direction as 'in' | 'out');
       else if (verb === 'pan') view.pan(direction as 'north' | 'south' | 'east' | 'west');
+      else if (verb === 'show') view.show(view.centre());
       else view.fitTrack();
     };
   } catch (error: unknown) {
