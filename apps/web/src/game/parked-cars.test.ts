@@ -46,6 +46,7 @@ import {
   parkedCarPaint,
   parkedCarsAt,
   parkedCarsSeenFrom,
+  parkedCarsStoodAsBefore,
   parkedCarToSegment,
   type ParkedCar,
   type ParkedCarPlot,
@@ -896,5 +897,116 @@ describe('cars on a shop’s apron — #3278', () => {
   it('has none on an apron too shallow for a car and a doorway', () => {
     const shallow = 3.6 + PARKED_CAR_APRON_KERB_METRES + 2 * PARKED_CAR_BOX.halfWidth + 1;
     expect(SEEDS.flatMap((seed) => apronCars(seed, shallow))).toEqual([]);
+  });
+});
+
+describe('a car the frame draws no ground under, from one plan to the next — #4720', () => {
+  /** A kerb car facing up the road (`+z`), as a plan names it. */
+  const named = (more: Partial<ParkedCar> = {}): ParkedCar => ({
+    x: 20,
+    y: 5,
+    z: 100,
+    heading: 0,
+    pitch: 0.04,
+    spot: 'kerb',
+    level: 'far',
+    look: 0x4720,
+    ...more,
+  });
+  const nowhere = (): boolean => false;
+  const everywhere = (): boolean => true;
+
+  it('keeps the height and the pitch the plan before gave it, and everything else of the new plan', () => {
+    const before = { cars: [named({ level: 'near' })] };
+    // Stood at the ground's edge by the new plan: a cell's climb higher, and level.
+    const planned = { cars: [named({ y: 5.64, pitch: 0 })] };
+    const stood = parkedCarsStoodAsBefore(planned, before, nowhere);
+    expect(stood.cars).toEqual([named({ level: 'far' })]);
+    // The plan handed in is not written to.
+    expect(planned.cars).toEqual([named({ y: 5.64, pitch: 0 })]);
+    // A car already standing as it did makes no new list.
+    const same = { cars: [named()] };
+    expect(parkedCarsStoodAsBefore(same, before, nowhere)).toBe(same);
+  });
+
+  it('stands a car with ground drawn under both axles as the new plan stands it, and hands that plan back itself', () => {
+    const before = { cars: [named()] };
+    const planned = { cars: [named({ y: 5.02, pitch: 0.047 })] };
+    expect(parkedCarsStoodAsBefore(planned, before, everywhere)).toBe(planned);
+  });
+
+  it.each([
+    ['its nose', 0, (_x: number, z: number): boolean => z < 100],
+    ['its tail', 0, (_x: number, z: number): boolean => z > 100],
+    ['its nose, facing across the road', Math.PI / 2, (x: number): boolean => x < 20],
+    ['its tail, facing across the road', Math.PI / 2, (x: number): boolean => x > 20],
+  ])('holds a car with no ground drawn under %s alone', (_which, heading, drawn) => {
+    const before = { cars: [named({ heading })] };
+    const planned = { cars: [named({ heading, y: 5.3, pitch: 0.01 })] };
+    expect(parkedCarsStoodAsBefore(planned, before, drawn).cars).toEqual([named({ heading })]);
+  });
+
+  it('reads the ground where a plan reads it: 1.3 m ahead of a car’s middle and 1.3 m behind it', () => {
+    const before = { cars: [named()] };
+    const planned = { cars: [named({ y: 6 })] };
+    // The ground ends just short of its nose, then just past it.
+    const to = (end: number) => (_x: number, z: number) => z <= end;
+    expect(parkedCarsStoodAsBefore(planned, before, to(101.29)).cars[0]?.y).toBe(5);
+    expect(parkedCarsStoodAsBefore(planned, before, to(101.31)).cars[0]?.y).toBe(6);
+    // …and begins just past its tail, then just short of it.
+    const from = (start: number) => (_x: number, z: number) => z >= start;
+    expect(parkedCarsStoodAsBefore(planned, before, from(98.71)).cars[0]?.y).toBe(5);
+    expect(parkedCarsStoodAsBefore(planned, before, from(98.69)).cars[0]?.y).toBe(6);
+    // Only at those two points, and only of a car the plan before named.
+    const asked: (readonly [number, number])[] = [];
+    parkedCarsStoodAsBefore(
+      { cars: [named({ y: 6 }), named({ z: 300, look: 9 })] },
+      before,
+      (x, z) => {
+        asked.push([x, z]);
+        return true;
+      },
+    );
+    expect(asked).toHaveLength(2);
+    expect(asked[0]?.[0]).toBeCloseTo(20, 9);
+    expect(asked[0]?.[1]).toBeCloseTo(101.3, 9);
+    expect(asked[1]?.[0]).toBeCloseTo(20, 9);
+    expect(asked[1]?.[1]).toBeCloseTo(98.7, 9);
+  });
+
+  it('stands a car the plan before did not name as the new plan stands it, ground or none', () => {
+    const planned = { cars: [named({ y: 5.64, pitch: 0 })] };
+    expect(parkedCarsStoodAsBefore(planned, undefined, nowhere)).toBe(planned);
+    expect(parkedCarsStoodAsBefore(planned, NO_PARKED_CARS, nowhere)).toBe(planned);
+    // Another car's standing is never taken: not one with the same look
+    // somewhere else, nor one in the same place with another look.
+    for (const other of [named({ z: 106 }), named({ x: 20.5 }), named({ look: 0x4721 })]) {
+      expect(parkedCarsStoodAsBefore(planned, { cars: [other] }, nowhere)).toBe(planned);
+    }
+  });
+
+  it('holds only the cars with no ground under them, each in its place in the list', () => {
+    const before = {
+      cars: [named({ z: 40, look: 1, y: 1 }), named({ z: 80, look: 2, y: 2 }), named({ look: 3 })],
+    };
+    const planned = {
+      cars: [
+        named({ look: 3, y: 5.001 }),
+        named({ z: 160, look: 4, y: 8 }),
+        named({ z: 80, look: 2, y: 2.4, pitch: 0 }),
+        named({ z: 40, look: 1, y: 1.9, pitch: 0 }),
+      ],
+    };
+    // The ground begins at 90 m: the cars at 40 m and 80 m are behind it.
+    const stood = parkedCarsStoodAsBefore(planned, before, (_x, z) => z >= 90);
+    expect(stood.cars).toEqual([
+      named({ look: 3, y: 5.001 }),
+      named({ z: 160, look: 4, y: 8 }),
+      named({ z: 80, look: 2, y: 2 }),
+      named({ z: 40, look: 1, y: 1 }),
+    ]);
+    // The cars not held are the plan's own objects.
+    expect(stood.cars[0]).toBe(planned.cars[0]);
+    expect(stood.cars[1]).toBe(planned.cars[1]);
   });
 });
