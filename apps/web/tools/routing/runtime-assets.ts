@@ -18,6 +18,8 @@
  * version bump fails the build until that entry is read again.
  */
 
+import { POSE_DIRECTORY } from '../../src/camera/pose-files';
+
 /** The directory, as `PRECACHE_EXCLUSIONS` and `copiedIntoBuild` read it. */
 export const ROUTING_RUNTIME_DIRECTORY = 'routing/';
 
@@ -39,14 +41,30 @@ export function isRoutingRuntimeChunk(moduleIds: readonly string[]): boolean {
 }
 
 /**
+ * Whether a chunk is the pose library's licence texts (`public/pose/third-party.txt`,
+ * imported by `src/credits/notices-document.ts`), read off the modules in it.
+ *
+ * Here and not in `tools/pose/`, because Rolldown takes ONE `chunkFileNames`
+ * and {@link chunkFileName} is it.
+ */
+export function isPoseNoticesChunk(moduleIds: readonly string[]): boolean {
+  return moduleIds.some((id) => /(?:^|[\\/])public[\\/]pose[\\/]/.test(id));
+}
+
+/**
  * Rolldown's `chunkFileNames`: the engine's licence texts under `routing/`
- * with the engine, out of the precache (#2734); every other chunk where Vite
- * puts it.
+ * with the engine, out of the precache (#2734); the pose library's under
+ * `pose/` with its runtime, out of the precache for the same reason (#4777);
+ * every other chunk where Vite puts it.
  */
 export function chunkFileName(chunk: { readonly moduleIds: readonly string[] }): string {
-  return isRoutingRuntimeChunk(chunk.moduleIds)
-    ? `${ROUTING_RUNTIME_DIRECTORY}[name]-[hash].js`
-    : 'assets/[name]-[hash].js';
+  if (isRoutingRuntimeChunk(chunk.moduleIds)) {
+    return `${ROUTING_RUNTIME_DIRECTORY}[name]-[hash].js`;
+  }
+  if (isPoseNoticesChunk(chunk.moduleIds)) {
+    return `${POSE_DIRECTORY}[name]-[hash].js`;
+  }
+  return 'assets/[name]-[hash].js';
 }
 
 /** Rolldown's `assetFileNames`: the SDK's files under `routing/`, every other asset where Vite puts it. */

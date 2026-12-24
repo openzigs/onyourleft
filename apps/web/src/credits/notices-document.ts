@@ -52,3 +52,24 @@ export async function loadRoutingNoticesDocument(): Promise<string> {
   const module = await import('../../public/routing/third-party.txt?raw');
   return module.default;
 }
+
+/**
+ * The pose library's licence texts, verbatim, as the generator wrote them
+ * beside the document (#4777): everything `@mediapipe/tasks-vision` ships as
+ * its notice, which the document names rather than carries
+ * (`third-party-notices.json` §`separateDocuments`). From 1.5.0 that is a
+ * `NOTICE` of 1.4 MB, and in the precached document and its chunk it would be
+ * about 2.7 MB of every web rider's first visit, for a side camera most riders
+ * never pair.
+ *
+ * ⚠️ **Its chunk goes under `pose/`, with the runtime** (`vite.config.ts`
+ * §`chunkFileNames`, `tools/routing/runtime-assets.ts`), which the precache
+ * leaves out, as {@link loadRoutingNoticesDocument}'s goes under `routing/`:
+ * in a browser it is downloaded when a rider opens it, and offline before
+ * then it cannot be read, which the screen says. The Android and iOS apps
+ * carry it like every other file.
+ */
+export async function loadPoseNoticesDocument(): Promise<string> {
+  const module = await import('../../public/pose/third-party.txt?raw');
+  return module.default;
+}

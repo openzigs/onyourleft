@@ -15,7 +15,11 @@ import {
 import { parseAssetManifest, type AssetEntry } from '../credits/manifest';
 import { loadShippedLicence, READABLE_LICENCES } from '../credits/licence-documents';
 import { parseNotices, type IncludedSoftware } from '../credits/notices';
-import { loadNoticesDocument, loadRoutingNoticesDocument } from '../credits/notices-document';
+import {
+  loadNoticesDocument,
+  loadPoseNoticesDocument,
+  loadRoutingNoticesDocument,
+} from '../credits/notices-document';
 import { THIRD_PARTY_CONTENTS_SOURCE } from '../credits/notices-source';
 import { ASSET_MANIFEST_SOURCE } from '../credits/source';
 import { StatusMessage } from '../design/StatusMessage';
@@ -137,6 +141,13 @@ export interface CreditsViewProps {
    * test can hand in a fixture, or one that fails to load.
    */
   readonly routingNoticesDocument?: () => Promise<string>;
+  /**
+   * Reads the pose library's licence texts, which the notices name rather
+   * than carry (#4777). Defaults to `credits/notices-document.ts`
+   * §`loadPoseNoticesDocument`; a prop so a test can hand in a fixture, or one
+   * that fails to load.
+   */
+  readonly poseNoticesDocument?: () => Promise<string>;
   /**
    * Reads one shipped licence text. Defaults to
    * `credits/licence-documents.ts` §`loadShippedLicence`; a prop so a test can
@@ -473,6 +484,7 @@ export function CreditsView({
   notices,
   noticesDocument = loadNoticesDocument,
   routingNoticesDocument = loadRoutingNoticesDocument,
+  poseNoticesDocument = loadPoseNoticesDocument,
   licenceText = loadShippedLicence,
   circuitsNotice = loadCircuitsNotice,
   levelsNotice = loadLevelsNotice,
@@ -746,6 +758,18 @@ export function CreditsView({
             failedLabel="Could not open the engine’s licence texts"
             failed="The road-map engine’s licence texts could not be read just now. In a browser they are fetched from the network when you open them."
             marker={{ 'data-routing-notices-document': '' }}
+          />
+          {/*
+          #4777: the pose library's, under `pose/` with its runtime. The
+          only new words are its name; the sentences are the engine's.
+        */}
+          <ReadInPlace
+            load={poseNoticesDocument}
+            summary="Read the pose library’s licence texts"
+            reading="Reading the pose library’s licence texts."
+            failedLabel="Could not open the library’s licence texts"
+            failed="The pose library’s licence texts could not be read just now. In a browser they are fetched from the network when you open them."
+            marker={{ 'data-pose-notices-document': '' }}
           />
           {software.app.length === 0 || software.problems.length > 0 ? (
             <StatusMessage tone="warning" label="This list may be incomplete">

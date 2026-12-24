@@ -959,27 +959,11 @@ Version: 1.1.1
 Licence: Apache-2.0
 Part: app
 
---- from vision.d.ts (the package ships no licence file) ---
+--- Its licence texts ---
 
-/**
- * Copyright 2022 The MediaPipe Authors.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
-
---- Apache-2.0 ---
-
-The full text of Apache-2.0 is reproduced once, at the end of this document.
+All 2 of them are reproduced in full, word for word, in pose/third-party.txt, which the app serves beside what the build copies out of this package and the Android and iOS apps carry:
+  from vision.d.ts (the package ships no licence file)
+  Apache-2.0
 
 ========================================================================
 Name: @noble/curves

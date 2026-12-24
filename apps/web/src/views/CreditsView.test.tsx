@@ -914,6 +914,67 @@ describe('the road-map engine’s licence texts, read inside the app — #2734',
   });
 });
 
+describe('the pose library’s licence texts, read inside the app — #4777', () => {
+  const summary = (): HTMLElement => {
+    const found = queryAll<HTMLElement>(
+      mounted?.container ?? document,
+      '[data-terms="software"] details > summary',
+    ).find((candidate) => candidate.textContent === 'Read the pose library’s licence texts');
+    if (found === undefined)
+      throw new Error('Credits has no pose library licence-texts disclosure');
+    return found;
+  };
+  const shown = (): string | undefined =>
+    mounted?.container.querySelector('[data-pose-notices-document]')?.textContent ?? undefined;
+  const engineShown = (): string | undefined =>
+    mounted?.container.querySelector('[data-routing-notices-document]')?.textContent ?? undefined;
+
+  it('reads nothing until a rider asks, then shows the texts the notices name', async () => {
+    const load = vi.fn(() => Promise.resolve('Pose library NOTICE fixture'));
+    const engine = vi.fn(() => Promise.resolve('Boost Software License fixture'));
+    mounted = await mount(
+      <CreditsView notices={NOTICES} poseNoticesDocument={load} routingNoticesDocument={engine} />,
+    );
+    expect(load).not.toHaveBeenCalled();
+    await activateWithKeyboard(summary());
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(shown()).toBe('Pose library NOTICE fixture');
+    // The full notices and the engine's texts are disclosures of their own, still unread.
+    expect(shownDocument()).toBeUndefined();
+    expect(engine).not.toHaveBeenCalled();
+    expect(engineShown()).toBeUndefined();
+  });
+
+  it('says so when they cannot be read, offline before they were ever downloaded', async () => {
+    mounted = await mount(
+      <CreditsView
+        notices={NOTICES}
+        poseNoticesDocument={() => Promise.reject(new Error('chunk failed'))}
+      />,
+    );
+    await activateWithKeyboard(summary());
+    await settle();
+    expect(software()).toContain(
+      'The pose library’s licence texts could not be read just now. In a browser they are fetched from the network when you open them.',
+    );
+    expect(shown()).toBeUndefined();
+    expect(software()).not.toContain('Reading the pose library’s licence texts.');
+  });
+
+  it('shows the real committed texts by default, which are the pose library’s and not the engine’s', async () => {
+    const committed = await noticesDocument.loadPoseNoticesDocument();
+    const reads = vi.spyOn(noticesDocument, 'loadPoseNoticesDocument');
+    mounted = await mount(<CreditsView />);
+    await activateWithKeyboard(summary());
+    expect(reads).toHaveBeenCalledTimes(1);
+    await readsSettled(reads);
+    expect(shown()).toBe(committed);
+    expect(shown()).toContain('Name: @mediapipe/tasks-vision');
+    expect(shown()).not.toContain('Boost Software License - Version 1.0');
+  });
+});
+
 describe('the map data — #1552, ADR 0054 D-3.6', () => {
   const mapData = (): Element | null =>
     mounted?.container.querySelector('[data-terms="map-data"]') ?? null;

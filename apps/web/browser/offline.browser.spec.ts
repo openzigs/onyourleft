@@ -343,6 +343,16 @@ test.describe('what the worker actually cached', () => {
     expect(POSE_IN_DIST.some((file) => file.endsWith('.task'))).toBe(true);
     expect(POSE_IN_DIST.some((file) => file.endsWith('.wasm'))).toBe(true);
     expect(POSE_IN_DIST.some((file) => file.startsWith('pose/pose-worker-'))).toBe(true);
+    // #4777: and the runtime's own licence texts are there with it, as the
+    // file and as the chunk Credits reads them through. The only notices
+    // chunk under `assets/`, where everything is precached, is the document's.
+    expect(POSE_IN_DIST).toContain('pose/third-party.txt');
+    expect(POSE_IN_DIST.filter((file) => /^pose\/third-party-[^/]+\.js$/.test(file))).toHaveLength(
+      1,
+    );
+    expect(
+      EXPECTED_PRECACHE.filter((file) => /^assets\/third-party-[^/]+\.js$/.test(file)),
+    ).toHaveLength(1);
     expect(precached.filter((entry) => entry.startsWith('pose/'))).toEqual([]);
   });
 
@@ -457,6 +467,40 @@ test.describe('the third-party notices, in the built output — #664', () => {
     });
     expect(fallback.status()).toBe(200);
     expect(await fallback.text()).toContain('id="root"');
+  });
+
+  test('shows the pose library’s licence texts on the credits screen, read from pose/ — #4777', async ({
+    page,
+  }) => {
+    // The texts are a chunk of their own under `pose/`, which the precache
+    // leaves out ("what the worker actually cached", above), so this is asked
+    // with the network on, which is how a browser reads them: nothing is
+    // fetched until a rider opens them, and what the screen then shows is the
+    // document the server has beside the runtime, byte for byte.
+    const chunks: string[] = [];
+    page.on('response', (response) => {
+      if (/\/pose\/third-party-[^/]+\.js$/.test(new URL(response.url()).pathname)) {
+        chunks.push(response.url());
+      }
+    });
+    await page.goto(`${PRODUCT_ORIGIN}/#/about/credits`);
+    await expect(page.locator('h1')).toHaveText('Credits');
+    const disclosure = page.locator('[data-terms="software"] details', {
+      has: page.locator('summary', { hasText: 'Read the pose library’s licence texts' }),
+    });
+    await expect(disclosure).not.toHaveAttribute('open');
+    expect(chunks).toEqual([]);
+    await disclosure.locator('summary').click();
+    const shown = page.locator('[data-terms="software"] [data-pose-notices-document]');
+    await expect(shown).toBeVisible();
+
+    const served = await page.request.get(`${PRODUCT_ORIGIN}/pose/third-party.txt`, AS_TEXT);
+    expect(served.status()).toBe(200);
+    const document = await served.text();
+    expect(document).toContain('Name: @mediapipe/tasks-vision\n');
+    expect(await shown.textContent()).toBe(document);
+    expect(chunks).toHaveLength(1);
+    expect(page.url()).toBe(`${PRODUCT_ORIGIN}/#/about/credits`);
   });
 });
 

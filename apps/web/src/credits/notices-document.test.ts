@@ -15,7 +15,13 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { loadNoticesDocument, loadRoutingNoticesDocument } from './notices-document';
+import { POSE_DIRECTORY, POSE_RUNTIME_WASM_FILE } from '../camera/pose-files';
+
+import {
+  loadNoticesDocument,
+  loadPoseNoticesDocument,
+  loadRoutingNoticesDocument,
+} from './notices-document';
 
 const COMMITTED = join(import.meta.dirname, '../../public/licences/third-party.txt');
 
@@ -69,5 +75,87 @@ describe('loadRoutingNoticesDocument (#2734)', () => {
     expect(notices).toContain('in routing/third-party.txt');
     // And the document itself no longer carries the largest of them.
     expect(notices).not.toContain('Boost Software License - Version 1.0');
+  });
+});
+
+describe('loadPoseNoticesDocument (#4777)', () => {
+  const POSE = join(import.meta.dirname, '../../public/pose/third-party.txt');
+  const INPUTS = join(import.meta.dirname, '../../third-party-notices.json');
+  const SEPARATOR = '='.repeat(72);
+
+  /** The entries of a notices document, by the name each declares. */
+  const entriesOf = (document: string): Map<string, string> =>
+    new Map(
+      document
+        .split(`${SEPARATOR}\n`)
+        .slice(1)
+        .map((entry) => [/^Name: (.+)$/m.exec(entry)?.[1] ?? '', entry]),
+    );
+
+  /** The one package the reviewed inputs give this document to. */
+  function reviewedPackage(): string {
+    const inputs = JSON.parse(readFileSync(INPUTS, 'utf8')) as {
+      separateDocuments?: Record<string, { document?: string }>;
+    };
+    const named = Object.entries(inputs.separateDocuments ?? {}).filter(
+      ([, entry]) => entry.document === 'pose/third-party.txt',
+    );
+    expect(named).toHaveLength(1);
+    return named[0]?.[0] ?? '';
+  }
+
+  it('reads the committed pose library licence texts, verbatim', async () => {
+    const committed = readFileSync(POSE, 'utf8');
+    expect(committed).toMatch(
+      /^THIRD-PARTY NOTICES IN ON YOUR LEFT: THE LICENCE TEXTS OF ONE PACKAGE/,
+    );
+    expect(await loadPoseNoticesDocument()).toBe(committed);
+  });
+
+  it('carries every text the notices name for the package, and the notices carry none of them', async () => {
+    const name = reviewedPackage();
+    const pose = await loadPoseNoticesDocument();
+    const named = entriesOf(await loadNoticesDocument()).get(name) ?? '';
+    const carried = entriesOf(pose).get(name) ?? '';
+
+    // The notices' entry is the pointer and nothing else: one section, which
+    // names the file and each text in it.
+    expect(named).toContain('in pose/third-party.txt');
+    expect(named.match(/^--- .+ ---$/gm)).toEqual(['--- Its licence texts ---']);
+    const headings = [...named.matchAll(/^ {2}(\S.*)$/gm)].map((match) => match[1] ?? '');
+    expect(headings.length).toBeGreaterThan(0);
+
+    // Each text it names is a section of the document of its own, in the
+    // order the notices give, with words under it. Found by its own heading
+    // line, because a licence text may hold a line shaped like one.
+    let from = 0;
+    const starts = headings.map((heading) => {
+      const at = carried.indexOf(`\n--- ${heading} ---\n\n`, from);
+      expect(at, heading).toBeGreaterThan(-1);
+      from = at + 1;
+      return at;
+    });
+    headings.forEach((heading, index) => {
+      const body = carried.slice(
+        (starts[index] ?? 0) + `\n--- ${heading} ---\n\n`.length,
+        starts[index + 1] ?? carried.length,
+      );
+      expect(body.trim().length, heading).toBeGreaterThan(40);
+      // A text that says the licence is at the end of this document is right about that.
+      const appended =
+        /^The full text of (\S+) is reproduced once, at the end of this document\.$/m.exec(
+          body,
+        )?.[1];
+      if (appended !== undefined) {
+        expect(pose, heading).toContain(`\n${SEPARATOR}\nAppendix: ${appended}\n`);
+      }
+    });
+    // And the same version in both, so the document is the installed package's.
+    expect(/^Version: (.+)$/m.exec(carried)?.[1]).toBe(/^Version: (.+)$/m.exec(named)?.[1]);
+  });
+
+  it('names the runtime it is served beside, which is where the build puts it', async () => {
+    const pose = await loadPoseNoticesDocument();
+    expect(pose).toContain(`\n  ${POSE_DIRECTORY}${POSE_RUNTIME_WASM_FILE}\n`);
   });
 });

@@ -11,9 +11,9 @@
  *
  * ⚠️ **The contents, not the whole document.** Both are written by
  * `scripts/check-third-party-notices.mjs` and both are compared by
- * `check:notices`; the whole document is about 125 KiB of licence text and is
+ * `check:notices`; the whole document is about 205 KiB of licence text and is
  * served beside the app for a rider to open, while the screen needs only the
- * list, which is about 5 KiB. `check-third-party-notices.mjs` §`CONTENTS`
+ * list, which is about 10 KiB. `check-third-party-notices.mjs` §`CONTENTS`
  * says why the list is inlined rather than fetched.
  */
 
