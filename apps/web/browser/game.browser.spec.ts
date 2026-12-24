@@ -4266,11 +4266,15 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
    * which must build programs inside that frame — and after `prepare`, which
    * must build none: the programs `prepare` built for the furniture's empty
    * meshes and the parked cars' are the ones their pieces are drawn with.
+   *
+   * ⚠️ **Read off `?realistic&town` since #4736**, with the case after it:
+   * the probe builds two views of its own and reads the same on either page,
+   * and `?realistic` had no room left for it (§`REALISTIC_LOAD_BUDGET_MS`).
    */
   test('builds no GPU program in the frame a street’s furniture and a parked car come into view — #4709', async ({
     harnessRun,
   }, testInfo) => {
-    const { streetArrival: arrival } = await realistic(harnessRun);
+    const { streetArrival: arrival } = await realisticTown(harnessRun);
     expect(arrival.measured).toBe(true);
     // The fixture: nothing of a street before its frame, and in it furniture
     // on both surfaces' meshes and a parked car.
@@ -4307,7 +4311,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
   test('draws the same picture with a view built and prepared a part a task as with one built in one go — #4709', async ({
     harnessRun,
   }, testInfo) => {
-    const { streetArrival: arrival } = await realistic(harnessRun);
+    const { streetArrival: arrival } = await realisticTown(harnessRun);
     expect(arrival.measured).toBe(true);
     // Non-vacuity: the programs were built in `prepare`, the picture is one,
     // and the same comparison sees a picture that is another.

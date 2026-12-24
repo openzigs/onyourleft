@@ -9995,6 +9995,7 @@ export interface RealisticMeasurement {
   /**
    * #4709: a street's furniture and a parked car coming into view, on a view
    * drawn at once and on one prepared first. @see streetArrivalProbe
+   * ⚠️ Measured by `?realistic&town` alone since #4736, as the town is.
    */
   readonly streetArrival: StreetArrivalMeasurement;
   /**
@@ -15226,10 +15227,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     riding(valleyRoute(), 900 + distance, lentSceneFrame),
   );
   phaseEnds('realistic: the world arriving mid-ride — #2663');
-
-  // #4709: and a street's furniture and a parked car arriving, on fresh views.
-  const streetArrival = await streetArrivalProbe();
-  phaseEnds('realistic: a street arriving mid-ride — #4709');
+  // #4736: #4709's street arriving is `?realistic&town`'s. @see realisticTownRun
 
   console.log(
     `realistic: loaded in ${loadMs.toFixed(0)} ms; a frame ${realisticFrameMs.toFixed(1)} ms against ` +
@@ -15260,7 +15258,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     waterReflectsAfterStepDown,
     textures,
     worldArrival,
-    streetArrival,
+    streetArrival: NO_STREET_ARRIVAL,
     firstFrameMs,
     fallbackWorld,
     failedLoad: failed.loaded
@@ -16046,10 +16044,17 @@ async function realisticTownRun(): Promise<TownRun> {
   const nearFieldWall = nearFieldStreetProbe(1_200, 200, top, 'mapped building');
   const nearFieldPerson = nearFieldStreetProbe(1_200, 200, top, 'person');
   phaseEnds('near field, the street');
+  // #4709: a street's furniture and a parked car arriving, on fresh views.
+  // #4736: here with the streets, and no longer in `?realistic`, as #1947
+  // moved the town: that load had read 254 s of its 275 s, and this probe
+  // was 24 s of it. Two views of its own, so it reads the same on either page.
+  const streetArrival = await streetArrivalProbe();
+  phaseEnds('town: a street arriving mid-ride — #4709');
   return {
     realistic: {
       ...NO_REALISTIC,
       ...town,
+      streetArrival,
       measured: gl !== null,
       loaded: outcome.loaded,
       drawnWorld,
