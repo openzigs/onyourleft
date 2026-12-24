@@ -17,6 +17,7 @@
     "circuits:author": "node tools/circuits/run-author.mjs",
     "presets:author": "node tools/presets/run-author.mjs",
     "group-ride:harness": "node tools/group-ride-harness/run.mjs",
+    "scene:profile": "node tools/scene-profile/run.mjs",
     "levels:author": "node tools/delivery-levels/run-author.mjs",
     "terrain:check": "node tools/terrain/run-check.mjs",
     "valhalla:graph": "bash tools/valhalla/build-graph.sh",
