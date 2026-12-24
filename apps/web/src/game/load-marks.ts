@@ -6,7 +6,7 @@
  *
  * A realistic ride is made ready behind its loading screen in parts: the
  * files, the town's plan, the view, the first frame, its programs, their
- * link, the first draw. On the tablet the end of that load still stood with
+ * link, their first use, the first draw. On the tablet the end of that load still stood with
  * no frame for 2.3 to 2.9 s after #4729, and a desktop profile could not say
  * which part that was: slowing a desktop's main thread does not slow its
  * graphics card, and the tablet's sampler reads when frames were presented,
@@ -25,6 +25,13 @@
  * long while the page's long tasks are short is time the page spent waiting
  * for the graphics side.
  *
+ * ⚠️ **`prepare`'s six parts are written at every warm-up of every ride**
+ * (`staging` to `gpu`: `three-renderer.ts` §`ThreeGameView.prepare`), not only
+ * behind a realistic ride's loading screen: a ride in the simple world warms
+ * up too, and a ride whose realistic world arrives after it started warms up
+ * a second time. So a visit may hold two of each, and the ones to read for a
+ * load are those inside its `whole`.
+ *
  * A measure holds a name from {@link LoadPart} and two times. Nothing about
  * the route, the rider or the place is written.
  */
@@ -42,10 +49,18 @@ export const LOAD_MARK_PREFIX = 'oyl-load:';
  * - `view`: the view built a part a task (`port.ts` §`createInParts`).
  * - `first-frame`: the ride's first frame built: its scene.
  * - `staging`: that frame staged in the view, with the shade's first window.
- * - `programs`: every program's source written, a few objects a task.
+ * - `programs`: every program's source written, a few objects a task. Where
+ *   the driver links on the main thread (no `KHR_parallel_shader_compile`),
+ *   each program's first use is done here too, as it is written, so this
+ *   part then holds the links (#4761).
  * - `links`: the wait for the programs to link, where the driver links them
  *   off the main thread.
- * - `first-draw`: the warm-up draw's own call.
+ * - `first-use`: each program's first use, a few a task, where the driver
+ *   links off the main thread; next to nothing elsewhere, where `programs`
+ *   has done it (#4761).
+ * - `first-draw`: the warm-up draw's own call. Until #4761 it held every
+ *   program's first use, and so the links on a driver that links on the main
+ *   thread.
  * - `gpu`: the wait for the graphics side to finish that draw.
  * - `whole`: from the press to the loading screen going.
  */
@@ -57,6 +72,7 @@ export type LoadPart =
   | 'staging'
   | 'programs'
   | 'links'
+  | 'first-use'
   | 'first-draw'
   | 'gpu'
   | 'whole';

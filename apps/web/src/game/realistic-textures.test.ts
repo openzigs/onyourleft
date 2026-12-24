@@ -76,7 +76,7 @@ import { GROUND_BLOB_LIFT_METRES } from './ground-blob';
 import { landClassMask } from './land-class';
 import { mappedBuildingsOf } from './mapped-buildings';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
-import type { GameView, RiderMarker, RidingInputs } from './port';
+import type { GameView, RiderMarker, RidingInputs, SceneFrame } from './port';
 import { readGlb } from './model-bytes-testing';
 import {
   CRASH_FALL_SECONDS,
@@ -6696,31 +6696,83 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     expect(asks).toBe(4);
   });
 
-  it('writes none of the scene’s programs in the task `prepare` is called in, and all of them over the tasks after', async () => {
-    // `ThreeGameView.prepare` itself, on a context that counts the programs
-    // three asks it for. The scene's programs were all written in the task
-    // `prepare` was called in: the last of the three long tasks behind the
-    // loading screen. The clock is the test's, a slice gone at every read, so
-    // that every handful of meshes is a task of its own on any runner.
+  /** What one `prepare` asked of its context, on the test's clock. @see preparedTown */
+  interface PreparedTown {
+    /** How many programs were written in the task `prepare` was called in. */
+    readonly inTheCallingTask: number;
+    /** How many programs `after` wrote: what the ride did once it was prepared. */
+    readonly writtenAfter: number;
+    /** The clock at each program written from `prepare`'s call to its end, and at each draw. */
+    readonly programsAt: readonly number[];
+    readonly drawnAt: readonly number[];
+    /** The clock at each program's first use: three reading its uniforms back. */
+    readonly usedAt: readonly number[];
+    /** How many programs were written, and how many first used, in each task after the calling one. */
+    readonly writtenIn: readonly number[];
+    readonly usedIn: readonly number[];
+    /** The clock when the driver first answered that every program had linked, where it is asked. */
+    readonly linkedAt: number | undefined;
+    /** The load's measures, in the order they began. */
+    readonly timed: readonly PerformanceEntry[];
+  }
+
+  /**
+   * `ThreeGameView.prepare` itself, with a made-up town's frame, on a
+   * context that writes down each program three asks it for, each first use
+   * of one, and each draw. The clock is the test's, a slice gone at every
+   * read, so that every handful of work is a task of its own on any runner.
+   *
+   * `linksOffThread` is a driver with `KHR_parallel_shader_compile`: it
+   * answers that the programs have not linked for its first asks.
+   */
+  async function preparedTown(
+    linksOffThread: boolean,
+    after?: (view: GameView, frame: SceneFrame) => void,
+  ): Promise<PreparedTown> {
     const renderer = await loadedForAView();
     const top = REALISTIC_LADDER[0];
     if (top === undefined) throw new Error('no realistic rung');
     withoutAFrameClock();
-    const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+    const context = blindWebGl2() as Record<string, unknown>;
+    const COMPLETION_STATUS_KHR = 0x91b1;
     let clock = 0;
-    /** The test's clock at each program and each draw the context was asked for. */
     const programsAt: number[] = [];
     const drawnAt: number[] = [];
+    const usedAt: number[] = [];
+    let completionAsks = 0;
+    let linkedAt: number | undefined;
     const counting = new Proxy(context, {
       get(target, property, receiver): unknown {
         const answer: unknown = Reflect.get(target, property, receiver);
         if (typeof answer !== 'function' || typeof property !== 'string') return answer;
+        const call = answer as (...given: unknown[]) => unknown;
+        if (property === 'getExtension' && linksOffThread) {
+          return (name: unknown): unknown =>
+            name === 'KHR_parallel_shader_compile' ? { COMPLETION_STATUS_KHR } : call(name);
+        }
+        if (property === 'getProgramParameter') {
+          return (...args: unknown[]): unknown => {
+            if (args[1] === COMPLETION_STATUS_KHR) {
+              // Not linked for the first asks: the links are waited for.
+              completionAsks += 1;
+              if (completionAsks <= 3) return false;
+              linkedAt ??= clock;
+              return true;
+            }
+            // three reads a program's uniforms back at its first use, once.
+            if (args[1] === context.ACTIVE_UNIFORMS) {
+              clock += 1;
+              usedAt.push(clock);
+            }
+            return call(...args);
+          };
+        }
         if (property !== 'createProgram' && !property.startsWith('draw')) return answer;
         return (...args: unknown[]): unknown => {
           // A tick of its own, so a call is told from the read before it.
           clock += 1;
           (property === 'createProgram' ? programsAt : drawnAt).push(clock);
-          return (answer as (...given: unknown[]) => unknown)(...args);
+          return call(...args);
         };
       },
     });
@@ -6743,74 +6795,209 @@ describe('the realistic world is made ready a part a task — #4709', () => {
         }),
       );
       const before = programsAt.length;
+      const usedBefore = usedAt.length;
       let settled = false;
       performance.clearMeasures();
       const prepared = view.prepare(frame).then(() => {
         settled = true;
       });
       for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
-      // Staged, and the scene's programs not begun: the thread is handed back
-      // first. The three there are the window of shade's, whose first piece
-      // is baked as the frame is staged (#4682).
       const inTheCallingTask = programsAt.length - before;
-      expect(inTheCallingTask).toBeLessThanOrEqual(3);
       const writtenIn: number[] = [];
+      const usedIn: number[] = [];
       while (!settled) {
         const had = programsAt.length;
+        const used = usedAt.length;
         await nextTask();
         for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
         if (programsAt.length > had) writtenIn.push(programsAt.length - had);
+        if (usedAt.length > used) usedIn.push(usedAt.length - used);
       }
       await prepared;
-      // Non-vacuity: three did write programs, and over many tasks.
-      expect(programsAt.length - before - inTheCallingTask).toBeGreaterThan(20);
-      expect(writtenIn.length).toBeGreaterThan(5);
-      // Each step of it timed where a browser's tools read it, in the order
-      // they ran (`load-marks.ts`): which one a tablet's load ends on is the
-      // tablet's to say.
       const timed = performance
         .getEntriesByType('measure')
         .filter((each) => each.name.startsWith(LOAD_MARK_PREFIX))
         .sort((a, b) => a.startTime - b.startTime);
-      expect(timed.map((each) => each.name.slice(LOAD_MARK_PREFIX.length))).toEqual([
-        'staging',
-        'programs',
-        'links',
-        'first-draw',
-        'gpu',
-      ]);
-      // Each ends before the next begins: a part's length is all that is read
-      // of it, so one that ran on into the next would be read as its work.
-      timed.reduce((earlier, later) => {
-        expect(
-          earlier.startTime + earlier.duration,
-          `${earlier.name} ends before ${later.name} begins`,
-        ).toBeLessThanOrEqual(later.startTime);
-        return later;
-      });
-      const [staging, written, , firstDraw] = timed;
-      if (staging === undefined || written === undefined || firstDraw === undefined) {
-        throw new Error('a part is missing');
-      }
-      const within = (part: PerformanceEntry, at: number): boolean =>
-        at >= part.startTime && at <= part.startTime + part.duration;
-      // The shade's programs fall inside the staging, and the scene's inside
-      // the part named for them. Two at most are three's to write only as it
-      // draws, one of them to turn the sky into a cube map: inside the draw.
-      const asked = programsAt.slice(before);
-      expect(asked.slice(0, inTheCallingTask).filter((at) => !within(staging, at))).toEqual([]);
-      const outside = asked.slice(inTheCallingTask).filter((at) => !within(written, at));
-      expect(outside.length).toBeLessThanOrEqual(2);
-      expect(outside.filter((at) => !within(firstDraw, at))).toEqual([]);
-      // And the warm-up's draws fall inside theirs: every draw after the
-      // programs were written.
-      const warmUp = drawnAt.filter((at) => at > written.startTime + written.duration);
-      expect(warmUp.length).toBeGreaterThan(10);
-      expect(warmUp.filter((at) => !within(firstDraw, at))).toEqual([]);
+      const whenPrepared = programsAt.length;
+      after?.(view, frame);
+      return {
+        inTheCallingTask,
+        writtenAfter: programsAt.length - whenPrepared,
+        programsAt: programsAt.slice(before, whenPrepared),
+        drawnAt,
+        usedAt: usedAt.slice(usedBefore),
+        writtenIn,
+        usedIn,
+        linkedAt,
+        timed,
+      };
     } finally {
       view.destroy();
       performance.clearMeasures();
     }
+  }
+
+  /** Whether the clock's `at` falls inside `part`. */
+  const within = (part: PerformanceEntry, at: number): boolean =>
+    at >= part.startTime && at <= part.startTime + part.duration;
+
+  /** `timed`'s part named `name`. */
+  function partOf(timed: readonly PerformanceEntry[], name: string): PerformanceEntry {
+    const part = timed.find((each) => each.name === `${LOAD_MARK_PREFIX}${name}`);
+    if (part === undefined) throw new Error(`no part named ${name}`);
+    return part;
+  }
+
+  it('writes none of the scene’s programs in the task `prepare` is called in, and all of them over the tasks after', async () => {
+    // The scene's programs were all written in the task `prepare` was called
+    // in: the last of the three long tasks behind the loading screen.
+    const { inTheCallingTask, programsAt, drawnAt, writtenIn, timed } = await preparedTown(false);
+    // Staged, and the scene's programs not begun: the thread is handed back
+    // first. #4761: and none of the window of shade's three, whose first
+    // piece is baked as the frame is staged (#4682): the view wrote them as
+    // it was built, for the target a bake draws into.
+    expect(inTheCallingTask).toBe(0);
+    // Non-vacuity: three did write programs, and over many tasks.
+    expect(programsAt.length).toBeGreaterThan(20);
+    expect(writtenIn.length).toBeGreaterThan(5);
+    // Each step of it timed where a browser's tools read it, in the order
+    // they ran (`load-marks.ts`): which one a tablet's load ends on is the
+    // tablet's to say.
+    expect(timed.map((each) => each.name.slice(LOAD_MARK_PREFIX.length))).toEqual([
+      'staging',
+      'programs',
+      'links',
+      'first-use',
+      'first-draw',
+      'gpu',
+    ]);
+    // Each ends before the next begins: a part's length is all that is read
+    // of it, so one that ran on into the next would be read as its work.
+    timed.reduce((earlier, later) => {
+      expect(
+        earlier.startTime + earlier.duration,
+        `${earlier.name} ends before ${later.name} begins`,
+      ).toBeLessThanOrEqual(later.startTime);
+      return later;
+    });
+    const written = partOf(timed, 'programs');
+    const firstDraw = partOf(timed, 'first-draw');
+    // The scene's programs fall inside the part named for them. Two at most
+    // are three's to write only as it draws, one of them to turn the sky
+    // into a cube map: inside the draw.
+    const outside = programsAt.filter((at) => !within(written, at));
+    expect(outside.length).toBeLessThanOrEqual(2);
+    expect(outside.filter((at) => !within(firstDraw, at))).toEqual([]);
+    // And the warm-up's draws fall inside theirs: every draw after the
+    // programs were written.
+    const warmUp = drawnAt.filter((at) => at > written.startTime + written.duration);
+    expect(warmUp.length).toBeGreaterThan(10);
+    expect(warmUp.filter((at) => !within(firstDraw, at))).toEqual([]);
+  });
+
+  it('finishes each program as it is written where the driver links on the main thread, a program a task, and leaves the draw none — #4761', async () => {
+    // The warm-up draw did every program's first use in its one task, which
+    // is where a driver with no parallel compile was waited on for every
+    // link: 1.9 s of a tablet's load with nothing drawn.
+    const { programsAt, usedAt, usedIn, timed } = await preparedTown(false);
+    const staging = partOf(timed, 'staging');
+    const written = partOf(timed, 'programs');
+    const firstDraw = partOf(timed, 'first-draw');
+    // The shade's are used as the first window is baked, in the staging.
+    const scene = usedAt.filter((at) => !within(staging, at));
+    // Non-vacuity: the scene's programs were first used, and over many tasks.
+    expect(scene.length).toBeGreaterThan(20);
+    expect(usedIn.length).toBeGreaterThan(20);
+    // One a task, on a clock where every read spends a slice: the page
+    // waits for one program's link and hands the thread back. But for one
+    // task with a second: three turns the sky into a cube map as it writes
+    // the first program that reflects it, and draws that with a program of
+    // its own there and then.
+    expect(Math.max(...usedIn)).toBeLessThanOrEqual(2);
+    expect(usedIn.filter((count) => count > 1).length).toBeLessThanOrEqual(1);
+    // Inside the part the programs are written in, and nowhere else but for
+    // what three writes only as it draws: the draw finishes nothing it need not.
+    const inTheDraw = programsAt.filter((at) => within(firstDraw, at)).length;
+    expect(inTheDraw).toBeLessThanOrEqual(2);
+    const late = scene.filter((at) => !within(written, at));
+    expect(late.filter((at) => !within(firstDraw, at))).toEqual([]);
+    expect(late.length).toBe(inTheDraw);
+    // And every program written there was finished there.
+    expect(scene.length - late.length).toBe(programsAt.filter((at) => within(written, at)).length);
+  });
+
+  it('finishes the programs only once they have linked where the driver links off the main thread, and leaves the draw none — #4761', async () => {
+    const { programsAt, usedAt, linkedAt, timed } = await preparedTown(true);
+    const staging = partOf(timed, 'staging');
+    const written = partOf(timed, 'programs');
+    const used = partOf(timed, 'first-use');
+    const firstDraw = partOf(timed, 'first-draw');
+    // Non-vacuity: this driver was asked whether the programs had linked, and said not yet.
+    if (linkedAt === undefined) throw new Error('the links were never asked for');
+    const scene = usedAt.filter((at) => !within(staging, at));
+    // None while they were written, which would wait for a link on the main
+    // thread that the driver is doing off it; all of them after the links.
+    // But for one: three turns the sky into a cube map as it writes the
+    // first program that reflects it, and draws that with a program of its
+    // own there and then.
+    const early = scene.filter((at) => at < linkedAt);
+    expect(early.length).toBeLessThanOrEqual(1);
+    expect(early.filter((at) => !within(written, at))).toEqual([]);
+    const inTheDraw = programsAt.filter((at) => within(firstDraw, at)).length;
+    expect(inTheDraw).toBeLessThanOrEqual(2);
+    const late = scene.filter((at) => at >= linkedAt && !within(used, at));
+    expect(late.filter((at) => !within(firstDraw, at))).toEqual([]);
+    expect(late.length).toBe(inTheDraw);
+    // Non-vacuity: the part named for it is where the scene's were finished.
+    expect(scene.filter((at) => within(used, at)).length).toBeGreaterThan(20);
+  });
+
+  it('writes no program in the frame the ride’s first water comes into view — #4761', async () => {
+    // The tablet run of 2026-12-24 (#4709) saw the rippled water's program
+    // linked in the middle of a mapped town ride. The water's mesh had no
+    // attribute until its first water, and three keys a program on whether a
+    // mesh has positions: the warm-up built one that no water was drawn with.
+    let hadWater = true;
+    const { writtenAfter } = await preparedTown(false, (view, frame) => {
+      hadWater = frame.water.surface.indices.length > 0;
+      const pond = {
+        vertices: new Float32Array([0, 0, 0, 4, 0, 0, 4, 0, 4, 0, 0, 4]),
+        shore: new Float32Array([0, 0, 1, 1]),
+        indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      };
+      view.render({ ...frame, water: { ...frame.water, surface: pond } });
+    });
+    // Non-vacuity: the frame the view was prepared with had no water in it.
+    expect(hadWater).toBe(false);
+    expect(writtenAfter).toBe(0);
+  });
+
+  it('writes no program in the frame the ride’s first gantry comes into view — #4761', async () => {
+    // And an untextured, instanced, coloured one: the gantry's boxes, whose
+    // instance colours were made at the first gantry in view, and three keys
+    // a program on whether a mesh has them.
+    let hadLines = true;
+    let lines = 0;
+    const { writtenAfter } = await preparedTown(false, (view, frame) => {
+      hadLines = frame.lines.length > 0;
+      // The same town's start line, whose gantry is put into the frame the
+      // view was prepared with: nothing else of it changes.
+      const town = mixedTownFixture();
+      const atStart = retainedFrame(
+        sceneFrame({
+          profile: town.profile,
+          origin: town.origin,
+          state: atStartLine(town.profile),
+          structureItems: REALISTIC_STRUCTURE_ITEMS,
+        }),
+      );
+      lines = atStart.lines.reduce((sum, line) => sum + line.boxes.length, 0);
+      view.render({ ...frame, lines: atStart.lines });
+    });
+    // Non-vacuity: no gantry in the frame it was prepared with, and one, with its boxes, after.
+    expect(hadLines).toBe(false);
+    expect(lines).toBeGreaterThan(0);
+    expect(writtenAfter).toBe(0);
   });
 
   /**

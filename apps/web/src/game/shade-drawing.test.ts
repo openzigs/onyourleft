@@ -476,6 +476,67 @@ describe('a bake’s passes, one piece a frame — #4682', () => {
     outer.dispose();
   });
 
+  /** `to`'s renderer with a `compile` that writes down what it was handed, and into what. */
+  function writing(to: Recorded): { into: WebGLRenderTarget | null; meshes: number }[] {
+    const written: { into: WebGLRenderTarget | null; meshes: number }[] = [];
+    (
+      to.renderer as unknown as { compile: (scene: { children: readonly unknown[] }) => void }
+    ).compile = (scene) => {
+      if (to.fail) throw new Error('a program that throws');
+      written.push({ into: to.bound, meshes: scene.children.length });
+    };
+    return written;
+  }
+
+  it('writes its programs ahead of the first bake: both scenes, into a target, with nothing drawn and none kept — #4761', () => {
+    // An edge smoothing's target is bound around the world: it is put back.
+    const outer = shadeTarget(8);
+    const window = new ShadeWindow();
+    const to = recorded(outer);
+    const written = writing(to);
+    window.written(to.renderer);
+    // The cast's three meshes, then the softening's one.
+    expect(written.map((each) => each.meshes)).toEqual([3, 1]);
+    // Into a target, as every pass is drawn: three keys a program on the
+    // colour space it writes, which is the canvas's with none bound.
+    for (const each of written) {
+      expect(each.into).not.toBeNull();
+      expect(each.into).not.toBe(outer);
+    }
+    expect(to.bound).toBe(outer);
+    expect(to.calls).toEqual(['target', 'back']);
+    expect(to.passes).toEqual([]);
+    // The shade's own targets are made at its first bake, as before.
+    expect(window.sunTarget).toBeUndefined();
+    expect(window.aboveTarget).toBeUndefined();
+    window.dispose();
+    outer.dispose();
+  });
+
+  it('puts the bound target back when writing a program throws', () => {
+    const window = new ShadeWindow();
+    const to = recorded();
+    writing(to);
+    to.fail = true;
+    expect(() => {
+      window.written(to.renderer);
+    }).toThrow('a program that throws');
+    expect(to.bound).toBeNull();
+    expect(to.calls.at(-1)).toBe('back');
+    window.dispose();
+  });
+
+  it('writes no program ahead where the shade is off', () => {
+    const window = new ShadeWindow();
+    const to = recorded();
+    const written = writing(to);
+    window.setOn(false);
+    window.written(to.renderer);
+    expect(written).toEqual([]);
+    expect(to.calls).toEqual([]);
+    window.dispose();
+  });
+
   it('bakes a window whole on one frame for the browser gate, when told to, and a piece a frame again after', () => {
     const window = new ShadeWindow();
     const to = recorded();

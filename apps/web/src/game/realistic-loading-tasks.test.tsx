@@ -152,6 +152,9 @@ const CORRIDOR: WorldCorridor = {
 /** Whether the port has a corridor for the route: ready before the press, or none. */
 let mapped = true;
 
+/** Tells the game what the route's map data read has now: the port's own progress call. */
+let tellCorridor: ((state: { kind: 'ready'; corridor: WorldCorridor }) => void) | undefined;
+
 function port(): GamePort {
   return {
     listRoutes: () => Promise.resolve([flatRoute()]),
@@ -162,7 +165,12 @@ function port(): GamePort {
       heartRate: { value: 140, live: true, paired: true },
     }),
     ...(mapped
-      ? { loadWorldCorridor: () => Promise.resolve({ kind: 'ready' as const, corridor: CORRIDOR }) }
+      ? {
+          loadWorldCorridor: (_route, _signal, progress) => {
+            tellCorridor = progress;
+            return Promise.resolve({ kind: 'ready' as const, corridor: CORRIDOR });
+          },
+        }
       : {}),
   };
 }
@@ -248,6 +256,7 @@ beforeEach(() => {
   inputs.length = 0;
   onFrame = undefined;
   mapped = true;
+  tellCorridor = undefined;
   performance.clearMeasures();
   world = undefined;
   created = [];
@@ -509,6 +518,30 @@ describe('the town is planned on the loading screen, a slice a task — #4709', 
     expect(inputs[0]?.mappedBuildings).toBeDefined();
   });
 
+  it('plans again on the loading screen for map data that replaced what the plan beside the files was made from — #4761', async () => {
+    await pressRide();
+    await settledWhen(() => planSteps === PLAN_STEPS, 'the plan made while the files load');
+    expect(plans).toBe(1);
+    // The route's map data is read again while the files load: another corridor.
+    const newer: WorldCorridor = { ...CORRIDOR };
+    await actAndSettle(() => tellCorridor?.({ kind: 'ready', corridor: newer }));
+    await worldLoaded();
+    // Planned again, for the map data the ride is given, and here: the plan
+    // on the loading screen is the one that is timed and made a slice a
+    // task. Taken as it was, the plan begun beside the files is for map data
+    // the ride does not draw, and the ride plans in one go in the task it
+    // starts in, which nothing times.
+    expect(plans).toBe(2);
+    expect(planSteps).toBe(2 * PLAN_STEPS);
+    expect(partsTimed().filter((part) => part === 'plan')).toHaveLength(2);
+    await pump(10);
+    expect(loadingShown()).toBe(false);
+    expect(plans).toBe(2);
+    expect(inputs.length).toBeGreaterThan(3);
+    for (const input of inputs) expect(input.worldCorridor).toBe(newer);
+    expect(inputs[0]?.mappedBuildings).toBeDefined();
+  });
+
   it('plans a ride that is not held in one go, at its press — the control', async () => {
     writeRealisticWorldChoice(localStorage, false);
     await pressRide();
@@ -605,7 +638,7 @@ describe('a held ride’s first frame is staged a task after it was built — #4
 });
 
 describe('each part of a held ride’s load is timed — #4709', () => {
-  it('times the files, the plan, the view, the first frame and the whole, and nothing of a ride that is not held', async () => {
+  it('times the files, the plan, the view, the first frame and the whole, and none of the host’s parts for a ride that is not held', async () => {
     await pressRide(true);
     await settledWhen(() => planSteps === PLAN_STEPS, 'the plan made while the files load');
     await worldLoaded();
@@ -617,7 +650,13 @@ describe('each part of a held ride’s load is timed — #4709', () => {
     expect(loadingShown()).toBe(false);
     expect(partsTimed().sort()).toEqual(['files', 'first-frame', 'plan', 'view', 'whole']);
 
-    // The control, and the load before forgotten at the next press.
+    // The control: a ride that is not held times none of the host's parts,
+    // which are these five. The renderer's own (`prepare`'s, `staging` to
+    // `gpu`) are written at every warm-up of every ride (`load-marks.ts`);
+    // the view here is a double and writes none. ⚠️ The measures of the load
+    // before are cleared by this test, so that what is read is this ride's:
+    // that a press forgets them is the case 'forgets the load before at the
+    // press', not this one.
     mounted?.unmount();
     mounted = undefined;
     writeRealisticWorldChoice(localStorage, false);
