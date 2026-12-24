@@ -11384,8 +11384,9 @@ export interface DistanceFadeMeasurement {
   readonly grass: FadeMeasurement;
   /**
    * THE CONTROL for {@link grass} — #4766: the same strips on grey ground and
-   * on black. Ground follows the ground's colour, pixel for pixel, and the
-   * sky past the end of the ground does not.
+   * on black, a pixel counted when it moves by more than
+   * {@link GROUND_FOLLOWS_BYTES}. Ground follows the ground's colour, pixel
+   * for pixel, and the sky past the end of the ground does not.
    */
   readonly grassGround: readonly FadeStation[];
   /**
@@ -11437,6 +11438,14 @@ const FADE_SHIFT_METRES = 0.6;
  * it took 2.3 s. The load's budget is not this probe's to spend.
  */
 const FADE_FRAME_SCALE = 2;
+
+/**
+ * #4766: how many bytes a pixel must move between grey ground and black to
+ * be counted as ground: **40**. Measured in the pinned Chromium on
+ * 2026-12-24: 86 to 111 on ground from 11 m to 403 m out, and 1 on the sky
+ * past the end of the ground, which takes that much of the ground's colour.
+ */
+const GROUND_FOLLOWS_BYTES = 40;
 
 /** Metres up the road from the rider, `count` of them from `from` every `step`. */
 const stationsAhead = (from: number, step: number, count: number): number[] =>
@@ -11492,7 +11501,7 @@ const stationsAhead = (from: number, step: number, count: number): number[] =>
  *
  * ⚠️ **And the grass past its fade's end is read pixel by pixel, not by
  * strips — #4766.** Its other 24 far pixels, a strip called 311 m out, were
- * 8 of ground and 16 of sky. The ground right of the road is level, a
+ * 11 of ground and 13 of sky. The ground right of the road is level, a
  * quarter of a metre under it, for 12 m, and then falls 6.5 cm a metre. Lower
  * ground in a row of pixels is further ground: at the 0.78 m under the road
  * that the strip's point stood at, the row called 311 m is 432 m out, which
@@ -11649,10 +11658,13 @@ function distanceFadeProbe(
     view.render(scene);
     return readRegion(gl, 0, 0, canvas.width, canvas.height);
   };
+  // A pixel counts as changed when a channel of it moves by more than
+  // `moreThan` bytes: at all, unless a control says otherwise.
   const compared = (
     places: ReturnType<typeof stations>,
     one: Uint8Array,
     other: Uint8Array,
+    moreThan = 0,
   ): FadeStation[] =>
     places.map(({ metres, y, columns, inFrame }) => {
       let most = 0;
@@ -11668,7 +11680,7 @@ function distanceFadeProbe(
             );
           }
           most = Math.max(most, apart);
-          if (apart > 0) changed += 1;
+          if (apart > moreThan) changed += 1;
         }
       }
       return { metres, most, changed, pixels: columns.length, inFrame };
@@ -11686,8 +11698,8 @@ function distanceFadeProbe(
    * field: 12 m from the centre line it starts to fall, 6.5 cm a metre, and
    * lower ground in a row of pixels is further ground. A strip about one
    * point, laid out as if all of it were at that point's depth, was wrong at
-   * both ends: the grass's old far strip was called 311 m out and held 8
-   * pixels of ground and 16 of sky.
+   * both ends: the grass's old far strip was called 311 m out and held 11
+   * pixels of ground and 13 of sky.
    *
    * So the ground itself is walked, every 0.3 m across from `from` to `to`
    * and every 2 m up the road, and each point is put in the pixel it is drawn
@@ -11800,7 +11812,7 @@ function distanceFadeProbe(
   const measured: DistanceFadeMeasurement = {
     tarmac: { metres: TARMAC_TONE_FADE_METRES, stations: compared(lane, varied, plain) },
     grass: { metres: GRASS_TONE_FADE_METRES, stations: compared(field, varied, plain) },
-    grassGround: compared(field, varied, earth),
+    grassGround: compared(field, varied, earth, GROUND_FOLLOWS_BYTES),
     verge: { metres: VERGE_BREAKUP_FADE_METRES, stations: compared(worn, earth, earthFurther) },
     snow: { metres: SNOW_GRAIN_FADE_METRES, stations: compared(snowy, ownSnowed, otherSnowed) },
     snowless: compared(snowy, varied, otherGrass),

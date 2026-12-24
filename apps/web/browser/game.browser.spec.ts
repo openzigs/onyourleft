@@ -4107,15 +4107,15 @@ const SHADE_REBAKE_TOLERANCE = 2;
  *
  * ⚠️ **And pixels of road or ground that was DRAWN — #4766.** It was 19, half
  * of a fewest of 38, while the far read ran past the end of the road: 8 of
- * the tarmac's 38 were sky, and of the grass's 60 all but 8, so the grass's
+ * the tarmac's 38 were sky, and of the grass's 60 all but 11, so the grass's
  * check would have stayed green with not one pixel of its fade read. The
  * probe now stops at the corridor's end (`game-harness.ts`
- * §`distanceFadeProbe`), each test holds that it did, and the grass's holds
- * that every pixel it counts follows the ground's colour. The fewest any of
- * the four then reads is the tarmac's 30 (the verge reads 38, the grass 55
- * and the snow 543): a lane is a few pixels wide out there. Half of that, so
- * that a change to the frame that halves what is read is seen here and not
- * as a check gone quiet.
+ * §`distanceFadeProbe`): the tarmac's test holds that it did, and the
+ * grass's that every pixel it counts follows the ground's colour. The fewest
+ * any of the four then reads is the tarmac's 30 (the verge reads 38, the
+ * grass 55 and the snow 543): a lane is a few pixels wide out there. Half of
+ * that, so that a change to the frame that halves what is read is seen here
+ * and not as a check gone quiet.
  */
 const FADE_FAR_PIXELS = 15;
 
@@ -5666,10 +5666,10 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(grass.near.changed).toBeGreaterThan(0);
     // #4766, THE CONTROL past the end: every pixel counted there is ground
     // that was drawn. Each follows the ground's colour, and sky does not: of
-    // the 60 read until then 52 were sky, and they met the floor below.
+    // the 60 read until then 49 were sky, and they met the floor below.
     expect(ground.far.changed).toBe(grass.far.pixels);
     // Past its end the tone is not run, so the grass is the grass without it
-    // to the byte. A fade that never begins tones the grass there, 7 pixels
+    // to the byte. A fade that never begins tones the grass there, 49 pixels
     // of the 55 measured, and this is red.
     expect(grass.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
     expect(grass.far.changed).toBe(0);
