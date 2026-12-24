@@ -625,6 +625,7 @@ export const OPTIONAL_SCENERY = [
   'parkedCars',
   'fieldLife',
   'signalPosts',
+  'groundCover',
 ] as const;
 
 /** One of {@link OPTIONAL_SCENERY}. */
@@ -638,7 +639,8 @@ export type SceneryShown = Readonly<Record<OptionalScenery, boolean>>;
  * belt — #3282, cheapest loss first: the scenery cyclists and the litter at
  * rung 1, then the park dressing, the decorations, the far band of people and
  * the parked cars at rung 2, and since #3286 the field life with them, and
- * since #4365 the traffic lights.
+ * since #4365 the traffic lights. Since #4642 the ground cover beside the
+ * road goes at rung 1 too.
  *
  * ## ⚠️ Provenance — the issue's proposal, for the owner to approve by screenshot
  *
@@ -662,6 +664,10 @@ export const SCENERY_STOPS_AT: Readonly<Record<OptionalScenery, number>> = {
   // #4365: the traffic lights at the mapped signals, standing dressing as the
   // parked cars are, and gone with them.
   signalPosts: 2,
+  // #4642: the tufts, flowers, leaves and stones beside the road, the first
+  // thing to go: the picture without them is the picture before #4642, and
+  // #631 asked that ground cover be drawn on the top rung only.
+  groundCover: 1,
 };
 
 /** The optional belts rung `level` of {@link REALISTIC_LADDER} draws. @see SCENERY_STOPS_AT */
