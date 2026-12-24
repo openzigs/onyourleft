@@ -31,6 +31,8 @@ import { MINIMUM_RIDER_FRAME_SHARE, riderFrameBox } from '../src/game/camera';
 
 import type {
   BendMeasurement,
+  FadeMeasurement,
+  FadeStation,
   LineMeasurement,
   NearFieldMeasurement,
   StreetNearFieldMeasurement,
@@ -2620,6 +2622,9 @@ test.describe('the world is lit, and can stop being — #286', () => {
     // And `prepare` is where they went — not somewhere nobody measured.
     expect(start.linksInPrepare).toBeGreaterThanOrEqual(start.unpreparedLinks);
     expect(start.preparedLinks).toBe(0);
+    // And every one of them linked — #4750: a program prepared for something
+    // hidden is never drawn with, and three reports a failed one only then.
+    expect(start.failedPrograms).toEqual([]);
     expect(start.preparedFrameMs).toHaveLength(start.unpreparedFrameMs.length);
     // And the first frame's COST went, not only its links: the prepared first
     // frame keeps under half the control's first-frame excess. Measured on this
@@ -4035,6 +4040,68 @@ const SHADE_DEEPEST_SHARE = 0.1;
  */
 const SHADE_REBAKE_TOLERANCE = 2;
 
+/**
+ * #4723: the fewest pixels to read past a fade's end before "not one of them
+ * moved" says anything about the fade: **19**. DISTINCT pixels: the probe
+ * counts each pixel of the drawing buffer once, however many of its points
+ * land on it (#4737's review: the first version asked for a point every 5 m
+ * where a row of pixels is 50 m of road, and its 19 for the tarmac were 4).
+ * The fewest any of the four reads is 38, the tarmac's and the verge's: a
+ * lane is a few pixels wide out there. Half of that, so that a change to the frame that
+ * halves what is read is seen here and not as a check gone quiet.
+ */
+const FADE_FAR_PIXELS = 19;
+
+/**
+ * #4723: how near the camera the snow's grain is read as "still there", in
+ * metres: **12**. Its fade begins at 6 m, which is nearer than the camera
+ * sees any ground, so there is no strip from before it begins; at 12 m 82 %
+ * of the grain is left.
+ */
+const SNOW_GRAIN_NEAR_METRES = 12;
+
+/**
+ * #4723: what the strips nearer than a fade begins and those further than it
+ * ends say, as counts of pixels, each pixel once. Counts and not sizes: the
+ * terms these fades hold move a byte or two (`game-harness.ts`
+ * §`distanceFadeProbe`). A strip's metres are the depth of the ground drawn in
+ * its row of pixels, so "further than it ends" is true of every pixel counted.
+ */
+const fadeRead = (fade: FadeMeasurement, nearerThan: number = fade.metres[0]) => {
+  const sums = (stations: readonly FadeStation[]) => ({
+    // A strip is pixels of one row, and no two strips of a read share a pixel.
+    strips: stations.length,
+    pixels: stations.reduce((sum, each) => sum + each.pixels, 0),
+    changed: stations.reduce((sum, each) => sum + each.changed, 0),
+  });
+  return {
+    inFrame: fade.stations.length > 0 && fade.stations.every((each) => each.inFrame),
+    near: sums(fade.stations.filter((each) => each.metres < nearerThan)),
+    far: sums(fade.stations.filter((each) => each.metres > fade.metres[1])),
+  };
+};
+
+/**
+ * #4723: one fade's strips as a line of the log: metres, the most bytes moved,
+ * pixels moved of pixels read; and after them the totals the test holds.
+ */
+const fadeLine = (
+  name: string,
+  stations: readonly FadeStation[],
+  read?: ReturnType<typeof fadeRead>,
+): string =>
+  `#4723 ${name}: ` +
+  stations
+    .map(
+      (each) =>
+        `${each.metres.toFixed(0)} m ${String(each.most)} (${String(each.changed)}/${String(each.pixels)})`,
+    )
+    .join(', ') +
+  (read === undefined
+    ? ''
+    : `; nearer ${String(read.near.changed)} of ${String(read.near.pixels)}, past the end ` +
+      `${String(read.far.changed)} of ${String(read.far.pixels)} pixels in ${String(read.far.strips)} strips`);
+
 /** #4639: the least share of the carriageway's samples the tarmac's tone must move: 0.30 measured, 0 undrawn. */
 const TARMAC_TONED_SHARE = 0.1;
 
@@ -4167,6 +4234,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // And `prepare` is where they went.
     expect(arrival.linksInPrepare).toBeGreaterThanOrEqual(arrival.unpreparedLinks);
     expect(arrival.preparedLinks).toBe(0);
+    // Of the stylised world's programs and the realistic world's, none failed to link — #4750.
+    expect(arrival.failedPrograms).toEqual([]);
     expect(arrival.preparedFrameMs).toHaveLength(arrival.unpreparedFrameMs.length);
     const preparedExcess = firstFrameExcess(arrival.preparedFrameMs);
     const controlExcess = firstFrameExcess(arrival.unpreparedFrameMs);
@@ -5411,6 +5480,78 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(look.grassBlue - look.wornBlue).toBeGreaterThan(WORN_BLUE_FALL);
   });
 
+  test('draws the snow’s grain beside the camera and none of it past 30 m, read off strips at known distances — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const snow = fadeRead(fades.snow, SNOW_GRAIN_NEAR_METRES);
+    const snowless = fadeRead({ metres: fades.snow.metres, stations: fades.snowless });
+    console.log(
+      `${fadeLine('snow', fades.snow.stations, snow)}\n` +
+        fadeLine('no snow', fades.snowless, snowless),
+    );
+    expect(snow.inFrame).toBe(true);
+    // THE CONTROLS. Another photograph is another picture: under the snow
+    // beside the camera, and with no snow at every distance. So the swap
+    // works, and the far strips are of ground that a photograph is drawn on.
+    expect(snow.near.changed).toBeGreaterThan(0);
+    expect(snowless.far.changed).toBeGreaterThan(0);
+    // Past the fade's end the snow is drawn from the photograph's mean over
+    // itself, which is 1 whatever the photograph: not one byte moves. A fade
+    // that never begins leaves the grain there, and this is red.
+    expect(snow.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(snow.far.changed).toBe(0);
+  });
+
+  test('tones the tarmac near the camera and not at all past where its tone fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const tarmac = fadeRead(fades.tarmac);
+    console.log(fadeLine('tarmac', fades.tarmac.stations, tarmac));
+    expect(tarmac.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins the tone moves the carriageway.
+    expect(tarmac.near.changed).toBeGreaterThan(0);
+    // Past its end the tone is not run, so the road is the road without it to
+    // the byte. A fade that never begins tones the road there, 10 pixels of
+    // the 38 measured, each by one level, and this is red.
+    expect(tarmac.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(tarmac.far.changed).toBe(0);
+  });
+
+  test('tones the grass near the camera and not at all past where its tone fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const grass = fadeRead(fades.grass);
+    console.log(fadeLine('grass', fades.grass.stations, grass));
+    expect(grass.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins the tone moves the grass.
+    expect(grass.near.changed).toBeGreaterThan(0);
+    // Past its end the tone is not run, so the grass is the grass without it
+    // to the byte. A fade that never begins tones the grass there, 7 pixels
+    // of the 60 measured, and this is red.
+    expect(grass.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(grass.far.changed).toBe(0);
+  });
+
+  test('breaks the worn verge up near the camera and draws it even past where the break-up fades out — #4723', async ({
+    harnessRun,
+  }) => {
+    const { distanceFades: fades } = await realistic(harnessRun);
+    const verge = fadeRead(fades.verge);
+    console.log(fadeLine('verge', fades.verge.stations, verge));
+    expect(verge.inFrame).toBe(true);
+    // THE CONTROL: nearer than the fade begins, 0.6 m up the road is another
+    // piece of the break-up's noise, and the verge is drawn differently.
+    expect(verge.near.changed).toBeGreaterThan(0);
+    // Past its end the break-up is its mean wherever the rider is: not one
+    // byte moves. A fade that never begins leaves the noise there, 24 pixels
+    // of the 38 measured, and this is red.
+    expect(verge.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
+    expect(verge.far.changed).toBe(0);
+  });
+
   test('shades the road under a tree, leaves open ground as it was, draws the same shade from the next window and reads a file’s — #4682', async ({
     harnessRun,
   }) => {
@@ -5701,6 +5842,39 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // And the order is a cost, never a picture: the depth test keeps the
     // nearest fragment whichever arrives first.
     expect(measured.foliageOrderChangedPixels).toBe(0);
+  });
+
+  test('draws the sky after the world and the hills after the sky, and the frame is the same picture — #4750', async ({
+    harnessRun,
+  }) => {
+    const measured = await realistic(harnessRun);
+    const { skyOrder: last, skyOrderControl: control } = measured;
+    // Non-vacuity: the wooded frame has an opaque world to draw the sky after,
+    // and a transparent pass that must still follow it.
+    expect(last.world).toBeGreaterThan(0);
+    expect(last.transparent).toBeGreaterThan(0);
+    // The sky and the hills, after every opaque draw and every leaf…
+    expect(last.backdrops).toBe(2);
+    expect(last.worldBeforeBackdrop).toBe(last.world);
+    // …and before everything transparent, which is blended over them.
+    expect(last.transparentBeforeBackdrop).toBe(0);
+    // THE CONTROL: the sky as three's own background, which is no mesh of the
+    // scene's, so the hills are the one backdrop draw, and the frame's first.
+    expect(control.backdrops).toBe(1);
+    expect(control.worldBeforeBackdrop).toBe(0);
+    expect(control.world).toBe(last.world);
+    expect(control.transparent).toBe(last.transparent);
+    // And the order is a cost, never a picture: it is three's own program and
+    // three's own cube, at the far plane. A sky that reached no cube (three's
+    // internal contract, `SkyBackdrop`) would be black here, and a sky that
+    // covered the hills would differ along the whole horizon.
+    expect(measured.skyOrderChangedPixels).toBe(0);
+    console.log(
+      `#4750: the sky and the hills after ${String(last.worldBeforeBackdrop)} of ` +
+        `${String(last.world)} opaque draws and before ${String(last.transparent)} transparent; ` +
+        `unasked, the hills before all ${String(control.world)}; ` +
+        `${String(measured.skyOrderChangedPixels)} pixels differ`,
+    );
   });
 
   test('samples the photographs one mip coarser on the realistic floor only — #619 lever 2', async ({

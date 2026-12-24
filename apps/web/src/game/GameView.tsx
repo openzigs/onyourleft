@@ -332,7 +332,8 @@ import {
   type RideScenery,
   type RideSceneryChoice,
 } from './late-scenery';
-import { finished, inTasks } from './steps';
+import { clearLoadParts, loadPart } from './load-marks';
+import { finished, inTasks, nextTask } from './steps';
 import type { MappedTown } from './settlements';
 import {
   climbLeadIn,
@@ -4269,6 +4270,10 @@ function GameScreen({
       let held: WorldWait | undefined;
       /** #4709: the scenery a held ride planned on its loading screen. */
       let plannedOnScreen: RideScenery | undefined;
+      /** #4709: that plan, where it was begun beside the file load. */
+      let plannedBesideFiles: Promise<RideScenery | undefined> | undefined;
+      /** #4709: ends the measure of a held ride's whole load. @see load-marks.ts */
+      let loadTimed: (() => void) | undefined;
       /**
        * The corridor ready for this route now (ADR 0054 D-2.4). A preview
        * rides the corridor its picker had ready (@see PreviewAsked.corridor)
@@ -4299,6 +4304,10 @@ function GameScreen({
       if (realisticAsked && loadRenderer !== undefined) {
         const files = worldWait();
         worldWaitRef.current = files;
+        // #4709: each part of this load, timed where the browser's tools read it.
+        clearLoadParts();
+        loadTimed = loadPart('whole');
+        const filesTimed = loadPart('files');
         const leave = new AbortController();
         worldLeaveRef.current = leave;
         setWorldLoading({ simpleOffered: false, onlyScenery: false });
@@ -4309,6 +4318,33 @@ function GameScreen({
             shown === undefined ? shown : { ...shown, simpleOffered: true },
           );
         }, SIMPLE_WORLD_OFFERED_AFTER_MS);
+        // #4709: the town's plan begun beside the file load, where the
+        // route's map data is here before the files are — the usual case,
+        // since the chooser began its read. The plan needs the route and its
+        // corridor and nothing of the world's, and at full speed the main
+        // thread is idle for more than half of the file load; until this it
+        // began only once the files were in. The same steps a slice a task,
+        // for a realistic ride, and taken in stage 2 below only for the
+        // corridor the ride is given. Stopped by leaving, by *Start in the
+        // simple world* and by a load that fails: none of them draws it.
+        const stageOneOrTwo = (): boolean =>
+          !unmountedRef.current &&
+          (worldWaitRef.current === files || (held !== undefined && worldWaitRef.current === held));
+        void corridorReadEnded(() => corridorReadRef.current?.read, route.id).then(() => {
+          // A read that ends with no corridor begins nothing: the road takes
+          // up what arrives later (#4408). One that ends after this wait is
+          // over is stopped before its first step, by `inTasks`' own ask.
+          const corridor = corridorAtStart();
+          if (corridor === undefined) return;
+          const planTimed = loadPart('plan');
+          plannedBesideFiles = inTasks(
+            rideScenerySteps(corridor, route.profile, sceneryChoiceIn(true)),
+            () => !stageOneOrTwo(),
+          )
+            // A plan that throws is planned again in stage 2, and throws there.
+            .catch(() => undefined)
+            .finally(planTimed);
+        });
         // #2289's review: a load that REJECTS takes D-7's fallback too, as a
         // failed one does — and so does a renderer that does not arrive.
         let arrivedRenderer: GameRenderer | undefined;
@@ -4354,6 +4390,7 @@ function GameScreen({
           }
         })();
         const ended = await files.ended;
+        filesTimed();
         if (sceneryWaitRef.current === files) sceneryWaitRef.current = undefined;
         // #4375: stage 1 is over, so leaving from here on aborts nothing.
         if (worldLeaveRef.current === leave) worldLeaveRef.current = undefined;
@@ -4393,15 +4430,24 @@ function GameScreen({
           // load with no frame, on a desktop slowed six times. Planned from
           // the corridor the ride below is given, and taken there only for
           // that corridor. Left meanwhile, nothing more is planned and
-          // nothing starts.
+          // nothing starts. Where the plan was begun beside the file load
+          // (above), its end is waited for here and nothing is planned twice.
           const corridor = corridorAtStart();
           if (corridor !== undefined) {
             const waiting = held;
             const left = (): boolean => unmountedRef.current || worldWaitRef.current !== waiting;
-            plannedOnScreen = await inTasks(
-              rideScenerySteps(corridor, route.profile, sceneryChoiceIn(true)),
-              left,
-            );
+            const begun = plannedBesideFiles === undefined ? undefined : await plannedBesideFiles;
+            if (left()) return;
+            if (begun?.corridor === corridor) {
+              plannedOnScreen = begun;
+            } else {
+              const planTimed = loadPart('plan');
+              plannedOnScreen = await inTasks(
+                rideScenerySteps(corridor, route.profile, sceneryChoiceIn(true)),
+                left,
+              );
+              planTimed();
+            }
             if (left()) return;
           }
         } else {
@@ -5130,6 +5176,7 @@ function GameScreen({
       window.clearTimeout(simpleOfferRef.current);
       simpleOfferRef.current = undefined;
       setWorldLoading(undefined);
+      loadTimed?.();
     },
     [
       port,
@@ -5412,9 +5459,11 @@ function GameScreen({
           if (worldHeldRef.current !== undefined && renderer.createInParts !== undefined) {
             const build = { stopped: false };
             viewBuildRef.current = build;
+            const viewTimed = loadPart('view');
             void renderer
               .createInParts(canvas, rung(), () => build.stopped)
               .then((view) => {
+                viewTimed();
                 if (viewBuildRef.current === build) viewBuildRef.current = undefined;
                 if (view === undefined) return;
                 if (build.stopped || viewRef.current !== undefined) {
@@ -7136,10 +7185,27 @@ function GameScreen({
           // overtook readies nothing; this one is defence in depth.
           prepareRoundRef.current += 1;
           const round = prepareRoundRef.current;
-          void view.prepare(frame).then(() => {
+          const settled = (): void => {
             // #2663: a warm-up the world's arrival overtook readies nothing.
             if (prepareRoundRef.current === round) preparedViewRef.current = view;
-          });
+          };
+          if (worldHeldRef.current === undefined) {
+            void view.prepare(frame).then(settled);
+          } else {
+            // #4709: a held ride's first frame is staged a task after it was
+            // built. Its scene and its staging were one task behind the
+            // loading screen, the longest left there (300 ms on a desktop
+            // slowed six times); the screen is now painted between the two.
+            // The frame's arrays are lent until the next frame is built, and
+            // none is while this view is the one being prepared (`waiting`,
+            // and the hold in `tick`). If the ride was overtaken meanwhile —
+            // the rider chose the simple world, or left — this frame stages
+            // nothing: the loop builds another for the new round, or none.
+            void nextTask().then(() => {
+              if (prepareRoundRef.current !== round || viewRef.current !== view) return;
+              return view.prepare(frame).then(settled);
+            });
+          }
         }
       }
 
@@ -7292,10 +7358,13 @@ function GameScreen({
         if (view !== undefined && view === preparedViewRef.current) {
           holding.end({ kind: 'prepared' });
         } else if (view !== undefined && view !== preparingViewRef.current) {
+          const frameTimed = loadPart('first-frame');
           try {
             if (!rideFrame(true)) return;
           } catch (error: unknown) {
             if (!frameFailed(error)) return;
+          } finally {
+            frameTimed();
           }
         }
         // The wait is no part of the ride: no countdown, step or frame time counts it.

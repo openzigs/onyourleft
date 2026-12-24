@@ -1157,6 +1157,9 @@ const RACE_PORTS =
                       kind: 'group' as const,
                       ridingPosition: 'hoods' as const,
                       drafting: true,
+                      // #4716: what an instance since #4591 answers a join to a
+                      // group ride, and what the panel's slider is offered by.
+                      draftStrengthPercent: 100,
                       madeIt: false,
                       profile: route(),
                       // The scripted room's own `welcome.routeRef` (`net/testing.ts`).

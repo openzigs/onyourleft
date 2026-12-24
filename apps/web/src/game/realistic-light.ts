@@ -408,7 +408,8 @@ export function reflectedSkyColour(band: LinearColour, targetLuminance: number):
  * hills, averaging 0.12 of radiance at 0°, rising to 0.67 at 4° and 0.83 at
  * 5°, and levelling at about 0.9–1.0 from 6° up — read row by row off the
  * committed file on 2026-09-26. Column by column, 83 % of the picture's
- * skyline is at or under 5°. The realistic world is not that field, so where
+ * skyline is at or under 5° ({@link SKYLINE_CUT_TOP_DEGREES} says why #4710
+ * counts 92 %). The realistic world is not that field, so where
  * the horizon ring stood lower than this, the photograph's ground was drawn
  * ABOVE the game's hills — the "white film" under a dark treeline on the
  * owner's tablet. `three-renderer.ts` §`HorizonRing` lifts every crest of the
@@ -513,6 +514,19 @@ export function ridgeLift(tops: ArrayLike<number>, floor: number): number {
  * 12° is well over the tallest of them and under the clouds a cut could eat.
  *
  * ⚠️ **A property of this one photograph**, as the skyline's 5° is.
+ *
+ * ⚠️ **92 % here and 83 % at {@link REALISTIC_SKYLINE_DEGREES} are two counts
+ * of the same file, by two tests** (#4723). This one is
+ * {@link photographSkyline}'s: a column counts when a texel above 5° is under
+ * {@link SKYLINE_LAND_SHARE} of its own sky, which is a tree, and 160 do.
+ * #544 did not record its test. Read again on 2026-12-23, 83 % is what a
+ * lighter test gives: a texel above 5° under 0.42 of the level sky (0.996,
+ * the mean of 6° to 10°), which 341 columns have. In the 183 of those that
+ * hold no tree, the darkest texel above 5° stands at 5.0° to 5.2° and is
+ * 0.30 to 0.75 of its own sky: the skyline's own edge, a fifth of a degree
+ * over the ring's floor and too light to be drawn as a clump. So the ring's
+ * 5° is over the photograph's land in 83 % of the picture by the lighter
+ * test, and the cut is for the 8 % that a tree stands in.
  */
 export const SKYLINE_CUT_TOP_DEGREES = 12;
 

@@ -120,6 +120,7 @@ import {
   firDepthPrepassOf,
   nearTreeFadeOf,
   foliageOrderedOf,
+  skyDrawnLastOf,
   groundBlendOf,
   lapRaceDrawnOf,
   loadRealisticWorld,
@@ -826,6 +827,9 @@ async function run(): Promise<void> {
   // first asks for them, so it is applied again after every rung change.
   const foliageOrdered = !config.leversOff.includes('foliage-order');
   foliageOrderedOf(view, foliageOrdered);
+  // #4750's control: the sky as three's own background, drawn first. A flag
+  // of the view's, read every frame, so a rung change does not undo it.
+  skyDrawnLastOf(view, !config.leversOff.includes('sky-last'));
   // #1523's before/after pair for the firs' depth pre-pass, on one build. The
   // fir meshes are the realistic belts', so it too is applied again after a
   // rung change.

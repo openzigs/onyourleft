@@ -8,17 +8,22 @@
  * and this file holds both:
  *
  * - **the town's plan** ran in the task that ended the file load. It is now
- *   planned on the loading screen, a slice a task (`steps.ts` §`inTasks`);
+ *   planned on the loading screen, a slice a task (`steps.ts` §`inTasks`),
+ *   and begun beside the file load where the route's map data is here first;
  * - **the view** was built in one task. A held ride's is now asked for a part
  *   a task (`port.ts` §`GameRenderer.createInParts`), and no frame is built
- *   until it is whole.
+ *   until it is whole;
+ * - **the first frame** was built and staged in one task. A held ride's is
+ *   now staged a task after it was built;
+ * - and each part is timed where a browser's tools read it (`load-marks.ts`).
  *
  * The real `GameView` and simulation. The doubles are the store behind
  * `GamePort`, whose corridor is ready when the test says; the renderer, whose
  * world, view and `prepare` arrive when the test says; the animation frame;
  * `rideScenerySteps`, with {@link PLAN_STEPS} counted steps put before the
- * real plan; and `inTasks`' slice, set to nothing so that every step is a
- * task of its own whatever the runner's speed.
+ * real plan, which wait where the test says ({@link holdPlanAt}); and
+ * `inTasks`' slice, set to nothing so that every step is a task of its own
+ * whatever the runner's speed.
  *
  * ⚠️ What this cannot say: how long a task is on a tablet, or that a browser
  * paints between two. The measurement on #4709's pull request is that, and
@@ -44,6 +49,7 @@ import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer, GameView as RendererView } from './port';
 import type { QualitySettings } from './quality';
 import type { RealisticWorldOutcome } from './realistic-assets';
+import { LOAD_MARK_PREFIX } from './load-marks';
 import {
   REALISTIC_LOADING_TEXT,
   SIMPLE_WORLD_OFFERED_AFTER_MS,
@@ -60,6 +66,14 @@ const PLAN_STEPS = 40;
 /** How many times a ride's scenery was planned, and how many of the counted steps have run. */
 let plans = 0;
 let planSteps = 0;
+/**
+ * The counted step every plan waits before, a task at a time, until the test
+ * sets this back to `undefined`: a plan part made, on any runner.
+ * ⚠️ Let go before anything plans in one go, which would wait for ever.
+ */
+let holdPlanAt: number | undefined;
+/** Whether the first plan asked for throws before its first step. */
+let firstPlanThrows = false;
 
 vi.mock('./late-scenery', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./late-scenery')>();
@@ -67,7 +81,9 @@ vi.mock('./late-scenery', async (importOriginal) => {
     ...actual,
     rideScenerySteps: function* (...asked: Parameters<typeof actual.rideScenerySteps>) {
       plans += 1;
+      if (firstPlanThrows && plans === 1) throw new Error('the plan could not be made');
       for (let step = 0; step < PLAN_STEPS; step += 1) {
+        while (holdPlanAt !== undefined && step >= holdPlanAt) yield undefined;
         planSteps += 1;
         yield undefined;
       }
@@ -88,6 +104,8 @@ vi.mock('./steps', async (importOriginal) => {
 });
 
 const inputs: SceneInput[] = [];
+/** Called as the next frame's scene is built, once. */
+let onFrame: (() => void) | undefined;
 
 vi.mock('./scene', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./scene')>();
@@ -95,6 +113,9 @@ vi.mock('./scene', async (importOriginal) => {
     ...actual,
     sceneFrame: (input: SceneInput) => {
       inputs.push(input);
+      const built = onFrame;
+      onFrame = undefined;
+      built?.();
       return actual.sceneFrame(input);
     },
   };
@@ -222,8 +243,12 @@ function renderer(parts: boolean): GameRenderer {
 beforeEach(() => {
   plans = 0;
   planSteps = 0;
+  holdPlanAt = undefined;
+  firstPlanThrows = false;
   inputs.length = 0;
+  onFrame = undefined;
   mapped = true;
+  performance.clearMeasures();
   world = undefined;
   created = [];
   builds = [];
@@ -322,23 +347,28 @@ async function worldLoaded(): Promise<void> {
   await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
 }
 
+/** The names of the load's parts timed so far, in the order they began. @see load-marks.ts */
+function partsTimed(): string[] {
+  return performance
+    .getEntriesByType('measure')
+    .filter((each) => each.name.startsWith(LOAD_MARK_PREFIX))
+    .sort((a, b) => a.startTime - b.startTime)
+    .map((each) => each.name.slice(LOAD_MARK_PREFIX.length));
+}
+
 describe('the town is planned on the loading screen, a slice a task — #4709', () => {
-  it('plans nothing in the task that ends the file load, and all of it before the ride’s first frame', async () => {
+  it('begins the plan beside the file load where the map data is here at the press, and plans nothing again', async () => {
     await pressRide();
     expect(loadingShown()).toBe(true);
-    let inTheLoadsTask = -1;
-    await act(async () => {
-      world?.({ loaded: true });
-      // Everything the load's end runs with no task between: the thread is
-      // handed back before the plan's first step.
-      await microtasks();
-      inTheLoadsTask = planSteps;
-    });
-    expect(inTheLoadsTask).toBe(0);
-    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
-    expect(planSteps).toBe(PLAN_STEPS);
-    // Planned once: the ride draws what its loading screen planned.
+    // The files have not arrived, and the town is planned meanwhile.
+    await settledWhen(() => planSteps === PLAN_STEPS, 'the plan made while the files load');
+    expect(created).toEqual([]);
+    expect(inputs).toEqual([]);
+    expect(loadingShown()).toBe(true);
+    await worldLoaded();
+    // Planned once: the ride draws what was planned beside its files.
     expect(plans).toBe(1);
+    expect(planSteps).toBe(PLAN_STEPS);
     await pump(10);
     expect(created).toEqual(['realistic']);
     expect(loadingShown()).toBe(false);
@@ -347,36 +377,110 @@ describe('the town is planned on the loading screen, a slice a task — #4709', 
     expect(inputs[0]?.mappedBuildings).toBeDefined();
   });
 
-  it('takes its steps up in tasks of their own: a rider who leaves between two stops the rest', async () => {
+  it('waits for a plan the files overtook, with no step in the task that ends the file load, and takes it', async () => {
+    holdPlanAt = 5;
     await pressRide();
+    await settledWhen(() => planSteps === 5, 'the plan part made');
+    let inTheLoadsTask = -1;
     await act(async () => {
+      holdPlanAt = undefined;
       world?.({ loaded: true });
-      await Promise.resolve();
+      // Everything the load's end runs with no task between: the thread is
+      // handed back before the plan's next step.
+      await microtasks();
+      inTheLoadsTask = planSteps - 5;
     });
-    // A task at a time, until the plan has begun. It runs one step a task
-    // here, so it cannot have run on to its end.
-    while (planSteps === 0) await nextTask();
-    const before = planSteps;
-    expect(before).toBeLessThan(PLAN_STEPS);
+    expect(inTheLoadsTask).toBe(0);
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
+    expect(planSteps).toBe(PLAN_STEPS);
+    expect(plans).toBe(1);
+    await pump(10);
+    expect(loadingShown()).toBe(false);
+    for (const input of inputs) expect(input.worldCorridor).toBe(CORRIDOR);
+    expect(inputs[0]?.mappedBuildings).toBeDefined();
+  });
+
+  it('stops the plan when the rider leaves while the files load', async () => {
+    holdPlanAt = 5;
+    await pressRide();
+    await settledWhen(() => planSteps === 5, 'the plan part made');
     mounted?.unmount();
     mounted = undefined;
+    holdPlanAt = undefined;
     for (let turn = 0; turn < 5; turn += 1) await settle();
     // Nothing more was planned, and nothing was started.
-    expect(planSteps).toBe(before);
+    expect(planSteps).toBe(5);
     expect(created).toEqual([]);
     expect(inputs).toEqual([]);
   });
 
-  it('finishes the plan when the rider starts in the simple world meanwhile, and starts there', async () => {
+  it('stops the plan when the rider leaves after the files have arrived', async () => {
+    holdPlanAt = 5;
     await pressRide();
-    await actAndSettle(() => offers[0]?.());
+    await settledWhen(() => planSteps === 5, 'the plan part made');
     await act(async () => {
       world?.({ loaded: true });
       await Promise.resolve();
     });
-    while (planSteps === 0) await nextTask();
-    expect(planSteps).toBeLessThan(PLAN_STEPS);
+    for (let turn = 0; turn < 3; turn += 1) await nextTask();
+    mounted?.unmount();
+    mounted = undefined;
+    holdPlanAt = undefined;
+    for (let turn = 0; turn < 5; turn += 1) await settle();
+    expect(planSteps).toBe(5);
+    expect(created).toEqual([]);
+    expect(inputs).toEqual([]);
+  });
+
+  it('stops the plan when the rider starts in the simple world while the files load, and plans that ride in one go', async () => {
+    holdPlanAt = 5;
+    await pressRide();
+    await actAndSettle(() => offers[0]?.());
+    await settledWhen(() => planSteps === 5, 'the plan part made');
     await act(async () => {
+      holdPlanAt = undefined;
+      buttonNamed(START_SIMPLE_TEXT)?.click();
+      await Promise.resolve();
+    });
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
+    await pump(10);
+    expect(created).toEqual(['stylised']);
+    expect(loadingShown()).toBe(false);
+    // The realistic ride's plan went no further; the simple world's is whole.
+    expect(plans).toBe(2);
+    expect(planSteps).toBe(5 + PLAN_STEPS);
+    for (const input of inputs) expect(input.worldCorridor).toBe(CORRIDOR);
+  });
+
+  it('stops the plan when the files do not load', async () => {
+    holdPlanAt = 5;
+    await pressRide();
+    await settledWhen(() => planSteps === 5, 'the plan part made');
+    await act(async () => {
+      holdPlanAt = undefined;
+      world?.({ loaded: false, offline: false, detail: 'the files did not load' });
+      await Promise.resolve();
+    });
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
+    await pump(10);
+    expect(created).toEqual(['stylised']);
+    expect(plans).toBe(2);
+    expect(planSteps).toBe(5 + PLAN_STEPS);
+  });
+
+  it('finishes the plan when the rider starts in the simple world after the files have arrived, and starts there', async () => {
+    holdPlanAt = 5;
+    await pressRide();
+    await actAndSettle(() => offers[0]?.());
+    await settledWhen(() => planSteps === 5, 'the plan part made');
+    await act(async () => {
+      world?.({ loaded: true });
+      await Promise.resolve();
+    });
+    for (let turn = 0; turn < 3; turn += 1) await nextTask();
+    expect(planSteps).toBe(5);
+    await act(async () => {
+      holdPlanAt = undefined;
       buttonNamed(START_SIMPLE_TEXT)?.click();
       await Promise.resolve();
     });
@@ -389,6 +493,22 @@ describe('the town is planned on the loading screen, a slice a task — #4709', 
     for (const input of inputs) expect(input.worldCorridor).toBe(CORRIDOR);
   });
 
+  it('plans the town again on the loading screen where the plan beside the files failed', async () => {
+    firstPlanThrows = true;
+    await pressRide();
+    await settledWhen(() => plans === 1, 'the plan beginning beside the file load');
+    await worldLoaded();
+    // A second plan, whole before the first frame is asked for.
+    expect(plans).toBe(2);
+    expect(planSteps).toBe(PLAN_STEPS);
+    // Both were timed: the one that failed, and the one the ride draws.
+    expect(partsTimed().filter((part) => part === 'plan')).toHaveLength(2);
+    await pump(10);
+    expect(created).toEqual(['realistic']);
+    expect(loadingShown()).toBe(false);
+    expect(inputs[0]?.mappedBuildings).toBeDefined();
+  });
+
   it('plans a ride that is not held in one go, at its press — the control', async () => {
     writeRealisticWorldChoice(localStorage, false);
     await pressRide();
@@ -396,6 +516,167 @@ describe('the town is planned on the loading screen, a slice a task — #4709', 
     expect(loadingShown()).toBe(false);
     expect(planSteps).toBe(PLAN_STEPS);
     expect(plans).toBe(1);
+  });
+});
+
+describe('a held ride’s first frame is staged a task after it was built — #4709', () => {
+  beforeEach(() => {
+    mapped = false;
+  });
+
+  /** Whether `calls` held a `prepare` by the end of the task the next frame's scene is built in. */
+  function stagedInTheFramesTask(calls: ViewCall[]): () => boolean | undefined {
+    let staged: boolean | undefined;
+    onFrame = () => {
+      void microtasks().then(() => {
+        staged = calls.some((call) => call.kind === 'prepare');
+      });
+    };
+    return () => staged;
+  }
+
+  it('builds the frame’s scene in one task and stages it in a later one', async () => {
+    await pressRide(true);
+    await worldLoaded();
+    await pump(2);
+    const calls: ViewCall[] = [];
+    const staged = stagedInTheFramesTask(calls);
+    await actAndSettle(() => builds[0]?.hand(recordingView(calls)));
+    await pump(10);
+    expect(staged()).toBe(false);
+    // Staged all the same, once, and the ride started.
+    expect(calls.filter((call) => call.kind === 'prepare')).toHaveLength(1);
+    expect(calls.map((call) => call.kind)).toContain('render');
+    expect(loadingShown()).toBe(false);
+  });
+
+  it('stages a ride that is not held in the frame’s own task — the control', async () => {
+    writeRealisticWorldChoice(localStorage, false);
+    const staged = stagedInTheFramesTask(createdCalls);
+    await pressRide(true);
+    await pump(6);
+    expect(created).toEqual(['stylised']);
+    expect(staged()).toBe(true);
+  });
+
+  it('stages nothing with a frame the rider’s leaving overtook', async () => {
+    await pressRide(true);
+    await worldLoaded();
+    await pump(2);
+    const calls: ViewCall[] = [];
+    onFrame = () => {
+      // Between the frame's task and the one it would be staged in.
+      queueMicrotask(() => {
+        mounted?.unmount();
+        mounted = undefined;
+      });
+    };
+    await actAndSettle(() => builds[0]?.hand(recordingView(calls)));
+    await pump(4);
+    expect(inputs).toHaveLength(1);
+    // Told its rung when it was taken, destroyed when the rider left, and
+    // handed no frame after that.
+    const kinds = calls.map((call) => call.kind);
+    expect(kinds).not.toContain('prepare');
+    expect(kinds.at(-1)).toBe('destroy');
+  });
+
+  it('stages nothing with a frame the rider’s choice of the simple world overtook, and stages the next', async () => {
+    await pressRide(true);
+    await actAndSettle(() => offers[0]?.());
+    await worldLoaded();
+    await pump(2);
+    const calls: ViewCall[] = [];
+    onFrame = () => {
+      queueMicrotask(() => {
+        buttonNamed(START_SIMPLE_TEXT)?.click();
+      });
+    };
+    await actAndSettle(() => builds[0]?.hand(recordingView(calls)));
+    await pump(10);
+    expect(loadingShown()).toBe(false);
+    // One frame staged: the simple world's, after the view was told its rung.
+    const kinds = calls.map((call) => call.kind);
+    expect(kinds.filter((kind) => kind === 'prepare')).toHaveLength(1);
+    expect(kinds.indexOf('setQuality')).toBeGreaterThanOrEqual(0);
+    expect(kinds.indexOf('prepare')).toBeGreaterThan(kinds.indexOf('setQuality'));
+    expect(kinds).toContain('render');
+  });
+});
+
+describe('each part of a held ride’s load is timed — #4709', () => {
+  it('times the files, the plan, the view, the first frame and the whole, and nothing of a ride that is not held', async () => {
+    await pressRide(true);
+    await settledWhen(() => planSteps === PLAN_STEPS, 'the plan made while the files load');
+    await worldLoaded();
+    await pump(2);
+    // The whole is not timed until the loading screen has gone.
+    expect(partsTimed()).toEqual(['files', 'plan']);
+    await actAndSettle(() => builds[0]?.hand(recordingView([])));
+    await pump(10);
+    expect(loadingShown()).toBe(false);
+    expect(partsTimed().sort()).toEqual(['files', 'first-frame', 'plan', 'view', 'whole']);
+
+    // The control, and the load before forgotten at the next press.
+    mounted?.unmount();
+    mounted = undefined;
+    writeRealisticWorldChoice(localStorage, false);
+    performance.clearMeasures();
+    await pressRide(true);
+    await pump(6);
+    expect(created).toEqual(['stylised']);
+    expect(partsTimed()).toEqual([]);
+  });
+
+  it('ends the files’ part as they arrive, before the plan they overtook is waited for', async () => {
+    holdPlanAt = 5;
+    await pressRide(true);
+    await settledWhen(() => planSteps === 5, 'the plan part made');
+    expect(partsTimed()).toEqual([]);
+    await act(async () => {
+      world?.({ loaded: true });
+      await Promise.resolve();
+    });
+    for (let turn = 0; turn < 3; turn += 1) await nextTask();
+    // The loading screen's second stage has begun, and waits on the plan.
+    expect(planSteps).toBe(5);
+    expect(partsTimed()).toEqual(['files']);
+    holdPlanAt = undefined;
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
+    expect(partsTimed()).toEqual(['files', 'plan']);
+  });
+
+  it('times the files of a load that failed', async () => {
+    await pressRide(true);
+    await actAndSettle(() => world?.({ loaded: false, offline: false, detail: 'no files' }));
+    expect(partsTimed()).toContain('files');
+  });
+
+  it('builds the first frame’s scene inside the part named for it', async () => {
+    mapped = false;
+    await pressRide(true);
+    await worldLoaded();
+    await pump(2);
+    let builtAt = -1;
+    let timedByThen: string[] = [];
+    onFrame = () => {
+      builtAt = performance.now();
+      timedByThen = partsTimed();
+    };
+    await actAndSettle(() => builds[0]?.hand(recordingView([])));
+    await pump(10);
+    const part = performance.getEntriesByName(`${LOAD_MARK_PREFIX}first-frame`)[0];
+    if (part === undefined) throw new Error('the first frame was not timed');
+    expect(part.startTime).toBeLessThanOrEqual(builtAt);
+    // Still being timed as the scene was built, whatever the clock's step.
+    expect(timedByThen).toContain('view');
+    expect(timedByThen).not.toContain('first-frame');
+  });
+
+  it('forgets the load before at the press', async () => {
+    performance.measure(`${LOAD_MARK_PREFIX}gpu`, { start: 1, end: 2 });
+    await pressRide(true);
+    expect(partsTimed()).not.toContain('gpu');
   });
 });
 
