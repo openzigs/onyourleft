@@ -1685,6 +1685,39 @@ export const REALISTIC_FIELD_LIFE_TRIANGLES = 11_880;
 export const REALISTIC_FIELD_LIFE_DRAW_CALLS = 1;
 
 /**
+ * The most triangles the town in the distance may submit — #4643: **6 000**,
+ * some two hundred buildings' walls and roofs, INSIDE the structures' own term
+ * ({@link MAPPED_BUILDING_TRIANGLES}): it is only ever given what the
+ * mapped buildings, the frame's other structures and the billboards leave of
+ * that (`three-renderer.ts` §`RealisticDrawing.updateMapped`), so the fullest
+ * frame is no fuller for it and no ceiling moved.
+ */
+export const REALISTIC_SKYLINE_TRIANGLES = 6_000;
+
+/**
+ * The draw calls the town in the distance adds to a frame that shows any —
+ * #4643: **1**. A frame with no mapped building further off than 170 m adds
+ * none, so the wooded frame's ceiling and the frozen village's, which carry no
+ * map data, are untouched.
+ *
+ * @test-facing held by `skyline-belt.test.ts`, which counts the meshes the
+ * belt adds to a scene; nothing in the product applies a draw-call ceiling at
+ * run time
+ */
+export const REALISTIC_SKYLINE_DRAW_CALLS = 1;
+
+/**
+ * What the far hills' picture may hold on the GPU — #4643's own ceiling,
+ * inside {@link REALISTIC_TEXTURE_MEMORY_BYTES}: **1.5 MiB**. The picture is
+ * 2 048 × 128 texels of four bytes with its mipmaps (`far-hills.ts`
+ * §`hillsPictureBytes`), 1.33 MiB, and adds no build byte: it is painted when
+ * a view is made, never committed.
+ *
+ * @test-facing held by `far-hills.test.ts` and `realistic-budget.test.ts`
+ */
+export const REALISTIC_FAR_HILLS_BYTES = 1.5 * MEBIBYTE;
+
+/**
  * The most triangles a frame's ground cover may submit — #4642: **920**,
  * `ground-cover.ts` §`GROUND_COVER_MAX` (460) cards of two triangles each,
  * INSIDE {@link REALISTIC_FRAME_TRIANGLES}.

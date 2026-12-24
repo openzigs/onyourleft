@@ -88,6 +88,7 @@ import {
   ScatterBelt,
   SideRoadBelt,
   SkyBackdrop,
+  SkylineBelt,
   SkyDome,
   StreetNameBelt,
   TerrainBelt,
@@ -193,6 +194,8 @@ export const LAYER_OWNERS: ReadonlyMap<{ prototype: object }, Ownership> = new M
   // (#1549, #1585, #3334), the golf courses' and cemeteries' dressing
   // (#2685), the parked cars (#3278) and the street names (#2973).
   [MappedBuildingBelt, 'structures'],
+  // #4643: the same buildings past where that belt draws them.
+  [SkylineBelt, 'structures'],
   [ParkDressingBelt, 'structures'],
   [ParkedCarBelt, 'structures'],
   [StreetNameBelt, 'structures'],

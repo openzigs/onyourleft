@@ -137,6 +137,7 @@ import {
   type RouteProfile,
 } from '@onyourleft/domain';
 
+import { hillsLand, type HillsLand } from './far-hills';
 import { treeLineHeight } from './ground-blend';
 import { BARE_SURFACES, type BareSurface, type LandClassMask } from './land-class';
 import { routeOf, sceneryAnchor, sceneryGrid, type SceneryAnchor } from './scenery-anchor';
@@ -517,6 +518,8 @@ export interface HorizonRelief {
    * floor holds it up to the photograph's skyline (#544).
    */
   readonly seaLevel: number;
+  /** #4643: how much of the country each way is wood, and how much fields (`far-hills.ts`). */
+  readonly land: HillsLand;
 }
 
 /** How many tops the ring has. Enough to read as hills rather than as teeth. */
@@ -3521,6 +3524,7 @@ export function horizonRelief(
     base: low - 1_000,
     sea: horizonSea(land, camera.x, camera.z),
     seaLevel: low - LAKE_BELOW_ROAD_METRES,
+    land: hillsLand(land, camera.x, camera.z, HORIZON_SEGMENTS),
   };
 }
 

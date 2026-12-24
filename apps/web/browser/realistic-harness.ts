@@ -99,7 +99,7 @@ import {
 } from '../src/game/footprint-fixtures-testing';
 import { HOLIDAY_DECORATIONS, VILLAGE_TREE } from '../src/game/decorations';
 import { mappedBuildingsOf } from '../src/game/mapped-buildings';
-import { cityCentreFixture } from '../src/game/testing/urban-fixtures';
+import { cityCentreFixture, skylineFixture } from '../src/game/testing/urban-fixtures';
 import { stylisedSceneDrawCallCeiling, villageDrawCallCeiling } from '../src/game/realistic-budget';
 import type { GameView, SceneFrame } from '../src/game/port';
 import { RIDE_LOOKS, rideWeatherOf, type RideLook } from '../src/game/ride-sky';
@@ -781,7 +781,10 @@ async function run(): Promise<void> {
                                                             : // #3286: pasture and arable fields.
                                                               config.town === 'pasture'
                                                               ? pastureFixture(latitude)
-                                                              : undefined;
+                                                              : // #4643: a city from a long way off.
+                                                                config.town === 'skyline'
+                                                                ? skylineFixture(latitude)
+                                                                : undefined;
   // #1559: or the level road through two villages, for validation 0002 AE2.
   const profile =
     mixed?.profile ??
