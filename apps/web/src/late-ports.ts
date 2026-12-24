@@ -52,7 +52,7 @@ import {
   sideInstanceHostedService,
   sidePictureSessionOf,
 } from './camera/instance-pose';
-import { workerPoseEstimator } from './camera/pose-estimator';
+import { poseWorker, workerPoseEstimator } from './camera/pose-estimator';
 import type { CameraController } from './camera/session';
 import { chooseSideAnalyser, readSideAnalyserOnComputer } from './camera/side-analyser';
 import { SideAnalysis } from './camera/side-analysis';
@@ -61,6 +61,7 @@ import type { SideInstancePicturesPort } from './camera/side-instance-port';
 import { sidePairingPort } from './camera/side-link';
 import type { SidePairingPort } from './camera/side-pairing-port';
 import type { SideReportKeepingPort } from './camera/side-report-port';
+import { loadPoseNoticesDocument } from './credits/notices-document';
 import { raceRouteOf } from './detail/race-consent';
 import { createModelTacticsPort, type ModelTacticsPort } from './game/lap-race/model-tactics-port';
 import { browserScreenLockSource, platformWakeLock } from './game/hud/wake-lock';
@@ -245,7 +246,14 @@ function buildSidePairing(c: LateShared, sidePictures: SidePictures | undefined)
       const analyser = chooseSideAnalyser({
         onComputer: () => readSideAnalyserOnComputer(),
         computer: c.riderAnalysis,
-        tablet: () => workerPoseEstimator(),
+        tablet: () =>
+          workerPoseEstimator(() => {
+            // #4777: the runtime's licence texts are fetched and kept with it,
+            // so that Credits can show them offline from here on. Not waited
+            // for: the model does not need them, and Credits says when it has none.
+            loadPoseNoticesDocument().catch(() => undefined);
+            return poseWorker();
+          }),
         onInstance: () =>
           readSideInstanceChoice(sidePictures?.port.sideInstanceOrigin()) !== undefined,
         instance: sidePictures?.estimator,

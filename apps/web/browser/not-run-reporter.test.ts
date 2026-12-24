@@ -82,7 +82,11 @@ describe('what it prints, and what it makes the run', () => {
   it('is a reporter of every run the config makes, beside `list`', () => {
     // One config stops the required gate and the nightly run alike, so both
     // name what they did not reach.
-    expect(config.reporter).toEqual([['list'], ['./browser/not-run-reporter.ts']]);
+    expect(config.reporter).toEqual([
+      ['list'],
+      ['./browser/not-run-reporter.ts'],
+      ['./browser/near-stop-reporter.ts'],
+    ]);
   });
 
   it('names a test by project, file, line and titles', () => {

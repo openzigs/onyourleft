@@ -57,8 +57,8 @@ const PORT = 4319;
  * ⚠️ The one above previews `browser/` — the harness — and an offline claim
  * about the product has to be measured against `apps/web/dist`, which that
  * server does not serve. So there are two `webServer` entries, not two
- * Playwright projects and emphatically not two CI jobs for them: since #2376
- * the gate is five jobs, `browser-1` to `browser-5`, which divide the spec
+ * Playwright projects and emphatically not two CI jobs for them: since #4797
+ * the gate is six jobs, `browser-1` to `browser-6`, which divide the spec
  * files and not the servers — each starts both — and which the job named
  * `Repository rules` waits for (docs/agents/ci.md §4c).
  *
@@ -369,7 +369,9 @@ export default defineConfig({
   retries: 0,
   // `not-run-reporter.ts` names each test a run did not reach and fails the
   // run for it (#1675): Playwright's own summary only counts them.
-  reporter: [['list'], ['./browser/not-run-reporter.ts']],
+  // `near-stop-reporter.ts` says what share of its stop a run used, and warns
+  // from 80 % while the run is still green (#4797).
+  reporter: [['list'], ['./browser/not-run-reporter.ts'], ['./browser/near-stop-reporter.ts']],
   // Everything this gate generates lands under the harness build directory,
   // which `.gitignore` and `scripts/check-repo-rules.sh` both already handle by
   // its name. A failure artefact outside it would be a file the repository

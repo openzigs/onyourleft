@@ -75,7 +75,13 @@ export interface PrecacheFile {
  *   the first time a paired phone sends a picture. ⚠️ **Offline, in a
  *   browser, that means no pose model** — the tablet says the model could not
  *   be loaded and counts nothing; inside the Android shell there is no worker
- *   and both files ship in the APK.
+ *   and both files ship in the APK. Since #4777 the runtime's own licence
+ *   texts are there with it (`pose/third-party.txt`, and the chunk Credits
+ *   reads them through): 13 KB today, and 1.4 MB from
+ *   `@mediapipe/tasks-vision` 1.5.0, which precached twice over would have
+ *   been about 2.7 MB of every first visit. ⚠️ Those texts ARE readable
+ *   offline once the camera has been used: the page keeps what it read
+ *   (`src/offline/kept-text.ts`), and this list has no part in it.
  *
  * ⚠️ **`glyphs/` is deliberately NOT here, since #578.** The map's label
  * glyphs — six Roboto ranges and the font's licence, 586 KiB (about 312 KiB
@@ -89,7 +95,9 @@ export interface PrecacheFile {
  * little. `precache.test.ts` §"#578" holds the decision.
  *
  * ⚠️ **Nor is `licences/`, since #664.** The third-party notices — about
- * 125 KiB, every licence notice of every package the app ships — are
+ * 205 KiB, every licence notice of every package the app ships but the two
+ * works whose texts are far larger than that, which it names and `routing/`
+ * and `pose/` hold (#2734, #4777) — are
  * precached beside the Apache-2.0 text #597 put there, so the document the
  * Credits screen links opens offline. `precache.test.ts` §"#664" holds it.
  */

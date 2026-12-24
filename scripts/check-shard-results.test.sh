@@ -211,10 +211,11 @@ SKIP_ALLOWED=ios assert_clean 'a shard with outputs is read as one result (#3615
 
 # #3767: the `rules` job renders SKIP_ALLOWED with format('{0} {1}', …), so
 # the list arrives with a space wherever the iOS half is empty, and names the
-# nine web shards on every pull request since #4676 (#3767 had a filter choose).
-WEB_SHARDS='tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5'
+# ten web shards (nine until #4797) on every pull request since #4676 (#3767
+# had a filter choose).
+WEB_SHARDS='tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5 browser-6'
 SKIP_ALLOWED=" ${WEB_SHARDS}" assert_clean 'the web shards skipped as allowed pass, the leading space read as none (#3767)' \
-  "$(needs_json changes success checks success lint success tests-1 skipped tests-2 skipped tests-3 skipped tests-4 skipped browser-1 skipped browser-2 skipped browser-3 skipped browser-4 skipped browser-5 skipped ios success)"
+  "$(needs_json changes success checks success lint success tests-1 skipped tests-2 skipped tests-3 skipped tests-4 skipped browser-1 skipped browser-2 skipped browser-3 skipped browser-4 skipped browser-5 skipped browser-6 skipped ios success)"
 
 SKIP_ALLOWED="ios ${WEB_SHARDS}" assert_clean 'both allowances at once pass every allowed skip (#3767)' \
   "$(needs_json changes success checks success tests-1 skipped browser-5 skipped ios skipped)"

@@ -684,7 +684,10 @@ apps/                 AGPL-3.0-or-later, without exception
                         already in the APK. The precache is DERIVED from the
                         build's own output and never written down: a new model
                         or a new lazy route is cached with no edit here, which
-                        is #142's failure mode inverted. ⚠️ Two `@unwired` tags
+                        is #142's failure mode inverted. Since #4777
+                        `kept-text.ts` is the one thing the PAGE keeps in
+                        Cache Storage: the pose library's licence texts, once
+                        the side camera was used. ⚠️ Two `@unwired` tags
                         live here and both are structural — a service worker is
                         a second entry point, so `check:wiring` cannot reach it
                         from `index.html`; what the prefix buys is that deleting

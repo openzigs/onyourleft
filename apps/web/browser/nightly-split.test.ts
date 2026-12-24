@@ -40,6 +40,7 @@ import config, {
 
 import { R2_ARCHIVE_VARIABLES } from '../tools/demo/r2-archive';
 
+import { NEAR_STOP } from './near-stop-reporter';
 import { NIGHTLY, NIGHTLY_CHECKS } from './nightly';
 
 const BROWSER = dirname(fileURLToPath(import.meta.url));
@@ -251,6 +252,7 @@ const WEB_SHARDS = [
   'browser-3',
   'browser-4',
   'browser-5',
+  'browser-6',
 ];
 
 /**
@@ -275,7 +277,8 @@ const WEB_SHARDS = [
  * newest row is how old these bounds are.
  *
  * Since #1701 the nightly jobs' table too, between the two
- * `nightly-measurements` markers, read the same way.
+ * `nightly-measurements` markers, read the same way; and since #4797 the
+ * browser parts', between the two `browser-measurements` markers.
  */
 function measuredShards(table = 'shard-measurements'): (column: string) => number[] {
   const doc = read(ROOT, 'docs', 'agents', 'ci.md');
@@ -554,7 +557,7 @@ describe('the browser gate is split into a required run and a nightly one — #8
   it('bounds each browser shard’s gate step from outside, inside what its shard has left — #1128’s review, #1285, #1362', () => {
     const rules = read(ROOT, '.github', 'workflows', 'rules.yml');
     const seconds = GATE_STEP_MS / 1000;
-    const latestStart = Math.max(...measuredShards()('Gate starts'));
+    const latestStart = Math.max(...measuredShards('browser-measurements')('Gate starts'));
     const scripts = shardScripts();
     expect(scripts.length).toBeGreaterThanOrEqual(2);
     for (const [name] of scripts) {
@@ -670,7 +673,8 @@ describe('the browser gate is split into a required run and a nightly one — #8
     // 4.6 m of its 720 s on #1720's runs, against 6.1 to 6.5 m for
     // `browser-1`), so the demo spec is named there. Since #2376 the five
     // lists are drawn on measured time (§4c §"Five browser shards"), and
-    // the demo spec's list is still `browser-3`'s.
+    // the demo spec's list is still `browser-3`'s; so it is in #4797's six
+    // (§4c §"Six browser shards").
     const demo = SPECS.filter(
       (name) => /demo\.browser\.spec\.ts$/.test(name) && !name.startsWith('demo-'),
     );
@@ -1241,11 +1245,11 @@ describe('the required check is one job over every shard — #1285', () => {
   const FILTER = 'changes';
   /**
    * The verdict's allowance, as the `rules` job writes it: `ios` when the
-   * filter said `ios=false` (#3615), and the nine web shards on a pull
+   * filter said `ios=false` (#3615), and the ten web shards on a pull
    * request (#4676).
    */
   const SKIP_ALLOWED =
-    "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}";
+    "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5 browser-6' || '') }}";
   /**
    * #3924: the lookup that names `ios` when GitHub abandoned it with no runner
    * on a merge-queue run, and the allowance the verdict reads it through.
@@ -1374,7 +1378,7 @@ describe('the required check is one job over every shard — #1285', () => {
     const verdict = steps.find((step) => step.includes('check-shard-results.sh')) ?? '';
     expect(verdict).not.toMatch(/^ +(if|shell|continue-on-error):/m);
     expect(uncommented(aggregate).match(/^ +(if|shell):/gm)).toHaveLength(1);
-    // Across the file: the job-level `if:` above, the nine web shards'
+    // Across the file: the job-level `if:` above, the ten web shards’
     // (#4676) and `ios`'s (#3615), the cases below, are the only conditions
     // (the Docker logout's `always()` left with the Docker Hub login, #1231).
     // Any step-level `if:` can skip a gate command in a shard and the shard
@@ -1839,19 +1843,46 @@ describe('the required check is one job over every shard — #1285', () => {
     // `vps` (#4786) has one too, §"The VPS shard's time — #4786": the shared
     // table's `vps` column stopped at 404 s while the job grew to 713 s of
     // its 720, and nothing here went red. The case below holds it tighter.
+    // So have the browser parts (#4797), §"Six browser shards — #4797": their
+    // lists were drawn again there, on runs of those jobs alone.
     const measured = measuredShards();
     const measuredIos = measuredShards('ios-measurements');
     const measuredVps = measuredShards('vps-measurements');
+    const measuredBrowser = measuredShards('browser-measurements');
     const own: Record<string, (column: string) => number[]> = {
       ios: measuredIos,
       vps: measuredVps,
     };
+    const tableOf = (id: string): ((column: string) => number[]) =>
+      /^browser-\d+$/.test(id) ? measuredBrowser : (own[id] ?? measured);
     for (const [id, job] of working) {
       const stop = Number(jobField(job, 'timeout-minutes')) * 60;
-      const slowest = Math.max(...(own[id] ?? measured)(id));
+      const slowest = Math.max(...tableOf(id)(id));
       // A figure under a minute is a typo, not a shard that installs.
       expect(slowest, id).toBeGreaterThan(60);
       expect(stop - slowest, id).toBeGreaterThanOrEqual(300);
+    }
+  });
+
+  it('holds every browser part’s slowest measured `chromium` run inside 80 % of its stop — #4797', () => {
+    // On 2026-12-24 `browser-5` reached its 720 s stop on an EPYC 7763 and put
+    // an unrelated pull request out of the merge queue; its green runs before
+    // that had taken 636 to 678 s there. So each part's `chromium` run is held
+    // to the share `near-stop-reporter.ts` warns from, at the slowest reading
+    // recorded for it in docs/agents/ci.md §4c §"Six browser shards — #4797"
+    // (Playwright's own figure, in seconds). A part with no column is a part
+    // drawn without being measured, and is red here. When a new row turns
+    // this red the answer is that section's "what is next": the lists drawn
+    // again, a file divided or a seventh part. Not a longer stop, and not a
+    // larger share here.
+    const measuredBrowser = measuredShards('browser-measurements');
+    const parts = [...working.keys()].filter((id) => /^browser-\d+$/.test(id));
+    expect(parts).toHaveLength(shardScripts().length);
+    for (const id of parts) {
+      const slowest = Math.max(...measuredBrowser(`${id} chromium`));
+      // A figure under a minute is a typo, not a part of the gate.
+      expect(slowest, id).toBeGreaterThan(60);
+      expect(slowest * 1000, id).toBeLessThanOrEqual(NEAR_STOP * CHROMIUM_PART_MS);
     }
   });
 
@@ -1893,6 +1924,7 @@ describe('the required check is one job over every shard — #1285', () => {
       'browser-3': [25, 10, 14],
       'browser-4': [25, 10, 14],
       'browser-5': [25, 10, 14],
+      'browser-6': [25, 10, 14],
       changes: [5],
       ios: [25, 10, 8],
       'bare-clone': [12],

@@ -97,6 +97,13 @@ import {
   isBuiltKind,
 } from './buildings';
 import {
+  HOUSE_CUT_BEHIND_METRES,
+  HOUSE_CUT_METRES,
+  HOUSE_DOOR_FOOTING_METRES,
+  HOUSE_FOOTING_METRES,
+} from './house-footing';
+import {
+  HOUSE_MODELS,
   MAIN_STREET_MODEL,
   plotModelFootprint,
   VILLAGE_HOUSE_MODELS,
@@ -115,6 +122,7 @@ import {
 import {
   ROAD_CLEARANCE_METRES,
   FIELD_SPAN_METRES,
+  footedFloor,
   terrainHeightAt,
   type GroundedFootprint,
   type GroundedRuns,
@@ -612,14 +620,50 @@ export const STRUCTURE_FOOTPRINTS: Readonly<
  * (`buildings.ts` §`BUILT_KINDS`), its {@link STRUCTURE_FOOTPRINTS} outline and
  * its walls `buildings.ts` §`FOUNDATION_METRES` into the ground. `undefined`
  * for everything else: a signpost is a short piece on the ground under its
- * middle, a wall, hedge or fence follows the ground along its length
- * ({@link BOUNDARY_RUNS}, #4774), and a village plot drawn as a house model
- * (#1566) is stood as its model is, which is not this outline.
+ * middle, and a wall, hedge or fence follows the ground along its length
+ * ({@link BOUNDARY_RUNS}, #4774). Since #4775 a village plot drawn as a house
+ * model (#1566) has its model's outline and a level floor on a footing
+ * ({@link modelFootingOf}); before, it was left out, and a model 20 m long
+ * stood with its far corner over air wherever its plot sloped.
  */
 export function groundedFootprintOf(item: ScatterItem): GroundedFootprint | undefined {
-  if (item.house !== undefined || !isBuiltKind(item.kind)) return undefined;
+  if (item.house !== undefined) return modelFootingOf(item.kind, item.house);
+  if (!isBuiltKind(item.kind)) return undefined;
   const { x, back, front } = STRUCTURE_FOOTPRINTS[item.kind];
   return { x, back, front, depth: FOUNDATION_METRES };
+}
+
+/** Each model's outline on a plot of each kind, made once. @see modelFootingOf */
+const MODEL_FOOTINGS = new Map<string, (GroundedFootprint | undefined)[]>();
+
+/**
+ * The outline a plot's house model is stood on — #4775: the model's own
+ * ground on the plot ({@link plotModelFootprint}), a level floor with
+ * `house-footing.ts` §`HOUSE_FOOTING_METRES` of footing under it, no more
+ * than §`HOUSE_CUT_METRES` of its door end in the ground and, for a house,
+ * §`HOUSE_CUT_BEHIND_METRES` of its back. `undefined` for a model that
+ * is not one of `house-models.ts` §`HOUSE_MODELS` or a kind with no outline:
+ * the item is stood on the ground under its point, as before.
+ */
+function modelFootingOf(kind: ScatterItem['kind'], house: number): GroundedFootprint | undefined {
+  let footings = MODEL_FOOTINGS.get(kind);
+  if (footings === undefined) {
+    const shape = (
+      STRUCTURE_FOOTPRINTS as Readonly<Record<string, { readonly front: number } | undefined>>
+    )[kind];
+    footings = HOUSE_MODELS.map((model, index) =>
+      shape === undefined
+        ? undefined
+        : {
+            ...plotModelFootprint(index, shape.front),
+            depth: HOUSE_FOOTING_METRES,
+            cut: HOUSE_CUT_METRES,
+            cutBehind: model.use === 'residential' ? HOUSE_CUT_BEHIND_METRES : HOUSE_CUT_METRES,
+          },
+    );
+    MODEL_FOOTINGS.set(kind, footings);
+  }
+  return footings[house];
 }
 
 /**
@@ -2575,8 +2619,14 @@ function pushFootprint(
  * its whole length, from the building's front back
  * ({@link plotModelFootprint}), off every stretch of the road by
  * {@link ROAD_CLEARANCE_METRES}, as {@link structuresAt} holds every
- * structure, and its back end out of the water, as {@link buildable} holds
- * its front. A plot where either fails is drawn as its kind in both worlds.
+ * structure, its back end out of the water, as {@link buildable} holds
+ * its front, and since #4775 on ground its footing holds: where the floor
+ * `landform.ts` §`footedFloor` gives it over its four corners is within its
+ * footing's reach of the lowest of them, less
+ * {@link MODEL_PLOT_MARGIN_METRES}, and no more than `house-footing.ts`
+ * §`HOUSE_DOOR_FOOTING_METRES` over the ground at its door end. A plot where
+ * any fails is drawn as its kind in both worlds: the 9 m house, the smaller
+ * building, which has a foundation of its own ({@link groundedFootprintOf}).
  */
 function modelStands(
   profile: RouteProfile,
@@ -2589,13 +2639,59 @@ function modelStands(
 ): boolean {
   if (footprintClearance(profile, origin, item, model) < ROAD_CLEARANCE_METRES) return false;
   const wrapped = distanceOnRoute(profile, plot.along);
-  return !inWater(
-    waterways(profile, seed, land),
-    profile,
-    wrapped,
-    (plot.lateral - model.back) * plot.side,
+  if (
+    inWater(
+      waterways(profile, seed, land),
+      profile,
+      wrapped,
+      (plot.lateral - model.back) * plot.side,
+    )
+  ) {
+    return false;
+  }
+  // #4775: and on ground its footing holds. Its four corners, where the
+  // plot was planned: along the road either side of it, and its front and
+  // back ends from the road.
+  const footing = plot.house === undefined ? undefined : modelFootingOf(item.kind, plot.house);
+  if (footing?.cut === undefined) return true;
+  let lowest = Number.POSITIVE_INFINITY;
+  let doorEnd = Number.POSITIVE_INFINITY;
+  let front = Number.NEGATIVE_INFINITY;
+  let behind = Number.NEGATIVE_INFINITY;
+  for (let corner = 0; corner < 4; corner += 1) {
+    const along = plot.along + (corner % 2 === 0 ? -model.x : model.x);
+    const lateral = plot.lateral - (corner < 2 ? model.back : model.front);
+    const ground = terrainHeightAt(profile, origin, seed, along, lateral * plot.side, land);
+    if (ground < lowest) lowest = ground;
+    if (corner < 2) {
+      if (ground > behind) behind = ground;
+    } else {
+      if (ground > front) front = ground;
+      if (ground < doorEnd) doorEnd = ground;
+    }
+  }
+  const floor = footedFloor(
+    lowest,
+    front,
+    behind,
+    footing.depth,
+    footing.cut,
+    footing.cutBehind ?? footing.cut,
+  );
+  return (
+    floor - lowest <= footing.depth - MODEL_PLOT_MARGIN_METRES &&
+    floor - doorEnd <= HOUSE_DOOR_FOOTING_METRES
   );
 }
+
+/**
+ * How far short of its footing's reach a house model is planned, in metres —
+ * #4775: **0.3**. The ground a frame draws is not to the centimetre the
+ * ground a plot is planned on (its rows are a road's width apart and turn
+ * with the road), and a model planned to the limit would stand at the end of
+ * its footing in the frames that drew its ground a little steeper.
+ */
+export const MODEL_PLOT_MARGIN_METRES = 0.3;
 
 /** Whether a point in plan stands on a piece of a settlement's ground. */
 export function onSettlementGround(

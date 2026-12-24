@@ -56,6 +56,7 @@ import {
   steadyClimb,
 } from './route-fixtures-testing';
 import { clearanceOf, runOver } from './boundary-runs-testing';
+import { footedOver } from './house-footing-testing';
 import { cameraRig, horizontalSpread, projectToFrame } from './camera';
 import { scatterSeed, type StructureKind } from './scatter';
 import { sceneFrame } from './scene';
@@ -728,6 +729,7 @@ describe('the scenery stands on the ground — #458', () => {
     // is the triangles. Before #458 every item stood at the road's height, so
     // on a hillside it floated or was buried by metres.
     let stood = 0;
+    let modelled = 0;
     let worst = 0;
     const cases: readonly (readonly [RouteProfile, number])[] = [
       [rollingRoute(), SMOOTH_STANDING_TOLERANCE_METRES],
@@ -750,6 +752,18 @@ describe('the scenery stands on the ground — #458', () => {
           // under its corners, by at most its foundation, so it may stand below
           // the ground at its middle by that, and never above it.
           const footprint = groundedFootprintOf(each);
+          if (footprint?.cut !== undefined) {
+            // #4775: a house model's level floor is no more than its deeper cut
+            // under the ground at its point, and no more than its footing above it.
+            expect(ground - each.y, `${each.kind} at ${String(at)}`).toBeLessThan(
+              (footprint.cutBehind ?? footprint.cut) + tolerance,
+            );
+            expect(each.y - ground, `${each.kind} at ${String(at)}`).toBeLessThan(
+              footprint.depth + tolerance,
+            );
+            modelled += 1;
+            continue;
+          }
           if (footprint !== undefined) {
             expect(each.y - ground, `${each.kind} at ${String(at)}`).toBeLessThan(tolerance);
             expect(ground - each.y, `${each.kind} at ${String(at)}`).toBeLessThan(
@@ -789,6 +803,7 @@ describe('the scenery stands on the ground — #458', () => {
       }
     }
     expect(stood).toBeGreaterThan(500);
+    expect(modelled).toBeGreaterThan(40);
     expect(worst).toBeGreaterThan(0);
   });
 });
@@ -1043,6 +1058,15 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
               0.3 + BOUNDARY_FOOT_METRES * each.scale,
             );
             expect(clear.buried, `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(2);
+          }
+          // #4775: a house model stands on its level floor instead (`house-footing.test.ts`).
+          const outline = groundedFootprintOf(each);
+          if (outline?.cut !== undefined) {
+            const floor = footedOver(under, each, { ...outline, cut: outline.cut })?.floor ?? top;
+            expect(Math.abs(each.y - floor), `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(
+              0.3,
+            );
+            continue;
           }
           expect(Math.abs(each.y - stands), `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(
             0.3,

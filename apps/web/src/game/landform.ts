@@ -2394,7 +2394,10 @@ export function standingOnGround<
     }
     let stands = y;
     const footprint = footprintOf?.(item);
-    if (footprint !== undefined) {
+    if (footprint?.cut !== undefined) {
+      // #4775: a level floor on a footing. @see footedOn
+      stands = footedOn(mesh, across, fanned, bounds, limits, item, footprint, footprint.cut, y);
+    } else if (footprint !== undefined) {
       // How far its foot would stand above the lowest ground under its corners.
       const fall =
         y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, limits, item, footprint);
@@ -2594,6 +2597,103 @@ export interface GroundedFootprint {
   readonly back: number;
   readonly front: number;
   readonly depth: number;
+  /**
+   * #4775: for a building with a level floor and a footing under it, how far
+   * the ground may stand above that floor at a corner. With it the outline
+   * is stood by {@link footedOn}, and `depth` is how far its footing reaches
+   * below its floor; without it, as #2761 stands one.
+   */
+  readonly cut?: number;
+  /**
+   * The same at its two BACK corners, where it is more than `cut`: a house
+   * whose ground floor is raised over its base may have the ground behind it
+   * up to just under that floor, where its front has a door at the foot of
+   * its steps. `cut` where it is not given.
+   */
+  readonly cutBehind?: number;
+}
+
+/**
+ * The floor of a building on a footing — #4775, the one rule the frame
+ * ({@link footedOn}) and the plan (`settlements.ts` §`modelStands`) both
+ * apply: on the `lowest` ground under it while that buries its front no
+ * more than `cut` and its back no more than `cutBehind`, otherwise that far
+ * under the higher of them — and never further above the lowest than its
+ * footing reaches, `depth`, so nothing under it is over air.
+ *
+ * `front` and `behind` are the highest ground at its two front corners and
+ * its two back ones; `-Infinity` for a pair with no ground under it.
+ */
+export function footedFloor(
+  lowest: number,
+  front: number,
+  behind: number,
+  depth: number,
+  cut: number,
+  cutBehind: number,
+): number {
+  return Math.min(Math.max(lowest, front - cut, behind - cutBehind), lowest + depth);
+}
+
+/**
+ * Where a building with a footing stands on this frame's ground — #4775, as
+ * a house on a sloping plot does: its floor level, by {@link footedFloor}
+ * over the ground under its four corners and its point — its low side on its
+ * footing, its front in the ground by no more than `cut` and its back by no
+ * more than `footprint.cutBehind`, and no corner over air whatever the
+ * ground does.
+ *
+ * ⚠️ **Never left out, unlike a building drawn as its kind (#2761).**
+ * `settlements.ts` §`modelStands` keeps a model off a plot that falls more
+ * than its cut and its footing hold when the plot is PLANNED, so past that
+ * here is a plot whose drawn ground is not the ground it was planned on: a
+ * village along a way out of an open-world junction, on the ground of the
+ * road being ridden, or another leg's sheet at a hairpin. Left out there, 17
+ * of a frame's 57 models went, and came back as the rider moved; set deeper
+ * into its uphill ground than `cut`, a house stays where it is.
+ *
+ * Continuous in every height it reads, so the house does not step between
+ * frames as the drawn ground's rows move under it. A corner over no ground
+ * is no evidence either way. @see lowestUnder
+ */
+function footedOn(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  item: { readonly x: number; readonly z: number; readonly rotation?: number },
+  footprint: GroundedFootprint,
+  cut: number,
+  middle: number,
+): number {
+  const rotation = item.rotation ?? 0;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  let lowest = middle;
+  let front = Number.NEGATIVE_INFINITY;
+  let behind = Number.NEGATIVE_INFINITY;
+  for (let corner = 0; corner < 4; corner += 1) {
+    const ahead = corner < 2 ? footprint.back : footprint.front;
+    const sideways = corner % 2 === 0 ? -footprint.x : footprint.x;
+    const ground = groundTop(
+      mesh,
+      across,
+      fanned,
+      bounds,
+      limits,
+      item.x + sideways * cos + ahead * sin,
+      item.z - sideways * sin + ahead * cos,
+    );
+    // Over no ground it is `NaN`, which is neither lower nor higher.
+    if (ground < lowest) lowest = ground;
+    if (corner < 2) {
+      if (ground > behind) behind = ground;
+    } else if (ground > front) {
+      front = ground;
+    }
+  }
+  return footedFloor(lowest, front, behind, footprint.depth, cut, footprint.cutBehind ?? cut);
 }
 
 /**

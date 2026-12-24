@@ -52,3 +52,15 @@ describe('late-ports.ts names the hosted service to the side camera’s analysis
     );
   });
 });
+
+describe('late-ports.ts fetches the pose library’s licence texts with the model (#4777)', () => {
+  it('asks for them where it makes the worker, and for no other analyser', () => {
+    // What keeps them for a rider offline is the loader, and that a rider who
+    // used the camera can then read them is `offline.browser.spec.ts`'.
+    expect(main.replace(/\s+/g, ' ')).toContain(
+      'tablet: () => workerPoseEstimator(() => { ' +
+        'loadPoseNoticesDocument().catch(() => undefined); return poseWorker(); }),',
+    );
+    expect(main.split('loadPoseNoticesDocument()')).toHaveLength(2);
+  });
+});
