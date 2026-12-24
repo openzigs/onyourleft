@@ -2563,14 +2563,26 @@ export const SERVICE_FOOTPRINT_MARGIN_METRES = SIDE_ROAD_STRUCTURE_MARGIN_METRES
 /** A point: what a tree, a shrub or a rock is measured as. */
 const POINT: Footprint = { x: 0, back: 0, front: 0 };
 
+/** {@link onSideRoad}'s question, of the one list of roads it was made for. @see SideRoadClearance */
+export type OnTheseRoads = (
+  at: { readonly x: number; readonly z: number; readonly rotation: number },
+  footprint: Footprint,
+  margin: number,
+) => boolean;
+
 /**
  * How {@link clearOfSideRoads} and {@link boardsClearOfSideRoads} ask
  * whether something stands on a side road: {@link onSideRoad}'s question,
  * answered either afresh every time ({@link UNCACHED_SIDE_ROAD_CLEARANCE}) or by a
  * {@link sideRoadClearance}, which remembers each answer.
+ *
+ * #4779: asked a LIST of things at a time. `against(roads)` reads the roads
+ * once and hands back the question of them, which a filter then asks of each
+ * of its things: the roads are the same for every thing of one list, and
+ * reading them again for each was about 31 000 comparisons a frame.
  */
 export interface SideRoadClearance {
-  readonly on: typeof onSideRoad;
+  readonly against: (roads: readonly SideRoad[]) => OnTheseRoads;
 }
 
 /**
@@ -2579,7 +2591,9 @@ export interface SideRoadClearance {
  * @test-facing the comparison `side-road-clearance.test.ts` holds the cache
  * against: the product always passes `scene.ts`'s cached clearance (#2439).
  */
-export const UNCACHED_SIDE_ROAD_CLEARANCE: SideRoadClearance = { on: onSideRoad };
+export const UNCACHED_SIDE_ROAD_CLEARANCE: SideRoadClearance = {
+  against: (roads) => (at, footprint, margin) => onSideRoad(roads, at, footprint, margin),
+};
 
 /**
  * The most answers one {@link sideRoadClearance} holds: **16 384** — #2439.
@@ -2666,6 +2680,14 @@ interface RoadAnswers {
  *   passed over or asked as the other, and a road added read past the row's
  *   end and threw. So each call compares the list with a copy of the last
  *   one, road by road, and rebuilds the row on the first that differs.
+ * - **A call is a list of things, not a thing** — #4779. #4721 made that
+ *   comparison for every thing asked: 275 things against 114 roads is about
+ *   31 000 checks a frame, for a list that cannot change between two things
+ *   of one filter. So `against(roads)` makes it once, and the question it
+ *   hands back reads the COPY, its row of boxes and its answers, never the
+ *   caller's list again: a list written to while its things are being asked
+ *   is answered as it was handed in, and cannot be read past its end. While
+ *   the roads are the same it is the same question, object for object.
  *
  * `test` is what works an answer out: {@link onSideRoad}, which `scene.ts`
  * passes by name so that `side-road-clearance.test.ts` can count the calls a
@@ -2679,22 +2701,27 @@ export function sideRoadClearance(test: typeof onSideRoad): SideRoadClearance {
   /** #4709: each held road's answers, and its box's five numbers, in `held`'s order. */
   let heldAnswers: RoadAnswers[] = [];
   let heldBoxes = new Float64Array(0);
-  const keep = (roads: readonly SideRoad[]): void => {
+  /** #4779: the question of `held`, handed back for every list that holds the same roads. */
+  let ofHeld: OnTheseRoads | undefined;
+  /** Whether `roads` are the roads already held; makes them the held ones where they are not. */
+  const keep = (roads: readonly SideRoad[]): boolean => {
     // #4709: a list of the same roads in the same order keeps everything.
     // #4721: read road by road on every call, the last call's own array too.
+    // #4779: a call is one list of things (`against`), not one thing.
     let same = roads.length === held.length;
     for (let index = 0; same && index < roads.length; index += 1) {
       same = roads[index] === held[index];
     }
-    if (same) return;
+    if (same) return true;
+    // #4779: and from here the copy is what is read, the caller's list no more.
     held = [...roads];
-    const inView = new Set(roads);
+    const inView = new Set(held);
     for (const [road, kept] of answers) {
       if (inView.has(road)) continue;
       for (const byKey of kept.byFootprint.values()) entries -= byKey.size;
       answers.delete(road);
     }
-    heldAnswers = roads.map((road) => {
+    heldAnswers = held.map((road) => {
       let kept = answers.get(road);
       if (kept === undefined) {
         kept = { box: boxOf(road), byFootprint: new Map() };
@@ -2702,53 +2729,66 @@ export function sideRoadClearance(test: typeof onSideRoad): SideRoadClearance {
       }
       return kept;
     });
-    heldBoxes = new Float64Array(roads.length * ROAD_BOX_NUMBERS);
+    heldBoxes = new Float64Array(held.length * ROAD_BOX_NUMBERS);
     heldAnswers.forEach(({ box }, index) => {
       heldBoxes.set(
         [box.minX, box.maxX, box.minZ, box.maxZ, box.widestHalf],
         index * ROAD_BOX_NUMBERS,
       );
     });
+    return false;
   };
   return {
-    on(roads, at, footprint, margin) {
-      keep(roads);
-      const reach =
-        Math.hypot(footprint.x, Math.max(Math.abs(footprint.back), Math.abs(footprint.front))) +
-        margin;
-      let key: string | undefined;
-      for (let index = 0; index < roads.length; index += 1) {
-        const box = index * ROAD_BOX_NUMBERS;
-        // How far `at` is outside the box, along whichever axis it is furthest.
-        const outside = Math.max(
-          (heldBoxes[box] as number) - at.x,
-          at.x - (heldBoxes[box + 1] as number),
-          (heldBoxes[box + 2] as number) - at.z,
-          at.z - (heldBoxes[box + 3] as number),
-        );
-        // A centimetre of slack for the segments' single precision.
-        if (outside > reach + (heldBoxes[box + 4] as number) + 0.01) continue;
-        const road = roads[index] as SideRoad;
-        const kept = heldAnswers[index] as RoadAnswers;
-        let byKey = kept.byFootprint.get(footprint);
-        if (byKey === undefined) {
-          byKey = new Map();
-          kept.byFootprint.set(footprint, byKey);
-        }
-        key ??= `${String(margin)} ${String(at.x)} ${String(at.z)} ${String(at.rotation)}`;
-        let answer = byKey.get(key);
-        if (answer === undefined) {
-          if (entries >= SIDE_ROAD_CLEARANCE_MAX_ENTRIES) {
-            for (const each of answers.values()) each.byFootprint.clear();
-            entries = 0;
+    against(roads) {
+      // ⚠️ The same roads are handed the same question back, not one made
+      // anew: made for every list, it took as long again as the comparisons
+      // it saved (275 things against 114 roads: 96 microseconds a list made
+      // anew, as before #4779, against 67 handed back; measured).
+      if (keep(roads) && ofHeld !== undefined) return ofHeld;
+      // #4779: the copy, its boxes and its answers as this list left them. A
+      // later list replaces all three and writes to none of them.
+      const theseRoads = held;
+      const boxes = heldBoxes;
+      const theseAnswers = heldAnswers;
+      ofHeld = (at, footprint, margin) => {
+        const reach =
+          Math.hypot(footprint.x, Math.max(Math.abs(footprint.back), Math.abs(footprint.front))) +
+          margin;
+        let key: string | undefined;
+        for (let index = 0; index < theseRoads.length; index += 1) {
+          const box = index * ROAD_BOX_NUMBERS;
+          // How far `at` is outside the box, along whichever axis it is furthest.
+          const outside = Math.max(
+            (boxes[box] as number) - at.x,
+            at.x - (boxes[box + 1] as number),
+            (boxes[box + 2] as number) - at.z,
+            at.z - (boxes[box + 3] as number),
+          );
+          // A centimetre of slack for the segments' single precision.
+          if (outside > reach + (boxes[box + 4] as number) + 0.01) continue;
+          const road = theseRoads[index] as SideRoad;
+          const kept = theseAnswers[index] as RoadAnswers;
+          let byKey = kept.byFootprint.get(footprint);
+          if (byKey === undefined) {
+            byKey = new Map();
+            kept.byFootprint.set(footprint, byKey);
           }
-          answer = test([road], at, footprint, margin);
-          byKey.set(key, answer);
-          entries += 1;
+          key ??= `${String(margin)} ${String(at.x)} ${String(at.z)} ${String(at.rotation)}`;
+          let answer = byKey.get(key);
+          if (answer === undefined) {
+            if (entries >= SIDE_ROAD_CLEARANCE_MAX_ENTRIES) {
+              for (const each of answers.values()) each.byFootprint.clear();
+              entries = 0;
+            }
+            answer = test([road], at, footprint, margin);
+            byKey.set(key, answer);
+            entries += 1;
+          }
+          if (answer) return true;
         }
-        if (answer) return true;
-      }
-      return false;
+        return false;
+      };
+      return ofHeld;
     },
   };
 }
@@ -2780,11 +2820,13 @@ export function clearOfSideRoads(
   naturalMargin: (item: ScatterItem) => number = POINT_MARGIN,
 ): readonly ScatterItem[] {
   if (roads.length === 0) return items;
+  // #4779: the roads read once for the whole list.
+  const on = clearance.against(roads);
   return items.filter((item) => {
     const footprint = (STRUCTURE_FOOTPRINTS as Readonly<Record<string, Footprint>>)[item.kind];
     return footprint === undefined
-      ? !clearance.on(roads, item, POINT, naturalMargin(item))
-      : !clearance.on(roads, item, footprint, SIDE_ROAD_STRUCTURE_MARGIN_METRES);
+      ? !on(item, POINT, naturalMargin(item))
+      : !on(item, footprint, SIDE_ROAD_STRUCTURE_MARGIN_METRES);
   });
 }
 
@@ -2798,7 +2840,7 @@ export function boardsClearOfSideRoads<
   clearance: SideRoadClearance,
 ): readonly Board[] {
   if (roads.length === 0) return boards;
-  return boards.filter(
-    (board) => !clearance.on(roads, board, footprint, SIDE_ROAD_STRUCTURE_MARGIN_METRES),
-  );
+  // #4779: the roads read once for the whole list.
+  const on = clearance.against(roads);
+  return boards.filter((board) => !on(board, footprint, SIDE_ROAD_STRUCTURE_MARGIN_METRES));
 }

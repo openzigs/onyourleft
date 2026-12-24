@@ -4441,6 +4441,13 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
    * (`game-harness.ts` §`BELT_ARRIVALS`). On `main` the first
    * footway linked a program inside its frame; the embankment and the
    * dressing linked none, and they are held here so that neither starts to.
+   *
+   * #4779: and two frames more, for the two belts the view built on the
+   * frame of their first piece: a headstone, which is the park dressing's,
+   * and a traffic light. Each linked one program inside its frame, on both
+   * views. Both belts are now in the scene from the first realistic frame,
+   * so `prepare` builds their programs and the ride builds none.
+   *
    * Read off `?realistic&town` with the case before it — #4736.
    */
   test('builds no GPU program in the frame each belt’s first piece comes into view — #4721', async ({
@@ -4458,12 +4465,20 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       .join('; ');
     testInfo.annotations.push({ type: 'each belt’s first piece', description: measured });
     console.log(`each belt’s first piece — ${measured}`);
+    // #4779: the fixture first, by name. A belt whose piece the street's frame
+    // already carries is not brought in by the probe, and no arrival is read.
+    expect(
+      arrival.alreadyInView,
+      'belts the street’s frame already carries a piece of, so the probe’s piece is not their first',
+    ).toEqual([]);
     // Every belt the probe brings in, in its order.
     expect(arrival.arrivals.map((each) => each.belt)).toEqual([
       'a parked car',
       'an embankment',
       'a footway',
       'course dressing',
+      'a park piece',
+      'a traffic light',
       'ground cover',
     ]);
     for (const each of arrival.arrivals) {
@@ -4476,8 +4491,11 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     }
     // The count sees a belt's program: the footways' material is its own, and
     // the view drawn at once builds it inside the first footway's frame.
-    const footway = arrival.arrivals.find((each) => each.belt === 'a footway');
-    expect(footway?.unpreparedLinks).toBeGreaterThan(0);
+    // #4779: and the park dressing's and the traffic lights', each its own.
+    for (const own of ['a footway', 'a park piece', 'a traffic light']) {
+      const drawnAtOnce = arrival.arrivals.find((each) => each.belt === own);
+      expect(drawnAtOnce?.unpreparedLinks, own).toBeGreaterThan(0);
+    }
     // #4642: and the ground cover's, whose cards wear a material of their own.
     const cover = arrival.arrivals.find((each) => each.belt === 'ground cover');
     expect(cover?.unpreparedLinks).toBeGreaterThan(0);

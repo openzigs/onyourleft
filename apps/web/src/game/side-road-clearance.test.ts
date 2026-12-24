@@ -316,6 +316,95 @@ describe('the side roads clearance, remembered — #2439', () => {
     });
   });
 
+  describe('a list of things asked at a time — #4779', () => {
+    const { roads, items } = RIDE[60] as (typeof RIDE)[number];
+    /** `list`, and how many times one of its roads has been read out of it. */
+    const counted = (
+      list: readonly SideRoad[],
+    ): { readonly list: SideRoad[]; readonly reads: () => number } => {
+      let reads = 0;
+      const watched = new Proxy([...list], {
+        get(target, key, receiver): unknown {
+          if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      return { list: watched, reads: () => reads };
+    };
+    /** A point 1.5 m clear, as a tree is asked. */
+    const point = { x: 0, back: 0, front: 0 };
+    const onRoad = (road: SideRoad, item: ScatterItem): boolean =>
+      realOnSideRoad([road], item, point, 1.5);
+
+    it('reads the roads once for a list of things, however many things it asks about', () => {
+      const clearance = sideRoadClearance(realOnSideRoad);
+      const fresh = clearOfSideRoads(items, roads, UNCACHED_SIDE_ROAD_CLEARANCE);
+      // The fixture: many things against several roads, and some of them on one.
+      expect(items.length).toBeGreaterThan(10 * roads.length);
+      expect(roads.length).toBeGreaterThanOrEqual(4);
+      expect(fresh.length).toBeLessThan(items.length);
+      // A list new to the clearance: copied, each road read out of it once.
+      const first = counted(roads);
+      expect(clearOfSideRoads(items, first.list, clearance)).toEqual(fresh);
+      expect(first.reads()).toBe(roads.length);
+      // The next frame's list, the same roads: compared with the copy, once each.
+      const next = counted(roads);
+      expect(clearOfSideRoads(items, next.list, clearance)).toEqual(fresh);
+      expect(next.reads()).toBe(roads.length);
+      // And as many again for a second list of things against it, boards this time.
+      const boards = items.map((item) => ({ x: item.x, z: item.z, rotation: item.rotation }));
+      boardsClearOfSideRoads(boards, next.list, BILLBOARD_FOOTPRINT, clearance);
+      expect(next.reads()).toBe(2 * roads.length);
+    });
+
+    it('hands the same question back for the next frame’s list of the same roads, and another once they change', () => {
+      // A question made anew for every list took as long again as the
+      // comparisons it saved: the engine runs one it has seen before faster.
+      const clearance = sideRoadClearance(realOnSideRoad);
+      const asked = clearance.against([...roads]);
+      expect(clearance.against([...roads])).toBe(asked);
+      const fewer = clearance.against(roads.slice(1));
+      expect(fewer).not.toBe(asked);
+      expect(clearance.against(roads.slice(1))).toBe(fewer);
+      expect(clearance.against([...roads])).not.toBe(fewer);
+    });
+
+    it('answers a list written to while its things are being asked as it was handed in, and reads nothing past its end', () => {
+      const clearance = sideRoadClearance(realOnSideRoad);
+      const fresh = clearOfSideRoads(items, roads, UNCACHED_SIDE_ROAD_CLEARANCE, () => 1.5);
+      expect(fresh.length).toBeLessThan(items.length);
+      const list = [...roads];
+      let asked = 0;
+      // The first tree, shrub or rock asked about empties the caller's list.
+      const kept = clearOfSideRoads(items, list, clearance, () => {
+        asked += 1;
+        list.length = 0;
+        return 1.5;
+      });
+      expect(asked).toBeGreaterThan(1);
+      expect(list).toEqual([]);
+      expect(kept).toEqual(fresh);
+      // And the next list of things is answered of the list as it now is: no road.
+      expect(clearOfSideRoads(items, list, clearance)).toEqual(items);
+    });
+
+    it('keeps answering an earlier list’s question of that list’s own roads once a later list has been handed in', () => {
+      const [one, other] = roads as [SideRoad, SideRoad];
+      const onOneAlone = items.find((item) => onRoad(one, item) && !onRoad(other, item));
+      const onOtherAlone = items.find((item) => onRoad(other, item) && !onRoad(one, item));
+      if (onOneAlone === undefined || onOtherAlone === undefined) {
+        throw new Error('the fixture has nothing on one of its first two roads alone');
+      }
+      const clearance = sideRoadClearance(realOnSideRoad);
+      const ofOne = clearance.against([one]);
+      const ofOther = clearance.against([other]);
+      expect(ofOne(onOneAlone, point, 1.5)).toBe(true);
+      expect(ofOne(onOtherAlone, point, 1.5)).toBe(false);
+      expect(ofOther(onOtherAlone, point, 1.5)).toBe(true);
+      expect(ofOther(onOneAlone, point, 1.5)).toBe(false);
+    });
+  });
+
   it('answers each margin apart, at the same place with the same footprint', () => {
     const clearance = sideRoadClearance(realOnSideRoad);
     const road = (RIDE[60] as (typeof RIDE)[number]).roads[0] as SideRoad;
@@ -330,8 +419,8 @@ describe('the side roads clearance, remembered — #2439', () => {
       rotation: 0,
     };
     const point = { x: 0, back: 0, front: 0 };
-    expect(clearance.on([road], at, point, 0)).toBe(false);
-    expect(clearance.on([road], at, point, 1.5)).toBe(true);
+    expect(clearance.against([road])(at, point, 0)).toBe(false);
+    expect(clearance.against([road])(at, point, 1.5)).toBe(true);
     expect(realOnSideRoad([road], at, point, 1.5)).toBe(true);
   });
 
@@ -383,7 +472,7 @@ describe('the side roads clearance, remembered — #2439', () => {
     expect(fresh).toContain(true);
     expect(fresh).toContain(false);
     const cached = headings.map((rotation) =>
-      clearance.on([road], { x, z, rotation }, footprint, 0.5),
+      clearance.against([road])({ x, z, rotation }, footprint, 0.5),
     );
     expect(cached).toEqual(fresh);
   });
