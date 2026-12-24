@@ -82,7 +82,7 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
     spec: 'game.browser.spec.ts',
     describe: 'the realistic world — ADR 0026',
     seconds:
-      '169–170 s on the AMD EPYC 7763: the `?realistic` load (#866, measured on #1947); since #1947 its mapped town’s cases read the `?realistic&town` load above; since #2663 one phase more, the world arriving mid-ride on two fresh views (13.8 s of a 66 s load on the Mac the lane ran on; 17.8 s of a 113 s load on a runner, run 43769479841)',
+      '169–170 s on the AMD EPYC 7763: the `?realistic` load (#866, measured on #1947); since #1947 its mapped town’s cases read the `?realistic&town` load above; from #2663 to #4736 one phase more, the world arriving mid-ride on two fresh views (17.8 s of a 113 s load on a runner, run 43769479841; 23 s to 24 s on the 7763 by #4736), which #4736 took out: its case reads the first frames of the two views the `?realistic&town` load already builds for #4709',
     why:
       'how the opt-in realistic world looks and what it costs. The DEFAULT world’s halves of ' +
       'its cases — #501’s shader compile and D-7’s "fetches none of the realistic set" — are ' +
@@ -102,8 +102,9 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
       'bank, read on #627’s own frame. Since #1541 it also holds the people — realistic only — ' +
       'off the carriageway as DRAWN, with its control; the rule itself is required, in ' +
       '`people.test.ts` through `sceneFrame`, control included. Since #2663 it also holds ' +
-      'that a view prepared after the realistic world arrives mid-ride builds no program in ' +
-      'the frames after, against the same swap drawn at once; that `GameView` prepares it ' +
+      'that a prepared realistic view builds no program in the ride’s first frames, against ' +
+      'the same view drawn at once (since #4736 two views built holding the world, as a ' +
+      'ride’s is since #4362, on the `?realistic&town` load); that `GameView` prepares it ' +
       'is required, in `realistic-arrival-wiring.test.tsx`.',
   },
   {
