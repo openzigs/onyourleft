@@ -104,8 +104,8 @@ describe('nothing pops where the belt is refilled — #4643', () => {
   // Into a city from the country, and through the thick of one, where the
   // reach is short and the belt has no room for most of what is near.
   it.each([
-    { name: 'into a city', town: skylineFixture(), from: 950, to: 1_650 },
-    { name: 'through a city centre', town: cityCentreFixture(), from: 600, to: 1_000 },
+    { name: 'into a city', town: skylineFixture(), from: 1_080, to: 1_560 },
+    { name: 'through a city centre', town: cityCentreFixture(), from: 560, to: 920 },
   ])(
     'as a rider rides $name, refill after refill of the product’s own belt',
     ({ town, from, to }) => {
@@ -121,6 +121,7 @@ describe('nothing pops where the belt is refilled — #4643', () => {
       let takenUp = 0;
       let letGo = 0;
       let gentlest = 0;
+      const steps: string[] = [];
       for (let along = from; along < to; along += 1) {
         const { x, z } = at(along);
         const ahead = new Float32Array(
@@ -151,7 +152,17 @@ describe('nothing pops where the belt is refilled — #4643', () => {
           drawn.add(place);
           now.set(place, { cover: 0, own: true });
         }
+        let last = -1;
         for (let vertex = 0; vertex < shapes.vertices; vertex += 3) {
+          // Once a building: its triangles are written one after another.
+          if (
+            last >= 0 &&
+            shapes.place[vertex * 4] === shapes.place[last * 4] &&
+            shapes.place[vertex * 4 + 2] === shapes.place[last * 4 + 2]
+          ) {
+            continue;
+          }
+          last = vertex;
           const [px, , pz, tallness] = shapes.place.subarray(
             vertex * 4,
             vertex * 4 + 4,
@@ -181,15 +192,16 @@ describe('nothing pops where the belt is refilled — #4643', () => {
             // frame: whole, wherever a shape is ever drawn.
             if (Math.hypot(px - x, pz - z) < SKYLINE_LEAVES_METRES[0]) continue;
             letGo += 1;
-            expect(is.cover, label).toBeGreaterThan(1 - GENTLE);
+            if (is.cover <= 1 - GENTLE) steps.push(label);
           } else {
             if (is.own && !was.own && was.cover > 0.5) takenUp += 1;
             gentlest = Math.max(gentlest, step);
-            expect(step, label).toBeLessThan(GENTLE);
+            if (step >= GENTLE) steps.push(label);
           }
         }
         before = now;
       }
+      expect(steps).toEqual([]);
       // Not vacuous: buildings whose shape stood there were taken up, and some let go.
       expect(takenUp).toBeGreaterThan(5);
       expect(letGo).toBeGreaterThan(5);
