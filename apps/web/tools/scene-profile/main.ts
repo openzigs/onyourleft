@@ -98,9 +98,9 @@ export function profiledFrame(
  * that a ride on another road than the one asked cannot be reported as it.
  */
 export function roadHeading(profile: RouteProfile): number {
-  const first = profile.positions[0];
-  const last = profile.positions.at(-1);
-  if (first === undefined || last === undefined) return Number.NaN;
+  // A route has two points at the least (`routeProfile`).
+  const first = profile.positions[0] as RouteProfile['positions'][number];
+  const last = profile.positions.at(-1) as RouteProfile['positions'][number];
   const north = last.latitude - first.latitude;
   const east = (last.longitude - first.longitude) * Math.cos((first.latitude * Math.PI) / 180);
   return Math.round((Math.atan2(east, north) * 1_800) / Math.PI) / 10;

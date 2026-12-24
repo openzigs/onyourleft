@@ -2514,10 +2514,11 @@ const BLOCK_SLACK_METRES = 1;
  * cost in the made-up street grid (#4748), went from 7.4 to 9.0 % of its
  * profile to 5.0 to 6.2 %. Making the boxes adds about 1 µs to each reading
  * of a ground, of which a frame makes four or five, and 8.6 kB to a frame's
- * table. Two boxes a side were measured too: a point took a twentieth to a
- * tenth less again, a reading 1.4 µs more and the table twice as much more,
- * and the gain was within what a busy machine moved a run by; with three or
- * four a point took no less than with two.
+ * table. Two boxes a side were measured too: a point took 3 to 22 % less
+ * again, under 6 % on half of the roads, a reading 1.4 µs more and the table
+ * twice as much more, on a machine busy enough that one reading compiled two
+ * ways differed by a tenth; with three or four boxes a point took no less
+ * than with two.
  *
  * ⚠️ **`Math.min` and `Math.max`, not a branch a coordinate, here and in
  * {@link topOfRowPair}** (#4701): V8's block coverage counts every branch
