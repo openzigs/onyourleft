@@ -7254,6 +7254,13 @@ const BACKGROUND_CUBE = ((): NonNullable<(typeof ShaderLib)[string]> => {
  * a clear. {@link skyDrawnLastOf} is the control, for the browser gate and
  * the owner's page.
  *
+ * ⚠️ **In the scene only while it draws a sky**, not hidden in it.
+ * {@link ThreeGameView.prepare} compiles hidden objects too, and with no
+ * photograph for its `envMap` this shader reads a sampler three never declared:
+ * a program that does not compile, on every stylised ride's loading path, and
+ * in silence, because three reports a shader's error only when it is first
+ * drawn with. `game.browser.spec.ts` §"#547" requires every prepared program linked.
+ *
  * ⚠️ **`renderer.properties.get(material).envMap` is three's internal
  * contract**, read at the pinned version (0.187.0): `WebGLRenderer.js`
  * §`getProgram` leaves there the cube it resolved the material's `envMap` to,
@@ -7307,7 +7314,6 @@ export class SkyBackdrop {
     this.#mesh = new Mesh(this.#geometry, material);
     this.#mesh.frustumCulled = false;
     this.#mesh.renderOrder = BACKDROP_RENDER_ORDER.sky;
-    this.#mesh.visible = false;
     this.#mesh.onBeforeRender = (renderer, scene, camera) => {
       this.#renderer = renderer;
       // A box of one metre round the eye, as three's is.
@@ -7322,11 +7328,12 @@ export class SkyBackdrop {
     };
   }
 
+  /** Called by {@link draw} alone, never when the view is made: see the class's note. */
   addTo(scene: Scene): void {
     scene.add(this.#mesh);
   }
 
-  /** The one mesh. For `sky-backdrop.test.ts`. */
+  /** The one mesh, in the scene only while it draws a sky. For `sky-backdrop.test.ts`. */
   get mesh(): Mesh {
     return this.#mesh;
   }
@@ -7357,9 +7364,11 @@ export class SkyBackdrop {
     const drawn = last ? sky : undefined;
     scene.background = sky === undefined || last ? plain : sky;
     this.#sky = drawn ?? null;
-    this.#mesh.visible = drawn !== undefined;
     this.#hills.setDrawnAfterSky(drawn !== undefined);
-    if (drawn !== undefined) {
+    if (drawn === undefined) {
+      this.#mesh.removeFromParent();
+    } else {
+      if (this.#mesh.parent !== scene) this.addTo(scene);
       // Three's own rule for a background: toned unless it is already display values.
       this.#material.toneMapped = ColorManagement.getTransfer(drawn.colorSpace) !== SRGBTransfer;
     }
@@ -35117,7 +35126,6 @@ class ThreeGameView implements GameView {
     // #458. The ring first, as the backdrop it is; the ground after it writes
     // depth like everything else.
     this.#skyDome.addTo(this.#scene);
-    this.#skyBackdrop.addTo(this.#scene);
     this.#horizon.addTo(this.#scene);
     this.#terrain.addTo(this.#scene);
     this.#water.addTo(this.#scene);

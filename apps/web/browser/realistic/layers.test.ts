@@ -104,7 +104,8 @@ function viewLikeScene(): {
   // #4750: the realistic sky, a mesh of the scene's, and the hills it is drawn before.
   const horizon = new HorizonRing();
   const sky = new SkyBackdrop(horizon);
-  sky.addTo(into);
+  // Put in by the frame that draws it, as the view's is, and never by the view itself.
+  sky.draw(into, { colorSpace: 'srgb-linear' } as never, {} as never);
   horizon.addTo(into);
   new TerrainBelt().addTo(into);
   new WaterBelt().addTo(into);

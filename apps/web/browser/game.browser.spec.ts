@@ -2620,6 +2620,9 @@ test.describe('the world is lit, and can stop being — #286', () => {
     // And `prepare` is where they went — not somewhere nobody measured.
     expect(start.linksInPrepare).toBeGreaterThanOrEqual(start.unpreparedLinks);
     expect(start.preparedLinks).toBe(0);
+    // And every one of them linked — #4750: a program prepared for something
+    // hidden is never drawn with, and three reports a failed one only then.
+    expect(start.failedPrograms).toEqual([]);
     expect(start.preparedFrameMs).toHaveLength(start.unpreparedFrameMs.length);
     // And the first frame's COST went, not only its links: the prepared first
     // frame keeps under half the control's first-frame excess. Measured on this
@@ -4167,6 +4170,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // And `prepare` is where they went.
     expect(arrival.linksInPrepare).toBeGreaterThanOrEqual(arrival.unpreparedLinks);
     expect(arrival.preparedLinks).toBe(0);
+    // Of the stylised world's programs and the realistic world's, none failed to link — #4750.
+    expect(arrival.failedPrograms).toEqual([]);
     expect(arrival.preparedFrameMs).toHaveLength(arrival.unpreparedFrameMs.length);
     const preparedExcess = firstFrameExcess(arrival.preparedFrameMs);
     const controlExcess = firstFrameExcess(arrival.unpreparedFrameMs);

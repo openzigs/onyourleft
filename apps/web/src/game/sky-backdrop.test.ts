@@ -21,6 +21,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BACKDROP_RENDER_ORDER,
+  compiledInTasks,
   FOLIAGE_RENDER_ORDER,
   HorizonRing,
   SkyBackdrop,
@@ -52,7 +53,6 @@ interface BackdropMaterial {
 /** What this reads of a mesh. */
 interface BackdropMesh {
   readonly renderOrder: number;
-  readonly visible: boolean;
   readonly frustumCulled: boolean;
   readonly material: BackdropMaterial;
   readonly matrixWorld: { readonly elements: readonly number[] };
@@ -68,23 +68,45 @@ const skyOf = (colorSpace: string): never => ({ colorSpace, isTexture: true }) a
 const PHOTOGRAPH = skyOf('srgb-linear');
 const PLAIN = { isColor: true } as never;
 
+/** A scene: what is in it, put in and taken out as three's own is, and walked as three's is. */
+interface FakeScene {
+  background: unknown;
+  readonly children: unknown[];
+  add(object: { parent: unknown }): void;
+  remove(object: { parent: unknown }): void;
+  traverse(callback: (object: unknown) => void): void;
+}
+
+function fakeScene(): FakeScene {
+  const scene: FakeScene = {
+    background: null,
+    children: [],
+    add(object) {
+      scene.children.push(object);
+      object.parent = scene;
+    },
+    remove(object) {
+      scene.children.splice(scene.children.indexOf(object), 1);
+      object.parent = null;
+    },
+    traverse(callback) {
+      callback(scene);
+      for (const child of scene.children) callback(child);
+    },
+  };
+  return scene;
+}
+
 function built(): {
   backdrop: SkyBackdrop;
   hills: HorizonRing;
   sky: BackdropMesh;
   ring: { readonly renderOrder: number; readonly material: BackdropMaterial };
-  scene: { background: unknown; added: unknown[] };
+  scene: FakeScene;
 } {
   const hills = new HorizonRing();
   const backdrop = new SkyBackdrop(hills);
-  const scene = {
-    background: null as unknown,
-    added: [] as unknown[],
-    add(object: unknown): void {
-      this.added.push(object);
-    },
-  };
-  backdrop.addTo(scene as never);
+  const scene = fakeScene();
   return {
     backdrop,
     hills,
@@ -109,7 +131,10 @@ describe('the realistic sky is drawn last, and the hills after it — #4750', ()
     expect(ring.renderOrder).toBe(BACKDROP_RENDER_ORDER.hills);
     expect(ring.renderOrder).toBeGreaterThan(sky.renderOrder);
     // One mesh of the scene's, and never culled: it is everywhere.
-    expect(scene.added).toEqual([backdrop.mesh]);
+    expect(scene.children).toEqual([backdrop.mesh]);
+    // And still one, on every frame after the first.
+    backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+    expect(scene.children).toHaveLength(1);
     expect(sky.frustumCulled).toBe(false);
   });
 
@@ -146,7 +171,7 @@ describe('the realistic sky is drawn last, and the hills after it — #4750', ()
     backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
     // A colour: three clears to it, as it clears anyway, and draws nothing.
     expect(scene.background).toBe(PLAIN);
-    expect(sky.visible).toBe(true);
+    expect(scene.children).toEqual([sky]);
     // The photograph is the material's `envMap`, which is how three is asked for its cube.
     expect(sky.material.envMap).toBe(PHOTOGRAPH);
   });
@@ -156,10 +181,10 @@ describe('the realistic sky is drawn last, and the hills after it — #4750', ()
     backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
     backdrop.setDrawnLast(false);
     // Read by the next frame, not before it.
-    expect(sky.visible).toBe(true);
+    expect(scene.children).toEqual([sky]);
     backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
     expect(scene.background).toBe(PHOTOGRAPH);
-    expect(sky.visible).toBe(false);
+    expect(scene.children).toEqual([]);
     expect(sky.material.envMap).toBeNull();
     // Ahead of everything at 0, as before #4750.
     expect(ring.renderOrder).toBeLessThan(0);
@@ -167,25 +192,52 @@ describe('the realistic sky is drawn last, and the hills after it — #4750', ()
     backdrop.setDrawnLast(true);
     backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
     expect(scene.background).toBe(PLAIN);
-    expect(sky.visible).toBe(true);
+    expect(scene.children).toEqual([sky]);
     expect(ring.renderOrder).toBe(BACKDROP_RENDER_ORDER.hills);
   });
 
   it('draws nothing in the stylised world, whose hills stay first behind its own sky', () => {
     const { backdrop, sky, ring, scene } = built();
-    // A new view, before any frame: hidden, the hills first.
-    expect(sky.visible).toBe(false);
+    // Before any frame: no sky in the scene, the hills first.
+    expect(scene.children).toEqual([]);
     expect(ring.renderOrder).toBeLessThan(0);
     // A realistic frame, then the step down to the stylised world.
     backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
     backdrop.draw(scene as never, undefined, PLAIN);
     expect(scene.background).toBe(PLAIN);
-    expect(sky.visible).toBe(false);
+    expect(scene.children).toEqual([]);
     expect(sky.material.envMap).toBeNull();
     expect(ring.renderOrder).toBeLessThan(0);
     // The stylised sky is a mesh of its own, drawn before those hills.
     const dome = new SkyDome().mesh as unknown as { readonly renderOrder: number };
     expect(dome.renderOrder).toBeLessThan(ring.renderOrder);
+  });
+
+  it('is handed to three’s compile only while it draws a sky: with none, its program would not compile', async () => {
+    const { backdrop, scene } = built();
+    /** The backdrop's `envMap` each time `prepare`'s compile is handed it: hidden objects are, too. */
+    const compiled = async (): Promise<unknown[]> => {
+      const handed: unknown[] = [];
+      const compile = (slice: { traverse(callback: (object: unknown) => void): void }): void => {
+        slice.traverse((object) => {
+          if (object === backdrop.mesh) handed.push((object as BackdropMesh).material.envMap);
+        });
+      };
+      await compiledInTasks({ compile } as never, scene as never, {} as never, () => false);
+      return handed;
+    };
+    // The stylised world: three would build the shader with no cube declared.
+    backdrop.draw(scene as never, undefined, PLAIN);
+    expect(await compiled()).toEqual([]);
+    // The realistic world arriving: built once, and with the photograph.
+    backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+    expect(await compiled()).toEqual([PHOTOGRAPH]);
+    // The control, and the step down.
+    backdrop.setDrawnLast(false);
+    backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+    expect(await compiled()).toEqual([]);
+    backdrop.draw(scene as never, undefined, PLAIN);
+    expect(await compiled()).toEqual([]);
   });
 
   it('tones the photograph as three tones a background: unless it is display values already', () => {

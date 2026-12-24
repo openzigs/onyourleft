@@ -7700,6 +7700,12 @@ export interface RideStartMeasurement {
   readonly parallelCompile: boolean;
   /** Programs linked inside `prepare` — the work moved out of the ride. */
   readonly linksInPrepare: number;
+  /**
+   * The compile or link log of every program the prepared view holds whose
+   * `LINK_STATUS` is false — #4750: none. three says nothing of a program that
+   * is prepared and never drawn with, so `shaderErrors` cannot see one.
+   */
+  readonly failedPrograms: readonly string[];
   /** Milliseconds `prepare` took to settle, wall clock; the main thread is free between polls. */
   readonly prepareMs: number;
   /** Programs linked in the first {@link RIDE_START_FRAMES} frames after `prepare`. */
@@ -7715,6 +7721,7 @@ const NO_RIDE_START: RideStartMeasurement = {
   measured: false,
   parallelCompile: false,
   linksInPrepare: 0,
+  failedPrograms: [],
   prepareMs: 0,
   preparedLinks: 0,
   preparedFrameMs: [],
@@ -7744,6 +7751,33 @@ async function countingLinks<T>(body: (links: () => number) => Promise<T>): Prom
   } finally {
     gl.linkProgram = original;
   }
+}
+
+/**
+ * Wraps `gl`'s own `linkProgram`, and answers with a reading of every program
+ * handed to it since that is still held and did not link, by its log. Asks
+ * the driver, so it waits for a link: read it once the timing is done.
+ */
+function watchingFailedPrograms(gl: WebGL2RenderingContext | null): () => string[] {
+  if (gl === null) return () => ['no WebGL 2 context to read'];
+  const linked = new Set<WebGLProgram>();
+  const link = gl.linkProgram.bind(gl);
+  gl.linkProgram = (program) => {
+    linked.add(program);
+    link(program);
+  };
+  return () =>
+    [...linked]
+      .filter((program) => gl.isProgram(program))
+      .filter((program) => gl.getProgramParameter(program, gl.LINK_STATUS) !== true)
+      .map((program) =>
+        [
+          gl.getProgramInfoLog(program),
+          ...(gl.getAttachedShaders(program) ?? []).map((shader) => gl.getShaderInfoLog(shader)),
+        ]
+          .filter((log) => log !== null && log !== '')
+          .join('; '),
+      );
 }
 
 /**
@@ -7800,6 +7834,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
       view.resize(600, 400);
       const gl = canvas.getContext('webgl2');
       const parallelCompile = gl?.getExtension('KHR_parallel_shader_compile') != null;
+      const failed = watchingFailedPrograms(gl);
       const beforePrepare = links();
       const prepareStarted = performance.now();
       if (prepared) {
@@ -7817,8 +7852,9 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
         frameMs.push(performance.now() - started);
       }
       const frameLinks = links() - beforeFrames;
+      const failedPrograms = failed();
       view.destroy();
-      return { parallelCompile, prepareMs, linksInPrepare, frameLinks, frameMs };
+      return { parallelCompile, prepareMs, linksInPrepare, failedPrograms, frameLinks, frameMs };
     });
   // The control first, so the product's view is never the first to build a
   // program this page's GPU process has not seen.
@@ -7828,6 +7864,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
     measured: true,
     parallelCompile: prepared.parallelCompile,
     linksInPrepare: prepared.linksInPrepare,
+    failedPrograms: prepared.failedPrograms,
     prepareMs: prepared.prepareMs,
     preparedLinks: prepared.frameLinks,
     preparedFrameMs: prepared.frameMs,
@@ -7877,6 +7914,7 @@ async function worldArrivalProbe(
       view.resize(WIDTH, HEIGHT);
       const gl = canvas.getContext('webgl2');
       const parallelCompile = gl?.getExtension('KHR_parallel_shader_compile') != null;
+      const failed = watchingFailedPrograms(gl);
       // The ride so far: prepared and drawn on the stylised world.
       await view.prepare(frameAt(0));
       view.render(frameAt(SWEEP_STEP_METRES));
@@ -7900,9 +7938,18 @@ async function worldArrivalProbe(
         frameMs.push(performance.now() - started);
       }
       const frameLinks = links() - beforeFrames;
+      const failedPrograms = failed();
       const world = drawnWorldOf(view);
       view.destroy();
-      return { parallelCompile, prepareMs, linksInPrepare, frameLinks, frameMs, world };
+      return {
+        parallelCompile,
+        prepareMs,
+        linksInPrepare,
+        failedPrograms,
+        frameLinks,
+        frameMs,
+        world,
+      };
     });
   // The control first, as in `rideStartProbe`.
   const unprepared = await arriving(false);
@@ -7912,6 +7959,7 @@ async function worldArrivalProbe(
     measured: unprepared.world === 'realistic' && prepared.world === 'realistic',
     parallelCompile: prepared.parallelCompile,
     linksInPrepare: prepared.linksInPrepare,
+    failedPrograms: prepared.failedPrograms,
     prepareMs: prepared.prepareMs,
     preparedLinks: prepared.frameLinks,
     preparedFrameMs: prepared.frameMs,
