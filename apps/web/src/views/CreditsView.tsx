@@ -763,6 +763,19 @@ export function CreditsView({
           #4777: the pose library's, under `pose/` with its runtime. The
           only new words are its name; the sentences are the engine's.
         */}
+          {/*
+          ⚠️ A promise, in the owner's words (#4777), and it holds only while
+          `camera/pose-fence.ts` is the first import of `camera/pose-worker.ts`.
+          The app has no Content-Security-Policy, so nothing else refuses that
+          request. `browser/pose.browser.spec.ts` proves it: "loads the model
+          and its runtime from this origin, and reaches no other", and its
+          control, "with the fence taken out, the same run posts MediaPipe's
+          usage log". Take the fence away and this sentence goes with it.
+        */}
+          <p>
+            The pose library&rsquo;s texts include its own privacy notice, which says it sends usage
+            figures to Google. In this app it does not: that request is blocked.
+          </p>
           <ReadInPlace
             load={poseNoticesDocument}
             summary="Read the pose library’s licence texts"
