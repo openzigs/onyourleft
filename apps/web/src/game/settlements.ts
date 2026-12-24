@@ -638,14 +638,16 @@ export const BOUNDARY_FOOT_METRES = 0.25;
  * The steepest ground a wall, hedge or fence follows, as a rise for a metre
  * along it: **1**, 45° — #4774. A field's own ground is never that steep;
  * what is, under one end of a piece, is another leg's sheet on the inside of
- * a hairpin or the face of a cutting. The piece is held at this slope there,
- * and not left out (`landform.ts` §`runAlong`).
+ * a hairpin or the face of a cutting. An end further off its middle than
+ * this is no evidence of the piece's ground, as an end over no ground is
+ * none, and the piece runs straight through its middle from its other end
+ * (`landform.ts` §`runAlong`); it is not left out.
  */
 export const BOUNDARY_STEEPEST = 1;
 
 /**
  * The structures that follow the ground along their length — #4740, #4774,
- * for `landform.ts` §`standingOnGround` and §`runSlopes`: a wall, hedge or
+ * for `landform.ts` §`standingOnGround` and §`runAlong`: a wall, hedge or
  * fence ({@link BOUNDARY_KINDS}) is one {@link BOUNDARY_PIECE_METRES} piece
  * along the way it faces, at its scale, and its foot is at that scale too.
  * Nothing else: every other structure stands on the ground under its
