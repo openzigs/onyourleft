@@ -460,6 +460,20 @@ export interface SceneFrame {
    */
   readonly scatter: readonly ScatterItem[];
   /**
+   * The slope each of {@link scatter}'s items is drawn sheared by, one number
+   * an item in that list's order — #4774: a wall, hedge or fence's rise for a
+   * metre toward its front along the frame's ground (`landform.ts`
+   * §`standingOnGround`, §`RunSlopes`), so each end meets its ground with its
+   * uprights plumb (`three-renderer.ts` §`ScatterBelt.update`); nought for
+   * everything else. Beside the list and not a field on an item:
+   * `landform.ts` §`standingOnGround` says why.
+   *
+   * ⚠️ **Lent, as the frame's ground is**: valid until the next frame is
+   * built, and longer than the list, the rest an earlier frame's. Absent on
+   * a frame built by hand, whose scenery is drawn level.
+   */
+  readonly scatterSlopes?: ArrayLike<number>;
+  /**
    * The ground either side of the road, and the hills on the horizon — #458.
    *
    * ⚠️ **It replaced a flat quad the renderer drew by itself**, so it is the

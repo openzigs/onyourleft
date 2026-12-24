@@ -55,15 +55,11 @@ import {
   sampledCornerRoute,
   steadyClimb,
 } from './route-fixtures-testing';
+import { runOver } from './boundary-runs-testing';
 import { cameraRig, horizontalSpread, projectToFrame } from './camera';
 import { scatterSeed, type StructureKind } from './scatter';
 import { sceneFrame } from './scene';
-import {
-  BOUNDARY_FOOT_METRES,
-  BOUNDARY_KINDS,
-  BOUNDARY_PIECE_METRES,
-  groundedFootprintOf,
-} from './settlements';
+import { BOUNDARY_KINDS, groundedFootprintOf } from './settlements';
 import { atStartLine } from './simulation';
 import { ROAD_COLUMNS, corridorOrigin, roadCorridor, type RoadCorridor } from './terrain';
 import { waterways } from './waterways';
@@ -762,26 +758,19 @@ describe('the scenery stands on the ground — #458', () => {
             stood += 1;
             continue;
           }
-          // #4740: a wall, hedge or fence is lowered until its foot meets the
-          // lower of the ground under its two ends, so it stands below the
-          // ground at its middle by that end's fall less its foot, and never
-          // above it (`boundary-ends.test.ts`).
+          // #4740, #4774: a wall, hedge or fence stands at the middle of the
+          // line between the ground under its two ends, which is above or
+          // below the ground at its middle wherever that is not one slope
+          // (`boundary-ends.test.ts`, `boundary-runs-testing.ts`).
           if (BOUNDARY_KINDS.has(each.kind as StructureKind)) {
-            const half = (BOUNDARY_PIECE_METRES / 2) * each.scale;
-            let stands = ground;
-            for (const sign of [-1, 1]) {
-              const end = meshHeightAt(
-                frame.terrain.mesh,
-                each.x + Math.sin(each.rotation) * half * sign,
-                each.z + Math.cos(each.rotation) * half * sign,
-              );
-              if (end !== undefined) {
-                stands = Math.min(stands, end + BOUNDARY_FOOT_METRES * each.scale);
-              }
-            }
-            expect(Math.abs(each.y - stands), `${each.kind} at ${String(at)}`).toBeLessThan(
-              tolerance,
-            );
+            const stands = runOver(
+              (x, z) => meshHeightAt(frame.terrain.mesh, x, z) ?? Number.NaN,
+              each,
+            )?.y;
+            expect(
+              Math.abs(each.y - (stands as number)),
+              `${each.kind} at ${String(at)}`,
+            ).toBeLessThan(tolerance);
             continue;
           }
           expect(Math.abs(each.y - ground), `${each.kind} at ${String(at)}`).toBeLessThan(
@@ -897,34 +886,6 @@ describe('no scenery stands over ground that is not drawn — #2099', () => {
     60_000,
   );
 });
-
-/**
- * The lower of the drawn ground under the two ends of a wall, hedge or fence
- * (#4740), the highest triangle under each; `+Infinity` where neither end is
- * over any.
- */
-function lowerEnd(
-  ground: TerrainMesh,
-  piece: {
-    readonly x: number;
-    readonly z: number;
-    readonly rotation: number;
-    readonly scale: number;
-  },
-): number {
-  const half = (BOUNDARY_PIECE_METRES / 2) * piece.scale;
-  let lower = Number.POSITIVE_INFINITY;
-  for (const sign of [-1, 1]) {
-    const hits = heightsOver(
-      ground,
-      piece.x + Math.sin(piece.rotation) * half * sign,
-      piece.z + Math.cos(piece.rotation) * half * sign,
-      -1e-6,
-    );
-    if (hits.length > 0) lower = Math.min(lower, Math.max(...hits.map((hit) => hit.height)));
-  }
-  return lower;
-}
 
 describe('one leg’s ground does not rise through another’s at a very sharp bend — #2101', () => {
   // A planner's corner of 143°, the owner's, sampled every 25 m and level, so
@@ -1064,10 +1025,10 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
           // #2099: nothing stands over no ground at all.
           expect(hits.length, `${each.kind} at ${String(at)}`).toBeGreaterThan(0);
           const top = Math.max(...hits.map((hit) => hit.height));
-          // #4740: a wall, hedge or fence is lowered until its foot meets the
-          // lower of the ground under its two ends, or dropped (`boundary-ends.test.ts`).
+          // #4740, #4774: a wall, hedge or fence stands at the middle of the
+          // line between the ground under its two ends (`boundary-ends.test.ts`).
           const stands = BOUNDARY_KINDS.has(each.kind as StructureKind)
-            ? Math.min(top, lowerEnd(ground, each) + BOUNDARY_FOOT_METRES * each.scale)
+            ? (runOver((x, z) => topHeightAt(ground, x, z) ?? Number.NaN, each)?.y ?? top)
             : top;
           expect(Math.abs(each.y - stands), `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(
             0.3,

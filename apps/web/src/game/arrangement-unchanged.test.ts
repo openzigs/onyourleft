@@ -365,7 +365,14 @@ describe('the arrangement a route produces — #341', () => {
     // lower of the ground under its two ends (`landform.ts`
     // §`standingOnGround`, `boundary-ends.test.ts`). None is dropped and
     // none moves in plan: the plan digest and the counts are unmoved.
-    expect(digest(placed.map(serialise))).toBe('59d02aaf');
+    //
+    // ⚠️ **And again for #4774, and again ONLY those heights moved** —
+    // `59d02aaf` before it. A wall, hedge or fence stands at the middle of
+    // the line between the ground under its two ends and is drawn sheared
+    // along it (`landform.ts` §`runAlong`), not lowered onto its lower end.
+    // With those three kinds' heights left out of the digest it is
+    // `ad8bdf18` before and after, measured on both.
+    expect(digest(placed.map(serialise))).toBe('50454537');
   });
 
   it('places the same scenery IN PLAN as it did before the terrain — #458', () => {
@@ -453,7 +460,10 @@ describe('the arrangement a route produces — #341', () => {
     // cleared already, is unmoved, and so are the structures.
     // ⚠️ **And `f2bd1adb` until #4740**, for the sweep's reason: the heights
     // of its walls, hedges and fences, each lowered onto its lower end.
-    expect(digest(wooded.map(serialise))).toBe('9955ad44');
+    // ⚠️ **And `9955ad44` until #4774**, for the sweep's reason: each now at
+    // the middle of the line between its ends' ground (`62241eb9` before and
+    // after with those kinds' heights left out).
+    expect(digest(wooded.map(serialise))).toBe('ffc790da');
     // ⚠️ And `ab1429af` until #3319's review, for the same reason.
     expect(digest(wooded.map(serialisePlan))).toBe('39211790');
     expect(natural.length).toBe(6961);

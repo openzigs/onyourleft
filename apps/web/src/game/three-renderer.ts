@@ -3341,6 +3341,55 @@ function foldChannel(mesh: InstancedMesh, name: string, size = 1): InstancedBuff
   return channel;
 }
 
+/**
+ * The frame a belt's items are of — #4774: its whole scatter, and the slope
+ * each item of it is drawn sheared by, in that list's order
+ * (`port.ts` §`SceneFrame.scatterSlopes`). A frame itself is one, so a belt
+ * is handed the frame and nothing is made for it.
+ */
+export type ShearedScatter = Pick<SceneFrame, 'scatter' | 'scatterSlopes'>;
+
+/** Whether a kind is a wall, hedge or fence: the pieces drawn sheared. @see BOUNDARY_KINDS */
+function isBoundary(kind: SceneryKind): boolean {
+  return BOUNDARY_KINDS.has(kind as StructureKind);
+}
+
+/**
+ * Where `item` is in the frame's `scatter`, looked for from just past
+ * `after`, where the last one was found, and round to it again; −1 where it
+ * is not in the list at all, a marker post or an item of another frame's.
+ *
+ * ⚠️ **By the object, in step, and not by a map.** A belt's items are the
+ * frame's own objects in the frame's own order with some left out (the near
+ * plane's cull, the village's models, the mapped buildings' share), so the
+ * next piece is a few places on and one pass finds them all; a map a frame
+ * would be an allocation a frame. A list in another order is still found,
+ * by the walk round, which is what keeps this a matter of time and never of
+ * a piece drawn along another's slope.
+ */
+function slopeAt(scatter: readonly ScatterItem[], item: ScatterItem, after: number): number {
+  for (let at = after + 1; at < scatter.length; at += 1) if (scatter[at] === item) return at;
+  for (let at = 0; at <= after; at += 1) if (scatter[at] === item) return at;
+  return -1;
+}
+
+/**
+ * Shears an instance's matrix along the way it faces — #4774: `slope` metres
+ * up for each metre toward its front, so a piece built level along `z` runs
+ * along a slope with every upright in it still plumb, and each end
+ * `slope` × half its length above and below its point. `matrix` is
+ * `compose`d of a place, a yaw and one `scale`: its third column is where a
+ * metre of the shape's `z` goes, and a yaw leaves that column's `y` nought.
+ *
+ * ⚠️ three turns an instance's normals by the matrix's own three columns,
+ * which is exact for a turn and a scale and not for a shear: a sheared
+ * piece's top is lit as if it were level. On a 25 % slope that is 14° on a
+ * coping; its sides, which face across the piece, are lit exactly.
+ */
+function shearAlong(matrix: Matrix4, slope: number, scale: number): void {
+  if (slope !== 0) (matrix.elements as number[])[9] = slope * scale;
+}
+
 export class ScatterBelt {
   /**
    * One mesh per kind **per variant** — #367.
@@ -3624,6 +3673,22 @@ export class ScatterBelt {
   }
 
   /**
+   * How many of a kind's instances the last frame drew sheared along the
+   * ground — #4774, read off the matrices the GPU is handed.
+   *
+   * @test-facing held, through {@link slopedSceneryOf}, by the browser gate:
+   * the view's hand-off of a frame's slopes is a line jsdom cannot reach
+   */
+  shearedOf(kind: SceneryKind): number {
+    let sheared = 0;
+    for (const mesh of this.meshesOf(kind)) {
+      const matrices = mesh.instanceMatrix.array;
+      for (let at = 0; at < mesh.count; at += 1) if (matrices[at * 16 + 9] !== 0) sheared += 1;
+    }
+    return sheared;
+  }
+
+  /**
    * One mesh of several shapes — #3287: `parts` copied into one
    * `BatchedMesh`, in order, so a shape's geometry id is its place in the
    * list. Nothing of `parts` is kept or released: the loaded geometries are
@@ -3865,8 +3930,13 @@ export class ScatterBelt {
    * reports success where the read cannot see it — one layer below a frame.
    * That is why the counting pass looks up a mesh it does not otherwise need:
    * a guard the two passes do not share is a guard that can disagree.
+   *
+   * @param sheared #4774: the frame `items` are of, whose `scatterSlopes` say
+   * how far each wall, hedge and fence is sheared along the ground under its
+   * two ends ({@link shearAlong}, {@link slopeAt}). Absent, as for a caller
+   * with no frame, everything is drawn level.
    */
-  update(items: readonly ScatterItem[], pose: CameraPose): void {
+  update(items: readonly ScatterItem[], pose: CameraPose, sheared?: ShearedScatter): void {
     if (!this.#shown) {
       return;
     }
@@ -3917,6 +3987,8 @@ export class ScatterBelt {
       this.#batched.set(batch, 0);
     }
     admitted = 0;
+    // #4774: where in the frame's list the last sheared piece was found.
+    let found = -1;
     for (const item of items) {
       const key = this.#keyFor(item);
       const mesh = this.#meshes.get(key);
@@ -3937,6 +4009,10 @@ export class ScatterBelt {
         this.#quaternion.setFromAxisAngle(this.#up, item.rotation);
         this.#scale.setScalar(item.scale);
         this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
+        if (sheared !== undefined && isBoundary(item.kind)) {
+          found = slopeAt(sheared.scatter, item, found);
+          shearAlong(this.#matrix, sheared.scatterSlopes?.[found] ?? 0, item.scale);
+        }
         batch.setGeometryIdAt(at, stylisedFoldOf(item, this.#batchShapes.get(batch) ?? 1));
         batch.setMatrixAt(at, this.#matrix);
         if (stylisedTinted(item.kind)) {
@@ -3961,6 +4037,10 @@ export class ScatterBelt {
       this.#quaternion.setFromAxisAngle(this.#up, item.rotation);
       this.#scale.setScalar(item.scale);
       this.#matrix.compose(this.#position, this.#quaternion, this.#scale);
+      if (sheared !== undefined && isBoundary(item.kind)) {
+        found = slopeAt(sheared.scatter, item, found);
+        shearAlong(this.#matrix, sheared.scatterSlopes?.[found] ?? 0, item.scale);
+      }
       mesh.setMatrixAt(mesh.count, this.#matrix);
       if (this.#tint !== undefined && mesh.instanceColor !== null) {
         // #621: the tint; and since #1581 a lot's paint in the two channels a
@@ -27685,8 +27765,15 @@ export class RealisticStructureBelts {
     for (const { belt } of this.#belts) belt.setBudget(items);
   }
 
-  update(items: readonly ScatterItem[], pose: CameraPose): void {
-    for (const { belt } of this.#belts) belt.update(items, pose);
+  /** @param sheared #4774: the frame the items are of. @see ScatterBelt.update */
+  update(items: readonly ScatterItem[], pose: CameraPose, sheared?: ShearedScatter): void {
+    for (const { belt } of this.#belts) belt.update(items, pose, sheared);
+  }
+
+  /** How many of a kind the last frame drew sheared, off its first surface's belt — #4774. @see ScatterBelt.shearedOf */
+  shearedOf(kind: StructureKind): number {
+    const first = this.#first.get(kind);
+    return first === undefined ? 0 : (this.beltOf(first)?.shearedOf(kind) ?? 0);
   }
 
   /**
@@ -33001,8 +33088,13 @@ class RealisticDrawing {
     if (!on) this.shadows.setShown(false);
   }
 
-  /** Every scenery belt, handed the same frame. */
-  updateScenery(items: readonly ScatterItem[], pose: CameraPose): void {
+  /**
+   * Every scenery belt, handed the same frame.
+   *
+   * @param sheared #4774: that frame, for the walls, hedges and fences.
+   * @see ScatterBelt.update
+   */
+  updateScenery(items: readonly ScatterItem[], pose: CameraPose, sheared?: ShearedScatter): void {
     this.vegetation.update(items, pose);
     // #1566: the village houses in reach as models, inside the structures'
     // share, and the procedural belts handed the rest with what is left.
@@ -33013,7 +33105,7 @@ class RealisticDrawing {
       this.#villageLeft = left;
       this.#applyStructureBudget();
     }
-    this.structures.update(this.#procedural, pose);
+    this.structures.update(this.#procedural, pose, sheared);
     this.primitives.update(items, pose);
   }
 
@@ -33564,6 +33656,19 @@ export function realisticShouldersOf(
  */
 export function sceneryDrawnOf(view: GameView): number {
   return view instanceof ThreeGameView ? view.sceneryDrawn : 0;
+}
+
+/**
+ * How many walls, hedges and fences a view's last frame drew sheared along
+ * the ground, in whichever world it drew — #4774: the line in `render` that
+ * hands each world's belts the frame's slopes is one jsdom cannot reach,
+ * because it has no view without a GL context.
+ *
+ * @unwired reached only from the browser gate's harness; nothing in the render
+ * path needs to ask.
+ */
+export function slopedSceneryOf(view: GameView): number {
+  return view instanceof ThreeGameView ? view.scenerySloped : 0;
 }
 
 /**
@@ -35485,7 +35590,8 @@ class ThreeGameView implements GameView {
           this.#drawing === 'realistic' ? FOLIAGE_SWAY_METRES : 0,
         )
       : placed;
-    this.#scatter.update(scenery, frame.camera);
+    // #4774: a wall, hedge or fence along this frame's ground, in either world.
+    this.#scatter.update(scenery, frame.camera, frame);
     // #1835: the near pyramid the people and the mapped buildings are cleared
     // of — only in the realistic world, the one that draws them, and only with
     // the cull on.
@@ -35507,7 +35613,7 @@ class ThreeGameView implements GameView {
       frame.billboards.length,
       near,
     );
-    this.#realistic?.updateScenery(scenery, frame.camera);
+    this.#realistic?.updateScenery(scenery, frame.camera, frame);
     this.#realistic?.groundScenery(
       scenery,
       frame.camera,
@@ -36102,6 +36208,15 @@ class ThreeGameView implements GameView {
   /** How many scenery items the last frame drew, in the world it drew. @see sceneryDrawnOf */
   get sceneryDrawn(): number {
     return this.#realistic?.sceneryDrawn ?? this.#scatter.drawnItems;
+  }
+
+  /** How many walls, hedges and fences the last frame drew sheared, in the world it drew. @see slopedSceneryOf */
+  get scenerySloped(): number {
+    let sloped = 0;
+    for (const kind of BOUNDARY_KINDS) {
+      sloped += this.#realistic?.structures.shearedOf(kind) ?? this.#scatter.shearedOf(kind);
+    }
+    return sloped;
   }
 
   /** Which world the last rung this view was given is drawn in. @see drawnWorldOf */

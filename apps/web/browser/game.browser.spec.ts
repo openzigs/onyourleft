@@ -4409,6 +4409,14 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(measured.sceneryDrawnTop).toBeGreaterThan(measured.sceneryProbeBudget);
     expect(measured.sceneryDrawnBudgeted).toBeGreaterThan(0);
     expect(measured.sceneryDrawnBudgeted).toBeLessThanOrEqual(measured.sceneryProbeBudget);
+    // #4774: a wall, hedge or fence on a hillside is drawn sheared along its
+    // ground in BOTH worlds, through the view's own `render`. The control:
+    // the frame holds pieces on a slope, and no more are sheared than it holds.
+    expect(measured.slopedOnTheHill).toBeGreaterThan(10);
+    expect(measured.slopedDrawnRealistic).toBeGreaterThan(5);
+    expect(measured.slopedDrawnRealistic).toBeLessThanOrEqual(measured.slopedOnTheHill);
+    expect(measured.slopedDrawnStylised).toBeGreaterThan(5);
+    expect(measured.slopedDrawnStylised).toBeLessThanOrEqual(measured.slopedOnTheHill);
     // #475: the water on a realistic rung reflects the realistic sky — a
     // different colour at the brightness the stylised water was tuned to.
     const luminance = (rgb: readonly number[]): number =>

@@ -611,9 +611,10 @@ export const STRUCTURE_FOOTPRINTS: Readonly<
  * `landform.ts` §`standingOnGround`: a building drawn as its kind
  * (`buildings.ts` §`BUILT_KINDS`), its {@link STRUCTURE_FOOTPRINTS} outline and
  * its walls `buildings.ts` §`FOUNDATION_METRES` into the ground. `undefined`
- * for everything else: a wall, a hedge or a signpost is a short piece that
- * follows the ground, and a village plot drawn as a house model (#1566) is
- * stood as its model is, which is not this outline.
+ * for everything else: a signpost is a short piece on the ground under its
+ * middle, a wall, hedge or fence follows the ground along its length
+ * ({@link BOUNDARY_RUNS}, #4774), and a village plot drawn as a house model
+ * (#1566) is stood as its model is, which is not this outline.
  */
 export function groundedFootprintOf(item: ScatterItem): GroundedFootprint | undefined {
   if (item.house !== undefined || !isBuiltKind(item.kind)) return undefined;
@@ -622,31 +623,33 @@ export function groundedFootprintOf(item: ScatterItem): GroundedFootprint | unde
 }
 
 /**
- * How far above the ground under one of its ends a wall, hedge or fence may
- * stand, in metres at scale 1: **0.3** — #4740. Every one is set 0.4 m or
- * more into the ground (`three-renderer.ts` §`BOUNDARY_STYLE` and the
- * realistic shapes, held by `boundary-ends.test.ts`), so its foot is then a
- * tenth in it.
+ * How far above the ground under its middle a wall, hedge or fence may stand
+ * and its foot still be in that ground, in metres at scale 1: **0.25** —
+ * #4740, #4774. Every shape either world draws one as reaches further below
+ * its point than that along its whole length, the chain-link fence least
+ * (0.29 m: `three-renderer.ts` §`CHAIN_LINK_SINK_METRES` under a frame that
+ * starts 8 mm up), the rest 0.4 m or more (§`BOUNDARY_STYLE`, the realistic
+ * shapes). `boundary-shapes.test.ts` measures each, the shipped chain-link
+ * and the noise barrier included.
  */
-export const BOUNDARY_FOOT_METRES = 0.3;
+export const BOUNDARY_FOOT_METRES = 0.25;
 
 /**
- * How far a wall, hedge or fence is lowered to keep its downhill end in the
- * ground, in metres at scale 1, before it is dropped instead: **0.6** —
- * #4740, a building's own limit (`buildings.ts` §`FOUNDATION_METRES`, #2761).
- * With {@link BOUNDARY_FOOT_METRES} that is ground falling 0.9 m from a
- * piece's middle to its end, 22.5 %: steeper, and more than half of a 1.1 m
- * wall would be under the ground at its uphill end.
+ * The steepest ground a wall, hedge or fence follows, as a rise for a metre
+ * along it: **1**, 45° — #4774. A field's own ground is never that steep;
+ * what is, under one end of a piece, is another leg's sheet on the inside of
+ * a hairpin or the face of a cutting. The piece is held at this slope there,
+ * and not left out (`landform.ts` §`runAlong`).
  */
-export const BOUNDARY_SINK_METRES = 0.6;
+export const BOUNDARY_STEEPEST = 1;
 
 /**
- * The structures whose two ends are kept in the ground — #4740, for
- * `landform.ts` §`standingOnGround`: a wall, hedge or fence
- * ({@link BOUNDARY_KINDS}) is one {@link BOUNDARY_PIECE_METRES} piece along
- * the way it faces, at its scale, and its foot and its limit are at that
- * scale too. Nothing else: every other structure stands on the ground under
- * its middle, or as its outline says ({@link groundedFootprintOf}).
+ * The structures that follow the ground along their length — #4740, #4774,
+ * for `landform.ts` §`standingOnGround` and §`runSlopes`: a wall, hedge or
+ * fence ({@link BOUNDARY_KINDS}) is one {@link BOUNDARY_PIECE_METRES} piece
+ * along the way it faces, at its scale, and its foot is at that scale too.
+ * Nothing else: every other structure stands on the ground under its
+ * middle, or as its outline says ({@link groundedFootprintOf}).
  */
 export const BOUNDARY_RUNS: GroundedRuns<ScatterItem> = {
   halfOf: (item) =>
@@ -654,7 +657,7 @@ export const BOUNDARY_RUNS: GroundedRuns<ScatterItem> = {
       ? (BOUNDARY_PIECE_METRES / 2) * item.scale
       : undefined,
   footPerMetre: BOUNDARY_FOOT_METRES / (BOUNDARY_PIECE_METRES / 2),
-  sinkPerMetre: BOUNDARY_SINK_METRES / (BOUNDARY_PIECE_METRES / 2),
+  steepest: BOUNDARY_STEEPEST,
 };
 
 /**

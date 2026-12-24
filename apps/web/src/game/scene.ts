@@ -79,6 +79,7 @@ import {
   standingOnGround,
   terrainCorridor,
   terrainHeightAt,
+  type RunSlopes,
   type TerrainMesh,
 } from './landform';
 import { poolsInView } from './mapped-pools';
@@ -1005,6 +1006,15 @@ function drawnOnPastTheEnd(input: SceneInput): SceneInput {
     : { ...input, profile, mappedBuildings: clearOfTheRoadOn(input.mappedBuildings, profile) };
 }
 
+/**
+ * The slope each item of a frame's scatter is drawn sheared by — #4774,
+ * {@link SceneFrame.scatterSlopes}: written by `landform.ts`
+ * §`standingOnGround` as it stands each wall, hedge and fence, and lent to the
+ * frame, as the frame's ground is. One for every frame this module builds, so
+ * asking for it allocates nothing but when a frame holds more than any before.
+ */
+const SCATTER_SLOPES: RunSlopes = { values: new Float32Array(512) };
+
 /** Builds one frame. */
 export function sceneFrame(given: SceneInput): SceneFrame {
   // #3336: past a route's end, the road and the world go on.
@@ -1447,13 +1457,15 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #2761: and no building whose ground falls away under it further than its walls reach.
   // #3319's review: and a city's street tree left on its pavement's top.
   // Worked out here for #4369's review: the lights stand clear of what is drawn.
-  // #4740: and a wall, hedge or fence with both its ends in the ground.
+  // #4740, #4774: and a wall, hedge or fence along the ground under its two
+  // ends, the slope it is drawn sheared by written beside it.
   const scatter = standingOnGround(
     items,
     ground,
     groundedFootprintOf,
     onItsPavement,
     BOUNDARY_RUNS,
+    SCATTER_SLOPES,
   );
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.
@@ -1503,6 +1515,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       : { fieldLife: fieldLife(input, input.worldCorridor, seed, riderDistance, ground) }),
     // #2099, #2761, #3319's review: the scenery stood on this frame's ground, above.
     scatter,
+    // #4774: and the slope each wall, hedge and fence of it is drawn along.
+    scatterSlopes: SCATTER_SLOPES.values,
     // #966: the billboards in view, out of the structures' budget.
     billboards,
     // #2389: and the course dressing in view.
