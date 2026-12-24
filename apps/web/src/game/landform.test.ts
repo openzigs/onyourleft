@@ -1047,15 +1047,9 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
           const top = Math.max(...hits.map((hit) => hit.height));
           // #4740, #4774: a wall, hedge or fence stands at the middle of the
           // line between the ground under its two ends (`boundary-ends.test.ts`).
-          // #4775: and a house model on its level floor (`house-footing.test.ts`).
-          const outline = groundedFootprintOf(each);
           const under = (x: number, z: number): number => topHeightAt(ground, x, z) ?? Number.NaN;
           const long = BOUNDARY_KINDS.has(each.kind as StructureKind);
-          const stands = long
-            ? (runOver(under, each)?.y ?? top)
-            : outline?.cut !== undefined
-              ? (footedOver(under, each, { ...outline, cut: outline.cut })?.floor ?? top)
-              : top;
+          const stands = long ? (runOver(under, each)?.y ?? top) : top;
           if (long) {
             // And of the ground alone, with nothing of that rule: neither end
             // in the air, and its middle not buried.
@@ -1064,6 +1058,15 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
               0.3 + BOUNDARY_FOOT_METRES * each.scale,
             );
             expect(clear.buried, `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(2);
+          }
+          // #4775: a house model stands on its level floor instead (`house-footing.test.ts`).
+          const outline = groundedFootprintOf(each);
+          if (outline?.cut !== undefined) {
+            const floor = footedOver(under, each, { ...outline, cut: outline.cut })?.floor ?? top;
+            expect(Math.abs(each.y - floor), `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(
+              0.3,
+            );
+            continue;
           }
           expect(Math.abs(each.y - stands), `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(
             0.3,
