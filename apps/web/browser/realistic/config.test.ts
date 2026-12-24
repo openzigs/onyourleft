@@ -134,7 +134,7 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(configQuery(parseConfig('?route=reversal&turn=163&at=966'))).toBe(
       '?at=966&route=reversal&turn=163',
     );
-    for (const turn of ['', '180', '-180', '89', '172.5', 'left']) {
+    for (const turn of ['', '180', '-180', '89', '172.5', 'left', '0163', '-0163']) {
       expect(() => parseConfig(`?route=reversal&turn=${turn}`), turn).toThrow(/turn is whole/);
     }
     expect(() => parseConfig('?turn=163')).toThrow(/ask for both/);

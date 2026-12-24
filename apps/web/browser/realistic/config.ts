@@ -1608,7 +1608,8 @@ function turnFrom(params: URLSearchParams): number {
     throw new Error('realistic: turn is how sharply route=reversal turns back; ask for both');
   }
   const degrees = Number(value);
-  if (!/^-?\d+$/.test(value) || Math.abs(degrees) < 90 || Math.abs(degrees) > 179) {
+  // No leading nought: a turn has one spelling, the one {@link configQuery} writes.
+  if (!/^-?[1-9]\d*$/.test(value) || Math.abs(degrees) < 90 || Math.abs(degrees) > 179) {
     throw new Error(`realistic: turn is whole degrees from 90 to 179, either way, not "${value}"`);
   }
   return degrees;

@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { NO_LAND_CLASS } from './land-class';
+import { BARE_SURFACES, landClassMask, NO_LAND_CLASS, type LandClassMask } from './land-class';
 import {
   ROAD_CLEARANCE_METRES,
   TERRAIN_COLUMN_OFFSETS,
@@ -32,7 +32,9 @@ import {
 import {
   crossingRoute,
   hairpinRoute,
+  headedRoute,
   outAndBackRoute,
+  reversalRoute,
   sampledCornerRoute,
 } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
@@ -43,17 +45,13 @@ import {
   type CorridorPoint,
   type RoadCorridor,
 } from './terrain';
+import type { WorldCorridor } from './world-data/corridor';
 import type { RouteProfile } from '@onyourleft/domain';
+import type { LandUseFeature } from '@onyourleft/map-features';
 
-function frameAt(profile: RouteProfile, odometer: number) {
+function frameAt(profile: RouteProfile, odometer: number, land: LandClassMask = NO_LAND_CLASS) {
   const corridor: RoadCorridor = roadCorridor(profile, corridorOrigin(profile), odometer);
-  return terrainCorridor(
-    profile,
-    corridorOrigin(profile),
-    corridor,
-    scatterSeed(profile),
-    NO_LAND_CLASS,
-  );
+  return terrainCorridor(profile, corridorOrigin(profile), corridor, scatterSeed(profile), land);
 }
 
 /** Every half metre from 40 m before an out-and-back's turn to 30 m after it — #3254. */
@@ -117,6 +115,147 @@ describe('fannedPairs flags a fan, and nothing at a turning point — #2205', ()
   });
 });
 
+describe('fannedPairs flags the pair the join moved, and no ordinary one however far out — #4703', () => {
+  /** How far `side`'s outermost column of the last row stands off the line of its first two, in metres. */
+  const offItsLine = (vertices: Float32Array, rows: number, side: number): number => {
+    const columns = TERRAIN_COLUMN_OFFSETS.length;
+    const edge = ((rows - 1) * 2 + side) * columns * 3;
+    const outermost = edge + (columns - 1) * 3;
+    const x = vertices[edge] as number;
+    const z = vertices[edge + 2] as number;
+    const nx = (vertices[edge + 3] as number) - x;
+    const nz = (vertices[edge + 5] as number) - z;
+    return (
+      Math.abs(
+        ((vertices[outermost] as number) - x) * nz - ((vertices[outermost + 2] as number) - z) * nx,
+      ) / Math.hypot(nx, nz)
+    );
+  };
+
+  it.each([33, 70, 123, 200, 301])(
+    'flags nothing on a straight road %d° east of north, 20, 30, 45 and 60 km from its start',
+    (heading) => {
+      // ⚠️ Far from the origin and not due north. The join was once read back
+      // off the last row's Float32 vertices, by how far its outermost column
+      // stood off the line of its first two, 0.6 m apart and followed 420 m
+      // out: past 20 km the rounding alone was more than the half metre that
+      // was allowed, the last pair was flagged on most frames, and a reading
+      // of the ground cost twice as much a point (160 ns against 82, 30 km
+      // out at 33°). Due north the rounding falls along the line, which is
+      // the road most fixtures are.
+      const route = headedRoute(61_000, () => 6.6, heading);
+      for (const from of [20_000, 30_000, 45_000, 60_000]) {
+        const flagged: number[] = [];
+        for (let frame = 0; frame < 40; frame += 1) {
+          const mesh = frameAt(route, from + frame * 10);
+          expect(mesh.joined).toBeUndefined();
+          if (fannedPairs(mesh).includes(1)) flagged.push(from + frame * 10);
+        }
+        expect(flagged, `${String(from / 1_000)} km`).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    ['172° to the right', reversalRoute(172, 'right')],
+    ['172° to the left', reversalRoute(172, 'left')],
+    ['163° to the right', reversalRoute(163, 'right')],
+    ['156° to the left', reversalRoute(156, 'left')],
+    ['151° to the left', reversalRoute(151, 'left')],
+  ] as const)(
+    'flags the corridor’s last pair on every frame the join moved its last row, and on no other: a turn of %s',
+    (_name, route) => {
+      // The fixture is 1 km from the origin, where a Float32 position is good
+      // to a tenth of a millimetre, so here the vertices can say which frames
+      // the join moved: it moves the outermost column 5 m and more off the
+      // row's line (measured, 151° to 177°), and an unmoved row's is within
+      // 4 cm of it.
+      const turn = route.totalDistance / 2;
+      let moved = 0;
+      let unmoved = 0;
+      for (let from = -300; from <= 100; from += 2) {
+        const mesh = frameAt(route, turn + from);
+        const off = Math.max(
+          offItsLine(mesh.vertices, mesh.rows, 0),
+          offItsLine(mesh.vertices, mesh.rows, 1),
+        );
+        const flags = fannedPairs(mesh);
+        if (off > 0.5) {
+          moved += 1;
+          expect(flags[mesh.rows - 2], `${String(from)} m`).toBe(1);
+          expect(mesh.joined, `${String(from)} m`).toBe(true);
+        } else {
+          unmoved += 1;
+          expect(mesh.joined, `${String(from)} m`).toBeUndefined();
+        }
+      }
+      // Non-vacuity: both kinds of frame.
+      expect(moved).toBeGreaterThan(20);
+      expect(unmoved).toBeGreaterThan(20);
+    },
+  );
+});
+
+describe('the far end laid along another leg’s edge stands on the bare ground mapped where it lies — #4703, #2700', () => {
+  it('reads each moved vertex’s surface where the join put it, on a mask of sand and rock in strips', () => {
+    const route = reversalRoute(172, 'right');
+    const turn = route.totalDistance / 2;
+    const columns = TERRAIN_COLUMN_OFFSETS.length;
+    // Strips 30 m wide across the whole fixture, sand and rock by turns, so a
+    // vertex moved tens of metres stands on another strip as often as not.
+    const strips: LandUseFeature[] = [];
+    const box = { minX: -3_000, maxX: 3_000, minZ: -3_000, maxZ: 3_000 };
+    for (let x = box.minX, strip = 0; x < box.maxX; x += 30, strip += 1) {
+      strips.push({
+        layer: 'landuse',
+        kind: strip % 2 === 0 ? 'beach' : 'bare_rock',
+        rings: [Float32Array.of(x, box.minZ, x + 30, box.minZ, x + 30, box.maxZ, x, box.maxZ)],
+      });
+    }
+    const world: WorldCorridor = {
+      routeId: 'landform-passes-fixture',
+      origin: { latitude: 51.5, longitude: -0.12, elevation: 0 },
+      covered: (x, z) => x >= box.minX && x < box.maxX && z >= box.minZ && z < box.maxZ,
+      coveredBoxes: [box],
+      landUse: strips,
+      buildings: [],
+      paths: [],
+      streets: [],
+    };
+    const land = landClassMask(world);
+    const byteOf = (x: number, z: number): number => {
+      const surface = land.bareSurfaceAt(x, z);
+      return surface === undefined ? 0 : BARE_SURFACES.indexOf(surface) + 1;
+    };
+    let joined = 0;
+    const seen = new Set<number>();
+    const wrong: string[] = [];
+    for (let from = -300; from <= -200; from += 10) {
+      const mesh = frameAt(route, turn + from, land);
+      if (mesh.joined !== true) continue;
+      joined += 1;
+      // The join moves columns 2 and out of one side of the last row; the
+      // other side's stand where they were read.
+      for (let side = 0; side < 2; side += 1) {
+        for (let column = 2; column < columns; column += 1) {
+          const at = ((mesh.rows - 1) * 2 + side) * columns + column;
+          const byte = mesh.surfaces[at] as number;
+          seen.add(byte);
+          const here = byteOf(mesh.vertices[at * 3] as number, mesh.vertices[at * 3 + 2] as number);
+          if (byte !== here) {
+            wrong.push(`${String(from)} m, side ${String(side)}, column ${String(column)}`);
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    // Non-vacuity: joined frames, and both surfaces under the row.
+    expect(joined).toBeGreaterThan(5);
+    expect(seen.has(BARE_SURFACES.indexOf('sand') + 1)).toBe(true);
+    expect(seen.has(BARE_SURFACES.indexOf('stone') + 1)).toBe(true);
+  });
+});
+
 describe('the passes’ order — #2205', () => {
   // `terrainCorridor` runs on import of nothing it can be asked about, and
   // both orders draw the same ground while no fan reaches a taken row, so
@@ -151,7 +290,7 @@ describe('the passes’ order — #2205', () => {
   });
 });
 
-describe('a ride with no turnaround is built as it was — #4703', () => {
+describe('a road with no turnaround keeps its ground clear of the corridor’s end — #4703', () => {
   it.each([
     // From where the corridor's end first comes round beside the way in.
     ['a hairpin to the left', hairpinRoute(8, 'left'), 70, 180],

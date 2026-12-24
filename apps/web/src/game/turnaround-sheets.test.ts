@@ -1163,7 +1163,7 @@ describe('the ground beside the far pass’s road, from the chase camera — #47
     ['156° to the left', { profile: reversalRoute(156, 'left') }, [3620, 154], [367, 47]],
   ] as const)(
     'draws the ground beside the far end of the corridor, every 2 m from 300 m to 200 m before a turn of %s',
-    (_name, fixture, onMain, left) => {
+    (_name, fixture, _onMain, left) => {
       // Between the far pass's last cross-section and the last of the rider's
       // rows that its road does not stop there was a wedge with no ground,
       // out to the ground's reach (`landform.ts` §`joinFarEnd`): a pale band
@@ -1181,11 +1181,12 @@ describe('the ground beside the far pass’s road, from the chase camera — #47
         all += frame.through;
         most = Math.max(most, frame.through);
       }
+      // What the bounds are bounds on: an eighth of `origin/main`'s rays or
+      // fewer in all, and fewer in any one frame. The table's third column is
+      // main's, kept beside them to be read, not asserted: no change to
+      // `landform.ts` can move a number written here.
       expect(all).toBeLessThanOrEqual(left[0]);
       expect(most).toBeLessThanOrEqual(left[1]);
-      // What the bound is a bound on: an eighth of main's rays or fewer.
-      expect(left[0] * 8).toBeLessThan(onMain[0]);
-      expect(left[1]).toBeLessThan(onMain[1]);
     },
   );
 

@@ -404,6 +404,19 @@ export interface TerrainMesh {
    */
   readonly undrawn?: Uint8Array | undefined;
   /**
+   * #4703: `true` where the last row's outer columns were moved off its
+   * cross-section, along the edge of another leg's ground
+   * ({@link joinFarEnd}); absent in every other frame. Said by the join
+   * itself, where it is done, and not read back off the vertices: a Float32
+   * position 20 km from the origin cannot tell a moved row from one that was
+   * rounded.
+   *
+   * ⚠️ **Whoever reads the ground by pairs of cross-sections reads it**: the
+   * last pair's ground lies past both of its rows' cross-sections.
+   * @see fannedPairs
+   */
+  readonly joined?: true | undefined;
+  /**
    * How many cross-sections there are: the corridor's own centreline points.
    * Vertex `(row, side, column)` is at `row · 2 · columns + side · columns +
    * column`, side 0 the normal's — the RIGHT, since #583 — and 1 the left,
@@ -946,7 +959,10 @@ export function terrainCorridor(
 
   // #4703: and the far pass's ground brought round to the nearer pass's
   // where the corridor ends on it. @see joinFarEnd
-  if (endsOnRoad) joinFarEnd(centre, normals2d, corridor.retraced, retraced, lent);
+  const joined =
+    endsOnRoad && joinFarEnd(centre, normals2d, corridor.retraced, retraced, lent, land)
+      ? true
+      : undefined;
 
   // #1996: and the other pass's points, sunk out of sight, and the ground
   // round the turning point. ⚠️ **Last, after `closeFans`** (#2205): it is
@@ -974,6 +990,7 @@ export function terrainCorridor(
     surfaces,
     indices,
     undrawn,
+    joined,
     rows,
     indicesPerBand: Math.max(0, rows - 1) * 2 * 6,
     fieldSpan: fieldSpanMetres(profile),
@@ -1017,7 +1034,22 @@ export function terrainCorridor(
  * other row's outermost point. So the last row's outer columns stand ALONG
  * THAT EDGE, from where it is as far out as the far road's own verge to its
  * far end, the outermost on the corner itself. The quads between the
- * corridor's last two rows then cover the wedge and no more.
+ * corridor's last two rows then cover the wedge.
+ *
+ * ⚠️ **And at a turn of 167° and less, more than the wedge: some of them fold
+ * back.** The edge leaves the far road at the angle between the two legs, so
+ * at the wider angles it starts on the turn's side of the last two rows'
+ * cross-sections and crosses them on its way out: up to nine of the last
+ * row's columns then stand behind the row before, by up to 30 m, and the
+ * quads to them are turned over. Measured every 2 m from 300 m to 200 m
+ * before the turn, in plan: 2 m² at most in a frame at 177°, 16 m² at 172°,
+ * 378 m² at 167°, 2 037 m² at 163°, 1 713 m² at 156° and 1 725 m² at 151°.
+ * They are not seen: the ground's material is one-sided, so a quad turned
+ * over draws nothing, and it lies over ground the far pass's earlier rows
+ * already draw. The reader does take them for ground ({@link fannedPairs}
+ * flags the pair), at the edge's heights. Not stopped here: starting the
+ * columns where the edge crosses the row before moves every triangle of the
+ * wedge, and nothing measured says that is no worse. #4769.
  *
  * ⚠️ **On the edge and not on the unstopped row's cross-section.** Laid along
  * the row itself the far pass's ground lay under the whole fan, the two a few
@@ -1026,8 +1058,14 @@ export function terrainCorridor(
  *
  * The patchwork's own co-ordinates are left as the last row's: its columns'
  * offsets, which are the edge's to within the angle between the two legs.
+ * The bare ground a moved column stands on (#2700) is read again where it now
+ * lies: left as it was, a mapped beach beside the last row's old cross-section
+ * was drawn across the wedge.
  *
  * Only in a frame that holds two passes of one road and ends on drawn road.
+ *
+ * @returns Whether the row was moved: {@link TerrainMesh.joined}. Every
+ * `return false` is before the first write.
  */
 function joinFarEnd(
   centre: readonly CorridorPoint[],
@@ -1035,8 +1073,10 @@ function joinFarEnd(
   pass: Uint8Array,
   roles: Uint8Array,
   lent: NonNullable<typeof terrainScratch>,
-): void {
-  const { vertices, colours } = lent;
+  land: LandClassMask,
+): boolean {
+  const { vertices, colours, surfaces } = lent;
+  const mapped = land.bytes > 0;
   const last = centre.length - 1;
   const perRow = COLUMNS * 2;
   const end = centre[last] as CorridorPoint;
@@ -1061,7 +1101,6 @@ function joinFarEnd(
   };
   let first = 0;
   while (first < run && !(drawn(first) && meets(first))) first += 1;
-  if (first === run) return;
   const point = centre[first] as CorridorPoint;
   // That row's side that the end of the road is on, and the last row's side
   // that faces away from that row's road.
@@ -1088,11 +1127,11 @@ function joinFarEnd(
   // before its turn, 160 m behind the rider.
   let before = first - 1;
   while (before >= 0 && drawn(before) && short(before)) before -= 1;
-  if (before < 0 || !drawn(before)) return;
+  if (before < 0 || !drawn(before)) return false;
   // And on from it to the first that is: a row whose probes passed either
   // side of the road is not stopped by it, and its ground runs on beyond.
   while (before + 1 < run && drawn(before + 1) && !short(before + 1)) before += 1;
-  if (before + 1 >= run || !drawn(before + 1)) return;
+  if (before + 1 >= run || !drawn(before + 1)) return false;
   // Every column of a stopped row past its reach stands on its reach, so the
   // ground between the two rows ends on the straight edge from the one row's
   // outermost point to the other's.
@@ -1118,7 +1157,17 @@ function joinFarEnd(
         (colours[near + k] as number) +
         ((colours[far + k] as number) - (colours[near + k] as number)) * share;
     }
+    // #2700: and the bare ground it stands on now, not where it stood.
+    if (mapped) {
+      surfaces[to + column] = surfaceByte(
+        land.bareSurfaceAt(
+          vertices[(to + column) * 3] as number,
+          vertices[(to + column) * 3 + 2] as number,
+        ),
+      );
+    }
   }
+  return true;
 }
 
 /** {@link retracedGround}'s roles: a row drawn as it always was, sunk, or turned round a turning point. */
@@ -2576,9 +2625,15 @@ function rowCrossings(mesh: TerrainMesh): Float64Array {
  * ⚠️ **And the corridor's last pair, where its last row was laid along
  * another leg's edge** — #4703, {@link joinFarEnd}. Its columns stand up to
  * 90 m past its own cross-section, so for the pair's drawn ground the reader
- * found none: 13 126 m² of it 230 m before `reversalRoute(172)`'s turn. Read
- * off the row itself, by how far its outermost column is from the line of its
- * road's edge and its verge's foot.
+ * found none: 13 126 m² of it 230 m before `reversalRoute(172)`'s turn.
+ * ⚠️ **By {@link TerrainMesh.joined}, which the join sets, and not by where
+ * the row's vertices stand.** It was first read off the row, by how far its
+ * outermost column stood from the line of its first two with half a metre
+ * allowed: two Float32 points 0.6 m apart followed 420 m out, so 20 km from
+ * the origin and more, on a road not square to the axes, an ordinary last
+ * row was off by more than that from rounding alone. Its pair was flagged on
+ * every frame, {@link rowLimits} gives a flagged pair's box no limit, and a
+ * reading cost twice as much a point: 160 ns against 82, 30 km out at 33°.
  */
 let fannedRows = new Uint8Array(0);
 
@@ -2601,31 +2656,10 @@ export function fannedPairs(mesh: TerrainMesh): Uint8Array {
       if (row > 0) fannedRows[row - 1] = 1;
       if (row + 2 < rows) fannedRows[row + 1] = 1;
     }
-    if (rows > 1 && offItsCrossSection(vertices, rows - 1, side)) fannedRows[rows - 2] = 1;
   }
+  // #4703: the join says so itself, so no ordinary row is taken for one.
+  if (mesh.joined === true && rows > 1) fannedRows[rows - 2] = 1;
   return fannedRows;
-}
-
-/**
- * How far off its row's cross-section an outermost column counts as moved, in
- * metres: **0.5** — #4703. The line is read off two Float32 points 0.6 m apart
- * and followed 420 m out, so an ordinary row's is off it too: up to 0.12 m on
- * the fixtures, 3 km from the origin. A row taken for a moved one further out
- * costs the reader its triangles and changes no answer.
- */
-const OFF_CROSS_SECTION_METRES = 0.5;
-
-/** Whether `side`'s outermost column of `row` was moved off the row's cross-section. @see fannedPairs */
-function offItsCrossSection(vertices: Float32Array, row: number, side: number): boolean {
-  const edge = (row * 2 + side) * COLUMNS * 3;
-  const outermost = edge + (COLUMNS - 1) * 3;
-  const x = vertices[edge] as number;
-  const z = vertices[edge + 2] as number;
-  const nx = (vertices[edge + 3] as number) - x;
-  const nz = (vertices[edge + 5] as number) - z;
-  const off =
-    ((vertices[outermost] as number) - x) * nz - ((vertices[outermost + 2] as number) - z) * nx;
-  return Math.abs(off) > OFF_CROSS_SECTION_METRES * Math.sqrt(nx * nx + nz * nz);
 }
 
 /**

@@ -778,9 +778,10 @@ async function run(): Promise<void> {
           ? climbBendRoute()
           : // #4703: a turnaround at one point, as sharp as the URL says.
             config.route === 'reversal'
-            ? reversalRoute(
-                Math.abs(config.turn ?? 172),
-                (config.turn ?? 172) < 0 ? 'left' : 'right',
+            ? // No `turn`: the fixture's own default, written there and nowhere else.
+              reversalRoute(
+                config.turn === undefined ? undefined : Math.abs(config.turn),
+                (config.turn ?? 0) < 0 ? 'left' : 'right',
               )
             : realisticRoute(config.facing, config.place));
   const origin = mixed?.origin ?? corridorOrigin(profile);
