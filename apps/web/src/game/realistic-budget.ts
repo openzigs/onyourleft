@@ -1609,8 +1609,11 @@ export const REALISTIC_PARKED_CAR_TRIANGLES = 13_440;
  *
  * ⚠️ **Not a call on the frozen village frame.** A procedural village has no
  * mapped driveway, apron or side street, so it has no parked car
- * (`parked-cars.ts`' header says why none stands at its kerb), the belt is
- * never built there, and {@link REALISTIC_VILLAGE_DRAW_CALLS} stays exactly
+ * (`parked-cars.ts`' header says why none stands at its kerb). The belt IS
+ * built there since #4721 — on every realistic view's first frame, so that
+ * its program is built before the ride — but a belt with no car is one
+ * hidden mesh, and three makes no call for a mesh it does not draw: so
+ * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays exactly
  * 50 — `realistic-town.browser.spec.ts` §"#1689" still holds it to that,
  * measured at 50 with this belt in the build. The call is spent on mapped
  * land, which no frozen ceiling holds: measured in the pinned Chromium on
@@ -1822,7 +1825,9 @@ export const REALISTIC_TRAFFIC_LIGHT_TRIANGLES = 3_328;
  * ⚠️ **Not a call on any frozen frame.** A light stands only where the map
  * has a signal (`traffic-lights.ts`), so the procedural village, the wooded
  * frame and the Delivery and lap-race villages, which read no map, never
- * build the belt, and {@link REALISTIC_VILLAGE_DRAW_CALLS} and
+ * hand the belt a light: since #4779 it is built there, hidden, as the
+ * parked cars' is, and a hidden mesh is no call. So
+ * {@link REALISTIC_VILLAGE_DRAW_CALLS} and
  * {@link REALISTIC_WOODED_DRAW_CALLS} do not move. The call is spent on
  * mapped land, which no frozen ceiling holds, as the parked cars' is
  * ({@link REALISTIC_PARKED_CAR_DRAW_CALLS}).

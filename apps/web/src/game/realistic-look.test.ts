@@ -597,21 +597,11 @@ describe('the ground’s program — #4639', () => {
     );
   });
 
-  it('fades the worn verge’s break-up by the depth as three hands it over, not negated again — #4723', () => {
+  it('fades the worn verge’s break-up by the depth as three hands it over, not negated again, between the pair the browser gate’s probe reads — #4723, #4766', () => {
     expect(ground(ALL_SURFACES).fragment).toContain(
-      'float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));',
+      `float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(${String(VERGE_BREAKUP_FADE_METRES[0])}.0, ${String(VERGE_BREAKUP_FADE_METRES[1])}.0, vViewPosition.z));`,
     );
-  });
-
-  it('fades the worn verge’s break-up between the two distances the browser gate’s probe reads it at — #4737', () => {
-    // The program writes the pair as literals. This holds them to the named
-    // pair the probe takes its strips from, whichever way the depth is read.
-    const [from, to] = VERGE_BREAKUP_FADE_METRES;
-    const fades = ground(ALL_SURFACES).fragment.match(
-      /float oylBreakup = mix\(0\.5, oylNoise\(vOylGround\.xz \* 0\.9\), 1\.0 - smoothstep\(([0-9.]+), ([0-9.]+), -?vViewPosition\.z\)\);/,
-    );
-    expect(fades?.slice(1)).toEqual([`${String(from)}.0`, `${String(to)}.0`]);
-    expect(to).toBeGreaterThan(from);
+    expect(VERGE_BREAKUP_FADE_METRES[1]).toBeGreaterThan(VERGE_BREAKUP_FADE_METRES[0]);
   });
 
   it('reads the ground’s photograph once a fragment and its mean once: the far sample that was never drawn is not read — #4723', () => {

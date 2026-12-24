@@ -179,3 +179,31 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   in part for that fade and records why. Everything else here, the menus' two durations and the
   reduced-motion collapse included, is unchanged, and `theme.a11y.test.ts` still holds every other
   duration to 200 ms.
+- **2026-12-24** — The 2026-10-04 entry's *"The version is `motion` 13.5.1"* and its *"28.5 kB of
+  Motion in all"* are no longer true ([#4767](https://github.com/openzigs/onyourleft/issues/4767)).
+  **The version is `motion` 15.0.3** since [#4745](https://github.com/openzigs/onyourleft/pull/4745)
+  (with `framer-motion` and `motion-dom` 15.0.3 and `motion-utils` 15.0.0, all MIT). **The weight,
+  measured on the built tree of `main` at `8bf7fe024`** as that entry measured it (gzip -9; the gzip
+  column `vite build` prints reads 0.2 to 0.3 kB higher for these two chunks): Motion is still in two
+  lazily loaded chunks and in no other. `motion-features`, the `import()`, is 75.9 kB minified and
+  **28.1 kB** gzip, where it was 14.5 kB. The half a list–detail route imports statically is no
+  longer in a `ListDetail` chunk: the bundler puts `ListDetail.tsx` in a chunk it names `loop`, with
+  the confirm dialog and its Radix helpers, and the history, routes, ride and more groups import it.
+  By that chunk's source map Motion's modules are 16.8 kB of its 67.2 kB, and its gzip is **6.3 kB**
+  smaller with them taken out, where `ListDetail` grew by 14.0 kB. **34.4 kB of Motion in all, where
+  that entry measured 28.5** (92.7 kB minified). The same measurement at `91d6a38c7`, the commit
+  before #4745, with `motion` 14.3.0: 13.3 kB and 17.7 kB, 31.0 kB in all. So 15.0 also moved weight
+  out of the half a route needs before it paints and into the half that arrives afterwards. By
+  §Context's own method (esbuild 0.28.2 in a scratch directory outside the repository, React
+  external, gzip -9) `LazyMotion` + `m` + `domAnimation` is 38.1 kB at 15.0.3, 31.2 kB at 14.3.0 and
+  27.5 kB at 13.5.1, where §Context had 28.0 kB at 13.4.6; `motion.div` is 57.0 kB, 45.3 kB and
+  41.5 kB. **The entry chunk still holds no Motion module**: the build passes with
+  `tools/bundle/entry-graph.ts` on, the entry is 403.4 kB minified (127.8 kB gzip), and the entry
+  with every chunk it imports statically or preloads is 1,168.0 kB at `91d6a38c7` and now alike.
+  ⚠️ **This meets the first half of the first test in §"What would make this ADR wrong", and not the
+  second.** Motion's weight has grown past what was measured: 5.9 kB gzip more on the built tree,
+  about a fifth. It has not stopped tree-shaking under `LazyMotion`: the scratch bundle is 67 % of
+  `motion.div`'s at 15.0.3 and was 66 % at 13.5.1. The entry-chunk check was not loosened. Asked on
+  #4767 and answered there the same day: **the ADR is not re-opened**, because the entry chunk did
+  not move and the half a route needs before it paints is smaller. This entry changes none of D-1 to
+  D-6.

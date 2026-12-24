@@ -845,6 +845,7 @@ import {
   snowGrainBlurLevels,
   SNOWED_TEXEL_GLSL,
   SNOWED_TONE_GLSL,
+  VERGE_BREAKUP_FADE_METRES,
   WORN_VERGE_GLSL,
   WORN_VERGE_METRES,
   EDGE_BAND_METRES,
@@ -6307,7 +6308,11 @@ function bareGroundTints(
  * the two can never disagree. Its buffers carry what that material reads and
  * no more (position, normal, colour, `fields`), each face its own normal.
  * Rebuilt only when the SET of embankments changes, as {@link SideRoadBelt}
- * is, and not drawn where a frame holds none.
+ * is, and not drawn where a frame holds none. ⚠️ **While it holds none it
+ * carries an embankment's attributes, each empty** — #4779, as
+ * {@link SideRoadBelt}'s does and for its reason: the mesh with no attribute
+ * had a program of its own built before every ride, which nothing was ever
+ * drawn with.
  *
  * Exported for `three-renderer.test.ts`, for {@link ScatterBelt}'s reasons.
  */
@@ -6370,7 +6375,8 @@ export class TerrainBelt {
     // For the road's reason: rebuilt in world coordinates every frame, always
     // under the camera, and one mesh — a cull could only ever lose it.
     this.#mesh.frustumCulled = false;
-    this.#embankments = new Mesh(new BufferGeometry(), this.#materials.lit);
+    // #4779: no embankment yet, and an embankment's attributes. @see the header
+    this.#embankments = new Mesh(embankmentGeometry([]), this.#materials.lit);
     this.#embankments.visible = false;
   }
 
@@ -13985,6 +13991,10 @@ export function signalPostGeometry(): BufferGeometry {
  * glow in {@link DECORATION_GLOW_ATTRIBUTE}, the decorations' own material
  * rule. Nothing here changes from frame to frame but where the lights stand:
  * the lamps are lit as they were built.
+ *
+ * The view builds it on its first realistic frame, with a light or none
+ * ({@link signalPostBeltFor}, #4779; until then on the first that carried a
+ * light).
  */
 export class SignalPostBelt {
   readonly #mesh: InstancedMesh;
@@ -14038,6 +14048,30 @@ export class SignalPostBelt {
     (this.#mesh.material as Material).dispose();
     this.#mesh.dispose();
   }
+}
+
+/**
+ * The belt a view draws its traffic lights with, added to `scene`, or
+ * `undefined` where the view is not drawing the realistic world.
+ *
+ * ⚠️ **Built whether or not the frame carries a light, and whatever the
+ * rung** — #4779, for {@link fieldLifeBeltFor}'s reasons. Built on the first
+ * frame that carried a light, the belt's program was linked inside that
+ * frame, mid-ride, wherever the ride's first frame stood out of reach of a
+ * mapped signal (`browser/game-harness.ts` §`streetArrivalProbe` counted the
+ * one program). An empty belt is one hidden mesh: it is drawn nothing and
+ * written nothing until a frame hands it a light.
+ *
+ * Exported for `traffic-lights-belt.test.ts`, which holds this condition.
+ * That the view calls it on a frame with no light is
+ * `belts-before-ride.test.ts`'s to hold, and that it calls it at
+ * all the wiring gate's (`WIRE002`), so it carries no test-facing tag.
+ */
+export function signalPostBeltFor(scene: Scene, realistic: boolean): SignalPostBelt | undefined {
+  if (!realistic) return undefined;
+  const belt = new SignalPostBelt();
+  belt.addTo(scene);
+  return belt;
 }
 
 /**
@@ -14268,6 +14302,16 @@ function withinSphere(sphere: Sphere | null, positions: Float32Array): boolean {
  * positions rewritten in place when the ground under it moves
  * (`nearby-streets.ts` §`layOnDrawnGround`), its mesh's `revision` raised;
  * the belt then copies those positions alone into its buffer.
+ *
+ * ⚠️ **A mesh that holds no side road carries a side road's attributes, each
+ * empty** — #4779: it is what {@link sideRoadGeometry} makes of no road.
+ * three keys a program on which attributes a geometry carries, so for the
+ * mesh with none `prepare` built a second program for the road's material,
+ * before every ride, and nothing was ever drawn with it: a side road is
+ * drawn with the road's own. No frame of a ride paid for it — the first side
+ * road in view built none (`browser/game-harness.ts` §`streetArrivalProbe`,
+ * #4721) — but the loading screen did (#4709), and the embankments' mesh the
+ * same ({@link TerrainBelt}).
  */
 export class SideRoadBelt {
   readonly #mesh: Mesh;
@@ -14279,7 +14323,8 @@ export class SideRoadBelt {
   #switchedOn = true;
 
   constructor(material: Material) {
-    this.#mesh = new Mesh(new BufferGeometry(), material);
+    // #4779: no side road yet, and a side road's attributes. @see the header
+    this.#mesh = new Mesh(sideRoadGeometry(NO_SIDE_ROADS), material);
     this.#mesh.visible = false;
   }
 
@@ -14582,11 +14627,12 @@ function sideRoadGeometry(roads: readonly SideRoad[]): BufferGeometry {
  * and the first footway in view linked another inside its frame
  * (`browser/game-harness.ts` §`streetArrivalProbe` counted one). The empty
  * mesh is what {@link footwayGeometry} makes of no piece. ⚠️ **The other
- * belts that start with no attribute were probed there too and link none**:
- * the side roads' and the embankments' meshes wear the road's and the
- * ground's own material, whose program is the road's and the ground's, and
- * {@link DecorationBelt} is handed its first frame, and builds its mesh from
- * it, before the programs are built.
+ * belts that then started with no attribute were probed there too and link
+ * none**: the side roads' and the embankments' meshes wear the road's and
+ * the ground's own material, whose program is the road's and the ground's
+ * (#4779 gave both their attributes all the same, for the loading screen:
+ * {@link SideRoadBelt}), and {@link DecorationBelt} is handed its first
+ * frame, and builds its mesh from it, before the programs are built.
  */
 export class FootwayBelt {
   readonly #mesh: Mesh;
@@ -21646,7 +21692,7 @@ const GROUND_VARIATION = /* glsl */ `
   }
   float oylFromRoad = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   if (oylFromRoad < ${glslFloat(WORN_VERGE_METRES[1])}) {
-    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));
+    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(${glslFloat(VERGE_BREAKUP_FADE_METRES[0])}, ${glslFloat(VERGE_BREAKUP_FADE_METRES[1])}, vViewPosition.z));
     diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));
   }
 }
@@ -21953,10 +21999,11 @@ export function parkPieceGeometry(): BufferGeometry {
  * wall along a cemetery's outline, and each green's flag and its pole, every
  * one a box (`park-dressing.ts` §`ParkPiece`), in ONE instanced call, at most
  * `park-dressing.ts` §`PARK_DRESSING_CAPACITY` of them, coloured per
- * instance. The view builds it on the first realistic frame that carries a
- * piece, so every other frame — every ride with no corridor, the owner's
- * village and wooded holds — makes no call and submits no triangle for it;
- * hidden on a frame with none. Held to `realistic-budget.ts`
+ * instance. The view builds it on its first realistic frame, with a piece or
+ * none ({@link parkDressingBeltFor}, #4779; until then on the first that
+ * carried a piece), and it is hidden on a frame with none, so every such
+ * frame — every ride with no corridor, the owner's village and wooded holds
+ * — makes no call and submits no triangle for it. Held to `realistic-budget.ts`
  * §`REALISTIC_PARK_DRESSING_TRIANGLES` — and since #2688 its pitches' and
  * playgrounds' pieces after them (`park-fields.ts`), in the same call, to
  * §`REALISTIC_PARK_FIELD_TRIANGLES`: the belt holds
@@ -22027,6 +22074,34 @@ export class ParkDressingBelt {
     this.#mesh.geometry.dispose();
     (this.#mesh.material as Material).dispose();
   }
+}
+
+/**
+ * The belt a view draws its park dressing with, added to `scene`, or
+ * `undefined` where the view is not drawing the realistic world.
+ *
+ * ⚠️ **Built whether or not the frame carries a piece, and whatever the
+ * rung** — #4779, for {@link fieldLifeBeltFor}'s reasons. Built on the first
+ * frame that carried a piece, the belt's program was linked inside that
+ * frame, mid-ride, wherever the ride's first frame stood out of reach of a
+ * golf course, a cemetery, a pitch and a playground
+ * (`browser/game-harness.ts` §`streetArrivalProbe` counted the one program).
+ * An empty belt is one hidden mesh: it is drawn nothing and written nothing
+ * until a frame hands it a piece.
+ *
+ * Exported for `park-dressing-belt.test.ts`, which holds this condition.
+ * That the view calls it on a frame with no piece is
+ * `belts-before-ride.test.ts`'s to hold, and that it calls it at
+ * all the wiring gate's (`WIRE002`), so it carries no test-facing tag.
+ */
+export function parkDressingBeltFor(
+  scene: Scene,
+  realistic: boolean,
+): ParkDressingBelt | undefined {
+  if (!realistic) return undefined;
+  const belt = new ParkDressingBelt();
+  belt.addTo(scene);
+  return belt;
 }
 
 /**
@@ -23464,6 +23539,9 @@ const NO_FIELD_PIECES: readonly FieldLife[] = [];
 
 /** No moving cars — #3283. @see ParkedCarBelt.update */
 const NO_MOVING_CARS: readonly MovingCar[] = [];
+
+/** No park piece: a frame that carries none, the same list every such frame — #4779. @see ParkDressingBelt.update */
+const NO_PARK_PIECES: readonly ParkPiece[] = [];
 
 /**
  * The ground's photographic material — #425.
@@ -33842,12 +33920,21 @@ class RealisticDrawing {
  * `PMREMGenerator` needs one, which is why a view builds it and not the load.
  * The generator is disposed as soon as the map exists, releasing its
  * ping-pong target (`realistic-budget.ts` §`environmentMapBytes`).
+ *
+ * ⚠️ **The map is a render target's texture, and three frees a render target
+ * only by the target's own `dispose`** — #4736. Disposing the texture, which
+ * is all its owner holds, freed nothing: in the pinned Chromium the
+ * renderer's texture count did not move, and the map stayed on the GPU until
+ * the view's context was lost. So the target goes with its texture.
  */
 function prefilteredSky(renderer: WebGLRenderer, sky: Texture): Texture {
   const generator = new PMREMGenerator(renderer);
-  const environment = generator.fromEquirectangular(sky).texture;
+  const target = generator.fromEquirectangular(sky);
   generator.dispose();
-  return environment;
+  target.texture.addEventListener('dispose', () => {
+    target.dispose();
+  });
+  return target.texture;
 }
 
 /**
@@ -34731,8 +34818,8 @@ export function roadSignMeshOf(view: GameView): InstancedMesh | undefined {
 
 /**
  * The traffic lights' mesh — #4365 (`traffic-lights.ts`) — or `undefined`
- * before a realistic frame has carried a light, or where the view draws no
- * world in three.
+ * before a realistic frame (#4779: the belt is built on the first, with a
+ * light or none), or where the view draws no world in three.
  *
  * @test-facing read by `realistic-textures.test.ts` §"the traffic lights",
  * which drives the view a frame at a time, on two rungs, and reads back what
@@ -34740,6 +34827,19 @@ export function roadSignMeshOf(view: GameView): InstancedMesh | undefined {
  */
 export function signalPostMeshOf(view: GameView): InstancedMesh | undefined {
   return view instanceof ThreeGameView ? view.signalPostMesh : undefined;
+}
+
+/**
+ * The park dressing's mesh — #2685 (`park-dressing.ts`) — or `undefined`
+ * before a realistic frame (#4779: the belt is built on the first, with a
+ * piece or none), or where the view draws no world in three.
+ *
+ * @test-facing read by `belts-before-ride.test.ts`, which prepares
+ * a view on a frame with no piece and reads back that the belt is there; the
+ * view draws the belt itself in `render`
+ */
+export function parkDressingMeshOf(view: GameView): InstancedMesh | undefined {
+  return view instanceof ThreeGameView ? view.parkDressingBelt?.mesh : undefined;
 }
 
 /**
@@ -35697,9 +35797,9 @@ class ThreeGameView implements GameView {
   #delivery: DeliveryBelt | undefined;
   /**
    * The headstones, walls and flags of the golf courses and cemeteries in
-   * reach — #2685. Built on the first realistic frame that carries one, so a
-   * ride with none never builds it; hidden in the stylised world, which is
-   * handed none. @see #updateParkDressing
+   * reach — #2685. Built on the first realistic frame, with a piece or none
+   * (#4779); hidden in the stylised world, which is handed none.
+   * @see #updateParkDressing
    */
   #parkDressing: ParkDressingBelt | undefined;
   /** #3278: the parked and the moving cars' belt, built on the first realistic frame, with a car or none (#4721). */
@@ -35708,7 +35808,7 @@ class ThreeGameView implements GameView {
   #fieldLife: FieldLifeBelt | undefined;
   /** #4642: the tufts, flowers, leaves and stones beside the road. @see groundCoverBeltFor */
   #groundCover: GroundCoverBelt | undefined;
-  /** #4365: the traffic lights' belt, built on the first realistic frame that carries a light. */
+  /** #4365: the traffic lights' belt, built on the first realistic frame, with a light or none (#4779). */
   #signalPosts: SignalPostBelt | undefined;
   /** #3052: the open world's street names, once a frame has carried one. */
   #streetNames: StreetNameBelt | undefined;
@@ -36177,16 +36277,18 @@ class ThreeGameView implements GameView {
   }
 
   /**
-   * The headstones, walls and flags in reach — #2685: the belt built on the
-   * first frame that carries a piece, and hidden on every frame with none.
+   * The headstones, walls and flags in reach — #2685: the belt handed this
+   * frame's, and hidden on every frame with none.
+   *
+   * ⚠️ **When it is built is {@link parkDressingBeltFor}'s to say**, not this
+   * method's: on the first realistic frame, whatever the rung and whether or
+   * not the frame carries a piece (#4779), so the belt is in the scene on the
+   * frame {@link prepare} is handed and its program is among those built
+   * before the ride.
    */
   #updateParkDressing(view: ParkDressingInView | undefined): void {
-    const pieces = view?.pieces ?? [];
-    if (pieces.length > 0 && this.#parkDressing === undefined) {
-      this.#parkDressing = new ParkDressingBelt();
-      this.#parkDressing.addTo(this.#scene);
-    }
-    this.#parkDressing?.update(pieces);
+    this.#parkDressing ??= parkDressingBeltFor(this.#scene, this.#drawing === 'realistic');
+    this.#parkDressing?.update(view?.pieces ?? NO_PARK_PIECES);
   }
 
   /**
@@ -36213,14 +36315,16 @@ class ThreeGameView implements GameView {
   }
 
   /**
-   * The traffic lights in reach — #4365: the belt built on the first
-   * realistic frame that carries a light, and hidden on every frame with none.
+   * The traffic lights in reach — #4365: the belt handed this frame's, and
+   * hidden on every frame with none.
+   *
+   * ⚠️ **When it is built is {@link signalPostBeltFor}'s to say**, not this
+   * method's: on the first realistic frame, whatever the rung and whether or
+   * not the frame carries a light (#4779), for {@link #updateParkDressing}'s
+   * reason.
    */
   #updateSignalPosts(lights: readonly SignalPost[] | undefined): void {
-    if (this.#signalPosts === undefined && (lights?.length ?? 0) > 0) {
-      this.#signalPosts = new SignalPostBelt();
-      this.#signalPosts.addTo(this.#scene);
-    }
+    this.#signalPosts ??= signalPostBeltFor(this.#scene, this.#drawing === 'realistic');
     this.#signalPosts?.update(lights);
   }
 
@@ -36303,7 +36407,7 @@ class ThreeGameView implements GameView {
     return this.#streetNames;
   }
 
-  /** The park dressing's belt, once a frame has built it. For the jsdom suite. */
+  /** The park dressing's belt, once a frame has built it. @see parkDressingMeshOf */
   get parkDressingBelt(): ParkDressingBelt | undefined {
     return this.#parkDressing;
   }
@@ -36640,15 +36744,29 @@ class ThreeGameView implements GameView {
       if (this.#realistic === undefined) {
         // #4709: the sky's prefilter, then the drawing a belt at a time.
         const environment = prefilteredSky(this.#renderer, loaded.sky.texture);
-        yield undefined;
-        this.#realistic = yield* realisticDrawingSteps(
-          loaded,
-          this.#renderer.capabilities.getMaxAnisotropy(),
-          environment,
-          this.#terrain.fields,
-          this.#riderKit,
-          this.#surfacesDrawn(),
-        );
+        let whole = false;
+        try {
+          yield undefined;
+          this.#realistic = yield* realisticDrawingSteps(
+            loaded,
+            this.#renderer.capabilities.getMaxAnisotropy(),
+            environment,
+            this.#terrain.fields,
+            this.#riderKit,
+            this.#surfacesDrawn(),
+          );
+          whole = true;
+        } finally {
+          // #4736: put down for good ({@link viewInParts}, when the rider
+          // chose the simple world while the belts were built), or a belt
+          // threw. No drawing owns the prefilter, so it is let go here, and
+          // the sky it was made from with it: this view holds none of the
+          // realistic world, as one that leaves it does below.
+          if (!whole) {
+            environment.dispose();
+            evictRealisticWorldFromGpu();
+          }
+        }
         this.#realistic.addTo(this.#scene);
         this.#realistic.mappedBlobsShown(this.#mappedBlobsShown);
         this.#realistic.villageHouses.switchOn(this.#villageModelsShown);
@@ -37375,7 +37493,7 @@ class ThreeGameView implements GameView {
     this.#applySize();
   }
 
-  destroy(): void {
+  destroy(context?: 'kept'): void {
     this.#destroyed = true;
     this.#realistic?.dispose();
     this.#roadGeometry.dispose();
@@ -37410,8 +37528,16 @@ class ThreeGameView implements GameView {
     // `forceContextLoss` before `dispose` because a WebGL context is not
     // garbage-collected promptly and a browser allows only a handful at once —
     // a rider starting five rides in a session would otherwise run out.
-    this.#renderer?.forceContextLoss();
+    // #4736: unless another view is about to be built on this canvas
+    // (`port.ts` §`destroy`). A canvas has one context for its life, so a
+    // view made on one whose context was lost has none, and draws nothing.
+    // The context is the next view's then: three's `dispose` deletes every
+    // texture, target, geometry and vertex array this one put on it, and it
+    // is handed on in the state a new context is in, which a new
+    // `WebGLRenderer` takes for granted.
+    if (context !== 'kept') this.#renderer?.forceContextLoss();
     this.#edges.dispose();
+    if (context === 'kept') this.#renderer?.resetState();
     this.#renderer?.dispose();
   }
 
@@ -37901,19 +38027,56 @@ function upload(attribute: BufferAttribute, values: Float32Array | Uint32Array):
  *
  * Settles with nothing once `stopped` answers true, and whatever was built by
  * then is destroyed, its context with it.
+ *
+ * #4736: `wanted` is asked before every part too. Once it asks for another
+ * world than `settings` does — the rider chose the simple world — no belt
+ * more is built: the steps are put down for good, which lets go of what they
+ * held ({@link ThreeGameView.qualitySteps}), and the same view is handed over
+ * on that rung, applied in one go. The same view, because one destroyed takes
+ * its canvas's context with it. And a part that throws leaves no view
+ * behind: what was built is destroyed before this rejects, with the canvas's
+ * context kept for the view `GameView` builds in its place — unless the ride
+ * has gone meanwhile, when nothing will be built there and the context goes
+ * with the view.
  */
 async function viewInParts(
   canvas: HTMLCanvasElement,
   settings: QualitySettings,
   stopped: () => boolean,
+  wanted: () => QualitySettings = () => settings,
 ): Promise<GameView | undefined> {
   // What ran before this — the ride's stage being mounted — is not run
   // together with the context being made.
   await nextTask();
   if (stopped()) return undefined;
   const view = new ThreeGameView(canvas, settings, 'later');
-  await inTasks(view.qualitySteps(settings), stopped);
-  if (stopped()) {
+  const steps = view.qualitySteps(settings);
+  const asked: { other: QualitySettings | undefined } = { other: undefined };
+  let left: boolean;
+  try {
+    await inTasks(steps, () => {
+      if (stopped()) return true;
+      const now = wanted();
+      if (now.world !== settings.world) asked.other = now;
+      return asked.other !== undefined;
+    });
+    left = stopped();
+    if (!left && asked.other !== undefined) {
+      steps.return(undefined);
+      view.setQuality(asked.other);
+    }
+  } catch (error: unknown) {
+    // Asked once more, and guarded: the ask may be what threw.
+    let gone: boolean;
+    try {
+      gone = stopped();
+    } catch {
+      gone = false;
+    }
+    view.destroy(gone ? undefined : 'kept');
+    throw error;
+  }
+  if (left) {
     view.destroy();
     return undefined;
   }

@@ -1162,10 +1162,10 @@ keeps that list; the commands are in section 4a.
 
 ### The map dependencies, recorded because #63's definition of done asks for it
 
-| Package | Version installed | Licence, verified from the installed tree on 2026-09-30 |
+| Package | Version installed | Licence, verified from the installed tree on the date given |
 |---|---|---|
-| `maplibre-gl` | **6.11.2** | BSD-3-Clause |
-| `pmtiles` | **4.5.0** | BSD-3-Clause |
+| `maplibre-gl` | **6.23.0** | BSD-3-Clause (2026-12-24) |
+| `pmtiles` | **4.5.0** | BSD-3-Clause (2026-09-30) |
 
 ⚠️ **`maplibre-gl` read 6.7.0 here until [#489](https://github.com/openzigs/onyourleft/issues/489)**,
 which took Dependabot's 6.10.0 after re-running the browser gate against it; a reviewer who
@@ -1174,6 +1174,12 @@ closure below, both MIT, so its licence sentence is unchanged. ⚠️ **And it r
 [#756](https://github.com/openzigs/onyourleft/pull/756)**, which took 6.11.2 with the browser gate
 re-run: its `LICENSE.txt` is byte-identical to 6.10.0's and its dependencies are the same, so the
 closure did not move. `pmtiles` was not bumped; its licence was re-read from the installed tree the same day.
+⚠️ **And it read 6.11.2 until [#4757](https://github.com/openzigs/onyourleft/issues/4757)**, two bumps
+late: [#1177](https://github.com/openzigs/onyourleft/pull/1177) took 6.12.0 and
+[#4744](https://github.com/openzigs/onyourleft/pull/4744) took 6.23.0, and neither changed this
+section. At 6.23.0 `package.json` says BSD-3-Clause and `LICENSE.txt` is byte-identical to 6.12.0's;
+the closure below was walked again from the installed tree on 2026-12-24 and its licence sentence is
+unchanged (`zustand`, MIT, is new in it since #4744).
 
 Both land in `apps/web`, which is AGPL-3.0-or-later; BSD-3 is admissible there and under `packages/`
 alike, and what keeps them in `apps/` is the DOM rather than the licence (ADR 0010 D-1 says so in as
@@ -1182,8 +1188,9 @@ reaches `packages/*` — unlike the devDependencies that arrive there through Vi
 §3 records as the trap.
 
 Their closure adds BSD-2-Clause, ISC, MIT and one `(MIT OR Apache-2.0)` and no GPL, no AGPL and
-nothing non-OSI. The lazy map chunk is **1 036 kB minified** at 6.11.2, against 1 031 kB for 6.10.0
-built from the same tree on 2026-09-30 (it said 1 006 kB here for 6.10.0 at #489, and 977 kB at
+nothing non-OSI. The lazy map chunk is **1 008 kB minified** (269 kB gzip) at 6.23.0, built from
+`main` on 2026-12-24 (it said 1 036 kB here at 6.11.2, against 1 031 kB for 6.10.0
+built from the same tree on 2026-09-30, 1 006 kB for 6.10.0 at #489, and 977 kB at
 6.7.0; the chunk carries this app's map code as well as MapLibre's, so it moves with that code
 too), which is why `apps/web/src/map/maplibre.ts` is
 reached through a dynamic `import()` and lands in its own chunk: a rider who only opens indoor rides
@@ -1198,11 +1205,16 @@ anyway, every tile-parse message is sent into it and never answered, and the map
 tiles and draws none of them, with no error anywhere.
 
 `maplibre.ts` therefore calls `setWorkerUrl` with a URL imported as
-`maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url`. **`?worker&url` and not `?url`**: the dist
-worker imports its sibling `maplibre-gl-shared.mjs`, so a verbatim copy of one file fails on its
-first import and produces the same blank map by a different route. `pnpm run build` emits
-`assets/maplibre-gl-worker-*.js` (~509 kB at 6.11.2, referenced only from the lazy map chunk, so the code
-split is unaffected).
+`maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url`. **`?worker&url` and not `?url`**: it makes
+Vite bundle the worker with whatever it imports. Until MapLibre 6.13 that was the difference between
+a map and a blank one: the dist worker imported its sibling `maplibre-gl-shared.mjs`, so a verbatim
+copy of one file failed on its first import and produced the same blank map by a different route.
+⚠️ **Since 6.13 the worker stands by itself**: at 6.12.0 it was 19 kB beside a 517 kB sibling, and
+from 6.13.0 it is the whole 508 kB and the sibling is an empty file. A verbatim copy now draws the
+same map, and `docs/agents/browser-gate.md` records that measurement at 6.23.0. `?worker&url` was
+left as it is: the bundled file is no larger than the copy, and a worker that imports a file again
+would be bundled with it. `pnpm run build` emits `assets/maplibre-gl-worker-*.js` (506 kB at 6.23.0,
+referenced only from the lazy map chunk, so the code split is unaffected).
 
 This was found by #63's browser gate only once it had a real archive to render — see below.
 
