@@ -1175,8 +1175,9 @@ let layingHeights = new Float64Array(0);
  * past the ground's ends, beyond its last column — never keeps the height it
  * was built at, which is {@link routeGround}'s and may be another pass's
  * (#4355's review: a 240 m step where a street crossed the ground's far end).
- * It takes the ground of the nearest vertex of the street that has ground
- * under it, along it or across ({@link carryAlong}); on a street with no
+ * It takes the ground of the nearer in plan of the two vertices listed either
+ * side of it that have ground under them ({@link carryAlong}, and #4740 for
+ * why in plan); on a street with no
  * ground under any vertex, the height of the ground's edge nearest its first
  * and its last row (`landform.ts` §`groundEdgeHeightNear`), carried straight
  * between them. Either way it is laid at its own lift over that, with the
@@ -1218,7 +1219,7 @@ export function layOnDrawnGround(roads: readonly SideRoad[], ground: TerrainMesh
     const vertices = laid.lifts.length;
     const heights = layingHeights.subarray(at, at + vertices);
     at += vertices;
-    if (!carryAlong(heights)) {
+    if (!carryAlong(heights, positions)) {
       // #4357: a junction's arm with no drawn ground under any vertex is past
       // the ground's ends, where nothing is drawn beside it: it keeps the
       // heights it has. A street is carried on from the ground's edge.
@@ -1246,19 +1247,33 @@ export function layOnDrawnGround(roads: readonly SideRoad[], ground: TerrainMesh
 }
 
 /**
- * Fills each `NaN` of `heights` — one street's, a vertex at a time, in the
- * order {@link streetRibbon} lays them, a row's left edge then its right —
- * with the value of the nearest vertex in that order that has one: the other
- * edge of its row, or the rows on along the street. The nearer ahead where
- * two are as near. False, and nothing filled, where no vertex has any.
+ * Fills each `NaN` of `heights` — one side road's, a vertex at a time, in the
+ * order its mesh lists them — with the value of one of the two vertices that
+ * have one and stand either side of it in that order: **whichever is nearer
+ * it in plan**, by `positions`, and the one ahead where the two are as near.
+ * False, and nothing filled, where no vertex has any.
+ *
+ * ⚠️ **In plan, and not by how many vertices apart they are listed — #4740.**
+ * A street's ribbon lists a row's left edge then its right
+ * ({@link streetRibbon}), and there the next in the list is the next along
+ * the street. A junction's mesh is not one ribbon: each arm's rows are
+ * followed by its skirts' feet back at its mouth, by its give-way line, and
+ * by the junction's next arm (`cross-streets.ts` §`armMesh`). Counted along
+ * the list, the last vertex of an arm that ran out past the ground's edge was
+ * as near its own row's other edge as the first skirt foot 60 m behind it,
+ * took the foot's ground, and stood 4.6 m over its row on a hillside: a pale
+ * sail at the end of a farm track.
  * @see layOnDrawnGround
  */
-function carryAlong(heights: Float64Array): boolean {
+function carryAlong(heights: Float64Array, positions: Float32Array): boolean {
   let previous = -1;
   for (let vertex = 0; vertex < heights.length; vertex += 1) {
     if (Number.isNaN(heights[vertex])) continue;
     for (let gap = previous + 1; gap < vertex; gap += 1) {
-      const from = previous < 0 || vertex - gap <= gap - previous ? vertex : previous;
+      const from =
+        previous < 0 || planSquared(positions, gap, vertex) <= planSquared(positions, gap, previous)
+          ? vertex
+          : previous;
       heights[gap] = heights[from] as number;
     }
     previous = vertex;
@@ -1268,6 +1283,13 @@ function carryAlong(heights: Float64Array): boolean {
     heights[gap] = heights[previous] as number;
   }
   return true;
+}
+
+/** How far apart two vertices of `positions` are in plan, squared. @see carryAlong */
+function planSquared(positions: Float32Array, a: number, b: number): number {
+  const dx = (positions[a * 3] as number) - (positions[b * 3] as number);
+  const dz = (positions[a * 3 + 2] as number) - (positions[b * 3 + 2] as number);
+  return dx * dx + dz * dz;
 }
 
 /**

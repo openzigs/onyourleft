@@ -2143,6 +2143,21 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * stands above it. It is kept or dropped as any other item is, and keeps its
  * own `y`, the same object.
  *
+ * ⚠️ **And a long piece's two ends, not only its middle — #4740.** A wall,
+ * hedge or fence is one 8 m piece ({@link GroundedRuns}, `runs`), level, with
+ * its foot 0.4 m or more in the ground. Stood at the ground under its middle,
+ * its downhill end left the ground on anything steeper than one in ten: a
+ * piece of drystone wall on a 22 % hillside hung 0.34 m in the air, a grey
+ * object beside a house. So it is lowered until its foot meets the lower of
+ * the ground under its two ends, as a building is lowered onto its lowest
+ * corner, and never dropped: a gap in a wall shows more than a piece set
+ * deeper into a hill. An end over no ground is no evidence either way.
+ * ⚠️ Lowered, and not sheared along the slope, which was built first: that
+ * needs a number a piece, an eighth optional field on an item, and one more
+ * shape of object in every frame's scenery made the renderer's reads of an
+ * item's place allocate on every frame (`mapped-blobs.test.ts` §"allocates
+ * nothing" went red).
+ *
  * Lent storage, like {@link terrainCorridor}'s: valid for the mesh it was
  * asked about, and asked about in the same frame it was built in.
  */
@@ -2158,6 +2173,7 @@ export function standingOnGround<
   mesh: TerrainMesh,
   footprintOf?: (item: T) => GroundedFootprint | undefined,
   onItsOwn?: (item: T) => boolean,
+  runs?: GroundedRuns<T>,
 ): readonly T[] {
   const across = rowCrossings(mesh);
   const fanned = fannedPairs(mesh);
@@ -2179,6 +2195,19 @@ export function standingOnGround<
         y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, limits, item, footprint);
       if (fall > footprint.depth) continue;
       if (fall > 0) stands = y - fall;
+    }
+    const half = runs?.halfOf(item);
+    if (runs !== undefined && half !== undefined) {
+      // #4740: its foot in the lower of the ground under its two ends. Ahead
+      // is `(sin, cos)`, as three turns a yaw. @see lowestUnder
+      const dx = Math.sin(item.rotation ?? 0) * half;
+      const dz = Math.cos(item.rotation ?? 0) * half;
+      const foot = runs.footPerMetre * half;
+      const back = groundTop(mesh, across, fanned, bounds, limits, item.x - dx, item.z - dz);
+      const front = groundTop(mesh, across, fanned, bounds, limits, item.x + dx, item.z + dz);
+      // An end over no ground is `NaN`, which is less than nothing.
+      if (back + foot < stands) stands = back + foot;
+      if (front + foot < stands) stands = front + foot;
     }
     kept.push(stands === item.y ? item : { ...item, y: stands });
   }
@@ -2329,6 +2358,20 @@ export interface GroundedFootprint {
   readonly back: number;
   readonly front: number;
   readonly depth: number;
+}
+
+/**
+ * Which items are long, level pieces whose two ends are kept in the ground —
+ * #4740, as `settlements.ts` §`BOUNDARY_RUNS` writes it: `halfOf` an item is
+ * half its length along the way it faces, either side of its point, or
+ * `undefined` for an item that is no such piece; and `footPerMetre` is how
+ * far above the ground under an end its point may stand and its foot still
+ * be in that ground, for every metre of that half.
+ * @see standingOnGround
+ */
+export interface GroundedRuns<T> {
+  readonly halfOf: (item: T) => number | undefined;
+  readonly footPerMetre: number;
 }
 
 /**
