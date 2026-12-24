@@ -217,7 +217,7 @@ describe('the side camera’s pose model is not precached — #530', () => {
 });
 
 describe('the third-party notices ARE precached — #664', () => {
-  // The decision, stated where it can go red: about 125 KiB of licence text
+  // The decision, stated where it can go red: about 205 KiB of licence text
   // out of `public/licences/`, cached like the Apache-2.0 text beside it, so
   // the notices the Credits screen links open with the network off. A notice
   // a rider can reach only online is a notice that is not always there.
