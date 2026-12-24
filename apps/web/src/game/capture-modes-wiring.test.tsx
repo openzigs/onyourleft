@@ -23,7 +23,7 @@ import { kilograms } from '@onyourleft/domain';
 
 import { installCaptureClock, type CaptureClockControl } from '../../tools/capture/capture-clock';
 import { captureHash, captureRideName } from '../../tools/capture/capture-args';
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
 import {
   CAPTURE_MODE,
@@ -273,6 +273,12 @@ async function captureFor(
     await Promise.resolve();
   });
   await settle();
+  // #4709: a level's town is planned on the loading screen a slice a task,
+  // so the frames below are tried from the stage, not from the press.
+  await settledWhen(
+    () => (mounted?.container.querySelector('.oyl-game__world') ?? null) !== null,
+    'the ride on its stage',
+  );
   for (let tries = 0; tries < 40 && (published()?.drawn ?? 0) === 0; tries += 1) {
     await act(async () => {
       on.clock.frame();
@@ -537,6 +543,12 @@ describe('every other ride draws its own seed — #3153', () => {
       await Promise.resolve();
     });
     await settle();
+    // #4709: a level's town is planned on the loading screen a slice a task,
+    // so the steps below are counted from the stage, not from the press.
+    await settledWhen(
+      () => (mounted?.container.querySelector('.oyl-game__world') ?? null) !== null,
+      'the ride on its stage',
+    );
     for (let frame = 0; frame < steps; frame += 1) {
       await act(async () => {
         on.clock.step(STEP_MS);

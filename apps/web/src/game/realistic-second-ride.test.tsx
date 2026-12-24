@@ -36,7 +36,7 @@ import {
   type RoutePoint,
 } from '@onyourleft/domain';
 
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer } from './port';
@@ -325,6 +325,9 @@ describe('a load nobody waits on any longer is aborted — #4375', () => {
     const second = renderer.loadRealisticWorldOnce(loaders, new AbortController().signal);
     // A settles; B has started and is in flight.
     await letGo(loaders);
+    // #4709: a load's own work after its files is put down between tasks, so
+    // A may settle some tasks after its last file.
+    await settledWhen(() => loadsOf(loaders) === 2, 'the fresh load starting');
     expect(loadsOf(loaders)).toBe(2);
     const third = renderer.loadRealisticWorldOnce(loaders, new AbortController().signal);
     expect(loadsOf(loaders)).toBe(2);
@@ -432,6 +435,8 @@ describe('two realistic rides in one mount — #475’s review', () => {
   /** Starts a ride from the picker and runs its first frame, which builds the view. */
   async function ride(): Promise<void> {
     await press(button((text) => text.startsWith('Ride ')));
+    // #4709: the load's own work after its files is put down between tasks.
+    await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
     await act(async () => {
       pending.shift()?.(clock);
       await Promise.resolve();

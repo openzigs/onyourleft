@@ -45,6 +45,7 @@
  * Pure: no three, no DOM. `three-renderer.ts` applies what this decides.
  */
 
+import { MINIMUM_HORIZONTAL_SPREAD } from './camera';
 import type { DeliveryWeatherFrame } from './port';
 import type { LinearColour } from './realistic-light';
 import { CLEAREST_FOG_SHARE } from './world';
@@ -497,8 +498,9 @@ vec3 oylWornGround( vec3 grass, float worn ) {
 /**
  * The ground's photograph under `snow` of snow cover (`world.ts`
  * §`snowCoverIn`, 0 to 1): `texel`, what the grass is drawn with, gives way to
- * the photograph's `near` sample fading to its `mean` by `faded`, which is how
- * far from the camera the fragment is over {@link SNOW_GRAIN_FADE_METRES}.
+ * the photograph's `mean` lit and shaded as its `near` sample is, and that
+ * fading to the plain `mean` by `faded`, which is how far from the camera the
+ * fragment is over {@link SNOW_GRAIN_FADE_METRES}.
  * (`flat` would say it better and is a reserved word in GLSL ES 3.)
  *
  * ⚠️ **Why the grain goes.** The photograph is one patch of grass, 4 m across,
@@ -510,6 +512,16 @@ vec3 oylWornGround( vec3 grass, float worn ) {
  * it to repeat, and {@link snowedTone} gives it its form from noise instead.
  * Beside the camera the grain stays, where a patch's repeat is too large to
  * be seen as one and a ground with no grain would look painted.
+ *
+ * ⚠️ **Why the grain that stays has no colour** (#4728). The ground is drawn
+ * as its colour times the texel over the mean, channel by channel. A blade of
+ * grass is greener than the mean and the earth between is redder, so on white
+ * the near grain was green and pink. Snow has no colour of its own: what
+ * stays is the near sample's luminance over the mean's, one number for all
+ * three channels, so the snow is lighter and darker where the grass was and
+ * never greener or pinker. And the program reads that sample
+ * {@link snowGrainBlurLevels} mip levels down, so a blade is not drawn as
+ * a streak (`three-renderer.ts` §`photographicGroundMaterial`).
  *
  * ⚠️ **It was found by taking parts out, not by reading.** The far sample was
  * the first suspect and the normal map the second; a picture with each removed
@@ -526,8 +538,10 @@ export function snowedTexel(
   faded: number,
   snow: number,
 ): LinearColour {
+  const grain = luminance(near) / luminance(mean);
+  const lit = grain * (1 - faded) + faded;
   return [0, 1, 2].map((channel) => {
-    const lying = (near[channel] as number) * (1 - faded) + (mean[channel] as number) * faded;
+    const lying = (mean[channel] as number) * lit;
     return (texel[channel] as number) * (1 - snow) + lying * snow;
   }) as unknown as LinearColour;
 }
@@ -543,9 +557,75 @@ export function snowedTexel(
  */
 export const SNOW_GRAIN_FADE_METRES: readonly [number, number] = [6, 30];
 
+/**
+ * How many mip levels down the ground's near sample is read under full snow
+ * (#4728) on the frame the number was pictured on, {@link SNOW_GRAIN_FRAME}:
+ * **3**. Under part snow it is that share of the way from the rung's own read.
+ *
+ * ⚠️ **What it fixes is a width on the screen, not a length on the ground.**
+ * A read with no bias takes the mip whose texel covers about one pixel of the
+ * drawing buffer, at any distance; 3 levels down is a texel about 8 pixels
+ * wide, a hundredth of that frame's height. On the ground that is about 3 cm
+ * only within the first 2 or 3 m of the camera, where the unbiased read is
+ * the photograph's own 3.9 mm texel, and it grows with distance as a pixel
+ * does: about 10 cm at 7.6 m. A blade of grass is a pixel or two wide there
+ * and was drawn as a long pale streak; eight pixels wide it is part of a soft
+ * patch, which is the unevenness snow keeps beside the rider.
+ *
+ * Pictured at 2, 3 and 4: at 2 the blades still read as short streaks, and at
+ * 4 the snow is close to a flat sheet. So a buffer twice as tall must be read
+ * one level further down to look the same, and {@link snowGrainBlurLevels} is
+ * what the view writes. It is the read the grass already makes, moved: no
+ * read is added, and with no snow it is moved by nothing. This project's own
+ * number, for the owner's pictures to settle.
+ *
+ * @see snowedTexel
+ */
+export const SNOW_GRAIN_BLUR_LEVELS = 3;
+
+/**
+ * The frame {@link SNOW_GRAIN_BLUR_LEVELS} was pictured on (#4728's review):
+ * a drawing buffer 800 pixels tall through the lens every frame at least as
+ * wide as it is tall has (`camera.ts` §`verticalHalfTangent`).
+ */
+export const SNOW_GRAIN_FRAME = {
+  pixelsTall: 800,
+  halfTangent: MINIMUM_HORIZONTAL_SPREAD,
+} as const;
+
+/**
+ * How many mip levels under the rung's own read the near sample is read under
+ * full snow, on a drawing buffer `pixelsTall` high whose lens has a vertical
+ * half tangent of `halfTangent`, at a rung whose own bias is `rungBias`
+ * (`quality.ts` §`QualitySettings.textureLodBias`).
+ *
+ * A mip level is chosen by how much of the photograph one pixel of the buffer
+ * covers, so the same {@link SNOW_GRAIN_BLUR_LEVELS} on a buffer twice as
+ * tall is a patch half as wide on the screen: a display with a pixel ratio of
+ * 2 showed the 2-level picture, short streaks. So the levels follow the
+ * buffer's pixels per unit of the lens's tangent, against
+ * {@link SNOW_GRAIN_FRAME}'s. And the rung's bias is taken off, because the
+ * program adds this to it: the ladder's floor reads one level down already and
+ * would have shown the 4-level picture, a near-flat sheet.
+ *
+ * Never under 0: snow is not read sharper than the grass beside it, on a
+ * buffer so small that a pixel is already wider than the patch, or with every
+ * photograph at its mean (the browser gate's evened ground, a bias of 16).
+ */
+export function snowGrainBlurLevels(
+  pixelsTall: number,
+  halfTangent: number,
+  rungBias: number,
+): number {
+  const frames =
+    pixelsTall / halfTangent / (SNOW_GRAIN_FRAME.pixelsTall / SNOW_GRAIN_FRAME.halfTangent);
+  return Math.max(0, SNOW_GRAIN_BLUR_LEVELS + Math.log2(frames) - rungBias);
+}
+
 /** {@link snowedTexel} in GLSL. */
 export const SNOWED_TEXEL_GLSL = `vec3 oylSnowedTexel( vec3 texel, vec3 near, vec3 mean, float faded, float snow ) {
-	return mix( texel, mix( near, mean, faded ), snow );
+	vec3 luma = vec3( 0.2126, 0.7152, 0.0722 );
+	return mix( texel, mean * mix( dot( near, luma ) / dot( mean, luma ), 1.0, faded ), snow );
 }`;
 
 /**

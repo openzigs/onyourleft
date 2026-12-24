@@ -504,8 +504,10 @@ function sheetUnder(mesh: TerrainMesh, here: number, foot: number, into: GroundP
 }
 
 /**
- * Row pairs one box of {@link rowBoxes} holds: **8**, `landform.ts`
- * §`BLOCK_PAIRS`' figure for the same search of the same mesh (#1688). Any
+ * Row pairs one box of {@link rowBoxes} holds: **8**, which was `landform.ts`
+ * §`BLOCK_PAIRS`' figure for the same search of the same mesh (#1688) until
+ * #4709 made that one 4. It is kept here because this search goes through the
+ * boxes in turn and does not halve them, so 4 was never measured for it. Any
  * number gives the same answer.
  */
 const BOX_PAIRS = 8;

@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { watts } from '@onyourleft/domain';
 
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer } from './port';
 import type { FootprintPlanOptions } from './footprint-buildings';
@@ -134,6 +134,9 @@ async function wrapsRidden(kind: UrbanStretchKind): Promise<number> {
     await Promise.resolve();
   });
   await settle();
+  // #4709: a realistic ride plans its town on the loading screen a slice a
+  // task, so its loop's first frame is asked for some tasks after the press.
+  await settledWhen(() => pending.length > 0, 'the ride asking for its first frame');
   await pump(4);
   const plans = inputs.find((input) => input.mappedBuildings !== undefined)?.mappedBuildings?.plans;
   expect(plans?.length).toBeGreaterThan(50);
