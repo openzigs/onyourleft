@@ -2462,8 +2462,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         until its foot meets the lower of the ground under
                         its two ends** (§`standingOnGround`'s `runs`,
                         `settlements.ts` §`BOUNDARY_RUNS`, a 0.3 m foot,
-                        `boundary-ends.test.ts`), never dropped: level on
-                        its middle, a wall's downhill end hung 0.34 m in the
+                        `boundary-ends.test.ts`), by 0.6 m at most and
+                        dropped beyond, as a building is: level on its
+                        middle, a wall's downhill end hung 0.34 m in the
                         air on a 22 % hillside. ⚠️ Lowered and not sheared
                         along the slope: a slope a piece is one more
                         optional field on `ScatterItem`, and one more shape

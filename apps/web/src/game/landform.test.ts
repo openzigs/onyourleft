@@ -1065,7 +1065,7 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
           expect(hits.length, `${each.kind} at ${String(at)}`).toBeGreaterThan(0);
           const top = Math.max(...hits.map((hit) => hit.height));
           // #4740: a wall, hedge or fence is lowered until its foot meets the
-          // lower of the ground under its two ends (`boundary-ends.test.ts`).
+          // lower of the ground under its two ends, or dropped (`boundary-ends.test.ts`).
           const stands = BOUNDARY_KINDS.has(each.kind as StructureKind)
             ? Math.min(top, lowerEnd(ground, each) + BOUNDARY_FOOT_METRES * each.scale)
             : top;

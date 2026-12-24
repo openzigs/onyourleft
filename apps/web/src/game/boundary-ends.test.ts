@@ -7,8 +7,8 @@
  * in ten its downhill end left the ground, and a piece of drystone wall on a
  * hillside was a grey object in the air beside a house. Now the frame that
  * stands it lowers it until its foot meets the lower of the ground under its
- * two ends (`landform.ts` §`standingOnGround`, `settlements.ts`
- * §`BOUNDARY_RUNS`).
+ * two ends, and drops it where that is further than its limit
+ * (`landform.ts` §`standingOnGround`, `settlements.ts` §`BOUNDARY_RUNS`).
  *
  * Every scene here is arithmetic: a road north over a 10 % hill, a 4 %
  * hairpin, and the fields the route's own hash lays beside them. No
@@ -28,6 +28,7 @@ import {
   BOUNDARY_KINDS,
   BOUNDARY_PIECE_METRES,
   BOUNDARY_RUNS,
+  BOUNDARY_SINK_METRES,
 } from './settlements';
 import { atStartLine } from './simulation';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
@@ -82,6 +83,8 @@ describe('a wall, hedge or fence stands with both its ends in the ground — #47
           }
           // On the ground under its middle, or as far under it as its lower end asks: no further.
           expect(item.y).toBeCloseTo(stands, 6);
+          // And none that would be lowered past its limit is drawn at all.
+          expect(middle - item.y).toBeLessThanOrEqual(BOUNDARY_SINK_METRES * item.scale + 1e-6);
         }
       }
       expect(pieces).toBeGreaterThan(500);
@@ -132,13 +135,14 @@ describe('a wall, hedge or fence stands with both its ends in the ground — #47
     },
   );
 
-  it('lowers a piece across a slope too steep for its foot, and by its scale', () => {
+  it('lowers a piece across a slope too steep for its foot, by its scale, and drops it past its limit', () => {
     const hill = hillRoute();
     const frame = frameAt(hill, 600);
     const mesh = frame.terrain.mesh;
     const ground = groundHeightReader(mesh);
     // Any piece of the frame, turned every way about where it stands, at two scales.
     let lowered = 0;
+    let dropped = 0;
     for (const base of frame.scatter.slice(0, 400)) {
       for (const scale of [1, 1.5]) {
         for (let turn = 0; turn < 4; turn += 1) {
@@ -156,13 +160,20 @@ describe('a wall, hedge or fence stands with both its ends in the ground — #47
           if (ends.some((under) => Number.isNaN(under))) continue;
           const foot = BOUNDARY_FOOT_METRES * scale;
           const expected = Math.min(middle, ...ends.map((under) => under + foot));
-          const [stood] = standingOnGround([piece], mesh, undefined, undefined, BOUNDARY_RUNS);
-          expect(stood?.y).toBeCloseTo(expected, 9);
+          const stood = standingOnGround([piece], mesh, undefined, undefined, BOUNDARY_RUNS);
+          // Past its limit most of it would be under the ground: it is not drawn.
+          if (middle - expected > BOUNDARY_SINK_METRES * scale) {
+            expect(stood).toHaveLength(0);
+            dropped += 1;
+            continue;
+          }
+          expect(stood[0]?.y).toBeCloseTo(expected, 9);
           if (expected < middle - 0.05) lowered += 1;
         }
       }
     }
     expect(lowered).toBeGreaterThan(50);
+    expect(dropped).toBeGreaterThan(5);
   });
 });
 
@@ -178,9 +189,13 @@ describe('which structures are kept in the ground at both ends — #4740', () =>
     for (const kind of ['building', 'shed', 'signpost', 'rock', 'tree-conifer'] as const) {
       expect(of(kind, 1)).toBeUndefined();
     }
-    // The foot at a piece's own scale: 0.3 m of a piece 4 m either side of its middle.
+    // The foot and the limit at a piece's own scale: of a piece 4 m either side of its middle.
     expect(BOUNDARY_RUNS.footPerMetre * (BOUNDARY_PIECE_METRES / 2)).toBeCloseTo(
       BOUNDARY_FOOT_METRES,
+      12,
+    );
+    expect(BOUNDARY_RUNS.sinkPerMetre * (BOUNDARY_PIECE_METRES / 2)).toBeCloseTo(
+      BOUNDARY_SINK_METRES,
       12,
     );
   });

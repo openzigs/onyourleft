@@ -2150,8 +2150,9 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * piece of drystone wall on a 22 % hillside hung 0.34 m in the air, a grey
  * object beside a house. So it is lowered until its foot meets the lower of
  * the ground under its two ends, as a building is lowered onto its lowest
- * corner, and never dropped: a gap in a wall shows more than a piece set
- * deeper into a hill. An end over no ground is no evidence either way.
+ * corner, and dropped where that is further than `sinkPerMetre` allows: across
+ * a road's bank, where all that showed of a wall lowered 1.5 m was a sliver
+ * of its coping. An end over no ground is no evidence either way.
  * ⚠️ Lowered, and not sheared along the slope, which was built first: that
  * needs a number a piece, an eighth optional field on an item, and one more
  * shape of object in every frame's scenery made the renderer's reads of an
@@ -2208,6 +2209,8 @@ export function standingOnGround<
       // An end over no ground is `NaN`, which is less than nothing.
       if (back + foot < stands) stands = back + foot;
       if (front + foot < stands) stands = front + foot;
+      // Lowered further than this, most of it would be under the ground.
+      if (y - stands > runs.sinkPerMetre * half) continue;
     }
     kept.push(stands === item.y ? item : { ...item, y: stands });
   }
@@ -2366,12 +2369,14 @@ export interface GroundedFootprint {
  * half its length along the way it faces, either side of its point, or
  * `undefined` for an item that is no such piece; and `footPerMetre` is how
  * far above the ground under an end its point may stand and its foot still
- * be in that ground, for every metre of that half.
+ * be in that ground, and `sinkPerMetre` how far it may be lowered before it
+ * is dropped instead, each for every metre of that half.
  * @see standingOnGround
  */
 export interface GroundedRuns<T> {
   readonly halfOf: (item: T) => number | undefined;
   readonly footPerMetre: number;
+  readonly sinkPerMetre: number;
 }
 
 /**

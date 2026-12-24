@@ -631,10 +631,21 @@ export function groundedFootprintOf(item: ScatterItem): GroundedFootprint | unde
 export const BOUNDARY_FOOT_METRES = 0.3;
 
 /**
+ * How far a wall, hedge or fence is lowered to keep its downhill end in the
+ * ground, in metres at scale 1, before it is dropped instead: **0.6** —
+ * #4740, a building's own limit (`buildings.ts` §`FOUNDATION_METRES`, #2761).
+ * With {@link BOUNDARY_FOOT_METRES} that is ground falling 0.9 m from a
+ * piece's middle to its end, 22.5 %: steeper, and more than half of a 1.1 m
+ * wall would be under the ground at its uphill end.
+ */
+export const BOUNDARY_SINK_METRES = 0.6;
+
+/**
  * The structures whose two ends are kept in the ground — #4740, for
  * `landform.ts` §`standingOnGround`: a wall, hedge or fence
  * ({@link BOUNDARY_KINDS}) is one {@link BOUNDARY_PIECE_METRES} piece along
- * the way it faces, at its scale, and its foot is at that scale too. Nothing
+ * the way it faces, at its scale, and its foot and its limit are at that
+ * scale too. Nothing
  * else: every other structure stands on the ground under its middle, or as
  * its outline says ({@link groundedFootprintOf}).
  */
@@ -644,6 +655,7 @@ export const BOUNDARY_RUNS: GroundedRuns<ScatterItem> = {
       ? (BOUNDARY_PIECE_METRES / 2) * item.scale
       : undefined,
   footPerMetre: BOUNDARY_FOOT_METRES / (BOUNDARY_PIECE_METRES / 2),
+  sinkPerMetre: BOUNDARY_SINK_METRES / (BOUNDARY_PIECE_METRES / 2),
 };
 
 /**
