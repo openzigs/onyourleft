@@ -20,7 +20,8 @@ import { REALISTIC_SURFACES } from './realistic-assets';
 import { hillRoute, northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { corridorOrigin, MARKING_COLOUR, roadCorridor } from './terrain';
-import { photographicGroundMaterial } from './three-renderer';
+import { FAR_AIR_GLSL } from './far-air';
+import { breathesTheFarAir, photographicGroundMaterial } from './three-renderer';
 import {
   groundColourIn,
   roofSnowIn,
@@ -373,5 +374,15 @@ describe('the road’s edge line against a snowy verge — #1692', () => {
     }
     // 50° N at sea level: a winter there lays no snow, and the verge stays earth.
     expect(vergeSlushIn(worldStyle(northRoute(1_000, () => 0, { latitude: 50 })), 1)).toBe(0);
+  });
+});
+
+describe('the air over the photographic ground — #4643', () => {
+  it('is the land’s, so the last of it is no paler than the hills behind it', () => {
+    const { shader, material } = compiledGround(ALL_SURFACES);
+    expect(breathesTheFarAir(material)).toBe(true);
+    expect(shader.uniforms).toHaveProperty('oylFarAirEase');
+    expect(shader.fragmentShader).toContain(FAR_AIR_GLSL);
+    material.dispose();
   });
 });

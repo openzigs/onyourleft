@@ -8,8 +8,11 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { farAirShare } from './far-air';
 import {
+  HILLS_FOOT_DEGREES,
   HILLS_LAND_LATTICE_METRES,
+  HILLS_MIST_GLSL,
   HILLS_PICTURE_HEIGHT,
   HILLS_PICTURE_WIDTH,
   HILLS_RIDGES,
@@ -17,16 +20,18 @@ import {
   HILLS_UNMAPPED,
   hillColours,
   hillsFragmentGlsl,
+  hillsHaze,
   hillsLand,
   hillsPicture,
   hillsPictureBytes,
   ridgeCrest,
   type HillColour,
 } from './far-hills';
-import { HORIZON_SEGMENTS } from './landform';
+import { HORIZON_SEGMENTS, TERRAIN_COLUMN_OFFSETS } from './landform';
 import { NO_LAND_CLASS, type LandClass, type LandClassMask } from './land-class';
-import { REALISTIC_SKYLINE_DEGREES } from './realistic-light';
+import { REALISTIC_HORIZON_HAZE_SHARE, REALISTIC_SKYLINE_DEGREES } from './realistic-light';
 import { REALISTIC_FAR_HILLS_BYTES } from './realistic-budget';
+import { weathersRidden } from './testing/weathers';
 
 const RED = 0;
 const GREEN = 1;
@@ -40,7 +45,10 @@ function texel(column: number, row: number, channel: number): number {
 }
 
 const rowAt = (degrees: number): number =>
-  Math.floor((degrees / HILLS_TOP_DEGREES) * HILLS_PICTURE_HEIGHT);
+  Math.floor(
+    ((degrees + HILLS_FOOT_DEGREES) / (HILLS_TOP_DEGREES + HILLS_FOOT_DEGREES)) *
+      HILLS_PICTURE_HEIGHT,
+  );
 
 /** A mask that answers by where it is asked, and counts the asking. */
 function landOf(classAt: (x: number, z: number) => LandClass): LandClassMask & { asked: number } {
@@ -257,5 +265,50 @@ describe('how the far hills are drawn — #4643', () => {
     // it, plus one: so it is 1 there, whatever the picture holds.
     expect(glsl.match(/diffuseColor\.a =/g)).toHaveLength(1);
     expect(glsl).toMatch(/clamp\( \( oylTrees - oylOver \) \/ max\( .*\) \+ 1\.0, 0\.0, 1\.0 \)/);
+  });
+});
+
+describe('the haze over the far hills — #4643', () => {
+  it('is at their foot what the last of the ground has, so no strip lies between the two', () => {
+    const last = TERRAIN_COLUMN_OFFSETS.at(-1) as number;
+    for (const { name, density } of weathersRidden()) {
+      for (const valley of [1, 1.25]) {
+        const { near } = hillsHaze(density, valley, REALISTIC_HORIZON_HAZE_SHARE);
+        expect(near, name).toBeCloseTo(farAirShare(density, last, valley), 12);
+      }
+    }
+  });
+
+  it('climbs from the nearest ridge to the far one in every weather, and never hides the nearest', () => {
+    for (const { name, density } of weathersRidden()) {
+      const { near, far } = hillsHaze(density, 1, REALISTIC_HORIZON_HAZE_SHARE);
+      expect(far, name).toBeGreaterThan(near + 0.02);
+      expect(far, name).toBeGreaterThanOrEqual(REALISTIC_HORIZON_HAZE_SHARE);
+      expect(far, name).toBeLessThan(1);
+    }
+  });
+
+  it('is laid on at one place more, on the screen’s own scale as the ground’s fog is, and never over open water', () => {
+    const glsl = hillsFragmentGlsl(1_600);
+    expect(glsl).toContain(
+      'oylHillMist = oylHillHaze.x * ( 1.0 - oylPicture.b ) * ( 1.0 - vOylHillLand.z );',
+    );
+    expect(HILLS_MIST_GLSL).toContain('oylHillMist );');
+  });
+
+  it('has land in the picture under the eye’s level, where a brow lets the rider see it', () => {
+    const { data, width, height } = hillsPicture();
+    const rows = Math.floor(
+      (HILLS_FOOT_DEGREES / (HILLS_TOP_DEGREES + HILLS_FOOT_DEGREES)) * height,
+    );
+    const tones = new Set<number>();
+    for (let at = 0; at < rows * width * 4; at += 4) tones.add(data[at] as number);
+    expect(rows).toBeGreaterThan(10);
+    expect(tones.size).toBeGreaterThan(50);
+    // And all of it the nearest ridge's: a little over nought at the foot of it.
+    let deepest = 0;
+    for (let at = 2; at < rows * width * 4; at += 4)
+      deepest = Math.max(deepest, data[at] as number);
+    expect(deepest).toBeLessThan(0.17 * 255);
   });
 });

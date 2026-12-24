@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { FAR_AIR_GLSL, farAirEase } from './far-air';
 import { FOOTPRINT_VERTEX_FLOATS, footprintPlans } from './footprint-buildings';
 import { glslFunction } from './glsl-testing';
 import { landClassMask } from './land-class';
@@ -14,6 +15,8 @@ import { mappedBuildingsOf, type MappedBuildings } from './mapped-buildings';
 import { REALISTIC_SKYLINE_TRIANGLES, REALISTIC_TRIANGLES } from './realistic-budget';
 import {
   SKYLINE_COVER_GLSL,
+  SKYLINE_FACTS_A_FRAME,
+  SKYLINE_FADE_SHARE,
   SKYLINE_FURTHEST_METRES,
   SKYLINE_HANDOVER_METRES,
   SKYLINE_LEAVES_METRES,
@@ -24,11 +27,14 @@ import {
   SkylineShapes,
   skylineCover,
   skylineLimits,
+  skylineReady,
   skylineTallness,
   skylineTriangles,
 } from './skyline';
+import { buildingsAlwaysPlanned } from './open-world/tile-buildings';
 import { drawnRoadPosition } from './terrain';
 import { skylineFixture } from './testing/urban-fixtures';
+import { weathersRidden } from './testing/weathers';
 
 const city = skylineFixture();
 const { plans } = footprintPlans(
@@ -41,6 +47,7 @@ const buildings = mappedBuildingsOf(plans);
 const at = (along: number): { readonly x: number; readonly z: number } =>
   drawnRoadPosition(city.profile, city.origin, along);
 
+type Plan = (typeof plans)[number];
 const NONE: ReadonlySet<number> = new Set();
 const paint = (): readonly [number, number, number] => [1, 1, 1];
 
@@ -82,14 +89,16 @@ function drawn(shapes: SkylineShapes, eye: { readonly x: number; readonly z: num
       continue;
     }
     const away = Math.hypot(x - eye.x, z - eye.z);
+    const whole = tallness < 0;
+    const since = shapes.ridden - (shapes.seed[vertex * 2 + 1] as number);
     found.push({
       x,
       z,
       ground,
-      whole: tallness < 0,
+      whole,
       top: y,
       vertices: 1,
-      cover: skylineCover(away, Math.abs(tallness), shapes.reach, shapes.furthest, tallness < 0),
+      cover: skylineCover(away, Math.abs(tallness), shapes.reach, shapes.furthest, whole, since),
     });
   }
   return found;
@@ -150,11 +159,15 @@ describe('what stands in the distance — #4643', () => {
       reach: SKYLINE_REACH_METRES,
       furthest: SKYLINE_FURTHEST_METRES,
     });
-    const free = { ...buildings, plannedReach: 850 };
-    const eye = at(900);
-    const seen = drawn(chosen(900, free), eye).filter(({ cover }) => cover > 0);
+    const plannedReach = buildingsAlwaysPlanned('full');
+    const free = { ...buildings, plannedReach };
+    // Beside the town: it is drawn there, and from the country it is not (#4643's follow-up).
+    expect(drawn(chosen(300, free), at(300)).filter(({ cover }) => cover > 0)).toHaveLength(1);
+    const eye = at(1_250);
+    const seen = drawn(chosen(1_250, free), eye).filter(({ cover }) => cover > 0);
     expect(seen.length).toBeGreaterThan(0);
-    for (const { x, z } of seen) expect(Math.hypot(x - eye.x, z - eye.z)).toBeLessThan(850);
+    for (const { x, z } of seen)
+      expect(Math.hypot(x - eye.x, z - eye.z)).toBeLessThan(plannedReach);
   });
 
   it('sees a tower before the houses round it', () => {
@@ -372,13 +385,87 @@ describe('nothing in the distance pops — #4643', () => {
       for (const tallness of [1, 1.7, 2.5]) {
         for (const reach of [400, 1_300]) {
           for (const whole of [true, false]) {
-            expect(shader(away, tallness, reach, 1_800, whole ? 1 : 0)).toBeCloseTo(
-              skylineCover(away, tallness, reach, 1_800, whole),
-              6,
-            );
+            for (const since of [0, 9, 28, 1e3]) {
+              expect(shader(away, tallness, reach, 1_800, whole ? 1 : 0, since)).toBeCloseTo(
+                skylineCover(away, tallness, reach, 1_800, whole, since),
+                6,
+              );
+            }
           }
         }
       }
     }
+  });
+});
+
+describe('what the air leaves of a building — #4643', () => {
+  it('never falls as the rider comes nearer, in every weather, across both of its forms', () => {
+    // The belt's own building and the shape over it breathe one air
+    // (`skyline-belt.test.ts` holds that their materials do), so what is left
+    // of the walls' colour is this, whatever share of each is drawn. From
+    // where a house has faded in to the rider's own street.
+    const from = SKYLINE_REACH_METRES * (1 - SKYLINE_FADE_SHARE);
+    for (const { name, density } of weathersRidden()) {
+      const ease = farAirEase(density);
+      const deep = glslFunction(FAR_AIR_GLSL, 'oylFarAir');
+      let before = 0;
+      for (let away = from; away > 20; away -= 5) {
+        const left = Math.exp(-((density * (deep(away, ease) as number)) ** 2));
+        const shape = skylineCover(away, 1, SKYLINE_REACH_METRES, SKYLINE_FURTHEST_METRES, true);
+        // Within the belt's reach the building itself stands under the shape.
+        const drawn = away < SKYLINE_HANDOVER_METRES[1] ? 1 : shape;
+        const contrast = left * drawn;
+        expect(contrast, `${name} at ${String(away)} m`).toBeGreaterThanOrEqual(before);
+        before = contrast;
+      }
+    }
+  });
+});
+
+describe('what choosing the skyline costs a frame — #4643', () => {
+  it('reads a city of thousands over a few frames, and a free ride’s plan in the one it comes in', () => {
+    const thousands = {
+      ...buildings,
+      plans: Array.from(
+        { length: 4 * SKYLINE_FACTS_A_FRAME },
+        (_, at) => plans[at % plans.length] as Plan,
+      ),
+    };
+    expect([1, 2, 3, 4].map(() => skylineReady(thousands))).toEqual([false, false, false, true]);
+    expect(skylineReady({ ...buildings })).toBe(true);
+  });
+
+  it('looks at each building of the town a few times, and at none for the sake of another', () => {
+    // A third of them parts on a `min_height`: for each of those the first
+    // form of this looked at every other building for the ground under it.
+    const reads = (count: number): number => {
+      let read = 0;
+      const town = Array.from({ length: count }, (_, index) => {
+        const plan = plans[index % plans.length] as (typeof plans)[number];
+        const { centroid, triangles, ...rest } = plan;
+        const part = index % 3 === 0;
+        return Object.defineProperty(
+          {
+            ...rest,
+            base: part ? plan.base + 20 : plan.base,
+            triangles: part ? { ...triangles, plinth: new Float32Array(0) } : triangles,
+          },
+          'centroid',
+          {
+            enumerable: true,
+            get: () => {
+              read += 1;
+              return centroid;
+            },
+          },
+        ) as unknown as (typeof plans)[number];
+      });
+      const set = mappedBuildingsOf(town);
+      read = 0;
+      chosen(300, set);
+      return read;
+    };
+    // What is written is bounded by its triangles, so only the looking grows.
+    expect(reads(6_000) - reads(3_000)).toBeLessThan(6 * 3_000);
   });
 });

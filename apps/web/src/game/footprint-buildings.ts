@@ -898,6 +898,12 @@ export interface FootprintPlan {
   readonly footprint: Ring;
   /** Metres, local: the plinth's foot — or, for a part on a `min_height`, its base. */
   readonly base: number;
+  /**
+   * Metres, local: the ground it stands on or over — {@link base}, but for a
+   * part on a `min_height`, whose base is in the air: the lowest drawn ground
+   * under it. #4643 counts a building's height from it (`skyline.ts`).
+   */
+  readonly ground: number;
   readonly storeys: number;
   /** Metres, local: where the walls end and the roof starts. #1657's ground blob is cast from it. */
   readonly eaves: number;
@@ -6881,6 +6887,8 @@ interface Measured {
   /** #1790: how tall a storey of its windows is ({@link storeyMetresOf}). */
   readonly storey: number;
   readonly base: number;
+  /** #4643: {@link FootprintPlan.ground}. */
+  readonly ground: number;
   readonly floor: number;
   readonly eaves: number;
   /** #2902: the seed its own choices are drawn from, which may not be the ground's. */
@@ -7143,6 +7151,7 @@ function measureFootprint(
     wallHeight,
     storey,
     base,
+    ground: part ? lowest : base,
     floor,
     eaves: floor + wallHeight,
     draws,
@@ -7481,7 +7490,8 @@ function canopyPlanOf(
   seed: number,
   driveways: RingGrid,
 ): FootprintPlan {
-  const { building, centroid, drawn, road, segments, urbanClass, lowest, floor, base } = measured;
+  const { building, centroid, drawn, road, segments, urbanClass, lowest, floor, base, ground } =
+    measured;
   const share = (stream: number): number =>
     footprintShare(measured.draws, centroid.x, centroid.z, stream);
   const beside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
@@ -7668,6 +7678,7 @@ function canopyPlanOf(
     centroid,
     footprint: Float32Array.from(drawn),
     base,
+    ground,
     storeys: 1,
     eaves: top,
     roof: 'flat',
@@ -7850,7 +7861,7 @@ function planFootprint(
   }
   const { building, centroid, drawn, road, segments, urbanClass, lowest, area, part, use } =
     measured;
-  const { base, floor, family, inferred } = measured;
+  const { base, ground, floor, family, inferred } = measured;
   // #1791: a mapped garage or shed stands on a home's land and is no home — no window, no
   // house feature; a civic block is no house and no shop.
   const outbuilding = family === 'garage' || family === 'shed';
@@ -8968,6 +8979,7 @@ function planFootprint(
     centroid,
     footprint: Float32Array.from(drawn),
     base,
+    ground,
     storeys,
     eaves,
     roof,

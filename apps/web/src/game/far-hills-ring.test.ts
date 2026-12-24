@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { hillColours } from './far-hills';
+import { HILLS_MIST_GLSL, hillColours, hillsHaze } from './far-hills';
 import { landClassMask } from './land-class';
 import { HORIZON_SEGMENTS, horizonRelief } from './landform';
 import { mixedTownFixture } from './footprint-fixtures-testing';
@@ -33,6 +33,8 @@ const light: FarHillsLook = {
   eye: 14,
   treeLine: 700,
   sun: { x: 0.3, z: -0.4 },
+  fog: 0.003,
+  valley: 1,
 };
 
 /** A mesh, and its one material, as much of them as is read here: the seam admits one importer of three. */
@@ -121,6 +123,29 @@ describe('the ring drawn as land — #4643', () => {
         expect(land.getW(vertex)).toBe(position.getY(segment * 3 + 2));
         expect(round.getX(vertex)).toBeCloseTo(segment / HORIZON_SEGMENTS, 6);
       }
+    }
+  });
+
+  it('hands the frame’s fog to the shader, as the haze of its nearest and its far ridge', () => {
+    const haze = (fog: number): { x: number; y: number } => {
+      const ring = drawn({ ...light, fog });
+      const shader = {
+        uniforms: {} as Record<string, { value: { x: number; y: number } }>,
+        vertexShader: '#include <common>\n#include <begin_vertex>',
+        fragmentShader:
+          '#include <common>\n#include <color_fragment>\n#include <colorspace_fragment>',
+      };
+      const compile = materialOf(ring.mesh) as unknown as {
+        onBeforeCompile: (shader: unknown, renderer: unknown) => void;
+      };
+      compile.onBeforeCompile(shader, undefined);
+      expect(shader.fragmentShader).toContain(HILLS_MIST_GLSL);
+      return shader.uniforms['oylHillHaze']?.value ?? { x: Number.NaN, y: Number.NaN };
+    };
+    for (const fog of [0.003, 0.008]) {
+      const { near, far } = hillsHaze(fog, light.valley, 0.8);
+      expect(haze(fog).x).toBeCloseTo(near, 9);
+      expect(haze(fog).y).toBeCloseTo(far, 9);
     }
   });
 });

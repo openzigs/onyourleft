@@ -31,11 +31,13 @@
  * ## 3. How it is drawn ({@link hillsFragmentGlsl})
  *
  * Two texture reads a pixel, over the pixels the ring already covered, in the
- * ring's one draw call. The foot of the hills is the fog's colour in its own
- * direction, exactly as it was (#544, #622), so where the ground ends there is
- * still no seam; the far ridge carries the haze it always did.
+ * ring's one draw call. The foot of the hills carries the haze the last of the
+ * ground carries (`far-air.ts`, {@link hillsHaze}), so where the ground ends
+ * the land runs on; the far ridge carries the haze it always did. Open water
+ * is the fog's colour in its own direction, as it was (#544, #622).
  */
 
+import { farAirShare } from './far-air';
 import type { LandClassMask } from './land-class';
 import { fmix32, slotHash, uniformFrom } from './seeded';
 
@@ -45,7 +47,7 @@ import { fmix32, slotHash, uniformFrom } from './seeded';
 
 /**
  * The picture's size in texels: **2 048 × 128**, for half the way round and
- * {@link HILLS_TOP_DEGREES} up, so a texel is under a tenth of a degree both
+ * from {@link HILLS_FOOT_DEGREES} under the eye to {@link HILLS_TOP_DEGREES} over it, so a texel is about a tenth of a degree both
  * ways. It is drawn twice round ({@link HILLS_REPEATS}): no lens this game
  * draws with sees the two halves at once (`camera.ts` §`WORST_CASE_ASPECT`'s
  * is 153° across).
@@ -56,6 +58,16 @@ export const HILLS_REPEATS = 2;
 
 /** How far above the eye the picture reaches, in degrees: past the highest crest there is. */
 export const HILLS_TOP_DEGREES = 12;
+
+/**
+ * And how far below it: **2**. Where the ground beside the road ends at a brow
+ * the land past it is seen under the eye's level, and it is country too; under
+ * this it is plain ground ({@link hillsFragmentGlsl}).
+ */
+export const HILLS_FOOT_DEGREES = 2;
+
+/** What the picture's height stands for, in degrees. */
+const HILLS_SPAN_DEGREES = HILLS_TOP_DEGREES + HILLS_FOOT_DEGREES;
 
 /**
  * What the picture holds on the GPU: four bytes a texel, and a third more for
@@ -377,7 +389,7 @@ export function hillsPicture(): HillsPicture {
   const data = new Uint8Array(HILLS_PICTURE_WIDTH * HILLS_PICTURE_HEIGHT * 4);
   const ridges = HILLS_RIDGES.map((_, ridge) => ridgeLand(ridge));
   for (let row = 0; row < HILLS_PICTURE_HEIGHT; row += 1) {
-    const degrees = ((row + 0.5) / HILLS_PICTURE_HEIGHT) * HILLS_TOP_DEGREES;
+    const degrees = ((row + 0.5) / HILLS_PICTURE_HEIGHT) * HILLS_SPAN_DEGREES - HILLS_FOOT_DEGREES;
     // Only the ridges any of this row shows: a row is far under or over the rest.
     for (let at = ridges.length - 1; at >= 0; at -= 1) {
       const ridge = ridges[at] as RidgeLand;
@@ -609,12 +621,33 @@ export function hillColours(
  * ========================================================================== */
 
 /**
- * How much of the fog's colour the nearest ridge carries, against the far
- * one's `realistic-light.ts` §`REALISTIC_HORIZON_HAZE_SHARE`: **0.28**. The
- * ridges between are between, which is what makes them read as one behind
- * another. *This repository's own choice, by eye.*
+ * How far off the nearest ridge counts as for the air, in metres: **420**,
+ * where level ground ends (`landform.ts` §`TERRAIN_COLUMN_OFFSETS`' last). The
+ * foot of the hills is as deep in the air as the last of the ground in front
+ * of it, so the land runs on from one to the other with no strip between.
  */
-export const NEAR_RIDGE_HAZE_SHARE = 0.28;
+export const NEAR_RIDGE_METRES = 420;
+
+/**
+ * How much of what the air has left of the nearest ridge it takes by the far
+ * one, at the least: **0.35**, so that in thick air too each ridge stands
+ * behind the one before it.
+ */
+export const FAR_RIDGE_MORE_SHARE = 0.35;
+
+/**
+ * How much of the fog's colour the nearest ridge and the far one carry under a
+ * frame's fog `density`, `valley` times as thick where the eye is: the land's
+ * own air (`far-air.ts`), and `far` where that is clearer. `far` is `realistic-light.ts` §`REALISTIC_HORIZON_HAZE_SHARE`.
+ */
+export function hillsHaze(
+  density: number,
+  valley: number,
+  far: number,
+): { readonly near: number; readonly far: number } {
+  const near = farAirShare(density, NEAR_RIDGE_METRES, valley);
+  return { near, far: Math.max(far, near + FAR_RIDGE_MORE_SHARE * (1 - near)) };
+}
 
 /** How far over the ring's own crest a stand of trees may reach, in degrees. Never under it (#544). */
 export const HILLS_TREE_LINE_DEGREES = 0.35;
@@ -628,16 +661,6 @@ export const HILLS_TREE_LINE_DEGREES = 0.35;
  */
 export const CREST_HAZE_SHARE = 0.5;
 export const CREST_HAZE_DEGREES = 3;
-
-/**
- * Where the mist at the hills' foot starts to clear, in degrees under the eye,
- * and in how many it thins to a third: **0.45**, about where level ground
- * ends (`landform.ts` §`TERRAIN_COLUMN_OFFSETS`' last from the camera's
- * height), and **0.42**. Under that the hills are the fog's colour, so the
- * end of the ground meets what it has faded to.
- */
-export const HILLS_MIST_FROM_DEGREES = 0.45;
-export const HILLS_MIST_DEGREES = 0.42;
 
 /** How much lighter a slope that faces the sun is than one that lies level, at the most. */
 export const HILLS_SUN_RELIEF = 1.1;
@@ -684,17 +707,18 @@ uniform vec3 oylHillRock;
 uniform vec2 oylHillSun;
 uniform float oylHillEye;
 uniform float oylHillTreeLine;
-uniform float oylHillHaze;
+uniform vec2 oylHillHaze;
 varying vec3 vOylHillFoot;
 varying vec4 vOylHillLand;
 varying vec4 vOylHillAt;
+float oylHillMist = 0.0;
 `;
 
 /**
  * The fragment shader's part: what the land is, how the sun lies on it, how
  * far the air has taken it, and where it ends against the sky. `oylHillSun` is
  * the sun's direction over the ground, as long as it is strong; `oylHillHaze`
- * the far ridge's share of the fog's colour.
+ * the nearest and the far ridge's shares of the fog's colour ({@link hillsHaze}).
  *
  * ⚠️ **At or under the ring's crest it is always solid**: only trees OVER the
  * crest are cut out, so nothing of the photograph's own skyline is let
@@ -703,22 +727,36 @@ varying vec4 vOylHillAt;
 export const hillsFragmentGlsl = (radius: number): string => /* glsl */ `
 	{
 		float oylUp = ( vOylHillAt.y - oylHillEye ) / ${glsl(radius * TANGENT_A_DEGREE)};
-		vec4 oylPicture = texture2D( oylHillPicture, vec2( vOylHillAt.x * ${glsl(HILLS_REPEATS)}, oylUp / ${glsl(HILLS_TOP_DEGREES)} ) );
+		vec4 oylPicture = texture2D( oylHillPicture, vec2( vOylHillAt.x * ${glsl(HILLS_REPEATS)}, ( oylUp + ${glsl(HILLS_FOOT_DEGREES)} ) / ${glsl(HILLS_SPAN_DEGREES)} ) );
+		float oylDrawn = smoothstep( ${glsl(-HILLS_FOOT_DEGREES)}, ${glsl(-HILLS_FOOT_DEGREES / 2)}, oylUp );
 		float oylTone = 2.0 * oylPicture.r - 1.0;
-		vec3 oylLand = mix( oylHillGround, oylTone > 0.0 ? oylHillPale : oylHillDeep, abs( oylTone ) * ( 0.25 + 0.75 * vOylHillLand.y ) );
-		float oylWood = smoothstep( -0.09, 0.09, oylPicture.g + vOylHillLand.x - 1.0 );
+		vec3 oylLand = mix( oylHillGround, oylTone > 0.0 ? oylHillPale : oylHillDeep, oylDrawn * abs( oylTone ) * ( 0.25 + 0.75 * vOylHillLand.y ) );
+		float oylWood = oylDrawn * smoothstep( -0.09, 0.09, oylPicture.g + vOylHillLand.x - 1.0 );
 		oylLand = mix( oylLand, oylHillWood, oylWood );
 		oylLand = mix( oylLand, oylHillRock, smoothstep( -40.0, 40.0, vOylHillAt.y - oylHillTreeLine ) );
 		vec2 oylFrom = vOylHillAt.zw;
 		float oylLie = ( 2.0 * oylPicture.a - 1.0 ) * dot( vec2( - oylFrom.y, oylFrom.x ), oylHillSun );
 		oylLand *= max( 1.0 + ${glsl(HILLS_SUN_RELIEF)} * oylLie - ${glsl(HILLS_SUN_RELIEF / 4)} * dot( oylFrom, oylHillSun ), 0.35 );
 		float oylOver = ( vOylHillAt.y - vOylHillLand.w ) / ${glsl(radius * TANGENT_A_DEGREE)};
-		float oylHaze = mix( ${glsl(NEAR_RIDGE_HAZE_SHARE)}, oylHillHaze, oylPicture.b );
+		float oylHaze = mix( oylHillHaze.x, oylHillHaze.y, oylPicture.b );
 		oylHaze = mix( oylHaze, 1.0, ${glsl(CREST_HAZE_SHARE)} * oylPicture.b * smoothstep( ${glsl(-CREST_HAZE_DEGREES)}, 0.0, oylOver ) );
-		oylHaze = mix( 1.0, oylHaze, ( 1.0 - exp( - max( oylUp + ${glsl(HILLS_MIST_FROM_DEGREES)}, 0.0 ) / ${glsl(HILLS_MIST_DEGREES)} ) ) * ( 1.0 - vOylHillLand.z ) );
-		diffuseColor.rgb = mix( oylLand, vOylHillFoot, oylHaze );
-		float oylStand = texture2D( oylHillPicture, vec2( vOylHillAt.x * ${glsl(HILLS_REPEATS)}, ( vOylHillLand.w - oylHillEye ) / ${glsl(radius * TANGENT_A_DEGREE * HILLS_TOP_DEGREES)} ) ).g;
+		oylHaze = mix( oylHaze, 1.0, vOylHillLand.z );
+		oylHillMist = oylHillHaze.x * ( 1.0 - oylPicture.b ) * ( 1.0 - vOylHillLand.z );
+		diffuseColor.rgb = mix( oylLand, vOylHillFoot, 1.0 - ( 1.0 - oylHaze ) / ( 1.0 - oylHillMist ) );
+		float oylStand = texture2D( oylHillPicture, vec2( vOylHillAt.x * ${glsl(HILLS_REPEATS)}, ( ( vOylHillLand.w - oylHillEye ) / ${glsl(radius * TANGENT_A_DEGREE)} + ${glsl(HILLS_FOOT_DEGREES)} ) / ${glsl(HILLS_SPAN_DEGREES)} ) ).g;
 		float oylTrees = ${glsl(HILLS_TREE_LINE_DEGREES)} * smoothstep( -0.1, 0.5, oylStand + vOylHillLand.x - 1.0 ) * ( 1.0 - vOylHillLand.z );
 		diffuseColor.a = clamp( ( oylTrees - oylOver ) / max( fwidth( oylOver ), 1e-4 ) + 1.0, 0.0, 1.0 );
 	}
+`;
+
+/**
+ * The part of the haze that is laid on once the picture is on the screen's own
+ * scale, after `colorspace_fragment`. The ground's fog is, and is a little
+ * paler for it than the same colour put through the tone mapping, as the sky
+ * is and #544's crest with it. So the nearest ridge takes its haze as the
+ * ground in front of it does, the far one as the sky behind it, and those
+ * between take some of each.
+ */
+export const HILLS_MIST_GLSL = /* glsl */ `
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, linearToOutputTexel( vec4( vOylHillFoot, 1.0 ) ).rgb, oylHillMist );
 `;

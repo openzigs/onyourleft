@@ -53,6 +53,7 @@ import { FRESNEL_CONTROL, FRESNEL_REFERENCE, WATER_BAND_ROWS } from './realistic
 import { MINIMUM_TINT_CONTRAST_RATIO } from '../src/game/terrain';
 import { type InstanceTint, NO_TINT, tintedLinear } from '../src/game/instance-tint';
 import { GROUND_BLOB_DARKNESS, GROUND_BLOB_TRIANGLES } from '../src/game/ground-blob';
+import { farAirEase } from '../src/game/far-air';
 import { NEAR_TREE_FADE_METRES } from '../src/game/near-tree-fade';
 import { REALISTIC_VALLEY_HAZE } from '../src/game/realistic-light';
 import {
@@ -6583,6 +6584,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // The valley: the floor under a fog REALISTIC_VALLEY_HAZE times as dense,
     // predicted from the same pixel with the haze off, from both sides.
     expect(air.valleyFactor).toBeCloseTo(REALISTIC_VALLEY_HAZE, 6);
+    // #4643: and the ground and the town are eased by this frame's own fog.
+    expect(air.farAirEase).toBeCloseTo(farAirEase(air.density), 6);
     for (let channel = 0; channel < 3; channel += 1) {
       const want = air.valleyPredicted[channel] ?? 0;
       const moved = want - (air.valleyOff[channel] ?? 0);

@@ -698,22 +698,25 @@ import {
 } from './parked-cars';
 import type { MovingCar } from './moving-car-frame';
 import { MOVING_CARS_MAX } from './moving-cars';
+import { FAR_AIR_GLSL, farAirEase } from './far-air';
 import {
   HILLS_FRAGMENT_PARS_GLSL,
+  HILLS_MIST_GLSL,
   HILLS_VERTEX_PARS_GLSL,
   hillColours,
   hillsFragmentGlsl,
+  hillsHaze,
   hillsPicture,
   hillsVertexGlsl,
   type HillColours,
 } from './far-hills';
 import {
   SKYLINE_FRAGMENT_PARS_GLSL,
-  SKYLINE_HAZE_GLSL,
   SKYLINE_VERTEX_GLSL,
   SKYLINE_VERTEX_PARS_GLSL,
   SkylineShapes,
   skylineFragmentGlsl,
+  skylineReady,
 } from './skyline';
 import {
   FIELD_ANIMALS_MAX,
@@ -920,6 +923,7 @@ import {
   REALISTIC_HORIZON_HAZE_SHARE,
   REALISTIC_VALLEY_DEPTH_METRES,
   REALISTIC_VALLEY_HAZE,
+  valleyHazeFactor,
   reflectedSkyColour,
   skyBandRadiance,
   skyHorizonTable,
@@ -7068,6 +7072,9 @@ export interface FarHillsLook {
   readonly treeLine: number;
   /** The sun's direction over the ground, as long as it is strong: nothing under cloud. */
   readonly sun: { readonly x: number; readonly z: number };
+  /** The frame's fog density, and how many times as thick it is at the eye's height. @see hillsHaze */
+  readonly fog: number;
+  readonly valley: number;
 }
 
 /**
@@ -7099,7 +7106,7 @@ class FarHills {
     oylHillSun: { value: new Vector2() },
     oylHillEye: { value: 0 },
     oylHillTreeLine: { value: 0 },
-    oylHillHaze: { value: REALISTIC_HORIZON_HAZE_SHARE },
+    oylHillHaze: { value: new Vector2() },
   };
 
   constructor(geometry: BufferGeometry) {
@@ -7145,19 +7152,19 @@ class FarHills {
         'vertex',
         spliced,
       );
-      shader.fragmentShader = replacedOrThrown(
-        replacedOrThrown(
+      for (const [line, by] of [
+        ['#include <common>', `#include <common>\n${HILLS_FRAGMENT_PARS_GLSL}`],
+        ['#include <color_fragment>', hillsFragmentGlsl(HORIZON_RADIUS_METRES)],
+        ['#include <colorspace_fragment>', `#include <colorspace_fragment>\n${HILLS_MIST_GLSL}`],
+      ] as const) {
+        shader.fragmentShader = replacedOrThrown(
           shader.fragmentShader,
-          '#include <common>',
-          `#include <common>\n${HILLS_FRAGMENT_PARS_GLSL}`,
+          line,
+          by,
           'fragment',
           spliced,
-        ),
-        '#include <color_fragment>',
-        hillsFragmentGlsl(HORIZON_RADIUS_METRES),
-        'fragment',
-        spliced,
-      );
+        );
+      }
     };
     this.material.customProgramCacheKey = () => 'oyl-far-hills';
   }
@@ -7174,7 +7181,8 @@ class FarHills {
     uniforms.oylHillSun.value.set(light.sun.x, light.sun.z);
     uniforms.oylHillEye.value = light.eye;
     uniforms.oylHillTreeLine.value = light.treeLine;
-    uniforms.oylHillHaze.value = haze;
+    const { near, far } = hillsHaze(light.fog, light.valley, haze);
+    uniforms.oylHillHaze.value.set(near, far);
   }
 
   /**
@@ -11855,6 +11863,8 @@ const ATMOSPHERE = {
   oylValleyMiddle: { value: 0 },
   oylValleyHaze: { value: 1 },
   oylValleyDepth: { value: REALISTIC_VALLEY_DEPTH_METRES },
+  /** #4643: `far-air.ts` §`farAirEase` of the frame's fog. @see withFarAir */
+  oylFarAirEase: { value: 1 },
 };
 
 /**
@@ -11910,9 +11920,6 @@ export const ATMOSPHERE_BIN_OFFSET = 4 * HORIZON_AZIMUTH_BINS;
  */
 export const ATMOSPHERE_BIN_WRAP = `(int(oylLower) + ${String(ATMOSPHERE_BIN_OFFSET)}) % ${String(HORIZON_AZIMUTH_BINS)}`;
 
-/** The line {@link ATMOSPHERE_FRAGMENT} mixes the fog in by. #4643's skyline is spliced before it. */
-const ATMOSPHERE_MIX = 'gl_FragColor.rgb = mix(gl_FragColor.rgb, oylFogColour, fogFactor);';
-
 const ATMOSPHERE_FRAGMENT = /* glsl */ `
 #ifdef USE_FOG
 {
@@ -11927,11 +11934,16 @@ const ATMOSPHERE_FRAGMENT = /* glsl */ `
     (oylValleyMiddle - (cameraPosition.y + vOylFogRay.y)) / oylValleyDepth, 0.0, 1.0);
   #ifdef FOG_EXP2
     float oylDensity = fogDensity * (1.0 + (oylValleyHaze - 1.0) * oylBelow);
-    float fogFactor = 1.0 - exp(- oylDensity * oylDensity * vFogDepth * vFogDepth);
+    #ifdef OYL_FAR_AIR
+      oylDensity *= oylFarAir(vFogDepth, oylFarAirEase);
+    #else
+      oylDensity *= vFogDepth;
+    #endif
+    float fogFactor = 1.0 - exp(- oylDensity * oylDensity);
   #else
     float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
   #endif
-  ${ATMOSPHERE_MIX}
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, oylFogColour, fogFactor);
 }
 #endif
 `;
@@ -11992,6 +12004,10 @@ uniform float oylSkyTurn;
 uniform float oylValleyMiddle;
 uniform float oylValleyHaze;
 uniform float oylValleyDepth;
+#ifdef OYL_FAR_AIR
+uniform float oylFarAirEase;
+${FAR_AIR_GLSL}
+#endif
 #endif`,
         'fragment',
         spliced,
@@ -12004,6 +12020,27 @@ uniform float oylValleyDepth;
   };
   material.customProgramCacheKey = () => `${earlierKey}|oyl-atmosphere`;
   return material;
+}
+
+/**
+ * Has a material that breathes the realistic air breathe it as the LAND does —
+ * #4643, `far-air.ts`: the ground, the mapped buildings, and the town and the
+ * hills past them. A define, so it is part of the material's program and no
+ * second one is built for it.
+ */
+function withFarAir<M extends Material>(material: M): M {
+  material.defines = { ...material.defines, OYL_FAR_AIR: '' };
+  return withAtmosphere(material);
+}
+
+/**
+ * Whether a material breathes the air as the land does.
+ *
+ * @test-facing held by `skyline-belt.test.ts`, which asks it of both forms of
+ * a building; the shader reads the define
+ */
+export function breathesTheFarAir(material: Material): boolean {
+  return material.defines !== undefined && 'OYL_FAR_AIR' in material.defines;
 }
 
 /** Reused by `ThreeGameView.#airFor` to convert a colour, so the conversion allocates nothing. */
@@ -24032,7 +24069,7 @@ ${blended ? groundBlendShares(bounded, varied) : ''}
       : 'oyl-photographic-ground';
   // #460's patchwork, chained after the photograph rather than replacing it,
   // and #619 lever 2's bias after both; #4682's shade last.
-  const breathing = withAtmosphere(
+  const breathing = withFarAir(
     withTextureLodBias(withSurfaceDetail(material, 'ground', fieldSpan, fieldCount)),
   );
   return shaded ? withShade(breathing) : breathing;
@@ -31084,7 +31121,7 @@ function mappedBuildingMaterial(
       ...(maps === undefined ? {} : { map: maps.colour, normalMap: maps.normal }),
     }),
   );
-  const built = withAtmosphere(
+  const built = withFarAir(
     withFacade(
       withVertexTint(maps === undefined ? material : withTextureLodBias(material)),
       surface,
@@ -31111,7 +31148,7 @@ function houseModelMaterial(atlas: Texture | undefined): MeshStandardMaterial {
   );
   // #1686: and the snow on their roofs, as the mapped roofs beside them carry it.
   const built = withRoofSnow(
-    withAtmosphere(withVertexTint(atlas === undefined ? material : withTextureLodBias(material))),
+    withFarAir(withVertexTint(atlas === undefined ? material : withTextureLodBias(material))),
   );
   // PR #2522: and they go down at dusk with the scenery.
   withWeatherShade(built);
@@ -32955,7 +32992,7 @@ export function mappedBeltFor(
  * - **Pulled a little towards the eye** (`polygonOffset`), because over the
  *   handover a shape lies on the very walls of the building it takes over from.
  * - **Written when a stride has gone or the belt has refilled**, never on a
- *   frame between, which moves two numbers and allocates nothing.
+ *   frame between, which moves three numbers and allocates nothing.
  *
  * One hidden mesh until there is something to draw, so its program is
  * compiled with the scene's others (`ThreeGameView.prepare`).
@@ -32965,6 +33002,7 @@ export class SkylineBelt {
   readonly #shapes = new SkylineShapes(mappedRolePaint);
   readonly #reach = { value: 0 };
   readonly #furthest = { value: 0 };
+  readonly #ridden = { value: 0 };
   /** The belt, and its refill, whose drawn buildings the shapes were last written for. */
   #belt: MappedBuildingBelt | undefined;
   #refill = -1;
@@ -32977,7 +33015,7 @@ export class SkylineBelt {
       ['normal', shapes.normal, 3],
       ['color', shapes.colour, 3],
       ['oylSkyWindows', shapes.windows, 3],
-      ['oylSkySeed', shapes.seed, 1],
+      ['oylSkySeed', shapes.seed, 2],
       ['oylSkyPlace', shapes.place, 4],
     ] as const) {
       const attribute = new BufferAttribute(array, size);
@@ -32985,7 +33023,7 @@ export class SkylineBelt {
       geometry.setAttribute(name, attribute);
     }
     geometry.setDrawRange(0, 0);
-    this.#mesh = new Mesh(geometry, skylineMaterial(this.#reach, this.#furthest));
+    this.#mesh = new Mesh(geometry, skylineMaterial(this.#reach, this.#furthest, this.#ridden));
     this.#mesh.frustumCulled = false;
     this.#mesh.renderOrder = BACKDROP_RENDER_ORDER.skyline;
     this.#mesh.visible = false;
@@ -33017,6 +33055,11 @@ export class SkylineBelt {
    */
   update(belt: MappedBuildingBelt, x: number, z: number, room: number, late = false): void {
     const shapes = this.#shapes;
+    // A city's worth of buildings is read over a few frames, and drawn after them.
+    if (!skylineReady(belt.buildings)) {
+      this.hide();
+      return;
+    }
     if (
       belt !== this.#belt ||
       belt.refills !== this.#refill ||
@@ -33037,6 +33080,7 @@ export class SkylineBelt {
     shapes.ride(x, z);
     this.#reach.value = shapes.reach;
     this.#furthest.value = shapes.furthest;
+    this.#ridden.value = shapes.ridden;
     this.#mesh.visible = shapes.vertices > 0;
   }
 
@@ -33048,7 +33092,11 @@ export class SkylineBelt {
 }
 
 /** @see SkylineBelt */
-function skylineMaterial(reach: { value: number }, furthest: { value: number }): Material {
+function skylineMaterial(
+  reach: { value: number },
+  furthest: { value: number },
+  ridden: { value: number },
+): Material {
   const material = constructed(
     new MeshBasicMaterial({
       vertexColors: true,
@@ -33064,7 +33112,7 @@ function skylineMaterial(reach: { value: number }, furthest: { value: number }):
   material.blendDst = OneMinusSrcAlphaFactor;
   material.blendSrcAlpha = ZeroFactor;
   material.blendDstAlpha = OneFactor;
-  withAtmosphere(material);
+  withFarAir(material);
   const aired = material.onBeforeCompile.bind(material);
   const airedKey = material.customProgramCacheKey();
   const spliced = "#4643's skyline";
@@ -33073,6 +33121,7 @@ function skylineMaterial(reach: { value: number }, furthest: { value: number }):
     Object.assign(shader.uniforms, {
       oylSkyReach: reach,
       oylSkyFurthest: furthest,
+      oylSkyRidden: ridden,
       oylSunAmbient: FOLIAGE.oylSunAmbient,
       oylSunDirect: FOLIAGE.oylSunDirect,
       oylSunToward: FOLIAGE.oylSunToward,
@@ -33095,7 +33144,6 @@ function skylineMaterial(reach: { value: number }, furthest: { value: number }):
     vertex('#include <begin_vertex>', `#include <begin_vertex>\n${SKYLINE_VERTEX_GLSL}`);
     fragment('#include <common>', `#include <common>\n${SKYLINE_FRAGMENT_PARS_GLSL}`);
     fragment('#include <color_fragment>', skylineFragmentGlsl(DUSK_LIT_ROOM_SHARE));
-    fragment(ATMOSPHERE_MIX, `${SKYLINE_HAZE_GLSL}${ATMOSPHERE_MIX}`);
   };
   material.customProgramCacheKey = () => `${airedKey}|oyl-skyline`;
   return material;
@@ -35776,6 +35824,8 @@ export interface AirReading {
   readonly share: number;
   readonly turn: number;
   readonly density: number;
+  /** What the ground's and the buildings' air was eased by (`far-air.ts` §`farAirEase`). */
+  readonly farAirEase: number;
   readonly valleyMiddle: number;
   readonly valleyHaze: number;
 }
@@ -36682,6 +36732,7 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylFogTable.value.set(this.#airOutput);
       ATMOSPHERE.oylFogShare.value = this.#air?.share ?? 0;
       ATMOSPHERE.oylSkyTurn.value = this.#air?.turn ?? 0;
+      ATMOSPHERE.oylFarAirEase.value = farAirEase(this.#fog.density);
       ATMOSPHERE.oylValleyMiddle.value = this.#valleyMiddle;
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
       // #4682: this view's window of shade, lighter under cloud as every sun shadow is.
@@ -37018,6 +37069,12 @@ class ThreeGameView implements GameView {
       eye,
       treeLine: frame.terrain.mesh.treeLine,
       sun: { x: sun.x * strength, z: sun.z * strength },
+      fog: this.#fog.density,
+      valley: valleyHazeFactor(
+        eye,
+        frame.terrain.horizon.middle,
+        this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1,
+      ),
     };
   }
 
@@ -37621,6 +37678,7 @@ class ThreeGameView implements GameView {
       share: ATMOSPHERE.oylFogShare.value,
       turn: ATMOSPHERE.oylSkyTurn.value,
       density: this.#fog.density,
+      farAirEase: ATMOSPHERE.oylFarAirEase.value,
       valleyMiddle: ATMOSPHERE.oylValleyMiddle.value,
       valleyHaze: ATMOSPHERE.oylValleyHaze.value,
     };

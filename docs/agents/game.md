@@ -2908,12 +2908,27 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         blended between, so it never steps); a ride with no
                         map is a third wood. Its colours are the ground's own
                         under the frame's light, season and snow
-                        (`hillColours`), its haze the fog's own colour, more
-                        with each ridge and at each foot. ⚠️ **Solid at and
+                        (`hillColours`). Its haze is the ground's own air
+                        (`far-air.ts`, `hillsHaze`): at the foot what the last
+                        of the ground has, more with each ridge, and laid on
+                        after the tone mapping as fog is, so no pale strip
+                        lies between the two in any weather. The picture runs
+                        2° under the eye's level, for a brow the ground ends
+                        at. ⚠️ **Solid at and
                         under the ring's crest** (#544): only trees over it
                         are cut out. Both programs stand in the scene from the
                         first realistic frame (`HorizonRing.readyLand`), so a
                         rung's step builds none.
+    src/game/far-air.ts
+                        how the fog thickens past 150 m in the realistic world
+                        (#4643): ever more slowly, so what is a kilometre off
+                        is hazed and still there, and by the frame's own fog
+                        density, so rain and dusk leave less of it. ONE law
+                        for the ground, the mapped buildings whole and as
+                        shapes, and the hills' foot (`three-renderer.ts`
+                        §`withFarAir`): ⚠️ a material past 150 m with a law of
+                        its own stands clearer or paler than what it stands
+                        beside. Trees, road and roadside keep the plain fog.
     src/game/skyline.ts
                         the town in the distance (#4643): the ride's OWN
                         mapped buildings past where the belt draws them whole,
@@ -2921,20 +2936,26 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         size and height, windows melting into the wall as they
                         shrink. Nothing is invented: no mapped town, no
                         skyline. To 1 300 m, and a tower to 1 800
-                        (`skylineTallness`); on a free ride, no further than
-                        its buildings are planned
-                        (`MappedBuildings.plannedReach`). Drawn by
+                        (`skylineTallness`). ⚠️ **A free ride has next to
+                        none**: it plans its buildings 450 m ahead
+                        (`MappedBuildings.plannedReach`), so its shapes end at
+                        about 430 m, hardly past the belt's own 400. Drawn by
                         `three-renderer.ts` §`SkylineBelt` in ONE call of at
                         most 6 000 triangles, and those only out of what the
                         frame's buildings, fences and houses leave of the
                         structures' own term (`RealisticDrawing`
                         §`#updateSkyline`): it takes nothing from them and
                         moves no ceiling. **Nothing pops**: a shape's cover is
-                        worked out from distance alone (`skylineCover`, and
-                        its GLSL held to it), a building passes from its shape
-                        to the belt's own between 290 and 380 m, and a map
-                        taken up mid-ride (#4408) comes out of the haze as the
-                        rider rides. Shed at rung 2
+                        worked out from distance (`skylineCover`, and its GLSL
+                        held to it), a building passes from its shape to the
+                        belt's own between 290 and 380 m, one the belt takes
+                        up or lets go nearer than that is eased over 40 m of
+                        road (`SKYLINE_SWAP_METRES`), and a map taken up
+                        mid-ride (#4408) comes out of the haze as the rider
+                        rides. ⚠️ One step is left: a building the belt lets
+                        go changes from its own form to its shape in that
+                        frame. A city's plans are read 1 500 a frame
+                        (`skylineReady`). Shed at rung 2
                         (`SCENERY_STOPS_AT.skyline`). The realistic page's
                         `town=skyline` is open country with a made-up city a
                         kilometre off.

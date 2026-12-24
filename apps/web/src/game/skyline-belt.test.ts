@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { footprintPlans } from './footprint-buildings';
+import { footprintPlans, type FootprintPlan } from './footprint-buildings';
 import { landClassMask } from './land-class';
 import { mappedBuildingsOf } from './mapped-buildings';
 import { PHOTOGRAPHIC_STRUCTURE_SURFACES } from './realistic-assets';
@@ -18,11 +18,25 @@ import {
   MAPPED_CHUNK_METRES,
   REALISTIC_SKYLINE_DRAW_CALLS,
   REALISTIC_SKYLINE_TRIANGLES,
+  REALISTIC_STRUCTURE_ITEMS,
 } from './realistic-budget';
-import { SKYLINE_HANDOVER_METRES } from './skyline';
+import {
+  SKYLINE_FACTS_A_FRAME,
+  SKYLINE_HANDOVER_METRES,
+  SKYLINE_LEAVES_METRES,
+  skylineCover,
+  SkylineShapes,
+} from './skyline';
 import { drawnRoadPosition } from './terrain';
-import { skylineFixture } from './testing/urban-fixtures';
-import { breathesTheAir, HorizonRing, MappedBuildingBelt, SkylineBelt } from './three-renderer';
+import { cityCentreFixture, skylineFixture } from './testing/urban-fixtures';
+import {
+  breathesTheAir,
+  breathesTheFarAir,
+  HorizonRing,
+  MappedBuildingBelt,
+  refillMappedBuildings,
+  SkylineBelt,
+} from './three-renderer';
 
 function aTexture(): never {
   return { image: { width: 512, height: 512 }, dispose: () => undefined } as never;
@@ -76,6 +90,151 @@ function places(skyline: SkylineBelt): Map<string, boolean> {
   return found;
 }
 
+describe('nothing pops where the belt is refilled — #4643', () => {
+  /** What is seen of one building in one frame: the shape's cover, and whether the belt draws it. */
+  interface Seen {
+    readonly cover: number;
+    readonly own: boolean;
+  }
+  const NOTHING: Seen = { cover: 0, own: false };
+
+  /** As `skyline.test.ts`' `GENTLE`: the most a cover may change over a metre ridden. */
+  const GENTLE = 0.17;
+
+  // Into a city from the country, and through the thick of one, where the
+  // reach is short and the belt has no room for most of what is near.
+  it.each([
+    { name: 'into a city', town: skylineFixture(), from: 950, to: 1_650 },
+    { name: 'through a city centre', town: cityCentreFixture(), from: 600, to: 1_000 },
+  ])(
+    'as a rider rides $name, refill after refill of the product’s own belt',
+    ({ town, from, to }) => {
+      const buildings = mappedBuildingsOf(
+        footprintPlans(town.corridor, landClassMask(town.corridor), town.profile, town.origin)
+          .plans,
+      );
+      const at = (along: number) => drawnRoadPosition(town.profile, town.origin, along);
+      const belt = kept(new MappedBuildingBelt(buildings, textures));
+      const shapes = new SkylineShapes(() => [1, 1, 1]);
+      let refill = -1;
+      let before: Map<string, Seen> | undefined;
+      let takenUp = 0;
+      let letGo = 0;
+      let gentlest = 0;
+      for (let along = from; along < to; along += 1) {
+        const { x, z } = at(along);
+        const ahead = new Float32Array(
+          Array.from({ length: 17 }, (_, step) => at(along + step * 25)).flatMap((on) => [
+            on.x,
+            on.z,
+          ]),
+        );
+        const chunk = Math.floor(along / MAPPED_CHUNK_METRES);
+        refillMappedBuildings(
+          belt,
+          { buildings, chunk, x, z, ahead },
+          [],
+          0,
+          REALISTIC_STRUCTURE_ITEMS,
+        );
+        const own = new Set(belt.drawnPlans());
+        if (belt.refills !== refill || shapes.due(buildings, x, z)) {
+          refill = belt.refills;
+          shapes.choose(buildings, own, x, z, MAPPED_BUILDING_TRIANGLES - belt.stats.triangles);
+        }
+        shapes.ride(x, z);
+        const now = new Map<string, Seen>();
+        const drawn = new Set<string>();
+        for (const index of own) {
+          const { centroid } = buildings.plans[index] as (typeof buildings.plans)[number];
+          const place = `${String(Math.fround(centroid.x))},${String(Math.fround(centroid.z))}`;
+          drawn.add(place);
+          now.set(place, { cover: 0, own: true });
+        }
+        for (let vertex = 0; vertex < shapes.vertices; vertex += 3) {
+          const [px, , pz, tallness] = shapes.place.subarray(
+            vertex * 4,
+            vertex * 4 + 4,
+          ) as unknown as [number, number, number, number];
+          const place = `${String(px)},${String(pz)}`;
+          now.set(place, {
+            cover: skylineCover(
+              Math.hypot(px - x, pz - z),
+              Math.abs(tallness),
+              shapes.reach,
+              shapes.furthest,
+              tallness < 0,
+              shapes.ridden - (shapes.seed[vertex * 2 + 1] as number),
+            ),
+            own: drawn.has(place),
+          });
+        }
+        for (const place of new Set([...(before?.keys() ?? []), ...now.keys()])) {
+          if (before === undefined) break;
+          const was = before.get(place) ?? NOTHING;
+          const is = now.get(place) ?? NOTHING;
+          const step = Math.abs(is.cover - was.cover);
+          const label = `${place} at ${String(along)} m`;
+          const [px, pz] = place.split(',').map(Number) as [number, number];
+          if (was.own && !is.own) {
+            // The belt let it go in this frame, so its shape is there in this
+            // frame: whole, wherever a shape is ever drawn.
+            if (Math.hypot(px - x, pz - z) < SKYLINE_LEAVES_METRES[0]) continue;
+            letGo += 1;
+            expect(is.cover, label).toBeGreaterThan(1 - GENTLE);
+          } else {
+            if (is.own && !was.own && was.cover > 0.5) takenUp += 1;
+            gentlest = Math.max(gentlest, step);
+            expect(step, label).toBeLessThan(GENTLE);
+          }
+        }
+        before = now;
+      }
+      // Not vacuous: buildings whose shape stood there were taken up, and some let go.
+      expect(takenUp).toBeGreaterThan(5);
+      expect(letGo).toBeGreaterThan(5);
+      expect(gentlest).toBeGreaterThan(0.01);
+    },
+  );
+});
+
+describe('the air both forms of a building stand in — #4643', () => {
+  it('is the land’s, over the belt’s own walls, models and wraps and over the shapes past them', () => {
+    const { belt, skyline } = seenFrom(1_050);
+    const worn = [belt.mesh, belt.modelMesh, belt.kitMesh, skyline.mesh].flatMap(
+      (mesh) => mesh.material,
+    );
+    expect(worn.length).toBeGreaterThan(3);
+    for (const material of worn) {
+      expect(breathesTheAir(material)).toBe(true);
+      expect(breathesTheFarAir(material)).toBe(true);
+    }
+  });
+
+  it('is that and nothing more over a shape: no cap of its own on the fog, and no mist', () => {
+    // The first form of this lifted the fog off a far shape whatever the
+    // weather, so in a round's rain a town was clear at 400 m and gone at 290.
+    const material = kept(new SkylineBelt()).mesh.material as unknown as {
+      onBeforeCompile: (shader: unknown, renderer: unknown) => void;
+    };
+    const shader = {
+      uniforms: {},
+      vertexShader:
+        '#include <common>\n#include <begin_vertex>\n#include <fog_pars_vertex>\n#include <fog_vertex>',
+      fragmentShader:
+        '#include <common>\n#include <color_fragment>\n#include <fog_pars_fragment>\n#include <fog_fragment>',
+    };
+    material.onBeforeCompile(shader, undefined);
+    const fog = shader.fragmentShader;
+    expect(fog.match(/fogFactor =/g)).toHaveLength(2);
+    expect(fog).toMatch(
+      /#ifdef OYL_FAR_AIR\s+oylDensity \*= oylFarAir\(vFogDepth, oylFarAirEase\);/,
+    );
+    expect(fog.match(/oylFogColour, (.*)\);/g)).toEqual(['oylFogColour, fogFactor);']);
+    expect(shader.uniforms).toHaveProperty('oylFarAirEase');
+  });
+});
+
 describe('the town in the distance as it is drawn — #4643', () => {
   it('is one mesh, so one draw call, whatever it draws', () => {
     const { skyline } = seenFrom(900);
@@ -95,6 +254,24 @@ describe('the town in the distance as it is drawn — #4643', () => {
     const belt = kept(new MappedBuildingBelt(mappedBuildingsOf([]), textures));
     skyline.update(belt, 0, 0, room);
     expect(skyline.mesh.visible).toBe(false);
+  });
+
+  it('is hidden while a city of thousands is still being read, and drawn in the frame after', () => {
+    const count = 2 * SKYLINE_FACTS_A_FRAME;
+    const thousands = {
+      ...buildings,
+      plans: Array.from(
+        { length: count },
+        (_, index) => buildings.plans[index % buildings.plans.length] as FootprintPlan,
+      ),
+    };
+    const belt = kept(new MappedBuildingBelt(thousands, textures));
+    const skyline = kept(new SkylineBelt());
+    const { x, z } = at(900);
+    skyline.update(belt, x, z, room);
+    expect(skyline.mesh.visible).toBe(false);
+    skyline.update(belt, x, z, room);
+    expect(skyline.triangles).toBeGreaterThan(1_000);
   });
 
   it('lies over the hills and under nothing: after the sky, the ring and the world', () => {

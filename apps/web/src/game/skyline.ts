@@ -28,7 +28,19 @@
  * - **near to**, a building the belt draws whole is taken over from its own
  *   shape, which lies exactly on it, over ninety metres
  *   ({@link SKYLINE_HANDOVER_METRES}); and one the belt has no room for fades
- *   out before it would be near enough to read as a plain block.
+ *   out before it would be near enough to read as a plain block;
+ * - **where the belt takes a building up nearer than that**, or lets one go,
+ *   which it does at a refill in a thick town, the shape passes from the cover
+ *   it had to the one it now has over {@link SKYLINE_SWAP_METRES} of riding.
+ *   A building taken up stands under the shape already there. ⚠️ **One let go
+ *   is gone in that frame**, so its shape stands up whole in the same frame and
+ *   is eased from there: coming slowly, it would leave a hole. That change of
+ *   form is the one step there is.
+ *
+ * ## The air
+ *
+ * It is `far-air.ts`' over both forms, so a building only ever comes clearer
+ * as the rider nears it, in every weather.
  */
 
 import {
@@ -65,9 +77,11 @@ export const SKYLINE_STRIDE_METRES = 20;
  * How many metres the reach may move for each one the camera does: outwards,
  * and drawn in. Quicker in, because a town thickens round a rider faster than
  * that, and a reach still on its way when the room gives out is cut short; it
- * takes a far block some twenty metres of road to go.
+ * takes a far block some twenty metres of road to go. Drawn in by no more than
+ * a sixtieth of itself (`share`), because the edge a building fades over is a
+ * share of it too ({@link SKYLINE_FADE_SHARE}).
  */
-export const SKYLINE_REACH_PACE = { out: 3, in: 10 } as const;
+export const SKYLINE_REACH_PACE = { out: 3, in: 10, share: 1 / 60 } as const;
 
 /**
  * The part of the room for triangles the reach is chosen to fill. What is left
@@ -95,16 +109,19 @@ export function skylineLimits(buildings: MappedBuildings): {
 
 /**
  * Between what distances a building the belt draws whole passes from the
- * skyline's shape to its own, in metres. Over the last hundred metres of the
- * belt's reach (400), where the fog has taken four fifths of it.
+ * skyline's shape to its own, in metres: over the last hundred metres of the
+ * belt's reach (400), where the air has taken most of what they differ by.
  */
 export const SKYLINE_HANDOVER_METRES = [290, 380] as const;
 
 /** The same for one the belt has no room for, which fades out instead. */
 export const SKYLINE_LEAVES_METRES = [170, 240] as const;
 
-/** The most of a building the air takes at the skyline, near end and far end: never the whole of it, or a town is a bank of fog. */
-export const SKYLINE_HAZE = [0.72, 0.84] as const;
+/**
+ * Over how many metres of riding a building's shape is eased once the belt has
+ * taken the building up or let it go — see the header.
+ */
+export const SKYLINE_SWAP_METRES = 40;
 
 /** A building's height, in metres, at which it is counted neither nearer nor further than it is. */
 const ORDINARY_HEIGHT_METRES = 9;
@@ -125,7 +142,8 @@ const smooth = (from: number, to: number, at: number): number => {
 /**
  * How much of a building's shape is drawn, from 0 to 1, at `distance` metres:
  * `tallness` is {@link skylineTallness}'s, `reach` and `furthest` the belt's
- * now, and `whole` whether the mapped buildings' belt draws it whole.
+ * now, `whole` whether the mapped buildings' belt draws it whole, and `since`
+ * how many metres have been ridden since that last changed.
  * {@link SKYLINE_COVER_GLSL} is the same arithmetic on the GPU.
  *
  * @test-facing held by `skyline.test.ts`, which walks a rider past a building
@@ -137,20 +155,25 @@ export function skylineCover(
   reach: number,
   furthest: number,
   whole: boolean,
+  since = SKYLINE_SWAP_METRES,
 ): number {
-  const [from, to] = whole ? SKYLINE_HANDOVER_METRES : SKYLINE_LEAVES_METRES;
-  const near = 1 - SKYLINE_FADE_SHARE;
+  const fades = 1 - SKYLINE_FADE_SHARE;
+  const left = smooth(...SKYLINE_LEAVES_METRES, distance);
+  const was = whole ? left : 1;
+  const is = whole ? smooth(...SKYLINE_HANDOVER_METRES, distance) : left;
   return (
-    smooth(from, to, distance) *
-    (1 - smooth(reach * near, reach, distance / tallness)) *
-    (1 - smooth(furthest * near, furthest, distance))
+    (was + (is - was) * smooth(0, SKYLINE_SWAP_METRES, since)) *
+    (1 - smooth(reach * fades, reach, distance / tallness)) *
+    (1 - smooth(furthest * fades, furthest, distance))
   );
 }
 
 /** {@link skylineCover} for a shader. `whole` is 1 or 0. */
 export const SKYLINE_COVER_GLSL = /* glsl */ `
-float oylSkylineCover( float away, float tallness, float reach, float furthest, float whole ) {
-	float near = mix( smoothstep( ${glsl(SKYLINE_LEAVES_METRES[0])}, ${glsl(SKYLINE_LEAVES_METRES[1])}, away ), smoothstep( ${glsl(SKYLINE_HANDOVER_METRES[0])}, ${glsl(SKYLINE_HANDOVER_METRES[1])}, away ), whole );
+float oylSkylineCover( float away, float tallness, float reach, float furthest, float whole, float since ) {
+	float left = smoothstep( ${glsl(SKYLINE_LEAVES_METRES[0])}, ${glsl(SKYLINE_LEAVES_METRES[1])}, away );
+	float handed = smoothstep( ${glsl(SKYLINE_HANDOVER_METRES[0])}, ${glsl(SKYLINE_HANDOVER_METRES[1])}, away );
+	float near = mix( mix( 1.0, left, whole ), mix( left, handed, whole ), smoothstep( 0.0, ${glsl(SKYLINE_SWAP_METRES)}, since ) );
 	float far = smoothstep( reach * ${glsl(1 - SKYLINE_FADE_SHARE)}, reach, away / tallness );
 	return near * ( 1.0 - far ) * ( 1.0 - smoothstep( furthest * ${glsl(1 - SKYLINE_FADE_SHARE)}, furthest, away ) );
 }
@@ -203,58 +226,75 @@ export type SkylinePaint = (
 /** How wide a band of distance the choice is made in, in metres. */
 const BAND_METRES = 10;
 
-/** How each plan's height counts and how many triangles its shape is, worked out once a set of buildings. */
+/**
+ * How many plans' facts are worked out a frame: **1 500**, under half a
+ * millisecond on a desktop. A city's route has thousands, and a map can be
+ * taken up while it is ridden (#4408), so that frame does not do them all.
+ */
+export const SKYLINE_FACTS_A_FRAME = 1_500;
+
+/** What a choice reads of every plan, side by side, worked out once a set of buildings. */
 interface SkylineFacts {
-  /** The height of the ground each stands on. @see groundBeneath */
-  readonly ground: Float32Array;
+  /** How many of the plans are worked out. */
+  done: number;
+  readonly x: Float64Array;
+  readonly z: Float64Array;
   readonly tallness: Float32Array;
+  /** How many triangles each one's shape is. */
   readonly triangles: Uint16Array;
 }
 
 const factsOf = new WeakMap<MappedBuildings, SkylineFacts>();
 
-/**
- * How high the ground is under each plan: its own base, but for a part mapped
- * on a `min_height`, which has no plinth and whose base is in the air. That
- * one's is the nearest building's that does stand on the ground, so the top of
- * a tower mapped in parts comes into sight with the rest of it.
- */
-function groundBeneath(plans: readonly FootprintPlan[]): Float32Array {
-  const stands = (plan: FootprintPlan): boolean => plan.triangles.plinth.length > 0;
-  return Float32Array.from(plans, (plan) => {
-    if (stands(plan)) return plan.base;
-    let nearest = Number.POSITIVE_INFINITY;
-    let ground = plan.base;
-    for (const other of plans) {
-      if (!stands(other)) continue;
-      const apart = Math.hypot(
-        other.centroid.x - plan.centroid.x,
-        other.centroid.z - plan.centroid.z,
-      );
-      if (apart < nearest) {
-        nearest = apart;
-        ground = Math.min(plan.base, other.base);
-      }
-    }
-    return ground;
-  });
-}
-
-function skylineFacts(buildings: MappedBuildings): SkylineFacts {
-  const known = factsOf.get(buildings);
-  if (known !== undefined) return known;
+/** The facts of `buildings`, up to `most` more of them worked out than there were. */
+function skylineFacts(buildings: MappedBuildings, most: number): SkylineFacts {
   const { plans } = buildings;
-  const ground = groundBeneath(plans);
-  const facts = {
-    ground,
-    tallness: Float32Array.from(plans, (plan, at) =>
-      skylineTallness(plan.eaves - (ground[at] as number)),
-    ),
-    triangles: Uint16Array.from(plans, skylineTriangles),
-  };
-  factsOf.set(buildings, facts);
+  let facts = factsOf.get(buildings);
+  if (facts === undefined) {
+    facts = {
+      done: 0,
+      x: new Float64Array(plans.length),
+      z: new Float64Array(plans.length),
+      tallness: new Float32Array(plans.length),
+      triangles: new Uint16Array(plans.length),
+    };
+    factsOf.set(buildings, facts);
+  }
+  for (const end = Math.min(plans.length, facts.done + most); facts.done < end; facts.done += 1) {
+    const plan = plans[facts.done] as FootprintPlan;
+    const { x, z } = plan.centroid;
+    facts.x[facts.done] = x;
+    facts.z[facts.done] = z;
+    // Over the ground under it, so the top of a tower mapped in parts, whose
+    // base is in the air, comes into sight with the rest of it.
+    facts.tallness[facts.done] = skylineTallness(plan.eaves - plan.ground);
+    facts.triangles[facts.done] = skylineTriangles(plan);
+  }
   return facts;
 }
+
+/**
+ * Whether {@link SkylineShapes.choose} may be asked for `buildings` on this
+ * frame, having worked out {@link SKYLINE_FACTS_A_FRAME} more of what it
+ * reads. A set of that many or fewer, as a free ride's every plan is, is ready
+ * the first time it is asked after.
+ */
+export function skylineReady(buildings: MappedBuildings): boolean {
+  return skylineFacts(buildings, SKYLINE_FACTS_A_FRAME).done === buildings.plans.length;
+}
+
+/** What the belt last did with a building: took it up (`whole`) or let it go, and when. */
+interface Swap {
+  /** Its place in the set of buildings it was last seen in. */
+  readonly index: number;
+  readonly whole: boolean;
+  /** What {@link SkylineShapes.ridden} was. */
+  readonly at: number;
+}
+
+/** Where a building stands, as a key: no two parts of one share a base and a middle. */
+const placeOf = ({ centroid, base }: FootprintPlan): string =>
+  `${String(centroid.x)},${String(centroid.z)},${String(base)}`;
 
 /**
  * The skyline as the numbers it is drawn from, chosen again every
@@ -275,8 +315,12 @@ export class SkylineShapes {
    * `facade.ts`' hash lights the same rooms at dusk as it lights near to.
    */
   readonly windows = new Float32Array(REALISTIC_SKYLINE_TRIANGLES * 9);
-  /** One a vertex: the whole number the storeys count on from, for the same hash. */
-  readonly seed = new Float32Array(REALISTIC_SKYLINE_TRIANGLES * 3);
+  /**
+   * Two a vertex: the whole number the storeys count on from, for the same
+   * hash; and what {@link ridden} was when the belt took the building up or
+   * let it go.
+   */
+  readonly seed = new Float32Array(REALISTIC_SKYLINE_TRIANGLES * 6);
   /**
    * Four a vertex, the same all over a building: its middle's `x`, the ground
    * under it, its middle's `z`, and its {@link skylineTallness}, under nought where the
@@ -289,6 +333,8 @@ export class SkylineShapes {
   /** Where the fade ends now: for ordinary buildings, and for any at all. */
   reach = 0;
   furthest = 0;
+  /** How far the camera has gone since the first choice, in metres. */
+  ridden = 0;
 
   readonly #paint: SkylinePaint;
   /** Where the reach is going. */
@@ -299,6 +345,8 @@ export class SkylineShapes {
   #choseZ = 0;
   #lastX = 0;
   #lastZ = 0;
+  /** Every building the belt draws, and those it let go in the last {@link SKYLINE_SWAP_METRES}, by {@link placeOf}. */
+  #swaps = new Map<string, Swap>();
 
   constructor(paint: SkylinePaint) {
     this.#paint = paint;
@@ -317,9 +365,12 @@ export class SkylineShapes {
     const ridden = Math.hypot(x - this.#lastX, z - this.#lastZ);
     this.#lastX = x;
     this.#lastZ = z;
+    this.ridden += ridden;
+    // A short reach has a narrow edge, so it is drawn in more slowly.
+    const inwards = Math.min(SKYLINE_REACH_PACE.in, this.reach * SKYLINE_REACH_PACE.share);
     this.reach += Math.min(
       SKYLINE_REACH_PACE.out * ridden,
-      Math.max(-SKYLINE_REACH_PACE.in * ridden, this.#wanted - this.reach),
+      Math.max(-inwards * ridden, this.#wanted - this.reach),
     );
   }
 
@@ -340,8 +391,10 @@ export class SkylineShapes {
     late = false,
   ): void {
     const { plans } = buildings;
-    const facts = skylineFacts(buildings);
+    const facts = skylineFacts(buildings, Number.POSITIVE_INFINITY);
     const limits = skylineLimits(buildings);
+    const first = this.#of === undefined;
+    const swaps = this.#swapped(plans, whole, x, z, first);
     const room = Math.max(0, Math.min(triangles, REALISTIC_SKYLINE_TRIANGLES));
     // How many triangles each band of counted distance holds.
     const bands = new Uint32Array(
@@ -349,11 +402,14 @@ export class SkylineShapes {
     );
     const seen: { readonly plan: number; readonly away: number; readonly counted: number }[] = [];
     for (let plan = 0; plan < plans.length; plan += 1) {
-      const { centroid } = plans[plan] as FootprintPlan;
-      const away = Math.hypot(centroid.x - x, centroid.z - z);
+      const dx = (facts.x[plan] as number) - x;
+      const dz = (facts.z[plan] as number) - z;
+      const away = Math.sqrt(dx * dx + dz * dz);
       if (away > limits.furthest + SKYLINE_STRIDE_METRES) continue;
-      const [from] = whole.has(plan) ? SKYLINE_HANDOVER_METRES : SKYLINE_LEAVES_METRES;
-      if (away < from - SKYLINE_STRIDE_METRES) continue;
+      const swap = swaps.get(plan);
+      const eased = swap === undefined || this.ridden - swap.at >= SKYLINE_SWAP_METRES;
+      const [from] = swap?.whole === true ? SKYLINE_HANDOVER_METRES : SKYLINE_LEAVES_METRES;
+      if (eased && away < from - SKYLINE_STRIDE_METRES) continue;
       const counted = away / (facts.tallness[plan] as number);
       if (counted > limits.reach + SKYLINE_STRIDE_METRES) continue;
       const band = Math.floor(counted / BAND_METRES);
@@ -374,7 +430,6 @@ export class SkylineShapes {
       Math.max(0, Math.min(limits.reach, kept - SKYLINE_STRIDE_METRES));
     this.#wanted = most(filled);
     // A ride's first skyline is simply there; after that the reach only moves.
-    const first = this.#of === undefined;
     this.reach = first && !late ? this.#wanted : Math.min(this.reach, most(full));
     this.furthest = limits.furthest;
     this.#of = buildings;
@@ -390,17 +445,60 @@ export class SkylineShapes {
     for (const { plan } of seen
       .filter((each) => each.counted < kept)
       .sort((a, b) => b.away - a.away)) {
-      this.#write(
-        plans[plan] as FootprintPlan,
-        facts.ground[plan] as number,
-        facts.tallness[plan] as number,
-        whole.has(plan),
-      );
+      this.#write(plans[plan] as FootprintPlan, facts.tallness[plan] as number, swaps.get(plan));
       this.buildings += 1;
     }
   }
 
-  #write(plan: FootprintPlan, ground: number, tallness: number, whole: boolean): void {
+  /**
+   * When each plan was taken up or let go by the belt, by its index in
+   * `plans`: at this choice, where it was not drawn as it is at the last. Kept
+   * by where a building stands and not by its index, which is another with
+   * every plan of a free ride. What a ride's first choice finds drawn has been
+   * there all along, and one let go nearer than a shape is ever drawn whole
+   * just goes.
+   */
+  #swapped(
+    plans: readonly FootprintPlan[],
+    whole: ReadonlySet<number>,
+    x: number,
+    z: number,
+    first: boolean,
+  ): ReadonlyMap<number, Swap> {
+    const before = this.#swaps;
+    this.#swaps = new Map();
+    const swaps = new Map<number, Swap>();
+    const keep = (index: number, place: string, swap: Swap): void => {
+      this.#swaps.set(place, swap);
+      swaps.set(index, swap);
+    };
+    for (const index of whole) {
+      const place = placeOf(plans[index] as FootprintPlan);
+      const was = before.get(place);
+      const at = first ? -SKYLINE_SWAP_METRES : this.ridden;
+      keep(index, place, was?.whole === true ? was : { index, whole: true, at });
+      before.delete(place);
+    }
+    for (const [place, was] of before) {
+      // Its index is this set's, or it is another set's and not looked for: a
+      // free ride plans again as it refills, and lets few go as it does.
+      const plan = plans[was.index];
+      if (plan === undefined || placeOf(plan) !== place) continue;
+      const away = Math.hypot(plan.centroid.x - x, plan.centroid.z - z);
+      if (
+        was.whole ? away >= SKYLINE_LEAVES_METRES[0] : this.ridden - was.at < SKYLINE_SWAP_METRES
+      ) {
+        keep(
+          was.index,
+          place,
+          was.whole ? { index: was.index, whole: false, at: this.ridden } : was,
+        );
+      }
+    }
+    return swaps;
+  }
+
+  #write(plan: FootprintPlan, tallness: number, swap: Swap | undefined): void {
     const tint = unpackInstanceTint(plan.tint);
     const across = Math.floor((tint.hueDegrees * Math.PI * 1_000) / 180);
     const up = Math.floor(tint.saturation * 1_000);
@@ -430,11 +528,12 @@ export class SkylineShapes {
         this.windows[to * 3 + 1] = floats[from + FACADE_OFFSET + 1] as number;
         this.windows[to * 3 + 2] =
           role === 'wall' ? Math.max(0, floats[from + FACADE_OFFSET + 2] as number) : 0;
-        this.seed[to] = up;
+        this.seed[to * 2] = up;
+        this.seed[to * 2 + 1] = swap?.at ?? -SKYLINE_SWAP_METRES;
         this.place[to * 4] = plan.centroid.x;
-        this.place[to * 4 + 1] = ground;
+        this.place[to * 4 + 1] = plan.ground;
         this.place[to * 4 + 2] = plan.centroid.z;
-        this.place[to * 4 + 3] = whole ? -tallness : tallness;
+        this.place[to * 4 + 3] = swap?.whole === true ? -tallness : tallness;
         this.vertices += 1;
       }
     }
@@ -456,16 +555,14 @@ const PANE = 0.35;
 /** A window's part of its bay and its storey: from, to, sill and head. */
 const PANE_IN_CELL = [0.35, 0.65, 0.32, 0.74] as const;
 
-/** Over how many metres up from its foot a far building comes out of the haze, a third at a time. */
-const FOOT_MIST_METRES = 2.5;
-
 /** The vertex shader's declarations, and its part after `begin_vertex`. */
 export const SKYLINE_VERTEX_PARS_GLSL = /* glsl */ `
 attribute vec3 oylSkyWindows;
-attribute float oylSkySeed;
+attribute vec2 oylSkySeed;
 attribute vec4 oylSkyPlace;
 uniform float oylSkyReach;
 uniform float oylSkyFurthest;
+uniform float oylSkyRidden;
 varying vec3 vOylSkyWindows;
 varying vec4 vOylSkyAt;
 varying vec3 vOylSkyNormal;
@@ -475,7 +572,7 @@ ${SKYLINE_COVER_GLSL}
 export const SKYLINE_VERTEX_GLSL = /* glsl */ `
 	float oylAway = distance( cameraPosition.xz, oylSkyPlace.xz );
 	vOylSkyWindows = oylSkyWindows;
-	vOylSkyAt = vec4( position.y - oylSkyPlace.y, oylAway, oylSkylineCover( oylAway, abs( oylSkyPlace.w ), oylSkyReach, oylSkyFurthest, step( oylSkyPlace.w, 0.0 ) ), oylSkySeed );
+	vOylSkyAt = vec4( position.y - oylSkyPlace.y, oylAway, oylSkylineCover( oylAway, abs( oylSkyPlace.w ), oylSkyReach, oylSkyFurthest, step( oylSkyPlace.w, 0.0 ), oylSkyRidden - oylSkySeed.y ), oylSkySeed.x );
 	vOylSkyNormal = normal;
 `;
 
@@ -517,14 +614,3 @@ export const skylineFragmentGlsl = (litShare: number): string => {
 	diffuseColor.a = vOylSkyAt.z;
 `;
 };
-
-/**
- * What the air takes, in the lines just before the fog is mixed in
- * (`three-renderer.ts` §`ATMOSPHERE_FRAGMENT`'s `fogFactor`): the fog as it
- * is, until that would hide a building altogether; and the foot of a far one
- * is in the haze the ground there has gone into.
- */
-export const SKYLINE_HAZE_GLSL = /* glsl */ `
-  fogFactor = min( fogFactor, mix( ${glsl(SKYLINE_HAZE[0])}, ${glsl(SKYLINE_HAZE[1])}, smoothstep( 300.0, 1500.0, vOylSkyAt.y ) ) );
-  fogFactor = mix( fogFactor, 1.0, smoothstep( 300.0, 420.0, vOylSkyAt.y ) * exp( - max( vOylSkyAt.x, 0.0 ) / ${glsl(FOOT_MIST_METRES)} ) );
-`;
