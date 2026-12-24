@@ -380,7 +380,14 @@ describe('the arrangement a route produces — #341', () => {
     // a plot whose ground falls too far under its model is its kind, lowered
     // as #2761 lowers one. With those two kinds' heights written as `h` in
     // the digest it is `3b41d2bb` before and after, measured on both.
-    expect(digest(placed.map(serialise))).toBe('f67b3bff');
+    //
+    // ⚠️ **And for #4789, and ONLY heights moved** — `f67b3bff` before it. The
+    // corridor's row where its dense points meet the coarse ones is turned to
+    // lie between its neighbours on a bend (`terrain.ts` §`ribbonNormals`), so
+    // the drawn ground's triangles beside it, about 150 m ahead, are others:
+    // 234 of the sweep's 8 599 items stand up to 16 mm higher or lower, three
+    // by more than 10 mm. The plan digest and the counts are unmoved.
+    expect(digest(placed.map(serialise))).toBe('fe251645');
   });
 
   it('places the same scenery IN PLAN as it did before the terrain — #458', () => {
@@ -474,7 +481,8 @@ describe('the arrangement a route produces — #341', () => {
     // ⚠️ **And `ffc790da` until #4775**, for the sweep's reason: the heights
     // of its houses and rows of shops (`320c99ae` before and after with
     // those two kinds' heights written as `h`).
-    expect(digest(wooded.map(serialise))).toBe('dcebd2d6');
+    // ⚠️ **And `dcebd2d6` until #4789**, for the sweep's reason: heights only.
+    expect(digest(wooded.map(serialise))).toBe('6e9f3d1c');
     // ⚠️ And `ab1429af` until #3319's review, for the same reason.
     expect(digest(wooded.map(serialisePlan))).toBe('39211790');
     expect(natural.length).toBe(6961);

@@ -4398,7 +4398,9 @@ function foldReach(
   // two metres apart near the rider and a grid step beyond, and at that seam
   // a two-metre quad whose far cross-section is a ten-metre chord's turns
   // three times as sharply as the window around it said — measured, as a
-  // triangle wound towards the ground 27 m inside an 80 m circuit.
+  // triangle wound towards the ground 27 m inside an 80 m circuit. Since
+  // #4789 it turns a third more sharply than the bend and not three times as
+  // sharply (`terrain.ts` §`ribbonNormals`).
   for (let row = 0; row + 1 < centre.length; row += 1) {
     const from = centre[row] as CorridorPoint;
     const to = centre[row + 1] as CorridorPoint;
