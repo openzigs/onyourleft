@@ -40,6 +40,7 @@ import config, {
 
 import { R2_ARCHIVE_VARIABLES } from '../tools/demo/r2-archive';
 
+import { NEAR_STOP } from './near-stop-reporter';
 import { NIGHTLY, NIGHTLY_CHECKS } from './nightly';
 
 const BROWSER = dirname(fileURLToPath(import.meta.url));
@@ -276,7 +277,8 @@ const WEB_SHARDS = [
  * newest row is how old these bounds are.
  *
  * Since #1701 the nightly jobs' table too, between the two
- * `nightly-measurements` markers, read the same way.
+ * `nightly-measurements` markers, read the same way; and since #4797 the
+ * browser parts', between the two `browser-measurements` markers.
  */
 function measuredShards(table = 'shard-measurements'): (column: string) => number[] {
   const doc = read(ROOT, 'docs', 'agents', 'ci.md');
@@ -555,7 +557,7 @@ describe('the browser gate is split into a required run and a nightly one — #8
   it('bounds each browser shard’s gate step from outside, inside what its shard has left — #1128’s review, #1285, #1362', () => {
     const rules = read(ROOT, '.github', 'workflows', 'rules.yml');
     const seconds = GATE_STEP_MS / 1000;
-    const latestStart = Math.max(...measuredShards()('Gate starts'));
+    const latestStart = Math.max(...measuredShards('browser-measurements')('Gate starts'));
     const scripts = shardScripts();
     expect(scripts.length).toBeGreaterThanOrEqual(2);
     for (const [name] of scripts) {
@@ -1831,14 +1833,44 @@ describe('the required check is one job over every shard — #1285', () => {
     // ran on three commits of its own, not on the rows of the shared table.
     // The change filter (#3615) does one diff in seconds and is held to a
     // five-minute stop in the case that pins it.
+    // The browser parts (#4797) have the table of their own too, §"Six browser
+    // shards — #4797": their lists were drawn again there, on runs of those
+    // jobs alone.
     const measured = measuredShards();
     const measuredIos = measuredShards('ios-measurements');
+    const measuredBrowser = measuredShards('browser-measurements');
+    const tableOf = (id: string): ((column: string) => number[]) => {
+      if (id === 'ios') return measuredIos;
+      return /^browser-\d+$/.test(id) ? measuredBrowser : measured;
+    };
     for (const [id, job] of working) {
       const stop = Number(jobField(job, 'timeout-minutes')) * 60;
-      const slowest = Math.max(...(id === 'ios' ? measuredIos(id) : measured(id)));
+      const slowest = Math.max(...tableOf(id)(id));
       // A figure under a minute is a typo, not a shard that installs.
       expect(slowest, id).toBeGreaterThan(60);
       expect(stop - slowest, id).toBeGreaterThanOrEqual(300);
+    }
+  });
+
+  it('holds every browser part’s slowest measured `chromium` run inside 80 % of its stop — #4797', () => {
+    // On 2026-12-24 `browser-5` reached its 720 s stop on an EPYC 7763 and put
+    // an unrelated pull request out of the merge queue; its green runs before
+    // that had taken 636 to 678 s there. So each part's `chromium` run is held
+    // to the share `near-stop-reporter.ts` warns from, at the slowest reading
+    // recorded for it in docs/agents/ci.md §4c §"Six browser shards — #4797"
+    // (Playwright's own figure, in seconds). A part with no column is a part
+    // drawn without being measured, and is red here. When a new row turns
+    // this red the answer is that section's "what is next": the lists drawn
+    // again, a file divided or a seventh part. Not a longer stop, and not a
+    // larger share here.
+    const measuredBrowser = measuredShards('browser-measurements');
+    const parts = [...working.keys()].filter((id) => /^browser-\d+$/.test(id));
+    expect(parts).toHaveLength(shardScripts().length);
+    for (const id of parts) {
+      const slowest = Math.max(...measuredBrowser(`${id} chromium`));
+      // A figure under a minute is a typo, not a part of the gate.
+      expect(slowest, id).toBeGreaterThan(60);
+      expect(slowest * 1000, id).toBeLessThanOrEqual(NEAR_STOP * CHROMIUM_PART_MS);
     }
   });
 
