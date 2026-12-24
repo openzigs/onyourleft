@@ -372,7 +372,15 @@ describe('the arrangement a route produces — #341', () => {
     // along it (`landform.ts` §`runAlong`), not lowered onto its lower end.
     // With those three kinds' heights left out of the digest it is
     // `ad8bdf18` before and after, measured on both.
-    expect(digest(placed.map(serialise))).toBe('50454537');
+    //
+    // ⚠️ **And for #4775, and ONLY the heights of houses and rows of shops
+    // moved** — `50454537` before it. A plot's house model has a level floor
+    // on a footing (`landform.ts` §`footedOn`, `house-footing.test.ts`) and
+    // no longer stands on the ground under its point with a corner over air;
+    // a plot whose ground falls too far under its model is its kind, lowered
+    // as #2761 lowers one. With those two kinds' heights left out of the
+    // digest it is `e5700379` before and after, measured on both.
+    expect(digest(placed.map(serialise))).toBe('d58a35bf');
   });
 
   it('places the same scenery IN PLAN as it did before the terrain — #458', () => {
@@ -463,7 +471,10 @@ describe('the arrangement a route produces — #341', () => {
     // ⚠️ **And `9955ad44` until #4774**, for the sweep's reason: each now at
     // the middle of the line between its ends' ground (`62241eb9` before and
     // after with those kinds' heights left out).
-    expect(digest(wooded.map(serialise))).toBe('ffc790da');
+    // ⚠️ **And `ffc790da` until #4775**, for the sweep's reason: the heights
+    // of its houses and rows of shops (`84b9106c` before and after with
+    // those two kinds' heights left out).
+    expect(digest(wooded.map(serialise))).toBe('1e1ba14e');
     // ⚠️ And `ab1429af` until #3319's review, for the same reason.
     expect(digest(wooded.map(serialisePlan))).toBe('39211790');
     expect(natural.length).toBe(6961);
@@ -625,8 +636,10 @@ describe('the arrangement a route produces — #341', () => {
     // 5 cm and the last conifer 28 cm from where they were, and the middle
     // item is a different one, because the tree a garden no longer clears
     // (above) makes the sweep six items longer and moves where its middle is.
+    // ⚠️ Since #4775 that house, a model, has its floor on the lowest ground
+    // under its corners, 0.15 m under the ground at its point (`-0.284` before).
     expect(first === undefined ? '' : serialise(first)).toBe(
-      'building 32.895 -0.284 193.409 2.058 1.000',
+      'building 32.895 -0.438 193.409 2.058 1.000',
     );
     // ⚠️ Since #1534 the middle item is a different one again, for #571's
     // reason the other way round: the cleared village makes the sweep 291

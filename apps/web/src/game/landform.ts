@@ -2393,7 +2393,11 @@ export function standingOnGround<
     }
     let stands = y;
     const footprint = footprintOf?.(item);
-    if (footprint !== undefined) {
+    if (footprint?.cut !== undefined) {
+      // #4775: a level floor on a footing, or nothing. @see footedOn
+      stands = footedOn(mesh, across, fanned, bounds, limits, item, footprint, footprint.cut, y);
+      if (Number.isNaN(stands)) continue;
+    } else if (footprint !== undefined) {
       // How far its foot would stand above the lowest ground under its corners.
       const fall =
         y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, limits, item, footprint);
@@ -2593,6 +2597,63 @@ export interface GroundedFootprint {
   readonly back: number;
   readonly front: number;
   readonly depth: number;
+  /**
+   * #4775: for a building with a level floor and a footing under it, how far
+   * the ground may stand above that floor at a corner. With it the outline
+   * is stood by {@link footedOn}, and `depth` is how far its footing reaches
+   * below its floor; without it, as #2761 stands one.
+   */
+  readonly cut?: number;
+}
+
+/**
+ * Where a building with a footing stands on this frame's ground — #4775, as
+ * a house on a sloping plot does: its floor level, on the lowest ground under
+ * its corners and its point where that buries no corner more than `cut`, and
+ * otherwise `cut` under the highest, its low side then on its footing. `NaN`
+ * where the lowest is further below the floor than the footing reaches: the
+ * plot is left empty. `settlements.ts` §`modelStands` keeps a model off a
+ * plot that steep when the plot is planned, so that is a plot whose drawn
+ * ground is not the ground it was planned on.
+ *
+ * Continuous in every height it reads, so the house does not step between
+ * frames as the drawn ground's rows move under it. A corner over no ground
+ * is no evidence either way. @see lowestUnder
+ */
+function footedOn(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  item: { readonly x: number; readonly z: number; readonly rotation?: number },
+  footprint: GroundedFootprint,
+  cut: number,
+  middle: number,
+): number {
+  const rotation = item.rotation ?? 0;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  let lowest = middle;
+  let highest = middle;
+  for (let corner = 0; corner < 4; corner += 1) {
+    const ahead = corner < 2 ? footprint.back : footprint.front;
+    const sideways = corner % 2 === 0 ? -footprint.x : footprint.x;
+    const ground = groundTop(
+      mesh,
+      across,
+      fanned,
+      bounds,
+      limits,
+      item.x + sideways * cos + ahead * sin,
+      item.z - sideways * sin + ahead * cos,
+    );
+    // Over no ground it is `NaN`, which is neither lower nor higher.
+    if (ground < lowest) lowest = ground;
+    if (ground > highest) highest = ground;
+  }
+  const floor = Math.max(lowest, highest - cut);
+  return floor - lowest > footprint.depth ? Number.NaN : floor;
 }
 
 /**
