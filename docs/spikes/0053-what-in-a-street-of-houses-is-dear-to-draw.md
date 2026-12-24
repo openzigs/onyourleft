@@ -18,19 +18,21 @@
 >
 > **No waste was found that can be taken out without changing a pixel. Most of what a street of
 > houses costs the graphics chip is what the rider sees; how much goes on pixels that something
-> nearer then covers is not settled.** On a made-up street with
-> houses close on both sides, the buildings are 1.13 ms of a 5.19 ms frame (22 %). Three quarters
-> of that is one program: the mapped buildings' facade, which draws 16 % of the picture. Inside it
-> the weathering is 0.30 ms, the rooms behind the glass 0.08 ms, and the trims, the window reveals
-> and the overhangs' shadows about 0.03 ms each: detail a rider sees, not waste. It reads four
-> textures against the ground's thirteen, draws no face turned away from the rider, and has no
-> shadow pass and no second layer. **Overdraw is there by count**: a third of the facade's and of
-> the ground's pixels pass the depth test and are then covered. **The readings disagree on whether
-> this desktop's chip pays for them** (§5): by two of them it does not, by two it does, and then
-> those pixels are about 0.6 ms of the frame, more than all five of those details together. One change of order was tried, the buildings drawn before the ground: 1 to
-> 4 % less of the chip's time on most streets, a little more on one, and **one pixel of one picture
-> in fifteen drawn differently**, so by the issue's rule it is not made (§6). What would make the
-> houses cheaper is giving up some of what is drawn on them, which is the owner's call (§8).
+> nearer then covers is not settled.** On a made-up street with houses close on both sides, the
+> buildings are 1.13 ms of a 5.19 ms frame (22 %). Three quarters of that is one program: the mapped
+> buildings' facade, which draws 16 % of the picture. Inside it the weathering is 0.30 ms, the rooms
+> behind the glass 0.08 ms, and the trims, the window reveals and the overhangs' shadows about
+> 0.03 ms each: detail a rider sees, not waste. It reads four textures against the ground's
+> thirteen, draws no face turned away from the rider, and has no shadow pass and no second layer.
+> **Overdraw is there by count**: a third of the facade's and of the ground's pixels pass the depth
+> test and are then covered. **The readings disagree on whether this desktop's chip pays for them**
+> (§5): by two of them it does not, by two it does, and then those pixels are about 0.6 ms of the
+> frame, more than all five of those details together. One change of order was tried, the buildings
+> drawn before the ground: 1 to 4 % less of the chip's time on most streets, a little more on one,
+> and **one pixel of one picture in fifteen drawn differently**, so by the issue's rule it is not
+> made here (§6); it is now in the scope of
+> [#4750](https://github.com/openzigs/onyourleft/issues/4750). What would make the houses cheaper is
+> giving up some of what is drawn on them, and none of it is given up (§8).
 
 ## 1. What was measured on
 
@@ -52,10 +54,10 @@ this reading only. The table above is enough to write them again.
 ⚠️ **A desktop GPU's milliseconds are not the tablet's.** What carries over is the shape: which
 part of a frame costs more than another, and by what share.
 
-⚠️ **Two readings of one frame in one load agree to 0.003 ms, when the chip is left alone.** The same frame
-read on eight loads gave 5.188 to 5.198 ms. When the computer was busy with other work the chip
-changed its clock and the same frame read 1.7 to 4.1 ms; a reading taken then was thrown away and
-taken again, and where one could not be taken again the row says so.
+⚠️ **Two readings of one frame in one load agree to 0.003 ms, when the chip is left alone.** The
+same frame read on eight loads gave 5.188 to 5.198 ms. When the computer was busy with other work
+the chip changed its clock and the same frame read 1.7 to 4.1 ms; a reading taken then was thrown
+away and taken again, and where one could not be taken again the row says so.
 
 ## 2. The frame, one part at a time
 
@@ -72,13 +74,23 @@ dropped the frame still costs 0.30 ms.
 | The parked cars | 1 | 5 002 | 5.18 | 0.01 | |
 | The garden hedges and walls, five programs | 9 | 1 029 | 5.17 | 0.02 | |
 | The ground | 1 | 6 432 | 4.23 | 0.97 | 1.46 |
-| The road | 1 | 898 | 4.23 | 0.97 | 1.05 |
+| The road | 1 | 898 | 4.23 | 0.96 | 1.05 |
 | The sky | 1 | 12 | 4.48 | 0.71 | 0.52 |
 | The hills on the horizon | 1 | 192 | 5.18 | 0.02 | 0.25 |
 | The trees and shrubs | 7 | 35 782 | 5.05 | 0.15 | |
 | The riders and their bicycles, five programs | 7 | 28 704 | 5.02 | 0.17 | |
+| Everything else, nine programs | 9 | 2 574 | not read | not read | |
 
 "Drawn alone" is the frame with only that part drawn, less the 0.30 ms of an empty frame.
+
+The first row is the four below it and the two facade rows together; the facade's two programs are
+in its row. With the last row the parts come to the frame's 41 draw calls and 102 062 triangles.
+**Everything else** is the rocks (one call, 2 400 triangles), six small two-sided pieces of 2 to
+26 triangles each, which were not told apart, and two blended ones that write no depth (110
+triangles). None of the nine was left out by itself, so none has a cost here.
+
+The ground and the road are two readings, on two loads, and not one row written twice: the frame
+without the ground read 4.225 ms against 5.194 ms, and without the road 4.229 ms against 5.191 ms.
 
 - **The buildings are 22 % of the frame, and the facade is three quarters of the buildings.** The
   facade is one extruded building in three on this street. The house models, two in three and
@@ -86,11 +98,19 @@ dropped the frame still costs 0.30 ms.
 - **Leaving a part out understates it**, because what stood behind it is then drawn. The facade
   costs 1.61 ms drawn alone, the house models 0.54 ms.
 - **It is not the triangles and not the draw calls.** The facade is 1 730 triangles in 3 calls.
-- **The same street costs about the same at dusk and in snow, far and near**: 5.82 ms at dusk,
-  5.29 ms in snow; from 40 m before it 4.69 ms by day, 5.22 ms at dusk and 4.73 ms in snow.
+- **The same street is dearer at dusk, and about the same in snow.** Near: 5.82 ms at dusk, 0.63 ms
+  (12 %) over the day's 5.19, and 5.29 ms in snow, 0.10 ms over. From 40 m before it: 4.69 ms by
+  day, 5.22 ms at dusk (0.53 ms over) and 4.73 ms in snow. ⚠️ **What the 0.6 ms of dusk goes to was
+  not read**: the parts (this section) and the facade's terms (§3) were read by day only, so
+  whether any of it is the houses' is not known. It is more than the facade's five terms together.
 - **Open road**, for comparison: 5.10 ms on the valley road at 2 550 m, where there are more trees,
   and 5.04 ms on this town's own road at 500 m, before any house. Other made-up streets: 5.15 ms
-  (`town=houses`), 5.04 ms (`streets`), 5.23 ms (`city`), 5.78 ms (`mixed` and `commercial`).
+  (`town=houses`), 5.04 ms (`streets`), 5.23 ms (`city`), 5.78 ms (`mixed` and `commercial`), and
+  **6.27 ms on `town=terrace`**, the dearest of the fifteen pictures of §6 and 21 % over this
+  street. ⚠️ Its parts were not read. It is rows of houses joined at their side walls on both
+  sides, a street unlike the one broken down here, where two houses in three are models, and a
+  house costs more as a facade than as a model (§7). So the facade's 0.85 ms and the buildings'
+  22 % are one street's figures, and may be low for a street of joined houses (§9).
 
 ## 3. Inside the facade's program
 
@@ -112,8 +132,11 @@ three readings and they were not taken again.
 - **Two thirds of the facade's cost is these terms, and over half of that is the weathering.** Each
   of them is something drawn on the house. What part of it goes on pixels covered afterwards is
   §5's question.
-- **What is not in season costs nothing.** The wreath, the roofs' snow and the lit windows of dusk
-  are each a number the program multiplies by; with the wreath built out the frame reads the same.
+- **The wreath out of season costs nothing: measured.** With it built out of the program the frame
+  reads the same (5.199 ms against 5.196). **The roofs' snow and the lit windows of dusk were not
+  measured.** That they cost nothing by day in summer is read from the program, where each is, as
+  the wreath is, a number it multiplies by, and is not a reading. What the lit windows cost at
+  dusk, when they are in season, was not read either (§2).
 - **The weathering was already cut once** ([#1735](https://github.com/openzigs/onyourleft/issues/1735)):
   its moss, splash, streaks and drip are each inside a branch that only the pixels they can reach
   take. What every wall and roof pixel still pays is the two noises that break the photograph's
@@ -178,6 +201,12 @@ Of the picture's 2 818 548 pixels, near, by day:
   the ground's 241 136 are 0.31 ms, **about 0.6 ms of the 5.19 together**. That is more than the five
   terms of §3 (0.55 ms), and would be work whose result is thrown away. If the chip does not pay, it
   is nothing. These readings do not say which, and the tablet's chip was not asked.
+- **What the project holds about the tablet's chip today** is the note above `foliageRenderOrder`
+  in `three-renderer.ts` ("Why the order is worth setting"): that chip is tile-based and removes
+  an opaque program's hidden pixels before it shades them, and a program that may `discard`, as a
+  leaf card's does, loses that. By that note the tablet is not a chip that shades in the order it
+  is handed things, and the opaque overdraw counted above would cost it little. ⚠️ That is the
+  note's statement and **was not measured**, here or for the note.
 
 ## 6. One change of order, tried and not made
 
@@ -231,8 +260,11 @@ depth at a pixel, the one drawn later wins, and the order decides which.
   behind it) took the facade's count from 761 512 to 712 624 and the frame from 5.050 to 5.051 ms:
   nothing.
 
-It is a ready candidate if the owner wants it tried on the tablet: three lines, and a lever on the
-realistic page to ride it both ways.
+It is a ready candidate: three lines, and a lever on the realistic page to ride it both ways.
+**It is now in the scope of [#4750](https://github.com/openzigs/onyourleft/issues/4750)**, which
+was filed for the sky (§7) and since 2026-12-23 covers the order the opaque world is drawn in: the
+buildings before the ground, and the sky last, measured apart and together. That issue, and not
+this spike or its pull request, is where the question is kept once #4742 closes.
 
 ## 7. Found in passing
 
@@ -240,7 +272,7 @@ realistic page to ride it both ways.
   street, and more than it costs drawn alone (0.52 ms). It is three.js's scene background: drawn
   first, over the whole picture, with no depth test. That is on every road, not only between
   houses, and is filed as [#4750](https://github.com/openzigs/onyourleft/issues/4750). Whether
-  drawing it last would get any of it back was not tried.
+  drawing it last would get any of it back was not tried here; #4750 is to measure it.
 - **Houses drawn as plain extrusions cost more than as models.** With the US house archetypes
   switched off (`levers=-house-archetypes`) the frame is 5.41 ms, 0.22 ms more: the same houses
   cost more as facades than as models.
@@ -249,6 +281,10 @@ realistic page to ride it both ways.
 
 Each of these takes something a rider sees off the houses. None is made. The figures are the
 desktop's, near, and are a share, not a promise for the tablet.
+
+**None of it is being given up.** The maintainer's session of 2026-12-23 keeps every detail of the
+houses as it is, the weathering with the rest, so this section leaves no question open and no
+issue is filed for it. The table stays as the record of what each detail costs.
 
 | What goes | It gives back | Of the frame | Pixels of the picture it changes |
 |---|--:|--:|--:|
@@ -282,3 +318,10 @@ desktop's, near, and are a share, not a promise for the tablet.
   as the rider moves (§4), and a held frame draws none of it.
 - **The far readings of three of the facade's terms** (§3), and the order candidate on two towns
   (§6), where the chip's clock moved.
+- **Any street but one, part by part.** The parts of §2, the terms of §3 and the counts of §5 are
+  of `town=richmond` only. The other streets have one figure each, the whole frame's, and the
+  dearest of them, `town=terrace`, is the one most unlike it (§2).
+- **Where dusk's 0.6 ms goes** (§2), and what the roofs' snow and the lit windows cost (§3): the
+  first was not read and the other two are read from the program.
+- **How the tablet's chip treats a covered pixel.** The note §5 points to says what the project
+  holds; nothing here or there measures it.
