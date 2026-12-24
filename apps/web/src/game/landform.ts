@@ -2337,21 +2337,25 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * stands above it. It is kept or dropped as any other item is, and keeps its
  * own `y`, the same object.
  *
- * ⚠️ **And a long piece's two ends, not only its middle — #4740.** A wall,
- * hedge or fence is one 8 m piece ({@link GroundedRuns}, `runs`), level, with
- * its foot 0.4 m or more in the ground. Stood at the ground under its middle,
- * its downhill end left the ground on anything steeper than one in ten: a
- * piece of drystone wall on a 22 % hillside hung 0.34 m in the air, a grey
- * object beside a house. So it is lowered until its foot meets the lower of
- * the ground under its two ends, as a building is lowered onto its lowest
- * corner, and dropped where that is further than `sinkPerMetre` allows: across
- * a road's bank, where all that showed of a wall lowered 1.5 m was a sliver
- * of its coping. An end over no ground is no evidence either way.
- * ⚠️ Lowered, and not sheared along the slope, which was built first: that
- * needs a number a piece, an eighth optional field on an item, and one more
- * shape of object in every frame's scenery made the renderer's reads of an
- * item's place allocate on every frame (`mapped-blobs.test.ts` §"allocates
- * nothing" went red).
+ * ⚠️ **And a long piece along the ground under its two ends — #4740, #4774.**
+ * A wall, hedge or fence is one 8 m piece ({@link GroundedRuns}, `runs`).
+ * Stood level at the ground under its middle, its downhill end left the
+ * ground on anything steeper than one in ten: a piece of drystone wall on a
+ * 22 % hillside hung 0.34 m in the air, a grey object beside a house. #4740
+ * lowered it onto its lower end and dropped it past a limit, so a wall
+ * stepped down a hill and a piece was missing across a bank. Since #4774 it
+ * follows the slope instead ({@link runAlong}): it stands at the middle of
+ * the line between the ground under its two ends, and the belt that draws it
+ * shears it by that line's slope (`slopes`, {@link RunSlopes}), so each end
+ * meets its ground and the next piece's end, and its uprights stay plumb.
+ * Nothing is dropped for a slope, so nothing comes and goes at a limit. One
+ * is left out only where an end would hang over another leg's sheet.
+ * ⚠️ The slope is NOT a field on the item: an eighth optional field is one
+ * more shape of object in a frame's scenery, and the renderer's reads of an
+ * item's place then allocate on every frame (`mapped-blobs.test.ts`
+ * §"allocates nothing" went red). Nor does the belt ask the ground again:
+ * every height read here is a number allocated. It is written beside the
+ * kept list, in its order, into storage the caller lends.
  *
  * Lent storage, like {@link terrainCorridor}'s: valid for the mesh it was
  * asked about, and asked about in the same frame it was built in.
@@ -2369,7 +2373,11 @@ export function standingOnGround<
   footprintOf?: (item: T) => GroundedFootprint | undefined,
   onItsOwn?: (item: T) => boolean,
   runs?: GroundedRuns<T>,
+  slopes?: RunSlopes,
 ): readonly T[] {
+  if (slopes !== undefined && slopes.values.length < items.length) {
+    slopes.values = new Float32Array(Math.max(items.length, slopes.values.length * 2));
+  }
   groundTables(mesh);
   const across = crossings;
   const fanned = fannedRows;
@@ -2379,13 +2387,17 @@ export function standingOnGround<
   for (const item of items) {
     const y = groundTop(mesh, across, fanned, bounds, limits, item.x, item.z);
     if (Number.isNaN(y)) continue;
+    if (slopes !== undefined) slopes.values[kept.length] = 0;
     if (onItsOwn?.(item) === true) {
       kept.push(item);
       continue;
     }
     let stands = y;
     const footprint = footprintOf?.(item);
-    if (footprint !== undefined) {
+    if (footprint?.cut !== undefined) {
+      // #4775: a level floor on a footing. @see footedOn
+      stands = footedOn(mesh, across, fanned, bounds, limits, item, footprint, footprint.cut, y);
+    } else if (footprint !== undefined) {
       // How far its foot would stand above the lowest ground under its corners.
       const fall =
         y - footprint.depth - lowestUnder(mesh, across, fanned, bounds, limits, item, footprint);
@@ -2394,18 +2406,10 @@ export function standingOnGround<
     }
     const half = runs?.halfOf(item);
     if (runs !== undefined && half !== undefined) {
-      // #4740: its foot in the lower of the ground under its two ends. Ahead
-      // is `(sin, cos)`, as three turns a yaw. @see lowestUnder
-      const dx = Math.sin(item.rotation ?? 0) * half;
-      const dz = Math.cos(item.rotation ?? 0) * half;
-      const foot = runs.footPerMetre * half;
-      const back = groundTop(mesh, across, fanned, bounds, limits, item.x - dx, item.z - dz);
-      const front = groundTop(mesh, across, fanned, bounds, limits, item.x + dx, item.z + dz);
-      // An end over no ground is `NaN`, which is less than nothing.
-      if (back + foot < stands) stands = back + foot;
-      if (front + foot < stands) stands = front + foot;
-      // Lowered further than this, most of it would be under the ground.
-      if (y - stands > runs.sinkPerMetre * half) continue;
+      // #4774: along the ground under its two ends. @see runAlong
+      if (!runAlong(mesh, across, fanned, bounds, limits, item, half, y, runs)) continue;
+      stands = RUN[0] as number;
+      if (slopes !== undefined) slopes.values[kept.length] = RUN[1] as number;
     }
     kept.push(stands === item.y ? item : { ...item, y: stands });
   }
@@ -2593,22 +2597,217 @@ export interface GroundedFootprint {
   readonly back: number;
   readonly front: number;
   readonly depth: number;
+  /**
+   * #4775: for a building with a level floor and a footing under it, how far
+   * the ground may stand above that floor at a corner. With it the outline
+   * is stood by {@link footedOn}, and `depth` is how far its footing reaches
+   * below its floor; without it, as #2761 stands one.
+   */
+  readonly cut?: number;
+  /**
+   * The same at its two BACK corners, where it is more than `cut`: a house
+   * whose ground floor is raised over its base may have the ground behind it
+   * up to just under that floor, where its front has a door at the foot of
+   * its steps. `cut` where it is not given.
+   */
+  readonly cutBehind?: number;
 }
 
 /**
- * Which items are long, level pieces whose two ends are kept in the ground —
- * #4740, as `settlements.ts` §`BOUNDARY_RUNS` writes it: `halfOf` an item is
- * half its length along the way it faces, either side of its point, or
- * `undefined` for an item that is no such piece; and `footPerMetre` is how
- * far above the ground under an end its point may stand and its foot still
- * be in that ground, and `sinkPerMetre` how far it may be lowered before it
- * is dropped instead, each for every metre of that half.
- * @see standingOnGround
+ * The floor of a building on a footing — #4775, the one rule the frame
+ * ({@link footedOn}) and the plan (`settlements.ts` §`modelStands`) both
+ * apply: on the `lowest` ground under it while that buries its front no
+ * more than `cut` and its back no more than `cutBehind`, otherwise that far
+ * under the higher of them — and never further above the lowest than its
+ * footing reaches, `depth`, so nothing under it is over air.
+ *
+ * `front` and `behind` are the highest ground at its two front corners and
+ * its two back ones; `-Infinity` for a pair with no ground under it.
+ */
+export function footedFloor(
+  lowest: number,
+  front: number,
+  behind: number,
+  depth: number,
+  cut: number,
+  cutBehind: number,
+): number {
+  return Math.min(Math.max(lowest, front - cut, behind - cutBehind), lowest + depth);
+}
+
+/**
+ * Where a building with a footing stands on this frame's ground — #4775, as
+ * a house on a sloping plot does: its floor level, by {@link footedFloor}
+ * over the ground under its four corners and its point — its low side on its
+ * footing, its front in the ground by no more than `cut` and its back by no
+ * more than `footprint.cutBehind`, and no corner over air whatever the
+ * ground does.
+ *
+ * ⚠️ **Never left out, unlike a building drawn as its kind (#2761).**
+ * `settlements.ts` §`modelStands` keeps a model off a plot that falls more
+ * than its cut and its footing hold when the plot is PLANNED, so past that
+ * here is a plot whose drawn ground is not the ground it was planned on: a
+ * village along a way out of an open-world junction, on the ground of the
+ * road being ridden, or another leg's sheet at a hairpin. Left out there, 17
+ * of a frame's 57 models went, and came back as the rider moved; set deeper
+ * into its uphill ground than `cut`, a house stays where it is.
+ *
+ * Continuous in every height it reads, so the house does not step between
+ * frames as the drawn ground's rows move under it. A corner over no ground
+ * is no evidence either way. @see lowestUnder
+ */
+function footedOn(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  item: { readonly x: number; readonly z: number; readonly rotation?: number },
+  footprint: GroundedFootprint,
+  cut: number,
+  middle: number,
+): number {
+  const rotation = item.rotation ?? 0;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  let lowest = middle;
+  let front = Number.NEGATIVE_INFINITY;
+  let behind = Number.NEGATIVE_INFINITY;
+  for (let corner = 0; corner < 4; corner += 1) {
+    const ahead = corner < 2 ? footprint.back : footprint.front;
+    const sideways = corner % 2 === 0 ? -footprint.x : footprint.x;
+    const ground = groundTop(
+      mesh,
+      across,
+      fanned,
+      bounds,
+      limits,
+      item.x + sideways * cos + ahead * sin,
+      item.z - sideways * sin + ahead * cos,
+    );
+    // Over no ground it is `NaN`, which is neither lower nor higher.
+    if (ground < lowest) lowest = ground;
+    if (corner < 2) {
+      if (ground > behind) behind = ground;
+    } else if (ground > front) {
+      front = ground;
+    }
+  }
+  return footedFloor(lowest, front, behind, footprint.depth, cut, footprint.cutBehind ?? cut);
+}
+
+/**
+ * Which items are long pieces that follow the ground along their length —
+ * #4740, #4774, as `settlements.ts` §`BOUNDARY_RUNS` writes it: `halfOf` an
+ * item is half its length along the way it faces, either side of its point,
+ * or `undefined` for an item that is no such piece; `footPerMetre` is how far
+ * above the ground under its middle its point may stand and its foot still be
+ * in that ground; and `steepest` is the steepest ground it follows, as a rise
+ * for a metre along it. The first is for every metre of that half.
+ * @see runAlong
  */
 export interface GroundedRuns<T> {
   readonly halfOf: (item: T) => number | undefined;
   readonly footPerMetre: number;
-  readonly sinkPerMetre: number;
+  readonly steepest: number;
+}
+
+/** Where {@link runAlong} writes a piece: the height of its point, then its slope. Lent. */
+const RUN = new Float64Array(2);
+
+/**
+ * Where a long piece stands along this frame's ground — #4774: written into
+ * {@link RUN}, the height of its point and the slope it is drawn sheared by,
+ * a rise for a metre toward its front. `middle` is the ground under its
+ * point, which the caller has read and found. `false`, and nothing written,
+ * for a piece to be left out. @see RunSlopes
+ *
+ * Its line runs from the ground under its back end to the ground under its
+ * front, so a piece's end is on the same ground as the end of the piece that
+ * follows it. Three things bend that:
+ *
+ * - **An end more than `steepest` off its middle is no evidence.** On the
+ *   inside of a hairpin the ground under an end may be another leg's sheet,
+ *   18 m below; a piece that followed it would be a sail.
+ * - **Nor is an end over no ground.** With one end's evidence the line runs
+ *   straight through the middle from the other, and level with neither's.
+ * - **A dip under its middle deeper than its foot is not bridged**: the
+ *   higher end is lowered into its ground until the middle's foot meets the
+ *   ground there, as far as level with the lower end and then the two
+ *   together. The higher end first, and not the whole piece: the lower end
+ *   stays where the next piece's is, and where one end's ground steps up
+ *   between two frames (a sheet of ground that comes over it at a bend) the
+ *   piece moves by twice its foot at most, and its other end not at all.
+ *
+ * ⚠️ **An end with no evidence and its ground further below it than the foot
+ * reaches is in the air, and the piece is left out** — #4774's review. That is
+ * the edge of one leg's sheet over a lower one, where no straight piece has
+ * both its ends in the ground: drawn on through its middle, one stood 17.5 m
+ * up on a 40 m hairpin. Ground ABOVE such an end hides it, and it stays.
+ *
+ * ⚠️ Every part of that is continuous in the three heights it reads, but for
+ * an end's evidence coming or going. #4740's limit was on a slope, which
+ * drifts, so a piece came and went at it between frames, close ahead of the
+ * rider. A sheet comes over an end by a step, metres at once
+ * (`boundary-ends.test.ts` §"frame by frame").
+ * ⚠️ Three heights: a sliver of a lower sheet between them is not looked for.
+ *
+ * Ahead is `(sin, cos)`, as three turns a yaw. @see lowestUnder
+ */
+function runAlong<T extends { readonly x: number; readonly z: number; readonly rotation?: number }>(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  item: T,
+  half: number,
+  middle: number,
+  runs: GroundedRuns<T>,
+): boolean {
+  const dx = Math.sin(item.rotation ?? 0) * half;
+  const dz = Math.cos(item.rotation ?? 0) * half;
+  const most = runs.steepest * half;
+  // Each end's ground above its middle's.
+  const underBack =
+    groundTop(mesh, across, fanned, bounds, limits, item.x - dx, item.z - dz) - middle;
+  const underFront =
+    groundTop(mesh, across, fanned, bounds, limits, item.x + dx, item.z + dz) - middle;
+  // Over no ground it is `NaN`, which is within no limit.
+  const backKnown = Math.abs(underBack) <= most;
+  const frontKnown = Math.abs(underFront) <= most;
+  let back = backKnown ? underBack : frontKnown ? -underFront : 0;
+  let front = frontKnown ? underFront : -back;
+  const foot = runs.footPerMetre * half;
+  const over = back + front - 2 * foot;
+  if (over > 0) {
+    // The higher end down to the lower, and then the two together.
+    const lean = Math.min(over, Math.abs(back - front));
+    if (back > front) back -= lean;
+    else front -= lean;
+    back -= (over - lean) / 2;
+    front -= (over - lean) / 2;
+  }
+  // An end with evidence is on its ground or in it. One without may be over a
+  // sheet far below: in the air. Over no ground it is `NaN`, which is no more
+  // than anything.
+  if (back - underBack > foot || front - underFront > foot) return false;
+  RUN[0] = middle + (back + front) / 2;
+  RUN[1] = (front - back) / (2 * half);
+  return true;
+}
+
+/**
+ * Where {@link standingOnGround} writes the slope each item it keeps is drawn
+ * sheared by, one number an item in the kept list's order — #4774: a long
+ * piece's ({@link GroundedRuns}) rise for a metre toward its front, and
+ * nought for everything else. The caller's own storage, lent to whoever it
+ * hands it: `values` is replaced by a longer array, doubling, when a list
+ * outgrows it, and otherwise written in place, so nothing is allocated a
+ * frame. Numbers past the list's length are an earlier list's.
+ */
+export interface RunSlopes {
+  values: Float32Array;
 }
 
 /**

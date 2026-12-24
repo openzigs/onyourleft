@@ -20,6 +20,7 @@ import {
   placedPoint,
   VILLAGE_HOUSE_MODELS,
 } from './house-models';
+import { withHouseFooting } from './house-footing';
 import { MASONRY_TINT, packedInstanceTint } from './instance-tint';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import type { CameraPose } from './port';
@@ -69,6 +70,13 @@ const houses: RealisticHouses = {
   triangles: HOUSE_MODELS.map((model) => model.triangles),
 };
 
+/** A model's triangles with its footing under it — #4775: what the belt draws and prices. */
+function footedTriangles(model: number): number {
+  const geometry = houses.models[model];
+  if (geometry === undefined) throw new Error('no model');
+  return withHouseFooting(geometry).triangles;
+}
+
 const made: VillageHouseBelt[] = [];
 function aBelt(models: RealisticHouses | null = houses): VillageHouseBelt {
   const belt = new VillageHouseBelt(models ?? undefined);
@@ -110,7 +118,9 @@ describe('the village houses as models — #1566', () => {
     expect(belt.mesh.visible).toBe(true);
     const model = HOUSE_MODELS[plot.house as number];
     if (model === undefined) throw new Error('no model');
-    expect(belt.mesh.geometry.drawRange.count).toBe(model.triangles * 3);
+    // #4775: and its footing after it, in the same mesh.
+    expect(belt.mesh.geometry.drawRange.count).toBe(footedTriangles(plot.house as number) * 3);
+    expect(footedTriangles(plot.house as number)).toBeGreaterThan(model.triangles);
     // Its front end stands where the procedural house's front does, 4.5 m
     // nearer the road than the plot, and its back its whole length behind.
     const front = STRUCTURE_FOOTPRINTS.building.front;
@@ -183,8 +193,8 @@ describe('the village houses as models — #1566', () => {
       scale: 1,
       variant: 0,
     };
-    const trianglesOf = (item: ScatterItem): number =>
-      HOUSE_MODELS[item.house as number]?.triangles ?? NaN;
+    // #4775: a model is priced with its footing.
+    const trianglesOf = (item: ScatterItem): number => footedTriangles(item.house as number);
     const steeple = realisticStructureTriangles('church');
     expect(steeple).toBeGreaterThan(0);
     expect(steeple).toBeLessThan(price);

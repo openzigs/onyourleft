@@ -2484,19 +2484,74 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its foundation, or dropped (`landform.ts`
                         §`standingOnGround`, `groundedFootprintOf`): houses
                         stood on stilts above falling ground by a shore.
-                        ⚠️ **Since #4740 a wall, hedge or fence is lowered
-                        until its foot meets the lower of the ground under
-                        its two ends** (§`standingOnGround`'s `runs`,
-                        `settlements.ts` §`BOUNDARY_RUNS`, a 0.3 m foot,
-                        `boundary-ends.test.ts`), by 0.6 m at most and
-                        dropped beyond, as a building is: level on its
-                        middle, a wall's downhill end hung 0.34 m in the
-                        air on a 22 % hillside. ⚠️ Lowered and not sheared
-                        along the slope: a slope a piece is one more
-                        optional field on `ScatterItem`, and one more shape
-                        of item in a frame's scenery made the renderer's
-                        reads of an item's place allocate every frame
-                        (`mapped-blobs.test.ts` §"allocates nothing")
+                        ⚠️ **Since #4774 a wall, hedge or fence FOLLOWS THE
+                        SLOPE**: it stands at the middle of the line between
+                        the ground under its two ends (§`standingOnGround`'s
+                        `runs`, §`runAlong`, `settlements.ts`
+                        §`BOUNDARY_RUNS`) and its belt shears it by that
+                        line's slope (`three-renderer.ts` §`ScatterBelt.update`,
+                        §`shearAlong`), so each end meets its ground and the
+                        next piece's end, uprights plumb, and none is left
+                        out for a slope (#4740 lowered a piece onto its lower
+                        end and dropped it past 0.6 m: a wall stepped down a
+                        hill, and at bends a piece came and went at the
+                        limit). An end over no ground, or more than
+                        §`BOUNDARY_STEEPEST` off its middle (another leg's
+                        sheet at a hairpin), is no evidence, and the piece
+                        runs straight on through its middle, but is LEFT OUT
+                        where that end would hang above a lower sheet; a dip under its
+                        middle deeper than §`BOUNDARY_FOOT_METRES` (0.25 m:
+                        the chain-link reaches 0.29 m below its point, every
+                        other shape 0.4 m, `boundary-shapes.test.ts`) lowers
+                        its higher end. ⚠️ **The slope is a number BESIDE the
+                        frame's scatter** (`port.ts` §`SceneFrame.scatterSlopes`,
+                        lent storage, in the list's order), which a belt
+                        finds by the item itself (§`slopeAt`): a field on
+                        `ScatterItem` is one more shape of item in a frame's
+                        scenery, and the renderer's reads of an item's place
+                        then allocate every frame (`mapped-blobs.test.ts`
+                        §"allocates nothing"); asking the ground again in the
+                        belt allocates a number a height read. ⚠️ Lent: a
+                        frame's slopes are the next frame's once it is
+                        built, as its ground is. A sheared piece's top is
+                        lit as if level (three turns an instance's normals
+                        by its matrix's columns). `boundary-ends.test.ts`;
+                        the view's own hand-off is the browser gate's
+                        (`game.browser.spec.ts`, §`slopedSceneryOf`): the
+                        stylised world's in the required run
+                        (`settlement.slopedDrawn`), the realistic world's
+                        in the nightly one (`slopedDrawnRealistic`)
+                        ⚠️ **Since #4775 a village plot's HOUSE MODEL has a
+                        level floor on a footing** (§`footedOn`,
+                        §`footedFloor`, `settlements.ts`
+                        §`groundedFootprintOf`, §`modelFootingOf`): a model
+                        is 18 m to 24 m long with nothing under it, and stood
+                        on the ground under its point its far corner hung up
+                        to 2.5 m over air, or was 3.8 m in a rise. Its floor
+                        is on the lowest ground under its corners while that
+                        buries its DOOR END no more than 0.3 m
+                        (`house-footing.ts` §`HOUSE_CUT_METRES`) and, a
+                        house, its BACK no more than 0.9 m
+                        (§`HOUSE_CUT_BEHIND_METRES`: a house's ground floor
+                        is 1.0 m over its base, a shop's is on it), and its
+                        low side stands on a footing: every edge of the
+                        model on `y = 0` under a wall carried 2 m straight
+                        down (§`withHouseFooting`, §`HOUSE_FOOTING_METRES`),
+                        in the model's own mesh and price
+                        (`three-renderer.ts` §`VillageHouseBelt`), so no
+                        draw call. A plot whose PLANNED ground would put
+                        more than 1.7 m of footing under a corner, or more
+                        than 0.6 m under the door end
+                        (§`HOUSE_DOOR_FOOTING_METRES`), is its kind, the 9 m
+                        house (`settlements.ts` §`modelStands`,
+                        §`MODEL_PLOT_MARGIN_METRES`): 29 of 113 plots on the
+                        five made-up routes of the issue. ⚠️ **Never left
+                        out by a frame**: where the drawn ground is not the
+                        ground a plot was planned on (a way out of an
+                        open-world junction), the floor stays within the
+                        footing's reach of the lowest ground and the uphill
+                        side is cut in deeper; left out, 17 of one frame's
+                        57 models went and came back. `house-footing.test.ts`
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
                         (#4408, ADR 0116): planned in idle time, four
