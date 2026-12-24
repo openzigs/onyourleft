@@ -92,7 +92,7 @@ import {
 } from './delivery/crash-look';
 import { CRASH_STOP_SECONDS } from './delivery/ride-round';
 import { riderCrashPose } from '../../tools/realistic/rider-crash';
-import { QUALITY_LADDER, qualitySettings, REALISTIC_LADDER } from './quality';
+import { QUALITY_LADDER, qualitySettings, REALISTIC_LADDER, SCENERY_STOPS_AT } from './quality';
 import { SNOW_GRAIN_BLUR_LEVELS } from './realistic-look';
 import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
@@ -120,10 +120,13 @@ import { FOLIAGE_TINT, packedInstanceTint } from './instance-tint';
 import {
   MAPPED_BUILDING_MAX,
   REALISTIC_REMOTE_RIDERS,
+  MAPPED_BUILDING_TRIANGLES,
   REALISTIC_STRUCTURE_ITEMS,
+  REALISTIC_TRIANGLES,
   REALISTIC_TEXTURE_PIXELS,
   REALISTIC_TREE_LEVELS,
 } from './realistic-budget';
+import { skylineFixture } from './testing/urban-fixtures';
 import { treeSlots } from './tree-levels';
 import { RIDER_SKIN_TONES } from './rider-body';
 import {
@@ -5677,6 +5680,89 @@ describe('the downtown kit, loaded by the product’s own loader — #3334', () 
     } finally {
       for (const each of whileServed.reverse()) each();
     }
+  });
+
+  /** A ride through #4643's city as the drawing a view builds draws it, a frame at each of `alongs`. */
+  function riddenThroughTheCity(
+    alongs: readonly number[],
+    rung: (typeof REALISTIC_LADDER)[number],
+    each: (
+      drawing: NonNullable<ReturnType<typeof renderer.realisticDrawingOfLoadedWorld>>,
+      along: number,
+    ) => void,
+  ): void {
+    const drawing = renderer.realisticDrawingOfLoadedWorld();
+    if (drawing === undefined) throw new Error('no realistic world is loaded');
+    try {
+      drawing.setRung(rung);
+      drawing.setBudget(rung.scatterItems + rung.structureItems, rung.structureItems);
+      const city = skylineFixture();
+      const land = landClassMask(city.corridor);
+      const mappedBuildings = mappedBuildingsOf(
+        footprintPlans(city.corridor, land, city.profile, city.origin).plans,
+      );
+      const start = atStartLine(city.profile);
+      for (const along of alongs) {
+        const frame = sceneFrame({
+          profile: city.profile,
+          origin: city.origin,
+          state: { ...start, ride: { ...start.ride, distance: metres(along) } },
+          worldCorridor: city.corridor,
+          landClass: land,
+          mappedBuildings,
+          structureItems: rung.structureItems,
+        });
+        drawing.updateMapped(
+          frame.mappedBuildings,
+          frame.scatter,
+          frame.billboards.length,
+          undefined,
+          frame.camera,
+        );
+        drawing.updateScenery(frame.scatter, frame.camera);
+        each(drawing, along);
+      }
+    } finally {
+      drawing.dispose();
+    }
+  }
+
+  it('draws the town in the distance out of what the structures’ own term has left — #4643', () => {
+    const [top] = REALISTIC_LADDER;
+    if (top === undefined) throw new Error('no realistic rung');
+    const alongs = Array.from({ length: 60 }, (_, at) => 300 + at * 30);
+    let most = 0;
+    riddenThroughTheCity(alongs, top, ({ skyline, mapped, structures }, along) => {
+      const distant = skyline?.triangles ?? 0;
+      most = Math.max(most, distant);
+      expect(distant, String(along)).toBeGreaterThan(0);
+      // The buildings near to, the walls and fences, and the town far off, in
+      // the one term the frame's ceiling has for them (#3494).
+      expect(
+        (mapped?.stats.triangles ?? 0) +
+          structures.drawnItems * REALISTIC_TRIANGLES.structure +
+          distant,
+        String(along),
+      ).toBeLessThanOrEqual(MAPPED_BUILDING_TRIANGLES);
+    });
+    expect(most).toBeGreaterThan(2_000);
+  });
+
+  it('gives the town in the distance up at the rung that names it, and its room with it — #4643', () => {
+    const structuresAt = (level: number): { items: number; distant: number } => {
+      const rung = REALISTIC_LADDER[level];
+      if (rung === undefined) throw new Error('no such rung');
+      let drawn = { items: 0, distant: 0 };
+      riddenThroughTheCity([300, 320, 340], rung, ({ skyline, structures }) => {
+        drawn = { items: structures.drawnItems, distant: skyline?.triangles ?? 0 };
+      });
+      return drawn;
+    };
+    const with_ = structuresAt(SCENERY_STOPS_AT.skyline - 1);
+    const without = structuresAt(SCENERY_STOPS_AT.skyline);
+    expect(with_.distant).toBeGreaterThan(0);
+    expect(without.distant).toBe(0);
+    expect(without.items).toBeGreaterThan(with_.items);
   });
 
   it('draws a town’s wrapped footprints from the committed GLB and atlas, in the drawing a view builds', () => {

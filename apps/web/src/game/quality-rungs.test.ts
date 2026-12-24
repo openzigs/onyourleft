@@ -105,6 +105,8 @@ const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }
       'scenery.parkedCars',
       'scenery.fieldLife',
       'scenery.signalPosts',
+      // #4643: the town in the distance.
+      'scenery.skyline',
     ],
   },
   {
@@ -151,6 +153,7 @@ const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }
       'scenery.fieldLife',
       'scenery.signalPosts',
       'scenery.groundCover',
+      'scenery.skyline',
       'nearestTrees',
       'mappedBuildingReach',
     ],
@@ -318,6 +321,7 @@ const BELT_RUNGS: Readonly<Record<string, readonly string[] | { readonly core: s
   FieldLifeBelt: ['scenery.fieldLife'],
   SignalPostBelt: ['scenery.signalPosts'],
   GroundCoverBelt: ['scenery.groundCover'],
+  SkylineBelt: ['scenery.skyline'],
   PeopleBelt: ['scenery.farPeople', 'scenery.sceneryCyclists'],
   RealisticRiderBelt: ['scenery.sceneryCyclists'],
   // What no rung sheds.

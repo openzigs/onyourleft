@@ -48,6 +48,7 @@ function landOf(classAt: (x: number, z: number) => LandClass): LandClassMask & {
     ...NO_LAND_CLASS,
     bytes: 1,
     asked: 0,
+    covered: () => true,
     classAt(x: number, z: number) {
       mask.asked += 1;
       return classAt(x, z);
@@ -85,7 +86,7 @@ describe('the far hills’ picture — #4643', () => {
             Math.abs(texel(from, row, channel) - texel(to, row, channel)),
           ),
         );
-      const within = Array.from({ length: 200 }, (_, at) => step(at * 10, at * 10 + 1));
+      const within = Array.from({ length: HILLS_PICTURE_WIDTH - 1 }, (_, at) => step(at, at + 1));
       expect(step(HILLS_PICTURE_WIDTH - 1, 0), String(channel)).toBeLessThanOrEqual(
         Math.max(...within),
       );
@@ -163,6 +164,20 @@ describe('what the map says of the hills each way — #4643', () => {
       HORIZON_SEGMENTS,
     );
     for (const wood of woods) expect(wood).toBeCloseTo(HILLS_UNMAPPED.woods, 6);
+  });
+
+  it('keeps the country the map was kept out of as it was, for a map taken up mid-ride (#4408)', () => {
+    // Wood everywhere, and nothing covered within half a kilometre of the rider.
+    const land = {
+      ...landOf((x) => (x > 500 ? 'wood' : 'unknown')),
+      covered: (x: number) => x > 500,
+    };
+    const at = (x: number): number => hillsLand(land, x, 0, HORIZON_SEGMENTS).woods[0] as number;
+    expect(at(0)).toBeCloseTo(HILLS_UNMAPPED.woods, 6);
+    expect(at(390)).toBeCloseTo(HILLS_UNMAPPED.woods, 6);
+    // It comes in as they ride out of it, over a lattice's length.
+    expect(at(500)).toBeGreaterThan(at(410));
+    expect(at(700)).toBeGreaterThan(0.8);
   });
 
   it('never steps as the rider moves: a metre changes a line by a two-hundredth at the most', () => {

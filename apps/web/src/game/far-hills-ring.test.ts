@@ -5,7 +5,6 @@
  * wearing `far-hills.ts`' land. Read back off the mesh a view draws.
  */
 
-import { Mesh, Scene, type MeshBasicMaterial } from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { hillColours } from './far-hills';
@@ -36,8 +35,15 @@ const light: FarHillsLook = {
   sun: { x: 0.3, z: -0.4 },
 };
 
-const wearing = (mesh: Mesh | undefined): string =>
-  (mesh?.material as MeshBasicMaterial).customProgramCacheKey();
+/** A mesh, and its one material, as much of them as is read here: the seam admits one importer of three. */
+type Mesh = HorizonRing['mesh'];
+type Material = Exclude<Mesh['material'], readonly unknown[]>;
+
+const materialOf = (mesh: Mesh | undefined): Material => mesh?.material as Material;
+const wearing = (mesh: Mesh | undefined): string => materialOf(mesh).customProgramCacheKey();
+
+/** Something to put meshes in: any object of three's holds others. */
+const sceneOf = () => new HorizonRing().mesh as unknown as Parameters<HorizonRing['addTo']>[0];
 
 function drawn(land?: FarHillsLook, ring = new HorizonRing()): HorizonRing {
   ring.update(relief, world, pose, HORIZON, 5, 0.8, undefined, world.groundColour, land);
@@ -46,7 +52,7 @@ function drawn(land?: FarHillsLook, ring = new HorizonRing()): HorizonRing {
 
 describe('the ring drawn as land — #4643', () => {
   it('is still one mesh drawn, and the same triangles', () => {
-    const scene = new Scene();
+    const scene = sceneOf();
     const plain = new HorizonRing();
     plain.addTo(scene);
     const before = scene.children.filter((child) => child.visible).length;
@@ -57,7 +63,7 @@ describe('the ring drawn as land — #4643', () => {
   });
 
   it('paints and compiles nothing for the stylised world, which never asks', () => {
-    const scene = new Scene();
+    const scene = sceneOf();
     const ring = new HorizonRing();
     ring.addTo(scene);
     drawn(undefined, ring);
@@ -67,16 +73,13 @@ describe('the ring drawn as land — #4643', () => {
   });
 
   it('holds both programs in the scene from the first realistic frame, so no rung builds one mid-ride', () => {
-    const scene = new Scene();
+    const scene = sceneOf();
     const ring = new HorizonRing();
     ring.addTo(scene);
     // The realistic ladder's last rung asks for them ready and draws the plain ridge.
     ring.readyLand();
     drawn(undefined, ring);
-    const programs = (): string[] =>
-      scene.children
-        .filter((child) => child instanceof Mesh)
-        .map((child) => wearing(child as Mesh));
+    const programs = (): string[] => scene.children.map((child) => wearing(child as Mesh));
     const ready = programs();
     expect(new Set(ready).size).toBe(2);
     expect(ready).toContain('oyl-far-hills');
@@ -92,11 +95,11 @@ describe('the ring drawn as land — #4643', () => {
   });
 
   it('is blended in the opaque list, and leaves the canvas’s own alpha alone', () => {
-    const material = drawn(light).mesh.material as MeshBasicMaterial;
+    const material = materialOf(drawn(light).mesh);
     // `transparent` would draw the hills over the water in front of them.
     expect(material.transparent).toBe(false);
     expect(material.depthWrite).toBe(false);
-    expect(material.fog).toBe(false);
+    expect((material as { fog?: boolean }).fog).toBe(false);
   });
 
   it('carries the foot’s colour up all three rows, and the crest’s height and the land of its own direction', () => {

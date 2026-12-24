@@ -1710,8 +1710,8 @@ export const REALISTIC_SKYLINE_DRAW_CALLS = 1;
  * What the far hills' picture may hold on the GPU — #4643's own ceiling,
  * inside {@link REALISTIC_TEXTURE_MEMORY_BYTES}: **1.5 MiB**. The picture is
  * 2 048 × 128 texels of four bytes with its mipmaps (`far-hills.ts`
- * §`hillsPictureBytes`), 1.33 MiB, and adds no build byte: it is painted when
- * a view is made, never committed.
+ * §`hillsPictureBytes`), 1.33 MiB, and adds no build byte: it is painted
+ * with the first realistic frame, never committed.
  *
  * @test-facing held by `far-hills.test.ts` and `realistic-budget.test.ts`
  */

@@ -164,6 +164,9 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     // #1636: a city centre, for its shop fronts and its tower.
     expect(parseConfig('?town=city').town).toBe('city');
     expect(configQuery(parseConfig('?town=city&at=1430'))).toBe('?at=1430&town=city');
+    // #4643: open country with a city a long way off.
+    expect(parseConfig('?town=skyline').town).toBe('skyline');
+    expect(configQuery(parseConfig('?town=skyline&at=300'))).toBe('?at=300&town=skyline');
     // #1782: the street of houses, whose before is its archetypes off.
     expect(parseConfig('?town=houses').town).toBe('houses');
     expect(configQuery(parseConfig('?town=houses&levers=-house-archetypes'))).toBe(

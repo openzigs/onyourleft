@@ -32775,18 +32775,19 @@ export function refillMappedBuildings(
 
 /**
  * How many structure items the town in the distance leaves free of what the
- * mapped buildings and the frame's own structures do not take — #4643: **12**.
+ * mapped buildings and the frame's own structures do not take — #4643: **2**.
  */
-const SKYLINE_SPARE_ITEMS = 12;
+const SKYLINE_SPARE_ITEMS = 2;
 
 /**
  * How many structure items the town in the distance is given however many
- * structures the frame has — #4643: **40**, a sixth of the rung's. A road
- * between fields has walls and fences enough to take the whole term, and with
- * none left a town would be hidden by its own approach. What gives way is the
- * structure belt's last: the lengths of fence farthest from the rider.
+ * structures the frame has — #4643: **6**, a sixth of the top rung's
+ * (`REALISTIC_STRUCTURE_ITEMS`). A road between fields has walls and fences
+ * enough to take the whole term, and with none left a town would be hidden by
+ * its own approach. What gives way is the structure belt's last: the lengths
+ * of fence farthest from the rider.
  */
-const SKYLINE_LEAST_ITEMS = 40;
+const SKYLINE_LEAST_ITEMS = 6;
 
 /** {@link MappedBuildingBelt.needsRefill}'s list of candidates, reused. */
 const ASKED: number[] = [];
@@ -34295,6 +34296,11 @@ class RealisticDrawing {
     if (cap === this.#structureCap) return;
     this.#structureCap = cap;
     this.#applyStructureBudget();
+  }
+
+  /** @test-facing the town in the distance, read back by `skyline-belt.test.ts` — #4643 */
+  get skyline(): SkylineBelt | undefined {
+    return this.#skyline;
   }
 
   /** The mapped buildings' belt, once a frame has carried them — #1549. */

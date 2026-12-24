@@ -24,7 +24,7 @@
  *   is counted nearer than it is ({@link skylineTallness}), so a tower is seen
  *   before the houses round it. Where there are more buildings than may be
  *   drawn the reach is drawn in, and it moves no faster than
- *   {@link SKYLINE_REACH_PACE} metres for a metre ridden;
+ *   {@link SKYLINE_REACH_PACE} says for a metre ridden;
  * - **near to**, a building the belt draws whole is taken over from its own
  *   shape, which lies exactly on it, over ninety metres
  *   ({@link SKYLINE_HANDOVER_METRES}); and one the belt has no room for fades
@@ -50,8 +50,8 @@ export const SKYLINE_REACH_METRES = 1_300;
 
 /**
  * The furthest anything is drawn, whatever its height, in metres: inside the
- * camera's far plane (`camera.ts` §`CAMERA_FAR_METRES`) with a building's own
- * width to spare.
+ * camera's far plane (2 000 m, `three-renderer.ts` §`ThreeGameView`) with a
+ * building's own width to spare.
  */
 export const SKYLINE_FURTHEST_METRES = 1_800;
 
@@ -61,8 +61,13 @@ export const SKYLINE_FADE_SHARE = 0.2;
 /** How far the camera goes before the skyline is chosen again, in metres. */
 export const SKYLINE_STRIDE_METRES = 20;
 
-/** How many metres the reach may move for each one the camera does. */
-export const SKYLINE_REACH_PACE = 3;
+/**
+ * How many metres the reach may move for each one the camera does: outwards,
+ * and drawn in. Quicker in, because a town thickens round a rider faster than
+ * that, and a reach still on its way when the room gives out is cut short; it
+ * takes a far block some twenty metres of road to go.
+ */
+export const SKYLINE_REACH_PACE = { out: 3, in: 10 } as const;
 
 /**
  * The part of the room for triangles the reach is chosen to fill. What is left
@@ -309,10 +314,13 @@ export class SkylineShapes {
 
   /** Moves the reach towards where the last choice put it, for a camera now at `(x, z)`. */
   ride(x: number, z: number): void {
-    const step = SKYLINE_REACH_PACE * Math.hypot(x - this.#lastX, z - this.#lastZ);
+    const ridden = Math.hypot(x - this.#lastX, z - this.#lastZ);
     this.#lastX = x;
     this.#lastZ = z;
-    this.reach += Math.min(step, Math.max(-step, this.#wanted - this.reach));
+    this.reach += Math.min(
+      SKYLINE_REACH_PACE.out * ridden,
+      Math.max(-SKYLINE_REACH_PACE.in * ridden, this.#wanted - this.reach),
+    );
   }
 
   /**
