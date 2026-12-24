@@ -36793,7 +36793,7 @@ class ThreeGameView implements GameView {
     this.#applySize();
   }
 
-  destroy(): void {
+  destroy(context?: 'kept'): void {
     this.#destroyed = true;
     this.#realistic?.dispose();
     this.#roadGeometry.dispose();
@@ -36827,8 +36827,16 @@ class ThreeGameView implements GameView {
     // `forceContextLoss` before `dispose` because a WebGL context is not
     // garbage-collected promptly and a browser allows only a handful at once —
     // a rider starting five rides in a session would otherwise run out.
-    this.#renderer?.forceContextLoss();
+    // #4736: unless another view is about to be built on this canvas
+    // (`port.ts` §`destroy`). A canvas has one context for its life, so a
+    // view made on one whose context was lost has none, and draws nothing.
+    // The context is the next view's then: three's `dispose` deletes every
+    // texture, target, geometry and vertex array this one put on it, and it
+    // is handed on in the state a new context is in, which a new
+    // `WebGLRenderer` takes for granted.
+    if (context !== 'kept') this.#renderer?.forceContextLoss();
     this.#edges.dispose();
+    if (context === 'kept') this.#renderer?.resetState();
     this.#renderer?.dispose();
   }
 
@@ -37325,7 +37333,10 @@ function upload(attribute: BufferAttribute, values: Float32Array | Uint32Array):
  * held ({@link ThreeGameView.qualitySteps}), and the same view is handed over
  * on that rung, applied in one go. The same view, because one destroyed takes
  * its canvas's context with it. And a part that throws leaves no view
- * behind: what was built is destroyed before this rejects.
+ * behind: what was built is destroyed before this rejects, with the canvas's
+ * context kept for the view `GameView` builds in its place — unless the ride
+ * has gone meanwhile, when nothing will be built there and the context goes
+ * with the view.
  */
 async function viewInParts(
   canvas: HTMLCanvasElement,
@@ -37354,7 +37365,14 @@ async function viewInParts(
       view.setQuality(asked.other);
     }
   } catch (error: unknown) {
-    view.destroy();
+    // Asked once more, and guarded: the ask may be what threw.
+    let gone: boolean;
+    try {
+      gone = stopped();
+    } catch {
+      gone = false;
+    }
+    view.destroy(gone ? undefined : 'kept');
     throw error;
   }
   if (left) {

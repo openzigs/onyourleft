@@ -923,8 +923,18 @@ export interface GameView {
   setSeason(season: Season): void;
   /** Tell the renderer the canvas changed size. */
   resize(widthCssPixels: number, heightCssPixels: number): void;
-  /** Release the GL context and every buffer. */
-  destroy(): void;
+  /**
+   * Release the GL context and every buffer.
+   *
+   * `'kept'` — #4736: every buffer, and **not** the context, for a view that
+   * failed while a ride was held on its loading screen, when another is
+   * built on the same canvas straight after. A canvas has one context for
+   * its life: the view built on one whose context was released has none
+   * ({@link hasContext}) and the ride runs on a blank stage. Only where the
+   * next view follows at once; a context kept on a canvas nobody draws to is
+   * one of the handful a browser allows.
+   */
+  destroy(context?: 'kept'): void;
   /**
    * Whether a real drawing context was obtained.
    *
@@ -971,7 +981,8 @@ export interface GameRenderer {
    *
    * ⚠️ **It rejects only with nothing left behind** — #4736: a part that
    * throws has what was built destroyed first, because `GameView` then builds
-   * a view in one go on the same canvas.
+   * a view in one go on the same canvas. Destroyed with the canvas's context
+   * kept ({@link GameView.destroy}), or that view would have none.
    *
    * ⚠️ **Optional**, unlike {@link loadRealisticWorld}: a renderer without it
    * is built by `create` in one task, which is slower and never wrong, and a

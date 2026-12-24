@@ -176,7 +176,7 @@ type ViewCall =
   | { readonly kind: 'setQuality'; readonly world: QualitySettings['world'] }
   | { readonly kind: 'prepare' }
   | { readonly kind: 'render' }
-  | { readonly kind: 'destroy' };
+  | { readonly kind: 'destroy'; readonly context?: 'kept' };
 
 /** A view that writes down what is done with it. */
 function recordingView(calls: ViewCall[]): RendererView {
@@ -195,8 +195,9 @@ function recordingView(calls: ViewCall[]): RendererView {
     setRiderKit: () => undefined,
     setSeason: () => undefined,
     resize: () => undefined,
-    destroy: () => {
-      calls.push({ kind: 'destroy' });
+    destroy: (context) => {
+      calls.push(context === undefined ? { kind: 'destroy' } : { kind: 'destroy', context });
+      if (destroyThrows) throw new Error('the view could not be destroyed');
     },
   };
 }
@@ -229,6 +230,8 @@ let builds: Build[] = [];
 let createdCalls: ViewCall[] = [];
 /** #4736: whether building a view in one go throws, or builds one that cannot be dressed. */
 let inOneGo: 'builds' | 'throws' | 'undressable' = 'builds';
+/** #4736: whether a view that is destroyed throws as it is. */
+let destroyThrows = false;
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
 let mounted: Mounted | undefined;
@@ -273,6 +276,7 @@ beforeEach(() => {
   builds = [];
   createdCalls = [];
   inOneGo = 'builds';
+  destroyThrows = false;
   pending = [];
   nowMs = 1_000_000;
   offers = [];
@@ -308,6 +312,13 @@ afterEach(() => {
 
 const text = (): string => mounted?.container.textContent ?? '';
 const loadingShown = (): boolean => text().includes(REALISTIC_LOADING_TEXT);
+/**
+ * What a rider whose realistic view could not be built is told — #4736: the
+ * sentence a world that did not load is said with (`realistic-assets.ts`
+ * §`realisticWorldNotice`), written out as the rider reads it.
+ */
+const STEPPED_DOWN_TEXT =
+  'The realistic world could not be loaded, so this ride is in the standard world.';
 const buttonNamed = (name: string): HTMLButtonElement | undefined =>
   queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
     (button) => button.textContent === name,
@@ -809,9 +820,28 @@ describe('a held ride’s view is built a part a task — #4709', () => {
     await pump(2);
     await actAndSettle(() => builds[0]?.fail(new Error('a part could not be built')));
     await pump(10);
-    expect(created).toEqual(['realistic']);
+    // #4736: the simple world's, and the rider is told which world this is.
+    expect(created).toEqual(['stylised']);
     expect(loadingShown()).toBe(false);
     expect(createdCalls.map((call) => call.kind)).toContain('render');
+    expect(text()).toContain(STEPPED_DOWN_TEXT);
+    // The ride itself is on the simple world's rung from here, as one whose
+    // rider pressed *Start in the simple world* is: the view is told so.
+    expect(createdCalls).toContainEqual({ kind: 'setQuality', world: 'stylised' });
+    expect(createdCalls).not.toContainEqual({ kind: 'setQuality', world: 'realistic' });
+  });
+
+  it('builds no view when the build fails after the rider has left — #4736', async () => {
+    await pressRide(true);
+    await worldLoaded();
+    await pump(2);
+    mounted?.unmount();
+    mounted = undefined;
+    expect(builds[0]?.stopped()).toBe(true);
+    builds[0]?.fail(new Error('a part could not be built'));
+    for (let turn = 0; turn < 3; turn += 1) await settle();
+    // The stage is gone: a view made now would hold a context on a canvas nothing destroys.
+    expect(created).toEqual([]);
   });
 });
 
@@ -850,13 +880,19 @@ describe('a view that cannot be built leaves none behind, and no rider on the lo
     };
     await actAndSettle(() => builds[0]?.hand(broken));
     await pump(10);
-    // Neither the ride's nor left on the canvas: destroyed, and handed no frame.
-    expect(kinds(calls)).toEqual(['setQuality', 'destroy']);
+    // Neither the ride's nor left on the canvas: destroyed, and handed no
+    // frame. Its canvas's context is kept for the view built in its place.
+    expect(calls).toEqual([
+      { kind: 'setQuality', world: 'stylised' },
+      { kind: 'destroy', context: 'kept' },
+    ]);
     // One view built in its place, after it, which the ride draws.
     expect(created).toEqual(['stylised']);
     expect(kinds(createdCalls)).toContain('render');
     expect(kinds(createdCalls)).not.toContain('destroy');
     expect(loadingShown()).toBe(false);
+    // The rider chose the simple world: it is not news to them.
+    expect(text()).not.toContain(STEPPED_DOWN_TEXT);
   });
 
   it('destroys a whole view that cannot be dressed, and builds the ride’s in one go', async () => {
@@ -867,11 +903,30 @@ describe('a view that cannot be built leaves none behind, and no rider on the lo
     await actAndSettle(() => builds[0]?.hand(undressable(calls)));
     await pump(10);
     // It was the ride's for an instant, as it was dressed: not any more.
-    expect(kinds(calls)).toEqual(['destroy']);
-    expect(created).toEqual(['realistic']);
+    // Its canvas's context is kept for the view built in its place.
+    expect(calls).toEqual([{ kind: 'destroy', context: 'kept' }]);
+    // The simple world's, never put on a realistic rung, and said.
+    expect(created).toEqual(['stylised']);
     expect(kinds(createdCalls).indexOf('prepare')).toBeGreaterThanOrEqual(0);
     expect(kinds(createdCalls)).toContain('render');
     expect(kinds(createdCalls)).not.toContain('destroy');
+    expect(createdCalls).not.toContainEqual({ kind: 'setQuality', world: 'realistic' });
+    expect(loadingShown()).toBe(false);
+    expect(text()).toContain(STEPPED_DOWN_TEXT);
+  });
+
+  it('builds the simple world’s view in place of a whole view that can be neither dressed nor destroyed', async () => {
+    destroyThrows = true;
+    await pressRide(true);
+    await worldLoaded();
+    await pump(2);
+    const calls: ViewCall[] = [];
+    await actAndSettle(() => builds[0]?.hand(undressable(calls)));
+    destroyThrows = false;
+    await pump(10);
+    expect(calls).toEqual([{ kind: 'destroy', context: 'kept' }]);
+    expect(created).toEqual(['stylised']);
+    expect(kinds(createdCalls)).toContain('render');
     expect(loadingShown()).toBe(false);
   });
 
@@ -885,7 +940,7 @@ describe('a view that cannot be built leaves none behind, and no rider on the lo
     await pump(10);
     // Asked for once more, in one go, and no third time.
     expect(builds).toHaveLength(1);
-    expect(created).toEqual(['realistic']);
+    expect(created).toEqual(['stylised']);
     // The loading screen is down and the ride runs, with no view to draw it.
     expect(loadingShown()).toBe(false);
     await expectTheRideToRun();
@@ -898,8 +953,22 @@ describe('a view that cannot be built leaves none behind, and no rider on the lo
     await pump(2);
     await actAndSettle(() => builds[0]?.fail(new Error('a part could not be built')));
     await pump(10);
-    expect(created).toEqual(['realistic']);
-    expect(kinds(createdCalls)).toEqual(['destroy']);
+    expect(created).toEqual(['stylised']);
+    // Nothing is built on its canvas after it: its context goes with it.
+    expect(createdCalls).toEqual([{ kind: 'destroy' }]);
+    expect(loadingShown()).toBe(false);
+    await expectTheRideToRun();
+  });
+
+  it('starts the ride on its HUD when the view built in one go can be neither dressed nor destroyed', async () => {
+    inOneGo = 'undressable';
+    destroyThrows = true;
+    await pressRide(true);
+    await worldLoaded();
+    await pump(2);
+    await actAndSettle(() => builds[0]?.fail(new Error('a part could not be built')));
+    await pump(10);
+    expect(createdCalls).toEqual([{ kind: 'destroy' }]);
     expect(loadingShown()).toBe(false);
     await expectTheRideToRun();
   });

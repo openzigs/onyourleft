@@ -5461,22 +5461,45 @@ function GameScreen({
             viewBuildRef.current = build;
             const viewTimed = loadPart('view');
             /**
+             * Destroys a view that failed. One that cannot be destroyed
+             * either stops nothing that comes after it: the next view is
+             * still built and the wait still ended (#4736).
+             */
+            const letGo = (view: RendererView, context?: 'kept'): void => {
+              try {
+                view.destroy(context);
+              } catch {
+                // Nothing more can be done with it.
+              }
+            };
+            /**
              * The view in one go, as every view was until #4709, where it
              * could not be built in parts or taken: the ride is not left
-             * without one. #4736: and where that fails as well it is not
-             * left on its loading screen either. It starts as a ride with
-             * no renderer does, on its HUD, with nothing asked of a world
-             * that will not be drawn.
+             * without one. #4736: and it is the **simple world's**, said
+             * with the sentence a world that did not load is said with. A
+             * realistic view built again would most likely fail again, and
+             * the failed one has been let go with its canvas's context kept
+             * for this one (`port.ts` §`destroy`), so this one draws. Where
+             * it fails as well the ride is not left on its loading screen
+             * either: it starts as a ride with no renderer does, on its HUD.
              */
             const inOneGo = (): void => {
               if (build.stopped || viewRef.current !== undefined) return;
+              if (qualityRef.current.realistic) {
+                // The rung `create` is asked for; `begin` does the rest of
+                // the step down when the wait ends as `simple`.
+                qualityRef.current = STYLISED_START;
+                const text = realisticWorldNotice({ loaded: false, offline: false, detail: '' });
+                if (text !== undefined) setWorldNotice({ text, from: 0 });
+              }
               let view: RendererView | undefined;
               try {
                 view = renderer.create(canvas, rung());
                 take(view);
               } catch {
                 if (view !== undefined && viewRef.current === view) viewRef.current = undefined;
-                view?.destroy();
+                if (view !== undefined) letGo(view);
+              } finally {
                 worldHeldRef.current?.end({ kind: 'simple' });
               }
             };
@@ -5503,8 +5526,9 @@ function GameScreen({
                     // #4736: whole, and it could not be put on its rung or
                     // dressed. Destroyed before another is built on its
                     // canvas, and never left as the ride's.
+                    // Its context is kept for that one.
                     if (viewRef.current === view) viewRef.current = undefined;
-                    view.destroy();
+                    letGo(view, 'kept');
                     inOneGo();
                   }
                 },

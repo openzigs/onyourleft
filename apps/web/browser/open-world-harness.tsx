@@ -104,6 +104,21 @@ export interface OpenWorldRideReport {
   readonly shadeBoxes: number;
 }
 
+/** What a ride whose view's build failed drew, as the spec reads it — #4736. */
+export interface FailedBuildReport {
+  /** Frames the ride's view drew. */
+  readonly frames: number;
+  /** The world the last of them was drawn in. */
+  readonly world: string;
+  /** Whether the view that drew them holds a WebGL context. */
+  readonly context: boolean;
+  /** How many colours the stage's canvas showed straight after the last frame. */
+  readonly colours: number;
+  /** Views made by `create`, and each `destroy` the page saw, with what it was told. */
+  readonly created: number;
+  readonly destroyed: readonly string[];
+}
+
 export interface OpenWorldHarness {
   readonly ready: boolean;
   readonly errors: readonly string[];
@@ -117,6 +132,12 @@ export interface OpenWorldHarness {
   ride(metres: number, frameMs: number): Promise<OpenWorldRideReport>;
   /** Whether the view's renderer reads each program's info log as it links. */
   shaderErrorsChecked(): boolean | undefined;
+  /**
+   * #4736: presses *Ride Open world* on a page asked to fail the build of
+   * the ride's view (`?build=`), and draws the first frames of whatever view
+   * the ride was given in its place.
+   */
+  startAfterAFailedBuild(): Promise<FailedBuildReport>;
 }
 
 declare global {
@@ -186,8 +207,34 @@ let lastFrame: SceneFrame | undefined;
 let framesDrawn = 0;
 let road: OpenWorldRoad | undefined;
 
+/**
+ * How many colours a canvas shows now, sampled without smoothing — #4736.
+ * Asked in the task that drew it, while its drawing buffer still holds the
+ * frame. A canvas whose context is lost shows one.
+ */
+function coloursOf(canvas: HTMLCanvasElement): number {
+  const copy = document.createElement('canvas');
+  copy.width = 64;
+  copy.height = 40;
+  const pen = copy.getContext('2d');
+  if (pen === null) return 0;
+  pen.imageSmoothingEnabled = false;
+  pen.drawImage(canvas, 0, 0, copy.width, copy.height);
+  const pixels = pen.getImageData(0, 0, copy.width, copy.height).data;
+  const seen = new Set<number>();
+  for (let at = 0; at < pixels.length; at += 4) {
+    seen.add(((pixels[at] ?? 0) << 16) | ((pixels[at + 1] ?? 0) << 8) | (pixels[at + 2] ?? 0));
+  }
+  return seen.size;
+}
+
+/** #4736: the colours the stage showed straight after its last frame, and what the page saw destroyed. */
+let coloursDrawn = 0;
+let createdInOneGo = 0;
+const destroyed: string[] = [];
+
 /** Keeps the view the game is handed, and its frames as it draws them. */
-function kept(made: RenderedView): RenderedView {
+function kept(made: RenderedView, canvas?: HTMLCanvasElement): RenderedView {
   view = made;
   return new Proxy(made, {
     get(target, property) {
@@ -196,6 +243,13 @@ function kept(made: RenderedView): RenderedView {
           lastFrame = frame;
           framesDrawn += 1;
           target.render(frame);
+          if (failing !== null && canvas !== undefined) coloursDrawn = coloursOf(canvas);
+        };
+      }
+      if (property === 'destroy') {
+        return (...how: Parameters<RenderedView['destroy']>): void => {
+          destroyed.push(how[0] ?? 'lost');
+          target.destroy(...how);
         };
       }
       const value: unknown = Reflect.get(target, property, target);
@@ -206,14 +260,51 @@ function kept(made: RenderedView): RenderedView {
   });
 }
 
+/**
+ * `?build=`: how the build of the held ride's view is made to fail — #4736.
+ * `parts`: the build in parts throws between two parts, with the sky
+ * prefiltered and the first realistic belts made, and rejects. `dress`: the
+ * view is built whole and cannot be dressed. `null`: nothing fails.
+ */
+const failing = new URLSearchParams(location.search).get('build');
+/** The ask of `stopped` that throws: the context, the sky and the first belts are behind it. */
+const FAILS_AT_ASK = 5;
+
 const renderer: GameRenderer = {
   ...threeGameRenderer,
-  create: (...args) => kept(threeGameRenderer.create(...args)),
+  create: (canvas, settings) => {
+    createdInOneGo += 1;
+    return kept(threeGameRenderer.create(canvas, settings), canvas);
+  },
   // #4709: a ride held on its loading screen asks for its view a part a
   // task, which is how the realistic ride here gets its view.
-  createInParts: async (...args) => {
-    const made = await threeGameRenderer.createInParts?.(...args);
-    return made === undefined ? undefined : kept(made);
+  createInParts: async (canvas, settings, stopped, wanted) => {
+    let asks = 0;
+    const made = await threeGameRenderer.createInParts?.(
+      canvas,
+      settings,
+      () => {
+        asks += 1;
+        if (failing === 'parts' && asks === FAILS_AT_ASK) {
+          throw new Error('a part could not be built');
+        }
+        return stopped();
+      },
+      wanted,
+    );
+    if (made === undefined) return undefined;
+    const whole = kept(made, canvas);
+    if (failing !== 'dress') return whole;
+    return new Proxy(whole, {
+      get(target, property) {
+        if (property === 'setRiderKit') {
+          return (): void => {
+            throw new Error('the view could not be dressed');
+          };
+        }
+        return Reflect.get(target, property, target) as unknown;
+      },
+    });
   },
 };
 
@@ -395,6 +486,28 @@ async function main(): Promise<void> {
       };
     },
     shaderErrorsChecked: () => (view === undefined ? undefined : programsOf(view)?.checked),
+    startAfterAFailedBuild: async () => {
+      for (let waited = 0; rideButton() === undefined && waited < 20_000; waited += 20) {
+        await sleep(20);
+      }
+      const button = rideButton();
+      if (button === undefined) throw new Error('the open-world ride was never offered');
+      button.click();
+      // The build fails behind the loading screen; the ride is given another
+      // view, which is prepared off the screen and then drawn.
+      for (let waited = 0; framesDrawn < 3 && waited < 30_000; waited += 10) {
+        pump(1000 / 60);
+        await sleep(10);
+      }
+      return {
+        frames: framesDrawn,
+        world: view === undefined ? 'none' : drawnWorldOf(view),
+        context: view?.hasContext === true,
+        colours: coloursDrawn,
+        created: createdInOneGo,
+        destroyed: [...destroyed],
+      };
+    },
   };
 }
 
@@ -404,6 +517,7 @@ window.__oylOpenWorld = {
   start: () => Promise.reject(new Error('the page is not ready')),
   ride: () => Promise.reject(new Error('the page is not ready')),
   shaderErrorsChecked: () => undefined,
+  startAfterAFailedBuild: () => Promise.reject(new Error('the page is not ready')),
 };
 main().catch((error: unknown) => {
   errors.push(String(error));

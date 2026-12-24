@@ -5067,6 +5067,49 @@ function blindCanvas(): HTMLCanvasElement {
 }
 
 /**
+ * A {@link blindCanvas} whose context can be lost as a browser's can, and
+ * which writes down what is asked of it — #4736: how often the context was
+ * given up (`WEBGL_lose_context`), and each `useProgram`, which three calls
+ * with no program only when it puts a context back as a new one is
+ * (`WebGLState.reset`).
+ */
+function losableCanvas(): {
+  readonly canvas: HTMLCanvasElement;
+  readonly lost: () => number;
+  readonly programs: unknown[];
+} {
+  const blind = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+  let lost = 0;
+  const programs: unknown[] = [];
+  const context = new Proxy(blind, {
+    get(target, property) {
+      const asked: unknown = Reflect.get(target, property, target);
+      if (property === 'getExtension') {
+        return (name: string): unknown =>
+          name === 'WEBGL_lose_context'
+            ? {
+                loseContext: (): void => {
+                  lost += 1;
+                },
+              }
+            : null;
+      }
+      if (property === 'useProgram') {
+        return (program: unknown): void => {
+          programs.push(program);
+        };
+      }
+      return asked;
+    },
+  });
+  return {
+    canvas: { ...blindCanvas(), getContext: () => context } as unknown as HTMLCanvasElement,
+    lost: () => lost,
+    programs,
+  };
+}
+
+/**
  * What a three view holds that this reads: the ground mesh, the mapped
  * buildings' belt and its house models' mesh, and the horizon ridge's colours.
  */
@@ -6712,14 +6755,16 @@ describe('the realistic world is made ready a part a task — #4709', () => {
   it('destroys what it built when a part throws, and rejects — #4736', async () => {
     // `GameView` builds a view in one go on the same canvas once this
     // rejects, so nothing may be left on it. The clock fails at its sixth
-    // read: the sky is prefiltered and two belts are built, and the build
-    // rejects there as it does when a belt throws.
+    // read: the sky is prefiltered and two belts are built. The throw is the
+    // clock's, between two parts, so the steps are left where they stood; a
+    // belt that throws inside a step also runs `#applyWorld`'s `finally`,
+    // which the case below holds through the steps being put down.
     const renderer = await loadedForAView();
     const top = REALISTIC_LADDER[0];
     if (top === undefined) throw new Error('no realistic rung');
     withoutAFrameClock();
     sliceAStep(6);
-    const canvas = blindCanvas();
+    const { canvas, lost, programs } = losableCanvas();
     // three lets go of the canvas's context-loss listeners when it is disposed.
     const letGo = vi.spyOn(canvas, 'removeEventListener');
     let asks = 0;
@@ -6729,9 +6774,52 @@ describe('the realistic world is made ready a part a task — #4709', () => {
         return false;
       }),
     ).rejects.toThrow('a part could not be built');
-    // Before the context, and before each of the three slices it got to.
-    expect(asks).toBe(4);
+    // Before the context, before each of the three slices it got to, and
+    // once more to learn whether the ride has gone.
+    expect(asks).toBe(5);
     expect(letGo).toHaveBeenCalled();
+    // The canvas's context is NOT given up: the view `GameView` builds on
+    // this canvas next would have none, and the ride a blank stage. It is
+    // handed on as a new context is, with no program in use.
+    expect(lost()).toBe(0);
+    expect(programs.at(-1)).toBeNull();
+  });
+
+  it('gives the context up with what it built when the ride has gone as a part throws — #4736', async () => {
+    // Nothing will be built on this canvas: a context kept on it would be
+    // one of the handful a browser allows, held by nothing.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    sliceAStep(6);
+    const { canvas, lost } = losableCanvas();
+    let asks = 0;
+    await expect(
+      renderer.threeGameRenderer.createInParts?.(canvas, top, () => {
+        asks += 1;
+        return asks > 4;
+      }),
+    ).rejects.toThrow('a part could not be built');
+    expect(lost()).toBe(1);
+  });
+
+  it('rejects with the part’s own failure when the ask that follows it throws too — #4736', async () => {
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    withoutAFrameClock();
+    sliceAStep(6);
+    const { canvas, lost } = losableCanvas();
+    let asks = 0;
+    await expect(
+      renderer.threeGameRenderer.createInParts?.(canvas, top, () => {
+        asks += 1;
+        if (asks > 4) throw new Error('the ride could not be asked');
+        return false;
+      }),
+    ).rejects.toThrow('a part could not be built');
+    expect(lost()).toBe(0);
   });
 
   it('builds no belt more once the rung asks for the simple world, and hands over the view `create` builds on it — #4736', async () => {
@@ -6820,7 +6908,9 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     // order written down. A belt is asked for its objects as a view asks, by
     // adding it to a scene, which here only writes them down (one file
     // imports three: `three-seam.test.ts`); the two belts that add nothing
-    // are not listed.
+    // are not listed. So the places of `shade` and `silhouette` among the
+    // others are NOT held here, and need not be: neither has an object of
+    // its own to be drawn before or after another belt's.
     const renderer = await loadedForAView();
     const drawing = renderer.realisticDrawingOfLoadedWorld();
     if (drawing === undefined) throw new Error('no realistic world is loaded');

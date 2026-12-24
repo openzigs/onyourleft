@@ -30,10 +30,15 @@
  *    stylised frame is drawn. The loop builds that frame with the ride not
  *    yet started — the simulation has no origin, the gradient is not
  *    sampled, a lap race does not count down — and stages it a task later;
- *    the ride starts, recording first, once the view is prepared. A view
- *    that cannot be built in parts is built in one go, and a ride with no
- *    view at all starts on its HUD: no failure of this stage leaves a rider
- *    here (#4736).
+ *    the ride starts, recording first, once the view is prepared. No
+ *    failure of this stage leaves a rider here, or on a blank stage
+ *    (#4736): a view that cannot be built in parts, or put on its rung, or
+ *    dressed, is let go with its canvas's context kept (`port.ts`
+ *    §`destroy`), and the ride starts in the **simple world**, on a view
+ *    built in one go, with the sentence a world that did not load is said
+ *    with (`realistic-assets.ts` §`realisticWorldNotice`). Only a ride with
+ *    no view at all, where the browser has no context to give, starts on
+ *    its HUD alone.
  *
  * After {@link SIMPLE_WORLD_OFFERED_AFTER_MS} either stage offers
  * {@link START_SIMPLE_TEXT}, so a rider is never held for ever; and where the
@@ -81,7 +86,9 @@ export const SIMPLE_WORLD_OFFERED_AFTER_MS = 20_000;
  *   the files had loaded and the corridor read had not answered (stage 1).
  * - `prepared`: the view has been prepared with the ride's first frame (stage 2).
  * - `simple`: the rider pressed {@link START_SIMPLE_TEXT}; or, since #4736,
- *   no view could be built for the ride at all, which starts the same way.
+ *   the ride's realistic view could not be built, which starts the same way
+ *   with the simple world's view built in its place, or with none where
+ *   none can be built.
  * - `left`: the ride was ended, or the screen left, while it waited.
  */
 export type WorldWaitEnd =

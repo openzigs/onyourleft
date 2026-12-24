@@ -36,7 +36,11 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { HARNESS_ORIGIN } from '../playwright.config';
 import { NIGHTLY } from './nightly';
-import type { OpenWorldHarness, OpenWorldRideReport } from './open-world-harness';
+import type {
+  FailedBuildReport,
+  OpenWorldHarness,
+  OpenWorldRideReport,
+} from './open-world-harness';
 
 declare global {
   interface Window {
@@ -187,4 +191,61 @@ test.describe('an open-world ride in the realistic world — #3107', { tag: NIGH
       expect(stretch.newPrograms, facts).toEqual([]);
     }
   });
+});
+
+/**
+ * A realistic ride whose view cannot be built is given a drawn world — #4736.
+ *
+ * The real `GameView` on the real renderer, held on its loading screen, with
+ * the build of its view made to fail (`open-world-harness.tsx` §`failing`).
+ * `realistic-loading-tasks.test.tsx` holds the same ends on a renderer that
+ * is a double, and a double's second view always draws. The product's did
+ * not: the failed view was destroyed with its canvas's context, the view
+ * built in its place had none, and the ride ran on a blank stage. So this
+ * reads the stage's own pixels back, in the task that drew them.
+ *
+ * Required, unlike the realistic ride above: each case loads the realistic
+ * world's files and builds no more of it than the failure leaves, and what
+ * it then draws is the simple world (2.4 s and 3.4 s a case on the pinned
+ * Chromium, 2026-12-24, where the realistic ride above takes 10 s to start).
+ */
+test.describe('a realistic ride whose view cannot be built — #4736', () => {
+  /** The page's text, read off the document: the page keeps `requestAnimationFrame`. */
+  const said = (page: Page): Promise<string> =>
+    page.evaluate(() => document.body.textContent ?? '');
+
+  for (const [build, what, destroyed] of [
+    ['parts', 'a part of its build throws', []],
+    ['dress', 'it is built whole and cannot be dressed', ['kept']],
+  ] as const) {
+    test(`#4736 the ride is drawn in the simple world when ${what}`, async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 200 });
+      await open(page, `?world=realistic&build=${build}`);
+      const report = (await page.evaluate(async () =>
+        window.__oylOpenWorld?.startAfterAFailedBuild(),
+      )) as FailedBuildReport;
+      console.log(`#4736 ${build}: ${JSON.stringify(report)}`);
+      expect(await page.evaluate(() => window.__oylOpenWorld?.errors ?? [])).toEqual([]);
+
+      // One view was built in the failed one's place, and it draws: it holds
+      // a context, and the stage shows a world's worth of colours where a
+      // canvas with no context shows one.
+      expect(report.created, 'one view built in one go').toBe(1);
+      expect(report.frames, 'the ride drew frames').toBeGreaterThanOrEqual(3);
+      expect(report.context, 'the view that drew them holds a context').toBe(true);
+      expect(report.colours, 'the stage shows a drawn world').toBeGreaterThan(16);
+      // The simple world, and the failed view let go with the context kept
+      // for the one after it (a view that failed in parts is let go inside
+      // the renderer, where this page does not see it).
+      expect(report.world).toBe('stylised');
+      expect(report.destroyed).toEqual(destroyed);
+
+      // The rider is off the loading screen and is told which world this is.
+      const text = await said(page);
+      expect(text).not.toContain('Loading the realistic world');
+      expect(text).toContain(
+        'The realistic world could not be loaded, so this ride is in the standard world.',
+      );
+    });
+  }
 });
