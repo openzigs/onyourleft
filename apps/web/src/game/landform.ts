@@ -2529,10 +2529,12 @@ const BLOCK_PAIRS = 4;
 const BLOCK_SLACK_METRES = 1;
 
 /**
- * Two sets of boxes in plan, four numbers a box — the least and most `x`, and
+ * Three sets of boxes in plan, four numbers a box — the least and most `x`, and
  * the least and most `z`, of every vertex of its rows, both sides, every
  * column, widened by {@link BLOCK_SLACK_METRES}: first one for each run of
- * {@link BLOCK_PAIRS} row pairs, then one for each pair (#4701). Lent, like
+ * {@link BLOCK_PAIRS} row pairs, then one for each pair (#4701). Then, since
+ * #4749, two for each pair, its right side's and its left's: the box of that
+ * side's vertices of the pair's two rows, not widened. Lent, like
  * {@link crossings}.
  *
  * ⚠️ **What lets {@link groundTop} skip a run of pairs, or a pair, without
@@ -2547,18 +2549,40 @@ const BLOCK_SLACK_METRES = 1;
  * that draws frames (`people.test.ts`, `simulated-rider-wiring.test.tsx`,
  * `corridor-wiring.test.tsx`), past their 5 s timeout on the slower runners.
  *
+ * ⚠️ **What lets {@link topOfRowPair} leave out a side of a pair without
+ * changing its answer** (#4749): it tests each quad by the box of the quad's
+ * four corners, and that box is inside its side's. A point further than
+ * {@link QUAD_SLACK_METRES} outside the side's box is further than that
+ * outside every quad's, so every quad of the side would be left out one at a
+ * time. A coordinate that is not a number makes the side's box not one, and
+ * the side is gone through as before. A point beside a road is on one side of
+ * it, so half of a pair's quads are left out by one test: on thirteen made-up
+ * roads a reading took a seventh to a third less time a point (108 to 81 ns
+ * beside a road running north), and `topOfRowPair`, the scene's largest named
+ * cost in the made-up street grid (#4748), went from 7.4 to 9.0 % of its
+ * profile to 5.0 to 6.2 %. Making the boxes adds about 1 µs to each reading
+ * of a ground, of which a frame makes four or five, and 8.6 kB to a frame's
+ * table. Two boxes a side were measured too: a point took 3 to 22 % less
+ * again, under 6 % on half of the roads, a reading 1.4 µs more and the table
+ * twice as much more, on a machine busy enough that one reading compiled two
+ * ways differed by a tenth; with three or four boxes a point took no less
+ * than with two.
+ *
  * ⚠️ **`Math.min` and `Math.max`, not a branch a coordinate, here and in
  * {@link topOfRowPair}** (#4701): V8's block coverage counts every branch
  * taken, and these loops are most of a frame drawn under it.
  */
 let blocks = new Float64Array(0);
 
+/** The row before's box on each side, as {@link blockBounds} goes up the rows: four numbers a side. */
+const SIDE_BEFORE = new Float64Array(8);
+
 function blockBounds(mesh: TerrainMesh): Float64Array {
   const { vertices, rows } = mesh;
   const pairs = Math.max(0, rows - 1);
   const count = Math.ceil(pairs / BLOCK_PAIRS);
-  if (blocks.length !== (count + pairs) * 4) {
-    blocks = new Float64Array((count + pairs) * 4);
+  if (blocks.length !== (count + pairs * 3) * 4) {
+    blocks = new Float64Array((count + pairs * 3) * 4);
   }
   for (let block = 0; block < count; block += 1) {
     blocks[block * 4] = Number.POSITIVE_INFINITY;
@@ -2566,7 +2590,7 @@ function blockBounds(mesh: TerrainMesh): Float64Array {
     blocks[block * 4 + 2] = Number.POSITIVE_INFINITY;
     blocks[block * 4 + 3] = Number.NEGATIVE_INFINITY;
   }
-  const perRow = COLUMNS * 2 * 3;
+  const perSide = COLUMNS * 3;
   // The row before's own box, for the pair the two make.
   let lastLeastX = Number.NaN;
   let lastMostX = Number.NaN;
@@ -2577,13 +2601,36 @@ function blockBounds(mesh: TerrainMesh): Float64Array {
     let mostX = Number.NEGATIVE_INFINITY;
     let leastZ = Number.POSITIVE_INFINITY;
     let mostZ = Number.NEGATIVE_INFINITY;
-    for (let at = row * perRow; at < (row + 1) * perRow; at += 3) {
-      const x = vertices[at] as number;
-      const z = vertices[at + 2] as number;
-      leastX = Math.min(leastX, x);
-      mostX = Math.max(mostX, x);
-      leastZ = Math.min(leastZ, z);
-      mostZ = Math.max(mostZ, z);
+    for (let side = 0; side < 2; side += 1) {
+      let sideLeastX = Number.POSITIVE_INFINITY;
+      let sideMostX = Number.NEGATIVE_INFINITY;
+      let sideLeastZ = Number.POSITIVE_INFINITY;
+      let sideMostZ = Number.NEGATIVE_INFINITY;
+      const from = (row * 2 + side) * perSide;
+      for (let at = from; at < from + perSide; at += 3) {
+        const x = vertices[at] as number;
+        const z = vertices[at + 2] as number;
+        sideLeastX = Math.min(sideLeastX, x);
+        sideMostX = Math.max(sideMostX, x);
+        sideLeastZ = Math.min(sideLeastZ, z);
+        sideMostZ = Math.max(sideMostZ, z);
+      }
+      if (row > 0) {
+        // #4749: the pair's box on this side alone, with no slack of its own.
+        const box = (count + pairs + (row - 1) * 2 + side) * 4;
+        blocks[box] = Math.min(SIDE_BEFORE[side * 4] as number, sideLeastX);
+        blocks[box + 1] = Math.max(SIDE_BEFORE[side * 4 + 1] as number, sideMostX);
+        blocks[box + 2] = Math.min(SIDE_BEFORE[side * 4 + 2] as number, sideLeastZ);
+        blocks[box + 3] = Math.max(SIDE_BEFORE[side * 4 + 3] as number, sideMostZ);
+      }
+      SIDE_BEFORE[side * 4] = sideLeastX;
+      SIDE_BEFORE[side * 4 + 1] = sideMostX;
+      SIDE_BEFORE[side * 4 + 2] = sideLeastZ;
+      SIDE_BEFORE[side * 4 + 3] = sideMostZ;
+      leastX = Math.min(leastX, sideLeastX);
+      mostX = Math.max(mostX, sideMostX);
+      leastZ = Math.min(leastZ, sideLeastZ);
+      mostZ = Math.max(mostZ, sideMostZ);
     }
     leastX -= BLOCK_SLACK_METRES;
     mostX += BLOCK_SLACK_METRES;
@@ -2940,7 +2987,17 @@ function groundTop(
           (bounds[pair + 2] as number) - z,
           z - (bounds[pair + 3] as number),
         );
-        if (!(beyond > 0)) top = topOfRowPair(mesh.vertices, row, x, z, top);
+        if (!(beyond > 0)) {
+          top = topOfRowPair(
+            mesh.vertices,
+            bounds,
+            (blockCount + pairs + row * 2) * 4,
+            row,
+            x,
+            z,
+            top,
+          );
+        }
       }
       behind = ahead;
     }
@@ -2951,9 +3008,14 @@ function groundTop(
 /**
  * The higher of `top` and every ground triangle's height over a point between
  * `row` and the next, either side. `NaN` stays `NaN` only where none is under it.
+ * `sides` is where the pair's two side boxes are in `bounds`
+ * ({@link blockBounds}): a side whose box the point is outside is left out
+ * whole (#4749).
  */
 function topOfRowPair(
   vertices: Float32Array,
+  bounds: Float64Array,
+  sides: number,
   row: number,
   x: number,
   z: number,
@@ -2962,6 +3024,14 @@ function topOfRowPair(
   const perRow = COLUMNS * 2;
   let highest = top;
   for (let side = 0; side < 2; side += 1) {
+    const box = sides + side * 4;
+    const beside = Math.max(
+      (bounds[box] as number) - x,
+      x - (bounds[box + 1] as number),
+      (bounds[box + 2] as number) - z,
+      z - (bounds[box + 3] as number),
+    );
+    if (beside > QUAD_SLACK_METRES) continue;
     const first = row * perRow + side * COLUMNS;
     // The box of the two rows' vertices at the band's inner column.
     let innerLeastX = Math.min(

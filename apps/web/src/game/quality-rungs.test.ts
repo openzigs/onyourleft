@@ -315,6 +315,7 @@ const BELT_RUNGS: Readonly<Record<string, readonly string[] | { readonly core: s
   GroundBlobBelt: { core: 'the scenery’s grounding, which goes with what it grounds' },
   HorizonRing: { core: 'the horizon the fog fades into' },
   SkyDome: { core: 'the stylised sky' },
+  SkyBackdrop: { core: 'the realistic sky, which every realistic rung draws' },
   WorldLamps: { core: 'the sun and the ambient' },
   BridgeBelt: { core: 'the bridges the road crosses' },
   GantryBelt: { core: 'the start and finish lines' },
@@ -470,7 +471,7 @@ describe('the far band of people, on a rung that draws it — #3282', () => {
   const view: PeopleInView = { near: [], far: [person(80, 80), person(120, 120)] };
 
   it('draws the impostors until the rung sheds them, and again once it does not', () => {
-    const belt = new PeopleBelt(undefined, () => undefined as never);
+    const belt = new PeopleBelt(undefined, undefined);
     belt.update(view);
     // Non-vacuity: the far band is drawn on the top rung.
     expect(belt.impostors.count).toBe(2);

@@ -15,6 +15,13 @@
  * It also holds what the change is for: a reading looks up about as many
  * numbers for a point whichever way the road runs (§`numbersRead`), where on a
  * road that runs neither north nor east it measured the point against every row.
+ *
+ * Since #4749 a pair of rows is asked for the triangles of the side the point
+ * is on, by a box for each side (`landform.ts` §`blockBounds`). **The answer
+ * is still the one it gave**, held by the same comparison: the reading before
+ * is not copied again, because no answer was changed on purpose. What that
+ * change is for is held by the count of the ground's vertices looked up
+ * (§`VERTICES_SHARE`), and what a road's end costs is held beside it.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -935,64 +942,105 @@ describe('a limit is loosened by a margin, which keeps the points on the very ed
   });
 });
 
+/** How many numbers a reading looked up for a point, on average ({@link numbersRead}). */
+interface Looked {
+  /**
+   * In the tables it finds a point's rows with: the rows' cross-sections, the
+   * boxes and the limits. Since #4749 the boxes' table also holds each pair's
+   * two side boxes, which the triangle reading asks: 8 numbers for each pair
+   * that is asked for its triangles.
+   */
+  readonly tables: number;
+  /** Of the ground's own vertices: what the triangle reading costs. */
+  readonly vertices: number;
+}
+
+/** `numbers`, counting each one that is looked up while `counted` says so. */
+function counting<Numbers extends Float32Array | Float64Array>(
+  numbers: Numbers,
+  counted: () => boolean,
+  count: () => void,
+): Numbers {
+  return new Proxy(numbers, {
+    get(table, key) {
+      if (counted() && typeof key === 'string' && /^\d+$/.test(key)) count();
+      return Reflect.get(table, key, table) as unknown;
+    },
+  });
+}
+
 /**
- * How many numbers a reading looks up for each of `points`, on average, in the
- * tables it finds a point's rows with: the rows' cross-sections, the boxes and
- * the limits. `groundHeightReader` copies each table once with
- * `Float64Array.from`, so here that hands back a copy that counts what it is
- * asked for. It says how much work the search does and no clock is read.
+ * How many numbers a reading looks up for each of `points`, on average.
+ * `groundHeightReader` copies each table once with `Float64Array.from`, so
+ * here that hands back a copy that counts what it is asked for, and the
+ * ground's vertices are handed over counting too. It says how much work the
+ * reading does and no clock is read.
  *
- * **The set-up is counted.** The reader is built while the copies count, so
- * what `rowLimits` looks up to make a ground's limits is in the total: 5 900 to
- * 7 020 numbers for the grounds below, 7 to 9 a point over the 774 or 804
- * points {@link near} gives. {@link numbersReadBefore} counts none of its own
- * set-up, so the comparison leans against the reading now, and a bound here
- * moves with how many points share one ground's set-up.
+ * **Counted from after the reader is built** (#4749, from #4748's review), so
+ * a bound holds the reading alone. Making a ground's tables looks up 5 900 to
+ * 7 020 numbers of them and every vertex of the ground, once a reading of
+ * however many points; counted, that was 7 to 9 a point here, and a bound
+ * moved with how many points shared one ground. {@link numbersReadBefore}
+ * counts none of its own set-up either.
  */
-function numbersRead(mesh: TerrainMesh, points: readonly number[]): number {
-  let read = 0;
-  const counting = (numbers: Float64Array): Float64Array =>
-    new Proxy(numbers, {
-      get(table, key) {
-        if (typeof key === 'string' && /^\d+$/.test(key)) read += 1;
-        return Reflect.get(table, key, table) as unknown;
-      },
-    });
+function numbersRead(mesh: TerrainMesh, points: readonly number[]): Looked {
+  let tables = 0;
+  let vertices = 0;
+  let built = false;
   const copy = Float64Array.from.bind(Float64Array) as (source: ArrayLike<number>) => Float64Array;
-  const from = vi
-    .spyOn(Float64Array, 'from')
-    .mockImplementation(((source: ArrayLike<number>) =>
-      counting(copy(source))) as typeof Float64Array.from);
+  const from = vi.spyOn(Float64Array, 'from').mockImplementation(((source: ArrayLike<number>) =>
+    counting(
+      copy(source),
+      () => built,
+      () => (tables += 1),
+    )) as typeof Float64Array.from);
   let reader: (x: number, z: number) => number;
   try {
     // A ground of its own: the product keeps one reader a ground.
-    reader = groundHeightReader({ ...mesh });
+    reader = groundHeightReader({
+      ...mesh,
+      vertices: counting(
+        mesh.vertices,
+        () => built,
+        () => (vertices += 1),
+      ),
+    });
   } finally {
     from.mockRestore();
   }
+  built = true;
   for (let point = 0; point < points.length; point += 2) {
     reader(points[point] as number, points[point + 1] as number);
   }
-  return read / (points.length / 2);
+  return { tables: tables / (points.length / 2), vertices: vertices / (points.length / 2) };
 }
 
-/** {@link numbersRead}, of the reading before. */
-function numbersReadBefore(mesh: TerrainMesh, points: readonly number[]): number {
-  let read = 0;
+/** {@link numbersRead}, of the reading before #4709 and #4749. */
+function numbersReadBefore(mesh: TerrainMesh, points: readonly number[]): Looked {
+  let tables = 0;
+  let vertices = 0;
   const reader = before(
-    mesh,
+    {
+      ...mesh,
+      vertices: counting(
+        mesh.vertices,
+        () => true,
+        () => (vertices += 1),
+      ),
+    },
     (numbers) =>
-      new Proxy(numbers, {
-        get(table, key) {
-          if (typeof key === 'string' && /^\d+$/.test(key)) read += 1;
-          return Reflect.get(table, key, table) as unknown;
-        },
-      }),
+      counting(
+        numbers,
+        () => true,
+        () => (tables += 1),
+      ),
   );
+  // Its tables are made, and the vertices they are made from are not counted.
+  vertices = 0;
   for (let point = 0; point < points.length; point += 2) {
     reader(points[point] as number, points[point + 1] as number);
   }
-  return read / (points.length / 2);
+  return { tables: tables / (points.length / 2), vertices: vertices / (points.length / 2) };
 }
 
 /** The middle of every `every`th triangle of `mesh` within `bands` of the road: where scenery and streets stand. */
@@ -1023,14 +1071,23 @@ function nearRoadPoints(mesh: TerrainMesh, bands: number, every: number): number
 }
 
 /**
- * The most numbers a reading may look up for a point beside a straight road:
- * **68**. It looks up 65: five cuts of the ground's 34 boxes, then one box and
- * its four pairs of rows, and the point's share of making the ground's limits,
- * which {@link numbersRead} counts (7 to 9 of the 65). Before, it was 111 on a
- * road running north, 518 on one turned 20° and 666 on one at 45°, with no
- * set-up counted.
+ * The most numbers a reading may look up in its tables for a point beside a
+ * straight road: **68**. It looks up 64: five cuts of the ground's 34 boxes,
+ * then one box and its four pairs of rows, and the two side boxes of the pair
+ * the point is between. Before #4709 it was 111 on a road running north, 518
+ * on one turned 20° and 666 on one at 45°.
  */
 const READ_ON_A_STRAIGHT = 68;
+
+/**
+ * The most of the ground's vertices' numbers a reading may look up for a
+ * point, as a share of what it looked up before the side boxes (#4749):
+ * **three fifths**. It is 0.45 to 0.58 on the grounds here: 71 where it was
+ * 127 beside a straight road, which is one side's quads tested by their boxes
+ * (56 numbers) where both were, and the triangles of the quad the point is
+ * in (15). Without the side boxes it is 1.
+ */
+const VERTICES_SHARE = 0.6;
 
 /** The ground of a road at `place`, which under 1 is a share of the road's length. */
 const drawnAt =
@@ -1040,35 +1097,36 @@ const drawnAt =
 
 /**
  * Grounds of roads that are not straight, and the most numbers a reading may
- * look up for a point beside each: what it looks up now and a twentieth more
- * (164, 102, 124, 193, 142, 123 and 124). On a bend, at a fan and where two
+ * look up in its tables for a point beside each: what it looks up now and a
+ * twentieth more (176, 103, 127, 193, 154, 130 and 125, of which 8 for each
+ * pair asked are its two side boxes). On a bend, at a fan and where two
  * passes of a route lie over each other a point may be between rows in more
  * than one place, and each is looked in. What keeps each count where it is:
  *
  * - **a limit either side of a cut.** Without either one a winding road is at
- *   436 or more, and a sharp bend at 249 or more.
+ *   436 or more, and a sharp bend at 261 or more.
  * - **the box of each half**, asked where neither limit says which half the
- *   point is in. Without the later half's a lollipop is at 148; without the
- *   earlier half's a road that crosses itself is at 189. A fan has no limit,
+ *   point is in. Without the later half's a lollipop is at 178; without the
+ *   earlier half's a road that crosses itself is at 215. A fan has no limit,
  *   and a road with square corners has a fan at each.
  * - **no limit from a pair with nothing drawn between its rows.** With one,
  *   the turn of a road ridden out and back is at 156: a sunk row has no
  *   cross-section, so no point is ever too far from it.
- * - **boxes of four pairs.** Of eight, a winding road is at 229; of two, a
- *   road that crosses itself is at 153.
+ * - **boxes of four pairs.** Of eight, a winding road is at 232; of two, the
+ *   turn of a road ridden out and back is at 139.
  */
 const BENDS: readonly (readonly [string, () => TerrainMesh, number])[] = [
   [
     'a sharp bend with its fans',
     drawnAt(() => sampledCornerRoute(143, 'left', 10, 0.1), 1_440),
-    172,
+    185,
   ],
-  ['a hairpin', drawnAt(() => hairpinRoute(20), 400), 107],
-  ['a stadium', drawnAt(() => stadiumRoute(60), 300), 130],
-  ['a winding road', drawnAt(() => windingRoute(3_000), 1_000), 202],
-  ['a road that crosses itself', drawnAt(crossingRoute, 0.5), 149],
-  ['a lollipop', drawnAt(lollipopRoute, 0.5), 129],
-  ['the turn of a road ridden out and back', drawnAt(outAndBackRoute, 0.47), 130],
+  ['a hairpin', drawnAt(() => hairpinRoute(20), 400), 109],
+  ['a stadium', drawnAt(() => stadiumRoute(60), 300), 134],
+  ['a winding road', drawnAt(() => windingRoute(3_000), 1_000), 204],
+  ['a road that crosses itself', drawnAt(crossingRoute, 0.5), 162],
+  ['a lollipop', drawnAt(lollipopRoute, 0.5), 137],
+  ['the turn of a road ridden out and back', drawnAt(outAndBackRoute, 0.47), 132],
 ];
 
 /** Within 135 m of the road, as a town's streets and scenery are. */
@@ -1090,13 +1148,13 @@ describe('a reading looks up about as much whichever way the road runs — #4709
   ] as const)('on a straight road running %s', (_name, ground) => {
     const mesh = ground();
     expect(near(mesh).length).toBeGreaterThan(1_000);
-    expect(numbersRead(mesh, near(mesh))).toBeLessThan(READ_ON_A_STRAIGHT);
+    expect(numbersRead(mesh, near(mesh)).tables).toBeLessThan(READ_ON_A_STRAIGHT);
   });
 
   it.each(BENDS)('and no more than it does now on %s', (_name, ground, most) => {
     const mesh = ground();
     expect(near(mesh).length).toBeGreaterThan(1_000);
-    expect(numbersRead(mesh, near(mesh))).toBeLessThan(most);
+    expect(numbersRead(mesh, near(mesh)).tables).toBeLessThan(most);
   });
 
   it('and the turn is one with pairs of rows that have nothing drawn between them', () => {
@@ -1113,7 +1171,106 @@ describe('a reading looks up about as much whichever way the road runs — #4709
       800,
     );
     const turned = groundOf(bentValleyRoute(45), 1_800);
-    expect(numbersReadBefore(north, near(north))).toBeLessThan(150);
-    expect(numbersReadBefore(turned, near(turned))).toBeGreaterThan(600);
+    expect(numbersReadBefore(north, near(north)).tables).toBeLessThan(150);
+    expect(numbersReadBefore(turned, near(turned)).tables).toBeGreaterThan(600);
+  });
+});
+
+describe('a pair of rows is asked for the triangles of the side the point is on — #4749', () => {
+  it.each([
+    ['a straight road north', drawnAt(() => northRoute(3_000, () => 10), 800)],
+    ['a straight road 45° east of north', drawnAt(() => bentValleyRoute(45), 1_800)],
+    ...BENDS.map(([name, ground]) => [name, ground] as const),
+  ] as const)('on %s', (_name, ground) => {
+    const mesh = ground();
+    const before = numbersReadBefore(mesh, near(mesh)).vertices;
+    // The control: the count does count, both sides' quads and a quad's triangles.
+    expect(before).toBeGreaterThan(120);
+    expect(numbersRead(mesh, near(mesh)).vertices).toBeLessThan(before * VERTICES_SHARE);
+  });
+
+  it('and still where the point is outside the side’s box by less than a quad’s own slack', () => {
+    // A ground a million times the size has triangles a hundred thousand
+    // kilometres across, and `heightIn` takes a point a millionth of that
+    // outside one. So 5 mm past the ground's outermost column, which is 5 mm
+    // outside the side's box, is over ground, as it is 5 mm outside the quad's.
+    const mesh = reshaped(
+      groundOf(
+        northRoute(3_000, () => 10),
+        800,
+      ),
+      (vertices) => {
+        for (let at = 0; at < vertices.length; at += 3) {
+          vertices[at] = (vertices[at] as number) * 1e6;
+          vertices[at + 2] = (vertices[at + 2] as number) * 1e6;
+        }
+      },
+    );
+    const points: number[] = [];
+    for (let row = 0; row + 1 < mesh.rows; row += 1) {
+      for (let side = 0; side < 2; side += 1) {
+        const outer = ((row * 2 + side) * COLUMNS + COLUMNS - 1) * 3;
+        const next = outer + COLUMNS * 2 * 3;
+        const x = mesh.vertices[outer] as number;
+        const z = ((mesh.vertices[outer + 2] as number) + (mesh.vertices[next + 2] as number)) / 2;
+        points.push(x + (x > 0 ? 5e-3 : -5e-3), z);
+      }
+    }
+    expect(points.length).toBeGreaterThan(500);
+    // Every one of them is over ground: none may be lost.
+    expect(expectTheReadingBefore(mesh, points)).toBe(points.length / 2);
+  });
+});
+
+/**
+ * The points of {@link near} at a road's end, apart: those within 2 cm of the
+ * last row's cross-section, which is the road's end, and the rest.
+ */
+function atTheEnd(mesh: TerrainMesh): { readonly on: number[]; readonly off: number[] } {
+  const across = crossingsBefore(mesh);
+  const last = (mesh.rows - 1) * 4;
+  const all = near(mesh);
+  const on: number[] = [];
+  const off: number[] = [];
+  for (let point = 0; point < all.length; point += 2) {
+    const [x, z] = [all[point] as number, all[point + 1] as number];
+    const past =
+      (x - (across[last] as number)) * (across[last + 2] as number) +
+      (z - (across[last + 1] as number)) * (across[last + 3] as number);
+    (Math.abs(past) > 0.02 ? off : on).push(x, z);
+  }
+  return { on, off };
+}
+
+describe('at a road’s end a reading costs what it does mid-road, but on the end’s own line — #4749', () => {
+  // Past a road's end every row is the end's: here 104 of the ground's 135,
+  // one on another. A point within the slack of that one cross-section, 1 cm,
+  // is between every pair of them, and each is asked: what made #4748's test
+  // points ten times slower here, most of those in reach of the road being
+  // on that line. A frame's own points are not: riding to the end of the
+  // made-up town (`pnpm run scene:profile -- --length 2200 --to end`), a frame
+  // asked 0.08 to 1.0 pairs a point in its last 5 m, as it asks 0.68
+  // mid-town, and its last 54 m cost half of what a frame mid-town does.
+  const end = (): TerrainMesh =>
+    groundOf(
+      northRoute(3_000, () => 10),
+      2_995,
+    );
+
+  it('off the line, no more than beside a straight road', () => {
+    const mesh = end();
+    const { off } = atTheEnd(mesh);
+    expect(off.length / 2).toBeGreaterThan(150);
+    const looked = numbersRead(mesh, off);
+    expect(looked.tables).toBeLessThan(READ_ON_A_STRAIGHT);
+    expect(looked.vertices).toBeLessThan(numbersReadBefore(mesh, off).vertices * VERTICES_SHARE);
+  });
+
+  it('on the line, every pair of the rows that lie on one another', () => {
+    // The control: these are the points that cost, and the count says so.
+    const mesh = end();
+    const { on } = atTheEnd(mesh);
+    expect(on.length / 2).toBeGreaterThan(500);
+    expect(numbersRead(mesh, on).tables).toBeGreaterThan(READ_ON_A_STRAIGHT * 20);
   });
 });
