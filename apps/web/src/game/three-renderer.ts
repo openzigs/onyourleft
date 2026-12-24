@@ -844,6 +844,7 @@ import {
   snowGrainBlurLevels,
   SNOWED_TEXEL_GLSL,
   SNOWED_TONE_GLSL,
+  VERGE_BREAKUP_FADE_METRES,
   WORN_VERGE_GLSL,
   WORN_VERGE_METRES,
 } from './realistic-look';
@@ -21581,7 +21582,7 @@ const GROUND_VARIATION = /* glsl */ `
   }
   float oylFromRoad = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   if (oylFromRoad < ${glslFloat(WORN_VERGE_METRES[1])}) {
-    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(20.0, 90.0, vViewPosition.z));
+    float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(${glslFloat(VERGE_BREAKUP_FADE_METRES[0])}, ${glslFloat(VERGE_BREAKUP_FADE_METRES[1])}, vViewPosition.z));
     diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));
   }
 }
