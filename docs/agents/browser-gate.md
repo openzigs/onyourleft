@@ -301,8 +301,21 @@ MapLibre's **tile-parsing worker** under a bundler at all — `defaultWorkerUrl(
 fetched every tile and drew none of them, silently. Every symptom was an absence: no throw, a live GL
 context, the right origin, the right range request, `registrations === 1`. The fix is
 `setWorkerUrl(…'?worker&url')` and `docs/architecture.md` §"The map dependencies" records why
-`?worker&url` rather than `?url`. Reverting it turns **exactly** the two fixture tests red and leaves
-every pre-existing browser test green — which is the measurement, not the argument.
+`?worker&url` rather than `?url`. ⚠️ **This paragraph used to end "Reverting it turns exactly the two
+fixture tests red and leaves every pre-existing browser test green", and that was measured on a
+MapLibre whose worker imported a sibling file.** Measured again at 6.23.0 on 2026-12-24 (#4757),
+where the worker imports nothing:
+
+- **Back to `?url`: nothing goes red.** Vite copies the worker verbatim
+  (`assets/maplibre-gl-worker-*.mjs`, 506.60 kB, against 506.25 kB bundled) and the map draws its
+  tiles. `map.browser.spec.ts` was 35 passed and 4 skipped (the opt-in hosted block), the same as
+  unmutated, and the `offline`, `ride-attribution`, `shell`, `shell-demo`, `corridor`, `terrain`,
+  `street-map` and `theme` specs were 370 passed. The rest of the gate was not run. **So no test
+  holds `?worker&url` against `?url` today**, and a change between the two is not caught here.
+- **With the `setWorkerUrl` call removed: 20 of `map.browser.spec.ts`'s 35 cases go red**, the two
+  fixture tests ("paints the archive’s own tiles under the ride trace" and "records what a cold load
+  costs the client") among them. That is what the gate holds now: that a worker URL is set at all.
+  Only that spec was run under this second mutation.
 
 ⚠️ **What the fixture does NOT prove.** The archive is served from the loopback interface, so its
 cold-load figure carries **none** of the hosting latency #63's criterion 8 is pointed at — ADR 0010
