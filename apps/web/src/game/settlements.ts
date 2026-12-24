@@ -645,9 +645,8 @@ export const BOUNDARY_SINK_METRES = 0.6;
  * `landform.ts` §`standingOnGround`: a wall, hedge or fence
  * ({@link BOUNDARY_KINDS}) is one {@link BOUNDARY_PIECE_METRES} piece along
  * the way it faces, at its scale, and its foot and its limit are at that
- * scale too. Nothing
- * else: every other structure stands on the ground under its middle, or as
- * its outline says ({@link groundedFootprintOf}).
+ * scale too. Nothing else: every other structure stands on the ground under
+ * its middle, or as its outline says ({@link groundedFootprintOf}).
  */
 export const BOUNDARY_RUNS: GroundedRuns<ScatterItem> = {
   halfOf: (item) =>
