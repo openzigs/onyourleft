@@ -994,7 +994,13 @@ against it:
   made-up street grid and lists each function's own time, `--to end` rides to the road's end, and
   its first line says which way the road ran. A road due north is the cheapest there is for a box
   square to the axes: #4709's row scan measured 0.26 ms a frame on it, 0.87 ms turned 20° and
-  1.44 ms at 45°.
+  1.44 ms at 45°. Since #4768 a share is of the profile without the profiler's own calls and idle
+  time, so two rides' shares compare; a function is one line, by its script, line and column; and
+  `--length` takes no road under 2 200 m, the shortest that holds the town.
+  Since #4768 too, a ground's four tables are made once a build and not once a reading
+  (§`groundTables`, `landform-tables.test.ts`): a frame reads its one ground four to eight times,
+  and making them again was 27 to 37 µs a frame. They are kept only while the mesh's `lease` is
+  the last build's, so ⚠️ **a copy of a ground that is to be written drops the lease**.
 - **Parsing a file that cannot match.** The two walks read a file's imports only if its text holds
   one of the names, or a backslash that could spell one.
 

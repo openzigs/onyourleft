@@ -50,3 +50,14 @@ tree with #852's script, the total moved from 91.90 % of statements to 90.17 % (
 the instrumentation's absence, not the tests': every one of those files is still run, and gates,
 in `test:a11y` or nightly. Run `pnpm exec vitest run --coverage --project web .a11y.test.` for
 the accessibility half's own figure.
+
+⚠️ **A test must not open a profiler in its own process** —
+[#4768](https://github.com/openzigs/onyourleft/issues/4768). `Profiler.enable` on any
+`node:inspector` session, once that session is disabled or let go, turns the whole isolate's
+coverage from exact counts to best effort, whichever session started it, and Vitest's V8 coverage
+is another session on the same isolate. Every file that worker ran then reads each function it
+called as covered throughout, and some it called as not called. `tools/scene-profile/main.test.ts`
+did it: alone under `--coverage` it read 5 427 branches as covered where 4 164 are (`scene.ts` 680
+of 881 where 368 are), saw 117 files where there are 149, and no statement had a count above 1. It
+now runs the real profile as `run.mjs` in a child process and refuses a session in the worker. A
+count of 1 on every statement of a file that a loop runs through is the sign.

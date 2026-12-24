@@ -262,7 +262,9 @@ import {
   nearTreeFadeOf,
   foliageOrderedOf,
   sceneMaterialsOf,
+  skyBackdropProbe,
   skyDrawnLastOf,
+  type SkyBackdropReading,
   type DrawnPiece,
   sceneryDrawnOf,
   realisticVegetationPlacesOf,
@@ -691,6 +693,12 @@ declare global {
       readonly world: WorldStyle;
       /** Well above the horizon: the sky, which nothing fogs. */
       readonly skyPixel: Pixel;
+      /**
+       * #4772: a realistic sky's first frame through the product's own
+       * backdrop, against three's own background, and the same with three's
+       * record of its cube kept from it. The plain load's. @see skyBackdropProbe
+       */
+      readonly skyBackdrop: SkyBackdropReading;
       /** Low and far to the side: ground, outside the 7 m road. */
       readonly groundPixel: Pixel;
       /** Dead centre, which the chase camera puts on the road ahead. */
@@ -16186,6 +16194,15 @@ async function treeLevelRun(): Promise<TreeLevelMeasurement> {
   };
 }
 
+/** #4772: a sky nothing drew, which no case passes on. @see skyBackdropProbe */
+const NO_SKY_BACKDROP: SkyBackdropReading = {
+  pixels: 0,
+  lit: 0,
+  firstFrameChanged: Number.NaN,
+  drawnLast: false,
+  withNoCube: { firstFrameBlack: 0, nextFrameChanged: Number.NaN, drawnLast: true },
+};
+
 function emptyHarness(errors: readonly string[]): NonNullable<Window['__oylGameHarness']> {
   return {
     created: false,
@@ -16199,6 +16216,7 @@ function emptyHarness(errors: readonly string[]): NonNullable<Window['__oylGameH
     markerKinds: [],
     world: NO_WORLD,
     skyPixel: NOWHERE,
+    skyBackdrop: NO_SKY_BACKDROP,
     groundPixel: NOWHERE,
     roadPixel: NOWHERE,
     roadFarPixel: NOWHERE,
@@ -16664,6 +16682,7 @@ async function run(): Promise<void> {
   let markerKinds: readonly string[] = [];
   let world: WorldStyle = NO_WORLD;
   let skyPixel: Pixel = NOWHERE;
+  let skyBackdrop = NO_SKY_BACKDROP;
   let groundPixel: Pixel = NOWHERE;
   let roadPixel: Pixel = NOWHERE;
   let roadFarPixel: Pixel = NOWHERE;
@@ -17332,6 +17351,9 @@ async function run(): Promise<void> {
       phaseEnds('default: colours');
     }
     if (!SHADOW_MAP_LOAD) {
+      // #4772, on a canvas of its own. @see skyBackdropProbe
+      skyBackdrop = skyBackdropProbe(document.createElement('canvas'));
+      phaseEnds('default: the realistic sky’s first frame');
       // #458, on a canvas of its own. @see gradientProbe
       gradient = gradientProbe();
       phaseEnds('default: gradient');
@@ -17401,6 +17423,7 @@ async function run(): Promise<void> {
     markerKinds,
     world,
     skyPixel,
+    skyBackdrop,
     groundPixel,
     roadPixel,
     roadFarPixel,

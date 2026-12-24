@@ -633,6 +633,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (§`ribbonNormals`). `out-and-back.test.ts` holds it on
                         `route-fixtures-testing.ts` §`outAndBackRoute`, which
                         the realistic page rides as `route=out-and-back`
+                        ⚠️ Since #4703 the page also rides a turnaround AT ONE
+                        POINT, §`reversalRoute`, as `route=reversal`, with
+                        `turn=` for the whole degrees (90 to 179, 172 if left
+                        out) and a minus sign for the left: an out-and-back
+                        turns round a loop and hides what one point shows.
+                        `turn` without that road is refused
     src/game/world.ts   the ground, the sky and the depth cue (#241), and since
                         #286 the one light direction — the two axes a route is
                         read on, the one number that is physics rather than
@@ -2255,6 +2261,26 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         that step was a hole in the view 15 m ahead. Most of
                         it is gone before that: §`meetAnchor` brings the
                         turned ground to its anchor's height at both ends.
+                        ⚠️ **Since #4703 a row's columns can stand OFF its
+                        cross-section outside a fan.** In a frame that holds
+                        two passes of one road and ends on drawn road, the
+                        corridor's LAST row is laid along the edge the nearer
+                        pass's ground ends on (§`joinFarEnd`), up to 90 m past
+                        its own cross-section, to close the wedge between the
+                        two legs. `TerrainMesh.joined` says so, set by the
+                        join itself, and §`fannedPairs` flags the last pair
+                        from it, so the ground readers ask that pair wherever
+                        the point is. ⚠️ Read the flag, never the vertices: a
+                        Float32 row 20 km from the origin is off its own line
+                        by more than any allowance, and the first form of
+                        this took every far road for a joined one. From 167°
+                        down some of those quads are turned over and draw
+                        nothing (the docstring has the areas). A moved
+                        column's bare-ground byte is read where it now lies.
+                        A frame with one pass is built as it was. In such a
+                        frame `clearReach` also takes a sheared far road's
+                        verge where it really stands (§`vergeShare`) and ends
+                        the corridor's last stretch square
                         ⚠️ Since #2149 a sharp bend's inside, where the fold
                         stops the rows short of the bend's centre, is closed
                         on one point (`closeFans`): within the clear band

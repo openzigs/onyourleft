@@ -126,6 +126,22 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     expect(() => parseConfig('?route=out-and-back&town=mixed')).toThrow(/route and town/);
   });
 
+  it('rides a turnaround at one point as sharp as asked, and refuses a turn of no hand or no road — #4703', () => {
+    expect(parseConfig('?route=reversal').route).toBe('reversal');
+    expect(parseConfig('?route=reversal').turn).toBeUndefined();
+    expect(parseConfig('?route=reversal&turn=163').turn).toBe(163);
+    expect(parseConfig('?route=reversal&turn=-163').turn).toBe(-163);
+    expect(configQuery(parseConfig('?route=reversal&turn=163&at=966'))).toBe(
+      '?at=966&route=reversal&turn=163',
+    );
+    for (const turn of ['', '180', '-180', '89', '172.5', 'left', '0163', '-0163']) {
+      expect(() => parseConfig(`?route=reversal&turn=${turn}`), turn).toThrow(/turn is whole/);
+    }
+    expect(() => parseConfig('?turn=163')).toThrow(/ask for both/);
+    expect(() => parseConfig('?route=out-and-back&turn=163')).toThrow(/ask for both/);
+    expect(() => parseConfig('?route=reversal&town=mixed')).toThrow(/route and town/);
+  });
+
   it('rides through the mixed town only when asked, and refuses any other — #1581', () => {
     expect(parseConfig('').town).toBeUndefined();
     expect(parseConfig('?town=mixed').town).toBe('mixed');

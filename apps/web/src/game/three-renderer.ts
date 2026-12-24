@@ -6613,8 +6613,9 @@ export interface RealisticAir {
  * horizon here is what drew these hills as a pale band in front of a darker
  * photographed sky on the owner's tablet.
  *
- * ⚠️ **A backdrop, and it is the only one left**: no depth write, drawn first,
- * so everything nearer is drawn over it whatever its height. It reaches down to
+ * ⚠️ **A backdrop, and it is the only one left**: no depth write, and in the
+ * stylised world drawn first, so everything nearer is drawn over it whatever
+ * its height (the realistic world's order is the next note's). It reaches down to
  * {@link HorizonRelief.base}, far below the route, so a ray that passes over
  * the edge of the corridor's ground meets hazed hillside rather than sky.
  *
@@ -7268,9 +7269,20 @@ const BACKGROUND_CUBE = ((): NonNullable<(typeof ShaderLib)[string]> => {
  * §`getProgram` leaves there the cube it resolved the material's `envMap` to,
  * before the uniforms are uploaded, and uploads nothing for a
  * `ShaderMaterial` itself. A three upgrade that moves it draws a black sky,
- * and no jsdom test can see that. The browser gate does:
- * `game.browser.spec.ts` §"#4750" reads a frame back drawn both ways and
- * requires them identical.
+ * and no jsdom test can see that. Two things stand against it since #4772:
+ *
+ * - **The required browser gate goes red**: `game.browser.spec.ts` §"#4772"
+ *   draws a small sky through this class ({@link skyBackdropProbe}) and
+ *   requires its FIRST frame to be three's own background's, pixel for pixel.
+ *   §"#4750" reads a whole realistic frame back drawn both ways, but nightly,
+ *   which cannot stop a merge.
+ * - **The sky is handed back to three.** The mesh reads the record again after
+ *   three has drawn it, and with nothing there {@link draw} gives every later
+ *   frame three's own background, as the control does: one black frame, and
+ *   then the same picture at the cost #4750 took out. Three leaves nothing
+ *   there for a photograph with no image yet, too; the view hands over a
+ *   loaded one, and three's own background draws nothing of such a
+ *   photograph either.
  *
  * Exported for `sky-backdrop.test.ts`.
  */
@@ -7295,6 +7307,8 @@ export class SkyBackdrop {
   #renderer: WebGLRenderer | undefined;
   /** Whether a realistic sky is drawn last: always, but for the control. @see setDrawnLast */
   #last = true;
+  /** #4772: three drew the mesh and left it no cube, so the sky is three's own from then on. */
+  #unresolved = false;
 
   /** @param hills the ring that is drawn after this sky, and first with none. */
   constructor(hills: HorizonRing) {
@@ -7328,6 +7342,11 @@ export class SkyBackdrop {
         .setFromMatrix4(this.#turn.makeRotationFromEuler(scene.backgroundRotation))
         .transpose();
     };
+    // #4772: read once three has drawn the mesh, which is when its record
+    // holds the cube if it ever will. See the class's note on that record.
+    this.#mesh.onAfterRender = () => {
+      if (uniforms.envMap.value === null) this.#unresolved = true;
+    };
   }
 
   /** Called by {@link draw} alone, never when the view is made: see the class's note. */
@@ -7356,13 +7375,14 @@ export class SkyBackdrop {
    *   mesh draws it after the world and the hills follow it. Three's own
    *   background is left `plain`, a colour, which costs the clear it would
    *   make anyway and no draw.
-   * - **A realistic `sky`, on the control** ({@link setDrawnLast}): three's
-   *   own background, first, and the hills straight after it.
+   * - **A realistic `sky`, on the control** ({@link setDrawnLast}), or once
+   *   three has left this mesh no cube to draw it with (#4772, the class's
+   *   note): three's own background, first, and the hills straight after it.
    * - **No `sky`** (the stylised world, or no realistic world loaded yet):
    *   `plain` behind {@link SkyDome}, and the hills first.
    */
   draw(scene: Scene, sky: Texture | undefined, plain: Color): void {
-    const last = this.#last;
+    const last = this.#last && !this.#unresolved;
     const drawn = last ? sky : undefined;
     scene.background = sky === undefined || last ? plain : sky;
     this.#sky = drawn ?? null;
@@ -7380,6 +7400,122 @@ export class SkyBackdrop {
     this.#geometry.dispose();
     this.#material.dispose();
   }
+}
+
+/**
+ * What {@link skyBackdropProbe} read back.
+ *
+ * @test-facing read by `browser/game-harness.ts`, which publishes it
+ */
+export interface SkyBackdropReading {
+  /** The pixels of one frame. */
+  readonly pixels: number;
+  /** Of three's own background's frame, the pixels with any light in them: all. */
+  readonly lit: number;
+  /** Of the sky mesh's FIRST frame, the pixels that are not three's own background's. */
+  readonly firstFrameChanged: number;
+  /** Whether the mesh still draws the sky on the frame after: it does. */
+  readonly drawnLast: boolean;
+  /** The same, with three's record of the cube kept from the mesh. */
+  readonly withNoCube: {
+    /** Of the first frame, the pixels that are black: all, which is the defect. */
+    readonly firstFrameBlack: number;
+    /** Of the frame after, the pixels that are not three's own background's. */
+    readonly nextFrameChanged: number;
+    /** Whether the mesh still draws the sky on that frame: it does not. */
+    readonly drawnLast: boolean;
+  };
+}
+
+/** The frame {@link skyBackdropProbe} draws: 16 × 8. */
+const SKY_PROBE_FRAME = { width: 16, height: 8 } as const;
+
+/**
+ * A realistic sky in a real context, through {@link SkyBackdrop} and as
+ * three's own background — #4772: a photograph of eight colours, none black,
+ * alone in a scene whose own colour is none of them.
+ *
+ * The first frame is the one that matters. A three that no longer leaves the
+ * cube where the mesh reads it draws that frame black, and the mesh hands the
+ * sky back to three for every frame after it, so a later frame would be right
+ * and prove nothing. `withNoCube` is that three, made here by handing the
+ * mesh a renderer whose record of its material is empty: three itself is not
+ * touched, and uploads the nothing the mesh then gives it.
+ *
+ * @test-facing read by `browser/game-harness.ts` for `game.browser.spec.ts`
+ * §"#4772"; the product's sky is drawn in the view's own frame
+ */
+export function skyBackdropProbe(canvas: HTMLCanvasElement): SkyBackdropReading {
+  const { width, height } = SKY_PROBE_FRAME;
+  const renderer = new WebGLRenderer({ canvas, antialias: false });
+  renderer.setSize(width, height, false);
+  const colours = [0xfa2828, 0x28fa28, 0x2828fa, 0xfafa28, 0x28fafa, 0xfa28fa, 0xfa8c28, 0x8c28fa];
+  const sky = new DataTexture(
+    new Uint8Array(colours.flatMap((each) => [each >> 16, (each >> 8) & 0xff, each & 0xff, 0xff])),
+    4,
+    2,
+    RGBAFormat,
+  );
+  sky.mapping = EquirectangularReflectionMapping;
+  sky.needsUpdate = true;
+  const scene = new Scene();
+  const plain = new Color(0x204060);
+  const eye = new PerspectiveCamera(60, width / height, 1, 100);
+  const gl = renderer.getContext();
+  const frame = (backdrop: SkyBackdrop): Uint8Array => {
+    backdrop.draw(scene, sky, plain);
+    renderer.render(scene, eye);
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    return pixels;
+  };
+  /** How many of a frame's pixels `is` holds of, each named by where its bytes start. */
+  const count = (is: (at: number) => boolean): number => {
+    let found = 0;
+    for (let at = 0; at < width * height * 4; at += 4) if (is(at)) found += 1;
+    return found;
+  };
+  const changed = (one: Uint8Array, other: Uint8Array): number =>
+    count((at) => [0, 1, 2].some((byte) => one[at + byte] !== other[at + byte]));
+  const black = (picture: Uint8Array, at: number): boolean =>
+    [0, 1, 2].every((byte) => picture[at + byte] === 0);
+
+  const hills = new HorizonRing();
+  const backdrop = new SkyBackdrop(hills);
+  const first = frame(backdrop);
+  frame(backdrop);
+  const drawnLast = backdrop.mesh.parent === scene;
+  // Three's own background: the control, and what every frame here is held to.
+  backdrop.setDrawnLast(false);
+  const own = frame(backdrop);
+
+  const blind = new SkyBackdrop(hills);
+  const told = blind.mesh.onBeforeRender.bind(blind.mesh);
+  const noRecord = { properties: { get: () => ({}) } } as unknown as WebGLRenderer;
+  blind.mesh.onBeforeRender = (_, ...rest) => {
+    told(noRecord, ...rest);
+  };
+  const unlit = frame(blind);
+  const next = frame(blind);
+  const reading: SkyBackdropReading = {
+    pixels: width * height,
+    lit: count((at) => !black(own, at)),
+    firstFrameChanged: changed(first, own),
+    drawnLast,
+    withNoCube: {
+      firstFrameBlack: count((at) => black(unlit, at)),
+      nextFrameChanged: changed(next, own),
+      drawnLast: blind.mesh.parent === scene,
+    },
+  };
+  backdrop.dispose();
+  blind.dispose();
+  hills.dispose();
+  sky.dispose();
+  // As the view's own `dispose`: a context is not given back until it is lost.
+  renderer.forceContextLoss();
+  renderer.dispose();
+  return reading;
 }
 
 /** How far out the sky is drawn, in metres: inside the camera's 2 000 m far plane. */
@@ -35236,8 +35372,9 @@ class ThreeGameView implements GameView {
     this.#scene.background = this.#sky;
     this.#scene.fog = this.#fog;
 
-    // #458. The ring first, as the backdrop it is; the ground after it writes
-    // depth like everything else.
+    // #458. The ring first, as the backdrop it is, in the stylised world only:
+    // in the realistic world it follows the sky (#4750, `SkyBackdrop`). The
+    // ground after it writes depth like everything else.
     this.#skyDome.addTo(this.#scene);
     this.#horizon.addTo(this.#scene);
     this.#terrain.addTo(this.#scene);
