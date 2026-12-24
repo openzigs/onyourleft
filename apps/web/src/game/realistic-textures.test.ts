@@ -32,7 +32,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Scene, Texture, type Object3D } from 'three';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { metres, metresPerSecond, seconds as secondsOf } from '@onyourleft/domain';
@@ -6743,7 +6742,16 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     const renderer = await loadedForAView();
     const worn = renderer.realisticTextureReport().length;
     expect(worn).toBeGreaterThan(20);
-    const disposed = vi.spyOn(Texture.prototype, 'dispose');
+    // three's own `Texture.prototype`, reached through a texture and not
+    // imported: one file imports three (`three-seam.test.ts`).
+    const some = renderer.realisticDrawingOfLoadedWorld();
+    if (some === undefined) throw new Error('no realistic world is loaded');
+    let textures = Object.getPrototypeOf(some.environment) as { dispose(): void };
+    while (!Object.hasOwn(textures, 'dispose')) {
+      textures = Object.getPrototypeOf(textures) as { dispose(): void };
+    }
+    some.dispose();
+    const disposed = vi.spyOn(textures, 'dispose');
     undo.push(() => disposed.mockRestore());
     const top = REALISTIC_LADDER[0];
     const simple = QUALITY_LADDER[0];
@@ -6810,7 +6818,9 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     // order they are drawn in, and `create` and `createInParts` run one
     // body: they agree with each other whatever that order is. This is the
     // order written down. A belt is asked for its objects as a view asks, by
-    // adding it to a scene; the two that add nothing are not listed.
+    // adding it to a scene, which here only writes them down (one file
+    // imports three: `three-seam.test.ts`); the two belts that add nothing
+    // are not listed.
     const renderer = await loadedForAView();
     const drawing = renderer.realisticDrawingOfLoadedWorld();
     if (drawing === undefined) throw new Error('no realistic world is loaded');
@@ -6831,15 +6841,28 @@ describe('the realistic world is made ready a part a task — #4709', () => {
       'decorations',
       'villageHouses',
     ] as const;
+    interface Made {
+      readonly id: number;
+      readonly children: readonly Made[];
+    }
+    const lowestOf = (made: readonly Made[]): number =>
+      made.reduce(
+        (lowest, each) => Math.min(lowest, each.id, lowestOf(each.children)),
+        Number.POSITIVE_INFINITY,
+      );
     try {
       const firstMade = MADE_IN_ORDER.map((belt) => {
-        const scene = new Scene();
-        drawing[belt].addTo(scene);
-        let lowest = Number.POSITIVE_INFINITY;
-        scene.traverse((each: Object3D) => {
-          if (each !== scene) lowest = Math.min(lowest, each.id);
-        });
-        return { belt, lowest };
+        const added: Made[] = [];
+        const scene = {
+          add: (...objects: Made[]) => {
+            added.push(...objects);
+          },
+        };
+        const addTo = drawing[belt].addTo.bind(drawing[belt]) as unknown as (
+          to: typeof scene,
+        ) => void;
+        addTo(scene);
+        return { belt, lowest: lowestOf(added) };
       });
       // Every belt listed made an object as it was built, or it pins nothing.
       for (const each of firstMade) expect(each.lowest, each.belt).toBeLessThan(Infinity);

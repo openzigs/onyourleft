@@ -2331,6 +2331,13 @@ them reading `?realistic` is reading the old file.** They had grown the `?realis
 `?realistic` publishes the town's fields as their `NO_*` defaults, so a case pointed at the wrong load
 goes red. As #644's did, the new load asserts the realistic world loaded and drew (`loaded`,
 `drawnWorld`, in the describe's `measuredBy`), which the shared load had asserted for them.
+⚠️ **Since [#4736](https://github.com/openzigs/onyourleft/issues/4736) #4709's two street-arrival
+cases read `?realistic&town` too**, and the `?realistic` load draws at a sixteenth of the pixels the
+frames a probe only settles a view on or counts (`game-harness.ts` §`drawnUnread`) and takes its two
+published frame means over fifteen frames (§`REALISTIC_TIMING_FRAMES`). It had read 254 s of its
+275 s on the AMD EPYC 7763 and read 180 s after; the town's load read 108 s and then 126 s of its
+225 s. Neither budget moved (`game.browser.spec.ts` §`REALISTIC_LOAD_BUDGET_MS`). Before adding a
+probe to either load, ask whether a pixel of each frame it draws is read back.
 ⚠️ **Since [#651](https://github.com/openzigs/onyourleft/issues/651) every load has a budget of
 its own, every describe pays for the load it reads, the game spec runs LAST, and the whole gate
 has a `globalTimeout`** — a reviewer who remembers the plain page and `?shadow-map` loaded inside a

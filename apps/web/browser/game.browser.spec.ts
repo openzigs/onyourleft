@@ -911,6 +911,22 @@ async function harness(
  * street. Those and the near field are `?realistic&town` now
  * (§`TOWN_LOAD_BUDGET_MS`, `game-harness.ts` §`realisticTownRun`), and this
  * load took 169 s on the 7763 after it (41158480746), 61 % of this budget.
+ *
+ * ⚠️ **#4736: by December 24 the load had read 254 s on the 7763** (run
+ * 51501798544, 92 % of this budget), and #4723's fades had since added about
+ * 7 s there. The answer was #644's and #1947's again, and the budget did not
+ * move. Three things, each stated where it is done: the two published frame
+ * means are taken over fifteen frames, not sixty (`game-harness.ts`
+ * §`REALISTIC_TIMING_FRAMES`); the frames a probe draws only to settle a
+ * view, or to count what it placed, are drawn at a sixteenth of the pixels
+ * (§`drawnUnread`: the scenery cyclists, the budget phase's settles, the
+ * seeded tints, the ground blobs); and #4709's street arriving is
+ * `?realistic&town`'s. On the 7763 the load then read **180 s** (run
+ * 51525032978), so 275 s is 1.53 times it: the budget phase 36.4 s to
+ * 10.9 s, the cyclists 20.8 s to 6.6 s, the tints 7.5 s to 2.1 s, the ground
+ * blobs 11.4 s to 6.7 s, and no phase left alone moved by more than a second.
+ * Every figure the page reports but its timings was the same before and
+ * after, leaf for leaf, on the pinned Chromium.
  */
 const REALISTIC_LOAD_BUDGET_MS = 275_000;
 
@@ -978,6 +994,12 @@ const TOWN_QUERY = '?realistic&town';
  * was 23.7 s, because a new page compiles and uploads what `realisticProbe`'s
  * earlier phases had. 225 s is 1.49 times 151, the margin every budget in
  * this file keeps.
+ *
+ * ⚠️ **#4736 gave it #4709's street arriving** (`game-harness.ts`
+ * §`streetArrivalProbe`: two views of its own, 23.3 s on the 7763), which
+ * `?realistic` had no room left for. This load had read 108 s there (run
+ * 51501798544) and read 126 s with it (run 51525032978): 225 s is 1.79
+ * times that.
  */
 const TOWN_LOAD_BUDGET_MS = 225_000;
 
