@@ -29,6 +29,50 @@ export interface RunOnGround {
   readonly evidence: readonly [boolean, boolean];
   /** Whether a dip under its middle lowered an end. */
   readonly dipped: boolean;
+  /**
+   * Whether an end would stand further above the ground under it than the
+   * piece's foot reaches: such a piece is left out.
+   */
+  readonly hangs: boolean;
+}
+
+/** How a piece as it is drawn stands to the ground under it, in metres. @see clearanceOf */
+export interface Clearance {
+  /** How far the higher of its ends is above its ground; `-Infinity` where neither has any. */
+  readonly ends: number;
+  /** The same of seven points between them. */
+  readonly between: number;
+  /** How far its middle is below its ground. */
+  readonly buried: number;
+}
+
+/**
+ * How `piece`, drawn at `y` and sheared by `slope`, stands to `ground` — #4774's
+ * review. ⚠️ **It knows nothing of the rule**: no limit, no evidence, no dip,
+ * only where the line is and where the ground is. {@link runOver} is the rule
+ * written again, and a test that holds a frame to it alone says the two agree,
+ * and was green over pieces 17 m in the air.
+ */
+export function clearanceOf(
+  ground: (x: number, z: number) => number,
+  piece: RunPiece & { readonly y: number },
+  slope: number,
+): Clearance {
+  const half = runHalf(piece);
+  let ends = Number.NEGATIVE_INFINITY;
+  let between = Number.NEGATIVE_INFINITY;
+  for (let eighth = -4; eighth <= 4; eighth += 1) {
+    const run = (eighth / 4) * half;
+    const under = ground(
+      piece.x + Math.sin(piece.rotation) * run,
+      piece.z + Math.cos(piece.rotation) * run,
+    );
+    if (Number.isNaN(under)) continue;
+    const above = piece.y + slope * run - under;
+    if (Math.abs(eighth) === 4) ends = Math.max(ends, above);
+    else between = Math.max(between, above);
+  }
+  return { ends, between, buried: ground(piece.x, piece.z) - piece.y };
 }
 
 /** Half a piece's length along the way it faces, at its scale. */
@@ -54,8 +98,9 @@ export function runOver(
   const middle = ground(piece.x, piece.z);
   if (Number.isNaN(middle)) return undefined;
   const reach = BOUNDARY_STEEPEST * half;
-  let back = ground(...runEnd(piece, -1));
-  let front = ground(...runEnd(piece, 1));
+  const under = [ground(...runEnd(piece, -1)), ground(...runEnd(piece, 1))] as const;
+  let back = under[0];
+  let front = under[1];
   const evidence: [boolean, boolean] = [
     !Number.isNaN(back) && Math.abs(back - middle) <= reach,
     !Number.isNaN(front) && Math.abs(front - middle) <= reach,
@@ -86,5 +131,9 @@ export function runOver(
     front,
     evidence,
     dipped: over > 0,
+    // Over no ground there is nothing to hang above: `NaN` is no more than anything.
+    hangs:
+      back - under[0] > BOUNDARY_FOOT_METRES * piece.scale ||
+      front - under[1] > BOUNDARY_FOOT_METRES * piece.scale,
   };
 }

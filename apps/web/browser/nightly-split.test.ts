@@ -1675,13 +1675,19 @@ describe('the required check is one job over every shard — #1285', () => {
     // #3879: the whole command list, exactly. A prefix match let a suite run
     // as `bash …/deploy.test.sh || true`, or with an argument that selects no
     // case, and stay green. So each suite runs as `bash <suite>` and nothing
-    // else, with two known forms: the checklist suite as its three parts
-    // (#3731), and the deploy and release suites under the box's own git
-    // (#3871) -- which pins the suites that may carry that wrapper, too.
+    // else, with two known forms: the checklist suite as its parts (#3731),
+    // and the deploy and release suites under the box's own git (#3871) --
+    // which pins the suites that may carry that wrapper, too.
+    // #4786: the parts are the suite's own, one `if part <name>; then` block
+    // each, not a list typed here. Typed, a block added to the suite and not
+    // to the workflow was cases no job ran, with every count still green.
     const BOX_GIT = 'bash scripts/with-box-git.sh ';
-    const PARTS: Record<string, readonly string[]> = {
-      'check.test.sh': ['host', 'backup', 'outside'],
-    };
+    const checklistParts = [
+      ...read(VPS, 'check.test.sh').matchAll(/^if part ([a-z0-9-]+); then$/gm),
+    ].map((match) => String(match[1]));
+    expect(checklistParts.length).toBeGreaterThanOrEqual(5);
+    expect(new Set(checklistParts).size, 'a block a part').toBe(checklistParts.length);
+    const PARTS: Record<string, readonly string[]> = { 'check.test.sh': checklistParts };
     const UNDER_BOX_GIT = ['deploy.test.sh', 'oyl-release.test.sh'];
     for (const name of [...Object.keys(PARTS), ...UNDER_BOX_GIT]) {
       expect(suites, name).toContain(`apps/instance/deploy/vps/${name}`);
@@ -1830,15 +1836,41 @@ describe('the required check is one job over every shard — #1285', () => {
     // ran on three commits of its own, not on the rows of the shared table.
     // The change filter (#3615) does one diff in seconds and is held to a
     // five-minute stop in the case that pins it.
+    // `vps` (#4786) has one too, §"The VPS shard's time — #4786": the shared
+    // table's `vps` column stopped at 404 s while the job grew to 713 s of
+    // its 720, and nothing here went red. The case below holds it tighter.
     const measured = measuredShards();
     const measuredIos = measuredShards('ios-measurements');
+    const measuredVps = measuredShards('vps-measurements');
+    const own: Record<string, (column: string) => number[]> = {
+      ios: measuredIos,
+      vps: measuredVps,
+    };
     for (const [id, job] of working) {
       const stop = Number(jobField(job, 'timeout-minutes')) * 60;
-      const slowest = Math.max(...(id === 'ios' ? measuredIos(id) : measured(id)));
+      const slowest = Math.max(...(own[id] ?? measured)(id));
       // A figure under a minute is a typo, not a shard that installs.
       expect(slowest, id).toBeGreaterThan(60);
       expect(stop - slowest, id).toBeGreaterThanOrEqual(300);
     }
+  });
+
+  it('keeps the slowest of the `vps` shard’s measured runs within two thirds of its stop — #4786', () => {
+    // On 2026-12-24 the job was stopped at its twelve minutes with every
+    // suite green, and put a pull request that touched none of them out of
+    // the merge queue: it had taken 8.8 to 11.0 minutes in the four runs
+    // before. #4786 asked for no reading of five, on the machines the runs
+    // drew, above two thirds of the stop. At twelve minutes the five-minute
+    // bound above is the tighter (420 s against 480 s), now that it reads
+    // this table; this case is what holds the five readings, and the two
+    // thirds should the stop ever be lowered. A row that breaks either is
+    // answered by that section's "what is next", not by a longer stop (the
+    // case below) or a row left out.
+    const readings = measuredShards('vps-measurements')('vps');
+    expect(readings.length, 'readings of the job').toBeGreaterThanOrEqual(5);
+    const stop = Number(jobField(jobs.get('vps') ?? '', 'timeout-minutes')) * 60;
+    expect(stop).toBeGreaterThan(0);
+    expect(Math.max(...readings)).toBeLessThanOrEqual((stop * 2) / 3);
   });
 
   it('raises no stop: every job’s and step’s `timeout-minutes` at most what it is today — #3879', () => {

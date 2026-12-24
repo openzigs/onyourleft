@@ -2348,7 +2348,8 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * the line between the ground under its two ends, and the belt that draws it
  * shears it by that line's slope (`slopes`, {@link RunSlopes}), so each end
  * meets its ground and the next piece's end, and its uprights stay plumb.
- * Nothing is dropped for a slope, so nothing comes and goes at a limit.
+ * Nothing is dropped for a slope, so nothing comes and goes at a limit. One
+ * is left out only where an end would hang over another leg's sheet.
  * ⚠️ The slope is NOT a field on the item: an eighth optional field is one
  * more shape of object in a frame's scenery, and the renderer's reads of an
  * item's place then allocate on every frame (`mapped-blobs.test.ts`
@@ -2406,7 +2407,7 @@ export function standingOnGround<
     const half = runs?.halfOf(item);
     if (runs !== undefined && half !== undefined) {
       // #4774: along the ground under its two ends. @see runAlong
-      runAlong(mesh, across, fanned, bounds, limits, item, half, y, runs);
+      if (!runAlong(mesh, across, fanned, bounds, limits, item, half, y, runs)) continue;
       stands = RUN[0] as number;
       if (slopes !== undefined) slopes.values[kept.length] = RUN[1] as number;
     }
@@ -2718,11 +2719,12 @@ const RUN = new Float64Array(2);
  * Where a long piece stands along this frame's ground — #4774: written into
  * {@link RUN}, the height of its point and the slope it is drawn sheared by,
  * a rise for a metre toward its front. `middle` is the ground under its
- * point, which the caller has read and found. @see RunSlopes
+ * point, which the caller has read and found. `false`, and nothing written,
+ * for a piece to be left out. @see RunSlopes
  *
  * Its line runs from the ground under its back end to the ground under its
  * front, so a piece's end is on the same ground as the end of the piece that
- * follows it, and no part of it is over air. Three things bend that:
+ * follows it. Three things bend that:
  *
  * - **An end more than `steepest` off its middle is no evidence.** On the
  *   inside of a hairpin the ground under an end may be another leg's sheet,
@@ -2737,9 +2739,18 @@ const RUN = new Float64Array(2);
  *   between two frames (a sheet of ground that comes over it at a bend) the
  *   piece moves by twice its foot at most, and its other end not at all.
  *
+ * ⚠️ **An end with no evidence and its ground further below it than the foot
+ * reaches is in the air, and the piece is left out** — #4774's review. That is
+ * the edge of one leg's sheet over a lower one, where no straight piece has
+ * both its ends in the ground: drawn on through its middle, one stood 17.5 m
+ * up on a 40 m hairpin. Ground ABOVE such an end hides it, and it stays.
+ *
  * ⚠️ Every part of that is continuous in the three heights it reads, but for
- * an end's evidence coming or going. A limit that left a piece out (#4740's)
- * is one a piece comes and goes at, between frames, close ahead of the rider.
+ * an end's evidence coming or going. #4740's limit was on a slope, which
+ * drifts, so a piece came and went at it between frames, close ahead of the
+ * rider. A sheet comes over an end by a step, metres at once
+ * (`boundary-ends.test.ts` §"frame by frame").
+ * ⚠️ Three heights: a sliver of a lower sheet between them is not looked for.
  *
  * Ahead is `(sin, cos)`, as three turns a yaw. @see lowestUnder
  */
@@ -2753,19 +2764,22 @@ function runAlong<T extends { readonly x: number; readonly z: number; readonly r
   half: number,
   middle: number,
   runs: GroundedRuns<T>,
-): void {
+): boolean {
   const dx = Math.sin(item.rotation ?? 0) * half;
   const dz = Math.cos(item.rotation ?? 0) * half;
   const most = runs.steepest * half;
   // Each end's ground above its middle's.
-  let back = groundTop(mesh, across, fanned, bounds, limits, item.x - dx, item.z - dz) - middle;
-  let front = groundTop(mesh, across, fanned, bounds, limits, item.x + dx, item.z + dz) - middle;
+  const underBack =
+    groundTop(mesh, across, fanned, bounds, limits, item.x - dx, item.z - dz) - middle;
+  const underFront =
+    groundTop(mesh, across, fanned, bounds, limits, item.x + dx, item.z + dz) - middle;
   // Over no ground it is `NaN`, which is within no limit.
-  const backKnown = Math.abs(back) <= most;
-  const frontKnown = Math.abs(front) <= most;
-  if (!backKnown) back = frontKnown ? -front : 0;
-  if (!frontKnown) front = -back;
-  const over = back + front - 2 * runs.footPerMetre * half;
+  const backKnown = Math.abs(underBack) <= most;
+  const frontKnown = Math.abs(underFront) <= most;
+  let back = backKnown ? underBack : frontKnown ? -underFront : 0;
+  let front = frontKnown ? underFront : -back;
+  const foot = runs.footPerMetre * half;
+  const over = back + front - 2 * foot;
   if (over > 0) {
     // The higher end down to the lower, and then the two together.
     const lean = Math.min(over, Math.abs(back - front));
@@ -2774,8 +2788,13 @@ function runAlong<T extends { readonly x: number; readonly z: number; readonly r
     back -= (over - lean) / 2;
     front -= (over - lean) / 2;
   }
+  // An end with evidence is on its ground or in it. One without may be over a
+  // sheet far below: in the air. Over no ground it is `NaN`, which is no more
+  // than anything.
+  if (back - underBack > foot || front - underFront > foot) return false;
   RUN[0] = middle + (back + front) / 2;
   RUN[1] = (front - back) / (2 * half);
+  return true;
 }
 
 /**
