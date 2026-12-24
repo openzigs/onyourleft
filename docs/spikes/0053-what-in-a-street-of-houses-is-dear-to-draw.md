@@ -16,17 +16,18 @@
 
 > ## ⚠️ The answer in one paragraph
 >
-> **Nearly all of what a street of houses costs the graphics chip is what the rider sees, and no
-> waste was found that can be taken out without changing a pixel.** On a made-up street with
+> **No waste was found that can be taken out without changing a pixel. Most of what a street of
+> houses costs the graphics chip is what the rider sees; how much goes on pixels that something
+> nearer then covers is not settled.** On a made-up street with
 > houses close on both sides, the buildings are 1.13 ms of a 5.19 ms frame (22 %). Three quarters
 > of that is one program: the mapped buildings' facade, which draws 16 % of the picture. Inside it
 > the weathering is 0.30 ms, the rooms behind the glass 0.08 ms, and the trims, the window reveals
 > and the overhangs' shadows about 0.03 ms each: detail a rider sees, not waste. It reads four
 > textures against the ground's thirteen, draws no face turned away from the rider, and has no
-> shadow pass and no second layer. **Overdraw is there by
-> count** (a third of the facade's and of the ground's pixels pass the depth test and are then
-> covered), but this desktop's chip does not pay for a covered pixel, so a desktop cannot say what
-> it costs the tablet. One change of order was tried, the buildings drawn before the ground: 1 to
+> shadow pass and no second layer. **Overdraw is there by count**: a third of the facade's and of
+> the ground's pixels pass the depth test and are then covered. **The readings disagree on whether
+> this desktop's chip pays for them** (§5): by two of them it does not, by two it does, and then
+> those pixels are about 0.6 ms of the frame, more than all five of those details together. One change of order was tried, the buildings drawn before the ground: 1 to
 > 4 % less of the chip's time on most streets, a little more on one, and **one pixel of one picture
 > in fifteen drawn differently**, so by the issue's rule it is not made (§6). What would make the
 > houses cheaper is giving up some of what is drawn on them, which is the owner's call (§8).
@@ -109,7 +110,8 @@ The pixel counts are of a picture of 2 822 000. "Not read": the chip's clock mov
 three readings and they were not taken again.
 
 - **Two thirds of the facade's cost is these terms, and over half of that is the weathering.** Each
-  of them is something drawn on the house: none is work whose result is thrown away.
+  of them is something drawn on the house. What part of it goes on pixels covered afterwards is
+  §5's question.
 - **What is not in season costs nothing.** The wreath, the roofs' snow and the lit windows of dusk
   are each a number the program multiplies by; with the wreath built out the frame reads the same.
 - **The weathering was already cut once** ([#1735](https://github.com/openzigs/onyourleft/issues/1735)):
@@ -124,8 +126,11 @@ three readings and they were not taken again.
   relief, the sky's light and the table three.js lights by. The house models and the cars have
   three. The road has six and the ground thirteen. The facade's cost is arithmetic, not reads.
 - **Layers.** A held frame draws to the screen and to nothing else: no shadow pass, no depth pass
-  before the buildings, no second target. The shade is worked out when the route loads and read by
-  the ground and the road only. No building program reads a shadow map.
+  before the buildings, no second target. **That is true of a held frame only.** The soft shade
+  (`shade-window.ts`) is a window that follows the rider: every 24 m it is drawn again into its own
+  targets, one piece a frame, with a box for each building. The page draws it whole on its first
+  frame, before anything is timed, so none of that is in these readings (§9). It is read by the
+  road, the ground, the pavement and the footway. No building program reads it, or a shadow map.
 - **Hidden faces.** Every building, car, hedge and wall is drawn with its back faces culled, so no
   face turned away from the rider reaches the chip's pixel work. What is drawn two-sided is not a
   building: the road, the horizon's hills, the leaf cards and a few small pieces.
@@ -152,12 +157,27 @@ Of the picture's 2 818 548 pixels, near, by day:
   the hedges, the riders, the road and the ground, then the cars and the buildings, then the trees.
 - **A third of the facade's pixels are covered by something drawn after them**, a house or a tree,
   and a third of the ground's are: nearly all of those behind a building (228 592 of 241 136, §6).
-- ⚠️ **This desktop's chip does not pay for them.** It sorts out which opaque pixel is in front
-  before it shades any. The horizon's hills show it: 1.8 million of their pixels pass the depth
-  test, 50 000 are seen, and leaving them out of the frame saves 0.02 ms, where drawn alone they
-  cost 0.25 ms. So on this computer the order things are drawn in changes little, and **a desktop
-  cannot measure what covered pixels cost a chip that shades in the order it is handed things**.
-  The tablet's chip was not asked.
+
+⚠️ **Whether this desktop's chip pays for a covered pixel is not settled: the readings disagree.**
+
+| Reading | If covered pixels were free | If they were paid for | Read |
+|---|--:|--:|--:|
+| The hills left out of the frame (97 % covered; 0.25 ms alone) | about 0.01 ms | up to 0.25 ms | 0.02 ms |
+| The nearest building first (§6): 48 888 fewer facade pixels | 0 | 0.06 ms less | 0.001 ms more |
+| The buildings before the ground (§6), near, by day | 0 | 0.18 ms less | 0.144 ms less |
+| The sky in the frame (71 % covered; 0.52 ms alone) | about 0.15 ms | 0.52 ms | 0.71 ms |
+
+- **The first two say it does not pay, the last two say it does.** The hills are a weak witness:
+  theirs is the cheapest program in the frame, vertex colours with no light and no fog, and says
+  little of a covered pixel of the ground, which reads thirteen textures.
+- **The arithmetic** prices a pixel that passes the depth test at what its part costs in the frame
+  (§2) over how many of them there are: the ground 0.97 ms over 762 664, the buildings at the
+  facade's 0.85 ms over 684 802. Drawing the buildings first takes 228 592 from the ground, 0.29 ms,
+  and gives the buildings 92 949, 0.12 ms: 0.18 ms less.
+- **What is at stake, by the same arithmetic**: the facade's 231 490 covered pixels are 0.29 ms and
+  the ground's 241 136 are 0.31 ms, **about 0.6 ms of the 5.19 together**. That is more than the five
+  terms of §3 (0.55 ms), and would be work whose result is thrown away. If the chip does not pay, it
+  is nothing. These readings do not say which, and the tablet's chip was not asked.
 
 ## 6. One change of order, tried and not made
 
@@ -203,8 +223,10 @@ depth at a pixel, the one drawn later wins, and the order decides which.
   rule is that a saving which needs a visible change is described for the owner and not made, and
   a count that is not nought is not "nothing changes".
 - **It rises on one street** (`commercial`, by 0.02 ms).
-- **Why it saves anything here is not understood.** §5 says this chip does not pay for covered
-  pixels, and yet the frame is 0.15 ms cheaper. The tablet's chip may give more, nothing, or less.
+- **Why it saves anything here is not settled.** 0.144 ms near, by day, is close to the 0.18 ms it
+  would save if this chip paid for covered pixels, and the three pictures with no mapped building,
+  where the order changes nothing, move by 0.003 ms at most. But the next reading, and the hills,
+  say the chip does not pay (§5). The tablet's chip may give more, nothing, or less.
 - Writing the buildings nearest the rider first as well (so a house is drawn before the one
   behind it) took the facade's count from 761 512 to 712 624 and the frame from 5.050 to 5.051 ms:
   nothing.
@@ -248,11 +270,15 @@ desktop's, near, and are a share, not a promise for the tablet.
 
 - **Anything about the tablet.** Its chip may weigh a facade's arithmetic, a texture read or a
   covered pixel differently from a desktop's. No ride was made on it.
-- **What covered pixels cost a chip that pays for them.** §5 counts them; this desktop cannot price
-  them.
-- **Why the frame is cheaper with the buildings drawn first** (§6), and why the sky costs more in
-  a frame than alone (§7).
+- **What covered pixels cost**, on this desktop or on the tablet. §5 counts them, and its readings
+  put the facade's and the ground's anywhere from nothing to about 0.6 ms here. A reading that could
+  settle it, the hills drawn with the ground's material, was not made.
+- **Why the frame is cheaper with the buildings drawn first** (§6), if it is not that, and why the
+  sky costs more in a frame than alone (§7): a price for covered pixels explains the 0.52 ms and
+  not the rest.
 - **Which of the facade's two programs is which surface.** They were told apart by their size.
 - **A moving ride.** Every reading is a held frame. Spike 0052 read the moving ride.
+- **What the buildings add to the soft shade.** Each is a box in the window drawn again every 24 m
+  as the rider moves (§4), and a held frame draws none of it.
 - **The far readings of three of the facade's terms** (§3), and the order candidate on two towns
   (§6), where the chip's clock moved.
