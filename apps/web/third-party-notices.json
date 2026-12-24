@@ -14,15 +14,6 @@
     "separateDocuments (#4777): packages in the closure whose notices are written to a document of their own under apps/web/public, keyed by NAME and never by version, because where a package's notices are written does not change when its version does; what they are is still read from the installed files. The document names each text and that file, and the file must sit in a directory that holds a copiedIntoBuild file of the same package, so it is served beside what it covers and is left out of the precache with it. An entry whose package is not in the closure is stale (NOT004). 'document' is a .txt one directory deep; 'why' is for the reader."
   ],
   "noLicenceFile": {
-    "@mediapipe/tasks-vision@1.1.1": {
-      "why": "The tarball holds its bundles, its types and its WebAssembly and no LICENSE. Its manifest says Apache-2.0, and its type declarations open with the project's Apache-2.0 header, which is the notice it does ship.",
-      "excerpt": {
-        "file": "vision.d.ts",
-        "from": "/**",
-        "through": " */"
-      },
-      "licenceText": "Apache-2.0"
-    },
     "murmurhash-js@1.0.0": {
       "why": "The tarball holds no LICENSE file; its README ends with the MIT licence and its copyright line, which is the notice it does ship.",
       "excerpt": {

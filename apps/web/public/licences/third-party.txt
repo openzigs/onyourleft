@@ -32,7 +32,7 @@ Part 1 — in the app (79 packages)
   @maplibre/maplibre-gl-style-spec 27.6.0 — ISC
   @maplibre/mlt 1.6.1 — (MIT OR Apache-2.0)
   @maplibre/vt-pbf 4.3.5 — MIT
-  @mediapipe/tasks-vision 1.1.1 — Apache-2.0
+  @mediapipe/tasks-vision 1.5.0 — Apache-2.0
   @noble/curves 2.5.2 — MIT
   @noble/hashes 2.5.1 — MIT
   @noble/post-quantum 0.8.1 — MIT
@@ -157,7 +157,7 @@ Part 2 — in the Android app only (50 libraries)
   :capacitor-splash-screen — built from @capacitor/splash-screen, noticed in part 1
 
 Part 3 — files copied out of a package into the build
-  pose/vision_wasm_module_internal.wasm — from @mediapipe/tasks-vision 1.1.1 (apps/web/tools/pose/pose-runtime-plugin.ts)
+  pose/vision_wasm_module_internal.wasm — from @mediapipe/tasks-vision 1.5.0 (apps/web/tools/pose/pose-runtime-plugin.ts)
   realistic/basis/basis_transcoder.js — from three 0.187.0 (apps/web/tools/basis/transcoder-plugin.ts); it is Basis Universal transcoder 1.50, vendored there — Apache-2.0 AND BSD-3-Clause
   realistic/basis/basis_transcoder.wasm — from three 0.187.0 (apps/web/tools/basis/transcoder-plugin.ts); it is Basis Universal transcoder 1.50, vendored there — Apache-2.0 AND BSD-3-Clause
   routing/valhalla-browser-CMUO9kvo.wasm — from valhalla-browser 0.2.1 (apps/web/src/routing/valhalla-browser-provider.ts: the SDK names its WebAssembly with new URL(..., import.meta.url), so the bundler emits it, and apps/web/tools/routing/runtime-assets.ts puts it under routing/ (#2734)); it is Valhalla and the libraries compiled with it into valhalla-browser's WebAssembly valhalla-browser 0.2.1, Valhalla 3.8.3, vendored there — MIT AND BSL-1.0 AND BSD-3-Clause AND BSD-2-Clause AND Zlib AND (MIT OR NCSA) AND Apache-2.0 WITH LLVM-exception, with the IANA time-zone data in the public domain
@@ -955,15 +955,15 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
 Name: @mediapipe/tasks-vision
-Version: 1.1.1
+Version: 1.5.0
 Licence: Apache-2.0
 Part: app
 
 --- Its licence texts ---
 
 All 2 of them are reproduced in full, word for word, in pose/third-party.txt, which the app serves and the Android and iOS apps carry:
-  from vision.d.ts (the package ships no licence file)
-  Apache-2.0
+  LICENSE (from the package)
+  NOTICE (from the package)
 
 ========================================================================
 Name: @noble/curves

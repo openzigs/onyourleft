@@ -1740,8 +1740,8 @@ one job over every shard":
   in the `checks` shard. No `continue-on-error` anywhere in the file: on a job it reports a failure
   to `needs` as `success`. **One exception since [#3615](https://github.com/openzigs/onyourleft/issues/3615)**:
   `SKIP_ALLOWED` names `ios` when the `changes` job succeeded and said `false`, and then a skipped
-  `ios`, and only that, passes (§"The iOS shard — #1756"); and, since #4676, the nine Vitest and
-  browser shards on a pull request (§"The full tests run in the merge queue — #4676"). **And one `abandoned`
+  `ios`, and only that, passes (§"The iOS shard — #1756"); and, since #4676, the ten Vitest and
+  browser shards (nine until #4797) on a pull request (§"The full tests run in the merge queue — #4676"). **And one `abandoned`
   since [#3924](https://github.com/openzigs/onyourleft/issues/3924)**: `NEVER_ACQUIRED` names `ios`
   on a merge-queue run whose `ios` no runner ever took, and then its `abandoned`, and only that,
   passes (§"The iOS shard — #1756").
@@ -3780,7 +3780,8 @@ moved and nothing to spare for a file that grows. Eighteen workers average 433 s
 | `test:browser:shard-5` | `browser-5` | 9 | 967 | `rideview` 469, `shell` 340, `ride` 253 | `shell` (4) |
 | `test:browser:shard-6` | `browser-6` | 7 | 566 | `pre-ride` 309, `ride-workout` 304, `ride-conditions` 280 | `lap-race-hud`, `metric-numerals`, `pre-ride`, `ride-chooser`, `sections` (2), `ride-conditions` (1), `ride-workout` (5) |
 
-The cases are 472 + 379 + 497 + 587 + 967 + 566 = 3 468. The demo's two specs are still in
+The cases are 472 + 379 + 497 + 587 + 967 + 566 = 3 468. Counted again on 2026-12-24, `browser-3`
+has 499 (#4736 added two, 3 470 in all) and `browser-4` has 590: 3 473. The demo's two specs are still in
 `browser-3` with no spec that reaches the ride harness, and the `game` run still follows its part
 (`nightly-split.test.ts` holds both, as before).
 
@@ -3814,7 +3815,7 @@ printed it; the `game` run after `browser-3`'s part against its 85 s:
 `browser-5` 479 and 491 s (636 to 720), `browser-6` 440 s. All 36 jobs of the three runs that ran
 a browser part were green. ⚠️ No reading landed on a Xeon 8370C; see "Before" for how it compares.
 ⚠️ The `game` run took 61 and 63 s of its 85 s on the 7763, 71 and 74 %: this change does not
-touch it, and it is the run nearest its stop now.
+touch it, and it was the run nearest its stop until §"The game run's headroom — #4808".
 
 **This is the table `nightly-split.test.ts` reads for the browser parts**: the whole job's
 seconds (`browser-N`, held five minutes inside the job's stop), the latest the gate's step started
@@ -3844,10 +3845,56 @@ cell above is smallest**, in the same pull request, or `nightly-split.test.ts` i
 spec that reaches the ride harness into `browser-3`, and not into `browser-1` or `browser-5`,
 for the reason above.
 
-⚠️ **When a run warns, or a row brings a part past 576 s**, read each file's time in its worker
-from that run's log and draw the lists again the same way, by measuring. If one file is the floor,
+⚠️ **When a run warns, or a row brings a part past 576 s**, what to do depends on which run it is.
+**The `game` run** is one spec file whose cases take milliseconds, so there is nothing to draw
+again: its time is its two page loads. The log has a `harness phase:` line for each part of each
+load; make the longest cheaper (§"The game run's headroom — #4808"). **A `chromium` run**: read each
+file's time in its worker from that run's log and draw the lists again the same way, by measuring. If one file is the floor,
 divide it by section with nothing changed inside a case (#1414's way): `ride-room` at §"a race's
 voice button on its line — #875", as §"Five browser shards — #2376" sets out, and `rideview`,
 which is 498 cases in one worker, are the two longest. Or add a seventh part: a script, a job
 copied from `browser-6`, the job in `needs:` and in `SKIP_ALLOWED`, and its columns here. Not a
 longer stop.
+
+#### The game run's headroom — #4808
+
+⚠️ **The `game` run takes 43 s of its 85 s on the EPYC 7763, 50 %, since
+[#4808](https://github.com/openzigs/onyourleft/issues/4808), and a reviewer who remembers 61 to 63 s
+is reading the old file.** On a Xeon 8370C it had taken 1.1, 1.1 and 1.2 minutes (merge-queue runs
+51556032240, 51574061373 and 51587392118), at least 69 s of the 85 in the last, 81 %. **The stop did
+not move, and the 74 cases and what they assert are the same.**
+
+**Where the time went.** Nearly all of it is the two loads of `game.html`, by their own
+`harness phase:` lines; the 74 cases together are under a second. On those runs the plain load took
+33 to 34 s and `?shadow-map` 30 to 31 s on the 8370C, against 30 and 27 s on the 7763. Two things in
+them were drawn for nobody:
+
+- **Frames no pixel of which is read**: the two sweeps of 95 frames on each load, which are read for
+  how many frames they drew and what those allocated, and the probes that count indices and draw
+  calls. They are drawn at a sixteenth of the pixels now (`game-harness.ts` §`atASixteenth`,
+  §`COUNTED_SIZE`), as #4736 did for the realistic loads.
+- **Samples of means that are published and never bounded**: the water's and the settlement's at 60
+  frames a mean, the shadow map's and the presence check's at 30. They take 15
+  (§`PUBLISHED_MEAN_FRAMES`). The shading's keeps its 30, which its case asserts.
+
+**Measured** on a branch, `measure/issue-4808`, deleted since, whose one extra file was a workflow
+that ran the `game` project over the old harness and the new one in turn on the same machine
+(run [51632417554](https://github.com/openzigs/onyourleft/actions/runs/51632417554)). "Warm" is a run
+after another, as in `browser-3`, where it follows that part's `chromium` run; "cold" is the first
+browser run of the job:
+
+| Machine | Jobs | Before, warm | After, warm | After, cold |
+|---|--:|--:|--:|--:|
+| Xeon 8370C | 2 | 67 to 68 s, 78 to 80 % | 46 s, 53 to 54 % | 51 s, 59 to 60 % |
+| **EPYC 7763** | 4 | 60 to 62 s, 70 to 73 % | 42 to 43 s, 49 to 50 % | 48 to 50 s, 56 to 58 % |
+| EPYC 9V74 | 9 | 48 to 71 s, 56 to 83 % | 34 to 49 s, 39 to 57 % | 37 to 56 s, 44 to 65 % |
+| Xeon 8573C | 3 | 58 to 60 s, 67 to 70 % | 41 to 42 s, 48 to 49 % | 46 to 47 s, 53 to 55 % |
+| Xeon 6973P-C, 6975P-C | 4 | 43 to 46 s, 50 to 53 % | 31 to 33 s, 36 to 38 % | 35 to 37 s, 41 to 43 % |
+| EPYC 9V45 | 6 | 35 to 44 s, 40 to 51 % | 25 to 31 s, 29 to 36 % | 29 to 35 s, 33 to 41 % |
+
+All 28 jobs' 112 runs were green (the run's two attempts, 14 jobs each). ⚠️ The slowest machine of
+all was one of the nine EPYC 9V74s, not a Xeon 8370C: 71 s before, 83 %, where the others of its kind
+took 48 to 59. So a machine's name does not bound its time.
+
+⚠️ **A probe added to `game.html` is paid for here.** Draw what nothing reads at `COUNTED_SIZE`,
+take a mean nothing bounds over `PUBLISHED_MEAN_FRAMES`, and give the phase its own `phaseEnds` line.

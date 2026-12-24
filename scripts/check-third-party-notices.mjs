@@ -88,9 +88,10 @@
  * ## Fails closed
  *
  * A package with no licence file is a failure naming it, not an entry with a
- * name and no text. Three packages in today's closure ship none —
- * `@mediapipe/tasks-vision`, `murmurhash-js` and `pmtiles`, found by the first
- * run of this generator — and each has a reviewed entry in
+ * name and no text. Two packages in today's closure ship none —
+ * `murmurhash-js` and `pmtiles`, found by the first run of this generator
+ * (`@mediapipe/tasks-vision` was the third, until 1.5.0 shipped a `LICENSE`
+ * and a `NOTICE`) — and each has a reviewed entry in
  * `apps/web/third-party-notices.json` saying where its notice comes from
  * instead, keyed by name AND version, so a bump fails closed again until
  * somebody reads the new one. An entry nothing uses is a failure too

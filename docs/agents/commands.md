@@ -207,7 +207,7 @@ bash scripts/run-concurrently.test.sh
 # run before pushing: there is nothing for it to read outside a workflow run.
 # SKIP_ALLOWED (#3615) names the shards whose `skipped` passes: `rules.yml` sets
 # it to `ios` only when the change filter succeeded and said `ios=false`, and
-# (#4676) adds the nine Vitest and browser shards only on a pull request, which
+# (#4676) adds the ten Vitest and browser shards only on a pull request, which
 # never runs them, when that filter succeeded. NEVER_ACQUIRED (#3924) names the
 # shards whose `abandoned` (no runner took the job) passes: `rules.yml` sets it
 # from never-acquired.sh.
@@ -556,7 +556,8 @@ pnpm run test:browser:nightly:shard-5
 # `test:browser`, every spec in exactly one, which `nightly-split.test.ts`
 # holds: a NEW spec file goes into one of these lists in the same pull request
 # (§4c says which), or that test is red. Each run ends with the share of its
-# stop it used, and warns from 80 % (`browser/near-stop-reporter.ts`, #4797).
+# stop it used, and warns from 80 % (`browser/near-stop-reporter.ts`, #4797);
+# what to do then is §4c's "When a run warns", for the `game` run too (#4808).
 pnpm run test:browser:shard-1
 pnpm run test:browser:shard-2
 pnpm run test:browser:shard-3

@@ -30,7 +30,7 @@ import { levelSizes } from './tools/delivery-levels/level-sizes';
 import { onlyImportedIcons } from './tools/bundle/icon-modules';
 import { copiedIntoBuild } from './tools/notices/copied-into-build';
 import { basisTranscoder } from './tools/basis/transcoder-plugin';
-import { poseRuntime } from './tools/pose/pose-runtime-plugin';
+import { poseRuntime, poseRuntimeLoader } from './tools/pose/pose-runtime-plugin';
 import { assetFileName, chunkFileName } from './tools/routing/runtime-assets';
 import { themeSelection } from './tools/theme/theme-selection-plugin';
 import { cacheVersion, precacheEntries, type PrecacheFile } from './tools/precache/precache';
@@ -247,6 +247,10 @@ export default defineConfig({
     },
   },
   worker: {
+    // The pose worker's loader names its runtime a second time since
+    // `@mediapipe/tasks-vision` 1.5.0; taken out, or a 13.8 MB copy lands in
+    // `assets/` and the precache (`tools/pose/pose-runtime-plugin.ts`).
+    plugins: () => [poseRuntimeLoader()],
     rolldownOptions: {
       output: {
         // ⚠️ #530: the pose worker goes to `pose/` beside its model and

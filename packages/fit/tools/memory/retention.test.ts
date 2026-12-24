@@ -48,6 +48,11 @@
  * — a 2.2x margin under the cap and a 2.9x margin over it. The interpreter's own
  * baseline is inside the same cap rather than added to it, which makes the bound
  * conservative rather than generous.
+ *
+ * Read again on Node 26.15 under `heapCapFlags` (#4817), which each child here
+ * has now, so that a busy machine does not move them: streaming decodes at
+ * 65 MiB and aborts at 55, as it did without them, and the array arm at the
+ * size it runs (`VACUITY_COPIES`, a cap of 37 MiB) aborts at 105.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -60,6 +65,7 @@ import { MAXIMUM_RETAINED_BYTES_PER_INPUT_BYTE } from '../../src';
 import { CORPUS_DIRECTORY } from '../fixture-corpus/corpus-files';
 import type { DecodeMode, DecodeReport } from './child-contract';
 import { SOURCE_FIXTURE, SOURCE_RECORD_COUNT } from './child-contract';
+import { heapCapFlags } from './heap-cap';
 import { repeatFitDataSection } from './large-file';
 
 /**
@@ -125,7 +131,7 @@ function decodeUnderCap(mode: DecodeMode, copies: number, capBytes: number): Att
   const child = spawnSync(
     process.execPath,
     [
-      `--max-old-space-size=${String(Math.ceil(capBytes / MIB))}`,
+      ...heapCapFlags(Math.ceil(capBytes / MIB)),
       '--import',
       TYPE_RESOLVER,
       CHILD,

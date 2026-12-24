@@ -50,7 +50,7 @@
     "test:browser:shard-6": "vite build && vite build --config vite.browser.config.ts && vite build --config vite.demo.config.ts || exit 1; playwright test --project chromium --workers 3 --global-timeout 720000 /lap-race-hud.browser.spec.ts /metric-numerals.browser.spec.ts /pre-ride.browser.spec.ts /ride-chooser.browser.spec.ts /ride-conditions.browser.spec.ts /ride-workout.browser.spec.ts /sections.browser.spec.ts"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "1.1.1",
+    "@mediapipe/tasks-vision": "1.5.0",
     "@onyourleft/analysis": "workspace:*",
     "@onyourleft/domain": "workspace:*",
     "@onyourleft/fit": "workspace:*",

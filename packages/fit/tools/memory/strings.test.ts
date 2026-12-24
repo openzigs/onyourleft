@@ -16,6 +16,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { heapCapFlags } from './heap-cap';
 import type { StringsReport } from './strings-contract';
 import { FIELD_BYTES, FIELDS_PER_RECORD } from './strings-contract';
 
@@ -25,8 +26,14 @@ const RECORDS = 40;
 /**
  * The cap, in bytes of old space for each character of text in the file.
  *
- * Measured, Node 26, on this file: the decode fits in 16 MiB, the
- * interpreter's own baseline included, and 12 bytes a character is 25 MiB.
+ * Measured, Node 26.15, on this file, under {@link heapCapFlags}: the decode
+ * fits in 16 MiB every time, the interpreter's own baseline included, and
+ * never in 14; 12 bytes a character is 24 MiB; and a string built up from
+ * pieces needs more than 64.
+ *
+ * ⚠️ Without those flags it was aborted at 24 MiB as well, now and then: 5
+ * times in 2 400 on four of CI's machines, against none in 2 400 with them.
+ * One such abort put an unrelated change out of the merge queue (#4817).
  */
 const BYTES_PER_CHARACTER = 12;
 
@@ -40,7 +47,7 @@ describe('the text a decoded FIT activity keeps', () => {
     const cap = Math.ceil((BYTES_PER_CHARACTER * characters) / MIB);
     const child = spawnSync(
       process.execPath,
-      [`--max-old-space-size=${String(cap)}`, '--import', TYPE_RESOLVER, CHILD, String(RECORDS)],
+      [...heapCapFlags(cap), '--import', TYPE_RESOLVER, CHILD, String(RECORDS)],
       { encoding: 'utf8', timeout: 120_000 },
     );
     const detail = `status ${String(child.status)} signal ${String(child.signal)}\n${child.stderr.slice(-800)}`;

@@ -962,6 +962,24 @@ describe('the pose library’s licence texts, read inside the app — #4777', ()
     expect(software()).not.toContain('Reading the pose library’s licence texts.');
   });
 
+  // #4612: the owner's words, and true only while the pose worker's fence is
+  // there: `browser/pose.browser.spec.ts` and its control hold that.
+  it('says just above them that the usage figures their privacy notice speaks of are not sent', async () => {
+    mounted = await mount(<CreditsView notices={NOTICES} />);
+    const above = summary().closest('details')?.previousElementSibling;
+    expect(above?.tagName).toBe('P');
+    expect(above?.textContent.replace(/\s+/g, ' ').trim()).toBe(
+      'The pose library’s texts include its own privacy notice, which says it sends usage figures to Google. In this app it does not: that request is blocked.',
+    );
+  });
+
+  // The notice the sentence speaks of is in the texts it stands over.
+  it('stands over texts that do hold that privacy notice', async () => {
+    expect(await noticesDocument.loadPoseNoticesDocument()).toContain(
+      'MediaPipe Tasks Privacy Notice',
+    );
+  });
+
   it('shows the real committed texts by default, which are the pose library’s and not the engine’s', async () => {
     const committed = await noticesDocument.loadPoseNoticesDocument();
     const reads = vi.spyOn(noticesDocument, 'loadPoseNoticesDocument');
