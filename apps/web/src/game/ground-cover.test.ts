@@ -71,6 +71,7 @@ import {
   coverCandidates,
   coverCards,
   coverChunk,
+  coverChunkAt,
   coverChunksAbout,
   coverDistance,
   coverFarAlpha,
@@ -113,7 +114,7 @@ import { REALISTIC_GROUND_COVER_BYTES } from './realistic-budget';
 import { distanceToDrawnRoad } from './road-grid';
 import { circuitRoute, hairpinRoute, northRoute } from './route-fixtures-testing';
 import type { Nature } from './season';
-import { corridorOrigin, ROAD_WIDTH_METRES } from './terrain';
+import { corridorOrigin, drawnRoadFrame, ROAD_WIDTH_METRES } from './terrain';
 
 const SUMMER: Nature = { autumn: 0, winter: 0 };
 const AUTUMN: Nature = { autumn: 1, winter: 0 };
@@ -804,6 +805,66 @@ describe('the road’s edge, a path’s, and the foot of a fence — #4642', () 
     const left = (pieces: readonly CoverPiece[]): CoverPiece[] =>
       pieces.filter((each) => each.x < 0);
     expect(left(fenced)).toEqual(left(open));
+  });
+
+  it('files every piece under the length it stands in, with a fence or a path across the end of each, so none pops', () => {
+    const plain = groundOf();
+    const { profile, origin } = plain;
+    /** The z of the road, which runs north, at the end of each length. */
+    const ends = Array.from(
+      { length: 80 },
+      (_, at) => drawnRoadFrame(profile, origin, (80 + at) * COVER_CHUNK_METRES)?.z ?? Number.NaN,
+    );
+    const endNear = (z: number): number =>
+      ends.reduce((near, end) => (Math.abs(end - z) < Math.abs(near - z) ? end : near));
+    const half = 0.05;
+    const fences: CoverGround['boundary'] = (x, z, reach) =>
+      Math.abs(z - endNear(z)) - half < reach
+        ? { x, z: endNear(z), acrossX: 0, acrossZ: 1, half }
+        : undefined;
+    // Just past the end, so what is pulled to its near edge is pulled over the end.
+    const paths: CoverGround['path'] = (_x, z) => Math.abs(z - endNear(z - 0.3) - 0.3) - 0.2;
+    const [, most] = COVER_BOUNDARY_FOOT_METRES;
+    const atEnd = (pieces: readonly CoverPiece[], within: number): number =>
+      pieces.filter((each) => Math.abs(each.z - endNear(each.z)) <= within).length;
+    for (const [name, more] of [
+      ['fence', { boundary: fences }],
+      ['path', { path: paths }],
+    ] as const) {
+      const ground = groundOf(profile, undefined, undefined, more);
+      const lengths = new Map<number, CoverChunk>();
+      for (let index = 90; index < 150; index += 1) {
+        const pieces = coverCandidates(ground, index);
+        for (const each of pieces) expect(coverChunkAt(profile, each.along), name).toBe(index);
+        lengths.set(index, { index, pieces });
+      }
+      // Non-vacuity: pieces are still moved to what stands across the end.
+      const all = [...lengths.values()].flatMap((chunk) => chunk.pieces);
+      if (name === 'fence') {
+        const open = candidates(plain, 90, 60);
+        expect(atEnd(all, half + most)).toBeGreaterThan(atEnd(open, half + most) * 1.5);
+      } else {
+        const beside = all.filter(
+          (each) => each.family === 'fringe' && Math.abs(each.lateral) > ROAD_EDGE + 1,
+        );
+        expect(beside.length).toBeGreaterThan(50);
+      }
+      // What a rider sees as they cross from one length to the next: whatever
+      // joins the list or leaves it is drawn as nothing there.
+      let changed = 0;
+      for (let rider = 105; rider < 135; rider += 1) {
+        const chunkOf = (index: number): CoverChunk => lengths.get(index) as CoverChunk;
+        const before = new Set(coverList(rider, chunkOf).pieces);
+        const after = new Set(coverList(rider + 1, chunkOf).pieces);
+        const crossing = (rider + 1) * COVER_CHUNK_METRES;
+        for (const each of new Set([...before, ...after])) {
+          if (before.has(each) && after.has(each)) continue;
+          changed += 1;
+          expect(coverScale(each.along - crossing, each.reach), name).toBeLessThan(1e-9);
+        }
+      }
+      expect(changed).toBeGreaterThan(100);
+    }
   });
 });
 

@@ -391,7 +391,8 @@ export const COVER_BEHIND_STRETCH = 4;
  * camera swivels as the rider passes it, which is the crawling #4642's scope
  * rules out; a card turned any way at all is seen edge-on a third of the
  * time, a line and not a tuft. The rider looks along the road, so a card
- * across it faces them near enough, and it never moves.
+ * across it faces them near enough. Its foot and this turn never move; its
+ * top does, a little, with the eye's height over it ({@link coverTilt}).
  */
 export const COVER_FACING_SPREAD = 0.7;
 
@@ -1147,6 +1148,12 @@ function pathEdgeNear(
  *
  * `ground.boundary`, where there is one, moves a candidate near a fence, a
  * hedge, a wall or a post to its foot ({@link COVER_BOUNDARY_PULL_METRES}).
+ *
+ * ⚠️ **Every piece stands in its own length**, wherever it is moved to:
+ * {@link coverListed} asks about the length and not the piece, so one moved
+ * past its length's end left the list while it was still drawn, and popped.
+ * One whose fence's foot is past the end stays where it was drawn, and a
+ * path's fringe that would be past it is left out.
  */
 export function coverCandidates(
   ground: Pick<CoverGround, 'profile' | 'origin' | 'seed' | 'land' | 'boundary' | 'path'>,
@@ -1190,7 +1197,9 @@ export function coverCandidates(
       const moved = drawn + side * (dx * frame.normalX + dz * frame.normalZ);
       const movedAlong = along + dx * frame.normalZ - dz * frame.normalX;
       const there =
-        moved >= COVER_BAND_METRES[0] && (profile.loop || (movedAlong >= 0 && movedAlong <= total))
+        moved >= COVER_BAND_METRES[0] &&
+        coverChunkAt(profile, movedAlong) === index &&
+        (profile.loop || (movedAlong >= 0 && movedAlong <= total))
           ? drawnRoadFrame(profile, origin, movedAlong)
           : undefined;
       if (there !== undefined) {
@@ -1205,7 +1214,8 @@ export function coverCandidates(
     if (edge !== undefined) {
       const kind = land.classAt(edge.x, edge.z);
       if (kind === 'bare' || !(uniformFrom(base, STREAM.keep) < COVER_MIX[kind].keep)) continue;
-      pieces.push(fringeAt(frame, along, edge.x, edge.z, edge.awayX, edge.awayZ, base));
+      const fringe = fringeAt(frame, along, edge.x, edge.z, edge.awayX, edge.awayZ, base);
+      if (coverChunkAt(profile, fringe.along) === index) pieces.push(fringe);
       continue;
     }
     const here = land.classAt(
