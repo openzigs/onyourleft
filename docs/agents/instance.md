@@ -380,7 +380,9 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         ride (kept across a rejoin, and what the welcome
                         says), from its `draft-strength` messages, which
                         are untrusted — a whole percent, the sender's
-                        seat only, rate-limited, refused in a race.
+                        seat only, rate-limited (since #4716 the newest
+                        one past the limit waits for the next window
+                        and is not dropped), refused in a race.
                         ⚠️ **And runs a lap race with items since #1909**
                         (ADR 0060, protocol 3): settings' `lapRace` (laps,
                         items, the room's own seed) runs `@onyourleft/domain`'s

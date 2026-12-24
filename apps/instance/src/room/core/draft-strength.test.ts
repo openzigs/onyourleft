@@ -23,12 +23,7 @@ import {
 import type { Welcome } from '@onyourleft/protocol';
 
 import type { Outbound, Room } from './room.ts';
-import {
-  DRAFT_STRENGTH_CHANGES_PER_WINDOW,
-  DRAFT_STRENGTH_WINDOW_MS,
-  roomSettings,
-  RoomSettingsError,
-} from './settings.ts';
+import { DRAFT_STRENGTH_CHANGES_PER_WINDOW, roomSettings, RoomSettingsError } from './settings.ts';
 import {
   FLAT_COURSE,
   helloText,
@@ -265,30 +260,28 @@ describe('a group ride rides each rider at their own strength — #4591', () => 
     expect(draftPercentOf(out, 1, 1)).toBeGreaterThan(25);
   });
 
-  it('drops a flood: so many changes in a window and no more, then takes them again', () => {
+  it('admits so many changes in a window and no more, then takes them again', () => {
     const room = roomOf('ride');
-    const flood = DRAFT_STRENGTH_CHANGES_PER_WINDOW;
-    let strength = 100;
+    const count = DRAFT_STRENGTH_CHANGES_PER_WINDOW;
     const { out, draftPercents } = rideBeside(room, 20, (t) => {
-      const at = t * SECOND;
       if (t === 10) {
-        // One over the window's count, all inside it: the last is dropped.
-        for (let index = 0; index <= flood; index += 1) {
-          room.receive(2, strengthText(700 + index, at, 10 + index), at + index);
+        // The window's count and one more, at one instant half a second into
+        // the tick: the last of the count is ridden, and the one past it is
+        // not — not on the tick that ends inside the window.
+        const at = t * SECOND + 500;
+        for (let index = 0; index < count; index += 1) {
+          room.receive(2, strengthText(700 + index, at, index === count - 1 ? 0 : 90), at);
         }
-        strength = 10 + flood - 1;
+        room.receive(2, strengthText(700 + count, at, 60), at);
       }
-      if (t === 15) {
-        // Still inside the window of the flood's first: dropped as well.
-        room.receive(2, strengthText(800, at, 0), 10 * SECOND + DRAFT_STRENGTH_WINDOW_MS - 1);
-      }
-      return [100, strength];
+      // #4716: and once the window has passed, the one that waited is.
+      return [100, t < 10 ? 100 : t === 10 ? 0 : 60];
     });
     expect(draftPercentOf(out, 1, 1)).toBe(draftPercents[1]);
     expect(draftPercentOf(out, 1, 1)).toBeGreaterThan(0);
 
-    // A window later the rider is heard again.
-    const at = 10 * SECOND + DRAFT_STRENGTH_WINDOW_MS;
+    // A window later the rider is heard again, at once.
+    const at = 21 * SECOND;
     room.receive(2, strengthText(801, at, 0), at);
     const after = second(room, 21, { 1: 250, 2: 250 });
     expect(draftPercentOf(after, 1, 1)).toBe(0);
@@ -356,6 +349,189 @@ describe('a group ride rides each rider at their own strength — #4591', () => 
       (message): message is Welcome => message.type === 'welcome',
     );
     expect(welcome?.roomConfig.draftStrengthPercent).toBe(35);
+  });
+});
+
+/**
+ * #4716, the last review of #4712. A link that stalls hands the room its
+ * backlog at one instant. The room admitted the window's count and DROPPED
+ * the rest, so it kept the eighth figure while the session that said them
+ * took a frame's `ackSequence` past the last as the room holding the last —
+ * and the next welcome, at the eighth, read as a setting from somewhere else.
+ * The room now keeps the newest one past the count and takes it when the
+ * window has passed. The count itself stays.
+ */
+describe('a burst of strengths past the window’s count — #4716', () => {
+  const COUNT = DRAFT_STRENGTH_CHANGES_PER_WINDOW;
+
+  /** Bea's welcome on a new connection, as a rejoin is told the seat's strength. */
+  function rejoined(room: Room, connection: number, nowMs: number): Welcome | undefined {
+    return sentTo(room.receive(connection, helloText('ticket-bea'), nowMs), connection).find(
+      (message): message is Welcome => message.type === 'welcome',
+    );
+  }
+
+  /** Ann a second ahead, then both at 250 W to the tick at `seconds`: Bea is on her wheel. */
+  function onTheWheel(room: Room, seconds: number): void {
+    second(room, 0, { 1: 250, 2: 0 });
+    for (let t = 1; t < seconds; t += 1) second(room, t, { 1: 250, 2: 250 });
+  }
+
+  /**
+   * From Bea, at one instant: the window's count, ending at `last`, then
+   * `past` in order — the first sequence is `from`.
+   */
+  function burst(
+    room: Room,
+    from: number,
+    nowMs: number,
+    last: number,
+    past: readonly number[],
+    count = COUNT,
+  ): void {
+    for (let index = 0; index < count; index += 1) {
+      room.receive(2, strengthText(from + index, nowMs, index === count - 1 ? last : 90), nowMs);
+    }
+    past.forEach((percent, index) => {
+      room.receive(2, strengthText(from + count + index, nowMs, percent), nowMs);
+    });
+  }
+
+  /** A tick at `nowMs`, each of `connections` having reported 250 W just before it. */
+  function tickAt(
+    room: Room,
+    sequence: number,
+    nowMs: number,
+    connections: readonly number[],
+  ): Outbound[] {
+    for (const connection of connections) {
+      room.receive(connection, reportText(sequence, nowMs - 1, 250), nowMs - 1);
+    }
+    return room.tick(nowMs);
+  }
+
+  it('holds the newest of the burst once the window has passed, with nothing more said', () => {
+    const room = roomOf('ride');
+    const { out, draftPercents } = rideBeside(room, 20, (t) => {
+      // Five past the count: only the last of them is ever ridden.
+      if (t === 10) burst(room, 700, t * SECOND + 500, 0, [10, 20, 30, 40, 60]);
+      return [100, t < 10 ? 100 : t === 10 ? 0 : 60];
+    });
+    // Read off Ann's frame, and tick for tick off the model (`rideBeside`).
+    expect(draftPercentOf(out, 1, 1)).toBe(draftPercents[1]);
+    expect(draftPercentOf(out, 1, 1)).toBeGreaterThan(0);
+  });
+
+  it('welcomes a rejoin at the newest of the burst, after the window and inside it', () => {
+    // After: the tick that ends the window took it.
+    const after = roomOf('ride');
+    onTheWheel(after, 10);
+    burst(after, 700, 10 * SECOND + 500, 0, [10, 60]);
+    for (let t = 10; t < 13; t += 1) second(after, t, { 1: 250, 2: 250 });
+    after.disconnect(2, 13 * SECOND);
+    expect(rejoined(after, 3, 13 * SECOND)?.roomConfig.draftStrengthPercent).toBe(60);
+
+    // Inside: no tick has come, and the welcome must not say the figure the
+    // rider has already moved on from.
+    const inside = roomOf('ride');
+    onTheWheel(inside, 10);
+    const at = 10 * SECOND + 100;
+    burst(inside, 700, at, 0, [10, 60]);
+    inside.disconnect(2, at + 100);
+    expect(rejoined(inside, 3, at + 200)?.roomConfig.draftStrengthPercent).toBe(60);
+    // And the seat rides there, with nothing said on the new connection.
+    const out = second(inside, 10, { 1: 250, 3: 250 });
+    expect(draftPercentOf(out, 1, 1)).toBeGreaterThan(0);
+    // At 0 %, behind a count that ended at 50 %: no draft is taken at all.
+    const none = roomOf('ride');
+    onTheWheel(none, 10);
+    burst(none, 700, at, 50, [10, 0]);
+    none.disconnect(2, at + 100);
+    expect(rejoined(none, 3, at + 200)?.roomConfig.draftStrengthPercent).toBe(0);
+    expect(draftPercentOf(second(none, 10, { 1: 250, 3: 250 }), 1, 1)).toBe(0);
+  });
+
+  it('keeps the count: the strength that waited is the first change of the window it is taken in', () => {
+    const room = roomOf('ride');
+    onTheWheel(room, 10);
+    // The count ends at 0 %; 100 % waits.
+    burst(room, 700, 10 * SECOND + 100, 0, [100]);
+    // 900 ms into the window: still the count's last.
+    expect(draftPercentOf(tickAt(room, 11, 11 * SECOND, [1, 2]), 1, 1)).toBe(0);
+    // The window has passed: 100 % is taken, and a new window begins with it.
+    expect(draftPercentOf(tickAt(room, 12, 12 * SECOND, [1, 2]), 1, 1)).toBeGreaterThan(0);
+    // So that window has room for one fewer than the count: the count's last
+    // message, at 100 %, waits behind the 0 % before it.
+    burst(room, 800, 12 * SECOND + 100, 0, [100], COUNT - 1);
+    expect(draftPercentOf(tickAt(room, 13, 12 * SECOND + 600, [1, 2]), 1, 1)).toBe(0);
+    expect(draftPercentOf(tickAt(room, 14, 13 * SECOND, [1, 2]), 1, 1)).toBeGreaterThan(0);
+  });
+
+  it('does not put an older strength back: a change admitted after the window outranks the one that waited', () => {
+    const room = roomOf('ride');
+    onTheWheel(room, 10);
+    burst(room, 700, 10 * SECOND + 100, 50, [100]);
+    // The tick at 11 s is inside the window, so 100 % still waits …
+    second(room, 10, { 1: 250, 2: 250 });
+    // … and the rider's next change arrives after it, before any tick.
+    room.receive(2, strengthText(900, 11 * SECOND + 200, 0), 11 * SECOND + 200);
+    for (let t = 11; t < 16; t += 1) {
+      expect(draftPercentOf(second(room, t, { 1: 250, 2: 250 }), 1, 1), String(t)).toBe(0);
+    }
+  });
+
+  it('takes a waiting strength only past the newest sequence it has seen', () => {
+    const room = roomOf('ride');
+    onTheWheel(room, 10);
+    const at = 10 * SECOND + 100;
+    // Sequences 700 to 707 are the count; 708 waits, at 0 %.
+    burst(room, 700, at, 50, [0]);
+    // A replay of the one that waits with another value, and of an older one.
+    room.receive(2, strengthText(700 + COUNT, at, 100), at);
+    room.receive(2, strengthText(700 + COUNT - 3, at, 100), at);
+    second(room, 10, { 1: 250, 2: 250 });
+    for (let t = 11; t < 14; t += 1) {
+      expect(draftPercentOf(second(room, t, { 1: 250, 2: 250 }), 1, 1), String(t)).toBe(0);
+    }
+  });
+
+  it('takes none in a race, waiting or not: the strength is the room’s', () => {
+    const room = roomOf('race', 40);
+    burst(room, 700, 100, 0, [0, 0]);
+    const { out, draftPercents } = rideBeside(room, 10, () => [40, 40]);
+    expect(draftPercentOf(out, 1, 1)).toBe(draftPercents[1]);
+    room.disconnect(2, 11 * SECOND);
+    expect(rejoined(room, 3, 11 * SECOND)?.roomConfig.draftStrengthPercent).toBe(40);
+  });
+
+  // An OLDER APP with a NEWER INSTANCE. An app from before #4716 says a
+  // strength and then a report on one sequence (`apps/web`
+  // §`net/room-session.ts`), two a second, and after a frame whose
+  // `ackSequence` is past a strength it takes the room to hold the newest of
+  // them. Twelve of each, held up for six seconds and delivered at once.
+  it('ends on the figure an app from before this change takes it to hold, after a stalled link’s backlog', () => {
+    const room = roomOf('ride');
+    onTheWheel(room, 10);
+    // Nothing from Bea for six seconds: the room rides on, and coasts her.
+    for (let t = 10; t < 16; t += 1) second(room, t, { 1: 250 });
+    const now = 16 * SECOND + 100;
+    const pairs = 12;
+    for (let index = 0; index < pairs; index += 1) {
+      const said = now - (pairs - 1 - index) * 500;
+      // 5 % apart, as a slider dragged down steps: 95 %, 90 % … 40 %.
+      room.receive(2, strengthText(1_001 + 2 * index, said, 95 - 5 * index), now);
+      room.receive(2, reportText(1_002 + 2 * index, said, 250), now);
+    }
+    const newest = 95 - 5 * (pairs - 1);
+    // The room's own frame to that app: past every strength it said.
+    room.receive(1, reportText(17, now, 250), now);
+    const frame = lastFrame(room.tick(17 * SECOND), 2);
+    expect(frame.ackSequence).toBe(1_002 + 2 * (pairs - 1));
+    // So the app holds `newest`. The room must come to hold it too …
+    for (let t = 17; t < 20; t += 1) second(room, t, { 1: 250 });
+    room.disconnect(2, 20 * SECOND);
+    // … or this welcome reads, to that app, as a setting from somewhere else.
+    expect(rejoined(room, 3, 20 * SECOND)?.roomConfig.draftStrengthPercent).toBe(newest);
   });
 });
 

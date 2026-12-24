@@ -1120,8 +1120,16 @@ describe('a draft strength set on the room panel before the ride — #4602, the 
       message.type === 'draft-strength' ? [message.percent] : [],
     );
 
-  /** A room a join by its code enters: the scripted room's own route digest. */
-  function enteredRoom(roomId: string, kind: 'group' | 'race'): EnteredRoom {
+  /**
+   * A room a join by its code enters: the scripted room's own route digest,
+   * and the strength the instance's join answer named — a group ride's 100 %
+   * since #4591, or `'none'` for an instance from before it (#4716).
+   */
+  function enteredRoom(
+    roomId: string,
+    kind: 'group' | 'race',
+    strength: number | 'none' = kind === 'race' ? 50 : 100,
+  ): EnteredRoom {
     return {
       roomId,
       kind,
@@ -1130,7 +1138,7 @@ describe('a draft strength set on the room panel before the ride — #4602, the 
       madeIt: false,
       profile: levelRoute().profile,
       routeSha256: 'a'.repeat(64),
-      ...(kind === 'race' ? { draftStrengthPercent: 50 } : {}),
+      ...(strength === 'none' ? {} : { draftStrengthPercent: strength }),
     };
   }
 
@@ -1222,6 +1230,28 @@ describe('a draft strength set on the room panel before the ride — #4602, the 
     expect(new Set(told)).toEqual(new Set([35]));
     // Where the HUD draws its slider (not a phone's overlay), it starts there too.
     expect(hudSlider()?.value).toBe('35');
+  });
+
+  // #4716, a NEWER APP with an OLDER INSTANCE: its join answer names no
+  // strength and its room's welcome says none. The panel draws no slider, and
+  // the ride from it is ridden as before with nothing of a strength sent.
+  it('draws no slider for a group ride joined on an instance that names no strength, and the ride says none to its room', async () => {
+    const room = new ScriptedRoom();
+    const told: number[] = [];
+    await picker(room, { OLDER: enteredRoom('room-1', 'group', 'none') }, told);
+    await joinByCode('OLDER');
+    expect(panelSlider()).toBeNull();
+    expect(document.body.textContent).not.toContain('here before the ride');
+
+    await press('Ride in the room');
+    room.accept();
+    room.welcome(0, 'ride', 'on', undefined, undefined, undefined);
+    await pump(8);
+    // The ride is on: reports reach the room, and no strength among them.
+    expect(room.socket.sent.some((message) => message.type === 'report')).toBe(true);
+    expect(said(room)).toEqual([]);
+    expect(told).toEqual([]);
+    expect(hudSlider()).toBeNull();
   });
 
   // The review of #4712: the socket took the strength and the room never had

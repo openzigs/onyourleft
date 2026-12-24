@@ -681,3 +681,66 @@ describe('a room’s draft strength over the rooms routes — #4591', () => {
     }
   });
 });
+
+describe('a room made on this device, and a room joined — #4716', () => {
+  const LISTED = {
+    roomId: 'room-pub',
+    kind: 'group',
+    ridingPosition: 'hoods',
+    drafting: true,
+    loop: false,
+    startsAt: 1_790_001_800,
+    lengthMetres: 3_000,
+    climbMetres: 24,
+  } as const;
+
+  it('marks every room it made as made here: a group ride, a race and a listed room', async () => {
+    for (const [kind, startsAt] of [
+      ['group', undefined],
+      ['race', undefined],
+      ['group', LISTED.startsAt],
+    ] as const) {
+      const instance = new ScriptedInstance();
+      if (startsAt !== undefined) {
+        instance.created = { status: 200, body: { roomId: 'room-pub', routeSha256: 'x' } };
+      }
+      const answer = await port(instance).create({
+        kind,
+        ridingPosition: 'hoods',
+        drafting: true,
+        route: ROUTE,
+        startsAt,
+      });
+      expect(answer.kind, kind).toBe('created');
+      expect(answer.kind === 'created' ? answer.room.madeHere : 'not made', kind).toBe(true);
+    }
+  });
+
+  it('marks no room it joined, its own maker’s included: by the code, and from the listing', async () => {
+    const { gpx, sha256 } = await roomRoute();
+    for (const creator of [false, true]) {
+      const instance = new ScriptedInstance();
+      instance.offer('room-xyz', 'group', gpx, sha256, true, creator);
+      const answer = await port(instance).join('ABCDE-FGHJK-MNPQR');
+      expect(answer.kind, String(creator)).toBe('joined');
+      const room = answer.kind === 'joined' ? answer.room : undefined;
+      expect(room?.madeIt, String(creator)).toBe(creator);
+      expect(room?.madeHere, String(creator)).toBeUndefined();
+      // The scripted answer names no strength, as an instance before #4591 does:
+      // that absence is what the room panel reads, so it is kept as absence.
+      expect(room?.draftStrengthPercent, String(creator)).toBeUndefined();
+
+      const listing = new ScriptedInstance();
+      listing.list(LISTED, gpx, sha256);
+      listing.joinedPublic = {
+        status: 200,
+        body: { ...(listing.joinedPublic.body as object), creator },
+      };
+      const listed = await port(listing).joinPublic(LISTED);
+      expect(listed.kind, String(creator)).toBe('joined');
+      const fromTheListing = listed.kind === 'joined' ? listed.room : undefined;
+      expect(fromTheListing?.madeIt, String(creator)).toBe(creator);
+      expect(fromTheListing?.madeHere, String(creator)).toBeUndefined();
+    }
+  });
+});
