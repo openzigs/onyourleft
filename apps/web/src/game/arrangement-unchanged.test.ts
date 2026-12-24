@@ -357,7 +357,15 @@ describe('the arrangement a route produces — #341', () => {
     // 1 % longer or shorter, so a village's trees each side moved along by
     // under a metre (0.15 m to 0.8 m measured on such an arc). The counts
     // below did not move.
-    expect(digest(placed.map(serialise))).toBe('79a65f46');
+    //
+    // ⚠️ **And regenerated for #4740, and ONLY the heights of walls, hedges
+    // and fences moved** — `79a65f46` before it. Each is one level 8 m piece,
+    // and stood at the ground under its middle its downhill end hung in the
+    // air on this fixture's slopes; it is lowered until its foot meets the
+    // lower of the ground under its two ends (`landform.ts`
+    // §`standingOnGround`, `boundary-ends.test.ts`). None is dropped and
+    // none moves in plan: the plan digest and the counts are unmoved.
+    expect(digest(placed.map(serialise))).toBe('59d02aaf');
   });
 
   it('places the same scenery IN PLAN as it did before the terrain — #458', () => {
@@ -443,7 +451,9 @@ describe('the arrangement a route produces — #341', () => {
     // behind a village's pavement, each with a skirt wider than that, are
     // left out, in 22 sightings. The sweep above, where that ground is
     // cleared already, is unmoved, and so are the structures.
-    expect(digest(wooded.map(serialise))).toBe('f2bd1adb');
+    // ⚠️ **And `f2bd1adb` until #4740**, for the sweep's reason: the heights
+    // of its walls, hedges and fences, each lowered onto its lower end.
+    expect(digest(wooded.map(serialise))).toBe('9955ad44');
     // ⚠️ And `ab1429af` until #3319's review, for the same reason.
     expect(digest(wooded.map(serialisePlan))).toBe('39211790');
     expect(natural.length).toBe(6961);

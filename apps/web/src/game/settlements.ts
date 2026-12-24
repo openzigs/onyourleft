@@ -117,6 +117,7 @@ import {
   FIELD_SPAN_METRES,
   terrainHeightAt,
   type GroundedFootprint,
+  type GroundedRuns,
 } from './landform';
 import {
   SCATTER_VARIANT_SLOTS,
@@ -619,6 +620,42 @@ export function groundedFootprintOf(item: ScatterItem): GroundedFootprint | unde
   const { x, back, front } = STRUCTURE_FOOTPRINTS[item.kind];
   return { x, back, front, depth: FOUNDATION_METRES };
 }
+
+/**
+ * How far above the ground under one of its ends a wall, hedge or fence may
+ * stand, in metres at scale 1: **0.3** — #4740. Every one is set 0.4 m or
+ * more into the ground (`three-renderer.ts` §`BOUNDARY_STYLE` and the
+ * realistic shapes, held by `boundary-ends.test.ts`), so its foot is then a
+ * tenth in it.
+ */
+export const BOUNDARY_FOOT_METRES = 0.3;
+
+/**
+ * How far a wall, hedge or fence is lowered to keep its downhill end in the
+ * ground, in metres at scale 1, before it is dropped instead: **0.6** —
+ * #4740, a building's own limit (`buildings.ts` §`FOUNDATION_METRES`, #2761).
+ * With {@link BOUNDARY_FOOT_METRES} that is ground falling 0.9 m from a
+ * piece's middle to its end, 22.5 %: steeper, and more than half of a 1.1 m
+ * wall would be under the ground at its uphill end.
+ */
+export const BOUNDARY_SINK_METRES = 0.6;
+
+/**
+ * The structures whose two ends are kept in the ground — #4740, for
+ * `landform.ts` §`standingOnGround`: a wall, hedge or fence
+ * ({@link BOUNDARY_KINDS}) is one {@link BOUNDARY_PIECE_METRES} piece along
+ * the way it faces, at its scale, and its foot and its limit are at that
+ * scale too. Nothing else: every other structure stands on the ground under
+ * its middle, or as its outline says ({@link groundedFootprintOf}).
+ */
+export const BOUNDARY_RUNS: GroundedRuns<ScatterItem> = {
+  halfOf: (item) =>
+    BOUNDARY_KINDS.has(item.kind as StructureKind)
+      ? (BOUNDARY_PIECE_METRES / 2) * item.scale
+      : undefined,
+  footPerMetre: BOUNDARY_FOOT_METRES / (BOUNDARY_PIECE_METRES / 2),
+  sinkPerMetre: BOUNDARY_SINK_METRES / (BOUNDARY_PIECE_METRES / 2),
+};
 
 /**
  * A lot's farmhouse with its front porch — #1589: the farmhouse's

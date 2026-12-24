@@ -158,6 +158,7 @@ import {
 } from './terrain';
 import {
   BOUNDARY_KINDS,
+  BOUNDARY_RUNS,
   NO_MAPPED_TOWN,
   STRUCTURE_MAX_ITEMS,
   clearOfBuildings,
@@ -1476,7 +1477,14 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #2761: and no building whose ground falls away under it further than its walls reach.
   // #3319's review: and a city's street tree left on its pavement's top.
   // Worked out here for #4369's review: the lights stand clear of what is drawn.
-  const scatter = standingOnGround(items, ground, groundedFootprintOf, onItsPavement);
+  // #4740: and a wall, hedge or fence with both its ends in the ground.
+  const scatter = standingOnGround(
+    items,
+    ground,
+    groundedFootprintOf,
+    onItsPavement,
+    BOUNDARY_RUNS,
+  );
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.
     ...(input.mappedBuildings === undefined

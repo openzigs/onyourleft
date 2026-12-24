@@ -2457,7 +2457,20 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the lowest drawn ground under its corners, by at most
                         its foundation, or dropped (`landform.ts`
                         §`standingOnGround`, `groundedFootprintOf`): houses
-                        stood on stilts above falling ground by a shore
+                        stood on stilts above falling ground by a shore.
+                        ⚠️ **Since #4740 a wall, hedge or fence is lowered
+                        until its foot meets the lower of the ground under
+                        its two ends** (§`standingOnGround`'s `runs`,
+                        `settlements.ts` §`BOUNDARY_RUNS`, a 0.3 m foot,
+                        `boundary-ends.test.ts`), by 0.6 m at most and
+                        dropped beyond, as a building is: level on its
+                        middle, a wall's downhill end hung 0.34 m in the
+                        air on a 22 % hillside. ⚠️ Lowered and not sheared
+                        along the slope: a slope a piece is one more
+                        optional field on `ScatterItem`, and one more shape
+                        of item in a frame's scenery made the renderer's
+                        reads of an item's place allocate every frame
+                        (`mapped-blobs.test.ts` §"allocates nothing")
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
                         (#4408, ADR 0116): planned in idle time, four
@@ -3542,6 +3555,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the ground under every arm vertex every frame: 0.8 ms
                         of a 2.6 ms `sceneFrame` in a dense town on the
                         development machine, not measured on a tablet.
+                        ⚠️ **Since #4740 a vertex over no drawn ground takes
+                        the ground of the nearer IN PLAN of the two vertices
+                        listed either side of it that have some**
+                        (`nearby-streets.ts` §`carryAlong`), not the nearer
+                        in the list: an arm's mesh is its ribbon, then its
+                        skirts' feet back at its mouth, then the next arm,
+                        and the end of a farm track past the ground's edge
+                        took a foot's ground from 60 m behind it and stood
+                        4.6 m over its row, a pale sail on a hillside
+                        (`side-road-arm-end.test.ts`).
                         ⚠️ **Since #2660 a level crossing** wherever a mapped
                         railway (`WorldCorridor.rails`) crosses the route at
                         grade (§`levelCrossings`) is FOUND here; since #3253
