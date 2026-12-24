@@ -21,10 +21,10 @@ still outstanding.
 | The signing key | **In CI secrets, and used.** Nothing about the key is in this repository, which is `REL001`'s whole job |
 | The key alias | **A repository VARIABLE, set, and the secret deleted** — both on 2026-09-17. `release.yml` stopped reading `secrets.ANDROID_KEY_ALIAS` in [#338](https://github.com/openzigs/onyourleft/issues/338) — a secret's value is redacted from every log line that contains it and that one was the word `upload`. A `workflow_dispatch` run on `main` after the change, [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600), signed and verified with the same certificate as before. ⚠️ **This row used to say the variable was "not set yet" and that "the next release run fails"; a reader who remembers that is reading the old file** (corrected 2026-09-30, #955). §9 is why, §10 is the procedure and its results |
 | The App Bundle (`.aab`) Play needs | **Built, signed with the upload key, verified, and kept as the `android-aab` workflow artefact** ([#958](https://github.com/openzigs/onyourleft/issues/958)). Never uploaded to Play from CI, and never a GitHub Release asset. §11 |
-| The Play account decision | **Taken, 2026-09-30**: an **organization** account under Zylos Labs LLC, D-U-N-S verified, so the 12-tester closed test does not apply. §3. The app is on Google Play since 0.9.0 (§8); §11 lists what the owner enters |
+| The Play account decision | **Taken, 2026-09-30**: an **organization** account under Zylos Labs LLC, D-U-N-S verified, so the 12-tester closed test does not apply. §3. The app is on Google Play since 0.9.0 (§8); §11 lists what was entered and what 0.10.0 still needs |
 | A published privacy policy | **Written and linked.** [`docs/privacy-policy.md`](../../docs/privacy-policy.md), reachable from the app's About page. §4 |
-| The Health apps declaration | **Not filed.** It is a Play Console form and needs an account, which is §3 |
-| The Data Safety form | **Answered, not filed.** The answers are `src/android/data-safety.ts` and the "no location" one is asserted against the merged manifest. §4 |
+| The Health apps declaration | ⚠️ **Not recorded.** Google [requires it](https://support.google.com/googleplay/android-developer/answer/14738291) of every app published on Play, and 0.9.0 is published, but the public listing does not show it and nothing here says it was filed. The owner confirms it in Play Console (§11) |
+| The Data Safety form | **Filed, for 0.9.0.** [Play's page for the app](https://play.google.com/store/apps/datasafety?id=dev.openzigs.onyourleft), read 2026-12-24, shows the answers `src/android/data-safety.ts` held at the tag `v0.9.0`. **0.10.0 changes them**, and §11 lists what to re-enter. That the app does not read the **device's** own location is asserted against the merged manifest. §4 |
 | A signed build installed on a device | **Done**, 2026-11-25: the APK of a dispatch run, installed and launched on a phone (recorded on #95) |
 
 docs/agents/commands.md §4a's rule — that a documented command nobody has run is the most
@@ -695,51 +695,73 @@ operator (#3515), and moved the contact address to the one above.
 
 ### What the owner enters in Play Console (no pull request)
 
-- [ ] Create the app: name _On Your Left_, default language, **app** (not game), **free**.
-- [ ] Store listing: short and full description, 512 px icon, 1024×500 feature
-      graphic, phone and tablet screenshots. Hold every word and screenshot to
-      §4's wording checklist. The full description carries this paragraph
-      (#1745), word for word:
+**0.9.0 is published** (§8). A ticked line is one that
+[the public listing](https://play.google.com/store/apps/details?id=dev.openzigs.onyourleft)
+shows, read on 2026-12-24. An unticked line is one 0.10.0 still needs, or one the
+listing cannot show and nothing here records: ⚠️ **unticked there means not
+recorded, not "not done"**, and the owner confirms it in Play Console.
+
+- [x] Create the app: name _On Your Left_, default language, **app** (not game), **free**.
+      The listing is under *Health & Fitness*, and free.
+- [x] Store listing: short and full description, 512 px icon, 1024×500 feature
+      graphic, phone and tablet screenshots. The listing shows 18 screenshots, and
+      not which are the tablet's. Whenever it changes, hold every word and
+      screenshot to §4's wording checklist.
+      The full description carries this paragraph (#1745), word for word:
 
       > This is the Google Play copy of On Your Left. The app is also offered as
       > a direct download from its releases on GitHub, and the two copies cannot
       > update each other. Moving from one to the other means uninstalling the
       > app first, and uninstalling deletes the rides on the device: export
       > them, or sync them with an instance, before you switch.
-- [ ] Privacy policy URL: `PRIVACY_POLICY_URL` from `apps/web/src/privacy/policy.ts`,
+- [x] Privacy policy URL: `PRIVACY_POLICY_URL` from `apps/web/src/privacy/policy.ts`,
       never one typed by hand (§4).
-- [ ] Data Safety: the answers in `src/android/data-safety.ts`, with the two
-      section answers of 2026-09-30 (§4): **encrypted in transit: Yes**, except a
-      picture or a ride's numbers sent to the rider's own computer; **deletion:
-      Yes, in the app or by email to privacy@openzigs.com** (#906).
-- [ ] Data Safety, with the **next release** after #2013 (the owner's ruling of
-      2026-11-24): the answers are unchanged, but the approximate-location
-      row's explanation changed (a drawn route's heights are read from the
-      terrain archive on the same host). Re-enter that explanation from the
-      `why` in `src/android/data-safety.ts`, never typed by hand.
+- [x] Data Safety, for 0.9.0: the answers in `src/android/data-safety.ts` at the
+      tag `v0.9.0`, with the two section answers of 2026-09-30 (§4): **encrypted
+      in transit: Yes**, except a picture or a ride's numbers sent to the rider's
+      own computer; **deletion: Yes**, in the app or by email (#906). The listing
+      shows both answers as a plain yes, without the exception or how to ask.
+- [ ] Data Safety, **with 0.10.0**: what `src/android/data-safety.ts` says
+      differently from the tag `v0.9.0`. Enter each from that file, never typed by
+      hand:
+      - **Email address** is now collected: optional, not shared, for *Account
+        management* ([#3754](https://github.com/openzigs/onyourleft/issues/3754)).
+        The listing does not declare it yet.
+      - **The deletion contact** is now privacy@openzigs.com, `DELETION_REQUEST_EMAIL`
+        ([#4078](https://github.com/openzigs/onyourleft/issues/4078)).
+      - **Approximate location**: the answers are the same, but the explanation
+        (the `why`) now also covers following roads on a drawn route (#2734). It
+        already covered a drawn route's heights at `v0.9.0` (#2013), and whether
+        that was entered, as the owner ruled on 2026-11-24, is not recorded.
 - [ ] Data Safety, account deletion: the app lets a rider create an account (on
       an instance), so answer that it does, and paste `ACCOUNT_DELETION_URL`
       from `apps/web/src/privacy/policy.ts` into the delete-account URL field,
-      never one typed by hand (§4, #906).
-- [ ] Health apps declaration (§4).
-- [ ] Content rating questionnaire.
-- [ ] Target audience: **adults; not likely to be accessed by children** (owner ruling).
+      never one typed by hand (§4, #906). Not recorded: the listing says that a
+      rider can ask for deletion, and does not show the URL.
+- [ ] Health apps declaration (§4). Not recorded.
+- [x] Content rating questionnaire. The listing says *Everyone*, with *Users Interact*.
+- [ ] Target audience: **adults; not likely to be accessed by children** (owner
+      ruling). Not recorded.
 - [ ] App access: the core app needs no sign-in; features behind an instance
-      sign-in need the rider's own instance, which a reviewer does not have.
-- [ ] Opt in to Play App Signing (the default for a new app) and upload the first
-      `.aab` to the **internal testing** track, not production.
+      sign-in need the rider's own instance, which a reviewer does not have. Not
+      recorded.
+- [ ] Play App Signing. Google enrols a new app in it with a key of its own
+      making, which is what the top of this section rests on. The owner confirms on
+      Play Console's app signing page that this default was kept: the listing does
+      not show it, nor whether the bundle went through the **internal testing**
+      track first.
 
 Not in scope here: uploading to Play from CI (a Play service-account
-credential, a separate decision), iOS, and a public release.
+credential, a separate decision), and iOS (§12 to §15).
 
 ## 12. iOS: export compliance in App Store Connect ([#1777](https://github.com/openzigs/onyourleft/issues/1777))
 
 **Answered 2026-11-29**, drafted for the organisation, which answers the questionnaire (D-1, owner
-ruling on [#15](https://github.com/openzigs/onyourleft/issues/15), 2026-10-27). ⚠️ **Nobody has
-entered these answers in App Store Connect yet.** The owner confirms them when the first build is
-uploaded (#1779), and counsel ([#1750](https://github.com/openzigs/onyourleft/issues/1750), D-5)
-reads them if the owner wants it confirmed. A different answer from either is a change to the
-record below, and CI then fails until `Info.plist` follows it.
+ruling on [#15](https://github.com/openzigs/onyourleft/issues/15), 2026-10-27). **0.9.0 went to the
+App Store on the value below** (§15): build 501's source has it in `Info.plist`, and with it there
+App Store Connect does not ask the questions. ⚠️ Nothing here records that anybody answered the
+questionnaire by hand, or that counsel read these answers. A different answer, from the owner or
+from counsel, is a change to the record below, and CI then fails until `Info.plist` follows it.
 
 ### What the app encrypts, and what executes it
 
@@ -765,8 +787,9 @@ into WebKit. Answer 2 below rests on that reading, and the alternative is writte
 
 ### The questions, the answers, and why
 
-The question wording is as Apple's help pages and developers' reports give it; nobody has seen the
-form for this app yet, so the owner checks each against the screen.
+The question wording is as Apple's help pages and developers' reports give it. Nothing here records
+that anybody has seen the form for this app, so if App Store Connect ever shows it, the owner checks
+each answer against the screen.
 
 1. **Does your app use encryption?** **Yes.** HTTPS and WebCrypto are encryption, and Apple's
    [overview of export compliance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
@@ -813,10 +836,10 @@ the key is missing, or if this document holds no record or more than one. Change
 France controls the import and supply of encryption products itself, through ANSSI, and Apple says
 so; "secure communications" is one of the categories it names. **Not researched**: whether an app
 whose only encryption is the operating system's owes ANSSI a declaration of its own, apart from
-anything App Store Connect asks for. On answer 2 Apple asks for no French document. Until the owner
-rules, the choice at #1780 is to leave France out of the App Store's availability or to take the
-ruling first. TestFlight testing (#1779) is not an App Store release in France and does not wait
-on it.
+anything App Store Connect asks for. On answer 2 Apple asks for no French document. **0.9.0 is not on
+the French App Store**: on 2026-12-24 its page there answered 404, while the German one opened. Until
+the owner rules, leave France out of the App Store's availability for 0.10.0 too, or take the ruling
+first. TestFlight testing (#1779) is not an App Store release in France and does not wait on it.
 
 ### When to answer again
 
@@ -835,12 +858,20 @@ two stop pairing, when Play re-answers a row that its Apple row was not re-read 
 Apple row says "not collected" where Play says "collected" without a written reason; and
 `src/ios/privacy-manifest.test.ts` holds `PrivacyInfo.xcprivacy` to the same rows.
 
-⚠️ **Every row is the owner's answer, confirmed on 2026-11-29**
+⚠️ **Every row but Email Address is the owner's answer, confirmed on 2026-11-29**
 ([#3531](https://github.com/openzigs/onyourleft/pull/3531#issuecomment-7266193110)), as
 recommended, with the uncertain rows (Coarse Location, Health, Photos or Videos) declared collected
-rather than under-declared; each row records the date and where it was given. **Nothing is entered
-in App Store Connect yet**: enter the label as the rows give it (#1780). Nothing tracks, and every
-collected type is *Linked to You* for *App Functionality*.
+rather than under-declared; each row records the date and where it was given. Nothing tracks, and
+every collected type is *Linked to You* for *App Functionality*.
+
+**The label is entered, for 0.9.0**: the
+[App Store listing](https://apps.apple.com/app/on-your-left-cycling/id6840628303), read on
+2026-12-24, shows the types these rows gave for it. ⚠️ **0.10.0 adds one more, Email Address.** Its
+row was corrected on 2026-12-11, after 0.9.0 was submitted
+([#3754](https://github.com/openzigs/onyourleft/issues/3754)). The iOS app hides the instance
+(`IOS_OFFERED`), so no rider can enter an address there yet, in 0.9.0 or since; the row is declared
+with the others (§15). The owner adds it in App Store Connect as its row gives it, and the row stays
+`to confirm` until then.
 
 ## 14. iOS: building, signing and uploading in CI ([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779))
 

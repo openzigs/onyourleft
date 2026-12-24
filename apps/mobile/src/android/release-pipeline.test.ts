@@ -479,7 +479,7 @@ describe('riders are told the two channels do not mix (#1745)', () => {
     'the README': prose(read('README.md')),
     'the GitHub release notes': prose(read('apps', 'mobile', 'release-notes.md')),
     "the Play listing's full description": prose(
-      /The full description carries this paragraph[\s\S]*?(?=\n- \[ \])/.exec(
+      /The full description carries this paragraph[\s\S]*?(?=\n- \[[ x]\])/.exec(
         read('apps', 'mobile', 'RELEASE.md'),
       )?.[0] ?? '',
     ),
