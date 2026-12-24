@@ -104,6 +104,33 @@ describe('the decoration belt — #1624', () => {
     }
   });
 
+  it('carries an item’s attributes from its first frame, with nothing to draw, so the program built before the ride is the one an item is drawn with — #4721', () => {
+    // `ThreeGameView.prepare` stages the ride's first frame and then builds the
+    // programs, so what it compiles is the mesh as that frame's update left it.
+    // #4721 probed this belt in the browser (`game-harness.ts`
+    // §`streetArrivalProbe`): its first piece links no program, for this reason.
+    const keyed = (belt: DecorationBelt): string[] =>
+      Object.entries(belt.mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort();
+    const camera = cameraWith(1);
+    for (const world of ['stylised', 'realistic'] as const) {
+      const belt = new DecorationBelt(world);
+      // A ride's first frame: no holiday, no dressing.
+      belt.update(STREETS, camera, undefined, TABLE);
+      expect(belt.mesh.visible).toBe(false);
+      expect(belt.mesh.geometry.getAttribute('position').count).toBe(0);
+      const empty = keyed(belt);
+      belt.update(STREETS, camera, 'halloween', TABLE);
+      expect(belt.mesh.visible).toBe(true);
+      expect(belt.triangles).toBeGreaterThan(0);
+      expect(empty.length).toBeGreaterThan(2);
+      expect(empty).toEqual(expect.arrayContaining(['position/3', 'normal/3', 'color/3']));
+      expect(keyed(belt)).toEqual(empty);
+      belt.dispose();
+    }
+  });
+
   it('is the same triangles in both worlds', () => {
     const camera = cameraWith(1);
     const stylised = new DecorationBelt('stylised');
