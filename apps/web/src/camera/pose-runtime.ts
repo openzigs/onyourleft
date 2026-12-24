@@ -57,7 +57,10 @@
  *
  * `browser/pose.browser.spec.ts` holds this in a real engine: it loads the
  * model, analyses a picture, closes the task (which flushes the log) and
- * asserts that no request left the page's own origin.
+ * asserts that no request left the page's own origin. Its control runs the same
+ * page with the fence taken out, and there the log IS posted to that address,
+ * so it is the fence, and nothing else, that stops it: this app declares no
+ * Content-Security-Policy (ADR 0097 D-7).
  */
 
 import type { SidePoseOutcome } from './side-analysis-port';

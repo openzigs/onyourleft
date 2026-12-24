@@ -6,7 +6,7 @@
  * does not.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Browser } from '@playwright/test';
 
 import { HARNESS_ORIGIN } from '../playwright.config';
 
@@ -14,23 +14,51 @@ import type { PoseMeasurement } from './pose-harness';
 
 let measurement: PoseMeasurement;
 /** Every URL the page and its workers asked for, in order. */
-const requested: string[] = [];
+let requested: readonly string[] = [];
 const origin = HARNESS_ORIGIN;
 
-test.beforeAll(async ({ browser }) => {
+/** Where MediaPipe posts its usage log, as 1.5.0's `vision_bundle.mjs` spells it. */
+const USAGE_LOG = 'https://odml.pa.googleapis.com/v1/log';
+
+/**
+ * Put in front of the worker's script for the control: the worker keeps the
+ * engine's own `fetch` whatever is assigned over it, so `camera/pose-fence.ts`
+ * runs and fences nothing.
+ */
+const FENCE_TAKEN_OUT = `{ const open = self.fetch.bind(self);
+Object.defineProperty(self, 'fetch', { get: () => open, set: () => {}, configurable: true }); }
+`;
+
+interface Run {
+  readonly measurement: PoseMeasurement;
+  /** Everything the page and its workers asked for, in order. */
+  readonly requests: readonly { readonly method: string; readonly url: string }[];
+  /** How many worker scripts the fence was taken out of. */
+  readonly unfenced: number;
+}
+
+/** Load the harness once and wait for what it publishes. */
+async function run(browser: Browser, fence: 'fenced' | 'fence taken out'): Promise<Run> {
+  const requests: { method: string; url: string }[] = [];
+  let unfenced = 0;
   const context = await browser.newContext();
   const page = await context.newPage();
   page.on('request', (request) => {
-    requested.push(request.url());
+    requests.push({ method: request.method(), url: request.url() });
   });
   // Nothing leaves the machine even if the fence has gone: a request off this
   // origin is recorded above and then refused here, so a regression is a red
   // assertion rather than a log posted to a third party from CI.
   await context.route('**/*', async (route) => {
-    if (new URL(route.request().url()).origin === origin) {
-      await route.continue();
-    } else {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) {
       await route.abort();
+    } else if (fence === 'fence taken out' && /\/pose-worker-[^/]*\.js$/.test(url.pathname)) {
+      const response = await route.fetch();
+      unfenced += 1;
+      await route.fulfill({ response, body: FENCE_TAKEN_OUT + (await response.text()) });
+    } else {
+      await route.continue();
     }
   });
   const response = await page.goto('/pose.html');
@@ -45,8 +73,14 @@ test.beforeAll(async ({ browser }) => {
   if (published === undefined) {
     throw new Error('the pose harness published nothing');
   }
-  measurement = published;
   await context.close();
+  return { measurement: published, requests, unfenced };
+}
+
+test.beforeAll(async ({ browser }) => {
+  const fenced = await run(browser, 'fenced');
+  measurement = fenced.measurement;
+  requested = fenced.requests.map((request) => request.url);
 });
 
 test.describe('the pose model, in a real engine', () => {
@@ -108,5 +142,20 @@ test.describe('the pose model, in a real engine', () => {
     );
     const elsewhere = requested.filter((url) => new URL(url).origin !== origin);
     expect(elsewhere).toEqual([]);
+  });
+
+  // #4612. Without this, "no stranger was asked" would also be what a library
+  // that had stopped logging, or a request this page cannot see, looks like.
+  test('control: with the fence taken out, the same run posts MediaPipe’s usage log — so it is the fence that stops it', async ({
+    browser,
+  }) => {
+    const open = await run(browser, 'fence taken out');
+    // The estimator's worker and the one the harness closes by hand.
+    expect(open.unfenced).toBe(2);
+    expect(open.measurement.rider?.kind).toBe('pose');
+    const elsewhere = open.requests.filter(({ url }) => new URL(url).origin !== origin);
+    expect(elsewhere).toContainEqual({ method: 'POST', url: USAGE_LOG });
+    // The one address, so the fence's claim is about everything it sends.
+    expect([...new Set(elsewhere.map(({ url }) => url))]).toEqual([USAGE_LOG]);
   });
 });
