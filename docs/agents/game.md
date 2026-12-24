@@ -2514,8 +2514,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         built, as its ground is. A sheared piece's top is
                         lit as if level (three turns an instance's normals
                         by its matrix's columns). `boundary-ends.test.ts`;
-                        the view's own hand-off in both worlds is the
-                        browser gate's (`game.browser.spec.ts`, §`slopedSceneryOf`)
+                        the view's own hand-off is the browser gate's
+                        (`game.browser.spec.ts`, §`slopedSceneryOf`): the
+                        stylised world's in the required run
+                        (`settlement.slopedDrawn`), the realistic world's
+                        in the nightly one (`slopedDrawnRealistic`)
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
                         (#4408, ADR 0116): planned in idle time, four
