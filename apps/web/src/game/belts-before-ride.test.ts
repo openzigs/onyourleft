@@ -458,6 +458,15 @@ describe('a broadleaf is ready for winter before the ride — #4886', () => {
       trees.map(({ geometry }) => geometry.drawRange.count >= (geometry.getIndex()?.count ?? 0));
     // Summer draws each by the index it came with.
     expect(new Set(inFull())).toEqual(new Set([true]));
+    /** Each tree's triangles in the order they are drawn, a triangle to a word. */
+    const drawnInOrder = (): readonly (readonly string[])[] =>
+      trees.map(({ geometry }) => {
+        const corners = [...(geometry.getIndex()?.array ?? [])];
+        return corners.flatMap((_, at) =>
+          at % 3 === 0 ? [corners.slice(at, at + 3).join(' ')] : [],
+        );
+      });
+    const inSummer = drawnInOrder();
     const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
     try {
       view.setSeason({ holiday: undefined, nature: { autumn: 0, winter: 1 } });
@@ -465,6 +474,12 @@ describe('a broadleaf is ready for winter before the ride — #4886', () => {
       expect(crowns.ordered).toBe(byTheLoad);
       // Not vacuous: that frame thinned the very crowns.
       expect(inFull()).not.toContain(true);
+      // And by the load's order, or what it left out was one end of each: the
+      // same triangles, otherwise arranged.
+      drawnInOrder().forEach((triangles, at) => {
+        expect(triangles).not.toEqual(inSummer[at]);
+        expect([...triangles].sort()).toEqual([...(inSummer[at] ?? [])].sort());
+      });
     } finally {
       view.destroy();
     }
