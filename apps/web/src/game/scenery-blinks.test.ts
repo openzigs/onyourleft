@@ -9,18 +9,24 @@
  * moving with them (`terrain.ts` §`ribbonNormals`): a post, a wall or a house
  * was there, gone for one to five metres of riding, and there again.
  *
- * Over the whole of `hairpinRoute(40)`, `hairpinRoute(25)` and
- * `windingRoute(1_500)`, a frame a metre, 33 items were gone for one to five
- * metres with no ground under them, 9 of them for one. One is left: a piece of
+ * Over the whole of `hairpinRoute(40)` and `hairpinRoute(25)`, a frame a
+ * metre, 5 items were gone for one to five metres with no ground under them;
+ * and over the whole of `windingRoute(1_500)`, which is 1 500 m north and
+ * 2 266 m of road, 45, 12 of them for one. Of them all one is left: a piece of
  * fence 25.6 m inside a 28 m bend, gone for two metres of riding some 160 m
  * ahead of the rider at 1 292 m of the winding road, past the 0.67 of a bend's
- * radius the ground is held to at that row.
+ * radius the ground is held to at that row. ⚠️ On bends tighter than these the
+ * ground still opens, under trees too: `terrain.ts` §`ribbonNormals` has the
+ * counts and what was tried (#4841).
  *
  * What is read back is what the renderer draws: `sceneFrame(...).scatter`, a
  * metre at a time.
  *
  * ⚠️ **Two reasons an item still leaves a frame and comes back, and why each
- * must be**, held by the last test here so that a third is a red test:
+ * must be**. The last test here holds that every item gone for exactly one
+ * frame, over the whole of both hairpins and from 1 030 to 1 115 m of the
+ * winding road, is gone for one of them. An item gone for longer, or on any
+ * other road, it does not ask about:
  *
  * - **The budget** (`scatter.ts` §`thin`): a frame carries a fixed number of
  *   trees, shrubs, rocks and posts, chosen afresh from where the rider is and
@@ -140,12 +146,43 @@ describe('scenery that leaves a frame and comes back — #4789', () => {
     }
   });
 
+  const STRETCH_METRES = 150;
+  /** The whole of `profile`, a stretch at a time and a frame over, so an item gone at a cut is seen on both sides of it. */
+  const wholeOf = (
+    name: string,
+    profile: RouteProfile,
+    least: readonly { readonly budget: number; readonly end: number }[],
+  ) => {
+    expect(least).toHaveLength(Math.ceil(profile.totalDistance / STRETCH_METRES));
+    return least.map((each, index) => {
+      const from = index * STRETCH_METRES;
+      const to = Math.min(from + STRETCH_METRES + 1, Math.floor(profile.totalDistance));
+      return [name, from, to, profile, each] as const;
+    });
+  };
+
   it.each([
-    ['a 4 % hairpin of 25 m', hairpinRoute(25), 235, 330, { budget: 5, end: 3 }],
-    ['a winding road', windingRoute(1_500), 1_030, 1_115, { budget: 3, end: 0 }],
-  ] as const)(
-    'for one frame is one the budget left out, or a piece of wall over the corridor’s end, on %s',
-    (_name, profile, from, to, least) => {
+    ...wholeOf('a 4 % hairpin of 25 m', hairpinRoute(25), [
+      { budget: 4, end: 0 },
+      { budget: 5, end: 2 },
+      { budget: 4, end: 1 },
+      { budget: 2, end: 0 },
+      { budget: 0, end: 0 },
+      { budget: 0, end: 0 },
+    ]),
+    ...wholeOf('a 4 % hairpin of 40 m', hairpinRoute(40), [
+      { budget: 0, end: 0 },
+      { budget: 0, end: 0 },
+      { budget: 0, end: 1 },
+      { budget: 0, end: 0 },
+      { budget: 0, end: 0 },
+      { budget: 0, end: 0 },
+      { budget: 0, end: 0 },
+    ]),
+    ['a winding road', 1_030, 1_115, windingRoute(1_500), { budget: 3, end: 0 }] as const,
+  ])(
+    'for one frame is one the budget left out, or a piece of wall over the corridor’s end, on %s from %d m to %d m',
+    (_name, from, to, profile, least) => {
       const seen = { budget: 0, end: 0 };
       for (const { item, along } of blinks(profile, from, to, 1)) {
         const where = `${item.kind} at ${String(along)} m`;

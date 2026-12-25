@@ -62,6 +62,12 @@
 
 import type { BlobCaster } from './ground-blob';
 import type { LinearColour } from './realistic-light';
+import {
+  LIGHT_GROUND_GLSL,
+  LIGHT_GROUND_SAMPLE_GLSL,
+  LIGHT_PLACE_GLSL,
+  LIGHT_UNIFORMS_GLSL,
+} from './stored-light';
 
 /** A point or a direction in the corridor's local frame. */
 export interface ShadeVector {
@@ -200,9 +206,10 @@ export function shadeWindowAt(rider: ShadeVector, toward: ShadeVector): ShadeWin
 /**
  * Where `point` reads `projection`'s texture, as `[u, v]`: inside [0, 1] on
  * both where the texture covers it. The receivers' and the cast's one formula
- * ({@link SHADE_CAST_VERTEX}, {@link SHADE_RECEIVER_SAMPLES}) written again:
- * {@link ShadeSchedule} asks it whether a file's textures cover the rider, and
- * `shade-window.test.ts` holds the window's arithmetic to it.
+ * ({@link SHADE_CAST_VERTEX}, {@link SHADE_RECEIVER_SAMPLES}) written again.
+ *
+ * @test-facing `shade-window.test.ts` holds the window's arithmetic to it; the
+ * product runs the GLSL.
  */
 export function shadeUv(projection: ShadeProjection, point: ShadeVector): [number, number] {
   return [
@@ -268,28 +275,17 @@ export interface ShadeStep {
   readonly window: ShadeWindowPlace;
 }
 
-/** Whether `rider` is inside `projection`, clear of the edge its shade fades over. */
-function covers(projection: ShadeProjection, rider: ShadeVector): boolean {
-  const [u, v] = shadeUv(projection, rider);
-  const low = SHADE_EDGE_SHARE;
-  return u >= low && u <= 1 - low && v >= low && v <= 1 - low;
-}
-
 /**
  * Which piece of which bake a frame does. One a view's realistic world.
  *
  * `shown` is what the ground's programs read: `undefined` until the first bake
  * is whole. A bake under way is finished for the window it was started for,
  * even if the rider has moved on, and the next starts the frame after.
- *
- * A file's textures ({@link hold}, ADR 0117 D-5.6) take the device's place
- * wherever they cover the rider: while they do, nothing is baked.
  */
 export class ShadeSchedule {
   #shown: ShadeWindowPlace | undefined;
   #pending: ShadeWindowPlace | undefined;
   #next = 0;
-  #held: ShadeWindowPlace | undefined;
   #bakes = 0;
 
   /** The window the programs read, or `undefined` before the first is whole. */
@@ -297,9 +293,13 @@ export class ShadeSchedule {
     return this.#shown;
   }
 
-  /** Whether {@link shown} is a file's. */
-  get fromFile(): boolean {
-    return this.#shown !== undefined && this.#shown === this.#held;
+  /**
+   * Whether what is shown, which is always a whole window, is this rider's
+   * under this sun. What `stored-light.ts` asks before it
+   * turns from a route's stored light to this window's.
+   */
+  ready(rider: ShadeVector, toward: ShadeVector): boolean {
+    return !shadeBakeDue(this.#shown, rider, toward);
   }
 
   /** How many bakes have been shown. */
@@ -312,15 +312,6 @@ export class ShadeSchedule {
    * most of them.
    */
   step(rider: ShadeVector, toward: ShadeVector): ShadeStep | undefined {
-    const held = this.#held;
-    if (held !== undefined && covers(held.sun, rider) && covers(held.above, rider)) {
-      if (this.#shown === held) return undefined;
-      // A bake under way is for ground the file now covers.
-      this.#pending = undefined;
-      this.#next = 0;
-      this.#shown = held;
-      return { piece: 'show', window: held };
-    }
     if (this.#pending !== undefined) {
       const window = this.#pending;
       const piece = SHADE_PIECES[this.#next] as ShadePiece;
@@ -333,18 +324,10 @@ export class ShadeSchedule {
       }
       return { piece, window };
     }
-    // A file's window the rider has left is not one a device bake can be near.
-    const shown = this.#shown === held ? undefined : this.#shown;
-    if (!shadeBakeDue(shown, rider, toward)) return undefined;
+    if (!shadeBakeDue(this.#shown, rider, toward)) return undefined;
     this.#pending = shadeWindowAt(rider, toward);
     this.#next = 1;
     return { piece: 'gather', window: this.#pending };
-  }
-
-  /** A file's two textures, placed; `undefined` lets go of them. @see ShadeFile */
-  hold(place: ShadeWindowPlace | undefined): void {
-    if (this.#shown !== undefined && this.#shown === this.#held) this.#shown = undefined;
-    this.#held = place;
   }
 
   /** Forgets every bake: the textures are gone, or were never drawn. */
@@ -581,6 +564,7 @@ uniform vec3 oylShadeSunV;
 uniform vec4 oylShadeSunFrame;
 uniform vec4 oylShadeAboveFrame;
 uniform float oylShadeShare;
+${LIGHT_UNIFORMS_GLSL}
 float oylShadeHash( vec2 p ) {
 	p = fract( p * vec2( 123.34, 456.21 ) );
 	p += dot( p, p + 45.32 );
@@ -595,29 +579,72 @@ float oylShadeNoise( vec2 p ) {
 		mix( oylShadeHash( i + vec2( 0.0, 1.0 ) ), oylShadeHash( i + vec2( 1.0, 1.0 ) ), u.x ),
 		u.y );
 }
-${SHADE_RECEIVER_GLSL}`;
+${SHADE_RECEIVER_GLSL}
+${LIGHT_GROUND_GLSL}`;
 
 /**
  * What a receiver does with its light, after three has summed it: the sun's
  * cut by the sun's texture and the sky's by the one from above. Two texture
  * reads a fragment, and one noise only where there is shade to break up.
  *
+ * On a route with stored light (`stored-light.ts`) its one read takes the
+ * place of both: each is skipped once none of it is drawn, and all three are
+ * made only while the light turns from one to the other.
+ *
  * `textureLod` at level 0: neither texture has mipmaps, and a rung's texture
  * bias (`three-renderer.ts` §`withTextureLodBias`) must not reach them.
  */
 export const SHADE_RECEIVER_SAMPLES = `{
-	vec2 oylSunUv = ( vec2( dot( vOylShadeWorld, oylShadeSunU ), dot( vOylShadeWorld, oylShadeSunV ) ) - oylShadeSunFrame.xy ) * oylShadeSunFrame.zw;
-	vec2 oylAboveUv = ( vOylShadeWorld.xz - oylShadeAboveFrame.xy ) * oylShadeAboveFrame.zw;
-	float oylShade = textureLod( oylShadeSun, oylSunUv, 0.0 ).r * oylShadeEdge( oylSunUv.x, oylSunUv.y );
+	float oylShade = 0.0;
+	vec2 oylCover = vec2( 0.0 );
+	if ( oylStoredShare.y < 1.0 ) {
+		vec2 oylSunUv = ( vec2( dot( vOylShadeWorld, oylShadeSunU ), dot( vOylShadeWorld, oylShadeSunV ) ) - oylShadeSunFrame.xy ) * oylShadeSunFrame.zw;
+		oylShade = textureLod( oylShadeSun, oylSunUv, 0.0 ).r * oylShadeEdge( oylSunUv.x, oylSunUv.y );
+	}
+	if ( oylStoredShare.x < 1.0 ) {
+		vec2 oylAboveUv = ( vOylShadeWorld.xz - oylShadeAboveFrame.xy ) * oylShadeAboveFrame.zw;
+		oylCover = textureLod( oylShadeAbove, oylAboveUv, 0.0 ).rg * oylShadeEdge( oylAboveUv.x, oylAboveUv.y );
+	}
+${LIGHT_GROUND_SAMPLE_GLSL}
 	if ( oylShade > 0.0 ) {
 		float oylLit = oylShadeLit( oylShade, oylShadeNoise( vOylShadeWorld.xz * ${glsl(SHADE_FLECK_SCALE)} ), oylShadeShare );
 		reflectedLight.directDiffuse *= oylLit;
 		reflectedLight.directSpecular *= oylLit;
 	}
-	vec2 oylCover = textureLod( oylShadeAbove, oylAboveUv, 0.0 ).rg * oylShadeEdge( oylAboveUv.x, oylAboveUv.y );
 	reflectedLight.indirectDiffuse *= oylShadeSky( oylCover.r, oylCover.g );
 	reflectedLight.indirectSpecular *= 1.0 - ${glsl(SHADE_COVER_SHEEN)} * max( oylCover.r, oylCover.g );
+	reflectedLight.indirectDiffuse += oylBounced;
 }`;
+
+/**
+ * What stands on the ground, shaded as its place is — #4641: `stored-light.ts`
+ * §`LIGHT_PLACE_GLSL` asked at each vertex, for a program that has worked out
+ * the ray from the camera to it (`three-renderer.ts` §`withAtmosphere`). On a
+ * route with no stored light it answers one and one.
+ */
+export const SHADE_PLACE_VERTEX_PARS = `#ifdef USE_FOG
+varying vec2 vOylPlace;
+uniform float oylShadeShare;
+${LIGHT_UNIFORMS_GLSL}
+${SHADE_RECEIVER_GLSL}
+${LIGHT_PLACE_GLSL}
+#endif`;
+
+/** The view matrix's second column is the world's up as the camera has it. */
+export const SHADE_PLACE_VERTEX = `
+#ifdef USE_FOG
+	vOylPlace = oylStoredAt( cameraPosition + vOylFogRay, dot( viewMatrix[ 1 ].xyz, normalize( transformedNormal ) ) );
+#endif
+`;
+
+export const SHADE_PLACE_FRAGMENT = `
+#ifdef USE_FOG
+	reflectedLight.directDiffuse *= vOylPlace.x;
+	reflectedLight.directSpecular *= vOylPlace.x;
+	reflectedLight.indirectDiffuse *= vOylPlace.y;
+	reflectedLight.indirectSpecular *= vOylPlace.y;
+#endif
+`;
 
 /* ============================================================================
  * WHAT IT COSTS
@@ -663,98 +690,4 @@ export function shadeWindowBytes(): number {
     SHADE_BYTES_PER_TEXEL *
     (SHADE_SUN.texels * SHADE_SUN.texels + SHADE_ABOVE.texels * SHADE_ABOVE.texels)
   );
-}
-
-/* ============================================================================
- * FROM A FILE
- * ========================================================================== */
-
-/**
- * The same two textures from a file (ADR 0117 D-5.6): what places them, as a
- * built-in route's file carries it beside its two pictures. `u` and `v` are
- * the sun's two axes and `toward` the sun they were cast along; `sun` and
- * `above` are each texture's corner and reach. A file's textures may be any
- * size: the programs read a place, not a size.
- *
- * @unwired no built-in route ships such a file yet: making them is #4641's
- * pipeline, and until one exists there is nothing for the product to hand
- * `three-renderer.ts` §`ShadeWindow.setFile`. That the programs read a file's
- * two textures where it says is held in the pinned Chromium
- * (`game.browser.spec.ts` §"#4682") with two made in the page.
- */
-export interface ShadeFile {
-  readonly toward: readonly [number, number, number];
-  readonly sun: {
-    readonly u: readonly [number, number, number];
-    readonly v: readonly [number, number, number];
-    readonly minU: number;
-    readonly minV: number;
-    readonly span: number;
-  };
-  readonly above: { readonly minX: number; readonly minZ: number; readonly span: number };
-}
-
-/**
- * A file's place as a window. Throws on a file whose axes are not unit
- * vectors square to its sun, or whose reach is not a positive length: such a
- * file would draw shade in the wrong place, in silence.
- *
- * @unwired called by `three-renderer.ts` §`ShadeWindow.setFile`, which nothing
- * in the product calls until a built-in route ships a file (#4641). @see ShadeFile
- */
-export function shadeFilePlace(file: ShadeFile): ShadeWindowPlace {
-  const vector = (from: readonly [number, number, number]): ShadeVector => ({
-    x: from[0],
-    y: from[1],
-    z: from[2],
-  });
-  const toward = vector(file.toward);
-  const u = vector(file.sun.u);
-  const v = vector(file.sun.v);
-  const unit = (each: ShadeVector): boolean => Math.abs(dot(each, each) - 1) < 1e-6;
-  const square = (a: ShadeVector, b: ShadeVector): boolean => Math.abs(dot(a, b)) < 1e-6;
-  if (
-    !unit(toward) ||
-    !unit(u) ||
-    !unit(v) ||
-    !square(u, v) ||
-    !square(u, toward) ||
-    !square(v, toward)
-  ) {
-    throw new Error(
-      'a shade file’s sun and its two axes are not three unit vectors square to each other',
-    );
-  }
-  if (!(file.sun.span > 0) || !(file.above.span > 0)) {
-    throw new Error('a shade file’s textures reach no ground');
-  }
-  const numbers = [file.sun.minU, file.sun.minV, file.above.minX, file.above.minZ];
-  if (!numbers.every(Number.isFinite) || !Number.isFinite(file.sun.span + file.above.span)) {
-    throw new Error('a shade file places a texture at no number');
-  }
-  const sun: ShadeProjection = {
-    u,
-    v,
-    minU: file.sun.minU,
-    minV: file.sun.minV,
-    span: file.sun.span,
-  };
-  const above: ShadeProjection = {
-    u: ABOVE_U,
-    v: ABOVE_V,
-    minU: file.above.minX,
-    minV: file.above.minZ,
-    span: file.above.span,
-  };
-  return {
-    sun,
-    above,
-    // The middle of what it covers from above: nothing is baked around it.
-    centre: {
-      x: file.above.minX + file.above.span / 2,
-      y: 0,
-      z: file.above.minZ + file.above.span / 2,
-    },
-    toward,
-  };
 }

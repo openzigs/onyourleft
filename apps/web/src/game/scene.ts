@@ -307,6 +307,7 @@ import {
 import { NO_WALL_GAPS } from './wall-gaps';
 import { worldStyle } from './world';
 import type { WorldCorridor } from './world-data/corridor';
+import type { StoredIndex } from './light-file';
 import {
   clearOfDriveways,
   clearOfMappedBuildings,
@@ -446,6 +447,8 @@ export interface SceneInput {
    * `world-data/corridor-wiring.test.tsx` reads it back off the input.
    */
   readonly mappedBuildings?: MappedBuildings | undefined;
+  /** #4641: the stored light of the ride's route, carried on to the renderer. @see port.ts §SceneFrame.storedShade */
+  readonly storedShade?: StoredIndex | undefined;
   /**
    * #2902: in an open-world ride, the ways on from the next junction the route
    * does not take (`open-world/road.ts` §`OpenWorldRoad.branchesAhead`), `x, z`
@@ -1566,6 +1569,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
             input.mappedBranches,
           ),
         }),
+    ...(input.storedShade === undefined ? {} : { storedShade: input.storedShade }),
     corridor,
     // The camera follows the rider sideways — their drawn place, not the line's
     // — so the rider stays where `camera.ts` §`riderFrameBox` says they are.

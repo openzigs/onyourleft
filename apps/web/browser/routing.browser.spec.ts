@@ -148,9 +148,14 @@ test.describe('in-browser routing in a real engine — #2734', () => {
       (match) => match[1]!,
     );
     expect([...asked].filter((file) => !listed.includes(file))).toStrictEqual([]);
-    // Asked for at all. The grid has no level 0, and its legs may need no level 1.
+    // Asked for at all. The grid has no level 0.
     expect([...asked]).toEqual(
-      expect.arrayContaining(['manifest.json', 'config.json', 'tiles/2/…/<id>.gph']),
+      expect.arrayContaining([
+        'manifest.json',
+        'config.json',
+        'tiles/2/…/<id>.gph',
+        'tiles/1/…/<id>.gph',
+      ]),
     );
   });
 
