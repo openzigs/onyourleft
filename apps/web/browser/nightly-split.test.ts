@@ -229,6 +229,20 @@ function jobsOf(workflow: string): Map<string, string> {
 const jobField = (job: string, key: string): string | undefined =>
   new RegExp(`^ {4}${key}: (.+)$`, 'm').exec(job)?.[1]?.trim();
 
+/**
+ * Every call of `part` in a shell suite, as the name it passes — #4800: `part`
+ * where a command may stand, in any spelling (`if part x && …; then`, indented,
+ * `part x || …`, `! part x`), comments out. Its definition is no call, nor is
+ * `--part`, nor the word in a string. A call whose name is not one plain word,
+ * quoted or not, is given as `''`, which is no part's name.
+ */
+const partCalls = (suite: string): string[] =>
+  [
+    ...uncommented(suite).matchAll(
+      /(?:^|[;&|({!]|\b(?:if|elif|while|until|then|do|else)\s)[^\S\n]*part(?=[\s;&|)]|$)(?:[^\S\n]+(["']?)([a-z0-9-]+)\1(?=[\s;&|)]|$))?/gm,
+    ),
+  ].map((match) => match[2] ?? '');
+
 /** The name `main` requires a status check under. */
 const REQUIRED_CHECK = 'Repository rules';
 
@@ -1685,10 +1699,11 @@ describe('the required check is one job over every shard — #1285', () => {
     // #4786: the parts are the suite's own, one `if part <name>; then` block
     // each, not a list typed here. Typed, a block added to the suite and not
     // to the workflow was cases no job ran, with every count still green.
+    // #4800: every call of `part` is counted, however it is written, since a
+    // block spelt another way was that same hole.
     const BOX_GIT = 'bash scripts/with-box-git.sh ';
-    const checklistParts = [
-      ...read(VPS, 'check.test.sh').matchAll(/^if part ([a-z0-9-]+); then$/gm),
-    ].map((match) => String(match[1]));
+    const checklistParts = partCalls(read(VPS, 'check.test.sh'));
+    expect(checklistParts, 'a call of `part` with no plain name').not.toContain('');
     expect(checklistParts.length).toBeGreaterThanOrEqual(5);
     expect(new Set(checklistParts).size, 'a block a part').toBe(checklistParts.length);
     const PARTS: Record<string, readonly string[]> = { 'check.test.sh': checklistParts };
@@ -1715,6 +1730,41 @@ describe('the required check is one job over every shard — #1285', () => {
         commandsOf(job).filter((command) => command.includes('apps/instance/deploy/vps/')),
         id,
       ).toEqual([]);
+    }
+  });
+
+  it('reads every spelling of a call of `part`, and nothing that only names it — #4800', () => {
+    for (const call of [
+      'if part next; then',
+      '  if part next; then',
+      'if  part next ; then',
+      'if part "next"; then',
+      "if part 'next'; then",
+      'if part next && [ -n "${x}" ]; then',
+      'if [ -n "${x}" ] && part next; then',
+      'if ! part next; then',
+      'elif part next; then',
+      'part next && {',
+      'part next || return',
+      'if part next',
+      'if (part next); then',
+    ]) {
+      expect(partCalls(`x=1\n${call}\n`), call).toEqual(['next']);
+    }
+    expect(partCalls('if part a || part b; then')).toEqual(['a', 'b']);
+    // A name this cannot read is a call all the same, and a red case above.
+    for (const call of ['if part "${NAME}"; then', 'if part; then', 'part $1 && run']) {
+      expect(partCalls(call), call).toEqual(['']);
+    }
+    for (const not of [
+      'part() { [ -z "${PART}" ] || [ "${PART}" = "$1" ]; }',
+      '# if part next; then',
+      'if [ "${1:-}" = --part ]; then',
+      "printf 'usage: check.test.sh [--part host]\\n' >&2",
+      'expect "inside: a rule for part of the bucket only"',
+      'if partial next; then',
+    ]) {
+      expect(partCalls(`${not}\n`), not).toEqual([]);
     }
   });
 
@@ -1842,7 +1892,8 @@ describe('the required check is one job over every shard — #1285', () => {
     // five-minute stop in the case that pins it.
     // `vps` (#4786) has one too, §"The VPS shard's time — #4786": the shared
     // table's `vps` column stopped at 404 s while the job grew to 713 s of
-    // its 720, and nothing here went red. The case below holds it tighter.
+    // its 720, and nothing here went red. #4800 took that column out. Of the
+    // two bounds on `vps`, this one is the tighter; its own case is below.
     // So have the browser parts (#4797), §"Six browser shards — #4797": their
     // lists were drawn again there, on runs of those jobs alone.
     const measured = measuredShards();
@@ -1862,6 +1913,23 @@ describe('the required check is one job over every shard — #1285', () => {
       expect(slowest, id).toBeGreaterThan(60);
       expect(stop - slowest, id).toBeGreaterThanOrEqual(300);
     }
+    // #4800: a shard with a table of its own has no column in the shared one,
+    // where nothing would read it and a row added there would move no bound.
+    for (const id of Object.keys(own)) {
+      expect(() => measured(id), id).toThrow(`the table has a "${id}" column`);
+    }
+  });
+
+  it('files a warning when the `vps` suites pass five minutes clear of the job’s stop — #4800', () => {
+    // The two bounds on `vps` read a table somebody fills in by hand; this is
+    // what says it between rows. run-concurrently.sh reads the variable and
+    // files the annotation on a run that is still green, as
+    // `near-stop-reporter.ts` does for the browser parts (#4797), and its own
+    // suite holds that. The figure is the bound above, from the job's stop.
+    const vps = jobs.get('vps') ?? '';
+    const stop = Number(jobField(vps, 'timeout-minutes')) * 60;
+    const suites = stepsOf(vps).find((step) => step.startsWith('name: VPS suites, concurrently\n'));
+    expect(/^ {10}WARN_PAST_S: (\d+)$/m.exec(suites ?? '')?.[1]).toBe(String(stop - 300));
   });
 
   it('holds every browser part’s slowest measured `chromium` run inside 80 % of its stop — #4797', () => {

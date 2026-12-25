@@ -1842,6 +1842,10 @@ jobs:
       - name: VPS suites, concurrently
         env:
           WITH_BOX_GIT_CACHE: ${{ runner.temp }}/box-git
+          # #4800: past this many seconds the runner files a warning, on a run
+          # that is still green: five minutes clear of the job's stop, the
+          # bound nightly-split.test.ts holds the recorded runs to.
+          WARN_PAST_S: 420
         run: >-
           bash scripts/run-concurrently.sh
           'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'

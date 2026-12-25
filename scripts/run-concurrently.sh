@@ -25,16 +25,29 @@
 # command that FAILED is printed again at the end, unprefixed and in one piece,
 # under its label.
 #
-# Usage: scripts/run-concurrently.sh LABEL COMMAND [LABEL COMMAND ...]
+# WARN_PAST_S (#4800), when a step sets it: the step's time, which is its
+# longest command's, is said on a line of its own, and past that many seconds a
+# `::warning` annotation says it on the run's summary page while the run is
+# still green. It is apps/web/browser/near-stop-reporter.ts's way (#4797), in
+# bash for the shard that installs nothing. It never changes the exit status: a
+# slow green step is a reason to make it room, and the job's stop is what fails.
+#
+# Usage: [WARN_PAST_S=N] scripts/run-concurrently.sh LABEL COMMAND [LABEL COMMAND ...]
 #        Each COMMAND is run by `bash -c`, from the current directory.
 # Exit:  0 when every command exited 0; 1 when any did not; 2 on a usage error —
-#        including no commands at all, because running nothing is not a pass.
+#        including no commands at all, because running nothing is not a pass,
+#        and a WARN_PAST_S that is not whole seconds.
 
 set -uo pipefail
 
 if (($# == 0 || $# % 2 != 0)); then
   printf 'usage: %s LABEL COMMAND [LABEL COMMAND ...]\n' "${0##*/}" >&2
   printf 'run-concurrently: expected label/command pairs, got %d argument(s)\n' "$#" >&2
+  exit 2
+fi
+
+if [[ -n ${WARN_PAST_S:-} && ! $WARN_PAST_S =~ ^[1-9][0-9]*$ ]]; then
+  printf 'run-concurrently: WARN_PAST_S is not a whole number of seconds: %s\n' "$WARN_PAST_S" >&2
   exit 2
 fi
 
@@ -93,11 +106,16 @@ for i in "${!pids[@]}"; do
 done
 
 failed=0
+longest=0
 printf '\nrun-concurrently: %d command(s)\n' "${#labels[@]}"
 for i in "${!labels[@]}"; do
   # Whole seconds, from the command starting to its output closing.
   ended="$(cat "${logs}/${i}.end" 2>/dev/null || printf '%s' "$SECONDS")"
   elapsed=$((ended - started[i]))
+  if ((elapsed >= longest)); then
+    longest=$elapsed
+    longest_label="${labels[$i]}"
+  fi
   if ((statuses[i] == 0)); then
     printf '  ok      %-44s %4d s\n' "${labels[$i]}" "$elapsed"
   else
@@ -105,6 +123,18 @@ for i in "${!labels[@]}"; do
     failed=$((failed + 1))
   fi
 done
+
+if [[ -n ${WARN_PAST_S:-} ]]; then
+  took="The step took ${longest} s, its longest command '${longest_label}'; it warns past ${WARN_PAST_S} s — #4800."
+  if ((longest > WARN_PAST_S)); then
+    took+=" Make it room before a slow runner reaches the job's stop (docs/agents/ci.md §4c says how). Do not raise the stop."
+    # `CI`, as near-stop-reporter.ts reads it.
+    if [[ ${CI:-} == true ]]; then
+      printf '::warning title=A concurrent step took %d s, past its %d s::%s\n' "$longest" "$WARN_PAST_S" "$took"
+    fi
+  fi
+  printf '%s\n' "$took"
+fi
 
 for i in "${!labels[@]}"; do
   if ((statuses[i] != 0)); then

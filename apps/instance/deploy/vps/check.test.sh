@@ -294,7 +294,9 @@ lastlog_record() {
 # them, and every later case starts from a copy. The copy is not `-p`: every
 # file is as new as the builder would have made it, which check.sh reads (the
 # host-metrics file must be fresh). No case writes under ${BUILT}; the cases
-# under "the built fixture" hold both halves.
+# under "the built fixture" hold both halves. The first copy is made under a
+# second name and moved into place whole (#4800): one that stopped part-way,
+# on a full disk say, was what every later case started from.
 fresh() {
   cleanup
   tmp="$(mktemp -d)"
@@ -305,7 +307,9 @@ fresh() {
     return
   fi
   "$2"
-  mkdir "${BUILT}/$1" && cp -RP "${tmp}/." "${BUILT}/$1/"
+  rm -rf "${BUILT}/$1.partial"
+  mkdir "${BUILT}/$1.partial" && cp -RP "${tmp}/." "${BUILT}/$1.partial/" \
+    && mv "${BUILT}/$1.partial" "${BUILT}/$1"
 }
 
 # same_files <dir> <dir>: the two trees hold the same files with the same
@@ -350,6 +354,32 @@ built_fixture() {
     bad "$1: the built fixture: what a case does to its copy reaches no later case"
   fi
   rm -rf "${again}"
+}
+
+# stopped_copy: a copy into ${BUILT} that stops part-way is no later case's
+# start (#4800). The first case still has all of its own files, and the next
+# has them too, from the builder run again.
+stopped_copy() {
+  build_two() { mkdir -p "${F}" && printf 'one\n' > "${F}/one" && printf 'two\n' > "${F}/two"; }
+  cp() {
+    local to
+    for to in "$@"; do :; done
+    mkdir -p "${to}/fix" && printf 'one\n' > "${to}/fix/one"
+    return 1
+  }
+  fresh stopped build_two
+  unset -f cp
+  out="$(ls "${F}")"
+  fresh stopped build_two
+  out="${out} then $(ls "${F}")"
+  # A third, which is a copy: what stopped is not in the way of the next.
+  fresh stopped false
+  out="${out} then $(ls "${F}")"
+  if [ "$(tr '\n' ' ' <<< "${out}")" = 'one two then one two then one two ' ]; then
+    ok "$1: the built fixture: a copy that stopped part-way is no later case's start"
+  else
+    bad "$1: the built fixture: a copy that stopped part-way is no later case's start"
+  fi
 }
 
 # --- inside ----------------------------------------------------------------
@@ -807,6 +837,7 @@ else
 fi
 
 built_fixture inside new_inside build_inside
+stopped_copy inside
 
 # From here each case runs the lines before the off-box backup's, the ones
 # these cases are about; the few that need every line say so. The backup's
