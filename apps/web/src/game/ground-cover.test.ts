@@ -620,7 +620,8 @@ describe('where a candidate stands — #4642', () => {
     expect(park['weed']!).toBeGreaterThan(20);
     // Bare ground: stones and nothing else, and none on ice, sand or paving.
     const bare = candidates(groundOf(undefined, landOf('bare', 'earth')));
-    expect(bare.length).toBeGreaterThan(200);
+    // Where no sward grows its candidates are small things too: stones here, and a town's weeds.
+    expect(bare.length).toBeGreaterThan(500);
     expect(new Set(bare.map((each) => each.family))).toEqual(new Set(['stone']));
     for (const surface of ['ice', 'sand', 'paved'] as const) {
       expect(BARE_WITHOUT_STONES.has(surface)).toBe(true);
@@ -1440,6 +1441,7 @@ describe('what the season shows — #4642', () => {
       COVER_FRINGE_LIFT / COVER_GRASS_LIFT,
       9,
     );
+    expect(COVER_FRINGE_LIFT).toBeGreaterThan(COVER_GRASS_LIFT * 1.2);
     expect(COVER_GRASS_LIFT).toBeGreaterThan(1);
     /** How far from the ground's colour to straw's a tint is, by its red over its green. */
     const straw = (tile: CoverTile, dry: number, at = 0.5): number => {
