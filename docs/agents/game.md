@@ -3044,7 +3044,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         size and height, windows melting into the wall as they
                         shrink. Nothing is invented: no mapped town, no
                         skyline. To 1 300 m, and a tower to 1 800
-                        (`skylineTallness`). ⚠️ **A free ride has next to
+                        (`skylineTallness`); where a city fills the room for
+                        triangles that is drawn in, and since #4881 the taller
+                        a tower the further off it keeps its place, by the
+                        root of its height. ⚠️ **A free ride has next to
                         none**: it plans its buildings 450 m ahead
                         (`MappedBuildings.plannedReach`), so its shapes end at
                         about 430 m, hardly past the belt's own 400, and on
@@ -3144,7 +3147,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         under a tower by a tenth of its mapped height, not a
                         house's 2.5 m: it has no plinth and no shared wall,
                         its own walls run down into the ground with windows
-                        below the ground floor); storeys, a roof and surfaces
+                        below the ground floor on all but the door's);
+                        storeys, a roof and surfaces
                         by `land-class.ts` §`kindAt`; since #1581 a seeded gable
                         or hip at a seeded pitch, overhanging, a chimney, a
                         door canopy and four seeded paints no neighbour within

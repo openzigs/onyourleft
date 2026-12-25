@@ -77,6 +77,17 @@ describe('a piece that something drawn is under — #4861', () => {
     ]);
   });
 
+  it('is counted from its own ground, and from its holder’s floor where either is on a slope', () => {
+    // The holder's floor is 3 m over the ground under the crown.
+    const shaft: Piece = { ...foot(SHAFT, 53), level: 3 };
+    const crown = raised(CROWN, [50, 54], 1);
+    const grounds = (...pieces: readonly Piece[]): (number | undefined)[] =>
+      held(...pieces).map((each) => each?.ground);
+    expect(grounds(shaft, crown)).toEqual([1]);
+    expect(grounds({ ...shaft, steep: true }, crown)).toEqual([3]);
+    expect(grounds(shaft, { ...crown, steep: true })).toEqual([3]);
+  });
+
   it('comes to the same whatever order the map gives them in', () => {
     const stack = [raised(CROWN, [60, 64]), raised(box(2, 2, 16, 16), [50, 60]), foot(SHAFT, 50)];
     expect(held(...stack)).toEqual([

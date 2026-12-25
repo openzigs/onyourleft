@@ -64,10 +64,16 @@
  *    {@link FOOTPRINT_MAX_GROUND_RANGE_METRES} under it — after #1547 has
  *    levelled built-up land — and it is dropped: `too-steep`.
  *    ⚠️ Since #4870 a tower may stand on ground that falls by a tenth of its
- *    mapped height ({@link groundRangeOf}). It has no plinth, which would be
- *    a cliff: its ground floor is level with the ground before its door, its
- *    walls run on down to its foot, with windows on every whole storey that
- *    stands over the lowest ground, and the ground rises over them uphill.
+ *    mapped height ({@link groundRangeOf}). As a house's 2.5 m, that is held
+ *    at its corners and its middle only: a deeper dip between two corners
+ *    lowers its foot and does not drop it (#4881). It has no plinth, which
+ *    would be a cliff: its ground floor is level with the ground before its
+ *    door, its walls run on down to its foot, with windows on every whole
+ *    storey that stands over the lowest ground, and the ground rises over them
+ *    uphill. ⚠️ The door's own wall has none down there. On the densest
+ *    built-in route a whole storey of it stands over the ground at 12 of 301
+ *    such towers, and drawn with windows they changed 35 pixels of a 1280 by
+ *    800 picture at the most, at 3 places of 195 round it (#4881).
  * 5. **Size**: under {@link FOOTPRINT_MIN_AREA} m², a shed the map drew, is
  *    `too-small`; over {@link FOOTPRINT_MAX_AREA} m² is `too-large`.
  * 6. **Simplified** to at most {@link FOOTPRINT_MAX_VERTICES} outer vertices
@@ -2898,7 +2904,7 @@ interface Windows {
   /**
    * #4870: how many whole storeys of a tower on a slope stand over the ground
    * under its ground floor, on its downhill side. Every wall but the door's
-   * has its windows down there too.
+   * has its windows down there too (rule 4 in the header says why not that one).
    */
   readonly below?: number;
 }

@@ -31737,7 +31737,8 @@ export interface DrawnMappedBuilding {
  *   procedural building's, so a brick is a brick's size on both.
  * - **The vertex colour** is the role's shade ({@link MAPPED_ROLE_SHADE}) and
  *   #500's grounding above the ground the plinth stands in. A part raised on a
- *   `min_height` has no plinth and no grounding.
+ *   `min_height` has no plinth and no grounding, nor has a tower on a slope
+ *   (#4870).
  * - **#621's tint** is a vertex attribute here, not the instance colour's
  *   third channel: there is no instance. @see withVertexTint
  * - **A ground blob under each drawn building** — #1657: its footprint's
@@ -32614,7 +32615,9 @@ export class MappedBuildingBelt {
     const [trimRed, trimGreen, trimBlue] = mappedRolePaint(plan, 'trim');
     // A plan with a plinth stands in the ground at its foot; a raised part
     // does not, and nor does a driveway or, since #2848, an apron, which are
-    // laid on the ground.
+    // laid on the ground. ⚠️ A tower on a slope (#4870) stands in the ground
+    // too, and has no plinth and none of this shade: its wall is one face from
+    // its foot to its eaves, so the shade at its corners would run all the way up.
     const grounded = plan.triangles.plinth.length > 0 && role !== 'driveway' && role !== 'apron';
     // #1588: a soffit's and a gutter's underside, in the shade of the wall and the eaves;
     // #1589: a porch's ceiling likewise, and its deck in the shade of its roof;
