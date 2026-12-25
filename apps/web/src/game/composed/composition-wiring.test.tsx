@@ -31,6 +31,11 @@ import { fixtureLoopFile } from '../presets/fixture-testing';
 import { parsePresetFile } from '../presets/preset-file';
 import { presetCards } from '../presets/presets';
 import { NO_LAND_CLASS } from '../land-class';
+import {
+  REALISTIC_LOADING_TEXT,
+  SIMPLE_WORLD_OFFERED_AFTER_MS,
+  START_SIMPLE_TEXT,
+} from '../realistic-start';
 import { northRoute } from '../route-fixtures-testing';
 import type { SceneInput } from '../scene';
 import { corridorOrigin } from '../terrain';
@@ -112,13 +117,17 @@ const CARDS = presetCards(parsePresetFile(fixtureLoopFile('bbb-loop', 'Bbb Loop'
 const LOOP = CARDS[0]?.route as RidableRoute;
 const COMPOSITION = fixtureComposition({ route: 'bbb-loop' });
 
-function renderer(loaded: boolean, files: Promise<void>): GameRenderer {
+function renderer(
+  loaded: boolean,
+  files: Promise<unknown>,
+  prepared: Promise<unknown>,
+): GameRenderer {
   return {
     loadRealisticWorld: () =>
       files.then(() => (loaded ? { loaded } : { loaded, offline: false, detail: 'no files' })),
     create: () => ({
       hasContext: true,
-      prepare: () => Promise.resolve(),
+      prepare: () => prepared.then(() => undefined),
       render: () => undefined,
       setQuality: () => undefined,
       setRiderKit: () => undefined,
@@ -128,6 +137,9 @@ function renderer(loaded: boolean, files: Promise<void>): GameRenderer {
     }),
   };
 }
+
+const loading = (): boolean =>
+  (mounted?.container.textContent ?? '').includes(REALISTIC_LOADING_TEXT);
 
 const riding = (): boolean => mounted?.container.querySelector('.oyl-game--riding') !== null;
 
@@ -171,7 +183,9 @@ async function open(
     /** The route's map data, ready before the press. */
     readonly corridor?: WorldCorridor;
     /** Settles when the realistic world's files are in. */
-    readonly files?: Promise<void>;
+    readonly files?: Promise<unknown>;
+    /** Settles when the view is ready to draw its first frame. */
+    readonly prepared?: Promise<unknown>;
     readonly trainer?: GameTrainerPort;
   } = {},
 ): Promise<readonly string[]> {
@@ -200,7 +214,13 @@ async function open(
     <GameView
       port={port}
       renderer={() =>
-        Promise.resolve(renderer(extra.loaded ?? true, extra.files ?? Promise.resolve()))
+        Promise.resolve(
+          renderer(
+            extra.loaded ?? true,
+            extra.files ?? Promise.resolve(),
+            extra.prepared ?? Promise.resolve(),
+          ),
+        )
       }
       now={() => nowMs}
       riderMass={kilograms(72)}
@@ -303,6 +323,76 @@ describe('a ride on a composed built-in route — #4645', () => {
     await press(/^Ride /);
     await until(riding);
     expect(said).toStrictEqual(['began']);
+  });
+
+  describe('where a rider or a world does without it', () => {
+    const never = (): Promise<undefined> => new Promise(() => undefined);
+    /** The loading screen's offer, caught rather than waited twenty seconds for. */
+    let offer: (() => void) | undefined;
+
+    beforeEach(() => {
+      offer = undefined;
+      const real = window.setTimeout.bind(window);
+      vi.spyOn(window, 'setTimeout').mockImplementation(((run: () => void, delay?: number) => {
+        if (delay !== SIMPLE_WORLD_OFFERED_AFTER_MS) return real(run, delay);
+        offer = run;
+        return 4645;
+      }) as typeof window.setTimeout);
+      writeRealisticWorldChoice(localStorage, true);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    async function takeTheOffer(): Promise<void> {
+      for (let tries = 0; tries < 20; tries += 1) await settle();
+      await act(async () => {
+        offer?.();
+        await Promise.resolve();
+      });
+      await press(START_SIMPLE_TEXT);
+      await until(() => pending.length > 0);
+      inputs.length = 0;
+      await pump(5);
+      await until(() => !loading());
+      expect(inputs.length).toBeGreaterThan(0);
+      expect(handed()).toStrictEqual([undefined]);
+    }
+
+    it('starts at once in the simple world, the world’s files still to come', async () => {
+      await open(LOOP, never, { files: never() });
+      await press(/^Ride /);
+      for (let tries = 0; tries < 20; tries += 1) await settle();
+      expect(inputs).toHaveLength(0);
+      await takeTheOffer();
+    });
+
+    it('starts at once in the simple world, the world’s files already here', async () => {
+      await open(LOOP, never);
+      await press(/^Ride /);
+      for (let tries = 0; tries < 20; tries += 1) await settle();
+      expect(inputs).toHaveLength(0);
+      await takeTheOffer();
+    });
+
+    it('draws none in the simple world, chosen once the ride was built with it', async () => {
+      await open(LOOP, () => Promise.resolve(COMPOSITION), { prepared: never() });
+      await press(/^Ride /);
+      await until(() => pending.length > 0);
+      await pump(3);
+      expect(handed()).toStrictEqual([COMPOSITION]);
+      await takeTheOffer();
+    });
+
+    it('starts at once where the world did not load', async () => {
+      await open(LOOP, never, { loaded: false });
+      await press(/^Ride /);
+      await until(riding);
+      await pump(5);
+      expect(inputs.length).toBeGreaterThan(0);
+      expect(handed()).toStrictEqual([undefined]);
+    });
   });
 
   it('is in the plan begun beside the file load, which waits for one that is slower than the map', async () => {

@@ -212,9 +212,16 @@ interface Stood {
   readonly rank: number;
 }
 
-interface StoodFurniture {
-  readonly item: FurnitureItem;
+/** One lamp post, bench or bin, with where along the road it stands and on which side of it. */
+export interface ComposedPiece extends FurnitureItem {
+  /** First-lap distance. */
   readonly along: number;
+  /** `roadside-safety.ts` §`RoadSide`: 1 is the right. */
+  readonly side: 1 | -1;
+}
+
+interface StoodFurniture {
+  readonly item: ComposedPiece;
   /** Which of two too near each other stands: the lower, so the one whose row the file names first. */
   readonly rank: number;
 }
@@ -236,7 +243,7 @@ interface Built {
 /** What a frame is handed: the same arrays until the rider has moved a step. */
 export interface ComposedInView {
   readonly plants: readonly ScatterItem[];
-  readonly furniture: readonly FurnitureItem[];
+  readonly furniture: readonly ComposedPiece[];
 }
 
 const NOTHING: ComposedInView = Object.freeze({
@@ -297,7 +304,7 @@ export function composedInView(
   if (step === entry.step) return entry.last;
   const at = step * COMPOSED_STEP_METRES;
   const plants: ScatterItem[] = [];
-  const furniture: FurnitureItem[] = [];
+  const furniture: ComposedPiece[] = [];
   const total = profile.totalDistance;
   const from = Math.max(fromMetres, at - COMPOSED_BEHIND_METRES);
   /** How far ahead of the rider, the short way round a loop: behind is below nought. */
@@ -316,13 +323,29 @@ export function composedInView(
       if (Math.hypot(item.x - rider.x, item.z - rider.z) > seen) continue;
       if (ahead(along) >= -COMPOSED_BEHIND_METRES) plants.push(item);
     }
-    for (const stood of furnitureOf(entry, chunk)) {
-      if (ahead(stood.along) >= -COMPOSED_BEHIND_METRES) furniture.push(stood.item);
+    for (const { item } of furnitureOf(entry, chunk)) {
+      if (ahead(item.along) >= -COMPOSED_BEHIND_METRES) furniture.push(item);
     }
   }
   entry.step = step;
   entry.last = { plants, furniture };
   return entry.last;
+}
+
+/**
+ * The stretches the file alone plants, along the route as it is drawn. A file
+ * has the route's length to the whole metre, so one that ends with its file
+ * ends with the road.
+ */
+function covered(
+  { covers, length }: Composition,
+  profile: RouteProfile,
+): readonly (readonly [number, number])[] {
+  const total = profile.totalDistance;
+  return covers.map(([from, to]) => [
+    from,
+    to >= length && Math.abs(total - length) < 1 ? Math.max(to, total) : to,
+  ]);
 }
 
 /** Whether the file alone plants the route at `metres` along it: the generated scenery is left out there. */
@@ -332,7 +355,7 @@ export function coveredBy(
   metres: number,
 ): boolean {
   const at = distanceOnRoute(profile, metres);
-  return composition.covers.some(([from, to]) => at >= from && at <= to);
+  return covered(composition, profile).some(([from, to]) => at >= from && at <= to);
 }
 
 /**
@@ -348,13 +371,45 @@ export function coversAny(
   const start = distanceOnRoute(profile, fromMetres);
   const end = start + (toMetres - fromMetres);
   return (profile.loop ? [0, profile.totalDistance] : [0]).some((lap) =>
-    composition.covers.some(([from, to]) => from + lap <= end && to + lap >= start),
+    covered(composition, profile).some(([from, to]) => from + lap <= end && to + lap >= start),
   );
 }
 
 /** Whether the file alone plants the whole of the route. */
 export function coversAll(composition: Composition, profile: RouteProfile): boolean {
-  return composition.covers.some(([from, to]) => from <= 0 && to >= profile.totalDistance);
+  return covered(composition, profile).some(
+    ([from, to]) => from <= 0 && to >= profile.totalDistance,
+  );
+}
+
+/** Each composition's ground, by the map it was made of: a ride may have none, and then one. */
+const opened = new WeakMap<
+  Composition,
+  WeakMap<LandClassMask, { readonly profile: RouteProfile; readonly open: LandClassMask }>
+>();
+
+/**
+ * `land` with no village and no farmstead made up beside what the file covers
+ * (`land-class.ts` §`LandClassMask.keptOpen`), whole: a village's houses,
+ * shops, church, signposts, pavements and crossroads stand or go together. The
+ * same object for the same three, because what is planned of a ground is kept
+ * against it.
+ */
+export function openLand(
+  composition: Composition,
+  profile: RouteProfile,
+  land: LandClassMask,
+): LandClassMask {
+  const byLand = opened.get(composition) ?? new WeakMap();
+  opened.set(composition, byLand);
+  const known = byLand.get(land);
+  if (known?.profile === profile) return known.open;
+  const open: LandClassMask = {
+    ...land,
+    keptOpen: (from, to) => coversAny(composition, profile, from, to),
+  };
+  byLand.set(land, { profile, open });
+  return open;
 }
 
 function sameGround(entry: Built, composition: Composition, ground: ComposedGround): boolean {
@@ -392,13 +447,28 @@ function chunksOver(profile: RouteProfile, from: number, to: number): ReadonlySe
   return chunks;
 }
 
-/** The chunk before and after `chunk`, round a loop's seam, and itself. */
+/**
+ * `chunk`, and those before and after it, round a loop's seam, as far as a
+ * whole chunk's length each way: past a loop's last one, which may be a few
+ * centimetres long, into the next.
+ */
 function besides(profile: RouteProfile, chunk: number): readonly number[] {
   const count = chunkCount(profile);
-  const near = profile.loop
-    ? [(chunk + count - 1) % count, chunk, (chunk + 1) % count]
-    : [chunk - 1, chunk, chunk + 1].filter((each) => each >= 0 && each < count);
-  return [...new Set(near)];
+  const near = new Set([chunk]);
+  for (const way of [-1, 1] as const) {
+    let looked = 0;
+    for (let next = chunk + way; looked < COMPOSED_CHUNK_METRES; next += way) {
+      if (!profile.loop && (next < 0 || next >= count)) break;
+      const each = (next + count) % count;
+      if (near.has(each)) break;
+      near.add(each);
+      looked += Math.min(
+        COMPOSED_CHUNK_METRES,
+        profile.totalDistance - each * COMPOSED_CHUNK_METRES,
+      );
+    }
+  }
+  return [...near];
 }
 
 /**
@@ -653,9 +723,10 @@ function piecesOf(entry: Built, chunk: number): readonly StoodFurniture[] {
         }
         if (ground.buildings !== undefined && onMappedGround(ground.buildings, x, z)) continue;
         found.push({
-          along,
           rank: order + uniformFrom(mixInto(key, side), 0),
           item: {
+            along,
+            side,
             kind: row.kind,
             x,
             y: terrainHeightAt(profile, origin, ground.seed, near.along, near.lateral, land),

@@ -12,9 +12,14 @@ import { describe, expect, it } from 'vitest';
 import { metres, metresPerSecond, type RouteProfile } from '@onyourleft/domain';
 
 import { CAMERA_BEHIND_METRES } from '../camera';
-import { rowTownFixture, streetBeside } from '../footprint-fixtures-testing';
+import {
+  cityStreetscapeFixture,
+  rowTownFixture,
+  streetBeside,
+} from '../footprint-fixtures-testing';
 import { footwayGround } from '../footway-surfaces';
 import { landClassMask } from '../land-class';
+import { terrainHeightAt } from '../landform';
 import { rideScenerySteps } from '../late-scenery';
 import { onMappedGround } from '../mapped-buildings';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from '../road-grid';
@@ -22,11 +27,13 @@ import {
   circuitRoute,
   levelHairpinRoute,
   northRoute,
+  steepValleyRoute,
   valleyRoute,
 } from '../route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from '../scatter';
 import { sceneFrame, type SceneInput } from '../scene';
 import { SCENERY_SPECIES, shapeNameFor } from '../scenery-plan';
+import { PLOT_METRES } from '../settlements';
 import { atStartLine } from '../simulation';
 import { finished } from '../steps';
 import { LIGHT_AGREE_METRES } from '../stored-light';
@@ -40,7 +47,9 @@ import {
   COMPOSED_SEPARATION_SHARE,
   COMPOSED_STEP_METRES,
   composedInView,
+  coversAll,
   coversAny,
+  coveredBy,
   looksFor,
   unmappedGround,
   type ComposedGround,
@@ -190,6 +199,20 @@ describe('where a row’s plants stand — #4645', () => {
     expect(lateral).toBeGreaterThan(0);
     // Its own +z points back at the road, which runs along +z through x = 0.
     expect(Math.sin(lamp?.rotation ?? 0) * (lamp?.x ?? 0)).toBeLessThan(-5);
+  });
+
+  it('stands each piece at the height of the ground beside its own stretch of road', () => {
+    const hill = unmappedGround(valleyRoute());
+    const { profile, origin, seed, land } = hill;
+    const { furniture } = met(rows([], [fixtureLamps({ to: 2_000, side: 'both' })]), hill);
+    const heights = (furniture as readonly { x: number; y: number; z: number }[]).map((piece) => {
+      const { along, lateral } = beside(piece, hill);
+      expect(piece.y).toBeCloseTo(terrainHeightAt(profile, origin, seed, along, lateral, land), 6);
+      return piece.y;
+    });
+    expect(heights.length).toBeGreaterThan(60);
+    // The road falls, so a height of its own is not one height for all.
+    expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(10);
   });
 
   it('sets no lamp on a footway', () => {
@@ -358,6 +381,40 @@ describe('the same planting on every ride and every lap — #4645', () => {
     }
   });
 
+  it.each([0.2, 2.2, 41])(
+    'keeps its plants and pieces apart across a start line whose last hundred metres are %s m',
+    (left) => {
+      let radius = 166;
+      for (let tries = 0; tries < 20; tries += 1) {
+        radius *= (1_000 + left) / circuitRoute(radius).totalDistance;
+      }
+      const short = circuitRoute(radius);
+      expect(short.totalDistance % 100).toBeCloseTo(left, 3);
+      const thick = fixtureComposition({
+        lengthMetres: Math.ceil(short.totalDistance),
+        covers: [],
+        plants: Array.from({ length: 4 }, (_, at) =>
+          fixtureRow({ name: `row ${String(at)}`, to: short.totalDistance, every: 3, group: 3 }),
+        ),
+        furniture: [
+          fixtureLamps({ to: short.totalDistance, every: 3 }),
+          fixtureLamps({ name: 'benches', kind: 'bench', to: short.totalDistance, every: 3.7 }),
+        ],
+      });
+      const { plants, furniture } = met(thick, unmappedGround(short));
+      expect(plants.length).toBeGreaterThan(100);
+      expect(furniture.length).toBeGreaterThan(100);
+      const apart = (items: readonly { readonly x: number; readonly z: number }[]) =>
+        Math.min(
+          ...items.flatMap((one, at) =>
+            items.slice(at + 1).map((two) => Math.hypot(one.x - two.x, one.z - two.z)),
+          ),
+        );
+      expect(apart(plants)).toBeGreaterThanOrEqual(COMPOSED_SEPARATION_SHARE * (8 + 8));
+      expect(apart(furniture)).toBeGreaterThanOrEqual(COMPOSED_PIECES_METRES);
+    },
+  );
+
   it('hands a frame the same arrays until the rider has gone a step', () => {
     const first = at(400);
     expect(at(400 + COMPOSED_STEP_METRES - 0.5)).toBe(first);
@@ -469,6 +526,112 @@ describe('a frame of a composed ride — #4645', () => {
       furniture: [],
     });
 
+  it('makes up no village and no farmstead where a file covers the route, houses, shops, church and all', () => {
+    const profile = northRoute(12_000, () => 10);
+    const riders = Array.from({ length: 58 }, (_, at) => at * 200);
+    const settled = ['building', 'shop-row', 'church', 'barn', 'shed', 'signpost'];
+    const counts = (composition?: Composition) => {
+      const kinds = new Map<string, number>();
+      let crossroads = 0;
+      for (const rider of riders) {
+        const frame = roadside(profile, rider, composition);
+        crossroads += frame.sideRoads.length;
+        for (const { kind } of frame.scatter) kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+      }
+      return { settled: settled.map((kind) => kinds.get(kind) ?? 0), crossroads };
+    };
+    const generated = counts();
+    expect(Math.min(...generated.settled, generated.crossroads)).toBeGreaterThan(0);
+    expect(counts(covering(profile))).toEqual({ settled: settled.map(() => 0), crossroads: 0 });
+    // The first half covered: a village stands whole or not at all, with its street.
+    const half = fixtureComposition({
+      lengthMetres: 12_000,
+      covers: [[0, 6_000]],
+      plants: [],
+      furniture: [],
+    });
+    const left = riders.flatMap((rider) => roadside(profile, rider, half).scatter);
+    const houses = left.filter(({ kind }) => settled.includes(kind));
+    expect(houses.length).toBeGreaterThan(0);
+    expect(Math.min(...houses.map(({ z }) => z))).toBeGreaterThan(6_000);
+  });
+
+  it('makes up none on the ground a ride planned with the file, where its map ends', () => {
+    const profile = northRoute(12_000, () => 10);
+    const composition = covering(profile);
+    const choice = { facadeKit: false, streetNames: false };
+    const nowhere = {
+      ...PARK.corridor,
+      landUse: [],
+      buildings: [],
+      paths: [],
+      covered: () => false,
+    };
+    const planned = finished(rideScenerySteps(nowhere, profile, { ...choice, composition }));
+    const plain = finished(rideScenerySteps(nowhere, profile, choice));
+    expect(planned.land.keptOpen?.(1_000, 1_100)).toBe(true);
+    expect(plain.land.keptOpen).toBeUndefined();
+    // The frame reads the ground its plans are kept against, and makes no other.
+    const [lamp] =
+      frameAt(200, rows([], [fixtureLamps()]), {
+        profile,
+        origin: unmappedGround(profile).origin,
+        worldCorridor: planned.corridor,
+        landClass: planned.land,
+        mappedBuildings: planned.buildings,
+      }).setOut ?? [];
+    expect(lamp).toBeDefined();
+  });
+
+  it('lays no city pavement where a file covers the route', () => {
+    const city = cityStreetscapeFixture();
+    const planned = finished(
+      rideScenerySteps(city.corridor, city.profile, { facadeKit: false, streetNames: false }),
+    );
+    const streets = (composition?: Composition) =>
+      frameAt(1_300, composition, {
+        profile: city.profile,
+        origin: city.origin,
+        worldCorridor: planned.corridor,
+        landClass: planned.land,
+        mappedBuildings: planned.buildings,
+        mappedTown: planned.town,
+      }).streets.length;
+    expect(streets()).toBeGreaterThan(0);
+    expect(streets(covering(city.profile))).toBe(0);
+  });
+
+  it('stands no lamp and no bench along a guard rail', () => {
+    // A loop that drops to a stream twice, ridden on its second lap.
+    const dipped = circuitRoute(166, (along) => 30 * Math.abs(Math.sin(along / 166)));
+    for (const profile of [steepValleyRoute(), dipped]) {
+      let railed = 0;
+      let before = 0;
+      const start = profile.loop ? profile.totalDistance : 0;
+      const lamps = fixtureComposition({
+        lengthMetres: Math.ceil(profile.totalDistance),
+        covers: [],
+        plants: [],
+        furniture: [fixtureLamps({ to: profile.totalDistance, every: 5, side: 'both', near: 2.2 })],
+      });
+      for (let rider = start; rider < start + profile.totalDistance; rider += 40) {
+        const frame = roadside(profile, rider, lamps);
+        // A box of the rail within a bench's own length of the piece, on its side of the road.
+        const along = (piece: { readonly x: number; readonly z: number }) =>
+          (frame.guardRails ?? []).some(({ x, z }) => Math.hypot(x - piece.x, z - piece.z) < 2.5);
+        railed += frame.guardRails?.length ?? 0;
+        expect((frame.setOut ?? []).filter(along)).toEqual([]);
+        const ground = unmappedGround(profile);
+        before += composedInView(lamps, ground, rider, rider - 50, rider + 120).furniture.filter(
+          along,
+        ).length;
+        expect(frame.setOut?.length).toBeGreaterThan(0);
+      }
+      expect(railed).toBeGreaterThan(20);
+      expect(before).toBeGreaterThan(5);
+    }
+  });
+
   it('stands no marker post and lays no village street where a file covers the route', () => {
     const profile = northRoute(6_000, () => 10);
     const riders = Array.from({ length: 28 }, (_, at) => at * 200);
@@ -504,9 +667,9 @@ describe('a frame of a composed ride — #4645', () => {
     const part = (from: number, to: number) =>
       fixtureComposition({ lengthMetres: 6_000, covers: [[from, to]], plants: [], furniture: [] });
     expect(streets(part(middle - 5, middle + 5)).has(first.from)).toBe(false);
-    // Covered up to the street and from its end, it is laid.
-    expect(streets(part(0, Math.floor(first.from) - 1)).has(first.from)).toBe(true);
-    expect(streets(part(Math.ceil(first.to) + 1, 6_000)).has(first.from)).toBe(true);
+    // Covered up to the village's ground and from its end, it is laid.
+    expect(streets(part(0, Math.floor(first.from) - 2 * PLOT_METRES)).has(first.from)).toBe(true);
+    expect(streets(part(Math.ceil(first.to) + 2 * PLOT_METRES, 6_000)).has(first.from)).toBe(true);
   });
 
   it('counts a stretch as covered on any lap, and across the start line', () => {
@@ -522,6 +685,25 @@ describe('a frame of a composed ride — #4645', () => {
     expect(coversAny(start, loop, length - 20, length + 60)).toBe(true);
     expect(coversAny(start, loop, 2 * length, 2 * length + 60)).toBe(true);
     expect(coversAny(start, loop, 2 * length + 40, 2 * length + 60)).toBe(false);
+  });
+
+  it('covers the last part of a metre a file’s whole length leaves off', () => {
+    const loop = circuitRoute(166);
+    const total = loop.totalDistance;
+    const length = Math.floor(total);
+    expect(total).toBeGreaterThan(length);
+    const file = (change: RawRow) =>
+      fixtureComposition({ lengthMetres: length, plants: [], furniture: [], ...change });
+    const whole = file({ covers: [[0, length]] });
+    expect(coversAll(whole, loop)).toBe(true);
+    expect(coveredBy(whole, loop, (length + total) / 2)).toBe(true);
+    // A file that stops short of its own end leaves the end alone.
+    const short = file({ covers: [[0, length - 1]] });
+    expect(coversAll(short, loop)).toBe(false);
+    expect(coveredBy(short, loop, (length + total) / 2)).toBe(false);
+    // And one of a route a good deal shorter does not reach this one's end.
+    const other = file({ lengthMetres: length - 50, covers: [[0, length - 50]] });
+    expect(coversAll(other, loop)).toBe(false);
   });
 
   it('plants no town’s verge or garden tree where a file covers the route', () => {

@@ -873,6 +873,15 @@ export function roadsideInView(scene: RoadsideScene): RoadsideInView {
   return {
     rails: guardRailParts(corridor, placement, scene.riderDistance),
     posts: markerPostItems(corridor, placement, scene.riderDistance),
+    railedAt: (along, side) =>
+      placement.rails.some((run) => {
+        if (run.side !== side) return false;
+        // From the run's start less a post's spacing, on whichever lap the run is.
+        const past = along - run.from + RAIL_POST_SPACING_METRES;
+        const total = profile.totalDistance;
+        const on = profile.loop && total > 0 ? ((past % total) + total) % total : past;
+        return on >= 0 && on <= run.to - run.from + 2 * RAIL_POST_SPACING_METRES;
+      }),
   };
 }
 
@@ -880,10 +889,20 @@ export function roadsideInView(scene: RoadsideScene): RoadsideInView {
 export interface RoadsideInView {
   readonly rails: readonly GuardRailPart[];
   readonly posts: readonly ScatterItem[];
+  /**
+   * #4645: whether a rail runs past `along` on that side, on any lap, or ends
+   * within {@link RAIL_POST_SPACING_METRES} of it: as near as a marker post
+   * stands to one. Every run in reach, whether or not its boxes fit the budget.
+   */
+  readonly railedAt: (along: number, side: RoadSide) => boolean;
 }
 
 /** Nothing beside the road: a corridor too short to place along. */
-const NO_ROADSIDE: RoadsideInView = Object.freeze({ rails: [], posts: [] });
+const NO_ROADSIDE: RoadsideInView = Object.freeze({
+  rails: [],
+  posts: [],
+  railedAt: () => false,
+});
 
 /** Where a rail or post would stand, and the road's centre and outward direction beside it, in plan. */
 interface RoadsideSpot {

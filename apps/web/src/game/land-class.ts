@@ -697,6 +697,14 @@ export interface LandClassMask {
    * measures the heap a build.
    */
   builtUpDistances(points: Float64Array, count: number, into: Float64Array): void;
+  /**
+   * #4645: whether the ground between two odometer readings is kept clear of
+   * every made-up village and farmstead: a built-in route's own file sets it
+   * out (`composed/composed-scenery.ts` §`openLand`). Absent on every other
+   * ride. Asked by `settlements.ts` §`siteOnMappedLand` alone, so a village's
+   * houses, street and crossroads take the one answer.
+   */
+  readonly keptOpen?: (fromMetres: number, toMetres: number) => boolean;
   /** What the mask holds, for the budget: the classes, and the park looks (#2685). */
   readonly bytes: number;
   /** What the levelling field holds, in bytes: 0 where no built-up land was mapped. */

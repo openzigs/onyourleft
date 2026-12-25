@@ -13,7 +13,9 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { looksFor } from './composed-scenery';
+import { parsePresetFile } from '../presets/preset-file';
+import { presetCards } from '../presets/presets';
+import { coversAll, looksFor } from './composed-scenery';
 import { parseComposition } from './composition-file';
 import { compositionFor, stretchOfComposition } from './compositions';
 import {
@@ -144,6 +146,11 @@ describe('the shipped compositions — #4645', () => {
     const { length, covers, plants } = parseComposition(read(`data/${name}`), route);
     expect(length).toBe(preset.lengthMetres);
     expect(covers).toStrictEqual([[0, length]]);
+    // The road as it is drawn, whose length is no whole number, is all the file's.
+    const cards = presetCards(parsePresetFile(preset, route));
+    const drawn = cards.find((card) => card.route.id === `preset:${route}`)?.route.profile;
+    if (drawn === undefined) throw new Error('no route of the file’s name');
+    expect(coversAll(parseComposition(read(`data/${name}`)), drawn)).toBe(true);
     // No 100 m of either side has nothing wanted beside it, the seam included.
     const bare: string[] = [];
     for (let from = 0; from < length; from += 100) {

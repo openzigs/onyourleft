@@ -4440,7 +4440,6 @@ function GameScreen({
           }
         })();
         const ended = await files.ended;
-        await composed;
         filesTimed();
         if (sceneryWaitRef.current === files) sceneryWaitRef.current = undefined;
         // #4375: stage 1 is over, so leaving from here on aborts nothing.
@@ -4483,9 +4482,13 @@ function GameScreen({
           // that corridor. Left meanwhile, nothing more is planned and
           // nothing starts. Where the plan was begun beside the file load
           // (above), its end is waited for here and nothing is planned twice.
-          const corridor = corridorAtStart();
           const waiting = held;
           const left = (): boolean => unmountedRef.current || worldWaitRef.current !== waiting;
+          // #4645: the route's own file, waited for here alone, where the world
+          // that draws it is in; and no longer than the rider waits.
+          await Promise.race([composed, waiting.ended]);
+          if (left()) return;
+          const corridor = corridorAtStart();
           if (corridor !== undefined) {
             const begun = plannedBesideFiles === undefined ? undefined : await plannedBesideFiles;
             if (left()) return;
@@ -5230,6 +5233,8 @@ function GameScreen({
         // for the town begins in it (#2392).
         qualityRef.current = STYLISED_START;
         realisticWatchRef.current = undefined;
+        // #4645: the realistic world alone draws the route's own planting.
+        compositionRef.current = undefined;
         setQualityLevel(INITIAL_QUALITY.level);
         setRealisticRung(false);
         prepareRoundRef.current += 1;

@@ -1043,10 +1043,12 @@ export function siteOnMappedLand(
   site: Site,
   land: LandClassMask,
 ): boolean {
-  // Nothing was read: today's world, at no cost.
-  if (land.bytes === 0) return false;
   const start = site.centre - site.half - PLOT_METRES;
   const length = 2 * (site.half + PLOT_METRES);
+  // #4645: nor where a built-in route's own file sets the ground out.
+  if (land.keptOpen?.(start, start + length) === true) return true;
+  // Nothing was read: today's world, at no cost.
+  if (land.bytes === 0) return false;
   const steps = Math.ceil(length / SITE_LAND_STEP_ALONG_METRES);
   for (let step = 0; step <= steps; step += 1) {
     const along = start + Math.min(length, step * SITE_LAND_STEP_ALONG_METRES);

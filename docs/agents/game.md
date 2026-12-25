@@ -4348,6 +4348,10 @@ there is.
   all scenery, nearest first. A shrub row `seen` past about 55 m spends that budget on nothing.
 - **Of two pieces of furniture nearer than 2.5 m, the one whose row the file names first stands**, and the
   other is left out. So the lamps are named before the benches.
+- **None stands along a guard rail**, which is placed by rule from the ground (`roadside-safety.ts`), so a
+  row may run on past one.
+- **`covers` takes the made-up village and farmstead out whole** on a ride with no map
+  (`land-class.ts` §`LandClassMask.keptOpen`): houses, shops, church, street and crossroads.
 - Wide trees (oak, maple) need 5 m or more to a footway; plane and hornbeam fit beside one.
 
 The steps, with what each took for Central Park (9.8 km, 104 rows of plants and 4 of furniture) when an agent did

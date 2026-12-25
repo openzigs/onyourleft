@@ -34,7 +34,7 @@ import { courseJunctionsTurned } from './course-junctions';
 import { mappedJunctionsSteps, mappedTracks, routeBridgesSteps } from './cross-streets';
 import { FOOTPRINT_MAX_VERTICES, footprintPlansSteps, mappedTown } from './footprint-buildings';
 import { fieldLifeSiteSteps } from './field-life';
-import { composedSteps } from './composed/composed-scenery';
+import { composedSteps, openLand } from './composed/composed-scenery';
 import type { Composition } from './composed/composition-file';
 import { footwayGround, footwayGroundSteps, footwaySurfacesSteps } from './footway-surfaces';
 import { pavementSides } from './footways';
@@ -110,7 +110,9 @@ export function* rideScenerySteps(
   choice: RideSceneryChoice,
 ): Steps<RideScenery> {
   const origin = corridorOrigin(profile);
-  const land = yield* landClassMaskSteps(corridor);
+  const read = yield* landClassMaskSteps(corridor);
+  const land =
+    choice.composition === undefined ? read : openLand(choice.composition, profile, read);
   const urban = yield* urbanClassMapSteps(corridor, land, profile);
   const streetNames = choice.streetNames
     ? routeStreetNameLabels(corridor.streets, profile, origin)

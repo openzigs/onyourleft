@@ -315,6 +315,7 @@ import {
   coveredBy,
   coversAll,
   coversAny,
+  openLand,
 } from './composed/composed-scenery';
 import type { Composition } from './composed/composition-file';
 import {
@@ -1050,6 +1051,19 @@ function withWaysPlaced(input: SceneInput): SceneInput {
 }
 
 /**
+ * `input` with no village made up where its route's own file covers — #4645.
+ * A ride's planned ground is already so (`late-scenery.ts`
+ * §`rideScenerySteps`), and is left the object its plans are kept against; a
+ * ride with no map has none, and is handed one here.
+ */
+function withOpenLand(input: SceneInput): SceneInput {
+  const { composition, landClass = NO_LAND_CLASS, profile } = input;
+  return composition === undefined || landClass.keptOpen !== undefined
+    ? input
+    : { ...input, landClass: openLand(composition, profile, landClass) };
+}
+
+/**
  * `input` drawn on past its route's end where the view reaches it — #3336,
  * `past-the-finish.ts`: the same object everywhere else.
  */
@@ -1077,7 +1091,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #3336: past a route's end, the road and the world go on.
   const handed = drawnOnPastTheEnd(given);
   // #3119: the ways out whose scenery this frame may place, a few new ones a frame.
-  const input = withWaysPlaced(handed);
+  const input = withOpenLand(withWaysPlaced(handed));
   // #1998: where the rider is DRAWN — eased off for a sharp bend — which is
   // where the corridor, the camera and the scenery are built around.
   const riderDistance: number = drawnRider(input).distance;
@@ -1403,7 +1417,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
             profile: input.profile,
             origin: input.origin,
             seed,
-            land: input.landClass ?? NO_LAND_CLASS,
+            // As its planting was stood behind the loading screen.
+            land: given.landClass ?? NO_LAND_CLASS,
             footways: walked?.footways ?? NO_FOOTWAY_GROUND,
             buildings: input.mappedBuildings,
           },
@@ -1700,12 +1715,15 @@ export function sceneFrame(given: SceneInput): SceneFrame {
         }),
     sideRoads,
     streets,
-    // #4645: and the route's own lamps and benches, clear of what is built.
+    // #4645: and the route's own lamps and benches, clear of what is built,
+    // and none behind a guard rail, where a bench would face its back.
     ...(composed === undefined
       ? {}
       : {
-          setOut: composed.furniture.filter((piece) =>
-            clearOfBuilt(piece.x, piece.z, COMPOSED_FURNITURE_METRES / 2),
+          setOut: composed.furniture.filter(
+            (piece) =>
+              !roadside.railedAt(piece.along, piece.side) &&
+              clearOfBuilt(piece.x, piece.z, COMPOSED_FURNITURE_METRES / 2),
           ),
         }),
     // #3052: an open-world ride's street names, on their streets' surfaces.
