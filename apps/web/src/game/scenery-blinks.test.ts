@@ -26,19 +26,17 @@
  * What is read back is what the renderer draws: `sceneFrame(...).scatter`, a
  * metre at a time.
  *
- * ⚠️ **Two reasons an item still leaves a frame and comes back, and why each
- * must be**. The last test here holds that every item gone for exactly one
- * frame, over the whole of both hairpins and from 1 030 to 1 115 m of the
- * winding road, is gone for one of them. An item gone for longer, or on any
- * other road, it does not ask about:
+ * **Nor does it because something else came into view** (#4833). A frame
+ * carries so many trees, shrubs, rocks and posts and no more, and until then
+ * the last few places in it changed hands and changed back as the rider moved.
+ * The last test but one holds that none is gone for one to five metres of
+ * riding, over the whole of all three roads and at every rung's budget.
  *
- * - **The budget** (`scatter.ts` §`thin`): a frame carries a fixed number of
- *   trees, shrubs, rocks and posts, chosen afresh from where the rider is and
- *   from nothing before it. The view takes items in at its far end and lets
- *   them go behind one at a time and not in pairs, so the last few places
- *   change hands and change back. While the number is fixed and nothing is
- *   remembered from the frame before, some item is always the last one in.
- *   #4833 is the rule that would cure it.
+ * ⚠️ **One reason an item still leaves a frame and comes back, and why it
+ * must be**. The last test here holds that every wall, hedge or fence gone for
+ * exactly one frame, over the whole of both hairpins, is gone for it. One gone
+ * for longer, or on any other road, it does not ask about:
+ *
  * - **The corridor's two ends, for a wall, hedge or fence**: 60 m behind the
  *   rider and about 400 m ahead, this road's ground ends under a piece, and
  *   between a hairpin's legs the ground past that end is the other leg's,
@@ -54,7 +52,14 @@ import { metres, type RouteProfile } from '@onyourleft/domain';
 
 import { groundHeightReader } from './landform';
 import { hairpinRoute, northRoute, windingRoute } from './route-fixtures-testing';
-import type { ScatterItem, StructureKind } from './scatter';
+import { QUALITY_LADDER, REALISTIC_LADDER } from './quality';
+import {
+  SCATTER_KINDS,
+  scatterAt,
+  scatterSeed,
+  type ScatterItem,
+  type StructureKind,
+} from './scatter';
 import { sceneFrame } from './scene';
 import { BOUNDARY_KINDS, BOUNDARY_PIECE_METRES } from './settlements';
 import { atStartLine } from './simulation';
@@ -63,6 +68,8 @@ import {
   corridorOrigin,
   drawnRoadFrame,
   drawnRoadPosition,
+  VIEW_AHEAD_METRES,
+  VIEW_BEHIND_METRES,
 } from './terrain';
 
 type Frame = ReturnType<typeof sceneFrame>;
@@ -271,11 +278,7 @@ describe('scenery that leaves a frame and comes back — #4789', () => {
 
   const STRETCH_METRES = 150;
   /** The whole of `profile`, a stretch at a time and a frame over, so an item gone at a cut is seen on both sides of it. */
-  const wholeOf = (
-    name: string,
-    profile: RouteProfile,
-    least: readonly { readonly budget: number; readonly end: number }[],
-  ) => {
+  const wholeOf = (name: string, profile: RouteProfile, least: readonly number[]) => {
     expect(least).toHaveLength(Math.ceil(profile.totalDistance / STRETCH_METRES));
     return least.map((each, index) => {
       const from = index * STRETCH_METRES;
@@ -284,50 +287,123 @@ describe('scenery that leaves a frame and comes back — #4789', () => {
     });
   };
 
+  /** How much further than a stretch its frames go: an item gone for five at a cut is seen on both sides of it. */
+  const OVER_METRES = 6;
+  const RUNG_STRETCH_METRES = 100;
+  const rungs = [
+    ...new Set([...QUALITY_LADDER, ...REALISTIC_LADDER].map(({ scatterItems }) => scatterItems)),
+  ];
+
+  const roads = [
+    ['a 4 % hairpin of 25 m', hairpinRoute(25)],
+    ['a 4 % hairpin of 40 m', hairpinRoute(40)],
+    ['a winding road', windingRoute(1_500)],
+  ] as const;
+
+  /** Holds that nothing `at` gives for one place is missing from the next five or fewer and back. */
+  const holdsSteady = (
+    from: number,
+    to: number,
+    budget: number,
+    at: (along: number) => readonly ScatterItem[],
+  ): void => {
+    const last = new Map<string, number>();
+    for (let along = from; along <= to; along += 1) {
+      const natural = at(along);
+      const where = `at ${String(along)} m with a budget of ${String(budget)}`;
+      expect(natural.length, where).toBeLessThanOrEqual(budget);
+      for (const item of natural) {
+        const key = keyOf(item);
+        const was = last.get(key);
+        last.set(key, along);
+        // Gone for longer than five is a road that has turned away and back.
+        const gone = was === undefined ? 0 : along - 1 - was;
+        if (gone > 0 && gone <= 5) expect.fail(`${key} gone for ${String(gone)}, ${where}`);
+      }
+    }
+  };
+
+  // Every rung over the whole of each road, before what stands on it takes any
+  // of it away; and what a frame draws of it, below, at the rungs in turn.
+  it.each(
+    roads.flatMap(([name, profile]) => rungs.map((budget) => [name, budget, profile] as const)),
+  )(
+    'is no tree, shrub, rock or post placed on %s with a budget of %d — #4833',
+    (_name, budget, profile) => {
+      const origin = corridorOrigin(profile);
+      const seed = scatterSeed(profile);
+      holdsSteady(0, Math.floor(profile.totalDistance), budget, (along) =>
+        scatterAt(profile, origin, seed, along - VIEW_BEHIND_METRES, along + VIEW_AHEAD_METRES, {
+          maxItems: budget,
+          riderMetres: along,
+        }),
+      );
+    },
+  );
+
+  it.each(
+    roads.flatMap(([name, profile]) =>
+      Array.from(
+        { length: Math.ceil(profile.totalDistance / RUNG_STRETCH_METRES) },
+        (_, index) =>
+          [
+            name,
+            index * RUNG_STRETCH_METRES,
+            Math.min((index + 1) * RUNG_STRETCH_METRES, Math.floor(profile.totalDistance)),
+            rungs[index % rungs.length] as number,
+            profile,
+          ] as const,
+      ),
+    ),
+  )(
+    'nor in a frame, on %s from %d m to %d m with a budget of %d, a village’s trees among them — #4833',
+    (_name, from, to, budget, profile) => {
+      holdsSteady(from, to + OVER_METRES, budget, (along) =>
+        frameAt(profile, along, budget).scatter.filter(({ kind }) =>
+          (SCATTER_KINDS as readonly string[]).includes(kind),
+        ),
+      );
+    },
+  );
+
+  it('meets the budget of every rung on those roads, so the test above asks something', () => {
+    const profile = hairpinRoute(25);
+    expect(rungs.length).toBeGreaterThan(2);
+    for (const budget of rungs) {
+      const places = Array.from({ length: 80 }, (_, index) => index * 10);
+      const count = (along: number, most: number): number =>
+        frameAt(profile, along, most).scatter.filter(({ kind }) =>
+          (SCATTER_KINDS as readonly string[]).includes(kind),
+        ).length;
+      const over = places.filter((along) => count(along, Number.MAX_SAFE_INTEGER) > budget);
+      expect(over.length, String(budget)).toBeGreaterThan(20);
+      // And it is spent, where there is more than it: not a rule kept by drawing little.
+      const spent = over.reduce((sum, along) => sum + count(along, budget), 0) / over.length;
+      expect(spent, String(budget)).toBeGreaterThan(budget * 0.85);
+    }
+  });
+
   it.each([
-    ...wholeOf('a 4 % hairpin of 25 m', hairpinRoute(25), [
-      { budget: 4, end: 0 },
-      { budget: 5, end: 2 },
-      { budget: 4, end: 1 },
-      { budget: 2, end: 0 },
-      { budget: 0, end: 0 },
-      { budget: 0, end: 0 },
-    ]),
-    ...wholeOf('a 4 % hairpin of 40 m', hairpinRoute(40), [
-      { budget: 0, end: 0 },
-      { budget: 0, end: 0 },
-      { budget: 0, end: 1 },
-      { budget: 0, end: 0 },
-      { budget: 0, end: 0 },
-      { budget: 0, end: 0 },
-      { budget: 0, end: 0 },
-    ]),
-    ['a winding road', 1_030, 1_115, windingRoute(1_500), { budget: 3, end: 0 }] as const,
+    ...wholeOf('a 4 % hairpin of 25 m', hairpinRoute(25), [0, 2, 1, 0, 0, 0]),
+    ...wholeOf('a 4 % hairpin of 40 m', hairpinRoute(40), [0, 0, 1, 0, 0, 0, 0]),
   ])(
-    'for one frame is one the budget left out, or a piece of wall over the corridor’s end, on %s from %d m to %d m',
+    'for one frame is a piece of wall over the corridor’s end, on %s from %d m to %d m',
     (_name, from, to, profile, least) => {
-      const seen = { budget: 0, end: 0 };
+      let ends = 0;
       for (const { item, along } of blinks(profile, from, to, 1)) {
         const where = `${item.kind} at ${String(along)} m`;
-        if (!BOUNDARY_KINDS.has(item.kind as StructureKind)) {
-          // The frame without a budget carries it, on the same ground.
-          const all = frameAt(profile, along, Number.MAX_SAFE_INTEGER);
-          expect(all.scatter.map(keyOf), where).toContain(keyOf(item));
-          seen.budget += 1;
-          continue;
-        }
+        expect(BOUNDARY_KINDS.has(item.kind as StructureKind), where).toBe(true);
         const { centre } = frameAt(profile, along).corridor;
-        const ends = [centre[0], centre[centre.length - 1]].map((point) =>
+        const away = [centre[0], centre[centre.length - 1]].map((point) =>
           point === undefined
             ? Number.POSITIVE_INFINITY
             : Math.hypot(point.x - item.x, point.z - item.z),
         );
-        expect(Math.min(...ends), where).toBeLessThan(BOUNDARY_PIECE_METRES * 1.5);
-        seen.end += 1;
+        expect(Math.min(...away), where).toBeLessThan(BOUNDARY_PIECE_METRES * 1.5);
+        ends += 1;
       }
-      // The controls: both reasons are met here, so neither is a rule about nothing.
-      expect(seen.budget).toBeGreaterThanOrEqual(least.budget);
-      expect(seen.end).toBeGreaterThanOrEqual(least.end);
+      // The control: it is met here, so it is no rule about nothing.
+      expect(ends).toBeGreaterThanOrEqual(least);
     },
   );
 });

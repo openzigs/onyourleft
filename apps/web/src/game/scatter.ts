@@ -101,13 +101,22 @@ import {
   type ParkLook,
 } from './land-class';
 import { terrainHeightAt } from './landform';
-import { routeOf, sceneryAnchor, sceneryGrid, wrappedCell } from './scenery-anchor';
+import {
+  routeOf,
+  sceneryAnchor,
+  sceneryGrid,
+  wrappedCell,
+  type SceneryGrid,
+} from './scenery-anchor';
 import { distanceToDrawnRoad } from './road-grid';
 import { exposureOf, regionalVariant, type ScenerySetting } from './scenery-plan';
 import { mixInto, slotHash, uniformFrom } from './seeded';
+import { drawnOver, nthLowest, type DrawnSteps } from './steady-budget';
 import { inWater, waterways } from './waterways';
 import {
   ROAD_WIDTH_METRES,
+  VIEW_AHEAD_METRES,
+  VIEW_BEHIND_METRES,
   drawnRoadFrame,
   drawnRoadPosition,
   localGroundPosition,
@@ -307,7 +316,9 @@ export interface ScatterItem {
    * How far from the rider a composed tree is carried, in metres — #4645
    * (`composed/composed-scenery.ts`): the realistic world fades it in over the
    * last of it (`near-tree-fade.ts` §`farTreeKeep`), where one placed nearer
-   * than the frame's far end would otherwise arrive whole, in one frame. On
+   * than the frame's far end would otherwise arrive whole, in one frame. Since
+   * #4833 also on a tree the scatter budget first has room for nearer than the
+   * end of the view ({@link SteadyBudget}), in metres along the road there. On
    * nothing else; what is carried as far as a frame reaches needs none.
    */
   readonly carried?: number;
@@ -330,6 +341,27 @@ export interface ScatterBudget {
    * distance that crosses `scene.ts` — see `terrain.ts` §`CorridorPoint.along`.
    */
   readonly riderMetres: number;
+  /**
+   * What is planted along the same road out of the same budget — #4833. The
+   * two share it as {@link SteadyBudget} says; none, where it is absent.
+   */
+  readonly planted?: PlantedRoad | undefined;
+  /**
+   * The most of what the budget draws there is room for in THIS frame, where
+   * something has taken a part of it that nobody can tell the future of: a
+   * mapped town's trees (`scene.ts`). What is over goes by this frame alone,
+   * the furthest most readily, so it may come back.
+   */
+  readonly room?: number | undefined;
+}
+
+/**
+ * The trees planted along a route, wherever they are on it: the same object
+ * for as long as they are the same trees.
+ */
+export interface PlantedRoad {
+  /** First-lap distances of the trees between two of them, in the road's order. */
+  between(fromMetres: number, toMetres: number): readonly number[];
 }
 
 /**
@@ -854,7 +886,7 @@ export const SETTLEMENT_GRADE_PERCENT = 3;
  * view and reads as a wall across the road. So each item carries a uniform rank
  * and the rank is *inflated* by how far the item is from the rider: a far item
  * is three times less likely to survive than a near one, and is never simply
- * excluded. See {@link thin}.
+ * excluded. See {@link SteadyBudget}.
  *
  * ⚠️ **It is a bias along the ROAD, not across the verge**, and #351 reads it
  * as the second. *"Narrow the band, or bias placement toward its near edge —
@@ -866,8 +898,8 @@ export const SETTLEMENT_GRADE_PERCENT = 3;
  * {@link SCATTER_BAND_METRES}.
  *
  * ⚠️ **And it is inert whenever the supply is under the budget**, which is the
- * quiet half of what #348 did. {@link thin} returns everything it was given
- * when `found.length <= maxItems`, so a world that supplies 161.9 items a frame
+ * quiet half of what #348 did. A budget leaves everything it was given
+ * when there is no more of it than `maxItems`, so a world that supplies 161.9 items a frame
  * into a budget of 240 — measured, over a 12 km fixture, with #348's constants
  * — never sorts, never ranks and never concentrates anything near the rider.
  * It oversubscribed on 11 frames in 100 and now does on 62. Density and this
@@ -1034,18 +1066,18 @@ export function scatterAt(
   countryside: Countryside = COUNTRYSIDE,
   ways: readonly ScatterWay[] = NO_WAYS,
 ): readonly ScatterItem[] {
-  const found = placedBetween(profile, origin, seed, fromMetres, toMetres, land, countryside);
-  if (ways.length === 0) return thin(found, budget);
+  const standing = standingAlong(profile, origin, seed, land, countryside);
+  if (ways.length === 0) return steadyBetween(standing, fromMetres, toMetres, budget);
   // #3051. Every candidate, the road's first: its item, rank, and distance on
   // `profile` through its junction. Both views count ride distance from their
   // own first sample.
   const items: ScatterItem[] = [];
   const ranks: number[] = [];
   const alongs: number[] = [];
-  for (const placed of found) {
-    items.push(placed.item);
-    ranks.push(placed.rank);
-    alongs.push(placed.along);
+  for (const { item, rank, along } of placedBetween(standing, fromMetres, toMetres)) {
+    items.push(item);
+    ranks.push(rank);
+    alongs.push(along);
   }
   const own = items.length;
   const rides = sceneryAnchor(profile)?.origin ?? 0;
@@ -1063,13 +1095,17 @@ export function scatterAt(
       }
     }
   }
-  // The budget first, over the road's and the ways' alike ({@link thin}'s
-  // rule), and only then each of the ways' held off THIS road by the
+  // The budget first, over the road's and the ways' alike ({@link thinned}),
+  // and only then each of the ways' held off THIS road by the
   // clearance an item keeps from its own: a way leaves the road at its
   // junction, and its first cells lie across it. Several times the budget
   // stands along the ways in view, so the budget's items are picked out
   // without sorting them all.
-  const kept = thinned(ranks, alongs, budget);
+  // #4833: by this frame alone, as every ride was until it: which ways are
+  // still to come, and what stands along them, is the rider's to choose.
+  if (items.length === own) return steadyBetween(standing, fromMetres, toMetres, budget);
+  const most = Math.min(budget.maxItems, budget.room ?? Number.POSITIVE_INFINITY);
+  const kept = thinned(ranks, alongs, { ...budget, maxItems: most });
   const clearance = ROAD_WIDTH_METRES / 2 + SCATTER_VERGE_METRES;
   const out: ScatterItem[] = [];
   for (const index of kept) {
@@ -1085,10 +1121,12 @@ export function scatterAt(
 }
 
 /**
- * Which of the candidates {@link thin} would keep, by index, in the order it
- * would return them: its rule, for more candidates than are worth sorting.
- * The budget's lowest priorities are found by selection, and only those are
- * put in order.
+ * Which of the candidates a budget spent on ONE frame keeps, by index, the
+ * ones it wants most first: each rank inflated by the distance from the rider
+ * ({@link SCATTER_NEAR_BIAS}). Every frame's rule until #4833, and still the
+ * one where what is ahead is not known ({@link scatterAt}'s ways,
+ * {@link ScatterBudget.room}). The budget's lowest priorities are found by
+ * selection, and only those are put in order.
  */
 function thinned(
   ranks: readonly number[],
@@ -1113,7 +1151,7 @@ function thinned(
       (ranks[index] as number) *
       (1 + (SCATTER_NEAR_BIAS * Math.abs((alongs[index] as number) - budget.riderMetres)) / reach);
   }
-  const most = smallestOf(priority, keep);
+  const most = nthLowest(priority, count, keep);
   for (let index = 0; index < count; index += 1) {
     if ((priority[index] as number) < most) all.push(index);
   }
@@ -1124,34 +1162,6 @@ function thinned(
   return all.sort(
     (first, second) => (priority[first] as number) - (priority[second] as number) || first - second,
   );
-}
-
-/** The `nth` smallest of `values`, counted from 1, by selection: `values` is left as it was. */
-function smallestOf(values: Float64Array, nth: number): number {
-  const work = values.slice();
-  let low = 0;
-  let high = work.length - 1;
-  const at = nth - 1;
-  while (low < high) {
-    const pivot = work[(low + high) >> 1] as number;
-    let left = low;
-    let right = high;
-    while (left <= right) {
-      while ((work[left] as number) < pivot) left += 1;
-      while ((work[right] as number) > pivot) right -= 1;
-      if (left <= right) {
-        const swap = work[left] as number;
-        work[left] = work[right] as number;
-        work[right] = swap;
-        left += 1;
-        right -= 1;
-      }
-    }
-    if (at <= right) high = right;
-    else if (at >= left) low = left;
-    else break;
-  }
-  return work[at] as number;
 }
 
 /**
@@ -1372,34 +1382,131 @@ function placedOnWay(
     placedAlongWays.set(way.profile, held);
   }
   const last = way.fromMetres + SCATTER_WAY_REACH_METRES;
+  const standing = standingAlong(way.profile, origin, seed, land, countryside);
   while (held.upTo < toMetres && held.upTo < last) {
     const next = Math.min(last, held.upTo + SCATTER_WAY_STEP_METRES);
-    for (const placed of placedBetween(
-      way.profile,
-      origin,
-      seed,
-      held.upTo,
-      next,
-      land,
-      countryside,
-    )) {
-      held.placed.push(placed);
-    }
+    held.placed.push(...placedBetween(standing, held.upTo, next));
     held.upTo = next;
   }
   return held.placed;
 }
 
-/** Every item placed beside `profile`'s road between two odometer readings, before the budget. */
-function placedBetween(
+/** One route's scenery as it is placed, a cell at a time, and what each budget leaves of it. */
+interface Standing {
+  readonly profile: RouteProfile;
+  readonly origin: CorridorOrigin;
+  readonly seed: number;
+  readonly land: LandClassMask;
+  readonly countryside: Countryside;
+  readonly grid: SceneryGrid;
+  /** What stands in each cell, by its wrapped number. */
+  readonly cells: Map<number, readonly PlacedInCell[]>;
+  /** The last few budgets asked for, the latest first. */
+  budgets: readonly SteadyBudget[];
+}
+
+/** How many cells of a route are kept, twelve kilometres of it: **1 024**. The oldest go first. */
+const CELLS_KEPT = 1_024;
+
+/** What stands along each route, on the ground it was last asked for on. */
+const standings = new WeakMap<RouteProfile, Standing>();
+
+/**
+ * `profile`'s scenery, placed as it is asked for and **kept**: a frame asks
+ * for the same forty cells as the frame before it, and one more every twelve
+ * metres. Kept by everything a cell is placed from, as {@link placedOnWay}
+ * keeps a way's, so it is still an answer to the question and not a memory of
+ * the rides before it.
+ */
+function standingAlong(
   profile: RouteProfile,
   origin: CorridorOrigin,
   seed: number,
-  fromMetres: number,
-  toMetres: number,
   land: LandClassMask,
   countryside: Countryside,
-): Placed[] {
+): Standing {
+  const held = standings.get(profile);
+  if (
+    held !== undefined &&
+    sameOrigin(held.origin, origin) &&
+    held.seed === seed &&
+    held.land === land &&
+    sameCountryside(held.countryside, countryside)
+  ) {
+    return held;
+  }
+  // #3055: on an open-world view, cells of the nominal span counted in ride
+  // distance, so a change of view keeps every cell short of the change.
+  const grid = sceneryGrid(profile, SCATTER_CELL_METRES);
+  const made: Standing = {
+    profile,
+    origin,
+    seed,
+    land,
+    countryside,
+    grid,
+    cells: new Map(),
+    budgets: [],
+  };
+  standings.set(profile, made);
+  return made;
+}
+
+/** `map`'s value for `key`, made where it has none; past {@link CELLS_KEPT} the oldest is let go. */
+function kept<T>(map: Map<number, T>, key: number, make: () => T): T {
+  const known = map.get(key);
+  if (known !== undefined) return known;
+  const made = make();
+  if (map.size >= CELLS_KEPT) {
+    for (const oldest of map.keys()) {
+      map.delete(oldest);
+      break;
+    }
+  }
+  map.set(key, made);
+  return made;
+}
+
+/** What stands in one cell, by its wrapped number. */
+function placedIn(standing: Standing, wrapped: number): readonly PlacedInCell[] {
+  return kept(standing.cells, wrapped, () => fillCell(standing, wrapped));
+}
+
+/** Every item placed beside a route between two odometer readings, before the budget. */
+function placedBetween(standing: Standing, fromMetres: number, toMetres: number): Placed[] {
+  const { grid } = standing;
+  const found: Placed[] = [];
+  eachCell(standing.profile, grid, fromMetres, toMetres, (cell, wrapped) => {
+    for (const { item, rank, into } of placedIn(standing, wrapped)) {
+      const along = alongOf(grid, cell, into);
+      if (along >= fromMetres && along < toMetres) found.push({ item, rank, along });
+    }
+  });
+  return found;
+}
+
+/** The odometer reading `into` metres into `cell`, which is unwrapped. */
+function alongOf({ span, shift }: SceneryGrid, cell: number, into: number): number {
+  return cell * span - shift + into;
+}
+
+/**
+ * Every cell that can hold an item inside `[from, to)`, each place once.
+ *
+ * ⚠️ **An item is admitted on its own distance along, half-open, rather than
+ * by which cell it came from**, and by the caller. A cell straddles the end of
+ * a span, so handing on whole cells makes `[0, 200)` and `[200, 400)` both
+ * claim the cell at 200 — which is eight items placed twice, and it is exactly
+ * what #243's call-order criterion catches. Half-open is what makes two
+ * adjacent queries a partition rather than an overlap.
+ */
+function eachCell(
+  profile: RouteProfile,
+  grid: SceneryGrid,
+  fromMetres: number,
+  toMetres: number,
+  visit: (cell: number, wrapped: number) => void,
+): void {
   // ⚠️ **There is deliberately no early return for a degenerate call**, and
   // three of them were written here and then removed because no mutation could
   // turn any of them red:
@@ -1410,19 +1517,16 @@ function placedBetween(
   //   function that actually makes the promise.
   // - *A span of no length, or one that runs backwards.* The cell count below
   //   comes out zero, so the loop does not run.
-  // - *A budget of nothing.* {@link thin} takes none.
+  // - *A budget of nothing.* {@link SteadyBudget} takes none.
   //
   // The behaviour is still asserted — it is the *guards* that were redundant,
   // and a guard that cannot be observed is a line that hides which code is
   // really responsible for an answer.
-  // #3055: on an open-world view, cells of the nominal span counted in ride
-  // distance, so a change of view keeps every cell short of the change.
-  const grid = sceneryGrid(profile, SCATTER_CELL_METRES);
   const { span, shift } = grid;
   const cellCount = grid.count;
   // Every cell that can hold an item inside `[from, to)`. A cell's items lie in
   // `[cell · span, (cell + 1) · span)`, so the range is wider than the span at
-  // both ends and each item is admitted on its own `along` below.
+  // both ends and each item is admitted on its own `along`.
   //
   // ⚠️ A route that does not loop is **clamped to its own cells**, rather than
   // the cells beyond its end being generated and discarded. That is the same
@@ -1453,31 +1557,27 @@ function placedBetween(
   // so the loop does not run rather than not terminating.
   const cells = Math.min(cellCount, Math.max(0, lastCell - firstCell + 1));
 
-  const found: Placed[] = [];
   for (let step = 0; step < cells; step += 1) {
-    const cell = firstCell + step;
-    const wrapped = wrappedCell(grid, cell);
-    fillCell(
-      profile,
-      origin,
-      seed,
-      { cell, wrapped, cellCount, span, shift, anchored: grid.anchored, fromMetres, toMetres },
-      found,
-      land,
-      countryside,
-    );
+    visit(firstCell + step, wrappedCell(grid, firstCell + step));
   }
-
-  return found;
 }
 
-/** An item, with the odometer reading it was placed at. @see thin */
+/** An item, with the odometer reading it was placed at. @see thinned */
 interface Placed {
   readonly item: ScatterItem;
   /** The uniform rank the thinning sorts on, before the distance bias. */
   readonly rank: number;
   /** Unwrapped, so the distance to the rider is a subtraction. */
   readonly along: number;
+}
+
+/** An item as its cell holds it, the same on every lap. */
+interface PlacedInCell {
+  readonly item: ScatterItem;
+  /** @see Placed.rank */
+  readonly rank: number;
+  /** How far into its cell it stands, in metres along the road. */
+  readonly into: number;
 }
 
 /**
@@ -1512,36 +1612,23 @@ interface Place {
   readonly curvature: number;
 }
 
-/** One cell of the placement grid, and the span it is being asked about. */
+/** One cell of the placement grid. */
 interface Cell {
-  /** Unwrapped, so an item's distance from the rider is a subtraction. */
-  readonly cell: number;
   /** Wrapped onto the route. What the hash and the geography are read at. */
   readonly wrapped: number;
   /** How many cells the whole route has. @see clusterAt */
   readonly cellCount: number;
   readonly span: number;
-  /**
-   * The ride distance of the profile's distance zero, which cell `i` is
-   * counted from: 0 but on an open-world view (#3055). @see sceneryGrid
-   */
-  readonly shift: number;
   /** An open-world view's cells, which nothing wraps. @see clusterAt */
   readonly anchored: boolean;
-  readonly fromMetres: number;
-  readonly toMetres: number;
 }
 
-/** Every band of one cell that falls inside the span, appended to `found`. */
-function fillCell(
-  profile: RouteProfile,
-  origin: CorridorOrigin,
-  seed: number,
-  cell: Cell,
-  found: Placed[],
-  land: LandClassMask,
-  countryside: Countryside,
-): void {
+/** Everything that stands in one cell, by its wrapped number. */
+function fillCell(standing: Standing, wrapped: number): readonly PlacedInCell[] {
+  const { profile, origin, seed, land, countryside, grid } = standing;
+  const { span, shift } = grid;
+  const cell: Cell = { wrapped, cellCount: grid.count, span, anchored: grid.anchored };
+  const found: PlacedInCell[] = [];
   // ⚠️ The **wrapped** cell, and this one is belt and braces rather than load
   // bearing: every profile reader below goes through `distanceOnRoute`, which
   // wraps a loop and clamps a point-to-point route, so passing the unwrapped
@@ -1550,7 +1637,7 @@ function fillCell(
   // have to follow three functions into `packages/domain` to satisfy themselves
   // that lap two reads the same hill. The hash below is a different matter — it
   // goes through nothing, and `wrapped` there is the whole seam.
-  const centreOfCell = (cell.wrapped + 0.5) * cell.span - cell.shift;
+  const centreOfCell = (wrapped + 0.5) * span - shift;
   const place = placeAt(profile, origin, centreOfCell);
   // ⚠️ **Two independent reasons a cell can be empty, and they multiply.** The
   // geography says how much grows here; the clustering says whether this
@@ -1579,7 +1666,7 @@ function fillCell(
     for (let band = 0; band < bands; band += 1) {
       // ⚠️ Hashed on the WRAPPED cell, so the same place on lap two is the same
       // place. Hashing the unwrapped cell would reseed the whole world every lap.
-      const base = hash(seed, cell.wrapped, side * SCATTER_BANDS_PER_SIDE + band);
+      const base = hash(seed, wrapped, side * SCATTER_BANDS_PER_SIDE + band);
       const keep = uniform(base, STREAM_KEEP);
       if (keep >= ceiling) {
         continue;
@@ -1590,23 +1677,13 @@ function fillCell(
       // along the road is anywhere in the middle {@link CELL_FILL} of the cell;
       // the depth into the verge is the band's own, filled to
       // {@link BAND_FILL}. @see MINIMUM_SCATTER_SEPARATION_METRES
-      const alongInCell = inCell(uniform(base, STREAM_ALONG)) * cell.span;
+      const alongInCell = inCell(uniform(base, STREAM_ALONG)) * span;
       const lateral =
         ROAD_WIDTH_METRES / 2 +
         SCATTER_VERGE_METRES +
         (band + inBand(uniform(base, STREAM_LATERAL))) * bandWidthMetres();
 
-      const along = cell.cell * cell.span - cell.shift + alongInCell;
-      // ⚠️ **Admitted on its own `along`, half-open, rather than by which cell
-      // it came from.** A cell straddles the end of a span, so emitting whole
-      // cells makes `[0, 200)` and `[200, 400)` both claim the cell at 200 —
-      // which is eight items placed twice, and it is exactly what #243's
-      // call-order criterion catches. Half-open is what makes two adjacent
-      // queries a partition rather than an overlap.
-      if (along < cell.fromMetres || along >= cell.toMetres) {
-        continue;
-      }
-      const at = distanceOnRoute(profile, cell.wrapped * cell.span - cell.shift + alongInCell);
+      const at = distanceOnRoute(profile, wrapped * span - shift + alongInCell);
       // ⚠️ **Nothing stands in water — #459.** Dropped after every draw is
       // made, so a stream or a lake takes the items that would have stood in
       // it and moves no other: every quantity is its own hash stream, and the
@@ -1656,7 +1733,7 @@ function fillCell(
       // whole-road rule `settlements.ts` §`structureClearance` already holds a
       // building to, at the clearance a straight road gives. Dropped after
       // every draw, like the water above, so no other item moves; and before
-      // {@link thin}, so the budget is not spent on an item nobody will see.
+      // the budget, so it is not spent on an item nobody will see.
       const clearance = ROAD_WIDTH_METRES / 2 + SCATTER_VERGE_METRES;
       if (distanceToDrawnRoad(profile, origin, x, z, clearance) < clearance) {
         continue;
@@ -1688,7 +1765,7 @@ function fillCell(
         (mapped && countryside.planting && cover === 'other' ? 'open' : undefined);
       // #1546: nothing grows on mapped built-up land or water, nor since #2662
       // on bare ground (sand, rock, ice, an airfield, a pier). Dropped after
-      // every draw and before {@link thin}, as the water and the road above.
+      // every draw and before the budget, as the water and the road above.
       // A post marks a bend, which built-up land may have, so it stays.
       if (kind !== 'post' && nothingGrowsAt(land, x, z)) {
         continue;
@@ -1745,12 +1822,15 @@ function fillCell(
           // #3321: smaller and wind-cut toward the tree line and the far north.
           // Always the key too, `undefined` where nought, for `setting`'s reason.
           exposure: setting === undefined || exposure === 0 ? undefined : exposure,
+          // #4833: and the key a budget may write. @see SteadyBudget
+          carried: undefined,
         },
         rank: uniform(base, STREAM_RANK),
-        along,
+        into: alongInCell,
       });
     }
   }
+  return found;
 }
 
 /**
@@ -2396,50 +2476,334 @@ function pickKind(weights: readonly number[], unit: number): ScatterKind {
 }
 
 /**
- * The budget, applied by thinning rather than by truncation.
+ * What one budget leaves of a route's scenery, wherever the rider is on it —
+ * #4833. An item is in a frame **where it is within the budget there and at
+ * every place the rider has still to pass before it is behind the camera**, so
+ * it comes into a frame once and goes once, out of sight. Before that the
+ * budget was spent on each frame alone, and the last few places in it changed
+ * hands and changed back as the rider moved: a tree there, gone, and there.
  *
  * ⚠️ **#243's sixth criterion, and the one with a tempting wrong answer.**
  * `found.slice(0, maxItems)` is in cell order, so it keeps everything behind the
  * rider and nothing in front — a wall across the road at whatever distance the
- * budget ran out. Sorting on a rank that is *inflated by distance from the
- * rider* keeps the near world dense, thins the far world, and never empties it:
- * a far item with a low rank still beats a near item with a high one.
+ * budget ran out. A rank that is *inflated by distance ahead of the rider*
+ * ({@link SCATTER_NEAR_BIAS}) keeps the near world dense, thins the far world,
+ * and never empties it: a far item with a low rank still beats a near item with
+ * a high one.
  *
- * The bias is relative to the span asked for, so a caller that asks for a longer
- * view gets the same shape of thinning rather than a harder cut-off.
+ * ## How
  *
- * ⚠️ **The budget binds per call, so two half-span calls return more in total
- * than one whole-span call.** That is correct — each call is budgeted — and it
- * is why `scatter.test.ts`'s call-order assertion uses a budget large enough not
- * to bind. What that assertion is about is *placement*, and placement is decided
- * before anything here runs.
+ * The rider's place is read to the cell. At each one the budget has a **bar**:
+ * the lowest priority it has no room for, among everything a frame there can
+ * hold. An item is drawn while it is under the bar of every place from the
+ * rider's to where the camera has gone by it, so no more than the budget ever
+ * are, and how far ahead that starts is a fact about the item ({@link Shown.over}). A tree
+ * that starts nearer than the end of the view fades in there
+ * ({@link ScatterItem.carried}).
+ *
+ * ## Beside planted trees
+ *
+ * A village's street trees come out of the same budget ({@link PlantedRoad}),
+ * and where they are is known ahead of the rider too, so both are shared out
+ * the same way at every place: the generated scenery has what the trees do not
+ * want, and never less than {@link NATURAL_SCATTER_SHARE} of the budget where
+ * it wants that much; the trees have the rest, the nearest along the road
+ * first ({@link plantedInBudget}).
+ *
+ * Nothing is remembered from the frame before: the same place on the same
+ * route has the same scenery however the rider came to it. What it costs is
+ * that an item kept out of a frame ahead is kept out of this one too, so a
+ * frame may carry a little less than its budget; `scatter.test.ts` §"the
+ * budget" says how much.
  */
-function thin(found: readonly Placed[], budget: ScatterBudget): readonly ScatterItem[] {
-  // ⚠️ **Clamped at zero, and that is not defensive tidiness.** `Array.slice`
-  // reads a negative end as "from the end", so a budget of −1 would return
-  // every item but the last instead of none at all — a caller asking for no
-  // scenery and getting all of it.
-  const keep = Math.max(0, budget.maxItems);
-  if (found.length <= keep) {
-    return found.map((placed) => placed.item);
-  }
-  const reach = Math.max(
-    1,
-    found.reduce(
-      (widest, placed) => Math.max(widest, Math.abs(placed.along - budget.riderMetres)),
-      0,
-    ),
+interface SteadyBudget {
+  readonly most: number;
+  readonly planted: PlantedRoad | undefined;
+  /** How many cells ahead of the rider's and behind it a frame may reach. */
+  readonly ahead: number;
+  readonly behind: number;
+  /** How it is shared at each of the rider's cells. These four are by a cell's wrapped number. */
+  readonly rooms: Map<number, Room>;
+  /** What of each cell's is ever drawn. */
+  readonly shown: Map<number, readonly Shown[]>;
+  /** Where along each cell a tree is planted. */
+  readonly trees: Map<number, readonly number[]>;
+  /** @see treesOver */
+  readonly over: Map<number, readonly (DrawnSteps | undefined)[]>;
+}
+
+/** What a budget has room for at one place. */
+interface Room {
+  /** The lowest priority of the generated scenery it has no room for; `Infinity` where it has room for all. */
+  readonly bar: number;
+  /** How many planted trees. */
+  readonly trees: number;
+}
+
+/** An item a budget draws, and over which cells ahead of the rider's own and behind it. */
+interface Shown extends PlacedInCell {
+  readonly over: DrawnSteps;
+}
+
+/**
+ * The share of the scatter budget the natural scenery keeps, where it wants
+ * that much, ahead of the planted street and town trees: **0.5** — PR #3578's
+ * review. Measured at the 60-item rung at the edge of `mixedTownFixture`
+ * before it: the town's trees took 55 slots and left the countryside 5.
+ */
+export const NATURAL_SCATTER_SHARE = 0.5;
+
+/** Where the camera has gone by something: **two** cells behind the rider's, 12 m at least. */
+const PASSED_CELLS = -2;
+
+/** How many budgets of one route are kept: **4**, a quality ladder's rungs. */
+const BUDGETS_KEPT = 4;
+
+/** What stands between two odometer readings under a budget, in the road's order. @see SteadyBudget */
+function steadyBetween(
+  standing: Standing,
+  fromMetres: number,
+  toMetres: number,
+  budget: ScatterBudget,
+): readonly ScatterItem[] {
+  const { profile, grid } = standing;
+  const { riderMetres, room = Number.POSITIVE_INFINITY } = budget;
+  const steady = budgetOf(standing, fromMetres, toMetres, budget);
+  const rider = cellOf(grid, riderMetres);
+  const out: ScatterItem[] = [];
+  const ranks: number[] = [];
+  const alongs: number[] = [];
+  eachCell(profile, grid, fromMetres, toMetres, (cell, wrapped) => {
+    for (const { item, rank, into, over } of shownIn(standing, steady, wrapped)) {
+      const along = alongOf(grid, cell, into);
+      if (cell - rider > over.ahead || cell - rider < over.behind) continue;
+      if (along < fromMetres || along >= toMetres) continue;
+      out.push(item);
+      ranks.push(rank);
+      alongs.push(along);
+    }
+  });
+  if (out.length <= room) return out;
+  return thinned(ranks, alongs, { maxItems: room, riderMetres }).map(
+    (index) => out[index] as ScatterItem,
   );
-  return found
-    .map((placed) => ({
-      placed,
-      priority:
-        placed.rank *
-        (1 + (SCATTER_NEAR_BIAS * Math.abs(placed.along - budget.riderMetres)) / reach),
-    }))
-    .sort((first, second) => first.priority - second.priority)
-    .slice(0, keep)
-    .map((scored) => scored.placed.item);
+}
+
+/**
+ * Which trees of a budget's {@link ScatterBudget.planted} a frame draws, asked
+ * by where along the road each stands: the nearest along it, those behind
+ * among them, as many as the generated scenery leaves room for wherever the
+ * rider has still to pass with the tree in view. @see SteadyBudget
+ */
+export function plantedInBudget(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  fromMetres: number,
+  toMetres: number,
+  budget: ScatterBudget,
+  land: LandClassMask = NO_LAND_CLASS,
+  countryside: Countryside = COUNTRYSIDE,
+): (along: number) => boolean {
+  const standing = standingAlong(profile, origin, seed, land, countryside);
+  const { grid } = standing;
+  const steady = budgetOf(standing, fromMetres, toMetres, budget);
+  const rider = cellOf(grid, budget.riderMetres);
+  return (along) => {
+    const at: number = distanceOnRoute(profile, along);
+    const cell = cellOf(grid, at);
+    // How far ahead that place is on the lap the rider is on; behind, below nought.
+    const ahead = profile.loop
+      ? modulo(cell - rider + steady.behind, grid.count) - steady.behind
+      : cell - rider;
+    const wrapped = wrappedCell(grid, cell);
+    const order = plantedIn(standing, steady, wrapped).lastIndexOf(at);
+    const over = treesOver(standing, steady, wrapped)[order];
+    return over !== undefined && ahead <= over.ahead && ahead >= over.behind;
+  };
+}
+
+/** How many cells `metres` reach over, a rounding error of one not counted. */
+function cellsIn(metres: number, span: number): number {
+  return Math.ceil(metres / span - 1e-6);
+}
+
+/** The unwrapped cell an odometer reading is in. */
+function cellOf({ span, shift }: SceneryGrid, metres: number): number {
+  return Math.floor((metres + shift) / span);
+}
+
+function modulo(value: number, by: number): number {
+  return ((value % by) + by) % by;
+}
+
+/**
+ * A budget over a view that reaches as far as the span asked for, or as far as
+ * a frame's own where that is longer: a view cut short at a route's end is the
+ * same view.
+ */
+function budgetOf(
+  standing: Standing,
+  fromMetres: number,
+  toMetres: number,
+  { maxItems, riderMetres, planted }: ScatterBudget,
+): SteadyBudget {
+  const { span } = standing.grid;
+  // ⚠️ **Clamped at zero**: a caller asking for no scenery gets none.
+  const most = Math.max(0, maxItems);
+  // One cell more ahead: the rider is anywhere in theirs.
+  const ahead = cellsIn(Math.max(VIEW_AHEAD_METRES, toMetres - riderMetres), span) + 1;
+  const behind = cellsIn(Math.max(VIEW_BEHIND_METRES, riderMetres - fromMetres), span);
+  const known = standing.budgets.find(
+    (each) =>
+      each.most === most &&
+      each.planted === planted &&
+      each.ahead === ahead &&
+      each.behind === behind,
+  );
+  if (known !== undefined) return known;
+  const made: SteadyBudget = {
+    most,
+    planted,
+    ahead,
+    behind,
+    rooms: new Map(),
+    shown: new Map(),
+    trees: new Map(),
+    over: new Map(),
+  };
+  standing.budgets = [made, ...standing.budgets].slice(0, BUDGETS_KEPT);
+  return made;
+}
+
+/** What `steady` ever draws of one cell. */
+function shownIn(standing: Standing, steady: SteadyBudget, wrapped: number): readonly Shown[] {
+  return kept(steady.shown, wrapped, () => {
+    const { grid } = standing;
+    const { ahead, behind, most } = steady;
+    const placed = placedIn(standing, wrapped);
+    // Room for everything a frame has places for: nothing to share out.
+    if (most >= (ahead + behind + 1) * 2 * SCATTER_BANDS_PER_SIDE && steady.planted === undefined) {
+      const over: DrawnSteps = { ahead, behind: -behind };
+      return placed.map((each) => ({ ...each, over }));
+    }
+    const last = lastAhead(standing, steady);
+    const shown: Shown[] = [];
+    for (const each of placed) {
+      const { item, rank, into } = each;
+      const over = drawnOver(
+        last,
+        PASSED_CELLS,
+        -behind,
+        (cells) =>
+          priorityOf(rank, cells * grid.span + into) <
+          roomAt(standing, steady, wrappedCell(grid, wrapped - cells)).bar,
+      );
+      if (over === undefined) continue;
+      // A tree fades in where it starts nearer than the end of the view.
+      const from = over.ahead * grid.span + into;
+      const late = over.ahead < last && from < VIEW_AHEAD_METRES;
+      const fades = late && (item.kind === 'tree-broadleaf' || item.kind === 'tree-conifer');
+      shown.push({ ...each, item: fades ? { ...item, carried: from } : item, over });
+    }
+    return shown;
+  });
+}
+
+/**
+ * How many cells ahead a place is first in view: the view's own, or on a loop
+ * shorter than it, a lap less what is still in view behind, because a frame
+ * holds each place once.
+ */
+function lastAhead({ profile, grid }: Standing, { ahead, behind }: SteadyBudget): number {
+  return profile.loop ? Math.min(ahead, grid.count - behind) : ahead;
+}
+
+/** The rank a budget is spent by: worse the further ahead of the rider, and no worse behind. */
+function priorityOf(rank: number, aheadMetres: number): number {
+  return rank * (1 + (SCATTER_NEAR_BIAS * Math.max(0, aheadMetres)) / VIEW_AHEAD_METRES);
+}
+
+/** Every cell a frame with the rider in the cell `rider` can hold, wrapped, and how far ahead it is. */
+function eachInView(
+  standing: Standing,
+  steady: SteadyBudget,
+  rider: number,
+  visit: (wrapped: number, cells: number) => void,
+): void {
+  const { profile, grid } = standing;
+  const last = lastAhead(standing, steady);
+  for (let cells = -steady.behind; cells <= last; cells += 1) {
+    const cell = rider + cells;
+    if (!profile.loop && (cell < grid.first || cell > grid.last)) continue;
+    visit(wrappedCell(grid, cell), cells);
+  }
+}
+
+/** How a budget is shared with the rider in one cell. */
+function roomAt(standing: Standing, steady: SteadyBudget, rider: number): Room {
+  return kept(steady.rooms, rider, () => {
+    let count = 0;
+    let trees = 0;
+    eachInView(standing, steady, rider, (wrapped, cells) => {
+      trees += plantedIn(standing, steady, wrapped).length;
+      for (const { rank, into } of placedIn(standing, wrapped)) {
+        if (count === PRIORITIES.length) PRIORITIES = grown(PRIORITIES);
+        PRIORITIES[count] = priorityOf(rank, cells * standing.grid.span + into);
+        count += 1;
+      }
+    });
+    const { most } = steady;
+    const reserved = Math.min(count, Math.floor(most * NATURAL_SCATTER_SHARE));
+    const natural = Math.max(most - trees, reserved);
+    return {
+      bar: count <= natural ? Number.POSITIVE_INFINITY : nthLowest(PRIORITIES, count, natural + 1),
+      trees: most - Math.min(count, natural),
+    };
+  });
+}
+
+/** The first-lap distances of the trees planted along one cell. */
+function plantedIn(standing: Standing, steady: SteadyBudget, wrapped: number): readonly number[] {
+  const { planted } = steady;
+  if (planted === undefined) return NO_TREES;
+  const { grid } = standing;
+  return kept(steady.trees, wrapped, () =>
+    planted.between(alongOf(grid, wrapped, 0), alongOf(grid, wrapped + 1, 0)),
+  );
+}
+
+const NO_TREES: readonly number[] = [];
+
+/** Over which cells ahead of the rider and behind each tree planted along one cell is drawn, if ever. */
+function treesOver(
+  standing: Standing,
+  steady: SteadyBudget,
+  wrapped: number,
+): readonly (DrawnSteps | undefined)[] {
+  return kept(steady.over, wrapped, () => {
+    const { grid } = standing;
+    const last = lastAhead(standing, steady);
+    return plantedIn(standing, steady, wrapped).map((_, order) =>
+      drawnOver(last, PASSED_CELLS, -steady.behind, (cells) => {
+        const rider = wrappedCell(grid, wrapped - cells);
+        let nearer = order;
+        eachInView(standing, steady, rider, (other, at) => {
+          if (at < cells) nearer += plantedIn(standing, steady, other).length;
+        });
+        return nearer < roomAt(standing, steady, rider).trees;
+      }),
+    );
+  });
+}
+
+/** {@link roomAt}'s scratch, grown and never shrunk. */
+let PRIORITIES = new Float64Array(512);
+
+function grown(values: Float64Array): Float64Array<ArrayBuffer> {
+  const larger = new Float64Array(values.length * 2);
+  larger.set(values);
+  return larger;
 }
 
 /** Fold one integer into a running hash. @see mixInto */

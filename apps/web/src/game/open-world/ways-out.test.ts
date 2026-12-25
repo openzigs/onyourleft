@@ -1006,10 +1006,10 @@ describe('the scenery along a way out — #3051', () => {
     expect(corridorOrigin(view.profile)).not.toBe(corridorOrigin(view.profile));
     const first = placed();
     const second = placed();
-    // The road's own are placed each frame; a way's are the items kept for it.
+    // A way's are the items kept for it, and since #4833 the road's own are too.
     const again = second.filter((item) => first.includes(item));
     expect(again.length).toBeGreaterThan(100);
-    expect(again.length).toBeLessThan(second.length);
+    expect(again.length).toBe(second.length);
     for (const way of ways) {
       expect(
         structuresOnWay(way, corridorOrigin(view.profile), seed, NO_LAND_CLASS, undefined, {

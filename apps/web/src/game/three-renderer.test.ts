@@ -1071,8 +1071,11 @@ describe('the cull against what `scene.ts` actually hands it', () => {
     // 0.4390 when this was measured for #348; 0.5514 for #351, 0.5514 again
     // for #353, 0.5243 for #355 and **0.5568** for #424 — a nearer camera and
     // a wider lens put a little more of a hairpin's fold inside the cone.
+    // **0.6158** since #4833, whose budget keeps nearest what is ahead of the
+    // rider and lets what is behind go first: less of a frame is behind the
+    // cone, so the cull has less to drop and drops nothing it did not.
     expect(lowest).toBeGreaterThan(0.5);
-    expect(lowest).toBeLessThan(0.6);
+    expect(lowest).toBeLessThan(0.65);
     // The dropped half is the point: none of it was visible.
     expect(onScreenAndClear).toBeGreaterThan(1000);
     expect(onScreenButCulled).toBe(0);

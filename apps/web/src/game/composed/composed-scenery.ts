@@ -23,7 +23,10 @@
  * as a frame reaches, what stands behind them no further than it shows. Each
  * plant's own distance is spread about its row's ({@link SEEN_SPREAD}), so a
  * row comes into view a plant at a time and not as a line. The scatter budget
- * of the rung then cuts, nearest first (`scene.ts` §`nearestWithin`).
+ * of the rung then cuts, nearest first, and by what the rider has still to
+ * pass as well as by what is in view (`steady-budget.ts`): a plant comes in
+ * once, from the place where there is room for it for good, and fades in there
+ * (#4833, {@link WithinBudget}).
  *
  * ## Cost
  *
@@ -60,12 +63,14 @@ import {
 } from '../scenery-plan';
 import { mixInto, uniformFrom } from '../seeded';
 import type { FurnitureItem } from '../streets';
+import { drawnOver, nthLowest, type DrawnSteps } from '../steady-budget';
 import type { Steps } from '../steps';
 import {
   corridorOrigin,
   drawnRoadFrame,
   drawnRoadPosition,
   ROAD_WIDTH_METRES,
+  VIEW_AHEAD_METRES,
   type CorridorOrigin,
 } from '../terrain';
 import { walkedGroundMargin } from '../walked-ground';
@@ -236,9 +241,42 @@ interface Built {
   /** Every piece the map lets stand in a chunk, before neighbours are weighed. */
   readonly pieces: Map<number, readonly StoodFurniture[]>;
   readonly furniture: Map<number, readonly StoodFurniture[]>;
+  /** The plants the last budget asked for leaves. */
+  within: WithinBudget | undefined;
   step: number;
   last: ComposedInView;
 }
+
+/**
+ * What a budget leaves of a composed route's plants, at every place on it —
+ * #4833. The rider's place is read to {@link COMPOSED_STEP_METRES}. At each,
+ * the budget has room for the plants nearest the rider, and `reach` is how far
+ * off the first is that it has none for; a plant is drawn from the place on
+ * where it is nearer than that at every one the rider has still to pass before
+ * it is behind the camera.
+ */
+interface WithinBudget {
+  readonly most: number;
+  /** By place: its distance along the first lap in steps. */
+  readonly reach: Map<number, number>;
+  readonly rider: Map<number, { readonly x: number; readonly z: number }>;
+  /** By chunk. */
+  readonly plants: Map<number, readonly Drawn[]>;
+}
+
+/** A plant a budget has room for, and over which steps ahead of the rider and behind. */
+interface Drawn extends Stood {
+  readonly over: DrawnSteps;
+}
+
+/** How many steps behind the rider, and ahead, a plant can be in a frame. */
+const STEPS_BEHIND = Math.ceil(COMPOSED_BEHIND_METRES / COMPOSED_STEP_METRES) + 1;
+/** Where the camera has gone by a plant and its crown: **12 m** behind the rider. */
+const STEPS_PASSED = -Math.ceil(12 / COMPOSED_STEP_METRES);
+const STEPS_AHEAD = Math.ceil(VIEW_AHEAD_METRES / COMPOSED_STEP_METRES) + 1;
+
+/** How much further off than from its place a plant may be from a rider within a step of it, metres. */
+const STEP_SLACK_METRES = COMPOSED_STEP_METRES + 1;
 
 /** What a frame is handed: the same arrays until the rider has moved a step. */
 export interface ComposedInView {
@@ -271,6 +309,7 @@ function builtFor(composition: Composition, ground: ComposedGround): Built {
     plants: new Map(),
     pieces: new Map(),
     furniture: new Map(),
+    within: undefined,
     step: Number.NaN,
     last: NOTHING,
   };
@@ -289,7 +328,8 @@ export function* composedSteps(composition: Composition, ground: ComposedGround)
 
 /**
  * What `composition` stands about a rider at the odometer reading
- * `riderMetres`, over the span a frame draws, `[fromMetres, toMetres]`.
+ * `riderMetres`, over the span a frame draws, `[fromMetres, toMetres]`: of its
+ * plants, no more than `most`, each there from one place on until it is behind.
  */
 export function composedInView(
   composition: Composition,
@@ -297,11 +337,16 @@ export function composedInView(
   riderMetres: number,
   fromMetres: number,
   toMetres: number,
+  most: number = Number.POSITIVE_INFINITY,
 ): ComposedInView {
   const { profile } = ground;
   const entry = builtFor(composition, ground);
   const step = Math.floor(riderMetres / COMPOSED_STEP_METRES);
-  if (step === entry.step) return entry.last;
+  if (step === entry.step && entry.within?.most === most) return entry.last;
+  if (entry.within?.most !== most) {
+    entry.within = { most, reach: new Map(), rider: new Map(), plants: new Map() };
+  }
+  const { within } = entry;
   const at = step * COMPOSED_STEP_METRES;
   const plants: ScatterItem[] = [];
   const furniture: ComposedPiece[] = [];
@@ -317,10 +362,13 @@ export function composedInView(
       : wrapped;
   };
   const rider = drawnRoadPosition(profile, ground.origin, at);
+  const place = placeOf(profile, at);
   for (const chunk of chunksOver(profile, from, toMetres)) {
-    for (const { item, along, seen } of plantsOf(entry, chunk)) {
+    for (const { item, along, seen, over } of drawnOf(entry, within, chunk)) {
       // As the crow flies: across a bend, what is far along the road is near.
       if (Math.hypot(item.x - rider.x, item.z - rider.z) > seen) continue;
+      const steps = stepsFrom(profile, place, along);
+      if (steps > over.ahead || steps < over.behind) continue;
       if (ahead(along) >= -COMPOSED_BEHIND_METRES) plants.push(item);
     }
     for (const { item } of furnitureOf(entry, chunk)) {
@@ -330,6 +378,120 @@ export function composedInView(
   entry.step = step;
   entry.last = { plants, furniture };
   return entry.last;
+}
+
+/** Which step of the first lap an odometer reading is in. */
+function placeOf(profile: RouteProfile, metres: number): number {
+  return Math.floor(distanceOnRoute(profile, metres) / COMPOSED_STEP_METRES);
+}
+
+/** How many steps a lap has. The last is short. */
+function placeCount(profile: RouteProfile): number {
+  return Math.floor(profile.totalDistance / COMPOSED_STEP_METRES) + 1;
+}
+
+/** How many steps ahead of `place` a plant at `along` stands, the way round it is in view by: behind is below nought. */
+function stepsFrom(profile: RouteProfile, place: number, along: number): number {
+  const steps = placeOf(profile, along) - place;
+  if (!profile.loop) return steps;
+  const count = placeCount(profile);
+  return ((((steps + STEPS_BEHIND) % count) + count) % count) - STEPS_BEHIND;
+}
+
+/** The furthest ahead a plant is asked about: once round a loop, less what is still behind. */
+function furthestSteps(profile: RouteProfile): number {
+  return profile.loop ? Math.min(STEPS_AHEAD, placeCount(profile) - 1 - STEPS_BEHIND) : STEPS_AHEAD;
+}
+
+/** How far a plant is, as the crow flies, from a rider at `place`. */
+function fromPlace(
+  { ground }: Built,
+  budget: WithinBudget,
+  place: number,
+  item: ScatterItem,
+): number {
+  let rider = budget.rider.get(place);
+  if (rider === undefined) {
+    rider = drawnRoadPosition(ground.profile, ground.origin, place * COMPOSED_STEP_METRES);
+    budget.rider.set(place, rider);
+  }
+  return Math.hypot(item.x - rider.x, item.z - rider.z);
+}
+
+/** How far off the nearest plant is that a frame at `place` has no room for; `Infinity` where it has room for all. */
+function reachAt(entry: Built, budget: WithinBudget, place: number): number {
+  const known = budget.reach.get(place);
+  if (known !== undefined) return known;
+  const { profile } = entry.ground;
+  const at = place * COMPOSED_STEP_METRES;
+  const furthest = furthestSteps(profile);
+  let count = 0;
+  for (const chunk of chunksOver(
+    profile,
+    at - STEPS_BEHIND * COMPOSED_STEP_METRES,
+    at + (furthest + 1) * COMPOSED_STEP_METRES,
+  )) {
+    for (const { item, along, seen } of plantsOf(entry, chunk)) {
+      const steps = stepsFrom(profile, place, along);
+      if (steps < -STEPS_BEHIND || steps > furthest) continue;
+      const away = fromPlace(entry, budget, place, item);
+      if (away > seen + STEP_SLACK_METRES) continue;
+      if (count === AWAY.length) {
+        const larger = new Float64Array(AWAY.length * 2);
+        larger.set(AWAY);
+        AWAY = larger;
+      }
+      AWAY[count] = away;
+      count += 1;
+    }
+  }
+  const reach =
+    count <= budget.most ? Number.POSITIVE_INFINITY : nthLowest(AWAY, count, budget.most + 1);
+  budget.reach.set(place, reach);
+  return reach;
+}
+
+/** {@link reachAt}'s scratch, grown and never shrunk. */
+let AWAY = new Float64Array(1_024);
+
+/** What a budget ever draws of a chunk's plants. @see WithinBudget */
+function drawnOf(entry: Built, budget: WithinBudget, chunk: number): readonly Drawn[] {
+  const known = budget.plants.get(chunk);
+  if (known !== undefined) return known;
+  const { profile } = entry.ground;
+  const furthest = furthestSteps(profile);
+  const count = placeCount(profile);
+  const all: DrawnSteps = { ahead: furthest, behind: -STEPS_BEHIND };
+  const drawn: Drawn[] = [];
+  for (const plant of plantsOf(entry, chunk)) {
+    if (!Number.isFinite(budget.most)) {
+      drawn.push({ ...plant, over: all });
+      continue;
+    }
+    const own = placeOf(profile, plant.along);
+    /** How far off it is at its furthest, of the places it is drawn from. */
+    let away = 0;
+    const over = drawnOver(furthest, STEPS_PASSED, -STEPS_BEHIND, (steps) => {
+      // Off the end of a road that does not loop, there is no rider to draw for.
+      if (!profile.loop && (own - steps < 0 || own - steps >= count)) return true;
+      const place = (own - steps + count) % count;
+      const off = fromPlace(entry, budget, place, plant.item);
+      if (off > plant.seen + STEP_SLACK_METRES) return true;
+      if (!(off < reachAt(entry, budget, place))) return false;
+      away = Math.max(away, off);
+      return true;
+    });
+    if (over === undefined) continue;
+    drawn.push({
+      ...plant,
+      // Where the budget lets it in nearer than its row carries it, it fades in there.
+      item:
+        over.ahead < furthest && away < plant.seen ? { ...plant.item, carried: away } : plant.item,
+      over,
+    });
+  }
+  budget.plants.set(chunk, drawn);
+  return drawn;
 }
 
 /**

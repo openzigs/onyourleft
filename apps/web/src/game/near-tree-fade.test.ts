@@ -541,12 +541,25 @@ describe('a ride — no tree near the camera pops (#545)', () => {
       for (const { pose, scatter } of frames) {
         belt.update(scatter, pose);
         const eye = cameraRig(pose).eye;
+        // Since #4833 a natural tree the budget lets in late fades in too, far off.
+        const far = new Map(
+          scatter
+            .filter(isTree)
+            // Keyed as `treesDrawn` keys what it reads out of a mesh's 32-bit matrices.
+            .map((item) => [
+              keyOf(Math.fround(item.x), Math.fround(item.z)),
+              farTreeKeep(item, pose),
+            ]),
+        );
         for (const drawn of treesDrawn(belt).values()) {
           const distance = Math.hypot(drawn.x - eye.x, drawn.z - eye.z);
           expect(distance, `${name}: a tree drawn near the eye`).toBeGreaterThan(gone);
           // Every tree keeps exactly its keep, summed over its levels — a hand-
           // over splits [0, keep) between them and never draws past it.
-          expect(drawn.share).toBeCloseTo(nearTreeKeep(drawn.x, drawn.z, pose, 'fade'), 4);
+          const came = far.get(keyOf(drawn.x, drawn.z)) ?? Number.NaN;
+          expect(drawn.share).toBeCloseTo(nearTreeKeep(drawn.x, drawn.z, pose, 'fade') * came, 4);
+          // And none is still coming in where the near fade takes it out.
+          if (distance < whole) expect(came, `${name}: a tree still coming in by the eye`).toBe(1);
           if (distance < whole) checked += 1;
         }
       }

@@ -300,7 +300,7 @@ export interface QualitySettings {
    *
    * ⚠️ **Its own budget rather than a share of {@link scatterItems}**, because
    * the two are thinned differently: the scenery by a distance-biased rank
-   * (`scatter.ts` §`thin`), the structures by keeping every building and then
+   * (`scatter.ts` §`SteadyBudget`), the structures by keeping every building and then
    * the field boundaries nearest the rider (`settlements.ts` §`structuresAt`).
    * A shared budget would let a forest cost a village its houses.
    *

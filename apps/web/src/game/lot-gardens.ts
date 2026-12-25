@@ -84,7 +84,7 @@
  * building's ground and driveway by their own drawn reach, off every
  * structure (#1534's 9 m round every building, its neighbours' included)
  * and billboard, and inside the scatter budget with the nearest first and
- * the natural scenery's share kept (`scene.ts` §`NATURAL_SCATTER_SHARE`). So
+ * the natural scenery's share kept (`scatter.ts` §`NATURAL_SCATTER_SHARE`). So
  * the quality ladder's scatter rung thins them as it thins every tree, and
  * a frame carries no more scenery than it did: a garden takes a slot the
  * budget already had. Of the gardens' shrubs a frame carries only
