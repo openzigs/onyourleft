@@ -17,6 +17,7 @@ import {
   geographicPosition,
   metres,
   routeProfile,
+  type RoutePoint,
   type RouteProfile,
 } from '@onyourleft/domain';
 import { METRES_PER_DEGREE_LATITUDE } from '@onyourleft/map-features';
@@ -54,7 +55,13 @@ import { SETTLEMENT_MARGIN_METRES } from './settlements';
 import { STREET_TREE_ROAD_METRES, STREET_TREE_SCALE } from './street-trees';
 import { KERB_LATERAL_METRES, streetsAt } from './streets';
 import { atStartLine } from './simulation';
-import { drawnRoadFrame, type CorridorOrigin } from './terrain';
+import {
+  corridorOrigin,
+  drawnRoadFrame,
+  VIEW_AHEAD_METRES,
+  VIEW_BEHIND_METRES,
+  type CorridorOrigin,
+} from './terrain';
 import {
   GARDEN_SHRUB_SCALE,
   GARDEN_SHRUB_SEPARATION_METRES,
@@ -876,6 +883,138 @@ describe('a frame’s town trees by a way out of a fork — PR #3578’s review,
     expect(trees.length).toBeGreaterThan(10);
     for (const tree of trees) {
       expect(onRoads(ways, tree.x, tree.z, sideRoadNaturalMargin(tree) - 1e-6)).toBe(false);
+    }
+  });
+});
+
+/**
+ * A town all the way round a level loop of about `length` metres: a circle, a
+ * house every 20 m of it on both sides, all on residential land — #4859.
+ */
+function loopTown(length: number): Town {
+  const latitude = 45;
+  const perDegreeLongitude = METRES_PER_DEGREE_LATITUDE * Math.cos((latitude * Math.PI) / 180);
+  const radius = length / (2 * Math.PI);
+  const steps = Math.round(length / 5);
+  const points: RoutePoint[] = [];
+  for (let step = 0; step <= steps; step += 1) {
+    // The last point is the first one, so the loop closes on itself.
+    const angle = ((step % steps) / steps) * Math.PI * 2;
+    points.push({
+      position: geographicPosition(
+        degreesLatitude(latitude + (radius * Math.sin(angle)) / METRES_PER_DEGREE_LATITUDE),
+        degreesLongitude((radius * (Math.cos(angle) - 1)) / perDegreeLongitude),
+      ),
+      elevation: altitudeMetres(10),
+    });
+  }
+  const profile = routeProfile(points, { loop: true });
+  const origin = corridorOrigin(profile);
+  const buildings = [];
+  for (let along = 10; along < profile.totalDistance - 5; along += 20) {
+    for (const lateral of [22, -22]) {
+      buildings.push(buildingBeside(profile, origin, [rectangleBeside(along, lateral, 9, 9)], 7));
+    }
+  }
+  return pressed({
+    profile,
+    origin,
+    corridor: {
+      routeId: 'loop-town',
+      origin,
+      covered: () => true,
+      coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -1_000, maxZ: 1_000 }],
+      landUse: [
+        {
+          layer: 'landuse',
+          kind: 'residential',
+          rings: [Float32Array.of(-900, -900, 900, -900, 900, 900, -900, 900)],
+        },
+      ],
+      buildings,
+      paths: [],
+      streets: [],
+    },
+  });
+}
+
+describe('a mapped town’s trees round a loop’s start line — #4859', () => {
+  const place = (tree: ScatterItem): string => `${tree.x.toFixed(3)},${tree.z.toFixed(3)}`;
+  /** The most a garden's tree or shrub stands along the road from its house, whose stretch it is built with. */
+  const FROM_ITS_HOUSE_METRES = 20;
+
+  /** Every tree of the loop, from a span of the whole lap, with where it stands along it. */
+  function everyTree(town: Town) {
+    return placed(town, 0, town.profile.totalDistance).map((tree) => ({
+      tree,
+      place: place(tree),
+      along: beside(town, tree).along,
+    }));
+  }
+
+  /** Where along the loop each of `every` stands that is within a frame's reach of `rider` and not handed over. */
+  function missing(
+    town: Town,
+    every: ReturnType<typeof everyTree>,
+    rider: number,
+  ): readonly number[] {
+    const lap = town.profile.totalDistance;
+    const from = rider - VIEW_BEHIND_METRES;
+    const reach = VIEW_BEHIND_METRES + VIEW_AHEAD_METRES;
+    const handed = new Set(placed(town, from, from + reach).map(place));
+    return every
+      .filter(({ tree, place: at, along }) => {
+        const past = (((along - from) % lap) + lap) % lap;
+        const edge = tree.setting === 'garden' ? FROM_ITS_HOUSE_METRES : 0;
+        return past >= edge && past <= reach - edge && !handed.has(at);
+      })
+      .map(({ along }) => along);
+  }
+
+  // A last stretch of 43 m, and of all but a whole one; and loops the view
+  // goes nearly round, back into the stretch it began in, or right round.
+  for (const length of [1_043, 1_096, 520, 470, 430]) {
+    it(`hands a rider anywhere on a ${String(length)} m loop every tree within the frame’s reach`, () => {
+      const town = loopTown(length);
+      const lap = town.profile.totalDistance;
+      expect(Math.abs(lap - length)).toBeLessThan(2);
+      // Non-vacuity: the last, short stretch has trees to miss.
+      const last = Math.floor(lap / 100) * 100;
+      const every = everyTree(town);
+      expect(every.filter(({ along }) => along >= last).length).toBeGreaterThan(1);
+      for (let rider = 0; rider < 2 * lap; rider += 7) {
+        expect(missing(town, every, rider), `from ${String(rider)} m`).toEqual([]);
+      }
+    });
+  }
+
+  it('hands over the whole loop after a short ask that began and ended in the same stretch', () => {
+    const town = loopTown(470);
+    const short = placed(town, 110, 150);
+    expect(short.length).toBeGreaterThan(0);
+    const round = placed(town, 150, 110 + town.profile.totalDistance);
+    expect(round.length).toBeGreaterThan(short.length);
+    expect(round.map(place).sort()).toEqual(
+      everyTree(town)
+        .map((each) => each.place)
+        .sort(),
+    );
+  });
+
+  it('draws the last stretch’s trees in every frame of a ride up to it, through `sceneFrame`', () => {
+    const town = loopTown(1_043);
+    // Its trees, not its shrubs, which a frame draws only near the rider (#4385).
+    const lastStretch = (rider: number): readonly string[] =>
+      townFrame(town, rider, { scatterItems: 4_000 })
+        .trees.filter((tree) => tree.kind === 'tree-broadleaf' && beside(town, tree).along >= 1_000)
+        .map(place)
+        .sort();
+    // In the order they are ridden: a frame is handed the last one's list
+    // again while its first and last stretch are the same.
+    const first = lastStretch(660);
+    expect(first.length).toBeGreaterThan(1);
+    for (let rider = 665; rider <= 890; rider += 5) {
+      expect(lastStretch(rider), `from ${String(rider)} m`).toEqual(first);
     }
   });
 });
