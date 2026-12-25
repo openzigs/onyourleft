@@ -841,8 +841,10 @@ import {
   TARMAC_TONE_GLSL,
   SNOW_GRAIN_BLUR_LEVELS,
   SNOW_GRAIN_FADE_METRES,
-  SNOW_GRAIN_FRAME,
-  snowGrainBlurLevels,
+  bufferPixelRatio,
+  type FrameSize,
+  pixelAcross,
+  snowGrainLevelsFor,
   SNOWED_TEXEL_GLSL,
   SNOWED_TONE_GLSL,
   VERGE_BREAKUP_FADE_METRES,
@@ -854,6 +856,17 @@ import {
   EDGE_NOISE_SHARE,
   EDGE_WEAR_GLSL,
 } from './realistic-look';
+import {
+  groundHollows,
+  markHollows,
+  SNOW_SIGHT_PARS,
+  SNOW_SIGHT_VERTEX,
+  SNOW_PATCH_MAIN,
+  SNOW_PATCH_PARS,
+  snowIsPatchy,
+  snowEven,
+  snowLine,
+} from './snow-patches';
 import {
   boxPlacement,
   CROWN_LUMPS,
@@ -978,7 +991,6 @@ import {
   cameraRig,
   type CameraRig,
   verticalFieldOfViewDegrees,
-  verticalHalfTangent,
 } from './camera';
 import {
   CENTRE_LINE_LIFT_METRES,
@@ -1034,6 +1046,7 @@ import {
   bareSurfaceColourIn,
   groundColourIn,
   roofSnowIn,
+  SNOW,
   snowCoverIn,
   thinnedFogDensity,
   vergeSlushIn,
@@ -6442,6 +6455,8 @@ export class TerrainBelt {
   readonly #mesh: Mesh;
   #shading: QualitySettings['shading'] = 'lit';
   #photographic: MeshStandardMaterial | undefined;
+  /** #4759: how hollow each vertex is, on a frame whose snow lies in patches. @see groundHollows */
+  #hollows = new Float32Array(0);
   #vertexCapacity = 0;
   #indexCapacity = 0;
   #bands = TERRAIN_BANDS;
@@ -6579,8 +6594,13 @@ export class TerrainBelt {
    * #2700: and its mapped bare ground in that ground's own colour —
    * {@link bareGroundTints} — under `snowCover`, the ground's snow
    * (`world.ts` §`snowCoverIn`), which `#stage` passes for the frame's winter.
+   *
+   * #4759: `bare` is the ground's colour with no snow on it, on a frame whose
+   * snow lies in patches, and absent on every other. The ground's program lays
+   * the snow itself there, so the bare ground is tinted as it is under none,
+   * and is told where the hollows are (`snow-patches.ts` §`markHollows`).
    */
-  update(ground: TerrainMesh, groundColour: number, snowCover = 0): void {
+  update(ground: TerrainMesh, groundColour: number, snowCover = 0, bare?: number): void {
     // ⚠️ #469: the mesh's arrays are lent, and a later build has written over
     // them. Drawing it would draw that build's ground under this frame's road
     // — silently, and only in a caller that holds two frames, which is every
@@ -6593,7 +6613,12 @@ export class TerrainBelt {
     }
     this.#materials.lit.color.setHex(groundColour);
     this.#materials.flat.color.setHex(groundColour);
-    this.#photographic?.color.setHex(groundColour);
+    if (this.#photographic !== undefined) {
+      this.#photographic.color.setHex(groundColour);
+      // #4759: one cover a ride, so this builds a program where the others are
+      // built and never under a rider. @see snow-patches.ts §SNOW_PATCH_MAIN
+      setDefine(this.#photographic, 'SNOW_PATCHES', bare !== undefined);
+    }
     if (ground.vertices.length > this.#vertexCapacity) {
       this.#vertexCapacity = ground.vertices.length;
       for (const [name, size] of [
@@ -6615,10 +6640,22 @@ export class TerrainBelt {
       this.#uploadedIndices = undefined;
     }
     upload(this.#geometry.getAttribute('position') as BufferAttribute, ground.vertices);
-    upload(this.#geometry.getAttribute('normal') as BufferAttribute, ground.normals);
+    const normal = this.#geometry.getAttribute('normal') as BufferAttribute;
+    upload(normal, ground.normals);
+    if (bare !== undefined) {
+      const count = ground.vertices.length / 3;
+      if (this.#hollows.length < count) this.#hollows = new Float32Array(this.#vertexCapacity / 3);
+      groundHollows(ground, this.#hollows);
+      markHollows(normal.array as Float32Array, this.#hollows, count);
+    }
     const colour = this.#geometry.getAttribute('color') as BufferAttribute;
     upload(colour, ground.colours);
-    bareGroundTints(colour.array as Float32Array, ground.surfaces, groundColour, snowCover);
+    bareGroundTints(
+      colour.array as Float32Array,
+      ground.surfaces,
+      bare ?? groundColour,
+      bare === undefined ? snowCover : 0,
+    );
     upload(this.#geometry.getAttribute('fields') as BufferAttribute, ground.fields);
     if (ground.indices !== this.#uploadedIndices || !this.#leavesOutTheSame(ground.undrawn)) {
       upload(this.#geometry.getIndex() as BufferAttribute, ground.indices);
@@ -7067,6 +7104,14 @@ const ROAD_DETAIL = /* glsl */ `
 #endif
 `;
 
+/** The vertices' tint, three's own: that of mapped bare ground, which under patches of snow (#4759) is the bare part's alone. */
+const GROUND_TINT = `
+#ifdef SNOW_PATCHES
+  diffuseColor.rgb *= oylGroundTint;
+#else
+#include <color_fragment>
+#endif`;
+
 /**
  * What the ground's fragment does: the mottle, and the patchwork of fields
  * beyond the verge — some cropped and yellower, some pasture, some darker —
@@ -7147,7 +7192,9 @@ function withSurfaceDetail<
       )
       .replace(
         '#include <color_fragment>',
-        `#include <color_fragment>\n${surface === 'ground' ? GROUND_DETAIL : ROAD_DETAIL}`,
+        surface === 'ground'
+          ? `${GROUND_TINT}\n${GROUND_DETAIL}`
+          : `#include <color_fragment>\n${ROAD_DETAIL}`,
       );
   };
   material.customProgramCacheKey = () => `${earlierKey}|oyl-surface-detail-${surface}`;
@@ -7156,14 +7203,19 @@ function withSurfaceDetail<
 
 /** Switches a material's surface detail on or off, compiling it again once. */
 function setSurfaceDetail(material: Material, on: boolean): void {
+  setDefine(material, 'SURFACE_DETAIL', on);
+}
+
+/** Switches a define of a material's program on or off, compiling it again once. */
+function setDefine(material: Material, name: string, on: boolean): void {
   const defines = { ...(material.defines ?? {}) };
-  if (on === Object.hasOwn(defines, 'SURFACE_DETAIL')) {
+  if (on === Object.hasOwn(defines, name)) {
     return;
   }
   if (on) {
-    defines['SURFACE_DETAIL'] = '';
+    defines[name] = '';
   } else {
-    delete defines['SURFACE_DETAIL'];
+    delete defines[name];
   }
   material.defines = defines;
   material.needsUpdate = true;
@@ -11977,6 +12029,17 @@ const SEASON = {
   oylVergeSlush: { value: 0 },
   /** #4710: how much of the ground snow covers (`world.ts` §`snowCoverIn`). */
   oylGroundSnow: { value: 0 },
+  /**
+   * #4759: one over that; the score snow lies under
+   * (`snow-patches.ts` §`snowLine`), and the two colours the patches are of:
+   * the route's ground with no snow on it, and the snow.
+   */
+  oylSnowOver: { value: 1 },
+  oylSnowLine: { value: 0 },
+  oylSnowPixel: { value: 0 },
+  oylSnowEven: { value: 0 },
+  oylBareGround: { value: new Color(UNSET_COLOUR) },
+  oylSnowGround: { value: new Color(SNOW) },
   /**
    * #4728: how many mip levels under the rung's read the ground's near sample
    * is read under full snow, for the drawing buffer and the rung of the view
@@ -21667,12 +21730,14 @@ const GROUND_BLEND_SHARES = new WeakMap<Material, Vector4>();
 const GROUND_BLEND_VERTEX_PARS = /* glsl */ `
 varying vec3 vOylGround;
 varying float vOylGroundUp;
+${SNOW_SIGHT_PARS}
 `;
 
 /** World position and the ground normal's vertical, before any map perturbs it. */
 const GROUND_BLEND_VERTEX = /* glsl */ `
 vOylGround = (modelMatrix * vec4(position, 1.0)).xyz;
 vOylGroundUp = normalize(mat3(modelMatrix) * normal).y;
+${SNOW_SIGHT_VERTEX}
 `;
 
 /**
@@ -21807,6 +21872,7 @@ function groundDerivatives(bounded: boolean, first: boolean): string {
  */
 function groundBlendShares(bounded: boolean, varied: boolean): string {
   return /* glsl */ `
+${SNOW_PATCH_MAIN}
   oylGroundWorld = diffuseColor.rgb;
   float oylFromEdge = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   float oylVerge = (1.0 - smoothstep(${glslFloat(VERGE_BLEND_METRES[0])}, ${glslFloat(VERGE_BLEND_METRES[1])}, oylFromEdge)) * groundShares.x;
@@ -21876,9 +21942,9 @@ function groundBlendMix(varied: boolean): string {
   return /* glsl */ `
 {
   float oylOther = oylVergeShare + oylRockShare;
-  vec3 oylVergeWorld = oylSlushedVerge(oylGroundWorld, oylVergeSlush);
-${varied ? '  if (oylEdgeWear > 0.0) oylVergeWorld = mix(oylVergeWorld, oylEdgeSoilColour, oylEdgeSoil(oylEdgeNoise, oylVergeSlush, oylGroundSnow, oylEdgeWear));' : ''}
-  vec3 oylSurfaces = vColor.rgb
+  vec3 oylVergeWorld = oylSlushedVerge(oylGroundWorld, oylVergeSlush * oylSnowShare);
+${varied ? '  if (oylEdgeWear > 0.0) oylVergeWorld = mix(oylVergeWorld, oylEdgeSoilColour, oylEdgeSoil(oylEdgeNoise, oylVergeSlush * oylSnowShare, oylSnowHere, oylEdgeWear));' : ''}
+  vec3 oylSurfaces = oylGroundTint
     * (oylVergeWorld * oylVergeTexel * oylVergeShare
       + oylGroundWorld * (oylRockTexel * (oylRockShare - oylCragShare)
         + oylCragTexel * oylCragShare));
@@ -21907,7 +21973,7 @@ const GROUND_VARIATION = /* glsl */ `
     // #4710: under snow the snow's tone, by the same noise. The grass's own
     // line is the one it was, in a branch on a uniform.
     if (oylGroundSnow > 0.0) {
-      diffuseColor.rgb *= oylSnowedTone(oylGrassTone(mix(0.5, oylMacro, oylToneNear)), mix(0.5, oylMacro, oylToneNear), oylGroundSnow);
+      diffuseColor.rgb *= oylSnowedTone(oylGrassTone(mix(0.5, oylMacro, oylToneNear)), mix(0.5, oylMacro, oylToneNear), oylSnowLit);
     } else {
     diffuseColor.rgb *= oylGrassTone(mix(0.5, oylMacro, oylToneNear));
     }
@@ -21915,7 +21981,7 @@ const GROUND_VARIATION = /* glsl */ `
   float oylFromRoad = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   if (oylFromRoad < ${glslFloat(WORN_VERGE_METRES[1])}) {
     float oylBreakup = mix(0.5, oylNoise(vOylGround.xz * 0.9), 1.0 - smoothstep(${glslFloat(VERGE_BREAKUP_FADE_METRES[0])}, ${glslFloat(VERGE_BREAKUP_FADE_METRES[1])}, vViewPosition.z));
-    diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush));
+    diffuseColor.rgb = oylWornGround(diffuseColor.rgb, oylWornVerge(oylFromRoad, oylBreakup, oylVergeSlush * oylSnowShare));
   }
 }
 `;
@@ -22146,10 +22212,10 @@ export const PARK_GROUND_MIX = ((): string => {
     * step(0.0, oylLookUv.y) * step(oylLookUv.y, 1.0);
   if (oylParkWindow.w * oylInWindow > 0.0) {
     vec4 oylLook = textureLod(oylParkLooks, oylLookUv, 0.0);
-    float oylOpen = max(0.0, 1.0 - oylVergeShare - oylRockShare) * (1.0 - oylParkSnow);
+    float oylOpen = max(0.0, 1.0 - oylVergeShare - oylRockShare) * (1.0 - oylParkSnow * oylSnowShare);
     float oylGolf = oylLook.r * oylOpen;
     float oylCemetery = oylLook.g * oylOpen;
-    vec3 oylSmooth = oylGroundWorld * vColor.rgb;
+    vec3 oylSmooth = oylGroundWorld * oylGroundTint;
     if (oylGolf > 0.0) {
       float oylPass = abs(fract(oylStripeAt) * 2.0 - 1.0);
       float oylStripe = smoothstep(0.5 - oylStripeAa, 0.5 + oylStripeAa, oylPass);
@@ -23617,6 +23683,7 @@ export class GroundCoverBelt {
   #autumn = Number.NaN;
   #winter = Number.NaN;
   #snow = Number.NaN;
+  #patchy = false;
   #ground = Number.NaN;
   #stats: GroundCoverStats = NO_GROUND_COVER;
 
@@ -23667,7 +23734,8 @@ export class GroundCoverBelt {
    * Draws `view`'s pieces on `ground`, in the season the view was told, under
    * `snow` of snow cover and tinted to the ground's own colour (`colour`, as
    * `TerrainBelt.update` is handed it); `undefined` hides the belt, which
-   * then costs no call.
+   * then costs no call. #4759: with `patchy`, each piece is under the snow
+   * that lies where IT stands, and `colour` is the ground's with none.
    */
   update(
     view: GroundCoverInView | undefined,
@@ -23675,6 +23743,7 @@ export class GroundCoverBelt {
     season: Season,
     snow: number,
     colour: number,
+    patchy = false,
   ): void {
     // The road's worn edge goes with the cover, the ground's own and switched
     // as it is: on a frame handed cover (a village's empty list too, so the
@@ -23693,15 +23762,17 @@ export class GroundCoverBelt {
       autumn !== this.#autumn ||
       winter !== this.#winter ||
       snow !== this.#snow ||
+      patchy !== this.#patchy ||
       colour !== this.#ground
     ) {
       this.#list = view.list;
       this.#autumn = autumn;
       this.#winter = winter;
       this.#snow = snow;
+      this.#patchy = patchy;
       this.#ground = colour;
       const tint = COVER_GROUND_SCRATCH.setHex(colour);
-      writeCover(view.list, season.nature, snow, [tint.r, tint.g, tint.b], this.#cards);
+      writeCover(view.list, season.nature, snow, [tint.r, tint.g, tint.b], this.#cards, patchy);
       this.#place.needsUpdate = true;
       this.#shape.needsUpdate = true;
       if (this.#mesh.instanceColor !== null) this.#mesh.instanceColor.needsUpdate = true;
@@ -23828,7 +23899,8 @@ export function photographicGroundMaterial(
     shader.uniforms['oylSnowGrainLevels'] = SEASON.oylSnowGrainLevels;
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
-      `#include <common>\nuniform float oylGroundSnow;\nuniform float oylSnowGrainLevels;\n${SNOWED_TEXEL_GLSL}`,
+      // #4759: and what of it lies at this fragment, the same unless it lies in patches.
+      `#include <common>\nuniform float oylGroundSnow;\nuniform float oylSnowGrainLevels;\n${SNOW_PATCH_PARS}\n${SNOWED_TEXEL_GLSL}`,
     );
     if (blended) {
       shader.uniforms['vergeMap'] = { value: blend.verge?.colour };
@@ -23841,6 +23913,13 @@ export function photographicGroundMaterial(
       shader.uniforms['groundShares'] = { value: shares };
       // #1692: the season's, shared by every ground, written by the view that draws.
       shader.uniforms['oylVergeSlush'] = SEASON.oylVergeSlush;
+      // #4759: and where part of it lies.
+      shader.uniforms['oylSnowOver'] = SEASON.oylSnowOver;
+      shader.uniforms['oylSnowLine'] = SEASON.oylSnowLine;
+      shader.uniforms['oylSnowPixel'] = SEASON.oylSnowPixel;
+      shader.uniforms['oylSnowEven'] = SEASON.oylSnowEven;
+      shader.uniforms['oylBareGround'] = SEASON.oylBareGround;
+      shader.uniforms['oylSnowGround'] = SEASON.oylSnowGround;
       // #4642: and whether the road's edge is worn, the frame's.
       shader.uniforms['oylEdgeWear'] = SEASON.oylEdgeWear;
       // #2685: the golf courses' and cemeteries' ground, none with no paint.
@@ -23881,7 +23960,7 @@ ${blended ? groundBlendShares(bounded, varied) : ''}
   // read (@see withTextureLodBias, which this material is always given),
   // moved by the snow: with no snow the bias is the rung's, to the bit. How
   // many levels is the view's to say, for its drawing buffer and its rung.
-  vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylGroundSnow).rgb;
+  vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylSnowHere).rgb;
   vec3 oylTexel = oylNear;
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
   // #4710: under snow the photograph's grain, whose one patch showed as a
@@ -23891,7 +23970,7 @@ ${blended ? groundBlendShares(bounded, varied) : ''}
   // so its z is the depth in front of the camera as it stands.
   if (oylGroundSnow > 0.0) {
     float oylSnowFaded = smoothstep(${glslFloat(SNOW_GRAIN_FADE_METRES[0])}, ${glslFloat(SNOW_GRAIN_FADE_METRES[1])}, vViewPosition.z);
-    oylTexel = oylSnowedTexel(oylTexel, oylNear, oylMean, oylSnowFaded, oylGroundSnow);
+    oylTexel = oylSnowedTexel(oylTexel, oylNear, oylMean, oylSnowFaded, oylSnowLit);
   }
   diffuseColor.rgb *= oylTexel / oylMean;
 }
@@ -36348,9 +36427,8 @@ class ThreeGameView implements GameView {
     snow: { bareColour: UNSET_COLOUR, aboveSnowMetres: 0, winterLoweringMetres: 0 },
   };
   #widthCssPixels = 1;
-  /** #4728: the drawing buffer's height and the lens's half tangent, as {@link #applySize} left them. */
-  #bufferPixelsTall: number = SNOW_GRAIN_FRAME.pixelsTall;
-  #halfTangent = SNOW_GRAIN_FRAME.halfTangent;
+  /** #4728: the frame the drawing buffer was last sized for, as {@link #applySize} left it. */
+  #frameSize: FrameSize = { widthCssPixels: 1, heightCssPixels: 1, devicePixelRatio: 1 };
   #heightCssPixels = 1;
   /** Whether {@link destroy} has run, so a {@link prepare} still in flight draws nothing after it. */
   #destroyed = false;
@@ -36498,11 +36576,7 @@ class ThreeGameView implements GameView {
     // #4728: and the snow's own levels under that, for this view's drawing
     // buffer, lens and rung, so that the near snow looks the same on a display
     // of any pixel ratio and on every rung. Written here for the same reason.
-    SEASON.oylSnowGrainLevels.value = snowGrainBlurLevels(
-      this.#bufferPixelsTall,
-      this.#halfTangent,
-      this.#quality.textureLodBias,
-    );
+    SEASON.oylSnowGrainLevels.value = snowGrainLevelsFor(this.#frameSize, this.#quality);
     // #3408: the lamps' lanterns and the bicycles' rear lights, lit at dusk,
     // in either world, so every frame writes them — nought unless it is dusk.
     applyDuskGlows(this.#weather);
@@ -36556,8 +36630,21 @@ class ThreeGameView implements GameView {
     const snowCover = snowCoverIn(frame.world, winter);
     // #4710: and the ground's photograph under that snow. @see snowedTexel
     SEASON.oylGroundSnow.value = snowCover;
+    // #4759: which lies in patches where it is part of the ground, in the
+    // realistic world, whose ground's program lays them. @see snow-patches.ts
+    const bare =
+      this.#drawing === 'realistic' && this.#surfaces.groundBlend && snowIsPatchy(snowCover)
+        ? frame.world.snow.bareColour
+        : undefined;
+    if (bare !== undefined) {
+      SEASON.oylSnowOver.value = 1 / snowCover;
+      SEASON.oylSnowLine.value = snowLine(snowCover);
+      SEASON.oylSnowEven.value = snowEven(snowCover);
+      SEASON.oylSnowPixel.value = pixelAcross(this.#frameSize, this.#quality.renderScale);
+      SEASON.oylBareGround.value.setHex(bare);
+    }
     // #2700: the bare ground under the same snow as the rest of it.
-    this.#terrain.update(frame.terrain.mesh, ground, snowCover);
+    this.#terrain.update(frame.terrain.mesh, ground, snowCover, bare);
     // #2699: and the overpasses' embankments, in the ground's own material.
     this.#terrain.updateEmbankments(frame.terrain.embankments);
     // #2685: the golf courses' and cemeteries' ground and what stands on it —
@@ -36588,7 +36675,13 @@ class ThreeGameView implements GameView {
       this.#drawing === 'realistic' && this.#quality.scenery.groundCover
         ? frame.groundCover
         : undefined;
-    this.#updateGroundCover(cover, frame.terrain.mesh, snowCover, ground);
+    this.#updateGroundCover(
+      cover,
+      frame.terrain.mesh,
+      snowCover,
+      bare ?? ground,
+      bare !== undefined,
+    );
     // #4365: and the traffic lights at the mapped signals, on a rung that
     // draws them — scenery, the realistic world's alone.
     this.#updateSignalPosts(
@@ -36840,7 +36933,8 @@ class ThreeGameView implements GameView {
   /**
    * The ground cover about the rider — #4642: the belt handed this frame's
    * ground, the season this view was last told ({@link setSeason}), the snow
-   * on the ground and the ground's colour; hidden on every frame with none.
+   * on the ground, whether that lies in patches and the ground's colour
+   * (under them, where it does); hidden on every frame with none.
    *
    * ⚠️ **When it is built is {@link groundCoverBeltFor}'s to say**: on the
    * first realistic frame, whatever the rung.
@@ -36850,13 +36944,14 @@ class ThreeGameView implements GameView {
     ground: TerrainMesh,
     snow: number,
     colour: number,
+    patchy: boolean,
   ): void {
     this.#groundCover ??= groundCoverBeltFor(
       this.#scene,
       realisticWorld?.cover,
       this.#drawing === 'realistic',
     );
-    this.#groundCover?.update(view, ground, this.#season, snow, colour);
+    this.#groundCover?.update(view, ground, this.#season, snow, colour, patchy);
   }
 
   /**
@@ -38338,13 +38433,15 @@ class ThreeGameView implements GameView {
       return;
     }
     const devicePixels = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
-    this.#renderer.setPixelRatio(Math.max(0.1, devicePixels * this.#quality.renderScale));
+    this.#renderer.setPixelRatio(bufferPixelRatio(devicePixels, this.#quality.renderScale));
     this.#renderer.setSize(this.#widthCssPixels, this.#heightCssPixels, false);
-    // #4728: what the snow's grain is read by. The canvas's height is the
-    // drawing buffer's, which `setSize` has just written.
-    this.#bufferPixelsTall = Math.max(1, this.#renderer.domElement.height);
+    // #4728: what the snow's grain is read by. @see snowGrainLevelsFor
+    this.#frameSize = {
+      widthCssPixels: this.#widthCssPixels,
+      heightCssPixels: this.#heightCssPixels,
+      devicePixelRatio: devicePixels,
+    };
     const aspect = this.#widthCssPixels / this.#heightCssPixels;
-    this.#halfTangent = verticalHalfTangent(aspect);
     this.#camera.aspect = aspect;
     // ⚠️ #423 made the lens a function of the frame. The world was a 16 : 9
     // letterbox, so one vertical angle served every rider; it fills the

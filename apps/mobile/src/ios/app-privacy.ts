@@ -37,7 +37,7 @@
  * keeps for 7 days, which Apple counts by how the developer USES it) and
  * Health (whether a hosted model the rider chose is a *third-party partner*,
  * research §8 item 13). The owner ruled to declare the uncertain rows rather
- * than under-declare. Nothing is entered in App Store Connect yet (#1780).
+ * than under-declare. The label was entered with 0.9.0 (`RELEASE.md` §13).
  * ⚠️ **Except Email Address since #3754**: the recovery address of #3742
  * moved it to collected, and it waits for the owner's filing as `to confirm`.
  *

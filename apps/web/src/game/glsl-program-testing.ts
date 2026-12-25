@@ -22,7 +22,7 @@
  * unary `-` and `!`, `.xyzw` and `.rgba` swizzles, `a[i]`, and calls — the
  * program's own, the constructors `vec2` `vec3` `vec4` `float` `int` and `TYPE[N]`,
  * and `abs min max clamp floor ceil fract sin cos mod mix step smoothstep
- * sign dot length distance sqrt pow`. Anything else (`out` parameters, loops,
+ * sign dot length distance normalize sqrt pow`. Anything else (`out` parameters, loops,
  * structs, `uniform`) is a thrown error rather than a guess. Evaluated in
  * double precision, where the GPU uses single, so a comparison with the twin
  * is exact only where the twin is double too.
@@ -124,6 +124,7 @@ const BUILT_INS: Readonly<Record<string, (...args: Value[]) => Value>> = {
   },
   length: (a) => Math.hypot(...componentsOf(a)),
   distance: (a, b) => Math.hypot(...componentsOf(lift((x, y) => x - y, [a, b]))),
+  normalize: (a) => lift((x, l) => x / l, [a, Math.hypot(...componentsOf(a))]),
   int: (x) => lift(Math.trunc, [x]),
   float: (x) => x,
 };

@@ -479,8 +479,8 @@ const VEGETATION_TROPICAL = 0x3f6b2e;
 const VEGETATION_POLAR = 0x5a6347;
 /** The ground at the tree line. */
 const ROCK = 0x7a7468;
-/** The ground a kilometre above it. */
-const SNOW = 0xe8edf2;
+/** The ground a kilometre above it, and under any complete cover of snow. */
+export const SNOW = 0xe8edf2;
 
 /** Sea-level standard temperature in degrees Celsius: 15, from ISO 2533. */
 const SEA_LEVEL_STANDARD_TEMPERATURE_CELSIUS = SEA_LEVEL_STANDARD_TEMPERATURE_KELVIN - 273.15;

@@ -108,6 +108,7 @@ import type { LinearColour } from './realistic-light';
 import type { Nature } from './season';
 import { sceneryAnchor } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
+import { snowLyingAt } from './snow-patches';
 import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 
 /* ============================================================================
@@ -1520,11 +1521,17 @@ export function weedShare(nature: Nature, snow: number): number {
  * under snow. A function of the piece's own roll, so a piece that is drawn in
  * one frame of a ride is drawn in every frame of it, and always one of
  * {@link coverTilesOf} the piece.
+ *
+ * `snow` is what lies where the piece stands, and `route` the cover of the
+ * route's ground, the same number unless it lies in patches (#4759). The
+ * flowers go by the route's: a field half white is out of season, and none is
+ * in flower on the bare half of it either.
  */
 export function coverShown(
   piece: Pick<CoverPiece, 'family' | 'form' | 'roll'>,
   nature: Nature,
   snow: number,
+  route: number = snow,
 ): CoverTile | undefined {
   const { family, form, roll } = piece;
   // Two more numbers from the same roll, so which pieces the snow hides is
@@ -1532,7 +1539,7 @@ export function coverShown(
   const second = (roll * 7.31) % 1;
   const third = (roll * 13.7) % 1;
   if (family === 'flower') {
-    if (!(second < flowerShare(nature, snow))) return undefined;
+    if (!(second < flowerShare(nature, Math.max(snow, route)))) return undefined;
     return roll < 0.45 ? 'flowers-white' : roll < 0.8 ? 'flowers-yellow' : 'flowers-violet';
   }
   if (family === 'leaf') {
@@ -1638,6 +1645,12 @@ export function coverCards(): CoverCards {
  * `list`'s pieces as this season draws them, written into `into`: a card for
  * each piece {@link coverShown} keeps, in the list's order, and never more
  * than {@link GROUND_COVER_MAX}. A piece the season hides takes no card.
+ *
+ * #4759: with `patchy`, `snow` covers part of the ground in patches, and each
+ * piece is under what lies where it stands (`snow-patches.ts` §`snowLyingAt`,
+ * the ground's own arithmetic): the grass and the stones stand in the bare
+ * places and are buried in the white ones. `ground` is then the colour of the
+ * ground with no snow on it.
  */
 export function writeCover(
   list: CoverList,
@@ -1645,13 +1658,14 @@ export function writeCover(
   snow: number,
   ground: LinearColour,
   into: CoverCards,
+  patchy = false,
 ): void {
   // A piece's own distance, so in the profile's as every `along` is: a chunk's index is the ride's.
   into.base = list.pieces[0]?.along ?? 0;
   into.pieces.length = 0;
-  const dry = dryShare(nature, snow);
   for (const piece of list.pieces) {
-    const tile = coverShown(piece, nature, snow);
+    const here = patchy ? snowLyingAt(piece.x, piece.z, snow) : snow;
+    const tile = coverShown(piece, nature, here, snow);
     if (tile === undefined) continue;
     const at = into.pieces.length;
     if (at >= GROUND_COVER_MAX) break;
@@ -1665,7 +1679,7 @@ export function writeCover(
     into.shape[at * 4 + 1] = piece.height > 0 ? piece.height : -piece.depth;
     into.shape[at * 4 + 2] = piece.yaw;
     into.shape[at * 4 + 3] = coverTileAndLean(COVER_TILES.indexOf(tile), piece.lean);
-    const tint = coverTint(tile, piece.roll, ground, dry);
+    const tint = coverTint(tile, piece.roll, ground, dryShare(nature, here));
     into.tint[at * 3] = tint[0];
     into.tint[at * 3 + 1] = tint[1];
     into.tint[at * 3 + 2] = tint[2];

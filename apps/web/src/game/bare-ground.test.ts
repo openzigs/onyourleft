@@ -32,13 +32,13 @@ import {
   type BareSurface,
   type LandClassMask,
 } from './land-class';
-import { northRoute, outAndBackRoute } from './route-fixtures-testing';
+import { northRoute, outAndBackRoute, rollingRoute } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { landUseCorridor } from './testing/land-use-fixtures';
 import { corridorOrigin } from './terrain';
 import { TerrainBelt } from './three-renderer';
-import { BARE_SURFACE_COLOURS, bareSurfaceColourIn, worldStyle } from './world';
+import { BARE_SURFACE_COLOURS, bareSurfaceColourIn, groundColourIn, worldStyle } from './world';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** A level 6 km road due north: local `z` is distance along, `x` is across. */
@@ -115,6 +115,7 @@ function drawn(
   snowCover = 0,
   groundColour = worldStyle(ROUTE).groundColour,
   frame = frameAt(land),
+  bare?: number,
 ): {
   readonly vertices: readonly {
     readonly x: number;
@@ -124,12 +125,15 @@ function drawn(
     readonly surface: readonly [number, number, number];
     readonly uploaded: readonly [number, number, number];
     readonly built: readonly [number, number, number];
+    /** The uploaded normal's length. */
+    readonly length: number;
   }[];
   readonly ground: readonly [number, number, number];
 } {
   const mesh = frame.terrain.mesh;
   const belt = new TerrainBelt();
-  belt.update(mesh, groundColour, snowCover);
+  belt.update(mesh, groundColour, snowCover, bare);
+  const normal = belt.mesh.geometry.getAttribute('normal').array as Float32Array;
   const colour = belt.mesh.geometry.getAttribute('color').array as Float32Array;
   const ground = linear(groundColour);
   const vertices = [];
@@ -153,6 +157,7 @@ function drawn(
       ) as unknown as readonly [number, number, number],
       uploaded,
       built,
+      length: Math.hypot(...normal.subarray(at * 3, at * 3 + 3)),
     });
   }
   return { vertices, ground };
@@ -288,6 +293,57 @@ describe('#2700 a beach drawn as sand, through the renderer’s own ground', () 
     expect(halfBeach.length).toBeGreaterThan(100);
     for (const v of halfBeach)
       expectColour(v.surface, linear(half), `half-snowy beach at ${String(v.x)}`);
+  });
+
+  it('tints the beach as under no snow where the ground’s program lays the snow itself, in patches — #4759', () => {
+    const bareColour = worldStyle(ROUTE).snow.bareColour;
+    const snowed = groundColourIn(worldStyle(ROUTE), 0.5);
+    const patchy = drawn(land, 0.5, snowed, frameAt(land), bareColour);
+    const summer = drawn(land, 0, bareColour);
+    expect(patchy.vertices.length).toBe(summer.vertices.length);
+    patchy.vertices.forEach((each, at) =>
+      expect(each.uploaded).toEqual(summer.vertices[at]?.uploaded),
+    );
+    // Not the tint of half a cover, which is what it is handed beside it.
+    const half = drawn(land, 0.5, snowed);
+    expect(
+      half.vertices.some((each, at) => each.uploaded[2] !== patchy.vertices[at]?.uploaded[2]),
+    ).toBe(true);
+  });
+
+  it('hands the program its hollows only where snow lies in patches, and one switch of it with them — #4759', () => {
+    const hills = rollingRoute();
+    const lengths = (bare: number | undefined): number[] =>
+      drawn(NO_LAND_CLASS, 0.5, 0x778866, frameAt(NO_LAND_CLASS, hills, 900), bare).vertices.map(
+        (each) => each.length,
+      );
+    for (const each of lengths(undefined)) expect(each).toBeCloseTo(1, 5);
+    const marked = lengths(0x557744);
+    expect(Math.max(...marked)).toBeGreaterThan(1.2);
+    expect(Math.min(...marked)).toBeLessThan(0.8);
+    expect(Math.min(...marked)).toBeGreaterThan(0.59);
+
+    const belt = new TerrainBelt();
+    const material = new TerrainBelt().mesh.material as unknown as {
+      defines?: Record<string, string>;
+      version: number;
+    };
+    belt.setPhotographic(material as unknown as Parameters<TerrainBelt['setPhotographic']>[0]);
+    const mesh = frameAt(land).terrain.mesh;
+    const compiled: [boolean, number][] = [];
+    for (const bare of [undefined, 0x557744, 0x557744, undefined, undefined]) {
+      belt.update(mesh, 0x557744, 0.5, bare);
+      compiled.push([Object.hasOwn(material.defines ?? {}, 'SNOW_PATCHES'), material.version]);
+    }
+    // One program built as the patches come and one as they go; none on a frame like the last.
+    const from = compiled[0]?.[1] ?? Number.NaN;
+    expect(compiled).toEqual([
+      [false, from],
+      [true, from + 1],
+      [true, from + 1],
+      [false, from + 2],
+      [false, from + 2],
+    ]);
   });
 
   it('draws the ground round a turning point on a beach as sand too', () => {

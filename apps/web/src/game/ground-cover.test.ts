@@ -114,6 +114,7 @@ import { REALISTIC_GROUND_COVER_BYTES } from './realistic-budget';
 import { distanceToDrawnRoad } from './road-grid';
 import { circuitRoute, hairpinRoute, northRoute } from './route-fixtures-testing';
 import type { Nature } from './season';
+import { snowLyingAt } from './snow-patches';
 import { corridorOrigin, drawnRoadFrame, ROAD_WIDTH_METRES } from './terrain';
 
 const SUMMER: Nature = { autumn: 0, winter: 0 };
@@ -1077,6 +1078,13 @@ describe('what the season shows — #4642', () => {
     expect(dusted).toBeLessThan(0.6);
   });
 
+  it('puts no flower in a bare patch: the season is the route’s, not the patch’s — #4759', () => {
+    const flower = { family: 'flower', form: 'meadow', roll: 0.1 } as const;
+    expect(coverShown(flower, SUMMER, 0)).toBe('flowers-white');
+    expect(coverShown(flower, SUMMER, 0, 0.5)).toBeUndefined();
+    expect(coverShown(flower, SUMMER, 1, 0)).toBeUndefined();
+  });
+
   it('shows a piece the same way on every frame, and always in a tile of its own family and form', () => {
     for (const roll of [0.03, 0.4, 0.77]) {
       for (const family of COVER_FAMILIES) {
@@ -1234,6 +1242,38 @@ describe('a frame’s cards — #4642', () => {
     writeCover(list(pieces, 100), SUMMER, 0, [0.1, 0.2, 0.05], cards);
     expect(cards.pieces).toEqual([pieces[0], pieces[1], pieces[3], pieces[4]]);
     expect(coverTileAndLeanOf(cards.shape[4 + 3] as number).lean).toBeCloseTo(-0.3, 5);
+  });
+
+  it('stands in the bare places and is buried in the white ones, where the snow lies in patches — #4759', () => {
+    // Stones and tufts on a square 200 m across, at half cover.
+    const cover = 0.5;
+    const pieces: CoverPiece[] = [];
+    for (let x = -100; x < 100; x += 5) {
+      for (let z = 300; z < 500; z += 5) {
+        const family = (x + z) % 2 === 0 ? 'stone' : ('grass' as const);
+        pieces.push(piece({ family, form: 'meadow', roll: (pieces.length * 0.381) % 1, x, z }));
+      }
+    }
+    pieces.push(piece({ family: 'flower', form: 'meadow', roll: 0.1, x: 0, z: 0 }));
+    const placed = pieces.slice(0, GROUND_COVER_MAX);
+    const cards = coverCards();
+    writeCover(list(placed, 100), SUMMER, cover, [0.1, 0.2, 0.05], cards, true);
+    const drawn = new Set(cards.pieces);
+    const bare = placed.filter((each) => snowLyingAt(each.x, each.z, cover) === 0);
+    const white = placed.filter((each) => snowLyingAt(each.x, each.z, cover) === 1);
+    const stones = (of: readonly CoverPiece[]) => of.filter((each) => each.family === 'stone');
+    const tufts = (of: readonly CoverPiece[]) => of.filter((each) => each.family === 'grass');
+    expect(Math.min(stones(bare).length, stones(white).length)).toBeGreaterThan(50);
+    expect(stones(bare).every((each) => drawn.has(each))).toBe(true);
+    expect(tufts(bare).every((each) => drawn.has(each))).toBe(true);
+    expect(stones(white).some((each) => drawn.has(each))).toBe(false);
+    // A few stand through it, as under a whole cover.
+    const through = tufts(white).filter((each) => drawn.has(each)).length / tufts(white).length;
+    expect(through).toBeGreaterThan(0.05);
+    expect(through).toBeLessThan(0.3);
+    // Told it is even, every piece is under the same half of it: no stone anywhere.
+    writeCover(list(placed, 100), SUMMER, cover, [0.1, 0.2, 0.05], cards);
+    expect(cards.pieces.some((each) => each.family === 'stone')).toBe(false);
   });
 
   it('packs a tile and a lean into one float, and the shader takes them apart the same way', () => {

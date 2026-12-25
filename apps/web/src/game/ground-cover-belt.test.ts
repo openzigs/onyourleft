@@ -443,6 +443,16 @@ describe('the ground cover’s belt — #4642', () => {
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0.5, GROUND);
     expect([...tilesDrawn().keys()].sort()).toEqual(['tuft-dry', 'tuft-dry-seeding']);
     expect(belt.stats.pieces).toBe(belt.mesh.count);
+    // #4759: the same half of it in patches, told on the next frame and
+    // nothing else changed: what is low stands again where the ground is bare.
+    const even = belt.mesh.count;
+    belt.update(cover, frame.terrain.mesh, NO_SEASON, 0.5, GROUND, true);
+    const patches = tilesDrawn();
+    const low = [...patches].filter(([tile]) => !tile.startsWith('tuft-dry'));
+    expect(low.reduce((sum, [, count]) => sum + count, 0)).toBeGreaterThan(20);
+    expect([...patches.keys()].some((tile) => tile.startsWith('flowers'))).toBe(false);
+    expect(belt.mesh.count).toBeGreaterThan(even);
+    expect(belt.mesh.count).toBeLessThan(summerCards);
     // The ground's colour changing alone writes the tints again.
     const tints = belt.mesh.instanceColor as Floats;
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
