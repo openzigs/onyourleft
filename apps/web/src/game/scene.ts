@@ -1716,13 +1716,17 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     sideRoads,
     streets,
     // #4645: and the route's own lamps and benches, clear of what is built,
-    // and none behind a guard rail, where a bench would face its back.
+    // and none behind a guard rail, where a bench would face its back. #4876:
+    // and no bench across the road from one either, whose view would be the rail.
     ...(composed === undefined
       ? {}
       : {
           setOut: composed.furniture.filter(
             (piece) =>
               !roadside.railedAt(piece.along, piece.side) &&
+              !(
+                piece.kind === 'bench' && roadside.railedAt(piece.along, piece.side === 1 ? -1 : 1)
+              ) &&
               clearOfBuilt(piece.x, piece.z, COMPOSED_FURNITURE_METRES / 2),
           ),
         }),
@@ -3267,6 +3271,21 @@ function generatedOnly(
 }
 
 /**
+ * `structures` with no field boundary beside a stretch a built-in route's own
+ * file covers — #4876. A made-up hedge, fence or field wall divides fields, and
+ * what the file covers is a park: its own hedges are in it.
+ */
+function boundariesUncomposed(
+  input: SceneInput,
+  structures: readonly ScatterItem[],
+): readonly ScatterItem[] {
+  if (input.composition === undefined) return structures;
+  const boundary = ({ kind }: ScatterItem): boolean => BOUNDARY_KINDS.has(kind as StructureKind);
+  const left = new Set(generatedOnly(input, structures.filter(boundary)));
+  return structures.filter((item) => !boundary(item) || left.has(item));
+}
+
+/**
  * The scenery for exactly the stretch of road this frame drew.
  *
  * ⚠️ **The span comes from the corridor rather than from `VIEW_AHEAD_METRES` and
@@ -3378,16 +3397,19 @@ function scenery(
   // #3051: and those along every way out the route does not take, under the
   // one budget: the road's and the ways' together, so what a frame carries
   // does not turn on which of them the route takes.
-  const structures = withStructuresOnWays(
-    placed,
+  const structures = boundariesUncomposed(
     input,
-    seed,
-    placeOnCorridor(corridor, riderDistance),
-    last.along,
-    structureBudget - billboards.length,
-    footprints,
-    land,
-    countryside,
+    withStructuresOnWays(
+      placed,
+      input,
+      seed,
+      placeOnCorridor(corridor, riderDistance),
+      last.along,
+      structureBudget - billboards.length,
+      footprints,
+      land,
+      countryside,
+    ),
   );
   // #1565: no wall, hedge, fence, signpost or building on a side road, and no
   // tree, shrub or rock either.

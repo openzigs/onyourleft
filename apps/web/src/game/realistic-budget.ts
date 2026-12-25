@@ -1294,6 +1294,10 @@ export const MAPPED_BUILDING_MAX_CITY_FAR: number | undefined = undefined;
  * drop the town's blobs first. A list of their own removes the question.
  * Written as the sum, so lowering {@link MAPPED_BUILDING_MAX} lowers it.
  *
+ * #4876: a composed route's lamps and benches near the rider have a blob too,
+ * read last of all and only in the slots every caster above leaves
+ * (`three-renderer.ts` §`setOutCasters`), so the number is what it was.
+ *
  * ⚠️ **They are counted in the frame's triangles**:
  * `realistic-budget.test.ts` adds `REALISTIC_GROUND_BLOBS × 2` to the worst
  * frame, and holds the sum under {@link REALISTIC_FRAME_TRIANGLES}.

@@ -374,7 +374,7 @@ import {
 import gameWordmarkPngUrl from '../src/game/brand/game-wordmark.png?url';
 import { FINISH_WORD } from '../src/game/gantry-wording';
 import { PATCH_CELL_METRES, patchInCell, WHEEL_TRACK_OFFSETS_METRES } from '../src/game/road-wear';
-import { groundBlobAlpha, groundUnder } from '../src/game/ground-blob';
+import { groundBlobAlpha, groundUnder, roadClipFade } from '../src/game/ground-blob';
 import { CROWN_MIDDLE_SHARE, SHADE_PIECES } from '../src/game/shade-window';
 import {
   encodeStoredBlock,
@@ -9726,7 +9726,7 @@ export interface GroundBlobClipPoint {
   readonly pixels: number;
   /** Whether no tree covers the strip read. */
   readonly clear: boolean;
-  /** How far from the middle as a share of the rim, and the blob's alpha there. */
+  /** How far from the middle as a share of the rim, and the blob's alpha there with the plane forced. */
   readonly rim: number;
   readonly expected: number;
   /** The forced plane, the control's no-op planes, and the blobs hidden. */
@@ -9734,6 +9734,9 @@ export interface GroundBlobClipPoint {
   readonly control: readonly number[];
   readonly hidden: readonly number[];
 }
+
+/** What `ground-blob.ts` §`roadClip` writes for a plane that clips nothing. */
+const NO_CLIP_PLANE: readonly [number, number, number] = [0, 0, -1_000];
 
 const NO_CLIP_POINT: GroundBlobClipPoint = {
   metres: 0,
@@ -15423,12 +15426,23 @@ function groundBlobClip(
     kept: NO_CLIP_POINT,
     clipped: NO_CLIP_POINT,
   };
-  const mesh = (view as unknown as { readonly groundBlobMesh?: { geometry: BlobClipGeometry } })
-    .groundBlobMesh;
+  const mesh = (
+    view as unknown as {
+      readonly groundBlobMesh?: {
+        geometry: BlobClipGeometry;
+        instanceMatrix: { readonly array: ArrayLike<number> };
+      };
+    }
+  ).groundBlobMesh;
   const geometry = mesh?.geometry;
   const first = geometry?.getAttribute('blobClipFirst');
   const second = geometry?.getAttribute('blobClipSecond');
-  if (geometry === undefined || first === undefined || second === undefined) return none;
+  if (mesh === undefined || geometry === undefined) return none;
+  if (first === undefined || second === undefined) return none;
+  /** The probe's blob is the first drawn: its shorter half is what the fade is measured by (#4876). */
+  const axis = (at: number): number =>
+    Math.hypot(...Array.from({ length: 3 }, (_, k) => mesh.instanceMatrix.array[at + k] as number));
+  const half = Math.min(axis(0), axis(8));
   /** Half the width of the strip read at each point: small, so it stays one side of the line. */
   const HALF = 3;
   const heading = { x: right.z, z: -right.x };
@@ -15474,7 +15488,7 @@ function groundBlobClip(
     const forcedFirst = first.clone();
     const forcedSecond = second.clone();
     forcedFirst.array.set(plane, 0);
-    forcedSecond.array.set([0, 0, -1], 0);
+    forcedSecond.array.set(NO_CLIP_PLANE, 0);
     geometry.setAttribute('blobClipFirst', forcedFirst);
     geometry.setAttribute('blobClipSecond', forcedSecond);
     drawnUnread(view, scene, 3, size);
@@ -15485,7 +15499,7 @@ function groundBlobClip(
     return read;
   };
   const [keptForced, clippedForced] = drawWith([right.x, right.z, 0]);
-  const [keptControl, clippedControl] = drawWith([0, 0, -1]);
+  const [keptControl, clippedControl] = drawWith(NO_CLIP_PLANE);
   showGroundBlobsOf(view, false);
   drawnUnread(view, scene, 3, size);
   view.render(scene);
@@ -15506,7 +15520,15 @@ function groundBlobClip(
       pixels: at.pixels,
       clear: clearOfTrees(at, HALF),
       rim,
-      expected: groundBlobAlpha(rim),
+      expected:
+        groundBlobAlpha(rim) *
+        roadClipFade(
+          Float32Array.of(right.x, right.z, 0, ...NO_CLIP_PLANE),
+          0,
+          at.x - a.x,
+          at.z - a.z,
+          half,
+        ),
       forced: forced ?? [],
       control: control ?? [],
       hidden,

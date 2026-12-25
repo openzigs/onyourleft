@@ -39,6 +39,7 @@ import {
   type DecorationKind,
 } from './decorations';
 import { GlslProgram } from './glsl-program-testing';
+import { lampWithTurnedFoot } from './lamp-foot';
 import { LITTER_CAPACITY, LITTER_KINDS } from './litter';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { REALISTIC_ROADSIDE_MODELS } from './realistic-assets';
@@ -233,10 +234,13 @@ describe('the realistic lamp post is Poly Haven’s street lamp — #1274', () =
     }
   });
 
-  it('stands the committed lamp, its own triangles and colours, where a lamp post stands', () => {
+  it('stands the committed lamp, its own triangles and colours on a foot turned from its own rings, where a lamp post stands', () => {
     const belt = new FurnitureBelt('realistic', planks, lamp);
     const shape = belt.shapeOf('lamp-post');
+    // #4876: its foot and shaft made again (`lamp-foot.test.ts`), the rest the file's own.
+    const drawn = lampWithTurnedFoot(lamp);
     expect(trianglesOf(shape)).toBe(lamp.triangles);
+    expect(drawn.triangles).toBe(lamp.triangles);
     // Non-vacuity: Poly Haven's lamp, not the 88 the stylised post is built from.
     expect(lamp.triangles).toBeGreaterThan(200);
     const position = shape.getAttribute('position');
@@ -248,11 +252,11 @@ describe('the realistic lamp post is Poly Haven’s street lamp — #1274', () =
         [2, 'getZ'],
       ] as const) {
         expect(position[get](vertex), `${String(vertex)}.${String(axis)}`).toBeCloseTo(
-          lamp.position[vertex * 3 + axis] as number,
+          drawn.position[vertex * 3 + axis] as number,
           5,
         );
         expect(colour[get](vertex), `${String(vertex)}.${String(axis)}`).toBeCloseTo(
-          lamp.colour[vertex * 3 + axis] as number,
+          drawn.colour[vertex * 3 + axis] as number,
           5,
         );
       }
@@ -365,7 +369,8 @@ describe('the winter lights wind the realistic lamp’s shaft — #1274', () => 
    */
   function reachAt(height: number): number {
     let reach = 0;
-    const p = lamp.position;
+    // #4876: as it is drawn, on its turned shaft.
+    const p = lampWithTurnedFoot(lamp).position;
     for (let first = 0; first < p.length; first += 9) {
       for (const [a, b] of [
         [0, 3],

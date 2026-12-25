@@ -414,6 +414,8 @@ export const COVER_WOOD_SWARD = 0.6;
 export const COVER_SWARD_KEEP = 0.45;
 
 /** How much the patch's thickness adds to a sward's height: nought to **0.9** of its tile's. */
+/** How tall a sward stands where the patches are thinnest, of what it would be: **0.75**. A patch comes down as it thins (#4876). */
+const COVER_SWARD_THIN = 0.75;
 export const COVER_SWARD_RISE = 0.9;
 
 /** How much shorter the sward is at the far side of its band: **0.3**, grazed ground beyond the fence. */
@@ -686,6 +688,8 @@ export interface CoverPiece {
   readonly roll: number;
   /** For a flower, which kind its stretch of road grows, in [0, 1). @see COVER_BLOOM_STRETCH_METRES */
   readonly bloom?: number;
+  /** #4876: on a path's fringe alone, not the road's: it is drawn as near the eye as the path is ({@link coverPull}). */
+  readonly path?: boolean;
 }
 
 /** A length of road's pieces. */
@@ -1058,7 +1062,39 @@ export function coverFootAlpha(up: number, light: number): number {
   return Math.min(1, Math.max(0, (up - COVER_FOOT[0]) / span));
 }
 
-/** {@link coverRootShade}, {@link coverFootAlpha} and {@link coverFarAlpha} in GLSL. */
+/**
+ * Over what share of a SWARD's half width its grass thins out at each end,
+ * and how tall what is left stands at the very end, as a share of the card:
+ * **0.7** and **0.3** — #4876.
+ *
+ * ⚠️ **A patch of taller grass thins out; it does not stop.** A sward is a
+ * card three metres wide and its picture is as tall at the ends as in the
+ * middle, so a patch ended where its last card did, in an upright edge half a
+ * metre high beside mown grass. Lowered alone, it was a mound with a mown
+ * slope: so it is thinned as well, and by the picture's own light and dark,
+ * as its foot is ({@link COVER_FOOT}). The dark between the blades goes first
+ * and the last things standing at a patch's end are single light blades.
+ */
+export const COVER_END: readonly [number, number] = [0.7, 0.3];
+/** What a texel's light is multiplied by for {@link COVER_END}: **1.8**, so the grass's mid greens count as dark too. */
+export const COVER_END_LIGHT = 1.8;
+
+/**
+ * What a sward's alpha is multiplied by `up` of the way up it, `across` of
+ * the way from its middle (0) to either end (1, or -1), where its picture's
+ * texel is `light`.
+ *
+ * @test-facing the shader's arithmetic written again, so `ground-cover.test.ts` holds {@link COVER_SHADE_GLSL} to it; the product runs the GLSL
+ */
+export function coverEndAlpha(up: number, across: number, light: number): number {
+  const t = Math.min(1, Math.max(0, (1 - Math.abs(across)) / COVER_END[0]));
+  const dark = 1 - Math.min(1, light * COVER_END_LIGHT);
+  const tall = COVER_END[1] + (1 - COVER_END[1]) * t * (2 - t);
+  const kept = 1.5 * t - dark - Math.max(0, up - tall + 0.4 * (1 - t)) * 2;
+  return Math.min(1, Math.max(0, kept * 6));
+}
+
+/** {@link coverRootShade}, {@link coverFootAlpha}, {@link coverEndAlpha} and {@link coverFarAlpha} in GLSL. */
 export const COVER_SHADE_GLSL = `float oylCoverRootShade( float up ) {
 	return mix( ${glsl(COVER_ROOT_SHADE[0])}, ${glsl(COVER_ROOT_SHADE[1])}, smoothstep( 0.0, 0.7, up ) );
 }
@@ -1066,6 +1102,13 @@ float oylCoverFootAlpha( float up, float light ) {
 	float dark = 1.0 - min( 1.0, light * ${glsl(COVER_FOOT_LIGHT)} );
 	float span = max( 0.001, ${glsl(COVER_FOOT[1])} * dark );
 	return min( 1.0, max( 0.0, ( up - ${glsl(COVER_FOOT[0])} ) / span ) );
+}
+float oylCoverEndAlpha( float up, float across, float light ) {
+	float t = min( 1.0, max( 0.0, ( 1.0 - max( across, - across ) ) / ${glsl(COVER_END[0])} ) );
+	float dark = 1.0 - min( 1.0, light * ${glsl(COVER_END_LIGHT)} );
+	float tall = ${glsl(COVER_END[1])} + ${glsl(1 - COVER_END[1])} * t * ( 2.0 - t );
+	float kept = 1.5 * t - dark - max( 0.0, up - tall + 0.4 * ( 1.0 - t ) ) * 2.0;
+	return min( 1.0, max( 0.0, kept * 6.0 ) );
 }
 float oylCoverFarAlpha( float alpha, float level ) {
 	return min( 1.0, alpha * ( 1.0 + ${glsl(COVER_FAR_ALPHA)} * max( 0.0, level ) ) );
@@ -1113,6 +1156,38 @@ export const COVER_CELL_GLSL = `float oylCoverCell( float tile ) {
 }
 float oylCoverCells( float tile ) {
 	return 2.0 - min( 1.0, floor( tile / ${glsl(COVER_WIDE_TILES)} ) );
+}`;
+
+/**
+ * How many rows of the picture a path's surface is pulled towards the eye in
+ * depth: **2**, the `polygonOffsetFactor` `three-renderer.ts` gives its
+ * footways and pavements, whose offset is that many times the change in depth
+ * from one row to the next.
+ */
+export const COVER_PATH_ROWS = 2;
+
+/**
+ * How far a PATH's fringe is drawn towards the eye, as a share of the projection's
+ * own depth term: by what the path beside it is — #4876. `high` is how far the
+ * eye is over the plane of the ground the fringe stands on, in metres, and
+ * `focal` the camera's focal length in rows of the picture.
+ *
+ * ⚠️ **Without it a tuft at a path's near edge stood ON the path.** Rooted
+ * five centimetres outside, it is nearer the eye than the path; but the path
+ * is pulled {@link COVER_PATH_ROWS} rows nearer, half a metre of ground at
+ * 20 m, and was drawn over the tuft's foot: what was left of the tuft had a
+ * strip of path under it. The road's own fringe is not moved: the road has no
+ * such offset, and the crown of it hides the foot of what stands beyond.
+ *
+ * @test-facing the shader's arithmetic written again, so `ground-cover.test.ts` holds {@link COVER_PULL_GLSL} to it; the product runs the GLSL
+ */
+export function coverPull(high: number, focal: number): number {
+  return COVER_PATH_ROWS / (Math.max(0.2, high) * focal);
+}
+
+/** {@link coverPull} in GLSL: `float oylCoverPull( float high, float focal )`. */
+export const COVER_PULL_GLSL = `float oylCoverPull( float high, float focal ) {
+	return ${glsl(COVER_PATH_ROWS)} / ( max( 0.2, high ) * focal );
 }`;
 
 /**
@@ -1441,6 +1516,7 @@ function swardCandidate(
     tall *
     Math.min(1, 0.35 + (0.65 * width) / wide) *
     (1 + COVER_SWARD_RISE * patch) *
+    (COVER_SWARD_THIN + (1 - COVER_SWARD_THIN) * patchKeep(patch)) *
     (1 - COVER_SWARD_FAR_SHORTER * strip);
   const blooms =
     here !== 'wood' &&
@@ -1608,7 +1684,7 @@ export function coverCandidates(
       const kind = land.classAt(edge.x, edge.z);
       if (kind === 'bare' || !(uniformFrom(base, STREAM.keep) < COVER_MIX[kind].keep)) continue;
       const fringe = fringeAt(frame, along, edge.x, edge.z, edge.awayX, edge.awayZ, base);
-      if (coverChunkAt(profile, fringe.along) === index) pieces.push(fringe);
+      if (coverChunkAt(profile, fringe.along) === index) pieces.push({ ...fringe, path: true });
       continue;
     }
     const here = land.classAt(
@@ -2092,7 +2168,9 @@ export function writeCover(
     into.place[at * 4 + 3] = piece.reach;
     // What stands through snow is stalks, narrower than any sward and bent.
     const stalks = tile === 'stalks';
-    into.shape[at * 4] = stalks ? Math.min(piece.width, COVER_TILE_METRES.stalks[0]) : piece.width;
+    const wide = stalks ? Math.min(piece.width, COVER_TILE_METRES.stalks[0]) : piece.width;
+    // A path's fringe, its width negated (a card seen in the mirror): which is how the shader knows it.
+    into.shape[at * 4] = piece.path === true ? -wide : wide;
     // A lying card's other side, negated: which is how the shader knows it lies.
     into.shape[at * 4 + 1] = piece.height > 0 ? piece.height : -piece.depth;
     into.shape[at * 4 + 2] = piece.yaw;

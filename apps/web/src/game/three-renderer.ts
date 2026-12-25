@@ -506,6 +506,7 @@ import {
 import {
   blobCasters,
   blobRoadClip,
+  GROUND_BLOB_CLIP_FADE,
   GROUND_BLOB_CORE,
   GROUND_BLOB_DARKNESS,
   GROUND_BLOB_LIFT_METRES,
@@ -526,6 +527,7 @@ import {
   type HorizonRelief,
   type TerrainMesh,
 } from './landform';
+import { lampWithTurnedFoot } from './lamp-foot';
 import { loadPart } from './load-marks';
 import type { EdgeSmoothing, QualitySettings } from './quality';
 import { MOTIONS, motionPose } from './gait';
@@ -1125,8 +1127,10 @@ import {
   COVER_CARD_GLSL,
   COVER_LEAN_GLSL,
   COVER_CELL_GLSL,
+  COVER_PULL_GLSL,
   COVER_SCALE_GLSL,
   COVER_SHADE_GLSL,
+  COVER_WIDE_TILES,
   COVER_STAND_FLOATS,
   COVER_TILE_PIXELS,
   GROUND_COVER_CARD_TRIANGLES,
@@ -5610,9 +5614,9 @@ void main() {
  *   under the blob's middle, on its caster's own sheet
  *   (`ground-blob.ts` §`groundUnderBlob`), or — a middle thrown over the
  *   carriageway — in the plane of the one under the caster's foot.
- * - **Clipped at the road's edge**, per instance: two half-planes as two
- *   instance attributes, tested in the fragment exactly as
- *   `ground-blob.ts` §`keptByRoadClip` tests them.
+ * - **Faded out at the road's edge**, per instance: two half-planes as two
+ *   instance attributes, and nothing is drawn past either, as
+ *   `ground-blob.ts` §`roadClipFade` has it.
  *
  * ⚠️ **Nothing here names any shadow state**: no caster, no receiver, no map.
  * `three-seam.test.ts` counts those, and this adds none.
@@ -5802,22 +5806,24 @@ function groundBlobGeometry(): BufferGeometry {
 
 /**
  * What {@link withGroundBlobShading} adds to the vertex shader: the quad's own
- * coordinates, and where the fragment is from the blob's middle in the
- * horizontal plane — the frame `ground-blob.ts` §`roadClip` states its planes
- * in. The mesh itself stands at the origin, so the instance matrix alone
- * places it.
+ * coordinates, and how far inside each of its road planes the fragment is, in
+ * fades (`ground-blob.ts` §`roadClip`, §`clipFadeMetres`): level across the
+ * quad, so worked out at its corners. The mesh itself stands at the origin, so
+ * the instance matrix alone places it.
  */
 const GROUND_BLOB_VERTEX = /* glsl */ `
   vBlobLocal = position.xz;
-  vBlobOffset = (instanceMatrix * vec4(position, 1.0)).xz - instanceMatrix[3].xz;
-  vBlobClipFirst = blobClipFirst;
-  vBlobClipSecond = blobClipSecond;
+  vec2 blobOffset = (instanceMatrix * vec4(position, 1.0)).xz - instanceMatrix[3].xz;
+  float blobHalf = min(length(instanceMatrix[0].xyz), length(instanceMatrix[2].xyz));
+  vBlobInside = vec2(dot(blobClipFirst.xy, blobOffset) - blobClipFirst.z,
+      dot(blobClipSecond.xy, blobOffset) - blobClipSecond.z)
+    / min(${glslFloat(GROUND_BLOB_CLIP_FADE[1])}, ${glslFloat(GROUND_BLOB_CLIP_FADE[0])} * blobHalf);
   vBlobStrength = blobStrength;
 `;
 
 /**
  * What {@link withGroundBlobShading} adds to the fragment shader, after the
- * colour: `ground-blob.ts` §`groundBlobAlpha` and §`keptByRoadClip`, in GLSL.
+ * colour: `ground-blob.ts` §`groundBlobAlpha` and §`roadClipFade`, in GLSL.
  * `realistic-renderer.test.ts` §"#620" holds the constants in it to that
  * file's, as text; `game.browser.spec.ts` §"#620" holds what it DOES with the
  * planes — and {@link GROUND_BLOB_VERTEX}'s offset and varyings with it — off
@@ -5826,10 +5832,7 @@ const GROUND_BLOB_VERTEX = /* glsl */ `
 const GROUND_BLOB_FRAGMENT = /* glsl */ `
   float blobAlpha = ${glslFloat(GROUND_BLOB_DARKNESS)} * vBlobStrength *
     (1.0 - smoothstep(${glslFloat(GROUND_BLOB_CORE)}, 1.0, length(vBlobLocal)));
-  if (dot(vBlobClipFirst.xy, vBlobOffset) < vBlobClipFirst.z ||
-      dot(vBlobClipSecond.xy, vBlobOffset) < vBlobClipSecond.z) {
-    blobAlpha = 0.0;
-  }
+  blobAlpha *= smoothstep(0.0, 1.0, vBlobInside.x) * smoothstep(0.0, 1.0, vBlobInside.y);
   if (blobAlpha <= 0.0) discard;
   diffuseColor.a *= blobAlpha;
 `;
@@ -5852,9 +5855,7 @@ function glslVec(values: readonly number[]): string {
 function withGroundBlobShading(material: MeshBasicMaterial): MeshBasicMaterial {
   const varyings = `
 varying vec2 vBlobLocal;
-varying vec2 vBlobOffset;
-varying vec3 vBlobClipFirst;
-varying vec3 vBlobClipSecond;
+varying vec2 vBlobInside;
 varying float vBlobStrength;`;
   const spliced = "#620's ground blob";
   material.onBeforeCompile = (shader) => {
@@ -16195,7 +16196,7 @@ export class FurnitureBelt {
         if (FURNITURE_STYLE[kind].surface !== surface) continue;
         const built =
           world === 'realistic' && kind === 'lamp-post' && lamp !== undefined
-            ? roadsideFurnitureGeometry(lamp, lanternBand)
+            ? roadsideFurnitureGeometry(lampWithTurnedFoot(lamp), lanternBand)
             : furnitureGeometry(kind, world);
         shapes.set(kind, built.index === null ? built : built.toNonIndexed());
         if (built.index !== null) built.dispose();
@@ -24453,8 +24454,10 @@ const COVER_VERTEX_PARS = `attribute vec4 oylCoverPlace;
 attribute vec4 oylCoverShape;
 attribute vec4 oylCoverStand;
 uniform float oylCoverRider;
-varying float vOylCoverUp;
+uniform float oylCoverFocal;
+varying vec2 vOylCoverUp;
 ${COVER_SCALE_GLSL}
+${COVER_PULL_GLSL}
 ${COVER_LEAN_GLSL}
 ${COVER_CELL_GLSL}
 ${COVER_CARD_GLSL}`;
@@ -24483,10 +24486,17 @@ const COVER_VERTEX = `{
  */
 const COVER_UV_VERTEX = `{
 	float oylTile = oylCoverTile( oylCoverShape.w );
-	// How far up a standing card this corner is; under nought on a lying one.
-	vOylCoverUp = oylCoverShape.y > 0.0 ? uv.y : -1.0;
+	// How far up a standing card this corner is, under nought on a lying one;
+	// and how far across a sward from its middle, nought on the rest.
+	vOylCoverUp = vec2( oylCoverShape.y > 0.0 ? uv.y : -1.0, oylTile < ${glslFloat(COVER_WIDE_TILES)} ? 2.0 * position.x : 0.0 );
 	float oylCell = oylCoverCell( oylTile );
 	vMapUv = ( uv * vec2( oylCoverCells( oylTile ), 1.0 ) + vec2( mod( oylCell, ${glslFloat(COVER_ATLAS_COLUMNS)} ), floor( oylCell / ${glslFloat(COVER_ATLAS_COLUMNS)} ) ) ) / vec2( ${glslFloat(COVER_ATLAS_COLUMNS)}, ${glslFloat(COVER_ATLAS_ROWS)} );
+}`;
+
+/** A path's fringe, drawn as far towards the eye as the path it leans over. @see coverPull */
+const COVER_PROJECT_VERTEX = `if ( oylCoverShape.x < 0.0 ) {
+	float oylHigh = dot( vec3( -oylCoverStand.y, 1.0, -oylCoverStand.z ), cameraPosition - vec3( oylCoverPlace.x, oylCoverStand.x, oylCoverPlace.y ) );
+	gl_Position.z -= abs( projectionMatrix[ 3 ].z ) * oylCoverPull( oylHigh, oylCoverFocal ) * gl_Position.w;
 }`;
 
 /** The atlas's size in texels, as the shader measures a card's mip level. */
@@ -24494,9 +24504,10 @@ const COVER_ATLAS_TEXELS = `vec2( ${glslFloat(COVER_TILE_PIXELS[0] * COVER_ATLAS
 
 /** @see COVER_SHADE_GLSL */
 const COVER_FRAGMENT = `{
-	if ( vOylCoverUp >= 0.0 ) {
-		diffuseColor.rgb *= oylCoverRootShade( vOylCoverUp );
-		diffuseColor.a *= oylCoverFootAlpha( vOylCoverUp, sampledDiffuseColor.g );
+	if ( vOylCoverUp.x >= 0.0 ) {
+		diffuseColor.rgb *= oylCoverRootShade( vOylCoverUp.x );
+		diffuseColor.a *= oylCoverFootAlpha( vOylCoverUp.x, sampledDiffuseColor.g );
+		diffuseColor.a *= oylCoverEndAlpha( vOylCoverUp.x, vOylCoverUp.y, sampledDiffuseColor.g );
 	}
 	vec2 oylTexels = vMapUv * ${COVER_ATLAS_TEXELS};
 	vec2 oylAcross = dFdx( oylTexels );
@@ -24521,7 +24532,11 @@ const COVER_FRAGMENT = `{
  * - **Alpha-tested, not blended**: it writes depth, sorts with nothing and
  *   is drawn with the opaque things.
  */
-function groundCoverMaterial(atlas: Texture, rider: { value: number }): MeshStandardMaterial {
+function groundCoverMaterial(
+  atlas: Texture,
+  rider: { value: number },
+  focal: { value: number },
+): MeshStandardMaterial {
   const material = constructed(
     new MeshStandardMaterial({
       color: 0xffffff,
@@ -24536,6 +24551,7 @@ function groundCoverMaterial(atlas: Texture, rider: { value: number }): MeshStan
   const spliced = "#4642's ground cover";
   material.onBeforeCompile = (shader) => {
     shader.uniforms['oylCoverRider'] = rider;
+    shader.uniforms['oylCoverFocal'] = focal;
     let vertex = replacedOrThrown(
       shader.vertexShader,
       '#include <common>',
@@ -24557,6 +24573,13 @@ function groundCoverMaterial(atlas: Texture, rider: { value: number }): MeshStan
       'vertex',
       spliced,
     );
+    vertex = replacedOrThrown(
+      vertex,
+      '#include <project_vertex>',
+      `#include <project_vertex>\n${COVER_PROJECT_VERTEX}`,
+      'vertex',
+      spliced,
+    );
     shader.vertexShader = replacedOrThrown(
       vertex,
       '#include <begin_vertex>',
@@ -24567,7 +24590,7 @@ function groundCoverMaterial(atlas: Texture, rider: { value: number }): MeshStan
     let fragment = replacedOrThrown(
       shader.fragmentShader,
       '#include <common>',
-      `#include <common>\nvarying float vOylCoverUp;\n${COVER_SHADE_GLSL}`,
+      `#include <common>\nvarying vec2 vOylCoverUp;\n${COVER_SHADE_GLSL}`,
       'fragment',
       spliced,
     );
@@ -24630,6 +24653,8 @@ export class GroundCoverBelt {
   readonly #stand: InstancedBufferAttribute;
   readonly #cards: CoverCards = coverCards();
   readonly #rider = { value: 0 };
+  /** The camera's focal length in rows of the picture it is drawing. @see coverPull */
+  readonly #focal = { value: 1 };
   /** What the cards were last written from. */
   #list: CoverList | undefined;
   #autumn = Number.NaN;
@@ -24657,7 +24682,7 @@ export class GroundCoverBelt {
     geometry.setAttribute('oylCoverStand', this.#stand);
     this.#mesh = new InstancedMesh(
       geometry,
-      groundCoverMaterial(atlas, this.#rider),
+      groundCoverMaterial(atlas, this.#rider, this.#focal),
       GROUND_COVER_MAX,
     );
     // The tint is three's own instance colour, so no shader of this file's reads it.
@@ -24665,6 +24690,12 @@ export class GroundCoverBelt {
     // Along the road about the rider: a sphere about them all culls nothing, and it is one call.
     this.#mesh.frustumCulled = false;
     this.#mesh.renderOrder = GROUND_COVER_RENDER_ORDER;
+    // Of the pass that is drawing: the rung's own size, whatever the page's.
+    const drawing = new Vector4();
+    this.#mesh.onBeforeRender = (renderer, _, camera) => {
+      renderer.getCurrentViewport(drawing);
+      this.#focal.value = ((camera.projectionMatrix.elements[5] as number) * drawing.w) / 2;
+    };
     this.#mesh.count = 0;
     this.#mesh.visible = false;
   }
@@ -35219,6 +35250,8 @@ class RealisticDrawing {
    * {@link groundScenery} points at the mapped belt's own each frame.
    */
   readonly #casterLists: BlobCasters[];
+  /** #4876: a composed route's lamps and benches near the rider. */
+  readonly #setOutCasters: BlobCasters = blobCasters(SET_OUT_BLOBS);
   /** Whether the mapped buildings are grounded — #1657's lever. @see mappedBlobsShownOf */
   #mappedBlobs = true;
   /** The rung's scenery budget, as the structure belts spend it. @see setBudget */
@@ -35305,7 +35338,12 @@ class RealisticDrawing {
     this.people = belts.people;
     this.decorations = belts.decorations;
     this.villageHouses = belts.villageHouses;
-    this.#casterLists = [this.vegetation.grounded, this.#structureCasters, NO_BLOB_CASTERS];
+    this.#casterLists = [
+      this.vegetation.grounded,
+      this.#structureCasters,
+      NO_BLOB_CASTERS,
+      this.#setOutCasters,
+    ];
     this.shade.setOn(surfaces.shade && this.#shadeRung);
     this.#road = this.#roadMaterial();
     this.#ground = this.#groundMaterial();
@@ -35712,6 +35750,7 @@ class RealisticDrawing {
     corridor: RoadCorridor,
     terrain: TerrainMesh,
     sun: SunStyle,
+    setOut: readonly FurnitureItem[] = [],
   ): void {
     // #1566: the structures the procedural belts drew, and then the village
     // models', each in its own footprint.
@@ -35726,6 +35765,8 @@ class RealisticDrawing {
     // #1657: the mapped buildings' blobs, written at their refill, read last
     // so that the procedural blobs keep the slots they had before them.
     mappedBlobList(this.#casterLists, this.#mappedBlobs, this.#mapped);
+    // #4876: and a route's own lamps and benches after them all, in the slots left.
+    setOutCasters(setOut, pose, this.#setOutCasters);
     this.grounding.update(this.#casterLists, corridor, terrain, sun);
   }
 
@@ -35973,6 +36014,58 @@ export function structureCasters(
     caster.centreAlong = ((footprint.front + footprint.back) / 2) * item.scale;
     caster.height = heightOf(item.kind) * item.scale;
     caster.strength = 1;
+    into.count += 1;
+  }
+}
+
+/**
+ * How many lamps and benches of a composed route have a blob at once, the
+ * reach they have one within, and the last stretch of it one comes in over, in
+ * metres: **12**, **45** and **15** — #4876.
+ */
+const SET_OUT_BLOBS = 12;
+const SET_OUT_BLOB_REACH_METRES = 45;
+const SET_OUT_BLOB_FADE_METRES = 15;
+
+/** The ground a lamp's foot and a bench darken, for their blobs: half its depth and its width, and its height, in metres. Wider than the thing, for a blob is lightest at its rim. */
+const SET_OUT_BLOB_SIZES: Readonly<
+  Partial<Record<FurnitureKind, readonly [number, number, number]>>
+> = {
+  // The lamp's foot alone: its post is four fingers thick and its lantern's shade falls metres off.
+  'lamp-post': [0.4, 0.4, 0.4],
+  bench: [0.5, 1.15, 0.45],
+};
+
+/**
+ * Writes into `into` a caster for each lamp and bench of `setOut` near the
+ * rider — #4876: soft contact where they stand on the grass, which nothing
+ * else casts on (`shade-window.ts` bakes plants and buildings), in the ground
+ * blobs' one call and in the slots every other blob leaves. Allocates nothing.
+ */
+export function setOutCasters(
+  setOut: readonly FurnitureItem[],
+  pose: CameraPose,
+  into: BlobCasters,
+): void {
+  into.count = 0;
+  for (const piece of setOut) {
+    const size = SET_OUT_BLOB_SIZES[piece.kind];
+    if (size === undefined) continue;
+    const away = Math.hypot(piece.x - pose.x, piece.z - pose.z);
+    if (away >= SET_OUT_BLOB_REACH_METRES) continue;
+    const caster = into.casters[into.count];
+    if (caster === undefined) return;
+    const [halfDeep, halfLong, height] = size;
+    caster.x = piece.x;
+    caster.y = piece.y;
+    caster.z = piece.z;
+    caster.yaw = piece.rotation;
+    caster.round = piece.kind === 'lamp-post';
+    caster.halfAlong = halfDeep;
+    caster.halfAcross = halfLong;
+    caster.centreAlong = 0;
+    caster.height = height;
+    caster.strength = Math.min(1, (SET_OUT_BLOB_REACH_METRES - away) / SET_OUT_BLOB_FADE_METRES);
     into.count += 1;
   }
 }
@@ -38244,6 +38337,7 @@ class ThreeGameView implements GameView {
       frame.corridor,
       frame.terrain.mesh,
       frame.world.sun,
+      frame.setOut,
     );
     // #4682: and at most one piece of the shade's bake, from those casters.
     // The plants are `placed`, not `scenery`: a tree the near plane cut from

@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { sunThrowPerMetre } from './contact-shadow';
 import {
+  clipFadeMetres,
   blobCasters,
   GROUND_BLOB_CORE,
   GROUND_BLOB_DARKNESS,
@@ -25,6 +26,7 @@ import {
   placeGroundBlob,
   ROAD_EDGE_METRES,
   roadClip,
+  roadClipFade,
   type BlobCaster,
   type GroundBlob,
   type GroundPoint,
@@ -522,7 +524,42 @@ describe('a ground blob never lies on the carriageway — #620, on the hairpin',
     const point = corridor.centre[40] as CorridorPoint;
     const planes = new Float32Array(6);
     roadClip(corridor.centre, point.x + 60, point.z, 5, planes);
-    expect(Array.from(planes)).toEqual([0, 0, -1, 0, 0, -1]);
+    expect(Array.from(planes)).toEqual([0, 0, -1_000, 0, 0, -1_000]);
+    // #4876: and it takes nothing off a blob, at its very rim either.
+    for (const half of [0.2, 5]) expect(roadClipFade(planes, 0, half, -half, half)).toBe(1);
+  });
+
+  it('fades a blob out towards its road planes, and has none of it left at one — #4876', () => {
+    // One plane across the blob's middle, facing +x, and one that clips nothing.
+    const planes = Float32Array.of(1, 0, 0, 0, 0, -1_000);
+    for (const half of [0.3, 2, 3, 12]) {
+      const over = clipFadeMetres(half);
+      const drawn = (dx: number): number => roadClipFade(planes, 0, dx, 0.4, half);
+      expect(drawn(-0.01)).toBe(0);
+      expect(drawn(0)).toBe(0);
+      expect(drawn(over / 2)).toBeCloseTo(0.5, 6);
+      expect(drawn(over)).toBe(1);
+      // No step a rider sees as an edge: a tenth of the fade takes a sixth of it at most.
+      for (let at = 0; at < 1; at += 0.1) {
+        expect(drawn((at + 0.1) * over) - drawn(at * over)).toBeLessThan(1 / 6);
+      }
+    }
+    // Both planes count, and the fade is the whole of the clip's own side.
+    const both = Float32Array.of(1, 0, 0, 0, 1, 0);
+    expect(roadClipFade(both, 0, 1, 1, 2)).toBeCloseTo(roadClipFade(planes, 0, 1, 0, 2) ** 2, 6);
+    for (const [dx, dz] of [
+      [0.5, -0.1],
+      [-0.1, 0.5],
+      [0.5, 0.5],
+    ] as const) {
+      expect(roadClipFade(both, 0, dx, dz, 2) > 0).toBe(keptByRoadClip(both, 0, dx, dz));
+    }
+  });
+
+  it('fades a tree’s over metres and leaves a small thing near the road its contact — #4876', () => {
+    expect(clipFadeMetres(6)).toBe(3);
+    expect(clipFadeMetres(2)).toBeCloseTo(1.4, 9);
+    expect(clipFadeMetres(0.3)).toBeCloseTo(0.21, 9);
   });
 });
 

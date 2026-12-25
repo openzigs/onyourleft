@@ -23,13 +23,25 @@
  *   ({@link zebraAlongs}): {@link ZEBRA_STRIPES} stripes along the road, laid
  *   across the carriageway, just over the centre line's marks.
  *
+ * ## Where a ribbon ends — #4876
+ *
+ * - **At the road, up to its edge** ({@link toTheRoad}): a line that runs into
+ *   the drawn road is drawn to the carriageway's edge and cut along it, and a
+ *   mapped `crossing` of it, whose own line begins metres back in the grass,
+ *   is drawn from there ({@link crossingApproaches}). Left where its line
+ *   was broken, a path stopped square in the grass metres short of its zebra.
+ * - **Worn away, where the map holds no more of it** ({@link looseEnds}): over
+ *   its last {@link FOOTWAY_WEAR_METRES} it narrows raggedly, and turns the
+ *   colour of trodden grass.
+ *
  * ## ⚠️ Never on the carriageway, a side road, the water or a pavement
  *
  * A ribbon point is kept only where its middle is
  * {@link ROAD_HALF_WIDTH_METRES} and its own half-width from every stretch of
  * the drawn road AND from every arm of the corridor's mapped junctions
  * (`people.ts` §`besideSideRoads`, the rule #1619 keeps people off them by),
- * so neither edge is ever over a carriageway; nowhere on mapped water (a
+ * (or, at its end at the road, where each corner is on the edge) so neither
+ * edge is ever over a carriageway; nowhere on mapped water (a
  * footbridge is not drawn, and nor is a path under a lake the map draws); and
  * — **#1620's rule** — nowhere a drawn village pavement already lies
  * (`people.ts` §`onPavement`, tested at the middle and both edges): the
@@ -83,7 +95,13 @@ import type { RouteProfile } from '@onyourleft/domain';
 import type { PathFeature } from '@onyourleft/map-features';
 
 import { linearColour, mappedJunctions } from './cross-streets';
-import { FOOTWAY_MAX_LINES, FOOTWAY_MAX_METRES, footwayNetworkSteps, isFootway } from './footways';
+import {
+  FOOTWAY_MAX_LINES,
+  FOOTWAY_MAX_METRES,
+  footwayNetworkSteps,
+  isFootway,
+  resampled,
+} from './footways';
 import type { LandClassMask } from './land-class';
 import { groundHeightsUnder, terrainHeightAt, type TerrainMesh } from './landform';
 import {
@@ -241,6 +259,10 @@ interface Chunk {
   readonly maxZ: number;
   /** The most triangles it can draw: what the frame's cap counts. */
   readonly triangles: number;
+  /** #4876: whether its first and its last point are at the road's edge ({@link toTheRoad}). */
+  readonly atRoad: readonly [boolean, boolean];
+  /** #4876: how much of the path is left at each point, 0 to 1, where an end of it wears away ({@link wornAt}). */
+  readonly worn: Float32Array | undefined;
   plan?: ChunkPlan;
   /** The piece last drawn, the streets it was cut against and the ground it was laid on. */
   cut?: {
@@ -298,7 +320,12 @@ function segmentTriangles(kind: FootwayRibbonKind, metres: number): number {
 }
 
 /** `line` cut into chunks of at most {@link FOOTWAY_CHUNK_SEGMENTS}, each sharing its end with the next. */
-function chunksOf(line: Float32Array, kind: FootwayRibbonKind): Chunk[] {
+function chunksOf(
+  line: Float32Array,
+  kind: FootwayRibbonKind,
+  atRoad: readonly [boolean, boolean],
+  worn: Float32Array | undefined,
+): Chunk[] {
   const out: Chunk[] = [];
   const points = line.length / 2;
   const half = FOOTWAY_SURFACE_WIDTHS[kind] / 2;
@@ -324,7 +351,17 @@ function chunksOf(line: Float32Array, kind: FootwayRibbonKind): Chunk[] {
         );
       }
     }
-    out.push({ kind, points: slice, minX, maxX, minZ, maxZ, triangles });
+    out.push({
+      kind,
+      points: slice,
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      triangles,
+      atRoad: [first === 0 && atRoad[0], last === points - 1 && atRoad[1]],
+      worn: worn?.slice(first, last + 1),
+    });
   }
   return out;
 }
@@ -353,16 +390,34 @@ function* surfacesSteps(
     maxLines: FOOTWAY_MAX_LINES,
     maxMetres: FOOTWAY_MAX_METRES,
   });
+  const walked = network.lines.map((line, index) => ({
+    line,
+    detail: network.details[index] ?? '',
+  }));
+  const mapped = [
+    ...walked,
+    // Each as the path it carries on, or as a footway where it carries on none.
+    ...crossingApproaches(corridor.paths, profile, origin).map((line) => ({
+      line,
+      detail: walked.find((other) => endsMeet(line, other.line))?.detail ?? 'footway',
+    })),
+  ];
+  yield undefined;
+  const loose = looseEnds(
+    mapped.map(({ line }) => line),
+    corridor,
+    profile,
+    origin,
+  );
   const chunks: Chunk[] = [];
-  network.lines.forEach((line, index) => {
+  mapped.forEach(({ line, detail }, index) => {
     const middle = Math.floor(line.length / 4) * 2;
-    const kind = surfaceKindOf(
-      network.details[index] ?? '',
-      land,
-      line[middle] as number,
-      line[middle + 1] as number,
-    );
-    chunks.push(...chunksOf(line, kind));
+    const kind = surfaceKindOf(detail, land, line[middle] as number, line[middle + 1] as number);
+    const half = FOOTWAY_SURFACE_WIDTHS[kind] / 2;
+    const mouths = toTheRoad(line, half, profile, origin);
+    const [start, end] = loose[index] as readonly [boolean, boolean];
+    const worn = kind === 'steps' ? undefined : wornAt(mouths.line, start, end);
+    chunks.push(...chunksOf(worn?.line ?? mouths.line, kind, mouths.atRoad, worn?.left));
   });
   const road = besideSideRoads(
     (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach),
@@ -382,6 +437,291 @@ function* surfacesSteps(
   cached.push(surfaces);
   built.set(corridor, cached);
   return surfaces;
+}
+
+// --- Where a ribbon ends — #4876 ---------------------------------------------
+
+/** How far a path that wears away does so over, in metres: **3**. */
+export const FOOTWAY_WEAR_METRES = 3;
+
+/** How wide a path is at the very end of that, of its width: **0.15**. */
+const FOOTWAY_WEAR_LEFT = 0.15;
+
+/** How far apart the points of a path wearing away are, in metres: **0.5**. */
+const FOOTWAY_WEAR_STEP_METRES = 0.5;
+
+/** What a path's surface turns to where it wears away, in the grass's own dry green. */
+export const FOOTWAY_WORN_COLOUR = 0x77764f;
+
+/** How near another mapped line's point an end is met by it, in metres: more than the 2 m the lines are read at. */
+const FOOTWAY_MEETS_METRES = 3;
+
+/** How far from the road's edge a line's last point may be and still run into it: the lines' own 2 m step and a little. */
+const FOOTWAY_TO_ROAD_METRES = 2.2;
+
+/** How far a ribbon's corner is moved along it to lie on the road's edge, in metres: a path at 22° to the road's. */
+const FOOTWAY_MOUTH_METRES = 2.5;
+
+/** What a ribbon's end keeps from the carriageway, in metres: a hair, so no corner is ever over it. */
+const FOOTWAY_MOUTH_CLEAR_METRES = 0.02;
+
+/** How far from the road a crossing's line is drawn as the path that comes to it, in metres. */
+const CROSSING_APPROACH_METRES = 12;
+
+/**
+ * How far along `(ux, uz)` from `(x, z)` the road's edge is, backwards too,
+ * within `reach` metres either way; `undefined` where it is no nearer.
+ */
+function alongToRoadEdge(
+  road: RoadDistance,
+  x: number,
+  z: number,
+  ux: number,
+  uz: number,
+  reach: number,
+): number | undefined {
+  const edge = ROAD_HALF_WIDTH_METRES + FOOTWAY_MOUTH_CLEAR_METRES;
+  const off = (t: number): boolean =>
+    road(x + ux * t, z + uz * t, ROAD_HALF_WIDTH_METRES + 1) >= edge;
+  // Off the road, forward to it; on it, back off it.
+  const way = off(0) ? 1 : -1;
+  let near = 0;
+  for (let far = 0.5; far <= reach; far += 0.5) {
+    if (off(far * way) !== off(0)) {
+      let beyond = far;
+      for (let halving = 0; halving < 7; halving += 1) {
+        const middle = (near + beyond) / 2;
+        if (off(middle * way) === off(0)) near = middle;
+        else beyond = middle;
+      }
+      return way > 0 ? near : -beyond;
+    }
+    near = far;
+  }
+  return undefined;
+}
+
+/**
+ * `line` with each end that runs into the drawn road brought to its edge: the
+ * points too near it for a ribbon `half` to either side are dropped, and one
+ * is put on the edge. An end that runs beside the road is left as it is.
+ */
+function toTheRoad(
+  line: Float32Array,
+  half: number,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): { readonly line: Float32Array; readonly atRoad: readonly [boolean, boolean] } {
+  const road: RoadDistance = (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach);
+  const points = Array.from({ length: line.length / 2 }, (_, at): [number, number] => [
+    line[at * 2] as number,
+    line[at * 2 + 1] as number,
+  ]);
+  const clearance = ROAD_HALF_WIDTH_METRES + half;
+  const ended = (): boolean => {
+    const last = points[points.length - 1] as [number, number];
+    const reach = ROAD_HALF_WIDTH_METRES + FOOTWAY_TO_ROAD_METRES;
+    if (!(road(last[0], last[1], reach) < reach)) return false;
+    const kept = [...points];
+    while (kept.length > 1) {
+      const [x, z] = kept[kept.length - 1] as [number, number];
+      if (road(x, z, clearance + 1) >= clearance) break;
+      kept.pop();
+    }
+    const from = kept[kept.length - 1] as [number, number];
+    const before = kept[kept.length - 2] ?? (points[0] as [number, number]);
+    // The way the line runs into the road: its last step, or out of its last point kept.
+    const toward = points[kept.length] ?? from;
+    const back = toward === from ? before : from;
+    const length = Math.hypot(toward[0] - back[0], toward[1] - back[1]);
+    if (!(length > 0)) return false;
+    const ux = (toward[0] - back[0]) / length;
+    const uz = (toward[1] - back[1]) / length;
+    const on = alongToRoadEdge(road, from[0], from[1], ux, uz, half + FOOTWAY_TO_ROAD_METRES);
+    if (on === undefined || !(on > 0.05)) return false;
+    points.splice(kept.length, points.length, [from[0] + ux * on, from[1] + uz * on]);
+    return true;
+  };
+  const end = ended();
+  points.reverse();
+  const start = ended();
+  points.reverse();
+  return { line: Float32Array.from(points.flat()), atRoad: [start, end] };
+}
+
+/**
+ * The parts of the mapped crossings of the drawn road that are beside it and
+ * not on it, as lines from the path each carries on to the last point off the
+ * carriageway. Of a crossing of any other street there is none.
+ */
+function crossingApproaches(
+  paths: readonly PathFeature[],
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): Float32Array[] {
+  const out: Float32Array[] = [];
+  const reach = ROAD_HALF_WIDTH_METRES + CROSSING_APPROACH_METRES;
+  for (const path of paths) {
+    if (path.kindDetail !== 'crossing' || !isFootway(path)) continue;
+    if (lineMetres(path.line) > CROSSING_MAX_METRES) continue;
+    const points = resampled(path.line);
+    let run: number[] = [];
+    let fromRoad = false;
+    for (let at = 0; at + 1 < points.length; at += 2) {
+      const x = points[at] as number;
+      const z = points[at + 1] as number;
+      const distance = distanceToDrawnRoad(profile, origin, x, z, reach);
+      if (distance < ROAD_HALF_WIDTH_METRES) {
+        // With the point on the carriageway itself, which says which way it
+        // runs into the road ({@link toTheRoad}) where only one is off it.
+        if (run.length >= 2 && !(fromRoad && run.length === 2)) {
+          out.push(Float32Array.from([...run, x, z]));
+        }
+        run = [x, z];
+        fromRoad = true;
+      } else if (distance > reach) {
+        if (fromRoad && run.length >= 4) out.push(Float32Array.from(run));
+        run = [];
+        fromRoad = false;
+      } else {
+        run.push(x, z);
+      }
+    }
+    if (fromRoad && run.length >= 4) out.push(Float32Array.from(run));
+  }
+  return out;
+}
+
+/** Whether an end of `line` is an end of `other`, as two mapped ways that share a node are. */
+function endsMeet(line: Float32Array, other: Float32Array): boolean {
+  return [0, line.length - 2].some((at) =>
+    [0, other.length - 2].some(
+      (end) =>
+        Math.hypot(
+          (line[at] as number) - (other[end] as number),
+          (line[at + 1] as number) - (other[end + 1] as number),
+        ) < 0.5,
+    ),
+  );
+}
+
+/**
+ * Whether the map holds no more of each of `lines` past its first point, and
+ * past its last: no other of them within {@link FOOTWAY_MEETS_METRES}, nor the
+ * road, nor any other mapped path or street.
+ */
+function looseEnds(
+  lines: readonly Float32Array[],
+  corridor: WorldCorridor,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+): (readonly [boolean, boolean])[] {
+  const cell = FOOTWAY_MEETS_METRES;
+  const key = (x: number, z: number): number =>
+    groundCellKey(Math.floor(x / cell), Math.floor(z / cell));
+  /** The points of every line, by cell: which line's, and which point. */
+  const filed = new Map<number, number[]>();
+  lines.forEach((line, index) => {
+    for (let at = 0; at + 1 < line.length; at += 2) {
+      const k = key(line[at] as number, line[at + 1] as number);
+      const held = filed.get(k);
+      if (held === undefined) filed.set(k, [index, at]);
+      else held.push(index, at);
+    }
+  });
+  const nearRoad = ROAD_HALF_WIDTH_METRES + FOOTWAY_MEETS_METRES;
+  /** Whether a line passes `(x, z)`, going on from it or across its end. */
+  const passes = (line: Float32Array, x: number, z: number): boolean => {
+    for (let at = 0; at + 3 < line.length; at += 2) {
+      const ax = line[at] as number;
+      const az = line[at + 1] as number;
+      const dx = (line[at + 2] as number) - ax;
+      const dz = (line[at + 3] as number) - az;
+      const span = dx * dx + dz * dz;
+      const t = span > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / span)) : 0;
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < FOOTWAY_MEETS_METRES) return true;
+    }
+    return false;
+  };
+  const isLoose = (index: number, end: 0 | 1): boolean => {
+    const line = lines[index] as Float32Array;
+    const own = end === 0 ? 0 : line.length - 2;
+    const x = line[own] as number;
+    const z = line[own + 1] as number;
+    for (const dx of [-cell, 0, cell]) {
+      for (const dz of [-cell, 0, cell]) {
+        const held = filed.get(key(x + dx, z + dz)) ?? [];
+        for (let at = 0; at < held.length; at += 2) {
+          const other = lines[held[at] as number] as Float32Array;
+          const point = held[at + 1] as number;
+          // Its own line too, where it comes round to its own end.
+          if (other === line && Math.abs(point - own) <= FOOTWAY_WEAR_METRES * 2) continue;
+          const away = Math.hypot(x - (other[point] as number), z - (other[point + 1] as number));
+          if (away < FOOTWAY_MEETS_METRES) return false;
+        }
+      }
+    }
+    if (distanceToDrawnRoad(profile, origin, x, z, nearRoad) < nearRoad) return false;
+    // What is mapped and not drawn as a line here: a street, and a crossing of one.
+    return ![
+      ...corridor.streets,
+      ...corridor.paths.filter((path) => path.kindDetail === 'crossing'),
+    ].some(({ line: street }) => passes(street, x, z));
+  };
+  return lines.map((_, index) => [isLoose(index, 0), isLoose(index, 1)] as const);
+}
+
+/**
+ * `line` read every {@link FOOTWAY_WEAR_STEP_METRES} over the last
+ * {@link FOOTWAY_WEAR_METRES} of each end that wears away, and how much of the
+ * path is left at every point; `undefined` where neither end does.
+ */
+function wornAt(
+  line: Float32Array,
+  start: boolean,
+  end: boolean,
+): { readonly line: Float32Array; readonly left: Float32Array } | undefined {
+  if (!start && !end) return undefined;
+  const count = line.length / 2;
+  const from = new Float32Array(count);
+  for (let at = 1; at < count; at += 1) {
+    from[at] =
+      (from[at - 1] as number) +
+      Math.hypot(
+        (line[at * 2] as number) - (line[at * 2 - 2] as number),
+        (line[at * 2 + 1] as number) - (line[at * 2 - 1] as number),
+      );
+  }
+  const total = from[count - 1] as number;
+  const wear = Math.min(FOOTWAY_WEAR_METRES, total / (start && end ? 2 : 1));
+  const leftAt = (metres: number): number =>
+    Math.min(1, start ? metres / wear : 1, end ? (total - metres) / wear : 1);
+  const points: number[] = [line[0] as number, line[1] as number];
+  const left: number[] = [leftAt(0)];
+  for (let at = 1; at < count; at += 1) {
+    const a = from[at - 1] as number;
+    const b = from[at] as number;
+    const wearing = Math.min(leftAt(a), leftAt(b)) < 1;
+    const steps = wearing ? Math.max(1, Math.ceil((b - a) / FOOTWAY_WEAR_STEP_METRES)) : 1;
+    for (let step = 1; step <= steps; step += 1) {
+      const t = step / steps;
+      for (const axis of [0, 1]) {
+        const p = line[at * 2 - 2 + axis] as number;
+        points.push(p + ((line[at * 2 + axis] as number) - p) * t);
+      }
+      left.push(leftAt(a + (b - a) * t));
+    }
+  }
+  return { line: Float32Array.from(points), left: Float32Array.from(left) };
+}
+
+/** How far out an edge is where `left` of the path is left: narrowing, and ragged by where it is. */
+function wornHalf(half: number, left: number, x: number, z: number): number {
+  if (left >= 1) return half;
+  const ragged = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  const swing = (ragged - Math.floor(ragged) - 0.5) * 0.5 * (1 - left);
+  const narrow = FOOTWAY_WEAR_LEFT + (1 - FOOTWAY_WEAR_LEFT) * left;
+  return half * Math.max(FOOTWAY_WEAR_LEFT / 2, narrow + swing * narrow);
 }
 
 // --- The ribbons as ground a tree keeps off ---------------------------------
@@ -691,12 +1031,35 @@ function planOfChunk(chunk: Chunk, surfaces: Surfaces): ChunkPlan {
     const length = Math.hypot(dx, dz);
     const nx = length > 0 ? -dz / length : 0;
     const nz = length > 0 ? dx / length : 0;
-    left.set([x - nx * half, z - nz * half], index * 2);
-    right.set([x + nx * half, z + nz * half], index * 2);
-    const clear =
-      length > 0 &&
-      surfaces.road(x, z, clearance + 1) >= clearance &&
-      surfaces.land.classAt(x, z) !== 'water';
+    const worn = chunk.worn?.[index] ?? 1;
+    const out = [-1, 1].map((side) => {
+      const reach = side * wornHalf(half, worn, x * side, z);
+      return [x + nx * reach, z + nz * reach] as [number, number];
+    }) as [[number, number], [number, number]];
+    // #4876: at the road each corner is on its edge, which the middle's clearance keeps the rest off.
+    const mouth =
+      (index === 0 && chunk.atRoad[0]) || (index === count - 1 && chunk.atRoad[1]) ? length : 0;
+    let clear = surfaces.road(x, z, clearance + 1) >= clearance;
+    if (mouth > 0) {
+      const way = (index === 0 ? -1 : 1) / length;
+      clear = out.every((corner) => {
+        const on = alongToRoadEdge(
+          surfaces.road,
+          corner[0],
+          corner[1],
+          dx * way,
+          dz * way,
+          FOOTWAY_MOUTH_METRES,
+        );
+        if (on === undefined) return false;
+        corner[0] += dx * way * on;
+        corner[1] += dz * way * on;
+        return true;
+      });
+    }
+    left.set(out[0], index * 2);
+    right.set(out[1], index * 2);
+    clear &&= length > 0 && surfaces.land.classAt(x, z) !== 'water';
     kept[index] = clear ? 1 : 0;
   }
   chunk.plan = { left, right, kept };
@@ -800,6 +1163,12 @@ function pieceOf(
   const along: number[] = [];
   const surface = linearColour(FOOTWAY_SURFACE_COLOURS[chunk.kind]);
   const shade = linearColour(STEP_SHADE_COLOUR);
+  const worn = linearColour(FOOTWAY_WORN_COLOUR);
+  /** #4876: the surface at a point, most of the way to trodden grass where the path has worn away. */
+  const wornColour = (index: number): readonly number[] => {
+    const left = chunk.worn?.[index] ?? 1;
+    return surface.map((channel, at) => channel + ((worn[at] as number) - channel) * (1 - left));
+  };
   // #4333: a point is drawn only over ground, at its edges' own.
   const laid = (index: number): boolean =>
     plan.kept[index] === 1 &&
@@ -841,7 +1210,8 @@ function pieceOf(
           ...corner(plan.left, 0, index, t, next),
           ...corner(plan.right, count, index, t, next),
         );
-        colours.push(...colour, ...colour);
+        const here = chunk.worn === undefined ? colour : wornColour(t === 0 ? index : next);
+        colours.push(...here, ...here);
       }
       quad(indices, first);
     }
