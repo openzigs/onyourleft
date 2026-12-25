@@ -1780,6 +1780,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           routing={buildRouting()}
           heights={buildRouteHeights()}
           terrain={browserTerrainConfig()}
+          routingGraph={browserRoutingGraphConfig()}
           openWorld={buildOpenWorldStartPort()}
           // #3184: read on the device only when a new route is opened.
           ridingPlace={async () => ridingPlace(localStore(), LOCAL_ATHLETE)}

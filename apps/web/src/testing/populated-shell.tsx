@@ -975,7 +975,7 @@ function gamePort(populated: boolean): GamePort {
  */
 export type PopulatedShellExtras = Pick<
   AppShellProps,
-  'map' | 'basemap' | 'rideController' | 'transfer'
+  'map' | 'basemap' | 'routingGraph' | 'rideController' | 'transfer'
 > &
   Partial<
     Pick<

@@ -114,6 +114,8 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
       'With the realistic world chosen, choosing or saving a route also asks',
       'never for the map near your privacy zones',
       'keeps a record of each map request',
+      // #4843: what that record does say about where a drawn route goes.
+      'One exception: when you draw a route that follows roads',
       'We don’t use it or share it.',
       'the app asks',
     ],

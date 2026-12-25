@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-22.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-24.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
@@ -15,7 +15,9 @@ route you choose or save, so the game can place towns where the map has them. It
 **Cloudflare, which runs the tile server for us, keeps a record of each map request — your IP
 address, the time, and your device or browser type, not which part of the map — that our Cloudflare
 account can see for up to 7 days**, as part of the standard traffic analytics it keeps for every
-site it serves. We do not use that record or share
+site it serves. One exception: when you draw a route that follows roads and no instance of yours
+works it out, the record also shows which large squares of the map the route crosses, each about 28
+by 22 km in the United States. We do not use that record or share
 it, and it is not linked to your rides or to any account. You can turn map tiles off in Settings,
 and then no request is made and there is nothing to record. Apart from that map request,
 **on its own the app uploads nothing** — not a ride, not a heart rate, not a position, not a crash
@@ -135,7 +137,9 @@ towns in the game. **Drawing a route** in the route planner, or redrawing part o
 heights of the ground along the line from the same host, so the route has its climbs, and, when no
 instance of yours routes it, the squares of a routing map the line crosses, so it can follow roads. **An open-world ride** reads the map from the same host as you ride, block by
 block, so for as long as it goes on the host sees requests that follow where you ride (see below). The record Cloudflare keeps afterwards — your IP address, the time, and your
-device or browser type, not which part of the map — our Cloudflare account can see for up to 7 days. **You can turn it off**: Settings → *Ride map* → *Use map tiles for ride maps and the realistic world’s towns*. With it off the app
+device or browser type, not which part of the map — our Cloudflare account can see for up to 7 days. One exception: when you draw a route that follows
+roads and no instance of yours works it out, the record also shows which large squares of the map the
+route crosses, each about 28 by 22 km in the United States. **You can turn it off**: Settings → *Ride map* → *Use map tiles for ride maps and the realistic world’s towns*. With it off the app
 requests nothing from `tiles.openzigs.com`, still draws your route on a plain background, and draws
 the realistic world's towns the way it always has, without map data.
 
@@ -196,6 +200,9 @@ thing that says anything about where you rode is the map's tile request, describ
 leaves the device**: the tiles asked for say roughly where you rode, and the host sees that while it
 answers the request. What Cloudflare keeps afterwards is your IP address, the time, and your device
 or browser type, not which part of the map, and our Cloudflare account can see it for up to 7 days.
+One exception: when you draw a route that follows roads and no instance of yours works it out, the
+record also shows which large squares of the map the route crosses, each about 28 by 22 km in the
+United States.
 An IP address says roughly which country or network you are on, not where you rode. You can turn map
 tiles off.
 
