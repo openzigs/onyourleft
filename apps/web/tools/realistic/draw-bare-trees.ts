@@ -59,11 +59,11 @@ export const BARE_TREES_WORDS =
  * its test, paste what it drew, and make the file again.
  */
 export const BARE_ROW_DIGESTS: Readonly<Record<BareSpecies, string>> = {
-  oak: 'c0652de03ae649aa13fc4a4148af990da18b6592dc262ce1a9b229957f6aef96',
-  hornbeam: '514d6fd4779ed1393a133ef65b06e04df770a5d92d883c557ad95311917e868e',
-  maple: '4dae0ed1619c9e850ff83b8e5d2900d0272786ccc085760a0f43b16546ff6dcb',
-  birch: 'ac83a889fa60df23876ee954391adb3bb7bb39387dac6e9c5ada69b901253e68',
-  plane: '8f38700ad1252c601fa707312931465c4f052c6baa3a5d5ad6cf122cf289fce3',
+  oak: '17288b597894147821c8be5154f010e1441be0ea5ef0f6ac19d008dc71932f2f',
+  hornbeam: 'dbf61be9d7bac95eab60662e34c178c7c238b03ddccdb893d189689e22dc6dae',
+  maple: '3d690e9e3c9a7145088e931e59a90716f91be36f4cf31d9ef4d17bf1f701fff0',
+  birch: '00725a0d7690a75349577e14fc95c8c85d7c0c94de80acafc5390ed9d894f983',
+  plane: '28751b3a85a561edc23c376c825366cb374ade57fc171db978ca0865f2d4b82b',
 };
 
 /** What `ASSETS.toml` records as the atlas's input: its rows' digests, in their order. */

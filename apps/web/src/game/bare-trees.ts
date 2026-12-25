@@ -98,11 +98,11 @@ export type BareSpecies = (typeof BARE_SPECIES)[number];
 
 /** Each species with its leaves down. */
 export const BARE_LOOKS: Readonly<Record<BareSpecies, BareLook>> = {
-  oak: { twig: [0.21, 0.175, 0.14], bark: [0.36, 0.23, 0.11] },
-  hornbeam: { twig: [0.2, 0.175, 0.15], bark: [0.09, 0.09, 0.085] },
-  maple: { twig: [0.21, 0.175, 0.145], bark: [0.2, 0.16, 0.08] },
-  birch: { twig: [0.16, 0.12, 0.105], bark: [0.55, 0.5, 0.42] },
-  plane: { twig: [0.2, 0.175, 0.145], bark: [0.7, 0.62, 0.44] },
+  oak: { twig: [0.21, 0.175, 0.14], bark: [0.38, 0.28, 0.12] },
+  hornbeam: { twig: [0.2, 0.175, 0.15], bark: [0.13, 0.12, 0.09] },
+  maple: { twig: [0.21, 0.175, 0.145], bark: [0.32, 0.235, 0.125] },
+  birch: { twig: [0.16, 0.13, 0.115], bark: [0.74, 0.63, 0.43] },
+  plane: { twig: [0.2, 0.175, 0.145], bark: [0.95, 0.85, 0.55] },
 };
 
 /** The hawthorn's: the one bush planted that sheds and is not a tree. It is never drawn far off. */
