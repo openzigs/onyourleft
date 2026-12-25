@@ -16,6 +16,7 @@
     "basemap:compare": "node tools/basemap/run-compare.mjs",
     "circuits:author": "node tools/circuits/run-author.mjs",
     "presets:author": "node tools/presets/run-author.mjs",
+    "composition:look": "node tools/composition/run.mjs",
     "group-ride:harness": "node tools/group-ride-harness/run.mjs",
     "scene:profile": "node tools/scene-profile/run.mjs",
     "light:bake": "node tools/light/run.mjs",

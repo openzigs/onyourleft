@@ -253,6 +253,18 @@ describe('the street lamps’ lanterns — #3408', () => {
     }
   });
 
+  it('draws what a built-in route sets out by itself, on no street, and lights its lamps — #4645', () => {
+    const belt = new FurnitureBelt('realistic', planks, lamp);
+    const near = { x: 0, z: 0 };
+    const lampAt = (z: number) => ({ kind: 'lamp-post' as const, x: 5, y: 0, z, rotation: 0 });
+    const lit = () => litVertices(belt.meshOf('painted').geometry).length;
+    belt.update([], near, [lampAt(10), lampAt(50), lampAt(FURNITURE_DRAW_METRES + 10)]);
+    const one = litVertices(belt.shapeOf('lamp-post')).length;
+    expect(one).toBeGreaterThan(0);
+    expect(lit()).toBe(2 * one);
+    belt.dispose();
+  });
+
   it('adds the lamp’s light in every material the street furniture wears, through the one uniform the view writes', () => {
     const stylised = new FurnitureBelt('stylised');
     const realistic = new FurnitureBelt('realistic', planks, lamp);

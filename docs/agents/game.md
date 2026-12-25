@@ -4358,3 +4358,59 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         gets wrong with the bound on it. `GameView` holds the
                         single frame of memory and clears it in `start`
 ```
+
+### Composing a built-in route (#4645)
+
+A built-in route may have a **composition file**: what is planted and set out by eye beside it, as
+rows (`apps/web/src/game/composed/data/<preset>.json`; the format is `composition-file.ts`).
+Central Park has the first. A second route needs a second file and no code: `compositions.ts` finds
+it by its name, `composed-scenery.ts` stands it, and `composition-file.test.ts` reads every file
+there is.
+
+- **Where the file covers the route, nothing generated is planted.** The rows are all there is, so a
+  stretch with no row is bare on purpose (a lawn).
+- **The map has the last word, and is never in the file.** A row says where something is wanted. The
+  ride's own map keeps it off roads, footways, water, pitches, playgrounds and buildings, on the
+  device. So never measure where a path or a lake is off a picture and write a row to it: use
+  `water: "only"` or `"never"`, or `on`.
+- **The file is published under OpenStreetMap's licence, the ODbL 1.0**, by the owner's ruling of
+  2026-12-25 (ADR 0118, *Amendments*): Central Park's, and each of the other nine as it is finished.
+  So every file carries the `licence` block of `composition-file.ts` §`COMPOSITION_LICENCE`, word for
+  word, `© OpenStreetMap contributors` included (the reader refuses a file without it), and is named
+  in `ASSETS.toml` under `ODbL-1.0` with its digest, taken again whenever a row changes. The one
+  notice, `data/LICENCE-ODbL.txt`, covers them all. The code stays `AGPL-3.0-or-later`.
+- **The pictures of steps 3, 5 and 6 are drawn over that map**, so what is changed after looking at them
+  is not free of it. A row put in because of what a picture showed of the map (more trees where the
+  paths leave the edge bare) says `"rests": "pictures"`, and the route's entry in `docs/odbl.md` says
+  how many there are.
+- **Every row says what it rests on**: the id of a written, open source listed in the file, `eye`, or
+  `pictures` (above, and it wins over the other two). Never a photograph, street-level imagery or
+  satellite imagery.
+- **Only the eight nearest shrubs and twelve nearest rocks are drawn**, and a rung has one budget for
+  all scenery, nearest first. A shrub row `seen` past about 55 m spends that budget on nothing.
+- **Of two pieces of furniture nearer than 2.5 m, the one whose row the file names first stands**, and the
+  other is left out. So the lamps are named before the benches.
+- **None stands along a guard rail**, which is placed by rule from the ground (`roadside-safety.ts`), so a
+  row may run on past one.
+- **`covers` takes the made-up village and farmstead out whole** on a ride with no map
+  (`land-class.ts` §`LandClassMask.keptOpen`): houses, shops, church, street and crossroads.
+- Wide trees (oak, maple) need 5 m or more to a footway; plane and hornbeam fit beside one.
+
+The steps, with what each took for Central Park (9.8 km, 104 rows of plants and 4 of furniture) when an agent did
+it on 2026-12-24, on a desktop (steps 1, 4 and 5 off the files' own times, the rest rounded up):
+
+| Step | How | Time |
+|---|---|---|
+| 1. Read what is known of the place, in open written sources | by eye | 13 min with step 4 |
+| 2. Fetch its named places as a table (Wikidata, CC0), and put them on the route: `composition:look -- <preset> --places` | command | 2 min |
+| 3. The "before" pictures: `composition:look -- <preset> --only before --out DIR` | command | 1 min |
+| 4. Write the rows, stretch by stretch, from the table and the sources | by eye | in step 1's |
+| 5. Look at 24 places, change rows, look again (six rounds); mark a row the map's drawing led to `pictures` | command, then by eye | 9 min |
+| 6. Look again at other seasons and skies, and every 8 m along two stretches | command, then by eye | 5 min |
+| 7. `composition:look -- <preset> --cost`, and thin what is over | command | 2 min |
+| 8. The file's digest in `ASSETS.toml`, then the tests: `composition-file.test.ts` holds the file, `check:repo` the digest | command | 1 min |
+
+The stored light of ADR 0118, where a route has one, is worked out again after its planting changes,
+and last. `light:bake` finds the route's composition by its name, as a ride does. A ride tells whether
+its light is still its own by the plants 40 m round it, so the planting is carried 50 m behind the rider
+(`composed-scenery.ts` §`COMPOSED_BEHIND_METRES`): carried less, the light turns off and on.

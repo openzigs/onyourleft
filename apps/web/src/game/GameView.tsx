@@ -332,6 +332,8 @@ import {
   type RideScenery,
   type RideSceneryChoice,
 } from './late-scenery';
+import { composedSteps, unmappedGround } from './composed/composed-scenery';
+import type { Composition } from './composed/composition-file';
 import type { StoredIndex } from './light-file';
 import { clearLoadParts, loadPart } from './load-marks';
 import { finished, inTasks, nextTask } from './steps';
@@ -603,6 +605,13 @@ export interface GamePort {
    * `check:wiring`; `presets/presets-wiring.test.tsx` is what goes red.
    */
   listPresets?(): Promise<readonly PresetCard[]>;
+  /**
+   * What is planted and set out by eye beside a built-in route — #4645,
+   * `composed/compositions.ts` §`compositionFor` — or `undefined` for every
+   * route with none. ⚠️ Optional, as {@link listPresets} is:
+   * `composed/composition-wiring.test.tsx` is what goes red.
+   */
+  composition?(routeId: string): Promise<Composition | undefined>;
   /**
    * The stored light of a built-in route — #4641, `light-index.ts`
    * §`storedIndexFor` — or `undefined` for every route with none. ⚠️ Optional,
@@ -3038,6 +3047,8 @@ function GameScreen({
    * rather than on every render.
    */
   const movingCarMemoryRef = useRef<MovingCarMemory | undefined>(undefined);
+  /** #4645: what THIS ride's route has planted beside it by eye, or none. */
+  const compositionRef = useRef<Composition | undefined>(undefined);
   /** #4641: the stored light of THIS ride's route, once its index is read. */
   const storedShadeRef = useRef<StoredIndex | undefined>(undefined);
   /**
@@ -4307,6 +4318,24 @@ function GameScreen({
           ? ready.corridor
           : undefined;
       };
+      // #4645: what a built-in route's own file stands beside it, read from
+      // the bundle before anything is planned, so the ride has it from its
+      // first frame. A file that does not read leaves the generated scenery.
+      // A room's road is a built-in route's own line where the room names one.
+      const builtIn = onPreset
+        ? route.id
+        : roomId === undefined
+          ? undefined
+          : entered?.builtInCourse;
+      let composition: Composition | undefined;
+      const composed = Promise.resolve(
+        realisticAsked && builtIn !== undefined ? port?.composition?.(builtIn) : undefined,
+      ).then(
+        (read) => {
+          composition = read;
+        },
+        () => undefined,
+      );
       /** What of the ride's scenery depends on the ride, in the world it starts in. */
       const sceneryChoiceIn = (realisticWorld: boolean): RideSceneryChoice => ({
         // #3334: wraps of the downtown kit's pieces are planned only for a ride that asked
@@ -4318,6 +4347,7 @@ function GameScreen({
         // all. It is kept so ADR 0100 D-2.6's "a built-in level has no labels"
         // does not rest on what a level file happens to hold.
         streetNames: !onCircuit && !onLevel,
+        composition: realisticWorld ? composition : undefined,
       });
       const loadRenderer = props.renderer;
       if (realisticAsked && loadRenderer !== undefined) {
@@ -4349,7 +4379,8 @@ function GameScreen({
         const stageOneOrTwo = (): boolean =>
           !unmountedRef.current &&
           (worldWaitRef.current === files || (held !== undefined && worldWaitRef.current === held));
-        void corridorReadEnded(() => corridorReadRef.current?.read, route.id).then(() => {
+        void corridorReadEnded(() => corridorReadRef.current?.read, route.id).then(async () => {
+          await composed;
           // A read that ends with no corridor begins nothing: the road takes
           // up what arrives later (#4408). One that ends after this wait is
           // over is stopped before its first step, by `inTasks`' own ask.
@@ -4451,10 +4482,14 @@ function GameScreen({
           // that corridor. Left meanwhile, nothing more is planned and
           // nothing starts. Where the plan was begun beside the file load
           // (above), its end is waited for here and nothing is planned twice.
+          const waiting = held;
+          const left = (): boolean => unmountedRef.current || worldWaitRef.current !== waiting;
+          // #4645: the route's own file, waited for here alone, where the world
+          // that draws it is in; and no longer than the rider waits.
+          await Promise.race([composed, waiting.ended]);
+          if (left()) return;
           const corridor = corridorAtStart();
           if (corridor !== undefined) {
-            const waiting = held;
-            const left = (): boolean => unmountedRef.current || worldWaitRef.current !== waiting;
             const begun = plannedBesideFiles === undefined ? undefined : await plannedBesideFiles;
             if (left()) return;
             if (begun?.corridor === corridor) {
@@ -4467,6 +4502,11 @@ function GameScreen({
               );
               planTimed();
             }
+            if (left()) return;
+          } else if (composition !== undefined) {
+            // #4645: and with no map, a built-in route's own planting on the
+            // bare ground, which each frame would else stand as it came to it.
+            await inTasks(composedSteps(composition, unmappedGround(route.profile)), left);
             if (left()) return;
           }
         } else {
@@ -4628,6 +4668,7 @@ function GameScreen({
       // `teardown` says it ended exactly when `simulationRef` is set.
       trainerPortRef.current?.gameRideBegan?.();
       movingCarMemoryRef.current = movingCarMemory();
+      compositionRef.current = realistic ? composition : undefined;
       // #4641: the last ride's stored light is not this one's. Asked for below,
       // once it is known what world this ride draws.
       storedShadeRef.current = undefined;
@@ -5192,6 +5233,8 @@ function GameScreen({
         // for the town begins in it (#2392).
         qualityRef.current = STYLISED_START;
         realisticWatchRef.current = undefined;
+        // #4645: the realistic world alone draws the route's own planting.
+        compositionRef.current = undefined;
         setQualityLevel(INITIAL_QUALITY.level);
         setRealisticRung(false);
         prepareRoundRef.current += 1;
@@ -6982,6 +7025,8 @@ function GameScreen({
                 landClass: scenery.land,
                 mappedBuildings: scenery.buildings,
               }),
+          // #4645: and the route's own planting, in the realistic world alone.
+          composition: compositionRef.current,
           // #4641: the route's stored light, for the renderer to read as it goes.
           storedShade: storedShadeRef.current,
           // #3245: a saved route's street names, on every frame of a ride that

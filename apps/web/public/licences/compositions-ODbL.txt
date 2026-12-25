@@ -1,0 +1,26 @@
+What is planted beside the built-in routes of On Your Left
+
+Each composition file in the data directory apps/web/src/game/composed/data/
+says what is planted and set out beside one built-in route: rows of trees,
+shrubs, rocks and furniture, as distances along the route and from its road.
+The routes, and the map over which the rows were looked at and changed, come
+from OpenStreetMap data, and each file is offered as a database derived from it.
+
+Contains information from OpenStreetMap, which is made available here under the
+Open Database License (ODbL).
+
+These files are made available under the Open Database License 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+
+© OpenStreetMap contributors:
+https://www.openstreetmap.org/copyright
+
+Each file also lists the written sources its rows rest on, with their licences.
+Facts were read from them, and none of their text or pictures is in a file.
+
+The files are offered whole, free of charge, in this project's public
+repository and inside every build of the app:
+https://github.com/openzigs/onyourleft/tree/main/apps/web/src/game/composed/data
+
+The program that reads them is a separate work, under the GNU Affero General
+Public License 3.0 or later. The ODbL governs the data, not the program.

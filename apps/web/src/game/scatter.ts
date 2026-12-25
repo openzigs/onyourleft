@@ -303,6 +303,14 @@ export interface ScatterItem {
    * variant it changes what stands somewhere, never where.
    */
   readonly lotSetting?: BuildingSetting;
+  /**
+   * How far from the rider a composed tree is carried, in metres — #4645
+   * (`composed/composed-scenery.ts`): the realistic world fades it in over the
+   * last of it (`near-tree-fade.ts` §`farTreeKeep`), where one placed nearer
+   * than the frame's far end would otherwise arrive whole, in one frame. On
+   * nothing else; what is carried as far as a frame reaches needs none.
+   */
+  readonly carried?: number;
 }
 
 /**

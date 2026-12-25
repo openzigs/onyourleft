@@ -112,8 +112,8 @@ synthetic road and draws no OpenStreetMap data.
 in it leaves the device, the bake never reads it, and the share-alike reasoning in the section above
 still holds for it. The bundle is a separate database, made at build time from the archive. Beside
 the routing graph, since #2293 the built-in circuits, since #2362 the built-in Delivery levels and
-since #4335 the built-in preset routes below, it is one of the five OpenStreetMap-derived databases
-this project publishes.
+since #4335 the built-in preset routes below, and since #4645 what is planted beside one, it is one
+of the six OpenStreetMap-derived databases this project publishes.
 
 ## The routing graph for the in-browser measurement (#2320)
 
@@ -231,9 +231,43 @@ authoring script are #4335's; the ten route files are #4336 to #4345.
   steps, about 76 KB, for the longest course shipped at ADR 0115). No position, name or height is
   sent. ADR 0115 D-3.7 gives the reading of that list under the licence, as its author's reading and
   not a legal opinion. A ride on one saves as an activity like any other ride.
+- **What is planted beside one is a second database, under the same licence.** The next section.
 - **The on-device store is unchanged.** A preset's corridor, with the realistic world chosen, is
   read and kept like any route's, under its `preset:` key and the owner, and never leaves the
   device.
+
+## What is planted beside a built-in route
+
+A preset may have a composition file ([#4645](https://github.com/openzigs/onyourleft/issues/4645)).
+**The owner ruled on 2026-12-25 that Central Park's is published under the ODbL 1.0, and later those
+of the other nine built-in routes, each as it is finished.**
+[ADR 0118](adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md) carries the
+ruling in its *Amendments*, for these files beside the light files it was written for.
+
+- **What is in it.** One JSON file a route, in `apps/web/src/game/composed/data/` (format
+  `onyourleft-composition`, `composed/composition-file.ts`): rows of trees, rocks and furniture as
+  start and end distances along the preset's line, as a trainer segment's are (ADR 0112 D-3.2).
+  Which ground is water, path or building is asked of the ride's map on the device, and is never
+  written into the file. No outline, name, address or OpenStreetMap identifier.
+- **What it owes the map.** The map was looked at while the rows were set. Of the 104 rows of plants
+  in Central Park's file, 75 were first placed from a table of Wikidata's points (CC0-1.0) and
+  written descriptions, each named in the file, after looking at pictures of the ride without them.
+  One point of that table, the middle of the reservoir, was typed in by hand with no source recorded.
+  The other 29 were added after looking at pictures of the ride with the first rows in it. All those
+  pictures are drawn over the map. Eleven of the 29 stand where they do because the mapped footways
+  left the road's edge bare: they carry `"rests": "pictures"`. How close, how tall and how far off
+  the rows stand was also changed after looking, and after counting how many plants the map refused
+  and why; the avenues were asked for closer because the paths thin them. No position of a path, a
+  shore or an outline was written into a row.
+- **Its licence.** As the presets': the licence fields and `© OpenStreetMap contributors` are inside
+  each file, and `parseComposition` refuses a file without them. A `LICENCE-ODbL.txt` is beside the
+  files, copied byte for byte into `apps/web/public/licences/` as `compositions-ODbL.txt`. Each file
+  is named in `ASSETS.toml` with its digest, `ASSET004` admits `ODbL-1.0` for that directory's
+  `.json` files, and `composition-file.test.ts` holds the fields, the entry and the notice. §4.6 a is
+  the files themselves, in the repository and in every build. The program that reads them stays
+  under `AGPL-3.0-or-later`.
+- **Where attribution is shown.** On the ride screen for the whole of a ride on a preset, in every
+  world. The credits screen's *Map data* entry names the preset routes' files and not yet these.
 
 ## A built-in route's light, worked out offline (accepted, none shipped yet)
 

@@ -60,7 +60,7 @@ import type { Season } from './season';
 import type { SideRoad } from './cross-streets';
 import type { StreetNamesInView } from './street-names';
 import type { SignalPost } from './traffic-lights';
-import type { VillageStreet } from './streets';
+import type { FurnitureItem, VillageStreet } from './streets';
 import type { RoadCorridor } from './terrain';
 import type { GuardRailPart } from './roadside-safety';
 import type { BridgePart, WaterSurface } from './waterways';
@@ -551,6 +551,14 @@ export interface SceneFrame {
    * rung's `structureItems`: a street is one mesh, not items.
    */
   readonly streets: readonly VillageStreet[];
+  /**
+   * #4645: the lamp posts, benches and bins a built-in route's own file sets
+   * out in view (`composed/composed-scenery.ts`), drawn with the streets' in
+   * their mesh (`three-renderer.ts` §`FurnitureBelt`). The list is a frame's
+   * own; the pieces in it are the same objects from frame to frame, which is
+   * what the belt compares. Absent on every other ride.
+   */
+  readonly setOut?: readonly FurnitureItem[] | undefined;
   /**
    * The corridor's mapped footways in view — #2972 (`footway-surfaces.ts`):
    * each footway, cycleway, park path and flight of steps a ribbon on the

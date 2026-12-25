@@ -4841,3 +4841,29 @@ rung in turn and the rider moving (no `&at=`).
 **Reading it.** Each rung should be no slower than the one above. A rung that saves nothing on the
 tablet is a rung a slow device spends thirty frames on for nothing: say which, and the proposal for
 the owner is to fold its belts into the next. Post the table on #3282.
+
+## Part AM — the composed Central Park loop, on the owner's tablet ([#4645](https://github.com/openzigs/onyourleft/issues/4645))
+
+**Added 2026-12-24** by #4645. Checked with `grep '^## Part'` for a duplicate letter first: AL was the
+last. It changes no resistance: no trainer is needed.
+
+Since #4645 the built-in Central Park loop is planted by a file of its own. On a desktop it draws
+about as many calls and triangles as before, and more scenery (the pull request has the table). What
+that costs on the tablet is this Part's to say, on a moving ride.
+
+| Step | What to do |
+|---|---|
+| AM1 | Install a build with #4645, realistic world on, on charge, cool start (AH3's band) |
+| AM2 | Ride the Central Park loop from its start for 10 minutes, and read the `OYL-REALISTIC` lines off `adb logcat` |
+| AM3 | The same on a build of the commit before it |
+
+| Reading | Before | After |
+|---|---|---|
+| Frame p50 / p90 / p99, ms | | |
+| Frames over 33 ms, of all | | |
+| Stayed on the top rung for 10 minutes? | | |
+| Trees that appeared whole, near the rider | | |
+
+**Reading it.** The owner's bar is 30 frames a second held, 99 of 100 frames within about 33 ms. If the
+composed ride misses it where the ride before did not, lower `seen` on the rows behind the avenue
+first: they are the most scenery for the least picture. Post the table on #4645.

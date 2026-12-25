@@ -33,7 +33,13 @@ import { CAMERA_BEHIND_METRES, CAMERA_TARGET_AHEAD_METRES, cameraRig } from './c
 import { drawnCamera } from './chase-camera-testing';
 import { clearOfTheCamera, type ShapeTriangles, type ShapesOf } from './near-field';
 import { fittedRealistic, modelTriangles } from './near-field-testing';
-import { NEAR_TREE_FADE_METRES, nearTreeKeep, type NearTreeFade } from './near-tree-fade';
+import {
+  FAR_TREE_FADE_SHARE,
+  farTreeKeep,
+  NEAR_TREE_FADE_METRES,
+  nearTreeKeep,
+  type NearTreeFade,
+} from './near-tree-fade';
 import type { CameraPose } from './port';
 import { REALISTIC_VEGETATION } from './realistic-assets';
 import {
@@ -294,6 +300,24 @@ describe('RealisticVegetationBelt — what the tree shader is handed near the ca
     if (slot === undefined) throw new Error('the near tree is not the full mesh');
     expect(full.instanceColor?.array[slot * 3]).toBe(-1);
     expect(full.instanceColor?.array[slot * 3 + 1]).toBeCloseTo(0.5, 6);
+  });
+
+  it('fades a tree carried only so far in at the end of its own distance, and draws one past it not at all', () => {
+    const carried = 100;
+    const band = FAR_TREE_FADE_SHARE * carried;
+    const at = (z: number): ScatterItem => ({ ...tree(5, z), carried });
+    expect(farTreeKeep(at(40), POSE)).toBe(1);
+    expect(farTreeKeep(at(120), POSE)).toBe(0);
+    // One with no distance of its own is every other ride's, whole at any distance.
+    expect(farTreeKeep(tree(5, 300), POSE)).toBe(1);
+    const half = Math.sqrt((carried - band / 2) ** 2 - 25);
+    const belt = aBelt();
+    belt.update([at(120), at(half), at(40), tree(-5, 120)], POSE);
+    const drawn = [...treesDrawn(belt).values()].map(({ z, share }) => [Math.round(z), share]);
+    expect(drawn).toHaveLength(3);
+    expect(new Map(drawn as [number, number][]).get(Math.round(half))).toBeCloseTo(0.5, 5);
+    expect(new Map(drawn as [number, number][]).get(40)).toBe(1);
+    expect(new Map(drawn as [number, number][]).get(120)).toBe(1);
   });
 
   it('draws nothing of a tree 4 m from the eye and grounds no blob under it, where the fade off draws it whole', () => {

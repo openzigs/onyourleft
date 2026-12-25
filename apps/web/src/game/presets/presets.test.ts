@@ -41,6 +41,7 @@ import {
   chooserOrder,
   loadBuiltInPresets,
   presetCards,
+  presetStretch,
   segmentPoints,
   SUGGESTED_FIRST_PRESET,
 } from './presets';
@@ -184,6 +185,17 @@ describe('a trainer segment — #4335, ADR 0112 D-3.2', () => {
       expect(file.points.some((each) => each === point)).toBe(true);
     }
     expect(inner.length).toBeGreaterThan(30);
+  });
+
+  it('is found by its ride’s own id, and nothing is for its whole route or another’s — #4645', async () => {
+    const from = loaders({ 'fixture-climb': fixtureClimbFile() });
+    expect(await presetStretch('preset:fixture-climb/middle', from)).toMatchObject({
+      startMetres: FIXTURE_SEGMENT_START_METRES,
+      endMetres: FIXTURE_SEGMENT_END_METRES,
+    });
+    for (const id of ['preset:fixture-climb', 'preset:fixture-climb/top', 'preset:else/middle']) {
+      expect(await presetStretch(id, from), id).toBeUndefined();
+    }
   });
 });
 

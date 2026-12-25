@@ -32,7 +32,9 @@ import {
   rideScenerySteps,
   type RideScenery,
 } from './late-scenery';
-import { footwayGroundSteps, footwaySurfacesSteps } from './footway-surfaces';
+import { composedInView } from './composed/composed-scenery';
+import { fixtureComposition, fixtureLamps, fixtureRow } from './composed/fixture-testing';
+import { footwayGround, footwayGroundSteps, footwaySurfacesSteps } from './footway-surfaces';
 import { streetMapCellsSteps, streetMapIndex } from './hud/street-map';
 import { terrainCorridor } from './landform';
 import type { SceneFrame } from './port';
@@ -282,6 +284,53 @@ describe('a ride’s map data, taken up while it rides — #4408, ADR 0116', () 
     } finally {
       packed.mockRestore();
     }
+  });
+
+  describe('with a built-in route’s own planting — #4645', () => {
+    const composition = fixtureComposition({
+      lengthMetres: LENGTH,
+      covers: [[0, LENGTH]],
+      plants: [fixtureRow({ to: LENGTH })],
+      furniture: [fixtureLamps({ to: LENGTH })],
+    });
+
+    it('changes none of it under the rider', () => {
+      const parts = (scenery?: RideScenery) => {
+        const { scatter, setOut } = sceneFrame({ ...inputAt(from, scenery), composition });
+        return drawn({ scatter, setOut });
+      };
+      const before = parts();
+      expect(before).toHaveProperty('scatter');
+      expect(before).toHaveProperty('setOut');
+      expect(parts(late)).toEqual(before);
+      // The control: the whole of the same map moves some of it.
+      expect(parts(whole)).not.toEqual(before);
+    });
+
+    it('leaves the standing of it to no frame: it is stood as the scenery is planned', () => {
+      const lookedUp = (planned: typeof composition): number => {
+        const scenery = finished(
+          rideScenerySteps({ ...WHOLE }, PROFILE, { ...CHOICE, composition: planned }),
+        );
+        const { corridor, land, buildings } = scenery;
+        const seed = scatterSeed(PROFILE);
+        const footways = footwayGround(corridor, PROFILE, ORIGIN, seed, land);
+        let asked = 0;
+        const counted = vi.spyOn(land, 'classAt').mockImplementation(() => {
+          asked += 1;
+          return 'park';
+        });
+        for (let rider = 0; rider < LENGTH; rider += 200) {
+          const ground = { profile: PROFILE, origin: ORIGIN, seed, land, footways, buildings };
+          composedInView(composition, ground, rider, rider, rider + 400);
+        }
+        counted.mockRestore();
+        return asked;
+      };
+      expect(lookedUp(composition)).toBe(0);
+      // The control: planned for another composition, this one is stood by the frames.
+      expect(lookedUp({ ...composition })).toBeGreaterThan(1_000);
+    });
   });
 
   it('leaves the street map’s shapes to no render: the whole corridor’s are filed as it is planned', () => {

@@ -975,6 +975,10 @@ function buildGamePort(
     // so each file is a chunk of its own. ⚠️ An optional member, as
     // `listCircuits` is; `game/presets/presets-wiring.test.tsx` is what goes red.
     listPresets: async () => (await import('./game/presets/presets')).loadBuiltInPresets(),
+    // #4645: what is planted beside a built-in route, from the bundle too.
+    // ⚠️ An optional member; `game/composed/composition-wiring.test.tsx` is what goes red.
+    composition: async (routeId) =>
+      (await import('./game/composed/compositions')).compositionFor(routeId),
     // #4641: a built-in route's stored light, from the bundle too: which files
     // it is in, read when such a ride begins. ⚠️ An optional member, as
     // `listPresets` is; `game/stored-light-wiring.test.tsx` is what goes red.

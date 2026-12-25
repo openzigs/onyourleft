@@ -29,6 +29,7 @@ import type { OncomingInReach } from '../../src/game/moving-cars';
 import type { MappedTown } from '../../src/game/settlements';
 import { sceneFrame, type RaceBotInput } from '../../src/game/scene';
 import { atStartLine } from '../../src/game/simulation';
+import type { Composition } from '../../src/game/composed/composition-file';
 import type { CorridorOrigin } from '../../src/game/terrain';
 import type { WorldCorridor } from '../../src/game/world-data/corridor';
 
@@ -85,6 +86,8 @@ export function rideFrame(input: {
   readonly nearbyStreetsOff?: boolean;
   /** #2972's lever, `levers=-footways`: the mapped footways, cycleways, park paths, steps and zebras undrawn. */
   readonly footwaysOff?: boolean;
+  /** #4645: a built-in route's own planting and furniture, as `GameView` hands a ride's frames it. */
+  readonly composition?: Composition;
   /** #4631's lever, `levers=-walked-ground`: every tree and shrub where its placer stood it, on a footway if that is where. */
   readonly walkedGroundOff?: boolean;
   /**
@@ -153,6 +156,7 @@ export function rideFrame(input: {
     dressingOff: input.dressingOff,
     nearbyStreetsOff: input.nearbyStreetsOff,
     footwaysOff: input.footwaysOff,
+    composition: input.composition,
     walkedGroundOff: input.walkedGroundOff,
     ...(input.town === undefined
       ? {}

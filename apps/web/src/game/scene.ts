@@ -309,6 +309,16 @@ import { worldStyle } from './world';
 import type { WorldCorridor } from './world-data/corridor';
 import type { StoredIndex } from './light-file';
 import {
+  COMPOSED_COVER_METRES,
+  COMPOSED_FURNITURE_METRES,
+  composedInView,
+  coveredBy,
+  coversAll,
+  coversAny,
+  openLand,
+} from './composed/composed-scenery';
+import type { Composition } from './composed/composition-file';
+import {
   clearOfDriveways,
   clearOfMappedBuildings,
   MAPPED_AHEAD_STEP_METRES,
@@ -449,6 +459,14 @@ export interface SceneInput {
   readonly mappedBuildings?: MappedBuildings | undefined;
   /** #4641: the stored light of the ride's route, carried on to the renderer. @see port.ts §SceneFrame.storedShade */
   readonly storedShade?: StoredIndex | undefined;
+  /**
+   * #4645: what is planted and set out by eye beside a built-in route
+   * (`composed/composition-file.ts`): its rows stood beside the road, and the
+   * generated trees, shrubs, rocks and posts left out where it covers. Absent
+   * on every other ride. `composed/composition-wiring.test.tsx` reads it back
+   * off what `GameView` asked `sceneFrame` for.
+   */
+  readonly composition?: Composition | undefined;
   /**
    * #2902: in an open-world ride, the ways on from the next junction the route
    * does not take (`open-world/road.ts` §`OpenWorldRoad.branchesAhead`), `x, z`
@@ -1033,6 +1051,19 @@ function withWaysPlaced(input: SceneInput): SceneInput {
 }
 
 /**
+ * `input` with no village made up where its route's own file covers — #4645.
+ * A ride's planned ground is already so (`late-scenery.ts`
+ * §`rideScenerySteps`), and is left the object its plans are kept against; a
+ * ride with no map has none, and is handed one here.
+ */
+function withOpenLand(input: SceneInput): SceneInput {
+  const { composition, landClass = NO_LAND_CLASS, profile } = input;
+  return composition === undefined || landClass.keptOpen !== undefined
+    ? input
+    : { ...input, landClass: openLand(composition, profile, landClass) };
+}
+
+/**
  * `input` drawn on past its route's end where the view reaches it — #3336,
  * `past-the-finish.ts`: the same object everywhere else.
  */
@@ -1060,7 +1091,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #3336: past a route's end, the road and the world go on.
   const handed = drawnOnPastTheEnd(given);
   // #3119: the ways out whose scenery this frame may place, a few new ones a frame.
-  const input = withWaysPlaced(handed);
+  const input = withOpenLand(withWaysPlaced(handed));
   // #1998: where the rider is DRAWN — eased off for a sharp bend — which is
   // where the corridor, the camera and the scenery are built around.
   const riderDistance: number = drawnRider(input).distance;
@@ -1309,7 +1340,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // drew, for `scenery`'s reason — and outside the structures' budget,
   // because a street is one mesh rather than items a rung could thin.
   // #4357: none reaching past the far end onto another pass's ground.
-  const roadStreets = onTheDrawnRoad(
+  const { composition } = input;
+  const laidStreets = onTheDrawnRoad(
     streetsAt(
       input.profile,
       input.origin,
@@ -1335,6 +1367,11 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
     ground,
   );
+  // #4645: and none where a built-in route's own file sets the roadside out.
+  const roadStreets =
+    composition === undefined
+      ? laidStreets
+      : laidStreets.filter(({ from, to }) => !coversAny(composition, input.profile, from, to));
   // #3095: and each village's street along every way out, so its pavements,
   // and the people on them, stay where they were through a choice.
   const { streets, trees: wayStreetTrees } = withVillageStreetsOnWays(
@@ -1370,6 +1407,25 @@ export function sceneFrame(given: SceneInput): SceneFrame {
                 ),
           streets,
         };
+  // #4645: a built-in route's own planting and furniture, off the same ground.
+  const composed =
+    composition === undefined
+      ? undefined
+      : composedInView(
+          composition,
+          {
+            profile: input.profile,
+            origin: input.origin,
+            seed,
+            // As its planting was stood behind the loading screen.
+            land: given.landClass ?? NO_LAND_CLASS,
+            footways: walked?.footways ?? NO_FOOTWAY_GROUND,
+            buildings: input.mappedBuildings,
+          },
+          riderDistance,
+          (corridor.centre[0] as CorridorPoint).along,
+          (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+        );
   const {
     scatter: items,
     billboards,
@@ -1422,6 +1478,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       ),
       ground,
     ),
+    composed?.plants,
+    ground,
   );
   const camera = roundTheGroupTurn(
     cameraPose(
@@ -1540,7 +1598,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           riderDistance,
         );
   // #2389's review: and the roadside's marker posts give way to it.
-  const markerPosts = clearOfDressing(roadside.posts, dressing);
+  const markerPosts = clearOfDressing(generatedOnly(input, roadside.posts), dressing);
   // #2099: and only where this frame's ground is drawn. The scenery is
   // placed from the route and the ground's reach is the frame's, which a
   // sharp bend tapers in before and after it. @see standingOnGround
@@ -1657,6 +1715,17 @@ export function sceneFrame(given: SceneInput): SceneFrame {
         }),
     sideRoads,
     streets,
+    // #4645: and the route's own lamps and benches, clear of what is built,
+    // and none behind a guard rail, where a bench would face its back.
+    ...(composed === undefined
+      ? {}
+      : {
+          setOut: composed.furniture.filter(
+            (piece) =>
+              !roadside.railedAt(piece.along, piece.side) &&
+              clearOfBuilt(piece.x, piece.z, COMPOSED_FURNITURE_METRES / 2),
+          ),
+        }),
     // #3052: an open-world ride's street names, on their streets' surfaces.
     // #3107: carried on EVERY frame of a ride that may name a street, the
     // ones with no name in sight too (an empty view), so the renderer knows
@@ -3107,6 +3176,45 @@ function water(
  */
 const SCENERY_CLEARANCE = sideRoadClearance(onSideRoad);
 
+/**
+ * What of a composed route's planting stands clear of the map, kept from frame
+ * to frame — #4645. The planter hands the same array until the rider has gone
+ * `composed/composed-scenery.ts` §`COMPOSED_STEP_METRES`, and an array is of
+ * one route, ground and set of mapped buildings; so beside it only the side
+ * roads and the streets in view can change the answer, and those are compared
+ * one by one: a frame makes its lists anew and keeps what is in them. Asked
+ * again on every frame it was some 500 plants against some 100 side roads.
+ */
+const COMPOSED_CLEAR = keptClear();
+
+function keptClear(): (
+  plants: readonly ScatterItem[],
+  roads: readonly SideRoad[],
+  walked: WalkedGround | undefined,
+  clear: () => readonly ScatterItem[],
+) => readonly ScatterItem[] {
+  let held:
+    | {
+        readonly plants: readonly ScatterItem[];
+        readonly roads: readonly SideRoad[];
+        readonly streets: readonly VillageStreet[] | undefined;
+        readonly clear: readonly ScatterItem[];
+      }
+    | undefined;
+  const same = <T>(first: readonly T[] | undefined, second: readonly T[] | undefined): boolean =>
+    first?.length === second?.length && (first ?? []).every((each, at) => each === second?.[at]);
+  return (plants, roads, walked, clear) => {
+    if (
+      held?.plants !== plants ||
+      !same(held.roads, roads) ||
+      !same(held.streets, walked?.streets)
+    ) {
+      held = { plants, roads: [...roads], streets: walked && [...walked.streets], clear: clear() };
+    }
+    return held.clear;
+  };
+}
+
 /** No course dressing: a frame on a rung that draws no structure, or with the lever off. */
 const NO_DRESSING: readonly DressingPiece[] = [];
 
@@ -3142,6 +3250,23 @@ export function sideRoadNaturalMargin(item: ScatterItem): number {
 }
 
 /**
+ * Of generated scenery, what a built-in route's own file leaves standing —
+ * #4645: everything where the ride has none, and nothing beside a stretch the
+ * file covers (`composed/composition-file.ts` §`Composition.covers`).
+ */
+function generatedOnly(
+  { composition, profile, origin }: SceneInput,
+  items: readonly ScatterItem[],
+): readonly ScatterItem[] {
+  if (composition === undefined || items.length === 0) return items;
+  if (coversAll(composition, profile)) return [];
+  return items.filter(({ x, z }) => {
+    const near = nearestOnDrawnRoad(profile, origin, x, z, COMPOSED_COVER_METRES);
+    return near === undefined || !coveredBy(composition, profile, near.along);
+  });
+}
+
+/**
  * The scenery for exactly the stretch of road this frame drew.
  *
  * ⚠️ **The span comes from the corridor rather than from `VIEW_AHEAD_METRES` and
@@ -3171,7 +3296,7 @@ function scenery(
    * since the owner's ruling of 2026-12-02 a mapped town's verge and garden
    * trees (`town-trees.ts`).
    */
-  streetTrees: readonly ScatterItem[] = [],
+  streetTrees: readonly ScatterItem[],
   /**
    * #3319: the side roads those trees keep off — every one but the ways out.
    * A way out is the road a village's street along it stands beside, so its
@@ -3179,9 +3304,13 @@ function scenery(
    * that makes it the route's. Its mouth is the street's own: its runs break
    * there (`streets.ts`), and a tree stands a spacing in from a run's end.
    */
-  streetTreeRoads: readonly SideRoad[] = sideRoads,
+  streetTreeRoads: readonly SideRoad[],
   /** PR #3578: a mapped town's verge and garden trees (`town-trees.ts`). */
-  townTrees: readonly ScatterItem[] = [],
+  townTrees: readonly ScatterItem[],
+  /** #4645: a built-in route's own planting in view (`composed/composed-scenery.ts`). */
+  composedPlants: readonly ScatterItem[] | undefined,
+  /** The ground this frame draws, which that planting is stood on once it is cleared. */
+  ground: TerrainMesh,
 ): {
   readonly scatter: readonly ScatterItem[];
   readonly billboards: readonly Billboard[];
@@ -3287,28 +3416,22 @@ function scenery(
   // the budget goes to one it leaves out.
   const offWalked = (items: readonly ScatterItem[]): readonly ScatterItem[] =>
     walked === undefined || items.length === 0 ? items : clearOfWalkedGround(items, walked);
-  const plantedClear = (
+  const offMapped = (
     trees: readonly ScatterItem[],
     roads: readonly SideRoad[],
   ): readonly ScatterItem[] =>
-    trees.length === 0
-      ? trees
-      : clearOfBillboards(
-          clearOfBuildings(
-            clearOfSideRoads(
-              clearOfMappedBuildings(
-                offWalked(trees),
-                input.mappedBuildings,
-                sideRoadNaturalMargin,
-              ),
-              roads,
-              SCENERY_CLEARANCE,
-              sideRoadNaturalMargin,
-            ),
-            built,
-          ),
-          billboards,
-        );
+    clearOfSideRoads(
+      clearOfMappedBuildings(offWalked(trees), input.mappedBuildings, sideRoadNaturalMargin),
+      roads,
+      SCENERY_CLEARANCE,
+      sideRoadNaturalMargin,
+    );
+  const offBuilt = (trees: readonly ScatterItem[]): readonly ScatterItem[] =>
+    clearOfBillboards(clearOfBuildings(trees, built), billboards);
+  const plantedClear = (
+    trees: readonly ScatterItem[],
+    roads: readonly SideRoad[],
+  ): readonly ScatterItem[] => (trees.length === 0 ? trees : offBuilt(offMapped(trees, roads)));
   // The owner's ruling of 2026-12-02 on PR #3578: a mapped town's trees are
   // cleared off every side road the frame draws, the ways out among them —
   // they stand along the route's road and know nothing of a way's mouth.
@@ -3327,24 +3450,45 @@ function scenery(
   const roadFrom = corridor.centre[riderPlace.index] ?? riderPlace;
   const roadTo = corridor.centre[riderPlace.index + 1] ?? roadFrom;
   const roadRun = Math.hypot(roadTo.x - roadFrom.x, roadTo.z - roadFrom.z) || 1;
-  const candidates = gardenShrubsCarried(
-    town.length === 0 ? street : street.length === 0 ? town : [...street, ...town],
+  const townsOwn = gardenShrubsCarried(
+    generatedOnly(
+      input,
+      town.length === 0 ? street : street.length === 0 ? town : [...street, ...town],
+    ),
     riderPlace,
     (roadTo.x - roadFrom.x) / roadRun,
     (roadTo.z - roadFrom.z) / roadRun,
   );
+  // #4645: a composed route's own, checked once for as long as nothing they are
+  // checked against changes, and stood on this frame's ground where they are left.
+  const composed =
+    composedPlants === undefined
+      ? []
+      : offBuilt(
+          standingOnGround(
+            COMPOSED_CLEAR(composedPlants, sideRoads, walked, () =>
+              offMapped(composedPlants, sideRoads),
+            ),
+            ground,
+          ),
+        );
+  const candidates = composed.length === 0 ? townsOwn : [...townsOwn, ...composed];
+  // #4645: and nothing generated where the route's own file plants alone.
   const naturalAt = (most: number): readonly ScatterItem[] =>
-    scatterAt(
-      input.profile,
-      input.origin,
-      seed,
-      first.along,
-      last.along,
-      { maxItems: most, riderMetres: riderDistance },
-      land,
-      countryside,
-      // #3051: and along every way out the route does not take, in the one budget.
-      input.waysOut,
+    generatedOnly(
+      input,
+      scatterAt(
+        input.profile,
+        input.origin,
+        seed,
+        first.along,
+        last.along,
+        { maxItems: most, riderMetres: riderDistance },
+        land,
+        countryside,
+        // #3051: and along every way out the route does not take, in the one budget.
+        input.waysOut,
+      ),
     );
   // PR #3578's review: the natural scenery keeps up to
   // {@link NATURAL_SCATTER_SHARE} of the budget where it wants that much, so

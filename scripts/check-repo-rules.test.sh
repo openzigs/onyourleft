@@ -4827,6 +4827,45 @@ append_asset_entry apps/web/src/game/presets/data/fixture.glb ODbL-1.0 \
 assert_violation "ODbL-1.0 on a file in the presets' directory that is not JSON is rejected" ASSET004 \
   "apps/web/src/game/presets/data/fixture.glb: licence ODbL-1.0 is not permitted at this path"
 
+# --- ASSET004 and ODbL-1.0: a composition file, in its one directory only ---
+#
+# ADR 0118's amendment of 2026-12-25, #4645. What is planted beside a built-in
+# route is the fourth database admitted, at `apps/web/src/game/composed/data/`
+# and nowhere else beyond the circuits', the levels' and the presets'
+# directories: the directory itself passes, and one up, one down and another
+# extension there are each red.
+
+new_fixture
+write_good_app web
+write_text_asset apps/web/src/game/composed/data/fixture.json
+append_asset_entry apps/web/src/game/composed/data/fixture.json ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/composed/data/fixture.json)"
+assert_clean "an ODbL-1.0 composition file in the compositions' directory passes"
+
+new_fixture
+write_good_app web
+write_text_asset apps/web/src/game/composed/fixture.json
+append_asset_entry apps/web/src/game/composed/fixture.json ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/composed/fixture.json)"
+assert_violation "ODbL-1.0 one directory above the compositions' is rejected" ASSET004 \
+  "apps/web/src/game/composed/fixture.json: licence ODbL-1.0 is not permitted at this path"
+
+new_fixture
+write_good_app web
+write_text_asset apps/web/src/game/composed/data/more/fixture.json
+append_asset_entry apps/web/src/game/composed/data/more/fixture.json ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/composed/data/more/fixture.json)"
+assert_violation "ODbL-1.0 in a directory below the compositions' is rejected" ASSET004 \
+  "licence ODbL-1.0 is not permitted at this path"
+
+new_fixture
+write_good_app web
+write_binary_asset apps/web/src/game/composed/data/fixture.glb
+append_asset_entry apps/web/src/game/composed/data/fixture.glb ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/composed/data/fixture.glb)"
+assert_violation "ODbL-1.0 on a file in the compositions' directory that is not JSON is rejected" ASSET004 \
+  "apps/web/src/game/composed/data/fixture.glb: licence ODbL-1.0 is not permitted at this path"
+
 # --- ASSET006: a licence that requires attribution, and the entry that owes it -
 #
 # #357 and [ADR 0023](../docs/adr/0023-cc-by-assets-and-attribution.md). CC-BY is
