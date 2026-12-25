@@ -949,7 +949,9 @@ function markSlotCount(spanMetres: number): number {
  * | 5 m everywhere | 52 | 115 | 0 | 8 626 |
  * | 2 m everywhere | 0 | 179 | 23 | 12 514 |
  *
- * Wherever the spacing changes on a bend is one more row like this one.
+ * Wherever the spacing changes on a bend is one more row like this one. 59 of
+ * the 174 were one conifer beside the finish, planted deeper inside the bend
+ * than its ground reaches, which #4882 cured (`scatter.ts` §`curvatureAt`).
  *
  * ⚠️ That row alone. Turning every coarse row to match the dense ones reaches
  * the bend's whole 36 m, and was tried: it moves the corridor's last rows too,

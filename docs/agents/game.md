@@ -870,13 +870,20 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its leaf cards drawn as the twigs they grew on, a third
                         of them once every leaf is down, and its distant picture
                         drawn the same way (`tools/realistic/draw-bare-trees.ts`).
+                        What leaves are left keep autumn's colour until the
+                        last is down (`season.ts` §`Nature.held`, #4886). The
+                        world's LOAD puts each crown's index in order
+                        (`three-renderer.ts` §`readyWinter`), a mesh at a time:
+                        on a ride's first winter frame it was one long stop.
                         ⚠️ Twigs are BLENDED, so while any leaf is down the
                         broadleaves leave `FOLIAGE_RENDER_ORDER` and are drawn
                         furthest first (`three-renderer.ts`
                         §`RealisticVegetationBelt.setBare`). ⚠️ A built-in
-                        route's stored light is worked out for crowns in leaf,
-                        so it is not drawn past `STORED_LIGHT_BARE`: the
-                        device's own shade is, which thins with the crowns
+                        route's stored light is one set for crowns in leaf and
+                        one for bare ones (#4846), each drawn within
+                        `STORED_LIGHT_BARE` of its own trees (§`lightTreesOf`):
+                        between the two the device's own shade is, which thins
+                        with the crowns
     src/game/tree-levels.ts
                         the realistic trees' three levels of detail (#617) —
                         full, middle and impostor by RANK, both tree kinds
@@ -942,11 +949,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         and one bounce, worked out by Blender with
                         `light:bake` (`tools/light/`) and read a 512 m block
                         at a time, for the ground and for what stands on it.
+                        It comes in two sets, trees in leaf and trees bare
+                        (#4846): a ride reads the index of the one its season
+                        asks for as it starts, and no file of the other.
                         ⚠️ None is committed yet (ADR 0118: the Central Park
-                        loop first, after #4645), so every ride still draws
-                        the device's. ⚠️ Nothing in
-                        the command knows what stands: run it again when the
-                        planting or a building changes. Until then a ride
+                        loop first, #4846), so every ride still draws
+                        the device's. ⚠️ Run the command again when the
+                        planting or a building changes: `tools/light/shipped.ts`
+                        says when a set is stale. Until then a ride
                         whose plants, houses or mapped buildings are not the
                         ones it was made for draws the device's light there,
                         with no error (`light-witness.ts`, §`agreement`,
@@ -2595,6 +2605,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sheet at a hairpin), is no evidence, and the piece
                         runs straight on through its middle, but is LEFT OUT
                         where that end would hang above a lower sheet.
+                        ⚠️ Since #4882 it stands on its OWN leg's ground, the
+                        sheet by the height it was planned at, where another
+                        leg's comes over that, or failing one the lowest over
+                        it (§`ownGround`): on bends of 14 m
+                        a sheet did for two frames in ten, and fences 65 m
+                        ahead blinked. And an end behind the line the frame's
+                        ground starts on hangs over nothing (§`endGround`).
                         ⚠️ The line the ground itself ends on is ground
                         (§`groundAtEnd`, #4863): a field's fence stands on it
                         where a route starts, and blinked. So it is where
@@ -3003,8 +3020,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         white at their foot in the atlas: `snowBuried`) and grass takes the ground's own
                         colour, turning to straw as the season dries it
                         (`COVER_STRAW`); in autumn the ground turns with it
-                        (`world.ts` §`grassInAutumn`, #4865), or each straw
-                        tuft is a clump on July's green. With the cover the road's EDGE is worn, in
+                        (`world.ts` §`grassInSeason`, #4865), or each straw
+                        tuft is a clump on July's green, and it goes dull
+                        under bare trees (#4886). §`groundNowIn` is the one
+                        place that is worked out, for the ground, the far
+                        hills and the light the riders take off it (#4837).
+                        With the cover the road's EDGE is worn, in
                         the ground's own program (`realistic-look.ts`
                         §`edgeWobble`, §`edgeSoil`): the grass's line moved
                         in and out and soil in the bays it leaves, behind
@@ -3059,7 +3080,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         size and height, windows melting into the wall as they
                         shrink. Nothing is invented: no mapped town, no
                         skyline. To 1 300 m, and a tower to 1 800
-                        (`skylineTallness`). ⚠️ **A free ride has next to
+                        (`skylineTallness`); where a city fills the room for
+                        triangles that is drawn in, and since #4881 the taller
+                        a tower the further off it keeps its place, by the
+                        root of its height. ⚠️ **A free ride has next to
                         none**: it plans its buildings 450 m ahead
                         (`MappedBuildings.plannedReach`), so its shapes end at
                         about 430 m, hardly past the belt's own 400, and on
@@ -3140,7 +3164,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         nothing mapped under most of it, where it is fixed to
                         the side of one that is drawn as mapped (a real
                         overhang), within 50 m of the building on the ground
-                        (#4871). Otherwise it is
+                        (#4871), the nearest it is joined to (#4882). Otherwise it is
                         brought down onto what is drawn under it, or to the
                         ground, if it is at least as tall as the gap; or it is
                         left out, `in-the-air`. Pure, at plan time, its work
@@ -3159,7 +3183,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         under a tower by a tenth of its mapped height, not a
                         house's 2.5 m: it has no plinth and no shared wall,
                         its own walls run down into the ground with windows
-                        below the ground floor); storeys, a roof and surfaces
+                        below the ground floor on all but the door's);
+                        storeys, a roof and surfaces
                         by `land-class.ts` §`kindAt`; since #1581 a seeded gable
                         or hip at a seeded pitch, overhanging, a chimney, a
                         door canopy and four seeded paints no neighbour within

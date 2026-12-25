@@ -199,13 +199,17 @@ export function snowIsPatchy(cover: number): boolean {
   return cover > 0 && cover < 1;
 }
 
-/** Half the width of a patch's soft edge, in score: **0.035**, half a metre or so of ground either way. */
+/**
+ * Half the width of a patch's soft edge, in score: **0.035**, a metre or so of
+ * ground either way. At the median the score changes by 0.033 over a metre.
+ */
 export const SNOW_EDGE_SOFT = 0.035;
 
 /**
- * How much wider that edge is for each metre of ground a pixel covers: about
- * how fast the score changes over a metre. So an edge is never thinner than
- * the pixels it is drawn in, and does not crawl as the rider nears it.
+ * How much wider that edge is for each metre of ground a pixel covers:
+ * **0.025**, three quarters of how fast the score changes over one at the
+ * median. So an edge, both halves of it, is wider than the pixels it is drawn
+ * in, and does not crawl as the rider nears it.
  */
 export const SNOW_EDGE_SOFT_PER_METRE = 0.025;
 
@@ -346,7 +350,7 @@ export const SNOW_PATCH_GLSL = `float oylSnowPatch( float edge ) {
 /**
  * {@link snowLyingAt} in GLSL, `line` being {@link snowLine} of the cover: for
  * what stands off the ground and is longer than a patch, the top of a hedge
- * (#4837). For a program that has {@link SNOW_PATCH_GLSL} and
+ * (#4837), which goes by the noise alone wherever it stands. For a program that has {@link SNOW_PATCH_GLSL} and
  * `surface-noise.ts`'s noise.
  */
 export const SNOW_LYING_GLSL = `float oylSnowLyingAt( vec2 at, float line ) {

@@ -15,6 +15,10 @@
  * What a ride draws at one place is what is in view and inside the rung's
  * budget. So the route is ridden, a frame every {@link SCENE_STEP_METRES}, and
  * the scene is everything any of those frames drew {@link near} the rider.
+ *
+ * It is ONE scene for both sets of a route's light (#4846): a tree is the same
+ * tree in the same place in January as in June (`bare-trees.ts`), and each
+ * crown says what it stops of the light bare.
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -62,6 +66,8 @@ export interface SceneCrown {
   readonly z: number;
   readonly across: number;
   readonly height: number;
+  /** How much of the light it stops once every leaf is down, of 1 in leaf: a plant that keeps its leaves is 1 still. */
+  readonly bare: number;
 }
 
 /** A building drawn as a box: `BlobCaster`'s own rectangle. */
@@ -304,6 +310,7 @@ const crownOf = (caster: BlobCaster): SceneCrown => ({
   z: caster.z,
   across: caster.halfAcross,
   height: caster.height,
+  bare: caster.strength,
 });
 
 const boxOf = (caster: BlobCaster): SceneBox => ({
@@ -351,6 +358,8 @@ export async function lightScene(
   let sun: SunStyle | undefined;
   try {
     drawing.setBudget(rung.scatterItems + rung.structureItems, rung.structureItems);
+    // For what each crown stops bare: where one stands and how big it is, no season changes.
+    drawing.vegetation.setBare(1);
     for (let distance = 0; distance < until; distance += SCENE_STEP_METRES) {
       const frame = rideFrame({
         profile,

@@ -15,6 +15,7 @@ import {
   crownDrawn,
   LEAF_FALL_GLSL,
   leavesIn,
+  lightTreesOf,
   shadeOfBare,
   TWIG_CARDS,
   twigCard,
@@ -75,6 +76,57 @@ describe('the leaves through the year', () => {
     const nature = natureOn(on(11, 26), 'north', 51.5);
     expect(nature.autumn).toBeLessThan(0.5);
     expect(leavesIn(nature).turned).toBeGreaterThan(nature.autumn + 0.2);
+  });
+
+  it('are lit by the light stored for them up to a quarter from leaf or from bare, and by none between — #4846', () => {
+    for (const [bare, trees] of [
+      [0, 'leaf'],
+      [0.25, 'leaf'],
+      [0.26, undefined],
+      [0.5, undefined],
+      [0.74, undefined],
+      [0.75, 'bare'],
+      [1, 'bare'],
+    ] as const) {
+      expect(lightTreesOf(bare), String(bare)).toBe(trees);
+    }
+  });
+
+  it('holds it through December in the south, where some are up until January, and never turns one green — #4886', () => {
+    // Days past the first of November, to the end of the next March.
+    const dayAfter = (days: number): CalendarDay => {
+      const date = new Date(Date.UTC(2026, 10, 1 + days));
+      return {
+        year: date.getUTCFullYear(),
+        month: date.getUTCMonth() + 1,
+        day: date.getUTCDate(),
+      };
+    };
+    for (const latitude of [26, 28, 30, 34, 40, 51.5]) {
+      const autumn = natureOn(on(11, 11), 'north', latitude).autumn;
+      expect(autumn).toBeGreaterThan(0.1);
+      const midwinter = 80;
+      let last = Number.NaN;
+      for (let days = 10; days < 150; days += 1) {
+        const { bare, turned } = leavesIn(natureOn(dayAfter(days), 'north', latitude));
+        const named = `${String(latitude)}° on day ${String(days)}`;
+        if (days <= midwinter) expect(turned, named).toBeCloseTo(autumn, 9);
+        // The first new leaf is a green one.
+        else if (days > midwinter + 8) expect(turned, named).toBe(0);
+        // What does change, does so while next to nothing is up to be seen.
+        else if (latitude >= 30) expect(bare, named).toBe(1);
+        if (days > 10) expect(Math.abs(turned - last), named).toBeLessThan(0.1);
+        last = turned;
+      }
+    }
+    // Not vacuous: at 30 degrees there are leaves up at Christmas, and at 51.5 none.
+    const upAtChristmas = (latitude: number): number =>
+      1 - leavesIn(natureOn(on(12, 25), 'north', latitude)).bare;
+    expect(upAtChristmas(30)).toBeGreaterThan(0.1);
+    expect(upAtChristmas(51.5)).toBe(0);
+    // And half a year on, south of the line.
+    expect(leavesIn(natureOn(on(6, 25), 'south', 30)).turned).toBeGreaterThan(0.2);
+    expect(leavesIn(natureOn(on(8, 15), 'south', 30)).turned).toBe(0);
   });
 
   it('leaves a summer route’s, and one with no season, alone', () => {

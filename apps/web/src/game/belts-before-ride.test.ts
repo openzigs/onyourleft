@@ -14,7 +14,11 @@
  *
  * And what else a view hands its materials on every frame: the far air's ease
  * (#4643), the light a rider takes off the ground and which of the two
- * pictures their shadow is cast from (both #4877).
+ * pictures their shadow is cast from (both #4877), and the far hills' colours
+ * (#4886).
+ *
+ * And that what a broadleaf's winter costs a load is paid by the load, a mesh
+ * at a time, and not by a ride's first winter frame (#4886).
  *
  * ⚠️ **In the REQUIRED run, and so not on the whole loaded world.**
  * `realistic-textures.test.ts` §"#4779" asks the same of the committed world,
@@ -31,6 +35,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { metres } from '@onyourleft/domain';
 
+import { leavesIn } from './bare-trees';
 import { programCountingCanvas } from './blind-webgl-testing';
 import { farAirEase } from './far-air';
 import { retainedFrame } from './frame-testing';
@@ -44,11 +49,14 @@ import {
   airOf,
   compressedRealisticLoaders,
   drawnWorldOf,
+  GROWN_HOST_MATERIALS,
+  HorizonRing,
   loadRealisticWorld,
   parkDressingMeshOf,
   parkedCarStatsOf,
   realisticRidersOfLoadedWorld,
   realisticSilhouetteOf,
+  realisticVegetationOfLoadedWorld,
   ScatterBelt,
   signalPostMeshOf,
   takesRiderShade,
@@ -56,7 +64,38 @@ import {
   type RealisticLoaders,
 } from './three-renderer';
 import { DAY_RIM, DUSK_RIM } from './rider-silhouette';
-import { groundColourIn } from './world';
+import { NO_SEASON, seasonOn, type Season } from './season';
+import { groundColourIn, groundNowIn, grassInSeason } from './world';
+
+/** How many crowns were put in order, and the most of them between two places the load may be put down. */
+const crowns = vi.hoisted(() => ({ ordered: 0, inAStep: 0, mostInAStep: 0 }));
+
+vi.mock('./bare-trees', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./bare-trees')>();
+  return {
+    ...actual,
+    cardsLast: (...asked: Parameters<typeof actual.cardsLast>) => {
+      crowns.ordered += 1;
+      crowns.inAStep += 1;
+      crowns.mostInAStep = Math.max(crowns.mostInAStep, crowns.inAStep);
+      return actual.cardsLast(...asked);
+    },
+  };
+});
+
+vi.mock('./steps', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./steps')>();
+  return {
+    ...actual,
+    taskBreaks: (...asked: Parameters<typeof actual.taskBreaks>) => {
+      const rest = actual.taskBreaks(...asked);
+      return () => {
+        crowns.inAStep = 0;
+        return rest();
+      };
+    },
+  };
+});
 
 const PUBLIC = fileURLToPath(new URL('../../public', import.meta.url));
 const ORIGIN = 'http://oyl.test';
@@ -68,7 +107,9 @@ const IDENTITY = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 /** A texture as three binds one: no picture, and a transform that moves nothing. */
 function texture(): unknown {
   return {
-    matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1] },
+    matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1], identity: () => undefined },
+    clone: texture,
+    channel: 0,
     image: { width: 64, height: 64 },
     colorSpace: '',
     addEventListener: () => undefined,
@@ -89,8 +130,18 @@ function sky(): unknown {
   };
 }
 
+/** `geometry` with normals, a map's coordinates and an index, as every committed model has: any will do. */
+function indexed(geometry: Rock['geometry']): Rock['geometry'] {
+  geometry.computeVertexNormals();
+  geometry.setAttribute('uv', geometry.getAttribute('position').clone());
+  const { count } = geometry.getAttribute('position');
+  geometry.setIndex(Array.from({ length: count }, (_, at) => at));
+  return geometry;
+}
+type Rock = NonNullable<ReturnType<ScatterBelt['meshesOf']>[number]>;
+
 /** A loaded scene of one mesh, a rock the renderer built: this file may not import three (`three-seam.test.ts`). */
-function model(): unknown {
+function model(url = ''): unknown {
   const rock = new ScatterBelt(new Map()).meshesOf('rock')[0];
   if (rock === undefined) throw new Error('no rock primitive');
   const userData = {
@@ -99,28 +150,33 @@ function model(): unknown {
     oyl_impostor_scale: 8,
     oyl_impostor_frames: 8,
   };
-  const mesh = {
+  const meshOf = (name: string, normalMap: unknown): unknown => ({
     isMesh: true,
     name: 'a stand-in',
-    geometry: rock.geometry.clone(),
+    geometry: indexed(rock.geometry.clone()),
     material: {
-      transparent: false,
+      name,
+      transparent: name === GROWN_HOST_MATERIALS.leaves,
       alphaTest: 0,
       alphaHash: false,
       map: texture(),
-      normalMap: null,
+      normalMap,
       dispose: () => undefined,
     },
     matrixWorld: IDENTITY,
     userData: {},
-  };
+  });
+  // A tree is bark and leaves, which is what the bushes grown in code are dressed from.
+  const meshes = url.includes('generated_')
+    ? Object.values(GROWN_HOST_MATERIALS).map((name) => meshOf(name, texture()))
+    : [meshOf('a stand-in', null)];
   return {
     userData,
     updateWorldMatrix: () => undefined,
     updateMatrixWorld: () => undefined,
     traverse: (visit: (node: unknown) => void) => {
       visit({ isMesh: false, userData });
-      visit(mesh);
+      for (const mesh of meshes) visit(mesh);
     },
   };
 }
@@ -139,7 +195,7 @@ function loaders(): RealisticLoaders {
     model: (url) =>
       COMMITTED.includes(url)
         ? committed.model(`${ORIGIN}${url}`)
-        : Promise.resolve(model() as never),
+        : Promise.resolve(model(url) as never),
     texture: () => Promise.resolve(texture() as never),
     sky: () => Promise.resolve(sky() as never),
     dispose: committed.dispose,
@@ -347,6 +403,44 @@ describe('a view lights a rider with the ground it draws — #4877', () => {
       view.destroy();
     }
   });
+
+  it('in the grass’s colour on an October and a January day, as the ground is drawn — #4837', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10, { latitude: 51.5 });
+    const frame = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+    );
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const lit = (season: Season, groundColour: number): readonly (readonly number[])[] => {
+      view.setSeason(season);
+      view.render({ ...frame, world: { ...frame.world, groundColour } });
+      return lightOffTheGround();
+    };
+    const { groundColour } = frame.world;
+    try {
+      const july = lit(NO_SEASON, groundColour);
+      for (const [month, day] of [
+        [10, 20],
+        [1, 15],
+      ] as const) {
+        const { nature } = seasonOn({ year: 2026, month, day }, 'north', 51.5, false);
+        const { drawn } = groundNowIn(
+          frame.world,
+          nature.autumn,
+          nature.winter,
+          leavesIn(nature).bare,
+        );
+        const today = lit({ holiday: undefined, nature }, groundColour);
+        expect(today).not.toEqual(july);
+        // A July on ground of that day's colour gives the same light.
+        expect(today).toEqual(lit(NO_SEASON, drawn));
+      }
+    } finally {
+      view.destroy();
+    }
+  });
 });
 
 describe('a view casts dusk’s firm shadow at dusk and no other time — #4877', () => {
@@ -372,6 +466,109 @@ describe('a view casts dusk’s firm shadow at dusk and no other time — #4877'
       expect(cast({ rain: false, dusk: false })).toBe(DAY_RIM);
     } finally {
       view.destroy();
+    }
+  });
+});
+
+describe('a broadleaf is ready for winter before the ride — #4886', () => {
+  it('has every crown put in order by the load, one a step, and none by the first winter frame', async () => {
+    Object.assign(crowns, { ordered: 0, inAStep: 0, mostInAStep: 0 });
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const belt = realisticVegetationOfLoadedWorld();
+    if (belt === undefined) throw new Error('no world');
+    const { full, middle } = belt.levelsOf('tree-broadleaf');
+    const trees = [...full, ...middle].flatMap((meshes) => meshes ?? []);
+    expect(trees.length).toBeGreaterThan(20);
+    // Every one of them, and the thorn.
+    const byTheLoad = crowns.ordered;
+    expect(byTheLoad).toBeGreaterThan(trees.length);
+    // Each behind a place of its own where the load may be put down.
+    expect(crowns.mostInAStep).toBe(1);
+
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10, { latitude: 51.5 });
+    const frame = sceneFrame({
+      profile: route,
+      origin: corridorOrigin(route),
+      state: atStartLine(route),
+    });
+    const inFull = (): readonly boolean[] =>
+      trees.map(({ geometry }) => geometry.drawRange.count >= (geometry.getIndex()?.count ?? 0));
+    // Summer draws each by the index it came with.
+    expect(new Set(inFull())).toEqual(new Set([true]));
+    /** Each tree's triangles in the order they are drawn, a triangle to a word. */
+    const drawnInOrder = (): readonly (readonly string[])[] =>
+      trees.map(({ geometry }) => {
+        const corners = [...(geometry.getIndex()?.array ?? [])];
+        return corners.flatMap((_, at) =>
+          at % 3 === 0 ? [corners.slice(at, at + 3).join(' ')] : [],
+        );
+      });
+    const inSummer = drawnInOrder();
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    try {
+      view.setSeason({ holiday: undefined, nature: { autumn: 0, winter: 1 } });
+      view.render(frame);
+      expect(crowns.ordered).toBe(byTheLoad);
+      // Not vacuous: that frame thinned the very crowns.
+      expect(inFull()).not.toContain(true);
+      // And by the load's order, or what it left out was one end of each: the
+      // same triangles, otherwise arranged.
+      drawnInOrder().forEach((triangles, at) => {
+        expect(triangles).not.toEqual(inSummer[at]);
+        expect([...triangles].sort()).toEqual([...(inSummer[at] ?? [])].sort());
+      });
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+describe('a view colours the far hills from the ground it draws — #4886, #4837', () => {
+  it('in July’s green, in autumn’s and in winter’s, the fields and woods over there as the grass here', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10, { latitude: 51.5 });
+    const frame = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+    );
+    const told = vi.spyOn(HorizonRing.prototype, 'update');
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const on = (month: number, day: number): Season =>
+      seasonOn({ year: 2026, month, day }, 'north', 51.5, false);
+    /** The hills as the view colours them on a day, and the ground it hazes them from. */
+    const hillsOn = (season: Season) => {
+      view.setSeason(season);
+      view.render(frame);
+      const call = told.mock.calls.at(-1);
+      const colours = call?.[8]?.colours;
+      if (colours === undefined) throw new Error('the hills are not land');
+      return { colours, ground: call?.[7] };
+    };
+    try {
+      const summer = hillsOn(NO_SEASON);
+      const { groundColour } = frame.world;
+      expect(summer.ground).toBe(groundColour);
+      for (const [season, grass] of [
+        [on(10, 20), grassInSeason(groundColour, on(10, 20).nature.autumn, 0)],
+        [on(1, 15), grassInSeason(groundColour, 0, 1)],
+      ] as const) {
+        const { colours, ground } = hillsOn(season);
+        expect(ground).toBe(grass);
+        expect(grass).not.toBe(groundColour);
+        // A green field over there is the share of this grass that it was of July's.
+        for (const channel of [0, 1, 2] as const) {
+          expect(colours.deep[channel] / colours.ground[channel]).toBeCloseTo(
+            summer.colours.deep[channel] / summer.colours.ground[channel],
+            9,
+          );
+        }
+      }
+    } finally {
+      view.destroy();
+      told.mockRestore();
     }
   });
 });

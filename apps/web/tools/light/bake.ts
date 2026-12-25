@@ -14,6 +14,7 @@ import {
   LIGHT_AIR_HEIGHTS_METRES,
   LIGHT_COVER_HEIGHTS_METRES,
   LIGHT_SQUARE_METRES,
+  type LightTrees,
 } from '../../src/game/light-file';
 import {
   boxPlacement,
@@ -129,9 +130,10 @@ export function lightPlanes(sun: LightScene['sun']): readonly LightPlane[] {
 /**
  * How much of the light on it each kind of surface gives back. Grey, because
  * a file carries how MUCH bounces and the shader its colour: near enough the
- * mean of the app's own leaf, wall and grass pictures.
+ * mean of the app's own leaf, twig (`bare-trees.ts` §`BARE_LOOKS`), wall and
+ * grass pictures.
  */
-const ALBEDO = { leaf: 0.12, wall: 0.4, ground: 0.18 } as const;
+const ALBEDO = { leaf: 0.12, twig: 0.18, wall: 0.4, ground: 0.18 } as const;
 
 /** What a surface facing down over an open field in the sun and the sky receives of them: the field's own share. */
 export const FLOOR_LIGHT_OPEN = ALBEDO.ground;
@@ -193,8 +195,18 @@ export function blenderVersion(): string {
   return version;
 }
 
-/** Works out `scene`'s light in `work`, a directory of its own, on `threads` cores at low priority. */
-export function bakeLight(scene: LightScene, work: string, threads: number): Baked {
+/** How much of the light on it each crown of `scene` stops, 0 to 1, with its `trees` in leaf or bare. */
+export function crownsStop(scene: LightScene, trees: LightTrees): readonly number[] {
+  return scene.crowns.map(({ bare }) => (trees === 'bare' ? bare : 1));
+}
+
+/** Works out `scene`'s light under its `trees` in `work`, a directory of its own, on `threads` cores at low priority. */
+export function bakeLight(
+  scene: LightScene,
+  trees: LightTrees,
+  work: string,
+  threads: number,
+): Baked {
   mkdirSync(work, { recursive: true });
   const squares = squaresOf(scene);
   const side = LIGHT_SQUARE_METRES / GROUND_STEP_METRES + 1;
@@ -236,6 +248,7 @@ export function bakeLight(scene: LightScene, work: string, threads: number): Bak
         })) as never,
         crownPlacement,
       ),
+      crownsStop: crownsStop(scene, trees),
       boxes: placements(
         scene.boxes.map((box) => ({ ...box, round: false })) as never,
         boxPlacement,
