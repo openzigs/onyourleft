@@ -289,14 +289,18 @@ in any build yet**: the Central Park loop's come first
   command from one scene ([#4846](https://github.com/openzigs/onyourleft/issues/4846)). A ride reads
   the one its season asks for. Each index names its trees, and the digests of the route's and the
   planting's files and the published map it was made from; `tools/light/shipped.test.ts` fails when
-  one of those is another now. The loop's two came to 1,014,982 and 929,238 bytes on 2026-12-25,
+  one of those is another now, when a set is of a part of its route, and when the bare one is no more
+  open to the sky than the one in leaf. A change of the code that plants or builds is found by the
+  nightly job, which gathers the scene again from the map. The loop's two came to 1,014,982 and 929,238 bytes on 2026-12-25,
   before the last changes to what stands beside it: they are to be made again.
 - **What the ODbL asks.** ADR 0118 treats the files as a Derivative Database that is Publicly
   Conveyed: offered under ODbL 1.0, with the licence named in each index and in a `LICENCE.txt`
   beside the files, the credit a ride on a preset already shows, and the files themselves as the
   §4.6 a offer. The notice is one text for every route's files, `apps/web/public/licences/light-ODbL.txt`,
   which `light:bake` copies beside them; the credits screen reads it in place, and names the files in
-  the sentence it gives the planting's.
+  the sentence it gives the planting's. The notice offers the files by their folder in this
+  repository, which exists once the first are committed: `apps/mobile/tools/light-notice.sh` refuses
+  a release tag, and an App Store build, that has the notice and no light file.
 - **What it does not change.** The on-device store: the command reads the archive, never a rider's
   corridor. Tests draw with light made up in the test.
 

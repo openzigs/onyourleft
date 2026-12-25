@@ -479,6 +479,13 @@ put it back before tagging, or do all of these before the tag, not after:
 - land all of it in one pull request, because the policy, the app and the form
   must agree (§4).
 
+**The stored light's notice needs its files in the same release**
+([#4846](https://github.com/openzigs/onyourleft/issues/4846)). The credits screen opens
+`apps/web/public/licences/light-ODbL.txt`, which offers the light files in `apps/web/public/light`.
+Until the first route's are committed that folder does not exist, so `release.yml` on a `v*` tag, and
+`ios-release.yml` on a tag or for `app-store`, stop before building (`tools/light-notice.sh`). Trial
+runs and TestFlight builds off a tag are not stopped.
+
 **To cut a release:** push a `v*` tag, **after the step above**. The same job runs, and the GitHub Release
 step publishes the APK as a release asset — the AGPL-native distribution path,
 independent of any store (#95's sixth criterion), and the one §5 says is under

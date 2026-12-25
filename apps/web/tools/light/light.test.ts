@@ -8,6 +8,11 @@
  * the check that a set is still its route's own.
  */
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import process from 'node:process';
+
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { presetRouteId } from '@onyourleft/store';
@@ -52,11 +57,11 @@ import {
   type Baked,
   type Raster,
 } from './bake';
-import { indexText, lightAsked } from './main';
+import { indexText, lightAsked, madeLight } from './main';
 import { loadShapes, withoutPictures } from './models';
 import { lightBlocks, lightFade, lightSquares, meanOver } from './pack';
 import { COMPOSITIONS, lightScene, near, type LightScene } from './scene';
-import { licenceText, madeFromNow } from './shipped';
+import { blockPath, indexPath, licenceText, madeFromNow } from './shipped';
 
 const MADE_FROM = madeFromNow('central-park');
 
@@ -77,10 +82,14 @@ describe('what the command is asked', () => {
       stands: false,
     });
     expect(lightAsked(['a-climb', '--stands'])).toMatchObject({ check: false, stands: true });
+    // Every route with light here, which is what the nightly run asks.
+    expect(lightAsked(['--stands'])).toMatchObject({ route: undefined, stands: true });
   });
 
   it.each([
     [[]],
+    [['--check']],
+    [['../elsewhere', '--stands']],
     [['../elsewhere']],
     [['one', 'two']],
     [['one', '--metres', '0']],
@@ -176,6 +185,8 @@ describe('a made-up route’s light, from its scene to a ride’s files', () => 
     expect(scene.crowns.length).toBeGreaterThan(5);
     expect(scene.prisms.length).toBeGreaterThan(5);
     expect(scene.sun.y).toBeGreaterThan(0);
+    // The trial's own length, which its index says, and not the route's.
+    expect(scene.metres).toBe(120);
     const road = scene.land.road;
     let beside = 0;
     for (const crown of scene.crowns) {
@@ -199,6 +210,83 @@ describe('a made-up route’s light, from its scene to a ride’s files', () => 
     expect([...new Set(bare)].sort()).toEqual([BARE_SHADE, 1]);
     // Each crown its own, in the order Blender is handed them.
     expect(bare).toEqual(scene.crowns.map((crown) => crown.bare));
+  });
+
+  describe('handed to a stand-in for Blender, which hides the sky by what it is told the crowns stop — #4846', () => {
+    /** Reads `scene.json` and writes `baked.json` and every plane, as `bake_light.py` does; `stops` is its crowns'. */
+    const standIn = (stops: string): string => {
+      const path = join(work, 'blender.mjs');
+      writeFileSync(
+        path,
+        `#!${process.execPath}
+import { readFileSync, writeFileSync } from 'node:fs';
+const work = process.argv.at(-1);
+const { squares, squareMetres, crownsStop, planes } = JSON.parse(readFileSync(work + '/scene.json', 'utf8'));
+const stops = ${stops};
+const of = (at) => squares.map((each) => each[at]);
+const [left, near] = [Math.min(...of(0)), Math.min(...of(1))];
+const [wide, deep] = [Math.max(...of(0)) - left + 1, Math.max(...of(1)) - near + 1];
+writeFileSync(work + '/baked.json', JSON.stringify({ left, near, wide, deep }));
+for (const { name, texelMetres } of planes) {
+  const per = squareMetres / texelMetres;
+  const open = name === 'canopy' ? 1 - 0.8 * stops : 0.4;
+  writeFileSync(work + '/' + name + '.f32', new Uint8Array(new Float32Array(wide * deep * per * per).fill(open).buffer));
+}
+`,
+        { mode: 0o755 },
+      );
+      return path;
+    };
+    const MEAN = 'crownsStop.reduce((sum, each) => sum + each, 0) / crownsStop.length';
+    const make = (stops: string): ReturnType<typeof madeLight> =>
+      madeLight(scene, {
+        from: MADE_FROM,
+        tool: 'a stand-in',
+        threads: 1,
+        blender: standIn(stops),
+      });
+    let work = '';
+
+    beforeAll(() => {
+      work = mkdtempSync(join(tmpdir(), 'oyl-light-test-'));
+      return () => {
+        rmSync(work, { recursive: true, force: true });
+      };
+    });
+
+    it('works each set out under its own trees, the bare one the more open to the sky', async () => {
+      const { written, sets, wrong } = await make(MEAN);
+      expect(wrong).toEqual([]);
+      expect(sets.map(({ trees }) => trees)).toEqual(['leaf', 'bare']);
+      const { x, z } = scene.land.road[10] as { x: number; z: number };
+      const [ix, iz] = [Math.floor(x / LIGHT_SQUARE_METRES), Math.floor(z / LIGHT_SQUARE_METRES)];
+      /** How much of the sky the plants hide over the road in the set an index names. */
+      const hidden = async (trees: 'leaf' | 'bare'): Promise<number> => {
+        const said = JSON.parse(String(written.get(indexPath('made-up', trees)))) as object;
+        const index = lightIndexOf(said);
+        expect(index?.trees).toBe(trees);
+        expect(said).toMatchObject({ metres: 120 });
+        const entry = index?.blocks.find(
+          (each) => each.bx === Math.floor(ix / 8) && each.bz === Math.floor(iz / 8),
+        );
+        if (entry === undefined) throw new Error('the road is in no block');
+        const bytes = written.get(blockPath('made-up', entry)) as Uint8Array;
+        const square = (await readStoredBlock(new Uint8Array(bytes)))?.at(ix, iz);
+        const canopy = square?.planes.canopy ?? [];
+        return Math.max(...canopy) / LIGHT_PLANES.canopy.levels;
+      };
+      const bare = crownsStop(scene, 'bare');
+      const share = bare.reduce((sum, each) => sum + each, 0) / bare.length;
+      expect(share).toBeLessThan(0.9);
+      expect(await hidden('leaf')).toBeCloseTo(0.8, 1);
+      expect(await hidden('bare')).toBeCloseTo(0.8 * share, 1);
+    });
+
+    it('refuses to have made a bare set from trees in leaf', async () => {
+      expect((await make('1')).wrong).toEqual([
+        'made-up: the two sets are the same files, so one is of the other’s trees',
+      ]);
+    });
   });
 
   /** Blender's planes, made up: every one `value` everywhere, and none where the route has no square. */

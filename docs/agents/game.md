@@ -956,7 +956,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         loop first, #4846), so every ride still draws
                         the device's. ⚠️ Run the command again when the
                         planting or a building changes: `tools/light/shipped.ts`
-                        says when a set is stale. Until then a ride
+                        says when a set is stale, on every test run for the
+                        files it was made from and every night for the code
+                        that places and builds (#4846). Until then a ride
                         whose plants, houses or mapped buildings are not the
                         ones it was made for draws the device's light there,
                         with no error (`light-witness.ts`, §`agreement`,

@@ -6,33 +6,39 @@
  * made up, over files made in a directory of the test's own.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FootprintPlan } from '../../src/game/footprint-buildings';
 import type { LightTrees, StoredIndex, StoredSquare } from '../../src/game/light-file';
 import { lightIndexOf } from '../../src/game/light-index';
 import { mappedBuildingsOf } from '../../src/game/mapped-buildings';
+import { fixtureClimbFile } from '../../src/game/presets/fixture-testing';
 import { standingPlan, STORED_SUN, storedSquare } from '../../src/game/stored-light-testing';
 
 import { squaresOf } from './bake';
-import { indexText } from './main';
+import { indexText, main } from './main';
 import { lightBlocks, marksOf } from './pack';
 import type { LightScene } from './scene';
 import {
   blockPath,
   indexPath,
   licenceText,
+  litRoutes,
   madeFromNow,
+  pairWrong,
   shippedLight,
   squaresApart,
   type MadeFrom,
 } from './shipped';
 
 const ROUTE = 'made-up';
+/** A made-up climb, and how long it is. */
+const CLIMB = fixtureClimbFile(ROUTE);
+const METRES = CLIMB.lengthMetres as number;
 const LINE = `src/game/presets/data/${ROUTE}.json`;
 const PLANTING = `src/game/composed/data/${ROUTE}.json`;
 
@@ -42,29 +48,36 @@ const plant = (x: number, z: number) => ({ x, y: 0, z, across: 2, height: 8, bar
 const sceneOf = (
   crowns: readonly ReturnType<typeof plant>[],
   plans: readonly FootprintPlan[],
+  metres = METRES,
 ): LightScene =>
   ({
     route: ROUTE,
     sun: STORED_SUN,
     archiveIdentity: 'an-archive',
+    metres,
     crowns,
     houses: [],
+    boxes: [],
+    prisms: [],
     buildings: mappedBuildingsOf(plans),
     land: { road: [{ x: 300, z: 300 }] },
   }) as unknown as LightScene;
 
 const SCENE = sceneOf([plant(290, 300), plant(310, 330)], [standingPlan(340, 300)]);
 
-/** The squares of `scene`'s light, every one shaded by `sun`. */
-const squaresIn = (scene: LightScene, sun: number): readonly StoredSquare[] => {
+/** The squares of `scene`'s light, its plants hiding `canopy` of the sky over every one. */
+const squaresIn = (scene: LightScene, canopy: number): readonly StoredSquare[] => {
   const marks = marksOf(scene);
   return squaresOf(scene).map(([ix, iz]) => {
     const { buildings, witness } = marks(ix, iz);
-    const square = storedSquare(ix, iz, { sun }, 0, buildings);
+    const square = storedSquare(ix, iz, { sun: 8, canopy }, 0, buildings);
     square.planes.witness.set(witness);
     return square;
   });
 };
+
+/** How much of the sky the plants hide in each set, of 31. */
+const CANOPY = { leaf: 20, bare: 8 } as const;
 
 let web = '';
 let written: { readonly leaf: StoredIndex; readonly bare: StoredIndex };
@@ -75,14 +88,19 @@ const write = (path: string, content: string | Uint8Array): void => {
 };
 
 /** Writes one set of `scene`'s light, as `light:bake` does, and says its index. */
-const lit = (scene: LightScene, trees: LightTrees, from?: Partial<MadeFrom>): StoredIndex => {
-  const files = lightBlocks(squaresIn(scene, trees === 'leaf' ? 15 : 6));
+const lit = (
+  scene: LightScene,
+  trees: LightTrees,
+  from?: Partial<MadeFrom>,
+  squares = squaresIn(scene, CANOPY[trees]),
+): StoredIndex => {
+  const files = lightBlocks(squares);
   const text = indexText(scene, trees, files, 'Blender 0', { ...madeFromNow(ROUTE, web), ...from });
-  write(indexPath(ROUTE, trees), text);
+  write(indexPath(scene.route, trees), text);
   const index = lightIndexOf(JSON.parse(text));
   if (index === undefined) throw new Error('not an index');
   index.blocks.forEach((entry, at) => {
-    write(blockPath(ROUTE, entry), files[at]?.bytes ?? '');
+    write(blockPath(scene.route, entry), files[at]?.bytes ?? '');
   });
   return index;
 };
@@ -91,7 +109,7 @@ const wrong = async (): Promise<readonly string[]> => (await shippedLight(web)).
 
 beforeEach(() => {
   web = mkdtempSync(join(tmpdir(), 'oyl-shipped-light-'));
-  write(LINE, '{"line":1}');
+  write(LINE, JSON.stringify(CLIMB));
   write(PLANTING, '{"planting":1}');
   write(`public/light/${ROUTE}/LICENCE.txt`, licenceText());
   written = { leaf: lit(SCENE, 'leaf'), bare: lit(SCENE, 'bare') };
@@ -146,6 +164,86 @@ describe('the check of it', () => {
     expect((await wrong()).join('\n')).toContain('the two sets say different things stand in 1 sq');
   });
 
+  it('refuses the leaf set under the bare one’s name, which names the same files', async () => {
+    const same = lit(SCENE, 'bare', {}, squaresIn(SCENE, CANOPY.leaf));
+    expect(same.blocks).toEqual(written.leaf.blocks);
+    expect(await wrong()).toContain(
+      `${ROUTE}: the two sets are the same files, so one is of the other’s trees`,
+    );
+  });
+
+  it('takes two sets that share a file where nothing sheds, and refuses them once every file is shared', async () => {
+    // A road long enough for two blocks.
+    const road = [...SCENE.land.road, { x: 300, z: 700 }];
+    const scene = { ...SCENE, land: { road } } as unknown as LightScene;
+    const [open, shady] = [squaresIn(scene, CANOPY.bare), squaresIn(scene, CANOPY.leaf)];
+    const files = {
+      leaf: lightBlocks(shady),
+      // Bare in the one block, and as in leaf in every other.
+      bare: lightBlocks(shady.map((square, at) => (square.iz < 8 ? (open[at] ?? square) : square))),
+    };
+    const from = madeFromNow(ROUTE, web);
+    const index = (trees: LightTrees, of: LightTrees): StoredIndex => {
+      const said = lightIndexOf(JSON.parse(indexText(scene, trees, files[of], 'Blender 0', from)));
+      if (said === undefined) throw new Error('not an index');
+      return said;
+    };
+    const bytes = new Map(
+      [...files.leaf, ...files.bare].map((file) => [file.sha256.slice(0, 12), file.bytes]),
+    );
+    const beside = (bare: StoredIndex): Promise<readonly string[]> =>
+      pairWrong(index('leaf', 'leaf'), bare, ({ digest }) => bytes.get(digest));
+    const digests = (of: LightTrees): readonly string[] =>
+      index(of, of).blocks.map(({ digest }) => digest);
+    expect(digests('bare').some((each) => digests('leaf').includes(each))).toBe(true);
+    expect(await beside(index('bare', 'bare'))).toEqual([]);
+    expect(await beside(index('bare', 'leaf'))).toHaveLength(1);
+  });
+
+  it.each([
+    ['darker than the leaf set: the two are the wrong way round', 25],
+    ['the leaf set but for the grain of its light', 19.9],
+  ])('refuses a bare set that is %s', async (_, canopy) => {
+    // Of a part of a level: a square in ten is one level lighter, and the rest as they were.
+    const squares = squaresIn(SCENE, Math.ceil(canopy));
+    squares.forEach(({ planes }, at) => {
+      if (!Number.isInteger(canopy) && at % 10 === 0) planes.canopy.fill(Math.floor(canopy));
+    });
+    lit(SCENE, 'bare', {}, squares);
+    expect((await wrong()).join('\n')).toContain('no more open to the sky than the leaf set');
+  });
+
+  it('refuses a part of a route, and an index that does not say how much it is of', async () => {
+    const { crowns } = SCENE as unknown as { crowns: ReturnType<typeof plant>[] };
+    lit(sceneOf(crowns, [standingPlan(340, 300)], 600), 'leaf');
+    const whole = `of the route’s ${String(METRES)} metres`;
+    expect(await wrong()).toEqual([`${ROUTE}.leaf.json: made for 600 ${whole}`]);
+    const path = join(web, indexPath(ROUTE, 'leaf'));
+    const said = JSON.parse(readFileSync(path, 'utf8')) as object;
+    writeFileSync(path, JSON.stringify({ ...said, metres: undefined }));
+    expect(await wrong()).toEqual([`${ROUTE}.leaf.json: made for an unsaid number ${whole}`]);
+  });
+
+  it('names a stray file beside the routes’ directories or the indexes, and checks the rest', async () => {
+    write('public/light/.DS_Store', 'x');
+    write('src/game/light-data/.DS_Store', 'x');
+    write(PLANTING, '{"another":1}');
+    expect(await wrong()).toEqual([
+      '.DS_Store: not an index the app reads by that name',
+      `${ROUTE}.bare.json: the planting has changed since`,
+      `${ROUTE}.leaf.json: the planting has changed since`,
+      'public/light/.DS_Store: not a route’s directory, and nothing else belongs here',
+    ]);
+  });
+
+  it('knows which routes have light here, for the nightly check to ask each', () => {
+    write('src/game/light-data/.DS_Store', 'x');
+    write('src/game/light-data/another.leaf.json', '{}');
+    expect(litRoutes(web)).toEqual(['another', ROUTE]);
+    rmSync(join(web, 'src'), { recursive: true });
+    expect(litRoutes(web)).toEqual([]);
+  });
+
   it('finds a file that is missing, changed, or in no index', async () => {
     const [entry] = written.leaf.blocks;
     if (entry === undefined) throw new Error('no block');
@@ -157,8 +255,10 @@ describe('the check of it', () => {
     lit(SCENE, 'leaf');
     write(`public/light/${ROUTE}/9_9.0123456789ab.light`, 'x');
     write('public/light/another/0_0.0123456789ab.light', 'x');
+    write('public/light/another/LICENCE.txt', licenceText());
     expect(await wrong()).toEqual([
       'public/light/another/0_0.0123456789ab.light: in no index',
+      'public/light/another/LICENCE.txt: in no index',
       `public/light/${ROUTE}/9_9.0123456789ab.light: in no index`,
     ]);
   });
@@ -207,5 +307,66 @@ describe('what stands beside the route now, held to a set’s files', () => {
       land: { road: [...SCENE.land.road, { x: 300, z: 700 }] },
     } as unknown as LightScene;
     expect(await squaresApart(longer, written.leaf, web)).toBeGreaterThan(10);
+  });
+});
+
+describe('light:bake -- --stands, whose exit code is all the nightly step goes by', () => {
+  const OTHER = 'another';
+  const other = { ...SCENE, route: OTHER };
+  /** Either route with a plant gone since. */
+  const changed = (route: string): LightScene => ({
+    ...sceneOf([plant(290, 300)], [standingPlan(340, 300)]),
+    route,
+  });
+
+  let asked: string[] = [];
+  /** Runs the command over `web`, where the routes stand as `now`. */
+  const run = (now: readonly LightScene[], ...args: readonly string[]): Promise<number> =>
+    main([...args, '--stands'], {
+      web,
+      gather: (route) => {
+        asked.push(route);
+        const scene = now.find((each) => each.route === route);
+        return scene === undefined
+          ? Promise.reject(new Error(`asked of ${route}`))
+          : Promise.resolve(scene);
+      },
+    });
+
+  beforeEach(() => {
+    asked = [];
+    lit(other, 'leaf');
+    lit(other, 'bare');
+    const quiet = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')];
+    for (const each of quiet) each.mockImplementation(() => undefined);
+    return () => {
+      for (const each of quiet) each.mockRestore();
+    };
+  });
+
+  it('is 0 where every route with light stands as it did', async () => {
+    expect(await run([SCENE, other])).toBe(0);
+    expect(asked).toEqual([OTHER, ROUTE]);
+  });
+
+  it.each([
+    ['first', [changed(OTHER), SCENE]],
+    ['last', [other, changed(ROUTE)]],
+  ])('is 1 where only the %s route asked has changed, and asks them all', async (_, now) => {
+    expect(await run(now)).toBe(1);
+    expect(asked).toEqual([OTHER, ROUTE]);
+  });
+
+  it.each(['leaf', 'bare'] as const)('is 1 where only the %s set is stale', async (trees) => {
+    lit(changed(ROUTE), trees);
+    expect(await run([SCENE], ROUTE)).toBe(1);
+    expect(asked).toEqual([ROUTE]);
+  });
+
+  it('is 0 with no light at all, and 1 for a route named that has none', async () => {
+    rmSync(join(web, 'src'), { recursive: true });
+    expect(await run([])).toBe(0);
+    expect(asked).toEqual([]);
+    expect(await run([SCENE], ROUTE)).toBe(1);
   });
 });

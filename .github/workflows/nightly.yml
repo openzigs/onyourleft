@@ -39,6 +39,15 @@
 #   record's offline half (archive URL, reader version, GPX digest) is
 #   required, in bake-route.test.ts.
 #
+#   light:bake -- --stands -- since #4846: every built-in route's stored light
+#   held to what stands beside the route now. It gathers the scene from the
+#   published archive and compares it with the marks in the light's files, which
+#   is the only thing that sees a change of the CODE that places a plant or
+#   builds a house; the required half, on digests, is shipped.test.ts. A command
+#   and not a Vitest file, because a whole route takes longer than a case may.
+#   On `main` only, with the archive's token, as the check above. It draws
+#   nothing and is not a safety gate: a ride compares what stands as it goes.
+#
 #   test:browser:nightly -- every browser-gate describe tagged `@nightly`,
 #   which is the reviewed list in apps/web/browser/nightly.ts, with each
 #   describe's seconds and why it is not a safety gate. All but one draw the
@@ -175,8 +184,8 @@ jobs:
       # OYL_DEMO_BAKE_ARCHIVE_CHECK: preset-bake-archive.test.ts reads the
       # published archive only when it is set (#2268), and it is set on `main`
       # alone (#2275). The OYL_BASEMAP_R2_* four are the read-only R2 token's,
-      # in this step and no other, so nothing else in the job's processes sees
-      # them; the install above ran without them. A runner without them reads
+      # in this step and the stored light's below and no other, so nothing else
+      # in the job's processes sees them; the install above ran without them. A runner without them reads
       # the public URL and is answered 403, which the failure names.
       - name: Tests outside coverage
         env:
@@ -207,6 +216,19 @@ jobs:
       # #1698" has the measurements.
       - name: Nightly browser checks (1 of 5)
         run: pnpm run test:browser:nightly:shard-1
+
+      # The stored light against what stands beside each route now (#4846).
+      # Last, and `!cancelled()`, so that neither it nor a red check above hides
+      # the other. Off `main` there is no token and the read would be answered
+      # 403, so it is skipped there. No light, no work: it says so and passes.
+      - name: Stored light against what stands beside its route
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        env:
+          OYL_BASEMAP_R2_ACCOUNT_ID: ${{ secrets.OYL_BASEMAP_R2_ACCOUNT_ID }}
+          OYL_BASEMAP_R2_BUCKET: ${{ secrets.OYL_BASEMAP_R2_BUCKET }}
+          OYL_BASEMAP_R2_ACCESS_KEY_ID: ${{ secrets.OYL_BASEMAP_R2_ACCESS_KEY_ID }}
+          OYL_BASEMAP_R2_SECRET_ACCESS_KEY: ${{ secrets.OYL_BASEMAP_R2_SECRET_ACCESS_KEY }}
+        run: pnpm --filter @onyourleft/web run light:bake -- --stands
 
   # The coverage report (#1280), in a job of its own since #1701, in two
   # since #2285 and in five since #3341: the required job's Vitest files
