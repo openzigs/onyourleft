@@ -11,7 +11,8 @@
  *   mapped buildings' ground blobs out of the mixed town's frame, and nothing
  *   else — on a 320 × 180 page since #1937 (`SIXTEENTH_PAGE`). Since #3278
  *   the same two frames also read the town's parked cars off the view's belt
- *   (`three-renderer.ts` §`parkedCarStatsOf`), inside their ceiling.
+ *   (`three-renderer.ts` §`parkedCarStatsOf`), inside their ceiling; and since
+ *   #4643 the first reads the town in the distance off the canvas (`skyline.ts`).
  * - **The city centre** (#1636): `town=city`, held between its two towers,
  *   draws its shop fronts and its tower inside the page's 35 calls — on a
  *   320 × 180 page since #1915. Since #1638 (validation 0002 AE5) both holds
@@ -31,6 +32,8 @@ import { GROUND_BLOB_TRIANGLES } from '../src/game/ground-blob';
 import {
   MAPPED_BUILDING_MAX,
   REALISTIC_PARKED_CAR_TRIANGLES,
+  REALISTIC_SKYLINE_DRAW_CALLS,
+  REALISTIC_SKYLINE_TRIANGLES,
   REALISTIC_WOODED_DRAW_CALLS,
 } from '../src/game/realistic-budget';
 
@@ -52,6 +55,18 @@ test.describe('the realistic page’s mapped-blobs lever — #1657', { tag: NIGH
     // the lever differs between the two frames.
     const town = '?ladder=0&panel=0&seconds=1&town=mixed&at=1300&levers=-people';
     const grounded = await ride(page, town);
+    // #4643, on the same load: the town past the buildings drawn whole is in
+    // the frame, in its one call and its own triangles, and is pixels of the
+    // canvas — a program that did not compile would draw none — and the rung
+    // that sheds it leaves the frame there was before it.
+    const far = await page.evaluate(() => window.__oylRealisticSkylineSeen?.());
+    console.log(`#4643 town=mixed at=1300: ${JSON.stringify(far)}`);
+    expect(far?.triangles ?? 0).toBeGreaterThan(0);
+    expect(far?.triangles ?? Infinity).toBeLessThanOrEqual(REALISTIC_SKYLINE_TRIANGLES);
+    expect(far?.trianglesAdded).toBe(far?.triangles);
+    expect(far?.callsAdded).toBe(REALISTIC_SKYLINE_DRAW_CALLS);
+    expect(far?.seen.changed ?? 0).toBeGreaterThan(0);
+    expect(far?.left.changed).toBe(0);
     const off = await ride(page, `${town},-mapped-blobs`);
     const added = grounded.result.lastFrame.triangles - off.result.lastFrame.triangles;
     console.log(

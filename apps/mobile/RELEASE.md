@@ -120,9 +120,9 @@ Cloudflare's standard HTTP analytics keep each tile request's IP address, time
 and user agent where this project's account can see them for up to 7 days, which
 is not ephemeral. They do **not** keep which tile: the basemap is one PMTiles
 file, the tile is picked by a `Range` header the dataset has no field for, and
-every request's path is the same — which is why the row is approximate and the
-precise row is not collected. §8 has a step that re-checks both before every
-tag.
+every request for it has the same path. The terrain archive is read the same
+way. A file of the routing graph does name its square, about 28 by 22 km, and
+that is still approximate. §8 has a step that re-checks both before every tag.
 
 **The form's two section-level answers are filed too**, and are in the same file
 as `DATA_SAFETY_SECTION_ANSWERS`
@@ -352,11 +352,13 @@ that Cloudflare, which serves `tiles.openzigs.com` for us, keeps a record of
 each map request — the client IP address, the time and the device or browser
 type, **not which part of the map** — that this project's Cloudflare account can
 see for **up to 7 days**, and that no further logging, log export or analytics
-of those requests is turned on. Nothing in this repository can check that: it
-is the Cloudflare account's plan and settings, and what the app's requests look
-like on the wire.
-`apps/web/src/privacy/no-network.test.ts` checks only that the two documents
-name the host and the 7 days, not that the 7 days is still true.
+of those requests is turned on. Both also give the one exception: a routing
+graph file's name says which square of the routing map was read. Nothing in
+this repository can check that: it is the Cloudflare account's plan and
+settings, and what the app's requests look like on the wire.
+`apps/web/src/privacy/no-network.test.ts` checks that the two documents name
+the host, the 7 days and the exception, and that the table below matches the
+app's defaults. It does not check that the 7 days is still true.
 
 **What was measured** ([#558](https://github.com/openzigs/onyourleft/issues/558),
 2026-09-26, read-only through the Cloudflare API): the zone `openzigs.com` is on
@@ -375,6 +377,29 @@ filtered to host `tiles.openzigs.com` over the last 23 hours and grouped by
 HTTP `Range` headers, and `Range` is not a field of that dataset, so the record
 says nothing about which part of the map a rider looked at.
 
+**The app asks for more paths now than that query saw.** Read from the source on
+2026-12-24 ([#4830](https://github.com/openzigs/onyourleft/issues/4830)), not
+measured again at Cloudflare. A release build asks `tiles.openzigs.com` for
+these and nothing else:
+
+| Path | Asked for when | What the path says about where |
+| --- | --- | --- |
+| `/basemap-us-oyl-20261031.pmtiles` | a map is drawn, a route is read for the realistic world, or an open-world ride goes on | nothing: one file, read by byte range |
+| `/terrain-us-mapterhorn-20260911.pmtiles` | a route is drawn or redrawn (#2013), or an open-world ride goes on (#2899) | nothing: one file, read by byte range |
+| `/routing/oyl-bicycle-8ccb914d362b/manifest.json` | a drawn route follows roads and no instance routes it (#2734) | nothing: the same file wherever the route is |
+| `/routing/oyl-bicycle-8ccb914d362b/config.json` | with the manifest | nothing: the same file wherever the route is |
+| `/routing/oyl-bicycle-8ccb914d362b/tiles/2/…/<id>.gph` | the route search reaches that square | **which square**, a quarter of a degree a side, about 28 by 22 km |
+| `/routing/oyl-bicycle-8ccb914d362b/tiles/1/…/<id>.gph` | the same | a larger square, 1 degree a side |
+| `/routing/oyl-bicycle-8ccb914d362b/tiles/0/…/<id>.gph` | the same | a larger square, 4 degrees a side |
+
+`apps/web/src/privacy/no-network.test.ts` fails when a default moves, or a new
+URL on that host is written in the client's source, and this table does not say
+so. The `config.json` and `tiles/` names are made inside `valhalla-browser`, so
+`apps/web/browser/routing.browser.spec.ts` holds those rows to what the real
+engine asks for, on a small test graph with no level 0. An installed build keeps
+asking for the names it was built with: 0.9.0 asks for the first two files and
+has no routing graph.
+
 In the Cloudflare dashboard, for the zone and the R2 bucket serving
 `tiles.openzigs.com`, confirm:
 
@@ -390,16 +415,37 @@ In the Cloudflare dashboard, for the zone and the R2 bucket serving
 3. **Web Analytics** is still limited to HTML pages — no beacon or rule covers
    the tile host — and no Logs or Log Explorer product stores its requests, and
    the bucket has no R2 event notification that records them.
-4. **The kept record still does not name the tile.** Re-run the query above:
+4. **The kept record says no more about where than the filed answers do.** The
+   record holds only what somebody asked for, so first use a build of the commit
+   to be tagged, freshly installed so that nothing is cached. A fresh install
+   has no ride: import one that has GPS (*Files* → *Import*) and open its map.
+   Then draw a route that follows roads with no instance connected, inside the
+   area the routing graph covers. That area is the `coverage` box in the
+   `manifest.json` of the table: west, south, east and north, in degrees. Do not
+   write in public which state it is. Then re-run the query above:
    `httpRequestsAdaptiveGroups` on the zone, filtered to
    `clientRequestHTTPHost: "tiles.openzigs.com"` over the last day, grouped by
-   `clientRequestPath`. The app's requests must share **one constant path** —
-   the archive file `basemapStyle` names — with anything else explained as a
-   scanner or a probe. ⚠️ If a tile setup ever puts the tile in the URL (a
-   z/x/y tile server, a tile in the query string, one file per region fine
-   enough to locate a ride), the kept record names where a rider looked: the
-   **precise location** row must become collected, and every sentence that says
-   *"not which part of the map"* must change, before the tag.
+   `clientRequestPath`. The basemap, the terrain archive and at least one
+   `tiles/2/` file must be there, and every path must be one of these:
+   - **a path in the table above**, or the same file under the name an earlier
+     release still in use was built with. This passes, and several different
+     `.gph` files are expected;
+   - **a scanner or a probe**, explained as one;
+   - **anything else is a new request of the app's, and the step fails** until
+     the table, the approximate-location `why` and the privacy policy name it.
+
+   ⚠️ **What matters in a new path is how small a place it names.** The filed
+   answers say that nothing in the record names a place more finely than the
+   routing graph's squares, about 28 by 22 km. If a path or a query string does
+   (a z/x/y tile server, one file per smaller region, a finer routing graph),
+   the kept record says more about where a rider looked than they were told:
+   every sentence that says *"not which part of the map"*, and the ones that
+   give the squares' size, must change before the tag. Under 3 km², where Play
+   draws the line, it is **precise** location (a z15 map tile is 0.64–1.23 km²),
+   so the precise-location row must say it too.
+
+   ⚠️ The `.gph` paths in the result are places somebody drew a route. Do not
+   paste them into the release's notes, an issue or a pull request.
 
 Record the date and who checked in the release's notes.
 
@@ -414,20 +460,22 @@ through a tag.
 
 **If any of them has changed** — the plan moved to Business (31 days) or
 Enterprise (90), a Logpush job or other store now keeps the requests, Web
-Analytics now covers the tiles, or the app's requests no longer share one path —
-either put it back before tagging, or do all of
-these before the tag, not after:
+Analytics now covers the tiles, or the app asks for a path that step 4's table
+does not list, or one that names a smaller place than the table says — either
+put it back before tagging, or do all of these before the tag, not after:
 
 - change the approximate-location row's `why` in `src/android/data-safety.ts`
-  to say what is kept, for how long and by whom — and, if step 4 failed, the
-  precise-location row too — and re-file the Data Safety form in Play Console
-  to match;
-- change `docs/privacy-policy.md`'s short version and its map tile bullet, and
-  the *Ride map* sentence in `apps/web/src/views/SettingsView.tsx`, to the same
-  period and the same store;
+  to say what is kept, for how long and by whom — and, if step 4 found a path
+  that names a place under 3 km², the precise-location row too — and re-file
+  the Data Safety form in Play Console to match;
+- change every place in `docs/privacy-policy.md` that describes the record (the
+  short version, the paragraph on open-world rides after it, *Location*, and
+  *What leaves the device*), and the *Ride map* sentences in
+  `apps/web/src/views/settings/MapsGroup.tsx`, to the same period, the same
+  store and the same paths;
 - update the retention the tests look for in
   `apps/web/src/privacy/no-network.test.ts` and
-  `src/android/data-safety.test.ts`;
+  `src/android/data-safety.test.ts`, and step 4's table;
 - land all of it in one pull request, because the policy, the app and the form
   must agree (§4).
 

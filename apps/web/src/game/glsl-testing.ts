@@ -282,3 +282,19 @@ export function glslFunction(
     throw new Error(`glsl-testing: ${name} returns nothing`);
   };
 }
+
+/**
+ * Every one of this project's names (`oyl…`, `vOyl…`) that `source` declares
+ * more than once at its top level, which GLSL refuses: a uniform, a varying,
+ * an attribute or a function — #4644. Two injections into one shader that each
+ * bring a shared piece of GLSL are how it comes about.
+ */
+export function declaredTwice(source: string): string[] {
+  const names = [
+    ...source.matchAll(
+      /^\s*(?:uniform|varying|attribute)\s+(?:(?:lowp|mediump|highp)\s+)?\w+\s+(v?[oO]yl\w+)/gm,
+    ),
+    ...source.matchAll(/^(?:void|float|int|vec[234]|mat[234])\s+(oyl\w+)\s*\([^)]*\)\s*\{/gm),
+  ].map(([, name]) => name ?? '');
+  return [...new Set(names.filter((name, at) => names.indexOf(name) !== at))];
+}

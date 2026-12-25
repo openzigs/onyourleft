@@ -372,6 +372,10 @@ describe('the tile planner — #2901', () => {
     await settle();
     expect(planner.inWorker).toBe(false);
     expect(planner.buildings).toBeDefined();
+    // #4643: and says how far round the rider none is ever missing, so that the
+    // town in the distance ends there: at reduced detail, which plans only the
+    // nearest 120, no distance at all.
+    expect(planner.buildings?.plannedReach).toBe(0);
     planner.stop();
   });
 

@@ -349,7 +349,10 @@ interface FixedOpenings {
 const fixedFound = new WeakMap<RouteProfile, FixedOpenings>();
 
 /** The footways and driveways that open a wall along `block`, in odometer readings: found once a block. */
-function fixedMouths(site: WallSite, block: number): readonly Mouth[] {
+function fixedMouths(
+  site: Omit<WallSite, 'sideRoads' | 'railway'>,
+  block: number,
+): readonly Mouth[] {
   const { profile, origin, corridor, buildings } = site;
   if (corridor === undefined && buildings === undefined) return NO_MOUTHS;
   const held = fixedFound.get(profile);
@@ -403,6 +406,23 @@ function fixedMouths(site: WallSite, block: number): readonly Mouth[] {
 }
 
 const NO_MOUTHS: readonly Mouth[] = [];
+
+/**
+ * Whether a footway, a mapped crossing or a mapped building's driveway comes
+ * to the road's edge at the odometer reading `along` on `side`: the very
+ * openings {@link wallGaps} leaves for them, on a bridge or off one — #4832.
+ * `roadside-safety.ts` ends a guard rail by it, so that no rail stands across
+ * the opening a wall has left, nor across a path that meets the open road.
+ */
+export function somethingJoinsAt(
+  site: Omit<WallSite, 'sideRoads' | 'railway'>,
+  along: number,
+  side: WallSide,
+): boolean {
+  return fixedMouths(site, Math.floor(along / BLOCK_METRES)).some(
+    (mouth) => mouth.side === side && along >= mouth.from && along <= mouth.to,
+  );
+}
 
 /** What a point is measured as. */
 const A_POINT = { x: 0, back: 0, front: 0 };

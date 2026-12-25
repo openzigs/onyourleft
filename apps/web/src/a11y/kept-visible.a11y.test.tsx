@@ -70,6 +70,7 @@ import {
 import type { GameRenderer } from '../game/port';
 import { gameTrainerFrom, type GameTrainerPort, type GradientTrainer } from '../game/trainer-port';
 import { OSM_ATTRIBUTION, PUBLISHED_BASEMAP_URL } from '../map/basemap';
+import { PUBLISHED_ROUTING_GRAPH_URL } from '../routing/browser-graph';
 import {
   KEEP_SCREEN_ON_LABEL,
   RIDE_MAY_STOP_WITH_SCREEN_OFF,
@@ -626,6 +627,7 @@ async function open(route: RouteDefinition, populated: boolean): Promise<Element
   mounted = await openRoute(route, populated, undefined, {
     transfer: transfer.port,
     basemap: { archiveUrl: PUBLISHED_BASEMAP_URL, attribution: OSM_ATTRIBUTION },
+    routingGraph: { manifestUrl: PUBLISHED_ROUTING_GRAPH_URL },
   });
   expect(document.querySelector('h1')?.textContent).toBe(route.title);
   const main = document.querySelector('main');

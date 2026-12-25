@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ASPHALT_MEAN } from '../../browser/realistic-surfaces-fixture';
+import { GlslProgram, type GlslNumbers } from './glsl-program-testing';
 import { glslFunction } from './glsl-testing';
 import { REALISTIC_EXPOSURE, realisticExposureShareIn } from './realistic-light';
 import { agxToneMapped, realisticSharesIn } from './realistic-look';
@@ -34,14 +35,23 @@ import {
   RIDER_LIGHT_FRAGMENT,
   RIDER_LIGHT_GLSL,
   RIDER_LIGHT_VERTEX,
+  RIDER_LIGHT_VERTEX_PARS,
   ROAD_UNDER_RIDER,
   shadowAlpha,
   shadowDarkness,
   SKIN_WRAP,
   skinBleed,
 } from './rider-light';
-import { shadeEdge, SHADE_FLECK_FLOOR, SHADE_RECEIVER_GLSL, shadeLit } from './shade-window';
-import { shadowShareIn, weatheredWorld } from './weather-look';
+import {
+  SHADE_COVER_SHEEN,
+  shadeEdge,
+  SHADE_FLECK_FLOOR,
+  SHADE_RECEIVER_GLSL,
+  shadeLit,
+  shadeSky,
+} from './shade-window';
+import { indirectLight, LIGHT_NEAR_METRES } from './stored-light';
+import { riderShadowIn, shadowShareIn, weatheredWorld } from './weather-look';
 import { SUN_AMBIENT_SHARE, type WorldStyle } from './world';
 
 /** A clear day's light on a horizontal surface, and what it is drawn at. */
@@ -143,6 +153,143 @@ describe('the shade over a rider — #4644', () => {
   });
 });
 
+describe('which light shades a rider — #4644, #4641', () => {
+  /** What every read finds, and where the rider is: 300 m along, a metre up, in the sun of both lights. */
+  const HANDED = {
+    oylAt: [300, 1, 40],
+    oylShadeSun: [0, 0, 0, 0],
+    oylShadeAbove: [0, 0, 0, 0],
+    oylShadeSunU: [1, 0, 0],
+    oylShadeSunV: [0, 0, 1],
+    oylShadeSunFrame: [200, -60, 0.005, 0.005],
+    oylShadeAboveFrame: [200, -60, 0.005, 0.005],
+    oylShadeShare: 1,
+    oylBounceSun: [0.09, 0.08, 0.06],
+    oylBounceSky: [0.02, 0.03, 0.04],
+    oylStoredAir: [0, 0, 0, 0],
+    oylStoredCover: [0, 0, 0, 0],
+    oylStoredShare: [0, 0],
+    oylStoredRider: [300, 40],
+  } satisfies Record<string, GlslNumbers>;
+
+  /** The rider's own block, from where it knows its place, run as the GPU runs it: a texture is the texel read. */
+  const shaded = (
+    handed: Partial<Record<keyof typeof HANDED, GlslNumbers>>,
+  ): { readonly light: readonly number[]; readonly bounce: readonly number[] } => {
+    const consts = Object.entries({ ...HANDED, ...handed }).map(([name, value]) => {
+      const list: readonly number[] = typeof value === 'number' ? [value] : value;
+      const type = list.length === 1 ? 'float' : `vec${String(list.length)}`;
+      return `const ${type} ${name} = ${type}(${list.map(String).join(', ')});`;
+    });
+    const functions = RIDER_LIGHT_VERTEX_PARS.split('\n').filter(
+      (line) => !/^(?:uniform|varying)/.test(line),
+    );
+    const from = 'vec3 oylAt = ( modelMatrix * oylRiderAt ).xyz;';
+    expect(RIDER_LIGHT_VERTEX).toContain(from);
+    const block = RIDER_LIGHT_VERTEX.slice(RIDER_LIGHT_VERTEX.indexOf(from) + from.length, -1);
+    const run = (name: string): string =>
+      `vec4 ${name}() {\nvec4 vOylRiderLight = vec4(0.0);\nvec4 vOylRiderBounce = vec4(0.0);\n${block}\nreturn ${name};\n}`;
+    const program = new GlslProgram(
+      [
+        'vec4 textureLod(vec4 texel, vec2 uv, float level) { return texel; }',
+        ...consts,
+        ...functions,
+        run('vOylRiderLight'),
+        run('vOylRiderBounce'),
+      ].join('\n'),
+    );
+    return {
+      light: program.call('vOylRiderLight') as readonly number[],
+      bounce: program.call('vOylRiderBounce') as readonly number[],
+    };
+  };
+  const near = (found: readonly number[], wanted: readonly number[]): void => {
+    expect(found).toHaveLength(wanted.length);
+    found.forEach((each, at) => expect(each).toBeCloseTo(wanted[at] as number, 9));
+  };
+  const { oylBounceSun: SUN, oylBounceSky: SKY } = HANDED;
+  const both = (sun: number, sky: readonly number[]): readonly number[] =>
+    SKY.map((each, at) => each * (sky[at] as number) + (SUN[at] as number) * sun);
+
+  /** A whole shade by the device's window, and all of the sky covered by leaves. */
+  const DEVICE = { oylShadeSun: [1, 0, 0, 0], oylShadeAbove: [1, 0, 0, 0] } as const;
+  /** The same by stored light, over ground that has lost all of its own. */
+  const STORED = { oylStoredAir: [1, 1, 1, 1], oylStoredCover: [0, 1, 1, 1] } as const;
+  const deep = shadeLit(1, RIDER_FLECK, 1);
+
+  it('reads the device’s window alone where no light is stored, whatever its textures hold', () => {
+    const open = shaded({});
+    near(open.light, [1, 1, 1, 1]);
+    near(open.bounce, [...both(1, [1, 1, 1]), 1]);
+    const under = shaded({ ...DEVICE, ...STORED });
+    near(under.light, [...shadeSky(1, 0), deep]);
+    near(under.bounce, [...both(deep, shadeSky(1, 0)), 1 - SHADE_COVER_SHEEN]);
+  });
+
+  it('reads stored light alone where all of it is drawn, and never both: the window is not baked then', () => {
+    const [sky, ground] = [indirectLight(1, 1, 1), indirectLight(1, 1, -1)];
+    const lit = shaded({ ...DEVICE, oylStoredShare: [1, 1] });
+    near(lit.light, [1, 1, 1, 1]);
+    near(lit.bounce, [...both(1, [1, 1, 1]), 1]);
+    for (const device of [{}, DEVICE]) {
+      const under = shaded({ ...device, ...STORED, oylStoredShare: [1, 1] });
+      near(under.light, [sky, sky, sky, deep]);
+      // What the ground has lost is of the sun's light and the sky's together.
+      near(under.bounce, [
+        ...both(1, [1, 1, 1]).map((each) => each * ground),
+        1 - SHADE_COVER_SHEEN,
+      ]);
+    }
+    expect(sky).toBeLessThan(0.6);
+    expect(ground).toBeLessThan(0.5);
+  });
+
+  it('shades as much as the road does while the light turns from one to the other', () => {
+    // The same whole shade in both: it is whole all the way through the turn.
+    for (const share of [0.1, 0.5, 0.9]) {
+      const turning = shaded({ ...DEVICE, ...STORED, oylStoredShare: [share, share] });
+      expect(turning.light[3]).toBeCloseTo(deep, 9);
+    }
+    // In one alone, by its own share, as `SHADE_RECEIVER_SAMPLES` mixes the ground's.
+    const quarter = { oylStoredShare: [0.25, 0.25] } as const;
+    near(shaded({ ...DEVICE, ...quarter }).light.slice(0, 3), shadeSky(0.75, 0));
+    expect(shaded({ ...STORED, ...quarter }).light[0]).toBeCloseTo(
+      1 - 0.25 * (1 - indirectLight(1, 1, 1)),
+      9,
+    );
+    expect(shaded({ ...DEVICE, ...quarter }).light[3]).toBeCloseTo(
+      shadeLit(0.75, RIDER_FLECK, 1),
+      9,
+    );
+    expect(shaded({ ...STORED, ...quarter }).light[3]).toBeCloseTo(
+      shadeLit(0.25, RIDER_FLECK, 1),
+      9,
+    );
+  });
+
+  it('takes the sun’s shade off the window and the sky’s off the stored light under another sky', () => {
+    // As at dusk, whose sun is not the stored one: `StoredPlan.step`.
+    const { light } = shaded({
+      oylShadeSun: DEVICE.oylShadeSun,
+      ...STORED,
+      oylStoredAir: [0, 0, 0, 0],
+      oylStoredShare: [1, 0],
+    });
+    near(light, [...Array<number>(3).fill(indirectLight(1, 1, 1)), deep]);
+  });
+
+  it('fades the stored light out on a rider toward its reach, and draws none past it', () => {
+    const [from, end] = LIGHT_NEAR_METRES;
+    const far = (metres: number) =>
+      shaded({ ...STORED, oylStoredRider: [300 - metres, 40], oylStoredShare: [1, 1] });
+    near(far(end).light, [1, 1, 1, 1]);
+    const { light, bounce } = far((from + end) / 2);
+    const half = 1 - 0.5 * (1 - indirectLight(1, 1, 1));
+    near(light, [half, half, half, shadeLit(0.5, RIDER_FLECK, 1)]);
+    expect(bounce[3]).toBeCloseTo(1 - 0.5 * SHADE_COVER_SHEEN, 9);
+  });
+});
+
 describe('how dark a rider’s shadow is — #4644', () => {
   const drawnAt = (light: number): number => {
     const linear = agxToneMapped([ROAD * light, ROAD * light, ROAD * light], EXPOSURE, true)[1];
@@ -164,11 +311,12 @@ describe('how dark a rider’s shadow is — #4644', () => {
     expect(shadowAlpha(ROAD, 0, 0, EXPOSURE)).toBe(0);
   });
 
-  // The figures `weather-look.ts` states, which #4644's pull request asks the
-  // owner about: it was 0.45, 0.45, 0.225 and 0.135. Under a sun 62° up by day.
+  // The figures `weather-look.ts` states: it was 0.45, 0.45, 0.225 and 0.135.
+  // Dusk's is the owner's of 2026-11-28 and no other weather's is touched by
+  // it: worked out from dusk's light it would be 0.18. Under a sun 62° up by day.
   it.each([
     ['a clear day', undefined, 0.48],
-    ['dusk', { rain: false, dusk: true }, 0.18],
+    ['dusk', { rain: false, dusk: true }, 0.45],
     ['an overcast', { rain: false, dusk: false, overcast: true }, 0.14],
     ['rain', { rain: true, dusk: false }, 0.085],
   ] as const)('is as dark as stated in %s', (_, weather, stated) => {
@@ -190,8 +338,22 @@ describe('how dark a rider’s shadow is — #4644', () => {
       shadowShareIn(weather),
       ROAD,
       REALISTIC_EXPOSURE * realisticExposureShareIn(weather) * light.exposure,
+      riderShadowIn(weather),
     );
     expect(Math.abs(alpha - stated)).toBeLessThan(0.006);
+  });
+
+  it('is the approved one at dusk alone: cloud and rain take it as their light makes it, by night too', () => {
+    expect(riderShadowIn({ rain: false, dusk: true })).toBe(0.45);
+    expect(riderShadowIn()).toBeUndefined();
+    expect(riderShadowIn({ rain: false, dusk: false })).toBeUndefined();
+    expect(riderShadowIn({ rain: true, dusk: true })).toBeUndefined();
+    expect(riderShadowIn({ rain: false, dusk: true, overcast: true })).toBeUndefined();
+    // The contact at the tyres is the light's own either way.
+    const [approved, own] = [0.45, undefined].map((each) =>
+      shadowDarkness(OPEN, 1, ROAD, EXPOSURE, each),
+    );
+    expect(approved).toEqual({ ...own, sun: 0.45 });
   });
 
   it('has the sky’s absence show more in shade than in the sun, which is what grounds a tyre there', () => {

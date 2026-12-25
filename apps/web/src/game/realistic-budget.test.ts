@@ -16,7 +16,16 @@
 import { BANNER_CELL_HEIGHT, BANNER_CELL_WIDTH, BANNER_CELLS } from './banner-atlas';
 import { standBoxes } from './gantry';
 import { logoBoxes } from './logo-board';
-import { mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +96,7 @@ import {
   REALISTIC_PARK_FIELD_TRIANGLES,
   REALISTIC_FIELD_LIFE_DRAW_CALLS,
   REALISTIC_FIELD_LIFE_TRIANGLES,
+  REALISTIC_FAR_HILLS_BYTES,
   REALISTIC_GROUND_COVER_BYTES,
   REALISTIC_GROUND_COVER_DRAW_CALLS,
   REALISTIC_GROUND_COVER_TRIANGLES,
@@ -130,6 +140,7 @@ import {
 } from './realistic-bytes-testing';
 import { STRUCTURE_KINDS } from './scatter';
 import { shadeWindowBytes } from './shade-window';
+import { storedLightBytes } from './stored-light';
 import { SURFACE_NOISE_BYTES } from './surface-noise';
 import { BOUNDARY_PIECE_METRES, STRUCTURE_MAX_ITEMS } from './settlements';
 import { SCENERY_MODELS } from './scenery-models';
@@ -1127,6 +1138,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_BUILDING_MODEL_TRIANGLES: 'a model’s ceiling, inside the structures’ term',
       REALISTIC_KIT_WRAP_TRIANGLES: 'a wrap’s ceiling, inside the structures’ term',
       MAPPED_BUILDING_TRIANGLES: 'the structures’ term itself, in the base',
+      REALISTIC_SKYLINE_TRIANGLES:
+        'the town in the distance, given only what the structures’ term has left (#4643)',
       MAPPED_KIT_TRIANGLES: 'the wraps’ share, inside the structures’ term',
       REALISTIC_GANTRY_TRIANGLES: 'the gantries’ ceiling: the base reads them as built',
       REALISTIC_WINTER_LIGHTS_TRIANGLES: 'a share of the decorations’ term',
@@ -1607,6 +1620,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       PERSON_ANIMATION_MAX_BYTES +
       // #4642: the ground cover's picture, painted at load at its own ceiling.
       REALISTIC_GROUND_COVER_BYTES +
+      REALISTIC_FAR_HILLS_BYTES +
       banners
     );
   };
@@ -1725,8 +1739,11 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_SHADE_WINDOW_BYTES +
       // #4642: and the ground cover's picture, painted at load, at its own ceiling.
       REALISTIC_GROUND_COVER_BYTES +
+      REALISTIC_FAR_HILLS_BYTES +
       // #4688: and the road's and the ground's noise, 256 KiB, made on first use.
       SURFACE_NOISE_BYTES +
+      // #4641: and a built-in route's stored light, beside the window it stands in for.
+      storedLightBytes() +
       banners;
     const before = decoded + skyBytes();
     const mib = (bytes: number): string => (bytes / 2 ** 20).toFixed(1);
@@ -1950,6 +1967,28 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       // What it was under 47 MiB, which no ceiling is any longer.
       expect(text, file).not.toContain(spaced(47 * 1024 * 1024 - after));
     }
+  });
+
+  it('counts the built-in routes’ stored light with the set, and all ten routes’ would fit — #4641', () => {
+    // None is committed (ADR 0118). What `light:bake` has written here, or a
+    // later pull request ships, is under the same ceiling as the models.
+    const light = join(WEB, 'public/light');
+    const stored = existsSync(light)
+      ? readdirSync(light, { recursive: true, encoding: 'utf8' })
+          .map((file) => join(light, file))
+          .filter((file) => statSync(file).isFile())
+      : [];
+    const committed = realisticFiles().map(at);
+    expect(fitsTheBuildCeiling([...committed, ...stored])).toBe(true);
+    // The Central Park loop's light came to 68 272 bytes a kilometre, and the
+    // ten built-in routes are 317 km: 21.6 MB, in the room that is left.
+    const projected = 68_272 * 317.06;
+    expect(buildBytesOf(committed) + projected).toBeLessThanOrEqual(REALISTIC_BUILD_BYTES);
+    console.log(
+      `#4641: stored light here ${String(buildBytesOf(stored) - transcoderBytes())} bytes; ` +
+        `${projected.toFixed(0)} projected for the ten built-in routes, in ` +
+        `${String(REALISTIC_BUILD_BYTES - buildBytesOf(committed))} left`,
+    );
   });
 
   it('still refuses a set over the ceiling: a file one byte past it, read off disk, is over — #3337', () => {

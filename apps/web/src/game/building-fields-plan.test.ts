@@ -103,6 +103,9 @@ function plansDigest(
     function (this: unknown, key: string, value: unknown) {
       return key === 'inferred' ||
         key === 'steeple' ||
+        // #4643 added the `ground` under it to every plan; held by `footprint-buildings.test.ts`,
+        // and left out of the record, which predates it. A plan's own, and no porch's or gutter's.
+        (key === 'ground' && plans.includes(this as FootprintPlan)) ||
         // #2848 added the `apron` outline and role to every plan; an empty one is left
         // out of the record, which predates it, as an empty `spire` is.
         ((key === 'spire' || key === 'apron') &&

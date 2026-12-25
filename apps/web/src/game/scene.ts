@@ -282,7 +282,7 @@ import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
 import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './traffic-lights';
-import { wallGaps } from './parapet-mouths';
+import { somethingJoinsAt, wallGaps } from './parapet-mouths';
 import { roadsideInView, wallsOutside, type ParapetSpan } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
@@ -307,6 +307,7 @@ import {
 import { NO_WALL_GAPS } from './wall-gaps';
 import { worldStyle } from './world';
 import type { WorldCorridor } from './world-data/corridor';
+import type { StoredIndex } from './light-file';
 import {
   clearOfDriveways,
   clearOfMappedBuildings,
@@ -446,6 +447,8 @@ export interface SceneInput {
    * `world-data/corridor-wiring.test.tsx` reads it back off the input.
    */
   readonly mappedBuildings?: MappedBuildings | undefined;
+  /** #4641: the stored light of the ride's route, carried on to the renderer. @see port.ts §SceneFrame.storedShade */
+  readonly storedShade?: StoredIndex | undefined;
   /**
    * #2902: in an open-world ride, the ways on from the next junction the route
    * does not take (`open-world/road.ts` §`OpenWorldRoad.branchesAhead`), `x, z`
@@ -1478,6 +1481,18 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     footways,
     streets,
     scenery: items,
+    // #4832: and none across the way a path or a driveway takes to the road.
+    joinsAt: (along, side) =>
+      somethingJoinsAt(
+        {
+          profile: input.profile,
+          origin: input.origin,
+          corridor: input.footwaysOff === true ? undefined : input.worldCorridor,
+          buildings: input.mappedBuildings,
+        },
+        along,
+        side,
+      ),
   });
   // #3279: the road signs placed from the route along this frame's road,
   // off its side roads, its driveways and its village pavements.
@@ -1554,6 +1569,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
             input.mappedBranches,
           ),
         }),
+    ...(input.storedShade === undefined ? {} : { storedShade: input.storedShade }),
     corridor,
     // The camera follows the rider sideways — their drawn place, not the line's
     // — so the rider stays where `camera.ts` §`riderFrameBox` says they are.

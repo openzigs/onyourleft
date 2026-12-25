@@ -79,6 +79,7 @@ import { GROUND_BLOB_LIFT_METRES } from './ground-blob';
 import { landClassMask } from './land-class';
 import { mappedBuildingsOf } from './mapped-buildings';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
+import type { StoredIndex } from './light-file';
 import type { GameView, RiderMarker, RidingInputs, SceneFrame } from './port';
 import { readGlb } from './model-bytes-testing';
 import {
@@ -99,6 +100,7 @@ import { SNOW_GRAIN_BLUR_LEVELS } from './realistic-look';
 import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
 import { retainedFrame } from './frame-testing';
+import { declaredTwice } from './glsl-testing';
 import { scatterSeed } from './scatter';
 import { SHADE_PIECES } from './shade-window';
 import { DUSK_SUN_ELEVATION_DEGREES } from './weather-look';
@@ -132,10 +134,12 @@ import {
   MAPPED_BUILDING_MAX,
   REALISTIC_GROUND_COVER_BYTES,
   REALISTIC_REMOTE_RIDERS,
+  MAPPED_BUILDING_TRIANGLES,
   REALISTIC_STRUCTURE_ITEMS,
   REALISTIC_TEXTURE_PIXELS,
   REALISTIC_TREE_LEVELS,
 } from './realistic-budget';
+import { skylineFixture } from './testing/urban-fixtures';
 import { treeSlots } from './tree-levels';
 import { RIDER_SKIN_TONES } from './rider-body';
 import {
@@ -5788,6 +5792,127 @@ describe('the shade worked out on the device, baked by a view from the frames it
   });
 });
 
+describe('a built-in route’s stored light, drawn by a view in place of the device’s — #4641', () => {
+  it('turns to it once its files are in, bakes no window while it is drawn, turns back where the planting is another, and gives it up with the shade', async () => {
+    // As §"#4682" above: the view itself, on the world those cases loaded.
+    const renderer = await loadedForAView();
+    const town = mixedTownFixture(61);
+    const land = landClassMask(town.corridor);
+    const start = atStartLine(town.profile);
+    const scene = await import('./scene');
+    const { storedFile, storedSquare } = await import('./stored-light-testing');
+    const { LIGHT_BLOCK_SQUARES: across, LIGHT_SQUARE_METRES: side } = await import('./light-file');
+    const framed = (stored: StoredIndex | undefined): ReturnType<typeof sceneFrame> =>
+      scene.sceneFrame({
+        profile: town.profile,
+        origin: town.origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(1_300) } },
+        worldCorridor: town.corridor,
+        landClass: land,
+        structureItems: REALISTIC_STRUCTURE_ITEMS,
+        storedShade: stored,
+      });
+    const plain = framed(undefined);
+    const { x, z } = plain.camera;
+    const blocks = [-1, 0, 1].flatMap((dz) =>
+      [-1, 0, 1].map((dx) => ({
+        bx: Math.floor(x / (across * side)) + dx,
+        bz: Math.floor(z / (across * side)) + dz,
+        bytes: 1,
+        digest: '0123456789ab',
+      })),
+    );
+    const index: StoredIndex = { route: 'somewhere', sun: plain.world.sun, blocks };
+    /** Every square of a block, with `plants` in its witness. */
+    const file = (bx: number, bz: number, plants: readonly { x: number; z: number }[]) =>
+      storedFile(
+        bx,
+        bz,
+        Array.from({ length: across ** 2 }, (_, at) => {
+          const square = storedSquare(
+            bx * across + (at % across),
+            bz * across + Math.floor(at / across),
+            { sun: 15 },
+          );
+          for (const plant of plants) {
+            const [column, row] = [plant.x / side - square.ix, plant.z / side - square.iz];
+            if (column < 0 || row < 0 || column >= 1 || row >= 1) continue;
+            square.planes.witness[Math.floor(row * 32) * 32 + Math.floor(column * 32)] = 1;
+          }
+          return square;
+        }),
+      );
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    undo.push(() => renderer.readsStoredWith());
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    /** A view that has drawn the ride until every file it asked for is in and drawn, or will not be. */
+    const ridden = async (plants: readonly { x: number; z: number }[]) => {
+      const came: Promise<unknown>[] = [];
+      renderer.readsStoredWith((_, { bx, bz }) => {
+        const bytes = Promise.resolve(file(bx, bz, plants));
+        came.push(bytes);
+        return bytes;
+      });
+      const view = renderer.threeGameRenderer.create(blindCanvas(), top);
+      renderer.shadeBakedWhole(true);
+      undo.push(() => renderer.shadeBakedWhole(false));
+      const frame = framed(index);
+      view.render(frame);
+      expect(came.length).toBeGreaterThan(0);
+      // The first frame, with no file here: the device's.
+      expect(renderer.storedPlanOf(view)?.share).toEqual({ sky: 0, sun: 0 });
+      expect(renderer.shadeWindowOf(view)?.schedule.bakes).toBe(1);
+      await Promise.all(came);
+      const plan = renderer.storedPlanOf(view);
+      for (let turn = 0; turn < 500 && plan?.covers(frame.camera) !== true; turn += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        view.render(frame);
+      }
+      expect(plan?.covers(frame.camera)).toBe(true);
+      view.render(frame);
+      return { view, frame };
+    };
+
+    // The plants the light was worked out for are the ones this frame draws.
+    // A stone casts no shade worth storing (`castShade`), and is in no witness.
+    const grown = new Set<string>(REALISTIC_VEGETATION_KINDS.filter((kind) => kind !== 'rock'));
+    const trees = plain.scatter.filter((item) => grown.has(item.kind));
+    expect(trees.length).toBeGreaterThan(10);
+    const own = await ridden(trees);
+    try {
+      const plan = renderer.storedPlanOf(own.view);
+      expect(plan?.share).toEqual({ sky: 1, sun: 1 });
+      const shade = renderer.shadeWindowOf(own.view);
+      const pieces = shade?.pieces;
+      // Far enough that the device's window would be baked again: it is not.
+      const on = { ...own.frame, camera: { ...own.frame.camera, x: x + 25 } };
+      own.view.render(on);
+      expect(shade?.pieces).toBe(pieces);
+      // Off the stored light's route the same view draws the device's, at once.
+      own.view.render({ ...own.frame, storedShade: undefined });
+      expect(renderer.storedPlanOf(own.view)).toBeUndefined();
+      // The rung without the shade reads neither.
+      own.view.render(own.frame);
+      own.view.setQuality({ ...top, deviceShade: false });
+      own.view.render(own.frame);
+      expect(renderer.storedPlanOf(own.view)).toBeUndefined();
+    } finally {
+      own.view.destroy();
+    }
+
+    // And another planting: every tree five metres off.
+    const other = await ridden(trees.map((each) => ({ x: each.x + 5, z: each.z + 5 })));
+    try {
+      expect(renderer.storedPlanOf(other.view)?.share).toEqual({ sky: 0, sun: 0 });
+    } finally {
+      other.view.destroy();
+    }
+  });
+});
+
 describe('a ride’s own frame draws the rider the athlete chose — #2839, PR #2845’s review', () => {
   it('fetches her model from the frame `ThreeGameView.render` first draws her on, draws her in it from the next, and hands it to the next ride unasked', async () => {
     // The view's own `#stage` and the PRODUCT's loaders, on the loaded world:
@@ -5957,6 +6082,110 @@ describe('the downtown kit, loaded by the product’s own loader — #3334', () 
     } finally {
       for (const each of whileServed.reverse()) each();
     }
+  });
+
+  /** A ride through #4643's city as the drawing a view builds draws it, a frame at each of `alongs`. */
+  function riddenThroughTheCity(
+    alongs: readonly number[],
+    rung: (typeof REALISTIC_LADDER)[number],
+    each: (
+      drawing: NonNullable<ReturnType<typeof renderer.realisticDrawingOfLoadedWorld>>,
+      along: number,
+    ) => void,
+    billboards = 0,
+  ): void {
+    const drawing = renderer.realisticDrawingOfLoadedWorld();
+    if (drawing === undefined) throw new Error('no realistic world is loaded');
+    try {
+      drawing.setRung(rung);
+      drawing.setBudget(rung.scatterItems + rung.structureItems, rung.structureItems);
+      const city = skylineFixture();
+      const land = landClassMask(city.corridor);
+      const mappedBuildings = mappedBuildingsOf(
+        footprintPlans(city.corridor, land, city.profile, city.origin).plans,
+      );
+      const start = atStartLine(city.profile);
+      for (const along of alongs) {
+        const frame = sceneFrame({
+          profile: city.profile,
+          origin: city.origin,
+          state: { ...start, ride: { ...start.ride, distance: metres(along) } },
+          worldCorridor: city.corridor,
+          landClass: land,
+          mappedBuildings,
+          structureItems: rung.structureItems,
+        });
+        drawing.updateMapped(
+          frame.mappedBuildings,
+          frame.scatter,
+          billboards,
+          undefined,
+          frame.camera,
+        );
+        drawing.updateScenery(frame.scatter, frame.camera);
+        each(drawing, along);
+      }
+    } finally {
+      drawing.dispose();
+    }
+  }
+
+  it('draws the town in the distance in what the frame leaves of the structures’ own term, and takes nothing from it — #4643', () => {
+    const [top] = REALISTIC_LADDER;
+    if (top === undefined) throw new Error('no realistic rung');
+    const alongs = Array.from({ length: 90 }, (_, at) => 300 + at * 20);
+    const without: number[] = [];
+    riddenThroughTheCity(
+      alongs,
+      { ...top, scenery: { ...top.scenery, skyline: false } },
+      ({ skyline, structures }) => {
+        expect(skyline?.triangles).toBe(0);
+        without.push(structures.triangles);
+      },
+    );
+    let most = 0;
+    let fenced = 0;
+    let frame = 0;
+    riddenThroughTheCity(alongs, top, ({ skyline, mapped, villageHouses, structures }, along) => {
+      const distant = skyline?.triangles ?? 0;
+      most = Math.max(most, distant);
+      expect(distant, String(along)).toBeGreaterThan(0);
+      // Every wall, fence and hedge there was without it.
+      expect(structures.triangles, String(along)).toBe(without[frame]);
+      fenced = Math.max(fenced, structures.drawnItems);
+      frame += 1;
+      // The buildings near to, the walls and fences, and the town far off, in
+      // the one term the frame's ceiling has for them (#3494).
+      expect(
+        (mapped?.stats.triangles ?? 0) +
+          villageHouses.stats.triangles +
+          structures.triangles +
+          distant,
+        String(along),
+      ).toBeLessThanOrEqual(MAPPED_BUILDING_TRIANGLES);
+    });
+    expect(most).toBeGreaterThan(2_000);
+    // And where the frame leaves it less, less of the town: seventeen
+    // billboards are priced into the term before it.
+    const billboards = 17;
+    riddenThroughTheCity(
+      [300, 600, 900],
+      top,
+      ({ skyline, mapped, structures }, along) => {
+        const distant = skyline?.triangles ?? 0;
+        expect(distant, String(along)).toBeGreaterThan(0);
+        expect(
+          (mapped?.stats.triangles ?? 0) + structures.triangles + distant,
+          String(along),
+        ).toBeLessThanOrEqual(
+          (MAPPED_BUILDING_TRIANGLES * (REALISTIC_STRUCTURE_ITEMS - billboards)) /
+            REALISTIC_STRUCTURE_ITEMS,
+        );
+      },
+      billboards,
+    );
+    // Not vacuous: a road between fields, with nearly all the structures a frame may have.
+    expect(fenced).toBeGreaterThan(30);
   });
 
   it('draws a town’s wrapped footprints from the committed GLB and atlas, in the drawing a view builds', () => {
@@ -6918,6 +7147,51 @@ describe('a belt’s first piece builds no program in its frame, on a view prepa
       expect(second.programs() - drawnAtOnce).toBe(3);
     } finally {
       control.destroy();
+      view.destroy();
+    }
+  });
+});
+
+describe('what a rider’s programs declare — #4644, #4641', () => {
+  it('declares each name once in every program that draws a rider, and shades none of them twice', async () => {
+    // The text three hands the driver, its own chunks in it. There is no
+    // compiler here: `game.browser.spec.ts` §"#4644" links them.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const route = northRoute(3_000, () => 10);
+    const { canvas, sources } = programCountingCanvas();
+    const view = renderer.threeGameRenderer.create(canvas, top);
+    try {
+      await view.prepare(
+        retainedFrame(
+          sceneFrame({
+            profile: route,
+            origin: corridorOrigin(route),
+            state: atStartLine(route),
+          }),
+        ),
+      );
+      const riders = sources().filter((text) => text.includes('vOylRiderLight'));
+      const vertices = riders.filter((text) => text.includes('vOylRiderLight = vec4('));
+      // The body, the bicycle's three, the helmet, the people and the stylised rider.
+      expect(new Set(vertices).size).toBeGreaterThanOrEqual(7);
+      expect(riders.length).toBe(2 * vertices.length);
+      for (const text of riders) {
+        expect(declaredTwice(text)).toEqual([]);
+        // `lightAsPlaced` is everything else's that stands on the ground.
+        expect(text).not.toContain('vOylPlace');
+      }
+      // The control: the road's shade and a tree's in one text are caught.
+      const [tree] = sources().filter((text) => text.includes('vOylPlace = oylStoredAt('));
+      expect(tree).toBeDefined();
+      expect(declaredTwice(`${tree ?? ''}\n${vertices[0] ?? ''}`)).toEqual(
+        expect.arrayContaining(['oylShadeShare', 'oylShadeLit', 'oylStoredHeld']),
+      );
+    } finally {
       view.destroy();
     }
   });

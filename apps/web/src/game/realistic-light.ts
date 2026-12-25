@@ -987,9 +987,8 @@ export const REALISTIC_VALLEY_DEPTH_METRES = 50;
  * `haze` at `depth` metres below it and no further. The same arithmetic
  * `three-renderer.ts` §`ATMOSPHERE_FRAGMENT` does on the GPU.
  *
- * @test-facing the shader's arithmetic written again, so `realistic-light.test.ts`
- * can state it and the browser gate's harness can predict a pixel from it;
- * the product does it in GLSL and never calls this
+ * The product's fog does it in GLSL; `three-renderer.ts` §`HorizonRing` calls
+ * this for the haze at the far hills' foot, which has to meet that fog (#4643).
  */
 export function valleyHazeFactor(
   height: number,

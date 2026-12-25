@@ -1013,6 +1013,23 @@ describe('the road slides with the rider rather than jumping a grid point — #3
   });
 });
 
+/**
+ * `hairpinRoute(40)`'s first leg and bend, 40 m of its second leg, and back the
+ * way it came: a frame that holds the bend holds the turn as well, and its
+ * points are laid again from the turn's tip (§`steadiedAtTurns`).
+ */
+function bendThenBack(): RouteProfile {
+  const points: { readonly position: RoutePoint['position'] }[] = [];
+  const out = hairpinRoute(40);
+  for (let along = 0; along <= 400 + Math.PI * 40 + 40; along += 5) {
+    points.push({ position: positionAt(out, along) });
+  }
+  const back = points.slice(0, -1).reverse();
+  return routeProfile(
+    [...points, ...back].map(({ position }) => ({ position, elevation: altitudeMetres(10) })),
+  );
+}
+
 describe('a bend is drawn as a curve, not as straight pieces — #543', () => {
   /**
    * The largest turn, in degrees, between one centreline segment and the next.
@@ -1172,6 +1189,45 @@ describe('a bend is drawn as a curve, not as straight pieces — #543', () => {
     // could pass with one table.
     expect(Math.abs(drawnFrom(away).x - drawnFrom(home).x)).toBeGreaterThan(100);
   });
+
+  it.each([
+    ['a hairpin', hairpinRoute(40), false],
+    ['the same with the road turning back past it, in view', bendThenBack(), true],
+  ] as const)(
+    'turns no quad’s cross-sections much further than the road where the dense points meet the coarse ones, on %s — #4789',
+    (_name, profile, turnsBack) => {
+      // A row's normal is the heading of the segment it starts, the road's at
+      // the segment's middle. Between the last dense row and the first coarse
+      // one, two metres apart, that is six metres of road: three times the bend.
+      const origin = corridorOrigin(profile);
+      const arc = [400, 400 + Math.PI * 40] as const;
+      let across = 0;
+      for (let at = 265; at <= 355; at += 3) {
+        const { centre, normals, retraced } = roadCorridor(profile, origin, at);
+        expect(retraced.includes(1)).toBe(turnsBack);
+        for (let row = 0; row + 2 < centre.length; row += 1) {
+          const here = centre[row] as CorridorPoint;
+          const next = centre[row + 1] as CorridorPoint;
+          // Well inside the arc, where the road turns 1/40 of a radian a metre.
+          if (here.along < arc[0] + 15 || next.along > arc[1] - 25) continue;
+          const [ax, az, bx, bz] = (normals as Float64Array).subarray(row * 2, row * 2 + 4);
+          const turn = Math.atan2(
+            (ax as number) * (bz as number) - (az as number) * (bx as number),
+            (ax as number) * (bx as number) + (az as number) * (bz as number),
+          );
+          const gap = next.along - here.along;
+          const road = gap / 40;
+          // 1 on every quad but the two beside that row, which share the excess: 4/3.
+          expect(turn / road, `row ${String(row)}, rider at ${String(at)} m`).toBeGreaterThan(0.8);
+          expect(turn / road, `row ${String(row)}, rider at ${String(at)} m`).toBeLessThan(1.45);
+          const before = centre[row - 1];
+          if (before !== undefined && gap > 5 && here.along - before.along < 5) across += 1;
+        }
+      }
+      // The control: the first coarse row itself was among them, in most frames.
+      expect(across).toBeGreaterThan(15);
+    },
+  );
 
   it('carries the curve across a loop’s wrap without a step', () => {
     const profile = stadiumRoute(20);

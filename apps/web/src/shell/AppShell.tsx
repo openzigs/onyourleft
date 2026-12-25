@@ -97,6 +97,7 @@ import type { LeaderboardPort } from '../instance/leaderboard-port';
 import type { MatchPort } from '../segments/match-port';
 import type { SegmentPort } from '../segments/store-port';
 import type { RoutePort } from '../routes/store-port';
+import type { RoutingGraphConfig } from '../routing/browser-graph';
 import type { TerrainConfig } from '../terrain/config';
 import type { RouteHeights } from '../terrain/heights';
 import type { OpenWorldStartPort } from '../game/open-world/start-port';
@@ -573,6 +574,8 @@ export interface AppShellProps {
   readonly heights?: RouteHeights | undefined;
   /** The terrain archive those heights are read from, for Settings to name beside the map-tiles switch. */
   readonly terrain?: TerrainConfig | undefined;
+  /** The in-browser routing graph (#2734), for Settings to say what the tile host's record of it shows. */
+  readonly routingGraph?: RoutingGraphConfig | undefined;
   /** Saved workouts (#14), or `undefined` where this browser has no local store. */
   readonly workouts?: WorkoutPort | undefined;
   /**
@@ -1027,6 +1030,7 @@ function viewFor(
           {...(props.storage === undefined ? {} : { storage: props.storage })}
           basemap={props.basemap}
           terrain={props.terrain}
+          routingGraph={props.routingGraph}
           maskedWords={props.maskedWords}
           calorieInputs={props.calorieInputs}
           riderText={props.riderText}

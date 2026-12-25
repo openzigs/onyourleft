@@ -159,6 +159,7 @@ import {
   Color,
   type CompressedTexture,
   ConeGeometry,
+  CustomBlending,
   CustomToneMapping,
   CylinderGeometry,
   DirectionalLight,
@@ -194,6 +195,8 @@ import {
   NoColorSpace,
   NoToneMapping,
   OctahedronGeometry,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
   OrthographicCamera,
   PerspectiveCamera,
   PlaneGeometry,
@@ -219,6 +222,7 @@ import {
   RGB_PVRTC_4BPPV1_Format,
   RGBAFormat,
   RGFormat,
+  SrcAlphaFactor,
   SRGBColorSpace,
   TextureLoader,
   TorusGeometry,
@@ -242,6 +246,7 @@ import {
   Skeleton,
   type Sphere,
   type Texture,
+  ZeroFactor,
 } from 'three';
 // ⚠️ **Both of these ship inside `three@0.185.1` itself** — MIT, zero runtime
 // dependencies — reached through the package's own `./addons/*` export. ADR
@@ -704,6 +709,26 @@ import {
 } from './parked-cars';
 import type { MovingCar } from './moving-car-frame';
 import { MOVING_CARS_MAX } from './moving-cars';
+import { FAR_AIR_GLSL, farAirEase } from './far-air';
+import {
+  HILLS_FRAGMENT_PARS_GLSL,
+  HILLS_MIST_GLSL,
+  HILLS_VERTEX_PARS_GLSL,
+  hillColours,
+  hillsFragmentGlsl,
+  hillsHaze,
+  hillsPicture,
+  hillsVertexGlsl,
+  type HillColours,
+} from './far-hills';
+import {
+  SKYLINE_FRAGMENT_PARS_GLSL,
+  SKYLINE_VERTEX_GLSL,
+  SKYLINE_VERTEX_PARS_GLSL,
+  SkylineShapes,
+  skylineFragmentGlsl,
+  skylineReady,
+} from './skyline';
 import {
   FIELD_ANIMALS_MAX,
   FIELD_ANIMALS_NEAR_MAX,
@@ -907,7 +932,11 @@ import {
   SHADE_CAST_FRAGMENT,
   SHADE_CAST_VERTEX,
   SHADE_PIECES,
+  SHADE_PLACE_FRAGMENT,
+  SHADE_PLACE_VERTEX,
+  SHADE_PLACE_VERTEX_PARS,
   SHADE_PLACEMENT_FLOATS,
+  SHADE_RECEIVER_GLSL,
   SHADE_RECEIVER_PARS,
   SHADE_RECEIVER_SAMPLES,
   SHADE_RECEIVER_VERTEX,
@@ -916,12 +945,31 @@ import {
   SHADE_SOFTEN_VERTEX,
   SHADE_SUN,
   ShadeSchedule,
-  shadeFilePlace,
   softenStep,
-  type ShadeFile,
   type ShadePiece,
   type ShadeVector,
 } from './shade-window';
+import {
+  airTexels,
+  coverTexels,
+  groundTexels,
+  LIGHT_AIR_TEXELS,
+  LIGHT_GROUND_TEXELS,
+  LIGHT_NEAR_GLSL,
+  LIGHT_PLACE_GLSL,
+  LIGHT_UNIFORMS_GLSL,
+  LIGHT_WINDOW_METRES,
+  LIGHT_WINDOW_SQUARES,
+  StoredPlan,
+  LIGHT_TURN_SECONDS,
+  type StoredWrite,
+} from './stored-light';
+import {
+  lightBlockUrl,
+  readStoredBlock,
+  type StoredBlockEntry,
+  type StoredIndex,
+} from './light-file';
 import {
   cutPhotographSkyline,
   directionalFogColour,
@@ -942,6 +990,7 @@ import {
   REALISTIC_HORIZON_HAZE_SHARE,
   REALISTIC_VALLEY_DEPTH_METRES,
   REALISTIC_VALLEY_HAZE,
+  valleyHazeFactor,
   reflectedSkyColour,
   skyBandRadiance,
   skyHorizonTable,
@@ -1041,6 +1090,7 @@ import {
   DUSK_LIT_ROOM_SHARE,
   greysTheSky,
   roadTintIn,
+  riderShadowIn,
   shadowShareIn,
   WeatherShading,
   sunColourIn,
@@ -3742,6 +3792,17 @@ export class ScatterBelt {
     return drawn;
   }
 
+  /** How many triangles the last frame submitted — #4643. None is a batch's: no realistic structure is one. */
+  get triangles(): number {
+    let submitted = 0;
+    for (const mesh of this.#meshes.values()) {
+      if (mesh.count === 0) continue;
+      const { geometry } = mesh;
+      submitted += (mesh.count * (geometry.index ?? geometry.getAttribute('position')).count) / 3;
+    }
+    return submitted;
+  }
+
   /**
    * How many of a kind's instances the last frame drew sheared along the
    * ground — #4774, read off the matrices the GPU is handed.
@@ -5179,6 +5240,9 @@ export class RiderSilhouetteBelt {
           oylShadeSunU: SHADE.oylShadeSunU,
           oylShadeSunV: SHADE.oylShadeSunV,
           oylShadeSunFrame: SHADE.oylShadeSunFrame,
+          oylStoredGround: LIGHT.oylStoredGround,
+          oylStoredShare: LIGHT.oylStoredShare,
+          oylStoredRider: LIGHT.oylStoredRider,
         },
         vertexShader: SILHOUETTE_VERTEX,
         fragmentShader: SILHOUETTE_FRAGMENT,
@@ -5303,10 +5367,13 @@ uniform vec3 oylShadeSunU;
 uniform vec3 oylShadeSunV;
 uniform vec4 oylShadeSunFrame;
 varying vec3 vOylShadeAt;
+varying vec3 vOylStoredAt;
 varying vec2 vOylGround;
 varying vec2 vOylThrow;
 varying float vOylFaded;
 varying float vOylOften;
+${LIGHT_UNIFORMS_GLSL}
+${LIGHT_NEAR_GLSL}
 ${RIDER_EDGE_GLSL}
 void main() {
   vOylFaded = oylThrow.z;
@@ -5326,7 +5393,8 @@ void main() {
   vec4 at = modelMatrix * instanceMatrix * vec4(across, 0.0, along, 1.0);
   vec2 shadeAt = vec2(dot(at.xyz, oylShadeSunU), dot(at.xyz, oylShadeSunV)) - oylShadeSunFrame.xy;
   shadeAt *= oylShadeSunFrame.zw;
-  vOylShadeAt = vec3(shadeAt, oylRiderEdge(shadeAt.x, shadeAt.y));
+  vOylShadeAt = vec3(shadeAt, oylRiderEdge(shadeAt.x, shadeAt.y) * (1.0 - oylStoredShare.y));
+  vOylStoredAt = vec3(at.xz * ${glslFloat(1 / LIGHT_WINDOW_METRES)}, oylStoredNear(distance(at.xz, oylStoredRider)) * oylStoredShare.y);
   gl_Position = projectionMatrix * viewMatrix * at;
 }
 `;
@@ -5337,7 +5405,9 @@ void main() {
  *
  * #4644: where a tree or a building already shades that point there is no sun
  * for the rider to take, so their shadow gives way to the one it is in by as
- * much as that covers. And the sky the rider hides from the road is taken
+ * much as that covers: the shade the ROAD draws there, a route's stored light
+ * or the device's window or some of each (`shade-window.ts`
+ * §`SHADE_RECEIVER_SAMPLES`). And the sky the rider hides from the road is taken
  * whatever the light (`rider-light.ts` §`contactOcclusion`), which is what
  * stands the tyres on the road under a tree and under cloud.
  */
@@ -5348,7 +5418,9 @@ uniform float oylDarkness;
 uniform vec2 oylOccluded;
 uniform vec2 oylTyres;
 uniform sampler2D oylShadeSun;
+uniform sampler2D oylStoredGround;
 varying vec3 vOylShadeAt;
+varying vec3 vOylStoredAt;
 varying vec2 vOylGround;
 varying vec2 vOylThrow;
 varying float vOylFaded;
@@ -5388,7 +5460,8 @@ void main() {
     cover = max(cover, texel.r * inside);
   }
   if (cover <= 0.0 && contact <= 0.0) discard;
-  float shade = textureLod(oylShadeSun, vOylShadeAt.xy, 0.0).r * vOylShadeAt.z;
+  float shade = vOylShadeAt.z > 0.0 ? textureLod(oylShadeSun, vOylShadeAt.xy, 0.0).r * vOylShadeAt.z : 0.0;
+  if (vOylStoredAt.z > 0.0) shade += textureLod(oylStoredGround, vOylStoredAt.xy, 0.0).r * vOylStoredAt.z;
   float sunTaken = oylDarkness * cover * (1.0 - shade);
   float skyTaken = contact * mix(oylOccluded.x, oylOccluded.y, max(shade, cover));
   gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - (1.0 - sunTaken) * (1.0 - skyTaken)) * (1.0 - vOylFaded));
@@ -6845,6 +6918,14 @@ export interface RealisticAir {
 }
 
 /**
+ * The name of the hidden mesh that holds the hills' other program — #4643 —
+ * by which the realistic page's layer switch places it
+ * (`browser/realistic/layers.ts`), as {@link MAPPED_BUILDING_WARM_UP} is.
+ * @see HorizonRing.readyLand
+ */
+export const FAR_HILLS_WARM_UP = 'far-hills-warm-up';
+
+/**
  * The hills on the horizon — #458's "distant relief silhouette". One ring of
  * {@link HORIZON_SEGMENTS} quads round the camera, one draw call.
  *
@@ -6885,6 +6966,8 @@ export class HorizonRing {
     side: DoubleSide,
   });
   readonly #mesh: Mesh;
+  /** #4643: what the hills wear where they are drawn as land. @see readyLand */
+  #land: { readonly hills: FarHills; readonly spare: Mesh } | undefined;
   readonly #positions = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 3);
   readonly #colours = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 3);
   readonly #haze = new Color();
@@ -6922,6 +7005,32 @@ export class HorizonRing {
 
   addTo(scene: Scene): void {
     scene.add(this.#mesh);
+  }
+
+  /**
+   * Makes what the hills are drawn as land with — #4643 — and puts its program
+   * in the scene `ThreeGameView.prepare` compiles. Called on every realistic
+   * frame, whatever its rung; it makes it once. The stylised world never asks,
+   * and so never paints the picture.
+   *
+   * The program is held by a hidden mesh wearing whichever of the two
+   * materials the ring does not: `compile` reads hidden objects, so the
+   * quality ladder's step from one to the other builds none mid-ride.
+   */
+  readyLand(): void {
+    if (this.#land !== undefined) return;
+    const hills = new FarHills(this.#geometry);
+    const spare = new Mesh(this.#geometry, hills.material);
+    spare.frustumCulled = false;
+    spare.visible = false;
+    spare.name = FAR_HILLS_WARM_UP;
+    this.#land = { hills, spare };
+    this.#mesh.parent?.add(spare);
+  }
+
+  /** @test-facing the hidden mesh in the other material, for `far-hills-ring.test.ts` */
+  get spare(): Mesh | undefined {
+    return this.#land?.spare;
   }
 
   /**
@@ -7023,6 +7132,10 @@ export class HorizonRing {
    * world's own, but in the realistic world under the route's winter
    * (`world.ts` §`groundColourIn`), the very colour the ground mesh is drawn
    * in, so a snowy route's far hills are white where its near ground is.
+   * `land`, since #4643, is what the hills are drawn as country with: fields,
+   * hedges and woods in the frame's own colours ({@link FarHills}). Without it
+   * (the stylised world, #544's control and the realistic ladder's last rung)
+   * they are the plain hazed ridge they were.
    */
   update(
     relief: HorizonRelief,
@@ -7033,7 +7146,11 @@ export class HorizonRing {
     hazeShare = HORIZON_HAZE_SHARE,
     air?: RealisticAir,
     ground = world.groundColour,
+    land?: FarHillsLook,
   ): void {
+    if (land !== undefined) this.readyLand();
+    this.#wear(land !== undefined);
+    if (land !== undefined) this.#land?.hills.light(land, hazeShare);
     if (this.#built !== relief || this.#floor !== crestFloor) {
       this.#built = relief;
       this.#floor = crestFloor;
@@ -7099,6 +7216,7 @@ export class HorizonRing {
       }
     }
     (this.#geometry.getAttribute('color') as BufferAttribute).needsUpdate = true;
+    if (land !== undefined) this.#land?.hills.write(relief, this.#positions, this.#colours);
     // Only the ground plane's position follows the camera. In the STYLISED
     // world the heights are the route's, so a rider who climbs rises past the
     // hills rather than with them. In the REALISTIC world that is not so
@@ -7108,9 +7226,172 @@ export class HorizonRing {
     this.#mesh.position.set(pose.x, 0, pose.z);
   }
 
+  /** Puts the ring in the land's material or its plain one, and the spare in the other. */
+  #wear(land: boolean): void {
+    if (this.#land === undefined) return;
+    const { hills, spare } = this.#land;
+    this.#mesh.material = land ? hills.material : this.#material;
+    spare.material = land ? this.#material : hills.material;
+  }
+
   dispose(): void {
     this.#geometry.dispose();
     this.#material.dispose();
+    this.#land?.spare.removeFromParent();
+    this.#land?.hills.dispose();
+  }
+}
+
+/** What a frame draws the far hills as country with — #4643. @see HorizonRing.update */
+export interface FarHillsLook {
+  readonly colours: HillColours;
+  /** The eye's height, in local metres: where the picture's foot is. */
+  readonly eye: number;
+  /** `landform.ts` §`TerrainMesh.treeLine`: over it the hills are rock, as the ground is. */
+  readonly treeLine: number;
+  /** The sun's direction over the ground, as long as it is strong: nothing under cloud. */
+  readonly sun: { readonly x: number; readonly z: number };
+  /** The frame's fog density, and how many times as thick it is at the eye's height. @see hillsHaze */
+  readonly fog: number;
+  readonly valley: number;
+}
+
+/**
+ * The far hills as country — #4643 (`far-hills.ts`): the material the
+ * {@link HorizonRing} wears in the realistic world, the picture it reads and
+ * the three attributes it adds to the ring's own geometry.
+ *
+ * - **The ring's one draw call**, over the pixels it already covered, with one
+ *   picture, read twice a pixel: for the land, and for the woods at the crest.
+ * - **Blended, in the opaque list.** The trees on a crest are cut out with a
+ *   soft edge, which needs blending; `transparent` would move the ring behind
+ *   the water and the glass in the draw order, so it stays off and the
+ *   blending is named instead (three blends any material whose `blending` is
+ *   not its normal one). The canvas's own alpha is left as it was.
+ */
+class FarHills {
+  readonly material: MeshBasicMaterial;
+  readonly #picture: DataTexture;
+  readonly #foot = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 3);
+  readonly #land = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 4);
+  readonly #geometry: BufferGeometry;
+  readonly #uniforms = {
+    oylHillPicture: { value: null as Texture | null },
+    oylHillGround: { value: new Vector3() },
+    oylHillPale: { value: new Vector3() },
+    oylHillDeep: { value: new Vector3() },
+    oylHillWood: { value: new Vector3() },
+    oylHillRock: { value: new Vector3() },
+    oylHillSun: { value: new Vector2() },
+    oylHillEye: { value: 0 },
+    oylHillTreeLine: { value: 0 },
+    oylHillHaze: { value: new Vector2() },
+  };
+
+  constructor(geometry: BufferGeometry) {
+    const { data, width, height } = hillsPicture();
+    this.#picture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType);
+    this.#picture.colorSpace = NoColorSpace;
+    this.#picture.wrapS = RepeatWrapping;
+    this.#picture.wrapT = ClampToEdgeWrapping;
+    this.#picture.magFilter = LinearFilter;
+    this.#picture.minFilter = LinearMipmapLinearFilter;
+    this.#picture.generateMipmaps = true;
+    this.#picture.needsUpdate = true;
+    this.#uniforms.oylHillPicture.value = this.#picture;
+    this.#geometry = geometry;
+    const round = new Float32Array((HORIZON_SEGMENTS + 1) * 3);
+    round.forEach((_, vertex) => {
+      round[vertex] = Math.floor(vertex / 3) / HORIZON_SEGMENTS;
+    });
+    geometry.setAttribute('oylHillAt', new BufferAttribute(round, 1));
+    geometry.setAttribute('oylHillFoot', new BufferAttribute(this.#foot, 3));
+    geometry.setAttribute('oylHillLand', new BufferAttribute(this.#land, 4));
+    this.material = constructed(
+      new MeshBasicMaterial({ fog: false, depthWrite: false, side: DoubleSide }),
+    );
+    this.material.blending = CustomBlending;
+    this.material.blendSrc = SrcAlphaFactor;
+    this.material.blendDst = OneMinusSrcAlphaFactor;
+    this.material.blendSrcAlpha = ZeroFactor;
+    this.material.blendDstAlpha = OneFactor;
+    this.material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.#uniforms);
+      const spliced = "#4643's far hills";
+      shader.vertexShader = replacedOrThrown(
+        replacedOrThrown(
+          shader.vertexShader,
+          '#include <common>',
+          `#include <common>\n${HILLS_VERTEX_PARS_GLSL}`,
+          'vertex',
+          spliced,
+        ),
+        '#include <begin_vertex>',
+        `#include <begin_vertex>\n${hillsVertexGlsl(HORIZON_RADIUS_METRES)}`,
+        'vertex',
+        spliced,
+      );
+      for (const [line, by] of [
+        ['#include <common>', `#include <common>\n${HILLS_FRAGMENT_PARS_GLSL}`],
+        ['#include <color_fragment>', hillsFragmentGlsl(HORIZON_RADIUS_METRES)],
+        ['#include <colorspace_fragment>', `#include <colorspace_fragment>\n${HILLS_MIST_GLSL}`],
+      ] as const) {
+        shader.fragmentShader = replacedOrThrown(
+          shader.fragmentShader,
+          line,
+          by,
+          'fragment',
+          spliced,
+        );
+      }
+    };
+    this.material.customProgramCacheKey = () => 'oyl-far-hills';
+  }
+
+  /** This frame's colours and sun, and the haze the far ridge carries. */
+  light(light: FarHillsLook, haze: number): void {
+    const { colours } = light;
+    const uniforms = this.#uniforms;
+    uniforms.oylHillGround.value.set(...colours.ground);
+    uniforms.oylHillPale.value.set(...colours.pale);
+    uniforms.oylHillDeep.value.set(...colours.deep);
+    uniforms.oylHillWood.value.set(...colours.wood);
+    uniforms.oylHillRock.value.set(...colours.rock);
+    uniforms.oylHillSun.value.set(light.sun.x, light.sun.z);
+    uniforms.oylHillEye.value = light.eye;
+    uniforms.oylHillTreeLine.value = light.treeLine;
+    const { near, far } = hillsHaze(light.fog, light.valley, haze);
+    uniforms.oylHillHaze.value.set(near, far);
+  }
+
+  /**
+   * What the ring's vertices carry for it: the foot's colour in their own
+   * direction on all three rows, off the `colours` the ring has just written,
+   * and the land there, the sea share and the crest's height, off `positions`.
+   */
+  write(relief: HorizonRelief, positions: Float32Array, colours: Float32Array): void {
+    for (let segment = 0; segment <= HORIZON_SEGMENTS; segment += 1) {
+      const from = segment % HORIZON_SEGMENTS;
+      const first = segment * 3;
+      const crest = positions[(first + 2) * 3 + 1] as number;
+      for (let row = 0; row < 3; row += 1) {
+        const vertex = first + row;
+        for (let channel = 0; channel < 3; channel += 1) {
+          this.#foot[vertex * 3 + channel] = colours[first * 3 + channel] as number;
+        }
+        this.#land[vertex * 4] = relief.land.woods[from] as number;
+        this.#land[vertex * 4 + 1] = relief.land.fields[from] as number;
+        this.#land[vertex * 4 + 2] = relief.sea[from] as number;
+        this.#land[vertex * 4 + 3] = crest;
+      }
+    }
+    (this.#geometry.getAttribute('oylHillFoot') as BufferAttribute).needsUpdate = true;
+    (this.#geometry.getAttribute('oylHillLand') as BufferAttribute).needsUpdate = true;
+  }
+
+  dispose(): void {
+    this.material.dispose();
+    this.#picture.dispose();
   }
 }
 
@@ -11674,6 +11955,8 @@ export const FOLIAGE_RENDER_ORDER = { near: 1, middle: 2, impostor: 3 } as const
 export const BACKDROP_RENDER_ORDER = {
   sky: FOLIAGE_RENDER_ORDER.impostor + 1,
   hills: FOLIAGE_RENDER_ORDER.impostor + 2,
+  /** #4643: the town in the distance, over the hills behind it. @see SkylineBelt */
+  skyline: FOLIAGE_RENDER_ORDER.impostor + 3,
 } as const;
 
 /**
@@ -11820,6 +12103,8 @@ const ATMOSPHERE = {
   oylValleyMiddle: { value: 0 },
   oylValleyHaze: { value: 1 },
   oylValleyDepth: { value: REALISTIC_VALLEY_DEPTH_METRES },
+  /** #4643: `far-air.ts` §`farAirEase` of the frame's fog. @see withFarAir */
+  oylFogEase: { value: 1 },
 };
 
 /**
@@ -11889,7 +12174,12 @@ const ATMOSPHERE_FRAGMENT = /* glsl */ `
     (oylValleyMiddle - (cameraPosition.y + vOylFogRay.y)) / oylValleyDepth, 0.0, 1.0);
   #ifdef FOG_EXP2
     float oylDensity = fogDensity * (1.0 + (oylValleyHaze - 1.0) * oylBelow);
-    float fogFactor = 1.0 - exp(- oylDensity * oylDensity * vFogDepth * vFogDepth);
+    #ifdef OYL_FAR_AIR
+      float oylDepth = oylFogEased(vFogDepth, oylFogEase);
+    #else
+      float oylDepth = vFogDepth;
+    #endif
+    float fogFactor = 1.0 - exp(- oylDensity * oylDensity * oylDepth * oylDepth);
   #else
     float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
   #endif
@@ -11954,6 +12244,10 @@ uniform float oylSkyTurn;
 uniform float oylValleyMiddle;
 uniform float oylValleyHaze;
 uniform float oylValleyDepth;
+#ifdef OYL_FAR_AIR
+uniform float oylFogEase;
+${FAR_AIR_GLSL}
+#endif
 #endif`,
         'fragment',
         spliced,
@@ -11963,9 +12257,81 @@ uniform float oylValleyDepth;
       'fragment',
       spliced,
     );
+    // #4641: and what stands on the ground is lit as its place is. The ground
+    // itself reads its own shade, a fragment at a time (`withShade`), and so
+    // does a rider, with the light off the ground (#4644, `withRiderShade`):
+    // asked here as well, a rider would be shaded twice.
+    if (!litByItself(material)) lightAsPlaced(shader);
   };
-  material.customProgramCacheKey = () => `${earlierKey}|oyl-atmosphere`;
+  material.customProgramCacheKey = () =>
+    `${earlierKey}|oyl-atmosphere${litByItself(material) ? '' : '|oyl-place'}`;
   return material;
+}
+
+/** Whether a material asks for the shade of its place itself. @see lightAsPlaced */
+function litByItself(material: Material): boolean {
+  return SHADED.has(material) || RIDER_LIT.has(material);
+}
+
+/**
+ * Teaches a lit program that breathes the air to be shaded as the place it
+ * stands in is — #4641: `stored-light.ts` §`LIGHT_PLACE_GLSL`, asked once a
+ * vertex, cuts the sun's light and the light from all round. On a route with
+ * no stored light it asks one uniform and no texture, and the light is what
+ * it was. Nothing on a program with no lights of its own.
+ */
+function lightAsPlaced(shader: Parameters<Material['onBeforeCompile']>[0]): void {
+  if (!shader.fragmentShader.includes('#include <lights_fragment_end>')) return;
+  if (!shader.vertexShader.includes('#include <defaultnormal_vertex>')) return;
+  const spliced = "#4641's light";
+  Object.assign(shader.uniforms, LIGHT, { oylShadeShare: SHADE.oylShadeShare });
+  shader.vertexShader = replacedOrThrown(
+    replacedOrThrown(
+      shader.vertexShader,
+      '#include <common>',
+      `#include <common>\n${SHADE_PLACE_VERTEX_PARS}`,
+      'vertex',
+      spliced,
+    ),
+    ATMOSPHERE_VERTEX,
+    `${ATMOSPHERE_VERTEX}${SHADE_PLACE_VERTEX}`,
+    'vertex',
+    spliced,
+  );
+  shader.fragmentShader = replacedOrThrown(
+    replacedOrThrown(
+      shader.fragmentShader,
+      '#include <common>',
+      '#include <common>\n#ifdef USE_FOG\nvarying vec2 vOylPlace;\n#endif',
+      'fragment',
+      spliced,
+    ),
+    '#include <lights_fragment_end>',
+    `#include <lights_fragment_end>${SHADE_PLACE_FRAGMENT}`,
+    'fragment',
+    spliced,
+  );
+}
+
+/**
+ * Has a material that breathes the realistic air breathe it as the LAND does —
+ * #4643, `far-air.ts`: the ground, the mapped buildings, and the town and the
+ * hills past them. A define, so it is part of the material's program and no
+ * second one is built for it.
+ */
+function withFarAir<M extends Material>(material: M): M {
+  material.defines = { ...material.defines, OYL_FAR_AIR: '' };
+  return withAtmosphere(material);
+}
+
+/**
+ * Whether a material breathes the air as the land does.
+ *
+ * @test-facing held by `skyline-belt.test.ts`, which asks it of both forms of
+ * a building; the shader reads the define
+ */
+export function breathesTheFarAir(material: Material): boolean {
+  return material.defines !== undefined && 'OYL_FAR_AIR' in material.defines;
 }
 
 /** Reused by `ThreeGameView.#airFor` to convert a colour, so the conversion allocates nothing. */
@@ -20272,6 +20638,13 @@ function impostorMaterial(
       varying vec2 vOylAlong;
       varying vec2 vOylFacing;
       varying vec2 vOylCrown;
+      varying float vOylPlaceTone;
+      uniform float oylSunAmbient;
+      uniform float oylSunDirect;
+      uniform float oylShadeShare;
+      ${LIGHT_UNIFORMS_GLSL}
+      ${SHADE_RECEIVER_GLSL}
+      ${LIGHT_PLACE_GLSL}
       ${TINT_DECODE_GLSL}
       ${FOLIAGE_SWAY_COMMON}
       ${IMPOSTOR_CORNER_GLSL}
@@ -20309,6 +20682,11 @@ function impostorMaterial(
           ((QUAD_BOTTOM + position.y * QUAD_H) / TREE_HEIGHT) * 2.0 - 1.0
         );
         vOylAlong = normalize(along.xz + vec2(0.0, 1e-6));
+        // #4641: the shade its place is in, as the tree's meshes have it, by
+        // the shares of sun and sky the strip was lit with.
+        vec2 oylPlace = oylStoredAt(vec3(centre.x, world.y, centre.z), 0.0);
+        vOylPlaceTone = (oylSunAmbient * oylPlace.y + oylSunDirect * 0.5 * oylPlace.x)
+          / max(oylSunAmbient + oylSunDirect * 0.5, 1e-4);
         vStripUv = vec2((frame + uv.x) / FRAMES, uv.y);
         vec4 mvPosition = viewMatrix * vec4(world, 1.0);
         gl_Position = projectionMatrix * mvPosition;
@@ -20333,6 +20711,7 @@ function impostorMaterial(
       varying vec2 vOylAlong;
       varying vec2 vOylFacing;
       varying vec2 vOylCrown;
+      varying float vOylPlaceTone;
       ${TINT_APPLY_GLSL}
       void main() {
         ${TREE_DITHER_DISCARD}
@@ -20377,7 +20756,7 @@ function impostorMaterial(
         ${IMPOSTOR_TINT_LINE}
         // PR #2522: the weather's shade, as the tree's meshes wear it, and the
         // sun's dimming, which the ratio above takes out and the meshes keep.
-        gl_FragColor.rgb *= oylWeatherShade * oylImpostorSun;
+        gl_FragColor.rgb *= oylWeatherShade * oylImpostorSun * vOylPlaceTone;
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -20396,6 +20775,8 @@ function impostorMaterial(
   material.uniforms['oylWindTime'] = FOLIAGE.oylWindTime;
   material.uniforms['oylWindDirection'] = FOLIAGE.oylWindDirection;
   material.uniforms['oylSwayScale'] = FOLIAGE.oylSwayScale;
+  // #4641: a route's stored light, and how much of a sun shadow the weather draws.
+  Object.assign(material.uniforms, LIGHT, { oylShadeShare: SHADE.oylShadeShare });
   // #619 lever 2: the strip is mipmapped, so the far band sheds with the rest.
   // #622: its fog is three's chunk like any other, so it breathes the same air.
   return constructed(withAtmosphere(withTextureLodBias(material)));
@@ -23675,6 +24056,14 @@ function groundCoverMaterial(atlas: Texture, rider: { value: number }): MeshStan
   return withShade(withAtmosphere(material));
 }
 
+/** A colour as three keeps it, in linear light, under `light` of the day's own — #4643. */
+function linearUnder(colour: number, light: Rgb): Rgb {
+  const { r, g, b } = LINEAR_SCRATCH.setHex(colour);
+  return [r * light[0], g * light[1], b * light[2]];
+}
+
+const LINEAR_SCRATCH = new Color();
+
 /** A scratch colour for the ground's, so the conversion allocates nothing. */
 const COVER_GROUND_SCRATCH = new Color();
 
@@ -24013,7 +24402,7 @@ ${blended ? groundBlendShares(bounded, varied) : ''}
       : 'oyl-photographic-ground';
   // #460's patchwork, chained after the photograph rather than replacing it,
   // and #619 lever 2's bias after both; #4682's shade last.
-  const breathing = withAtmosphere(
+  const breathing = withFarAir(
     withTextureLodBias(
       withSurfaceNoise(withSurfaceDetail(material, 'ground', fieldSpan, fieldCount)),
     ),
@@ -28711,6 +29100,13 @@ export class RealisticStructureBelts {
     for (const { belt } of this.#belts) belt.update(items, pose, sheared);
   }
 
+  /** How many triangles the last frame submitted, every surface together — #4643. */
+  get triangles(): number {
+    let submitted = 0;
+    for (const { belt } of this.#belts) submitted += belt.triangles;
+    return submitted;
+  }
+
   /** How many of a kind the last frame drew sheared, off its first surface's belt — #4774. @see ScatterBelt.shearedOf */
   shearedOf(kind: StructureKind): number {
     const first = this.#first.get(kind);
@@ -31119,7 +31515,7 @@ function mappedBuildingMaterial(
       ...(maps === undefined ? {} : { map: maps.colour, normalMap: maps.normal }),
     }),
   );
-  const built = withAtmosphere(
+  const built = withFarAir(
     withFacade(
       withVertexTint(maps === undefined ? material : withTextureLodBias(material)),
       surface,
@@ -31146,7 +31542,7 @@ function houseModelMaterial(atlas: Texture | undefined): MeshStandardMaterial {
   );
   // #1686: and the snow on their roofs, as the mapped roofs beside them carry it.
   const built = withRoofSnow(
-    withAtmosphere(withVertexTint(atlas === undefined ? material : withTextureLodBias(material))),
+    withFarAir(withVertexTint(atlas === undefined ? material : withTextureLodBias(material))),
   );
   // PR #2522: and they go down at dusk with the scenery.
   withWeatherShade(built);
@@ -32980,6 +33376,177 @@ export function mappedBeltFor(
   return belt;
 }
 
+/**
+ * The town in the distance — #4643 (`skyline.ts`): the ride's mapped buildings
+ * past where the {@link MappedBuildingBelt} draws them whole, in one draw call.
+ *
+ * - **Drawn last of the opaque things**, over the hills and tested against the
+ *   ground, the trees and the buildings in front of it. It writes no depth:
+ *   its shapes come furthest first and are painted one over another.
+ * - **Pulled a little towards the eye** (`polygonOffset`), because over the
+ *   handover a shape lies on the very walls of the building it takes over from.
+ * - **Written when a stride has gone or the belt has refilled**, never on a
+ *   frame between, which moves three numbers and allocates nothing.
+ *
+ * One hidden mesh until there is something to draw, so its program is
+ * compiled with the scene's others (`ThreeGameView.prepare`).
+ */
+export class SkylineBelt {
+  readonly #mesh: Mesh;
+  readonly #shapes = new SkylineShapes(mappedRolePaint);
+  readonly #reach = { value: 0 };
+  readonly #furthest = { value: 0 };
+  readonly #ridden = { value: 0 };
+  /** The belt, and its refill, whose drawn buildings the shapes were last written for. */
+  #belt: MappedBuildingBelt | undefined;
+  #refill = -1;
+
+  constructor() {
+    const geometry = new BufferGeometry();
+    const shapes = this.#shapes;
+    for (const [name, array, size] of [
+      ['position', shapes.position, 3],
+      ['normal', shapes.normal, 3],
+      ['color', shapes.colour, 3],
+      ['oylSkyWindows', shapes.windows, 3],
+      ['oylSkySeed', shapes.seed, 2],
+      ['oylSkyPlace', shapes.place, 4],
+    ] as const) {
+      const attribute = new BufferAttribute(array, size);
+      attribute.setUsage(DynamicDrawUsage);
+      geometry.setAttribute(name, attribute);
+    }
+    geometry.setDrawRange(0, 0);
+    this.#mesh = new Mesh(geometry, skylineMaterial(this.#reach, this.#furthest, this.#ridden));
+    this.#mesh.frustumCulled = false;
+    this.#mesh.renderOrder = BACKDROP_RENDER_ORDER.skyline;
+    this.#mesh.visible = false;
+  }
+
+  addTo(scene: Scene): void {
+    scene.add(this.#mesh);
+  }
+
+  /** @test-facing held by `skyline-belt.test.ts`; nothing in the render path needs to ask */
+  get mesh(): Mesh {
+    return this.#mesh;
+  }
+
+  /** The triangles handed to the GPU: none while it is hidden. */
+  get triangles(): number {
+    return this.#mesh.visible ? this.#mesh.geometry.drawRange.count / 3 : 0;
+  }
+
+  hide(): void {
+    this.#mesh.visible = false;
+  }
+
+  /**
+   * Draws what is past `belt`'s buildings, seen from `(x, z)`, in at most
+   * `room` triangles. Chosen again a stride on, when the belt draws other
+   * buildings, and on a frame with less room than is drawn. `late` as
+   * {@link SkylineShapes.choose} has it.
+   */
+  update(belt: MappedBuildingBelt, x: number, z: number, room: number, late = false): void {
+    const shapes = this.#shapes;
+    const { geometry } = this.#mesh;
+    // A city's worth of buildings is read over a few frames, and chosen from
+    // after them. A free ride through one plans it again every 150 m, so what
+    // is drawn already stays: as much as there is room for, the nearest of it.
+    const ready = skylineReady(belt.buildings);
+    if (!ready) {
+      const vertices = Math.min(shapes.vertices, Math.floor(room) * 3);
+      geometry.setDrawRange(shapes.vertices - vertices, vertices);
+      if (vertices === 0) this.hide();
+      if (!this.#mesh.visible) return;
+    } else if (
+      belt !== this.#belt ||
+      belt.refills !== this.#refill ||
+      shapes.vertices > room * 3 ||
+      shapes.due(belt.buildings, x, z)
+    ) {
+      this.#belt = belt;
+      this.#refill = belt.refills;
+      shapes.choose(belt.buildings, new Set(belt.drawnPlans()), x, z, room, late);
+      geometry.setDrawRange(0, shapes.vertices);
+      for (const attribute of Object.values(geometry.attributes) as BufferAttribute[]) {
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(0, shapes.vertices * attribute.itemSize);
+        attribute.needsUpdate = shapes.vertices > 0;
+      }
+    }
+    shapes.ride(x, z);
+    this.#reach.value = shapes.reach;
+    this.#furthest.value = shapes.furthest;
+    this.#ridden.value = shapes.ridden;
+    this.#mesh.visible = shapes.vertices > 0;
+  }
+
+  dispose(): void {
+    this.#mesh.removeFromParent();
+    this.#mesh.geometry.dispose();
+    (this.#mesh.material as Material).dispose();
+  }
+}
+
+/** @see SkylineBelt */
+function skylineMaterial(
+  reach: { value: number },
+  furthest: { value: number },
+  ridden: { value: number },
+): Material {
+  const material = constructed(
+    new MeshBasicMaterial({
+      vertexColors: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -4,
+    }),
+  );
+  // Blended, in the opaque list, for `FarHills`' reasons.
+  material.blending = CustomBlending;
+  material.blendSrc = SrcAlphaFactor;
+  material.blendDst = OneMinusSrcAlphaFactor;
+  material.blendSrcAlpha = ZeroFactor;
+  material.blendDstAlpha = OneFactor;
+  withFarAir(material);
+  const aired = material.onBeforeCompile.bind(material);
+  const airedKey = material.customProgramCacheKey();
+  const spliced = "#4643's skyline";
+  material.onBeforeCompile = (shader, renderer) => {
+    aired(shader, renderer);
+    Object.assign(shader.uniforms, {
+      oylSkyReach: reach,
+      oylSkyFurthest: furthest,
+      oylSkyRidden: ridden,
+      oylSunAmbient: FOLIAGE.oylSunAmbient,
+      oylSunDirect: FOLIAGE.oylSunDirect,
+      oylSunToward: FOLIAGE.oylSunToward,
+      oylImpostorSun: FOLIAGE.oylImpostorSun,
+      oylWindowGlow: FOLIAGE.oylWindowGlow,
+    });
+    const vertex = (line: string, by: string): void => {
+      shader.vertexShader = replacedOrThrown(shader.vertexShader, line, by, 'vertex', spliced);
+    };
+    const fragment = (line: string, by: string): void => {
+      shader.fragmentShader = replacedOrThrown(
+        shader.fragmentShader,
+        line,
+        by,
+        'fragment',
+        spliced,
+      );
+    };
+    vertex('#include <common>', `#include <common>\n${SKYLINE_VERTEX_PARS_GLSL}`);
+    vertex('#include <begin_vertex>', `#include <begin_vertex>\n${SKYLINE_VERTEX_GLSL}`);
+    fragment('#include <common>', `#include <common>\n${SKYLINE_FRAGMENT_PARS_GLSL}`);
+    fragment('#include <color_fragment>', skylineFragmentGlsl(DUSK_LIT_ROOM_SHARE));
+  };
+  material.customProgramCacheKey = () => `${airedKey}|oyl-skyline`;
+  return material;
+}
+
 /** {@link refillMappedBuildings}' scratch: grown, never shrunk, so a refill rarely allocates. */
 let rivalDistances = new Float64Array(REALISTIC_STRUCTURE_ITEMS);
 
@@ -33024,6 +33591,20 @@ const NO_SHADE: Texture = ((): Texture => {
 })();
 
 /**
+ * A built-in route's stored light — #4641, `stored-light.ts`: its three
+ * textures or {@link NO_SHADE}, how much of the sky's and of the sun's shade
+ * is read from them ({@link StoredWindow.apply}: none on every other route),
+ * and where the rider is, whom it is drawn round.
+ */
+const LIGHT = {
+  oylStoredGround: { value: NO_SHADE },
+  oylStoredAir: { value: NO_SHADE },
+  oylStoredCover: { value: NO_SHADE },
+  oylStoredShare: { value: new Vector2(0, 0) },
+  oylStoredRider: { value: new Vector2(0, 0) },
+};
+
+/**
  * The shade — #4682. One set of uniforms every shaded realistic material
  * reads, written by the view that is about to draw ({@link ShadeWindow.apply}),
  * for {@link REALISTIC_TEXTURE_LOD_BIAS}'s reason: several views share these
@@ -33045,6 +33626,7 @@ const SHADE = {
   oylShadeSunFrame: { value: new Vector4(0, 0, 1, 1) },
   oylShadeAboveFrame: { value: new Vector4(0, 0, 1, 1) },
   oylShadeShare: { value: 0 },
+  ...LIGHT,
 };
 
 /** The materials {@link withShade} has taught. */
@@ -33123,7 +33705,10 @@ const RIDER_LIT = new WeakSet<Material>();
  * are — #4644, `rider-light.ts`: the shade the road under them is in, read at
  * each vertex once it is posed and placed, and the light the ground gives
  * back. No draw call, no triangle and no texture of its own; two texture reads
- * a VERTEX. Chained and keyed as {@link withShade} is. Idempotent.
+ * a VERTEX, a route's stored light in place of the device's window where that
+ * is what the road draws (#4641). ⚠️ In place of {@link lightAsPlaced} and
+ * never beside it: both declare the same names, and a rider with both is not
+ * drawn. Chained and keyed as {@link withShade} is. Idempotent.
  */
 function withRiderShade<M extends Material>(material: M): M {
   if (RIDER_LIT.has(material)) return material;
@@ -33224,38 +33809,6 @@ function shadeCrownGeometry(): BufferGeometry {
   return merged;
 }
 
-/** The two textures a file handed a view — ADR 0117 D-5.6. @see ShadeWindow.setFile */
-export interface ShadeFilePictures {
-  readonly sun: Texture;
-  readonly above: Texture;
-}
-
-/**
- * One of a file's two textures from its decoded bytes — ADR 0117 D-5.6:
- * `texels` square, four bytes a texel in rows from the texture's `v = 0`, read
- * as the device's own are (linear values, smoothed between texels, no
- * mipmaps, nothing repeated past its edge).
- *
- * @test-facing the browser gate makes a file's two textures with it
- * (`game-harness.ts` §`shadeProbe`); no built-in route ships a file yet
- * (#4641), so nothing in the product decodes one
- */
-export function shadeFilePicture(bytes: Uint8Array<ArrayBuffer>, texels: number): Texture {
-  if (bytes.length !== texels * texels * 4) {
-    throw new Error(
-      `a shade file's texture of ${String(texels)} texels square holds ` +
-        `${String(texels * texels * 4)} bytes, not ${String(bytes.length)}`,
-    );
-  }
-  const picture = new DataTexture(bytes, texels, texels, RGBAFormat, UnsignedByteType);
-  picture.colorSpace = NoColorSpace;
-  picture.minFilter = LinearFilter;
-  picture.magFilter = LinearFilter;
-  picture.generateMipmaps = false;
-  picture.needsUpdate = true;
-  return picture;
-}
-
 /** Whether a bake is done whole on the frame it is due. @see shadeBakedWhole */
 let shadeWhole = false;
 
@@ -33315,7 +33868,6 @@ export class ShadeWindow {
   #on = true;
   #sun: ShadeTargets | undefined;
   #above: ShadeTargets | undefined;
-  #file: ShadeFilePictures | undefined;
   readonly #place = {
     oylShadeU: { value: new Vector3(1, 0, 0) },
     oylShadeV: { value: new Vector3(0, 0, 1) },
@@ -33469,22 +34021,6 @@ export class ShadeWindow {
   }
 
   /**
-   * The same two textures from a file — ADR 0117 D-5.6: wherever they cover
-   * the rider they are what the programs read, and nothing is baked. This
-   * window does not own `pictures` and does not dispose of them.
-   * `undefined` lets go of them.
-   */
-  setFile(file: ShadeFile | undefined, pictures?: ShadeFilePictures): void {
-    if (file === undefined || pictures === undefined) {
-      this.#file = undefined;
-      this.schedule.hold(undefined);
-      return;
-    }
-    this.schedule.hold(shadeFilePlace(file));
-    this.#file = pictures;
-  }
-
-  /**
    * At most one piece of a bake, for a rider at `rider` under `sun`. `boxes`
    * is asked for the buildings' casters, and to write the plants' into
    * {@link crowns}, on the one frame of a bake that gathers them.
@@ -33523,13 +34059,11 @@ export class ShadeWindow {
       return piece;
     }
     if (piece === 'show') {
-      if (!this.schedule.fromFile) {
-        for (const targets of [this.#sun, this.#above]) {
-          if (targets === undefined) continue;
-          const shown = targets.shown;
-          targets.shown = targets.next;
-          targets.next = shown;
-        }
+      for (const targets of [this.#sun, this.#above]) {
+        if (targets === undefined) continue;
+        const shown = targets.shown;
+        targets.shown = targets.next;
+        targets.next = shown;
       }
       return piece;
     }
@@ -33571,9 +34105,8 @@ export class ShadeWindow {
    */
   apply(share: number): void {
     const shown = this.#on ? this.schedule.shown : undefined;
-    const fromFile = this.schedule.fromFile;
-    const sun = fromFile ? this.#file?.sun : this.#sun?.shown.texture;
-    const above = fromFile ? this.#file?.above : this.#above?.shown.texture;
+    const sun = this.#sun?.shown.texture;
+    const above = this.#above?.shown.texture;
     if (shown === undefined || sun === undefined || above === undefined) {
       SHADE.oylShadeSun.value = NO_SHADE;
       SHADE.oylShadeAbove.value = NO_SHADE;
@@ -33676,6 +34209,172 @@ export class ShadeWindow {
     this.#sun = undefined;
     this.#above = undefined;
     this.schedule.reset();
+  }
+}
+
+/** How a view reads one block's file. @see readsStoredWith */
+let lightBytes: (route: string, entry: StoredBlockEntry) => Promise<Uint8Array<ArrayBuffer>> = (
+  route,
+  entry,
+) => readFileBytes(lightBlockUrl(route, entry, import.meta.env.BASE_URL));
+
+/**
+ * Has every view read stored light with `read`, or with the product's own
+ * reader again.
+ *
+ * @test-facing the browser gate's page and `stored-light-drawing.test.ts`,
+ * which hand over blocks they made: no built-in route ships any (ADR 0118)
+ */
+export function readsStoredWith(read?: typeof lightBytes): void {
+  lightBytes =
+    read ??
+    ((route, entry) => readFileBytes(lightBlockUrl(route, entry, import.meta.env.BASE_URL)));
+}
+
+/** A texture of `side` texels that repeats, smoothed between texels, holding nothing. */
+function lightTexture(
+  side: number,
+  type: typeof UnsignedByteType | typeof HalfFloatType,
+  data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>,
+): DataTexture {
+  const texture = new DataTexture(data, side, side, RGBAFormat, type);
+  texture.colorSpace = NoColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.minFilter = LinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** One of {@link StoredWindow}'s textures, and the square that is written into it next. */
+interface StoredTexture<T extends Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>> {
+  readonly whole: DataTexture;
+  readonly square: DataTexture;
+  readonly texels: T;
+  readonly side: number;
+}
+
+function lightTextureOf<T extends Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>>(
+  side: number,
+  type: typeof UnsignedByteType | typeof HalfFloatType,
+  holding: (length: number) => T,
+): StoredTexture<T> {
+  const across = LIGHT_WINDOW_SQUARES * side;
+  const texels = holding(side * side * 4);
+  return {
+    whole: lightTexture(across, type, holding(across * across * 4)),
+    square: lightTexture(side, type, texels),
+    texels,
+    side,
+  };
+}
+
+/**
+ * A built-in route's stored light in one view — #4641: `stored-light.ts`'
+ * plan, the files it asks for, and the three textures the programs read. It
+ * draws nothing and builds no program: the shaded programs read these
+ * textures or the device's by one uniform.
+ *
+ * A file is read and let out off the ride's frames, and a square of it is
+ * written into the textures a frame at most ({@link StoredPlan.toWrite}):
+ * 17 KiB of texels, in three copies.
+ */
+export class StoredWindow {
+  readonly plan: StoredPlan;
+  readonly #ground = lightTextureOf(
+    LIGHT_GROUND_TEXELS,
+    UnsignedByteType,
+    (length) => new Uint8Array(length),
+  );
+  readonly #air = lightTextureOf(
+    LIGHT_AIR_TEXELS,
+    UnsignedByteType,
+    (length) => new Uint8Array(length),
+  );
+  readonly #cover = lightTextureOf(
+    LIGHT_AIR_TEXELS,
+    HalfFloatType,
+    (length) => new Uint16Array(length),
+  );
+  readonly #coverNumbers = new Float32Array(LIGHT_AIR_TEXELS ** 2 * 4);
+  readonly #at = new Vector2();
+  readonly #rider = new Vector2();
+  #disposed = false;
+
+  constructor(index: StoredIndex) {
+    this.plan = new StoredPlan(index);
+  }
+
+  /** Asks for the files near `rider`, and writes at most one square of what has come. */
+  follow(renderer: WebGLRenderer, rider: ShadeVector): void {
+    this.#rider.set(rider.x, rider.z);
+    for (const entry of this.plan.toRead(rider)) void this.#read(entry);
+    let write = this.plan.toWrite(rider);
+    while (write !== undefined) {
+      this.#write(renderer, write);
+      // The browser gate's: every square on the one frame. @see shadeBakedWhole
+      write = shadeWhole ? this.plan.toWrite(rider) : undefined;
+    }
+  }
+
+  #write(renderer: WebGLRenderer, write: StoredWrite): void {
+    groundTexels(write.square, this.#ground.texels);
+    airTexels(write.square, this.#air.texels);
+    coverTexels(write.square, this.#coverNumbers);
+    for (let at = 0; at < this.#coverNumbers.length; at += 1) {
+      this.#cover.texels[at] = DataUtils.toHalfFloat(this.#coverNumbers[at] as number);
+    }
+    for (const { whole, square, side } of [this.#ground, this.#air, this.#cover]) {
+      renderer.copyTextureToTexture(
+        square,
+        whole,
+        null,
+        this.#at.set(write.column * side, write.row * side),
+      );
+    }
+  }
+
+  /** A file that does not come, or is not one, is the device's light there and no more. */
+  async #read(entry: StoredBlockEntry): Promise<void> {
+    const block = await lightBytes(this.plan.index.route, entry).then(
+      readStoredBlock,
+      () => undefined,
+    );
+    if (!this.#disposed) this.plan.read(entry, block);
+  }
+
+  /**
+   * Points the programs at this view's textures, and at how much of them is
+   * drawn, with `share` of a sun shadow: the weather lightens this shade as it
+   * does the device's, which may not be there to have said so.
+   */
+  apply(share: number): void {
+    SHADE.oylShadeShare.value = share;
+    const { sky, sun } = this.plan.share;
+    LIGHT.oylStoredGround.value = this.#ground.whole;
+    LIGHT.oylStoredAir.value = this.#air.whole;
+    LIGHT.oylStoredCover.value = this.#cover.whole;
+    LIGHT.oylStoredShare.value.set(sky, sun);
+    LIGHT.oylStoredRider.value.copy(this.#rider);
+  }
+
+  /** Points every program at none. */
+  static applyNone(): void {
+    LIGHT.oylStoredGround.value = NO_SHADE;
+    LIGHT.oylStoredAir.value = NO_SHADE;
+    LIGHT.oylStoredCover.value = NO_SHADE;
+    LIGHT.oylStoredShare.value.set(0, 0);
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    if (LIGHT.oylStoredGround.value === this.#ground.whole) StoredWindow.applyNone();
+    for (const { whole, square } of [this.#ground, this.#air, this.#cover]) {
+      whole.dispose();
+      square.dispose();
+    }
   }
 }
 
@@ -33924,6 +34623,10 @@ class RealisticDrawing {
   #structureCap = Number.POSITIVE_INFINITY;
   /** What the last refill left the procedural structures, re-applied on every frame that carries the town. */
   #mappedCap = Number.POSITIVE_INFINITY;
+  /** The route's stored light, once a frame has carried an index — #4641. @see #followStored */
+  #light: StoredWindow | undefined;
+  /** When the last frame's shade was drawn, for the turn between the two lights. */
+  #lightAt = 0;
   /** What this frame's village models left the procedural belts — #1566. @see updateScenery */
   #villageLeft = Number.POSITIVE_INFINITY;
   /** The structures the procedural belts drew this frame: the scenery less the modelled houses. */
@@ -33938,6 +34641,14 @@ class RealisticDrawing {
   #mappedOn = true;
   /** #3282: the rung's reach for the mapped buildings, for a belt built later. @see setRung */
   #mappedReach: number = MAPPED_BUILDING_REACH_METRES;
+  /** #4643: the town in the distance, made with the mapped buildings' materials, and whether the rung draws it. */
+  #skyline: SkylineBelt | undefined;
+  /** Where this frame's distance is measured from, and its billboards; no place on one with no mapped buildings. */
+  #skylineFrom: { readonly x: number; readonly z: number } | undefined;
+  #billboards = 0;
+  /** Whether a frame has been drawn with no mapped buildings: they came, or will, while it rode. */
+  #drawnUnmapped = false;
+  #skylineOn = true;
   #shown = true;
   /** Where the belts were added, for the mapped buildings' belt, built later. */
   #scene: Scene | undefined;
@@ -34108,6 +34819,7 @@ class RealisticDrawing {
     this.#scene = scene;
     if (this.#mappedWarmUp !== undefined)
       scene.add(this.#mappedWarmUp.surfaces, this.#mappedWarmUp.models);
+    this.#skyline?.addTo(scene);
     this.#mapped?.addTo(scene);
     this.vegetation.addTo(scene);
     this.structures.addTo(scene);
@@ -34166,6 +34878,7 @@ class RealisticDrawing {
     }
     this.structures.update(this.#procedural, pose, sheared);
     this.primitives.update(items, pose);
+    this.#updateSkyline();
   }
 
   /** The procedural structures' budget: the rung's, inside the mapped buildings' and the village models' shares. */
@@ -34212,6 +34925,7 @@ class RealisticDrawing {
     this.furniture.setLooks(settings.scenery.litter);
     this.people.setFarBand(settings.scenery.farPeople);
     this.vegetation.setNearestTrees(settings.nearestTrees);
+    this.#skylineOn = settings.scenery.skyline;
     this.#mappedReach = settings.mappedBuildingReach;
     this.#mapped?.setReach(settings.mappedBuildingReach);
   }
@@ -34251,10 +34965,14 @@ class RealisticDrawing {
     billboards: number,
     /** #1835: the frame's near pyramid, whose cut buildings are hidden; none with the cull off. */
     near?: NearPyramid,
+    /** #4643: where the camera is over the ground, which the distant town is measured from; the rider, if not said. */
+    eye?: { readonly x: number; readonly z: number },
   ): void {
     if (view === undefined || !this.#mappedOn) {
       this.#mapped?.setCarried(view !== undefined);
+      this.#skylineFrom = undefined;
       this.#capStructures(Number.POSITIVE_INFINITY);
+      this.#drawnUnmapped = true;
       return;
     }
     // #3119: a new set is drawn by the belt this world already has, in its
@@ -34292,6 +35010,8 @@ class RealisticDrawing {
     );
     if (cap !== undefined) this.#mappedCap = cap;
     this.#capStructures(this.#mappedCap);
+    this.#skylineFrom = eye ?? view;
+    this.#billboards = billboards;
     this.#mapped.clearOf(near);
   }
 
@@ -34313,8 +35033,36 @@ class RealisticDrawing {
       this.#mappedMaterials = mappedBuildingMaterials(this.#world.structures, this.#world.houses);
       this.#mappedWarmUp = mappedBuildingWarmUp(this.#mappedMaterials);
       this.#scene?.add(this.#mappedWarmUp.surfaces, this.#mappedWarmUp.models);
+      // #4643: and the distant town's, for the same reason and on the same rides.
+      this.#skyline = new SkylineBelt();
+      if (this.#scene !== undefined) this.#skyline.addTo(this.#scene);
     }
     return this.#mappedMaterials;
+  }
+
+  /**
+   * Draws the town past the mapped buildings — #4643 — in what this frame's
+   * buildings, structures and billboards leave of the structures' own term
+   * (`realistic-budget.ts` §`MAPPED_BUILDING_TRIANGLES`), counted in the
+   * triangles they submit and not at the price of the heaviest. So the term
+   * holds on every frame, and no wall, fence or house gives way to a town
+   * a kilometre off. Called once the frame's structures are placed.
+   */
+  #updateSkyline(): void {
+    const skyline = this.#skyline;
+    const belt = this.#mapped;
+    const eye = this.#skylineFrom;
+    if (skyline === undefined) return;
+    if (!this.#skylineOn || belt === undefined || eye === undefined || !belt.drawing) {
+      skyline.hide();
+      return;
+    }
+    const term =
+      (Math.min(this.#structureItems, REALISTIC_STRUCTURE_ITEMS) - this.#billboards) *
+      REALISTIC_TRIANGLES.structure;
+    const room =
+      term - belt.stats.triangles - this.villageHouses.stats.triangles - this.structures.triangles;
+    skyline.update(belt, eye.x, eye.z, Math.max(0, room), this.#drawnUnmapped);
   }
 
   /** Holds the procedural structures to `cap` items. @see updateMapped */
@@ -34322,6 +35070,11 @@ class RealisticDrawing {
     if (cap === this.#structureCap) return;
     this.#structureCap = cap;
     this.#applyStructureBudget();
+  }
+
+  /** The town in the distance — #4643. @see skylineTrianglesOf */
+  get skyline(): SkylineBelt | undefined {
+    return this.#skyline;
   }
 
   /** The mapped buildings' belt, once a frame has carried them — #1549. */
@@ -34381,11 +35134,61 @@ class RealisticDrawing {
     items: readonly ScatterItem[],
     pose: CameraPose,
     sun: SunStyle,
+    index?: StoredIndex,
   ): ShadePiece | undefined {
+    const stored = this.#followStored(renderer, items, pose, sun, index);
+    if (stored !== undefined && !stored.needsDevice(pose, sun)) return undefined;
     return this.shade.step(renderer, pose, sun, () => {
       this.vegetation.castShade(items, pose, this.shade.crowns);
       return shadeBoxLists(this.#shadeBoxes, this.#structureCasters, this.#mapped);
     });
+  }
+
+  /**
+   * A frame of the route's stored light — #4641: its files, its textures, and
+   * how much of it is drawn. Nothing on a route with none, and nothing on a
+   * rung without the shade, which gives up both lights at once.
+   */
+  #followStored(
+    renderer: WebGLRenderer,
+    items: readonly ScatterItem[],
+    pose: CameraPose,
+    sun: SunStyle,
+    index: StoredIndex | undefined,
+  ): StoredPlan | undefined {
+    const wanted = this.shade.on ? index : undefined;
+    if (this.#light?.plan.index !== wanted) {
+      this.#light?.dispose();
+      this.#light = wanted === undefined ? undefined : new StoredWindow(wanted);
+    }
+    const light = this.#light;
+    if (light === undefined) return undefined;
+    const now = performance.now();
+    // A frame that was long in coming is not a jump in the light.
+    const seconds = shadeWhole ? LIGHT_TURN_SECONDS : Math.min(0.1, (now - this.#lightAt) / 1000);
+    this.#lightAt = now;
+    light.follow(renderer, pose);
+    if (light.plan.compareDue(pose)) {
+      this.vegetation.castShade(items, pose, this.#standing);
+      light.plan.compare(pose, this.#standing);
+    }
+    light.plan.step(pose, sun, this.shade.schedule.ready(pose, sun), seconds);
+    return light.plan;
+  }
+
+  /** The plants a comparison reads — #4641: not {@link ShadeWindow.crowns}, which a bake may be holding. */
+  readonly #standing: BlobCasters = blobCasters(SCATTER_MAX_ITEMS);
+
+  /** Points the programs at this drawing's shade: the device's, the route's stored light, or both. */
+  applyShade(share: number): void {
+    this.shade.apply(share);
+    if (this.#light === undefined) StoredWindow.applyNone();
+    else this.#light.apply(share);
+  }
+
+  /** How much of the route's stored light is drawn, or `undefined` with none. For the gates. */
+  get storedShade(): StoredPlan | undefined {
+    return this.#light?.plan;
   }
 
   /** @see mappedBlobsShownOf */
@@ -34405,6 +35208,7 @@ class RealisticDrawing {
 
   dispose(): void {
     this.#mapped?.dispose();
+    this.#skyline?.dispose();
     for (const mesh of this.#mappedWarmUp === undefined
       ? []
       : [this.#mappedWarmUp.surfaces, this.#mappedWarmUp.models]) {
@@ -34419,6 +35223,7 @@ class RealisticDrawing {
     this.shadows.dispose();
     this.grounding.dispose();
     this.shade.dispose();
+    this.#light?.dispose();
     this.gantries.dispose();
     this.logos.dispose();
     this.signs.dispose();
@@ -35172,6 +35977,18 @@ export function groundCoverStatsOf(view: GameView): GroundCoverStats | undefined
 }
 
 /**
+ * The triangles of the town in the distance a view drew on its last frame —
+ * #4643: `undefined` where it has no belt for it (a ride with no mapped
+ * buildings), and none on a rung that sheds it.
+ *
+ * @test-facing read by the realistic page (`browser/realistic-harness.ts`)
+ * for the browser gate; nothing in the render path needs to ask
+ */
+export function skylineTrianglesOf(view: GameView): number | undefined {
+  return view instanceof ThreeGameView ? view.skylineTriangles : undefined;
+}
+
+/**
  * What a view's field life's belt drew on its last frame — #3286, for the
  * browser gate's counts. `undefined` before a realistic frame; all noughts
  * until one carries a piece on a rung that draws field life.
@@ -35528,13 +36345,25 @@ export function realisticSurfacesOf(view: GameView, surfaces: RealisticSurfaces)
  * The window of soft shade a view's realistic world holds, or `undefined`
  * while it draws the stylised world — #4682.
  *
- * @test-facing the browser gate reads what was baked off it and hands it a
- * file's two textures (`game-harness.ts` §`shadeProbe`), and the owner's page
+ * @test-facing the browser gate reads what was baked off it
+ * (`game-harness.ts` §`shadeProbe`), and the owner's page
  * reports its bakes (`realistic-harness.ts` §`RealisticSample.shadeBakes`);
  * the product bakes it from `ThreeGameView.render` and asks nothing of it
  */
 export function shadeWindowOf(view: GameView): ShadeWindow | undefined {
   return view instanceof ThreeGameView ? view.shadeWindow() : undefined;
+}
+
+/**
+ * What a view holds of its route's stored light, and how much of it is drawn,
+ * or `undefined` on a ride with none — #4641.
+ *
+ * @test-facing the browser gate waits for it to be drawn before it reads a
+ * frame (`game-harness.ts` §`shadeProbe`), and the owner's page reports it;
+ * the product turns to it from `ThreeGameView.render` and asks nothing of it
+ */
+export function storedPlanOf(view: GameView): StoredPlan | undefined {
+  return view instanceof ThreeGameView ? view.storedShade() : undefined;
 }
 
 /**
@@ -35666,6 +36495,8 @@ export interface AirReading {
   readonly share: number;
   readonly turn: number;
   readonly density: number;
+  /** What the ground's and the buildings' air was eased by (`far-air.ts` §`farAirEase`). */
+  readonly farAirEase: number;
   readonly valleyMiddle: number;
   readonly valleyHaze: number;
 }
@@ -36281,6 +37112,7 @@ class ThreeGameView implements GameView {
         readonly sky: number;
         readonly shadow: number;
         readonly exposure: number;
+        readonly approved: number | undefined;
         readonly darkness: ShadowDarkness;
       }
     | undefined;
@@ -36576,10 +37408,11 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylFogTable.value.set(this.#airOutput);
       ATMOSPHERE.oylFogShare.value = this.#air?.share ?? 0;
       ATMOSPHERE.oylSkyTurn.value = this.#air?.turn ?? 0;
+      ATMOSPHERE.oylFogEase.value = farAirEase(this.#fog.density);
       ATMOSPHERE.oylValleyMiddle.value = this.#valleyMiddle;
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
       // #4682: this view's window of shade, lighter under cloud as every sun shadow is.
-      this.#realistic?.shade.apply(shadow);
+      this.#realistic?.applyShade(shadow);
       this.#litRiders(frame.world, light, shadow);
     }
     // #4638: with the edge smoothing this device started the ride with, which
@@ -36603,16 +37436,19 @@ class ThreeGameView implements GameView {
     groundBounce(ROAD_GIVING_BACK, ground, sunColour, sun, RIDER_BOUNCE.oylBounceSun.value);
     groundBounce(ROAD_GIVING_BACK, ground, SKYLIGHT, sky, RIDER_BOUNCE.oylBounceSky.value);
     const exposure = this.#renderer?.toneMappingExposure ?? 1;
+    const approved = riderShadowIn(this.#weather);
     const held = this.#riderShadow;
     if (
       held === undefined ||
+      held.approved !== approved ||
       held.sun !== sun ||
       held.sky !== sky ||
       held.shadow !== shadow ||
       held.exposure !== exposure
     ) {
-      const darkness = shadowDarkness({ sky, sun }, shadow, ROAD_UNDER_RIDER[1], exposure);
-      this.#riderShadow = { sun, sky, shadow, exposure, darkness };
+      const road = ROAD_UNDER_RIDER[1];
+      const darkness = shadowDarkness({ sky, sun }, shadow, road, exposure, approved);
+      this.#riderShadow = { sun, sky, shadow, exposure, approved, darkness };
     }
     if (this.#riderShadow !== undefined) {
       this.#realistic?.shadows.setDarkening(this.#riderShadow.darkness);
@@ -36710,6 +37546,8 @@ class ThreeGameView implements GameView {
       this.#air,
       // #1686: and its ridge is hazed from the ground the terrain is drawn in.
       ground,
+      // #4643: and it is country, in that ground's colours and this frame's light.
+      this.#farHills(frame, ground, snowCover, rig.eye.y),
     );
     this.#valleyMiddle = frame.terrain.horizon.middle;
     // #629: the realistic water reflects the scene's environment, turned as
@@ -36772,6 +37610,7 @@ class ThreeGameView implements GameView {
       frame.scatter,
       frame.billboards.length,
       near,
+      frame.camera,
     );
     this.#realistic?.updateScenery(scenery, frame.camera, frame);
     this.#realistic?.groundScenery(
@@ -36929,6 +37768,50 @@ class ThreeGameView implements GameView {
   /** @see parkedCarStatsOf */
   get parkedCarStats(): ParkedCarStats | undefined {
     return this.#parkedCars?.stats;
+  }
+
+  /**
+   * What the far hills are drawn as country with this frame — #4643;
+   * `undefined` where they are the plain ridge: the stylised world, #544's
+   * control, and a rung whose surface detail is off.
+   */
+  #farHills(
+    frame: SceneFrame,
+    ground: number,
+    snow: number,
+    eye: number,
+  ): FarHillsLook | undefined {
+    if (!this.#horizonIsSky) return undefined;
+    this.#horizon.readyLand();
+    if (!this.#quality.surfaceDetail) return undefined;
+    const { sun } = frame.world;
+    // As strong as the sun stands to the ground's own light, and gone under cloud.
+    const strength =
+      (shadowShareIn(this.#weather) * sun.direct) / Math.max(sun.ambient + sun.direct, 1e-4);
+    return {
+      colours: hillColours(
+        // What a card's leaves are lit by, for their reason: these hills are
+        // unlit, and at dusk the ground in front of them is not.
+        linearUnder(frame.world.groundColour, this.#weatherShading.share),
+        linearUnder(ground, this.#weatherShading.share),
+        this.#season.nature.autumn,
+        snow,
+      ),
+      eye,
+      treeLine: frame.terrain.mesh.treeLine,
+      sun: { x: sun.x * strength, z: sun.z * strength },
+      fog: this.#fog.density,
+      valley: valleyHazeFactor(
+        eye,
+        frame.terrain.horizon.middle,
+        this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1,
+      ),
+    };
+  }
+
+  /** @see skylineTrianglesOf */
+  get skylineTriangles(): number | undefined {
+    return this.#realistic?.skyline?.triangles;
   }
 
   /** @see groundCoverStatsOf */
@@ -37528,6 +38411,7 @@ class ThreeGameView implements GameView {
       share: ATMOSPHERE.oylFogShare.value,
       turn: ATMOSPHERE.oylSkyTurn.value,
       density: this.#fog.density,
+      farAirEase: ATMOSPHERE.oylFogEase.value,
       valleyMiddle: ATMOSPHERE.oylValleyMiddle.value,
       valleyHaze: ATMOSPHERE.oylValleyHaze.value,
     };
@@ -37745,12 +38629,23 @@ class ThreeGameView implements GameView {
    */
   #bakeShade(items: readonly ScatterItem[], frame: SceneFrame): ShadePiece | undefined {
     if (this.#renderer === undefined || this.#drawing !== 'realistic') return undefined;
-    return this.#realistic?.shadeScenery(this.#renderer, items, frame.camera, frame.world.sun);
+    return this.#realistic?.shadeScenery(
+      this.#renderer,
+      items,
+      frame.camera,
+      frame.world.sun,
+      frame.storedShade,
+    );
   }
 
   /** @see shadeWindowOf */
   shadeWindow(): ShadeWindow | undefined {
     return this.#drawing === 'realistic' ? this.#realistic?.shade : undefined;
+  }
+
+  /** @see storedPlanOf */
+  storedShade(): StoredPlan | undefined {
+    return this.#drawing === 'realistic' ? this.#realistic?.storedShade : undefined;
   }
 
   /** @see realisticSurfacesOf */

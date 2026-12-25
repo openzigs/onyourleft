@@ -304,8 +304,9 @@ import {
   groundBlendOf,
   realisticSurfacesOf,
   shadeBakedWhole,
-  shadeFilePicture,
   shadeWindowOf,
+  storedPlanOf,
+  readsStoredWith,
   realisticSurfaceUniformsOf,
   impostorsLitOf,
   foliageStillOf,
@@ -374,13 +375,22 @@ import gameWordmarkPngUrl from '../src/game/brand/game-wordmark.png?url';
 import { FINISH_WORD } from '../src/game/gantry-wording';
 import { PATCH_CELL_METRES, patchInCell, WHEEL_TRACK_OFFSETS_METRES } from '../src/game/road-wear';
 import { groundBlobAlpha, groundUnder } from '../src/game/ground-blob';
+import { CROWN_MIDDLE_SHARE, SHADE_PIECES } from '../src/game/shade-window';
 import {
-  CROWN_MIDDLE_SHARE,
-  SHADE_PIECES,
-  sunAxes,
-  type ShadeFile,
-  type ShadeVector,
-} from '../src/game/shade-window';
+  encodeStoredBlock,
+  LIGHT_BLOCK_SQUARES,
+  LIGHT_FLOOR_SIDE,
+  LIGHT_FLOOR_STEP_METRES,
+  LIGHT_PLANE_NAMES,
+  LIGHT_PLANES,
+  LIGHT_SQUARE_METRES,
+  StoredBlock,
+  type StoredBlockEntry,
+  type StoredIndex,
+  type StoredPlaneName,
+  type StoredSquare,
+} from '../src/game/light-file';
+import type { StoredShare } from '../src/game/stored-light';
 import { contactOcclusion } from '../src/game/rider-light';
 import { silhouetteCoverage, silhouetteThrow } from '../src/game/rider-silhouette';
 import {
@@ -7772,6 +7782,8 @@ export interface RideStartMeasurement {
    * is prepared and never drawn with, so `shaderErrors` cannot see one.
    */
   readonly failedPrograms: readonly string[];
+  /** #4644: that view's programs that draw a realistic rider. None in the stylised world. */
+  readonly riderPrograms: readonly RiderProgram[];
   /** Milliseconds `prepare` took to settle, wall clock; the main thread is free between polls. */
   readonly prepareMs: number;
   /** Programs linked in the first {@link RIDE_START_FRAMES} frames after `prepare`. */
@@ -7788,6 +7800,7 @@ const NO_RIDE_START: RideStartMeasurement = {
   parallelCompile: false,
   linksInPrepare: 0,
   failedPrograms: [],
+  riderPrograms: [],
   prepareMs: 0,
   preparedLinks: 0,
   preparedFrameMs: [],
@@ -7824,17 +7837,20 @@ async function countingLinks<T>(body: (links: () => number) => Promise<T>): Prom
  * handed to it since that is still held and did not link, by its log. Asks
  * the driver, so it waits for a link: read it once the timing is done.
  */
-function watchingFailedPrograms(gl: WebGL2RenderingContext | null): () => string[] {
-  if (gl === null) return () => ['no WebGL 2 context to read'];
+function watchingPrograms(gl: WebGL2RenderingContext | null): {
+  readonly failed: () => string[];
+  readonly riders: () => RiderProgram[];
+} {
+  if (gl === null) return { failed: () => ['no WebGL 2 context to read'], riders: () => [] };
   const linked = new Set<WebGLProgram>();
   const link = gl.linkProgram.bind(gl);
   gl.linkProgram = (program) => {
     linked.add(program);
     link(program);
   };
-  return () =>
-    [...linked]
-      .filter((program) => gl.isProgram(program))
+  const held = (): WebGLProgram[] => [...linked].filter((program) => gl.isProgram(program));
+  const failed = (): string[] =>
+    held()
       .filter((program) => gl.getProgramParameter(program, gl.LINK_STATUS) !== true)
       .map((program) =>
         [
@@ -7844,6 +7860,63 @@ function watchingFailedPrograms(gl: WebGL2RenderingContext | null): () => string
           .filter((log) => log !== null && log !== '')
           .join('; '),
       );
+  const riders = (): RiderProgram[] =>
+    held().flatMap((program) => {
+      const sources = (gl.getAttachedShaders(program) ?? []).map(
+        (shader) => gl.getShaderSource(shader) ?? '',
+      );
+      const text = sources.join('\n');
+      const part = riderPartOf(text);
+      if (part === undefined) return [];
+      const linkedNow = gl.getProgramParameter(program, gl.LINK_STATUS) === true;
+      const uniforms = linkedNow
+        ? (gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number)
+        : 0;
+      const textures = Array.from({ length: uniforms }, (_, at) =>
+        gl.getActiveUniform(program, at),
+      ).filter(
+        (uniform) =>
+          uniform !== null &&
+          [gl.SAMPLER_2D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY].includes(
+            uniform.type as never,
+          ),
+      ).length;
+      return [
+        { part, linked: linkedNow, stored: text.includes('oylStoredHeld( oylAt )'), textures },
+      ];
+    });
+  return { failed, riders };
+}
+
+/**
+ * One of a realistic rider's programs, as the driver holds it — #4644: whose
+ * it is, whether it linked, whether it reads a route's stored light, and how
+ * many textures it reads in all.
+ */
+export interface RiderProgram {
+  readonly part: string;
+  readonly linked: boolean;
+  readonly stored: boolean;
+  readonly textures: number;
+}
+
+/**
+ * Which part of a rider a program draws, by what its text alone has in it, or
+ * `undefined` for a program that takes no rider's light.
+ */
+function riderPartOf(text: string): string | undefined {
+  if (text.includes('uniform sampler2D oylSilhouette;')) return 'shadow';
+  if (!text.includes('vOylRiderBounce')) return undefined;
+  if (text.includes('attribute float oylFold;')) return 'body';
+  if (text.includes('uniform sampler2D oylAtlas;')) return 'people';
+  if (text.includes('attribute vec3 oylKitJersey;')) return 'stylised rider';
+  const [rough, bent] = [
+    text.includes('#define USE_ROUGHNESSMAP'),
+    text.includes('#define USE_NORMALMAP'),
+  ];
+  if (rough && bent) return 'metal';
+  if (rough) return 'frame';
+  return bent ? 'rubber' : 'helmet';
 }
 
 /**
@@ -7900,7 +7973,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
       view.resize(600, 400);
       const gl = canvas.getContext('webgl2');
       const parallelCompile = gl?.getExtension('KHR_parallel_shader_compile') != null;
-      const failed = watchingFailedPrograms(gl);
+      const watched = watchingPrograms(gl);
       const beforePrepare = links();
       const prepareStarted = performance.now();
       if (prepared) {
@@ -7918,9 +7991,18 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
         frameMs.push(performance.now() - started);
       }
       const frameLinks = links() - beforeFrames;
-      const failedPrograms = failed();
+      const failedPrograms = watched.failed();
+      const riderPrograms = watched.riders();
       view.destroy();
-      return { parallelCompile, prepareMs, linksInPrepare, failedPrograms, frameLinks, frameMs };
+      return {
+        parallelCompile,
+        prepareMs,
+        linksInPrepare,
+        failedPrograms,
+        riderPrograms,
+        frameLinks,
+        frameMs,
+      };
     });
   // The control first, so the product's view is never the first to build a
   // program this page's GPU process has not seen.
@@ -7931,6 +8013,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
     parallelCompile: prepared.parallelCompile,
     linksInPrepare: prepared.linksInPrepare,
     failedPrograms: prepared.failedPrograms,
+    riderPrograms: prepared.riderPrograms,
     prepareMs: prepared.prepareMs,
     preparedLinks: prepared.frameLinks,
     preparedFrameMs: prepared.frameMs,
@@ -8338,7 +8421,7 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       const gl = canvas.getContext('webgl2');
       const read = (): Uint8Array =>
         gl === null ? new Uint8Array(0) : readRegion(gl, 0, 0, canvas.width, canvas.height);
-      const failed = watchingFailedPrograms(gl);
+      const watched = watchingPrograms(gl);
       const beforePrepare = links();
       const prepareStarted = performance.now();
       if (prepared) {
@@ -8409,7 +8492,8 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
         firstLinks,
         frameMs,
         // Asks the driver, so it is read once every frame is timed.
-        failedPrograms: failed(),
+        failedPrograms: watched.failed(),
+        riderPrograms: watched.riders(),
       };
       view.destroy();
       return drawn;
@@ -8442,6 +8526,7 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       parallelCompile: prepared.parallelCompile,
       linksInPrepare: prepared.linksInPrepare,
       failedPrograms: prepared.failedPrograms,
+      riderPrograms: prepared.riderPrograms,
       prepareMs: prepared.prepareMs,
       preparedLinks: prepared.firstLinks,
       preparedFrameMs: prepared.frameMs,
@@ -12076,25 +12161,32 @@ export interface ShadeMeasurement {
   readonly crown: { readonly radius: number; readonly height: number };
   readonly fall: { readonly ahead: number; readonly across: number };
   /**
-   * A file whose sun texture shades everything left of the road's centre line
-   * and nothing right of it: the left lane's luminance with it over without
-   * any shade, the most any channel moved on the right, and how many bakes the
-   * device made while the file covered the rider.
+   * #4641: a route's stored light whose sun's shade is everything left of the
+   * road's centre line and nothing right of it: the left lane's luminance with
+   * it over without any shade, the most any channel moved on the right, how
+   * many bakes the device made while all of it was drawn, and that all was.
    */
   readonly fileShaded: number;
   readonly fileOpenLargest: number;
   readonly fileBakes: number;
+  readonly storedShare: StoredShare;
   /**
-   * #4644: a rider's back in that shade, left of the line, over the same back
-   * with no shade; the most any channel of it moved right of the line; and how
-   * many samples each is.
+   * #4644: a rider's back in stored light that shades the near half of the
+   * road, over the same back with no shade; the most any channel of a rider's
+   * past that half moved; and how many samples each is.
    */
   readonly riderShaded: number;
   readonly riderOpenLargest: number;
   readonly riderSamples: number;
   /**
-   * #4644: the road wholly in that left-hand rider's own shadow over the same
-   * road without them, with the file's shade over it and with none.
+   * #4644: a rider's back under the tree, in the shade the device baked, over
+   * the same back with no shade, and how many samples that is.
+   */
+  readonly riderUnderTree: number;
+  readonly riderUnderTreeSamples: number;
+  /**
+   * #4644: the road wholly in the near rider's own shadow over the same road
+   * without them, with the stored shade over it and with none.
    */
   readonly shadowInShade: number;
   readonly shadowInOpen: number;
@@ -12125,9 +12217,12 @@ const NO_SHADE: ShadeMeasurement = {
   fileShaded: 1,
   fileOpenLargest: 0,
   fileBakes: 0,
+  storedShare: { sky: 0, sun: 0 },
   riderShaded: 1,
   riderOpenLargest: 0,
   riderSamples: 0,
+  riderUnderTree: 1,
+  riderUnderTreeSamples: 0,
   shadowInShade: 0,
   shadowInOpen: 1,
   shadowSamples: 0,
@@ -12158,17 +12253,27 @@ const SHADE_TREE = { ahead: 18, across: -4, scale: 2 } as const;
 const SHADE_PROBE_BEARING_DEGREES = 217;
 
 /**
- * #4644: how far up the road {@link shadeProbe}'s rider is, and how far either
- * side of the centre line: clear of the soft edge between the file's texels.
+ * #4644: where {@link shadeProbe}'s two riders are, metres up the road and
+ * right of its centre line, and how far up the stored light it shades them
+ * with ends. The near one is close, in the camera's own lane, so that the side
+ * of them away from the sun is what it sees. Each is 6 m or more from that end:
+ * what stands on the ground reads a texel of 4 m, smoothed into the next, so
+ * nearer it both are part shaded.
  */
-const RIDER_IN_SHADE_AHEAD = 9;
-const RIDER_IN_SHADE_ACROSS = 2.2;
+const NEAR_RIDER = { ahead: 2, across: 1.75 } as const;
+const FAR_RIDER = { ahead: 15, across: -1.6 } as const;
+const RIDERS_SHADE_ENDS_AHEAD = 8.5;
 
-/** How many texels square each of {@link shadeProbe}'s file's two textures is. */
-const SHADE_FILE_TEXELS = 256;
+/**
+ * #4644: how far behind that near rider and how far over the road
+ * {@link shadeProbe} looks down at their shadow from, metres. From the chase
+ * camera the part of it that is wholly dark was 15 pixels.
+ */
+const SHADOW_SEEN_BEHIND_METRES = 1;
+const SHADOW_SEEN_ABOVE_METRES = 2.8;
 
-/** How much ground each of them covers, in metres: the rider is at its middle. */
-const SHADE_FILE_SPAN_METRES = 320;
+/** How much of the light in the open {@link litBlock}'s ground has lost where it is in shade: the sun's. */
+const LIGHT_LOST_IN_SHADE = 0.6;
 
 /** @see ShadeMeasurement */
 function shadeProbe(
@@ -12200,18 +12305,17 @@ function shadeProbe(
     for (let render = 0; render < 4; render += 1) view.render(frame);
     return readRegion(gl, 0, 0, canvas.width, canvas.height);
   };
-  // #4644: two riders nine metres up the road, one in the lane the file shades
-  // and one in the other, in one frame.
+  // #4644: two riders in one frame, one near and one past where the shade ends.
   const withRiders: SceneFrame = {
     ...bare,
     markers: riding(route, 400)
       .markers.filter((marker) => marker.kind === 'rider')
       .flatMap((marker) => [
-        { ...marker, ...onTheRoad(bare, RIDER_IN_SHADE_AHEAD, -RIDER_IN_SHADE_ACROSS) },
+        { ...marker, ...onTheRoad(bare, NEAR_RIDER.ahead, NEAR_RIDER.across) },
         {
           ...marker,
           kind: 'bot' as const,
-          ...onTheRoad(bare, RIDER_IN_SHADE_AHEAD, RIDER_IN_SHADE_ACROSS),
+          ...onTheRoad(bare, FAR_RIDER.ahead, FAR_RIDER.across),
         },
       ]),
   };
@@ -12223,19 +12327,33 @@ function shadeProbe(
   // Their shadows with the bodies left out, which would hide them, and with
   // the bicycles turned across the road: this road runs down the sun, which
   // casts a bicycle on it edge on, and a shadow that thin is nowhere whole.
+  // And from close over them: a dozen pixels are all of it the chase camera sees.
+  const under = onTheRoad(bare, NEAR_RIDER.ahead, NEAR_RIDER.across);
+  const seenFrom = CAMERA_BEHIND_METRES - SHADOW_SEEN_BEHIND_METRES;
+  const over: CameraPose = {
+    ...bare.camera,
+    x: under.x + bare.camera.headingX * seenFrom,
+    z: under.z + bare.camera.headingZ * seenFrom,
+    eyeRoadY: under.y + SHADOW_SEEN_ABOVE_METRES - CAMERA_ABOVE_METRES,
+    targetRoadY: under.y,
+    targetAheadMetres: -seenFrom,
+  };
   const across: SceneFrame = {
     ...withRiders,
+    camera: over,
     markers: withRiders.markers.map((marker) => ({
       ...marker,
       headingX: -marker.headingZ,
       headingZ: marker.headingX,
     })),
   };
-  const shadowsDrawn = (): Uint8Array => {
+  /** The road with their shadows on it, and the same road with none. */
+  const shadowsDrawn = (storedShade?: StoredIndex): readonly [Uint8Array, Uint8Array] => {
+    const lit = storedShade === undefined ? {} : { storedShade };
     realisticRidersShownOf(view, false);
-    const pixels = ridersDrawn(across);
+    const pixels = ridersDrawn({ ...across, ...lit });
     realisticRidersShownOf(view, true);
-    return pixels;
+    return [pixels, ridersDrawn({ ...across, ...lit, markers: [] })];
   };
   // Over ground of one colour, lit by the sky alone or by the sun alone. The
   // light that ground gives back is all of it that shows on a rider.
@@ -12269,6 +12387,23 @@ function shadeProbe(
   const ahead = drawn();
   const caster = baked.crowns.casters[0];
   const casters = baked.crowns.count;
+  const pose = frame.camera;
+  const sun = frame.world.sun;
+  // Where the middle of the crown's shadow falls, in the road's own terms:
+  // down the sun from `CROWN_MIDDLE_SHARE` of the plant's height.
+  const fall = ((caster?.height ?? 0) * CROWN_MIDDLE_SHARE) / sun.y;
+  const fallAhead = -(sun.x * pose.headingX + sun.z * pose.headingZ) * fall;
+  const fallAcross = (sun.x * pose.headingZ - sun.z * pose.headingX) * fall;
+  const middle = { up: SHADE_TREE.ahead + fallAhead, across: SHADE_TREE.across + fallAcross };
+  // #4644: a rider there, under the shade that window holds. No tree is drawn:
+  // the shade is on the window until it is baked again.
+  const underTree: SceneFrame = {
+    ...withRiders,
+    markers: withRiders.markers
+      .slice(0, 1)
+      .map((marker) => ({ ...marker, ...onTheRoad(bare, middle.up, middle.across) })),
+  };
+  const riderUnderBaked = ridersDrawn(underTree);
   // 30 m on, which is past `SHADE_REBAKE_METRES`: the bake's eight frames and two after them.
   const frameCalls: number[] = [];
   countingDrawCalls((calls) => {
@@ -12282,64 +12417,57 @@ function shadeProbe(
   const steady = frameCalls.at(-1) ?? 0;
   const bakeCalls = frameCalls.map((calls) => calls - steady);
 
-  // A file whose sun texture is all shade left of the centre line: each texel
-  // is a line down the sun, and it is shaded if that line meets the road's
-  // level left of the line.
-  const sun = frame.world.sun;
-  const axes = sunAxes(sun);
-  const pose = frame.camera;
+  // #4641: stored light whose sun's shade is all of the ground left of the
+  // centre line, handed over as a file is and drawn once every square is in.
   const origin = onTheRoad(frame, 0, 0);
-  const span = SHADE_FILE_SPAN_METRES;
-  const texels = SHADE_FILE_TEXELS;
-  const along = (v: ShadeVector, x: number, y: number, z: number): number =>
-    v.x * x + v.y * y + v.z * z;
-  const minU = along(axes.u, pose.x, pose.y, pose.z) - span / 2;
-  const minV = along(axes.v, pose.x, pose.y, pose.z) - span / 2;
-  const sunBytes = new Uint8Array(new ArrayBuffer(texels * texels * 4));
-  for (let row = 0; row < texels; row += 1) {
-    for (let column = 0; column < texels; column += 1) {
-      const u = minU + ((column + 0.5) / texels) * span;
-      const v = minV + ((row + 0.5) / texels) * span;
-      // The point of the texel's line at the road's level.
-      const lift =
-        (origin.y - (u * axes.u.y + v * axes.v.y)) / (axes.toward.y === 0 ? 1 : axes.toward.y);
-      const x = u * axes.u.x + v * axes.v.x + lift * axes.toward.x;
-      const z = u * axes.u.z + v * axes.v.z + lift * axes.toward.z;
-      // Its distance right of the centre line, as `onTheRoad` has `across`.
-      const across = -(x - origin.x) * pose.headingZ + (z - origin.z) * pose.headingX;
-      sunBytes[(row * texels + column) * 4] = across < 0 ? 255 : 0;
-    }
-  }
-  const file: ShadeFile = {
-    toward: [axes.toward.x, axes.toward.y, axes.toward.z],
-    sun: {
-      u: [axes.u.x, axes.u.y, axes.u.z],
-      v: [axes.v.x, axes.v.y, axes.v.z],
-      minU,
-      minV,
-      span,
-    },
-    above: { minX: pose.x - span / 2, minZ: pose.z - span / 2, span },
+  /** Stored light whose sun's shade is where `shaded` says, by the road's own terms, all of it here. */
+  const storedLight = (shaded: (up: number, across: number) => boolean): StoredIndex => {
+    const index: StoredIndex = { route: 'probe', sun, blocks: lightBlocksAbout(pose) };
+    const blocks = index.blocks.map((entry) =>
+      StoredBlock.of(
+        encodeStoredBlock(
+          entry.bx,
+          entry.bz,
+          litBlock(entry, origin.y, (x, z) => {
+            const [east, north] = [x - origin.x, z - origin.z];
+            // As `onTheRoad` has them.
+            const up = east * pose.headingX + north * pose.headingZ;
+            return shaded(up, -east * pose.headingZ + north * pose.headingX) ? 1 : 0;
+          }),
+        ),
+      ),
+    );
+    view.render({ ...bare, storedShade: index });
+    index.blocks.forEach((entry, at) => storedPlanOf(view)?.read(entry, blocks[at]));
+    view.render({ ...bare, storedShade: index });
+    return index;
   };
-  const pictures = {
-    sun: shadeFilePicture(sunBytes, texels),
-    // Nothing overhead: a file's shade from the sun alone.
-    above: shadeFilePicture(new Uint8Array(new ArrayBuffer(4)), 1),
-  };
+  readsStoredWith(() => new Promise(() => undefined));
+  shadeBakedWhole(true);
+  const index = storedLight((_, across) => across < 0);
+  const plan = storedPlanOf(view);
+  const lit: SceneFrame = { ...frame, storedShade: index };
+  view.render(lit);
   const bakesBefore = baked.schedule.bakes;
-  baked.setFile(file, pictures);
-  const fromFile = drawn();
-  const ridersFromFile = ridersDrawn();
-  const shadowsFromFile = shadowsDrawn();
+  for (let render = 0; render < 2; render += 1) view.render(lit);
+  const fromFile = readRegion(gl, 0, 0, canvas.width, canvas.height);
+  const storedShare = plan?.share ?? { sky: 0, sun: 0 };
+  // On past where the device would bake again: nothing is baked while the file is drawn.
+  for (let render = 0; render < 2; render += 1) view.render({ ...at(430), storedShade: index });
+  // #4644: and two riders in it, one shaded; the near one's shadow; and that road without it.
+  const ridersIndex = storedLight((up) => up < RIDERS_SHADE_ENDS_AHEAD);
+  const ridersStored = ridersDrawn({ ...withRiders, storedShade: ridersIndex });
+  const [shadowsStored, roadStored] = shadowsDrawn(ridersIndex);
   const fileBakes = baked.schedule.bakes - bakesBefore;
-  baked.setFile(undefined);
-  pictures.sun.dispose();
-  pictures.above.dispose();
+  readsStoredWith();
+  shadeBakedWhole(false);
 
   realisticSurfacesOf(view, { ...SURFACES_DRAWN, shade: false });
   const without = drawn();
   const ridersWithout = ridersDrawn();
-  const shadowsWithout = shadowsDrawn();
+  const [shadowsWithout, roadWithout] = shadowsDrawn();
+  const noRiders = ridersDrawn(bare);
+  const riderUnderNone = ridersDrawn(underTree);
   const [skyOverWhite, skyOverBlack] = [0xffffff, 0x000000].map((ground) =>
     ridersOver(ground, 'ambient'),
   ) as [Uint8Array, Uint8Array];
@@ -12390,12 +12518,6 @@ function shadeProbe(
       0,
     );
 
-  // Where the middle of the crown's shadow falls, in the road's own terms:
-  // down the sun from `CROWN_MIDDLE_SHARE` of the plant's height.
-  const fall = (caster.height * CROWN_MIDDLE_SHARE) / sun.y;
-  const fallAhead = -(sun.x * pose.headingX + sun.z * pose.headingZ) * fall;
-  const fallAcross = (sun.x * pose.headingZ - sun.z * pose.headingX) * fall;
-  const middle = { up: SHADE_TREE.ahead + fallAhead, across: SHADE_TREE.across + fallAcross };
   const radius = caster.halfAcross;
   // What lies within `reach` of that middle, from `left` as far right as the lane's own paint.
   const places = (reach: number, left: number): number[] =>
@@ -12414,32 +12536,39 @@ function shadeProbe(
     const taken = (1 - share(place)) / Math.max(1e-6, 1 - deepest);
     return taken > 0.2 && taken < 0.8;
   });
-  // The far side of the road from the tree, past the camera's own lane.
+  // The far side of the road from the tree, past the camera's own lane and
+  // past where the crown's soft shade from above ends. ⚠️ Read back off the
+  // texture on 2026-12-24: 12 of 255 at 4 m, 3 at 5 m, 1 at 6 m and none from
+  // 7 m. From 5 m, as this was, a sample lay in shade too faint to move a byte
+  // until #4688's ground tones put one on the edge of a rounding.
   const open = range(8, 30, 1).flatMap((up) =>
-    range(5, 9, 0.5).map((across) => byteAt(up, across)),
+    range(7.5, 11.5, 0.5).map((across) => byteAt(up, across)),
   );
-  // The middle of each rider's back, from the hips to the shoulders.
-  const backs = [-RIDER_IN_SHADE_ACROSS, RIDER_IN_SHADE_ACROSS].map((across) => {
-    const foot = onTheRoad(frame, RIDER_IN_SHADE_AHEAD, across);
-    return range(1.05, 1.3, 0.05).flatMap((up) => {
-      const { x, y } = pixelFor(frame, canvas, { ...foot, y: foot.y + up });
-      return [-2, -1, 0, 1, 2].map(
-        (beside) => (Math.floor(y) * canvas.width + Math.floor(x) + beside) * 4,
-      );
-    });
-  });
-  const [shadedBack = [], openBack = []] = backs;
-  // The calves of the rider out of the shade: behind them is the road, whose
-  // colour is its own, so of all that is read there the ground lights only them.
-  const calves = range(0.25, 0.6, 0.025).flatMap((up) =>
-    range(-0.2, 0.2, 0.02).flatMap((aside) => {
-      const foot = onTheRoad(frame, RIDER_IN_SHADE_AHEAD, RIDER_IN_SHADE_ACROSS + aside);
-      const { x, y } = pixelFor(frame, canvas, { ...foot, y: foot.y + up });
-      const place = (Math.floor(y) * canvas.width + Math.floor(x)) * 4;
-      return largest(ridersWithout, without, [place]) > 8 ? [place] : [];
-    }),
+  /** The pixels of a rider at `up` and `across` between two heights and as far `aside`, each once. */
+  const partOf = (
+    rider: { readonly ahead: number; readonly across: number },
+    [low, high]: readonly [number, number],
+    aside: number,
+  ): number[] => {
+    const places = range(low, high, 0.02).flatMap((up) =>
+      range(-aside, aside, 0.02).map((beside) => {
+        const foot = onTheRoad(frame, rider.ahead, rider.across + beside);
+        const { x, y } = pixelFor(frame, canvas, { ...foot, y: foot.y + up });
+        return (Math.floor(y) * canvas.width + Math.floor(x)) * 4;
+      }),
+    );
+    return [...new Set(places)];
+  };
+  // The middle of a rider's back, from the hips to the shoulders.
+  const backOf = (rider: Parameters<typeof partOf>[0]): number[] => partOf(rider, [1, 1.35], 0.14);
+  const [shadedBack, openBack] = [backOf(NEAR_RIDER), backOf(FAR_RIDER)];
+  const treeBack = backOf({ ahead: middle.up, across: middle.across });
+  // The near rider's calves: behind them is the road, whose colour is its own,
+  // so of all that is read there the ground lights only them.
+  const calves = partOf(NEAR_RIDER, [0.25, 0.6], 0.2).filter(
+    (place) => largest(ridersWithout, noRiders, [place]) > 8,
   );
-  // The road the twin says the left-hand rider's shadow covers wholly, clear of
+  // The road the twin says the near rider's shadow covers wholly, clear of
   // the contact at the tyres, which shade does not take away.
   const inShadow: number[] = [];
   const silhouette = realisticSilhouetteOf(view);
@@ -12452,7 +12581,7 @@ function shadeProbe(
       for (const forward of range(-2.5, 3, SHADOW_GRID_METRES)) {
         if (silhouetteCoverage(silhouette, thrown, right, forward) < SHADOW_CORE_COVERAGE) continue;
         if (tyreContact(right, forward) > 0) continue;
-        const at = pixelFor(frame, canvas, {
+        const at = pixelFor(across, canvas, {
           x: x + right * headingZ + forward * headingX,
           y,
           z: z - right * headingX + forward * headingZ,
@@ -12480,19 +12609,77 @@ function shadeProbe(
     fileShaded: luminance(fromFile, lane) / Math.max(1e-6, luminance(without, lane)),
     fileOpenLargest: largest(fromFile, without, open),
     fileBakes,
+    storedShare,
     riderShaded:
-      luminance(ridersFromFile, shadedBack) / Math.max(1e-6, luminance(ridersWithout, shadedBack)),
-    riderOpenLargest: largest(ridersFromFile, ridersWithout, openBack),
+      luminance(ridersStored, shadedBack) / Math.max(1e-6, luminance(ridersWithout, shadedBack)),
+    riderOpenLargest: largest(ridersStored, ridersWithout, openBack),
     riderSamples: Math.min(shadedBack.length, openBack.length),
+    riderUnderTree:
+      luminance(riderUnderBaked, treeBack) / Math.max(1e-6, luminance(riderUnderNone, treeBack)),
+    riderUnderTreeSamples: treeBack.length,
     shadowInShade:
-      luminance(shadowsFromFile, inShadow) / Math.max(1e-6, luminance(fromFile, inShadow)),
+      luminance(shadowsStored, inShadow) / Math.max(1e-6, luminance(roadStored, inShadow)),
     shadowInOpen:
-      luminance(shadowsWithout, inShadow) / Math.max(1e-6, luminance(without, inShadow)),
+      luminance(shadowsWithout, inShadow) / Math.max(1e-6, luminance(roadWithout, inShadow)),
     shadowSamples: new Set(inShadow).size,
     bounceOfSky: luminance(skyOverWhite, calves) / Math.max(1e-6, luminance(skyOverBlack, calves)),
     bounceOfSun: luminance(sunOverWhite, calves) / Math.max(1e-6, luminance(sunOverBlack, calves)),
-    bounceSamples: new Set(calves).size,
+    bounceSamples: calves.length,
   };
+}
+
+/** The blocks a rider at `pose` is within reach of. */
+function lightBlocksAbout(pose: CameraPose): StoredBlockEntry[] {
+  const side = LIGHT_BLOCK_SQUARES * LIGHT_SQUARE_METRES;
+  const [bx, bz] = [Math.floor(pose.x / side), Math.floor(pose.z / side)];
+  return [-1, 0, 1].flatMap((x) =>
+    [-1, 0, 1].map((z) => ({ bx: bx + x, bz: bz + z, bytes: 1, digest: '000000000000' })),
+  );
+}
+
+/** Every square of a block on level ground `floor` metres up, in the sun but for `shade`. */
+function litBlock(
+  { bx, bz }: StoredBlockEntry,
+  floor: number,
+  shade: (x: number, z: number) => number,
+): StoredSquare[] {
+  return Array.from({ length: LIGHT_BLOCK_SQUARES ** 2 }, (_, at) => {
+    const ix = bx * LIGHT_BLOCK_SQUARES + (at % LIGHT_BLOCK_SQUARES);
+    const iz = bz * LIGHT_BLOCK_SQUARES + Math.floor(at / LIGHT_BLOCK_SQUARES);
+    const planes = Object.fromEntries(
+      LIGHT_PLANE_NAMES.map((name) => [name, new Uint8Array(LIGHT_PLANES[name].side ** 2)]),
+    ) as Record<StoredPlaneName, Uint8Array>;
+    const { side, levels } = LIGHT_PLANES.sun;
+    for (let i = 0; i < planes.sun.length; i += 1) {
+      const x = ix * LIGHT_SQUARE_METRES + ((i % side) + 0.5) * (LIGHT_SQUARE_METRES / side);
+      const z =
+        iz * LIGHT_SQUARE_METRES + (Math.floor(i / side) + 0.5) * (LIGHT_SQUARE_METRES / side);
+      planes.sun[i] = Math.round(shade(x, z) * levels);
+    }
+    // #4644: and at every height over it, for what stands on it, and what the
+    // ground there has lost to send back up.
+    const air = LIGHT_PLANES.air0;
+    for (let i = 0; i < planes.air0.length; i += 1) {
+      const x =
+        ix * LIGHT_SQUARE_METRES + ((i % air.side) + 0.5) * (LIGHT_SQUARE_METRES / air.side);
+      const z =
+        iz * LIGHT_SQUARE_METRES +
+        (Math.floor(i / air.side) + 0.5) * (LIGHT_SQUARE_METRES / air.side);
+      const held = Math.round(shade(x, z) * air.levels);
+      for (const plane of [planes.air0, planes.air1, planes.air2, planes.air3]) plane[i] = held;
+      planes.floorLight[i] = Math.round(
+        shade(x, z) * LIGHT_LOST_IN_SHADE * LIGHT_PLANES.floorLight.levels,
+      );
+    }
+    return {
+      ix,
+      iz,
+      planes,
+      floor: new Int16Array(LIGHT_FLOOR_SIDE ** 2).fill(
+        Math.round(floor / LIGHT_FLOOR_STEP_METRES),
+      ),
+    };
+  });
 }
 
 /**
@@ -13834,6 +14021,8 @@ const NO_AIR: AirMeasurement = {
   fogFactor: 0,
   fogFactorWithoutValley: 0,
   valleyFactor: 0,
+  density: 0,
+  farAirEase: 0,
   valleyOff: [0, 0, 0],
   valleyPredicted: [0, 0, 0],
   skyToward: 0,
@@ -14163,6 +14352,9 @@ export interface AirMeasurement {
   readonly fogFactorWithoutValley: number;
   /** The valley haze's factor on the fog's density at the probe. */
   readonly valleyFactor: number;
+  /** The frame's fog density, and what the land's air was eased by under it (#4643). */
+  readonly density: number;
+  readonly farAirEase: number;
   /** The probe with the valley haze off (flattened table), and what the haze should make of it. */
   readonly valleyOff: OutputRgb;
   readonly valleyPredicted: OutputRgb;
@@ -14392,6 +14584,8 @@ function airProbe(
     fogFactor,
     fogFactorWithoutValley,
     valleyFactor,
+    density: air.density,
+    farAirEase: air.farAirEase,
     valleyOff: valleyOff.rgb,
     valleyPredicted,
     skyToward,

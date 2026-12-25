@@ -975,6 +975,10 @@ function buildGamePort(
     // so each file is a chunk of its own. ⚠️ An optional member, as
     // `listCircuits` is; `game/presets/presets-wiring.test.tsx` is what goes red.
     listPresets: async () => (await import('./game/presets/presets')).loadBuiltInPresets(),
+    // #4641: a built-in route's stored light, from the bundle too: which files
+    // it is in, read when such a ride begins. ⚠️ An optional member, as
+    // `listPresets` is; `game/stored-light-wiring.test.tsx` is what goes red.
+    storedShade: async (routeId) => (await import('./game/light-index')).storedIndexFor(routeId),
     // #2362, ADR 0065: the built-in Delivery levels, from the bundle — no
     // store, no instance, no request. The list is the catalogue's and reads
     // no level file; a level's own file is read only when it is chosen
@@ -1780,6 +1784,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           routing={buildRouting()}
           heights={buildRouteHeights()}
           terrain={browserTerrainConfig()}
+          routingGraph={browserRoutingGraphConfig()}
           openWorld={buildOpenWorldStartPort()}
           // #3184: read on the device only when a new route is opened.
           ridingPlace={async () => ridingPlace(localStore(), LOCAL_ATHLETE)}

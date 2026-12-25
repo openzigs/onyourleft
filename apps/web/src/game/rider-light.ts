@@ -37,6 +37,16 @@
  * tree's shadow reaches the helmet and the tyres where it should and crosses
  * the rider, the bicycle and the road as one shadow.
  *
+ * ## One shade, whichever light the road draws
+ *
+ * A built-in route may have stored light (#4641, `stored-light.ts`), and while
+ * it is drawn the window is not baked. So a rider reads what the road reads:
+ * the stored light by the one function everything that stands on the ground
+ * asks (§`LIGHT_PLACE_GLSL`), the window for the share that is not stored, and
+ * some of each for the two seconds the light turns. {@link RIDER_LIGHT_VERTEX}
+ * is all of it: `three-renderer.ts` §`lightAsPlaced`, which shades every other
+ * thing that stands on the ground, passes a rider by.
+ *
  * Pure: no three, no DOM. `three-renderer.ts` applies what this decides. Each
  * piece of GLSL with arithmetic in it is a function, so a unit test evaluates
  * the text three is handed against its TypeScript twin (`glsl-testing.ts`).
@@ -50,6 +60,7 @@ import {
   SHADE_FLECK_FLOOR,
   SHADE_RECEIVER_GLSL,
 } from './shade-window';
+import { LIGHT_PLACE_GLSL, LIGHT_UNIFORMS_GLSL } from './stored-light';
 
 /** A number as a GLSL float literal. */
 function glsl(value: number): string {
@@ -94,7 +105,9 @@ uniform vec4 oylShadeAboveFrame;
 uniform float oylShadeShare;
 uniform vec3 oylBounceSun;
 uniform vec3 oylBounceSky;
+${LIGHT_UNIFORMS_GLSL}
 ${SHADE_RECEIVER_GLSL}
+${LIGHT_PLACE_GLSL}
 ${RIDER_EDGE_GLSL}`;
 
 /**
@@ -103,7 +116,11 @@ ${RIDER_EDGE_GLSL}`;
  * `.w` the sun's; `vOylRiderBounce` what the ground under them gives back in
  * that shade, and in `.w` the sky's mirror reflection's share.
  *
- * `shade-window.ts` §`SHADE_RECEIVER_SAMPLES`' own lookups, but at the vertex.
+ * `shade-window.ts` §`SHADE_RECEIVER_SAMPLES`' own lookups, but at the vertex,
+ * each skipped as there once none of it is drawn. Where the light is stored the
+ * sky's share and the ground's are the stored ones too: the ground's is what
+ * the ground there has lost of the light in the open, sun and sky together
+ * (`stored-light.ts` §`indirectLight`).
  */
 export const RIDER_LIGHT_VERTEX = `{
 	vec4 oylRiderAt = vec4( transformed, 1.0 );
@@ -111,14 +128,28 @@ export const RIDER_LIGHT_VERTEX = `{
 		oylRiderAt = instanceMatrix * oylRiderAt;
 	#endif
 	vec3 oylAt = ( modelMatrix * oylRiderAt ).xyz;
-	vec2 oylSunUv = ( vec2( dot( oylAt, oylShadeSunU ), dot( oylAt, oylShadeSunV ) ) - oylShadeSunFrame.xy ) * oylShadeSunFrame.zw;
-	vec2 oylAboveUv = ( oylAt.xz - oylShadeAboveFrame.xy ) * oylShadeAboveFrame.zw;
-	float oylShade = textureLod( oylShadeSun, oylSunUv, 0.0 ).r * oylRiderEdge( oylSunUv.x, oylSunUv.y );
-	vec2 oylCover = textureLod( oylShadeAbove, oylAboveUv, 0.0 ).rg * oylRiderEdge( oylAboveUv.x, oylAboveUv.y );
+	vec4 oylHeld = oylStoredHeld( oylAt );
+	float oylShade = oylHeld.x;
+	vec2 oylCover = vec2( 0.0 );
+	if ( oylStoredShare.y < 1.0 ) {
+		vec2 oylSunUv = ( vec2( dot( oylAt, oylShadeSunU ), dot( oylAt, oylShadeSunV ) ) - oylShadeSunFrame.xy ) * oylShadeSunFrame.zw;
+		oylShade += textureLod( oylShadeSun, oylSunUv, 0.0 ).r * oylRiderEdge( oylSunUv.x, oylSunUv.y ) * ( 1.0 - oylStoredShare.y );
+	}
+	if ( oylStoredShare.x < 1.0 ) {
+		vec2 oylAboveUv = ( oylAt.xz - oylShadeAboveFrame.xy ) * oylShadeAboveFrame.zw;
+		oylCover = textureLod( oylShadeAbove, oylAboveUv, 0.0 ).rg * oylRiderEdge( oylAboveUv.x, oylAboveUv.y ) * ( 1.0 - oylStoredShare.x );
+	}
 	float oylLit = oylShadeLit( oylShade, ${glsl(RIDER_FLECK)}, oylShadeShare );
 	vec3 oylSky = oylShadeSky( oylCover.r, oylCover.g );
+	vec3 oylBack = oylBounceSky * oylSky + oylBounceSun * oylLit;
+	float oylSheen = 1.0 - ${glsl(SHADE_COVER_SHEEN)} * max( oylCover.r, oylCover.g );
+	if ( oylHeld.w > 0.0 ) {
+		oylSky *= mix( 1.0, oylStoredIndirect( oylHeld.y, oylHeld.z, 1.0 ), oylHeld.w );
+		oylBack = mix( oylBack, ( oylBounceSky + oylBounceSun ) * oylStoredIndirect( oylHeld.y, oylHeld.z, - 1.0 ), oylHeld.w );
+		oylSheen *= 1.0 - ${glsl(SHADE_COVER_SHEEN)} * oylHeld.y * oylHeld.w;
+	}
 	vOylRiderLight = vec4( oylSky, oylLit );
-	vOylRiderBounce = vec4( oylBounceSky * oylSky + oylBounceSun * oylLit, 1.0 - ${glsl(SHADE_COVER_SHEEN)} * max( oylCover.r, oylCover.g ) );
+	vOylRiderBounce = vec4( oylBack, oylSheen );
 }`;
 
 /* ============================================================================
@@ -260,18 +291,21 @@ export interface ShadowDarkness {
  * weather draws `share` of a sun shadow (`weather-look.ts` §`shadowShareIn`).
  *
  * The rider's shadow takes the share of the sun that a tree's takes at its
- * middle, {@link SHADE_FLECK_FLOOR}, so the two are one darkness side by side.
+ * middle, {@link SHADE_FLECK_FLOOR}, so the two are one darkness side by side —
+ * but where the owner has `approved` another (`weather-look.ts`
+ * §`riderShadowIn`), which is drawn as it is.
  */
 export function shadowDarkness(
   light: OpenLight,
   share: number,
   albedo: number,
   exposure: number,
+  approved?: number,
 ): ShadowDarkness {
   const open = light.sky + light.sun;
   const left = light.sun * (1 - SHADE_FLECK_FLOOR * share);
   return {
-    sun: shadowAlpha(albedo, open, light.sky + left, exposure),
+    sun: approved ?? shadowAlpha(albedo, open, light.sky + left, exposure),
     occludedOpen: shadowAlpha(albedo, open, light.sun, exposure),
     occludedShade: shadowAlpha(albedo, light.sky + left, left, exposure),
   };

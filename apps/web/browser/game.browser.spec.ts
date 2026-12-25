@@ -53,6 +53,7 @@ import { FRESNEL_CONTROL, FRESNEL_REFERENCE, WATER_BAND_ROWS } from './realistic
 import { MINIMUM_TINT_CONTRAST_RATIO } from '../src/game/terrain';
 import { type InstanceTint, NO_TINT, tintedLinear } from '../src/game/instance-tint';
 import { GROUND_BLOB_DARKNESS, GROUND_BLOB_TRIANGLES } from '../src/game/ground-blob';
+import { farAirEase } from '../src/game/far-air';
 import { NEAR_TREE_FADE_METRES } from '../src/game/near-tree-fade';
 import { REALISTIC_VALLEY_HAZE } from '../src/game/realistic-light';
 import {
@@ -4131,17 +4132,19 @@ const SHADE_PROBE_SAMPLES = 20;
 const SHADE_DRAWN_SHARE = 0.5;
 
 /**
- * #4644: the most of its unshaded luminance a rider's back in a whole shadow may
- * keep, **0.7**. It kept 0.57 on 2026-12-24, 0.81 with the shade taken off its
- * sunlight and the sky's, and all of it until #4644.
+ * #4644: the most of its unshaded luminance a rider's back may keep: **0.8** in
+ * a whole stored shadow and **0.55** under a tree in the device's window. It
+ * kept 0.67 and 0.37 on 2026-12-24, all of it with the stored light not read,
+ * and 0.75 under the tree with the device's sun not read.
  */
-const RIDER_SHADED_SHARE = 0.7;
+const RIDER_SHADED_SHARE = 0.8;
+const RIDER_UNDER_TREE_SHARE = 0.55;
 
 /**
  * #4644: the least of its luminance the road in a whole shade keeps where a
  * rider's own shadow would fall on it, **0.95**: there is no sun left there for
- * the rider to take. It kept 1.00 on 2026-12-24 and 0.40 out of the shade, and
- * 0.45 in it with the shadow not giving way.
+ * the rider to take. It kept 1.00 on 2026-12-24 and 0.30 out of the shade, and
+ * 0.36 in it with the shadow not giving way.
  */
 const SHADOW_IN_SHADE_SHARE = 0.95;
 const SHADOW_IN_OPEN_SHARE = 0.6;
@@ -4149,7 +4152,7 @@ const SHADOW_IN_OPEN_SHARE = 0.6;
 /**
  * #4644: how much brighter a rider's calves are over a white ground than over
  * a black one, under the sky alone and under the sun alone, at the least:
- * **1.06** and **1.4**. They were 1.12 and 1.93 on 2026-12-24, the sky lighting
+ * **1.06** and **1.4**. They were 1.10 and 1.76 on 2026-12-24, the sky lighting
  * a calf itself where the sun ahead does not; with no light off the ground
  * both are 1.
  */
@@ -5457,6 +5460,30 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(Math.min(...white)).toBeGreaterThan(Math.max(...bare) * 1.25);
   });
 
+  test('compiles every program that draws a rider, each reading a route’s stored light and the device’s shade alike — #4644', async ({
+    harnessRun,
+  }) => {
+    const { riderPrograms } = (await realisticTown(harnessRun)).streetArrival.firstFrames;
+    console.log(`#4644 rider programs: ${JSON.stringify(riderPrograms)}`);
+    // Whose each is, the shadow's among them. One is missing here if a part of
+    // a rider is no longer lit by where the rider is.
+    expect([...new Set(riderPrograms.map(({ part }) => part))].sort()).toEqual([
+      'body',
+      'frame',
+      'helmet',
+      'metal',
+      'people',
+      'rubber',
+      'shadow',
+      'stylised rider',
+    ]);
+    // The two shades are one program's, turned by a uniform, so each is compiled with both.
+    expect(riderPrograms.filter(({ linked }) => !linked)).toEqual([]);
+    expect(riderPrograms.filter(({ part, stored }) => part !== 'shadow' && !stored)).toEqual([]);
+    // WebGL 2 promises a program 16 textures in a fragment and 16 in a vertex.
+    expect(Math.max(...riderPrograms.map(({ textures }) => textures))).toBeLessThanOrEqual(16);
+  });
+
   test('compiles every shader it draws with — #501, the realistic half', async ({ harnessRun }) => {
     // The default world's half is required: §"the default world compiles its
     // shaders and fetches none of the realistic set".
@@ -5846,18 +5873,23 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // The bake held the one tree of the frame, and every window asked for was baked whole.
     expect(shade.casters).toBe(1);
     expect(shade.bakes).toBeGreaterThanOrEqual(2);
-    // A file's two textures in the window's place: a whole shadow where the
-    // file has one, nothing where it has none, and no bake while it covers the rider.
+    // #4641: stored light in the window's place: a whole shadow where the file
+    // has one, nothing where it has none, and no bake while all of it is drawn.
+    expect(shade.storedShare).toEqual({ sky: 1, sun: 1 });
     expect(shade.fileShaded).toBeLessThan(SHADE_DRAWN_SHARE);
     expect(shade.fileShaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
     expect(shade.fileOpenLargest).toBe(0);
     expect(shade.fileBakes).toBe(0);
-    // #4644: and the same shade is on a rider in it, whose back the sky still
-    // lights, and is not on one across the road.
+    // #4644: and stored shade is on a rider in it, whose back the sky still
+    // lights, and is not on one up the road past it.
     expect(shade.riderSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
     expect(shade.riderShaded).toBeLessThan(RIDER_SHADED_SHARE);
     expect(shade.riderShaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
     expect(shade.riderOpenLargest).toBe(0);
+    // #4644: and so is the device's own, on a rider under the tree.
+    expect(shade.riderUnderTreeSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
+    expect(shade.riderUnderTree).toBeLessThan(RIDER_UNDER_TREE_SHARE);
+    expect(shade.riderUnderTree).toBeGreaterThan(SHADE_DEEPEST_SHARE);
     // #4644: a rider's own shadow is on the road in the sun, and gives way to
     // the shade it is in.
     expect(shade.shadowSamples).toBeGreaterThanOrEqual(10);
@@ -6662,6 +6694,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // The valley: the floor under a fog REALISTIC_VALLEY_HAZE times as dense,
     // predicted from the same pixel with the haze off, from both sides.
     expect(air.valleyFactor).toBeCloseTo(REALISTIC_VALLEY_HAZE, 6);
+    // #4643: and the ground and the town are eased by this frame's own fog.
+    expect(air.farAirEase).toBeCloseTo(farAirEase(air.density), 6);
     for (let channel = 0; channel < 3; channel += 1) {
       const want = air.valleyPredicted[channel] ?? 0;
       const moved = want - (air.valleyOff[channel] ?? 0);

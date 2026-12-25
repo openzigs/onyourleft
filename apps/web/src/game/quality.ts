@@ -634,6 +634,7 @@ export const OPTIONAL_SCENERY = [
   'fieldLife',
   'signalPosts',
   'groundCover',
+  'skyline',
 ] as const;
 
 /** One of {@link OPTIONAL_SCENERY}. */
@@ -648,7 +649,7 @@ export type SceneryShown = Readonly<Record<OptionalScenery, boolean>>;
  * rung 1, then the park dressing, the decorations, the far band of people and
  * the parked cars at rung 2, and since #3286 the field life with them, and
  * since #4365 the traffic lights. Since #4642 the ground cover beside the
- * road goes at rung 1 too.
+ * road goes at rung 1 too, and since #4643 the town in the distance at rung 2.
  *
  * ## ⚠️ Provenance — the issue's proposal, for the owner to approve by screenshot
  *
@@ -676,6 +677,8 @@ export const SCENERY_STOPS_AT: Readonly<Record<OptionalScenery, number>> = {
   // thing to go: the picture without them is the picture before #4642, and
   // #631 asked that ground cover be drawn on the top rung only.
   groundCover: 1,
+  // #4643: the town in the distance, gone with the rest of the far band.
+  skyline: 2,
 };
 
 /** The optional belts rung `level` of {@link REALISTIC_LADDER} draws. @see SCENERY_STOPS_AT */

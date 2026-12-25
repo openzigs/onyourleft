@@ -65,6 +65,7 @@ import {
   BridgeBelt,
   ContactShadowBelt,
   DecorationBelt,
+  FAR_HILLS_WARM_UP,
   FieldLifeBelt,
   GroundCoverBelt,
   FootwayBelt,
@@ -88,6 +89,7 @@ import {
   ScatterBelt,
   SideRoadBelt,
   SkyBackdrop,
+  SkylineBelt,
   SkyDome,
   StreetNameBelt,
   TerrainBelt,
@@ -193,6 +195,8 @@ export const LAYER_OWNERS: ReadonlyMap<{ prototype: object }, Ownership> = new M
   // (#1549, #1585, #3334), the golf courses' and cemeteries' dressing
   // (#2685), the parked cars (#3278) and the street names (#2973).
   [MappedBuildingBelt, 'structures'],
+  // #4643: the same buildings past where that belt draws them.
+  [SkylineBelt, 'structures'],
   [ParkDressingBelt, 'structures'],
   [ParkedCarBelt, 'structures'],
   [StreetNameBelt, 'structures'],
@@ -270,9 +274,12 @@ export function installLayerSwitch(off: readonly Layer[]): LayerSwitch {
     // #3286: the mapped buildings' two warm-up meshes, which the realistic
     // drawing adds with `scene.add` once a ride carries buildings: hidden,
     // with no vertex, there only to link programs. They draw nothing, so no
-    // layer owns them; left over, they made the road one of three.
+    // layer owns them; left over, they made the road one of three. #4643: and
+    // the hills', from the first realistic frame, for the same reason.
     const warmUps = from.children.filter(
-      (child) => !owners.has(child) && child.name === MAPPED_BUILDING_WARM_UP,
+      (child) =>
+        !owners.has(child) &&
+        (child.name === MAPPED_BUILDING_WARM_UP || child.name === FAR_HILLS_WARM_UP),
     );
     for (const warmUp of warmUps) owners.set(warmUp, 'always');
     // The two meshes the view adds with `scene.add` itself: the riders'
