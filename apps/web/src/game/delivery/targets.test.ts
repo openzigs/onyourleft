@@ -14,7 +14,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RouteProfile } from '@onyourleft/domain';
 import type { BuildingFeature } from '@onyourleft/map-features';
 
-import { importWalk, readFromDisk, specifiersIn } from '../../camera/import-walk-testing';
+import {
+  couldImport,
+  importWalk,
+  readFromDisk,
+  specifiersIn,
+} from '../../camera/import-walk-testing';
 import { DOORSTEP_OUT_METRES, footprintPlans, type FootprintPlan } from '../footprint-buildings';
 import {
   buildingBeside,
@@ -574,8 +579,12 @@ describe('#1808 — the seed is drawn at the round’s start, and from nothing s
     }
     // The store is reached by `import type` only (`world-data/corridor.ts`' tile
     // state, through the corridor type the planner takes), which the build erases.
-    const storeImporters = [...closure.modules].filter((path) =>
-      walk.importsOf(path).bare.some((bare) => /^@onyourleft\/store/.test(bare)),
+    // The walk has parsed every module once; only one that spells the store's name
+    // is parsed again to ask what it imports (`couldImport`, #4701).
+    const storeImporters = [...closure.modules].filter(
+      (path) =>
+        couldImport(readFromDisk(path) ?? '', ['@onyourleft/store']) &&
+        walk.importsOf(path).bare.some((bare) => /^@onyourleft\/store/.test(bare)),
     );
     for (const path of storeImporters) {
       const code = readFromDisk(path) ?? '';

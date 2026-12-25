@@ -18,6 +18,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 
 import { describe, expect, it } from 'vitest';
 
@@ -31,18 +32,23 @@ import {
   type RouteProfile,
 } from '@onyourleft/domain';
 
+import { BARE_SHADE, TWIG_CARDS } from './bare-trees';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import { glslFunction, type GlslValue } from './glsl-testing';
+import { blobCasters } from './ground-blob';
 import { qualitySettings } from './quality';
+import type { ScatterItem } from './scatter';
 import { seasonOn, type CalendarDay } from './season';
 import {
   AUTUMN_HUE_DEGREES,
+  goesBare,
   prepareRealisticShape,
   MappedBuildingBelt,
   RealisticStructureBelts,
   RealisticVegetationBelt,
   ScatterBelt,
   shadedByWeather,
+  FOLIAGE_RENDER_ORDER,
   threeGameRenderer,
   turnsInAutumn,
   VillageHouseBelt,
@@ -50,6 +56,7 @@ import {
 } from './three-renderer';
 import { mappedBuildingsOf } from './mapped-buildings';
 import type { StructureSurface } from './realistic-assets';
+import { highBound, lowBound, writeInterval, type TreeLevel } from './tree-levels';
 import { WeatherShading } from './weather-look';
 import { routeHemisphere, routeLatitudeMagnitude, type WorldStyle } from './world';
 
@@ -76,7 +83,7 @@ function loaderMaterial(name: string, transparent = false): Record<string, unkno
 const IDENTITY = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 
 /** A loaded tree, bark and leaves, with its impostor's strip. */
-function aTree(): RealisticShape {
+function aTree(name = 'tree', bare?: Parameters<typeof prepareRealisticShape>[4]): RealisticShape {
   const extras = {
     oyl_scan_height: 8,
     oyl_scan_width: 4,
@@ -98,9 +105,15 @@ function aTree(): RealisticShape {
       }
     },
   } as unknown as Parameters<typeof prepareRealisticShape>[0];
-  return prepareRealisticShape(scene, 'tree', {
-    image: { width: 2048, height: 512 },
-  } as unknown as Parameters<typeof prepareRealisticShape>[2]);
+  return prepareRealisticShape(
+    scene,
+    name,
+    { image: { width: 2048, height: 512 } } as unknown as Parameters<
+      typeof prepareRealisticShape
+    >[2],
+    undefined,
+    bare,
+  );
 }
 
 /** A shrub or a rock: one part, no impostor. */
@@ -145,7 +158,7 @@ function compiled(material: unknown): {
     vertexShader:
       '#include <common>\n#include <begin_vertex>\n#include <color_vertex>\n#include <fog_pars_vertex>\n#include <fog_vertex>',
     fragmentShader:
-      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <fog_pars_fragment>\n#include <fog_fragment>',
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <opaque_fragment>\n#include <fog_pars_fragment>\n#include <fog_fragment>',
   };
   (material as { onBeforeCompile: (shader: unknown, renderer: unknown) => void }).onBeforeCompile(
     shader,
@@ -392,6 +405,414 @@ describe('autumn turns the broadleaves and leaves the firs green — #1623', () 
       expect(autumn(BARK, 1)).toEqual(BARK);
       expect(autumn(GREY, 1)).toEqual(GREY);
     });
+  });
+});
+
+describe('a broadleaf with its leaves down — #4860', () => {
+  /** As much of an instanced mesh as is read here. */
+  interface Drawn {
+    readonly count: number;
+    readonly renderOrder: number;
+    readonly instanceMatrix: { readonly array: Float32Array };
+    readonly instanceColor: { readonly array: Float32Array } | null;
+    readonly material: {
+      readonly transparent: boolean;
+      readonly depthWrite: boolean;
+      readonly forceSinglePass: boolean;
+    };
+  }
+  const drawn = (meshes: readonly unknown[]): readonly Drawn[] =>
+    meshes.filter((mesh) => mesh !== undefined) as unknown as readonly Drawn[];
+
+  const MESH_TINT = 'diffuseColor.rgb = oylTinted(diffuseColor.rgb, vOylTint);';
+
+  const atlas = { dispose: () => undefined } as unknown as Parameters<
+    typeof prepareRealisticShape
+  >[4];
+
+  /** An oak, a fir, a thorn and a laurel, the trees with a middle level, and their belt. */
+  function aWinterWood() {
+    const levelled = (tree: RealisticShape): RealisticShape => ({
+      ...tree,
+      middle: {
+        parts: tree.parts.map((part) => ({ ...part, geometry: part.geometry.clone() })),
+        triangles: tree.triangles,
+      },
+    });
+    const oak = levelled(aTree('generated_oak_a', atlas));
+    const fir = levelled(aTree('generated_fir_a', atlas));
+    const [thorn, laurel] = [aPlant('grown_thorn'), aPlant('grown_laurel')];
+    const belt = new RealisticVegetationBelt(
+      new Map([
+        ['tree-broadleaf', [oak]],
+        ['tree-conifer', [fir]],
+        ['shrub', [thorn, laurel]],
+      ] as const),
+    );
+    const levels = (kind: 'tree-broadleaf' | 'tree-conifer') => {
+      const { full, middle, impostor } = belt.levelsOf(kind);
+      return {
+        full: drawn(full.flat()),
+        middle: drawn(middle.flatMap((meshes) => meshes ?? [])),
+        impostor: drawn(impostor),
+      };
+    };
+    return { oak, fir, thorn, laurel, belt, levels };
+  }
+
+  /** A line of trees ahead of the camera, five metres apart. */
+  const line = (kind: ScatterItem['kind'], count: number): ScatterItem[] =>
+    Array.from({ length: count }, (_, at) => ({
+      kind,
+      x: 3,
+      y: 0,
+      z: 14 + at * 5,
+      rotation: 0,
+      scale: 1,
+      variant: 0,
+    }));
+  const pose: Parameters<RealisticVegetationBelt['update']>[1] = {
+    x: 0,
+    y: 2,
+    z: 0,
+    headingX: 0,
+    headingZ: 1,
+    eyeRoadY: 0,
+    targetRoadY: 0,
+    targetAheadMetres: CAMERA_TARGET_AHEAD_METRES,
+  };
+
+  it('teaches every level of a broadleaf its winter, and the thorn; a fir and a laurel never', () => {
+    const { oak, fir, thorn, laurel } = aWinterWood();
+    for (const shape of [oak, thorn]) {
+      for (const part of shape.parts) {
+        expect(goesBare(part.material), shape.name).toBe(true);
+        const { fragment, uniforms } = compiled(part.material);
+        // A twig is told before a map is read, and leaves past all of three's light.
+        const [told, lit, blended] = [
+          'if (oylTwigOn) {',
+          '#include <opaque_fragment>\n}',
+          'gl_FragColor.a = oylSeen;',
+        ].map((line) => fragment.indexOf(line)) as [number, number, number];
+        expect(told, shape.name).toBeGreaterThan(0);
+        expect(told, shape.name).toBeLessThan(fragment.indexOf('#include <map_fragment>'));
+        expect(lit, shape.name).toBeGreaterThan(fragment.indexOf(MESH_TINT));
+        expect(blended, shape.name).toBeGreaterThan(lit);
+        expect(uniforms['oylTwigs']?.value, shape.name).toBeDefined();
+      }
+    }
+    // The middle level wears the full one's own material.
+    expect(oak.middle?.parts.map((part) => part.material)).toEqual(
+      oak.parts.map((part) => part.material),
+    );
+    expect(goesBare(oak.impostor?.material as Parameters<typeof goesBare>[0])).toBe(true);
+    expect(impostorOf(oak).uniforms['oylBareTrees']?.value).toBeDefined();
+    for (const shape of [fir, laurel]) {
+      for (const part of shape.parts) {
+        expect(goesBare(part.material), shape.name).toBe(false);
+        expect(compiled(part.material).fragment, shape.name).not.toContain('oylBare');
+      }
+    }
+    expect(goesBare(fir.impostor?.material as Parameters<typeof goesBare>[0])).toBe(false);
+    expect(impostorOf(fir).uniforms['oylBareTrees']).toBeUndefined();
+  });
+
+  describe('a hand-over between two levels, run from the programs three is handed', () => {
+    /** What a program's hand-over leaves at one pixel, from one `writeInterval`. */
+    interface Kept {
+      readonly oylShare: number;
+      readonly oylWoodShare: number;
+      readonly oylWoodOther: boolean;
+      readonly oylBelow: boolean;
+    }
+    type HandOver = (from: number, to: number, under?: boolean, pixel?: number) => Kept;
+
+    /** The hand-over's own lines of `fragment`, run as they stand over what `writeInterval` writes. */
+    function handOverOf(fragment: string): HandOver {
+      const lines = /bool oylOther = false;[\s\S]*?(?=float oylSeen = 1\.0;)/.exec(fragment)?.[0];
+      if (lines === undefined) throw new Error('the program has no hand-over');
+      const body = lines
+        .replace(/#(?:if|else|endif)[\s\S]*$/, '')
+        .replace(/\b(?:float|bool) (?=oyl)/g, 'let ')
+        .replace(/\bdiscard;/g, 'throw new Error("cut whole");');
+      const run = runInNewContext(
+        `(vOylKeep, gl_FragCoord) => {
+          const oylBare = 1;
+          const { min, max } = Math;
+          const fract = (value) => value - Math.floor(value);
+          const vec2 = (x, y) => [x, y];
+          const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+          ${body}
+          return { oylShare, oylWoodShare, oylWoodOther, oylBelow };
+        }`,
+      ) as (keep: { x: number; y: number }, at: { xy: readonly number[] }) => Kept;
+      return (from, to, under = false, pixel = 0) => {
+        const written = new Float32Array(3);
+        writeInterval(written, 0, from, to, under);
+        const [x = NaN, y = NaN] = written;
+        return run({ x, y }, { xy: [pixel + 0.5, 7 * pixel + 0.5] });
+      };
+    }
+
+    /** The mesh's program and the picture's. */
+    function programs(): { readonly mesh: string; readonly picture: string } {
+      const { oak } = aWinterWood();
+      return {
+        mesh: compiled(oak.parts[0]?.material).fragment,
+        picture: impostorOf(oak).fragmentShader,
+      };
+    }
+    const FADES = [0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98];
+
+    it('gives each level its part of the twigs, and the parts add up to the tree, or to what the camera’s nearness keeps', () => {
+      const { mesh, picture } = programs();
+      // What is worked out below is what the twigs are drawn at.
+      expect(mesh).toContain('oylSeen = oylTwig * oylShare;');
+      expect(picture).toContain('oylSeen = oylWood.a * oylShare;');
+      const [ofMesh, ofPicture] = [handOverOf(mesh), handOverOf(picture)];
+      /** The full mesh's part, the middle level's and the picture's, as the belt places them. */
+      const parts = (level: TreeLevel, fade: number, keep: number): readonly number[] => {
+        const [low, high] = [lowBound(level, fade) * keep, highBound(level, fade) * keep];
+        const under = high < keep && keep === 1;
+        return [
+          high < keep ? ofMesh(high, keep).oylShare : 0,
+          high > low ? ofMesh(low, high, under).oylShare : 0,
+          low > 0 ? ofPicture(0, low).oylShare : 0,
+        ];
+      };
+      for (const keep of [1, 0.6, 0.1]) {
+        for (const fade of FADES) {
+          const nearer = keep * (1 - fade);
+          const further = keep * fade;
+          const wanted = {
+            'full-middle': [nearer, further, 0],
+            'middle-impostor': [0, nearer, further],
+          };
+          for (const level of ['full-middle', 'middle-impostor'] as const) {
+            const found = parts(level, fade, keep);
+            for (const [at, part] of wanted[level].entries()) {
+              expect(found[at], `${level} ${String(fade)} of ${String(keep)}`).toBeCloseTo(part, 5);
+            }
+            expect(found.reduce((sum, part) => sum + part)).toBeCloseTo(keep, 5);
+          }
+        }
+        // And a tree at one level is all of what is kept of it.
+        for (const level of ['full', 'middle', 'impostor'] as const) {
+          const found = parts(level, 0, keep);
+          expect(found.reduce((sum, part) => sum + part)).toBeCloseTo(keep, 5);
+        }
+      }
+    });
+
+    it('makes only the twigs under a full crown wait until they show, and fades every other out to nothing', () => {
+      const { mesh } = programs();
+      expect(mesh).toContain('if ((oylBelow ? oylSeen : oylTwig) < 0.1');
+      const of = handOverOf(mesh);
+      for (const fade of FADES) {
+        expect(of(0, fade, true).oylBelow, 'under a full crown').toBe(true);
+        expect(of(fade, 1).oylBelow, 'the nearer level').toBe(false);
+        expect(of(0, fade).oylBelow, 'near the camera').toBe(false);
+      }
+      expect(of(0, 1).oylBelow, 'one level alone').toBe(false);
+    });
+
+    it('keeps the trunk under a full one whole at every pixel, and lets the nearer one go before its level does', () => {
+      const wood = handOverOf(programs().mesh);
+      for (const fade of FADES) {
+        for (let pixel = 0; pixel < 50; pixel += 1) {
+          expect(wood(0, fade, true, pixel)).toMatchObject({
+            oylWoodShare: 1,
+            oylWoodOther: false,
+          });
+          expect(wood(fade, 1, false, pixel)).toMatchObject({
+            oylWoodOther: false,
+            oylBelow: false,
+          });
+        }
+        // The full one over it, and a middle level handing over to its picture.
+        expect(wood(fade, 1).oylWoodShare).toBeCloseTo(Math.min(1, 4 * (1 - fade)), 5);
+      }
+    });
+  });
+
+  it('writes one share of leaves down into the mesh’s program and its distant picture’s', () => {
+    const { oak } = aWinterWood();
+    const program = compiled(oak.parts[0]?.material);
+    const picture = impostorOf(oak);
+    const view = threeGameRenderer.create(document.createElement('canvas'), qualitySettings(0));
+    try {
+      const share = (): unknown => program.uniforms['oylBare']?.value;
+      view.setSeason(seasonFor(NORTH, { year: 2026, month: 7, day: 1 }));
+      expect(share()).toBe(0);
+      view.setSeason(seasonFor(NORTH, { year: 2026, month: 11, day: 24 }));
+      expect(share()).toBeGreaterThan(0.1);
+      expect(share()).toBeLessThan(0.9);
+      expect(picture.uniforms['oylBare']?.value).toBe(share());
+      view.setSeason(seasonFor(NORTH, { year: 2027, month: 1, day: 15 }));
+      expect(share()).toBe(1);
+      view.setSeason(seasonFor(SOUTH, { year: 2027, month: 1, day: 15 }));
+      expect(share()).toBe(0);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it('blends the broadleaves after everything opaque, the furthest level first, and puts it all back in leaf', () => {
+    const { belt, levels } = aWinterWood();
+    const state = (kind: 'tree-broadleaf' | 'tree-conifer') =>
+      Object.entries(levels(kind)).map(([level, meshes]) => ({
+        level,
+        meshes: meshes.map(({ renderOrder, material: { transparent, depthWrite } }) => ({
+          renderOrder,
+          transparent,
+          depthWrite,
+        })),
+      }));
+    const before = { broadleaf: state('tree-broadleaf'), conifer: state('tree-conifer') };
+    belt.setBare(1);
+    const oak = levels('tree-broadleaf');
+    for (const mesh of [...oak.full, ...oak.middle, ...oak.impostor]) {
+      expect(mesh.material.transparent).toBe(true);
+      // One draw call each still: three draws a two-sided blended mesh twice unless told.
+      expect(mesh.material.forceSinglePass).toBe(true);
+    }
+    const [full, middle, impostor] = [oak.full, oak.middle, oak.impostor].map(
+      (meshes) => meshes[0]?.renderOrder ?? NaN,
+    ) as [number, number, number];
+    expect(impostor).toBeLessThan(middle);
+    expect(middle).toBeLessThan(full);
+    // A mesh has solid wood to be hidden by; the picture hides nothing.
+    expect(oak.full[0]?.material.depthWrite).toBe(true);
+    expect(oak.impostor[0]?.material.depthWrite).toBe(false);
+    // While leaves are up, so does the picture.
+    belt.setBare(0.5);
+    expect(oak.impostor[0]?.material.depthWrite).toBe(true);
+    expect(state('tree-conifer')).toEqual(before.conifer);
+    belt.setBare(0);
+    expect(state('tree-broadleaf')).toEqual(before.broadleaf);
+    // Non-vacuity: in leaf the order is the other way about.
+    expect(FOLIAGE_RENDER_ORDER.near).toBeLessThan(FOLIAGE_RENDER_ORDER.impostor);
+  });
+
+  it('draws the same trees at the same levels, the furthest first, with each its own hand-over', () => {
+    const { belt, levels } = aWinterWood();
+    const items = line('tree-broadleaf', 12);
+    /** The trees of a level as they are drawn: how far off, and what of the hand-over is theirs. */
+    const placed = (meshes: readonly Drawn[]): (readonly number[])[] => {
+      const [mesh] = meshes;
+      return Array.from({ length: mesh?.count ?? 0 }, (_, at) => [
+        mesh?.instanceMatrix.array[at * 16 + 14] ?? NaN,
+        mesh?.instanceColor?.array[at * 3] ?? NaN,
+        mesh?.instanceColor?.array[at * 3 + 1] ?? NaN,
+      ]);
+    };
+    belt.update(items, pose);
+    const leafy = levels('tree-broadleaf');
+    const summer = [leafy.middle, leafy.impostor].map(placed);
+    belt.setBare(1);
+    belt.update(items, pose);
+    const bare = levels('tree-broadleaf');
+    const winter = [bare.middle, bare.impostor].map(placed);
+    expect(summer[0]?.length).toBeGreaterThan(2);
+    expect(summer[1]?.length).toBeGreaterThan(2);
+    for (const at of [0, 1]) {
+      const [was, is] = [summer[at] ?? [], winter[at] ?? []];
+      expect(is.map(([z]) => z)).toEqual(was.map(([z]) => z).toReversed());
+      const distances = is.map(([z]) => z ?? NaN);
+      expect(distances).toEqual([...distances].sort((a, b) => b - a));
+    }
+    // The impostors' halves of a hand-over went with their trees.
+    expect(winter[1]).toEqual(summer[1]?.toReversed());
+    // A conifer's order is untouched.
+    const firs = line('tree-conifer', 12);
+    belt.setBare(0);
+    belt.update(firs, pose);
+    const before = placed(levels('tree-conifer').impostor);
+    belt.setBare(1);
+    belt.update(firs, pose);
+    expect(placed(levels('tree-conifer').impostor)).toEqual(before);
+  });
+
+  it('draws a bare crown from fewer of its cards at both mesh levels, and all of them again in leaf', () => {
+    const { oak, fir, belt } = aWinterWood();
+    // The committed trees are indexed; the rock these stand in for is not.
+    for (const { parts, middle } of [oak, fir]) {
+      for (const { geometry } of [...parts, ...(middle?.parts ?? [])]) {
+        geometry.setIndex(
+          Array.from({ length: geometry.getAttribute('position').count }, (_, at) => at),
+        );
+      }
+    }
+    /** The triangles drawn of each part, bark and leaves, as three is asked for them. */
+    const asked = ({ parts, middle }: RealisticShape): readonly number[] =>
+      [...parts, ...(middle?.parts ?? [])].map(({ geometry }) => {
+        const count = geometry.getIndex()?.count ?? NaN;
+        return Math.min(count, geometry.drawRange.count) / count;
+      });
+    expect(asked(oak)).toEqual([1, 1, 1, 1]);
+    belt.setBare(1);
+    const bare = asked(oak);
+    expect([bare[0], bare[2]]).toEqual([1, 1]);
+    for (const leaves of [bare[1], bare[3]]) expect(leaves).toBeCloseTo(TWIG_CARDS, 1);
+    expect(asked(fir)).toEqual([1, 1, 1, 1]);
+    belt.setBare(0);
+    expect(asked(oak)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('draws the species whose nearest tree is further first, inside its level', () => {
+    const [oak, plane] = [aTree('generated_oak_a', atlas), aTree('generated_plane_a', atlas)];
+    const belt = new RealisticVegetationBelt(new Map([['tree-broadleaf', [oak, plane]]] as const));
+    /** Each species' distant pictures: how near its nearest is, and when it is drawn. */
+    const pictures = (nearest: number) => {
+      // Ten of each, one species three metres nearer than the other all the way.
+      const items = Array.from({ length: 20 }, (_, at) => ({
+        ...(line('tree-broadleaf', 1)[0] as ScatterItem),
+        variant: at % 2,
+        z: 14 + Math.floor(at / 2) * 6 + (at % 2 === nearest ? 0 : 3),
+      }));
+      belt.setBare(1);
+      belt.update(items, pose);
+      return drawn(belt.levelsOf('tree-broadleaf').impostor).map(
+        ({ count, instanceMatrix: { array }, renderOrder }) => ({
+          nearest: Math.min(...Array.from({ length: count }, (_, at) => array[at * 16 + 14] ?? 0)),
+          renderOrder,
+        }),
+      );
+    };
+    const firstDrawn = [0, 1].map((nearest) => {
+      const found = pictures(nearest);
+      for (const { renderOrder } of found) {
+        // Behind every tree of a nearer level still.
+        expect(renderOrder).toBeGreaterThanOrEqual(-FOLIAGE_RENDER_ORDER.impostor);
+        expect(renderOrder).toBeLessThan(-FOLIAGE_RENDER_ORDER.middle);
+      }
+      const [first, last] = found.toSorted((a, b) => a.renderOrder - b.renderOrder);
+      expect(first?.nearest).toBeGreaterThan(last?.nearest ?? Infinity);
+      return found.findIndex((each) => each === first);
+    });
+    // Whichever species it is: the two lines drew them in opposite orders.
+    expect(new Set(firstDrawn).size).toBe(2);
+  });
+
+  it('casts a thinner shade from a bare crown, and a fir’s and a laurel’s as ever', () => {
+    const { belt } = aWinterWood();
+    const items = [...line('tree-broadleaf', 1), ...line('tree-conifer', 1)];
+    const casters = blobCasters(8);
+    const strengths = (): number[] => {
+      belt.castShade(items, pose, casters);
+      return casters.casters.slice(0, casters.count).map(({ strength }) => strength);
+    };
+    expect(strengths()).toEqual([1, 1]);
+    belt.setBare(1);
+    const [oak, fir] = strengths();
+    expect(oak).toBeCloseTo(BARE_SHADE);
+    expect(fir).toBe(1);
+    // And the blob at its foot.
+    belt.update(items, pose);
+    const blobs = belt.grounded.casters.slice(0, belt.grounded.count);
+    expect(blobs.some(({ strength }) => strength > 0 && strength <= BARE_SHADE + 1e-9)).toBe(true);
+    belt.setBare(0);
+    expect(strengths()).toEqual([1, 1]);
   });
 });
 

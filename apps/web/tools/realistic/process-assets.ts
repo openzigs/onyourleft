@@ -102,6 +102,7 @@ import { encodePng } from '../icons/generate-icons';
 import { committedWordmark, encodeRgbaPng, rgbaDigest } from '../brand/game-wordmark';
 
 import { drawBicycleMap, pixelDigest } from './draw-bicycle-maps';
+import { bareTreesDigest, drawBareTrees } from './draw-bare-trees';
 import { drawSignAtlas, signAtlasDigest } from './draw-sign-atlas';
 import { drawGrownMap, grownMapDigest } from './draw-grown-maps';
 import { encodeKtx2, pinnedImageEncoder, requirePinnedKtx, withKtx2Images } from './encode-ktx2';
@@ -256,6 +257,20 @@ function make(
     encodeKtx2(recipe.ktx2, picture, join(into, output.file));
     return { pixels: signAtlasDigest(atlas) };
   }
+  if (recipe.how === 'bare-trees') {
+    // #4860: the bare broadleaves, the drawn maps' shape, from the generated trees.
+    if (generator === undefined) throw new Error(`${output.file} needs the pinned generator`);
+    const { digest, ...atlas } = drawBareTrees(generator);
+    if (digest !== bareTreesDigest()) {
+      throw new Error(
+        `${output.file}: drawn ${digest}, not BARE_ROW_DIGESTS' ${bareTreesDigest()}`,
+      );
+    }
+    const picture = join(stage, `${output.file}.png`);
+    writeFileSync(picture, encodeRgbaPng(atlas));
+    encodeKtx2(recipe.ktx2, picture, join(into, output.file));
+    return { pixels: digest };
+  }
   if (recipe.how === 'grown') {
     // #3322: a map the grown species wear, the drawn maps' shape, in RGBA.
     const drawn = drawGrownMap(recipe.subject, recipe.map);
@@ -387,8 +402,10 @@ async function main(): Promise<void> {
   }
   requirePinnedKtx();
   // #1283: the pinned generator, loaded only for a run that makes a generated
-  // tree, and refused at any other version before anything is made.
-  const generator = outputs.some((output) => output.recipe.how === 'generated')
+  // tree or draws one (#4860), and refused at any other version before anything is made.
+  const generator = outputs.some(
+    (output) => output.recipe.how === 'generated' || output.recipe.how === 'bare-trees',
+  )
     ? await loadEzTree()
     : undefined;
   const scratch = mkdtempSync(join(tmpdir(), 'oyl-realistic-'));

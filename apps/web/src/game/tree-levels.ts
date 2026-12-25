@@ -206,15 +206,24 @@ export function highBound(level: TreeLevel, fade: number): number {
  * - The whole of `[0, 1)` is written `[0, 0)`, which the shader reads as "no
  *   dither" — so a mesh drawn with no keep at all (three's default attribute
  *   value is nought) keeps every fragment rather than none.
+ * - `under`, the middle level of a bare tree that is handing over to its full
+ *   mesh (#4860): `to` is written 1 more, which its shader takes off again and
+ *   reads as "all of its wood" (`three-renderer.ts` §`BARE_DITHER`).
  *
  * Into the attribute's own array rather than a tuple, so a frame allocates
  * nothing.
  */
-export function writeInterval(into: Float32Array, index: number, from: number, to: number): void {
+export function writeInterval(
+  into: Float32Array,
+  index: number,
+  from: number,
+  to: number,
+  under = false,
+): void {
   const at = index * 3;
   const whole = from <= 0 && to >= 1;
   into[at] = whole ? 0 : from <= 0 ? -1 : from;
-  into[at + 1] = whole ? 0 : to >= 1 ? 2 : to;
+  into[at + 1] = whole ? 0 : to >= 1 ? 2 : under ? to + 1 : to;
   into[at + 2] = 0;
 }
 
