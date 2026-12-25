@@ -13686,6 +13686,8 @@ const NO_AIR: AirMeasurement = {
   fogFactor: 0,
   fogFactorWithoutValley: 0,
   valleyFactor: 0,
+  density: 0,
+  farAirEase: 0,
   valleyOff: [0, 0, 0],
   valleyPredicted: [0, 0, 0],
   skyToward: 0,
@@ -14014,6 +14016,9 @@ export interface AirMeasurement {
   readonly fogFactorWithoutValley: number;
   /** The valley haze's factor on the fog's density at the probe. */
   readonly valleyFactor: number;
+  /** The frame's fog density, and what the land's air was eased by under it (#4643). */
+  readonly density: number;
+  readonly farAirEase: number;
   /** The probe with the valley haze off (flattened table), and what the haze should make of it. */
   readonly valleyOff: OutputRgb;
   readonly valleyPredicted: OutputRgb;
@@ -14243,6 +14248,8 @@ function airProbe(
     fogFactor,
     fogFactorWithoutValley,
     valleyFactor,
+    density: air.density,
+    farAirEase: air.farAirEase,
     valleyOff: valleyOff.rgb,
     valleyPredicted,
     skyToward,

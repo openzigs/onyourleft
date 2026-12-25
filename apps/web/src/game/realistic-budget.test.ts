@@ -96,6 +96,7 @@ import {
   REALISTIC_PARK_FIELD_TRIANGLES,
   REALISTIC_FIELD_LIFE_DRAW_CALLS,
   REALISTIC_FIELD_LIFE_TRIANGLES,
+  REALISTIC_FAR_HILLS_BYTES,
   REALISTIC_GROUND_COVER_BYTES,
   REALISTIC_GROUND_COVER_DRAW_CALLS,
   REALISTIC_GROUND_COVER_TRIANGLES,
@@ -1137,6 +1138,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_BUILDING_MODEL_TRIANGLES: 'a model’s ceiling, inside the structures’ term',
       REALISTIC_KIT_WRAP_TRIANGLES: 'a wrap’s ceiling, inside the structures’ term',
       MAPPED_BUILDING_TRIANGLES: 'the structures’ term itself, in the base',
+      REALISTIC_SKYLINE_TRIANGLES:
+        'the town in the distance, given only what the structures’ term has left (#4643)',
       MAPPED_KIT_TRIANGLES: 'the wraps’ share, inside the structures’ term',
       REALISTIC_GANTRY_TRIANGLES: 'the gantries’ ceiling: the base reads them as built',
       REALISTIC_WINTER_LIGHTS_TRIANGLES: 'a share of the decorations’ term',
@@ -1617,6 +1620,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       PERSON_ANIMATION_MAX_BYTES +
       // #4642: the ground cover's picture, painted at load at its own ceiling.
       REALISTIC_GROUND_COVER_BYTES +
+      REALISTIC_FAR_HILLS_BYTES +
       banners
     );
   };
@@ -1735,6 +1739,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_SHADE_WINDOW_BYTES +
       // #4642: and the ground cover's picture, painted at load, at its own ceiling.
       REALISTIC_GROUND_COVER_BYTES +
+      REALISTIC_FAR_HILLS_BYTES +
       // #4688: and the road's and the ground's noise, 256 KiB, made on first use.
       SURFACE_NOISE_BYTES +
       // #4641: and a built-in route's stored light, beside the window it stands in for.

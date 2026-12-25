@@ -108,6 +108,13 @@ export interface MappedBuildings {
    * most {@link MAPPED_BUILDING_MAX}, anywhere. @see mappedBuildingCap
    */
   readonly cityFarMax?: number;
+  /**
+   * #4643: on a free ride, which plans its buildings as it goes, how far round
+   * the rider every one is planned until the next plan, in metres
+   * (`open-world/tile-buildings.ts` §`buildingsAlwaysPlanned`). Absent on a
+   * route, whose every building is planned before it is ridden.
+   */
+  readonly plannedReach?: number;
 }
 
 /**

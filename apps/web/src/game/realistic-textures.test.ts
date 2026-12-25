@@ -130,10 +130,12 @@ import {
   MAPPED_BUILDING_MAX,
   REALISTIC_GROUND_COVER_BYTES,
   REALISTIC_REMOTE_RIDERS,
+  MAPPED_BUILDING_TRIANGLES,
   REALISTIC_STRUCTURE_ITEMS,
   REALISTIC_TEXTURE_PIXELS,
   REALISTIC_TREE_LEVELS,
 } from './realistic-budget';
+import { skylineFixture } from './testing/urban-fixtures';
 import { treeSlots } from './tree-levels';
 import { RIDER_SKIN_TONES } from './rider-body';
 import {
@@ -5881,6 +5883,110 @@ describe('the downtown kit, loaded by the product’s own loader — #3334', () 
     } finally {
       for (const each of whileServed.reverse()) each();
     }
+  });
+
+  /** A ride through #4643's city as the drawing a view builds draws it, a frame at each of `alongs`. */
+  function riddenThroughTheCity(
+    alongs: readonly number[],
+    rung: (typeof REALISTIC_LADDER)[number],
+    each: (
+      drawing: NonNullable<ReturnType<typeof renderer.realisticDrawingOfLoadedWorld>>,
+      along: number,
+    ) => void,
+    billboards = 0,
+  ): void {
+    const drawing = renderer.realisticDrawingOfLoadedWorld();
+    if (drawing === undefined) throw new Error('no realistic world is loaded');
+    try {
+      drawing.setRung(rung);
+      drawing.setBudget(rung.scatterItems + rung.structureItems, rung.structureItems);
+      const city = skylineFixture();
+      const land = landClassMask(city.corridor);
+      const mappedBuildings = mappedBuildingsOf(
+        footprintPlans(city.corridor, land, city.profile, city.origin).plans,
+      );
+      const start = atStartLine(city.profile);
+      for (const along of alongs) {
+        const frame = sceneFrame({
+          profile: city.profile,
+          origin: city.origin,
+          state: { ...start, ride: { ...start.ride, distance: metres(along) } },
+          worldCorridor: city.corridor,
+          landClass: land,
+          mappedBuildings,
+          structureItems: rung.structureItems,
+        });
+        drawing.updateMapped(
+          frame.mappedBuildings,
+          frame.scatter,
+          billboards,
+          undefined,
+          frame.camera,
+        );
+        drawing.updateScenery(frame.scatter, frame.camera);
+        each(drawing, along);
+      }
+    } finally {
+      drawing.dispose();
+    }
+  }
+
+  it('draws the town in the distance in what the frame leaves of the structures’ own term, and takes nothing from it — #4643', () => {
+    const [top] = REALISTIC_LADDER;
+    if (top === undefined) throw new Error('no realistic rung');
+    const alongs = Array.from({ length: 90 }, (_, at) => 300 + at * 20);
+    const without: number[] = [];
+    riddenThroughTheCity(
+      alongs,
+      { ...top, scenery: { ...top.scenery, skyline: false } },
+      ({ skyline, structures }) => {
+        expect(skyline?.triangles).toBe(0);
+        without.push(structures.triangles);
+      },
+    );
+    let most = 0;
+    let fenced = 0;
+    let frame = 0;
+    riddenThroughTheCity(alongs, top, ({ skyline, mapped, villageHouses, structures }, along) => {
+      const distant = skyline?.triangles ?? 0;
+      most = Math.max(most, distant);
+      expect(distant, String(along)).toBeGreaterThan(0);
+      // Every wall, fence and hedge there was without it.
+      expect(structures.triangles, String(along)).toBe(without[frame]);
+      fenced = Math.max(fenced, structures.drawnItems);
+      frame += 1;
+      // The buildings near to, the walls and fences, and the town far off, in
+      // the one term the frame's ceiling has for them (#3494).
+      expect(
+        (mapped?.stats.triangles ?? 0) +
+          villageHouses.stats.triangles +
+          structures.triangles +
+          distant,
+        String(along),
+      ).toBeLessThanOrEqual(MAPPED_BUILDING_TRIANGLES);
+    });
+    expect(most).toBeGreaterThan(2_000);
+    // And where the frame leaves it less, less of the town: seventeen
+    // billboards are priced into the term before it.
+    const billboards = 17;
+    riddenThroughTheCity(
+      [300, 600, 900],
+      top,
+      ({ skyline, mapped, structures }, along) => {
+        const distant = skyline?.triangles ?? 0;
+        expect(distant, String(along)).toBeGreaterThan(0);
+        expect(
+          (mapped?.stats.triangles ?? 0) + structures.triangles + distant,
+          String(along),
+        ).toBeLessThanOrEqual(
+          (MAPPED_BUILDING_TRIANGLES * (REALISTIC_STRUCTURE_ITEMS - billboards)) /
+            REALISTIC_STRUCTURE_ITEMS,
+        );
+      },
+      billboards,
+    );
+    // Not vacuous: a road between fields, with nearly all the structures a frame may have.
+    expect(fenced).toBeGreaterThan(30);
   });
 
   it('draws a town’s wrapped footprints from the committed GLB and atlas, in the drawing a view builds', () => {

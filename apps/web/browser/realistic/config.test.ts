@@ -164,6 +164,9 @@ describe('the realistic page’s configuration — ADR 0026 D-12', () => {
     // #1636: a city centre, for its shop fronts and its tower.
     expect(parseConfig('?town=city').town).toBe('city');
     expect(configQuery(parseConfig('?town=city&at=1430'))).toBe('?at=1430&town=city');
+    // #4643: open country with a city a long way off.
+    expect(parseConfig('?town=skyline').town).toBe('skyline');
+    expect(configQuery(parseConfig('?town=skyline&at=300'))).toBe('?at=300&town=skyline');
     // #1782: the street of houses, whose before is its archetypes off.
     expect(parseConfig('?town=houses').town).toBe('houses');
     expect(configQuery(parseConfig('?town=houses&levers=-house-archetypes'))).toBe(
@@ -1279,7 +1282,10 @@ describe('the page’s pixels: an edge smoothing and a render-scale ceiling — 
     );
     // The view is made with it and every later rung is set through it.
     expect(harness).toContain('threeGameRenderer.create(canvas, drawnRung(state))');
-    expect(harness.match(/view\.setQuality\(drawnRung\(/g)).toHaveLength(2);
-    expect(harness.match(/view\.setQuality\(/g)).toHaveLength(2);
+    // #4643's pair is set from it too, less the town in the distance, and set back.
+    expect(harness).toContain('const rung = drawnRung(state);');
+    expect(harness.match(/view\.setQuality\(drawnRung\(/g)).toHaveLength(3);
+    expect(harness.match(/view\.setQuality\(\{ \.\.\.rung, /g)).toHaveLength(1);
+    expect(harness.match(/view\.setQuality\(/g)).toHaveLength(4);
   });
 });
