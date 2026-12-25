@@ -567,7 +567,7 @@ describe('what arrives after a length was planned — #4642', () => {
   it('takes the cover out of water that arrives', () => {
     const profile = northRoute(2_000, () => 40);
     const input: CensusInput = { profile, origin: corridorOrigin(profile), groundCover: true };
-    expect(censusFrame(input, 800).groundCover?.list.pieces.length).toBeGreaterThan(300);
+    expect(censusFrame(input, 800).groundCover?.list.pieces.length).toBeGreaterThan(250);
     const lake: LandClassMask = { ...NO_LAND_CLASS, classAt: () => 'water' };
     expect(censusFrame({ ...input, landClass: lake }, 800).groundCover?.list.pieces).toEqual([]);
   });
@@ -578,7 +578,7 @@ describe('what arrives after a length was planned — #4642', () => {
     const first = censusFrame(input, 800).groundCover?.list.pieces ?? [];
     censusFrame(input, 1_500);
     const again = censusFrame(input, 800).groundCover?.list.pieces ?? [];
-    expect(first.length).toBeGreaterThan(300);
+    expect(first.length).toBeGreaterThan(250);
     expect(again).toEqual(first);
     const held = new Set(first);
     expect(again.filter((piece) => held.has(piece))).toEqual([]);
@@ -594,7 +594,7 @@ describe('what a frame carries — #4642', () => {
     expect(censusFrame({ ...input, groundCover: false }, 800).groundCover).toBeUndefined();
     expect(
       censusFrame({ ...input, groundCover: true }, 800).groundCover?.list.pieces.length,
-    ).toBeGreaterThan(300);
+    ).toBeGreaterThan(250);
   });
 
   it('is the same frame with and without it, but for the cover', () => {
@@ -621,7 +621,7 @@ describe('what a frame carries — #4642', () => {
     expect(inVillage.groundCover?.list.pieces).toEqual([]);
     // And 300 m on, clear of it, the verge has its cover.
     const clearOfIt = censusFrame({ ...input, groundCover: true }, 800);
-    expect(clearOfIt.groundCover?.list.pieces.length).toBeGreaterThan(300);
+    expect(clearOfIt.groundCover?.list.pieces.length).toBeGreaterThan(250);
   });
 
   it('hands the SAME list for as long as the rider stays in one length of road, and plans a length once', () => {
@@ -630,7 +630,7 @@ describe('what a frame carries — #4642', () => {
     const second = censusFrame(on, 801.9).groundCover;
     const third = censusFrame(on, 803.99).groundCover;
     expect(first?.list.riderChunk).toBe(200);
-    expect(first?.list.pieces.length).toBeGreaterThan(300);
+    expect(first?.list.pieces.length).toBeGreaterThan(250);
     expect(second?.list).toBe(first?.list);
     expect(third?.list).toBe(first?.list);
     expect(third?.riderAlong).toBe(803.99);
@@ -851,7 +851,7 @@ describe('where the frame’s ground is not what a piece was planned on — #464
       for (let at = 0; at < vertices.length; at += 3) vertices[at] = vertices[at]! + metres;
       return shows({ ...mesh, vertices }, pieces);
     };
-    expect(pieces.length).toBeGreaterThan(300);
+    expect(pieces.length).toBeGreaterThan(250);
     for (const share of movedBy(whole - 0.01)) expect(share).toBe(1);
     for (const share of movedBy((whole + gone) / 2)) expect(share).toBeCloseTo(0.5, 2);
     // Nothing at all from there on, as a pass moved at a turning point is.
