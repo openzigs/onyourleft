@@ -540,7 +540,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         browser gate holds to that twin. Since #4644 as soft
                         and as dark as the trees' shade beside it, and lost
                         inside that shade, with a contact under the tyres
-                        whatever the light. ⚠️ **The ghost casts no MAP shadow
+                        whatever the light. Since #4877 there are two
+                        pictures: at dusk under an open sky the second is
+                        cast, whose edge is firm (`DUSK_RIM`), because the
+                        day's softness under a sun that low takes most of the
+                        shadow the owner approved. ⚠️ **The ghost casts no MAP shadow
                         either**, and did until #547: it shares the rider's
                         meshes, so `three-renderer.ts` §`RiderBelt` hands the
                         pass the casters only, by this file's table. The ride's
