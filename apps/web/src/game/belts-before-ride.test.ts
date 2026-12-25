@@ -28,6 +28,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { metres } from '@onyourleft/domain';
 
 import { programCountingCanvas } from './blind-webgl-testing';
+import { farAirEase } from './far-air';
 import { retainedFrame } from './frame-testing';
 import { REALISTIC_LADDER } from './quality';
 import { REALISTIC_DELIVERY_CAR, REALISTIC_RIDER, realisticUrl } from './realistic-assets';
@@ -36,6 +37,7 @@ import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
 import {
+  airOf,
   compressedRealisticLoaders,
   drawnWorldOf,
   loadRealisticWorld,
@@ -223,6 +225,37 @@ describe('a view holds the first-piece belts before the ride — #4779', () => {
       expect(parkDressingMeshOf(view)).toMatchObject({ visible: true, count: 1 });
       expect(signalPostMeshOf(view)).toMatchObject({ visible: true, count: 1 });
       expect(programs() - before).toBe(0);
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+describe('a view writes the far air’s ease on every frame — #4643', () => {
+  it('as the frame’s own fog has it, thin or thick', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10);
+    const state = atStartLine(route);
+    const frame = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state }),
+    );
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    try {
+      const eased = [1, 3, 1].map((times) => {
+        view.render({
+          ...frame,
+          world: { ...frame.world, fogDensity: frame.world.fogDensity * times },
+        });
+        const air = airOf(view);
+        if (air === undefined) throw new Error('no air');
+        expect(air.farAirEase).toBe(farAirEase(air.density));
+        return air.farAirEase;
+      });
+      // Not vacuous: the thicker fog's is another number, and the first comes back.
+      expect(eased[1]).toBeLessThan(eased[0] as number);
+      expect(eased[2]).toBe(eased[0]);
     } finally {
       view.destroy();
     }

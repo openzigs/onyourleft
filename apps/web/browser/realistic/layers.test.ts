@@ -24,6 +24,7 @@ import {
   ScatterBelt,
   loadSceneryModels,
   SkyBackdrop,
+  SkylineBelt,
   SkyDome,
   TerrainBelt,
   WaterBelt,
@@ -299,6 +300,27 @@ describe('the realistic page’s layer switch — #616', () => {
     expect(road.visible).toBe(true);
     expect((mapped.mesh as unknown as SceneNode).visible).toBe(false);
     mapped.dispose();
+  });
+
+  it('finds the road beside the hills’ warm-up mesh, and gives the town in the distance to the structures — #4643', () => {
+    const layers = install(['structures']);
+    const { scene, road } = viewLikeScene();
+    const before = layers.census();
+    const ring = new HorizonRing();
+    ring.addTo(scene as never);
+    ring.readyLand();
+    const skyline = new SkylineBelt();
+    skyline.addTo(scene as never);
+    (skyline.mesh as unknown as SceneNode).visible = true;
+    const census = layers.census();
+    expect(census.unplaced).toEqual([]);
+    // The second ring, and nothing of its warm-up mesh.
+    expect(census.objects.surfaces).toBe(before.objects.surfaces + 1);
+    expect(census.objects.structures).toBe(before.objects.structures + 1);
+    frame(scene);
+    expect(road.visible).toBe(true);
+    expect((skyline.mesh as unknown as SceneNode).visible).toBe(false);
+    skyline.dispose();
   });
 
   it('switches the structures off in both worlds, and leaves the posts beside the road', () => {

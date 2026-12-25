@@ -70,6 +70,24 @@ export const OPEN_WORLD_BUILDINGS_REPLAN_METRES = 150;
 /** The most footprints the page's fallback plans at once: **120**, the nearest. */
 export const REDUCED_BUILDINGS_MOST = 120;
 
+/** How far from the rider footprints are planned at `detail`. */
+function buildingsReach(detail: TilePlanDetail): number {
+  return detail === 'full' ? OPEN_WORLD_BUILDINGS_REACH_METRES : MAPPED_BUILDING_REACH_METRES;
+}
+
+/**
+ * How far round the rider every footprint is planned, however long ago the last
+ * plan was made — #4643: the reach, less what is ridden before the next.
+ *
+ * On the page's fallback, **0**: only the {@link REDUCED_BUILDINGS_MOST}
+ * nearest are planned, and how far those go is another distance in every
+ * street and with every plan. In a town they can end within what is ridden
+ * before the next.
+ */
+export function buildingsAlwaysPlanned(detail: TilePlanDetail): number {
+  return detail === 'full' ? buildingsReach(detail) - OPEN_WORLD_BUILDINGS_REPLAN_METRES : 0;
+}
+
 /** What a tile owns, as the worker keeps it once the tile is planned. */
 export interface OwnedFootprints {
   readonly block: string;
@@ -112,8 +130,7 @@ export function planBuildingsNear(
    */
   levels?: StreetLevels,
 ): readonly FootprintPlan[] {
-  const reach =
-    detail === 'full' ? OPEN_WORLD_BUILDINGS_REACH_METRES : MAPPED_BUILDING_REACH_METRES;
+  const reach = buildingsReach(detail);
   const near: { readonly building: BuildingFeature; readonly apart: number }[] = [];
   const used = new Set<string>();
   for (const tile of owned) {

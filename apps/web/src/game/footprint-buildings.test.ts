@@ -471,6 +471,9 @@ describe('the height rules — P-10', () => {
       ),
     );
     expect(part.base).toBeCloseTo(ground + 6, 3);
+    // #4643: and says how high the ground under it is, for its height over that.
+    expect(part.ground).toBeCloseTo(ground, 3);
+    expect(planned('low').ground).toBe(planned('low').base);
     expect(part.triangles.plinth).toHaveLength(0);
     expect(Math.min(...verticesOf(part, 'wall').map(([, y]) => y as number))).toBeCloseTo(
       part.base,

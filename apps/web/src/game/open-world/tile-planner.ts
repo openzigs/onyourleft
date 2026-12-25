@@ -51,6 +51,7 @@ import { mappedBuildingsOf, type MappedBuildings } from '../mapped-buildings';
 import { StreetLevels } from '../street-levels';
 import { openWorldStreetCorridor } from './street-corridor';
 import {
+  buildingsAlwaysPlanned,
   footprintPlanBuffers,
   planBuildingsNear,
   type BuildingsRequest,
@@ -366,7 +367,10 @@ export function createTilePlanner(options: TilePlannerOptions): TilePlanner {
     if (reply !== null && reply !== undefined && reply.id === buildingsInFlight) {
       buildingsInFlight = undefined;
       if (reply.kind === 'buildings') {
-        buildings = mappedBuildingsOf(reply.plans);
+        buildings = {
+          ...mappedBuildingsOf(reply.plans),
+          plannedReach: buildingsAlwaysPlanned(detail),
+        };
         version += 1;
       }
       // A failed one leaves the tiles' planner alone: the buildings last
