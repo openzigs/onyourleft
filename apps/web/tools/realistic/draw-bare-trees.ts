@@ -51,7 +51,7 @@ import {
 
 /** What was done to make it, for `ASSETS.toml`. */
 export const BARE_TREES_WORDS =
-  'the broadleaves’ distant picture with their leaves down: an oak, a hornbeam, a maple, a birch and a plane, a row each, seen from four sides in 256 px cells; the wood is the committed generated tree’s own and half of its leaf cards are drawn, each as a spray of twigs laid out from a seeded hash (src/game/bare-trees.ts), every texel the coverage of nine samples and its colour the flat one stated there for that species’ twigs and bark; no photograph, scan or other product’s picture was used';
+  'the broadleaves’ distant picture with their leaves down: an oak, a hornbeam, a maple, a birch and a plane, a row each, seen from four sides in 256 px cells; the wood is the committed generated tree’s own and about a third of its leaf cards are drawn, each as a spray of twigs laid out from a seeded hash (src/game/bare-trees.ts), every texel the coverage of nine samples and its colour the flat one stated there for that species’ twigs and bark; no photograph, scan or other product’s picture was used';
 
 /**
  * The digest of each species' row of pixels (`game-wordmark.ts`
@@ -59,11 +59,11 @@ export const BARE_TREES_WORDS =
  * its test, paste what it drew, and make the file again.
  */
 export const BARE_ROW_DIGESTS: Readonly<Record<BareSpecies, string>> = {
-  oak: '9763a75ccd45249153eb20b5f740626854cd9ae1279973d6a307a4dfb4319c9a',
-  hornbeam: 'dbf61be9d7bac95eab60662e34c178c7c238b03ddccdb893d189689e22dc6dae',
-  maple: 'b54def0f3c5ac6d6ac4d1a15f5e6ad9b1ace64f826da0fe736c367ea35b4a6ef',
-  birch: '00725a0d7690a75349577e14fc95c8c85d7c0c94de80acafc5390ed9d894f983',
-  plane: '28751b3a85a561edc23c376c825366cb374ade57fc171db978ca0865f2d4b82b',
+  oak: '08dc0da246af9b089f1f1dff6ac1d1490af0c6b8349de4b56ad152af43cdeccf',
+  hornbeam: '796ee5dc5d8b60e143603b7a9327c2cc2730cd3b2df847ac3dc13e69ea6e9084',
+  maple: 'd9552aef89ad5540e47641a53a707e5372d1b7c2671f49f86d2bb5032af08364',
+  birch: 'b80dc1871b720cd0648973771db19e48145f68701708e5b23032f3875c34de8d',
+  plane: '7b0f3e8bb63d8bfdda5b01571e3242305c2ac24b86925dcdf5e87babf02770ae',
 };
 
 /** What `ASSETS.toml` records as the atlas's input: its rows' digests, in their order. */

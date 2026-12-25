@@ -5837,7 +5837,7 @@ describe('the committed broadleaves with their leaves down, on the loaded world 
     return { renderer, belt, meshes: [...full, ...middle].flatMap((each) => each ?? []), impostor };
   };
 
-  it('draws all of a tree’s wood and half of its cards, and all of it in leaf', async () => {
+  it('draws all of a tree’s wood and a third of its cards, and all of it in leaf', async () => {
     const { belt, meshes } = await levelsOf('tree-broadleaf');
     // Five species of three, at two levels.
     expect(meshes).toHaveLength(30);

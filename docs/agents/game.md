@@ -861,8 +861,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         rider's own mass could get into one
     src/game/bare-trees.ts
                         a broadleaf with its leaves down (#4860): the same tree,
-                        its leaf cards drawn as the twigs they grew on, half of
-                        them once every leaf is down, and its distant picture
+                        its leaf cards drawn as the twigs they grew on, a third
+                        of them once every leaf is down, and its distant picture
                         drawn the same way (`tools/realistic/draw-bare-trees.ts`).
                         ⚠️ Twigs are BLENDED, so while any leaf is down the
                         broadleaves leave `FOLIAGE_RENDER_ORDER` and are drawn

@@ -11,8 +11,8 @@
  * the finest twigs were never modelled. So in winter a card stays where it is
  * and is drawn as the TWIGS its leaves grew on ({@link twigCard}): no triangle,
  * no draw call and no model file more, and a tree is the same tree in January
- * as in June, at its full level and its middle one. Half its cards are enough,
- * and what a ride's winter may cost ({@link TWIG_CARDS}).
+ * as in June, at its full level and its middle one. A third of its cards are
+ * enough, and what a ride's winter may cost ({@link TWIG_CARDS}).
  *
  * The distant picture is that same tree with those same cards, drawn once by
  * `tools/realistic/draw-bare-trees.ts` to {@link BARE_ATLAS}.
@@ -328,10 +328,12 @@ float oylLeafFalls(vec3 place, float piece) {
 
 /**
  * The share of a crown's leaf cards that are drawn as twigs once every leaf is
- * down: **0.5**. A leaf hides the leaves behind it and a twig does not, so a
- * bare crown drawn from every card shades far more of them than a leafy one.
+ * down: **0.35**. A leaf hides the leaves behind it and a twig does not, so a
+ * bare crown drawn from every card shades far more of them than a leafy one. At
+ * 0.35 a park's bare crowns write no more pixels than its leafy ones, at each
+ * of the three places #4860 was measured; at 0.5 one of the three wrote 10 % more.
  */
-export const TWIG_CARDS = 0.5;
+export const TWIG_CARDS = 0.35;
 
 /** How many of a crown's `count` indices are drawn with `bare` of its leaves down: whole triangles. */
 export function crownDrawn(count: number, bare: number): number {
