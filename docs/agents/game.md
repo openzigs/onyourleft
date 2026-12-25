@@ -180,7 +180,7 @@ take its entry off**, and from then it is a gate. `steady-efforts.test.ts` (#349
 180 W and 200 W for 15 minutes of level road and `breaks-away` once: the front had, no bot past them on
 it, never `off-the-front`, and one re-seat for a real break.
 `sample-rides.rolling.test.ts` (#3593) rides the sample rides of 2026-12-01 from rest over 2 % and
-3 % rollers at 22 mph: a steady 180 W and 200 W are never *Ahead* with no break, the front stays
+3 % rollers at 22 mph: a steady 180 W and 200 W are never _Ahead_ with no break, the front stays
 under the target and 5.5 % after the rider's pull, the line loses its speed to a hill as a rider
 does, an attack is still counted, and a drop ride leaves with the rider. A stop on a
 climb and one just short of a crest are ridden by `climb-stop` (#3405) and `crest-stop` (#3406).
@@ -613,6 +613,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         it has ~2.8× the rows, which is why `landform.ts`
                         §`foldReach` reads its fold per pair of rows rather
                         than per row: the rows are no longer evenly spaced.
+                        Since #4789 the row where the two spacings meet shares
+                        the bend between its two quads (§`ribbonNormals`), so
+                        the ground inside a bend no longer opens there for a
+                        few frames (`scenery-blinks.test.ts`).
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is
                         WEST** (`localGroundPosition`): north `+z`, up `+y`,
                         east `−x`, which is what a right-handed renderer needs
@@ -2420,8 +2424,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         through way on the ground, crossing over 4 m inside
                         both ends of the ridden bridge with no vertex of
                         either on the other, off the junctions of
-                        `cross-streets.ts` and `nearby-streets.ts`. ⚠️ Its header lists what the
-                        map cannot tell apart: read it before changing either
+                        `cross-streets.ts` and `nearby-streets.ts`. Since
+                        #4832 a line that ends near the bridge is followed
+                        over the line that carries it straight on
+                        (`carriedOn`: a tag change, a tile's edge) before it
+                        is taken for a T, and a traffic signal on both lines
+                        is a junction. ⚠️ Its header lists what the map cannot
+                        tell apart, and why `cross-streets.ts`
+                        §`routeBridges` reads other distances: read it before
+                        changing either
     src/game/parapet-mouths.ts, wall-gaps.ts
                         where the ridden road's walls are left open (#4821):
                         for each side, the stretches a drawn side road's
@@ -2432,7 +2443,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         cuts all three walls (`waterways.ts` §`deckPieces`,
                         `mapped-spans.ts`, `overpasses.ts`) and what a guard
                         rail ends at (`roadside-safety.ts` §`wallsOutside`)
-                        by the same `WallGaps`. ⚠️ **A new thing that joins
+                        by the same `WallGaps`. A guard rail also stops at a
+                        footway's, a crossing's and a driveway's opening, on a
+                        bridge or off it (`somethingJoinsAt`, #4832). ⚠️ **A new thing that joins
                         the road goes in the list `openAtMouths` is handed**,
                         and a new wall is cut by `waterways.ts`
                         §`wallLengths`, which places a gap on the wall's own
@@ -2943,6 +2956,75 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         page publishes `groundCover: { pieces, triangles }`.
                         ⚠️ A path's edge has the fringe and no soil of its
                         own; kerbs are `streets.ts`'s (#1535, #1565).
+    src/game/far-hills.ts
+                        the hills on the horizon drawn as land (#4643), the
+                        realistic world only and every rung but its last
+                        (`surfaceDetail`). The SAME ring, the same call and
+                        the same triangles (`HorizonRing`): what is new is its
+                        material (`three-renderer.ts` §`FarHills`), which
+                        reads a picture of ridge behind ridge, fields and
+                        woods, 2 048 × 128, PAINTED once with the first
+                        realistic frame (no file, no licence row; the stylised
+                        world never paints it). How much of it is wood, fields
+                        or water in each direction is the MAP's (`hillsLand`,
+                        off the ride's land-class mask, read every 200 m and
+                        blended between, so it never steps); a ride with no
+                        map is a third wood. Its colours are the ground's own
+                        under the frame's light, season and snow
+                        (`hillColours`). Its haze is the ground's own air
+                        (`far-air.ts`, `hillsHaze`): at the foot what the last
+                        of the ground has, more with each ridge, and laid on
+                        after the tone mapping as fog is, so no pale strip
+                        lies between the two in any weather. The picture runs
+                        2° under the eye's level, for a brow the ground ends
+                        at. ⚠️ **Solid at and
+                        under the ring's crest** (#544): only trees over it
+                        are cut out. Both programs stand in the scene from the
+                        first realistic frame (`HorizonRing.readyLand`), so a
+                        rung's step builds none.
+    src/game/far-air.ts
+                        how the fog thickens past 150 m in the realistic world
+                        (#4643): ever more slowly, so what is a kilometre off
+                        is hazed and still there, and by the frame's own fog
+                        density, so rain and dusk leave less of it. ONE law
+                        for the ground, the mapped buildings whole and as
+                        shapes, and the hills' foot (`three-renderer.ts`
+                        §`withFarAir`): ⚠️ a material past 150 m with a law of
+                        its own stands clearer or paler than what it stands
+                        beside. Trees, road and roadside keep the plain fog.
+    src/game/skyline.ts
+                        the town in the distance (#4643): the ride's OWN
+                        mapped buildings past where the belt draws them whole,
+                        as plain hazed walls and roofs at their true place,
+                        size and height, windows melting into the wall as they
+                        shrink. Nothing is invented: no mapped town, no
+                        skyline. To 1 300 m, and a tower to 1 800
+                        (`skylineTallness`). ⚠️ **A free ride has next to
+                        none**: it plans its buildings 450 m ahead
+                        (`MappedBuildings.plannedReach`), so its shapes end at
+                        about 430 m, hardly past the belt's own 400, and on
+                        the page's fallback, which plans the 120 nearest, it
+                        has none. Drawn by
+                        `three-renderer.ts` §`SkylineBelt` in ONE call of at
+                        most 6 000 triangles, and those only out of what the
+                        frame's buildings, fences and houses leave of the
+                        structures' own term (`RealisticDrawing`
+                        §`#updateSkyline`): it takes nothing from them and
+                        moves no ceiling. **Nothing pops**: a shape's cover is
+                        worked out from distance (`skylineCover`, and its GLSL
+                        held to it), a building passes from its shape to the
+                        belt's own between 290 and 380 m, one the belt takes
+                        up or lets go nearer than that is eased over 40 m of
+                        road (`SKYLINE_SWAP_METRES`), and a map taken up
+                        mid-ride (#4408) comes out of the haze as the rider
+                        rides. ⚠️ One step is left: a building the belt lets
+                        go changes from its own form to its shape in that
+                        frame. A city's plans are read 1 500 a frame
+                        (`skylineReady`), and what was drawn stays until
+                        the new set is read. Shed at rung 2
+                        (`SCENERY_STOPS_AT.skyline`). The realistic page's
+                        `town=skyline` is open country with a made-up city a
+                        kilometre off.
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming

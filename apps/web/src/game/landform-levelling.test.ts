@@ -494,7 +494,10 @@ describe('unchanged where nothing is mapped — #1547', () => {
     // five, re-taken by #2096, which tapers a fold back out on purpose: the
     // circuit's three (a fold at the seam between two-metre and grid rows) and
     // the planner's first two. That change moved no line of the levelling, and
-    // every fixture without a fold is still main's digest from 515a2b5c.
+    // every fixture without a fold is still main's digest from 515a2b5c. Four
+    // of those five, all but the planner's first, were taken again by #4789,
+    // which turns the row at that seam with the bend (`terrain.ts`
+    // §`ribbonNormals`) and moves nothing where that row is on a straight.
     expect(everyFixtureDigest(NO_LAND_CLASS)).toStrictEqual(MAIN_DIGESTS);
   });
 
@@ -934,13 +937,13 @@ const MAIN_DIGESTS: readonly string[] = [
   'steady climb 0 8cfac12c',
   'steady climb 650 248e737d',
   'steady climb 1200 1627e29d',
-  'circuit 0 33448aa1',
-  'circuit 650 63159ea7',
-  'circuit 1200 1b5bc7ae',
+  'circuit 0 2c3002af',
+  'circuit 650 665a2bc9',
+  'circuit 1200 9f93644b',
   'hairpin 0 e8d96393',
   'hairpin 650 9a0efc7',
   'hairpin 1200 e55a5825',
   'planner 0 98afcae4',
-  'planner 650 580b6608',
+  'planner 650 d9df1c62',
   'planner 1200 490487f8',
 ];

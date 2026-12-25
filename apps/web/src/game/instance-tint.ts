@@ -62,10 +62,7 @@ export interface TintBound {
 
 /**
  * One instance's shift — each part a signed amount inside its {@link TintBound}.
- *
- * @test-facing the shape `instanceTint` reads a packed tint back as, for
- * `instance-tint.test.ts` and `game-harness.ts` §`tintProbe`; a frame only
- * ever writes the packed float
+ * What `unpackInstanceTint` reads a packed tint back as.
  */
 export type InstanceTint = TintBound;
 
@@ -174,9 +171,8 @@ export function packInstanceTint(tint: InstanceTint): number {
  * What a packed tint says — the shader's `oylTintOf`, in degrees rather than
  * radians. Exactly the arithmetic the shader does: every value involved is an
  * integer below 2²⁴, so a float carries it exactly.
- *
- * @test-facing held by `instance-tint.test.ts`, and read by `instanceTint`;
- * the shader decodes its own copy
+ * Read by `skyline.ts` (#4643), whose colours are worked out here; every other
+ * material's shader decodes its own copy.
  */
 export function unpackInstanceTint(packed: number): InstanceTint {
   const whole = packed + TINT_CODEC_ZERO;
@@ -213,9 +209,8 @@ const LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
  * `oylTinted`, step for step: the hue turned about the grey axis (Rodrigues),
  * the saturation scaled about the luminance, the brightness scaled, and
  * nothing below nought.
- *
- * @test-facing held by `instance-tint.test.ts`, which states what each part of
- * a tint does to a colour; the shader applies its own copy
+ * Applied by `skyline.ts` (#4643); every other material's shader applies its
+ * own copy.
  */
 export function tintedLinear(
   rgb: readonly [number, number, number],

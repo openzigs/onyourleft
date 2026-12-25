@@ -96,7 +96,11 @@ describe('the end of an arm past the ground’s edge — #4740', () => {
     // control, so a scene the ground covers whole is a red test, not a green one.
     let strays = 0;
     let carried = 0;
-    for (let along = TRACK_AT - 100; along <= TRACK_AT - 10; along += 5) {
+    // A frame every metre, on past the bend: the control's vertices are in the
+    // two frames 60 m and 61 m past where it begins. Until #4789 a hole the
+    // drawn ground had inside the bend, far ahead, put some in the frames
+    // before it too, and the sweep stopped there.
+    for (let along = TRACK_AT - 100; along <= TRACK_AT + 70; along += 1) {
       const frame = frameAt(along);
       for (const road of frame.sideRoads) {
         const laid = road.laid;

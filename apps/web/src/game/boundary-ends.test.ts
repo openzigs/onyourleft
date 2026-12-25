@@ -642,15 +642,18 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
    * drawn ground move with the rider: at bends a piece close ahead came and
    * went. Now nothing is left out for a slope, and where a piece stands is
    * continuous in the three heights it reads. One comes and goes only with
-   * the ground itself: none under its middle, or ground that steps by more
-   * than a metre under one of its three points from one frame to the next,
-   * as another leg's sheet comes over it or leaves it (by 1.5 m at the least
-   * in these two sweeps, and by 4 m or more at every other edge).
+   * the ground itself, where it steps by more than a metre under one of its
+   * three points from one frame to the next, as another leg's sheet comes over
+   * it or leaves it (by 1.5 m at the least in these two sweeps, and by 4 m or
+   * more at every other edge). And never for want of ground under its middle:
+   * until #4789 the ground inside a bend opened for some metres of riding
+   * where the dense rows end, and this let a piece go with it.
    */
   it.each([
-    ['a 4 % hairpin of 40 m', hairpinRoute(40), 250, 400],
-    ['a winding road', windingRoute(1_500), 380, 530],
-  ] as const)('frame by frame, a metre at a time, on %s', (_name, profile, from, to) => {
+    ['a 4 % hairpin of 40 m', hairpinRoute(40), 250, 400, 0.5],
+    // #4789: it stepped 0.84 m here until the ground stopped opening, and 0.31 m since.
+    ['a winding road', windingRoute(1_500), 380, 530, 0.25],
+  ] as const)('frame by frame, a metre at a time, on %s', (_name, profile, from, to, steps) => {
     interface Seen {
       readonly under: readonly [number, number, number];
       readonly ends: readonly [number, number];
@@ -711,7 +714,7 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
         furthest = Math.max(furthest, jump);
       }
       // A piece that is there, gone and there again: at each edge of the gap,
-      // no ground under its middle, or a step of it under the piece.
+      // ground under its middle, and a step of it under the piece.
       for (const [key, here] of now) {
         const was = last.get(key);
         last.set(key, here);
@@ -721,7 +724,7 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
           [here, along - 1],
         ] as const) {
           const under = underOf(there.item, frameAt(profile, gone).terrain.mesh);
-          if (Number.isNaN(under[1])) continue;
+          expect(under[1], `${there.item.kind} at ${String(gone)} m`).not.toBeNaN();
           const step = Math.max(
             ...under.map((height, k) => Math.abs(height - (there.under[k] as number)) || 0),
           );
@@ -736,7 +739,7 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
     // between frames, a sheet of another leg's coming over a piece's end, so
     // pieces do move here, with it, and an end's evidence does come and go.
     expect(moved).toBeGreaterThan(0);
-    expect(furthest).toBeGreaterThan(0.5);
+    expect(furthest).toBeGreaterThan(steps);
     expect(evidenceChanged).toBeGreaterThan(0);
     expect(withASheet).toBeGreaterThan(0);
   });

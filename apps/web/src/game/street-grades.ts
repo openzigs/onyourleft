@@ -28,11 +28,40 @@
  *   a bridge and one not: the bridge wins;
  * - a street on the ground that crosses the ridden bridge where **neither**
  *   line has a vertex: it is read as passing under. ⚠️ That is not rare to
- *   lose. Our z15 tiles are simplified, and the junction's vertex is gone from
- *   a line at 52 to 65 % of junctions (ADR 0091, spike 0040 §3), a straight
- *   bridge being where it goes. So a vertex of **either** line on the other is
- *   read as the junction ({@link sharesAVertexWithABridge}); a crossroads of
- *   two straight streets that lost it from both keeps its wall.
+ *   lose. Our z15 tiles are simplified, and spike 0040 §3 (ADR 0091) had to
+ *   put back 52 to 65 % of the junctions it matched: 27 to 35 % because both
+ *   lines had lost the vertex, and the rest because one had kept it. A
+ *   straight bridge is where it goes.
+ *
+ * ⚠️ **What is read as a junction on the bridge**, since #4832 — any one of:
+ *
+ * - a vertex of **either** line on the other ({@link sharesAVertexWithABridge});
+ * - an end of the street on the bridge's own line, or one near it that no
+ *   other line carries straight on from ({@link carriedOn}): so a street that
+ *   stops at the bridge on both sides is a crossroads;
+ * - a mapped traffic signal on both lines ({@link signalOnBoth}): it is the
+ *   junction's own node, which the tiles keep as a point.
+ *
+ * **What is left**: a crossroads of two streets that each run straight on
+ * through it, with no signal mapped at it, keeps its wall. Nothing else the
+ * tiles hold tells it from a street below. They carry no `layer`. The two
+ * grades are the same either way, a bridge and the ground, and a street that
+ * is on a bridge of its own a little further on is as often one that dips
+ * under this road and then crosses a stream. The street graph
+ * (`packages/map-features` §`street-graph.ts`) crosses only two lines both at
+ * grade, and joins a bridge by its ends alone.
+ *
+ * ⚠️ **Not `cross-streets.ts` §`routeBridges`' distances**, though it asks the
+ * same question (#4593), and on purpose: the two are wrong at different
+ * prices. That one answers for a railway, where a bridge missed lays a level
+ * crossing and its signs on a road in the air, and one found too many leaves
+ * out a crossing: so it reaches a junction's 8 m, to a bridge mapped a lane
+ * off, and takes a street on the ground for the ridden one only where it is
+ * nearer. This one stands a wall along the rider, and a bridge found too many
+ * walls a road that is on the ground: so it reaches 4 m, half as far. A tie is
+ * the bridge's in both; here it is one within {@link SPAN_NEARER_METRES},
+ * because each place is asked on its own, and there it is the length of road
+ * the two share (`ROUTE_BRIDGE_OVERLAP_METRES`), because whole steps are.
  *
  * Pure, and names no rendering library.
  */
@@ -79,6 +108,35 @@ export const UNDER_BRIDGE_END_METRES = 4;
 const SHARED_VERTEX_METRES = 0.5;
 
 /**
+ * How near the bridge's line an end of a street must be to be on it, in
+ * metres: **1** — #4832, as the street graph makes one node of two points
+ * (`packages/map-features` §`SNAP_METRES`). Wider than
+ * {@link SHARED_VERTEX_METRES}, because a tile never drops a line's end, so
+ * how far it is from a bridge that lost its own vertex is all there is to
+ * tell by. A mapped traffic signal, a point a tile does not move either, is
+ * on a line by the same.
+ */
+const END_ON_BRIDGE_METRES = 1;
+
+/** How near an end of one line another must run to carry it on, in metres: **2**, as a railway's (`RAIL_ENDS_MEET_METRES`). */
+const CARRIED_ON_METRES = 2;
+
+/** How near straight on it must go from there: within **45°**, as a cosine. */
+const CARRIED_ON_COSINE = Math.cos(Math.PI / 4);
+
+/** The most points one way is followed over at a bridge: 128 m, on whatever lines. */
+const CARRIED_ON_MOST_POINTS = 64;
+
+/** How far apart those points are, in metres. */
+const CARRIED_ON_STEP_METRES = 2;
+
+/**
+ * The most segments one corridor's ends are read against: **500 000**. A
+ * hostile map can end thousands of lines in one cell; past this an end is a T.
+ */
+const CARRIED_ON_MOST_WORK = 500_000;
+
+/**
  * The most graded segments one corridor's spans are found from: **20 000**,
  * in file order, and the most grid cells they are filed under:
  * {@link SPAN_MAX_CELLS}. A decoded tile bounds vertices, not length, so past
@@ -106,6 +164,16 @@ interface GradedStreets {
    * road, which on most corridors is never.
    */
   ground?: ReadonlyMap<string, readonly number[]>;
+  /** #4832: every way near a graded street, read the first time one ends beside a ridden bridge. */
+  ways?: WaysNear;
+}
+
+/** Ways by the cells they pass through: each cell's entries a pair, the line's index and the vertex a segment starts at. */
+interface WaysNear {
+  readonly lines: readonly ArrayLike<number>[];
+  readonly cells: ReadonlyMap<string, readonly number[]>;
+  /** How many more segments may be read. @see CARRIED_ON_MOST_WORK */
+  work: number;
 }
 
 const graded = new WeakMap<WorldCorridor, GradedStreets | null>();
@@ -158,19 +226,21 @@ export function gradedStreets(corridor: WorldCorridor): GradedStreets | undefine
   return streets;
 }
 
-/** The ground segments in the cells `streets` files a graded one in — #4821. */
-function groundNear(
-  corridor: WorldCorridor,
-  streets: GradedStreets,
-): ReadonlyMap<string, readonly number[]> {
-  if (streets.ground !== undefined) return streets.ground;
-  const ground = new Map<string, number[]>();
-  // Only the box of cells a graded street is in is walked, whatever a tile's segments span.
+/**
+ * Hands `file` every finite segment of `lines` with each cell of `kept` it
+ * passes within {@link SPAN_TOLERANCE_METRES} of.
+ */
+function fileNear(
+  lines: readonly ArrayLike<number>[],
+  kept: ReadonlyMap<string, unknown> | ReadonlySet<string>,
+  file: (key: string, line: number, at: number) => void,
+): void {
+  // Only the box of the cells kept is walked, whatever a tile's segments span.
   let firstColumn = Number.POSITIVE_INFINITY;
   let lastColumn = Number.NEGATIVE_INFINITY;
   let firstRow = Number.POSITIVE_INFINITY;
   let lastRow = Number.NEGATIVE_INFINITY;
-  for (const key of streets.cells.keys()) {
+  for (const key of kept.keys()) {
     const comma = key.indexOf(',');
     const column = Number(key.slice(0, comma));
     const row = Number(key.slice(comma + 1));
@@ -181,9 +251,8 @@ function groundNear(
   }
   const reach = SPAN_TOLERANCE_METRES;
   let work = SPAN_MAX_CELLS;
-  for (const street of corridor.streets) {
-    if (street.grade !== 'ground') continue;
-    const line = street.line;
+  for (let index = 0; index < lines.length && work > 0; index += 1) {
+    const line = lines[index] as ArrayLike<number>;
     for (let at = 0; at + 3 < line.length && work > 0; at += 2) {
       const ax = line[at] as number;
       const az = line[at + 1] as number;
@@ -201,16 +270,54 @@ function groundNear(
         for (let row = fromRow; row <= toRow && work > 0; row += 1) {
           work -= 1;
           const key = `${String(column)},${String(row)}`;
-          if (!streets.cells.has(key)) continue;
-          const filed = ground.get(key);
-          if (filed === undefined) ground.set(key, [ax, az, bx, bz]);
-          else filed.push(ax, az, bx, bz);
+          if (kept.has(key)) file(key, index, at);
         }
       }
     }
   }
+}
+
+/** Adds `values` to `key`'s list in `cells`. */
+function addTo(cells: Map<string, number[]>, key: string, ...values: readonly number[]): void {
+  const filed = cells.get(key);
+  if (filed === undefined) cells.set(key, [...values]);
+  else filed.push(...values);
+}
+
+/** The ground segments in the cells `streets` files a graded one in — #4821. */
+function groundNear(
+  corridor: WorldCorridor,
+  streets: GradedStreets,
+): ReadonlyMap<string, readonly number[]> {
+  if (streets.ground !== undefined) return streets.ground;
+  const ground = new Map<string, number[]>();
+  const lines = corridor.streets.filter(({ grade }) => grade === 'ground').map(({ line }) => line);
+  fileNear(lines, streets.cells, (key, index, at) => {
+    const line = lines[index] as ArrayLike<number>;
+    const [ax, az, bx, bz] = [0, 1, 2, 3].map((each) => line[at + each] as number);
+    addTo(ground, key, ax as number, az as number, bx as number, bz as number);
+  });
   streets.ground = ground;
   return ground;
+}
+
+/** Every way in the cells `streets` files a graded one in, and the cells round them — #4832. */
+function waysNear(corridor: WorldCorridor, streets: GradedStreets): WaysNear {
+  if (streets.ways !== undefined) return streets.ways;
+  const kept = new Set<string>();
+  for (const key of streets.cells.keys()) {
+    const [column, row] = key.split(',').map(Number) as [number, number];
+    for (const across of [-1, 0, 1]) {
+      for (const on of [-1, 0, 1]) kept.add(`${String(column + across)},${String(row + on)}`);
+    }
+  }
+  const lines = [...corridor.streets, ...corridor.paths].map(({ line }) => line);
+  const cells = new Map<string, number[]>();
+  fileNear(lines, kept, (key, index, at) => {
+    addTo(cells, key, index, at);
+  });
+  streets.ways = { lines, cells, work: CARRIED_ON_MOST_WORK };
+  return streets.ways;
 }
 
 /** A place on the drawn road, and which way the road runs there. */
@@ -297,7 +404,7 @@ export function gradeBeside(
   return tunnel <= most ? 'tunnel' : undefined;
 }
 
-/** Whether `(x, z)` is within {@link SHARED_VERTEX_METRES} of the segment `(ax, az)`–`(bx, bz)`. */
+/** Whether `(x, z)` is within `near` metres of the segment `(ax, az)`–`(bx, bz)`. */
 function isOnSegment(
   x: number,
   z: number,
@@ -305,56 +412,234 @@ function isOnSegment(
   az: number,
   bx: number,
   bz: number,
+  near: number,
 ): boolean {
   const dx = bx - ax;
   const dz = bz - az;
-  return (
-    squaredToSegment(x, z, ax, az, dx, dz, dx * dx + dz * dz) <=
-    SHARED_VERTEX_METRES * SHARED_VERTEX_METRES
-  );
+  return squaredToSegment(x, z, ax, az, dx, dz, dx * dx + dz * dz) <= near * near;
 }
 
-/**
- * Whether `line` and a bridge meet at a vertex within `reach` of `(x, z)`: one
- * of either's that is on the other. Not one of both's, because a tile drops
- * the vertex from whichever line runs straight through. @see the header
- */
-function sharesAVertexWithABridge(
-  streets: GradedStreets,
+/** Whether `(x, z)` is within `near` metres of any of `segments`, `ax, az, bx, bz` each. */
+function isOnAny(x: number, z: number, segments: readonly number[], near: number): boolean {
+  for (let at = 0; at + 3 < segments.length; at += 4) {
+    const ax = segments[at] as number;
+    const az = segments[at + 1] as number;
+    if (isOnSegment(x, z, ax, az, segments[at + 2] as number, segments[at + 3] as number, near)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The bridges' segments within `reach` of `(x, z)`, `ax, az, bx, bz` each. */
+function bridgesNear(
+  { segments, grades, cells }: GradedStreets,
+  x: number,
+  z: number,
+  reach: number,
+): readonly number[] {
+  const seen = new Set<number>();
+  const near: number[] = [];
+  for (let column = cellOf(x - reach); column <= cellOf(x + reach); column += 1) {
+    for (let row = cellOf(z - reach); row <= cellOf(z + reach); row += 1) {
+      for (const segment of cells.get(`${String(column)},${String(row)}`) ?? []) {
+        if (grades[segment] !== 'bridge' || seen.has(segment)) continue;
+        seen.add(segment);
+        const ax = segments[segment * 4] as number;
+        const az = segments[segment * 4 + 1] as number;
+        const bx = segments[segment * 4 + 2] as number;
+        const bz = segments[segment * 4 + 3] as number;
+        if (isOnSegment(x, z, ax, az, bx, bz, reach)) near.push(ax, az, bx, bz);
+      }
+    }
+  }
+  return near;
+}
+
+/** `line`'s segments within `reach` of `(x, z)`, `ax, az, bx, bz` each. */
+function segmentsNear(
   line: ArrayLike<number>,
   x: number,
   z: number,
   reach: number,
+): readonly number[] {
+  const near: number[] = [];
+  for (let at = 0; at + 3 < line.length; at += 2) {
+    const ax = line[at] as number;
+    const az = line[at + 1] as number;
+    const bx = line[at + 2] as number;
+    const bz = line[at + 3] as number;
+    if (isOnSegment(x, z, ax, az, bx, bz, reach)) near.push(ax, az, bx, bz);
+  }
+  return near;
+}
+
+/**
+ * Whether a way and a bridge, each as its segments within `reach` of
+ * `(x, z)`, meet at a vertex within it: one of either's that is on the other.
+ * Not one of both's, because a tile drops the vertex from whichever line runs
+ * straight through. @see the header
+ *
+ * ⚠️ Both are the segments near the crossing and no more — #4832. Reading the
+ * whole street again for every segment of the bridge took 22 s on a hostile
+ * map with 2 000 vertices in each.
+ */
+function sharesAVertexWithABridge(
+  way: readonly number[],
+  bridges: readonly number[],
+  x: number,
+  z: number,
+  reach: number,
 ): boolean {
-  const { segments, grades, cells } = streets;
-  const isNear = (vx: number, vz: number): boolean => Math.hypot(vx - x, vz - z) <= reach;
-  const bridges = new Set<number>();
-  for (let column = cellOf(x - reach); column <= cellOf(x + reach); column += 1) {
-    for (let row = cellOf(z - reach); row <= cellOf(z + reach); row += 1) {
-      for (const segment of cells.get(`${String(column)},${String(row)}`) ?? []) {
-        if (grades[segment] === 'bridge') bridges.add(segment);
+  const hasOneOn = (from: readonly number[], onto: readonly number[]): boolean => {
+    for (let at = 0; at + 1 < from.length; at += 2) {
+      const vx = from[at] as number;
+      const vz = from[at + 1] as number;
+      if (Math.hypot(vx - x, vz - z) > reach) continue;
+      if (isOnAny(vx, vz, onto, SHARED_VERTEX_METRES)) return true;
+    }
+    return false;
+  };
+  return hasOneOn(way, bridges) || hasOneOn(bridges, way);
+}
+
+/**
+ * Whether a mapped traffic signal within `reach` of `(x, z)` stands on both
+ * the way and the bridge there — #4832: the node the two streets share,
+ * tagged. One on the street alone is a stop line under the bridge, and one on
+ * the bridge alone is a crossing further along it.
+ */
+function signalOnBoth(
+  corridor: WorldCorridor,
+  way: readonly number[],
+  bridges: readonly number[],
+  x: number,
+  z: number,
+  reach: number,
+): boolean {
+  return (corridor.signals ?? []).some(
+    (signal) =>
+      Math.hypot(signal.x - x, signal.z - z) <= reach &&
+      isOnAny(signal.x, signal.z, bridges, END_ON_BRIDGE_METRES) &&
+      isOnAny(signal.x, signal.z, way, END_ON_BRIDGE_METRES),
+  );
+}
+
+/** Where a way near the road is followed on from: a point, and the way it heads there. */
+interface WayEnd {
+  readonly x: number;
+  readonly z: number;
+  readonly headingX: number;
+  readonly headingZ: number;
+}
+
+/**
+ * The line that carries a way straight on from its `end` — #4832 — and the
+ * segment and direction along it to go on by: the straightest of those that
+ * run within {@link CARRIED_ON_METRES} of the end and on past it by more than
+ * that, whatever their grade. Never one of `used`.
+ */
+function straightOn(
+  ways: WaysNear,
+  end: WayEnd,
+  used: readonly ArrayLike<number>[],
+): { readonly line: ArrayLike<number>; readonly at: number; readonly by: 1 | -1 } | undefined {
+  let best: { line: ArrayLike<number>; at: number; by: 1 | -1 } | undefined;
+  let straightest = CARRIED_ON_COSINE;
+  const here = ways.cells.get(`${String(cellOf(end.x))},${String(cellOf(end.z))}`) ?? [];
+  for (let entry = 0; entry + 1 < here.length && ways.work > 0; entry += 2) {
+    ways.work -= 1;
+    const line = ways.lines[here[entry] as number] as ArrayLike<number>;
+    const at = here[entry + 1] as number;
+    if (used.includes(line)) continue;
+    const ax = line[at] as number;
+    const az = line[at + 1] as number;
+    const bx = line[at + 2] as number;
+    const bz = line[at + 3] as number;
+    if (!isOnSegment(end.x, end.z, ax, az, bx, bz, CARRIED_ON_METRES)) continue;
+    const length = Math.hypot(bx - ax, bz - az);
+    if (!(length > 0)) continue;
+    const dx = (bx - ax) / length;
+    const dz = (bz - az) / length;
+    const straight = dx * end.headingX + dz * end.headingZ;
+    const by = straight > 0 ? 1 : -1;
+    if (Math.abs(straight) < straightest) continue;
+    // Its own end that way is well past this one, or it is a line that stops here too.
+    const last = by === 1 ? line.length - 2 : 0;
+    const on =
+      ((line[last] as number) - end.x) * end.headingX +
+      ((line[last + 1] as number) - end.z) * end.headingZ;
+    if (!(on > CARRIED_ON_METRES)) continue;
+    straightest = Math.abs(straight);
+    best = { line, at, by };
+  }
+  return best;
+}
+
+/**
+ * Follows a way on from its `end`, over the lines that carry it straight on
+ * ({@link straightOn}), until it is `reach` from the drawn road: its points
+ * onto `points`, and those lines onto `lines`. False where it stops first, or
+ * ends on the bridge's own line: it joins the road there. @see the header
+ *
+ * ⚠️ A map cuts one street into two lines where a tag changes, and a tile
+ * where the tile ends, a few metres past its edge, so that two neighbours'
+ * lines overlap there. Until #4832 either cut, within a junction's reach of a
+ * bridge the street goes under, was a T that opened the bridge's wall.
+ */
+function carriedOn(
+  corridor: WorldCorridor,
+  streets: GradedStreets,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  end: WayEnd,
+  reach: number,
+  points: number[],
+  lines: ArrayLike<number>[],
+): boolean {
+  let from = end;
+  let left = CARRIED_ON_MOST_POINTS;
+  // Every line followed takes a point at least from `left`.
+  for (;;) {
+    const { x, z } = from;
+    if (isOnAny(x, z, bridgesNear(streets, x, z, reach), END_ON_BRIDGE_METRES)) return false;
+    const next = straightOn(waysNear(corridor, streets), from, lines);
+    if (next === undefined) return false;
+    const { line, by } = next;
+    lines.push(line);
+    // On from the far vertex of the segment it is on, and from there a vertex at a time.
+    for (let at = by === 1 ? next.at + 2 : next.at; at >= 0 && at < line.length; at += 2 * by) {
+      const dx = (line[at] as number) - from.x;
+      const dz = (line[at + 1] as number) - from.z;
+      const length = Math.hypot(dx, dz);
+      if (!Number.isFinite(length)) return false;
+      if (length === 0) continue;
+      const start = from;
+      const steps = Math.ceil(length / CARRIED_ON_STEP_METRES);
+      for (let step = 1; step <= steps; step += 1) {
+        left -= 1;
+        if (left < 0) return false;
+        from = {
+          x: start.x + (dx * step) / steps,
+          z: start.z + (dz * step) / steps,
+          headingX: dx / length,
+          headingZ: dz / length,
+        };
+        if (nearestOnDrawnRoad(profile, origin, from.x, from.z, reach) === undefined) return true;
+        points.push(from.x, from.z);
       }
     }
   }
-  for (const segment of bridges) {
-    const ax = segments[segment * 4] as number;
-    const az = segments[segment * 4 + 1] as number;
-    const bx = segments[segment * 4 + 2] as number;
-    const bz = segments[segment * 4 + 3] as number;
-    const startsNear = isNear(ax, az);
-    const endsNear = isNear(bx, bz);
-    for (let at = 0; at + 1 < line.length; at += 2) {
-      const vx = line[at] as number;
-      const vz = line[at + 1] as number;
-      if (isNear(vx, vz) && isOnSegment(vx, vz, ax, az, bx, bz)) return true;
-      if (at + 3 >= line.length) continue;
-      const wx = line[at + 2] as number;
-      const wz = line[at + 3] as number;
-      if (startsNear && isOnSegment(ax, az, vx, vz, wx, wz)) return true;
-      if (endsNear && isOnSegment(bx, bz, vx, vz, wx, wz)) return true;
-    }
-  }
-  return false;
+}
+
+/** The end of `points` at the point `index`, reached from the point `before` it. */
+function endAt(points: ArrayLike<number>, index: number, before: number): WayEnd {
+  const x = points[index * 2] as number;
+  const z = points[index * 2 + 1] as number;
+  const dx = x - (points[before * 2] as number);
+  const dz = z - (points[before * 2 + 1] as number);
+  const length = Math.hypot(dx, dz);
+  return { x, z, headingX: dx / length, headingZ: dz / length };
 }
 
 /**
@@ -362,9 +647,10 @@ function sharesAVertexWithABridge(
  * — where `points` (`x, z` pairs along `line`) are within a junction's reach of
  * the drawn road from the point `first` to the point `last`. It does where it
  * comes in on one side of the road and goes out on the other, crosses more than
- * {@link UNDER_BRIDGE_END_METRES} from either end of the bridge, and neither it
- * nor the bridge has a vertex on the other there. A way that ENDS at the bridge joins it, and is
- * a junction. @see the header for what the map cannot tell apart
+ * {@link UNDER_BRIDGE_END_METRES} from either end of the bridge, and nothing the
+ * map holds makes the two meet there. A way that ENDS at the bridge joins it,
+ * and is a junction, unless another line carries it on ({@link carriedOn}).
+ * @see the header for what that is and what the map cannot tell apart
  */
 function passesUnderRiddenBridge(
   corridor: WorldCorridor,
@@ -376,25 +662,31 @@ function passesUnderRiddenBridge(
   last: number,
   reach: number,
 ): boolean {
-  // It ends here, one way or the other: a T, which joins the bridge.
-  if (first <= 0 || last >= points.length / 2 - 1) return false;
   const streets = gradedStreets(corridor);
-  if (streets === undefined) return false;
-  const nearestTo = (index: number) =>
-    nearestOnDrawnRoad(
-      profile,
-      origin,
-      points[index * 2] as number,
-      points[index * 2 + 1] as number,
-      reach,
-    );
-  const into = nearestTo(first);
-  const out = nearestTo(last);
+  const count = points.length / 2;
+  if (streets === undefined || count < 2) return false;
+  const nearestTo = (at: number, of: ArrayLike<number>) =>
+    nearestOnDrawnRoad(profile, origin, of[at * 2] as number, of[at * 2 + 1] as number, reach);
+  const lines = [line];
+  const follow = (end: WayEnd, onto: number[]): boolean =>
+    // Nowhere near a bridge, which is nearly every street that ends at the road.
+    bridgesNear(streets, end.x, end.z, 3 * reach).length > 0 &&
+    carriedOn(corridor, streets, profile, origin, end, reach, onto, lines);
+  const before: number[] = [];
+  if (first <= 0 && !follow(endAt(points, 0, 1), before)) return false;
+  const run: number[] = [];
+  for (let at = before.length - 2; at >= 0; at -= 2) {
+    run.push(before[at] as number, before[at + 1] as number);
+  }
+  for (let at = first * 2; at < last * 2 + 2; at += 1) run.push(points[at] as number);
+  if (last >= count - 1 && !follow(endAt(points, count - 1, count - 2), run)) return false;
+  const into = nearestTo(0, run);
+  const out = nearestTo(run.length / 2 - 1, run);
   if (into === undefined || out === undefined || into.lateral * out.lateral > 0) return false;
   let crossing = into;
-  let at = first;
-  for (let index = first + 1; index <= last; index += 1) {
-    const near = nearestTo(index);
+  let at = 0;
+  for (let index = 1; index < run.length / 2; index += 1) {
+    const near = nearestTo(index, run);
     if (near !== undefined && near.distance < crossing.distance) {
       crossing = near;
       at = index;
@@ -403,13 +695,16 @@ function passesUnderRiddenBridge(
   for (const off of [0, -UNDER_BRIDGE_END_METRES, UNDER_BRIDGE_END_METRES]) {
     if (gradeBeside(corridor, profile, origin, crossing.along + off) !== 'bridge') return false;
   }
-  return !sharesAVertexWithABridge(
-    streets,
-    line,
-    points[at * 2] as number,
-    points[at * 2 + 1] as number,
-    reach,
-  );
+  const x = run[at * 2] as number;
+  const z = run[at * 2 + 1] as number;
+  const bridges = bridgesNear(streets, x, z, reach);
+  return !lines.some((each) => {
+    const way = segmentsNear(each, x, z, reach);
+    return (
+      sharesAVertexWithABridge(way, bridges, x, z, reach) ||
+      signalOnBoth(corridor, way, bridges, x, z, reach)
+    );
+  });
 }
 
 /**

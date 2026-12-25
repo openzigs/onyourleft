@@ -30,7 +30,9 @@
  *   every {@link MARKER_POST_BEND_SPACING_METRES} on a bend tighter than
  *   {@link MARKER_BEND_RADIUS_METRES}, wherever no rail runs on that side.
  * - **Neither** across a side road's mouth, a driveway, a field gate or a
- *   footway (`RoadsideSite.clearAt`), on a bridge, or along a village's or a
+ *   footway (`RoadsideSite.clearAt`; since #4832 a footway or a driveway by
+ *   the opening a bridge's wall leaves for it, `parapet-mouths.ts`
+ *   §`somethingJoinsAt`), on a bridge, or along a village's or a
  *   city's kerbed pavement (`RoadsideSite.kerbedAt`).
  *
  * ## What (`guardRailParts`, `markerPostItems`)
@@ -732,6 +734,14 @@ export interface RoadsideScene {
   readonly footways: readonly FootwayPiece[];
   readonly streets: readonly VillageStreet[];
   readonly scenery: readonly ScatterItem[];
+  /**
+   * #4832: whether a footway, a crossing or a driveway comes to the road's
+   * edge there (`parapet-mouths.ts` §`somethingJoinsAt`). The footways' drawn
+   * pieces do not say so by themselves: a ribbon begins up to 3 m outside the
+   * rail's line, at a vertex that may be a metre along from it. Absent,
+   * nothing does.
+   */
+  readonly joinsAt?: (along: number, side: RoadSide) => boolean;
 }
 
 /** The laterals a fall is read at: the landform's columns out to {@link RAIL_DROP_REACH_METRES} past the edge. */
@@ -838,7 +848,7 @@ export function roadsideInView(scene: RoadsideScene): RoadsideInView {
       outX: at.x - centre.x,
       outZ: at.z - centre.z,
     };
-    return !blockers.some((blocker) => blocker(spot));
+    return !blockers.some((blocker) => blocker(spot)) && scene.joinsAt?.(along, side) !== true;
   };
   const kerbedAt = (along: number): boolean =>
     scene.streets.some(

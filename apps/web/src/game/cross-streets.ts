@@ -1468,6 +1468,10 @@ function stepsWithTheRoute(
  * loop a pair astride the start line is two stretches, to the line's end and
  * from its start. The route's own heights are never read or changed. Built
  * once per corridor, the same array after.
+ *
+ * ⚠️ **`street-grades.ts` §`gradeBeside` asks the same question by other
+ * distances**, 4 m and not 8, for the walls a rider sees beside them; its
+ * header says why the two differ and must not be made one (#4832).
  */
 export function routeBridges(
   ...asked: Parameters<typeof routeBridgesSteps>

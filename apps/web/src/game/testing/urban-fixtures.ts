@@ -220,6 +220,57 @@ export function cityCentreFixture(latitude?: number): ReturnType<typeof urbanFix
 }
 
 /**
+ * A city seen from a long way off — #4643: open farmland to 1 300 m, and then
+ * a grid of blocks to 2 500 m, low at its edge and rising to towers of 70 m in
+ * the middle (1 900 m), with a lone farm at 700 m.
+ */
+export function skylineFixture(latitude?: number): ReturnType<typeof urbanFixture> {
+  const from = 1_300;
+  const to = 2_500;
+  const fixture = urbanFixture(
+    [
+      { kind: 'rural', from: 100, to: from },
+      { kind: 'rural', from: to, to: 2_900 },
+    ],
+    latitude === undefined ? {} : { latitude },
+  );
+  const { profile, origin } = fixture;
+  const buildings = [buildingBeside(profile, origin, [rectangleBeside(700, 60, 16, 9)], 6)];
+  for (let along = from + 20; along < to; along += 40) {
+    for (let row = 0; row < 6; row += 1) {
+      for (const side of [1, -1]) {
+        const out = 26 + row * 38;
+        // From 0 at the city's edge to 1 in the middle of it.
+        const middle = 1 - Math.abs(along - 1_900) / 600;
+        // A tower one block in three, by arithmetic, and lower ones between.
+        const tall = (along / 20 + row * 5 + (side + 1)) % 3 === 0;
+        const height = 7 + 21 * middle + (tall ? 42 * middle * middle : 0);
+        const wide = 14 + ((along / 20 + row) % 4) * 4;
+        buildings.push(
+          buildingBeside(
+            profile,
+            origin,
+            [rectangleBeside(along, out * side, wide, 18)],
+            Math.round(height),
+          ),
+        );
+      }
+    }
+  }
+  return {
+    ...fixture,
+    corridor: {
+      ...fixture.corridor,
+      landUse: [
+        ...fixture.corridor.landUse,
+        landBeside(profile, origin, 'landuse', 'commercial', from, to, -LAND_REACH, LAND_REACH),
+      ],
+      buildings,
+    },
+  };
+}
+
+/**
  * `corridor` with no height mapped on any footprint — #1634's untagged
  * footprints, which most of a downtown's may be.
  */
