@@ -22,12 +22,12 @@
  * `check:repo` refuses them while they are there (`ASSET001`), and a build
  * made then ships them: move them away before either.
  *
- * **Run it again whenever what is planted changes.** Nothing here knows what
- * is planted: a ride whose trees are not the ones the light was worked out
- * for draws the device's light instead (`stored-light.ts` §`agreement`), so
- * plants that moved never leave wrong light, only no light. ⚠️ Buildings are
- * not compared: run it again when a building or a house front changes, or the
- * old one's shade stays.
+ * **Run it again whenever what is planted or built changes**, the published
+ * map's buildings among it. Nothing here knows what stands: a ride whose
+ * plants, houses or mapped buildings are not the ones the light was worked out
+ * for draws the device's light there instead (`light-witness.ts`,
+ * `stored-light.ts` §`StoredPlan`), so what moved never leaves its old shade,
+ * only no stored light.
  *
  * `--metres` stops the ride there: a look at the first of a route in a tenth
  * of the time. `--check` writes nothing, and exits 1 if what it made is not

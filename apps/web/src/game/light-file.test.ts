@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import {
   encodeStoredBlock,
   LIGHT_BLOCK_SQUARES,
+  LIGHT_FILE_VERSION,
   LIGHT_FLOOR_SIDE,
   LIGHT_PLANE_NAMES,
   LIGHT_PLANES,
@@ -37,7 +38,8 @@ function varied(ix: number, iz: number, seed: number): StoredSquare {
     { length: LIGHT_FLOOR_SIDE ** 2 },
     (_, at) => ((at * 977 + seed * 31) % 6000) - 3000,
   );
-  return { ix, iz, planes, floor };
+  // Both bytes of it, and no two squares' the same.
+  return { ix, iz, buildings: 0xa0b0 + seed, planes, floor };
 }
 
 const squeezed = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => new Uint8Array(gzipSync(bytes));
@@ -77,12 +79,14 @@ describe('bytes that are not a block', () => {
     ['nothing', new Uint8Array(0)],
     ['a header cut short', good().slice(0, 7)],
     ['another file altogether', changed((bytes) => bytes.fill(0x20, 0, 4))],
-    ['another version', changed((bytes) => (bytes[4] = 2))],
+    // Which said nothing of what was built there (#4845).
+    ['version 1', changed((bytes) => (bytes[4] = 1))],
+    ['a version to come', changed((bytes) => (bytes[4] = LIGHT_FILE_VERSION + 1))],
     ['one byte cut off', good().slice(0, -1)],
     ['one byte too many', Uint8Array.from([...good(), 0])],
     ['more squares than it holds', changed((bytes) => (bytes[6] = 3))],
     ['a square past the block’s edge', changed((bytes) => (bytes[8] = 8))],
-    ['one square twice', changed((bytes) => bytes.set([1, 2], 10))],
+    ['one square twice', changed((bytes) => bytes.set([1, 2], 12))],
   ])('answers undefined for %s', async (_, bytes) => {
     expect(StoredBlock.of(bytes)).toBeUndefined();
     expect(await readStoredBlock(squeezed(bytes))).toBeUndefined();
@@ -126,8 +130,8 @@ describe('bytes that are not a block', () => {
 
   it('holds a sample past its plane’s top at the top: no file is brighter than light', () => {
     const bytes = encodeStoredBlock(0, 0, [storedSquare(0, 0)]);
-    // The sun's first sample is the first byte after the one square's place.
-    bytes[10] = 200;
+    // The sun's first sample is the first byte after the one square's place and mark.
+    bytes[12] = 200;
     expect(StoredBlock.of(bytes)?.at(0, 0)?.planes.sun[0]).toBe(LIGHT_PLANES.sun.levels);
   });
 });

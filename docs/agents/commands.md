@@ -689,7 +689,7 @@ pnpm --filter @onyourleft/web run wordmark:generate
 # ⚠️ Git ignores both until a route's light is committed (ADR 0118: under the
 # ODbL, the Central Park loop first, after #4645). Needs the pinned Blender (`BLENDER` names another place)
 # and the network; never in CI. Two to seven minutes for the Central Park loop.
-# Run it again when what is planted changes. `--metres` stops it early, `--check`
+# Run it again when what is planted or built changes. `--metres` stops it early, `--check`
 # writes nothing and exits 1 where what it made is not what is on disk.
 pnpm --filter @onyourleft/web run light:bake -- central-park
 pnpm --filter @onyourleft/web run light:bake -- central-park --check
