@@ -117,10 +117,14 @@ ${RIDER_EDGE_GLSL}`;
  * that shade, and in `.w` the sky's mirror reflection's share.
  *
  * `shade-window.ts` §`SHADE_RECEIVER_SAMPLES`' own lookups, but at the vertex,
- * each skipped as there once none of it is drawn. Where the light is stored the
+ * skipped as there once none of it is drawn. Where the light is stored the
  * sky's share and the ground's are the stored ones too: the ground's is what
  * the ground there has lost of the light in the open, sun and sky together
  * (`stored-light.ts` §`indirectLight`).
+ *
+ * One test serves both of the device's windows: the sun's stored share is never
+ * more than the sky's (`StoredPlan.step`), so where any of the sky's is still
+ * the device's, some of the sun's is.
  */
 export const RIDER_LIGHT_VERTEX = `{
 	vec4 oylRiderAt = vec4( transformed, 1.0 );
@@ -128,14 +132,13 @@ export const RIDER_LIGHT_VERTEX = `{
 		oylRiderAt = instanceMatrix * oylRiderAt;
 	#endif
 	vec3 oylAt = ( modelMatrix * oylRiderAt ).xyz;
-	vec4 oylHeld = oylStoredHeld( oylAt );
+	vec4 oylHeld = vec4( 0.0 );
+	if ( oylStoredShare.x > 0.0 ) oylHeld = oylStoredHeld( oylAt );
 	float oylShade = oylHeld.x;
 	vec2 oylCover = vec2( 0.0 );
 	if ( oylStoredShare.y < 1.0 ) {
 		vec2 oylSunUv = ( vec2( dot( oylAt, oylShadeSunU ), dot( oylAt, oylShadeSunV ) ) - oylShadeSunFrame.xy ) * oylShadeSunFrame.zw;
 		oylShade += textureLod( oylShadeSun, oylSunUv, 0.0 ).r * oylRiderEdge( oylSunUv.x, oylSunUv.y ) * ( 1.0 - oylStoredShare.y );
-	}
-	if ( oylStoredShare.x < 1.0 ) {
 		vec2 oylAboveUv = ( oylAt.xz - oylShadeAboveFrame.xy ) * oylShadeAboveFrame.zw;
 		oylCover = textureLod( oylShadeAbove, oylAboveUv, 0.0 ).rg * oylRiderEdge( oylAboveUv.x, oylAboveUv.y ) * ( 1.0 - oylStoredShare.x );
 	}
@@ -143,11 +146,9 @@ export const RIDER_LIGHT_VERTEX = `{
 	vec3 oylSky = oylShadeSky( oylCover.r, oylCover.g );
 	vec3 oylBack = oylBounceSky * oylSky + oylBounceSun * oylLit;
 	float oylSheen = 1.0 - ${glsl(SHADE_COVER_SHEEN)} * max( oylCover.r, oylCover.g );
-	if ( oylHeld.w > 0.0 ) {
-		oylSky *= mix( 1.0, oylStoredIndirect( oylHeld.y, oylHeld.z, 1.0 ), oylHeld.w );
-		oylBack = mix( oylBack, ( oylBounceSky + oylBounceSun ) * oylStoredIndirect( oylHeld.y, oylHeld.z, - 1.0 ), oylHeld.w );
-		oylSheen *= 1.0 - ${glsl(SHADE_COVER_SHEEN)} * oylHeld.y * oylHeld.w;
-	}
+	oylSky *= mix( 1.0, oylStoredIndirect( oylHeld.y, oylHeld.z, 1.0 ), oylHeld.w );
+	oylBack = mix( oylBack, ( oylBounceSky + oylBounceSun ) * oylStoredIndirect( oylHeld.y, oylHeld.z, - 1.0 ), oylHeld.w );
+	oylSheen *= 1.0 - ${glsl(SHADE_COVER_SHEEN)} * oylHeld.y * oylHeld.w;
 	vOylRiderLight = vec4( oylSky, oylLit );
 	vOylRiderBounce = vec4( oylBack, oylSheen );
 }`;

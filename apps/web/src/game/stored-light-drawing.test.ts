@@ -255,7 +255,7 @@ describe('the programs that read it — #4641', () => {
         fragmentShader,
         uniforms: handed,
       } = compiled(material, vertex, fragment);
-      expect(vertexShader).toContain('vec4 oylHeld = oylStoredHeld( oylAt );');
+      expect(vertexShader).toContain('oylHeld = oylStoredHeld( oylAt );');
       expect(`${vertexShader}${fragmentShader}`).not.toContain('vOylPlace');
       expect(declaredTwice(vertexShader)).toEqual([]);
       for (const name of ['oylStoredAir', 'oylStoredCover', 'oylStoredShare', 'oylShadeSun']) {
