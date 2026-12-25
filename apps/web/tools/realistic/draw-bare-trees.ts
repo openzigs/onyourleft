@@ -59,9 +59,9 @@ export const BARE_TREES_WORDS =
  * its test, paste what it drew, and make the file again.
  */
 export const BARE_ROW_DIGESTS: Readonly<Record<BareSpecies, string>> = {
-  oak: '17288b597894147821c8be5154f010e1441be0ea5ef0f6ac19d008dc71932f2f',
+  oak: '9763a75ccd45249153eb20b5f740626854cd9ae1279973d6a307a4dfb4319c9a',
   hornbeam: 'dbf61be9d7bac95eab60662e34c178c7c238b03ddccdb893d189689e22dc6dae',
-  maple: '3d690e9e3c9a7145088e931e59a90716f91be36f4cf31d9ef4d17bf1f701fff0',
+  maple: 'b54def0f3c5ac6d6ac4d1a15f5e6ad9b1ace64f826da0fe736c367ea35b4a6ef',
   birch: '00725a0d7690a75349577e14fc95c8c85d7c0c94de80acafc5390ed9d894f983',
   plane: '28751b3a85a561edc23c376c825366cb374ade57fc171db978ca0865f2d4b82b',
 };

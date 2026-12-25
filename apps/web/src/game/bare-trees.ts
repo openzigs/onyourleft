@@ -98,9 +98,9 @@ export type BareSpecies = (typeof BARE_SPECIES)[number];
 
 /** Each species with its leaves down. */
 export const BARE_LOOKS: Readonly<Record<BareSpecies, BareLook>> = {
-  oak: { twig: [0.21, 0.175, 0.14], bark: [0.38, 0.28, 0.12] },
+  oak: { twig: [0.21, 0.175, 0.14], bark: [0.28, 0.21, 0.1] },
   hornbeam: { twig: [0.2, 0.175, 0.15], bark: [0.13, 0.12, 0.09] },
-  maple: { twig: [0.21, 0.175, 0.145], bark: [0.32, 0.235, 0.125] },
+  maple: { twig: [0.21, 0.175, 0.145], bark: [0.27, 0.2, 0.11] },
   birch: { twig: [0.16, 0.13, 0.115], bark: [0.74, 0.63, 0.43] },
   plane: { twig: [0.2, 0.175, 0.145], bark: [0.95, 0.85, 0.55] },
 };
