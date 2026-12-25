@@ -13,7 +13,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { GlslProgram, type GlslNumbers } from './glsl-program-testing';
 import { declaredTwice } from './glsl-testing';
+import { blobCasters } from './ground-blob';
 import { LIGHT_BLOCK_SQUARES, type StoredSquare } from './light-file';
+import { PLANT_MARK } from './light-witness';
+import { mappedBuildingsOf } from './mapped-buildings';
 import { shadeLit, shadeSky } from './shade-window';
 import {
   LIGHT_NEAR_METRES,
@@ -21,7 +24,13 @@ import {
   lightBounce,
   storedLightBytes,
 } from './stored-light';
-import { STORED_SUN, storedFile, storedIndex, storedSquare } from './stored-light-testing';
+import {
+  standingPlan,
+  STORED_SUN,
+  storedFile,
+  storedIndex,
+  storedSquare,
+} from './stored-light-testing';
 import {
   FootwayBelt,
   photographicRoadMaterial,
@@ -60,10 +69,32 @@ function recorded(): { readonly renderer: WebGLRenderer; readonly copies: Copy[]
 }
 
 const RIDER = { x: 256, y: 0, z: 256 };
+/** Four plants, a metre into each of the four squares about {@link RIDER}. */
+const PLANTS = [
+  [255, 255],
+  [257, 255],
+  [255, 257],
+  [257, 257],
+] as const;
 const whole = (): readonly StoredSquare[] =>
-  Array.from({ length: LIGHT_BLOCK_SQUARES ** 2 }, (_, at) =>
-    storedSquare(at % 8, Math.floor(at / 8), { sun: 15, air1: 15, coverHigh: 31, bounce: 31 }, 20),
-  );
+  Array.from({ length: LIGHT_BLOCK_SQUARES ** 2 }, (_, at) => {
+    const [ix, iz] = [at % 8, Math.floor(at / 8)];
+    const levels = { sun: 15, air1: 15, coverHigh: 31, bounce: 31 };
+    const square = storedSquare(ix, iz, levels, 20);
+    for (const [x, z] of PLANTS) {
+      if (Math.floor(x / 64) !== ix || Math.floor(z / 64) !== iz) continue;
+      square.planes.witness[Math.floor((z % 64) / 2) * 32 + Math.floor((x % 64) / 2)] = PLANT_MARK;
+    }
+    return square;
+  });
+
+/** Has `window` compare a planting that is its light's own, as a view does once its squares are in. */
+function showOwnPlants(window: StoredWindow): void {
+  const plants = blobCasters(PLANTS.length);
+  PLANTS.forEach(([x, z], at) => Object.assign(plants.casters[at] as object, { x, z }));
+  plants.count = PLANTS.length;
+  window.plan.compare(RIDER, plants, []);
+}
 
 const FRAGMENT =
   '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>\n}';
@@ -176,6 +207,24 @@ describe('a route’s stored light in the textures — #4641', () => {
     window.dispose();
   });
 
+  it('compares the buildings it is followed among with its squares’ own — #4845', async () => {
+    readsStoredWith(() => Promise.resolve(storedFile(0, 0, whole())));
+    const window = new StoredWindow(storedIndex([0, 0]));
+    const { renderer } = recorded();
+    const among = (buildings?: Parameters<Follow>[2]): boolean => {
+      for (let frame = 0; frame < 70; frame += 1) window.follow(renderer, RIDER, buildings);
+      return window.plan.covers(RIDER);
+    };
+    among();
+    await arrived(window);
+    // The squares were shaded by none.
+    expect(among()).toBe(true);
+    expect(among(mappedBuildingsOf([]))).toBe(true);
+    expect(among(mappedBuildingsOf([standingPlan(300, 300)]))).toBe(false);
+    expect(among(mappedBuildingsOf([standingPlan(5_000, 300)]))).toBe(true);
+    window.dispose();
+  });
+
   it('hands the programs its share, the rider and the depth of the weather’s shade, and nothing once it is gone', async () => {
     readsStoredWith(() => Promise.resolve(storedFile(0, 0, whole())));
     const window = new StoredWindow(storedIndex([0, 0]));
@@ -183,6 +232,7 @@ describe('a route’s stored light in the textures — #4641', () => {
     for (let frame = 0; frame < 64; frame += 1) window.follow(renderer, RIDER);
     await arrived(window);
     for (let frame = 0; frame < 70; frame += 1) window.follow(renderer, RIDER);
+    showOwnPlants(window);
     window.plan.step(RIDER, STORED_SUN, true, 1);
     window.apply(0.4);
     const handed = uniforms();

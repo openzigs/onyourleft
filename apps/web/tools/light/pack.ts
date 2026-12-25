@@ -20,6 +20,7 @@ import {
   type StoredPlaneName,
   type StoredSquare,
 } from '../../src/game/light-file';
+import { buildingsMark, PLANT_MARK } from '../../src/game/light-witness';
 
 import { FLOOR_LIGHT_OPEN, LIGHT_REACH_METRES, squaresOf, type Baked, type Raster } from './bake';
 import type { LightScene } from './scene';
@@ -103,6 +104,7 @@ export function lightSquares(scene: LightScene, baked: Baked): readonly StoredSq
     return {
       ix,
       iz,
+      buildings: buildingsMark(scene.buildings, scene.sun, ix, iz),
       floor,
       planes: {
         sun: plane('sun', shaded('ground-sun', 1)),
@@ -126,20 +128,21 @@ export function lightSquares(scene: LightScene, baked: Baked): readonly StoredSq
   });
 }
 
-/** A bit for each two metres of a square that something the scene was gathered from stands in. */
+/** The mark of what stands in each two metres of a square: the plants', and over them the houses'. */
 function witnessOf(scene: LightScene): (ix: number, iz: number) => Uint8Array {
   const { side } = LIGHT_PLANES.witness;
   const cell = LIGHT_SQUARE_METRES / side;
   const held = new Map<string, Uint8Array>();
-  for (const { x, z } of scene.crowns) {
+  const plants = scene.crowns.map(({ x, z }) => ({ x, z, mark: PLANT_MARK }));
+  for (const { x, z, mark } of [...plants, ...scene.houses]) {
     const ix = Math.floor(x / LIGHT_SQUARE_METRES);
     const iz = Math.floor(z / LIGHT_SQUARE_METRES);
     const key = `${String(ix)},${String(iz)}`;
-    const bits = held.get(key) ?? new Uint8Array(side * side);
+    const marks = held.get(key) ?? new Uint8Array(side * side);
     const column = Math.floor((x - ix * LIGHT_SQUARE_METRES) / cell);
     const row = Math.floor((z - iz * LIGHT_SQUARE_METRES) / cell);
-    bits[row * side + column] = 1;
-    held.set(key, bits);
+    marks[row * side + column] = mark;
+    held.set(key, marks);
   }
   return (ix, iz) => held.get(`${String(ix)},${String(iz)}`) ?? new Uint8Array(side * side);
 }

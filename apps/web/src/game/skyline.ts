@@ -262,12 +262,13 @@ function skylineFacts(buildings: MappedBuildings, most: number): SkylineFacts {
   }
   for (const end = Math.min(plans.length, facts.done + most); facts.done < end; facts.done += 1) {
     const plan = plans[facts.done] as FootprintPlan;
-    const { x, z } = plan.centroid;
+    // #4861: a building mapped in parts is one place and one height, its foot's
+    // and its top's, so its crown comes and goes with what it stands on.
+    const foot = buildings.foot[facts.done] as number;
+    const { x, z } = (plans[foot] as FootprintPlan).centroid;
     facts.x[facts.done] = x;
     facts.z[facts.done] = z;
-    // Over the ground under it, so the top of a tower mapped in parts, whose
-    // base is in the air, comes into sight with the rest of it.
-    facts.tallness[facts.done] = skylineTallness(plan.eaves - plan.ground);
+    facts.tallness[facts.done] = skylineTallness(buildings.height[foot] as number);
     facts.triangles[facts.done] = skylineTriangles(plan);
   }
   return facts;
@@ -325,7 +326,7 @@ export class SkylineShapes {
   /**
    * Four a vertex, the same all over a building: its middle's `x`, the ground
    * under it, its middle's `z`, and its {@link skylineTallness}, under nought where the
-   * mapped buildings' belt draws it whole.
+   * mapped buildings' belt draws it whole. A raised part's middle is its foot's (#4861).
    */
   readonly place = new Float32Array(REALISTIC_SKYLINE_TRIANGLES * 12);
   /** How many vertices are written, and of how many buildings. */
@@ -395,7 +396,7 @@ export class SkylineShapes {
     const facts = skylineFacts(buildings, Number.POSITIVE_INFINITY);
     const limits = skylineLimits(buildings);
     const first = this.#of === undefined;
-    const swaps = this.#swapped(plans, whole, x, z, first);
+    const swaps = this.#swapped(plans, facts, whole, x, z, first);
     const room = Math.max(0, Math.min(triangles, REALISTIC_SKYLINE_TRIANGLES));
     // How many triangles each band of counted distance holds.
     const bands = new Uint32Array(
@@ -446,7 +447,7 @@ export class SkylineShapes {
     for (const { plan } of seen
       .filter((each) => each.counted < kept)
       .sort((a, b) => b.away - a.away)) {
-      this.#write(plans[plan] as FootprintPlan, facts.tallness[plan] as number, swaps.get(plan));
+      this.#write(plans[plan] as FootprintPlan, facts, plan, swaps.get(plan));
       this.buildings += 1;
     }
   }
@@ -461,6 +462,7 @@ export class SkylineShapes {
    */
   #swapped(
     plans: readonly FootprintPlan[],
+    facts: SkylineFacts,
     whole: ReadonlySet<number>,
     x: number,
     z: number,
@@ -485,7 +487,10 @@ export class SkylineShapes {
       // free ride plans again as it refills, and lets few go as it does.
       const plan = plans[was.index];
       if (plan === undefined || placeOf(plan) !== place) continue;
-      const away = Math.hypot(plan.centroid.x - x, plan.centroid.z - z);
+      const away = Math.hypot(
+        (facts.x[was.index] as number) - x,
+        (facts.z[was.index] as number) - z,
+      );
       if (
         was.whole ? away >= SKYLINE_LEAVES_METRES[0] : this.ridden - was.at < SKYLINE_SWAP_METRES
       ) {
@@ -499,7 +504,10 @@ export class SkylineShapes {
     return swaps;
   }
 
-  #write(plan: FootprintPlan, tallness: number, swap: Swap | undefined): void {
+  #write(plan: FootprintPlan, facts: SkylineFacts, index: number, swap: Swap | undefined): void {
+    const x = facts.x[index] as number;
+    const z = facts.z[index] as number;
+    const tallness = facts.tallness[index] as number;
     const tint = unpackInstanceTint(plan.tint);
     const across = Math.floor((tint.hueDegrees * Math.PI * 1_000) / 180);
     const up = Math.floor(tint.saturation * 1_000);
@@ -531,9 +539,9 @@ export class SkylineShapes {
           role === 'wall' ? Math.max(0, floats[from + FACADE_OFFSET + 2] as number) : 0;
         this.seed[to * 2] = up;
         this.seed[to * 2 + 1] = swap?.at ?? -SKYLINE_SWAP_METRES;
-        this.place[to * 4] = plan.centroid.x;
+        this.place[to * 4] = x;
         this.place[to * 4 + 1] = plan.ground;
-        this.place[to * 4 + 2] = plan.centroid.z;
+        this.place[to * 4 + 2] = z;
         this.place[to * 4 + 3] = swap?.whole === true ? -tallness : tallness;
         this.vertices += 1;
       }

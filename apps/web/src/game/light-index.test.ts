@@ -5,11 +5,11 @@
 import { presetRouteId } from '@onyourleft/store';
 import { describe, expect, it, vi } from 'vitest';
 
-import { lightBlockUrl } from './light-file';
+import { LIGHT_FILE_VERSION, lightBlockUrl } from './light-file';
 import { lightIndexOf, storedIndexFor } from './light-index';
 
 const SAID = {
-  version: 1,
+  version: LIGHT_FILE_VERSION,
   route: 'some-loop',
   licence: 'ODbL-1.0',
   sun: [0.6, 0.8, 0],
@@ -34,7 +34,8 @@ describe('a route’s index', () => {
   it.each([
     ['nothing', null],
     ['text', 'light'],
-    ['another version', { ...SAID, version: 2 }],
+    ['version 1, whose files said nothing of what was built', { ...SAID, version: 1 }],
+    ['a version to come', { ...SAID, version: LIGHT_FILE_VERSION + 1 }],
     ['a route that is a path', { ...SAID, route: '../elsewhere' }],
     ['no sun', { ...SAID, sun: undefined }],
     ['a sun of two numbers', { ...SAID, sun: [0, 1] }],

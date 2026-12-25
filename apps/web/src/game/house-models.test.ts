@@ -22,6 +22,7 @@ import { FOUNDATION_METRES } from './buildings';
 import { footprintPlans, minimumAreaRectangle } from './footprint-buildings';
 import {
   buildingBeside,
+  overItsLowerPart,
   landBeside,
   mixedTownFixture,
   rectangleBeside,
@@ -345,7 +346,9 @@ describe('the plans a ride makes — #1585', () => {
       footprintPlans(
         {
           ...street.corridor,
-          buildings: [buildingBeside(street.profile, street.origin, [lot], null, part)],
+          buildings: overItsLowerPart(
+            buildingBeside(street.profile, street.origin, [lot], null, part),
+          ),
         },
         landClassMask(street.corridor),
         street.profile,
@@ -353,7 +356,7 @@ describe('the plans a ride makes — #1585', () => {
       ).plans;
     expect(plansOf()[0]?.model).toBeDefined();
     const [raised] = plansOf({ minHeightMetres: 3 });
-    expect(raised).toBeDefined();
+    expect(raised?.on).toBeDefined();
     expect(raised?.model).toBeUndefined();
   });
 

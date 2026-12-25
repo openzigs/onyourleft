@@ -390,6 +390,7 @@ import {
   type StoredPlaneName,
   type StoredSquare,
 } from '../src/game/light-file';
+import { PLANT_MARK } from '../src/game/light-witness';
 import type { StoredShare } from '../src/game/stored-light';
 import { contactOcclusion } from '../src/game/rider-light';
 import { silhouetteCoverage, silhouetteThrow } from '../src/game/rider-silhouette';
@@ -12348,8 +12349,7 @@ function shadeProbe(
     })),
   };
   /** The road with their shadows on it, and the same road with none. */
-  const shadowsDrawn = (storedShade?: StoredIndex): readonly [Uint8Array, Uint8Array] => {
-    const lit = storedShade === undefined ? {} : { storedShade };
+  const shadowsDrawn = (lit: Partial<SceneFrame> = {}): readonly [Uint8Array, Uint8Array] => {
     realisticRidersShownOf(view, false);
     const pixels = ridersDrawn({ ...across, ...lit });
     realisticRidersShownOf(view, true);
@@ -12420,44 +12420,67 @@ function shadeProbe(
   // #4641: stored light whose sun's shade is all of the ground left of the
   // centre line, handed over as a file is and drawn once every square is in.
   const origin = onTheRoad(frame, 0, 0);
-  /** Stored light whose sun's shade is where `shaded` says, by the road's own terms, all of it here. */
-  const storedLight = (shaded: (up: number, across: number) => boolean): StoredIndex => {
+  // #4845: a ride is drawn it once its plants are the light's own. So this one
+  // has four, behind the camera where none of them is seen, and the file's
+  // squares hold them and the tree.
+  const behindTheRider = [-20, -24, -28, -32].map((up): ScatterItem => ({
+    ...tree,
+    ...onTheRoad(bare, up, -4),
+    kind: 'shrub',
+    scale: 1,
+  }));
+  /**
+   * Stored light about `planted` whose sun's shade is where `shaded` says, by
+   * the road's own terms, all of it here; and a frame drawn in it.
+   */
+  const storedLight = (
+    planted: readonly ScatterItem[],
+    shaded: (up: number, across: number) => boolean,
+  ): { readonly scatter: readonly ScatterItem[]; readonly storedShade: StoredIndex } => {
     const index: StoredIndex = { route: 'probe', sun, blocks: lightBlocksAbout(pose) };
+    const lit = { scatter: planted, storedShade: index };
     const blocks = index.blocks.map((entry) =>
       StoredBlock.of(
         encodeStoredBlock(
           entry.bx,
           entry.bz,
-          litBlock(entry, origin.y, (x, z) => {
-            const [east, north] = [x - origin.x, z - origin.z];
-            // As `onTheRoad` has them.
-            const up = east * pose.headingX + north * pose.headingZ;
-            return shaded(up, -east * pose.headingZ + north * pose.headingX) ? 1 : 0;
-          }),
+          litBlock(
+            entry,
+            origin.y,
+            (x, z) => {
+              const [east, north] = [x - origin.x, z - origin.z];
+              // As `onTheRoad` has them.
+              const up = east * pose.headingX + north * pose.headingZ;
+              return shaded(up, -east * pose.headingZ + north * pose.headingX) ? 1 : 0;
+            },
+            planted,
+          ),
         ),
       ),
     );
-    view.render({ ...bare, storedShade: index });
+    view.render({ ...bare, ...lit });
     index.blocks.forEach((entry, at) => storedPlanOf(view)?.read(entry, blocks[at]));
-    view.render({ ...bare, storedShade: index });
-    return index;
+    view.render({ ...bare, ...lit });
+    return lit;
   };
   readsStoredWith(() => new Promise(() => undefined));
   shadeBakedWhole(true);
-  const index = storedLight((_, across) => across < 0);
+  const leftShaded = storedLight([tree, ...behindTheRider], (_, across) => across < 0);
   const plan = storedPlanOf(view);
-  const lit: SceneFrame = { ...frame, storedShade: index };
+  const lit: SceneFrame = { ...frame, ...leftShaded };
   view.render(lit);
   const bakesBefore = baked.schedule.bakes;
   for (let render = 0; render < 2; render += 1) view.render(lit);
   const fromFile = readRegion(gl, 0, 0, canvas.width, canvas.height);
   const storedShare = plan?.share ?? { sky: 0, sun: 0 };
   // On past where the device would bake again: nothing is baked while the file is drawn.
-  for (let render = 0; render < 2; render += 1) view.render({ ...at(430), storedShade: index });
+  for (let render = 0; render < 2; render += 1) {
+    view.render({ ...at(430), storedShade: leftShaded.storedShade });
+  }
   // #4644: and two riders in it, one shaded; the near one's shadow; and that road without it.
-  const ridersIndex = storedLight((up) => up < RIDERS_SHADE_ENDS_AHEAD);
-  const ridersStored = ridersDrawn({ ...withRiders, storedShade: ridersIndex });
-  const [shadowsStored, roadStored] = shadowsDrawn(ridersIndex);
+  const nearShaded = storedLight(behindTheRider, (up) => up < RIDERS_SHADE_ENDS_AHEAD);
+  const ridersStored = ridersDrawn({ ...withRiders, ...nearShaded });
+  const [shadowsStored, roadStored] = shadowsDrawn(nearShaded);
   const fileBakes = baked.schedule.bakes - bakesBefore;
   readsStoredWith();
   shadeBakedWhole(false);
@@ -12637,11 +12660,12 @@ function lightBlocksAbout(pose: CameraPose): StoredBlockEntry[] {
   );
 }
 
-/** Every square of a block on level ground `floor` metres up, in the sun but for `shade`. */
+/** Every square of a block on level ground `floor` metres up, in the sun but for `shade`, with `plants` standing in it. */
 function litBlock(
   { bx, bz }: StoredBlockEntry,
   floor: number,
   shade: (x: number, z: number) => number,
+  plants: readonly { readonly x: number; readonly z: number }[],
 ): StoredSquare[] {
   return Array.from({ length: LIGHT_BLOCK_SQUARES ** 2 }, (_, at) => {
     const ix = bx * LIGHT_BLOCK_SQUARES + (at % LIGHT_BLOCK_SQUARES);
@@ -12671,9 +12695,17 @@ function litBlock(
         shade(x, z) * LIGHT_LOST_IN_SHADE * LIGHT_PLANES.floorLight.levels,
       );
     }
+    const cells = LIGHT_PLANES.witness.side;
+    for (const plant of plants) {
+      const column = Math.floor((plant.x / LIGHT_SQUARE_METRES - ix) * cells);
+      const row = Math.floor((plant.z / LIGHT_SQUARE_METRES - iz) * cells);
+      if (column < 0 || row < 0 || column >= cells || row >= cells) continue;
+      planes.witness[row * cells + column] = PLANT_MARK;
+    }
     return {
       ix,
       iz,
+      buildings: 0,
       planes,
       floor: new Int16Array(LIGHT_FLOOR_SIDE ** 2).fill(
         Math.round(floor / LIGHT_FLOOR_STEP_METRES),

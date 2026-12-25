@@ -5793,14 +5793,15 @@ describe('the shade worked out on the device, baked by a view from the frames it
 });
 
 describe('a built-in route’s stored light, drawn by a view in place of the device’s — #4641', () => {
-  it('turns to it once its files are in, bakes no window while it is drawn, turns back where the planting is another, and gives it up with the shade', async () => {
+  it('turns to it once its files are in, bakes no window while it is drawn, turns back where the planting or a building is another, and gives it up with the shade', async () => {
     // As §"#4682" above: the view itself, on the world those cases loaded.
     const renderer = await loadedForAView();
     const town = mixedTownFixture(61);
     const land = landClassMask(town.corridor);
     const start = atStartLine(town.profile);
     const scene = await import('./scene');
-    const { storedFile, storedSquare } = await import('./stored-light-testing');
+    const { standingPlan, storedFile, storedSquare } = await import('./stored-light-testing');
+    const { PLANT_MARK, standingMark } = await import('./light-witness');
     const { LIGHT_BLOCK_SQUARES: across, LIGHT_SQUARE_METRES: side } = await import('./light-file');
     const framed = (stored: StoredIndex | undefined): ReturnType<typeof sceneFrame> =>
       scene.sceneFrame({
@@ -5823,21 +5824,25 @@ describe('a built-in route’s stored light, drawn by a view in place of the dev
       })),
     );
     const index: StoredIndex = { route: 'somewhere', sun: plain.world.sun, blocks };
-    /** Every square of a block, with `plants` in its witness. */
+    const houses = plain.scatter.flatMap((item) => {
+      const mark = standingMark(item);
+      return mark === undefined ? [] : [{ x: item.x, z: item.z, mark }];
+    });
+    /** Every square of a block, with `plants` and this frame's houses in its witness, of a place with no mapped building. */
     const file = (bx: number, bz: number, plants: readonly { x: number; z: number }[]) =>
       storedFile(
         bx,
         bz,
         Array.from({ length: across ** 2 }, (_, at) => {
-          const square = storedSquare(
-            bx * across + (at % across),
-            bz * across + Math.floor(at / across),
-            { sun: 15 },
-          );
-          for (const plant of plants) {
-            const [column, row] = [plant.x / side - square.ix, plant.z / side - square.iz];
+          const [ix, iz] = [bx * across + (at % across), bz * across + Math.floor(at / across)];
+          const square = storedSquare(ix, iz, { sun: 15 });
+          for (const each of [
+            ...plants.map((plant) => ({ ...plant, mark: PLANT_MARK })),
+            ...houses,
+          ]) {
+            const [column, row] = [each.x / side - ix, each.z / side - iz];
             if (column < 0 || row < 0 || column >= 1 || row >= 1) continue;
-            square.planes.witness[Math.floor(row * 32) * 32 + Math.floor(column * 32)] = 1;
+            square.planes.witness[Math.floor(row * 32) * 32 + Math.floor(column * 32)] = each.mark;
           }
           return square;
         }),
@@ -5891,6 +5896,16 @@ describe('a built-in route’s stored light, drawn by a view in place of the dev
       const on = { ...own.frame, camera: { ...own.frame.camera, x: x + 25 } };
       own.view.render(on);
       expect(shade?.pieces).toBe(pieces);
+      // A building in the ride's plan that the light knows nothing of: the
+      // device's, and the stored again without it. None is drawn: it is the
+      // plan that is compared.
+      renderer.mappedBuildingsShownOf(own.view, false);
+      const buildings = mappedBuildingsOf([standingPlan(x + 60, z)]);
+      own.view.render({ ...own.frame, mappedBuildings: { buildings, chunk: 0, x, z } });
+      expect(plan?.covers(own.frame.camera)).toBe(false);
+      expect(plan?.share.sky).toBeLessThan(1);
+      own.view.render(own.frame);
+      expect(plan?.covers(own.frame.camera)).toBe(true);
       // Off the stored light's route the same view draws the device's, at once.
       own.view.render({ ...own.frame, storedShade: undefined });
       expect(renderer.storedPlanOf(own.view)).toBeUndefined();

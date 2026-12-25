@@ -19,14 +19,26 @@
  *
  * `shade-window.ts`' window of shade, worked out on the device, is what every
  * other route draws and what this one draws until its files are in, where one
- * is missing, and where what is planted is not what the light was worked out
+ * is missing, and where what stands is not what the light was worked out
  * for. {@link StoredPlan} says how much of each is drawn, and turns from
  * one to the other over {@link LIGHT_TURN_SECONDS}: never on one frame, and
  * never to a window the device has not baked yet.
  *
- * Only PLANTS are compared. A ride begun without its map, which draws none of
- * the mapped buildings the light was worked out with, is never handed the light
- * (`GameView.tsx`); buildings that have changed since are not noticed.
+ * ## What stands is compared with what stood — #4845
+ *
+ * `light-witness.ts` has the two marks a file holds of the scene it was worked
+ * out from. The map's BUILDINGS are asked of every square as it is written
+ * ({@link StoredPlan.covers}): one that is another, or gone, or new, turns the
+ * ride to the device's light for as long as any ground it shaded is drawn.
+ * They are the ride's planned ones, all known from its first frame, so a
+ * building that has yet to be drawn is no other building. PLANTS and the
+ * houses a frame places are compared near the rider ({@link agreement}).
+ *
+ * ⚠️ **It is for the ride to show, and not to be taken as read**: until enough
+ * plants have been compared to tell by, the device's light is drawn.
+ *
+ * A ride begun without its map is never handed the light at all
+ * (`GameView.tsx`).
  *
  * ## Which hours and seasons it serves
  *
@@ -38,6 +50,9 @@
  */
 
 import type { BlobCasters } from './ground-blob';
+import { buildingsMark, FIRST_HOUSE_MARK, PLANT_MARK, standingMark } from './light-witness';
+import type { MappedBuildings } from './mapped-buildings';
+import type { ScatterItem } from './scatter';
 import {
   LIGHT_AIR_HEIGHTS_METRES,
   LIGHT_BLOCK_SQUARES,
@@ -78,16 +93,16 @@ export const LIGHT_TURN_SECONDS = 2;
 /** How near the stored sun the ride's must stand for its shade to be drawn: the cosine of a degree and a half. */
 const SAME_SUN = 0.99966;
 
-/** Plants are compared this far round the rider, metres. */
+/** Plants, and the houses a frame places, are compared this far round the rider, metres. */
 export const LIGHT_AGREE_METRES = 40;
 
-/** How much of what stands there must be the same: one plant of four may differ. Below it, the planting is another. */
+/** How much of what is planted there must be the same: one plant of four may differ. Below it, the planting is another. */
 export const LIGHT_AGREE_SHARE = 0.75;
 
 /** How far the rider rides between two comparisons, metres: as far as between two bakes of the device's window. */
 const COMPARE_EVERY_METRES = 24;
 
-/** Too few plants to tell by. */
+/** Fewer plants than this are too few to tell by: they are counted with those of the next comparison. */
 const LEAST_PLANTS = 4;
 
 interface Place {
@@ -107,6 +122,17 @@ export interface StoredWrite {
   readonly row: number;
   /** `undefined` is open ground: a square nothing is stored for, or whose file is not here. */
   readonly square: StoredSquare | undefined;
+}
+
+/** A place of the window. */
+interface Slot {
+  /** Which square it holds. */
+  ix: number;
+  iz: number;
+  /** Whether what is written there is that square's own light. */
+  own: boolean;
+  /** Whether the buildings that shaded it are the ride's. @see StoredPlan.drawnWith */
+  stands: boolean;
 }
 
 /** How much of the stored light is drawn, 0 to 1. The rest is the device's. */
@@ -138,15 +164,22 @@ export class StoredPlan {
   readonly #entries = new Map<string, StoredBlockEntry>();
   /** Each block asked for: itself, or `undefined` while it is on its way or where it did not come. */
   readonly #blocks = new Map<string, StoredBlock | undefined>();
-  /** Which square each place of the window holds, and whether it is that square's own light. */
-  readonly #slots: { ix: number; iz: number; own: boolean }[] = Array.from(
-    { length: LIGHT_WINDOW_SQUARES ** 2 },
-    () => ({ ix: Number.NaN, iz: Number.NaN, own: false }),
-  );
+  readonly #slots: Slot[] = Array.from({ length: LIGHT_WINDOW_SQUARES ** 2 }, () => ({
+    ix: Number.NaN,
+    iz: Number.NaN,
+    own: false,
+    stands: false,
+  }));
   #sky = 0;
   #sun = 0;
-  #agrees = true;
+  /** Whether the planting is the light's own, as far as the ride has shown: not until it has. */
+  #agrees = false;
   #comparedAt: Place | undefined;
+  /** The plants counted since there were last enough to tell by. */
+  #both = 0;
+  #either = 0;
+  /** The ride's mapped buildings. @see drawnWith */
+  #buildings: MappedBuildings | undefined;
 
   constructor(index: StoredIndex) {
     this.index = index;
@@ -155,6 +188,25 @@ export class StoredPlan {
 
   get share(): StoredShare {
     return { sky: this.#sky, sun: this.#sun };
+  }
+
+  /**
+   * The mapped buildings the ride stands in, none for a ride with no map: what
+   * each square's own are compared with as it is written. Another set is
+   * another scene, and every square is written, and compared, again.
+   */
+  drawnWith(buildings: MappedBuildings | undefined): void {
+    if (buildings === this.#buildings) return;
+    this.#buildings = buildings;
+    for (const slot of this.#slots) slot.ix = Number.NaN;
+  }
+
+  /** Whether the buildings that shaded a square are the ride's: open ground has no light to be wrong. */
+  #stands(ix: number, iz: number, square: StoredSquare | undefined): boolean {
+    if (square === undefined) return true;
+    const buildings = this.#buildings;
+    const mark = buildings === undefined ? 0 : buildingsMark(buildings, this.index.sun, ix, iz);
+    return mark === square.buildings;
   }
 
   /**
@@ -228,19 +280,18 @@ export class StoredPlan {
     if (best === undefined) return undefined;
     const { ix, iz } = best;
     const { own, square } = this.#at(ix, iz);
-    Object.assign(this.#slot(ix, iz), { ix, iz, own });
+    Object.assign(this.#slot(ix, iz), { ix, iz, own, stands: this.#stands(ix, iz, square) });
     return { column: wrapped(ix), row: wrapped(iz), square };
   }
 
-  #slot(ix: number, iz: number): { ix: number; iz: number; own: boolean } {
-    return this.#slots[wrapped(iz) * LIGHT_WINDOW_SQUARES + wrapped(ix)] as {
-      ix: number;
-      iz: number;
-      own: boolean;
-    };
+  #slot(ix: number, iz: number): Slot {
+    return this.#slots[wrapped(iz) * LIGHT_WINDOW_SQUARES + wrapped(ix)] as Slot;
   }
 
-  /** Whether every square that is drawn from at `rider` is written, and is its own light. */
+  /**
+   * Whether every square that is drawn from at `rider` is written, is its own
+   * light, and was shaded by the buildings the ride stands in.
+   */
   covers(rider: Place): boolean {
     const reach = LIGHT_NEAR_METRES[1];
     const at = (metres: number): number => Math.floor(metres / LIGHT_SQUARE_METRES);
@@ -248,13 +299,13 @@ export class StoredPlan {
       for (let ix = at(rider.x - reach); ix <= at(rider.x + reach); ix += 1) {
         if (away(rider, ix, iz, LIGHT_SQUARE_METRES) >= reach) continue;
         const slot = this.#slot(ix, iz);
-        if (slot.ix !== ix || slot.iz !== iz || !slot.own) return false;
+        if (slot.ix !== ix || slot.iz !== iz || !slot.own || !slot.stands) return false;
       }
     }
     return true;
   }
 
-  /** Whether the plants should be compared at `rider`: at the first look, and as often as the device bakes. */
+  /** Whether what stands should be compared at `rider`: at the first look, and as often as the device bakes. */
   compareDue(rider: Place): boolean {
     if (!this.covers(rider)) return false;
     const last = this.#comparedAt;
@@ -264,14 +315,23 @@ export class StoredPlan {
   }
 
   /**
-   * Compares the plants the ride is drawing with the ones the light was worked
-   * out for. Another planting is another scene, whose shade would fall where
-   * nothing stands: {@link step} turns to the device's light.
+   * Compares the plants the ride is drawing, and the houses among its frame's
+   * `items`, with the ones the light was worked out for. Another planting is
+   * another scene, whose shade would fall where nothing stands: {@link step}
+   * turns to the device's light. So is one house that is another.
+   *
+   * Where too few plants stand to tell by, the answer waits for more: they are
+   * counted with the next comparison's, so a sparse stretch is told by too.
    */
-  compare(rider: Place, plants: BlobCasters): void {
+  compare(rider: Place, plants: BlobCasters, items: readonly ScatterItem[]): void {
     this.#comparedAt = { x: rider.x, z: rider.z };
-    const share = agreement(rider, plants, (ix, iz) => this.#at(ix, iz).square);
-    if (share !== undefined) this.#agrees = share >= LIGHT_AGREE_SHARE;
+    const seen = agreement(rider, plants, items, (ix, iz) => this.#at(ix, iz).square);
+    this.#both += seen.both;
+    this.#either += seen.either;
+    if (seen.houses && this.#either < LEAST_PLANTS) return;
+    this.#agrees = seen.houses && this.#both >= LIGHT_AGREE_SHARE * this.#either;
+    this.#both = 0;
+    this.#either = 0;
   }
 
   /**
@@ -303,25 +363,40 @@ function turned(share: number, on: boolean, device: boolean, seconds: number): n
   return on ? Math.min(1, share + step) : Math.max(0, share - step);
 }
 
+/** What {@link agreement} saw. */
+export interface Agreement {
+  /** The places that have a plant in the ride and in the light's scene, and those that have one in either. */
+  readonly both: number;
+  readonly either: number;
+  /** Whether every house a frame places is the light's own: none gone, new, or another. */
+  readonly houses: boolean;
+}
+
 /**
- * How much of what stands within {@link LIGHT_AGREE_METRES} of `rider` is the
- * same in `plants` as in the stored squares: the places both have over the
- * places either has. `undefined` where there is too little to tell by.
+ * What stands within {@link LIGHT_AGREE_METRES} of `rider`, the ride's `plants`
+ * and the houses among its frame's `items`, against the stored squares.
  */
 export function agreement(
   rider: Place,
   plants: BlobCasters,
+  items: readonly ScatterItem[],
   squareAt: (ix: number, iz: number) => StoredSquare | undefined,
-): number | undefined {
+): Agreement {
   const { side } = LIGHT_PLANES.witness;
   const cell = LIGHT_SQUARE_METRES / side;
-  const drawn = new Set<string>();
-  for (let at = 0; at < plants.count; at += 1) {
-    const { x, z } = plants.casters[at] as { x: number; z: number };
-    drawn.add(`${String(Math.floor(x / cell))},${String(Math.floor(z / cell))}`);
+  const drawn = new Map<string, number>();
+  const stand = ({ x, z }: Place, mark: number): void => {
+    drawn.set(`${String(Math.floor(x / cell))},${String(Math.floor(z / cell))}`, mark);
+  };
+  for (let at = 0; at < plants.count; at += 1) stand(plants.casters[at] as Place, PLANT_MARK);
+  // After the plants, as `tools/light/pack.ts` writes them: a house is what its cell says.
+  for (const item of items) {
+    const mark = standingMark(item);
+    if (mark !== undefined) stand(item, mark);
   }
   let both = 0;
   let either = 0;
+  let houses = true;
   const from = (at: number): number => Math.ceil((at - LIGHT_AGREE_METRES) / cell - 0.5);
   const to = (at: number): number => Math.floor((at + LIGHT_AGREE_METRES) / cell - 0.5);
   for (let row = from(rider.z); row <= to(rider.z); row += 1) {
@@ -329,14 +404,18 @@ export function agreement(
       const far = Math.hypot((column + 0.5) * cell - rider.x, (row + 0.5) * cell - rider.z);
       if (far > LIGHT_AGREE_METRES) continue;
       const [ix, iz] = [Math.floor(column / side), Math.floor(row / side)];
-      const bits = squareAt(ix, iz)?.planes.witness;
-      const stored = bits?.[(row - iz * side) * side + (column - ix * side)] === 1;
-      const here = drawn.has(`${String(column)},${String(row)}`);
-      if (stored || here) either += 1;
-      if (stored && here) both += 1;
+      const marks = squareAt(ix, iz)?.planes.witness;
+      const stored = marks?.[(row - iz * side) * side + (column - ix * side)] ?? 0;
+      const here = drawn.get(`${String(column)},${String(row)}`) ?? 0;
+      if (Math.max(stored, here) >= FIRST_HOUSE_MARK) {
+        if (stored !== here) houses = false;
+        continue;
+      }
+      if (stored + here > 0) either += 1;
+      if (stored * here > 0) both += 1;
     }
   }
-  return either < LEAST_PLANTS ? undefined : both / either;
+  return { both, either, houses };
 }
 
 /* ============================================================================

@@ -87,13 +87,12 @@ function seenFrom(along: number): {
 
 /** The town's buildings over again until there are `count` of them, a set of its own every time. */
 function planned(count: number): typeof buildings {
-  return {
-    ...buildings,
-    plans: Array.from(
+  return mappedBuildingsOf(
+    Array.from(
       { length: count },
       (_, index) => buildings.plans[index % buildings.plans.length] as FootprintPlan,
     ),
-  };
+  );
 }
 
 /** The places of the buildings a skyline draws, and whether each is marked as the belt's own too. */
