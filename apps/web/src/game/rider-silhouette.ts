@@ -182,7 +182,7 @@ export const DUSK_RIM: SilhouetteRim = Object.freeze({
   perMetre: 0.02,
   outside: 0.75,
   most: 32,
-  perShadowMetre: 48,
+  perShadowMetre: 42,
   foot: 1,
   tapered: true,
 });

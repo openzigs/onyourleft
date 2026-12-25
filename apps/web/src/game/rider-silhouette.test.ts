@@ -445,7 +445,11 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
     // are read and where, of one read of the picture, and of the quad; the loop
     // round the read is this test's own.
     const program = new GlslProgram(`
-vec2 heights(vec2 vOylGround, vec2 vOylThrow, vec4 oylBounds, vec2 oylRim, vec2 oylTaper) {
+vec2 heights(float across, float along, vec3 oylThrow, vec4 oylBounds, vec2 oylRim, vec2 oylTaper) {
+  vec2 vOylLow = vec2(0.0);
+  vec2 vOylHigh = vec2(0.0);
+  vec2 vOylEnds = vec2(0.0);
+  ${between(vertexShader, 'float away =', 'vOylOften = max(')}
   ${between(fragmentShader, 'float height = oylBounds.z;', 'float contact =')}
   return vec2(low, high);
 }
@@ -503,10 +507,10 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
           for (let along = area.alongMin; along <= area.alongMax; along += 0.23) {
             const ground = [across, along];
             const sun = [thrown.x, thrown.z];
-            const [low, high] = program.call('heights', ground, sun, bounds, rim, taper) as [
-              number,
-              number,
-            ];
+            const [low, high] = program.call(
+              'heights',
+              ...[across, along, [...sun, 0], bounds, rim, taper],
+            ) as [number, number];
             let cover = 0;
             const range = high - low;
             const taps = range <= 0 ? 0 : (program.call('tapsOf', range, often, reads) as number);

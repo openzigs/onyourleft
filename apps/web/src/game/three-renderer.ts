@@ -5426,12 +5426,18 @@ function silhouettePicture(silhouette: RiderSilhouette): SilhouettePicture {
   };
 }
 
-/** The silhouette's quad, stretched over one rider's cast footprint. @see RiderSilhouetteBelt */
+/**
+ * The silhouette's quad, stretched over one rider's cast footprint, and the
+ * lines the heights that can cast on a point lie between: straight over the
+ * quad, so its corners have them and a fragment does not work them out (#4877).
+ * @see RiderSilhouetteBelt
+ */
 const SILHOUETTE_VERTEX = /* glsl */ `
 attribute vec3 oylThrow;
 uniform vec4 oylBounds;
 uniform vec2 oylRim;
 uniform vec3 oylReads;
+uniform vec2 oylTaper;
 uniform vec3 oylShadeSunU;
 uniform vec3 oylShadeSunV;
 uniform vec4 oylShadeSunFrame;
@@ -5441,6 +5447,9 @@ varying vec2 vOylGround;
 varying vec2 vOylThrow;
 varying float vOylFaded;
 varying float vOylOften;
+varying vec2 vOylLow;
+varying vec2 vOylHigh;
+varying vec2 vOylEnds;
 ${LIGHT_UNIFORMS_GLSL}
 ${LIGHT_NEAR_GLSL}
 ${RIDER_EDGE_GLSL}
@@ -5458,6 +5467,26 @@ void main() {
   );
   vOylGround = vec2(across, along);
   vOylThrow = oylThrow.xy;
+  float away = abs(oylThrow.x);
+  float side = oylThrow.x < 0.0 ? -across : across;
+  float soften = oylRim.x * 2.0 * oylRim.y;
+  vec2 wide = vec2(oylBounds.w, oylTaper.x) + ${glslFloat(SILHOUETTE_EDGE_METRES)} * 2.0 * oylRim.y;
+  vec2 grows = vec2(soften, soften + oylTaper.y);
+  vOylLow = vec2(0.0);
+  vOylHigh = vec2(oylBounds.z);
+  if (away > 1e-4) {
+    vOylLow = (side - wide) / (away + grows);
+    vOylHigh = vec2(
+      away > grows.x ? (side + wide.x) / (away - grows.x) : oylBounds.z,
+      away > grows.y ? (side + wide.y) / (away - grows.y) : oylBounds.z
+    );
+  }
+  vOylEnds = vec2(0.0, oylBounds.z);
+  if (abs(oylThrow.y) > 1e-4) {
+    float a = (along - oylBounds.y) / oylThrow.y;
+    float b = (along - oylBounds.x) / oylThrow.y;
+    vOylEnds = vec2(min(a, b), max(a, b));
+  }
   vOylOften = max(${glslFloat(SILHOUETTE_TAPS_PER_METRE)}, oylReads.y * length(oylThrow.xy));
   vec4 at = modelMatrix * instanceMatrix * vec4(across, 0.0, along, 1.0);
   vec2 shadeAt = vec2(dot(at.xyz, oylShadeSunU), dot(at.xyz, oylShadeSunV)) - oylShadeSunFrame.xy;
@@ -5485,7 +5514,6 @@ uniform sampler2D oylSilhouette;
 uniform vec4 oylBounds;
 uniform vec2 oylRim;
 uniform vec3 oylReads;
-uniform vec2 oylTaper;
 uniform float oylDarkness;
 uniform vec2 oylOccluded;
 uniform vec2 oylTyres;
@@ -5497,34 +5525,15 @@ varying vec2 vOylGround;
 varying vec2 vOylThrow;
 varying float vOylFaded;
 varying float vOylOften;
+varying vec2 vOylLow;
+varying vec2 vOylHigh;
+varying vec2 vOylEnds;
 ${CONTACT_GLSL}
 void main() {
   float height = oylBounds.z;
   float reach = oylBounds.w;
-  float low = 0.0;
-  float high = height;
-  if (abs(vOylThrow.x) > 1e-4) {
-    float wide = reach + ${glslFloat(SILHOUETTE_EDGE_METRES)} * 2.0 * oylRim.y;
-    float soften = oylRim.x * 2.0 * oylRim.y;
-    float away = abs(vOylThrow.x);
-    float side = vOylThrow.x < 0.0 ? -vOylGround.x : vOylGround.x;
-    low = max(0.0, (side - wide) / (away + soften));
-    if (away > soften) {
-      high = min(height, (side + wide) / (away - soften));
-    }
-    float slim = wide - reach + oylTaper.x;
-    float slope = soften + oylTaper.y;
-    low = max(low, (side - slim) / (away + slope));
-    if (away > slope) {
-      high = min(high, (side + slim) / (away - slope));
-    }
-  }
-  if (abs(vOylThrow.y) > 1e-4) {
-    float a = (vOylGround.y - oylBounds.y) / vOylThrow.y;
-    float b = (vOylGround.y - oylBounds.x) / vOylThrow.y;
-    low = max(low, min(a, b));
-    high = min(high, max(a, b));
-  }
+  float low = max(max(0.0, vOylLow.x), max(vOylLow.y, vOylEnds.x));
+  float high = min(min(height, vOylHigh.x), min(vOylHigh.y, vOylEnds.y));
   float contact = oylContact(vOylGround.x, vOylGround.y, oylTyres.x, oylTyres.y);
   float range = high - low;
   if (range <= 0.0 && contact <= 0.0) discard;
