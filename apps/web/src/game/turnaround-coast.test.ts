@@ -1004,6 +1004,64 @@ describe('a building beside either pass of a one-point turnaround — #3140', ()
   );
 });
 
+describe('a tower beside either pass of a one-point turnaround — #4870', () => {
+  // The way back falls less than the way out climbs, so the passes part by 2.2 % of the
+  // road from the turn. The tower may have 20 m of ground under it.
+  const TOWER_METRES = 200;
+  const profile = coastReversal(3);
+  const origin = corridorOrigin(profile);
+  const turn = profile.totalDistance / 2;
+  const worldOf = (along: number, long: number) => ({
+    routeId: 'coast-reversal-towers',
+    origin,
+    covered: () => true,
+    coveredBoxes: [{ minX: -3_000, maxX: 3_000, minZ: -1_000, maxZ: 3_000 }],
+    landUse: [],
+    buildings: [
+      buildingBeside(profile, origin, [rectangleBeside(turn + along, -18, long, 12)], TOWER_METRES),
+    ],
+    paths: [],
+    streets: [],
+  });
+
+  it('is dropped where the two passes’ ground is further apart than a house may stand on', () => {
+    for (const along of [-140, -200, -300]) {
+      const world = worldOf(along, 20);
+      const { verdicts } = footprintPlans(world, landClassMask(world), profile, origin);
+      expect(verdicts['too-steep'], String(along)).toBe(1);
+    }
+  });
+
+  it('is on the ground drawn under it on both passes where it stands', () => {
+    const world = worldOf(-70, 56);
+    const land = landClassMask(world);
+    const [tower] = footprintPlans(world, land, profile, origin).plans;
+    // On more of a slope than a house may be: it has no plinth.
+    expect(tower?.triangles.plinth).toHaveLength(0);
+    const { footprint = new Float32Array(), base = 0 } = tower ?? {};
+    const start = atStartLine(profile);
+    const read = new Set<string>();
+    for (const offset of HOUSE_RIDER) {
+      const { terrain } = sceneFrame({
+        profile,
+        origin,
+        landClass: land,
+        state: { ...start, ride: { ...start.ride, distance: metres(turn + offset) } },
+      });
+      const corners = Array.from({ length: footprint.length / 2 }, (_, corner) => ({
+        x: footprint[corner * 2] as number,
+        y: 0,
+        z: footprint[corner * 2 + 1] as number,
+      }));
+      for (const { y } of standingOnGround(corners, terrain.mesh)) {
+        expect(base, `${String(offset)} m from the turn`).toBeLessThan(y);
+        read.add(offset < 0 ? 'out' : 'back');
+      }
+    }
+    expect([...read].sort()).toEqual(['back', 'out']);
+  });
+});
+
 /** How far `(x, z)` is in plan from the nearest of `rows`' segments, their ends included. */
 function planDistance(
   centre: readonly CorridorPoint[],

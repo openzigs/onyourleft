@@ -263,6 +263,18 @@ describe('a street planned for each urban class — #3334', () => {
 });
 
 describe('a wrapped building on sloping ground — #3334', () => {
+  it('is never a tower on more of a slope than a house may stand on — #4870', () => {
+    // The wrap draws nothing in the storeys below a ground floor.
+    const block = (long: number): BuildingFeature =>
+      buildingBeside(road, origin, [box(1_200, long, -26, -14)], 60);
+    const [level, steep] = [24, 48].map(
+      (long) => plansOf('city-centre', {}, corridorOf([block(long)])).plans[0],
+    );
+    expect(level?.kit?.kind).toBe('office');
+    expect(steep?.kit).toBeUndefined();
+    expect(steep?.triangles.plinth).toHaveLength(0);
+  });
+
   it.each(KIT_KINDS)(
     'fits the mapped footprint, stands in the ground and reaches its eaves: %s',
     (kind) => {
