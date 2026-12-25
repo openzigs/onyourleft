@@ -70,6 +70,12 @@
  *    fits). Its holes are kept if the plan still fits its budget, and filled
  *    otherwise. ⚠️ The simplified ring is what rules 3 and 4 measure, since it
  *    is what is drawn; rule 2 reads every vertex of the ring as mapped.
+ * 7. **Something under it** (#4861): the rules above judge each part of a
+ *    building on its own, so on a slope a tower's wide shaft was dropped and
+ *    the small crown mapped on top of it hung in the sky. A part on a
+ *    `min_height` that no drawn part holds is brought down onto what is under
+ *    it, or, where the gap is taller than the part, dropped: `in-the-air`
+ *    (`held-parts.ts`).
  *
  * ## The shape (P-10, P-11; the owner's ruling of 2026-10-21 on #1540)
  *
@@ -551,6 +557,7 @@ import {
 import { CITY_PAVEMENT_WIDTH_METRES, cityPavementOn, KERB_LATERAL_METRES } from './streets';
 import { slotHash, uniformFrom } from './seeded';
 import { finished, type Steps } from './steps';
+import { heldParts, type Held, type Piece } from './held-parts';
 import {
   drawnRoadFrame,
   RETRACE_OVERLAP_METRES,
@@ -563,7 +570,14 @@ import type { WorldCorridor } from './world-data/corridor';
 
 /** What became of a footprint: planned, or the rule that dropped it. */
 export type FootprintVerdict =
-  'kept' | 'on-excluded-land' | 'on-road' | 'on-street' | 'too-steep' | 'too-small' | 'too-large';
+  | 'kept'
+  | 'on-excluded-land'
+  | 'on-road'
+  | 'on-street'
+  | 'too-steep'
+  | 'too-small'
+  | 'too-large'
+  | 'in-the-air';
 
 /**
  * Every verdict, in the rules' order.
@@ -579,6 +593,7 @@ export const FOOTPRINT_VERDICTS: readonly FootprintVerdict[] = [
   'too-steep',
   'too-small',
   'too-large',
+  'in-the-air',
 ];
 
 /** How many footprints came to each verdict. */
@@ -901,9 +916,18 @@ export interface FootprintPlan {
   /**
    * Metres, local: the ground it stands on or over — {@link base}, but for a
    * part on a `min_height`, whose base is in the air: the lowest drawn ground
-   * under it. #4643 counts a building's height from it (`skyline.ts`).
+   * under it, or under the raised part it stands on (#4861). #4643 counts a
+   * building's height from it (`skyline.ts`).
    */
   readonly ground: number;
+  /**
+   * #4861: on a part on a `min_height`, the {@link own} of the plan that holds
+   * it, which it is never drawn without (`mapped-buildings.ts`
+   * §`mappedBuildingsOf`).
+   */
+  readonly on?: number;
+  /** A number of its own, on a plan that holds another: not its index, since plans are filtered. */
+  readonly own?: number;
   readonly storeys: number;
   /** Metres, local: where the walls end and the roof starts. #1657's ground blob is cast from it. */
   readonly eaves: number;
@@ -5674,6 +5698,7 @@ export function* footprintPlansSteps(
     'too-steep': 0,
     'too-small': 0,
     'too-large': 0,
+    'in-the-air': 0,
   };
   const plans: FootprintPlan[] = [];
   // #1792: which of each plan's wall and roof paints is its mapped colour, by its place in `plans`.
@@ -5731,9 +5756,8 @@ export function* footprintPlansSteps(
         kept,
       )
     : undefined;
-  for (const [own, building] of corridor.buildings.entries()) {
-    yield undefined;
-    const each = measureFootprint(
+  const measure = (building: BuildingFeature, own: number): ReturnType<typeof measureFootprint> =>
+    measureFootprint(
       building,
       corridor,
       land,
@@ -5751,6 +5775,9 @@ export function* footprintPlansSteps(
       options.mappedPois ?? true,
       draws,
     );
+  for (const [own, building] of corridor.buildings.entries()) {
+    yield undefined;
+    const each = measure(building, own);
     keeps.set(own, typeof each !== 'string');
     if (typeof each === 'string') {
       counts[each] += 1;
@@ -5759,6 +5786,16 @@ export function* footprintPlansSteps(
       measured.push(each);
     }
   }
+  // 7. #4861: no part left in the air by what the rules above dropped from under it.
+  const held = yield* heldParts(
+    measured.map((each, own) => pieceOf(corridor.buildings[own] as BuildingFeature, each)),
+  );
+  for (const [own, how] of held) {
+    const each = how && asHeld(measured[own] as Measured, how, (as) => measure(as, own));
+    if (each === undefined) counts['in-the-air'] += 1;
+    measured[own] = each;
+  }
+  const holders = new Set([...held.values()].map((how) => how?.on));
   const party = yield* partyWallsOf(measured);
   const fronts: ShopFront[] = [];
   for (const [index, each] of measured.entries()) {
@@ -5796,7 +5833,12 @@ export function* footprintPlansSteps(
         facadeKit: options.facadeKit ?? true,
       },
     );
-    plans.push(plan);
+    const on = held.get(index)?.on;
+    plans.push({
+      ...plan,
+      ...(holders.has(index) ? { own: index } : {}),
+      ...(on === undefined ? {} : { on }),
+    });
     // #1792: a mapped colour is the building's own, which no neighbour moves it off.
     // #2975: and a canopy's white, its band and its pumps are a canopy's own.
     pinned.push(
@@ -6893,6 +6935,57 @@ interface Measured {
   readonly eaves: number;
   /** #2902: the seed its own choices are drawn from, which may not be the ground's. */
   readonly draws: number;
+}
+
+/**
+ * A footprint as {@link heldParts} reads it, planned or, `each` absent,
+ * dropped. Of the dropped only the parts whose height is mapped: a building's
+ * outline goes round its overhangs too, and stands under none of them.
+ */
+function pieceOf(building: BuildingFeature, each: Measured | undefined): Piece | undefined {
+  const [outline, ...holes] = building.rings;
+  if (each !== undefined) {
+    const { drawn, part, ground, base, eaves } = each;
+    // A part whose `min_height` is nought stands on the ground.
+    const kind = part && base > ground ? 'raised' : 'foot';
+    return { outline: drawn, holes, kind, ground, base, top: eaves };
+  }
+  const { heightMetres, minHeightMetres } = building;
+  if (building.kind !== 'building_part' || outline === undefined || heightMetres === null) {
+    return undefined;
+  }
+  return {
+    outline,
+    holes,
+    kind: 'dropped',
+    ground: 0,
+    base: minHeightMetres ?? 0,
+    top: heightMetres,
+  };
+}
+
+/**
+ * A raised part as {@link heldParts} says it is drawn: measured again, as if
+ * the map gave the base it is brought down to, and on the ground of what it
+ * stands on.
+ */
+function asHeld(
+  each: Measured,
+  { on, ground, lift }: Held,
+  measure: (building: BuildingFeature) => Measured | string,
+): Measured | undefined {
+  const lowered =
+    lift === each.base - each.ground
+      ? each
+      : measure({
+          ...each.building,
+          heightMetres: each.eaves - each.ground,
+          minHeightMetres: on === undefined ? null : lift,
+        });
+  if (typeof lowered === 'string') return undefined;
+  if (on === undefined) return lowered;
+  const base = ground + lift;
+  return { ...lowered, ground, base, floor: base, eaves: base + lowered.wallHeight };
 }
 
 /**

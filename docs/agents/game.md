@@ -3004,7 +3004,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the new set is read. Shed at rung 2
                         (`SCENERY_STOPS_AT.skyline`). The realistic page's
                         `town=skyline` is open country with a made-up city a
-                        kilometre off.
+                        kilometre off. Since #4861 a building mapped in parts
+                        comes and goes as one, at its foot's place and its
+                        top's height.
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming
@@ -3047,6 +3049,25 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         said by `SceneInput.movingCars` (`GameView`: a free ride,
                         a workout, the pacer, a group ride — `groupRide` — and
                         a Delivery round).
+    src/game/held-parts.ts
+                        no piece of a mapped building hangs in the air (#4861).
+                        The placement rules judge each `building_part` on its
+                        own, so on a slope a tower's wide shaft was dropped
+                        (`too-steep`) and the small crown mapped on top of it
+                        kept. A part on a `min_height` is drawn as mapped where
+                        it stands on drawn parts that are at least as much of
+                        what the map puts under it as was dropped, or, with
+                        nothing mapped under most of it, where it is fixed to
+                        the side of one (a real overhang). Otherwise it is
+                        brought down onto what is drawn under it, or to the
+                        ground, if it is at least as tall as the gap; or it is
+                        left out, `in-the-air`. Pure, at plan time, its work
+                        bounded. `FootprintPlan.on` names what a part stands
+                        on: the belt never draws the one without the other,
+                        and ranks a building by its foot
+                        (`mapped-buildings.ts` §`mappedBuildingsOf`). A free
+                        ride keeps an outline that is itself the lower part
+                        (`world-data/part-outlines.ts`).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as

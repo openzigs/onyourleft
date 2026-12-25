@@ -265,6 +265,22 @@ describe('no two building faces in an open-world frame are on one plane — #313
     expect(ridden([outline], NEAR_THE_ORIGIN).drawn.length).toBe(1);
   });
 
+  it('stands a tower on the outline that is its podium, and leaves no part in the air — #4861', () => {
+    const podium = block(10, 0, 30, 20, 26);
+    const tower = { ...block(13, 3, 23, 13, 122, 'building_part'), minHeightMetres: 26 };
+    const { mapped, drawn } = ridden([podium, tower], NEAR_THE_ORIGIN);
+    expect(drawn).toHaveLength(2);
+    const [low, high] = [...mapped.plans].sort((a, b) => a.base - b.base);
+    expect(high?.on).toBe(low?.own);
+    expect((high?.base ?? 0) - (high?.ground ?? 0)).toBeCloseTo(26, 6);
+    expect(coplanarFaces(mapped.plans, drawn)).toStrictEqual([]);
+    // With no podium in the map it stands on the ground; and a crown alone is not drawn.
+    const [alone] = ridden([tower], NEAR_THE_ORIGIN).mapped.plans;
+    expect(alone?.triangles.plinth.length).toBeGreaterThan(0);
+    const crown = { ...tower, minHeightMetres: 118 };
+    expect(ridden([block(10, 40, 30, 60, 9), crown], NEAR_THE_ORIGIN).drawn).toHaveLength(1);
+  });
+
   it('stands no procedural building on a mapped building’s plot', () => {
     // A street lined both sides with mapped buildings, wall to wall, the whole way.
     const town: BuildingFeature[] = [];

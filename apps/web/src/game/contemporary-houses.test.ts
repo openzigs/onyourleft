@@ -36,6 +36,7 @@ import {
 } from './footprint-buildings';
 import {
   buildingBeside,
+  overItsLowerPart,
   houseStreetFixture,
   landBeside,
   planFingerprint,
@@ -404,7 +405,7 @@ function planOne(
   kind = 'residential',
   options: FootprintPlanOptions = {},
 ): FootprintPlan {
-  const corridor = corridorOf([building], kind);
+  const corridor = corridorOf(overItsLowerPart(building), kind);
   const { plans } = footprintPlans(
     corridor,
     landClassMask(corridor),

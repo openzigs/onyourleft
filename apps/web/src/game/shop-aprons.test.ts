@@ -334,12 +334,15 @@ describe('which fronts get an apron — #2848', () => {
           9,
           part ? { minHeightMetres: 3 } : undefined,
         ),
+        // What it stands on (#4861), further from the road than a shop front.
+        ...(part ? [buildingBeside(profile, origin, [rectangleBeside(1_100, 15, 10, 10)], 3)] : []),
       ];
     };
     const whole = planned(street([], { buildings: raised(false) })).plans;
     const part = planned(street([], { buildings: raised(true) })).plans;
     expect(whole).toHaveLength(1);
-    expect(part).toHaveLength(1);
+    expect(part).toHaveLength(2);
+    expect(part[0]?.on).toBe(part[1]?.own);
     expect(whole[0]?.apron.length).toBeGreaterThan(0);
     expect(part[0]?.apron).toHaveLength(0);
   });

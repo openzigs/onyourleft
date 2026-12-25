@@ -89,6 +89,7 @@ describe('#2094: the footprint census', () => {
       'too-steep': 1,
       'too-small': 0,
       'too-large': 0,
+      'in-the-air': 0,
       'out-of-reach': 1,
       'never-drawn': 0,
       drawn: 2,

@@ -58,6 +58,7 @@ import {
 } from './footprint-buildings';
 import {
   buildingBeside,
+  overItsLowerPart,
   landBeside,
   mixedTownFixture,
   polygonBeside,
@@ -675,15 +676,17 @@ describe('the floats say the overhang is there — #1679, footprint-buildings.ts
 
   it('flags no wall of a building part, which has no cornice', () => {
     const planned = (part: boolean): FootprintPlan => {
-      const [plan] = plannedOnRetail('cornice-shadow-part', (profile, origin) => [
-        buildingBeside(
-          profile,
-          origin,
-          [rectangleBeside(1_000, 40, 14, 12)],
-          12,
-          part ? { minHeightMetres: 4 } : undefined,
+      const [plan] = plannedOnRetail('cornice-shadow-part', (profile, origin) =>
+        overItsLowerPart(
+          buildingBeside(
+            profile,
+            origin,
+            [rectangleBeside(1_000, 40, 14, 12)],
+            12,
+            part ? { minHeightMetres: 4 } : undefined,
+          ),
         ),
-      ]);
+      );
       if (plan === undefined) throw new Error('the plan was not kept');
       return plan;
     };

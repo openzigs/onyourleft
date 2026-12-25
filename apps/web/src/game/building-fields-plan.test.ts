@@ -69,7 +69,7 @@ function plansDigest(
   options: FootprintPlanOptions = {},
 ): { readonly plans: number; readonly digest: string } {
   const fixture = footprintFixture();
-  const { plans, verdicts } = footprintPlans(
+  const { plans: planned, verdicts } = footprintPlans(
     corridor,
     landClassMask(corridor),
     fixture.profile,
@@ -78,6 +78,12 @@ function plansDigest(
     undefined,
     options,
   );
+  // #4861 put a low piece under the fixture's raised part, which would else not be drawn where
+  // the map has it. The record predates it, so its plan and its verdict are left out, and what
+  // says that the one stands on the other; the raised part itself is in the record.
+  const plans = planned.filter((plan) => plan.own === undefined);
+  expect(planned).toHaveLength(plans.length + 1);
+  expect(verdicts['in-the-air']).toBe(0);
   // #2023 added the `inferred` flag to every plan; no footprint here is inferred anything, so
   // it is left out of the record, which predates it.
   expect(plans.every((plan) => !plan.inferred)).toBe(true);
@@ -95,14 +101,21 @@ function plansDigest(
   // predates it, so it is left out.
   expect(verdicts['on-street']).toBe(0);
   const before = Object.fromEntries(
-    Object.entries(verdicts).filter(([verdict]) => verdict !== 'on-street'),
+    Object.entries(verdicts).filter(
+      ([verdict]) => verdict !== 'on-street' && verdict !== 'in-the-air',
+    ),
   );
-  const recorded = { ...before, 'too-large': verdicts['too-large'] + 1 };
+  const recorded = {
+    ...before,
+    kept: verdicts.kept - 1,
+    'too-large': verdicts['too-large'] + 1,
+  };
   const text = JSON.stringify(
     { plans, verdicts: recorded },
     function (this: unknown, key: string, value: unknown) {
       return key === 'inferred' ||
         key === 'steeple' ||
+        key === 'on' ||
         // #4643 added the `ground` under it to every plan; held by `footprint-buildings.test.ts`,
         // and left out of the record, which predates it. A plan's own, and no porch's or gutter's.
         (key === 'ground' && plans.includes(this as FootprintPlan)) ||

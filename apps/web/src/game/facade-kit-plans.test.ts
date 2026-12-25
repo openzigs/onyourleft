@@ -39,6 +39,7 @@ import {
 } from './footprint-buildings';
 import {
   buildingBeside,
+  overItsLowerPart,
   landBeside,
   planFingerprint,
   rectangleBeside,
@@ -419,7 +420,7 @@ describe('what a wrap is never drawn on — #3334', () => {
   it('leaves a part, which stands on another building, and a footprint under a pitched roof', () => {
     const shop = box(1_230, 10, -26, -14);
     const one = (building: BuildingFeature): FootprintPlan | undefined =>
-      plansOf('town', {}, corridorOf([building])).plans[0];
+      plansOf('town', {}, corridorOf(overItsLowerPart(building))).plans[0];
     expect(one(buildingBeside(road, origin, [shop], 9))?.kit?.kind).toBe('shop');
     expect(
       one(buildingBeside(road, origin, [shop], 9, { minHeightMetres: 3 }))?.kit,

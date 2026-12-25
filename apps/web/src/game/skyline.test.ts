@@ -202,11 +202,12 @@ describe('what stands in the distance — #4643', () => {
     if (tower === undefined) throw new Error('the fixture has no tower');
     const part = {
       ...tower,
+      on: 1,
       base: tower.base + 30,
       eaves: tower.eaves + 6,
       triangles: { ...tower.triangles, plinth: new Float32Array(0) },
     };
-    const shapes = chosen(300, mappedBuildingsOf([tower, part]));
+    const shapes = chosen(300, mappedBuildingsOf([{ ...tower, own: 1 }, part]));
     const grounds = new Set<number>();
     const tallnesses: number[] = [];
     for (let vertex = 0; vertex < shapes.vertices; vertex += 1) {
@@ -432,13 +433,12 @@ describe('what the air leaves of a building — #4643', () => {
 
 describe('what choosing the skyline costs a frame — #4643', () => {
   it('reads a city of thousands over a few frames, and a town in the one it comes in', () => {
-    const thousands = {
-      ...buildings,
-      plans: Array.from(
+    const thousands = mappedBuildingsOf(
+      Array.from(
         { length: 4 * SKYLINE_FACTS_A_FRAME },
         (_, at) => plans[at % plans.length] as Plan,
       ),
-    };
+    );
     expect([1, 2, 3, 4].map(() => skylineReady(thousands))).toEqual([false, false, false, true]);
     expect(skylineReady({ ...buildings })).toBe(true);
   });
