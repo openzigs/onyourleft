@@ -71,7 +71,7 @@ export function lightSquares(scene: LightScene, baked: Baked): readonly StoredSq
     if (held === undefined) throw new Error(`light: no plane called ${name}`);
     return held;
   };
-  const witness = witnessOf(scene);
+  const marks = marksOf(scene);
   return squaresOf(scene).map(([ix, iz]) => {
     const [cornerX, cornerZ] = [ix * LIGHT_SQUARE_METRES, iz * LIGHT_SQUARE_METRES];
     /** A plane of `value` at each sample, 0 to 1; an edge plane's samples stand on the square's edges. */
@@ -101,10 +101,11 @@ export function lightSquares(scene: LightScene, baked: Baked): readonly StoredSq
       );
       floor[i] = Math.round((place?.height ?? 0) / LIGHT_FLOOR_STEP_METRES);
     }
+    const { buildings, witness } = marks(ix, iz);
     return {
       ix,
       iz,
-      buildings: buildingsMark(scene.buildings, scene.sun, ix, iz),
+      buildings,
       floor,
       planes: {
         sun: plane('sun', shaded('ground-sun', 1)),
@@ -122,9 +123,24 @@ export function lightSquares(scene: LightScene, baked: Baked): readonly StoredSq
           'floorLight',
           (x, z) => 1 - meanOver(raster('air-floor'), x, z, 4) / FLOOR_LIGHT_OPEN,
         ),
-        witness: witness(ix, iz),
+        witness,
       },
     };
+  });
+}
+
+/** What a square says stood there: `light-witness.ts`' two marks. */
+export interface Marks {
+  readonly buildings: number;
+  readonly witness: Uint8Array;
+}
+
+/** What stands in each square of `scene`, as a file of its light says it: the same whatever its trees wear. */
+export function marksOf(scene: LightScene): (ix: number, iz: number) => Marks {
+  const witness = witnessOf(scene);
+  return (ix, iz) => ({
+    buildings: buildingsMark(scene.buildings, scene.sun, ix, iz),
+    witness: witness(ix, iz),
   });
 }
 

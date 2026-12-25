@@ -44,7 +44,8 @@ import {
  * reads off red the finest, the ragged line of the road's worn edge, comes
  * round every 83 m, in a band 1.4 m wide that has faded out by 90 m.
  * Part snow's patches (`snow-patches.ts`) are seen out to the hills: their two
- * scales come round every 2.3 km and 5.7 km, and together only every 51 km.
+ * scales come round every 1.35 km and 5.7 km, each along a lattice of its own,
+ * and together only every 114 km.
  *
  * Why not at the ground's vertices, which #4688 asked first: they stand 9 m
  * apart at 18 m from the road, 20 m at 40 m, 45 m at 90 m and 100 m at 200 m

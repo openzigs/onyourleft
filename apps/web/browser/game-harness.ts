@@ -12451,7 +12451,12 @@ function shadeProbe(
     planted: readonly ScatterItem[],
     shaded: (up: number, across: number) => boolean,
   ): { readonly scatter: readonly ScatterItem[]; readonly storedShade: StoredIndex } => {
-    const index: StoredIndex = { route: 'probe', sun, blocks: lightBlocksAbout(pose) };
+    const index: StoredIndex = {
+      route: 'probe',
+      trees: 'leaf',
+      sun,
+      blocks: lightBlocksAbout(pose),
+    };
     const lit = { scatter: planted, storedShade: index };
     const blocks = index.blocks.map((entry) =>
       StoredBlock.of(

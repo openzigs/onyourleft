@@ -697,14 +697,18 @@ pnpm --filter @onyourleft/web run composition:look -- central-park --cost
 pnpm --filter @onyourleft/web run composition:look -- central-park --places places.csv
 # Work out a built-in route's light offline (#4641): rides the route as the app
 # draws it, from the published archive, has Blender work out the shade and one
-# bounce, and writes `public/light/<route>/` and `src/game/light-data/<route>.json`.
-# ⚠️ Git ignores both until a route's light is committed (ADR 0118: under the
-# ODbL, the Central Park loop first, after #4645). Needs the pinned Blender (`BLENDER` names another place)
-# and the network; never in CI. Two to seven minutes for the Central Park loop.
+# bounce twice, with the trees in leaf and with them bare (#4846), and writes
+# `public/light/<route>/` and `src/game/light-data/<route>.leaf.json` and `.bare.json`.
+# ⚠️ Git ignores both places until a route's light is committed (ADR 0118: under the
+# ODbL, the Central Park loop first, #4846). Needs the pinned Blender (`BLENDER` names another place)
+# and the network; never in CI. About five minutes for the Central Park loop.
 # Run it again when what is planted or built changes. `--metres` stops it early, `--check`
-# writes nothing and exits 1 where what it made is not what is on disk.
+# writes nothing and exits 1 where what it made is not what is on disk. `--stands` needs no
+# Blender: it exits 1 where what stands beside the route now is not what the files on disk
+# were made for. `tools/light/shipped.test.ts` asks the half of that which needs no map.
 pnpm --filter @onyourleft/web run light:bake -- central-park
 pnpm --filter @onyourleft/web run light:bake -- central-park --check
+pnpm --filter @onyourleft/web run light:bake -- central-park --stands
 
 # Regenerate the #29 synthetic FIT fixture corpus from its generator. It is
 # DETERMINISTIC: running it on a clean tree leaves `git status` clean, which is

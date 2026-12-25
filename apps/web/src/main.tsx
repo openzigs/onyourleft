@@ -982,7 +982,8 @@ function buildGamePort(
     // #4641: a built-in route's stored light, from the bundle too: which files
     // it is in, read when such a ride begins. ⚠️ An optional member, as
     // `listPresets` is; `game/stored-light-wiring.test.tsx` is what goes red.
-    storedShade: async (routeId) => (await import('./game/light-index')).storedIndexFor(routeId),
+    storedShade: async (routeId, nature) =>
+      (await import('./game/light-index')).storedIndexFor(routeId, nature),
     // #2362, ADR 0065: the built-in Delivery levels, from the bundle — no
     // store, no instance, no request. The list is the catalogue's and reads
     // no level file; a level's own file is read only when it is chosen

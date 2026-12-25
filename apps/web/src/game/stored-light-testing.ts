@@ -84,6 +84,7 @@ export const STORED_SUN = { x: 0.6, y: 0.8, z: 0 } as const;
 export function storedIndex(...blocks: readonly (readonly [number, number])[]): StoredIndex {
   return {
     route: 'somewhere',
+    trees: 'leaf',
     sun: STORED_SUN,
     blocks: blocks.map(([bx, bz]) => ({ bx, bz, bytes: 1, digest: '0123456789ab' })),
   };

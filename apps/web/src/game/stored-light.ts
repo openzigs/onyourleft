@@ -35,7 +35,8 @@
  * houses a frame places are compared near the rider ({@link agreement}).
  *
  * ⚠️ **It is for the ride to show, and not to be taken as read**: until enough
- * plants have been compared to tell by, the device's light is drawn.
+ * plants have been compared to tell by, the device's light is drawn. A plant
+ * is one plant however many looks it is in reach of.
  *
  * A ride begun without its map is never handed the light at all
  * (`GameView.tsx`).
@@ -102,7 +103,7 @@ export const LIGHT_AGREE_SHARE = 0.75;
 /** How far the rider rides between two comparisons, metres: as far as between two bakes of the device's window. */
 const COMPARE_EVERY_METRES = 24;
 
-/** Fewer plants than this are too few to tell by: they are counted with those of the next comparison. */
+/** Fewer plants than this are too few to tell by: they are counted with the others the next comparison finds. */
 const LEAST_PLANTS = 4;
 
 interface Place {
@@ -175,9 +176,10 @@ export class StoredPlan {
   /** Whether the planting is the light's own, as far as the ride has shown: not until it has. */
   #agrees = false;
   #comparedAt: Place | undefined;
-  /** The plants counted since there were last enough to tell by. */
+  /** The plants counted since there were last enough to tell by, and the cells they stand in. */
   #both = 0;
   #either = 0;
+  readonly #counted = new Set<string>();
   /** The ride's mapped buildings. @see drawnWith */
   #buildings: MappedBuildings | undefined;
 
@@ -322,16 +324,24 @@ export class StoredPlan {
    *
    * Where too few plants stand to tell by, the answer waits for more: they are
    * counted with the next comparison's, so a sparse stretch is told by too.
+   * Two looks overlap, and a plant in both is counted in the first alone.
    */
   compare(rider: Place, plants: BlobCasters, items: readonly ScatterItem[]): void {
     this.#comparedAt = { x: rider.x, z: rider.z };
-    const seen = agreement(rider, plants, items, (ix, iz) => this.#at(ix, iz).square);
+    const seen = agreement(
+      rider,
+      plants,
+      items,
+      (ix, iz) => this.#at(ix, iz).square,
+      this.#counted,
+    );
     this.#both += seen.both;
     this.#either += seen.either;
     if (seen.houses && this.#either < LEAST_PLANTS) return;
     this.#agrees = seen.houses && this.#both >= LIGHT_AGREE_SHARE * this.#either;
     this.#both = 0;
     this.#either = 0;
+    this.#counted.clear();
   }
 
   /**
@@ -374,13 +384,16 @@ export interface Agreement {
 
 /**
  * What stands within {@link LIGHT_AGREE_METRES} of `rider`, the ride's `plants`
- * and the houses among its frame's `items`, against the stored squares.
+ * and the houses among its frame's `items`, against the stored squares. A
+ * plant in a cell of `counted` is left out, and the cells of the others are
+ * added to it.
  */
 export function agreement(
   rider: Place,
   plants: BlobCasters,
   items: readonly ScatterItem[],
   squareAt: (ix: number, iz: number) => StoredSquare | undefined,
+  counted = new Set<string>(),
 ): Agreement {
   const { side } = LIGHT_PLANES.witness;
   const cell = LIGHT_SQUARE_METRES / side;
@@ -406,12 +419,15 @@ export function agreement(
       const [ix, iz] = [Math.floor(column / side), Math.floor(row / side)];
       const marks = squareAt(ix, iz)?.planes.witness;
       const stored = marks?.[(row - iz * side) * side + (column - ix * side)] ?? 0;
-      const here = drawn.get(`${String(column)},${String(row)}`) ?? 0;
+      const key = `${String(column)},${String(row)}`;
+      const here = drawn.get(key) ?? 0;
       if (Math.max(stored, here) >= FIRST_HOUSE_MARK) {
         if (stored !== here) houses = false;
         continue;
       }
-      if (stored + here > 0) either += 1;
+      if (stored + here === 0 || counted.has(key)) continue;
+      counted.add(key);
+      either += 1;
       if (stored * here > 0) both += 1;
     }
   }

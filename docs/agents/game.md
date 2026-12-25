@@ -874,13 +874,20 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its leaf cards drawn as the twigs they grew on, a third
                         of them once every leaf is down, and its distant picture
                         drawn the same way (`tools/realistic/draw-bare-trees.ts`).
+                        What leaves are left keep autumn's colour until the
+                        last is down (`season.ts` §`Nature.held`, #4886). The
+                        world's LOAD puts each crown's index in order
+                        (`three-renderer.ts` §`readyWinter`), a mesh at a time:
+                        on a ride's first winter frame it was one long stop.
                         ⚠️ Twigs are BLENDED, so while any leaf is down the
                         broadleaves leave `FOLIAGE_RENDER_ORDER` and are drawn
                         furthest first (`three-renderer.ts`
                         §`RealisticVegetationBelt.setBare`). ⚠️ A built-in
-                        route's stored light is worked out for crowns in leaf,
-                        so it is not drawn past `STORED_LIGHT_BARE`: the
-                        device's own shade is, which thins with the crowns
+                        route's stored light is one set for crowns in leaf and
+                        one for bare ones (#4846), each drawn within
+                        `STORED_LIGHT_BARE` of its own trees (§`lightTreesOf`):
+                        between the two the device's own shade is, which thins
+                        with the crowns
     src/game/tree-levels.ts
                         the realistic trees' three levels of detail (#617) —
                         full, middle and impostor by RANK, both tree kinds
@@ -946,11 +953,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         and one bounce, worked out by Blender with
                         `light:bake` (`tools/light/`) and read a 512 m block
                         at a time, for the ground and for what stands on it.
+                        It comes in two sets, trees in leaf and trees bare
+                        (#4846): a ride reads the index of the one its season
+                        asks for as it starts, and no file of the other.
                         ⚠️ None is committed yet (ADR 0118: the Central Park
-                        loop first, after #4645), so every ride still draws
-                        the device's. ⚠️ Nothing in
-                        the command knows what stands: run it again when the
-                        planting or a building changes. Until then a ride
+                        loop first, #4846), so every ride still draws
+                        the device's. ⚠️ Run the command again when the
+                        planting or a building changes: `tools/light/shipped.ts`
+                        says when a set is stale. Until then a ride
                         whose plants, houses or mapped buildings are not the
                         ones it was made for draws the device's light there,
                         with no error (`light-witness.ts`, §`agreement`,
@@ -3013,8 +3023,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         white at their foot in the atlas: `snowBuried`) and grass takes the ground's own
                         colour, turning to straw as the season dries it
                         (`COVER_STRAW`); in autumn the ground turns with it
-                        (`world.ts` §`grassInAutumn`, #4865), or each straw
-                        tuft is a clump on July's green. With the cover the road's EDGE is worn, in
+                        (`world.ts` §`grassInSeason`, #4865), or each straw
+                        tuft is a clump on July's green, and it goes dull
+                        under bare trees (#4886). §`groundNowIn` is the one
+                        place that is worked out, for the ground, the far
+                        hills and the light the riders take off it (#4837).
+                        With the cover the road's EDGE is worn, in
                         the ground's own program (`realistic-look.ts`
                         §`edgeWobble`, §`edgeSoil`): the grass's line moved
                         in and out and soil in the bays it leaves, behind

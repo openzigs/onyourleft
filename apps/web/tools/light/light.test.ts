@@ -4,7 +4,8 @@
  * `light:bake` without Blender — #4641: what it is asked, what it gathers from
  * a made-up route, how Blender's planes become a ride's files, and what the
  * files say of their licence. That Blender's own light is the same on a second
- * run is `light:bake -- <route> --check`, run by hand.
+ * run is `light:bake -- <route> --check`, run by hand. `shipped.test.ts` has
+ * the check that a set is still its route's own.
  */
 
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -30,6 +31,7 @@ import {
 } from '../../src/game/light-file';
 import { lightIndexOf } from '../../src/game/light-index';
 import { agreement, LIGHT_NEAR_METRES, StoredPlan } from '../../src/game/stored-light';
+import { BARE_SHADE } from '../../src/game/bare-trees';
 import { blobCasters } from '../../src/game/ground-blob';
 import { buildingsMark } from '../../src/game/light-witness';
 import { rideScenerySteps } from '../../src/game/late-scenery';
@@ -39,9 +41,10 @@ import type { ScatterItem } from '../../src/game/scatter';
 import { standingPlan } from '../../src/game/stored-light-testing';
 import type { WorldCorridor } from '../../src/game/world-data/corridor';
 import { finished } from '../../src/game/steps';
-import { ODBL_NOTICE } from '../../src/map/basemap';
+import { ODBL_LICENCE_URL, ODBL_NOTICE } from '../../src/map/basemap';
 
 import {
+  crownsStop,
   FLOOR_LIGHT_OPEN,
   LIGHT_REACH_METRES,
   lightPlanes,
@@ -49,10 +52,13 @@ import {
   type Baked,
   type Raster,
 } from './bake';
-import { indexText, licenceText, lightAsked } from './main';
+import { indexText, lightAsked } from './main';
 import { loadShapes, withoutPictures } from './models';
 import { lightBlocks, lightFade, lightSquares, meanOver } from './pack';
 import { COMPOSITIONS, lightScene, near, type LightScene } from './scene';
+import { licenceText, madeFromNow } from './shipped';
+
+const MADE_FROM = madeFromNow('central-park');
 
 describe('what the command is asked', () => {
   it('takes any route by its file’s name, and no other argument is a route', () => {
@@ -61,13 +67,16 @@ describe('what the command is asked', () => {
       metres: undefined,
       threads: 4,
       check: false,
+      stands: false,
     });
     expect(lightAsked(['a-climb', '--metres', '600', '--threads', '2', '--check'])).toEqual({
       route: 'a-climb',
       metres: 600,
       threads: 2,
       check: true,
+      stands: false,
     });
+    expect(lightAsked(['a-climb', '--stands'])).toMatchObject({ check: false, stands: true });
   });
 
   it.each([
@@ -78,6 +87,7 @@ describe('what the command is asked', () => {
     [['one', '--metres', 'far']],
     [['one', '--threads', '1.5']],
     [['one', '--quality', 'high']],
+    [['one', '--check', '--stands']],
   ])('refuses %j', (args) => {
     expect(lightAsked(args)).toBeUndefined();
   });
@@ -181,6 +191,14 @@ describe('a made-up route’s light, from its scene to a ride’s files', () => 
     expect(beside).toBeGreaterThan(3);
     expect(near({ x: LIGHT_NEAR_METRES[1], z: 0 }, { x: 0, z: 0 })).toBe(true);
     expect(near({ x: LIGHT_NEAR_METRES[1] + 1, z: 0 }, { x: 0, z: 0 })).toBe(false);
+  });
+
+  it('is one scene for both sets: bare, a crown that sheds stops less of the light, and one that keeps its leaves all — #4846', () => {
+    expect(crownsStop(scene, 'leaf')).toEqual(scene.crowns.map(() => 1));
+    const bare = crownsStop(scene, 'bare');
+    expect([...new Set(bare)].sort()).toEqual([BARE_SHADE, 1]);
+    // Each crown its own, in the order Blender is handed them.
+    expect(bare).toEqual(scene.crowns.map((crown) => crown.bare));
   });
 
   /** Blender's planes, made up: every one `value` everywhere, and none where the route has no square. */
@@ -384,7 +402,7 @@ describe('a made-up route’s light, from its scene to a ride’s files', () => 
         planes(() => 0.4),
       ),
     );
-    const index = lightIndexOf(JSON.parse(indexText(lit, files, 'Blender 0')));
+    const index = lightIndexOf(JSON.parse(indexText(lit, 'leaf', files, 'Blender 0', MADE_FROM)));
     if (index === undefined) throw new Error('not an index');
     const blocks = await Promise.all(
       files.map((file) => readStoredBlock(new Uint8Array(file.bytes))),
@@ -467,19 +485,26 @@ describe('a made-up route’s light, from its scene to a ride’s files', () => 
         planes(() => 0.4),
       ),
     );
-    const text = indexText(scene, files, 'Blender 0');
+    const text = indexText(scene, 'bare', files, 'Blender 0', MADE_FROM);
     const said = JSON.parse(text) as Record<string, unknown>;
+    expect(said.from).toEqual(MADE_FROM);
     expect(said.licence).toBe('ODbL-1.0');
     expect(said.notice).toBe(ODBL_NOTICE);
     expect(said.archiveIdentity).toBe('an-archive');
     const index = lightIndexOf(said);
+    expect(index?.trees).toBe('bare');
     expect(index?.sun).toEqual({ x: scene.sun.x, y: scene.sun.y, z: scene.sun.z });
     expect(index?.blocks.map(({ digest }) => digest)).toEqual(
       files.map(({ sha256 }) => sha256.slice(0, 12)),
     );
-    const notice = licenceText('made-up');
+    // One notice for either set: the one the credits open.
+    const notice = licenceText();
+    expect(notice.replace(/\s+/g, ' ')).toContain(ODBL_NOTICE);
+    expect(notice).toContain(ODBL_LICENCE_URL);
     expect(notice).toContain('© OpenStreetMap contributors');
-    expect(notice).toContain('Open Database License 1.0');
+    expect(notice).toContain('https://www.openstreetmap.org/copyright');
     expect(notice).toContain('light:bake');
+    expect(notice).toContain('<route>.leaf.json');
+    expect(notice).toContain('<route>.bare.json');
   });
 });

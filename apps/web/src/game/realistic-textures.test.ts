@@ -54,7 +54,7 @@ import {
   type RiderKit,
   type RiderPart,
 } from './bicycle';
-import { TWIG_CARDS } from './bare-trees';
+import { leavesIn, TWIG_CARDS } from './bare-trees';
 import { SILHOUETTE_SOFTEN_PER_METRE } from './rider-silhouette';
 import { blindCanvas, blindWebGl2, programCountingCanvas } from './blind-webgl-testing';
 import { WOOD_SWAY_SHARE } from './foliage-light';
@@ -116,7 +116,7 @@ import { snowEven, snowLine } from './snow-patches';
 import { atStartLine } from './simulation';
 import { LOADING_SLICE_MS, nextTask } from './steps';
 import {
-  grassInAutumn,
+  grassInSeason,
   groundColourIn,
   roofSnowIn,
   routeHemisphere,
@@ -5505,8 +5505,9 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       expect(groundUniform(realistic, 'oylSnowEven')).toBe(snowEven(part));
       expect(groundUniform(realistic, 'oylSnowOver')).toBe(1 / part);
       expect(groundUniform(realistic, 'oylSnowPixel')).toBeGreaterThan(0);
+      // #4886: the grass between them is as dull as the trees over it are bare.
       expect((groundUniform(realistic, 'oylBareGround') as { getHex(): number }).getHex()).toBe(
-        frame.world.snow.bareColour,
+        grassInSeason(frame.world.snow.bareColour, 0, leavesIn(thaw.nature).bare),
       );
       // And so do the plants beside the road, read back off the cards drawn:
       // each under the snow that lies where it stands, in the bare ground's
@@ -5549,7 +5550,7 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       expect(snowCoverIn(frame.world, autumn.nature.winter)).toBe(0);
       realistic.setSeason(autumn);
       realistic.render(framed(700, true));
-      const turned = grassInAutumn(frame.world.groundColour, autumn.nature.autumn);
+      const turned = grassInSeason(frame.world.groundColour, autumn.nature.autumn, 0);
       expect(turned).not.toBe(frame.world.groundColour);
       expect(groundOf(realistic)).toBe(turned);
       expect(told.mock.calls.at(-1)?.[4]).toBe(turned);
@@ -5561,7 +5562,7 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       realistic.setSeason({ ...thaw, nature: { ...thaw.nature, autumn: 1 } });
       realistic.render(framed());
       expect((groundUniform(realistic, 'oylBareGround') as { getHex(): number }).getHex()).toBe(
-        grassInAutumn(frame.world.snow.bareColour, 1),
+        grassInSeason(frame.world.snow.bareColour, 1, leavesIn(thaw.nature).bare),
       );
       stylised.setSeason(autumn);
       stylised.render(framed());
@@ -6014,7 +6015,12 @@ describe('a built-in route’s stored light, drawn by a view in place of the dev
         digest: '0123456789ab',
       })),
     );
-    const index: StoredIndex = { route: 'somewhere', sun: plain.world.sun, blocks };
+    const index: StoredIndex = {
+      route: 'somewhere',
+      trees: 'leaf',
+      sun: plain.world.sun,
+      blocks,
+    };
     const houses = plain.scatter.flatMap((item) => {
       const mark = standingMark(item);
       return mark === undefined ? [] : [{ x: item.x, z: item.z, mark }];
@@ -6107,6 +6113,17 @@ describe('a built-in route’s stored light, drawn by a view in place of the dev
       own.view.setSeason({ holiday: undefined, nature: { autumn: 0, winter: 1 } });
       own.view.render(own.frame);
       expect(renderer.storedPlanOf(own.view)).toBeUndefined();
+      // #4846: the set worked out for bare trees is drawn then, and in no
+      // other season, nor while the leaves are coming or going.
+      const bareSet = { ...own.frame, storedShade: { ...index, trees: 'bare' as const } };
+      own.view.render(bareSet);
+      expect(renderer.storedPlanOf(own.view)?.index.trees).toBe('bare');
+      for (const winter of [0.15, 0]) {
+        own.view.setSeason({ holiday: undefined, nature: { autumn: 0, winter } });
+        own.view.render(bareSet);
+        expect(renderer.storedPlanOf(own.view), String(winter)).toBeUndefined();
+      }
+      own.view.setSeason({ holiday: undefined, nature: { autumn: 0, winter: 1 } });
       // Far enough on for the next window to be baked.
       own.view.render({ ...own.frame, camera: { ...own.frame.camera, x: x + 50 } });
       const crowns = renderer.shadeWindowOf(own.view)?.crowns;

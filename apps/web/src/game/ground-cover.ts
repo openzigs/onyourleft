@@ -2051,7 +2051,7 @@ export const DRY_GRASS: LinearColour = [0.15, 0.125, 0.06];
  * the same share ({@link dryShare}). So a field turns as one: straw tufts at
  * full colour stood on July's green one by one, card by card, and in autumn
  * as pale clumps on a green field. The ground they stand on turns as well
- * (`world.ts` §`grassInAutumn`, #4865), and it is that colour they start from.
+ * (`world.ts` §`grassInSeason`, #4865), and it is that colour they start from.
  */
 export const COVER_STRAW: readonly [number, number, number] = [0.3, 0.55, 0.7];
 
