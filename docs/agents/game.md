@@ -870,6 +870,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its leaf cards drawn as the twigs they grew on, a third
                         of them once every leaf is down, and its distant picture
                         drawn the same way (`tools/realistic/draw-bare-trees.ts`).
+                        What leaves are left keep autumn's colour until the
+                        last is down (`season.ts` §`Nature.held`, #4886). The
+                        world's LOAD puts each crown's index in order
+                        (`three-renderer.ts` §`readyWinter`), a mesh at a time:
+                        on a ride's first winter frame it was one long stop.
                         ⚠️ Twigs are BLENDED, so while any leaf is down the
                         broadleaves leave `FOLIAGE_RENDER_ORDER` and are drawn
                         furthest first (`three-renderer.ts`
@@ -3003,8 +3008,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         white at their foot in the atlas: `snowBuried`) and grass takes the ground's own
                         colour, turning to straw as the season dries it
                         (`COVER_STRAW`); in autumn the ground turns with it
-                        (`world.ts` §`grassInAutumn`, #4865), or each straw
-                        tuft is a clump on July's green. With the cover the road's EDGE is worn, in
+                        (`world.ts` §`grassInSeason`, #4865), or each straw
+                        tuft is a clump on July's green, and it goes dull
+                        under bare trees (#4886). The far hills are coloured
+                        from the same turned ground. With the cover the road's EDGE is worn, in
                         the ground's own program (`realistic-look.ts`
                         §`edgeWobble`, §`edgeSoil`): the grass's line moved
                         in and out and soil in the bays it leaves, behind

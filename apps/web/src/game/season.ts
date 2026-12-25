@@ -50,6 +50,13 @@ export type Hemisphere = 'north' | 'south' | 'unknown';
 export interface Nature {
   readonly autumn: number;
   readonly winter: number;
+  /**
+   * How far a leaf still up stays turned once {@link autumn} has gone on
+   * without it (#4886): the colour it had when the first of them fell, held to
+   * midwinter and gone {@link GREEN_AGAIN_DAYS} after it, before the first new
+   * leaf. Absent where there is nothing to hold. @see bare-trees.ts leavesIn
+   */
+  readonly held?: number;
 }
 
 /** What a view is told when a ride starts. @see GameView.setSeason */
@@ -124,6 +131,21 @@ const WINTER_HALF_WIDTH_DAYS = 70;
 const DAYS_IN_YEAR = 365;
 const HALF_YEAR_DAYS = DAYS_IN_YEAR / 2;
 
+/** How far autumn still is on the day winter begins, 0 to 1: {@link Nature.held} at full strength. */
+const HELD_AUTUMN =
+  1 -
+  (WINTER_CENTRE_DAY + DAYS_IN_YEAR - WINTER_HALF_WIDTH_DAYS - AUTUMN_CENTRE_DAY) /
+    AUTUMN_HALF_WIDTH_DAYS;
+
+/**
+ * Over how many days after midwinter {@link Nature.held} goes: **8**. At 30°,
+ * near the lowest latitude where a crown goes bare at all, it is bare from 12
+ * to 28 January, so no leaf is up that is seen to change; and what is in leaf
+ * from then on is new, and green. A fern, which turns and never sheds, is
+ * brown until then.
+ */
+const GREEN_AGAIN_DAYS = 8;
+
 /**
  * Between these magnitudes of latitude the seasons go from none to full. The
  * tropics have no autumn colour or bare winter worth drawing; past 40° the
@@ -138,9 +160,12 @@ export function natureOn(day: CalendarDay, hemisphere: Hemisphere, absLatitude: 
   const strength = latitudeStrength(absLatitude);
   if (strength === 0) return NO_SEASON.nature;
   const northern = dayOfYear(day) + (hemisphere === 'south' ? HALF_YEAR_DAYS : 0);
+  const winter = peak(northern, WINTER_CENTRE_DAY, WINTER_HALF_WIDTH_DAYS);
+  const held = strength * HELD_AUTUMN * greenAgain(northern);
   return {
     autumn: strength * peak(northern, AUTUMN_CENTRE_DAY, AUTUMN_HALF_WIDTH_DAYS),
-    winter: strength * peak(northern, WINTER_CENTRE_DAY, WINTER_HALF_WIDTH_DAYS),
+    winter: strength * winter,
+    ...(winter > 0 && held > 0 ? { held } : {}),
   };
 }
 
@@ -170,9 +195,19 @@ function latitudeStrength(absLatitude: number): number {
 
 /** 1 at `centre`, falling straight to 0 at `halfWidth` days either side, round the year. */
 function peak(dayNumber: number, centre: number, halfWidth: number): number {
-  const apart = Math.abs((((dayNumber - centre) % DAYS_IN_YEAR) + DAYS_IN_YEAR) % DAYS_IN_YEAR);
-  const distance = Math.min(apart, DAYS_IN_YEAR - apart);
-  return Math.max(0, 1 - distance / halfWidth);
+  const after = daysAfter(dayNumber, centre);
+  return Math.max(0, 1 - Math.min(after, DAYS_IN_YEAR - after) / halfWidth);
+}
+
+/** 1 to midwinter, and 0 from {@link GREEN_AGAIN_DAYS} after it. Read only while it is winter. */
+function greenAgain(dayNumber: number): number {
+  const after = daysAfter(dayNumber, WINTER_CENTRE_DAY);
+  return after > HALF_YEAR_DAYS ? 1 : Math.max(0, 1 - after / GREEN_AGAIN_DAYS);
+}
+
+/** How many days `dayNumber` is after `centre`, round the year: 0 to 365. */
+function daysAfter(dayNumber: number, centre: number): number {
+  return (((dayNumber - centre) % DAYS_IN_YEAR) + DAYS_IN_YEAR) % DAYS_IN_YEAR;
 }
 
 /** Day of a 365-day year, 1 January being 1; 29 February counts as 1 March's neighbour. */
