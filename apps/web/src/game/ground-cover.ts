@@ -331,14 +331,14 @@ const ROAD_EDGE_METRES = ROAD_WIDTH_METRES / 2;
 export const COVER_CHUNK_METRES = 4;
 
 /**
- * How many candidates a chunk has, both sides together: **88** — its fringe
+ * How many candidates a chunk has, both sides together: **86** — its fringe
  * ({@link COVER_CHUNK_FRINGE}), the feet of its hedges
  * ({@link COVER_CHUNK_FEET}), its sward ({@link COVER_CHUNK_SWARD}) and
  * twenty small things. As many as open country can list, thinned to patches
  * ({@link coverPatch}), without one being left out (`ground-cover.test.ts`
  * holds what it lists of the 460).
  */
-export const COVER_CHUNK_CANDIDATES = 88;
+export const COVER_CHUNK_CANDIDATES = 86;
 
 /** How many of a chunk's candidates are the fringe at the road's edge: **8**, one a metre a side. */
 export const COVER_CHUNK_FRINGE = 8;
@@ -365,8 +365,8 @@ export const COVER_FOOT_THICK_METRES = 0.2;
 /** How many of a chunk's candidates stand along the foot of a hedge or a wall, both sides together. */
 export const COVER_CHUNK_FEET = 2 * COVER_FOOT_LOOKS.length;
 
-/** How many of a chunk's candidates are its SWARD, both sides together: **44**. @see swardCandidate */
-export const COVER_CHUNK_SWARD = 44;
+/** How many of a chunk's candidates are its SWARD, both sides together: **42**. @see swardCandidate */
+export const COVER_CHUNK_SWARD = 42;
 
 /**
  * How far from the road's edge a sward's middle stands, in metres: from
@@ -419,16 +419,19 @@ export const COVER_SWARD_FAR_SHORTER = 0.3;
 
 /**
  * The wild flowers: they stand in a few patches of the open verge, where
- * {@link coverBloom} is over **0.8** and no further than **7** metres from
+ * {@link coverBloom} is over **0.76** and no further than **7** metres from
  * the road's edge; the sward they stand in is no taller than **0.36** m and
  * their own card is **0.46** m, **0.12** m behind it, so what the rider sees
  * of them is their heads over the grass.
  */
-export const COVER_BLOOM_FROM = 0.8;
+export const COVER_BLOOM_FROM = 0.76;
 export const COVER_BLOOM_BAND_METRES = 7;
 export const COVER_BLOOM_SWARD_METRES = 0.36;
 export const COVER_BLOOM_HEIGHT_METRES = 0.46;
 export const COVER_BLOOM_BEHIND_METRES = 0.12;
+
+/** How far off flowers go, as a share of their grass's reach: **0.8**, so none is left with its grass gone. */
+export const COVER_BLOOM_REACH_SHARE = 0.8;
 
 /** How long a stretch of one side of the road one kind of wild flower keeps to, in metres: **28**. */
 export const COVER_BLOOM_STRETCH_METRES = 28;
@@ -1468,6 +1471,7 @@ function swardCandidate(
       family: 'flower',
       width: Math.min(width, COVER_TILE_METRES['flowers-white'][0]),
       height: COVER_BLOOM_HEIGHT_METRES,
+      reach: grass.reach * COVER_BLOOM_REACH_SHARE,
       bloom: uniformFrom(
         slotHash(seed ^ COVER_BLOOM_SEED, Math.floor(ride / COVER_BLOOM_STRETCH_METRES), side),
         0,

@@ -740,7 +740,7 @@ describe('the wild flowers — #4642', () => {
     // 4 km of road: how much of it, ten metres at a time, has flowers on either side.
     const tens = new Set(flowers.map((each) => Math.floor(each.along / 10)));
     expect(tens.size / 400).toBeGreaterThan(0.2);
-    expect(tens.size / 400).toBeLessThan(0.55);
+    expect(tens.size / 400).toBeLessThan(0.65);
     // Where there are some there are several: a patch, and not one here and there.
     expect(flowers.length / tens.size).toBeGreaterThan(5);
     for (const each of flowers) {
@@ -761,8 +761,9 @@ describe('the wild flowers — #4642', () => {
       expect(each.along - before.along).toBeCloseTo(COVER_BLOOM_BEHIND_METRES, 9);
       expect(each.height).toBeGreaterThan(before.height * 1.2);
       expect(each.width).toBeLessThanOrEqual(before.width);
-      // They come and go with it: no flower is left floating where its grass has faded.
-      expect(each.reach).toBe(before.reach);
+      // They go before it: no flower is left standing where its grass has faded.
+      expect(each.reach).toBeLessThan(before.reach);
+      expect(each.reach).toBeGreaterThanOrEqual(COVER_REACH_METRES[0]);
     }
   });
 
