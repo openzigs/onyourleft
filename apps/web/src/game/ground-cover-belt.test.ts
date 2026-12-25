@@ -448,13 +448,11 @@ describe('the ground cover’s belt — #4642', () => {
     expect(belt.stats.pieces).toBe(belt.mesh.count);
     // #4759: the same half of it in patches, told on the next frame and
     // nothing else changed: what is low stands again where the ground is bare.
-    const even = belt.mesh.count;
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0.5, GROUND, true);
     const patches = tilesDrawn();
     const low = [...patches].filter(([tile]) => tile !== 'stalks');
     expect(low.reduce((sum, [, count]) => sum + count, 0)).toBeGreaterThan(20);
     expect([...patches.keys()].some((tile) => tile.startsWith('flowers'))).toBe(false);
-    expect(belt.mesh.count).toBeGreaterThan(even);
     expect(belt.mesh.count).toBeLessThan(summerCards);
     // The ground's colour changing alone writes the tints again.
     const tints = belt.mesh.instanceColor as Floats;
@@ -469,6 +467,21 @@ describe('the ground cover’s belt — #4642', () => {
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, 0x8a9a4a);
     expect(tints.version).toBe(before + 1);
     expect(tints.getY(tuft)).not.toBe(green);
+    belt.dispose();
+  });
+
+  it('stands more in half a cover that lies in patches than in the same half laid even, one place with another — #4759, #4837', () => {
+    // Any one place may be mostly white or mostly bare, by where its patches lie.
+    const drawn = { even: 0, patches: 0 };
+    const belt = aBelt();
+    for (const at of [300, 900, 1_700]) {
+      const { frame, cover } = frameAt(at);
+      belt.update(cover, frame.terrain.mesh, NO_SEASON, 0.5, GROUND);
+      drawn.even += belt.mesh.count;
+      belt.update(cover, frame.terrain.mesh, NO_SEASON, 0.5, GROUND, true);
+      drawn.patches += belt.mesh.count;
+    }
+    expect(drawn.patches).toBeGreaterThan(drawn.even * 1.1);
     belt.dispose();
   });
 

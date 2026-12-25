@@ -32,12 +32,13 @@
  *
  * ## What does NOT follow the patches, and why
  *
- * - **Walls and hedges.** Snow drifts along them, and the ground's program is
- *   told of neither: it would want a texture of its own.
- * - **Roofs and the tops of clipped hedges** (`world.ts` §`roofSnowIn`). Each
- *   is smaller than one patch and stands off the ground, and how a roof thaws
- *   is a matter of its pitch and its house's warmth, not of the field it
- *   stands in. They keep the even cover.
+ * - **Drifts along walls and hedges.** The ground's program is told of
+ *   neither: it would want a texture of its own. A hedge's TOP does follow
+ *   them ({@link SNOW_LYING_GLSL}): a hedge is several patches long.
+ * - **Roofs and the tops of walls** (`world.ts` §`roofSnowIn`). Each is
+ *   smaller or narrower than one patch and stands off the ground, and how a
+ *   roof thaws is a matter of its pitch and its house's warmth, not of the
+ *   field it stands in. They keep the even cover.
  * - **Pavements and paths**, which are narrower than a patch, trodden and
  *   cleared, and drawn by a program of their own. They keep the even cover.
  * - **The far ridges** (`three-renderer.ts` §`HorizonBelt`) and the ground
@@ -80,14 +81,49 @@ export function snowNoise(x: number, y: number): number {
 
 /**
  * How much of a place's score each scale of the noise is: patches about 22 m
- * across (**0.5**), broken up at about 9 m (**0.38**). Less of the 9 m, and
+ * across (**0.5**), broken up at about 5 m (**0.38**). Less of the 5 m, and
  * what is beside the rider was one smooth patch wider than the view.
  */
 export const SNOW_NOISE_SHARES: readonly [number, number] = [0.5, 0.38];
 
-/** The two scales, in cycles a metre: **0.045**, about 22 m, and **0.11**, about 9 m. */
+/**
+ * The two scales, in cycles a metre: **0.045**, about 22 m, and **0.19**,
+ * about 5 m. The second was 9 m until #4837: on a bank seen nearly edge-on
+ * nothing in a patch's edge was as short as the patch looked, and the edge was
+ * a ruled line.
+ */
 export const SNOW_LARGE_SCALE = 0.045;
-export const SNOW_BROKEN_SCALE = 0.11;
+export const SNOW_BROKEN_SCALE = 0.19;
+
+/**
+ * Which way each scale's lattice lies, the cosine and the sine of its turn:
+ * **37°** one way and **16°** the other. ⚠️ **Neither along the frame's axes**
+ * (#4837). Value noise runs straight along its own lattice, for as many cells
+ * together as chance has it, and the frame's axes are north and east, which is
+ * the way roads, and the crests of the banks beside them, often lie: a patch's
+ * edge ran sixty metres along the top of a bank as a white strip.
+ */
+export const SNOW_LARGE_TURN: readonly [number, number] = [0.8, 0.6];
+export const SNOW_BROKEN_TURN: readonly [number, number] = [0.96, -0.28];
+
+/** The noise at `x`, `z`, read at `scale` off a lattice turned by `turn`: `oylNoise` of {@link turnedGlsl}. */
+function turnedNoise(x: number, z: number, scale: number, turn: readonly [number, number]): number {
+  const [cos, sin] = turn;
+  return snowNoise((x * cos - z * sin) * scale, (x * sin + z * cos) * scale);
+}
+
+/** Where {@link turnedNoise} reads for `at`, a place's `x` and `z` in GLSL. */
+function turnedGlsl(at: string, scale: number, [cos, sin]: readonly [number, number]): string {
+  // The scale is in the turn, which is one product fewer.
+  const [along, across] = [cos * scale, sin * scale].map((each) => glsl(Number(each.toFixed(7))));
+  const back = glsl(Number((-sin * scale).toFixed(7)));
+  return `vec2(dot(${at}, vec2(${String(along)}, ${back})), dot(${at}, vec2(${String(across)}, ${String(along)})))`;
+}
+
+/** The noise's two scales at `at`, in GLSL: `oylNoise` is `surface-noise.ts`'s. */
+function scalesGlsl(at: string): string {
+  return `oylNoise(${turnedGlsl(at, SNOW_LARGE_SCALE, SNOW_LARGE_TURN)}), oylNoise(${turnedGlsl(at, SNOW_BROKEN_SCALE, SNOW_BROKEN_TURN)})`;
+}
 
 /**
  * How much further the large scale reaches either side of the middle where
@@ -113,8 +149,8 @@ export function snowScore(large: number, broken: number, gone: number): number {
 /** {@link snowScore} of the ground at `x`, `z`, in the drawn frame's metres, seen from close to. */
 export function snowNoiseScore(x: number, z: number): number {
   return snowScore(
-    snowNoise(x * SNOW_LARGE_SCALE, z * SNOW_LARGE_SCALE),
-    snowNoise(x * SNOW_BROKEN_SCALE, z * SNOW_BROKEN_SCALE),
+    turnedNoise(x, z, SNOW_LARGE_SCALE, SNOW_LARGE_TURN),
+    turnedNoise(x, z, SNOW_BROKEN_SCALE, SNOW_BROKEN_TURN),
     0,
   );
 }
@@ -125,8 +161,8 @@ export function snowNoiseScore(x: number, z: number): number {
 
 /**
  * The score each share of level ground is under, measured over 1 000 000 places
- * of a 51 km square, over which the two scales come round together: the
- * noise's own distribution, so the share drawn white is the share asked for. `snow-patches.test.ts` measures it again.
+ * of a 51 km square: the noise's own distribution, so the share drawn white is
+ * the share asked for. `snow-patches.test.ts` measures it again.
  *
  * ⚠️ The two ends are out of any score's reach, ground lean and all, so the
  * last of the snow goes and the last bare patch closes as the cover comes to
@@ -163,7 +199,7 @@ export function snowIsPatchy(cover: number): boolean {
   return cover > 0 && cover < 1;
 }
 
-/** Half the width of a patch's soft edge, in score: **0.035**, a metre or so of ground either way. */
+/** Half the width of a patch's soft edge, in score: **0.035**, half a metre or so of ground either way. */
 export const SNOW_EDGE_SOFT = 0.035;
 
 /**
@@ -180,8 +216,8 @@ export const SNOW_EDGE_SOFT_PER_METRE = 0.025;
  */
 export const SNOW_PATCH_GONE_METRES: readonly [number, number] = [8, 24];
 
-/** The same for the noise's second scale, which breaks the patches up: **2.2** and **6.5**. */
-export const SNOW_BROKEN_GONE_METRES: readonly [number, number] = [2.2, 6.5];
+/** The same for the noise's second scale, which breaks the patches up: **1.3** and **3.8**, against 5 m. */
+export const SNOW_BROKEN_GONE_METRES: readonly [number, number] = [1.3, 3.8];
 
 /** GLSL's `smoothstep`. */
 function smooth(from: number, to: number, value: number): number {
@@ -308,6 +344,17 @@ export const SNOW_PATCH_GLSL = `float oylSnowPatch( float edge ) {
 }`;
 
 /**
+ * {@link snowLyingAt} in GLSL, `line` being {@link snowLine} of the cover: for
+ * what stands off the ground and is longer than a patch, the top of a hedge
+ * (#4837). For a program that has {@link SNOW_PATCH_GLSL} and
+ * `surface-noise.ts`'s noise.
+ */
+export const SNOW_LYING_GLSL = `float oylSnowLyingAt( vec2 at, float line ) {
+	float score = 0.5 + dot( vec2( ${scalesGlsl('at')} ) - 0.5, vec2( ${SNOW_NOISE_SHARES.map(glsl).join(', ')} ) );
+	return oylSnowPatch( 0.5 + ( line - score ) * ${glsl(Number((0.5 / SNOW_EDGE_SOFT).toFixed(6)))} );
+}`;
+
+/**
  * Where the snow lies at this fragment, in the ground's own program: read
  * before anything that asks, and into
  *
@@ -337,7 +384,7 @@ export const SNOW_PATCH_GLSL = `float oylSnowPatch( float edge ) {
  */
 export const SNOW_PATCH_MAIN = `
 #ifdef SNOW_PATCHES
-  oylSnowHere = oylSnowPatch(dot(vec3(oylNoise(vOylGround.xz * ${glsl(SNOW_LARGE_SCALE)}), oylNoise(vOylGround.xz * ${glsl(SNOW_BROKEN_SCALE)}), 1.0), vOylSnowEdge));
+  oylSnowHere = oylSnowPatch(dot(vec3(${scalesGlsl('vOylGround.xz')}, 1.0), vOylSnowEdge));
   oylSnowShare = oylSnowHere * oylSnowOver;
   diffuseColor.rgb = mix(oylBareGround, oylSnowGround, oylSnowHere);
   oylGroundTint = mix(vColor.rgb, vec3(1.0), oylSnowHere);

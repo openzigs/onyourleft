@@ -5429,6 +5429,8 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
         );
       expect(snowCoverIn(frame.world, 1)).toBe(1);
       expect(patchy()).toBe(false);
+      // #4837: what stands on the ground, a hedge, is told so too.
+      expect(groundUniform(realistic, 'oylSnowOver')).toBe(0);
       const thaw = [on(2, 20), on(2, 25), on(3, 1), on(3, 5), on(3, 10)].find((season) => {
         const cover = snowCoverIn(frame.world, season.nature.winter);
         return cover > 0.2 && cover < 0.8;
@@ -5477,6 +5479,7 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       realistic.setSeason(winter);
       realistic.render(framed());
       expect(patchy()).toBe(false);
+      expect(groundUniform(realistic, 'oylSnowOver')).toBe(0);
 
       // The stylised world draws no season on the same snowy day: its own
       // ground, and the roofs' uniform, which both worlds share, back to 0.

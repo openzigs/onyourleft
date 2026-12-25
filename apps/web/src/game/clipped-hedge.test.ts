@@ -401,6 +401,44 @@ describe('the clipped hedge drawn in the field hedge’s ONE mesh — #3320', ()
     belts.dispose();
   });
 
+  it('lays snow on the lit hedge’s top by the ground where it stands, and the roofs’ where that is not in patches — #4837', () => {
+    const belts = new RealisticStructureBelts(new Map());
+    const material = belts.beltOf('hedge')?.meshesOf('hedge')[0]?.material as unknown as {
+      onBeforeCompile(shader: unknown, renderer: unknown): void;
+      customProgramCacheKey(): string;
+    };
+    const shader = {
+      uniforms: {} as Record<string, unknown>,
+      ...programOf('MeshStandardMaterial'),
+    };
+    material.onBeforeCompile(shader, undefined);
+    expect(material.customProgramCacheKey()).toContain('oyl-hedge-snow');
+    for (const name of ['oylSnowOver', 'oylSnowLine', 'oylNoiseTable', 'oylRoofSnow'])
+      expect(shader.uniforms[name], name).toBeDefined();
+    // Its place is the world's, of the hedge the instance is.
+    expect(shader.vertexShader).toContain(
+      `${HEDGE_FOLD_GLSL}\nvOylHedge = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;`,
+    );
+    const own = /float oylHedgeSnow\(float up, float even\) \{[\s\S]*?\n\}/.exec(
+      shader.fragmentShader,
+    )?.[0];
+    if (own === undefined) throw new Error('the hedge has no snow of its own');
+    // The ground at a place answers with the place and the line it was asked for.
+    const program = new GlslProgram(
+      `float oylSnowLyingAt(vec2 at, float line) { return at.x * 0.01 + at.y * 0.001 + line * 0.5; }
+      float hedge(float up, float even, vec2 vOylHedge, float oylSnowOver, float oylSnowLine) {
+        ${own.slice(own.indexOf('{') + 1)}`,
+    );
+    // Half a cover in a winter 0.8 deep: a roof carries 0.4, and here 0.8 of what lies.
+    const lying = 7 * 0.01 + 30 * 0.001 + 0.4 * 0.5;
+    expect(program.call('hedge', 1, 0.4, [7, 30], 1 / 0.5, 0.4)).toBeCloseTo(0.8 * lying, 9);
+    expect(program.call('hedge', 0.52, 0.4, [7, 30], 1 / 0.5, 0.4)).toBeCloseTo(0.8 * lying, 9);
+    expect(program.call('hedge', 1, 0.4, [7, 30], 0, 0.4)).toBe(0.4);
+    // A side, on which no snow lies, does not ask what the ground has.
+    expect(program.call('hedge', 0.49, 0.4, [7, 30], 1 / 0.5, 0.4)).toBe(0.4);
+    belts.dispose();
+  });
+
   it('folds away, in the vertex shader, the hedge an instance is not', () => {
     const program = new GlslProgram(
       `vec3 fold(float ${HEDGE_PART_ATTRIBUTE}, float ${HEDGE_SHAPE_ATTRIBUTE}, vec3 transformed) { ${HEDGE_FOLD_GLSL} return transformed; }`,
