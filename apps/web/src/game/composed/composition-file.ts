@@ -36,7 +36,6 @@
  * No coordinate is in a file, so an error may quote what it names.
  */
 
-import { OSM_ATTRIBUTION } from '../../map/basemap';
 import type { LandClass } from '../land-class';
 import { PRESET_LICENCE } from '../presets/preset-file';
 import { SCENERY_SPECIES } from '../scenery-plan';
@@ -44,10 +43,15 @@ import { SCENERY_SPECIES } from '../scenery-plan';
 export const COMPOSITION_FORMAT = 'onyourleft-composition';
 export const COMPOSITION_VERSION = 1;
 
-/** The licence every composition carries, field for field: the presets' own, and the credit. */
+/**
+ * The licence every composition carries, field for field: the presets' own, and
+ * the credit. The credit is `map/basemap.ts`'s `OSM_ATTRIBUTION`, written out
+ * and held equal by a test: the ride chooser reaches this file and may load
+ * nothing of the map (#940).
+ */
 export const COMPOSITION_LICENCE = Object.freeze({
   ...PRESET_LICENCE,
-  attribution: OSM_ATTRIBUTION,
+  attribution: '© OpenStreetMap contributors',
 });
 
 /** The rocks a row may set, by the shape each is drawn as (`scenery-plan.ts` §`ROCK_PLAN`). */

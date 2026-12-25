@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { OSM_ATTRIBUTION } from '../../map/basemap';
 import { parsePresetFile } from '../presets/preset-file';
 import { presetCards } from '../presets/presets';
 import { coversAll, looksFor } from './composed-scenery';
@@ -167,6 +168,10 @@ describe('the shipped compositions — #4645', () => {
       expect(entry, path).toContain('licence = "ODbL-1.0"');
     },
   );
+
+  it('credit the map in the words the map itself is credited in', () => {
+    expect(COMPOSITION_LICENCE.attribution).toBe(OSM_ATTRIBUTION);
+  });
 
   it('have the notice beside them, and the same bytes in the app’s public licences', () => {
     const beside = readFileSync(join(HERE, 'data', 'LICENCE-ODbL.txt'), 'utf8');
