@@ -159,7 +159,7 @@ export type Layer = (typeof LAYERS)[number];
  *   building or street, and so no car: the village's frozen frame is the
  *   same either way. A `delivery=` round has none either, whatever this says:
  *   its parked cars are its own obstacles.
- * - `ground-cover` — #4642: the grass tufts, wild flowers, fallen leaves and
+ * - `ground-cover` — #4642: the grass, wild flowers, fallen leaves and
  *   small stones beside the road (`ground-cover.ts`), in ONE draw call of
  *   their own (`three-renderer.ts` §`GroundCoverBelt`), on the top rung only
  *   (`quality.ts` §`SCENERY_STOPS_AT`). Off plans none, which is the ground
