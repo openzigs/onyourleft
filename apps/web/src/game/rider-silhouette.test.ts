@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { GlslProgram } from './glsl-program-testing';
 import type { RiderMarker } from './port';
 import { emptyRiderFadeLine, riderFadeLine } from './rider-fade';
 import { isConstructedMaterial, RiderSilhouetteBelt } from './three-renderer';
@@ -23,6 +24,8 @@ import {
   softenedSilhouette,
   SILHOUETTE_SOFTEN_PER_METRE,
   SILHOUETTE_ALONG_TEXELS,
+  SILHOUETTE_COVERED,
+  SILHOUETTE_MARGIN_METRES,
   SILHOUETTE_TEXTURE_BYTES,
   SILHOUETTE_UP_TEXELS,
   type RiderSilhouette,
@@ -383,6 +386,92 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
     casts(dusk);
     belt.setDusk(false);
     casts(silhouette);
+  });
+
+  it('casts either picture as the TypeScript twin does, over a quad that holds it all — #4877', () => {
+    const belt = new RiderSilhouetteBelt({ day: softenedSilhouette(side, DAY_RIM), dusk });
+    const { vertexShader, fragmentShader } = belt.mesh.material as unknown as {
+      vertexShader: string;
+      fragmentShader: string;
+    };
+    const between = (text: string, from: string, to: string): string => {
+      const [start, end] = [text.indexOf(from), text.indexOf(to)];
+      if (start < 0 || end < start) throw new Error(`the shader has no ${from}`);
+      return text.slice(start, end);
+    };
+    // The shipped text of the heights a point is cast from, of one read of the
+    // picture, and of the quad; the loop round the read is this test's own.
+    const program = new GlslProgram(`
+vec2 heights(vec2 vOylGround, vec2 vOylThrow, vec4 oylBounds, vec2 oylRim) {
+  ${between(fragmentShader, 'float height = oylBounds.z;', 'float contact =')}
+  return vec2(low, high);
+}
+float read(vec2 vOylGround, vec2 vOylThrow, vec2 oylRim, float y, float reach, vec2 texel) {
+  ${between(fragmentShader, 'float soft =', 'cover = max(').replaceAll('texel.g', 'texel.y')}
+  return inside;
+}
+float edgeOf(vec4 oylBounds, vec2 oylRim) {
+  float margin = ${String(SILHOUETTE_MARGIN_METRES)};
+  ${between(vertexShader, 'float edge =', 'float across =')}
+  return edge;
+}`);
+    for (const cast of [false, true]) {
+      belt.setDusk(cast);
+      const of = belt.silhouette;
+      const { zMin, zMax, height, reach } = of.bounds;
+      const bounds = [zMin, zMax, height, reach];
+      const rim = [of.rim.perMetre, of.rim.outside];
+      // The sun of a clear day, and dusk's 8°, from either side.
+      for (const thrown of [
+        { x: 0.5, z: 0.3 },
+        { x: 7, z: 1 },
+        { x: -7, z: -1 },
+      ]) {
+        const area = silhouetteFootprint(of, thrown, {
+          acrossMin: 0,
+          acrossMax: 0,
+          alongMin: 0,
+          alongMax: 0,
+        });
+        expect(program.call('edgeOf', bounds, rim)).toBeCloseTo(
+          Math.min(0, height * thrown.x) - area.acrossMin,
+          6,
+        );
+        let covered = 0;
+        for (let across = area.acrossMin; across <= area.acrossMax; across += 0.31) {
+          for (let along = area.alongMin; along <= area.alongMax; along += 0.23) {
+            const ground = [across, along];
+            const sun = [thrown.x, thrown.z];
+            const [low, high] = program.call('heights', ground, sun, bounds, rim) as [
+              number,
+              number,
+            ];
+            let cover = 0;
+            const taps = high < low ? 0 : 24;
+            for (let tap = 0; tap < taps; tap += 1) {
+              const at = (tap + 0.5) / taps;
+              const y = low + (high - low) * at * (0.5 + 0.5 * at);
+              const u = (along - y * thrown.z - zMin) / (zMax - zMin);
+              if (u < 0 || u >= 1 || y >= height) continue;
+              const texel =
+                (Math.floor((y / height) * SILHOUETTE_UP_TEXELS) * SILHOUETTE_ALONG_TEXELS +
+                  Math.floor(u * SILHOUETTE_ALONG_TEXELS)) *
+                2;
+              const [red, green] = [of.texels[texel], of.texels[texel + 1]].map(
+                (each) => (each as number) / 255,
+              ) as [number, number];
+              const inside = program.call('read', ground, sun, rim, y, reach, [red, green]);
+              cover = Math.max(cover, red * (inside as number));
+              if (cover > SILHOUETTE_COVERED) break;
+            }
+            expect(cover).toBeCloseTo(silhouetteCoverage(of, thrown, across, along, 24), 6);
+            if (cover > 0.5) covered += 1;
+          }
+        }
+        // Not vacuous: some of those points are in the shadow.
+        expect(covered).toBeGreaterThan(2);
+      }
+    }
   });
 
   it('draws nothing until it is shown, and nothing once it is hidden', () => {

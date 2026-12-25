@@ -13,7 +13,8 @@
  * `#updateSignalPosts` is not seen by those.
  *
  * And what else a view hands its materials on every frame: the far air's ease
- * (#4643), and the light a rider takes off the ground (#4877).
+ * (#4643), the light a rider takes off the ground and which of the two
+ * pictures their shadow is cast from (both #4877).
  *
  * ⚠️ **In the REQUIRED run, and so not on the whole loaded world.**
  * `realistic-textures.test.ts` §"#4779" asks the same of the committed world,
@@ -47,12 +48,14 @@ import {
   parkDressingMeshOf,
   parkedCarStatsOf,
   realisticRidersOfLoadedWorld,
+  realisticSilhouetteOf,
   ScatterBelt,
   signalPostMeshOf,
   takesRiderShade,
   threeGameRenderer,
   type RealisticLoaders,
 } from './three-renderer';
+import { DAY_RIM, DUSK_RIM } from './rider-silhouette';
 import { groundColourIn } from './world';
 
 const PUBLIC = fileURLToPath(new URL('../../public', import.meta.url));
@@ -340,6 +343,33 @@ describe('a view lights a rider with the ground it draws — #4877', () => {
       }
       // And the thaw gives it back.
       expect(lit(0, frame.world.groundColour)).toEqual(bare);
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+describe('a view casts dusk’s firm shadow at dusk and no other time — #4877', () => {
+  it('under an open sky at dusk, and the day’s by day, in cloud and in rain', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10);
+    const frame = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+    );
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const cast = (weather: NonNullable<typeof frame.weather> | undefined): unknown => {
+      view.render({ ...frame, weather });
+      return realisticSilhouetteOf(view)?.rim;
+    };
+    try {
+      expect(cast(undefined)).toBe(DAY_RIM);
+      expect(cast({ rain: false, dusk: true })).toBe(DUSK_RIM);
+      expect(cast({ rain: true, dusk: true })).toBe(DAY_RIM);
+      expect(cast({ rain: false, dusk: true })).toBe(DUSK_RIM);
+      expect(cast({ rain: false, dusk: false, overcast: true })).toBe(DAY_RIM);
+      expect(cast({ rain: false, dusk: false })).toBe(DAY_RIM);
     } finally {
       view.destroy();
     }
