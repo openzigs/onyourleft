@@ -581,6 +581,8 @@ interface WaterMeasurement {
   /** Milliseconds a frame of the valley, water shaded and flat. */
   readonly shadedMs: number;
   readonly flatMs: number;
+  /** Frames that drew something in the timing that had fewest of them. */
+  readonly timedFrames: number;
   /**
    * #501: how much the water's pixels differ from the pixel above them — the
    * mean squared difference in luminance, 0–255 — with the ripple band-limit
@@ -1219,6 +1221,8 @@ declare global {
         readonly contactFrameMs: number;
         /** Mean ms a frame on `RIDER_SHADOW_MAP_RUNG`. */
         readonly mapFrameMs: number;
+        /** Frames that drew something in the round, of either rung, that had fewest of them. */
+        readonly timedFrames: number;
         /** The widest spread between two rounds of the same rung. */
         readonly noiseMs: number;
         /** Draw calls on one frame of each — the shadow pass is extra calls. */
@@ -3390,6 +3394,7 @@ function waterProbe(): WaterMeasurement {
     drawCallsDry: 0,
     shadedMs: 0,
     flatMs: 0,
+    timedFrames: 0,
     rippleBanding: 0,
     rippleBandingUnfiltered: 0,
     ripplePairs: 0,
@@ -3428,16 +3433,16 @@ function waterProbe(): WaterMeasurement {
     const unfiltered = whole(frame);
     filterWaterRipplesOf(view, true);
     const banding = rippleBanding(filtered, unfiltered, withoutWater, canvas.width);
+    const framesDrawn: number[] = [];
     const timed = (settings: QualitySettings): number => {
       view.setQuality(settings);
       for (let index = 0; index < 5; index += 1) view.render(frame);
       awaitTheGpu(gl);
-      const started = performance.now();
-      for (let index = 0; index < PUBLISHED_MEAN_FRAMES; index += 1) {
+      const { ms, timedFrames } = publishedMean(calls, gl, (index) => {
         view.render({ ...frame, water: { ...frame.water, seconds: index / 30 } });
-      }
-      awaitTheGpu(gl);
-      return (performance.now() - started) / PUBLISHED_MEAN_FRAMES;
+      });
+      framesDrawn.push(timedFrames);
+      return ms;
     };
     const shaded = { ...NO_RIDER_SHADOWS, water: 'shaded' as const };
     const flat = { ...NO_RIDER_SHADOWS, water: 'flat' as const };
@@ -3455,6 +3460,7 @@ function waterProbe(): WaterMeasurement {
       drawCallsDry,
       shadedMs: ((rounds[0] ?? 0) + (rounds[3] ?? 0)) / 2,
       flatMs: ((rounds[1] ?? 0) + (rounds[2] ?? 0)) / 2,
+      timedFrames: Math.min(...framesDrawn),
       rippleBanding: banding.filtered,
       rippleBandingUnfiltered: banding.unfiltered,
       ripplePairs: banding.pairs,
@@ -3568,17 +3574,11 @@ function settlementProbe(): SettlementMeasurement {
     const timed = (scene: SceneFrame): number => {
       for (let index = 0; index < 5; index += 1) view.render(scene);
       awaitTheGpu(gl);
-      let frames = 0;
-      const started = performance.now();
-      for (let index = 0; index < PUBLISHED_MEAN_FRAMES; index += 1) {
-        const before = calls();
+      const { ms, timedFrames } = publishedMean(calls, gl, () => {
         view.render(scene);
-        if (calls() > before) frames += 1;
-      }
-      awaitTheGpu(gl);
-      const took = performance.now() - started;
-      framesDrawn.push(frames);
-      return took / PUBLISHED_MEAN_FRAMES;
+      });
+      framesDrawn.push(timedFrames);
+      return ms;
     };
     const rounds = [timed(frame), timed(bare), timed(bare), timed(frame)];
     measured = {
@@ -7573,6 +7573,7 @@ const NO_WATER: WaterMeasurement = {
   drawCallsDry: 0,
   shadedMs: 0,
   flatMs: 0,
+  timedFrames: 0,
   rippleBanding: 0,
   rippleBandingUnfiltered: 0,
   ripplePairs: 0,
@@ -7773,6 +7774,7 @@ const NO_SHADOW_MAP: ShadowMapMeasurement = {
   measured: false,
   contactFrameMs: 0,
   mapFrameMs: 0,
+  timedFrames: 0,
   noiseMs: 0,
   contactDrawCalls: 0,
   mapDrawCalls: 0,
@@ -8889,14 +8891,18 @@ function shadowMapProbe(probe: SceneFrame): ShadowMapMeasurement {
     }
     const contactRounds: number[] = [];
     const mapRounds: number[] = [];
+    const framesDrawn: number[] = [];
     for (let round = 0; round < SHADOW_MAP_ROUNDS; round += 1) {
       const order =
         round % 2 === 0 ? [contact, RIDER_SHADOW_MAP_RUNG] : [RIDER_SHADOW_MAP_RUNG, contact];
       for (const settings of order) {
         view.setQuality(settings);
-        (settings === contact ? contactRounds : mapRounds).push(
-          timeFrames(view, frameAt, gl, PUBLISHED_MEAN_FRAMES),
-        );
+        // The frames `timeFrames` draws, each counted (#4900).
+        const { ms, timedFrames } = publishedMean(calls, gl, (index) => {
+          view.render(frameAt((index + 1) * SWEEP_STEP_METRES, lentSceneFrame));
+        });
+        (settings === contact ? contactRounds : mapRounds).push(ms);
+        framesDrawn.push(timedFrames);
       }
     }
     view.destroy();
@@ -8907,6 +8913,7 @@ function shadowMapProbe(probe: SceneFrame): ShadowMapMeasurement {
       measured: true,
       contactFrameMs: mean(contactRounds),
       mapFrameMs: mean(mapRounds),
+      timedFrames: Math.min(...framesDrawn),
       noiseMs: Math.max(range(contactRounds), range(mapRounds)),
       contactDrawCalls,
       mapDrawCalls,
@@ -9583,6 +9590,30 @@ function timeFrames(
   }
   awaitTheGpu(gl);
   return (performance.now() - started) / frames;
+}
+
+/**
+ * The mean milliseconds of {@link PUBLISHED_MEAN_FRAMES} frames, and how many
+ * of them drew something by `calls` ({@link countingDrawCalls}) — #4823, #4900.
+ *
+ * ⚠️ **A case that publishes the mean holds the count.** Nothing bounds such a
+ * mean, and over no frames it is a time divided by 0: infinite, above 0, and a
+ * green case that timed nothing.
+ */
+function publishedMean(
+  calls: () => number,
+  gl: WebGL2RenderingContext | WebGLRenderingContext | null,
+  draw: (index: number) => void,
+): { readonly ms: number; readonly timedFrames: number } {
+  let timedFrames = 0;
+  const started = performance.now();
+  for (let index = 0; index < PUBLISHED_MEAN_FRAMES; index += 1) {
+    const before = calls();
+    draw(index);
+    if (calls() > before) timedFrames += 1;
+  }
+  awaitTheGpu(gl);
+  return { ms: (performance.now() - started) / PUBLISHED_MEAN_FRAMES, timedFrames };
 }
 
 /** The size of the default run's own view. */
