@@ -261,6 +261,7 @@ interface GameHarnessResult {
     readonly drawCallsDry: number;
     readonly shadedMs: number;
     readonly flatMs: number;
+    readonly timedFrames: number;
     readonly rippleBanding: number;
     readonly rippleBandingUnfiltered: number;
     readonly ripplePairs: number;
@@ -293,6 +294,7 @@ interface GameHarnessResult {
     readonly measured: boolean;
     readonly contactFrameMs: number;
     readonly mapFrameMs: number;
+    readonly timedFrames: number;
     readonly noiseMs: number;
     readonly contactDrawCalls: number;
     readonly mapDrawCalls: number;
@@ -1990,7 +1992,9 @@ test.describe('water under a bridge — #459', () => {
     // Two draw calls, whatever is in view: the water and the bridges.
     expect(water.drawCalls - water.drawCallsDry).toBe(2);
     // Published, never bounded: a software rasteriser says nothing about a
-    // phone's GPU. Validation 0002 Part W is the phone.
+    // phone's GPU. Validation 0002 Part W is the phone. What is held is that
+    // frames were timed, as the settlement's case does (#4900).
+    expect(water.timedFrames).toBeGreaterThanOrEqual(15);
     expect(water.shadedMs).toBeGreaterThan(0);
     expect(water.flatMs).toBeGreaterThan(0);
   });
@@ -2649,6 +2653,8 @@ test.describe('the world is lit, and can stop being — #286', () => {
     // rider, in the same place, on the same rung, does cast.
     expect(map.ghostShadowPixels).toBe(0);
     expect(map.mapDrawCalls).toBe(map.contactDrawCalls + SHADOW_MAP_EXTRA_DRAW_CALLS);
+    // And that its frames were timed, as the settlement's case does (#4900).
+    expect(map.timedFrames).toBeGreaterThanOrEqual(15);
     expect(map.contactFrameMs).toBeGreaterThan(0);
     expect(map.mapFrameMs).toBeGreaterThan(0);
     const mapCost = map.mapFrameMs - map.contactFrameMs;

@@ -3289,9 +3289,9 @@ tested again without it, and `main` never sees it.
   `merge_group` and `push` that half is empty, so a skipped test shard fails the required check there;
   a failed or cancelled one fails it on every event; and a skipped `checks`, `lint`, `bare-clone`, `vps`
   or `changes` fails it everywhere.
-- **How a skip is reported.** The nine checks show as skipped, and `Repository rules` prints each as
+- **How a skip is reported.** The ten checks show as skipped, and `Repository rules` prints each as
   `skipped, as allowed`.
-- **What holds it.** `nightly-split.test.ts` pins the nine `if:`s, that they need nothing, that the
+- **What holds it.** `nightly-split.test.ts` pins the ten `if:`s, that they need nothing, that the
   other shards have no condition, and the `SKIP_ALLOWED` line; `check-shard-results.test.sh`, in
   `checks` and so on every pull request, holds what that list passes and what it does not.
 - **A pull request may not vouch for a queue commit.** GitHub matches the required check by name on a
@@ -3901,4 +3901,5 @@ all was one of the nine EPYC 9V74s, not a Xeon 8370C: 71 s before, 83 %, where t
 took 48 to 59. So a machine's name does not bound its time.
 
 ⚠️ **A probe added to `game.html` is paid for here.** Draw what nothing reads at `COUNTED_SIZE`,
-take a mean nothing bounds over `PUBLISHED_MEAN_FRAMES`, and give the phase its own `phaseEnds` line.
+take a mean nothing bounds with `publishedMean` and hold its `timedFrames` in the case, and give the
+phase its own `phaseEnds` line.

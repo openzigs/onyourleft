@@ -210,8 +210,9 @@ and routing it through `web-crypto.ts` would destroy the independence it exists 
 **And the dependencies that exist.** ⚠️ **The installed version of each is the one in the
 `package.json` of the workspace named beside it, and is not written here**, because a bump changes
 that file and not this one (#4795). Where a number does stand below, it belongs to the change named
-with it and says what that change took, not what is installed now. The toolchain,
-React, React DOM, Vite, — since #26 — `dexie` and `fake-indexeddb` (both
+with it and says what that change took, not what is installed now. The toolchain (TypeScript, Vitest,
+ESLint and Prettier: devDependencies of the root `package.json`), React and React DOM (runtime
+dependencies of `apps/web`), Vite (a devDependency of `apps/web`), — since #26 — `dexie` and `fake-indexeddb` (both
 Apache-2.0, both zero-dependency, both under `packages/store`) and — since #40 —
 `@types/web-bluetooth` (MIT, zero-dependency, types only, a devDependency of
 `packages/sensors`) and — since #31 — `fit-file-parser` (MIT, a devDependency of
@@ -242,7 +243,7 @@ only — [ADR 0034](../adr/0034-lucide-icons.md)), and — since #950 — `tailw
 source writes) and `@radix-ui/react-alert-dialog` (MIT, a runtime dependency of `apps/web`
 reached only from the History group's lazily loaded chunk; its closure is sixteen `@radix-ui/*`
 packages, `react-remove-scroll` and its helpers, `aria-hidden`, `get-nonce`, `detect-node-es` and
-`use-callback-ref`, all MIT — [ADR 0042](../adr/0042-tailwind-and-radix-over-the-tokens.md)) and —
+`use-callback-ref`, all MIT, and `tslib`, which is 0BSD — [ADR 0042](../adr/0042-tailwind-and-radix-over-the-tokens.md)) and —
 since #1072 — `motion` (MIT, with `framer-motion`, `motion-dom` and `motion-utils`, all MIT; a
 runtime dependency of `apps/web` reached only from the list–detail layout's lazily loaded chunk, and
 `tools/bundle/entry-graph.ts` fails the build if any of it is in the entry —
