@@ -5195,12 +5195,13 @@ export class RiderSilhouetteBelt {
   readonly #dusk: SilhouettePicture;
   /** The picture being cast. @see setDusk */
   #picture: SilhouettePicture;
-  /** The four uniforms that are a picture's. @see setDusk */
+  /** The five uniforms that are a picture's. @see setDusk */
   readonly #cast: {
     readonly oylSilhouette: { value: DataTexture };
     readonly oylBounds: { value: Vector4 };
     readonly oylRim: { value: Vector2 };
     readonly oylReads: { value: Vector3 };
+    readonly oylTaper: { value: Vector2 };
   };
   readonly #material: ShaderMaterial;
   readonly #mesh: InstancedMesh;
@@ -5228,6 +5229,7 @@ export class RiderSilhouetteBelt {
       oylBounds: { value: this.#day.bounds },
       oylRim: { value: this.#day.rim },
       oylReads: { value: this.#day.reads },
+      oylTaper: { value: this.#day.taper },
     };
     this.#material = constructed(
       new ShaderMaterial({
@@ -5332,6 +5334,7 @@ export class RiderSilhouetteBelt {
     this.#cast.oylBounds.value = this.#picture.bounds;
     this.#cast.oylRim.value = this.#picture.rim;
     this.#cast.oylReads.value = this.#picture.reads;
+    this.#cast.oylTaper.value = this.#picture.taper;
   }
 
   /** The silhouette the next draw casts. For the browser gate and the jsdom suite. */
@@ -5393,6 +5396,8 @@ interface SilhouettePicture {
   readonly rim: Vector2;
   /** `most`, `perShadowMetre` and `foot`. */
   readonly reads: Vector3;
+  /** `from` and `grows`. */
+  readonly taper: Vector2;
 }
 
 function silhouettePicture(silhouette: RiderSilhouette): SilhouettePicture {
@@ -5417,6 +5422,7 @@ function silhouettePicture(silhouette: RiderSilhouette): SilhouettePicture {
     bounds: new Vector4(zMin, zMax, height, reach),
     rim: new Vector2(perMetre, outside),
     reads: new Vector3(most, perShadowMetre, foot),
+    taper: new Vector2(silhouette.taper.from, silhouette.taper.grows),
   };
 }
 
@@ -5479,6 +5485,7 @@ uniform sampler2D oylSilhouette;
 uniform vec4 oylBounds;
 uniform vec2 oylRim;
 uniform vec3 oylReads;
+uniform vec2 oylTaper;
 uniform float oylDarkness;
 uniform vec2 oylOccluded;
 uniform vec2 oylTyres;
@@ -5504,6 +5511,12 @@ void main() {
     low = max(0.0, (side - wide) / (away + soften));
     if (away > soften) {
       high = min(height, (side + wide) / (away - soften));
+    }
+    float slim = wide - reach + oylTaper.x;
+    float slope = soften + oylTaper.y;
+    low = max(low, (side - slim) / (away + slope));
+    if (away > slope) {
+      high = min(high, (side + slim) / (away - slope));
     }
   }
   if (abs(vOylThrow.y) > 1e-4) {

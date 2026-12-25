@@ -174,8 +174,14 @@ describe('softenedSilhouette — #4644', () => {
 });
 
 describe('dusk’s rim — #4877', () => {
-  // A saddle's height of leg and a trunk over it, about a rider's, 8° under the sun abeam.
-  const side = new Float32Array([...panel(-0.9, 0.9, 0.03, 0.05), ...panel(-0.2, 0.2, 1.6, 0.15)]);
+  // A trunk and three limbs as thin as an arm, about a rider's height, with the
+  // sun abeam of them and 8° up: the limbs are what a soft edge thins away.
+  const limb = (z: number): number[] => panel(z, z + 0.05, 1.5, 0.03);
+  const side = new Float32Array([
+    ...panel(-0.9, 0.9, 0.03, 0.05),
+    ...panel(-0.2, 0.2, 1.6, 0.15),
+    ...[-0.5, 0.4, 0.6].flatMap(limb),
+  ]);
   const thrown = { x: 1 / Math.tan((8 * Math.PI) / 180), z: 0 };
   /** The square metres of road covered more than `least`. */
   const covered = (of: RiderSilhouette, least: number): number => {
@@ -197,7 +203,36 @@ describe('dusk’s rim — #4877', () => {
     expect(covered(dusk, 0.9) / solid).toBeGreaterThan(0.95);
     expect(covered(dusk, 0.9) / solid).toBeLessThan(1.05);
     // THE CONTROL: the day's own softness, cast by the same sun.
-    expect(covered(softenedSilhouette(side, DAY_RIM), 0.9) / solid).toBeLessThan(0.85);
+    expect(covered(softenedSilhouette(side, DAY_RIM), 0.9) / solid).toBeLessThan(0.7);
+  });
+
+  it('is read over fewer heights than its whole reach, and none that is covered is left out', () => {
+    // A rider's own shape: a wheel at the road, and shoulders over it.
+    const shoulders = panel(-0.2, 0.2, 0.7, 0.25).map((each, at) =>
+      at % 3 === 1 ? each + 0.8 : each,
+    );
+    const wide = softenedSilhouette(
+      new Float32Array([...panel(-0.9, 0.9, 0.8, 0.03), ...shoulders]),
+      DUSK_RIM,
+    );
+    const { height, reach } = wide.bounds;
+    const loose = { ...wide, taper: { from: reach, grows: 0 } };
+    let closest = Infinity;
+    for (let index = 0; index < SILHOUETTE_ALONG_TEXELS * SILHOUETTE_UP_TEXELS; index += 1) {
+      const y =
+        ((Math.floor(index / SILHOUETTE_ALONG_TEXELS) + 0.5) / SILHOUETTE_UP_TEXELS) * height;
+      const across = ((wide.texels[index * 2 + 1] as number) / 255) * reach;
+      closest = Math.min(closest, wide.taper.from + y * wide.taper.grows - across);
+    }
+    // Every row is inside it, and one is all but on it.
+    expect(closest).toBeGreaterThanOrEqual(0);
+    expect(closest).toBeLessThan(0.01);
+    expect(wide.taper.from).toBeLessThan(0.6 * reach);
+    // And the shadow is the one the whole reach casts.
+    expect(covered(wide, 0.5) / covered(loose, 0.5)).toBeGreaterThan(0.99);
+    // By day the whole reach is read, as it was.
+    const day = softenedSilhouette(side, DAY_RIM);
+    expect(day.taper).toEqual({ from: day.bounds.reach, grows: 0 });
   });
 
   it('is firm by the wheels and softer the further the shadow is thrown', () => {
@@ -371,6 +406,7 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
         oylBounds: { value: { toArray(): number[] } };
         oylRim: { value: { toArray(): number[] } };
         oylReads: { value: { toArray(): number[] } };
+        oylTaper: { value: { toArray(): number[] } };
       };
     };
     const casts = (of: RiderSilhouette): void => {
@@ -381,6 +417,7 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
       const { perMetre, outside, most, perShadowMetre, foot } = of.rim;
       expect(uniforms.oylRim.value.toArray()).toEqual([perMetre, outside]);
       expect(uniforms.oylReads.value.toArray()).toEqual([most, perShadowMetre, foot]);
+      expect(uniforms.oylTaper.value.toArray()).toEqual([of.taper.from, of.taper.grows]);
     };
     // Not vacuous: the two are different pictures of different sizes.
     expect(dusk.bounds.height).not.toBe(silhouette.bounds.height);
@@ -406,7 +443,7 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
     // are read and where, of one read of the picture, and of the quad; the loop
     // round the read is this test's own.
     const program = new GlslProgram(`
-vec2 heights(vec2 vOylGround, vec2 vOylThrow, vec4 oylBounds, vec2 oylRim) {
+vec2 heights(vec2 vOylGround, vec2 vOylThrow, vec4 oylBounds, vec2 oylRim, vec2 oylTaper) {
   ${between(fragmentShader, 'float height = oylBounds.z;', 'float contact =')}
   return vec2(low, high);
 }
@@ -438,12 +475,15 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
       const { zMin, zMax, height, reach } = of.bounds;
       const bounds = [zMin, zMax, height, reach];
       const rim = [of.rim.perMetre, of.rim.outside];
+      const taper = [of.taper.from, of.taper.grows];
       const reads = [of.rim.most, of.rim.perShadowMetre, of.rim.foot];
       // The sun of a clear day, and dusk's 8°, from either side.
       for (const thrown of [
         { x: 0.5, z: 0.3 },
         { x: 7, z: 1 },
         { x: -7, z: -1 },
+        // Along the bicycle, where a point is cast on from the most heights.
+        { x: 0.2, z: 7 },
       ]) {
         const area = silhouetteFootprint(of, thrown, {
           acrossMin: 0,
@@ -461,7 +501,7 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
           for (let along = area.alongMin; along <= area.alongMax; along += 0.23) {
             const ground = [across, along];
             const sun = [thrown.x, thrown.z];
-            const [low, high] = program.call('heights', ground, sun, bounds, rim) as [
+            const [low, high] = program.call('heights', ground, sun, bounds, rim, taper) as [
               number,
               number,
             ];

@@ -137,6 +137,8 @@ export interface SilhouetteRim {
   readonly perShadowMetre: number;
   /** How far apart the lowest reads are, as a share of evenly: 1 is evenly. */
   readonly foot: number;
+  /** Whether only the heights inside {@link RiderSilhouette.taper} are read, or those inside the whole reach. */
+  readonly tapered: boolean;
 }
 
 /** How the shader reads the day's picture. */
@@ -144,6 +146,7 @@ const DAY_READS = {
   most: SILHOUETTE_TAPS,
   perShadowMetre: SILHOUETTE_TAPS_PER_SHADOW_METRE,
   foot: SILHOUETTE_TAPS_FOOT,
+  tapered: false,
 } as const;
 
 /** A picture's edge as it was rasterised. */
@@ -165,14 +168,15 @@ export const DAY_RIM: SilhouetteRim = Object.freeze({
  * outside the shape. A sun 8° up throws a rider seven times their height, so
  * the day's rim thins a head's shadow over metres of road: the solid part of
  * the shadow the owner approved on 2026-11-28 fell from 6.2 to 2.0 m². With
- * this one it is 5.8 m², an edge is firm where a wheel stands on its tyre, and
+ * this one it is 6.2 m², an edge is firm where a wheel stands on its tyre, and
  * the head's is still spread over a third of a metre along the throw.
  * `realistic-textures.test.ts` holds the solid part to the crisp shape's.
  *
  * Read evenly and closer together than the day's, up to **36** a point. With
- * the day's reads it missed 0.07 of itself, where 0.04 is allowed. A firm
- * point is covered sooner and is read no more, so a rider's whole shadow takes
- * as many reads as the day's picture took under the same sun, to 4 %.
+ * the day's reads it missed 0.07 of itself, where 0.04 is allowed. What that
+ * costs is had back from the heights that cannot reach a point, which are not
+ * read ({@link SilhouetteTaper}): a tenth fewer reads in all than the day's
+ * picture takes under the same sun, and the same GPU time.
  */
 export const DUSK_RIM: SilhouetteRim = Object.freeze({
   perMetre: 0.02,
@@ -180,6 +184,7 @@ export const DUSK_RIM: SilhouetteRim = Object.freeze({
   most: 36,
   perShadowMetre: 40,
   foot: 1,
+  tapered: true,
 });
 
 /** How far past a shape's edge its rim reaches, for a softness of one. */
@@ -198,11 +203,21 @@ export interface SilhouetteBounds {
   readonly reach: number;
 }
 
+/** A rider's width by height, as a line over it: a wheel is narrower than the shoulders. */
+export interface SilhouetteTaper {
+  /** At the road, metres. */
+  readonly from: number;
+  /** For each metre up. */
+  readonly grows: number;
+}
+
 /** The side view: its bounds, and two bytes a texel — covered, and reach as a share of `bounds.reach`. */
 export interface RiderSilhouette {
   readonly bounds: SilhouetteBounds;
   /** How its shadow's edge is softened: along and up in the texels already, across by the shader. */
   readonly rim: SilhouetteRim;
+  /** No row reaches further across than `from + y · grows`, nor than `bounds.reach`. */
+  readonly taper: SilhouetteTaper;
   /** Row by row from the road up, `SILHOUETTE_ALONG_TEXELS` a row, red then green. */
   readonly texels: Uint8Array;
 }
@@ -294,7 +309,7 @@ export function rasteriseSilhouette(positions: Float32Array, room = 0): RiderSil
     texels[index * 2] = 255;
     texels[index * 2 + 1] = reach > 0 ? Math.round((found / reach) * 255) : 0;
   }
-  return { bounds, rim: CRISP_RIM, texels };
+  return { bounds, rim: CRISP_RIM, taper: { from: reach, grows: 0 }, texels };
 }
 
 /**
@@ -343,7 +358,21 @@ export function softenedSilhouette(
     texels[index * 2] = Math.round(Math.min(1, cover * 2 * rim.outside) * 255);
     texels[index * 2 + 1] = Math.round((reached[index] as number) / cover);
   }
-  return { bounds: crisp.bounds, rim, texels };
+  const { reach } = crisp.bounds;
+  const taper = rim.tapered ? taperOf(texels, reach, height) : crisp.taper;
+  return { bounds: crisp.bounds, rim, taper, texels };
+}
+
+/** The lowest line over every row's reach that reaches `reach` more at the top than at the road. */
+function taperOf(texels: Uint8Array, reach: number, height: number): SilhouetteTaper {
+  const grows = reach / height;
+  let from = 0;
+  for (let index = 0; index < SILHOUETTE_ALONG_TEXELS * SILHOUETTE_UP_TEXELS; index += 1) {
+    // From half a row below its middle's, which the texture's filter spreads it to.
+    const y = ((Math.floor(index / SILHOUETTE_ALONG_TEXELS) - 0.5) / SILHOUETTE_UP_TEXELS) * height;
+    from = Math.max(from, ((texels[index * 2 + 1] as number) / 255) * reach - y * grows);
+  }
+  return { from, grows };
 }
 
 /** One box average of `from` along `stride`, `radius` of its row either way, nothing past the edge. */
@@ -494,6 +523,13 @@ export function silhouetteCoverage(
     low = Math.max(0, (side - wide) / (away + soften));
     if (away > soften) {
       high = Math.min(height, (side + wide) / (away - soften));
+    }
+    // #4877: and inside the taper, which is the whole reach again by day.
+    const slim = wide - reach + silhouette.taper.from;
+    const slope = soften + silhouette.taper.grows;
+    low = Math.max(low, (side - slim) / (away + slope));
+    if (away > slope) {
+      high = Math.min(high, (side + slim) / (away - slope));
     }
   }
   if (Math.abs(thrown.z) > 1e-4) {
