@@ -20,7 +20,10 @@
  * {@link LIGHT_PLANES}: whole numbers of a few levels each, packed as the
  * difference from the sample before, the whole file squeezed with gzip. What
  * a file does not hold — because light was not worked out there — is open
- * ground.
+ * ground. And what stood there when the light was worked out, as far as a
+ * ride needs it to notice another scene (`light-witness.ts`): a mark in the
+ * cell of each plant and house, and one number a square for its buildings.
+ * No outline, no name and no identifier (ADR 0118 D-1).
  *
  * ## Untrusted bytes
  *
@@ -65,7 +68,7 @@ export const LIGHT_SQUARE_METRES = 64;
 export const LIGHT_BLOCK_SQUARES = 8;
 
 /** Which layout a file is written in. A file of another is not read. */
-export const LIGHT_FILE_VERSION = 1;
+export const LIGHT_FILE_VERSION = 2;
 
 /** The first four bytes of a file: `OYLT`. */
 const MAGIC = 0x544c594f;
@@ -97,9 +100,10 @@ export interface StoredPlaneLayout {
  * change slowly and have one every two metres, **on the square's own edges as
  * well**, so a square can be drawn out finer without the square beside it and
  * the two agree where they meet. The `air` planes are what stands on the
- * ground reads, a sample every four metres. `witness` has a bit for each two
- * metres that a plant stood in, never a building, when the light was worked out:
- * @see stored-light.ts §agreement.
+ * ground reads, a sample every four metres. `witness` has a mark for each two
+ * metres that a plant, or a house a frame places, stood in when the light was
+ * worked out (`light-witness.ts` §`standingMark`); a building of the map is in
+ * {@link StoredSquare.buildings} and never here. @see stored-light.ts §agreement
  */
 export const LIGHT_PLANES = {
   sun: { side: 64, levels: 15 },
@@ -113,7 +117,7 @@ export const LIGHT_PLANES = {
   coverLow: { side: 16, levels: 31 },
   coverHigh: { side: 16, levels: 31 },
   floorLight: { side: 16, levels: 31 },
-  witness: { side: 32, levels: 1 },
+  witness: { side: 32, levels: 255 },
 } as const satisfies Record<string, StoredPlaneLayout>;
 
 export type StoredPlaneName = keyof typeof LIGHT_PLANES;
@@ -127,18 +131,21 @@ export interface StoredSquare {
   /** Which square: its corner over {@link LIGHT_SQUARE_METRES}. */
   readonly ix: number;
   readonly iz: number;
+  /** The mark of the mapped buildings that shade it, 16 bits: `light-witness.ts` §`buildingsMark`. */
+  readonly buildings: number;
   readonly planes: Readonly<Record<StoredPlaneName, Uint8Array>>;
   /** The ground's height at the `air` planes' samples, in {@link LIGHT_FLOOR_STEP_METRES} steps. */
   readonly floor: Int16Array;
 }
 
-/** A square's own bytes in a file, its place aside. */
+/** A square's own bytes in a file, its place and its buildings' mark aside. */
 const SQUARE_BYTES =
   LIGHT_PLANE_NAMES.reduce((sum, name) => sum + LIGHT_PLANES[name].side ** 2, 0) +
   2 * LIGHT_FLOOR_SIDE ** 2;
 
 const HEADER_BYTES = 8;
-const PLACE_BYTES = 2;
+/** A square's place in its block, and its buildings' mark. */
+const PLACE_BYTES = 4;
 
 /** What a file of `squares` squares comes to once it is let out. */
 export function lightBlockBytes(squares: number = LIGHT_BLOCK_SQUARES ** 2): number {
@@ -168,13 +175,14 @@ export function encodeStoredBlock(
   view.setUint16(4, LIGHT_FILE_VERSION, true);
   view.setUint16(6, squares.length, true);
   let at = HEADER_BYTES;
-  for (const { ix, iz } of squares) {
+  for (const { ix, iz, buildings } of squares) {
     const [x, z] = [ix - bx * LIGHT_BLOCK_SQUARES, iz - bz * LIGHT_BLOCK_SQUARES];
     if (x < 0 || z < 0 || x >= LIGHT_BLOCK_SQUARES || z >= LIGHT_BLOCK_SQUARES) {
       throw new Error('light: a square is not one of its block');
     }
     bytes[at] = x;
     bytes[at + 1] = z;
+    view.setUint16(at + 2, buildings, true);
     at += PLACE_BYTES;
   }
   // A plane at a time over all the squares: like beside like squeezes smaller.
@@ -253,6 +261,8 @@ export class StoredBlock {
 
   #letOut(ix: number, iz: number, square: number): StoredSquare {
     const bytes = this.#bytes;
+    const mark = HEADER_BYTES + square * PLACE_BYTES + 2;
+    const buildings = (bytes[mark] as number) | ((bytes[mark + 1] as number) << 8);
     let from = HEADER_BYTES + this.#count * PLACE_BYTES;
     const planes = {} as Record<StoredPlaneName, Uint8Array>;
     for (const name of LIGHT_PLANE_NAMES) {
@@ -275,7 +285,7 @@ export class StoredBlock {
       const step = (bytes[at + i] as number) | ((bytes[at + cells + i] as number) << 8);
       floor[i] = step + (floor[before(i, LIGHT_FLOOR_SIDE)] ?? 0);
     }
-    return { ix, iz, planes, floor };
+    return { ix, iz, buildings, planes, floor };
   }
 }
 

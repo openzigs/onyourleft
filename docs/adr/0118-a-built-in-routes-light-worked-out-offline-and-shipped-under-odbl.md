@@ -134,3 +134,19 @@ D-6.4 has it for the routes.
 - Legal advice that such files are a Produced Work: then D-3 asks for more than is owed, which is
   harmless.
 - A route whose light is far larger than the loop's, so that D-5's projection fails: then question 4.
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-24** — **D-1 item 1's list of what a light block holds is short by two marks**, since
+  [#4845](https://github.com/openzigs/onyourleft/issues/4845) and before any file was committed. *"Which
+  two metre cells held a plant"* is now a mark in the cell of each plant **and of each house the app
+  places itself**, which is no building of the map; and each 64 metre square carries **one sixteen-bit
+  number for the mapped buildings near and tall enough to shade it**, so that a ride among other
+  buildings draws the device's light and not the old ones' shade
+  (`apps/web/src/game/light-witness.ts`). That number is the sum of hashes, and no place, outline,
+  height or count can be read back from it. *Context*'s sentence that one plane records which cells
+  held a plant is short by the same houses. D-1's last sentence stands: no outline, name, address,
+  OpenStreetMap identifier, rider's route or device time is in a file. So does the rest of the
+  decision. It costs about 1.6 KB over the Central Park loop.

@@ -386,6 +386,7 @@ import {
   type StoredPlaneName,
   type StoredSquare,
 } from '../src/game/light-file';
+import { PLANT_MARK } from '../src/game/light-witness';
 import type { StoredShare } from '../src/game/stored-light';
 import { silhouetteCoverage, silhouetteThrow } from '../src/game/rider-silhouette';
 import { CONTACT_SHADOW_DARKNESS } from '../src/game/contact-shadow';
@@ -12173,6 +12174,16 @@ function shadeProbe(
   const pose = frame.camera;
   const sun = frame.world.sun;
   const origin = onTheRoad(frame, 0, 0);
+  // #4845: a ride is drawn it once its plants are the light's own. So this one
+  // has four, behind the camera where none of them is seen, and the file's
+  // squares hold them and the tree.
+  const behindTheRider = [-20, -24, -28, -32].map((up): ScatterItem => ({
+    ...tree,
+    ...onTheRoad(bare, up, -4),
+    kind: 'shrub',
+    scale: 1,
+  }));
+  const planted = [tree, ...behindTheRider];
   const index: StoredIndex = {
     route: 'probe',
     sun,
@@ -12184,15 +12195,18 @@ function shadeProbe(
         entry.bx,
         entry.bz,
         // Its distance right of the centre line, as `onTheRoad` has `across`.
-        litBlock(entry, origin.y, (x, z) =>
-          -(x - origin.x) * pose.headingZ + (z - origin.z) * pose.headingX < 0 ? 1 : 0,
+        litBlock(
+          entry,
+          origin.y,
+          (x, z) => (-(x - origin.x) * pose.headingZ + (z - origin.z) * pose.headingX < 0 ? 1 : 0),
+          planted,
         ),
       ),
     ),
   );
   readsStoredWith(() => new Promise(() => undefined));
   shadeBakedWhole(true);
-  const lit: SceneFrame = { ...frame, storedShade: index };
+  const lit: SceneFrame = { ...frame, scatter: planted, storedShade: index };
   view.render(lit);
   const plan = storedPlanOf(view);
   index.blocks.forEach((entry, at) => plan?.read(entry, blocks[at]));
@@ -12317,11 +12331,12 @@ function lightBlocksAbout(pose: CameraPose): StoredBlockEntry[] {
   );
 }
 
-/** Every square of a block on level ground `floor` metres up, in the sun but for `shade`. */
+/** Every square of a block on level ground `floor` metres up, in the sun but for `shade`, with `plants` standing in it. */
 function litBlock(
   { bx, bz }: StoredBlockEntry,
   floor: number,
   shade: (x: number, z: number) => number,
+  plants: readonly { readonly x: number; readonly z: number }[],
 ): StoredSquare[] {
   return Array.from({ length: LIGHT_BLOCK_SQUARES ** 2 }, (_, at) => {
     const ix = bx * LIGHT_BLOCK_SQUARES + (at % LIGHT_BLOCK_SQUARES);
@@ -12336,9 +12351,17 @@ function litBlock(
         iz * LIGHT_SQUARE_METRES + (Math.floor(i / side) + 0.5) * (LIGHT_SQUARE_METRES / side);
       planes.sun[i] = Math.round(shade(x, z) * levels);
     }
+    const cells = LIGHT_PLANES.witness.side;
+    for (const plant of plants) {
+      const column = Math.floor((plant.x / LIGHT_SQUARE_METRES - ix) * cells);
+      const row = Math.floor((plant.z / LIGHT_SQUARE_METRES - iz) * cells);
+      if (column < 0 || row < 0 || column >= cells || row >= cells) continue;
+      planes.witness[row * cells + column] = PLANT_MARK;
+    }
     return {
       ix,
       iz,
+      buildings: 0,
       planes,
       floor: new Int16Array(LIGHT_FLOOR_SIDE ** 2).fill(
         Math.round(floor / LIGHT_FLOOR_STEP_METRES),
