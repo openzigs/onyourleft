@@ -183,7 +183,8 @@ describe('what stands in the distance — #4643', () => {
   it('sees a tower before the houses round it', () => {
     expect(skylineTallness(6)).toBe(1);
     expect(skylineTallness(18)).toBe(2);
-    expect(skylineTallness(400)).toBe(2.5);
+    expect(skylineTallness(22.5)).toBe(2.5);
+    expect(skylineTallness(90)).toBe(5);
     const eye = at(300);
     const seen = drawn(chosen(300), eye).filter(({ cover }) => cover > 0.1);
     const beyond = seen.filter(
@@ -215,7 +216,8 @@ describe('what stands in the distance — #4643', () => {
       tallnesses.push(shapes.place[vertex * 4 + 3] as number);
     }
     expect([...grounds]).toEqual([Math.fround(tower.base)]);
-    expect(Math.min(...tallnesses)).toBe(2.5);
+    expect(new Set(tallnesses).size).toBe(1);
+    expect(tallnesses[0]).toBeCloseTo(skylineTallness(part.eaves - tower.base), 5);
   });
 });
 
@@ -231,25 +233,70 @@ describe('how much of the distance is drawn — #4643', () => {
     expect(chosen(900, buildings, NONE, 1_500).reach).toBeLessThan(everything.reach);
   });
 
-  it('writes every building any of which could show before the next choice', () => {
+  it('keeps a landmark far off ahead of the ordinary towers that fill the room — #4881', () => {
+    const eye = at(300);
+    const [model] = plans as [Plan];
+    /** The first plan's shape, stood `away` metres ahead and across, and `height` tall. */
+    const stood = (across: number, away: number, height: number): Plan => ({
+      ...model,
+      centroid: { x: eye.x + across, z: eye.z - away },
+      eaves: model.base + height,
+    });
+    // Blocks of 24 m from 300 m out, three times what there is room for.
+    const each = skylineTriangles(model);
+    const blocks = Array.from({ length: (3 * REALISTIC_SKYLINE_TRIANGLES) / each }, (_, block) =>
+      stood((block % 40) * 10 - 200, 300 + Math.floor(block / 40) * 20, 24),
+    );
+    const landmark = stood(0, 1_200, 300);
+    const seen = drawn(chosen(300, mappedBuildingsOf([...blocks, landmark])), eye);
+    const coverAt = (away: number): number[] =>
+      seen.filter(({ z }) => Math.abs(eye.z - z - away) < 1).map(({ cover }) => cover);
+    expect(coverAt(1_200)).toEqual([1]);
+    // Control: the blocks fill the room, and the far ones of them are not drawn.
+    expect(Math.min(...coverAt(300))).toBeGreaterThan(0.9);
+    expect(seen.length).toBeLessThan(blocks.length / 2);
+  });
+
+  it('spends no room on what cannot show before the next choice — #4881', () => {
+    // A tower a stride's length nearer is counted only a part of that nearer.
+    const { shapes, eye } = { shapes: chosen(900, buildings, NONE, 1_500), eye: at(900) };
+    expect(shapes.vertices).toBeGreaterThan(0);
+    for (const { x, z, ground } of drawn(shapes, eye)) {
+      const plan = plans.find(
+        ({ centroid }) => Math.fround(centroid.x) === x && Math.fround(centroid.z) === z,
+      );
+      const tallness = skylineTallness((plan?.eaves ?? 0) - ground);
+      const away = Math.hypot(x - eye.x, z - eye.z);
+      expect((away - SKYLINE_STRIDE_METRES) / tallness).toBeLessThan(shapes.reach);
+    }
+  });
+
+  it.each([
+    ['all the room there is', [REALISTIC_SKYLINE_TRIANGLES]],
+    ['a room that cuts its reach short — #4881', [1_000]],
+    ['a room that has just shrunk — #4881', [REALISTIC_SKYLINE_TRIANGLES, 1_000]],
+  ])('writes every building any of which could show before the next choice, in %s', (_, rooms) => {
     // The reach that is left must hold every building, or one would be missing
     // from a frame its cover says it is in.
     for (const along of [300, 600, 900, 1_100]) {
-      const shapes = chosen(along);
       const eye = at(along);
+      const shapes = new SkylineShapes(paint);
+      for (const room of rooms) shapes.choose(buildings, NONE, eye.x, eye.z, room);
       const written = new Set(drawn(shapes, eye).map(({ x, z }) => `${String(x)},${String(z)}`));
-      const from = { x: eye.x, z: eye.z + SKYLINE_STRIDE_METRES };
-      for (const plan of plans) {
-        const { x, z } = plan.centroid;
-        const cover = skylineCover(
-          Math.hypot(x - from.x, z - from.z),
-          skylineTallness(plan.eaves - plan.base),
-          shapes.reach,
-          shapes.furthest,
-          false,
-        );
-        if (cover > 0.001) {
-          expect(written.has(`${String(Math.fround(x))},${String(Math.fround(z))}`)).toBe(true);
+      for (const stride of [SKYLINE_STRIDE_METRES, -SKYLINE_STRIDE_METRES]) {
+        const from = { x: eye.x, z: eye.z + stride };
+        for (const plan of plans) {
+          const { x, z } = plan.centroid;
+          const cover = skylineCover(
+            Math.hypot(x - from.x, z - from.z),
+            skylineTallness(plan.eaves - plan.base),
+            shapes.reach,
+            shapes.furthest,
+            false,
+          );
+          if (cover > 0.001) {
+            expect(written.has(`${String(Math.fround(x))},${String(Math.fround(z))}`)).toBe(true);
+          }
         }
       }
     }

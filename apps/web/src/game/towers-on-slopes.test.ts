@@ -94,6 +94,14 @@ function* outlineOf({ footprint }: FootprintPlan): Generator<readonly [number, n
   }
 }
 
+/** The ground under a plan's corners and its middle, which is where a plan reads it. */
+function groundUnder({ footprint, centroid }: FootprintPlan): number[] {
+  const corners = Array.from({ length: footprint.length / 2 }, (_, corner) =>
+    groundAt(footprint[corner * 2] as number, footprint[corner * 2 + 1] as number),
+  );
+  return [...corners, groundAt(centroid.x, centroid.z)];
+}
+
 interface Wall {
   /** Its lowest and highest, and the storeys the facade counts there, off what the GPU is handed. */
   readonly foot: number;
@@ -265,6 +273,35 @@ describe('a tower on a slope — #4870', () => {
       expect(crown.base, String(along)).toBeLessThanOrEqual(stood.eaves + 1e-3);
       expect(crown.eaves - stood.eaves, String(along)).toBeGreaterThan(8 - 1);
     }
+  });
+
+  it('leaves a crown on a gentle slope counted from its own ground, as a house’s is (#4881)', () => {
+    const shaft = { ...block(ON_THE_CLIMB, [12, 10], 90), kind: 'building_part' as const };
+    for (const along of [1_997, 2_003]) {
+      const { plans, verdicts } = planned(shaft, block([along, 30], [6, 6], 98, 90));
+      expect(verdicts, String(along)).toMatchObject({ kept: 2 });
+      const [stood, crown] = plans as [FootprintPlan, FootprintPlan];
+      const under = groundUnder(stood);
+      expect(Math.max(...under) - Math.min(...under)).toBeGreaterThan(1);
+      expect(Math.max(...under) - Math.min(...under)).toBeLessThan(2);
+      expect(crown.on, String(along)).toBe(stood.own);
+      const own = Math.min(...groundUnder(crown));
+      expect(crown.base, String(along)).toBeCloseTo(own + 90, 2);
+      // Control: the shaft's floor is further off than that.
+      expect(Math.abs(stood.eaves - PLINTH_TOP_METRES - crown.base)).toBeGreaterThan(0.2);
+    }
+  });
+
+  it('counts a part on a slope from the floor of the shaft it is on, though that is on none (#4881)', () => {
+    const shaft = { ...block(ON_THE_CLIMB, [12, 10], 90), kind: 'building_part' as const };
+    // Wider than its shaft, and 4 m of ground under it.
+    const { plans, verdicts } = planned(shaft, block(ON_THE_CLIMB, [40, 12], 98, 90));
+    expect(verdicts).toMatchObject({ kept: 2, 'in-the-air': 0 });
+    const [stood, top] = plans as [FootprintPlan, FootprintPlan];
+    expect(stood.triangles.plinth.length, 'on no slope').toBeGreaterThan(0);
+    expect(top.on).toBe(stood.own);
+    expect(top.base).toBeCloseTo(stood.eaves - PLINTH_TOP_METRES, 3);
+    expect(top.base - 90 - Math.min(...groundUnder(top)), 'control').toBeGreaterThan(1);
   });
 
   it('is drawn whole beside a lower one, which the distance may not draw', () => {
