@@ -55,6 +55,7 @@ import {
   realisticVegetation,
   REALISTIC_ROADSIDE_MODEL_NAMES,
   REALISTIC_ROADSIDE_MODELS,
+  REALISTIC_BARE_TREES,
   REALISTIC_CHAIN_LINK,
   REALISTIC_DOWNTOWN_KIT,
   REALISTIC_HOUSE_ATLAS,
@@ -172,6 +173,7 @@ import {
   stylisedRiderTriangles,
 } from './three-renderer';
 import { SIGNS_PER_FRAME } from './road-signs';
+import { twigLevels } from './bare-trees';
 import { TRAFFIC_LIGHTS_PER_FRAME } from './traffic-lights';
 import { MAXIMUM_DRAWN_RIDERS } from '../net/interest';
 
@@ -1503,6 +1505,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       | 'chain-link'
       | 'house-models'
       | 'downtown-kit'
+      | 'bare-trees'
       | 'grown';
     readonly facts: Ktx2Facts;
   }[] => [
@@ -1513,6 +1516,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // here in the frame's: a ride with both loaded is handed both.
     { role: 'house-models' as const, facts: fileKtx2Facts(at(REALISTIC_HOUSE_ATLAS)) },
     { role: 'downtown-kit' as const, facts: fileKtx2Facts(at(REALISTIC_DOWNTOWN_KIT.atlas)) },
+    // #4860: the broadleaves with their leaves down, which every load holds.
+    { role: 'bare-trees' as const, facts: fileKtx2Facts(at(REALISTIC_BARE_TREES)) },
     // #1274: the chain-link fence's wire, a number a texel, which every
     // realistic fence's material holds.
     { role: 'chain-link' as const, facts: fileKtx2Facts(at(REALISTIC_CHAIN_LINK.wire)) },
@@ -1578,6 +1583,10 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     );
   };
 
+  /** #4860: the one card of twigs the bare broadleaves' meshes wear, made at load. */
+  const twigCardBytes = (): number =>
+    twigLevels().reduce((sum, { texels }) => sum + texels.length, 0);
+
   it('commits every texture but the sky as KTX2, a full mipmap chain each — #618', () => {
     // #1283: of EVERY set, since each is committed.
     for (const trees of REALISTIC_TREE_SETS) {
@@ -1621,6 +1630,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       // #4642: the ground cover's picture, painted at load at its own ceiling.
       REALISTIC_GROUND_COVER_BYTES +
       REALISTIC_FAR_HILLS_BYTES +
+      twigCardBytes() +
       banners
     );
   };
@@ -1663,15 +1673,16 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // Each step toward generated asks for less: smaller maps and smaller strips.
     expect(generated).toBeLessThan(scannedFirs);
     // #3353: the 78.40 MiB priced no building atlas, so they are taken off to compare like with like.
-    const buildingAtlases = textures('scanned-conifers')
-      .filter((each) => each.role === 'house-models' || each.role === 'downtown-kit')
+    // #4860: nor any tree with its leaves down, which every set holds.
+    const unpriced = textures('scanned-conifers')
+      .filter((each) => ['house-models', 'downtown-kit', 'bare-trees'].includes(each.role))
       .reduce(
         (sum, { facts }) =>
           sum +
           estimatedTextureBytes({ ...facts, bytesPerTexel: onTheTablet(facts), mipmapped: true }),
-        0,
+        twigCardBytes(),
       );
-    expect(scannedFirs - buildingAtlases).toBeLessThan(SCANNED_SET_BYTES);
+    expect(scannedFirs - unpriced).toBeLessThan(SCANNED_SET_BYTES);
     // Non-vacuity: every generated conifer is read, each with four maps and
     // — the one of each species that is its distant picture (#4640) — two
     // strips, against every map and both strips of each scanned one.
@@ -1744,6 +1755,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       SURFACE_NOISE_BYTES +
       // #4641: and a built-in route's stored light, beside the window it stands in for.
       storedLightBytes() +
+      twigCardBytes() +
       banners;
     const before = decoded + skyBytes();
     const mib = (bytes: number): string => (bytes / 2 ** 20).toFixed(1);

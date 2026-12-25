@@ -407,14 +407,28 @@ export function boxPlacement(caster: BlobCaster, into: Float64Array): void {
  * ========================================================================== */
 
 /**
+ * How dark each skin of a crown is cast, of full ink, for a crown that stops
+ * `strength` of the light — #4860. The cast adds every skin the light crosses,
+ * near side and far, and the light through the middle of a crown crosses
+ * about four ({@link CROWN_LUMPS}); a crown in leaf is full ink at the first.
+ */
+export function crownInk(strength: number): number {
+  return strength >= 1 ? 1 : strength / 4;
+}
+
+/**
  * The cast's vertex shader: a caster's vertex straight to its texel, by
  * {@link shadeUv}'s formula. No camera and no depth: three's own matrices are
  * not read, so the picture cannot be turned or mirrored against the lookup.
+ * An instance's matrix carries its ink ({@link crownInk}) in its last number,
+ * which is 1 in every other matrix and moves nothing.
  */
 export const SHADE_CAST_VERTEX = `uniform vec3 oylShadeU;
 uniform vec3 oylShadeV;
 uniform vec4 oylShadeFrame;
+varying float vOylInk;
 void main() {
+	vOylInk = instanceMatrix[ 3 ][ 3 ];
 	vec3 oylWorld = ( modelMatrix * instanceMatrix * vec4( position, 1.0 ) ).xyz;
 	vec2 oylUv = ( vec2( dot( oylWorld, oylShadeU ), dot( oylWorld, oylShadeV ) ) - oylShadeFrame.xy ) * oylShadeFrame.zw;
 	gl_Position = vec4( oylUv * 2.0 - 1.0, 0.0, 1.0 );
@@ -422,8 +436,9 @@ void main() {
 
 /** The cast's fragment shader: `oylShadeInk`, red for a crown and green for a building. */
 export const SHADE_CAST_FRAGMENT = `uniform vec4 oylShadeInk;
+varying float vOylInk;
 void main() {
-	gl_FragColor = oylShadeInk;
+	gl_FragColor = vec4( oylShadeInk.rgb * vOylInk, oylShadeInk.a );
 }`;
 
 /**

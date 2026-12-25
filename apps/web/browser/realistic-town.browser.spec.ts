@@ -234,10 +234,10 @@ test.describe('the realistic page’s holiday decorations — #1624', { tag: NIG
     // #1626: the winter lights on the same hold, against the same frame with
     // no holiday. ⚠️ **One load shared, not one each**: this shard's loads are
     // held inside 60 % of its stop (`nightly-split.test.ts`, #1698), and the
-    // frame with no holiday is the same on 31 Oct and 20 Dec — 58 calls and
-    // 153 681 triangles on both, measured 2026-10-25 in the pinned Chromium —
-    // because the route's season is uniforms and colours, not geometry.
-    const winter = await ride(page, WINTER);
+    // frame with no holiday is the same on 31 Oct and 20 Dec but for the
+    // broadleaves, which are bare in December and drawn from fewer triangles
+    // (#4860) — so `-nature` keeps their leaves up here.
+    const winter = await ride(page, `${WINTER}&levers=-nature`);
     console.log(
       `#1626 realistic: ${String(winter.result.lastFrame.calls)} draw calls with the winter ` +
         `lights (${JSON.stringify(winter.page.decorations)}), ${String(off.result.lastFrame.calls)} without`,

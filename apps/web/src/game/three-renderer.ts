@@ -575,6 +575,7 @@ import {
   REALISTIC_RIDER_CRASH_CLIP,
   REALISTIC_WORDMARK,
   REALISTIC_SIGN_ATLAS,
+  REALISTIC_BARE_TREES,
   REALISTIC_GROUND_COVER_ATLAS,
   REALISTIC_GROWN_BARK,
   REALISTIC_GROWN_LEAVES,
@@ -929,6 +930,7 @@ import {
 import {
   boxPlacement,
   CROWN_LUMPS,
+  crownInk,
   crownPlacement,
   SHADE_ABOVE,
   SHADE_CAST_FRAGMENT,
@@ -1137,6 +1139,26 @@ import {
   type GroundCoverInView,
 } from './ground-cover';
 import { NO_SEASON, type Holiday, type Season } from './season';
+import {
+  BARE_ATLAS,
+  BARE_COMMON_GLSL,
+  BARE_SKY,
+  BARE_SPECIES,
+  LEAF_FALL_GLSL,
+  LEAF_PIECE,
+  LEAF_SHADE,
+  STORED_LIGHT_BARE,
+  TWIG_LEAST,
+  bareSpeciesOf,
+  bareWearOf,
+  cardsLast,
+  crownDrawn,
+  leavesIn,
+  shadeOfBare,
+  twigLevels,
+  type BareSpecies,
+  type BareWear,
+} from './bare-trees';
 import { finished, inTasks, LOADING_SLICE_MS, nextTask, taskBreaks, type Steps } from './steps';
 import {
   decorationsFor,
@@ -9230,6 +9252,8 @@ export interface RealisticShape {
     readonly texture: Texture;
     /** The same views' normals — #630. Absent in a world a test built without them. */
     readonly normals?: Texture;
+    /** The broadleaves' one picture with their leaves down — #4860. Absent on a conifer. */
+    readonly bare?: Texture;
   };
   /**
    * The middle level of detail, for a tree — #617. Its parts wear the near
@@ -9953,6 +9977,7 @@ interface RealisticTextureReport {
     | 'model'
     | 'impostor'
     | 'impostor-normals'
+    | 'bare-trees'
     | 'bicycle'
     | 'rider'
     | 'wordmark'
@@ -10063,6 +10088,7 @@ export function realisticTextureReport(): readonly RealisticTextureReport[] {
         for (const map of texturesOf(part.material)) add(map, 'model');
       add(shape.impostor?.texture, 'impostor');
       add(shape.impostor?.normals, 'impostor-normals');
+      add(shape.impostor?.bare, 'bare-trees');
     }
   }
   return out;
@@ -10096,6 +10122,7 @@ export function uploadRealisticTexturesOf(view: GameView, textures?: readonly Te
               ...shape.parts.flatMap((part) => texturesOf(part.material)),
               shape.impostor?.texture ?? null,
               shape.impostor?.normals ?? null,
+              shape.impostor?.bare ?? null,
             ]),
           ),
         ].filter((texture): texture is Texture => texture !== null));
@@ -10204,6 +10231,8 @@ async function loadEveryRealisticFile(
     const wordmark = texture(() => loaders.texture(realisticUrl(REALISTIC_WORDMARK)));
     // #3279: the road signs' atlas, loaded and settled with everything else.
     const signAtlas = texture(() => loaders.texture(realisticUrl(REALISTIC_SIGN_ATLAS)));
+    // #4860: the broadleaves' distant picture with their leaves down.
+    const bareTrees = texture(() => loaders.texture(realisticUrl(REALISTIC_BARE_TREES)));
     // #4642: the ground cover's atlas, loaded and settled with everything else.
     const coverAtlas = texture(() => loaders.texture(realisticUrl(REALISTIC_GROUND_COVER_ATLAS)));
     // #3322: the grown species' own leaf atlas and barks — only the ones a
@@ -10336,6 +10365,7 @@ async function loadEveryRealisticFile(
       rider,
       wordmark,
       signAtlas,
+      bareTrees,
       coverAtlas,
       grownLeaves?.colour,
       grownLeaves?.normal,
@@ -10387,6 +10417,7 @@ async function loadEveryRealisticFile(
           one.name,
           await one.strip,
           await one.normals,
+          await bareTrees,
         );
         loaded.shapes.push(near);
         const middleScene = await one.middle;
@@ -10951,6 +10982,7 @@ function releaseRealisticShape(shape: RealisticShape): void {
   }
   shape.impostor?.texture.dispose();
   shape.impostor?.normals?.dispose();
+  shape.impostor?.bare?.dispose();
   shape.impostor?.material.dispose();
   // #617: the middle level's geometry is its own; its materials are the near parts'.
   for (const part of shape.middle?.parts ?? []) part.geometry.dispose();
@@ -11204,6 +11236,7 @@ export function prepareRealisticShape(
   name: string,
   impostorStrip?: Texture,
   impostorNormals?: Texture,
+  bareTrees?: Texture,
 ): RealisticShape {
   source.updateWorldMatrix(false, true);
   const parts: RealisticPart[] = [];
@@ -11251,13 +11284,18 @@ export function prepareRealisticShape(
   const width = Number(extras['oyl_scan_width']);
   const extent = Math.max(height, width);
   if (!(extent > 0)) throw new Error(`${name}: the file records no scan size`);
+  const species = bareSpeciesOf(name);
+  // #4860: a broadleaf's picture with its leaves down, and its row of the atlas.
+  const bare =
+    bareTrees === undefined || species === undefined ? undefined : { atlas: bareTrees, species };
   const impostor =
     impostorStrip === undefined
       ? undefined
       : {
           texture: impostorStrip,
-          material: impostorMaterial(impostorStrip, extras, impostorNormals),
+          material: impostorMaterial(impostorStrip, extras, impostorNormals, bare),
           ...(impostorNormals === undefined ? {} : { normals: impostorNormals }),
+          ...(bare === undefined ? {} : { bare: bare.atlas }),
         };
   return {
     name,
@@ -12463,6 +12501,38 @@ const TREE_DITHER_DISCARD = /* glsl */ `
   }
 `;
 
+/**
+ * {@link TREE_DITHER_DISCARD} for a tree that goes bare — #4860. Between two
+ * see-through crowns the dither's pixels show as a grid of dots, so only what
+ * is left of the leaves is cut by it (`oylOther`; in full leaf that is
+ * everything, and the picture is unchanged). A twig is blended at `oylShare`,
+ * its level's part of the hand-over, so that the levels' parts add up to one
+ * tree. An edge at 0 is written -1, which is a mark for the hash and not a
+ * length: it counts as 0 there. A `y` between 1 and 2 is a middle level under
+ * a full one (`oylBelow`): `y - 1`, and its wood whole from the first of the
+ * hand-over (`oylWoodShare`), or what little there was of it, which hides what
+ * is behind it, would cut holes in the full one's trunk. Any other wood goes
+ * over the last quarter of its level's part (`tree-levels.ts`
+ * §`writeInterval`).
+ */
+const BARE_DITHER = /* glsl */ `
+  bool oylOther = false;
+  bool oylWoodOther = false;
+  bool oylBelow = false;
+  float oylShare = 1.0;
+  float oylWoodShare = 1.0;
+  if (vOylKeep.y > vOylKeep.x) {
+    float oylDither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float oylTop = vOylKeep.y > 1.0 ? vOylKeep.y - 1.0 : vOylKeep.y;
+    oylOther = oylDither < vOylKeep.x || oylDither >= oylTop;
+    oylWoodOther = oylDither >= vOylKeep.y;
+    if (oylOther && oylBare <= 0.0) discard;
+    oylShare = oylTop - max(vOylKeep.x, 0.0);
+    oylBelow = vOylKeep.y > 1.0 && vOylKeep.y < 2.0;
+    oylWoodShare = oylBelow ? 1.0 : min(1.0, oylShare * 4.0);
+  }
+`;
+
 /** The line of three's `color_vertex` chunk that tints by the instance colour. */
 const INSTANCE_TINT = 'vColor.rgb *= instanceColor.rgb;';
 
@@ -12527,6 +12597,8 @@ const SEASON = {
    */
   oylEdgeWear: { value: 0 },
   oylAutumn: { value: 0 },
+  /** #4860: the share of the broadleaves' leaves that are down (`bare-trees.ts` §`leavesIn`). */
+  oylBare: { value: 0 },
   oylRoofSnow: { value: 0 },
   /** #1692: how much of the verge is ploughed slush (`world.ts` §`vergeSlushIn`). */
   oylVergeSlush: { value: 0 },
@@ -12646,6 +12718,197 @@ function withAutumn(material: Material): void {
     );
   };
   material.customProgramCacheKey = () => `${earlierKey}|oyl-autumn`;
+}
+
+/** The twig card as the GPU holds it: a byte of coverage a texel, every size its own. */
+let twigTexture: DataTexture | undefined;
+
+/** The one twig card every bare broadleaf wears — #4860, made on first use. */
+function twigTextureOf(): DataTexture {
+  if (twigTexture === undefined) {
+    const mipmaps = twigLevels().map(({ side, texels }) => ({
+      data: texels,
+      width: side,
+      height: side,
+    }));
+    const [whole] = mipmaps;
+    twigTexture = new DataTexture(
+      whole?.data,
+      whole?.width,
+      whole?.height,
+      RedFormat,
+      UnsignedByteType,
+    );
+    twigTexture.mipmaps = mipmaps;
+    twigTexture.minFilter = LinearMipmapLinearFilter;
+    twigTexture.magFilter = LinearFilter;
+    twigTexture.wrapS = RepeatWrapping;
+    twigTexture.wrapT = RepeatWrapping;
+    twigTexture.needsUpdate = true;
+  }
+  return twigTexture;
+}
+
+/** The materials {@link withBareWinter} has taught. */
+const BARE_TAUGHT = new WeakSet<Material>();
+
+/** Where the crown starts in a broadleaf's index, once it has been put last. @see thinCrown */
+const CROWN_STARTS = new WeakMap<BufferGeometry, number>();
+
+/**
+ * Draws a broadleaf's mesh with the cards its leaves down leave it — #4860,
+ * `bare-trees.ts` §`cardsLast`. Its index is put in order the first time any
+ * leaf is down, so a summer's ride never pays for it.
+ */
+function thinCrown({ geometry, material }: InstancedMesh, bare: number): void {
+  const index = geometry.getIndex();
+  if (index === null) return;
+  let start = CROWN_STARTS.get(geometry);
+  if (start === undefined) {
+    if (bare === 0) return;
+    const cut = FOLIAGE_LAYERS.get(material as Material);
+    const layer = geometry.getAttribute('oylLayer') as BufferAttribute | undefined;
+    const single = (material as Material).alphaTest > 0;
+    start = cardsLast(index.array as Uint16Array | Uint32Array, (vertex) =>
+      layer === undefined ? single : cut?.[layer.getX(vertex)] === true,
+    );
+    index.needsUpdate = true;
+    CROWN_STARTS.set(geometry, start);
+  }
+  geometry.setDrawRange(0, start + crownDrawn(index.count - start, bare));
+}
+
+/** Whether a material loses its leaves in winter — #4860. */
+export function goesBare(material: Material): boolean {
+  return BARE_TAUGHT.has(material);
+}
+
+/**
+ * Teaches a broadleaf's mesh its winter — #4860: where the leaves of a card
+ * are down (`bare-trees.ts` §`LEAF_FALL_GLSL`), the card is the twigs they
+ * grew on, in their own colour and as much of the pixel as they cover. In
+ * full leaf the whole of it is a branch on a uniform that is not taken, and
+ * the picture is what it was, to the pixel.
+ *
+ * ⚠️ A twig is blended and a leaf is cut, in one material and one draw: what
+ * blends it is {@link RealisticVegetationBelt.setBare}. Every plant is taught
+ * the weather's shade too, which declares `oylWeatherShade`.
+ */
+function withBareWinter(material: MeshStandardMaterial, { twig, cells = [1, 1] }: BareWear): void {
+  if (BARE_TAUGHT.has(material)) return;
+  BARE_TAUGHT.add(material);
+  // Blended and seen from both sides, three would draw it twice over.
+  material.forceSinglePass = true;
+  const layered = (FOLIAGE_LAYERS.get(material)?.length ?? 1) > 1;
+  const dithered = INSTANCE_TAUGHT.get(material) === true;
+  // A material of one layer is all leaves or all bark, as its cut says.
+  const card = layered ? 'oylLayerCut[oylLayerOf()] > 0.5' : String(material.alphaTest > 0);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const splice = (program: string, at: string, to: string, stage: 'vertex' | 'fragment'): string =>
+    replacedOrThrown(program, at, to, stage, "#4860's winter");
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    Object.assign(shader.uniforms, {
+      oylBare: SEASON.oylBare,
+      oylTwigs: { value: twigTextureOf() },
+      oylTwigColour: { value: new Vector3(...twig) },
+      oylTwigCells: { value: new Vector2(...cells) },
+      oylSunToward: FOLIAGE.oylSunToward,
+      oylSunAmbient: FOLIAGE.oylSunAmbient,
+      oylSunDirect: FOLIAGE.oylSunDirect,
+      oylImpostorSun: FOLIAGE.oylImpostorSun,
+    });
+    shader.vertexShader = splice(
+      splice(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\n${BARE_COMMON_GLSL}varying vec3 vOylLeafAt;\nvarying float vOylBare;`,
+        'vertex',
+      ),
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+vOylLeafAt = position;
+vOylBare = 0.0;
+#ifdef USE_INSTANCING
+  vec3 oylFoot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  vOylBare = oylBareAt(oylFoot.x, oylFoot.z, oylBare);
+#endif`,
+      'vertex',
+    );
+    // First of all, so that a twig costs neither the leaf's maps nor three's
+    // light: it is lit as the distant picture is, and leaves by a door of its own.
+    const first = `float oylSeen = 1.0;
+bool oylCard = oylBare > 0.0 && ${card};
+// Read before the way parts: a neighbour's difference is not defined past it.
+float oylTwig = 0.0;
+float oylRound = 0.0;
+if (oylBare > 0.0) {
+  oylRound = length(fwidth(vNormal));
+  oylTwig = texture2D(oylTwigs, vMapUv * oylTwigCells).r;
+  // A card turned edge-on is a streak, not a spray of twigs.
+  vec3 oylFace = cross(dFdx(vViewPosition), dFdy(vViewPosition));
+  oylFace /= max(length(oylFace), 1e-12);
+  oylTwig *= smoothstep(0.05, 0.3, abs(dot(oylFace, normalize(vViewPosition)))) * step(${glslFloat(TWIG_LEAST)}, oylTwig);
+}
+bool oylTwigOn = oylCard && (vOylBare >= 1.0 || oylLeafFalls(vOylLeafAt, ${glslFloat(LEAF_PIECE)}) < vOylBare);
+if (oylTwigOn) {
+  oylSeen = oylTwig${dithered ? ' * oylShare' : ''};
+  // A twig that is hardly there under the full mesh would hide the full one's: it waits.
+  if (${dithered ? '(oylBelow ? oylSeen : oylTwig)' : 'oylTwig'} < ${glslFloat(TWIG_LEAST / 2)}) discard;
+  float oylUnder = (oylSunAmbient + oylSunDirect
+      * max(dot(inverseTransformDirection(normalize(vNormal), viewMatrix), oylSunToward), 0.0))
+    / max(oylSunAmbient + oylSunDirect * 0.5, 1e-4);
+  gl_FragColor.rgb = oylTinted(oylTwigColour, vOylTint) * oylWeatherShade * oylImpostorSun
+    * vec3(${BARE_SKY.map(glslFloat).join(', ')}) * oylUnder;
+  #ifdef USE_COLOR
+    gl_FragColor.rgb *= mix(vColor.rgb, vec3(1.0), vOylBare * ${glslFloat(LEAF_SHADE)});
+  #endif
+} else {
+${dithered ? 'if (oylBare > 0.0 && (oylCard ? oylOther : oylWoodOther)) discard;' : ''}`;
+    let fragment = shader.fragmentShader;
+    const put = (at: string, to: string): void => {
+      fragment = splice(fragment, at, to, 'fragment');
+    };
+    if (dithered) put(TREE_DITHER_DISCARD, `${BARE_DITHER}${first}`);
+    else {
+      put('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${first}`);
+    }
+    put(
+      '#include <common>',
+      `#include <common>
+uniform float oylBare;
+uniform sampler2D oylTwigs;
+uniform vec3 oylTwigColour;
+uniform vec2 oylTwigCells;
+uniform vec3 oylSunToward;
+uniform float oylSunAmbient;
+uniform float oylSunDirect;
+uniform vec3 oylImpostorSun;
+varying vec3 vOylLeafAt;
+varying float vOylBare;
+${LEAF_FALL_GLSL}`,
+    );
+    put(
+      '#include <color_fragment>',
+      `if (oylBare > 0.0) {
+  if (!oylCard) {
+    // A branch a pixel wide or less turns its whole side to the eye in it: as faint as a twig there.
+    oylSeen = mix(1.0, clamp(1.0 / max(oylRound, 0.001), 0.3, 1.0), vOylBare);
+    diffuseColor.rgb = mix(oylTwigColour, diffuseColor.rgb, oylSeen);
+    ${dithered ? 'oylSeen *= oylWoodShare;' : ''}
+  }
+  #ifdef USE_COLOR
+    // The baked occlusion is the leaves': most of it goes with them.
+    diffuseColor.rgb *= mix(vColor.rgb, vec3(1.0), vOylBare * ${glslFloat(LEAF_SHADE)}) / max(vColor.rgb, vec3(0.004));
+  #endif
+}
+#include <color_fragment>`,
+    );
+    put('#include <opaque_fragment>', '#include <opaque_fragment>\n}\ngl_FragColor.a = oylSeen;');
+    shader.fragmentShader = fragment;
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-bare|${card}`;
 }
 
 /** The line a realistic mesh's fragment applies #621's tint at. @see withInstanceChannels */
@@ -20690,6 +20953,7 @@ function impostorMaterial(
   strip: Texture,
   extras: Readonly<Record<string, unknown>>,
   normals?: Texture,
+  bare?: { readonly atlas: Texture; readonly species: BareSpecies },
 ): ShaderMaterial {
   const frames = Number(extras['oyl_impostor_frames']);
   const ortho = Number(extras['oyl_impostor_scale']);
@@ -20713,6 +20977,12 @@ function impostorMaterial(
     side: DoubleSide,
     defines: {
       ...(normals === undefined ? {} : { OYL_LIT_IMPOSTOR: '' }),
+      ...(bare === undefined
+        ? {}
+        : {
+            BARE_ROW: BARE_SPECIES.indexOf(bare.species).toFixed(1),
+            BARE_SKY: `vec3(${BARE_SKY.map((each) => each.toFixed(3)).join(', ')})`,
+          }),
       TREE_HEIGHT: height.toFixed(5),
       TREE_WIDTH: (Number(extras['oyl_scan_width']) > 0
         ? Number(extras['oyl_scan_width'])
@@ -20736,6 +21006,11 @@ function impostorMaterial(
       varying vec2 vOylFacing;
       varying vec2 vOylCrown;
       varying float vOylPlaceTone;
+      #ifdef BARE_ROW
+        varying vec2 vOylBareUv;
+        varying float vOylBare;
+        ${BARE_COMMON_GLSL}
+      #endif
       uniform float oylSunAmbient;
       uniform float oylSunDirect;
       uniform float oylShadeShare;
@@ -20785,6 +21060,16 @@ function impostorMaterial(
         vOylPlaceTone = (oylSunAmbient * oylPlace.y + oylSunDirect * 0.5 * oylPlace.x)
           / max(oylSunAmbient + oylSunDirect * 0.5, 1e-4);
         vStripUv = vec2((frame + uv.x) / FRAMES, uv.y);
+        #ifdef BARE_ROW
+          // #4860: the same view of the bare tree; the far four are the near four's mirror.
+          float oylBehind = step(${glslFloat(BARE_ATLAS.views)}, frame);
+          vOylBareUv = vec2(
+            (frame - oylBehind * ${glslFloat(BARE_ATLAS.views)} + mix(uv.x, 1.0 - uv.x, oylBehind))
+              / ${glslFloat(BARE_ATLAS.views)},
+            (BARE_ROW + 1.0 - uv.y) / ${glslFloat(BARE_ATLAS.rows)}
+          );
+          vOylBare = oylBareAt(centre.x, centre.z, oylBare);
+        #endif
         vec4 mvPosition = viewMatrix * vec4(world, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
@@ -20810,15 +21095,47 @@ function impostorMaterial(
       varying vec2 vOylCrown;
       varying float vOylPlaceTone;
       ${TINT_APPLY_GLSL}
+      #ifdef BARE_ROW
+        uniform float oylBare;
+        uniform sampler2D oylBareTrees;
+        varying vec2 vOylBareUv;
+        varying float vOylBare;
+        ${LEAF_FALL_GLSL}
+      #endif
       void main() {
-        ${TREE_DITHER_DISCARD}
-        vec4 texel = texture2D(strip, vStripUv);
+        #ifdef BARE_ROW
+          ${BARE_DITHER}
+        #else
+          ${TREE_DITHER_DISCARD}
+        #endif
+        float oylSeen = 1.0;
+        bool oylLeafy = true;
+        #ifdef BARE_ROW
+          // #4860: a bare tree reads nothing of its leafy strip.
+          vec4 texel = vOylBare < 1.0 ? texture2D(strip, vStripUv) : vec4(0.0);
+          // Where the leaves are down, the wood, as much of it as there is.
+          if (oylBare > 0.0) {
+            vec4 oylWood = texture(oylBareTrees, vOylBareUv, oylTextureLodBias - 0.7);
+            vec3 oylPiece = vec3(vStripUv * vec2(FRAMES * QUAD_W, QUAD_H), 0.0);
+            if (texel.a < ${REALISTIC_ALPHA_CUTOFF.toFixed(2)}
+              || oylLeafFalls(oylPiece, ${glslFloat(LEAF_PIECE)}) < vOylBare) {
+              // A tree that has shed nothing yet has no wood to show past its leaves.
+              oylSeen = oylWood.a * oylShare;
+              if (vOylBare <= 0.0 || oylWood.a < ${glslFloat(TWIG_LEAST)}) discard;
+              texel = vec4(oylWood.rgb * BARE_SKY, 1.0);
+              oylLeafy = false;
+            } else if (oylOther) discard;
+          }
+        #else
+          vec4 texel = texture2D(strip, vStripUv);
+        #endif
         if (texel.a < ${REALISTIC_ALPHA_CUTOFF.toFixed(2)}) discard;
         #ifdef OYL_LIT_IMPOSTOR
         {
           // #630: relit by the world's sun, from the strip's own normals.
           vec3 oylLocal = texture2D(stripNormals, vStripUv).xyz * 2.0 - 1.0;
-          if (dot(oylLocal, oylLocal) > 0.0025) {
+          if (!oylLeafy) oylLocal = vec3(0.0);
+          if (!oylLeafy || dot(oylLocal, oylLocal) > 0.0025) {
             vec3 oylAcrossW = vec3(vOylAcross.x, 0.0, vOylAcross.y);
             vec3 oylAlongW = vec3(vOylAlong.x, 0.0, vOylAlong.y);
             // The baked normal, turned into the world with the instance.
@@ -20844,6 +21161,8 @@ function impostorMaterial(
               / max(oylSunAmbient + oylSunDirect * 0.5, 1e-4);
             float oylBaked = (${glslFloat(SCRIPT_SKY_SHARE)} + max(dot(oylInPlant, vec3(${scriptSun.map((each) => each.toFixed(5)).join(', ')})), 0.0))
               / ${glslFloat(SCRIPT_SKY_SHARE + 0.5)};
+            // #4860: the bare picture was drawn in no light at all.
+            if (!oylLeafy) oylBaked = 1.0;
             float oylRelit = clamp(oylUnder / oylBaked, ${glslFloat(IMPOSTOR_RELIGHT_RANGE[0])}, ${glslFloat(IMPOSTOR_RELIGHT_RANGE[1])});
             texel.rgb *= mix(1.0, oylRelit, oylImpostorLit);
           }
@@ -20854,6 +21173,7 @@ function impostorMaterial(
         // PR #2522: the weather's shade, as the tree's meshes wear it, and the
         // sun's dimming, which the ratio above takes out and the meshes keep.
         gl_FragColor.rgb *= oylWeatherShade * oylImpostorSun * vOylPlaceTone;
+        gl_FragColor.a = oylSeen;
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -20863,6 +21183,15 @@ function impostorMaterial(
   (material.uniforms['strip'] as { value: Texture | null }).value = strip;
   // #630: the normals, and the world's sun as this frame's view wrote it.
   (material.uniforms['stripNormals'] as { value: Texture | null }).value = normals ?? null;
+  if (bare !== undefined) {
+    BARE_TAUGHT.add(material);
+    material.forceSinglePass = true;
+    bare.atlas.colorSpace = SRGBColorSpace;
+    Object.assign(material.uniforms, {
+      oylBare: SEASON.oylBare,
+      oylBareTrees: { value: bare.atlas },
+    });
+  }
   material.uniforms['oylSunToward'] = FOLIAGE.oylSunToward;
   material.uniforms['oylSunAmbient'] = FOLIAGE.oylSunAmbient;
   material.uniforms['oylSunDirect'] = FOLIAGE.oylSunDirect;
@@ -21093,6 +21422,10 @@ export class RealisticVegetationBelt {
   /** #3282: how many ranks further out every tree is drawn at this rung. @see setNearestTrees */
   #treeShift = 0;
   #shown = true;
+  /** #619: whether the foliage has its own draw order. @see setFoliageOrdered */
+  #ordered = true;
+  /** #4860: the share of the broadleaves' leaves that are down. @see setBare */
+  #bare = 0;
   /** #1523: each fir mesh's depth pre-pass, and the materials they wear. @see withDepthPrepass */
   readonly #prepasses: DepthPrepass[] = [];
   readonly #prepassMaterials: MeshStandardMaterial[] = [];
@@ -21160,6 +21493,8 @@ export class RealisticVegetationBelt {
           if (kind === 'tree-broadleaf' || turnsInAutumnShape(shape.name)) {
             withAutumn(part.material);
           }
+          const bare = bareWearOf(shape.name);
+          if (bare !== undefined) withBareWinter(part.material, bare);
           // #1523: a fir is drawn after a depth pre-pass.
           if (kind === 'tree-conifer') withDepthPrepass(part.material);
           // PR #2522: and every plant goes down at dusk with the ground it stands on.
@@ -21338,6 +21673,7 @@ export class RealisticVegetationBelt {
    * in the order its materials were made. @see FOLIAGE_RENDER_ORDER
    */
   setFoliageOrdered(on: boolean): void {
+    this.#ordered = on;
     for (const each of this.#kinds) {
       const levels = [
         ['near', each.near.flat()],
@@ -21352,6 +21688,46 @@ export class RealisticVegetationBelt {
     for (const { full, prepass } of this.#prepasses) {
       prepass.renderOrder = full.renderOrder - DEPTH_PREPASS_LEAD;
     }
+  }
+
+  /**
+   * Draws the broadleaves with any of their leaves down — #4860: blended, so
+   * that a twig finer than a pixel is a share of it, after everything opaque
+   * and the furthest level first, since what is behind a twig shows through.
+   * In full leaf they are cut out, in {@link FOLIAGE_RENDER_ORDER}, as ever.
+   * Asked on every frame: the materials are the loaded world's, and another
+   * view may have drawn them in another season. And from here on each one's
+   * shade is as thin as its crown (`bare-trees.ts` §`shadeOfBare`).
+   */
+  setBare(bare: number): void {
+    this.#bare = bare;
+    const on = bare > 0;
+    for (const each of this.#kinds) {
+      const levels = [
+        ['near', each.near.flat()],
+        ['middle', each.middle.flatMap((meshes) => meshes ?? [])],
+        ['impostor', each.far],
+      ] as const;
+      for (const [level, meshes] of levels) {
+        for (const mesh of meshes) {
+          if (mesh === undefined || !goesBare(mesh.material as Material)) continue;
+          (mesh.material as Material).transparent = on;
+          // A picture of nothing but twigs hides nothing behind it.
+          (mesh.material as Material).depthWrite = level !== 'impostor' || bare < 1;
+          if (level !== 'impostor') thinCrown(mesh, bare);
+          mesh.renderOrder = on
+            ? -FOLIAGE_RENDER_ORDER[level]
+            : this.#ordered
+              ? foliageRenderOrder(mesh, level)
+              : 0;
+        }
+      }
+    }
+  }
+
+  /** The share of the broadleaves' leaves that are down. @see setBare */
+  get bare(): number {
+    return this.#bare;
   }
 
   /** Hides every mesh, for a frame drawn in the stylised world. */
@@ -21595,7 +21971,9 @@ export class RealisticVegetationBelt {
           if (high > 0) drawn = this.#putOne(impostor, 0, high * keep, this.#farMatrix) || drawn;
         } else {
           if (high > low) {
-            const middleDrawn = this.#put(middle, low * keep, high * keep);
+            // #4860: under the full mesh a bare tree's own is marked so. @see BARE_DITHER
+            const under = this.#bare > 0 && high < 1 && keep === 1;
+            const middleDrawn = this.#put(middle, low * keep, high * keep, under);
             asMesh = asMesh || middleDrawn;
             drawn = middleDrawn || drawn;
           }
@@ -21619,11 +21997,19 @@ export class RealisticVegetationBelt {
           ? 1 - bandFade(rank, order.distances, order.count)
           : 1) * keep;
       if (asMesh && grounded && strength > 0) {
-        this.#ground(item, each.footprint[variant], size, strength);
+        this.#ground(item, each.footprint[variant], size, strength * this.#shadeOf(shape));
       }
     }
     for (const mesh of this.meshes) {
       if (mesh.count > 0) {
+        // #4860: what is seen through is drawn from the furthest: a mesh's own
+        // trees, and within a level the species whose nearest tree is further.
+        if (this.#bare > 0 && goesBare(mesh.material as Material)) {
+          reverseInstances(mesh);
+          this.#position.fromArray(mesh.instanceMatrix.array, mesh.count * 16 - 4);
+          const away = Math.hypot(this.#position.x - pose.x, this.#position.z - pose.z);
+          mesh.renderOrder = Math.floor(mesh.renderOrder) + 0.9 / (1 + away);
+        }
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
       }
@@ -21671,9 +22057,16 @@ export class RealisticVegetationBelt {
       caster.halfAcross = radius;
       caster.centreAlong = 0;
       caster.height = (footprint.height * each.fit * scaled.up) / shape.extent;
-      caster.strength = 1;
+      caster.strength = this.#shadeOf(shape);
       into.count += 1;
     }
+  }
+
+  /** How much of the light a shape's crown stops: all of it, but a broadleaf's with leaves down — #4860. */
+  #shadeOf({ parts: [part] }: RealisticShape): number {
+    return this.#bare > 0 && part !== undefined && goesBare(part.material)
+      ? shadeOfBare(this.#bare)
+      : 1;
   }
 
   /** One caster into {@link grounded}, if it has room. */
@@ -21700,9 +22093,14 @@ export class RealisticVegetationBelt {
   }
 
   /** This frame's matrix into every part of one level, keeping `[from, to)` of the dither. */
-  #put(meshes: readonly InstancedMesh[] | undefined, from: number, to: number): boolean {
+  #put(
+    meshes: readonly InstancedMesh[] | undefined,
+    from: number,
+    to: number,
+    under = false,
+  ): boolean {
     if (meshes === undefined || meshes.length === 0) return false;
-    for (const mesh of meshes) this.#putOne(mesh, from, to);
+    for (const mesh of meshes) this.#putOne(mesh, from, to, this.#matrix, under);
     return true;
   }
 
@@ -21712,6 +22110,7 @@ export class RealisticVegetationBelt {
     from: number,
     to: number,
     matrix: Matrix4 = this.#matrix,
+    under = false,
   ): boolean {
     if (mesh === undefined) return false;
     const capacity = mesh.instanceMatrix.count;
@@ -21719,7 +22118,7 @@ export class RealisticVegetationBelt {
     mesh.setMatrixAt(mesh.count, matrix);
     if (mesh.instanceColor !== null) {
       const channels = mesh.instanceColor.array as Float32Array;
-      writeInterval(channels, mesh.count, from, to);
+      writeInterval(channels, mesh.count, from, to, under);
       channels[mesh.count * 3 + 2] = this.#tint;
     }
     mesh.count += 1;
@@ -21737,6 +22136,21 @@ export class RealisticVegetationBelt {
   #slotFor(item: ScatterItem): VegetationSlot | undefined {
     if (!isRealisticVegetation(item.kind)) return undefined;
     return this.#kinds.find((each) => each.kind === item.kind);
+  }
+}
+
+/** The order a mesh's instances are drawn in, turned about: a frame's items come nearest first. */
+function reverseInstances({ count, instanceMatrix, instanceColor }: InstancedMesh): void {
+  for (const attribute of [instanceMatrix, instanceColor]) {
+    if (attribute === null) continue;
+    const { array, itemSize } = attribute;
+    for (let low = 0, high = count - 1; low < high; low += 1, high -= 1) {
+      for (let at = 0; at < itemSize; at += 1) {
+        const kept = array[low * itemSize + at] as number;
+        array[low * itemSize + at] = array[high * itemSize + at] as number;
+        array[high * itemSize + at] = kept;
+      }
+    }
   }
 }
 
@@ -34348,8 +34762,12 @@ export class ShadeWindow {
     let crowns = 0;
     const crownRoom = this.#crownMesh.instanceMatrix.count;
     for (let at = 0; at < this.crowns.count && crowns < crownRoom; at += 1) {
-      crownPlacement(this.crowns.casters[at] as BlobCaster, this.#placement);
-      this.#crownMesh.setMatrixAt(crowns, this.#placed());
+      const crown = this.crowns.casters[at] as BlobCaster;
+      crownPlacement(crown, this.#placement);
+      const matrix = this.#placed();
+      // #4860: how much of the light it stops, where the cast reads it.
+      matrix.elements[15] = crownInk(crown.strength);
+      this.#crownMesh.setMatrixAt(crowns, matrix);
       crowns += 1;
     }
     this.#crownMesh.count = crowns;
@@ -35349,7 +35767,9 @@ class RealisticDrawing {
     index: StoredIndex | undefined,
     buildings: MappedBuildings | undefined,
   ): StoredPlan | undefined {
-    const wanted = this.shade.on ? index : undefined;
+    // #4860: and nothing once the leaves are coming down, which it was worked out with.
+    const leafy = this.vegetation.bare <= STORED_LIGHT_BARE;
+    const wanted = this.shade.on && leafy ? index : undefined;
     if (this.#light?.plan.index !== wanted) {
       this.#light?.dispose();
       this.#light = wanted === undefined ? undefined : new StoredWindow(wanted);
@@ -35582,6 +36002,8 @@ export function evictRealisticWorldFromGpu(): void {
   world.wordmark.dispose();
   world.signs.dispose();
   world.cover.dispose();
+  // #4860: three uploads it again for the next bare tree.
+  twigTexture?.dispose();
   for (const texture of surfaceMapsOf(world)) texture.dispose();
   for (const shapes of world.vegetation.values()) {
     for (const shape of shapes) {
@@ -35592,6 +36014,7 @@ export function evictRealisticWorldFromGpu(): void {
       for (const part of shape.middle?.parts ?? []) part.geometry.dispose();
       shape.impostor?.texture.dispose();
       shape.impostor?.normals?.dispose();
+      shape.impostor?.bare?.dispose();
     }
   }
   for (const maps of world.structures.values()) {
@@ -37584,7 +38007,7 @@ class ThreeGameView implements GameView {
       // #630: the ride's clock for the breeze, and the world's sun for the far band.
       FOLIAGE.oylWindTime.value = frame.water.seconds;
       // #1623: this view's season, for the reason the breeze's clock is written here.
-      SEASON.oylAutumn.value = this.#season.nature.autumn;
+      this.#writeLeaves();
       SEASON.oylWreath.value = wreathOf(this.#season);
       FOLIAGE.oylSunToward.value
         .set(frame.world.sun.x, frame.world.sun.y, frame.world.sun.z)
@@ -37812,6 +38235,8 @@ class ThreeGameView implements GameView {
       near,
       frame.camera,
     );
+    // #4860: before anything asks what a broadleaf shades or how it is drawn.
+    this.#realistic?.vegetation.setBare(leavesIn(this.#season.nature).bare);
     this.#realistic?.updateScenery(scenery, frame.camera, frame);
     this.#realistic?.groundScenery(
       scenery,
@@ -38575,9 +39000,16 @@ class ThreeGameView implements GameView {
    */
   setSeason(season: Season): void {
     this.#season = season;
-    SEASON.oylAutumn.value = season.nature.autumn;
+    this.#writeLeaves();
     // #1626: the mapped doors' wreath, while the winter lights are on.
     SEASON.oylWreath.value = wreathOf(season);
+  }
+
+  /** #1623, #4860: how far this view's leaves have turned, and how many are down. */
+  #writeLeaves(): void {
+    const { bare, turned } = leavesIn(this.#season.nature);
+    SEASON.oylAutumn.value = turned;
+    SEASON.oylBare.value = bare;
   }
 
   /** @see seasonOf */
