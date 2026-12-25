@@ -129,17 +129,17 @@ three editing this list on its own branch and conflicting with the other two.
     `@types/node` for the generator under `tools/`, and `tsconfig.platform-free.json` compiles
     `src/` alone with `lib: ["ES2024"]` and `types: []`. A `TextDecoder` in `src/` is therefore a
     compile error, which is why the codec carries its own UTF-8 reader **and its own XML reader**.
-    ⚠️ **`fit-file-parser` 6.1.2 (MIT) is now a devDependency of `packages/fit`**, imported from
+    ⚠️ **`fit-file-parser` (MIT) is now a devDependency of `packages/fit`**, imported from
     two test files (`tools/fixture-corpus/third-party-acceptance.test.ts`, and since #2738
     `tools/route-fixtures/fit-course.test.ts`) and never from `src/`. It
     is the independent third-party FIT reader #31's acceptance criterion requires, adopted under
     that issue's revision block, which struck "validate with the SDK's own checker" under
     ADR 0006 R1. `packages/fit/README.md` §1 records the reconciliation; that README's declaration
     no longer claims the package depends on nothing named `fit-file-parser`, and a reviewer
-    expecting the old sentence should read the new one. ⚠️ **It was 5.0.2 until #755**: 6.1.2's
-    effective message and type tables differ from 5.0.2's only by two sub-sports (153
-    `mountain_enduro`, 154 `mountain_downhill`), and it parses every corpus file and the #138
-    uploads to identical output in both `list` and `cascade` mode.
+    expecting the old sentence should read the new one. ⚠️ **It was 5.0.2 until #755**, which took
+    6.1.2: that version's effective message and type tables differ from 5.0.2's only by two
+    sub-sports (153 `mountain_enduro`, 154 `mountain_downhill`), and it parses every corpus file
+    and the #138 uploads to identical output in both `list` and `cascade` mode.
     ⚠️ **Since [#89](https://github.com/openzigs/onyourleft/issues/89) it also holds
     `src/route/`**, `decodeGpxRoute` — the #32 decoder composed with
     `@onyourleft/domain`'s route profile, and the only place the codec and the profile meet. That
@@ -207,13 +207,16 @@ and routing it through `web-crypto.ts` would destroy the independence it exists 
     the resistance (integrated in force) because the two have singular points in different places;
     the naive single-form version froze a coasting rider at 0.00027 m/s and never let a stationary
     one roll down a hill, and both failures are now tests.
-**And the dependencies that exist.** The toolchain,
-React 19, React DOM, Vite, — since #26 — `dexie` 4.4.5 and `fake-indexeddb` 6.2.9 (both
+**And the dependencies that exist.** ⚠️ **The installed version of each is the one in the
+`package.json` of the workspace named beside it, and is not written here**, because a bump changes
+that file and not this one (#4795). Where a number does stand below, it belongs to the change named
+with it and says what that change took, not what is installed now. The toolchain,
+React, React DOM, Vite, — since #26 — `dexie` and `fake-indexeddb` (both
 Apache-2.0, both zero-dependency, both under `packages/store`) and — since #40 —
-`@types/web-bluetooth` 0.0.21 (MIT, zero-dependency, types only, a devDependency of
-`packages/sensors`) and — since #31 — `fit-file-parser` **6.1.2** (MIT, a devDependency of
+`@types/web-bluetooth` (MIT, zero-dependency, types only, a devDependency of
+`packages/sensors`) and — since #31 — `fit-file-parser` (MIT, a devDependency of
 `packages/fit` **and, since #51, of `apps/web` too**, whose closure is `buffer` MIT → `base64-js`
-MIT and `ieee754` BSD-3-Clause) and — since #63 — `maplibre-gl` **6.11.2** and `pmtiles` 4.5.0 (both
+MIT and `ieee754` BSD-3-Clause) and — since #63 — `maplibre-gl` and `pmtiles` (both
 BSD-3-Clause, both runtime dependencies of `apps/web`, whose closure adds BSD-2-Clause, ISC, MIT and
 one `(MIT OR Apache-2.0)` and no GPL, AGPL or non-OSI licence — ⚠️ **this said 6.7.0 until #489**,
 which took 6.10.0 with the browser gate re-run; the bump added `bidi-js` and `require-from-string`
@@ -223,28 +226,28 @@ which took 6.11.2 with the browser gate re-run and changed no dependency of `map
 `dragPan._touchPan._shouldBePrevented`; since #3014 nothing does, and one finger pans the
 open-world picker's map with MapLibre's own touch pan)
 and — also since #63 —
-`@playwright/test` 1.66.0 (Apache-2.0, with `playwright` and `playwright-core`, all three
+`@playwright/test` (Apache-2.0, with `playwright` and `playwright-core`, all three
 Apache-2.0; a devDependency of `apps/web`, and the only dependency in the workspace that pins a
-**browser** as well as a version — see §4f) and — since #91 — `three` **0.187.0** (MIT,
-**zero dependencies**, a runtime dependency of `apps/web`) with `@types/three` 0.187.0 (MIT, a
-devDependency, because `three` ships no types of its own) and — since #529 — `uqr` 0.1.3 (MIT) and
-`jsqr` 1.4.0 (Apache-2.0), both **zero-dependency** runtime dependencies of `apps/web`, which draw and
+**browser** as well as a version — see §4f) and — since #91 — `three` (MIT,
+**zero dependencies**, a runtime dependency of `apps/web`) with `@types/three` (MIT, a
+devDependency, because `three` ships no types of its own) and — since #529 — `uqr` (MIT) and
+`jsqr` (Apache-2.0), both **zero-dependency** runtime dependencies of `apps/web`, which draw and
 read the side camera's pairing QR codes and are named in exactly one file,
 `apps/web/src/camera/side-link-qr.ts` and loaded from it with `import()` only while pairing, so
-neither is in the entry chunk, and — since #673 — `lucide-react` 1.48.0 (ISC, with MIT for the
+neither is in the entry chunk, and — since #673 — `lucide-react` (ISC, with MIT for the
 icons derived from Feather; **zero dependencies**, a runtime dependency of `apps/web`, named imports
 only — [ADR 0034](../adr/0034-lucide-icons.md)), and — since #950 — `tailwindcss` and
-`@tailwindcss/vite` 4.3.3 (MIT, **build-time** devDependencies of `apps/web`, with
+`@tailwindcss/vite` (MIT, **build-time** devDependencies of `apps/web`, with
 `@tailwindcss/node` and `@tailwindcss/oxide` pinned beside them for the gate that compiles what the
-source writes) and `@radix-ui/react-alert-dialog` 1.1.23 (MIT, a runtime dependency of `apps/web`
+source writes) and `@radix-ui/react-alert-dialog` (MIT, a runtime dependency of `apps/web`
 reached only from the History group's lazily loaded chunk; its closure is sixteen `@radix-ui/*`
 packages, `react-remove-scroll` and its helpers, `aria-hidden`, `get-nonce`, `detect-node-es` and
 `use-callback-ref`, all MIT — [ADR 0042](../adr/0042-tailwind-and-radix-over-the-tokens.md)) and —
-since #1072 — `motion` 13.5.1 (MIT, with `framer-motion`, `motion-dom` and `motion-utils`, all MIT; a
+since #1072 — `motion` (MIT, with `framer-motion`, `motion-dom` and `motion-utils`, all MIT; a
 runtime dependency of `apps/web` reached only from the list–detail layout's lazily loaded chunk, and
 `tools/bundle/entry-graph.ts` fails the build if any of it is in the entry —
-[ADR 0041](../adr/0041-motion-for-menu-animation.md)), and — since #1283 — `@dgreenheck/ez-tree`
-**1.1.0** exactly (MIT, **zero dependencies**, `three` its peer; a devDependency of `apps/web` and a
+[ADR 0041](../adr/0041-motion-for-menu-animation.md)), and — since #1283 — `@dgreenheck/ez-tree`,
+pinned exactly (MIT, **zero dependencies**, `three` its peer; a devDependency of `apps/web` and a
 pinned TOOL like Blender, not a library: one module loads it, `tools/realistic/ez-tree.ts`, and
 `generated-trees.test.ts` fails if any file under `src/` or `browser/` so much as names the package,
 or anything else in `tools/` imports it — [ADR 0049](../adr/0049-open-asset-sources-for-the-realistic-world.md) D-1), are
