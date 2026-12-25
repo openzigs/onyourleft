@@ -56,6 +56,7 @@ import {
   HEDGE_FOLD_GLSL,
   HEDGE_PART_ATTRIBUTE,
   HEDGE_SHAPE_ATTRIBUTE,
+  photographicGroundMaterial,
   RealisticStructureBelts,
   realisticStructureGeometry,
 } from './three-renderer';
@@ -97,6 +98,49 @@ function beside(item: Pick<ScatterItem, 'x' | 'z'>): {
   const near = nearestOnDrawnRoad(profile, origin, item.x, item.z, 200);
   if (near === undefined) throw new Error('a piece off the road');
   return { along: near.along, lateral: near.lateral };
+}
+
+// three's own program for the material, with every include the layers before the hedge's splice at.
+// Read as text from three's source, as `lot-realism.test.ts` does: the seam admits one importer of three.
+const stage = (program: 'meshphysical' | 'meshbasic', which: 'vertex' | 'fragment'): string => {
+  const source = readFileSync(
+    fileURLToPath(
+      new URL(
+        `../../node_modules/three/src/renderers/shaders/ShaderLib/${program}.glsl.js`,
+        import.meta.url,
+      ),
+    ),
+    'utf8',
+  );
+  const found = new RegExp(`export const ${which} = /\\* glsl \\*/\`([\\s\\S]*?)\`;`).exec(source);
+  if (found?.[1] === undefined) throw new Error(`three's ${program} has no ${which} stage`);
+  return found[1];
+};
+const programOf = (type: string): { vertexShader: string; fragmentShader: string } => {
+  const program = type === 'MeshBasicMaterial' ? 'meshbasic' : 'meshphysical';
+  return { vertexShader: stage(program, 'vertex'), fragmentShader: stage(program, 'fragment') };
+};
+
+/** The uniforms the realistic ground's program is handed: the objects every ground shares. */
+function groundUniforms(): Record<string, unknown> {
+  type GroundTexture = Parameters<typeof photographicGroundMaterial>[0];
+  const blank = (): GroundTexture => ({}) as GroundTexture;
+  const pair = () => ({ colour: blank(), normal: blank() });
+  const material = photographicGroundMaterial(
+    blank(),
+    blank(),
+    { value: 90 },
+    { value: 1 },
+    { verge: pair(), rock: pair(), crag: pair(), treeLine: { value: 123 } },
+  );
+  const shader = {
+    ...programOf('MeshStandardMaterial'),
+    uniforms: {} as Record<string, unknown>,
+    defines: {},
+  };
+  (material.onBeforeCompile as unknown as (s: typeof shader) => void)(shader);
+  material.dispose();
+  return shader.uniforms;
 }
 
 describe('where a clipped hedge stands — #3320', () => {
@@ -353,29 +397,6 @@ describe('the clipped hedge drawn in the field hedge’s ONE mesh — #3320', ()
     belts.dispose();
   });
 
-  // three's own program for the material, with every include the layers before the hedge's splice at.
-  // Read as text from three's source, as `lot-realism.test.ts` does: the seam admits one importer of three.
-  const stage = (program: 'meshphysical' | 'meshbasic', which: 'vertex' | 'fragment'): string => {
-    const source = readFileSync(
-      fileURLToPath(
-        new URL(
-          `../../node_modules/three/src/renderers/shaders/ShaderLib/${program}.glsl.js`,
-          import.meta.url,
-        ),
-      ),
-      'utf8',
-    );
-    const found = new RegExp(`export const ${which} = /\\* glsl \\*/\`([\\s\\S]*?)\`;`).exec(
-      source,
-    );
-    if (found?.[1] === undefined) throw new Error(`three's ${program} has no ${which} stage`);
-    return found[1];
-  };
-  const programOf = (type: string): { vertexShader: string; fragmentShader: string } => {
-    const program = type === 'MeshBasicMaterial' ? 'meshbasic' : 'meshphysical';
-    return { vertexShader: stage(program, 'vertex'), fragmentShader: stage(program, 'fragment') };
-  };
-
   it('splices both attributes and the fold into the program of both materials', () => {
     const belts = new RealisticStructureBelts(new Map());
     const belt = belts.beltOf('hedge');
@@ -413,8 +434,18 @@ describe('the clipped hedge drawn in the field hedge’s ONE mesh — #3320', ()
     };
     material.onBeforeCompile(shader, undefined);
     expect(material.customProgramCacheKey()).toContain('oyl-hedge-snow');
-    for (const name of ['oylSnowOver', 'oylSnowLine', 'oylNoiseTable', 'oylRoofSnow'])
-      expect(shader.uniforms[name], name).toBeDefined();
+    expect(shader.uniforms['oylRoofSnow']).toBeDefined();
+    // The ground's own objects, so what a frame writes for the one is read by the other.
+    const ground = groundUniforms();
+    for (const name of ['oylSnowOver', 'oylSnowLine']) {
+      expect(ground[name], name).toBeDefined();
+      expect(shader.uniforms[name], name).toBe(ground[name]);
+    }
+    expect(shader.uniforms['oylSnowOver']).not.toBe(shader.uniforms['oylSnowLine']);
+    // And the ground's own table: one picture, however many programs read it.
+    const table = (ground['oylNoiseTable'] as { value: unknown } | undefined)?.value;
+    expect(table).toBeTruthy();
+    expect((shader.uniforms['oylNoiseTable'] as { value: unknown }).value).toBe(table);
     // Its place is the world's, of the hedge the instance is.
     expect(shader.vertexShader).toContain(
       `${HEDGE_FOLD_GLSL}\nvOylHedge = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;`,

@@ -3010,8 +3010,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`COVER_STRAW`); in autumn the ground turns with it
                         (`world.ts` §`grassInSeason`, #4865), or each straw
                         tuft is a clump on July's green, and it goes dull
-                        under bare trees (#4886). The far hills are coloured
-                        from the same turned ground. With the cover the road's EDGE is worn, in
+                        under bare trees (#4886). §`groundNowIn` is the one
+                        place that is worked out, for the ground, the far
+                        hills and the light the riders take off it (#4837).
+                        With the cover the road's EDGE is worn, in
                         the ground's own program (`realistic-look.ts`
                         §`edgeWobble`, §`edgeSoil`): the grass's line moved
                         in and out and soil in the bays it leaves, behind

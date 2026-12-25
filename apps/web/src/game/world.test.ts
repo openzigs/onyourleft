@@ -52,6 +52,7 @@ import {
   fogFactor,
   grassInSeason,
   groundColourIn,
+  groundNowIn,
   irradianceOn,
   roofSnowIn,
   routeHemisphere,
@@ -655,6 +656,35 @@ describe('the ground under the route’s own winter — #1623', () => {
     expect(halfRed).toBeLessThan(turnedRed);
     // A channel that has no further to go stays a channel.
     expect(grassInSeason(0xffffff, 1, 0) >> 16).toBe(0xff);
+  });
+
+  it('works a frame’s ground out in one place: drawn, under no snow, and between patches of it — #4837', () => {
+    const world = worldStyle(routeAt({ latitude: 51.5, altitude: 0 }));
+    const july = groundNowIn(world, 0, 0, 0);
+    expect(july).toEqual({
+      snowCover: snowCoverIn(world, 0),
+      drawn: world.groundColour,
+      grass: world.groundColour,
+      bare: world.snow.bareColour,
+    });
+    // Every one of them turns with the season, and none with another's share of it.
+    const autumn = groundNowIn(world, 0.7, 0, 0);
+    expect(autumn.drawn).toBe(grassInSeason(world.groundColour, 0.7, 0));
+    expect(autumn.grass).toBe(autumn.drawn);
+    expect(autumn.bare).toBe(grassInSeason(world.snow.bareColour, 0.7, 0));
+    // Under part snow what is drawn turns by what shows out of it, and the other two in full.
+    const cold = worldStyle(routeAt({ latitude: 58, altitude: 0 }));
+    const winter = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8].find((each) => {
+      const cover = snowCoverIn(cold, each);
+      return cover > 0.1 && cover < 0.9;
+    });
+    if (winter === undefined) throw new Error('no winter lays part snow here');
+    const now = groundNowIn(cold, 0.4, winter, 0.8);
+    const shows = 1 - now.snowCover;
+    expect(now.snowCover).toBe(snowCoverIn(cold, winter));
+    expect(now.drawn).toBe(grassInSeason(groundColourIn(cold, winter), 0.4 * shows, 0.8 * shows));
+    expect(now.grass).toBe(grassInSeason(cold.groundColour, 0.4, 0.8));
+    expect(now.bare).toBe(grassInSeason(cold.snow.bareColour, 0.4, 0.8));
   });
 
   it('dulls the grass under bare trees and yellows it a little, and never browns it — #4886', () => {

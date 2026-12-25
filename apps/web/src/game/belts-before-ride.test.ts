@@ -35,6 +35,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { metres } from '@onyourleft/domain';
 
+import { leavesIn } from './bare-trees';
 import { programCountingCanvas } from './blind-webgl-testing';
 import { farAirEase } from './far-air';
 import { retainedFrame } from './frame-testing';
@@ -64,7 +65,7 @@ import {
 } from './three-renderer';
 import { DAY_RIM, DUSK_RIM } from './rider-silhouette';
 import { NO_SEASON, seasonOn, type Season } from './season';
-import { groundColourIn, grassInSeason } from './world';
+import { groundColourIn, groundNowIn, grassInSeason } from './world';
 
 /** How many crowns were put in order, and the most of them between two places the load may be put down. */
 const crowns = vi.hoisted(() => ({ ordered: 0, inAStep: 0, mostInAStep: 0 }));
@@ -398,6 +399,44 @@ describe('a view lights a rider with the ground it draws — #4877', () => {
       }
       // And the thaw gives it back.
       expect(lit(0, frame.world.groundColour)).toEqual(bare);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it('in the grass’s colour on an October and a January day, as the ground is drawn — #4837', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10, { latitude: 51.5 });
+    const frame = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+    );
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const lit = (season: Season, groundColour: number): readonly (readonly number[])[] => {
+      view.setSeason(season);
+      view.render({ ...frame, world: { ...frame.world, groundColour } });
+      return lightOffTheGround();
+    };
+    const { groundColour } = frame.world;
+    try {
+      const july = lit(NO_SEASON, groundColour);
+      for (const [month, day] of [
+        [10, 20],
+        [1, 15],
+      ] as const) {
+        const { nature } = seasonOn({ year: 2026, month, day }, 'north', 51.5, false);
+        const { drawn } = groundNowIn(
+          frame.world,
+          nature.autumn,
+          nature.winter,
+          leavesIn(nature).bare,
+        );
+        const today = lit({ holiday: undefined, nature }, groundColour);
+        expect(today).not.toEqual(july);
+        // A July on ground of that day's colour gives the same light.
+        expect(today).toEqual(lit(NO_SEASON, drawn));
+      }
     } finally {
       view.destroy();
     }

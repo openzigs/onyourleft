@@ -666,6 +666,45 @@ export function groundColourIn(world: Pick<WorldStyle, 'snow'>, winter: number):
   return mix(world.snow.bareColour, SNOW, snowCoverIn(world, winter));
 }
 
+/** The ground's colours on a frame. @see groundNowIn */
+export interface GroundNow {
+  /** How much of it snow covers, 0 to 1. @see snowCoverIn */
+  readonly snowCover: number;
+  /** What it is drawn in, its snow mixed in evenly: also the light it gives back. */
+  readonly drawn: number;
+  /** {@link WorldStyle.groundColour} in its season's grass, with none of the winter's snow. */
+  readonly grass: number;
+  /** And with no snow of any kind on it: what shows between the patches of part snow. */
+  readonly bare: number;
+}
+
+/**
+ * The ground's colours in an `autumn` and a `winter` 0 to 1 deep, under trees
+ * `bareTrees` of the way bare — #4837. **The one place they are worked out**,
+ * for the ground, the far hills beyond it and the light it gives the riders:
+ * each did it alone, and an autumn that turned the ground left the hills and
+ * that light in July's green.
+ */
+export function groundNowIn(
+  world: Pick<WorldStyle, 'groundColour' | 'snow'>,
+  autumn: number,
+  winter: number,
+  bareTrees: number,
+): GroundNow {
+  const snowCover = snowCoverIn(world, winter);
+  return {
+    snowCover,
+    // Its autumn and its bare trees, so much as shows out of the snow.
+    drawn: grassInSeason(
+      winter === 0 ? world.groundColour : groundColourIn(world, winter),
+      autumn * (1 - snowCover),
+      bareTrees * (1 - snowCover),
+    ),
+    grass: grassInSeason(world.groundColour, autumn, bareTrees),
+    bare: grassInSeason(world.snow.bareColour, autumn, bareTrees),
+  };
+}
+
 /**
  * The colour each kind of mapped bare ground is drawn in, with no snow on it —
  * #2700, sRGB. **This repository's own**, as every other ground colour here:
