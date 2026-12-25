@@ -313,9 +313,9 @@ where the worker imports nothing:
   unmutated, and the `offline`, `ride-attribution`, `shell`, `shell-demo`, `corridor`, `terrain`,
   `street-map` and `theme` specs were 370 passed. The rest of the gate was not run. **So no test
   holds `?worker&url` against `?url` today**, and a change between the two is not caught here.
-- **With the `setWorkerUrl` call removed: 20 of `map.browser.spec.ts`'s 35 cases go red**, the two
-  fixture tests ("paints the archive’s own tiles under the ride trace" and "records what a cold load
-  costs the client") among them. That is what the gate holds now: that a worker URL is set at all.
+- **With the `setWorkerUrl` call removed: 20 of the 35 cases of `map.browser.spec.ts` that run go
+  red**, the two fixture tests ("paints the archive’s own tiles under the ride trace" and "records
+  what a cold load costs the client") among them. That is what the gate holds now: that a worker URL is set at all.
   Only that spec was run under this second mutation.
 
 ⚠️ **What the fixture does NOT prove.** The archive is served from the loopback interface, so its
