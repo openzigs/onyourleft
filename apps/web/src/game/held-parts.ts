@@ -34,7 +34,8 @@
  *
  * ⚠️ **Bounded**: a tile is untrusted input. The work is pooled at
  * {@link HELD_WORK_PER_PIECE} a piece, and a piece not reached before it is
- * spent has nothing found to hold it.
+ * spent, or one longer than any building ({@link MAX_CELLS}), has nothing found
+ * to hold it.
  *
  * Names no coordinate and formats no string (ADR 0004 D).
  */
@@ -90,6 +91,13 @@ const LINES = 6;
 const POINTS = 30;
 
 const CELL_METRES = 32;
+
+/**
+ * The most cells a piece is looked for in: **512**, twice what the largest
+ * square building the ride keeps reaches (`FOOTPRINT_MAX_AREA`). A sliver from
+ * one end of a hostile tile to the other reaches thousands, and holds nothing.
+ */
+const MAX_CELLS = 512;
 
 /** What another piece is to a raised one. */
 interface Contact {
@@ -311,8 +319,11 @@ function* contactsOf(
 const floatsOf = (piece: Piece): number =>
   piece.holes.reduce((floats, hole) => floats + hole.length, piece.outline.length);
 
-/** Every cell a box reaches. */
+/** Every cell a box reaches, or none of them past {@link MAX_CELLS}. */
 function* cellsOf([minX, maxX, minZ, maxZ]: Box): Generator<number> {
+  const across = (from: number, to: number): number =>
+    Math.floor(to / CELL_METRES) - Math.floor(from / CELL_METRES) + 1;
+  if (across(minX, maxX) * across(minZ, maxZ) > MAX_CELLS) return;
   for (let ix = Math.floor(minX / CELL_METRES); ix <= Math.floor(maxX / CELL_METRES); ix += 1) {
     for (let iz = Math.floor(minZ / CELL_METRES); iz <= Math.floor(maxZ / CELL_METRES); iz += 1) {
       yield (ix + 0x8000) * 0x1_0000 + (iz + 0x8000);

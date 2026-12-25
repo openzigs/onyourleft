@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { FOOTPRINT_MAX_AREA } from './footprint-buildings';
 import { heldParts, type Held, type Piece } from './held-parts';
 import { finished } from './steps';
 
@@ -163,6 +164,16 @@ describe('what the search may cost — #4861', () => {
   it('finds nothing to hold a piece once its work is spent, so none is left in the air', () => {
     const pieces = [foot(SHAFT, 60), raised(CROWN, [60, 64])];
     expect(finished(heldParts(pieces, 0)).get(1)).toBeUndefined();
+  });
+
+  it('looks for no piece longer than any building, and for the largest one the ride keeps', () => {
+    // From one end of a tile's buffer to the other, over the crown, which is all the map has there.
+    const sliver = Float32Array.of(-1_800, -1_800, -1_800, -1_780, 1_800, 1_820, 1_800, 1_800);
+    expect(held(foot(sliver, 60), raised(CROWN, [60, 64]))).toEqual([undefined]);
+    // A square of `FOOTPRINT_MAX_AREA`, turned by 45 degrees.
+    const across = Math.sqrt(FOOTPRINT_MAX_AREA / 2);
+    const largest = Float32Array.of(0, -across, across, 0, 0, across, -across, 0);
+    expect(held(foot(largest, 60), raised(CROWN, [60, 64]))[0]?.on).toBe(0);
   });
 
   it('is put down between pieces, and looks at nothing on a town with none raised', () => {
