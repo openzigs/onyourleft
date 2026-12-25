@@ -226,15 +226,21 @@ export function roadPatchUniforms(corridor: RoadCorridor, into: Float32Array): n
   for (let index = 0; index + 1 < centre.length && written < MAXIMUM_ROAD_PATCHES; index += 1) {
     const here = centre[index] as CorridorPoint;
     const next = centre[index + 1] as CorridorPoint;
-    // A wrapped pair (the lap line, where `distance` falls back to 0) spans no road.
-    if (next.distance <= here.distance) continue;
+    // Past either end of a point-to-point route every point is that end: no road.
+    if (next.distance === here.distance) continue;
+    // #4863: the step over a loop's start line, where `distance` falls back,
+    // is ten metres of road among the far rows. Its patches are those up to the
+    // line: every route's first is 12 m past it, further than a step reaches.
+    const wraps = next.distance < here.distance;
+    const to = wraps ? here.distance + (next.along - here.along) : next.distance;
+    const end = wraps ? to - next.distance : to;
     const fromCell = Math.floor(here.distance / PATCH_CELL_METRES);
-    const toCell = Math.floor(next.distance / PATCH_CELL_METRES);
+    const toCell = Math.floor(end / PATCH_CELL_METRES);
     for (let cell = fromCell; cell <= toCell && written < MAXIMUM_ROAD_PATCHES; cell += 1) {
       const patch = patchInCell(cell);
       if (patch === undefined) continue;
-      if (patch.distance < here.distance || patch.distance >= next.distance) continue;
-      const share = (patch.distance - here.distance) / (next.distance - here.distance);
+      if (patch.distance < here.distance || patch.distance >= end) continue;
+      const share = (patch.distance - here.distance) / (to - here.distance);
       const alongX = next.x - here.x;
       const alongZ = next.z - here.z;
       const span = Math.hypot(alongX, alongZ);

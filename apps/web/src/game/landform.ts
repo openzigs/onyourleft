@@ -2955,7 +2955,8 @@ export function fannedPairs(mesh: TerrainMesh): Uint8Array {
 /**
  * How far past a cross-section, in metres, a point still counts as between
  * two rows: **1 cm**, for Float32 vertices a kilometre from the origin. Only
- * which triangles are asked depends on it; the triangles decide.
+ * which triangles are asked depends on it; the triangles decide. And how near
+ * the line the ground ends on a point is still on it (@see groundAtEnd).
  */
 const CROSSING_SLACK_METRES = 1e-2;
 
@@ -3358,6 +3359,7 @@ function groundTop(
   limits: Float64Array,
   x: number,
   z: number,
+  within = false,
 ): number {
   let top = Number.NaN;
   const { undrawn } = mesh;
@@ -3366,6 +3368,7 @@ function groundTop(
   WAITING_RUNS[0] = 0;
   WAITING_RUNS[1] = blockCount;
   let waiting = 1;
+  let endBox = false;
   while (waiting > 0) {
     waiting -= 1;
     let from = WAITING_RUNS[waiting * 2] as number;
@@ -3409,6 +3412,7 @@ function groundTop(
         to = middle;
       }
     }
+    endBox ||= from === 0 || to === blockCount;
     const first = from * BLOCK_PAIRS;
     const box = from * 4;
     const outside = Math.max(
@@ -3454,7 +3458,68 @@ function groundTop(
       behind = ahead;
     }
   }
-  return top;
+  // #4863: `within` is a point the ground's edge asked about, asked once. A
+  // point on the ground's end has looked in that end's box, which is wider than
+  // its rows, so one over ground that looked in neither pays for no plane.
+  if (within || (!endBox && !Number.isNaN(top))) return top;
+  return groundAtEnd(mesh, across, fanned, bounds, limits, x, z, top);
+}
+
+/**
+ * How far the ground's own edge must be above what is already over a point to
+ * be another stretch's ground and not the same one read 2 cm further on, in
+ * metres: **0.03** (@see groundAtEnd). A valley's side reaches 0.021 in the
+ * tests; under this an item can change height by as much, which is not seen.
+ */
+const END_SHEET_METRES = 0.03;
+
+/**
+ * `top`, or the height of the ground's own edge where the point is within
+ * {@link CROSSING_SLACK_METRES} of the line the first row or the last lies on
+ * and nothing covers it, or only ground more than {@link END_SHEET_METRES}
+ * lower. The edge's height is the ground's twice the slack in along the road —
+ * #4863.
+ *
+ * ⚠️ **A triangle over the point is not enough to stop at**: where the road
+ * comes back by its own start, that may be the other stretch's ground, metres
+ * below, and the edge has missed. A hedge there stood at the one height and the
+ * other every other metre.
+ *
+ * ⚠️ **A field's fence stands exactly on that line.** `settlements.ts` runs one
+ * out from where a point-to-point route starts, square to the road, and the
+ * ground starts on the same cross-section. The rows go with the rider, so the
+ * first triangle there is another one every frame, and Float32 puts its edge a
+ * few micrometres to one side of the fence or the other: beside the start of a
+ * winding road every piece of it was there and gone every other metre, until
+ * the corridor let the start go. {@link heightIn}'s own slack is a share of its
+ * triangle, a micrometre or two of one that may be next to no length at all.
+ */
+function groundAtEnd(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  x: number,
+  z: number,
+  top: number,
+): number {
+  const last = (mesh.rows - 1) * 4;
+  let highest = top;
+  for (let end = 0; end < 2; end += 1) {
+    const at = end === 0 ? 0 : last;
+    const headingX = across[at + 2] as number;
+    const headingZ = across[at + 3] as number;
+    const past =
+      (x - (across[at] as number)) * headingX + (z - (across[at + 1] as number)) * headingZ;
+    if (!(Math.abs(past) <= CROSSING_SLACK_METRES)) continue;
+    const inward = (end === 0 ? 2 : -2) * CROSSING_SLACK_METRES;
+    const inX = x + headingX * inward;
+    const inZ = z + headingZ * inward;
+    const edge = groundTop(mesh, across, fanned, bounds, limits, inX, inZ, true);
+    if (Number.isNaN(highest) || edge - highest > END_SHEET_METRES) highest = edge;
+  }
+  return highest;
 }
 
 /**
