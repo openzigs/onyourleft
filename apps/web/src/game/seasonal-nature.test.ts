@@ -418,11 +418,12 @@ describe('the realistic plants, hedges and houses go down at dusk with the groun
     }
     // One uniform every plant reads, which the view writes once a frame.
     expect(bound.size).toBe(1);
-    // The impostors read that same uniform, and the sun's share the ratio takes out.
+    // The impostors read that same uniform, the sun's share the ratio takes
+    // out, and the shade their place is in (#4641).
     for (const shape of [wood.broadleaf, wood.conifer]) {
       const impostor = impostorOf(shape);
       expect(impostor.fragmentShader).toContain(
-        'gl_FragColor.rgb *= oylWeatherShade * oylImpostorSun;',
+        'gl_FragColor.rgb *= oylWeatherShade * oylImpostorSun * vOylPlaceTone;',
       );
       expect(impostor.fragmentShader.indexOf('oylWeatherShade * oylImpostorSun')).toBeLessThan(
         impostor.fragmentShader.indexOf('#include <tonemapping_fragment>'),

@@ -914,6 +914,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its programs reading one texel that says "no shade";
                         the last rung builds its code out with the surface
                         detail.
+                        Since #4641 a BUILT-IN route may have stored light
+                        instead (`light-file.ts`, `light-index.ts`,
+                        `stored-light.ts`): the sun's shade, the sky's shade
+                        and one bounce, worked out by Blender with
+                        `light:bake` (`tools/light/`) and read a 512 m block
+                        at a time, for the ground and for what stands on it.
+                        ⚠️ None is committed yet (ADR 0118: the Central Park
+                        loop first, after #4645), so every ride still draws
+                        the device's. ⚠️ Nothing in
+                        the command knows what is planted: run it again when
+                        the planting changes. Until then a ride whose plants
+                        are not the ones it was made for draws the device's
+                        light (§`agreement`), with no error.
                         ⚠️ **Since #618 its textures stay compressed on the
                         GPU** (ADR 0026 D-8's 2026-09-27 amendment): KTX2,
                         transcoded by three's `KTX2Loader` to ETC2 and ASTC on

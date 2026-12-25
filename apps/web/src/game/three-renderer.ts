@@ -900,7 +900,11 @@ import {
   SHADE_CAST_FRAGMENT,
   SHADE_CAST_VERTEX,
   SHADE_PIECES,
+  SHADE_PLACE_FRAGMENT,
+  SHADE_PLACE_VERTEX,
+  SHADE_PLACE_VERTEX_PARS,
   SHADE_PLACEMENT_FLOATS,
+  SHADE_RECEIVER_GLSL,
   SHADE_RECEIVER_PARS,
   SHADE_RECEIVER_SAMPLES,
   SHADE_RECEIVER_VERTEX,
@@ -909,12 +913,29 @@ import {
   SHADE_SOFTEN_VERTEX,
   SHADE_SUN,
   ShadeSchedule,
-  shadeFilePlace,
   softenStep,
-  type ShadeFile,
   type ShadePiece,
   type ShadeVector,
 } from './shade-window';
+import {
+  airTexels,
+  coverTexels,
+  groundTexels,
+  LIGHT_AIR_TEXELS,
+  LIGHT_GROUND_TEXELS,
+  LIGHT_PLACE_GLSL,
+  LIGHT_UNIFORMS_GLSL,
+  LIGHT_WINDOW_SQUARES,
+  StoredPlan,
+  LIGHT_TURN_SECONDS,
+  type StoredWrite,
+} from './stored-light';
+import {
+  lightBlockUrl,
+  readStoredBlock,
+  type StoredBlockEntry,
+  type StoredIndex,
+} from './light-file';
 import {
   cutPhotographSkyline,
   directionalFogColour,
@@ -12114,9 +12135,53 @@ ${FAR_AIR_GLSL}
       'fragment',
       spliced,
     );
+    // #4641: and what stands on the ground is lit as its place is. The ground
+    // itself reads its own shade, a fragment at a time (`withShade`).
+    if (!SHADED.has(material)) lightAsPlaced(shader);
   };
-  material.customProgramCacheKey = () => `${earlierKey}|oyl-atmosphere`;
+  material.customProgramCacheKey = () =>
+    `${earlierKey}|oyl-atmosphere${SHADED.has(material) ? '' : '|oyl-place'}`;
   return material;
+}
+
+/**
+ * Teaches a lit program that breathes the air to be shaded as the place it
+ * stands in is — #4641: `stored-light.ts` §`LIGHT_PLACE_GLSL`, asked once a
+ * vertex, cuts the sun's light and the light from all round. On a route with
+ * no stored light it asks one uniform and no texture, and the light is what
+ * it was. Nothing on a program with no lights of its own.
+ */
+function lightAsPlaced(shader: Parameters<Material['onBeforeCompile']>[0]): void {
+  if (!shader.fragmentShader.includes('#include <lights_fragment_end>')) return;
+  if (!shader.vertexShader.includes('#include <defaultnormal_vertex>')) return;
+  const spliced = "#4641's light";
+  Object.assign(shader.uniforms, LIGHT, { oylShadeShare: SHADE.oylShadeShare });
+  shader.vertexShader = replacedOrThrown(
+    replacedOrThrown(
+      shader.vertexShader,
+      '#include <common>',
+      `#include <common>\n${SHADE_PLACE_VERTEX_PARS}`,
+      'vertex',
+      spliced,
+    ),
+    ATMOSPHERE_VERTEX,
+    `${ATMOSPHERE_VERTEX}${SHADE_PLACE_VERTEX}`,
+    'vertex',
+    spliced,
+  );
+  shader.fragmentShader = replacedOrThrown(
+    replacedOrThrown(
+      shader.fragmentShader,
+      '#include <common>',
+      '#include <common>\n#ifdef USE_FOG\nvarying vec2 vOylPlace;\n#endif',
+      'fragment',
+      spliced,
+    ),
+    '#include <lights_fragment_end>',
+    `#include <lights_fragment_end>${SHADE_PLACE_FRAGMENT}`,
+    'fragment',
+    spliced,
+  );
 }
 
 /**
@@ -20444,6 +20509,13 @@ function impostorMaterial(
       varying vec2 vOylAlong;
       varying vec2 vOylFacing;
       varying vec2 vOylCrown;
+      varying float vOylPlaceTone;
+      uniform float oylSunAmbient;
+      uniform float oylSunDirect;
+      uniform float oylShadeShare;
+      ${LIGHT_UNIFORMS_GLSL}
+      ${SHADE_RECEIVER_GLSL}
+      ${LIGHT_PLACE_GLSL}
       ${TINT_DECODE_GLSL}
       ${FOLIAGE_SWAY_COMMON}
       ${IMPOSTOR_CORNER_GLSL}
@@ -20481,6 +20553,11 @@ function impostorMaterial(
           ((QUAD_BOTTOM + position.y * QUAD_H) / TREE_HEIGHT) * 2.0 - 1.0
         );
         vOylAlong = normalize(along.xz + vec2(0.0, 1e-6));
+        // #4641: the shade its place is in, as the tree's meshes have it, by
+        // the shares of sun and sky the strip was lit with.
+        vec2 oylPlace = oylStoredAt(vec3(centre.x, world.y, centre.z), 0.0);
+        vOylPlaceTone = (oylSunAmbient * oylPlace.y + oylSunDirect * 0.5 * oylPlace.x)
+          / max(oylSunAmbient + oylSunDirect * 0.5, 1e-4);
         vStripUv = vec2((frame + uv.x) / FRAMES, uv.y);
         vec4 mvPosition = viewMatrix * vec4(world, 1.0);
         gl_Position = projectionMatrix * mvPosition;
@@ -20505,6 +20582,7 @@ function impostorMaterial(
       varying vec2 vOylAlong;
       varying vec2 vOylFacing;
       varying vec2 vOylCrown;
+      varying float vOylPlaceTone;
       ${TINT_APPLY_GLSL}
       void main() {
         ${TREE_DITHER_DISCARD}
@@ -20549,7 +20627,7 @@ function impostorMaterial(
         ${IMPOSTOR_TINT_LINE}
         // PR #2522: the weather's shade, as the tree's meshes wear it, and the
         // sun's dimming, which the ratio above takes out and the meshes keep.
-        gl_FragColor.rgb *= oylWeatherShade * oylImpostorSun;
+        gl_FragColor.rgb *= oylWeatherShade * oylImpostorSun * vOylPlaceTone;
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -20568,6 +20646,8 @@ function impostorMaterial(
   material.uniforms['oylWindTime'] = FOLIAGE.oylWindTime;
   material.uniforms['oylWindDirection'] = FOLIAGE.oylWindDirection;
   material.uniforms['oylSwayScale'] = FOLIAGE.oylSwayScale;
+  // #4641: a route's stored light, and how much of a sun shadow the weather draws.
+  Object.assign(material.uniforms, LIGHT, { oylShadeShare: SHADE.oylShadeShare });
   // #619 lever 2: the strip is mipmapped, so the far band sheds with the rest.
   // #622: its fog is three's chunk like any other, so it breathes the same air.
   return constructed(withAtmosphere(withTextureLodBias(material)));
@@ -33323,6 +33403,20 @@ const NO_SHADE: Texture = ((): Texture => {
 })();
 
 /**
+ * A built-in route's stored light — #4641, `stored-light.ts`: its three
+ * textures or {@link NO_SHADE}, how much of the sky's and of the sun's shade
+ * is read from them ({@link StoredWindow.apply}: none on every other route),
+ * and where the rider is, whom it is drawn round.
+ */
+const LIGHT = {
+  oylStoredGround: { value: NO_SHADE },
+  oylStoredAir: { value: NO_SHADE },
+  oylStoredCover: { value: NO_SHADE },
+  oylStoredShare: { value: new Vector2(0, 0) },
+  oylStoredRider: { value: new Vector2(0, 0) },
+};
+
+/**
  * The shade — #4682. One set of uniforms every shaded realistic material
  * reads, written by the view that is about to draw ({@link ShadeWindow.apply}),
  * for {@link REALISTIC_TEXTURE_LOD_BIAS}'s reason: several views share these
@@ -33344,6 +33438,7 @@ const SHADE = {
   oylShadeSunFrame: { value: new Vector4(0, 0, 1, 1) },
   oylShadeAboveFrame: { value: new Vector4(0, 0, 1, 1) },
   oylShadeShare: { value: 0 },
+  ...LIGHT,
 };
 
 /** The materials {@link withShade} has taught. */
@@ -33448,38 +33543,6 @@ function shadeCrownGeometry(): BufferGeometry {
   return merged;
 }
 
-/** The two textures a file handed a view — ADR 0117 D-5.6. @see ShadeWindow.setFile */
-export interface ShadeFilePictures {
-  readonly sun: Texture;
-  readonly above: Texture;
-}
-
-/**
- * One of a file's two textures from its decoded bytes — ADR 0117 D-5.6:
- * `texels` square, four bytes a texel in rows from the texture's `v = 0`, read
- * as the device's own are (linear values, smoothed between texels, no
- * mipmaps, nothing repeated past its edge).
- *
- * @test-facing the browser gate makes a file's two textures with it
- * (`game-harness.ts` §`shadeProbe`); no built-in route ships a file yet
- * (#4641), so nothing in the product decodes one
- */
-export function shadeFilePicture(bytes: Uint8Array<ArrayBuffer>, texels: number): Texture {
-  if (bytes.length !== texels * texels * 4) {
-    throw new Error(
-      `a shade file's texture of ${String(texels)} texels square holds ` +
-        `${String(texels * texels * 4)} bytes, not ${String(bytes.length)}`,
-    );
-  }
-  const picture = new DataTexture(bytes, texels, texels, RGBAFormat, UnsignedByteType);
-  picture.colorSpace = NoColorSpace;
-  picture.minFilter = LinearFilter;
-  picture.magFilter = LinearFilter;
-  picture.generateMipmaps = false;
-  picture.needsUpdate = true;
-  return picture;
-}
-
 /** Whether a bake is done whole on the frame it is due. @see shadeBakedWhole */
 let shadeWhole = false;
 
@@ -33539,7 +33602,6 @@ export class ShadeWindow {
   #on = true;
   #sun: ShadeTargets | undefined;
   #above: ShadeTargets | undefined;
-  #file: ShadeFilePictures | undefined;
   readonly #place = {
     oylShadeU: { value: new Vector3(1, 0, 0) },
     oylShadeV: { value: new Vector3(0, 0, 1) },
@@ -33693,22 +33755,6 @@ export class ShadeWindow {
   }
 
   /**
-   * The same two textures from a file — ADR 0117 D-5.6: wherever they cover
-   * the rider they are what the programs read, and nothing is baked. This
-   * window does not own `pictures` and does not dispose of them.
-   * `undefined` lets go of them.
-   */
-  setFile(file: ShadeFile | undefined, pictures?: ShadeFilePictures): void {
-    if (file === undefined || pictures === undefined) {
-      this.#file = undefined;
-      this.schedule.hold(undefined);
-      return;
-    }
-    this.schedule.hold(shadeFilePlace(file));
-    this.#file = pictures;
-  }
-
-  /**
    * At most one piece of a bake, for a rider at `rider` under `sun`. `boxes`
    * is asked for the buildings' casters, and to write the plants' into
    * {@link crowns}, on the one frame of a bake that gathers them.
@@ -33747,13 +33793,11 @@ export class ShadeWindow {
       return piece;
     }
     if (piece === 'show') {
-      if (!this.schedule.fromFile) {
-        for (const targets of [this.#sun, this.#above]) {
-          if (targets === undefined) continue;
-          const shown = targets.shown;
-          targets.shown = targets.next;
-          targets.next = shown;
-        }
+      for (const targets of [this.#sun, this.#above]) {
+        if (targets === undefined) continue;
+        const shown = targets.shown;
+        targets.shown = targets.next;
+        targets.next = shown;
       }
       return piece;
     }
@@ -33795,9 +33839,8 @@ export class ShadeWindow {
    */
   apply(share: number): void {
     const shown = this.#on ? this.schedule.shown : undefined;
-    const fromFile = this.schedule.fromFile;
-    const sun = fromFile ? this.#file?.sun : this.#sun?.shown.texture;
-    const above = fromFile ? this.#file?.above : this.#above?.shown.texture;
+    const sun = this.#sun?.shown.texture;
+    const above = this.#above?.shown.texture;
     if (shown === undefined || sun === undefined || above === undefined) {
       SHADE.oylShadeSun.value = NO_SHADE;
       SHADE.oylShadeAbove.value = NO_SHADE;
@@ -33900,6 +33943,172 @@ export class ShadeWindow {
     this.#sun = undefined;
     this.#above = undefined;
     this.schedule.reset();
+  }
+}
+
+/** How a view reads one block's file. @see readsStoredWith */
+let lightBytes: (route: string, entry: StoredBlockEntry) => Promise<Uint8Array<ArrayBuffer>> = (
+  route,
+  entry,
+) => readFileBytes(lightBlockUrl(route, entry, import.meta.env.BASE_URL));
+
+/**
+ * Has every view read stored light with `read`, or with the product's own
+ * reader again.
+ *
+ * @test-facing the browser gate's page and `stored-light-drawing.test.ts`,
+ * which hand over blocks they made: no built-in route ships any (ADR 0118)
+ */
+export function readsStoredWith(read?: typeof lightBytes): void {
+  lightBytes =
+    read ??
+    ((route, entry) => readFileBytes(lightBlockUrl(route, entry, import.meta.env.BASE_URL)));
+}
+
+/** A texture of `side` texels that repeats, smoothed between texels, holding nothing. */
+function lightTexture(
+  side: number,
+  type: typeof UnsignedByteType | typeof HalfFloatType,
+  data: Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>,
+): DataTexture {
+  const texture = new DataTexture(data, side, side, RGBAFormat, type);
+  texture.colorSpace = NoColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.minFilter = LinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** One of {@link StoredWindow}'s textures, and the square that is written into it next. */
+interface StoredTexture<T extends Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>> {
+  readonly whole: DataTexture;
+  readonly square: DataTexture;
+  readonly texels: T;
+  readonly side: number;
+}
+
+function lightTextureOf<T extends Uint8Array<ArrayBuffer> | Uint16Array<ArrayBuffer>>(
+  side: number,
+  type: typeof UnsignedByteType | typeof HalfFloatType,
+  holding: (length: number) => T,
+): StoredTexture<T> {
+  const across = LIGHT_WINDOW_SQUARES * side;
+  const texels = holding(side * side * 4);
+  return {
+    whole: lightTexture(across, type, holding(across * across * 4)),
+    square: lightTexture(side, type, texels),
+    texels,
+    side,
+  };
+}
+
+/**
+ * A built-in route's stored light in one view — #4641: `stored-light.ts`'
+ * plan, the files it asks for, and the three textures the programs read. It
+ * draws nothing and builds no program: the shaded programs read these
+ * textures or the device's by one uniform.
+ *
+ * A file is read and let out off the ride's frames, and a square of it is
+ * written into the textures a frame at most ({@link StoredPlan.toWrite}):
+ * 17 KiB of texels, in three copies.
+ */
+export class StoredWindow {
+  readonly plan: StoredPlan;
+  readonly #ground = lightTextureOf(
+    LIGHT_GROUND_TEXELS,
+    UnsignedByteType,
+    (length) => new Uint8Array(length),
+  );
+  readonly #air = lightTextureOf(
+    LIGHT_AIR_TEXELS,
+    UnsignedByteType,
+    (length) => new Uint8Array(length),
+  );
+  readonly #cover = lightTextureOf(
+    LIGHT_AIR_TEXELS,
+    HalfFloatType,
+    (length) => new Uint16Array(length),
+  );
+  readonly #coverNumbers = new Float32Array(LIGHT_AIR_TEXELS ** 2 * 4);
+  readonly #at = new Vector2();
+  readonly #rider = new Vector2();
+  #disposed = false;
+
+  constructor(index: StoredIndex) {
+    this.plan = new StoredPlan(index);
+  }
+
+  /** Asks for the files near `rider`, and writes at most one square of what has come. */
+  follow(renderer: WebGLRenderer, rider: ShadeVector): void {
+    this.#rider.set(rider.x, rider.z);
+    for (const entry of this.plan.toRead(rider)) void this.#read(entry);
+    let write = this.plan.toWrite(rider);
+    while (write !== undefined) {
+      this.#write(renderer, write);
+      // The browser gate's: every square on the one frame. @see shadeBakedWhole
+      write = shadeWhole ? this.plan.toWrite(rider) : undefined;
+    }
+  }
+
+  #write(renderer: WebGLRenderer, write: StoredWrite): void {
+    groundTexels(write.square, this.#ground.texels);
+    airTexels(write.square, this.#air.texels);
+    coverTexels(write.square, this.#coverNumbers);
+    for (let at = 0; at < this.#coverNumbers.length; at += 1) {
+      this.#cover.texels[at] = DataUtils.toHalfFloat(this.#coverNumbers[at] as number);
+    }
+    for (const { whole, square, side } of [this.#ground, this.#air, this.#cover]) {
+      renderer.copyTextureToTexture(
+        square,
+        whole,
+        null,
+        this.#at.set(write.column * side, write.row * side),
+      );
+    }
+  }
+
+  /** A file that does not come, or is not one, is the device's light there and no more. */
+  async #read(entry: StoredBlockEntry): Promise<void> {
+    const block = await lightBytes(this.plan.index.route, entry).then(
+      readStoredBlock,
+      () => undefined,
+    );
+    if (!this.#disposed) this.plan.read(entry, block);
+  }
+
+  /**
+   * Points the programs at this view's textures, and at how much of them is
+   * drawn, with `share` of a sun shadow: the weather lightens this shade as it
+   * does the device's, which may not be there to have said so.
+   */
+  apply(share: number): void {
+    SHADE.oylShadeShare.value = share;
+    const { sky, sun } = this.plan.share;
+    LIGHT.oylStoredGround.value = this.#ground.whole;
+    LIGHT.oylStoredAir.value = this.#air.whole;
+    LIGHT.oylStoredCover.value = this.#cover.whole;
+    LIGHT.oylStoredShare.value.set(sky, sun);
+    LIGHT.oylStoredRider.value.copy(this.#rider);
+  }
+
+  /** Points every program at none. */
+  static applyNone(): void {
+    LIGHT.oylStoredGround.value = NO_SHADE;
+    LIGHT.oylStoredAir.value = NO_SHADE;
+    LIGHT.oylStoredCover.value = NO_SHADE;
+    LIGHT.oylStoredShare.value.set(0, 0);
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    if (LIGHT.oylStoredGround.value === this.#ground.whole) StoredWindow.applyNone();
+    for (const { whole, square } of [this.#ground, this.#air, this.#cover]) {
+      whole.dispose();
+      square.dispose();
+    }
   }
 }
 
@@ -34148,6 +34357,10 @@ class RealisticDrawing {
   #structureCap = Number.POSITIVE_INFINITY;
   /** What the last refill left the procedural structures, re-applied on every frame that carries the town. */
   #mappedCap = Number.POSITIVE_INFINITY;
+  /** The route's stored light, once a frame has carried an index — #4641. @see #followStored */
+  #light: StoredWindow | undefined;
+  /** When the last frame's shade was drawn, for the turn between the two lights. */
+  #lightAt = 0;
   /** What this frame's village models left the procedural belts — #1566. @see updateScenery */
   #villageLeft = Number.POSITIVE_INFINITY;
   /** The structures the procedural belts drew this frame: the scenery less the modelled houses. */
@@ -34655,11 +34868,61 @@ class RealisticDrawing {
     items: readonly ScatterItem[],
     pose: CameraPose,
     sun: SunStyle,
+    index?: StoredIndex,
   ): ShadePiece | undefined {
+    const stored = this.#followStored(renderer, items, pose, sun, index);
+    if (stored !== undefined && !stored.needsDevice(pose, sun)) return undefined;
     return this.shade.step(renderer, pose, sun, () => {
       this.vegetation.castShade(items, pose, this.shade.crowns);
       return shadeBoxLists(this.#shadeBoxes, this.#structureCasters, this.#mapped);
     });
+  }
+
+  /**
+   * A frame of the route's stored light — #4641: its files, its textures, and
+   * how much of it is drawn. Nothing on a route with none, and nothing on a
+   * rung without the shade, which gives up both lights at once.
+   */
+  #followStored(
+    renderer: WebGLRenderer,
+    items: readonly ScatterItem[],
+    pose: CameraPose,
+    sun: SunStyle,
+    index: StoredIndex | undefined,
+  ): StoredPlan | undefined {
+    const wanted = this.shade.on ? index : undefined;
+    if (this.#light?.plan.index !== wanted) {
+      this.#light?.dispose();
+      this.#light = wanted === undefined ? undefined : new StoredWindow(wanted);
+    }
+    const light = this.#light;
+    if (light === undefined) return undefined;
+    const now = performance.now();
+    // A frame that was long in coming is not a jump in the light.
+    const seconds = shadeWhole ? LIGHT_TURN_SECONDS : Math.min(0.1, (now - this.#lightAt) / 1000);
+    this.#lightAt = now;
+    light.follow(renderer, pose);
+    if (light.plan.compareDue(pose)) {
+      this.vegetation.castShade(items, pose, this.#standing);
+      light.plan.compare(pose, this.#standing);
+    }
+    light.plan.step(pose, sun, this.shade.schedule.ready(pose, sun), seconds);
+    return light.plan;
+  }
+
+  /** The plants a comparison reads — #4641: not {@link ShadeWindow.crowns}, which a bake may be holding. */
+  readonly #standing: BlobCasters = blobCasters(SCATTER_MAX_ITEMS);
+
+  /** Points the programs at this drawing's shade: the device's, the route's stored light, or both. */
+  applyShade(share: number): void {
+    this.shade.apply(share);
+    if (this.#light === undefined) StoredWindow.applyNone();
+    else this.#light.apply(share);
+  }
+
+  /** How much of the route's stored light is drawn, or `undefined` with none. For the gates. */
+  get storedShade(): StoredPlan | undefined {
+    return this.#light?.plan;
   }
 
   /** @see mappedBlobsShownOf */
@@ -34694,6 +34957,7 @@ class RealisticDrawing {
     this.shadows.dispose();
     this.grounding.dispose();
     this.shade.dispose();
+    this.#light?.dispose();
     this.gantries.dispose();
     this.logos.dispose();
     this.signs.dispose();
@@ -35816,13 +36080,25 @@ export function realisticSurfacesOf(view: GameView, surfaces: RealisticSurfaces)
  * The window of soft shade a view's realistic world holds, or `undefined`
  * while it draws the stylised world — #4682.
  *
- * @test-facing the browser gate reads what was baked off it and hands it a
- * file's two textures (`game-harness.ts` §`shadeProbe`), and the owner's page
+ * @test-facing the browser gate reads what was baked off it
+ * (`game-harness.ts` §`shadeProbe`), and the owner's page
  * reports its bakes (`realistic-harness.ts` §`RealisticSample.shadeBakes`);
  * the product bakes it from `ThreeGameView.render` and asks nothing of it
  */
 export function shadeWindowOf(view: GameView): ShadeWindow | undefined {
   return view instanceof ThreeGameView ? view.shadeWindow() : undefined;
+}
+
+/**
+ * What a view holds of its route's stored light, and how much of it is drawn,
+ * or `undefined` on a ride with none — #4641.
+ *
+ * @test-facing the browser gate waits for it to be drawn before it reads a
+ * frame (`game-harness.ts` §`shadeProbe`), and the owner's page reports it;
+ * the product turns to it from `ThreeGameView.render` and asks nothing of it
+ */
+export function storedPlanOf(view: GameView): StoredPlan | undefined {
+  return view instanceof ThreeGameView ? view.storedShade() : undefined;
 }
 
 /**
@@ -36861,7 +37137,7 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylValleyMiddle.value = this.#valleyMiddle;
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
       // #4682: this view's window of shade, lighter under cloud as every sun shadow is.
-      this.#realistic?.shade.apply(shadow);
+      this.#realistic?.applyShade(shadow);
     }
     // #4638: with the edge smoothing this device started the ride with, which
     // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
@@ -38042,12 +38318,23 @@ class ThreeGameView implements GameView {
    */
   #bakeShade(items: readonly ScatterItem[], frame: SceneFrame): ShadePiece | undefined {
     if (this.#renderer === undefined || this.#drawing !== 'realistic') return undefined;
-    return this.#realistic?.shadeScenery(this.#renderer, items, frame.camera, frame.world.sun);
+    return this.#realistic?.shadeScenery(
+      this.#renderer,
+      items,
+      frame.camera,
+      frame.world.sun,
+      frame.storedShade,
+    );
   }
 
   /** @see shadeWindowOf */
   shadeWindow(): ShadeWindow | undefined {
     return this.#drawing === 'realistic' ? this.#realistic?.shade : undefined;
+  }
+
+  /** @see storedPlanOf */
+  storedShade(): StoredPlan | undefined {
+    return this.#drawing === 'realistic' ? this.#realistic?.storedShade : undefined;
   }
 
   /** @see realisticSurfacesOf */

@@ -578,9 +578,10 @@ describe('the road’s program — #4639', () => {
     expect(bare.fragment).not.toContain('oylTarmac');
     expect(new Set([drawn.key, noHue.key, noTone.key, bare.key]).size).toBe(4);
     // The road before #4639 is the program it was, under the key it had, but
-    // for its paint's noise, which every worn road reads off #4688's table.
+    // for its paint's noise, which every worn road reads off #4688's table,
+    // and the light of its place, on a road without the ground's own (#4641).
     expect(bare.key).toBe(
-      'oyl-photographic-road-worn|oyl-noise-table|oyl-texture-lod-bias|oyl-atmosphere',
+      'oyl-photographic-road-worn|oyl-noise-table|oyl-texture-lod-bias|oyl-atmosphere|oyl-place',
     );
     // With no wear there is no tone to add: the same program whatever is asked.
     expect(road(false, true, true, true).key).toBe(road(false, true, true, false).key);

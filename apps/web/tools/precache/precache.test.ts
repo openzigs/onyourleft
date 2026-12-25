@@ -164,6 +164,16 @@ describe('the realistic world is not precached, and the stylised one all is — 
   });
 });
 
+describe('a built-in route’s stored light is not precached — #4641', () => {
+  it('holds no file under its directory, and everything that only sounds like one', () => {
+    const block = file('light/some-loop/-1_0.0123456789ab.light');
+    const chunk = file('assets/light-index-abc.js');
+    const entries = precacheEntries([...BUILD, block, file('light/some-loop/LICENCE.txt'), chunk]);
+    expect(entries.filter((name) => name.startsWith('light/'))).toEqual([]);
+    expect(entries).toContain(chunk.name);
+  });
+});
+
 describe('the Basis transcoder is not precached — #618', () => {
   /** What `tools/basis/transcoder-plugin.ts` emits into a build. */
   const transcoder = TRANSCODER_FILES.map((name) =>

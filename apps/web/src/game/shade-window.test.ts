@@ -39,7 +39,6 @@ import {
   SOFTEN_WEIGHTS,
   shadeBakeDue,
   shadeEdge,
-  shadeFilePlace,
   shadeLit,
   shadeSky,
   shadeSpan,
@@ -48,7 +47,6 @@ import {
   shadeWindowBytes,
   softenStep,
   sunAxes,
-  type ShadeFile,
   type ShadePiece,
   type ShadeVector,
 } from './shade-window';
@@ -276,6 +274,21 @@ describe('a bake, one piece a frame — #4682', () => {
     expect(schedule.bakes).toBe(2);
   });
 
+  it('is ready where what it shows is whole and is this rider’s and this sun’s, and not before — #4641', () => {
+    const schedule = new ShadeSchedule();
+    expect(schedule.ready(RIDER, SUN)).toBe(false);
+    ride(schedule, RIDER, SHADE_PIECES.length - 1);
+    expect(schedule.ready(RIDER, SUN)).toBe(false);
+    ride(schedule, RIDER, 1);
+    expect(schedule.ready(RIDER, SUN)).toBe(true);
+    expect(schedule.ready(RIDER, { x: 0, y: 1, z: 0 })).toBe(false);
+    const on = { ...RIDER, x: RIDER.x + SHADE_REBAKE_METRES };
+    expect(schedule.ready(on, SUN)).toBe(false);
+    // Half way through the next bake what is shown is the last one's.
+    schedule.step(on, SUN);
+    expect(schedule.ready(on, SUN)).toBe(false);
+  });
+
   it('forgets every bake when told the textures are gone', () => {
     const schedule = new ShadeSchedule();
     ride(schedule, RIDER, 3);
@@ -460,7 +473,8 @@ describe('the receivers’ arithmetic, held to the GLSL three is handed — #468
   it('reads neither texture through a rung’s texture bias, and breaks shade up only where there is some', () => {
     // `textureLod` at level 0: `texture2D` is redefined with the rung's bias in these programs.
     expect(SHADE_RECEIVER_SAMPLES).not.toContain('texture2D');
-    expect(SHADE_RECEIVER_SAMPLES.split('textureLod(')).toHaveLength(3);
+    // The device's two, and one of a route's stored light in the place of both (#4641).
+    expect(SHADE_RECEIVER_SAMPLES.split('textureLod(')).toHaveLength(4);
     const guarded = SHADE_RECEIVER_SAMPLES.indexOf('if ( oylShade > 0.0 )');
     expect(guarded).toBeGreaterThan(0);
     expect(SHADE_RECEIVER_SAMPLES.indexOf('oylShadeNoise(')).toBeGreaterThan(guarded);
@@ -495,116 +509,5 @@ describe('what the window costs — #4682', () => {
     expect([SHADE_SUN.texels, SHADE_ABOVE.texels]).toEqual([512, 256]);
     expect(shadeWindowBytes()).toBe(3 * 4 * (512 * 512 + 256 * 256));
     expect(shadeWindowBytes()).toBe(3_932_160);
-  });
-});
-
-describe('the same two textures from a file — #4682, ADR 0117 D-5.6', () => {
-  const axes = sunAxes(SUN);
-  const triple = (v: ShadeVector): [number, number, number] => [v.x, v.y, v.z];
-  const file = (over: Partial<ShadeFile> = {}): ShadeFile => ({
-    toward: triple(axes.toward),
-    sun: { u: triple(axes.u), v: triple(axes.v), minU: -900, minV: -700, span: 3000 },
-    above: { minX: RIDER.x - 1000, minZ: RIDER.z - 1000, span: 2000 },
-    ...over,
-  });
-
-  it('places a file’s two textures where the file says, at whatever size they are', () => {
-    const place = shadeFilePlace(file());
-    expect(place.sun).toEqual({ u: axes.u, v: axes.v, minU: -900, minV: -700, span: 3000 });
-    expect(place.above.minU).toBe(RIDER.x - 1000);
-    expect(place.above.minV).toBe(RIDER.z - 1000);
-    expect(place.above.span).toBe(2000);
-    // From above along the frame's own x and z, as the device's is.
-    expect(place.above.u).toEqual(shadeWindowAt(RIDER, SUN).above.u);
-    expect(place.above.v).toEqual(shadeWindowAt(RIDER, SUN).above.v);
-    expect(place.toward).toEqual(axes.toward);
-  });
-
-  it('refuses a file that would draw its shade in the wrong place', () => {
-    const tilted = file({ sun: { ...file().sun, u: [0, 1, 0] } });
-    expect(() => shadeFilePlace(tilted)).toThrow('three unit vectors square to each other');
-    const long = file({ toward: [SUN.x * 2, SUN.y * 2, SUN.z * 2] });
-    expect(() => shadeFilePlace(long)).toThrow('three unit vectors square to each other');
-    expect(() => shadeFilePlace(file({ above: { ...file().above, span: 0 } }))).toThrow(
-      'reach no ground',
-    );
-    expect(() => shadeFilePlace(file({ sun: { ...file().sun, span: -1 } }))).toThrow(
-      'reach no ground',
-    );
-    expect(() => shadeFilePlace(file({ above: { ...file().above, minX: Number.NaN } }))).toThrow(
-      'at no number',
-    );
-    expect(() =>
-      shadeFilePlace(file({ sun: { ...file().sun, span: Number.POSITIVE_INFINITY } })),
-    ).toThrow('at no number');
-  });
-
-  it('shows a file’s window wherever it covers the rider, and bakes nothing there', () => {
-    const schedule = new ShadeSchedule();
-    const held = shadeFilePlace(
-      file({
-        sun: {
-          ...file().sun,
-          minU: dot(RIDER, axes.u) - 1500,
-          minV: dot(RIDER, axes.v) - 1500,
-        },
-      }),
-    );
-    schedule.hold(held);
-    const first = schedule.step(RIDER, SUN);
-    expect(first).toEqual({ piece: 'show', window: held });
-    expect(schedule.shown).toBe(held);
-    expect(schedule.fromFile).toBe(true);
-    // And then nothing, however far the rider rides inside it.
-    for (const moved of [1, SHADE_REBAKE_METRES, 400, 800]) {
-      expect(schedule.step({ ...RIDER, x: RIDER.x + moved }, SUN), String(moved)).toBeUndefined();
-    }
-    expect(schedule.bakes).toBe(0);
-  });
-
-  it('bakes on the device again where the file does not reach, and goes back to the file where it does', () => {
-    const schedule = new ShadeSchedule();
-    const held = shadeFilePlace(
-      file({
-        sun: {
-          ...file().sun,
-          minU: dot(RIDER, axes.u) - 1500,
-          minV: dot(RIDER, axes.v) - 1500,
-        },
-      }),
-    );
-    schedule.hold(held);
-    schedule.step(RIDER, SUN);
-    // 1 200 m east is past the file's reach from above (1 000 m either way).
-    const outside = { ...RIDER, x: RIDER.x + 1200 };
-    const pieces = Array.from({ length: SHADE_PIECES.length }, () => {
-      const step = schedule.step(outside, SUN);
-      return step?.piece;
-    });
-    expect(pieces).toEqual([...SHADE_PIECES]);
-    expect(schedule.fromFile).toBe(false);
-    expect(schedule.shown?.centre).toEqual(outside);
-    // Back inside, part-way through the next device bake: the file again, at once.
-    const further = { ...outside, x: outside.x + SHADE_REBAKE_METRES };
-    expect(schedule.step(further, SUN)?.piece).toBe('gather');
-    expect(schedule.step(RIDER, SUN)).toEqual({ piece: 'show', window: held });
-    expect(schedule.fromFile).toBe(true);
-    expect(schedule.step(RIDER, SUN)).toBeUndefined();
-  });
-
-  it('lets go of a file, and bakes on the device from the next frame', () => {
-    const schedule = new ShadeSchedule();
-    schedule.hold(
-      shadeFilePlace(
-        file({
-          sun: { ...file().sun, minU: dot(RIDER, axes.u) - 1500, minV: dot(RIDER, axes.v) - 1500 },
-        }),
-      ),
-    );
-    schedule.step(RIDER, SUN);
-    schedule.hold(undefined);
-    expect(schedule.shown).toBeUndefined();
-    expect(schedule.fromFile).toBe(false);
-    expect(schedule.step(RIDER, SUN)?.piece).toBe('gather');
   });
 });
