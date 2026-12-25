@@ -1981,7 +1981,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     }
   });
 
-  it('counts the built-in routes’ stored light with the set, and all ten routes’ would fit — #4641', () => {
+  it('counts the built-in routes’ stored light with the set, and says what all ten routes’ would leave — #4641, #4846', () => {
     // None is committed (ADR 0118). What `light:bake` has written here, or a
     // later pull request ships, is under the same ceiling as the models.
     const light = join(WEB, 'public/light');
@@ -1992,14 +1992,21 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       : [];
     const committed = realisticFiles().map(at);
     expect(fitsTheBuildCeiling([...committed, ...stored])).toBe(true);
-    // The Central Park loop's light came to 68 272 bytes a kilometre, and the
-    // ten built-in routes are 317 km: 21.6 MB, in the room that is left.
-    const projected = 68_272 * 317.06;
-    expect(buildBytesOf(committed) + projected).toBeLessThanOrEqual(REALISTIC_BUILD_BYTES);
+    // The Central Park loop's two sets, measured with #4645's planting:
+    // 103 874 bytes a kilometre in leaf and 95 099 bare. The ten built-in
+    // routes are 317 km, the loop 9.8 of them. With both sets for the loop
+    // and ONE for each other route, there is room.
+    const [leaf, bare, all, loop] = [103_874, 95_099, 317.06, 9.771];
+    const left = REALISTIC_BUILD_BYTES - buildBytesOf(committed);
+    const projected = leaf * all + bare * loop;
+    expect(projected).toBeLessThanOrEqual(left);
+    // ⚠️ Both sets for all ten, planted as closely as the park is, would NOT
+    // fit. Whoever lights the next route measures it first (ADR 0118 D-7.4).
+    const both = (leaf + bare) * all;
     console.log(
       `#4641: stored light here ${String(buildBytesOf(stored) - transcoderBytes())} bytes; ` +
-        `${projected.toFixed(0)} projected for the ten built-in routes, in ` +
-        `${String(REALISTIC_BUILD_BYTES - buildBytesOf(committed))} left`,
+        `${projected.toFixed(0)} projected for the ten built-in routes with a second set for ` +
+        `one, ${both.toFixed(0)} with two for each, in ${String(left)} left`,
     );
   });
 

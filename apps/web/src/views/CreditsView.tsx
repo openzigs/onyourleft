@@ -173,6 +173,18 @@ export interface CreditsViewProps {
    */
   readonly presetsNotice?: () => Promise<string>;
   /**
+   * Reads the ODbL notice of what is planted beside the built-in routes
+   * (#4645, #4846), the copy in `public/licences/`. Defaults to
+   * {@link loadCompositionsNotice}; a prop as the three above are.
+   */
+  readonly compositionsNotice?: () => Promise<string>;
+  /**
+   * Reads the ODbL notice of the built-in routes' stored light (#4846, ADR
+   * 0118), the copy in `public/licences/`. Defaults to {@link loadLightNotice};
+   * a prop as the four above are.
+   */
+  readonly lightNotice?: () => Promise<string>;
+  /**
    * Works the build copies in rather than commits — #618. Defaults to
    * `credits.ts` §`COPIED_WORKS`; a prop so a fixture manifest can be rendered
    * with nothing beside it.
@@ -479,6 +491,16 @@ export async function loadPresetsNotice(): Promise<string> {
   return (await import('../../public/licences/presets-ODbL.txt?raw')).default;
 }
 
+/** The notice of what is planted beside them, read into the page — #4846, as {@link loadCircuitsNotice}. */
+export async function loadCompositionsNotice(): Promise<string> {
+  return (await import('../../public/licences/compositions-ODbL.txt?raw')).default;
+}
+
+/** The notice of their stored light, read into the page — #4846, as {@link loadCircuitsNotice}. */
+export async function loadLightNotice(): Promise<string> {
+  return (await import('../../public/licences/light-ODbL.txt?raw')).default;
+}
+
 export function CreditsView({
   manifest,
   notices,
@@ -489,6 +511,8 @@ export function CreditsView({
   circuitsNotice = loadCircuitsNotice,
   levelsNotice = loadLevelsNotice,
   presetsNotice = loadPresetsNotice,
+  compositionsNotice = loadCompositionsNotice,
+  lightNotice = loadLightNotice,
   copied = COPIED_WORKS,
 }: CreditsViewProps): JSX.Element {
   const credits = useMemo(
@@ -688,6 +712,35 @@ export function CreditsView({
             failedLabel="Could not open the notice"
             failed="The preset routes’ licence notice could not be read just now. It is also in this project’s public repository, beside the preset route files."
             marker={{ 'data-presets-notice': '' }}
+          />
+          {/*
+          #4846, ADR 0118: and what is planted beside some of those routes, and
+          the light worked out for them, a fourth and a fifth. ⚠️ The sentence
+          is the owner's, word for word (2026-12-25); another goes back to them.
+        */}
+          <p data-credit="beside-routes">
+            The planting and the stored light beside some built-in routes were made with
+            OpenStreetMap’s map, so those files are made available under the{' '}
+            <a href={ODBL_LICENCE_URL} target="_blank" rel="noreferrer">
+              Open Database License 1.0
+            </a>{' '}
+            too.
+          </p>
+          <ReadInPlace
+            load={compositionsNotice}
+            summary="Read the planting’s licence notice"
+            reading="Reading the notice this app carries."
+            failedLabel="Could not open the notice"
+            failed="The planting’s licence notice could not be read just now. It is also in this project’s public repository, beside the planting files."
+            marker={{ 'data-planting-notice': '' }}
+          />
+          <ReadInPlace
+            load={lightNotice}
+            summary="Read the stored light’s licence notice"
+            reading="Reading the notice this app carries."
+            failedLabel="Could not open the notice"
+            failed="The stored light’s licence notice could not be read just now. It is also in this project’s public repository."
+            marker={{ 'data-light-notice': '' }}
           />
           {/*
           #1975: the map archive also carries a land-cover layer derived from

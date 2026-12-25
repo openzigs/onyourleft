@@ -41,7 +41,12 @@ export const FIRST_HOUSE_MARK = 2;
 /** How many marks a house may have: the rest of a byte. */
 const HOUSE_MARKS = 0x100 - FIRST_HOUSE_MARK;
 
-/** How finely a building's outline and height are read, metres: a change of less is no change of shade. */
+/**
+ * How finely a building's outline and height are read, metres: each to the
+ * NEAREST of these. So a change of less may go unseen, and leave its shade a
+ * step out; and beside a rounding edge a centimetre is another mark, and the
+ * device's light for nothing.
+ */
 const MARK_STEP_METRES = 0.5;
 
 /**

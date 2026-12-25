@@ -1159,8 +1159,20 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
       '../game/presets/data/LICENCE-ODbL.txt',
       'Read the preset routes’ licence notice',
     ],
+    [
+      'planting',
+      'planting',
+      '../game/composed/data/LICENCE-ODbL.txt',
+      'Read the planting’s licence notice',
+    ],
+    [
+      'stored light',
+      'light',
+      '../../public/licences/light-ODbL.txt',
+      'Read the stored light’s licence notice',
+    ],
   ])(
-    'reads the %s notice through the screen’s default loader, which is what ships — #2293 #2362 #3120 #4335',
+    'reads the %s notice through the screen’s default loader, which is what ships — #2293 #2362 #3120 #4335 #4846',
     async (_name, key, file, label) => {
       const committed = readFileSync(join(dirname(fileURLToPath(import.meta.url)), file), 'utf8');
       // No loader prop: the default is what a rider gets, so a swapped default must go red.
@@ -1200,6 +1212,39 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
     // Through the screen's own loader: the notice beside the preset files, byte for byte.
     expect(mapData()?.querySelector('[data-presets-notice]')?.textContent).toBe(committed);
     expect(committed).toContain('apps/web/src/game/presets/data');
+  });
+
+  it('says the planting and the stored light beside the routes are under ODbL 1.0, in the owner’s own words, after the presets — #4846', async () => {
+    mounted = await mount(<CreditsView />);
+    const credit = mapData()?.querySelector('[data-credit="beside-routes"]');
+    // ⚠️ Approved word for word, 2026-12-25: a change here is the owner's to make.
+    expect(credit?.textContent).toBe(
+      'The planting and the stored light beside some built-in routes were made with OpenStreetMap’s map, so those files are made available under the Open Database License 1.0 too.',
+    );
+    const link = credit?.querySelector('a');
+    expect(link?.textContent).toBe('Open Database License 1.0');
+    expect(link?.getAttribute('href')).toBe('https://opendatacommons.org/licenses/odbl/1-0/');
+    const credits = queryAll<HTMLElement>(mapData() ?? document, '[data-credit]').map(
+      (each) => each.dataset['credit'],
+    );
+    expect(credits.indexOf('beside-routes')).toBe(credits.indexOf('presets') + 1);
+  });
+
+  it('says so when the planting’s or the stored light’s notice cannot be read — #4846', async () => {
+    const fails = () => Promise.reject(new Error('chunk failed'));
+    mounted = await mount(<CreditsView compositionsNotice={fails} lightNotice={fails} />);
+    for (const which of ['planting', 'stored light']) {
+      const summary = queryAll<HTMLElement>(mapData() ?? document, 'details > summary').find(
+        (candidate) => candidate.textContent === `Read the ${which}’s licence notice`,
+      );
+      if (summary === undefined) throw new Error(`no ${which} notice disclosure`);
+      await activateWithKeyboard(summary);
+      await settle();
+      expect(mapData()?.textContent).toContain(
+        `The ${which}’s licence notice could not be read just now.`,
+      );
+    }
+    expect(mapData()?.querySelector('[data-planting-notice], [data-light-notice]')).toBeNull();
   });
 
   it('says so when the circuits’ notice cannot be read — #2293', async () => {

@@ -29,6 +29,8 @@ import { parsePresetFile } from './presets/preset-file';
 import { presetCards } from './presets/presets';
 import { northRoute } from './route-fixtures-testing';
 import { storedIndex } from './stored-light-testing';
+import { natureOn, type CalendarDay, type Nature } from './season';
+import { routeHemisphere, routeLatitudeMagnitude } from './world';
 import type { CorridorState, WorldCorridor } from './world-data/corridor';
 import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from './world-preference';
 
@@ -80,7 +82,9 @@ const RENDERER: GameRenderer = {
   }),
 };
 
-type Asks = (routeId: string) => Promise<StoredIndex | undefined>;
+type Asks = (routeId: string, nature: Nature) => Promise<StoredIndex | undefined>;
+
+const SUMMER: CalendarDay = { year: 2026, month: 7, day: 1 };
 
 /** A map with nothing on it, which is a map: the ride plans its world from it. */
 const mapped = (route: RidableRoute): Promise<CorridorState> => {
@@ -102,6 +106,7 @@ async function ride(
   storedShade: Asks,
   realistic = true,
   loadWorldCorridor: NonNullable<GamePort['loadWorldCorridor']> = mapped,
+  today = SUMMER,
 ): Promise<void> {
   writeRealisticWorldChoice(localStorage, realistic);
   const port: GamePort = {
@@ -122,6 +127,7 @@ async function ride(
       renderer={() => Promise.resolve(RENDERER)}
       now={() => nowMs}
       riderMass={kilograms(72)}
+      today={() => today}
     />,
   );
   const container = mounted.container;
@@ -177,7 +183,7 @@ describe('a ride on a built-in route draws with its stored light — #4641', () 
     let come: (index: StoredIndex) => void = () => undefined;
     const asks = vi.fn<Asks>(() => new Promise((resolve) => (come = resolve)));
     await ride(BUILT_IN.route, asks);
-    expect(asks.mock.calls).toEqual([[BUILT_IN.route.id]]);
+    expect(asks.mock.calls).toEqual([[BUILT_IN.route.id, { autumn: 0, winter: 0 }]]);
     // The ride did not wait for it.
     expect(frames.length).toBeGreaterThan(0);
     expect(frames.every((frame) => frame.storedShade === undefined)).toBe(true);
@@ -188,6 +194,17 @@ describe('a ride on a built-in route draws with its stored light — #4641', () 
     expect(frames.length).toBeGreaterThan(0);
     expect(frames.every((frame) => frame.storedShade === INDEX)).toBe(true);
     expect(asks).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the light of its trees as they stand on the day it starts, once — #4846', async () => {
+    const asks = vi.fn<Asks>(() => Promise.resolve(INDEX));
+    const deepest: CalendarDay = { year: 2026, month: 1, day: 20 };
+    await ride(BUILT_IN.route, asks, true, mapped, deepest);
+    await pump(3);
+    const { profile } = BUILT_IN.route;
+    const nature = natureOn(deepest, routeHemisphere(profile), routeLatitudeMagnitude(profile));
+    expect(nature.winter).toBeGreaterThan(0.35);
+    expect(asks.mock.calls).toEqual([[BUILT_IN.route.id, nature]]);
   });
 
   it('rides on where there is none, or asking fails', async () => {
@@ -234,7 +251,7 @@ describe('main.tsx supplies it to the game', () => {
       main.indexOf('function buildGameTrainerPort('),
     );
     expect(gamePort).toMatch(
-      /storedShade: async \(routeId\) =>\s*\(await import\('\.\/game\/light-index'\)\)\.storedIndexFor\(routeId\)/,
+      /storedShade: async \(routeId, nature\) =>\s*\(await import\('\.\/game\/light-index'\)\)\.storedIndexFor\(routeId, nature\)/,
     );
   });
 });

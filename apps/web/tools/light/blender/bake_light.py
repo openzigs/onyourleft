@@ -45,8 +45,13 @@ GROUND = np.fromfile(os.path.join(WORK, "ground.f32"), dtype="<f4").reshape(
 SUN = Vector((SCENE["sun"][0], -SCENE["sun"][2], SCENE["sun"][1])).normalized()
 
 
-def material(name, colour):
-    """A matt surface that lets through a ray that strikes it from behind."""
+def material(name, colour, stops=1):
+    """A matt surface that lets through a ray that strikes it from behind.
+
+    One that `stops` less than all of the light is that share of the surface
+    and the rest of it nothing: a bare crown, whose twigs are finer than this
+    scene is modelled.
+    """
     made = bpy.data.materials.new(name)
     made.use_nodes = True
     tree = made.node_tree
@@ -58,6 +63,12 @@ def material(name, colour):
     behind = tree.nodes.new("ShaderNodeBsdfTransparent")
     geometry = tree.nodes.new("ShaderNodeNewGeometry")
     tree.links.new(geometry.outputs["Backfacing"], mix.inputs["Fac"])
+    if stops < 1:
+        whole = front
+        front = tree.nodes.new("ShaderNodeMixShader")
+        front.inputs["Fac"].default_value = stops
+        tree.links.new(behind.outputs[0], front.inputs[1])
+        tree.links.new(whole.outputs[0], front.inputs[2])
     tree.links.new(front.outputs[0], mix.inputs[1])
     tree.links.new(behind.outputs[0], mix.inputs[2])
     tree.links.new(mix.outputs[0], out.inputs["Surface"])
@@ -257,9 +268,12 @@ sheets = collection("sheets")
 
 albedo = SCENE["albedo"]
 crown = unit_crown()
-crown.materials.clear()
-crown.materials.append(material("leaf", albedo["leaf"]))
-placed("crown", crown, SCENE["crowns"], plants)
+for stops in sorted(set(SCENE["crownsStop"])):
+    skin = crown.copy()
+    skin.materials.clear()
+    skin.materials.append(material("crown", albedo["leaf" if stops == 1 else "twig"], stops))
+    those = [at for at, each in zip(SCENE["crowns"], SCENE["crownsStop"]) if each == stops]
+    placed(f"crown-{stops}", skin, those, plants)
 
 wall = material("wall", albedo["wall"])
 cube = bmesh.new()

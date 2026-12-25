@@ -1,0 +1,31 @@
+The stored light of the built-in routes of On Your Left
+
+Each *.light file in the directory apps/web/public/light/<route>/ is the light
+over a block of land beside one built-in route: how much of the sun and of the
+sky reaches each place, how much light comes back off the walls and the leaves,
+the ground's height, and marks by which a ride can tell whether the same plants
+and buildings still stand there. A route's files are in one or two sets, one
+worked out with the trees in leaf and one with them bare. The index of each set
+is apps/web/src/game/light-data/<route>.leaf.json or <route>.bare.json. They
+are worked out from the route's own files and from buildings, water, woods and
+paths read from OpenStreetMap data, and are offered as a database derived from
+it.
+
+Contains information from OpenStreetMap, which is made available here under the
+Open Database License (ODbL).
+
+These files are made available under the Open Database License 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+
+© OpenStreetMap contributors:
+https://www.openstreetmap.org/copyright
+
+The files are offered whole, free of charge, in this project's public
+repository and inside every build of the app that uses them:
+https://github.com/openzigs/onyourleft/tree/main/apps/web/public/light
+
+The command that makes them again is light:bake, in apps/web/tools/light/ of
+the same repository; apps/web/src/game/light-file.ts documents the format.
+
+The program that makes and reads them is a separate work, under the GNU Affero
+General Public License 3.0 or later. The ODbL governs the data, not the program.

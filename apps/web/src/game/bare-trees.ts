@@ -38,6 +38,7 @@
  */
 
 import { GROWN_LEAF_ATLAS } from './grown-maps';
+import type { LightTrees } from './light-file';
 import { speciesOfShape } from './scenery-plan';
 import type { Nature } from './season';
 
@@ -396,9 +397,20 @@ export function shadeOfBare(bare: number): number {
 }
 
 /**
- * The most leaves that may be down for a built-in route's STORED light to be
- * drawn: a quarter. `light:bake` works it out once, for crowns in leaf
- * (ADR 0118), so in winter it is a summer wood's shade under bare trees; the
- * device's own shade, which thins with them, is drawn instead.
+ * How far from full leaf, or from bare, a route's trees may be for its STORED
+ * light to be drawn: a quarter of the leaves. @see lightTreesOf
  */
 export const STORED_LIGHT_BARE = 0.25;
+
+/**
+ * Which of a built-in route's two sets of stored light its trees are lit by
+ * with `bare` of their leaves down — #4846 — or `undefined` while the leaves
+ * are coming or going. `light:bake` works out one set for crowns in leaf and
+ * one for bare ones, and nothing between: a blend of the two would be light
+ * under trees that never stood. The device's own shade, which thins with the
+ * crowns, is drawn then.
+ */
+export function lightTreesOf(bare: number): LightTrees | undefined {
+  if (bare <= STORED_LIGHT_BARE) return 'leaf';
+  return bare >= 1 - STORED_LIGHT_BARE ? 'bare' : undefined;
+}

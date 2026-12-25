@@ -15,6 +15,7 @@ import {
   crownDrawn,
   LEAF_FALL_GLSL,
   leavesIn,
+  lightTreesOf,
   shadeOfBare,
   TWIG_CARDS,
   twigCard,
@@ -75,6 +76,20 @@ describe('the leaves through the year', () => {
     const nature = natureOn(on(11, 26), 'north', 51.5);
     expect(nature.autumn).toBeLessThan(0.5);
     expect(leavesIn(nature).turned).toBeGreaterThan(nature.autumn + 0.2);
+  });
+
+  it('are lit by the light stored for them up to a quarter from leaf or from bare, and by none between — #4846', () => {
+    for (const [bare, trees] of [
+      [0, 'leaf'],
+      [0.25, 'leaf'],
+      [0.26, undefined],
+      [0.5, undefined],
+      [0.74, undefined],
+      [0.75, 'bare'],
+      [1, 'bare'],
+    ] as const) {
+      expect(lightTreesOf(bare), String(bare)).toBe(trees);
+    }
   });
 
   it('leaves a summer route’s, and one with no season, alone', () => {
