@@ -12,6 +12,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { GlslProgram, type GlslNumbers } from './glsl-program-testing';
+import { declaredTwice } from './glsl-testing';
 import { blobCasters } from './ground-blob';
 import { LIGHT_BLOCK_SQUARES, type StoredSquare } from './light-file';
 import { PLANT_MARK } from './light-witness';
@@ -34,6 +35,7 @@ import {
   FootwayBelt,
   photographicRoadMaterial,
   readsStoredWith,
+  realisticBicycleMeshes,
   StoredWindow,
 } from './three-renderer';
 
@@ -280,6 +282,36 @@ describe('the programs that read it — #4641', () => {
     expect(compiled(material).key).toBe(before);
     expect(compiled(standing()).key).toBe(before);
     window.dispose();
+  });
+
+  it('leaves a rider’s alone, which reads it itself: one that did both would not compile — #4644', () => {
+    const maps = {
+      paintRoughness: texture(),
+      rubberNormal: texture(),
+      metalNormal: texture(),
+      metalRoughness: texture(),
+    } as unknown as Parameters<typeof realisticBicycleMeshes>[0];
+    const vertex = VERTEX.replace(
+      '#include <uv_vertex>',
+      '#include <beginnormal_vertex>\n#include <color_vertex>\n#include <project_vertex>',
+    );
+    const fragment = FRAGMENT.replace(
+      '#include <map_fragment>',
+      '#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <emissivemap_fragment>\n#include <opaque_fragment>',
+    );
+    for (const { material } of Object.values(realisticBicycleMeshes(maps, 1))) {
+      const {
+        vertexShader,
+        fragmentShader,
+        uniforms: handed,
+      } = compiled(material, vertex, fragment);
+      expect(vertexShader).toContain('oylHeld = oylStoredHeld( oylAt );');
+      expect(`${vertexShader}${fragmentShader}`).not.toContain('vOylPlace');
+      expect(declaredTwice(vertexShader)).toEqual([]);
+      for (const name of ['oylStoredAir', 'oylStoredCover', 'oylStoredShare', 'oylShadeSun']) {
+        expect(handed[name], name).toBe(uniforms()[name]);
+      }
+    }
   });
 
   it('leaves a program with no lights of its own alone', () => {

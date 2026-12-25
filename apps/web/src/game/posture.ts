@@ -314,5 +314,75 @@ export function drawnStance(
   return blendStance(tracker.from, to, eased, into);
 }
 
+/**
+ * How much of its own length an arm reaches before it starts to stop:
+ * **0.992** — #4644. Chosen: the hand stays within the 2 mm of the grip that
+ * `realistic-textures.test.ts` holds it to, and the fastest an elbow turned as
+ * a stroke starts went from 1.7° a frame to 0.8°.
+ */
+export const ARM_SOFT_FROM = 0.992;
+
+/**
+ * How far an arm `length` long is drawn reaching when `asked` for a distance:
+ * exactly that up to {@link ARM_SOFT_FROM} of its length, and from there ever
+ * less, never quite straight — #4644. A two-bone arm asked for its whole length
+ * throws its elbow in at a speed with no limit, and a rider whose shoulders
+ * rock past their arms' reach did that once a stroke.
+ */
+export function softReach(asked: number, length: number): number {
+  const from = length * ARM_SOFT_FROM;
+  if (!(asked > from)) return asked;
+  const left = length - from;
+  return length - left * Math.exp((from - asked) / left);
+}
+
+/**
+ * How long a rider takes to start or stop the stroke's motion, in seconds of
+ * the ride: **0.4** — #4644, about half a turn at 80 rpm. Until then the whole
+ * of the trunk's rock, up to 6°, came and went in one frame as a cadence did.
+ */
+export const STROKE_EASE_SECONDS = 0.4;
+
+/** How much of the stroke's motion one rider is drawn with, over time. @see trackStroke */
+export interface StrokeTracker {
+  share: number;
+  /** The ride time last tracked, or `undefined` before the first. */
+  lastSeconds: number | undefined;
+}
+
+/** A tracker to advance, made once. @see trackStroke */
+export function emptyStrokeTracker(): StrokeTracker {
+  return { share: 0, lastSeconds: undefined };
+}
+
+/**
+ * Moves `tracker` toward `pedalling` (`RiderMarker.pedalling`), no faster than
+ * all of it in {@link STROKE_EASE_SECONDS} of the RIDE's clock, and returns what
+ * to draw — #4644. A share that already moves more slowly, as a bend's does, is
+ * followed exactly. The first frame, and the first after the clock goes back,
+ * takes it at once; a held ride holds it.
+ *
+ * ⚠️ How much of the body's motion is DRAWN, and nothing else: the crank angle
+ * is not touched, so with no cadence the cranks do not turn (#349) and the body
+ * settles where it is.
+ */
+export function trackStroke(
+  tracker: StrokeTracker,
+  pedalling: number,
+  rideSeconds: number,
+): number {
+  const wanted = Number.isFinite(pedalling) ? Math.min(1, Math.max(0, pedalling)) : 0;
+  const last = tracker.lastSeconds;
+  const now = Number.isFinite(rideSeconds) ? rideSeconds : (last ?? 0);
+  tracker.lastSeconds = now;
+  if (last === undefined || now < last) {
+    tracker.share = wanted;
+    return wanted;
+  }
+  const step = (now - last) / STROKE_EASE_SECONDS;
+  tracker.share += Math.min(step, Math.max(-step, wanted - tracker.share));
+  return tracker.share;
+}
+
 /** The target stance, written into by {@link drawnStance} and read at once. */
 const TARGET = emptyRiderStance();

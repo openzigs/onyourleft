@@ -335,7 +335,8 @@ export function peakLitInput(light: RealisticShares, ambient: number, peakDirect
  * climb and a descent is the contrast it was. Only the hue moves: from the
  * tint's slate blue to whatever the photograph is.
  *
- * @test-facing the shader's arithmetic written again, so `realistic-look.test.ts` holds {@link TARMAC_GLSL} to it; the product runs the GLSL.
+ * The road's program runs {@link TARMAC_GLSL}, which `realistic-look.test.ts`
+ * holds to this; #4644's light off the road is this one's.
  */
 export function tarmacColour(tinted: LinearColour, mean: LinearColour): LinearColour {
   const share = luminance(tinted) / Math.max(luminance(mean), 0.001);
