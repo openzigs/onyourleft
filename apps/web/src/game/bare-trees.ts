@@ -57,22 +57,17 @@ export interface Leaves {
 export const BARE_FROM_WINTER = 0.35;
 
 /**
- * How much of autumn's turn each unit of winter puts back while the leaves
- * come down: autumn falls by a 55th a day and winter rises by a 70th
- * (`season.ts`), so this holds a leaf at the colour it had when the first of
- * them fell. Without it the last leaves of November turned green again.
- */
-const HELD_TURN = 70 / 55;
-
-/**
  * The leaves on a route's broadleaves in its {@link Nature}: thinning from the
  * day winter's weight leaves nought, down at {@link BARE_FROM_WINTER}, and
- * back the same way in spring, green. Eased at both ends.
+ * back the same way in spring, green. Eased at both ends. Those still up keep
+ * the colour they had when the first of them fell (`season.ts` §`Nature.held`):
+ * without it the last leaves of November turned green again, and in the south,
+ * where some are up until January, those of late December (#4886).
  */
-export function leavesIn({ autumn, winter }: Nature): Leaves {
+export function leavesIn({ autumn, winter, held = 0 }: Nature): Leaves {
   const share = Math.min(1, Math.max(0, winter / BARE_FROM_WINTER));
   const bare = share * share * (3 - 2 * share);
-  return { bare, turned: autumn > 0 ? Math.min(1, autumn + winter * HELD_TURN) : autumn };
+  return { bare, turned: Math.max(autumn, held) };
 }
 
 /** A colour as three linear channels. */
@@ -341,42 +336,74 @@ export function crownDrawn(count: number, bare: number): number {
   return Math.round((count / 3) * (1 - (1 - TWIG_CARDS) * bare)) * 3;
 }
 
+/** More triangles than any crown has, and few enough that a hash times it is still exact. */
+const TRIANGLES_AT_MOST = 2 ** 21;
+
 /**
  * Puts a crown's triangles last in its index, card by card in an order drawn
  * from a hash, so that a shorter run of the index is a thinner crown all over
  * and no branch is stripped. In place. Answers where the crown starts.
+ *
+ * Every broadleaf's is put in order behind the loading screen, a mesh at a
+ * time (#4886, `three-renderer.ts` §`readyWinter`), so it is written for speed.
  */
 export function cardsLast(
   indices: Uint16Array | Uint32Array,
   isLeaf: (vertex: number) => boolean,
 ): number {
-  // The lowest vertex a vertex is joined to by its card's triangles.
-  const card = new Map<number, number>();
+  const count = indices.length / 3;
+  let last = 0;
+  for (let at = 0; at < indices.length; at += 1) last = Math.max(last, indices[at] as number);
+  // The lowest vertex each vertex is joined to by its card's triangles.
+  const card = new Uint32Array(last + 1);
+  for (let vertex = 0; vertex <= last; vertex += 1) card[vertex] = vertex;
   const cardOf = (vertex: number): number => {
     let at = vertex;
-    for (let next = card.get(at); next !== undefined && next !== at; next = card.get(at)) at = next;
+    for (let next = card[at] as number; next !== at; next = card[at] as number) {
+      card[at] = card[next] as number;
+      at = next;
+    }
     return at;
   };
-  const wood: number[] = [];
-  const leaves: number[] = [];
+  const leaves = new Uint32Array(count);
+  const ordered = indices.slice();
+  const put = (from: number, to: number): void => {
+    ordered[to] = indices[from] as number;
+    ordered[to + 1] = indices[from + 1] as number;
+    ordered[to + 2] = indices[from + 2] as number;
+  };
+  let start = 0;
+  let cards = 0;
   for (let first = 0; first < indices.length; first += 3) {
-    const corners = indices.subarray(first, first + 3);
-    const leaf = isLeaf(corners[0] as number);
-    (leaf ? leaves : wood).push(...corners);
-    if (!leaf) continue;
-    const roots = [...corners].map(cardOf);
-    const lowest = Math.min(...roots);
-    for (const root of roots) card.set(root, lowest);
+    if (!isLeaf(indices[first] as number)) {
+      put(first, start);
+      start += 3;
+      continue;
+    }
+    leaves[cards] = first;
+    cards += 1;
+    const a = cardOf(indices[first] as number);
+    const b = cardOf(indices[first + 1] as number);
+    const c = cardOf(indices[first + 2] as number);
+    const lowest = Math.min(a, b, c);
+    card[a] = lowest;
+    card[b] = lowest;
+    card[c] = lowest;
   }
-  const triangles = Array.from({ length: leaves.length / 3 }, (_, at) => {
-    const root = cardOf(leaves[at * 3] as number);
-    return { at, root, place: Math.imul(root + 1, 0x9e3779b1) >>> 0 };
-  }).sort((a, b) => a.place - b.place || a.at - b.at);
-  indices.set(wood);
-  triangles.forEach(({ at }, place) => {
-    indices.set(leaves.slice(at * 3, at * 3 + 3), wood.length + place * 3);
-  });
-  return wood.length;
+  // By its card's hash, and in the order they came where that is one card's: a
+  // number holds both, 32 bits of the one over 21 of the other, and a list of
+  // numbers is sorted without asking a function about any two of them.
+  const places = new Float64Array(cards);
+  for (let at = 0; at < cards; at += 1) {
+    const root = cardOf(indices[leaves[at] as number] as number);
+    places[at] = (Math.imul(root + 1, 0x9e3779b1) >>> 0) * TRIANGLES_AT_MOST + at;
+  }
+  places.sort();
+  for (let at = 0; at < cards; at += 1) {
+    put(leaves[(places[at] as number) % TRIANGLES_AT_MOST] as number, start + at * 3);
+  }
+  indices.set(ordered);
+  return start;
 }
 
 /** The share of a crown's baked occlusion that was its leaves' own, and goes with them. */

@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   degreesLatitude,
@@ -293,8 +293,8 @@ describe('a bush that sheds its leaves turns with the broadleaves — #4669', ()
     return shapes;
   };
 
-  it('teaches the fern and the flowering bush their autumn, after their tint', () => {
-    for (const shape of bushes(['fern_02_b', 'didelta_spinosa_small'])) {
+  it('teaches the fern, the flowering bush and the hawthorn their autumn, after their tint', () => {
+    for (const shape of bushes(['fern_02_b', 'didelta_spinosa_small', 'grown_thorn'])) {
       for (const part of shape.parts) {
         expect(turnsInAutumn(part.material), shape.name).toBe(true);
         const { fragment, uniforms } = compiled(part.material);
@@ -306,12 +306,11 @@ describe('a bush that sheds its leaves turns with the broadleaves — #4669', ()
     }
   });
 
-  it('CONTROL: leaves the evergreens — the upright bush, the scrub, the thorn and the laurel — green', () => {
+  it('CONTROL: leaves the evergreens — the upright bush, the scrub and the laurel — green', () => {
     for (const shape of bushes([
       'othonna_cerarioides_d',
       'shrub_02_a',
       'shrub_02_c',
-      'grown_thorn',
       'grown_laurel',
     ])) {
       for (const part of shape.parts) {
@@ -757,6 +756,19 @@ describe('a broadleaf with its leaves down — #4860', () => {
     expect(asked(fir)).toEqual([1, 1, 1, 1]);
     belt.setBare(0);
     expect(asked(oak)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('asks which meshes shed their leaves once, and not again on a frame — #4886', () => {
+    const { belt } = aWinterWood();
+    // Every list a frame used to build began from an array's own `flat` or `flatMap`.
+    const lists = [vi.spyOn(Array.prototype, 'flat'), vi.spyOn(Array.prototype, 'flatMap')];
+    try {
+      for (const bare of [0, 0, 0.5, 1]) belt.setBare(bare);
+      for (const list of lists) expect(list).not.toHaveBeenCalled();
+    } finally {
+      for (const list of lists) list.mockRestore();
+    }
+    expect(belt.bare).toBe(1);
   });
 
   it('draws the species whose nearest tree is further first, inside its level', () => {
