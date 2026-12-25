@@ -529,7 +529,7 @@ function toTheRoad(
       kept.pop();
     }
     const from = kept[kept.length - 1] as [number, number];
-    const before = kept[kept.length - 2] ?? (points[0] as [number, number]);
+    const before = kept[kept.length - 2] ?? points[0];
     // The way the line runs into the road: its last step, or out of its last point kept.
     const toward = points[kept.length] ?? from;
     const back = toward === from ? before : from;

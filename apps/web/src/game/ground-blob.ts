@@ -130,7 +130,12 @@ export const GROUND_BLOB_TRIANGLES = 2;
  */
 export const GROUND_BLOB_CLIP_FADE: readonly [number, number] = [0.7, 3];
 
-/** How far from its road planes a blob whose shorter half is `half` is whole, in metres. */
+/**
+ * How far from its road planes a blob whose shorter half is `half` is whole, in metres.
+ *
+ * @test-facing the shader's arithmetic written again, for {@link roadClipFade}
+ * and `ground-blob.test.ts`; `three-renderer.ts` §`GROUND_BLOB_VERTEX` is the production copy
+ */
 export function clipFadeMetres(half: number): number {
   return Math.min(GROUND_BLOB_CLIP_FADE[1], GROUND_BLOB_CLIP_FADE[0] * half);
 }

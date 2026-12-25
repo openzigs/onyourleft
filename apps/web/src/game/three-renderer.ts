@@ -24694,7 +24694,7 @@ export class GroundCoverBelt {
     const drawing = new Vector4();
     this.#mesh.onBeforeRender = (renderer, _, camera) => {
       renderer.getCurrentViewport(drawing);
-      this.#focal.value = ((camera.projectionMatrix.elements[5] as number) * drawing.w) / 2;
+      this.#focal.value = (camera.projectionMatrix.elements[5] * drawing.w) / 2;
     };
     this.#mesh.count = 0;
     this.#mesh.visible = false;
