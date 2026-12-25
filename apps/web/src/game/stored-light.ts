@@ -24,6 +24,10 @@
  * one to the other over {@link LIGHT_TURN_SECONDS}: never on one frame, and
  * never to a window the device has not baked yet.
  *
+ * Only PLANTS are compared. A ride begun without its map, which draws none of
+ * the mapped buildings the light was worked out with, is never handed the light
+ * (`GameView.tsx`); buildings that have changed since are not noticed.
+ *
  * ## Which hours and seasons it serves
  *
  * The sun's shade is of the clear day's sun, which stands where it stands in

@@ -11,8 +11,15 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { GlslProgram, type GlslNumbers } from './glsl-program-testing';
 import { LIGHT_BLOCK_SQUARES, type StoredSquare } from './light-file';
-import { LIGHT_WINDOW_SQUARES, storedLightBytes } from './stored-light';
+import { shadeLit, shadeSky } from './shade-window';
+import {
+  LIGHT_NEAR_METRES,
+  LIGHT_WINDOW_SQUARES,
+  lightBounce,
+  storedLightBytes,
+} from './stored-light';
 import { STORED_SUN, storedFile, storedIndex, storedSquare } from './stored-light-testing';
 import {
   FootwayBelt,
@@ -229,5 +236,130 @@ describe('the programs that read it — #4641', () => {
     const unlit = FRAGMENT.replace('#include <lights_fragment_end>\n', '');
     const { vertexShader } = compiled(standing(), VERTEX, unlit);
     expect(vertexShader).not.toContain('oylStoredAt');
+  });
+});
+
+describe('what the ground does with it — #4641', () => {
+  /** The text of `source` from `from` to the brace that closes the first one after it. */
+  const braced = (source: string, from: number): string => {
+    let depth = 0;
+    for (let at = source.indexOf('{', from); at < source.length; at += 1) {
+      if (source[at] === '{') depth += 1;
+      if (source[at] === '}') depth -= 1;
+      if (depth === 0) return source.slice(from, at + 1);
+    }
+    throw new Error('stored-light-drawing: a brace is never closed');
+  };
+
+  const DIRECT = [0.9, 0.8, 0.6] as const;
+  const SKY = [0.2, 0.3, 0.5] as const;
+  /** Everything the shade's block reads: stored light alone, at the rider, over no shade of the device's. */
+  const HANDED = {
+    lightDirectDiffuse: DIRECT,
+    lightIndirectDiffuse: SKY,
+    lightDirectSpecular: [1, 1, 1],
+    lightIndirectSpecular: [1, 1, 1],
+    vOylShadeWorld: [300, 0, 40],
+    oylShadeSun: [0, 0, 0, 0],
+    oylShadeAbove: [0, 0, 0, 0],
+    oylShadeSunU: [1, 0, 0],
+    oylShadeSunV: [0, 0, 1],
+    oylShadeSunFrame: [200, -60, 0.005, 0.005],
+    oylShadeAboveFrame: [200, -60, 0.005, 0.005],
+    oylShadeShare: 1,
+    oylStoredGround: [0, 0, 0, 0],
+    oylStoredShare: [1, 1],
+    oylStoredRider: [300, 40],
+  } satisfies Record<string, GlslNumbers>;
+
+  /**
+   * The ground's own program, as it is handed to the GPU, run from where three
+   * has summed the light: a sampler is the texel it reads.
+   */
+  const ground = (() => {
+    const { fragmentShader } = compiled(new FootwayBelt().mesh.material);
+    const functions = [...fragmentShader.matchAll(/^(?:float|vec3) oyl(?:Shade|Stored)\w+\(/gm)];
+    const lit = fragmentShader.indexOf('#include <lights_fragment_end>');
+    const block = braced(fragmentShader, fragmentShader.indexOf('{', lit));
+    const params = Object.keys(HANDED).map((name) => `float ${name}`);
+    const run = (into: string): string =>
+      `vec3 ${into}(${params.join(', ')}) {\n${block}\nreturn light${into};\n}`;
+    return new GlslProgram(
+      [
+        'vec4 textureLod(vec4 texel, vec2 uv, float level) { return texel; }',
+        ...functions.map(({ index }) => braced(fragmentShader, index)),
+        run('DirectDiffuse'),
+        run('IndirectDiffuse'),
+      ]
+        .join('\n')
+        .replace(/reflectedLight\.(\w)/g, (_, first: string) => `light${first.toUpperCase()}`),
+    );
+  })();
+  const drawn = (
+    which: 'DirectDiffuse' | 'IndirectDiffuse',
+    handed: Partial<Record<keyof typeof HANDED, GlslNumbers>>,
+  ): readonly number[] =>
+    ground.call(which, ...Object.values({ ...HANDED, ...handed })) as readonly number[];
+
+  /** The sky's light under `canopy` and `walls`, and `bounce` of the open ground's light. */
+  const expected = (canopy: number, walls: number, bounce: number): readonly number[] => {
+    const [sky, back] = [shadeSky(canopy, walls), lightBounce(bounce, canopy, walls)];
+    return SKY.map(
+      (each, at) =>
+        each * (sky[at] as number) + ((DIRECT[at] as number) + each) * (back[at] as number),
+    );
+  };
+  const near = (found: readonly number[], wanted: readonly number[]): void => {
+    expect(found).toHaveLength(3);
+    found.forEach((each, at) => expect(each).toBeCloseTo(wanted[at] as number, 9));
+  };
+
+  it('adds the bounce to the light from all round, as a share of the light in the open', () => {
+    near(drawn('IndirectDiffuse', { oylStoredGround: [0, 0, 1, 0.8] }), expected(0, 1, 0.8));
+    // In full shade too: what comes back is off ground the sun does reach.
+    near(drawn('IndirectDiffuse', { oylStoredGround: [1, 1, 0, 0.8] }), expected(1, 0, 0.8));
+    // Its own share of the light, not lost among the rest: every channel is brighter for it.
+    const without = drawn('IndirectDiffuse', { oylStoredGround: [0, 0, 1, 0] });
+    drawn('IndirectDiffuse', { oylStoredGround: [0, 0, 1, 0.8] }).forEach((each, at) =>
+      expect(each).toBeGreaterThan((without[at] as number) + 0.01),
+    );
+  });
+
+  it('takes the sky’s shade from the leaves and the walls it holds', () => {
+    near(drawn('IndirectDiffuse', { oylStoredGround: [0, 0.3, 0.6, 0] }), expected(0.3, 0.6, 0));
+  });
+
+  it('fades all of it out with distance from the rider, to none', () => {
+    const texel = [1, 0.4, 0.8, 0.6] as const;
+    const [from, to] = LIGHT_NEAR_METRES;
+    for (const [far, kept] of [
+      [from, 1],
+      [(from + to) / 2, 0.5],
+      [to, 0],
+      [to + 50, 0],
+    ] as const) {
+      const handed = { oylStoredGround: texel, oylStoredRider: [300 - far, 40] };
+      near(drawn('IndirectDiffuse', handed), expected(0.4 * kept, 0.8 * kept, 0.6 * kept));
+      if (kept === 0) near(drawn('DirectDiffuse', handed), DIRECT);
+      else if (kept === 1)
+        near(
+          drawn('DirectDiffuse', handed),
+          DIRECT.map((each) => each * shadeLit(1, 0, 1)),
+        );
+    }
+  });
+
+  it('draws the device’s shade for the share that is not its own, and the bounce for the share that is', () => {
+    const handed = { oylShadeAbove: [0.8, 0, 0, 0], oylStoredGround: [0, 0.2, 0.4, 0.5] };
+    near(drawn('IndirectDiffuse', { ...handed, oylStoredShare: [0, 0] }), expected(0.8, 0, 0));
+    const back = lightBounce(0.25, 0.2, 0.4);
+    const sky = shadeSky(0.5, 0.2);
+    near(
+      drawn('IndirectDiffuse', { ...handed, oylStoredShare: [0.5, 0] }),
+      SKY.map(
+        (each, at) =>
+          each * (sky[at] as number) + ((DIRECT[at] as number) + each) * (back[at] as number),
+      ),
+    );
   });
 });

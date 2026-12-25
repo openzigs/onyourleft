@@ -4,8 +4,8 @@
 /**
  * #4641 through the real game: a ride on a built-in route asks its port for
  * the route's stored light and hands it to the renderer in every frame after
- * it comes; no other ride asks; a port that fails costs nothing; and
- * `main.tsx` supplies it.
+ * it comes; no other ride asks, one begun without its map among them; a port
+ * that fails costs nothing; and `main.tsx` supplies it.
  *
  * ⚠️ Synthetic fixture presets, never a shipped one (ADR 0112 D-6.4).
  */
@@ -29,6 +29,7 @@ import { parsePresetFile } from './presets/preset-file';
 import { presetCards } from './presets/presets';
 import { northRoute } from './route-fixtures-testing';
 import { storedIndex } from './stored-light-testing';
+import type { CorridorState, WorldCorridor } from './world-data/corridor';
 import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from './world-preference';
 
 const INDEX = storedIndex([0, 0]);
@@ -81,7 +82,27 @@ const RENDERER: GameRenderer = {
 
 type Asks = (routeId: string) => Promise<StoredIndex | undefined>;
 
-async function ride(route: RidableRoute, storedShade: Asks, realistic = true): Promise<void> {
+/** A map with nothing on it, which is a map: the ride plans its world from it. */
+const mapped = (route: RidableRoute): Promise<CorridorState> => {
+  const corridor: WorldCorridor = {
+    routeId: route.id,
+    origin: { latitude: 51.5, longitude: -0.12, elevation: 0 },
+    covered: () => true,
+    coveredBoxes: [],
+    landUse: [],
+    buildings: [],
+    paths: [],
+    streets: [],
+  };
+  return Promise.resolve({ kind: 'ready', corridor });
+};
+
+async function ride(
+  route: RidableRoute,
+  storedShade: Asks,
+  realistic = true,
+  loadWorldCorridor: NonNullable<GamePort['loadWorldCorridor']> = mapped,
+): Promise<void> {
   writeRealisticWorldChoice(localStorage, realistic);
   const port: GamePort = {
     listRoutes: () => Promise.resolve([OWN]),
@@ -93,6 +114,7 @@ async function ride(route: RidableRoute, storedShade: Asks, realistic = true): P
       heartRate: { value: 140, live: true, paired: true },
     }),
     storedShade,
+    loadWorldCorridor,
   };
   mounted = await mount(
     <GameView
@@ -178,6 +200,21 @@ describe('a ride on a built-in route draws with its stored light — #4641', () 
     mounted?.unmount();
     await ride(BUILT_IN.route, asks, false);
     expect(asks).not.toHaveBeenCalled();
+  });
+
+  it('is not asked for by a ride begun without its map, whose buildings do not stand', async () => {
+    const asks = vi.fn<Asks>(() => Promise.resolve(INDEX));
+    await ride(BUILT_IN.route, asks, true, () =>
+      Promise.resolve({ kind: 'unavailable', why: 'offline' }),
+    );
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.every((frame) => frame.mappedBuildings === undefined)).toBe(true);
+    expect(asks).not.toHaveBeenCalled();
+    mounted?.unmount();
+    frames = [];
+    await ride(BUILT_IN.route, asks);
+    expect(frames.every((frame) => frame.mappedBuildings !== undefined)).toBe(true);
+    expect(asks).toHaveBeenCalledTimes(1);
   });
 });
 

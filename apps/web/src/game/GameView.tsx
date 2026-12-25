@@ -4628,17 +4628,9 @@ function GameScreen({
       // `teardown` says it ended exactly when `simulationRef` is set.
       trainerPortRef.current?.gameRideBegan?.();
       movingCarMemoryRef.current = movingCarMemory();
-      // #4641: asked for as the ride begins, and waited for by nothing: until
-      // it comes, or if it never does, the ride draws the device's own light.
+      // #4641: the last ride's stored light is not this one's. Asked for below,
+      // once it is known what world this ride draws.
       storedShadeRef.current = undefined;
-      if (realistic && onPreset) {
-        void port?.storedShade?.(route.id).then(
-          (index) => {
-            if (simulationRef.current === simulation) storedShadeRef.current = index;
-          },
-          () => undefined,
-        );
-      }
       // #2982: the road this ride reads, from its first frame. @see rideRoadRef
       rideRoadRef.current =
         openRoad === undefined ? { profile, origin: 0 } : { ...openRoad.view, follower: openRoad };
@@ -4934,6 +4926,20 @@ function GameScreen({
           : plannedOnScreen?.corridor === given
             ? plannedOnScreen
             : finished(rideScenerySteps(given, route.profile, sceneryChoice));
+      // #4641: asked for as the ride begins, and waited for by nothing: until
+      // it comes, or if it never does, the ride draws the device's own light.
+      // Only with the route's map planned from the start: the light was worked
+      // out with the mapped buildings standing. A ride with no map draws none of
+      // them, and one that takes its map up late (#4408) leaves them out for good
+      // about where the rider was.
+      if (realistic && onPreset && rideSceneryRef.current !== undefined) {
+        void port?.storedShade?.(route.id).then(
+          (index) => {
+            if (simulationRef.current === simulation) storedShadeRef.current = index;
+          },
+          () => undefined,
+        );
+      }
       const running = corridorReadRef.current;
       if (given === undefined && running?.read.routeId === route.id && !running.read.ended) {
         lateReadRef.current = {
