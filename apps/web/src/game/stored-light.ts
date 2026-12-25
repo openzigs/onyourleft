@@ -568,20 +568,30 @@ float oylStoredIndirect( float cover, float lost, float upward ) {
  * Asked in a vertex shader: two reads, both skipped where the share is none.
  * `oylShadeLit` and `oylShadeShare` are `shade-window.ts`' own, so that a
  * thing's shade is as deep, and goes with the weather, as the ground's does.
+ *
+ * `oylStoredHeld` is what the two reads found, for a program that puts the sky
+ * and the ground's light on by itself — a rider's, #4644, `rider-light.ts`:
+ * `x` the sun's shade and `w` how much of the rest is drawn, both with the
+ * share and the distance in them, `y` the sky covered and `z` the light the
+ * ground there has lost.
  */
 export const LIGHT_PLACE_GLSL = `uniform sampler2D oylStoredAir;
 uniform sampler2D oylStoredCover;
 ${LIGHT_NEAR_GLSL}
 ${LIGHT_UP_GLSL}
-vec2 oylStoredAt( vec3 world, float upward ) {
+vec4 oylStoredHeld( vec3 world ) {
 	float near = oylStoredShare.x > 0.0 ? oylStoredNear( distance( world.xz, oylStoredRider ) ) : 0.0;
-	if ( near <= 0.0 ) return vec2( 1.0 );
+	if ( near <= 0.0 ) return vec4( 0.0 );
 	vec2 uv = world.xz * ${glsl(1 / LIGHT_WINDOW_METRES)};
 	vec4 cover = textureLod( oylStoredCover, uv, 0.0 );
 	float up = world.y - cover.x;
 	float shade = oylStoredShadeUp( textureLod( oylStoredAir, uv, 0.0 ), up ) * near * oylStoredShare.y;
-	float indirect = oylStoredIndirect( oylStoredCoverUp( cover.y, cover.z, up ), cover.w, upward );
-	return vec2( oylShadeLit( shade, 0.5, oylShadeShare ), mix( 1.0, indirect, near * oylStoredShare.x ) );
+	return vec4( shade, oylStoredCoverUp( cover.y, cover.z, up ), cover.w, near * oylStoredShare.x );
+}
+vec2 oylStoredAt( vec3 world, float upward ) {
+	vec4 held = oylStoredHeld( world );
+	if ( held.w <= 0.0 ) return vec2( 1.0 );
+	return vec2( oylShadeLit( held.x, 0.5, oylShadeShare ), mix( 1.0, oylStoredIndirect( held.y, held.z, upward ), held.w ) );
 }`;
 
 /**

@@ -13,6 +13,15 @@ import { MAXIMUM_POINTS } from './point-limit';
 import { MAXIMUM_XML_DOCUMENT_BYTES } from './xml/parse';
 
 describe('the most points a file is read with', () => {
+  it('is 1 500 000, which every test of a reader at its limit replaces with a few', () => {
+    expect(MAXIMUM_POINTS).toBe(1_500_000);
+  });
+
+  it('is met inside the longest document, by points with nothing in them', () => {
+    const document = '<gpx><rte></rte></gpx>'.length + '<rtept/>'.length * (MAXIMUM_POINTS + 1);
+    expect(document).toBeLessThan(MAXIMUM_XML_DOCUMENT_BYTES);
+  });
+
   it('is more than the longest document holds of a ride’s points, written briefly', () => {
     const point =
       '<trkpt lat="1.23456" lon="12.34567"><ele>10</ele><time>2026-01-01T00:00:00Z</time></trkpt>';

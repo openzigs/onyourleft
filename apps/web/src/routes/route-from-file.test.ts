@@ -23,7 +23,6 @@ import {
   decodeFitRoute,
   decodeTcxRoute,
   FitContainerWriter,
-  MAXIMUM_POINTS,
   numericValue,
 } from '@onyourleft/fit';
 import { routeId, type RouteRecord } from '@onyourleft/store';
@@ -43,12 +42,7 @@ import {
 import { bytesSource } from '../transfer/testing';
 
 import { LOOP_FIELD, routeFromImportForm } from './import-form';
-import {
-  notARouteFileText,
-  routeFileTooLargeText,
-  routeFromFileBytes,
-  type SaveOutcome,
-} from './save';
+import { notARouteFileText, routeFromFileBytes, type SaveOutcome } from './save';
 
 const FIXTURES = fileURLToPath(
   new URL('../../../../packages/fit/src/route/fixtures/', import.meta.url),
@@ -223,20 +217,6 @@ describe('the Routes screen’s form takes TCX and FIT', () => {
       message: 'broken.tcx isn’t a route this app can read.',
       detail: 'broken.tcx is not a TCX file this app can read: it is not UTF-8 text.',
     });
-  });
-
-  it('refuses a route with more points than the codec takes as too large', () => {
-    const many = `<gpx><rte>${'<rtept/>'.repeat(MAXIMUM_POINTS + 1)}</rte></gpx>`;
-    const outcome = routeFromFileBytes(new TextEncoder().encode(many), {
-      id: NEW_ROUTE,
-      owner: ATHLETE_A,
-      fileName: 'many.gpx',
-      now: NOW,
-    });
-    const refusal = outcome.status === 'refused' ? outcome.refusal : undefined;
-    expect(refusal?.code).toBe('unreadable-file');
-    expect(refusal?.message).toBe(routeFileTooLargeText('many.gpx'));
-    expect(refusal?.detail).toContain(String(MAXIMUM_POINTS));
   });
 
   const COORDINATES = {
