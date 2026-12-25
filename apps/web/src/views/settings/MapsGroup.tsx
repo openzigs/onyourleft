@@ -11,10 +11,20 @@ import { KeptVisible } from '../../design/KeptVisible';
 import { StatusMessage } from '../../design/StatusMessage';
 import { deviceStorage, type PreferenceStorage } from '../../game/hud/announce-preference';
 import { PUBLISHED_BASEMAP_URL, type BasemapConfig } from '../../map/basemap';
+import type { RoutingGraphConfig } from '../../routing/browser-graph';
 import type { TerrainConfig } from '../../terrain/config';
 import { readMapTilesChoice, writeMapTilesChoice } from '../../map/tiles-preference';
 import { ANNOUNCEMENTS_NOT_KEPT, ANNOUNCEMENTS_SAVED, type PanelMessage } from './shared';
 import type { SettingsViewProps } from '../SettingsView';
+
+/**
+ * What Cloudflare's record does say about where: a routing graph is one file
+ * per square, so a file's name says which square a drawn route reached (#2734,
+ * #4843). The owner's words of 2026-12-24, and the privacy policy's too:
+ * `privacy/no-network.test.ts` holds the policy to this text.
+ */
+export const ROUTING_SQUARES_KEPT =
+  'One exception: when you draw a route that follows roads and no instance of yours works it out, the record also shows which large squares of the map the route crosses, each about 28 by 22 km in the United States.';
 
 /**
  * Whether a ride's map draws tiles under the line — the owner's decision of
@@ -39,10 +49,12 @@ function MapTilesPanel({
   storage,
   basemap,
   terrain,
+  routingGraph,
 }: {
   readonly storage: PreferenceStorage | undefined;
   readonly basemap: BasemapConfig | undefined;
   readonly terrain: TerrainConfig | undefined;
+  readonly routingGraph: RoutingGraphConfig | undefined;
 }): JSX.Element {
   const [drawn, setDrawn] = useState(() => readMapTilesChoice(storage));
   const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
@@ -54,6 +66,11 @@ function MapTilesPanel({
   // somebody else's server, and this app can say nothing either way about its
   // logs — so for that host there is no retention sentence at all.
   const ours = host !== undefined && host === new URL(PUBLISHED_BASEMAP_URL).host;
+  // The squares are in that record only when the routing graph is on that host
+  // too: a build with none asks for none, and one with its own graph asks
+  // somebody else for them.
+  const squaresKept =
+    ours && routingGraph !== undefined && new URL(routingGraph.manifestUrl).host === host;
   return (
     <section
       className="oyl-panel oyl-announce oyl-map-tiles"
@@ -104,7 +121,7 @@ function MapTilesPanel({
               )}
               {ours ? (
                 <li>
-                  {`Cloudflare, which runs ${host} for us, keeps a record of each map request — your IP address, the time, and your device or browser type, not which part of the map — that our Cloudflare account can see for up to 7 days. We don’t use it or share it.`}
+                  {`Cloudflare, which runs ${host} for us, keeps a record of each map request — your IP address, the time, and your device or browser type, not which part of the map — that our Cloudflare account can see for up to 7 days.${squaresKept ? ` ${ROUTING_SQUARES_KEPT}` : ''} We don’t use it or share it.`}
                 </li>
               ) : null}
             </ul>
@@ -144,15 +161,24 @@ function MapTilesPanel({
 }
 
 /** What the Maps group is handed. */
-export type MapsGroupProps = Pick<SettingsViewProps, 'announcements' | 'basemap' | 'terrain'>;
+export type MapsGroupProps = Pick<
+  SettingsViewProps,
+  'announcements' | 'basemap' | 'terrain' | 'routingGraph'
+>;
 
 /** Settings → Maps: the map-tile switch, and what it sends. */
-export function MapsGroup({ announcements, basemap, terrain }: MapsGroupProps): JSX.Element {
+export function MapsGroup({
+  announcements,
+  basemap,
+  terrain,
+  routingGraph,
+}: MapsGroupProps): JSX.Element {
   return (
     <MapTilesPanel
       storage={announcements === undefined ? deviceStorage() : announcements}
       basemap={basemap}
       terrain={terrain}
+      routingGraph={routingGraph}
     />
   );
 }
