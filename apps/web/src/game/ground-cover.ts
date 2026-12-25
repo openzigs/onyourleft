@@ -243,9 +243,9 @@ export const COVER_TILE_METRES: Readonly<Record<CoverTile, readonly [number, num
   fringe: [0.9, 0.18],
   weeds: [0.6, 0.2],
   clover: [0.6, 0.2],
-  'flowers-white': [2.1, 0.46],
-  'flowers-yellow': [2.1, 0.46],
-  'flowers-violet': [2.1, 0.46],
+  'flowers-white': [1.8, 0.42],
+  'flowers-yellow': [1.8, 0.42],
+  'flowers-violet': [1.8, 0.42],
   leaves: [0.7, 0.7],
   stalks: [0.8, 0.36],
   stones: [0.5, 0.5],
@@ -422,16 +422,16 @@ export const COVER_SWARD_FAR_SHORTER = 0.3;
 /**
  * The wild flowers: they stand in a few patches of the open verge, where
  * {@link coverBloom} is over **0.76** and no further than **7** metres from
- * the road's edge; the sward they stand in is no taller than **0.36** m and
- * their own card is **0.46** m, **0.12** m BEFORE it. Their tiles are heads
+ * the road's edge; the sward they stand in is no taller than **0.34** m and
+ * their own card is **0.42** m, **0.12** m BEFORE it. Their tiles are heads
  * and nothing else, at every height, so the grass behind is their stems and
  * a patch is as many heads as were photographed (#4865: it stood behind, and
  * all the rider saw of it was the few tallest).
  */
 export const COVER_BLOOM_FROM = 0.76;
 export const COVER_BLOOM_BAND_METRES = 7;
-export const COVER_BLOOM_SWARD_METRES = 0.36;
-export const COVER_BLOOM_HEIGHT_METRES = 0.46;
+export const COVER_BLOOM_SWARD_METRES = 0.34;
+export const COVER_BLOOM_HEIGHT_METRES = 0.42;
 export const COVER_BLOOM_BEFORE_METRES = 0.12;
 
 /** How far off flowers go, as a share of their grass's reach: **0.8**, so none is left with its grass gone. */

@@ -2001,7 +2001,7 @@ describe('the atlas the cards wear — #4642', () => {
       const cells = at < COVER_WIDE_TILES ? 2 : 1;
       const flowers = tile.startsWith('flowers');
       expect(wide, tile).toBeGreaterThanOrEqual(0.5);
-      expect(wide, tile).toBeLessThanOrEqual(cells === 2 ? 3.2 : flowers ? 2.1 : 1.2);
+      expect(wide, tile).toBeLessThanOrEqual(cells === 2 ? 3.2 : flowers ? 1.8 : 1.2);
       expect(tall, tile).toBeLessThanOrEqual(
         LYING_TILES.has(tile) ? wide : flowers ? COVER_BLOOM_HEIGHT_METRES : 0.4,
       );

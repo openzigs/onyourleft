@@ -131,13 +131,13 @@ SWARD_DEPTH = 0.3
 SWARD_DOWN = math.radians(20)
 # How much of its height a sward's plant has at the very end of its tile, and
 # the share of the tile, from either end, over which it comes to all of it.
-TAPER = (0.4, 0.24)
+TAPER = (0.45, 0.2)
 # The wild flowers: how far below the level their camera looks, how far before
 # or behind the middle a head is, and the share of the frame's height the
 # lowest of them stands at.
 HEADS_DOWN = math.radians(40)
 HEADS_DEPTH = 0.05
-HEADS_FROM = 0.28
+HEADS_FROM = 0.2
 # How far up a stalk the snow it stands in clings, in metres: white at its
 # foot, and its own colour from here.
 FROST = 0.09
@@ -172,15 +172,15 @@ SMALL = ["small_a_LOD0", "small_b_LOD0", "mid_b_LOD0", "mid_c_LOD0"]
 TINY = ["tiny_a_LOD0", "tiny_b_LOD0", "tiny_c_LOD0", "tiny_d_LOD0", "tiny_e_LOD0", "tiny_f_LOD0"]
 TALL = ["tall_a_LOD0", "tall_b_LOD0", "tall_c_LOD0"]
 LAYOUT = {
-    "sward": ("sward", True, False, [(G1, SMALL, 96, (1.2, 2.0)), (G1, TINY, 170, (1.3, 2.4)), (G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0"], 40, (0.9, 1.25)), (G1, TALL, 8, (0.6, 0.8))]),
-    "sward-seeding": ("sward", True, False, [(G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0", "small_a_LOD0"], 84, (1.0, 1.4)), (G1, TALL, 34, (0.6, 0.9)), (G2, ["a", "b", "c", "d", "e"], 24, (0.55, 0.85)), (G1, TINY, 120, (1.3, 2.4))]),
-    "sward-dry": ("sward", True, True, [(G1, SMALL, 80, (1.2, 2.0)), (G1, TALL, 26, (0.6, 0.9)), (G1, ["mid_a_LOD0", "mid_b_LOD0"], 40, (0.95, 1.3)), (G1, TINY, 130, (1.3, 2.4))]),
+    "sward": ("sward", True, False, [(G1, SMALL, 132, (1.2, 2.0)), (G1, TINY, 240, (1.3, 2.4)), (G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0"], 54, (0.9, 1.25)), (G1, TALL, 8, (0.6, 0.8))]),
+    "sward-seeding": ("sward", True, False, [(G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0", "small_a_LOD0"], 118, (1.0, 1.4)), (G1, TALL, 40, (0.6, 0.9)), (G2, ["a", "b", "c", "d", "e"], 30, (0.55, 0.85)), (G1, TINY, 190, (1.3, 2.4))]),
+    "sward-dry": ("sward", True, True, [(G1, SMALL, 116, (1.2, 2.0)), (G1, TALL, 32, (0.6, 0.9)), (G1, ["mid_a_LOD0", "mid_b_LOD0"], 56, (0.95, 1.3)), (G1, TINY, 200, (1.3, 2.4))]),
     "fringe": ("side", True, False, [(G1, TINY, 170, (1.0, 1.7)), (G1, SMALL, 44, (0.5, 0.75)), (GB, ["seedling_a", "seedling_b", "seedling_c", "seedling_d"], 14, (0.7, 1.0))]),
     "weeds": ("side", False, False, [("dandelion_01", ["c_LOD0", "d_LOD0", "e_LOD0"], 4, (0.8, 1.0))]),
     "clover": ("side", False, False, [("celandine_01", ["a_LOD0", "b_LOD0", "e_LOD0"], 4, (0.6, 0.85))]),
-    "flowers-white": ("heads", False, False, [("flower_heliophila", ["small"], 21, (1.4, 1.9))]),
-    "flowers-yellow": ("heads", False, False, [("dandelion_01", ["a_LOD0", "b_LOD0"], 36, (1.1, 1.6)), ("celandine_01", ["c_LOD0", "d_LOD0"], 18, (1.3, 1.8))]),
-    "flowers-violet": ("heads", False, False, [("periwinkle_plant", ["04_LOD0", "05_LOD0", "06_LOD0"], 40, (1.3, 1.9))]),
+    "flowers-white": ("heads", False, False, [("flower_heliophila", ["small"], 18, (1.4, 1.9))]),
+    "flowers-yellow": ("heads", False, False, [("dandelion_01", ["a_LOD0", "b_LOD0"], 31, (1.1, 1.6)), ("celandine_01", ["c_LOD0", "d_LOD0"], 15, (1.3, 1.8))]),
+    "flowers-violet": ("heads", False, False, [("periwinkle_plant", ["04_LOD0", "05_LOD0", "06_LOD0"], 34, (1.3, 1.9))]),
     "leaves": ("top", False, False, [(LEAVES, [], 18, (0.55, 0.85))]),
     "stalks": ("frosted", False, True, [(G1, TALL, 10, (0.65, 1.0)), (G1, ["mid_a_LOD0", "small_a_LOD0"], 4, (0.6, 0.9)), (G1, TINY, 10, (0.8, 1.6))]),
     "stones": ("top", False, False, [(ROCKS, ["rock07", "rock08", "rock09", "rock12", "rock13"], 7, (0.022, 0.05))]),
