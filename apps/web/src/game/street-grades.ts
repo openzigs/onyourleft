@@ -39,7 +39,8 @@
  * - an end of the street on the bridge's own line, or one near it that no
  *   other line carries straight on from ({@link carriedOn}): so a street that
  *   stops at the bridge on both sides is a crossroads. A mapped pedestrian
- *   crossing carries nothing on (#4841): it lies on the road, not under it;
+ *   crossing of the ridden road carries nothing on (#4841): it lies on the
+ *   road, not under it. One beside the road does;
  * - a mapped traffic signal on both lines ({@link signalOnBoth}): it is the
  *   junction's own node, which the tiles keep as a point.
  *
@@ -155,11 +156,11 @@ export const SPAN_MAX_SEGMENTS = 20_000;
 export const SPAN_MAX_CELLS = 100_000;
 
 /**
- * How many cells {@link fileNear} looks in for one segment before it charges
- * for those that file nothing too: **128**, more than a straight line across
- * a whole z15 tile passes through.
+ * The most cells {@link fileNear} looks in, wanted or not: **4 000 000**, for
+ * all its segments together. A hostile tile holds 400 000 segments that each
+ * cross the whole of it, and a corridor holds hundreds of tiles.
  */
-const SPAN_FREE_CELLS = 128;
+const SPAN_MAX_LOOKED = 4_000_000;
 
 /** The side of the grid cells the graded segments are filed under, in metres. */
 const SPAN_CELL_METRES = 32;
@@ -185,6 +186,8 @@ interface GradedStreets {
 interface WaysNear {
   readonly lines: readonly ArrayLike<number>[];
   readonly cells: ReadonlyMap<string, readonly number[]>;
+  /** Those of `lines` mapped as a pedestrian crossing. @see crossesTheRoad */
+  readonly crossings: ReadonlySet<ArrayLike<number>>;
   /** How many more segments may be read. @see CARRIED_ON_MOST_WORK */
   work: number;
 }
@@ -244,11 +247,11 @@ export function gradedStreets(corridor: WorldCorridor): GradedStreets | undefine
  * passes within {@link SPAN_TOLERANCE_METRES} of, {@link SPAN_MAX_CELLS} times
  * at most.
  *
- * ⚠️ Only what is filed is charged — #4841. Every cell looked in was, wanted
- * or not, so a city's streets between two bridges, near neither, spent it all
- * before the street at the bridge was reached. A segment longer than any real
- * map's pays for the rest of its way as well ({@link SPAN_FREE_CELLS}), so a
- * hostile one is not walked across the world for nothing.
+ * ⚠️ That budget is charged only for what is filed — #4841. Every cell looked
+ * in was, wanted or not, so a city's streets between two bridges, near neither,
+ * spent it all before the street at the bridge was reached. Those looked in
+ * have a larger one of their own, {@link SPAN_MAX_LOOKED}, so a hostile map's
+ * lines are not walked without end for filing nothing.
  */
 function fileNear(
   lines: readonly ArrayLike<number>[],
@@ -275,26 +278,25 @@ function fileNear(
   }
   const reach = SPAN_TOLERANCE_METRES;
   let work = SPAN_MAX_CELLS;
-  for (let index = 0; index < lines.length && work > 0; index += 1) {
+  let looks = SPAN_MAX_LOOKED;
+  for (let index = 0; index < lines.length && work > 0 && looks > 0; index += 1) {
     const line = lines[index] as ArrayLike<number>;
-    for (let at = 0; at + 3 < line.length && work > 0; at += 2) {
+    for (let at = 0; at + 3 < line.length && work > 0 && looks > 0; at += 2) {
       const ax = line[at] as number;
       const az = line[at + 1] as number;
       const bx = line[at + 2] as number;
       const bz = line[at + 3] as number;
       if (![ax, az, bx, bz].every(Number.isFinite)) continue;
       const toColumn = Math.min(lastColumn, cellOf(Math.max(ax, bx) + reach));
-      let looked = 0;
       /** The segment's `z` where it is at `x`, or at its nearer end. */
       const zAt = (x: number): number =>
         az + (bz - az) * Math.min(1, Math.max(0, (x - ax) / (bx - ax)));
       for (
         let column = Math.max(firstColumn, cellOf(Math.min(ax, bx) - reach));
-        column <= toColumn && work > 0;
+        column <= toColumn && work > 0 && looks > 0;
         column += 1
       ) {
-        looked += 1;
-        if (looked > SPAN_FREE_CELLS) work -= 1;
+        looks -= 1;
         const rows = rowsOf.get(column);
         if (rows === undefined) continue;
         // The rows it passes in this column, and not its whole box's.
@@ -303,13 +305,13 @@ function fileNear(
         const toRow = Math.min(lastRow, cellOf(Math.max(one, other) + reach));
         for (
           let row = Math.max(firstRow, cellOf(Math.min(one, other) - reach));
-          row <= toRow && work > 0;
+          row <= toRow && work > 0 && looks > 0;
           row += 1
         ) {
-          looked += 1;
-          const wanted = rows.has(row);
-          if (wanted || looked > SPAN_FREE_CELLS) work -= 1;
-          if (wanted) file(`${String(column)},${String(row)}`, index, at);
+          looks -= 1;
+          if (!rows.has(row)) continue;
+          work -= 1;
+          file(`${String(column)},${String(row)}`, index, at);
         }
       }
     }
@@ -340,11 +342,7 @@ function groundNear(
   return ground;
 }
 
-/**
- * Every way in the cells `streets` files a graded one in, and the cells round
- * them — #4832. Not a mapped pedestrian crossing (#4841): it lies on the road
- * it crosses, so two halves of a street with one between them are a crossroads.
- */
+/** Every way in the cells `streets` files a graded one in, and the cells round them — #4832. */
 function waysNear(corridor: WorldCorridor, streets: GradedStreets): WaysNear {
   if (streets.ways !== undefined) return streets.ways;
   const kept = new Set<string>();
@@ -354,13 +352,15 @@ function waysNear(corridor: WorldCorridor, streets: GradedStreets): WaysNear {
       for (const on of [-1, 0, 1]) kept.add(`${String(column + across)},${String(row + on)}`);
     }
   }
-  const paths = corridor.paths.filter(({ kindDetail }) => kindDetail !== 'crossing');
-  const lines = [...corridor.streets, ...paths].map(({ line }) => line);
+  const lines = [...corridor.streets, ...corridor.paths].map(({ line }) => line);
+  const crossings = new Set(
+    corridor.paths.filter(({ kindDetail }) => kindDetail === 'crossing').map(({ line }) => line),
+  );
   const cells = new Map<string, number[]>();
   fileNear(lines, kept, (key, index, at) => {
     addTo(cells, key, index, at);
   });
-  streets.ways = { lines, cells, work: CARRIED_ON_MOST_WORK };
+  streets.ways = { lines, cells, crossings, work: CARRIED_ON_MOST_WORK };
   return streets.ways;
 }
 
@@ -601,15 +601,64 @@ interface WayEnd {
 }
 
 /**
+ * Whether the pedestrian crossing `line` crosses the drawn road, from one side
+ * of a stretch of it to the other — #4841. Then it lies on the road, and two
+ * halves of a street with it between them are a crossroads. One that only comes
+ * near is another road's, and a footway under the bridge goes on over it.
+ *
+ * As `footway-surfaces.ts` §`zebraAlongs` reads the zebras it draws, which this
+ * file cannot import: that one reads `cross-streets.ts`, which reads this. Over
+ * {@link CARRIED_ON_MOST_POINTS} at most; one longer is no crossing.
+ */
+function crossesTheRoad(
+  ways: WaysNear,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  line: ArrayLike<number>,
+  reach: number,
+): boolean {
+  let left = CARRIED_ON_MOST_POINTS;
+  let before: ReturnType<typeof nearestOnDrawnRoad>;
+  for (let at = 0; at + 3 < line.length; at += 2) {
+    const ax = line[at] as number;
+    const az = line[at + 1] as number;
+    const dx = (line[at + 2] as number) - ax;
+    const dz = (line[at + 3] as number) - az;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / CARRIED_ON_STEP_METRES));
+    if (!(steps <= left)) return false;
+    for (let step = at === 0 ? 0 : 1; step <= steps; step += 1) {
+      left -= 1;
+      ways.work -= 1;
+      const x = ax + (dx * step) / steps;
+      const z = az + (dz * step) / steps;
+      const near = nearestOnDrawnRoad(profile, origin, x, z, reach);
+      if (
+        near !== undefined &&
+        before !== undefined &&
+        Math.sign(near.lateral) !== Math.sign(before.lateral) &&
+        // Not from one pass of the road to another beside it.
+        Math.abs(near.along - before.along) < reach
+      ) {
+        return true;
+      }
+      before = near;
+    }
+  }
+  return false;
+}
+
+/**
  * The line that carries a way straight on from its `end` — #4832 — and the
  * segment and direction along it to go on by: the straightest of those that
  * run within {@link CARRIED_ON_METRES} of the end and on past it by more than
- * that, whatever their grade. Never one of `used`.
+ * that, whatever their grade. Never one of `used`, nor a pedestrian crossing of
+ * the ridden road itself, by `crosses`.
  */
 function straightOn(
   ways: WaysNear,
   end: WayEnd,
   used: readonly ArrayLike<number>[],
+  crosses: (line: ArrayLike<number>) => boolean,
 ): { readonly line: ArrayLike<number>; readonly at: number; readonly by: 1 | -1 } | undefined {
   let best: { line: ArrayLike<number>; at: number; by: 1 | -1 } | undefined;
   let straightest = CARRIED_ON_COSINE;
@@ -637,6 +686,7 @@ function straightOn(
       ((line[last] as number) - end.x) * end.headingX +
       ((line[last + 1] as number) - end.z) * end.headingZ;
     if (!(on > CARRIED_ON_METRES)) continue;
+    if (ways.crossings.has(line) && crosses(line)) continue;
     straightest = Math.abs(straight);
     best = { line, at, by };
   }
@@ -666,6 +716,9 @@ function carriedOn(
 ): boolean {
   let from = end;
   let left = CARRIED_ON_MOST_POINTS;
+  const ways = waysNear(corridor, streets);
+  const crosses = (line: ArrayLike<number>): boolean =>
+    crossesTheRoad(ways, profile, origin, line, reach);
   // Every line followed takes a point at least from `left`.
   for (;;) {
     const { x, z } = from;
@@ -673,7 +726,7 @@ function carriedOn(
     if (beside === undefined) return false;
     const bridges = bridgesNear(streets, x, z, reach, placeAt(profile, origin, beside.along));
     if (isOnAny(x, z, bridges, END_ON_BRIDGE_METRES)) return false;
-    const next = straightOn(waysNear(corridor, streets), from, lines);
+    const next = straightOn(ways, from, lines, crosses);
     if (next === undefined) return false;
     const { line, by } = next;
     lines.push(line);

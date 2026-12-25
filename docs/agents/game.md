@@ -2432,7 +2432,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         is taken for a T, and a traffic signal on both lines
                         is a junction. Since #4841 that line may be on a
                         bridge of its own, and is never a mapped pedestrian
-                        crossing. ⚠️ Its header lists what the map cannot
+                        crossing of the ridden road itself. ⚠️ Its header lists what the map cannot
                         tell apart, and why `cross-streets.ts`
                         §`routeBridges` reads other distances: read it before
                         changing either
