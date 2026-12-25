@@ -78,7 +78,11 @@ export function clearanceOf(
 }
 
 /** The height of every triangle drawn over a point in plan, edges included. */
-function sheetsOver({ vertices, indices }: TerrainMesh, x: number, z: number): readonly number[] {
+export function sheetsOver(
+  { vertices, indices }: TerrainMesh,
+  x: number,
+  z: number,
+): readonly number[] {
   const found: number[] = [];
   for (let at = 0; at + 2 < indices.length; at += 3) {
     const [a, b, c] = [0, 1, 2].map((corner) => {
@@ -99,9 +103,9 @@ function sheetsOver({ vertices, indices }: TerrainMesh, x: number, z: number): r
  * The ground `piece` stands on, as #4882 says it, for {@link runOver} and
  * {@link clearanceOf} to ask: the highest drawn at each point, but for a sheet
  * of another leg's more than a metre over its middle, or further over an end
- * than it follows ground, under which its own is looked for; and none behind
- * the line the frame's ground starts on. `piece.y` is the height it was
- * planned at, or stands at.
+ * than it follows ground, under which its own is looked for, or failing one the
+ * lowest over it; and none behind the line the frame's ground starts on.
+ * `piece.y` is the height it was planned at, or stands at.
  */
 export function groundOf(
   { corridor, mesh }: { readonly corridor: RoadCorridor; readonly mesh: TerrainMesh },
@@ -112,10 +116,11 @@ export function groundOf(
   const by = (x: number, z: number, height: number, above: number): number => {
     const top = highest(x, z);
     if (!(top - height > above)) return top;
-    const own = sheetsOver(mesh, x, z).filter(
-      (each) => each - height <= above && height - each <= reach,
-    );
-    return own.length === 0 ? top : Math.max(...own);
+    const sheets = sheetsOver(mesh, x, z);
+    const own = sheets.filter((each) => each - height <= above && height - each <= reach);
+    if (own.length > 0) return Math.max(...own);
+    // With none by that height, the lowest of those over it.
+    return Math.min(top, ...sheets.filter((each) => each - height > above));
   };
   const middle = by(piece.x, piece.z, piece.y, 1);
   const [first] = corridor.centre;

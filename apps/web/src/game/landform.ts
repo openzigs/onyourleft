@@ -2831,7 +2831,8 @@ const OWN_GROUND_METRES = 1;
 /**
  * The ground a long piece's point is on — #4882: `top`, the highest over it;
  * or, where `top` is more than `above` over `near`, the height it is looked
- * for by, the highest that is not, if that is within `below` under `near`.
+ * for by, the highest that is not, if that is within `below` under `near`; or,
+ * with none there, the lowest that is over it.
  *
  * ⚠️ **On a tight bend a sheet of another leg's ground comes over the ground
  * beside the road, metres above it, for two frames in ten**: the coarse rows
@@ -2844,8 +2845,26 @@ const OWN_GROUND_METRES = 1;
  * of riding before. An end is looked for by the ground under the middle.
  *
  * Its own may be further under its planned height than over it: where two legs
- * meet each is drawn towards the other and sunk past it (@see seamReach). With
- * none by that height `top` stands, as it did.
+ * meet each is drawn towards the other and sunk past it (@see seamReach). But
+ * no further than `below`: ground deeper than that is another leg's, 30 m down
+ * and more on some roads, and the piece is not dropped on to it.
+ *
+ * ⚠️ **With none by that height the LOWEST over it stands, not `top`**: that is
+ * its own, risen past the limit. Beside a bend another leg reaches, a piece's
+ * own ground moves with the coarse rows. Under the fence at x −16.8, z 248 of
+ * `windingRoute(1_500, 80, 200)` it goes from 0.3 m to 2 m over the planned
+ * height and back every 10 m of riding, and `top`, 5 m over that height, threw
+ * the fence up by 4 m each time.
+ *
+ * ⚠️ **What that still costs**: a piece goes up and down with its own ground
+ * where on `top` it stood still, on the wrong leg. Over the whole road, moves
+ * of more than a metre between two frames: that fence 23, of 2.1 m at most, 11
+ * of them in the camera's frame; the hedge at x −14.3, z 210 of
+ * `windingRoute(1_500, 70, 160)` 37, of 4.4 m at most, 4 in the frame; and the
+ * fence at x 1.3, z 64 of the first road 81, of 1.1 m, none in it. On `top`
+ * they made 0, 1 and 0. Held in it, a metre over the planned height, the first
+ * made none and the hedge 18, but on a 40 m hairpin a hedge was then 2.1 m deep
+ * in the ground, and by a 143° corner a fence stood 1.7 m off it.
  */
 function ownGround(
   mesh: TerrainMesh,
@@ -2862,7 +2881,15 @@ function ownGround(
 ): number {
   if (!(top - near > above)) return top;
   const own = groundTop(mesh, across, fanned, bounds, limits, x, z, false, near + above);
-  return near - own <= below ? own : top;
+  if (near - own <= below) return own;
+  // Down through the sheets over that height, to the lowest of them.
+  let sheet = top;
+  for (;;) {
+    const under = sheet - END_SHEET_METRES;
+    const next = groundTop(mesh, across, fanned, bounds, limits, x, z, false, under);
+    if (!(next - near > above)) return sheet;
+    sheet = next;
+  }
 }
 
 /**

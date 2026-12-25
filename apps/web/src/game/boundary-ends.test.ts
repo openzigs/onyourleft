@@ -32,6 +32,7 @@ import {
   runEnd,
   runHalf,
   runOver,
+  sheetsOver,
   type RunOnGround,
 } from './boundary-runs-testing';
 import { groundHeightReader, standingOnGround, type TerrainMesh } from './landform';
@@ -638,6 +639,61 @@ describe('where the ground under a piece is not one slope — #4774', () => {
     }
   });
 
+  // #4882: the limits on which of two legs' ground is a wall's own, by the height it was planned at.
+  it('stands a wall on the lower of two sheets only down to where it stops following ground', () => {
+    const frame = frameAt(hairpinRoute(40), 340);
+    const mesh = frame.terrain.mesh;
+    const [first] = frame.corridor.centre;
+    if (first === undefined) throw new Error('no road');
+    const reach = BOUNDARY_STEEPEST * (BOUNDARY_PIECE_METRES / 2);
+    let sites = 0;
+    for (let east = -120; east <= 120; east += 8) {
+      for (let north = -20; north <= 220; north += 8) {
+        const [x, z] = [first.x + east, first.z + north];
+        // A lower and a higher sheet, more than 6 m apart, under the middle and both ends alike.
+        const [low, high] = [Math.min, Math.max].map((of) =>
+          [z, z - 4, z + 4].map((at) => of(...sheetsOver(mesh, x, at))),
+        ) as [number[], number[]];
+        const [lower, upper] = [low[0] as number, high[0] as number];
+        const level = (sheet: number[], under: number) =>
+          sheet.every((height) => Math.abs(height - under) < 1.5);
+        if (!(upper - lower > 6) || !level(low, lower) || !level(high, upper)) continue;
+        sites += 1;
+        const standsAt = (y: number): number | undefined =>
+          stand([{ kind: 'wall', x, y, z, rotation: 0, scale: 1, variant: 0 }], mesh).scatter[0]?.y;
+        const expectOn = (sheet: number, planned: number): void => {
+          const stood = standsAt(planned) ?? Number.NaN;
+          expect(Math.abs(stood - sheet), `planned at ${String(planned)}`).toBeLessThan(2);
+        };
+        // Its own may lie this far under the height it was planned at, and no further.
+        expectOn(lower, lower + reach - 0.1);
+        expectOn(upper, lower + reach + 0.1);
+        // And with both over that height it is the lower, however near or far.
+        expectOn(lower, lower - 0.9);
+        expectOn(lower, lower - 1.1);
+        expectOn(lower, lower - 20);
+      }
+    }
+    expect(sites).toBeGreaterThan(50);
+  });
+
+  it('and with three sheets over that height, on the lowest of them', () => {
+    const { corridor, terrain } = frameAt(windingRoute(1_500, 80, 200), 300);
+    const [first] = corridor.centre;
+    if (first === undefined) throw new Error('no road');
+    const [x, z] = [first.x - 8, first.z + 44];
+    const sheets = [...sheetsOver(terrain.mesh, x, z)].sort((a, b) => a - b);
+    const [lowest, middle, highest] = sheets as [number, number, number];
+    // The control: three of them, and well apart.
+    expect(sheets).toHaveLength(3);
+    expect(middle - lowest).toBeGreaterThan(30);
+    expect(highest - middle).toBeGreaterThan(2);
+    const wall = { kind: 'wall', x, z, rotation: 0, scale: 1, variant: 0 } as const;
+    const { scatter } = stand([{ ...wall, y: lowest - 1.1 }], terrain.mesh);
+    expect(scatter[0]?.y).toBeGreaterThan(lowest - 2);
+    expect(scatter[0]?.y).toBeLessThan(lowest + 2);
+  });
+
   it('lowers the higher end into a dip deeper than its foot, then the two together', () => {
     // Heights under the back, the middle and the front of a piece 8 m long, by hand.
     const over = (back: number, middle: number, front: number): RunOnGround =>
@@ -697,8 +753,21 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
       readonly ends: readonly [number, number];
       readonly evidence: readonly [boolean, boolean];
     }
-    const underOf = (item: ScatterItem, frame: Frame): Seen['under'] => {
-      const ground = groundOf({ corridor: frame.corridor, mesh: frame.terrain.mesh }, item);
+    // A frame does not say the height a piece was planned at, only where it
+    // stands, which with a dip under it can be nearer another leg's sheet than
+    // its own. So where the sheet by that is not the one it stands on, it is
+    // asked for by a height that is only each one's, a hair under a metre below.
+    const groundUnder = (item: ScatterItem, frame: Frame) => {
+      const drawn = { corridor: frame.corridor, mesh: frame.terrain.mesh };
+      const off = (ground: ReturnType<typeof groundOf>): number =>
+        Math.abs((runOver(ground, item) as RunOnGround).y - item.y);
+      const nearest = groundOf(drawn, item);
+      if (off(nearest) < 1e-5) return nearest;
+      return sheetsOver(drawn.mesh, item.x, item.z)
+        .map((height) => groundOf(drawn, { ...item, y: height - 0.999 }))
+        .reduce((best, next) => (off(next) < off(best) ? next : best), nearest);
+    };
+    const underOf = (item: ScatterItem, ground: ReturnType<typeof groundOf>): Seen['under'] => {
       return [ground(...runEnd(item, -1)), ground(item.x, item.z), ground(...runEnd(item, 1))];
     };
     let before = new Map<string, Seen>();
@@ -714,10 +783,12 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
       for (const [at, item] of frame.scatter.entries()) {
         if (!isBoundary(item)) continue;
         const key = `${item.kind}:${item.x.toFixed(3)}:${item.z.toFixed(3)}`;
-        const ground = groundOf({ corridor: frame.corridor, mesh: frame.terrain.mesh }, item);
+        const ground = groundUnder(item, frame);
         const expected = runOver(ground, item) as RunOnGround;
+        // It is on the ground it is read against, whichever leg's that is.
+        expect(item.y).toBeCloseTo(expected.y, 4);
         const here: Seen = {
-          under: underOf(item, frame),
+          under: underOf(item, ground),
           ends: drawnEnds(item, slopes[at] as number),
           evidence: expected.evidence,
         };

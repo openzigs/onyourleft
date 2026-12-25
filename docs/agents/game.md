@@ -2597,7 +2597,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         where that end would hang above a lower sheet.
                         ⚠️ Since #4882 it stands on its OWN leg's ground, the
                         sheet by the height it was planned at, where another
-                        leg's comes over that (§`ownGround`): on bends of 14 m
+                        leg's comes over that, or failing one the lowest over
+                        it (§`ownGround`): on bends of 14 m
                         a sheet did for two frames in ten, and fences 65 m
                         ahead blinked. And an end behind the line the frame's
                         ground starts on hangs over nothing (§`endGround`).
