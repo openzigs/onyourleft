@@ -35820,7 +35820,8 @@ class RealisticDrawing {
     corridor: RoadCorridor,
     terrain: TerrainMesh,
     sun: SunStyle,
-    setOut: readonly FurnitureItem[] = [],
+    /** #4876: a route's own lamps and benches. Not optional: left out, they would lose their shade and nothing would say so. */
+    setOut: readonly FurnitureItem[] | undefined,
   ): void {
     // #1566: the structures the procedural belts drew, and then the village
     // models', each in its own footprint.
@@ -35836,7 +35837,7 @@ class RealisticDrawing {
     // so that the procedural blobs keep the slots they had before them.
     mappedBlobList(this.#casterLists, this.#mappedBlobs, this.#mapped);
     // #4876: and a route's own lamps and benches after them all, in the slots left.
-    setOutCasters(setOut, pose, this.#setOutCasters);
+    setOutCasters(setOut ?? [], pose, this.#setOutCasters);
     this.grounding.update(this.#casterLists, corridor, terrain, sun);
   }
 

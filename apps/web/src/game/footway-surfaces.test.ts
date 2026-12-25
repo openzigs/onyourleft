@@ -23,6 +23,7 @@ import {
   FOOTWAY_WEAR_METRES,
   FOOTWAY_WORN_COLOUR,
   footwaysInView,
+  footwaySurfacesSteps,
   footwayTriangles,
   NO_FOOTWAYS,
   ROAD_HALF_WIDTH_METRES,
@@ -457,6 +458,70 @@ describe('where a ribbon ends — #4876', () => {
     wholeAt(drawnOf([path('footway', across(800, 0, 30)), path('crossing', across(800, 30, 40))]));
     const steps = drawnOf([path('steps', across(800, 0, 30))]);
     expect(widthAt(steps.vertices, 30)).toBeCloseTo(FOOTWAY_SURFACE_WIDTHS.steps, 1);
+  });
+
+  it.each([1, -1])(
+    'finds the street each of many ends runs into, over the edge of a cell too, and wears the rest away: side %i',
+    (side) => {
+      // Twenty paths ending 31 m out and a street 33 m out, which are in two cells
+      // of the ends' 16 m; the street is mapped every 2 m, beside the first ten only.
+      const paths = Array.from({ length: 20 }, (_, index) =>
+        path('footway', across(710 + index * 10, 8 * side, 31 * side)),
+      );
+      const line = besideRoad(700, 803, 33 * side);
+      const { vertices } = drawnOf(paths, [
+        { kind: 'street', kindDetail: 'residential', line } as never,
+      ]);
+      const ends = vertices.filter(({ lateral }) => Math.abs(lateral - 31 * side) < 0.02);
+      const width = (index: number): number => {
+        const alongs = ends
+          .map(({ along }) => along - 710 - index * 10)
+          .filter((off) => Math.abs(off) < 3);
+        return Math.max(...alongs) - Math.min(...alongs);
+      };
+      const full = FOOTWAY_SURFACE_WIDTHS.footway;
+      for (let index = 0; index < 10; index += 1) expect(width(index)).toBeGreaterThan(full - 0.05);
+      for (let index = 10; index < 20; index += 1) expect(width(index)).toBeLessThan(full * 0.25);
+    },
+  );
+
+  it('reads each street against the ends near it, and can be put down between lines', () => {
+    /** The steps `count` loose paths and `streets` streets are planned in, and the distances taken. */
+    const planned = (count: number, streets: number): { steps: number; distances: number } => {
+      const corridor = {
+        ...corridorWith(
+          Array.from({ length: count }, (_, index) =>
+            path('footway', across(500 + index * 20, 12, 30)),
+          ),
+        ),
+        // Each 20 m long and 10 m past the paths' ends: near a few, and met by none.
+        streets: Array.from({ length: streets }, (_, index) => ({
+          kind: 'street',
+          kindDetail: 'residential',
+          line: besideRoad(500 + index * 20, 520 + index * 20, 40),
+        })) as never,
+      };
+      const { hypot } = Math;
+      let distances = 0;
+      Math.hypot = (...of) => {
+        distances += 1;
+        return hypot(...of);
+      };
+      try {
+        const steps = [...footwaySurfacesSteps(corridor, FARMLAND, ORIGIN, SEED, NO_LAND_CLASS)];
+        return { steps: steps.length, distances };
+      } finally {
+        Math.hypot = hypot;
+      }
+    };
+    const [paths, streets] = [100, 100];
+    const both = planned(paths, streets);
+    // What the two cost together over what each costs alone: every end asked of
+    // every street's ten segments would be 200,000.
+    const together = both.distances - planned(paths, 0).distances - planned(1, streets).distances;
+    expect(together).toBeLessThan((paths * 2 * streets * 10) / 20);
+    // Between the paths as their lines are read, filed, asked and cut, and between the streets.
+    expect(both.steps).toBeGreaterThanOrEqual(paths * 4 + streets);
   });
 });
 

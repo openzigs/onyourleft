@@ -17,6 +17,9 @@
  * pictures their shadow is cast from (both #4877), and the far hills' colours
  * (#4886).
  *
+ * And that a frame's own lamps and benches reach the blobs under its scenery
+ * (#4876).
+ *
  * And that what a broadleaf's winter costs a load is paid by the load, a mesh
  * at a time, and not by a ride's first winter frame (#4886).
  *
@@ -49,6 +52,7 @@ import {
   airOf,
   compressedRealisticLoaders,
   drawnWorldOf,
+  groundBlobsOf,
   GROWN_HOST_MATERIALS,
   HorizonRing,
   loadRealisticWorld,
@@ -321,6 +325,50 @@ describe('a view writes the far air’s ease on every frame — #4643', () => {
       // Not vacuous: the thicker fog's is another number, and the first comes back.
       expect(eased[1]).toBeLessThan(eased[0] as number);
       expect(eased[2]).toBe(eased[0]);
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+describe('a view grounds a route’s own lamps and benches — #4876', () => {
+  it('draws one blob more for a bench beside the rider, at the bench, and none once it is gone', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10);
+    const origin = corridorOrigin(route);
+    const start = atStartLine(route);
+    const bare = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin,
+        state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+      }),
+    );
+    expect(bare.setOut ?? []).toEqual([]);
+    const ahead = drawnRoadFrame(route, origin, 1_008);
+    if (ahead === undefined) throw new Error('no road');
+    const bench = {
+      kind: 'bench',
+      x: ahead.x + ahead.normalX * 6,
+      y: 10,
+      z: ahead.z + ahead.normalZ * 6,
+      rotation: 0,
+    } as const;
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    try {
+      view.render(bare);
+      const before = groundBlobsOf(view);
+      view.render({ ...bare, setOut: [bench] });
+      const seated = groundBlobsOf(view);
+      expect(seated.blobs).toBe(before.blobs + 1);
+      // The last of them, after every other caster's, and near the bench: a
+      // blob leans away from the sun by less than the bench is high and deep.
+      const [x, , z] = seated.matrices.slice(before.blobs * 16 + 12);
+      expect(Math.hypot((x as number) - bench.x, (z as number) - bench.z)).toBeLessThan(1.5);
+      view.render(bare);
+      expect(groundBlobsOf(view).blobs).toBe(before.blobs);
     } finally {
       view.destroy();
     }

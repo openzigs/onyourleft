@@ -403,14 +403,15 @@ function* surfacesSteps(
     })),
   ];
   yield undefined;
-  const loose = looseEnds(
+  const loose = yield* looseEnds(
     mapped.map(({ line }) => line),
     corridor,
     profile,
     origin,
   );
   const chunks: Chunk[] = [];
-  mapped.forEach(({ line, detail }, index) => {
+  for (const [index, { line, detail }] of mapped.entries()) {
+    yield undefined;
     const middle = Math.floor(line.length / 4) * 2;
     const kind = surfaceKindOf(detail, land, line[middle] as number, line[middle + 1] as number);
     const half = FOOTWAY_SURFACE_WIDTHS[kind] / 2;
@@ -418,7 +419,7 @@ function* surfacesSteps(
     const [start, end] = loose[index] as readonly [boolean, boolean];
     const worn = kind === 'steps' ? undefined : wornAt(mouths.line, start, end);
     chunks.push(...chunksOf(worn?.line ?? mouths.line, kind, mouths.atRoad, worn?.left));
-  });
+  }
   const road = besideSideRoads(
     (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach),
     armLines(mappedJunctions(corridor, profile, origin, seed, land)),
@@ -608,42 +609,33 @@ function endsMeet(line: Float32Array, other: Float32Array): boolean {
 /**
  * Whether the map holds no more of each of `lines` past its first point, and
  * past its last: no other of them within {@link FOOTWAY_MEETS_METRES}, nor the
- * road, nor any other mapped path or street.
+ * road, nor any other mapped path or street. Put down between lines, for a ride
+ * may be moving while it is asked (#4408); and each street is read once,
+ * against the ends near it, however many ends and streets the map holds.
  */
-function looseEnds(
+function* looseEnds(
   lines: readonly Float32Array[],
   corridor: WorldCorridor,
   profile: RouteProfile,
   origin: CorridorOrigin,
-): (readonly [boolean, boolean])[] {
+): Steps<(readonly [boolean, boolean])[]> {
   const cell = FOOTWAY_MEETS_METRES;
   const key = (x: number, z: number): number =>
     groundCellKey(Math.floor(x / cell), Math.floor(z / cell));
   /** The points of every line, by cell: which line's, and which point. */
   const filed = new Map<number, number[]>();
-  lines.forEach((line, index) => {
+  for (const [index, line] of lines.entries()) {
+    yield undefined;
     for (let at = 0; at + 1 < line.length; at += 2) {
       const k = key(line[at] as number, line[at + 1] as number);
       const held = filed.get(k);
       if (held === undefined) filed.set(k, [index, at]);
       else held.push(index, at);
     }
-  });
+  }
   const nearRoad = ROAD_HALF_WIDTH_METRES + FOOTWAY_MEETS_METRES;
-  /** Whether a line passes `(x, z)`, going on from it or across its end. */
-  const passes = (line: Float32Array, x: number, z: number): boolean => {
-    for (let at = 0; at + 3 < line.length; at += 2) {
-      const ax = line[at] as number;
-      const az = line[at + 1] as number;
-      const dx = (line[at + 2] as number) - ax;
-      const dz = (line[at + 3] as number) - az;
-      const span = dx * dx + dz * dz;
-      const t = span > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / span)) : 0;
-      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < FOOTWAY_MEETS_METRES) return true;
-    }
-    return false;
-  };
-  const isLoose = (index: number, end: 0 | 1): boolean => {
+  /** Whether an end meets no line of these, nor the road. */
+  const alone = (index: number, end: 0 | 1): boolean => {
     const line = lines[index] as Float32Array;
     const own = end === 0 ? 0 : line.length - 2;
     const x = line[own] as number;
@@ -661,14 +653,94 @@ function looseEnds(
         }
       }
     }
-    if (distanceToDrawnRoad(profile, origin, x, z, nearRoad) < nearRoad) return false;
-    // What is mapped and not drawn as a line here: a street, and a crossing of one.
-    return ![
-      ...corridor.streets,
-      ...corridor.paths.filter((path) => path.kindDetail === 'crossing'),
-    ].some(({ line: street }) => passes(street, x, z));
+    return !(distanceToDrawnRoad(profile, origin, x, z, nearRoad) < nearRoad);
   };
-  return lines.map((_, index) => [isLoose(index, 0), isLoose(index, 1)] as const);
+  const loose: [boolean, boolean][] = [];
+  const ends: LooseEnd[] = [];
+  /** The ends still loose, by the cell of {@link GROUND_CELL_METRES} each is in. */
+  const endsIn = new Map<number, LooseEnd[]>();
+  for (const [index, line] of lines.entries()) {
+    yield undefined;
+    const answer: [boolean, boolean] = [alone(index, 0), alone(index, 1)];
+    loose.push(answer);
+    for (const end of [0, 1] as const) {
+      if (!answer[end]) continue;
+      const own = end === 0 ? 0 : line.length - 2;
+      const found = { x: line[own] as number, z: line[own + 1] as number, answer, end };
+      ends.push(found);
+      const k = groundCellKey(
+        Math.floor(found.x / GROUND_CELL_METRES),
+        Math.floor(found.z / GROUND_CELL_METRES),
+      );
+      const held = endsIn.get(k);
+      if (held === undefined) endsIn.set(k, [found]);
+      else held.push(found);
+    }
+  }
+  if (ends.length === 0) return loose;
+  // What is mapped and not drawn as a line here: a street, and a crossing of one.
+  for (const { line } of [
+    ...corridor.streets,
+    ...corridor.paths.filter((path) => path.kindDetail === 'crossing'),
+  ]) {
+    yield undefined;
+    for (let at = 0; at + 3 < line.length; at += 2) {
+      meetEnds(
+        line[at] as number,
+        line[at + 1] as number,
+        line[at + 2] as number,
+        line[at + 3] as number,
+        ends,
+        endsIn,
+      );
+    }
+  }
+  return loose;
+}
+
+/** An end of a line that nothing has been found to go on from yet, and the answer it is one half of. */
+interface LooseEnd {
+  readonly x: number;
+  readonly z: number;
+  readonly answer: [boolean, boolean];
+  readonly end: 0 | 1;
+}
+
+/** Marks as met each of `ends` that the segment from `a` to `b` passes, going on from it or across it. */
+function meetEnds(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  ends: readonly LooseEnd[],
+  endsIn: ReadonlyMap<number, readonly LooseEnd[]>,
+): void {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const span = dx * dx + dz * dz;
+  const meet = (near: readonly LooseEnd[]): void => {
+    for (const { x, z, answer, end } of near) {
+      const t = span > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / span)) : 0;
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < FOOTWAY_MEETS_METRES) answer[end] = false;
+    }
+  };
+  const cellOf = (metres: number): number => Math.floor(metres / GROUND_CELL_METRES);
+  const firstColumn = cellOf(Math.min(ax, bx) - FOOTWAY_MEETS_METRES);
+  const lastColumn = cellOf(Math.max(ax, bx) + FOOTWAY_MEETS_METRES);
+  const firstRow = cellOf(Math.min(az, bz) - FOOTWAY_MEETS_METRES);
+  const lastRow = cellOf(Math.max(az, bz) + FOOTWAY_MEETS_METRES);
+  // A segment over more cells than there are ends, as a hostile tile's may be
+  // without bound, is asked of the ends themselves.
+  if (!((lastColumn - firstColumn + 1) * (lastRow - firstRow + 1) <= ends.length)) {
+    meet(ends);
+    return;
+  }
+  for (let column = firstColumn; column <= lastColumn; column += 1) {
+    for (let row = firstRow; row <= lastRow; row += 1) {
+      const near = endsIn.get(groundCellKey(column, row));
+      if (near !== undefined) meet(near);
+    }
+  }
 }
 
 /**
