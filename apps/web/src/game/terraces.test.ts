@@ -23,6 +23,7 @@ import {
   FOOTPRINT_ROLES,
   FOOTPRINT_VERTEX_FLOATS,
   footprintPlans,
+  footprintPlansSteps,
   PARTY_WALL_SAME_HEIGHT_METRES,
   STYLE_COMMERCIAL,
   STYLE_OFFSET,
@@ -240,6 +241,44 @@ describe('a terrace — the read path (#1635)', () => {
     for (const v of doors) {
       expect(Math.abs((v.x - nx) * ux + (v.z - nz) * uz)).toBeGreaterThan(0.5);
     }
+  });
+});
+
+describe('what a map that stacks its buildings on one place costs — #4871', () => {
+  /** {@link pair}, after `count` others laid over its shared wall, none of which shares a wall with it. */
+  const over = (count: number): Parameters<typeof plansOf>[0] => [
+    ...Array.from({ length: count }, () => [box(1_004, 8, 16, 24), 9] as const),
+    ...pair(0),
+  ];
+  const drawnWalls = (count: number): number =>
+    plansOf(over(count), everywhere('rural'))
+      .slice(-2)
+      .reduce((walls, plan) => walls + onSharedEdge(plan, 'wall', 1_008).length, 0);
+
+  it('looks for a shared wall among 1,024 edges of a place, and draws the rest whole', () => {
+    expect(drawnWalls(0)).toBe(0);
+    expect(drawnWalls(100)).toBe(0);
+    expect(drawnWalls(600)).toBeGreaterThan(0);
+  });
+
+  it('can be put down between the buildings whose shared walls it sorts', () => {
+    const stepsOf = (gap: number): number => {
+      const buildings = pair(gap).map(([ring, height]) =>
+        buildingBeside(profile, origin, [ring], height),
+      );
+      const corridor: WorldCorridor = {
+        routeId: 'terraces',
+        origin,
+        covered: () => true,
+        coveredBoxes: [],
+        landUse: [],
+        buildings,
+        paths: [],
+        streets: [],
+      };
+      return [...footprintPlansSteps(corridor, landClassMask(corridor), profile, origin)].length;
+    };
+    expect(stepsOf(0) - stepsOf(0.3)).toBe(2);
   });
 });
 

@@ -3119,13 +3119,17 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         it stands on drawn parts that are at least as much of
                         what the map puts under it as was dropped, or, with
                         nothing mapped under most of it, where it is fixed to
-                        the side of one (a real overhang). Otherwise it is
+                        the side of one that is drawn as mapped (a real
+                        overhang), within 50 m of the building on the ground
+                        (#4871). Otherwise it is
                         brought down onto what is drawn under it, or to the
                         ground, if it is at least as tall as the gap; or it is
                         left out, `in-the-air`. Pure, at plan time, its work
-                        bounded. `FootprintPlan.on` names what a part stands
-                        on: the belt never draws the one without the other,
-                        and ranks a building by its foot
+                        and each step of it bounded (a step of any planner is
+                        time that a write to the trainer can wait: test it by
+                        a count, on a map made to be bad). `FootprintPlan.on`
+                        names what a part stands on: the belt never draws the
+                        one without the other, and ranks a building by its foot
                         (`mapped-buildings.ts` §`mappedBuildingsOf`). A free
                         ride keeps an outline that is itself the lower part
                         (`world-data/part-outlines.ts`).
