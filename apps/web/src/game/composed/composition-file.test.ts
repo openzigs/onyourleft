@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { parsePresetFile } from '../presets/preset-file';
 import { presetCards } from '../presets/presets';
 import { coversAll, looksFor } from './composed-scenery';
-import { parseComposition } from './composition-file';
+import { COMPOSITION_LICENCE, parseComposition } from './composition-file';
 import { compositionFor, stretchOfComposition } from './compositions';
 import {
   fixtureComposition,
@@ -27,6 +27,7 @@ import {
 } from './fixture-testing';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const REPOSITORY = join(HERE, '../../../../..');
 const read = (path: string): RawRow => JSON.parse(readFileSync(join(HERE, path), 'utf8')) as RawRow;
 const FILES = readdirSync(join(HERE, 'data')).filter((name) => name.endsWith('.json'));
 
@@ -45,6 +46,17 @@ describe('parseComposition — #4645', () => {
     ['another format', { format: 'else' }, 'format'],
     ['a later version', { version: 2 }, 'format'],
     ['a key the format does not have', { places: [] }, 'places'],
+    ['no licence', { licence: undefined }, 'licence must be an object'],
+    [
+      'another licence',
+      { licence: { ...COMPOSITION_LICENCE, id: 'CC0-1.0' } },
+      'licence.id must be "ODbL-1.0"',
+    ],
+    [
+      'no credit',
+      { licence: { ...COMPOSITION_LICENCE, attribution: '' } },
+      'licence.attribution must be "© OpenStreetMap contributors"',
+    ],
     ['a stretch past the end', { covers: [[0, 3_001]] }, 'covers[0][1]'],
     ['two rows of one name', { plants: [fixtureRow(), fixtureRow()] }, 'plants[1].name'],
     ['a side there is not', { plants: [fixtureRow({ side: 'up' })] }, 'plants[0].side'],
@@ -136,6 +148,40 @@ describe('the shipped compositions — #4645', () => {
     ]);
   });
 
+  it.each(FILES)(
+    '%s carries the ODbL and OpenStreetMap’s credit, in itself and in ASSETS.toml',
+    (name) => {
+      expect(read(`data/${name}`).licence).toStrictEqual({
+        id: 'ODbL-1.0',
+        url: 'https://opendatacommons.org/licenses/odbl/1-0/',
+        source: 'OpenStreetMap contributors',
+        sourceUrl: 'https://www.openstreetmap.org/copyright',
+        notice:
+          'Contains information from OpenStreetMap, which is made available here under the Open Database License (ODbL).',
+        attribution: '© OpenStreetMap contributors',
+      });
+      const path = `apps/web/src/game/composed/data/${name}`;
+      const entry = readFileSync(join(REPOSITORY, 'ASSETS.toml'), 'utf8')
+        .split('[[asset]]')
+        .find((block) => block.includes(`path = "${path}"`));
+      expect(entry, path).toContain('licence = "ODbL-1.0"');
+    },
+  );
+
+  it('have the notice beside them, and the same bytes in the app’s public licences', () => {
+    const beside = readFileSync(join(HERE, 'data', 'LICENCE-ODbL.txt'), 'utf8');
+    const shipped = join(REPOSITORY, 'apps/web/public/licences/compositions-ODbL.txt');
+    expect(readFileSync(shipped, 'utf8')).toBe(beside);
+    expect(beside.replace(/\s+/g, ' ')).toContain(COMPOSITION_LICENCE.notice);
+    expect(beside).toContain(COMPOSITION_LICENCE.attribution);
+    expect(beside).toContain(COMPOSITION_LICENCE.url);
+    expect(beside).toContain(COMPOSITION_LICENCE.sourceUrl);
+    // §4.6 a: where the whole database is offered.
+    expect(beside).toContain(
+      'https://github.com/openzigs/onyourleft/tree/main/apps/web/src/game/composed/data',
+    );
+  });
+
   it('there is one for the Central Park loop', () => {
     expect(FILES).toContain('central-park.json');
   });
@@ -170,7 +216,8 @@ describe('the shipped compositions — #4645', () => {
     const { plants } = parseComposition(read(`data/${name}`));
     const named = new Set(plants.flatMap(({ grow }) => Object.keys(grow)));
     expect([...named].filter((plant) => looksFor(plant).length === 0)).toStrictEqual([]);
-    const text = JSON.stringify(read(`data/${name}`));
+    // The licence it is offered under names the map, and nothing else does.
+    const text = JSON.stringify({ ...read(`data/${name}`), licence: undefined });
     expect(text).not.toMatch(/"(lat|lon|latitude|longitude|position|point)s?"/i);
     // Distances to the metre, and nothing with a coordinate's places.
     expect(text).not.toMatch(/\d\.\d{4,}/);

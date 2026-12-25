@@ -20,7 +20,12 @@ import {
 import { northRoute } from '../route-fixtures-testing';
 import { corridorOrigin, type CorridorOrigin } from '../terrain';
 import type { WorldCorridor } from '../world-data/corridor';
-import { COMPOSITION_FORMAT, COMPOSITION_VERSION, parseComposition } from './composition-file';
+import {
+  COMPOSITION_FORMAT,
+  COMPOSITION_LICENCE,
+  COMPOSITION_VERSION,
+  parseComposition,
+} from './composition-file';
 import type { Composition } from './composition-file';
 
 export type RawRow = Record<string, unknown>;
@@ -65,6 +70,7 @@ export function fixtureCompositionFile(change: RawRow = {}): RawRow {
     version: COMPOSITION_VERSION,
     route: 'fixture',
     lengthMetres: 3_000,
+    licence: COMPOSITION_LICENCE,
     sources: [
       {
         id: 'described',

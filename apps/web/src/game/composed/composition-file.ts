@@ -28,16 +28,27 @@
  * at pictures of the ride, which are drawn over its map, and changes rows after
  * looking. A row put in because of what such a picture showed of the map rests
  * on `pictures`, whatever else is true of it, so that they can be counted.
- * `docs/odbl.md` says what Central Park's file owes to that.
+ * So **a composition is published under OpenStreetMap's licence, the ODbL 1.0**,
+ * by the owner's ruling of 2026-12-25 (ADR 0118, *Amendments*; `docs/odbl.md`),
+ * and carries it with its credit, `licence`: a file without them is refused.
+ * This program stays under its own licence.
  *
  * No coordinate is in a file, so an error may quote what it names.
  */
 
-import { SCENERY_SPECIES } from '../scenery-plan';
+import { OSM_ATTRIBUTION } from '../../map/basemap';
 import type { LandClass } from '../land-class';
+import { PRESET_LICENCE } from '../presets/preset-file';
+import { SCENERY_SPECIES } from '../scenery-plan';
 
 export const COMPOSITION_FORMAT = 'onyourleft-composition';
 export const COMPOSITION_VERSION = 1;
+
+/** The licence every composition carries, field for field: the presets' own, and the credit. */
+export const COMPOSITION_LICENCE = Object.freeze({
+  ...PRESET_LICENCE,
+  attribution: OSM_ATTRIBUTION,
+});
 
 /** The rocks a row may set, by the shape each is drawn as (`scenery-plan.ts` §`ROCK_PLAN`). */
 export const COMPOSED_ROCKS: Readonly<Record<string, string>> = {
@@ -170,6 +181,7 @@ export function parseComposition(value: unknown, expected?: string): Composition
     'version',
     'route',
     'lengthMetres',
+    'licence',
     'sources',
     'covers',
     'plants',
@@ -182,6 +194,12 @@ export function parseComposition(value: unknown, expected?: string): Composition
     throw new CompositionFileError('route', 'must be the file’s own name');
   }
   const length = number(file.lengthMetres, 'lengthMetres', 1, 200_000);
+  const licence = object(file.licence, 'licence', Object.keys(COMPOSITION_LICENCE));
+  for (const [key, expects] of Object.entries(COMPOSITION_LICENCE)) {
+    if (licence[key] !== expects) {
+      throw new CompositionFileError(`licence.${key}`, `must be "${expects}"`);
+    }
+  }
   const sources = list(file.sources, 'sources', 100).map((source, at) => {
     const { id, what, url } = object(source, `sources[${String(at)}]`, [
       'id',

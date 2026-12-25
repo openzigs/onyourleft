@@ -4348,12 +4348,16 @@ there is.
   ride's own map keeps it off roads, footways, water, pitches, playgrounds and buildings, on the
   device. So never measure where a path or a lake is off a picture and write a row to it: use
   `water: "only"` or `"never"`, or `on`.
+- **The file is published under OpenStreetMap's licence, the ODbL 1.0**, by the owner's ruling of
+  2026-12-25 (ADR 0118, *Amendments*): Central Park's, and each of the other nine as it is finished.
+  So every file carries the `licence` block of `composition-file.ts` §`COMPOSITION_LICENCE`, word for
+  word, `© OpenStreetMap contributors` included (the reader refuses a file without it), and is named
+  in `ASSETS.toml` under `ODbL-1.0` with its digest, taken again whenever a row changes. The one
+  notice, `data/LICENCE-ODbL.txt`, covers them all. The code stays `AGPL-3.0-or-later`.
 - **The pictures of steps 3, 5 and 6 are drawn over that map**, so what is changed after looking at them
-  is not free of it. How close, tall and far off a row stands may be changed after looking. A row put
-  in because of what a picture showed of the map (more trees where the paths leave the edge bare) says
-  `"rests": "pictures"`, and the route's entry in `docs/odbl.md` says how many there are. Whether such
-  rows may stay under the app's own licence is asked of the maintainer in #4645's pull request: read
-  the answer there before composing a second route.
+  is not free of it. A row put in because of what a picture showed of the map (more trees where the
+  paths leave the edge bare) says `"rests": "pictures"`, and the route's entry in `docs/odbl.md` says
+  how many there are.
 - **Every row says what it rests on**: the id of a written, open source listed in the file, `eye`, or
   `pictures` (above, and it wins over the other two). Never a photograph, street-level imagery or
   satellite imagery.
@@ -4379,7 +4383,7 @@ it on 2026-12-24, on a desktop (steps 1, 4 and 5 off the files' own times, the r
 | 5. Look at 24 places, change rows, look again (six rounds); mark a row the map's drawing led to `pictures` | command, then by eye | 9 min |
 | 6. Look again at other seasons and skies, and every 8 m along two stretches | command, then by eye | 5 min |
 | 7. `composition:look -- <preset> --cost`, and thin what is over | command | 2 min |
-| 8. The tests: `composition-file.test.ts` holds the file | command | 1 min |
+| 8. The file's digest in `ASSETS.toml`, then the tests: `composition-file.test.ts` holds the file, `check:repo` the digest | command | 1 min |
 
 The stored light of ADR 0118, where a route has one, is worked out again after its planting changes,
 and last. `light:bake` finds the route's composition by its name, as a ride does. A ride tells whether

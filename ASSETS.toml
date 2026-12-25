@@ -3710,6 +3710,18 @@ inputsha256 = "2d98b46758996e3a96d62fc15ae8aa1bdefe158753a3a26dca497dadc4913b60"
 script = "apps/web/tools/presets/author-preset.ts"
 tool = "Node.js 26.13.0, pmtiles 4.5.0"
 
+# What is planted beside the built-in routes (#4645): one file a route, under the
+# ODbL 1.0 by the owner's ruling of 2026-12-25 (ADR 0118, Amendments). Written by
+# hand, so none has a script or an input. `docs/odbl.md` says what each owes the
+# map. Take the digest again whenever a row changes.
+
+[[asset]]
+path = "apps/web/src/game/composed/data/central-park.json"
+source = "This repository, #4645: rows of plants and furniture set by hand from the written sources the file lists, and changed after looking at pictures drawn over OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0)"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "585a305a01807b9174f640bda166e68492d41b6168e9f1bfc951622053192547"
+
 # ⚠️ **The built-in Delivery levels (#2361, ADR 0065) are DATABASES too**, the
 # second ODbL one. Each level's line and its corridor's building footprints are
 # drawn from this project's own basemap archive, so each file is offered under

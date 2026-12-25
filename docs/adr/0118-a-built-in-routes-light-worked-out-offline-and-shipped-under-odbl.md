@@ -150,3 +150,14 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   held a plant is short by the same houses. D-1's last sentence stands: no outline, name, address,
   OpenStreetMap identifier, rider's route or device time is in a file. So does the rest of the
   decision. It costs about 1.6 KB over the Central Park loop.
+- **2026-12-25** — **What is planted beside a built-in route is published under the ODbL 1.0 too**, by
+  the owner's ruling of this date for [#4645](https://github.com/openzigs/onyourleft/issues/4645):
+  Central Park's planting file now, and those of the other nine built-in routes later, each as it is
+  finished. This ADR covered the light files of D-1 only. A planting file is
+  `apps/web/src/game/composed/data/<route>.json`: rows of plants and furniture as distances along the
+  route, set and changed after looking at pictures drawn over the map. It is committed, and D-3 and
+  D-4 are met for it as for the presets: the licence, its notice and the `© OpenStreetMap contributors`
+  credit inside each file, `LICENCE-ODbL.txt` beside them and in `public/licences/`, the credit a ride
+  on a preset already shows, and `ODbL-1.0` admitted at that one directory with each file's digest in
+  `ASSETS.toml`. The app's code stays `AGPL-3.0-or-later`. `docs/odbl.md` says what a file holds and
+  what it owes the map.
