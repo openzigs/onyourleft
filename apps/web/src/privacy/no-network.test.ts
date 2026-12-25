@@ -126,6 +126,7 @@ import { couldImport } from '../camera/import-walk-testing';
 import { basemapOrigin, readBasemapConfig } from '../map/basemap';
 import { readTerrainConfig } from '../terrain/config';
 import { readRoutingGraphConfig } from '../routing/browser-graph';
+import { ROUTING_SQUARES_KEPT } from '../views/settings/MapsGroup';
 import { stripComments } from '../units/no-inline-units';
 import { ERASE_ACCOUNT_TEXT } from '../views/erase-account-text';
 import { CHANGE_NAME_TEXT } from '../views/instance-name-text';
@@ -2195,6 +2196,46 @@ describe('the in-browser routing graph is disclosed — #2734', () => {
     );
   });
 
+  /**
+   * #4843: three short places in the policy say the kept record leaves out
+   * which part of the map, and a routing graph file's name is the exception.
+   * Each is found by its own paragraph, so one copy cannot stand for another,
+   * and held to the words the *Ride map* panel shows.
+   */
+  it('has its squares given as the exception wherever the policy says the record leaves out the place — #4843', () => {
+    const policy = readFileSync(join(REPOSITORY_ROOT, 'docs', 'privacy-policy.md'), 'utf8');
+    const paragraphs = policy.split(/\n\s*\n/).map(normalised);
+    const exception = normalised(ROUTING_SQUARES_KEPT);
+    for (const [place, opening, before] of [
+      [
+        'the short version',
+        'there is no account unless you connect the app to an instance',
+        'as part of the standard traffic analytics it keeps for every site it serves. ',
+      ],
+      [
+        'the paragraph on open-world rides',
+        'the other exception is a map',
+        'our cloudflare account can see for up to 7 days. ',
+      ],
+      [
+        'the paragraph on privacy zones',
+        'a ride can carry positions',
+        'our cloudflare account can see it for up to 7 days. ',
+      ],
+    ] as const) {
+      const found = paragraphs.filter((each) => each.startsWith(opening));
+      expect(found, `the policy no longer has one paragraph for ${place}`).toHaveLength(1);
+      expect(found[0], place).toContain('not which part of the map');
+      expect(found[0], place).toContain(`${before}${exception}`);
+    }
+  });
+
+  it('reaches Settings from the configuration the planner routes on — #4843', () => {
+    const read = (path: string): string =>
+      stripComments(readFileSync(join(SOURCE_ROOT, path), 'utf8'));
+    expect(read('main.tsx')).toMatch(/routingGraph=\{browserRoutingGraphConfig\(\)\}/);
+  });
+
   it('is named in the Location row’s `why`, file names and all', () => {
     const why = locationWhy(
       readFileSync(
@@ -2235,7 +2276,10 @@ describe('the in-browser routing graph is disclosed — #2734', () => {
  * configured uses, and to every other URL on that host in the client's source.
  *
  * ⚠️ **What it cannot see**: a URL put together from pieces, and what
- * Cloudflare really kept. The second is why a person runs the query.
+ * Cloudflare really kept. The second is why a person runs the query. The
+ * routing graph's own files are such URLs, made inside `valhalla-browser`: the
+ * rows for them are literals here, and `browser/routing.browser.spec.ts` holds
+ * them to what the real engine asks for.
  */
 describe('the check before a release tag knows the paths the app requests — #4830', () => {
   const REPOSITORY_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -2275,19 +2319,26 @@ describe('the check before a release tag knows the paths the app requests — #4
     expect(named.filter((path) => !listed.includes(path))).toStrictEqual([]);
   });
 
-  it('gives a routing file’s square the size the policy and the Location `why` give it', () => {
+  it('gives a routing file’s square one size, everywhere it is given', () => {
+    // Every mention, not one: two that disagree are what this is for (#4843).
+    const sizes = (text: string): string[] =>
+      normalised(text).match(/about [\d.]+ by [\d.]+ km/g) ?? [];
     const size = 'about 28 by 22 km';
-    expect(normalised(check)).toContain(size);
+    // The table's row and step 4.
+    expect(sizes(check)).toStrictEqual([size, size]);
+    // The three short places and the full section.
     expect(
-      normalised(readFileSync(join(REPOSITORY_ROOT, 'docs', 'privacy-policy.md'), 'utf8')),
-    ).toContain(size);
+      sizes(readFileSync(join(REPOSITORY_ROOT, 'docs', 'privacy-policy.md'), 'utf8')),
+    ).toStrictEqual([size, size, size, size]);
     expect(
-      locationWhy(
-        readFileSync(
-          join(REPOSITORY_ROOT, 'apps', 'mobile', 'src', 'android', 'data-safety.ts'),
-          'utf8',
-        ),
+      sizes(
+        locationWhy(
+          readFileSync(
+            join(REPOSITORY_ROOT, 'apps', 'mobile', 'src', 'android', 'data-safety.ts'),
+            'utf8',
+          ),
+        ) ?? '',
       ),
-    ).toContain(size);
+    ).toStrictEqual([size]);
   });
 });

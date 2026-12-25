@@ -94,6 +94,7 @@ import type { PreferenceStorage } from '../game/hud/announce-preference';
 import type { CueOutput } from '../game/audio-port';
 import type { UnitsPort } from '../units/store-port';
 import type { BasemapConfig } from '../map/basemap';
+import type { RoutingGraphConfig } from '../routing/browser-graph';
 import type { TerrainConfig } from '../terrain/config';
 
 import { AiAnalysisGroup } from './settings/AiAnalysisGroup';
@@ -207,6 +208,12 @@ export interface SettingsViewProps {
    * name its host. `undefined` for a build that reads none.
    */
   readonly terrain?: TerrainConfig | undefined;
+  /**
+   * The routing graph this build routes a drawn route on (#2734), so the
+   * map-tiles panel can say what the tile host's record of it shows (#4843).
+   * `undefined` for a build that routes nothing in the app.
+   */
+  readonly routingGraph?: RoutingGraphConfig | undefined;
   /**
    * Where the palette choice is kept (#672) — this DEVICE's `localStorage`
    * unless a test hands in a double, for the reason the announcements are:

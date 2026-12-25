@@ -356,8 +356,9 @@ of those requests is turned on. Both also give the one exception: a routing
 graph file's name says which square of the routing map was read. Nothing in
 this repository can check that: it is the Cloudflare account's plan and
 settings, and what the app's requests look like on the wire.
-`apps/web/src/privacy/no-network.test.ts` checks only that the two documents
-name the host and the 7 days, not that the 7 days is still true.
+`apps/web/src/privacy/no-network.test.ts` checks that the two documents name
+the host, the 7 days and the exception, and that the table below matches the
+app's defaults. It does not check that the 7 days is still true.
 
 **What was measured** ([#558](https://github.com/openzigs/onyourleft/issues/558),
 2026-09-26, read-only through the Cloudflare API): the zone `openzigs.com` is on
@@ -393,8 +394,11 @@ these and nothing else:
 
 `apps/web/src/privacy/no-network.test.ts` fails when a default moves, or a new
 URL on that host is written in the client's source, and this table does not say
-so. An installed build keeps asking for the names it was built with: 0.9.0 asks
-for the first two files and has no routing graph.
+so. The `config.json` and `tiles/` names are made inside `valhalla-browser`, so
+`apps/web/browser/routing.browser.spec.ts` holds those rows to what the real
+engine asks for, on a small test graph with no level 0. An installed build keeps
+asking for the names it was built with: 0.9.0 asks for the first two files and
+has no routing graph.
 
 In the Cloudflare dashboard, for the zone and the R2 bucket serving
 `tiles.openzigs.com`, confirm:
@@ -413,9 +417,12 @@ In the Cloudflare dashboard, for the zone and the R2 bucket serving
    the bucket has no R2 event notification that records them.
 4. **The kept record says no more about where than the filed answers do.** The
    record holds only what somebody asked for, so first use a build of the commit
-   to be tagged, freshly installed so that nothing is cached: open a ride's map,
-   and draw a route that follows roads with no instance connected, inside the
-   area the routing graph covers. Then re-run the query above:
+   to be tagged, freshly installed so that nothing is cached. A fresh install
+   has no ride: import one that has GPS (*Files* → *Import*) and open its map.
+   Then draw a route that follows roads with no instance connected, inside the
+   area the routing graph covers. That area is the `coverage` box in the
+   `manifest.json` of the table: west, south, east and north, in degrees. Do not
+   write in public which state it is. Then re-run the query above:
    `httpRequestsAdaptiveGroups` on the zone, filtered to
    `clientRequestHTTPHost: "tiles.openzigs.com"` over the last day, grouped by
    `clientRequestPath`. The basemap, the terrain archive and at least one
@@ -461,9 +468,11 @@ put it back before tagging, or do all of these before the tag, not after:
   to say what is kept, for how long and by whom — and, if step 4 found a path
   that names a place under 3 km², the precise-location row too — and re-file
   the Data Safety form in Play Console to match;
-- change `docs/privacy-policy.md`'s short version and its map tile bullet, and
-  the *Ride map* sentences in `apps/web/src/views/settings/MapsGroup.tsx`, to
-  the same period, the same store and the same paths;
+- change every place in `docs/privacy-policy.md` that describes the record (the
+  short version, the paragraph on open-world rides after it, *Location*, and
+  *What leaves the device*), and the *Ride map* sentences in
+  `apps/web/src/views/settings/MapsGroup.tsx`, to the same period, the same
+  store and the same paths;
 - update the retention the tests look for in
   `apps/web/src/privacy/no-network.test.ts` and
   `src/android/data-safety.test.ts`, and step 4's table;
