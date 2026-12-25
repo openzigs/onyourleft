@@ -2609,6 +2609,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sheet at a hairpin), is no evidence, and the piece
                         runs straight on through its middle, but is LEFT OUT
                         where that end would hang above a lower sheet.
+                        ⚠️ Since #4882 it stands on its OWN leg's ground, the
+                        sheet by the height it was planned at, where another
+                        leg's comes over that, or failing one the lowest over
+                        it (§`ownGround`): on bends of 14 m
+                        a sheet did for two frames in ten, and fences 65 m
+                        ahead blinked. And an end behind the line the frame's
+                        ground starts on hangs over nothing (§`endGround`).
                         ⚠️ The line the ground itself ends on is ground
                         (§`groundAtEnd`, #4863): a field's fence stands on it
                         where a route starts, and blinked. So it is where
@@ -3083,7 +3090,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         size and height, windows melting into the wall as they
                         shrink. Nothing is invented: no mapped town, no
                         skyline. To 1 300 m, and a tower to 1 800
-                        (`skylineTallness`). ⚠️ **A free ride has next to
+                        (`skylineTallness`); where a city fills the room for
+                        triangles that is drawn in, and since #4881 the taller
+                        a tower the further off it keeps its place, by the
+                        root of its height. ⚠️ **A free ride has next to
                         none**: it plans its buildings 450 m ahead
                         (`MappedBuildings.plannedReach`), so its shapes end at
                         about 430 m, hardly past the belt's own 400, and on
@@ -3164,7 +3174,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         nothing mapped under most of it, where it is fixed to
                         the side of one that is drawn as mapped (a real
                         overhang), within 50 m of the building on the ground
-                        (#4871). Otherwise it is
+                        (#4871), the nearest it is joined to (#4882). Otherwise it is
                         brought down onto what is drawn under it, or to the
                         ground, if it is at least as tall as the gap; or it is
                         left out, `in-the-air`. Pure, at plan time, its work
@@ -3183,7 +3193,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         under a tower by a tenth of its mapped height, not a
                         house's 2.5 m: it has no plinth and no shared wall,
                         its own walls run down into the ground with windows
-                        below the ground floor); storeys, a roof and surfaces
+                        below the ground floor on all but the door's);
+                        storeys, a roof and surfaces
                         by `land-class.ts` §`kindAt`; since #1581 a seeded gable
                         or hip at a seeded pitch, overhanging, a chimney, a
                         door canopy and four seeded paints no neighbour within

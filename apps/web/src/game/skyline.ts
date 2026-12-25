@@ -126,12 +126,25 @@ export const SKYLINE_SWAP_METRES = 40;
 /** A building's height, in metres, at which it is counted neither nearer nor further than it is. */
 const ORDINARY_HEIGHT_METRES = 9;
 
-/** How many times nearer the tallest is counted, at the most. */
-const MOST_TALLNESS = 2.5;
+/** A tower's height, in metres, past which it is counted nearer by the square root of its height. */
+const TOWER_HEIGHT_METRES = 22.5;
 
-/** How many times nearer a building of `height` metres counts than it stands: 1 to 2.5. */
+/**
+ * How many times nearer a building of `height` metres counts than it stands:
+ * by its height up to 2.5 times at {@link TOWER_HEIGHT_METRES}, and past that
+ * by its square root, so 5 times at 90 m — #4881.
+ *
+ * It was 2.5 for every tower, so where a city's towers fill the room for
+ * triangles they all went at one distance, and a landmark behind them with the
+ * rest: on the densest built-in route 3 in 100 of those over 80 m stood, and
+ * now 13 do. By the whole of the height 26 would, and more of the blocks of
+ * ten storeys nearer to would go for them.
+ */
 export function skylineTallness(height: number): number {
-  return Math.min(MOST_TALLNESS, Math.max(1, height / ORDINARY_HEIGHT_METRES));
+  const most = TOWER_HEIGHT_METRES / ORDINARY_HEIGHT_METRES;
+  return height > TOWER_HEIGHT_METRES
+    ? most * Math.sqrt(height / TOWER_HEIGHT_METRES)
+    : Math.max(1, height / ORDINARY_HEIGHT_METRES);
 }
 
 const smooth = (from: number, to: number, at: number): number => {
@@ -399,9 +412,7 @@ export class SkylineShapes {
     const swaps = this.#swapped(plans, facts, whole, x, z, first);
     const room = Math.max(0, Math.min(triangles, REALISTIC_SKYLINE_TRIANGLES));
     // How many triangles each band of counted distance holds.
-    const bands = new Uint32Array(
-      Math.ceil((limits.reach + SKYLINE_STRIDE_METRES) / BAND_METRES) + 1,
-    );
+    const bands = new Uint32Array(Math.ceil(limits.reach / BAND_METRES) + 1);
     const seen: { readonly plan: number; readonly away: number; readonly counted: number }[] = [];
     for (let plan = 0; plan < plans.length; plan += 1) {
       const dx = (facts.x[plan] as number) - x;
@@ -412,8 +423,10 @@ export class SkylineShapes {
       const eased = swap === undefined || this.ridden - swap.at >= SKYLINE_SWAP_METRES;
       const [from] = swap?.whole === true ? SKYLINE_HANDOVER_METRES : SKYLINE_LEAVES_METRES;
       if (eased && away < from - SKYLINE_STRIDE_METRES) continue;
-      const counted = away / (facts.tallness[plan] as number);
-      if (counted > limits.reach + SKYLINE_STRIDE_METRES) continue;
+      // #4881: at the nearest it is counted before the next choice, by when the camera may be
+      // a stride nearer to it. Of a tower's counted distance that is less than of a house's.
+      const counted = Math.max(0, away - SKYLINE_STRIDE_METRES) / (facts.tallness[plan] as number);
+      if (counted > limits.reach) continue;
       const band = Math.floor(counted / BAND_METRES);
       bands[band] = (bands[band] as number) + (facts.triangles[plan] as number);
       seen.push({ plan, away, counted });
@@ -428,11 +441,9 @@ export class SkylineShapes {
       full += BAND_METRES;
       if (held <= room * SKYLINE_FILL) filled += BAND_METRES;
     }
-    const most = (kept: number): number =>
-      Math.max(0, Math.min(limits.reach, kept - SKYLINE_STRIDE_METRES));
-    this.#wanted = most(filled);
+    this.#wanted = Math.min(limits.reach, filled);
     // A ride's first skyline is simply there; after that the reach only moves.
-    this.reach = first && !late ? this.#wanted : Math.min(this.reach, most(full));
+    this.reach = first && !late ? this.#wanted : Math.min(this.reach, full);
     this.furthest = limits.furthest;
     this.#of = buildings;
     this.#choseX = x;
@@ -441,7 +452,7 @@ export class SkylineShapes {
       this.#lastX = x;
       this.#lastZ = z;
     }
-    const kept = Math.min(full, Math.max(this.reach, this.#wanted) + SKYLINE_STRIDE_METRES);
+    const kept = Math.min(full, Math.max(this.reach, this.#wanted));
     this.vertices = 0;
     this.buildings = 0;
     for (const { plan } of seen

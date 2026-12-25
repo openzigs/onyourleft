@@ -66,7 +66,7 @@ import {
   type GroundHeading,
 } from './camera';
 import { FOUNDATION_METRES } from './buildings';
-import { footprintPlans } from './footprint-buildings';
+import { FOOTPRINT_VERTEX_FLOATS, footprintPlans } from './footprint-buildings';
 import { buildingBeside, landBeside, rectangleBeside } from './footprint-fixtures-testing';
 import { landClassMask, type LandClassMask } from './land-class';
 import {
@@ -1038,7 +1038,15 @@ describe('a tower beside either pass of a one-point turnaround — #4870', () =>
     const [tower] = footprintPlans(world, land, profile, origin).plans;
     // On more of a slope than a house may be: it has no plinth.
     expect(tower?.triangles.plinth).toHaveLength(0);
-    const { footprint = new Float32Array(), base = 0 } = tower ?? {};
+    const { footprint = new Float32Array(), base = 0, eaves = 0 } = tower ?? {};
+    // #4881: the middle of its door, which stands on its ground floor.
+    const leaf = tower?.triangles.door ?? new Float32Array();
+    const middle = (axis: number): number => {
+      const each = Array.from(leaf).filter((_, at) => at % FOOTPRINT_VERTEX_FLOATS === axis);
+      return (Math.min(...each) + Math.max(...each)) / 2;
+    };
+    const door = [{ x: middle(0), y: 0, z: middle(2) }];
+    const atDoor: Record<string, number[]> = { out: [], back: [] };
     const start = atStartLine(profile);
     const read = new Set<string>();
     for (const offset of HOUSE_RIDER) {
@@ -1057,8 +1065,17 @@ describe('a tower beside either pass of a one-point turnaround — #4870', () =>
         expect(base, `${String(offset)} m from the turn`).toBeLessThan(y);
         read.add(offset < 0 ? 'out' : 'back');
       }
+      for (const { y } of standingOnGround(door, terrain.mesh)) {
+        atDoor[offset < 0 ? 'out' : 'back']?.push(y);
+      }
     }
     expect([...read].sort()).toEqual(['back', 'out']);
+    // #4881: and its ground floor is over the ground at its door on both, the higher of the two
+    // being the pass it is not nearest.
+    const highest = (pass: string): number => Math.max(...(atDoor[pass] ?? []));
+    expect(eaves - TOWER_METRES).toBeGreaterThanOrEqual(highest('back'));
+    expect(eaves - TOWER_METRES).toBeGreaterThanOrEqual(highest('out'));
+    expect(highest('back') - highest('out')).toBeGreaterThan(1);
   });
 });
 

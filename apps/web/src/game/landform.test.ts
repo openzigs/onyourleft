@@ -55,7 +55,7 @@ import {
   sampledCornerRoute,
   steadyClimb,
 } from './route-fixtures-testing';
-import { clearanceOf, runOver } from './boundary-runs-testing';
+import { clearanceOf, groundOf, runOver } from './boundary-runs-testing';
 import { footedOver } from './house-footing-testing';
 import { cameraRig, horizontalSpread, projectToFrame } from './camera';
 import { scatterSeed, type StructureKind } from './scatter';
@@ -1047,9 +1047,21 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
           const top = Math.max(...hits.map((hit) => hit.height));
           // #4740, #4774: a wall, hedge or fence stands at the middle of the
           // line between the ground under its two ends (`boundary-ends.test.ts`).
-          const under = (x: number, z: number): number => topHeightAt(ground, x, z) ?? Number.NaN;
+          // #4882: on whichever leg's ground is its own, where two lie there: a
+          // frame does not say the height it was planned at, so each is asked
+          // for by one that is only its, a hair under a metre below it.
           const long = BOUNDARY_KINDS.has(each.kind as StructureKind);
-          const stands = long ? (runOver(under, each)?.y ?? top) : top;
+          const asked = (y: number) => {
+            const under = long
+              ? groundOf({ corridor: frame.corridor, mesh: ground }, { ...each, y })
+              : (x: number, z: number): number => topHeightAt(ground, x, z) ?? Number.NaN;
+            return { under, stands: long ? (runOver(under, each)?.y ?? top) : top };
+          };
+          const { under, stands } = (long ? hits.map(({ height }) => height - 0.999) : [top])
+            .map(asked)
+            .reduce((best, next) =>
+              Math.abs(each.y - next.stands) < Math.abs(each.y - best.stands) ? next : best,
+            );
           if (long) {
             // And of the ground alone, with nothing of that rule: neither end
             // in the air, and its middle not buried.
