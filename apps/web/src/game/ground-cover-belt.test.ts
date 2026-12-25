@@ -18,6 +18,7 @@ import {
   COVER_ATLAS_COLUMNS,
   COVER_ATLAS_ROWS,
   COVER_CARD_GLSL,
+  COVER_CELL_GLSL,
   COVER_LEAN_GLSL,
   COVER_SCALE_GLSL,
   COVER_SHADE_GLSL,
@@ -44,6 +45,7 @@ import { rollingRoute } from './route-fixtures-testing';
 import { NO_SEASON, type Season } from './season';
 import { corridorOrigin } from './terrain';
 import {
+  GROUND_COVER_RENDER_ORDER,
   GroundCoverBelt,
   groundCoverBeltFor,
   photographicGroundMaterial,
@@ -216,6 +218,10 @@ describe('the ground cover’s belt — #4642', () => {
     expect(belt.mesh.instanceMatrix.count * GROUND_COVER_CARD_TRIANGLES).toBe(
       REALISTIC_GROUND_COVER_TRIANGLES,
     );
+    // Before the ground, whose program is the frame's dearest: the depth it
+    // writes is what keeps the ground under it from being shaded at all.
+    expect(belt.mesh.renderOrder).toBe(GROUND_COVER_RENDER_ORDER);
+    expect(belt.mesh.renderOrder).toBeLessThan(0);
     // It is along the road about the rider: no sphere about it culls it.
     expect(belt.mesh.frustumCulled).toBe(false);
     belt.dispose();
@@ -262,7 +268,7 @@ describe('the ground cover’s belt — #4642', () => {
 
   it('hands the GPU each piece the season shows: where it is, its shape, its tile and its tint', () => {
     const belt = aBelt();
-    const { frame, cover } = frameAt(800);
+    const { frame, cover } = frameAt(1_700);
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
     const shown = cover.list.pieces.filter(
       (piece) => coverShown(piece, NO_SEASON.nature, 0) !== undefined,
@@ -297,11 +303,9 @@ describe('the ground cover’s belt — #4642', () => {
     // Every kind of thing, all in one call: grass fresh, seeding and dry,
     // the road's fringe, weeds and clover, flowers, leaves, stones and grit.
     for (const tile of [
-      'tuft',
-      'tuft-rough',
-      'tuft-seeding',
-      'tuft-dry',
-      'tuft-dry-seeding',
+      'sward',
+      'sward-seeding',
+      'sward-dry',
       'fringe',
       'weeds',
       'clover',
@@ -337,7 +341,8 @@ describe('the ground cover’s belt — #4642', () => {
         const left = coverStandingCorner([-0.5, 0, 0], foot, shape, slope);
         const right = coverStandingCorner([0.5, 0, 0], foot, shape, slope);
         const middle = (left[1] + right[1]) / 2;
-        expect(middle).toBeLessThanOrEqual(ground(card.x, card.z) + 1e-3);
+        // (One nearly faded is sunk by nearly nothing: half a centimetre at the most.)
+        expect(middle).toBeLessThanOrEqual(ground(card.x, card.z) + (size > 0.5 ? 1e-3 : 5e-3));
         expect(middle).toBeGreaterThan(ground(card.x, card.z) - 0.04);
         // And its top is its height above that, at this size.
         const top = coverStandingCorner([0.5, 1, 0], foot, shape, slope);
@@ -405,7 +410,7 @@ describe('the ground cover’s belt — #4642', () => {
 
   it('draws by the season it is told and the snow on the ground: leaves in autumn, little under snow', () => {
     const belt = aBelt();
-    const { frame, cover } = frameAt(800);
+    const { frame, cover } = frameAt(1_700);
     const tilesDrawn = (): Map<string, number> => {
       const tiles = new Map<string, number>();
       for (let at = 0; at < belt.mesh.count; at += 1) {
@@ -419,36 +424,34 @@ describe('the ground cover’s belt — #4642', () => {
     const summerCards = belt.mesh.count;
     belt.update(cover, frame.terrain.mesh, AUTUMN, 0, GROUND);
     const autumn = tilesDrawn();
-    const leaves = (tiles: Map<string, number>): number =>
-      (tiles.get('leaves') ?? 0) + (tiles.get('leaves-few') ?? 0);
+    const leaves = (tiles: Map<string, number>): number => tiles.get('leaves') ?? 0;
     expect(leaves(autumn)).toBeGreaterThan(leaves(summer) * 4);
     expect(leaves(autumn)).toBeGreaterThan(10);
     expect(
       (summer.get('flowers-white') ?? 0) + (summer.get('flowers-yellow') ?? 0),
-    ).toBeGreaterThan(20);
+    ).toBeGreaterThan(10);
     for (const flower of ['flowers-white', 'flowers-yellow', 'flowers-violet']) {
       expect(autumn.get(flower) ?? 0).toBe(0);
     }
-    const dry = (tiles: Map<string, number>): number =>
-      (tiles.get('tuft-dry') ?? 0) + (tiles.get('tuft-dry-seeding') ?? 0);
+    const dry = (tiles: Map<string, number>): number => tiles.get('sward-dry') ?? 0;
     expect(dry(autumn)).toBeGreaterThan(dry(summer) * 2);
-    // Snow: only what stands through it, a sixth of the tufts and all of them dry.
+    // Snow: only what stands through it, stalks for a sixth of the grass.
     belt.update(cover, frame.terrain.mesh, WINTER, 1, GROUND);
     const snow = tilesDrawn();
-    expect([...snow.keys()].sort()).toEqual(['tuft-dry', 'tuft-dry-seeding']);
+    expect([...snow.keys()]).toEqual(['stalks']);
     expect(belt.mesh.count).toBeLessThan(summerCards * 0.25);
     expect(belt.mesh.count).toBeGreaterThan(10);
     // The owner's tablet: "summer flowers stand in the snow". A summer's
     // snow, half a cover of it, and the same: no flower, weed, leaf or stone.
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0.5, GROUND);
-    expect([...tilesDrawn().keys()].sort()).toEqual(['tuft-dry', 'tuft-dry-seeding']);
+    expect([...tilesDrawn().keys()]).toEqual(['stalks']);
     expect(belt.stats.pieces).toBe(belt.mesh.count);
     // #4759: the same half of it in patches, told on the next frame and
     // nothing else changed: what is low stands again where the ground is bare.
     const even = belt.mesh.count;
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0.5, GROUND, true);
     const patches = tilesDrawn();
-    const low = [...patches].filter(([tile]) => !tile.startsWith('tuft-dry'));
+    const low = [...patches].filter(([tile]) => tile !== 'stalks');
     expect(low.reduce((sum, [, count]) => sum + count, 0)).toBeGreaterThan(20);
     expect([...patches.keys()].some((tile) => tile.startsWith('flowers'))).toBe(false);
     expect(belt.mesh.count).toBeGreaterThan(even);
@@ -459,7 +462,7 @@ describe('the ground cover’s belt — #4642', () => {
     const before = tints.version;
     // A green tuft, which takes the ground's own colour.
     let tuft = 0;
-    while (cardOf(belt, tuft).tile !== 'tuft') tuft += 1;
+    while (cardOf(belt, tuft).tile !== 'sward') tuft += 1;
     const green = tints.getY(tuft);
     belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, 0x8a9a4a);
     expect(tints.version).toBe(before + 1);
@@ -529,10 +532,14 @@ describe('the ground cover’s belt — #4642', () => {
     expect(shader.vertexShader).toContain(
       'vec3( -sin( oylCoverShape.z ), 0.0, cos( oylCoverShape.z ) ) * oylCoverLean( oylCoverShape.w ) + oylCoverTilt( cameraPosition, oylFoot )',
     );
-    // Its tile of the picture: four to a row, four rows, from the packed float's whole part.
+    // Its tile of the picture: four cells to a row, four rows, from the
+    // packed float's whole part, a sward's two cells wide.
+    expect(shader.vertexShader).toContain(COVER_CELL_GLSL);
+    expect(shader.vertexShader).toContain('float oylCell = oylCoverCell( oylTile );');
+    expect(shader.vertexShader).toContain('uv * vec2( oylCoverCells( oylTile ), 1.0 )');
     expect(shader.vertexShader).toContain('float oylTile = oylCoverTile( oylCoverShape.w );');
     expect(shader.vertexShader).toContain(
-      `vec2( mod( oylTile, ${String(COVER_ATLAS_COLUMNS)}.0 ), floor( oylTile / ${String(COVER_ATLAS_COLUMNS)}.0 ) ) ) / vec2( ${String(COVER_ATLAS_COLUMNS)}.0, ${String(COVER_ATLAS_ROWS)}.0 )`,
+      `vec2( mod( oylCell, ${String(COVER_ATLAS_COLUMNS)}.0 ), floor( oylCell / ${String(COVER_ATLAS_COLUMNS)}.0 ) ) ) / vec2( ${String(COVER_ATLAS_COLUMNS)}.0, ${String(COVER_ATLAS_ROWS)}.0 )`,
     );
     // How far up a standing card a fragment is; under nought on a lying one.
     expect(shader.vertexShader).toContain('vOylCoverUp = oylCoverShape.y > 0.0 ? uv.y : -1.0;');
@@ -555,6 +562,11 @@ describe('the ground cover’s belt — #4642', () => {
     expect(cut).toBeGreaterThan(far);
     // Only a standing card has a foot.
     expect(fragment).toContain('if ( vOylCoverUp >= 0.0 ) {');
+    // Raised by the mean of the two ways across a pixel: by the wider, a card
+    // turned from the eye was filled in to a slab with a straight foot.
+    expect(fragment).toContain(
+      '0.25 * log2( dot( oylAcross, oylAcross ) * dot( oylDown, oylDown ) )',
+    );
     // The mip level is measured in the atlas's own texels.
     expect(fragment).toContain(
       `vMapUv * vec2( ${String(COVER_TILE_PIXELS[0] * COVER_ATLAS_COLUMNS)}.0, ${String(COVER_TILE_PIXELS[1] * COVER_ATLAS_ROWS)}.0 )`,

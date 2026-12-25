@@ -126,9 +126,11 @@ import {
 } from '../../src/game/facade-kit';
 import {
   COVER_ATLAS_COLUMNS,
+  COVER_ATLAS_ROWS,
   COVER_TILE_METRES,
   COVER_TILE_PIXELS,
   COVER_TILES,
+  COVER_WIDE_TILES,
 } from '../../src/game/ground-cover';
 import {
   BALE_SIZE,
@@ -2171,7 +2173,7 @@ export const GROUND_COVER_KTX2: Ktx2Step = { encoding: 'colour-alpha', origin: '
 
 /** What the atlas is, in words — its `ASSETS.toml` row's `modified`. */
 export const GROUND_COVER_WORDS =
-  'fifteen tiles of 256 × 128 px on one 1024 × 512 px picture, rendered by Cycles under an even white sky: objects of seven Poly Haven scans (grass_medium_01, also in its dry colouring; grass_medium_02; grass_bermuda_01; dandelion_01; celandine_01; flower_heliophila; periwinkle_plant) set down side by side by the script’s seeded layout and seen from the side, each cut out by its scan’s own alpha map; ambientCG’s LeafSet028 leaves as flat cards and stones of Poly Haven’s rock_moss_set_02 scaled to a few centimetres, seen from above; the grass tiles made grey about their own mean, the alpha raised by half, four texels cleared at every edge of a tile and every clear texel given the colour of the covered ones nearest it';
+  'thirteen tiles of 256 × 128 px, the three of grass standing thick twice as wide, on one 1024 × 512 px picture, rendered by Cycles under an even white sky: objects of seven Poly Haven scans (grass_medium_01, also in its dry colouring; grass_medium_02; grass_bermuda_01; dandelion_01; celandine_01; flower_heliophila; periwinkle_plant) set down side by side by the script’s seeded layout and seen from the side, the thick grass from 20° above it, each cut out by its scan’s own alpha map; ambientCG’s LeafSet028 leaves as flat cards and stones of Poly Haven’s rock_moss_set_02 scaled to a few centimetres, seen from above; the grass tiles made grey about their own mean, the alpha raised by half, four texels cleared at every edge of a tile and every clear texel given the colour of the covered ones nearest it';
 
 export const SOURCES: readonly AssetSource[] = [
   polyHaven('farm_field', { type: 'hdri', resolution: '2k' }),
@@ -2908,7 +2910,7 @@ export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, n
   [REALISTIC_GROUND_COVER_ATLAS]: {
     tiles: COVER_TILES.length,
     width: COVER_TILE_PIXELS[0] * COVER_ATLAS_COLUMNS,
-    height: COVER_TILE_PIXELS[1] * Math.ceil(COVER_TILES.length / COVER_ATLAS_COLUMNS),
+    height: COVER_TILE_PIXELS[1] * COVER_ATLAS_ROWS,
     repeatedTrianglesDropped: 0,
   },
   // #2485: the pack's rider, and the texture's shape: one column a vertex of
@@ -3119,7 +3121,7 @@ export const OUTPUTS: readonly OutputSpec[] = [
         String(COVER_TILE_PIXELS[1]),
         ...COVER_TILES.map(
           (tile) =>
-            `${tile}=${String(COVER_TILE_METRES[tile][0])}x${String(COVER_TILE_METRES[tile][1])}`,
+            `${tile}=${String(COVER_TILE_METRES[tile][0])}x${String(COVER_TILE_METRES[tile][1])}x${COVER_TILES.indexOf(tile) < COVER_WIDE_TILES ? '2' : '1'}`,
         ),
       ],
       made: 'ground_cover_atlas.png',

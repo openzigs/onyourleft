@@ -1119,6 +1119,7 @@ import {
   COVER_ATLAS_ROWS,
   COVER_CARD_GLSL,
   COVER_LEAN_GLSL,
+  COVER_CELL_GLSL,
   COVER_SCALE_GLSL,
   COVER_SHADE_GLSL,
   COVER_STAND_FLOATS,
@@ -23895,6 +23896,23 @@ export function fieldLifeBeltFor(
   return belt;
 }
 
+/**
+ * When the ground cover is drawn — #4642: before everything else that is
+ * opaque, the ground above all.
+ *
+ * The grass covers a tenth of an open road's picture and the ground under it
+ * has the dearest program in the frame. Drawn after the ground, each of those
+ * pixels was shaded twice and the grass cost 6 % of the frame's GPU time;
+ * drawn before it the depth test drops the ground there unshaded, and the two
+ * come out even (measured in #4642's third pull request). The picture is the
+ * same: the grass is cut out, never blended, and writes its depth.
+ *
+ * ⚠️ {@link FOLIAGE_RENDER_ORDER} says the opposite of a tree, and both hold:
+ * a canopy is mostly hidden or before the sky, which costs little; the grass
+ * is hidden by next to nothing and always stands before the ground.
+ */
+export const GROUND_COVER_RENDER_ORDER = -1;
+
 /** What a {@link GroundCoverBelt} drew last. @see groundCoverStatsOf */
 export interface GroundCoverStats {
   /** The cards handed to the GPU: every piece of the frame's list the season shows. */
@@ -23927,6 +23945,7 @@ uniform float oylCoverRider;
 varying float vOylCoverUp;
 ${COVER_SCALE_GLSL}
 ${COVER_LEAN_GLSL}
+${COVER_CELL_GLSL}
 ${COVER_CARD_GLSL}`;
 
 /**
@@ -23947,12 +23966,16 @@ const COVER_VERTEX = `{
 	vOylShadeWorld = oylFoot;
 }`;
 
-/** The card's tile of the picture: {@link COVER_ATLAS_COLUMNS} to a row, from the bottom. */
+/**
+ * The card's tile of the picture: {@link COVER_ATLAS_COLUMNS} cells to a row,
+ * from the bottom, the swards two cells wide ({@link COVER_CELL_GLSL}).
+ */
 const COVER_UV_VERTEX = `{
 	float oylTile = oylCoverTile( oylCoverShape.w );
 	// How far up a standing card this corner is; under nought on a lying one.
 	vOylCoverUp = oylCoverShape.y > 0.0 ? uv.y : -1.0;
-	vMapUv = ( uv + vec2( mod( oylTile, ${glslFloat(COVER_ATLAS_COLUMNS)} ), floor( oylTile / ${glslFloat(COVER_ATLAS_COLUMNS)} ) ) ) / vec2( ${glslFloat(COVER_ATLAS_COLUMNS)}, ${glslFloat(COVER_ATLAS_ROWS)} );
+	float oylCell = oylCoverCell( oylTile );
+	vMapUv = ( uv * vec2( oylCoverCells( oylTile ), 1.0 ) + vec2( mod( oylCell, ${glslFloat(COVER_ATLAS_COLUMNS)} ), floor( oylCell / ${glslFloat(COVER_ATLAS_COLUMNS)} ) ) ) / vec2( ${glslFloat(COVER_ATLAS_COLUMNS)}, ${glslFloat(COVER_ATLAS_ROWS)} );
 }`;
 
 /** The atlas's size in texels, as the shader measures a card's mip level. */
@@ -23967,7 +23990,9 @@ const COVER_FRAGMENT = `{
 	vec2 oylTexels = vMapUv * ${COVER_ATLAS_TEXELS};
 	vec2 oylAcross = dFdx( oylTexels );
 	vec2 oylDown = dFdy( oylTexels );
-	diffuseColor.a = oylCoverFarAlpha( diffuseColor.a, 0.5 * log2( max( dot( oylAcross, oylAcross ), dot( oylDown, oylDown ) ) ) );
+	// The mean of the two ways across a pixel: raised by the wider of them, a
+	// card turned from the eye was filled in to a slab with a straight foot.
+	diffuseColor.a = oylCoverFarAlpha( diffuseColor.a, 0.25 * log2( dot( oylAcross, oylAcross ) * dot( oylDown, oylDown ) ) );
 }`;
 
 /**
@@ -24128,6 +24153,7 @@ export class GroundCoverBelt {
     this.#mesh.instanceColor = new InstancedBufferAttribute(this.#cards.tint, 3);
     // Along the road about the rider: a sphere about them all culls nothing, and it is one call.
     this.#mesh.frustumCulled = false;
+    this.#mesh.renderOrder = GROUND_COVER_RENDER_ORDER;
     this.#mesh.count = 0;
     this.#mesh.visible = false;
   }
