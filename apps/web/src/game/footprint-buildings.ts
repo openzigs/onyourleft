@@ -5445,6 +5445,15 @@ export const PARTY_WALL_FLUSH_METRES = 0.01;
 const PARTY_CELL_METRES = 16;
 
 /**
+ * The most edges a cell of that grid holds: **1,024** — #4871. The fullest of
+ * a dense city's holds 76. A tile is untrusted input, and every edge of one
+ * that stacks its buildings on one place was tested against every other, in
+ * one step of the plan and with a wall kept for each pair. An edge past this
+ * finds no party wall there, and is drawn whole.
+ */
+const PARTY_CELL_EDGES = 1_024;
+
+/**
  * Every kept footprint's party walls, by its corridor index — #1635: an edge
  * of one and an edge of another within {@link PARTY_WALL_OFFSET_METRES} and
  * {@link PARTY_WALL_ANGLE_DEGREES} of one line, overlapping by at least
@@ -5493,7 +5502,7 @@ function* partyWallsOf(
       cellsOf(each.drawn, edge, (cell) => {
         const list = cells.get(cell);
         if (list === undefined) cells.set(cell, [index]);
-        else list.push(index);
+        else if (list.length < PARTY_CELL_EDGES) list.push(index);
       });
     }
   }
@@ -5551,7 +5560,10 @@ function* partyWallsOf(
       }
     });
   }
-  for (const list of walls.values()) list.sort((p, q) => p.edge - q.edge || p.from - q.from);
+  for (const list of walls.values()) {
+    yield undefined;
+    list.sort((p, q) => p.edge - q.edge || p.from - q.from);
+  }
   return walls;
 }
 
@@ -5791,6 +5803,8 @@ export function* footprintPlansSteps(
     measured.map((each, own) => pieceOf(corridor.buildings[own] as BuildingFeature, each)),
   );
   for (const [own, how] of held) {
+    // #4871: one that is brought down is measured again.
+    yield undefined;
     const each = how && asHeld(measured[own] as Measured, how, (as) => measure(as, own));
     if (each === undefined) counts['in-the-air'] += 1;
     measured[own] = each;
