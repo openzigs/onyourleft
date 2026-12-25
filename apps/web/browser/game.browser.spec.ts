@@ -4134,8 +4134,7 @@ const SHADE_DRAWN_SHARE = 0.5;
 /**
  * #4644: the most of its unshaded luminance a rider's back may keep: **0.8** in
  * a whole stored shadow and **0.55** under a tree in the device's window. It
- * kept 0.67 and 0.37 on 2026-12-24, all of it with the stored light not read,
- * and 0.75 under the tree with the device's sun not read.
+ * kept 0.67 and 0.37 on 2026-12-24, and all of it with that light not read.
  */
 const RIDER_SHADED_SHARE = 0.8;
 const RIDER_UNDER_TREE_SHARE = 0.55;
