@@ -76,17 +76,23 @@ export function blindCanvas(): HTMLCanvasElement {
 
 /**
  * A {@link blindCanvas}, and how many programs three has asked its context
- * for — #4779: what a frame that has to build one adds to the count.
+ * for — #4779: what a frame that has to build one adds to the count. And the
+ * text of every shader it was handed — #4644.
  */
 export function programCountingCanvas(): {
   readonly canvas: HTMLCanvasElement;
   readonly programs: () => number;
+  readonly sources: () => readonly string[];
 } {
   const context = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
   let programs = 0;
+  const sources: string[] = [];
   const counting = new Proxy(context, {
     get(target, property, receiver): unknown {
       const answer: unknown = Reflect.get(target, property, receiver);
+      if (property === 'shaderSource') {
+        return (_shader: unknown, text: string): void => void sources.push(text);
+      }
       if (property !== 'createProgram' || typeof answer !== 'function') return answer;
       return (...args: unknown[]): unknown => {
         programs += 1;
@@ -95,5 +101,5 @@ export function programCountingCanvas(): {
     },
   });
   const canvas = { ...blindCanvas(), getContext: () => counting } as unknown as HTMLCanvasElement;
-  return { canvas, programs: () => programs };
+  return { canvas, programs: () => programs, sources: () => sources };
 }

@@ -96,6 +96,7 @@ import {
 import { rideWeatherOf, type RideLook } from '../src/game/ride-sky';
 import {
   DUSK_WINDOW_GLOW,
+  riderShadowIn,
   shadowShareIn,
   WET_ROAD_ROUGHNESS,
   WET_ROAD_SHADE,
@@ -180,10 +181,19 @@ async function looksOnThePage(page: Page): Promise<void> {
         ? { shade: WET_ROAD_SHADE, roughness: WET_ROAD_ROUGHNESS }
         : clear.weather.readback?.realisticRoad,
     );
-    expect(look.weather.readback?.silhouetteShadow, `${name}: the riders' shadow`).toBeCloseTo(
-      silhouette * shadowShareIn(weather),
-      6,
-    );
+    // #4644: the riders' shadow takes the share of the sun a tree's takes in
+    // that weather (`rider-light.ts` §`shadowDarkness`, held to it by
+    // `rider-light.test.ts`), so it is there in every look and lighter than the
+    // clear day's wherever that share is. At dusk it is the darkness the owner approved.
+    const theirs = look.weather.readback?.silhouetteShadow ?? Number.NaN;
+    expect(theirs, `${name}: the riders' shadow`).toBeGreaterThan(0);
+    const approved = riderShadowIn(weather);
+    if (approved !== undefined) {
+      expect(theirs, `${name}: the riders' shadow`).toBeCloseTo(approved, 6);
+    }
+    if (shadowShareIn(weather) < 1) {
+      expect(theirs, `${name}: the riders' shadow`).toBeLessThan(silhouette * 0.75);
+    }
     expect(look.weather.readback?.sceneryShadow, `${name}: the scenery's shadows`).toBe(
       shadowShareIn(weather),
     );

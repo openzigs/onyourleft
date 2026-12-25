@@ -84,11 +84,15 @@ import {
   verticalHalfTangent,
   type RigPoint,
 } from '../src/game/camera';
+import { CONTACT_SHADOW_DARKNESS } from '../src/game/contact-shadow';
 import {
   BICYCLE_LENGTH_METRES,
+  BICYCLE_REAR_CONTACT_METRES,
+  BREATH_SECONDS,
   emptyRiderJoints,
   RIDER_BICYCLE_PARTS,
   riderJoints,
+  WHEELBASE_METRES,
 } from '../src/game/bicycle';
 import { hitLook, lapRaceInView, laneLateral } from '../src/game/lap-race/in-view';
 import type { CameraPose, GameView, RiderMarker, SceneFrame } from '../src/game/port';
@@ -388,8 +392,8 @@ import {
 } from '../src/game/light-file';
 import { PLANT_MARK } from '../src/game/light-witness';
 import type { StoredShare } from '../src/game/stored-light';
+import { contactOcclusion } from '../src/game/rider-light';
 import { silhouetteCoverage, silhouetteThrow } from '../src/game/rider-silhouette';
-import { CONTACT_SHADOW_DARKNESS } from '../src/game/contact-shadow';
 import {
   clearOfTheCamera,
   mappedBuildingCut,
@@ -7779,6 +7783,8 @@ export interface RideStartMeasurement {
    * is prepared and never drawn with, so `shaderErrors` cannot see one.
    */
   readonly failedPrograms: readonly string[];
+  /** #4644: that view's programs that draw a realistic rider. None in the stylised world. */
+  readonly riderPrograms: readonly RiderProgram[];
   /** Milliseconds `prepare` took to settle, wall clock; the main thread is free between polls. */
   readonly prepareMs: number;
   /** Programs linked in the first {@link RIDE_START_FRAMES} frames after `prepare`. */
@@ -7795,6 +7801,7 @@ const NO_RIDE_START: RideStartMeasurement = {
   parallelCompile: false,
   linksInPrepare: 0,
   failedPrograms: [],
+  riderPrograms: [],
   prepareMs: 0,
   preparedLinks: 0,
   preparedFrameMs: [],
@@ -7831,17 +7838,20 @@ async function countingLinks<T>(body: (links: () => number) => Promise<T>): Prom
  * handed to it since that is still held and did not link, by its log. Asks
  * the driver, so it waits for a link: read it once the timing is done.
  */
-function watchingFailedPrograms(gl: WebGL2RenderingContext | null): () => string[] {
-  if (gl === null) return () => ['no WebGL 2 context to read'];
+function watchingPrograms(gl: WebGL2RenderingContext | null): {
+  readonly failed: () => string[];
+  readonly riders: () => RiderProgram[];
+} {
+  if (gl === null) return { failed: () => ['no WebGL 2 context to read'], riders: () => [] };
   const linked = new Set<WebGLProgram>();
   const link = gl.linkProgram.bind(gl);
   gl.linkProgram = (program) => {
     linked.add(program);
     link(program);
   };
-  return () =>
-    [...linked]
-      .filter((program) => gl.isProgram(program))
+  const held = (): WebGLProgram[] => [...linked].filter((program) => gl.isProgram(program));
+  const failed = (): string[] =>
+    held()
       .filter((program) => gl.getProgramParameter(program, gl.LINK_STATUS) !== true)
       .map((program) =>
         [
@@ -7851,6 +7861,63 @@ function watchingFailedPrograms(gl: WebGL2RenderingContext | null): () => string
           .filter((log) => log !== null && log !== '')
           .join('; '),
       );
+  const riders = (): RiderProgram[] =>
+    held().flatMap((program) => {
+      const sources = (gl.getAttachedShaders(program) ?? []).map(
+        (shader) => gl.getShaderSource(shader) ?? '',
+      );
+      const text = sources.join('\n');
+      const part = riderPartOf(text);
+      if (part === undefined) return [];
+      const linkedNow = gl.getProgramParameter(program, gl.LINK_STATUS) === true;
+      const uniforms = linkedNow
+        ? (gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number)
+        : 0;
+      const textures = Array.from({ length: uniforms }, (_, at) =>
+        gl.getActiveUniform(program, at),
+      ).filter(
+        (uniform) =>
+          uniform !== null &&
+          [gl.SAMPLER_2D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY].includes(
+            uniform.type as never,
+          ),
+      ).length;
+      return [
+        { part, linked: linkedNow, stored: text.includes('oylStoredHeld( oylAt )'), textures },
+      ];
+    });
+  return { failed, riders };
+}
+
+/**
+ * One of a realistic rider's programs, as the driver holds it — #4644: whose
+ * it is, whether it linked, whether it reads a route's stored light, and how
+ * many textures it reads in all.
+ */
+export interface RiderProgram {
+  readonly part: string;
+  readonly linked: boolean;
+  readonly stored: boolean;
+  readonly textures: number;
+}
+
+/**
+ * Which part of a rider a program draws, by what its text alone has in it, or
+ * `undefined` for a program that takes no rider's light.
+ */
+function riderPartOf(text: string): string | undefined {
+  if (text.includes('uniform sampler2D oylSilhouette;')) return 'shadow';
+  if (!text.includes('vOylRiderBounce')) return undefined;
+  if (text.includes('attribute float oylFold;')) return 'body';
+  if (text.includes('uniform sampler2D oylAtlas;')) return 'people';
+  if (text.includes('attribute vec3 oylKitJersey;')) return 'stylised rider';
+  const [rough, bent] = [
+    text.includes('#define USE_ROUGHNESSMAP'),
+    text.includes('#define USE_NORMALMAP'),
+  ];
+  if (rough && bent) return 'metal';
+  if (rough) return 'frame';
+  return bent ? 'rubber' : 'helmet';
 }
 
 /**
@@ -7907,7 +7974,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
       view.resize(600, 400);
       const gl = canvas.getContext('webgl2');
       const parallelCompile = gl?.getExtension('KHR_parallel_shader_compile') != null;
-      const failed = watchingFailedPrograms(gl);
+      const watched = watchingPrograms(gl);
       const beforePrepare = links();
       const prepareStarted = performance.now();
       if (prepared) {
@@ -7925,9 +7992,18 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
         frameMs.push(performance.now() - started);
       }
       const frameLinks = links() - beforeFrames;
-      const failedPrograms = failed();
+      const failedPrograms = watched.failed();
+      const riderPrograms = watched.riders();
       view.destroy();
-      return { parallelCompile, prepareMs, linksInPrepare, failedPrograms, frameLinks, frameMs };
+      return {
+        parallelCompile,
+        prepareMs,
+        linksInPrepare,
+        failedPrograms,
+        riderPrograms,
+        frameLinks,
+        frameMs,
+      };
     });
   // The control first, so the product's view is never the first to build a
   // program this page's GPU process has not seen.
@@ -7938,6 +8014,7 @@ async function rideStartProbe(): Promise<RideStartMeasurement> {
     parallelCompile: prepared.parallelCompile,
     linksInPrepare: prepared.linksInPrepare,
     failedPrograms: prepared.failedPrograms,
+    riderPrograms: prepared.riderPrograms,
     prepareMs: prepared.prepareMs,
     preparedLinks: prepared.frameLinks,
     preparedFrameMs: prepared.frameMs,
@@ -8345,7 +8422,7 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       const gl = canvas.getContext('webgl2');
       const read = (): Uint8Array =>
         gl === null ? new Uint8Array(0) : readRegion(gl, 0, 0, canvas.width, canvas.height);
-      const failed = watchingFailedPrograms(gl);
+      const watched = watchingPrograms(gl);
       const beforePrepare = links();
       const prepareStarted = performance.now();
       if (prepared) {
@@ -8416,7 +8493,8 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
         firstLinks,
         frameMs,
         // Asks the driver, so it is read once every frame is timed.
-        failedPrograms: failed(),
+        failedPrograms: watched.failed(),
+        riderPrograms: watched.riders(),
       };
       view.destroy();
       return drawn;
@@ -8449,6 +8527,7 @@ async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
       parallelCompile: prepared.parallelCompile,
       linksInPrepare: prepared.linksInPrepare,
       failedPrograms: prepared.failedPrograms,
+      riderPrograms: prepared.riderPrograms,
       prepareMs: prepared.prepareMs,
       preparedLinks: prepared.firstLinks,
       preparedFrameMs: prepared.frameMs,
@@ -8987,12 +9066,22 @@ interface ShadowShape {
   readonly agreement: number;
   /**
    * How much of the ENCODED ground pixel the shadow takes away where the twin
-   * says it covers the ground wholly — #872's review: the rest of the shape
-   * counts a point as shaded at a fifth darker, so it could not tell a shadow
-   * at the stated darkness from a black one. `0` where there was no twin.
+   * says it covers the ground wholly, clear of the tyres' contact — #872's
+   * review: the rest of the shape counts a point as shaded at half the shadow's
+   * own darkness, so it could not tell a shadow at the stated darkness from a
+   * black one. `0` where there was no twin.
    */
   readonly darkening: number;
 }
+
+/** @see RealisticMeasurement.tyreContact */
+interface TyreContact {
+  readonly darkening: number;
+  readonly points: number;
+  readonly elsewhereLargest: number;
+}
+
+const NO_TYRE_CONTACT: TyreContact = { darkening: 0, points: 0, elsewhereLargest: 0 };
 
 const NO_SHADOW_SHAPE: ShadowShape = { fill: 0, squareMetres: 0, agreement: 0, darkening: 0 };
 
@@ -9012,6 +9101,19 @@ const SHADOW_ALTITUDE_METRES = 6;
 /** How long #626's probe's heading is: a thousandth of a unit. @see SHADOW_ALTITUDE_METRES */
 const SHADOW_HEADING_SHARE = 0.001;
 const SHADOW_GRID_METRES = 0.05;
+
+/** #4644: `rider-light.ts` §`contactOcclusion` under a bicycle, at a point from its origin. */
+function tyreContact(across: number, along: number): number {
+  return contactOcclusion(
+    across,
+    along,
+    BICYCLE_REAR_CONTACT_METRES,
+    BICYCLE_REAR_CONTACT_METRES + WHEELBASE_METRES,
+  );
+}
+
+/** #4644: how much of the sky a point of the road must lose to be read as at a tyre. */
+const AT_A_TYRE = 0.5;
 
 /**
  * The same lane, 150 m up the road: the only difference between the two
@@ -10503,6 +10605,13 @@ export interface RealisticMeasurement {
    * which must be refused where the shipped shadow is kept (#872's review).
    */
   readonly riderShadowBlack: ShadowShape;
+  /**
+   * #4644: the contact at the tyres alone, the sun's shadow drawn at a darkness
+   * of nought: how much of the ENCODED road it takes away where the bicycle
+   * stands, over how many points, and the most any channel moved where
+   * `rider-light.ts` §`contactOcclusion` is nought.
+   */
+  readonly tyreContact: TyreContact;
   /** How far the realistic frame differs from the stylised one across the whole picture, as a share. */
   readonly worldChangedShare: number;
   /**
@@ -12062,6 +12171,35 @@ export interface ShadeMeasurement {
   readonly fileOpenLargest: number;
   readonly fileBakes: number;
   readonly storedShare: StoredShare;
+  /**
+   * #4644: a rider's back in stored light that shades the near half of the
+   * road, over the same back with no shade; the most any channel of a rider's
+   * past that half moved; and how many samples each is.
+   */
+  readonly riderShaded: number;
+  readonly riderOpenLargest: number;
+  readonly riderSamples: number;
+  /**
+   * #4644: a rider's back under the tree, in the shade the device baked, over
+   * the same back with no shade, and how many samples that is.
+   */
+  readonly riderUnderTree: number;
+  readonly riderUnderTreeSamples: number;
+  /**
+   * #4644: the road wholly in the near rider's own shadow over the same road
+   * without them, with the stored shade over it and with none.
+   */
+  readonly shadowInShade: number;
+  readonly shadowInOpen: number;
+  readonly shadowSamples: number;
+  /**
+   * #4644: a rider's legs over a white ground, over the same legs over a black
+   * one, under a sky with no sun and under a sun with no sky: how much more
+   * light the ground sends up at them. And how many samples that is.
+   */
+  readonly bounceOfSky: number;
+  readonly bounceOfSun: number;
+  readonly bounceSamples: number;
 }
 
 const NO_SHADE: ShadeMeasurement = {
@@ -12081,6 +12219,17 @@ const NO_SHADE: ShadeMeasurement = {
   fileOpenLargest: 0,
   fileBakes: 0,
   storedShare: { sky: 0, sun: 0 },
+  riderShaded: 1,
+  riderOpenLargest: 0,
+  riderSamples: 0,
+  riderUnderTree: 1,
+  riderUnderTreeSamples: 0,
+  shadowInShade: 0,
+  shadowInOpen: 1,
+  shadowSamples: 0,
+  bounceOfSky: 1,
+  bounceOfSun: 1,
+  bounceSamples: 0,
 };
 
 /**
@@ -12103,6 +12252,29 @@ const SHADE_TREE = { ahead: 18, across: -4, scale: 2 } as const;
  * crown where the shade is: measured, a sixth darker and not two thirds.
  */
 const SHADE_PROBE_BEARING_DEGREES = 217;
+
+/**
+ * #4644: where {@link shadeProbe}'s two riders are, metres up the road and
+ * right of its centre line, and how far up the stored light it shades them
+ * with ends. The near one is close, in the camera's own lane, so that the side
+ * of them away from the sun is what it sees. Each is 6 m or more from that end:
+ * what stands on the ground reads a texel of 4 m, smoothed into the next, so
+ * nearer it both are part shaded.
+ */
+const NEAR_RIDER = { ahead: 2, across: 1.75 } as const;
+const FAR_RIDER = { ahead: 15, across: -1.6 } as const;
+const RIDERS_SHADE_ENDS_AHEAD = 8.5;
+
+/**
+ * #4644: how far behind that near rider and how far over the road
+ * {@link shadeProbe} looks down at their shadow from, metres. From the chase
+ * camera the part of it that is wholly dark was 15 pixels.
+ */
+const SHADOW_SEEN_BEHIND_METRES = 1;
+const SHADOW_SEEN_ABOVE_METRES = 2.8;
+
+/** How much of the light in the open {@link litBlock}'s ground has lost where it is in shade: the sun's. */
+const LIGHT_LOST_IN_SHADE = 0.6;
 
 /** @see ShadeMeasurement */
 function shadeProbe(
@@ -12134,6 +12306,65 @@ function shadeProbe(
     for (let render = 0; render < 4; render += 1) view.render(frame);
     return readRegion(gl, 0, 0, canvas.width, canvas.height);
   };
+  // #4644: two riders in one frame, one near and one past where the shade ends.
+  const withRiders: SceneFrame = {
+    ...bare,
+    markers: riding(route, 400)
+      .markers.filter((marker) => marker.kind === 'rider')
+      .flatMap((marker) => [
+        { ...marker, ...onTheRoad(bare, NEAR_RIDER.ahead, NEAR_RIDER.across) },
+        {
+          ...marker,
+          kind: 'bot' as const,
+          ...onTheRoad(bare, FAR_RIDER.ahead, FAR_RIDER.across),
+        },
+      ]),
+  };
+  const ridersDrawn = (of: SceneFrame = withRiders): Uint8Array => {
+    view.render(of);
+    view.render(of);
+    return readRegion(gl, 0, 0, canvas.width, canvas.height);
+  };
+  // Their shadows with the bodies left out, which would hide them, and with
+  // the bicycles turned across the road: this road runs down the sun, which
+  // casts a bicycle on it edge on, and a shadow that thin is nowhere whole.
+  // And from close over them: a dozen pixels are all of it the chase camera sees.
+  const under = onTheRoad(bare, NEAR_RIDER.ahead, NEAR_RIDER.across);
+  const seenFrom = CAMERA_BEHIND_METRES - SHADOW_SEEN_BEHIND_METRES;
+  const over: CameraPose = {
+    ...bare.camera,
+    x: under.x + bare.camera.headingX * seenFrom,
+    z: under.z + bare.camera.headingZ * seenFrom,
+    eyeRoadY: under.y + SHADOW_SEEN_ABOVE_METRES - CAMERA_ABOVE_METRES,
+    targetRoadY: under.y,
+    targetAheadMetres: -seenFrom,
+  };
+  const across: SceneFrame = {
+    ...withRiders,
+    camera: over,
+    markers: withRiders.markers.map((marker) => ({
+      ...marker,
+      headingX: -marker.headingZ,
+      headingZ: marker.headingX,
+    })),
+  };
+  /** The road with their shadows on it, and the same road with none. */
+  const shadowsDrawn = (lit: Partial<SceneFrame> = {}): readonly [Uint8Array, Uint8Array] => {
+    realisticRidersShownOf(view, false);
+    const pixels = ridersDrawn({ ...across, ...lit });
+    realisticRidersShownOf(view, true);
+    return [pixels, ridersDrawn({ ...across, ...lit, markers: [] })];
+  };
+  // Over ground of one colour, lit by the sky alone or by the sun alone. The
+  // light that ground gives back is all of it that shows on a rider.
+  const ridersOver = (groundColour: number, lamp: 'ambient' | 'direct'): Uint8Array => {
+    const { world } = withRiders;
+    const other = lamp === 'ambient' ? 'direct' : 'ambient';
+    return ridersDrawn({
+      ...withRiders,
+      world: { ...world, groundColour, sun: { ...world.sun, [other]: 0 } },
+    });
+  };
   /** A window with nothing baked, then one baked whole about the camera at `distance`. */
   const bakedAt = (distance: number): void => {
     realisticSurfacesOf(view, { ...SURFACES_DRAWN, shade: false });
@@ -12156,6 +12387,23 @@ function shadeProbe(
   const ahead = drawn();
   const caster = baked.crowns.casters[0];
   const casters = baked.crowns.count;
+  const pose = frame.camera;
+  const sun = frame.world.sun;
+  // Where the middle of the crown's shadow falls, in the road's own terms:
+  // down the sun from `CROWN_MIDDLE_SHARE` of the plant's height.
+  const fall = ((caster?.height ?? 0) * CROWN_MIDDLE_SHARE) / sun.y;
+  const fallAhead = -(sun.x * pose.headingX + sun.z * pose.headingZ) * fall;
+  const fallAcross = (sun.x * pose.headingZ - sun.z * pose.headingX) * fall;
+  const middle = { up: SHADE_TREE.ahead + fallAhead, across: SHADE_TREE.across + fallAcross };
+  // #4644: a rider there, under the shade that window holds. No tree is drawn:
+  // the shade is on the window until it is baked again.
+  const underTree: SceneFrame = {
+    ...withRiders,
+    markers: withRiders.markers
+      .slice(0, 1)
+      .map((marker) => ({ ...marker, ...onTheRoad(bare, middle.up, middle.across) })),
+  };
+  const riderUnderBaked = ridersDrawn(underTree);
   // 30 m on, which is past `SHADE_REBAKE_METRES`: the bake's eight frames and two after them.
   const frameCalls: number[] = [];
   countingDrawCalls((calls) => {
@@ -12171,8 +12419,6 @@ function shadeProbe(
 
   // #4641: stored light whose sun's shade is all of the ground left of the
   // centre line, handed over as a file is and drawn once every square is in.
-  const pose = frame.camera;
-  const sun = frame.world.sun;
   const origin = onTheRoad(frame, 0, 0);
   // #4845: a ride is drawn it once its plants are the light's own. So this one
   // has four, behind the camera where none of them is seen, and the file's
@@ -12183,46 +12429,74 @@ function shadeProbe(
     kind: 'shrub',
     scale: 1,
   }));
-  const planted = [tree, ...behindTheRider];
-  const index: StoredIndex = {
-    route: 'probe',
-    sun,
-    blocks: lightBlocksAbout(pose),
-  };
-  const blocks = index.blocks.map((entry) =>
-    StoredBlock.of(
-      encodeStoredBlock(
-        entry.bx,
-        entry.bz,
-        // Its distance right of the centre line, as `onTheRoad` has `across`.
-        litBlock(
-          entry,
-          origin.y,
-          (x, z) => (-(x - origin.x) * pose.headingZ + (z - origin.z) * pose.headingX < 0 ? 1 : 0),
-          planted,
+  /**
+   * Stored light about `planted` whose sun's shade is where `shaded` says, by
+   * the road's own terms, all of it here; and a frame drawn in it.
+   */
+  const storedLight = (
+    planted: readonly ScatterItem[],
+    shaded: (up: number, across: number) => boolean,
+  ): { readonly scatter: readonly ScatterItem[]; readonly storedShade: StoredIndex } => {
+    const index: StoredIndex = { route: 'probe', sun, blocks: lightBlocksAbout(pose) };
+    const lit = { scatter: planted, storedShade: index };
+    const blocks = index.blocks.map((entry) =>
+      StoredBlock.of(
+        encodeStoredBlock(
+          entry.bx,
+          entry.bz,
+          litBlock(
+            entry,
+            origin.y,
+            (x, z) => {
+              const [east, north] = [x - origin.x, z - origin.z];
+              // As `onTheRoad` has them.
+              const up = east * pose.headingX + north * pose.headingZ;
+              return shaded(up, -east * pose.headingZ + north * pose.headingX) ? 1 : 0;
+            },
+            planted,
+          ),
         ),
       ),
-    ),
-  );
+    );
+    view.render({ ...bare, ...lit });
+    index.blocks.forEach((entry, at) => storedPlanOf(view)?.read(entry, blocks[at]));
+    view.render({ ...bare, ...lit });
+    return lit;
+  };
   readsStoredWith(() => new Promise(() => undefined));
   shadeBakedWhole(true);
-  const lit: SceneFrame = { ...frame, scatter: planted, storedShade: index };
-  view.render(lit);
+  const leftShaded = storedLight([tree, ...behindTheRider], (_, across) => across < 0);
   const plan = storedPlanOf(view);
-  index.blocks.forEach((entry, at) => plan?.read(entry, blocks[at]));
+  const lit: SceneFrame = { ...frame, ...leftShaded };
   view.render(lit);
   const bakesBefore = baked.schedule.bakes;
   for (let render = 0; render < 2; render += 1) view.render(lit);
   const fromFile = readRegion(gl, 0, 0, canvas.width, canvas.height);
   const storedShare = plan?.share ?? { sky: 0, sun: 0 };
   // On past where the device would bake again: nothing is baked while the file is drawn.
-  for (let render = 0; render < 2; render += 1) view.render({ ...at(430), storedShade: index });
+  for (let render = 0; render < 2; render += 1) {
+    view.render({ ...at(430), storedShade: leftShaded.storedShade });
+  }
+  // #4644: and two riders in it, one shaded; the near one's shadow; and that road without it.
+  const nearShaded = storedLight(behindTheRider, (up) => up < RIDERS_SHADE_ENDS_AHEAD);
+  const ridersStored = ridersDrawn({ ...withRiders, ...nearShaded });
+  const [shadowsStored, roadStored] = shadowsDrawn(nearShaded);
   const fileBakes = baked.schedule.bakes - bakesBefore;
   readsStoredWith();
   shadeBakedWhole(false);
 
   realisticSurfacesOf(view, { ...SURFACES_DRAWN, shade: false });
   const without = drawn();
+  const ridersWithout = ridersDrawn();
+  const [shadowsWithout, roadWithout] = shadowsDrawn();
+  const noRiders = ridersDrawn(bare);
+  const riderUnderNone = ridersDrawn(underTree);
+  const [skyOverWhite, skyOverBlack] = [0xffffff, 0x000000].map((ground) =>
+    ridersOver(ground, 'ambient'),
+  ) as [Uint8Array, Uint8Array];
+  const [sunOverWhite, sunOverBlack] = [0xffffff, 0x000000].map((ground) =>
+    ridersOver(ground, 'direct'),
+  ) as [Uint8Array, Uint8Array];
   // Last, so every probe after this one draws the product's surfaces, each
   // bake whole on its frame as this page has them.
   realisticSurfacesOf(view, SURFACES_DRAWN);
@@ -12267,12 +12541,6 @@ function shadeProbe(
       0,
     );
 
-  // Where the middle of the crown's shadow falls, in the road's own terms:
-  // down the sun from `CROWN_MIDDLE_SHARE` of the plant's height.
-  const fall = (caster.height * CROWN_MIDDLE_SHARE) / sun.y;
-  const fallAhead = -(sun.x * pose.headingX + sun.z * pose.headingZ) * fall;
-  const fallAcross = (sun.x * pose.headingZ - sun.z * pose.headingX) * fall;
-  const middle = { up: SHADE_TREE.ahead + fallAhead, across: SHADE_TREE.across + fallAcross };
   const radius = caster.halfAcross;
   // What lies within `reach` of that middle, from `left` as far right as the lane's own paint.
   const places = (reach: number, left: number): number[] =>
@@ -12299,6 +12567,52 @@ function shadeProbe(
   const open = range(8, 30, 1).flatMap((up) =>
     range(7.5, 11.5, 0.5).map((across) => byteAt(up, across)),
   );
+  /** The pixels of a rider at `up` and `across` between two heights and as far `aside`, each once. */
+  const partOf = (
+    rider: { readonly ahead: number; readonly across: number },
+    [low, high]: readonly [number, number],
+    aside: number,
+  ): number[] => {
+    const places = range(low, high, 0.02).flatMap((up) =>
+      range(-aside, aside, 0.02).map((beside) => {
+        const foot = onTheRoad(frame, rider.ahead, rider.across + beside);
+        const { x, y } = pixelFor(frame, canvas, { ...foot, y: foot.y + up });
+        return (Math.floor(y) * canvas.width + Math.floor(x)) * 4;
+      }),
+    );
+    return [...new Set(places)];
+  };
+  // The middle of a rider's back, from the hips to the shoulders.
+  const backOf = (rider: Parameters<typeof partOf>[0]): number[] => partOf(rider, [1, 1.35], 0.14);
+  const [shadedBack, openBack] = [backOf(NEAR_RIDER), backOf(FAR_RIDER)];
+  const treeBack = backOf({ ahead: middle.up, across: middle.across });
+  // The near rider's calves: behind them is the road, whose colour is its own,
+  // so of all that is read there the ground lights only them.
+  const calves = partOf(NEAR_RIDER, [0.25, 0.6], 0.2).filter(
+    (place) => largest(ridersWithout, noRiders, [place]) > 8,
+  );
+  // The road the twin says the near rider's shadow covers wholly, clear of
+  // the contact at the tyres, which shade does not take away.
+  const inShadow: number[] = [];
+  const silhouette = realisticSilhouetteOf(view);
+  const [shadowed] = across.markers;
+  if (silhouette !== undefined && shadowed !== undefined) {
+    const { x, y, z, headingX, headingZ } = shadowed;
+    const thrown = { x: 0, z: 0 };
+    silhouetteThrow(shadowed, sun, thrown);
+    for (const right of range(-2.5, 2.5, SHADOW_GRID_METRES)) {
+      for (const forward of range(-2.5, 3, SHADOW_GRID_METRES)) {
+        if (silhouetteCoverage(silhouette, thrown, right, forward) < SHADOW_CORE_COVERAGE) continue;
+        if (tyreContact(right, forward) > 0) continue;
+        const at = pixelFor(across, canvas, {
+          x: x + right * headingZ + forward * headingX,
+          y,
+          z: z - right * headingX + forward * headingZ,
+        });
+        inShadow.push((Math.floor(at.y) * canvas.width + Math.floor(at.x)) * 4);
+      }
+    }
+  }
   const lane = range(8, 30, 0.5).flatMap((up) =>
     range(-3, -1.6, 0.2).map((across) => byteAt(up, across)),
   );
@@ -12319,6 +12633,21 @@ function shadeProbe(
     fileOpenLargest: largest(fromFile, without, open),
     fileBakes,
     storedShare,
+    riderShaded:
+      luminance(ridersStored, shadedBack) / Math.max(1e-6, luminance(ridersWithout, shadedBack)),
+    riderOpenLargest: largest(ridersStored, ridersWithout, openBack),
+    riderSamples: Math.min(shadedBack.length, openBack.length),
+    riderUnderTree:
+      luminance(riderUnderBaked, treeBack) / Math.max(1e-6, luminance(riderUnderNone, treeBack)),
+    riderUnderTreeSamples: treeBack.length,
+    shadowInShade:
+      luminance(shadowsStored, inShadow) / Math.max(1e-6, luminance(roadStored, inShadow)),
+    shadowInOpen:
+      luminance(shadowsWithout, inShadow) / Math.max(1e-6, luminance(roadWithout, inShadow)),
+    shadowSamples: new Set(inShadow).size,
+    bounceOfSky: luminance(skyOverWhite, calves) / Math.max(1e-6, luminance(skyOverBlack, calves)),
+    bounceOfSun: luminance(sunOverWhite, calves) / Math.max(1e-6, luminance(sunOverBlack, calves)),
+    bounceSamples: calves.length,
   };
 }
 
@@ -12350,6 +12679,21 @@ function litBlock(
       const z =
         iz * LIGHT_SQUARE_METRES + (Math.floor(i / side) + 0.5) * (LIGHT_SQUARE_METRES / side);
       planes.sun[i] = Math.round(shade(x, z) * levels);
+    }
+    // #4644: and at every height over it, for what stands on it, and what the
+    // ground there has lost to send back up.
+    const air = LIGHT_PLANES.air0;
+    for (let i = 0; i < planes.air0.length; i += 1) {
+      const x =
+        ix * LIGHT_SQUARE_METRES + ((i % air.side) + 0.5) * (LIGHT_SQUARE_METRES / air.side);
+      const z =
+        iz * LIGHT_SQUARE_METRES +
+        (Math.floor(i / air.side) + 0.5) * (LIGHT_SQUARE_METRES / air.side);
+      const held = Math.round(shade(x, z) * air.levels);
+      for (const plane of [planes.air0, planes.air1, planes.air2, planes.air3]) plane[i] = held;
+      planes.floorLight[i] = Math.round(
+        shade(x, z) * LIGHT_LOST_IN_SHADE * LIGHT_PLANES.floorLight.levels,
+      );
     }
     const cells = LIGHT_PLANES.witness.side;
     for (const plant of plants) {
@@ -13782,6 +14126,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   riderShadow: NO_SHADOW_SHAPE,
   riderShadowControl: NO_SHADOW_SHAPE,
   riderShadowBlack: NO_SHADOW_SHAPE,
+  tyreContact: NO_TYRE_CONTACT,
   worldChangedShare: 0,
   foliageOrder: { cut: 0, opaque: 0, cutBeforeOpaque: 0 },
   foliageOrderControl: { cut: 0, opaque: 0, cutBeforeOpaque: 0 },
@@ -15438,12 +15783,21 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const held = whole();
   // #625: the shoulders read off the belt's own bones on two frames half a
   // stroke apart — pedalling, and with no cadence (the control).
-  const shoulderAcross = (angle: number, pedalling: number): number => {
+  // #4644: each pair two breaths after the last, by when the stroke's motion
+  // has eased in or out on the ride's clock.
+  const shoulderAcross = (angle: number, pedalling: number, seconds: number): number => {
     const frame: SceneFrame = {
       ...wooded,
       scatter: [],
       markers: wooded.markers.map((marker) =>
-        marker.kind === 'rider' ? { ...marker, crankAngle: angle, pedalling } : marker,
+        marker.kind === 'rider'
+          ? {
+              ...marker,
+              crankAngle: angle,
+              pedalling,
+              rideSeconds: marker.rideSeconds + seconds,
+            }
+          : marker,
       ),
     };
     view.render(frame);
@@ -15453,9 +15807,13 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     // Across the bicycle: its own +X, `(headingZ, −headingX)`.
     return at.x * rider.headingZ - at.z * rider.headingX;
   };
-  const shoulderRock = Math.abs(shoulderAcross(Math.PI / 2, 1) - shoulderAcross(1.5 * Math.PI, 1));
+  const pedalled = 2 * BREATH_SECONDS;
+  const shoulderRock = Math.abs(
+    shoulderAcross(Math.PI / 2, 1, pedalled) - shoulderAcross(1.5 * Math.PI, 1, pedalled),
+  );
+  const coasted = 4 * BREATH_SECONDS;
   const shoulderRockControl = Math.abs(
-    shoulderAcross(Math.PI / 2, 0) - shoulderAcross(1.5 * Math.PI, 0),
+    shoulderAcross(Math.PI / 2, 0, coasted) - shoulderAcross(1.5 * Math.PI, 0, coasted),
   );
   phaseEnds('realistic: road luminance and cranks');
 
@@ -15500,19 +15858,25 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   // picture is up, where a heading of nothing does not — with the rider left
   // out, drawn three ways: the silhouette, the round blob it replaced (the
   // control), and no contact shadow at all, which is what "shadowed" is read
-  // against. A ground point is in shadow where it is at least a fifth darker
-  // than with none: the silhouette's full darkness takes 0.45 off.
+  // against. A ground point is in shadow where it is at least half as dark as
+  // that shadow's own whole darkness.
   const riderShadow = ((): {
     readonly shape: ShadowShape;
     readonly control: ShadowShape;
     readonly black: ShadowShape;
+    readonly contact: TyreContact;
   } => {
     const base = riding(level, 400);
     const rider = base.markers.find((marker) => marker.kind === 'rider');
     const silhouette = realisticSilhouetteOf(view);
     const thrown = { x: 0, z: 0 };
     if (rider === undefined || silhouette === undefined) {
-      return { shape: NO_SHADOW_SHAPE, control: NO_SHADOW_SHAPE, black: NO_SHADOW_SHAPE };
+      return {
+        shape: NO_SHADOW_SHAPE,
+        control: NO_SHADOW_SHAPE,
+        black: NO_SHADOW_SHAPE,
+        contact: NO_TYRE_CONTACT,
+      };
     }
     silhouetteThrow(rider, base.world.sun, thrown);
     const above: SceneFrame = {
@@ -15571,7 +15935,9 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     const silhouetteDrawn = drawn();
     riderSilhouetteDarknessOf(view, 1);
     const blackDrawn = drawn();
-    riderSilhouetteDarknessOf(view, CONTACT_SHADOW_DARKNESS);
+    riderSilhouetteDarknessOf(view, 0);
+    const contactDrawn = drawn();
+    riderSilhouetteDarknessOf(view, undefined);
     riderSilhouettesOf(view, false);
     const blobDrawn = drawn();
     view.setQuality({ ...top, riderShadows: 'none' });
@@ -15579,15 +15945,24 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     view.setQuality(top);
     riderSilhouettesOf(view, true);
     realisticRidersShownOf(view, true);
-    const luminanceAt = (pixels: Uint8Array, x: number, y: number): number => {
-      const at = (Math.round(y) * canvas.width + Math.round(x)) * 4;
-      return relativeLuminanceOf(pixels[at] ?? 0, pixels[at + 1] ?? 0, pixels[at + 2] ?? 0);
-    };
     const encodedAt = (pixels: Uint8Array, x: number, y: number): number => {
       const at = (Math.round(y) * canvas.width + Math.round(x)) * 4;
       return (pixels[at] ?? 0) + (pixels[at + 1] ?? 0) + (pixels[at + 2] ?? 0);
     };
-    const shapeOf = (pixels: Uint8Array, twin: boolean): ShadowShape => {
+    // `darkness` is how dark a point wholly in this shadow is drawn, as an alpha:
+    // a point is in the shadow where it is at least half that dark. #4644: a
+    // shadow with a soft edge has no other line round it, and the twin's is at
+    // half too.
+    const pixelOnTheRoad = (
+      across: number,
+      along: number,
+    ): { readonly x: number; readonly y: number } =>
+      overhead({
+        x: rider.x + across * rider.headingZ + along * rider.headingX,
+        y: rider.y,
+        z: rider.z - across * rider.headingX + along * rider.headingZ,
+      });
+    const shapeOf = (pixels: Uint8Array, twin: boolean, darkness: number): ShadowShape => {
       let covered = 0;
       let both = 0;
       let either = 0;
@@ -15596,20 +15971,16 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
       let [acrossLow, acrossHigh, alongLow, alongHigh] = [Infinity, -Infinity, Infinity, -Infinity];
       for (let across = -2.5; across <= 2.5; across += SHADOW_GRID_METRES) {
         for (let along = -2.5; along <= 3; along += SHADOW_GRID_METRES) {
-          const point = {
-            x: rider.x + across * rider.headingZ + along * rider.headingX,
-            y: rider.y,
-            z: rider.z - across * rider.headingX + along * rider.headingZ,
-          };
-          const pixel = overhead(point);
+          const pixel = pixelOnTheRoad(across, along);
           if (pixel.x < 0 || pixel.y < 0 || pixel.x >= canvas.width || pixel.y >= canvas.height) {
             continue;
           }
-          const without = luminanceAt(bare, pixel.x, pixel.y);
-          const shaded = luminanceAt(pixels, pixel.x, pixel.y) < 0.8 * without;
+          const without = encodedAt(bare, pixel.x, pixel.y);
+          const shaded = encodedAt(pixels, pixel.x, pixel.y) < (1 - darkness / 2) * without;
           const coverage = twin ? silhouetteCoverage(silhouette, thrown, across, along) : 0;
           const predicted = coverage > 0.5;
-          if (coverage >= SHADOW_CORE_COVERAGE) {
+          // #4644: clear of the contact at the tyres, which is another darkness.
+          if (coverage >= SHADOW_CORE_COVERAGE && tyreContact(across, along) === 0) {
             coreDrawn += encodedAt(pixels, pixel.x, pixel.y);
             coreBare += encodedAt(bare, pixel.x, pixel.y);
           }
@@ -15633,10 +16004,42 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
         darkening: coreBare === 0 ? 0 : 1 - coreDrawn / coreBare,
       };
     };
+    const contactOf = (pixels: Uint8Array): TyreContact => {
+      let [points, atTyres, atTyresBare, elsewhereLargest] = [0, 0, 0, 0];
+      for (let across = -1; across <= 1; across += SHADOW_GRID_METRES / 2) {
+        for (let along = -1.5; along <= 1.5; along += SHADOW_GRID_METRES / 2) {
+          const { x, y } = pixelOnTheRoad(across, along);
+          const taken = tyreContact(across, along);
+          if (taken >= AT_A_TYRE) {
+            points += 1;
+            atTyres += encodedAt(pixels, x, y);
+            atTyresBare += encodedAt(bare, x, y);
+          }
+          // Two points of the grid clear of it, so no pixel here straddles its edge.
+          const reach = SHADOW_GRID_METRES;
+          const clear = [-reach, 0, reach].every((aside) =>
+            [-reach, 0, reach].every((on) => tyreContact(across + aside, along + on) === 0),
+          );
+          if (!clear) continue;
+          elsewhereLargest = Math.max(
+            elsewhereLargest,
+            Math.abs(encodedAt(pixels, x, y) - encodedAt(bare, x, y)),
+          );
+        }
+      }
+      return {
+        darkening: atTyresBare === 0 ? 0 : 1 - atTyres / atTyresBare,
+        points,
+        elsewhereLargest,
+      };
+    };
+    const black = shapeOf(blackDrawn, true, 1);
+    const { darkening } = shapeOf(silhouetteDrawn, true, 1);
     return {
-      shape: shapeOf(silhouetteDrawn, true),
-      control: shapeOf(blobDrawn, false),
-      black: shapeOf(blackDrawn, true),
+      shape: shapeOf(silhouetteDrawn, true, darkening / Math.max(1e-6, black.darkening)),
+      control: shapeOf(blobDrawn, false, CONTACT_SHADOW_DARKNESS),
+      black,
+      contact: contactOf(contactDrawn),
     };
   })();
   phaseEnds('realistic: rider shadow — #626');
@@ -16066,6 +16469,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     riderShadow: riderShadow.shape,
     riderShadowControl: riderShadow.control,
     riderShadowBlack: riderShadow.black,
+    tyreContact: riderShadow.contact,
     worldChangedShare,
     air,
     atmosphere,
