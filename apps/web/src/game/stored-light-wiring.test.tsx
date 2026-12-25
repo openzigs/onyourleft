@@ -148,6 +148,13 @@ async function ride(
   ) {
     await settle();
   }
+  // The first frame waits on the ride's planning and the view's preparing,
+  // which no count of frames measures on a busy machine (#4572).
+  const before = frames.length;
+  for (let turn = 0; turn < 400 && frames.length === before; turn += 1) {
+    await act(() => new Promise<void>((resolve) => void setTimeout(resolve, 10)));
+    await pump(1);
+  }
   await pump(3);
 }
 
