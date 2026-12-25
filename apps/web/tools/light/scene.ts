@@ -103,6 +103,8 @@ export interface LightScene {
   readonly origin: CorridorOrigin;
   readonly sun: SunStyle;
   readonly archiveIdentity: string;
+  /** How much of the route was ridden for it, metres from its start: all of it, or a trial's first part. */
+  readonly metres: number;
   readonly crowns: readonly SceneCrown[];
   readonly boxes: readonly SceneBox[];
   readonly prisms: readonly ScenePrism[];
@@ -221,10 +223,10 @@ const DATA = fileURLToPath(new URL('../../src/game/presets/data/', import.meta.u
 const COMPOSED = fileURLToPath(new URL('../../src/game/composed/data/', import.meta.url));
 const PUBLIC = fileURLToPath(new URL('../../public/', import.meta.url));
 
-/** A built-in route's profile, from its own committed file, as the chooser rides it. */
-export function routeOf(route: string): RouteProfile {
+/** A built-in route's profile, from its own committed file under `data`, as the chooser rides it. */
+export function routeOf(route: string, data: string = DATA): RouteProfile {
   const file = parsePresetFile(
-    JSON.parse(readFileSync(join(DATA, `${route}.json`), 'utf8')) as unknown,
+    JSON.parse(readFileSync(join(data, `${route}.json`), 'utf8')) as unknown,
     route,
   );
   const [whole] = presetCards(file);
@@ -409,6 +411,7 @@ export async function lightScene(
     origin,
     sun,
     archiveIdentity,
+    metres: Math.min(until, profile.totalDistance),
     crowns: crowns.all(),
     boxes: boxes.all(),
     houses: stood.all(),

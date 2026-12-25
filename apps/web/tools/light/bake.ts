@@ -27,7 +27,7 @@ import { PINNED_BLENDER } from '../realistic/sources';
 import type { LightScene } from './scene';
 
 const BLENDER_FROM_ENV = process.env.BLENDER;
-const BLENDER =
+export const BLENDER =
   BLENDER_FROM_ENV !== undefined && BLENDER_FROM_ENV !== ''
     ? BLENDER_FROM_ENV
     : '/Applications/Blender.app/Contents/MacOS/Blender';
@@ -200,12 +200,17 @@ export function crownsStop(scene: LightScene, trees: LightTrees): readonly numbe
   return scene.crowns.map(({ bare }) => (trees === 'bare' ? bare : 1));
 }
 
-/** Works out `scene`'s light under its `trees` in `work`, a directory of its own, on `threads` cores at low priority. */
+/**
+ * Works out `scene`'s light under its `trees` in `work`, a directory of its
+ * own, on `threads` cores at low priority. `blender` is the program that does
+ * it: a test hands in one of its own, which reads and writes the same files.
+ */
 export function bakeLight(
   scene: LightScene,
   trees: LightTrees,
   work: string,
   threads: number,
+  blender: string = BLENDER,
 ): Baked {
   mkdirSync(work, { recursive: true });
   const squares = squaresOf(scene);
@@ -266,7 +271,7 @@ export function bakeLight(
     [
       '-n',
       '15',
-      BLENDER,
+      blender,
       '-b',
       '--factory-startup',
       '--python-exit-code',

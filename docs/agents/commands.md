@@ -705,10 +705,15 @@ pnpm --filter @onyourleft/web run composition:look -- central-park --places plac
 # Run it again when what is planted or built changes. `--metres` stops it early, `--check`
 # writes nothing and exits 1 where what it made is not what is on disk. `--stands` needs no
 # Blender: it exits 1 where what stands beside the route now is not what the files on disk
-# were made for. `tools/light/shipped.test.ts` asks the half of that which needs no map.
+# were made for, and with no route it asks that of every route with light, which the nightly
+# job does (ci.md §"The stored light's nightly check — #4846"). `tools/light/shipped.test.ts`
+# asks the half that needs no map, on every test run, and refuses a set made with `--metres`,
+# a bare set that is no more open to the sky than the leaf one, and a stray file. The bake
+# itself refuses such a bare set and writes nothing.
 pnpm --filter @onyourleft/web run light:bake -- central-park
 pnpm --filter @onyourleft/web run light:bake -- central-park --check
 pnpm --filter @onyourleft/web run light:bake -- central-park --stands
+pnpm --filter @onyourleft/web run light:bake -- --stands
 
 # Regenerate the #29 synthetic FIT fixture corpus from its generator. It is
 # DETERMINISTIC: running it on a clean tree leaves `git status` clean, which is

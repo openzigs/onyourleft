@@ -8,6 +8,7 @@
  *     pnpm --filter @onyourleft/web run light:bake -- central-park --metres 600
  *     pnpm --filter @onyourleft/web run light:bake -- central-park --check
  *     pnpm --filter @onyourleft/web run light:bake -- central-park --stands
+ *     pnpm --filter @onyourleft/web run light:bake -- --stands
  *
  * The route is any file's name under `src/game/presets/data/`. It reads the
  * route's map data from the published archive as a ride does, rides it to
@@ -20,7 +21,9 @@
  *   indexes the app finds each set by.
  *
  * Both sets, on every run, from the one scene: so the two can never be of
- * different plantings or buildings.
+ * different plantings or buildings. And neither is written where the bare one
+ * is not the more open to the sky (`shipped.ts` §`pairWrong`): it would be the
+ * leaf set under another name, which no ride can tell.
  *
  * ⚠️ **Git ignores both places.** They are worked out from OpenStreetMap's
  * data. ADR 0118 lets a route's be committed under the ODbL, once its planting
@@ -37,13 +40,16 @@
  * rider comes near, one plant of four may differ, and a building's change of
  * less than half a metre may read as none. So a stale set is to be found
  * before it is ridden: `shipped.ts` says how, on every test run and, with
- * `--stands`, against the map itself.
+ * `--stands`, against the map itself, which `nightly.yml` does every night.
  *
  * `--metres` stops the ride there: a look at the first of a route in a tenth
- * of the time. `--check` writes nothing, and exits 1 if what it made is not
+ * of the time. Its index says how many, and the test run refuses it as a
+ * route's light. `--check` writes nothing, and exits 1 if what it made is not
  * what is on disk. `--stands` neither writes nor needs Blender: it exits 1 if
  * what stands beside the route now is not what the files on disk were made
- * for. `--threads` is how many cores Blender may have (4). The Blender version
+ * for. With no route it asks that of every route that has light here, and is
+ * content with none. Where the `OYL_BASEMAP_R2_*` variables are set the
+ * archive is read through them (`tools/demo/r2-archive.ts`). `--threads` is how many cores Blender may have (4). The Blender version
  * is the asset pipeline's pinned one, and any other is refused; `BLENDER`
  * names another place it is installed.
  */
@@ -54,33 +60,43 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 
-import { LIGHT_FILE_VERSION, LIGHT_TREES, type LightTrees } from '../../src/game/light-file';
+import {
+  LIGHT_FILE_VERSION,
+  LIGHT_TREES,
+  type LightTrees,
+  type StoredIndex,
+} from '../../src/game/light-file';
 import { lightIndexOf } from '../../src/game/light-index';
 import { ODBL_LICENCE_URL, ODBL_NOTICE, PUBLISHED_BASEMAP_URL } from '../../src/map/basemap';
-import { archiveSource, corridorArchiveFrom } from '../../src/world-data/corridor-source';
+import { archiveOf } from '../demo/bake-route';
 
-import { bakeLight, blenderVersion } from './bake';
+import { bakeLight, BLENDER, blenderVersion } from './bake';
 import { lightBlocks, lightSquares, type LightBlockFile } from './pack';
 import { corridorOf, lightScene, routeOf, type LightScene } from './scene';
 import {
   blockPath,
   blocksPath,
+  bytesOf,
   indexPath,
   INDEXES,
   licenceText,
+  litRoutes,
   madeFromNow,
+  pairWrong,
   squaresApart,
   WEB,
   type MadeFrom,
 } from './shipped';
 
 const USAGE =
-  'light:bake -- <route> [--metres <n>] [--threads <n>] [--check | --stands]   (a file under src/game/presets/data/)';
+  'light:bake -- <route> [--metres <n>] [--threads <n>] [--check | --stands]   (a file under src/game/presets/data/)\n' +
+  'light:bake -- --stands   (every route with light here)';
 
 /** What was asked for, or `undefined` for a command this cannot read. */
 export function lightAsked(args: readonly string[]):
   | {
-      readonly route: string;
+      /** `undefined` for every route with light here, which only `stands` can be asked of. */
+      readonly route: string | undefined;
       readonly metres: number | undefined;
       readonly threads: number;
       readonly check: boolean;
@@ -101,9 +117,10 @@ export function lightAsked(args: readonly string[]):
     const [route, ...more] = positionals;
     const metres = values.metres === undefined ? undefined : Number(values.metres);
     const threads = Number(values.threads);
-    if (route === undefined || !/^[a-z0-9][a-z0-9-]*$/.test(route) || more.length > 0) {
+    if (route === undefined ? !values.stands : !/^[a-z0-9][a-z0-9-]*$/.test(route)) {
       return undefined;
     }
+    if (more.length > 0) return undefined;
     if (metres !== undefined && !(metres > 0)) return undefined;
     if (!Number.isInteger(threads) || threads < 1) return undefined;
     if (values.check && values.stands) return undefined;
@@ -123,7 +140,7 @@ const entryOf = (file: LightBlockFile) => ({
 
 /** The index of one set of a route's files, as text. */
 export function indexText(
-  scene: Pick<LightScene, 'route' | 'sun' | 'archiveIdentity'>,
+  scene: Pick<LightScene, 'route' | 'sun' | 'archiveIdentity' | 'metres'>,
   trees: LightTrees,
   files: readonly LightBlockFile[],
   tool: string,
@@ -137,6 +154,7 @@ export function indexText(
     licence: 'ODbL-1.0',
     licenceUrl: ODBL_LICENCE_URL,
     notice: ODBL_NOTICE,
+    metres: Math.round(scene.metres),
     from,
     archiveIdentity: scene.archiveIdentity,
     tool,
@@ -165,6 +183,67 @@ async function stands(scene: LightScene): Promise<boolean> {
   return found > 0 && whole;
 }
 
+/** What one run writes: each file by its path from `apps/web`, how big each set is, and what is wrong with them. */
+export interface MadeLight {
+  readonly written: ReadonlyMap<string, Uint8Array | string>;
+  readonly sets: readonly {
+    readonly trees: LightTrees;
+    readonly files: number;
+    readonly bytes: number;
+  }[];
+  readonly wrong: readonly string[];
+}
+
+/** Works out both sets of `scene`'s light, and holds them to each other. Writes nothing. */
+export async function madeLight(
+  scene: LightScene,
+  {
+    from,
+    tool,
+    threads,
+    blender = BLENDER,
+  }: {
+    readonly from: MadeFrom;
+    readonly tool: string;
+    readonly threads: number;
+    readonly blender?: string;
+  },
+): Promise<MadeLight> {
+  const { route } = scene;
+  // By path, so that a block with nothing in it that sheds is one file for both sets.
+  const blocks = new Map<string, Uint8Array>();
+  const work = mkdtempSync(join(tmpdir(), 'oyl-light-'));
+  const setOf = (trees: LightTrees): { readonly text: string; readonly index: StoredIndex } => {
+    const baked = bakeLight(scene, trees, join(work, trees), threads, blender);
+    const files = lightBlocks(lightSquares(scene, baked));
+    for (const file of files) blocks.set(blockPath(route, entryOf(file)), file.bytes);
+    const text = indexText(scene, trees, files, tool, from);
+    const index = lightIndexOf(JSON.parse(text));
+    if (index === undefined) throw new Error('light: made an index the app does not read');
+    return { text, index };
+  };
+  let leaf, bare;
+  try {
+    [leaf, bare] = [setOf('leaf'), setOf('bare')];
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  return {
+    written: new Map<string, Uint8Array | string>([
+      [`${blocksPath(route)}/LICENCE.txt`, licenceText()],
+      [indexPath(route, 'leaf'), leaf.text],
+      [indexPath(route, 'bare'), bare.text],
+      ...blocks,
+    ]),
+    sets: [leaf, bare].map(({ index }) => ({
+      trees: index.trees,
+      files: index.blocks.length,
+      bytes: bytesOf(index),
+    })),
+    wrong: await pairWrong(leaf.index, bare.index, (entry) => blocks.get(blockPath(route, entry))),
+  };
+}
+
 export async function main(args: readonly string[]): Promise<number> {
   const asked = lightAsked(args);
   if (asked === undefined) {
@@ -172,11 +251,24 @@ export async function main(args: readonly string[]): Promise<number> {
     return 2;
   }
   const { route } = asked;
+  if (route !== undefined) return lightRoute(route, asked);
+  const lit = litRoutes();
+  if (lit.length === 0) console.log('light: no route has stored light here');
+  let worst = 0;
+  for (const each of lit) worst = Math.max(worst, await lightRoute(each, asked));
+  return worst;
+}
+
+/** Does what was `asked`, of `route`. Answers the exit code. */
+async function lightRoute(
+  route: string,
+  asked: NonNullable<ReturnType<typeof lightAsked>>,
+): Promise<number> {
   const tool = asked.stands ? '' : blenderVersion();
   const started = performance.now();
   const took = (): string => `${((performance.now() - started) / 1000).toFixed(0)} s`;
   const profile = routeOf(route);
-  const archive = corridorArchiveFrom(archiveSource(PUBLISHED_BASEMAP_URL));
+  const { archive } = archiveOf(PUBLISHED_BASEMAP_URL);
   const { corridor, identity } = await corridorOf(route, profile, archive);
   const scene = await lightScene(route, profile, corridor, identity, asked.metres);
   const shed = scene.crowns.filter(({ bare }) => bare < 1).length;
@@ -186,28 +278,19 @@ export async function main(args: readonly string[]): Promise<number> {
       `gathered by ${took()}`,
   );
   if (asked.stands) return (await stands(scene)) ? 0 : 1;
-  const metres = Math.min(asked.metres ?? profile.totalDistance, profile.totalDistance);
-  const from = madeFromNow(route);
-  // By path, so that a block with nothing in it that sheds is one file for both sets.
-  const written = new Map<string, Uint8Array | string>([
-    [`${blocksPath(route)}/LICENCE.txt`, licenceText()],
-  ]);
-  const work = mkdtempSync(join(tmpdir(), 'oyl-light-'));
-  try {
-    for (const trees of LIGHT_TREES) {
-      const baked = bakeLight(scene, trees, join(work, trees), asked.threads);
-      const files = lightBlocks(lightSquares(scene, baked));
-      written.set(indexPath(route, trees), indexText(scene, trees, files, tool, from));
-      for (const file of files) written.set(blockPath(route, entryOf(file)), file.bytes);
-      const bytes = files.reduce((sum, file) => sum + file.bytes.length, 0);
-      console.log(
-        `${tool}; trees ${trees}: ${String(files.length)} files, ${String(bytes)} bytes for ` +
-          `${metres.toFixed(0)} m (${((bytes / metres) * 1000).toFixed(0)} a kilometre), by ${took()}`,
-      );
-    }
-  } finally {
-    rmSync(work, { recursive: true, force: true });
+  const { written, sets, wrong } = await madeLight(scene, {
+    from: madeFromNow(route),
+    tool,
+    threads: asked.threads,
+  });
+  for (const { trees, files, bytes } of sets) {
+    console.log(
+      `${tool}; trees ${trees}: ${String(files)} files, ${String(bytes)} bytes for ` +
+        `${scene.metres.toFixed(0)} m (${((bytes / scene.metres) * 1000).toFixed(0)} a kilometre), by ${took()}`,
+    );
   }
+  for (const each of wrong) console.error(`refused, and nothing written: ${each}`);
+  if (wrong.length > 0) return 1;
   if (asked.check) {
     const differ = [...written].filter(([path, content]) => {
       const at = join(WEB, path);

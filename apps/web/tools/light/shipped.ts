@@ -7,12 +7,16 @@
  * Two checks, because the map is not in the repository:
  *
  * - {@link shippedLight}, on every test run and with no network, holds each set
- *   to the DIGESTS of the route's own files, planting among them, and to the
- *   name of the published map; and its files to their index.
- * - {@link squaresApart}, by hand (`light:bake -- <route> --stands`), gathers
- *   the scene again from the published map and holds what stands in every
- *   square to the marks in the files (`light-witness.ts`). It is what sees a
- *   change of the CODE that places or builds, which no digest does.
+ *   to the DIGESTS of the route's own files, planting among them, to the name
+ *   of the published map and to the route's whole length; its files to their
+ *   index; and a route's two sets to each other ({@link pairWrong}).
+ * - {@link squaresApart} gathers the scene again from the published map and
+ *   holds what stands in every square to the marks in the files
+ *   (`light-witness.ts`). It is what sees a change of the CODE that places or
+ *   builds, which no digest does. ⚠️ No pull request runs it: `nightly.yml`
+ *   does, over every set there is (`light:bake -- --stands`), so such a change
+ *   is found the morning after it merges. By hand before that, after a change
+ *   to what is placed or built: `light:bake -- <route> --stands`.
  *
  * Neither is needed for a ride to be right: it compares what stands as it goes
  * and draws the device's light where that is another (`stored-light.ts`). They
@@ -26,10 +30,12 @@ import { fileURLToPath } from 'node:url';
 
 import {
   LIGHT_BLOCK_SQUARES,
+  LIGHT_TREES,
   lightBlockUrl,
   readStoredBlock,
   type LightTrees,
   type StoredBlock,
+  type StoredBlockEntry,
   type StoredIndex,
   type StoredSquare,
 } from '../../src/game/light-file';
@@ -38,13 +44,16 @@ import { PUBLISHED_BASEMAP_URL } from '../../src/map/basemap';
 
 import { squaresOf } from './bake';
 import { marksOf, type Marks } from './pack';
-import type { LightScene } from './scene';
+import { routeOf, type LightScene } from './scene';
 
 /** `apps/web`, which every path here is from. */
 export const WEB = fileURLToPath(new URL('../../', import.meta.url));
 
 /** Where the indexes are, one a set. */
 export const INDEXES = 'src/game/light-data';
+
+/** Where the built-in routes' own files are. */
+const LINES = 'src/game/presets/data';
 
 /** A set's index, from `apps/web`. */
 export const indexPath = (route: string, trees: LightTrees): string =>
@@ -54,7 +63,7 @@ export const indexPath = (route: string, trees: LightTrees): string =>
 export const blocksPath = (route: string): string => `public/light/${route}`;
 
 /** A block's file, from `apps/web`. */
-export const blockPath = (route: string, entry: StoredIndex['blocks'][number]): string =>
+export const blockPath = (route: string, entry: StoredBlockEntry): string =>
   `public/${lightBlockUrl(route, entry, '')}`;
 
 /** The notice beside a route's blocks: ODbL 1.0 §4.2 and §4.3, and §4.6's offer. One text for every route's. */
@@ -79,10 +88,21 @@ export function madeFromNow(route: string, web: string = WEB): MadeFrom {
   const digest = (path: string): string | null =>
     existsSync(join(web, path)) ? sha256(readFileSync(join(web, path))) : null;
   return {
-    line: digest(`src/game/presets/data/${route}.json`) ?? '',
+    line: digest(`${LINES}/${route}.json`) ?? '',
     planting: digest(`src/game/composed/data/${route}.json`),
     map: PUBLISHED_BASEMAP_URL,
   };
+}
+
+/** The routes with a set of stored light under `web`, by the names of their indexes. */
+export function litRoutes(web: string = WEB): readonly string[] {
+  const named = existsSync(join(web, INDEXES)) ? readdirSync(join(web, INDEXES)) : [];
+  const routes = named.flatMap((name) =>
+    LIGHT_TREES.filter((trees) => name.endsWith(`.${trees}.json`)).map((trees) =>
+      name.slice(0, -`.${trees}.json`.length),
+    ),
+  );
+  return [...new Set(routes)].sort();
 }
 
 /** One set of a route's light, and what it adds to the app. */
@@ -105,12 +125,19 @@ export async function shippedLight(web: string = WEB): Promise<{
   const held = new Map<string, StoredIndex[]>();
   const named = existsSync(join(web, INDEXES)) ? readdirSync(join(web, INDEXES)) : [];
   for (const name of named.sort()) {
-    const said = JSON.parse(readFileSync(join(web, INDEXES, name), 'utf8')) as {
-      readonly licence?: unknown;
-      readonly from?: Partial<MadeFrom>;
-    };
+    const said = jsonIn(join(web, INDEXES, name)) as
+      | {
+          readonly licence?: unknown;
+          readonly metres?: unknown;
+          readonly from?: Partial<MadeFrom>;
+        }
+      | undefined;
     const index = lightIndexOf(said);
-    if (index === undefined || indexPath(index.route, index.trees) !== `${INDEXES}/${name}`) {
+    if (
+      said === undefined ||
+      index === undefined ||
+      indexPath(index.route, index.trees) !== `${INDEXES}/${name}`
+    ) {
       wrong.push(`${name}: not an index the app reads by that name`);
       continue;
     }
@@ -120,6 +147,14 @@ export async function shippedLight(web: string = WEB): Promise<{
     if (said.licence !== 'ODbL-1.0') wrong.push(`${name}: does not say it is under the ODbL`);
     const now = madeFromNow(route, web);
     if (said.from?.line !== now.line) wrong.push(`${name}: the route’s line has changed since`);
+    else {
+      // Of the route's own file, and not of the index: a part must not say it is the whole.
+      const whole = Math.round(routeOf(route, join(web, LINES)).totalDistance);
+      if (said.metres !== whole) {
+        const ridden = typeof said.metres === 'number' ? String(said.metres) : 'an unsaid number';
+        wrong.push(`${name}: made for ${ridden} of the route’s ${String(whole)} metres`);
+      }
+    }
     if (said.from?.planting !== now.planting) wrong.push(`${name}: the planting has changed since`);
     if (said.from?.map !== now.map) wrong.push(`${name}: the published map is another since`);
     for (const entry of index.blocks) {
@@ -132,14 +167,21 @@ export async function shippedLight(web: string = WEB): Promise<{
     }
   }
   const lit = join(web, 'public/light');
-  for (const route of existsSync(lit) ? readdirSync(lit).sort() : []) {
+  const inLit = existsSync(lit) ? readdirSync(lit, { withFileTypes: true }) : [];
+  for (const each of inLit.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const route = each.name;
+    if (!each.isDirectory()) {
+      wrong.push(`${blocksPath(route)}: not a route’s directory, and nothing else belongs here`);
+      continue;
+    }
     const indexes = held.get(route) ?? [];
     const known = new Set(
       indexes.flatMap(({ blocks }) => blocks.map((entry) => blockPath(route, entry))),
     );
     for (const name of readdirSync(join(web, blocksPath(route))).sort()) {
       const path = `${blocksPath(route)}/${name}`;
-      if (name !== 'LICENCE.txt' && !known.has(path)) wrong.push(`${path}: in no index`);
+      const notice = name === 'LICENCE.txt' && indexes.length > 0;
+      if (!notice && !known.has(path)) wrong.push(`${path}: in no index`);
     }
   }
   for (const [route, indexes] of held) {
@@ -147,37 +189,113 @@ export async function shippedLight(web: string = WEB): Promise<{
     if (!existsSync(notice) || readFileSync(notice, 'utf8') !== licenceText()) {
       wrong.push(`${blocksPath(route)}/LICENCE.txt: not the notice`);
     }
-    const [one, other] = indexes;
-    if (one === undefined || other === undefined) continue;
-    const theirs = await storedMarks(other, web);
-    const apart = apartIn(await storedMarks(one, web), theirs);
-    if (apart > 0) {
-      wrong.push(`${route}: the two sets say different things stand in ${String(apart)} squares`);
-    }
+    const [leaf, bare] = LIGHT_TREES.map((trees) => indexes.find((each) => each.trees === trees));
+    if (leaf === undefined || bare === undefined) continue;
+    wrong.push(...(await pairWrong(leaf, bare, blocksOnDisk(route, web))));
   }
   return { sets, wrong };
 }
 
+/** The JSON in a file, or `undefined` where it is not a file of any. */
+function jsonIn(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A block's file as it came, or `undefined` where there is none. */
+export type ReadBlock = (entry: StoredBlockEntry) => Uint8Array | undefined;
+
+const blocksOnDisk =
+  (route: string, web: string): ReadBlock =>
+  (entry) => {
+    const path = join(web, blockPath(route, entry));
+    return existsSync(path) ? readFileSync(path) : undefined;
+  };
+
+/**
+ * How much less of the sky the plants must hide in the bare set than in the
+ * leaf set, as a share: less than a hundredth is the grain of the light and
+ * not leaves that are down. The Central Park loop's is about a half.
+ */
+const LEAST_OPENED = 0.01;
+
+/**
+ * What is wrong with a route's two sets beside each other, in words: that they
+ * are of different scenes, or that the bare one was worked out with its trees
+ * in leaf, which nothing in a ride would ever tell. A block with nothing in it
+ * that sheds is one file for both sets, so SOME alike is right; all alike is
+ * the same set twice. `light:bake` asks this before it writes a file, and
+ * {@link shippedLight} of what is on disk.
+ *
+ * ⚠️ So a route on which nothing sheds has no two sets, and is refused here:
+ * its bare set would be its leaf set.
+ */
+export async function pairWrong(
+  leaf: StoredIndex,
+  bare: StoredIndex,
+  read: ReadBlock,
+): Promise<readonly string[]> {
+  const { route } = leaf;
+  const wrong: string[] = [];
+  const [inLeaf, whenBare] = [await storedSquares(leaf, read), await storedSquares(bare, read)];
+  const apart = apartIn(marksIn(inLeaf), marksIn(whenBare));
+  if (apart > 0) {
+    wrong.push(`${route}: the two sets say different things stand in ${String(apart)} squares`);
+  }
+  const named = ({ blocks }: StoredIndex): string =>
+    blocks
+      .map(({ bx, bz, digest }) => `${placeKey(bx, bz)} ${digest}`)
+      .sort()
+      .join('\n');
+  const [hidden, still] = [skyHidden(inLeaf), skyHidden(whenBare)];
+  if (named(leaf) === named(bare)) {
+    wrong.push(`${route}: the two sets are the same files, so one is of the other’s trees`);
+  } else if (still > hidden * (1 - LEAST_OPENED)) {
+    wrong.push(
+      `${route}: the bare set is no more open to the sky than the leaf set ` +
+        `(${String(still)} of shade under its plants, against ${String(hidden)})`,
+    );
+  }
+  return wrong;
+}
+
+/** How much of the sky the plants hide over all of `squares`, in the files' own levels. */
+function skyHidden(squares: SquaresByPlace): number {
+  let sum = 0;
+  for (const { planes } of squares.values()) for (const level of planes.canopy) sum += level;
+  return sum;
+}
+
+type SquaresByPlace = ReadonlyMap<string, StoredSquare>;
 type MarksByPlace = ReadonlyMap<string, Marks>;
 
 const placeKey = (ix: number, iz: number): string => `${String(ix)},${String(iz)}`;
 
-/** Every square of a set's files, by its place: what they say stood there. A file that is not one says nothing. */
-async function storedMarks(index: StoredIndex, web: string): Promise<MarksByPlace> {
-  const marks = new Map<string, Marks>();
+/** Every square of a set's files, by its place. A file that is not one has none. */
+async function storedSquares(index: StoredIndex, read: ReadBlock): Promise<SquaresByPlace> {
+  const squares = new Map<string, StoredSquare>();
   for (const entry of index.blocks) {
-    const path = join(web, blockPath(index.route, entry));
-    if (!existsSync(path)) continue;
-    const block = await readStoredBlock(new Uint8Array(readFileSync(path)));
+    const bytes = read(entry);
+    if (bytes === undefined) continue;
+    const block = await readStoredBlock(new Uint8Array(bytes));
     for (const square of squaresIn(entry, block)) {
-      marks.set(placeKey(square.ix, square.iz), {
-        buildings: square.buildings,
-        witness: square.planes.witness,
-      });
+      squares.set(placeKey(square.ix, square.iz), square);
     }
   }
-  return marks;
+  return squares;
 }
+
+/** What each of `squares` says stood there. */
+const marksIn = (squares: SquaresByPlace): MarksByPlace =>
+  new Map(
+    [...squares].map(([key, { buildings, planes }]) => [
+      key,
+      { buildings, witness: planes.witness },
+    ]),
+  );
 
 function squaresIn(
   { bx, bz }: { readonly bx: number; readonly bz: number },
@@ -212,5 +330,5 @@ export async function squaresApart(
 ): Promise<number> {
   const marks = marksOf(scene);
   const now = new Map(squaresOf(scene).map(([ix, iz]) => [placeKey(ix, iz), marks(ix, iz)]));
-  return apartIn(now, await storedMarks(index, web));
+  return apartIn(now, marksIn(await storedSquares(index, blocksOnDisk(index.route, web))));
 }

@@ -712,6 +712,27 @@ test that fails only under coverage, so it has to say which; the read needs no p
 in the body rather than costing the issue. Close the issue once a nightly run is green. The job that runs the checks is
 read-only, pins its actions to the same SHAs as `rules.yml`, and runs on `ubuntu-latest`.
 
+#### The stored light's nightly check — #4846
+
+The last step of `heavy` is `light:bake -- --stands`: for every built-in route with stored light
+(ADR 0118) it gathers the scene again from the published archive and fails where what stands in a
+square is not what the light's files say stood there. **It is the only check that sees a change of
+the CODE that places a plant or builds a house**: `apps/web/tools/light/shipped.test.ts`, required,
+compares digests of the route's files, which such a change does not touch. So a pull request that
+moves the planting merges green, and the nightly issue says so the next morning; run the command by
+hand to know before. Nobody rides wrong light meanwhile, since a ride compares the same marks as it
+goes and draws the device's own.
+
+- **On `main` alone**, with the archive's read token (§"The basemap archive's read token — #2275"),
+  which this step and `Tests outside coverage` are the only two to be given. It has `!cancelled()`, so
+  it runs after a red check too.
+- **A command and not a Vitest file**: a whole route takes longer than a Vitest case may.
+- **What it costs**: 11 s for the Central Park loop on the Mac it was written on, 2026-12-25, where
+  `test:uninstrumented` took 57 s against 98 to 157 s in six runs of this job: so 20 to 30 s on a
+  runner, an estimate until the first light is committed, since the archive cannot be read from a
+  branch. With no light it is 2 s there. ⚠️ About 5 s of it is fixed and the rest grows with the
+  route's length, so all ten routes, 317 km, would be some minutes and want a job of their own.
+
 #### Two nightly browser shards — #1675
 
 ⚠️ **The nightly browser checks are two jobs since [#1675](https://github.com/openzigs/onyourleft/issues/1675)**,
@@ -2727,7 +2748,8 @@ as before.
 - **Who gets them**: `demo-release.yml`'s `bake` job, which takes the Environment, and only in its
   `Bake the preset routes` step; and `nightly.yml`'s `heavy` job, which takes it on `main` alone
   (`environment: ${{ github.ref == 'refs/heads/main' && 'basemap-archive' || '' }}`), and only in its
-  `Tests outside coverage` step, which sets `OYL_DEMO_BAKE_ARCHIVE_CHECK` on `main` alone too. The
+  `Tests outside coverage` step, which sets `OYL_DEMO_BAKE_ARCHIVE_CHECK` on `main` alone too, and
+  since #4846 its stored light step, which `main` alone runs. The
   installs run before, without them. A pull request's run of the nightly — a fork's or not — takes no
   Environment, so it holds no token and the check skips, as it did before #2275.
   `nightly-split.test.ts` and `demo-release.test.ts` fail a workflow that hands a secret to any other

@@ -806,7 +806,7 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
   const runCommands = (workflow: string): string[] =>
     [...workflow.matchAll(/^\s+run: (.+)$/gm)].map((match) => String(match[1]).trim());
 
-  it('runs the uninstrumented Vitest files with the preset-route archive check on, on main — #2268, #2275', () => {
+  it('runs the uninstrumented Vitest files with the preset-route archive check on, and the stored light’s, on main — #2268, #2275, #4846', () => {
     // Unset, `preset-bake-archive.test.ts` skips and the step is green over a
     // check that never ran. On `main` only: the R2 token's environment
     // deploys from `main`, and a pull request's run without it would read the
@@ -827,8 +827,19 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     expect(jobField(jobsOf(nightly).get('heavy') ?? '', 'environment')).toBe(
       onMain('basemap-archive'),
     );
+    // The stored light's check (#4846) reads the same archive, on `main` alone,
+    // whatever the checks before it said.
+    const light = /- name: Stored light against what stands beside its route\n((?: {8}.*\n)+)/.exec(
+      jobsOf(nightly).get('heavy') ?? '',
+    )?.[1];
+    expect(light).toBe(
+      "        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}\n" +
+        '        env:\n' +
+        secrets.join('') +
+        '        run: pnpm --filter @onyourleft/web run light:bake -- --stands\n',
+    );
     // And no other step or job is handed a secret.
-    expect(uncommented(nightly).match(/secrets\./g)).toHaveLength(secrets.length);
+    expect(uncommented(nightly).match(/secrets\./g)).toHaveLength(2 * secrets.length);
   });
 
   it('runs the uninstrumented Vitest files, and each half of the nightly browser checks in a job of its own — #1675', () => {
