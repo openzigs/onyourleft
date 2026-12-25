@@ -34070,9 +34070,10 @@ export class StoredWindow {
     this.plan = new StoredPlan(index);
   }
 
-  /** Asks for the files near `rider`, and writes at most one square of what has come. */
-  follow(renderer: WebGLRenderer, rider: ShadeVector): void {
+  /** Asks for the files near `rider`, who stands in `buildings`, and writes at most one square of what has come. */
+  follow(renderer: WebGLRenderer, rider: ShadeVector, buildings?: MappedBuildings): void {
     this.#rider.set(rider.x, rider.z);
+    this.plan.drawnWith(buildings);
     for (const entry of this.plan.toRead(rider)) void this.#read(entry);
     let write = this.plan.toWrite(rider);
     while (write !== undefined) {
@@ -34898,8 +34899,9 @@ class RealisticDrawing {
     pose: CameraPose,
     sun: SunStyle,
     index?: StoredIndex,
+    buildings?: MappedBuildings,
   ): ShadePiece | undefined {
-    const stored = this.#followStored(renderer, items, pose, sun, index);
+    const stored = this.#followStored(renderer, items, pose, sun, index, buildings);
     if (stored !== undefined && !stored.needsDevice(pose, sun)) return undefined;
     return this.shade.step(renderer, pose, sun, () => {
       this.vegetation.castShade(items, pose, this.shade.crowns);
@@ -34918,6 +34920,7 @@ class RealisticDrawing {
     pose: CameraPose,
     sun: SunStyle,
     index: StoredIndex | undefined,
+    buildings: MappedBuildings | undefined,
   ): StoredPlan | undefined {
     const wanted = this.shade.on ? index : undefined;
     if (this.#light?.plan.index !== wanted) {
@@ -34930,10 +34933,10 @@ class RealisticDrawing {
     // A frame that was long in coming is not a jump in the light.
     const seconds = shadeWhole ? LIGHT_TURN_SECONDS : Math.min(0.1, (now - this.#lightAt) / 1000);
     this.#lightAt = now;
-    light.follow(renderer, pose);
+    light.follow(renderer, pose, buildings);
     if (light.plan.compareDue(pose)) {
       this.vegetation.castShade(items, pose, this.#standing);
-      light.plan.compare(pose, this.#standing);
+      light.plan.compare(pose, this.#standing, items);
     }
     light.plan.step(pose, sun, this.shade.schedule.ready(pose, sun), seconds);
     return light.plan;
@@ -38353,6 +38356,7 @@ class ThreeGameView implements GameView {
       frame.camera,
       frame.world.sun,
       frame.storedShade,
+      frame.mappedBuildings?.buildings,
     );
   }
 

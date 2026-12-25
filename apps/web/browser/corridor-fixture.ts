@@ -121,6 +121,7 @@ export const CORRIDOR_FIXTURE_VERDICTS: FootprintVerdicts = {
   'too-steep': 1,
   'too-small': 0,
   'too-large': 0,
+  'in-the-air': 0,
 };
 
 /**

@@ -9,6 +9,8 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { rideFrame } from '../../browser/realistic/frame';
+import type { FootprintPlan } from '../../src/game/footprint-buildings';
 import { neighbourhoodFixture } from '../../src/game/footprint-fixtures-testing';
 import {
   LIGHT_AIR_HEIGHTS_METRES,
@@ -18,8 +20,16 @@ import {
   readStoredBlock,
 } from '../../src/game/light-file';
 import { lightIndexOf } from '../../src/game/light-index';
-import { agreement, LIGHT_NEAR_METRES } from '../../src/game/stored-light';
+import { agreement, LIGHT_NEAR_METRES, StoredPlan } from '../../src/game/stored-light';
 import { blobCasters } from '../../src/game/ground-blob';
+import { buildingsMark } from '../../src/game/light-witness';
+import { rideScenerySteps } from '../../src/game/late-scenery';
+import { mappedBuildingsOf, type MappedBuildings } from '../../src/game/mapped-buildings';
+import { REALISTIC_LADDER, type QualitySettings } from '../../src/game/quality';
+import type { ScatterItem } from '../../src/game/scatter';
+import { standingPlan } from '../../src/game/stored-light-testing';
+import type { WorldCorridor } from '../../src/game/world-data/corridor';
+import { finished } from '../../src/game/steps';
 import { ODBL_NOTICE } from '../../src/map/basemap';
 
 import {
@@ -271,10 +281,119 @@ describe('a made-up route’s light, from its scene to a ride’s files', () => 
     const plants = blobCasters(scene.crowns.length);
     scene.crowns.forEach(({ x, z }, at) => Object.assign(plants.casters[at] as object, { x, z }));
     plants.count = scene.crowns.length;
-    const share = agreement(first, plants, (ix, iz) =>
+    const seen = agreement(first, plants, [], (ix, iz) =>
       blocks.get(`${String(Math.floor(ix / 8))},${String(Math.floor(iz / 8))}`)?.at(ix, iz),
     );
-    expect(share).toBe(1);
+    expect(seen.both).toBeGreaterThan(3);
+    expect(seen).toEqual({ both: seen.either, either: seen.either, houses: true });
+  });
+
+  it('marks a square’s buildings as a ride that plans its own does — #4845', () => {
+    expect(scene.buildings.plans.length).toBe(scene.prisms.length);
+    const ride = finished(
+      rideScenerySteps(place.corridor, place.profile, { facadeKit: true, streetNames: true }),
+    );
+    // Another plan of them. ⚠️ Not `not.toBe`, which compares the two whole.
+    expect(ride.buildings === scene.buildings).toBe(false);
+    let shaded = 0;
+    // Along the town, which begins past the end of the trial.
+    for (const { centroid } of scene.buildings.plans) {
+      const [ix, iz] = [
+        Math.floor(centroid.x / LIGHT_SQUARE_METRES),
+        Math.floor(centroid.z / LIGHT_SQUARE_METRES),
+      ];
+      const mark = buildingsMark(scene.buildings, scene.sun, ix, iz);
+      expect(buildingsMark(ride.buildings, scene.sun, ix, iz)).toBe(mark);
+      if (mark !== 0) shaded += 1;
+    }
+    expect(shaded).toBe(scene.buildings.plans.length);
+  });
+
+  it('writes those marks in a ride’s files, which a changed building does not match — #4845', async () => {
+    const { x, z } = scene.land.road[10] as { x: number; z: number };
+    const among = (...plans: FootprintPlan[]): MappedBuildings => mappedBuildingsOf(plans);
+    const [here, next] = [standingPlan(x + 60, z, 12), standingPlan(x - 70, z + 20, 9)];
+    const lit = { ...scene, buildings: among(here, next) };
+    const files = lightBlocks(
+      lightSquares(
+        lit,
+        planes(() => 0.4),
+      ),
+    );
+    const index = lightIndexOf(JSON.parse(indexText(lit, files, 'Blender 0')));
+    if (index === undefined) throw new Error('not an index');
+    const blocks = await Promise.all(
+      files.map((file) => readStoredBlock(new Uint8Array(file.bytes))),
+    );
+    const covered = (buildings: MappedBuildings | undefined): boolean => {
+      const plan = new StoredPlan(index);
+      plan.drawnWith(buildings);
+      for (const entry of plan.toRead({ x, z })) {
+        plan.read(entry, blocks[index.blocks.indexOf(entry)]);
+      }
+      while (plan.toWrite({ x, z }) !== undefined);
+      return plan.covers({ x, z });
+    };
+    expect(covered(among(here, next))).toBe(true);
+    expect(covered(among(here))).toBe(false);
+    expect(covered(among(here, standingPlan(x - 70, z + 20, 12)))).toBe(false);
+    expect(covered(among(here, next, standingPlan(x + 60, z + 40)))).toBe(false);
+    expect(covered(undefined)).toBe(false);
+  });
+
+  it('gathers the houses the frames place, and a ride without them is another scene — #4845', async () => {
+    // The same road where the map says nothing: a village of the app's own, 240 metres on.
+    const bare: WorldCorridor = {
+      ...place.corridor,
+      covered: () => false,
+      coveredBoxes: [],
+      landUse: [],
+      buildings: [],
+      paths: [],
+      streets: [],
+    };
+    const village = await lightScene('made-up', place.profile, bare, 'an-archive', 120);
+    const [house] = village.houses;
+    if (house === undefined) throw new Error('no frame places a house');
+    const squares = lightSquares(
+      { ...scene, houses: village.houses },
+      planes(() => 0.4),
+    );
+    const nothing = blobCasters(1);
+    const among = (items: readonly ScatterItem[]): boolean =>
+      agreement(house, nothing, items, (ix, iz) =>
+        squares.find((square) => square.ix === ix && square.iz === iz),
+      ).houses;
+    expect(among([])).toBe(false);
+    const { scatter } = rideFrame({
+      profile: place.profile,
+      origin: place.origin,
+      // Beside the house, which the scene was gathered from no nearer than 120 metres to.
+      distance: 240,
+      elapsed: 0,
+      rung: REALISTIC_LADDER[0] as QualitySettings,
+    });
+    expect(among(scatter)).toBe(true);
+  });
+
+  it('writes a mark where each house a frame places stands, over a plant’s in the same two metres — #4845', () => {
+    const [crown] = scene.crowns;
+    if (crown === undefined) throw new Error('nothing is planted');
+    const houses = [{ x: crown.x, z: crown.z, mark: 77 }];
+    const [ix, iz] = [
+      Math.floor(crown.x / LIGHT_SQUARE_METRES),
+      Math.floor(crown.z / LIGHT_SQUARE_METRES),
+    ];
+    const marks = (each: LightScene): Uint8Array | undefined =>
+      lightSquares(
+        each,
+        planes(() => 0.4),
+      ).find((square) => square.ix === ix && square.iz === iz)?.planes.witness;
+    const cell =
+      Math.floor((crown.z - iz * LIGHT_SQUARE_METRES) / 2) * 32 +
+      Math.floor((crown.x - ix * LIGHT_SQUARE_METRES) / 2);
+    expect(marks({ ...scene, houses: [] })?.[cell]).toBe(1);
+    expect(marks({ ...scene, houses })?.[cell]).toBe(77);
   });
 
   it('says whose data they are worked out from, and is an index the app reads', () => {

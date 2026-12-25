@@ -46,28 +46,70 @@ import {
   shadeUp,
   StoredPlan,
   storedLightBytes,
+  type Agreement,
 } from './stored-light';
-import { STORED_SUN, storedBlock, storedIndex, storedSquare } from './stored-light-testing';
+import { buildingsMark, PLANT_MARK, standingMark } from './light-witness';
+import { mappedBuildingsOf, type MappedBuildings } from './mapped-buildings';
+import type { ScatterItem } from './scatter';
+import {
+  standingPlan,
+  STORED_SUN,
+  storedBlock,
+  storedIndex,
+  storedSquare,
+} from './stored-light-testing';
 
 const BLOCK = LIGHT_BLOCK_SQUARES * LIGHT_SQUARE_METRES;
 const DUSK = { x: 0.99, y: 0.14, z: 0 };
 
-/** Every square of a block, each its own sun level so that it can be told apart. */
-const full = (bx: number, bz: number): readonly StoredSquare[] =>
-  Array.from({ length: LIGHT_BLOCK_SQUARES ** 2 }, (_, at) =>
-    storedSquare(
-      bx * LIGHT_BLOCK_SQUARES + (at % LIGHT_BLOCK_SQUARES),
-      bz * LIGHT_BLOCK_SQUARES + Math.floor(at / LIGHT_BLOCK_SQUARES),
-      { sun: at % 16 },
-    ),
-  );
+/** Four plants about {@link MIDDLE}: as few as can be told by. */
+const PLANTS = [
+  [260, 250],
+  [250, 262],
+  [270, 240],
+  [240, 270],
+] as const;
+
+/** Writes `mark` into the cell of `squares` that `(x, z)` is in, where one of them holds it. */
+function stood(squares: readonly StoredSquare[], x: number, z: number, mark = PLANT_MARK): void {
+  const { side } = LIGHT_PLANES.witness;
+  const [ix, iz] = [Math.floor(x / 64), Math.floor(z / 64)];
+  const square = squares.find((each) => each.ix === ix && each.iz === iz);
+  if (square === undefined) return;
+  square.planes.witness[Math.floor((z - iz * 64) / 2) * side + Math.floor((x - ix * 64) / 2)] =
+    mark;
+}
+
+/**
+ * Every square of a block, each its own sun level so that it can be told
+ * apart, with {@link PLANTS} where they stand and the mark of `buildings`.
+ */
+const full = (
+  bx: number,
+  bz: number,
+  buildings: MappedBuildings = NO_BUILDINGS,
+): readonly StoredSquare[] => {
+  const squares = Array.from({ length: LIGHT_BLOCK_SQUARES ** 2 }, (_, at) => {
+    const ix = bx * LIGHT_BLOCK_SQUARES + (at % LIGHT_BLOCK_SQUARES);
+    const iz = bz * LIGHT_BLOCK_SQUARES + Math.floor(at / LIGHT_BLOCK_SQUARES);
+    return storedSquare(ix, iz, { sun: at % 16 }, 0, buildingsMark(buildings, STORED_SUN, ix, iz));
+  });
+  for (const [x, z] of PLANTS) stood(squares, x, z);
+  return squares;
+};
+const NO_BUILDINGS = mappedBuildingsOf([]);
 
 /** Hands `plan` every file it asks for at `rider`, and writes every square it has. */
-function settle(plan: StoredPlan, rider: { x: number; z: number }, arrive = true): number {
+function settle(
+  plan: StoredPlan,
+  rider: { x: number; z: number },
+  arrive = true,
+  buildings?: MappedBuildings,
+): number {
   for (const entry of plan.toRead(rider)) {
     plan.read(
       entry,
-      arrive ? storedBlock(entry.bx, entry.bz, full(entry.bx, entry.bz)) : undefined,
+      arrive ? storedBlock(entry.bx, entry.bz, full(entry.bx, entry.bz, buildings)) : undefined,
     );
   }
   let written = 0;
@@ -198,6 +240,7 @@ describe('how much of the stored light is drawn', () => {
   const ready = (): StoredPlan => {
     const plan = new StoredPlan(ABOUT);
     settle(plan, MIDDLE);
+    plan.compare(MIDDLE, plantsAt(...PLANTS), []);
     return plan;
   };
 
@@ -215,10 +258,17 @@ describe('how much of the stored light is drawn', () => {
   });
 
   it('is none while a file is late or missing, and needs the device all the while', () => {
-    const plan = new StoredPlan(ABOUT);
-    settle(plan, MIDDLE, false);
-    expect(plan.step(MIDDLE, STORED_SUN, true, 10)).toEqual({ sky: 0, sun: 0 });
-    expect(plan.needsDevice(MIDDLE, STORED_SUN)).toBe(true);
+    const plan = new StoredPlan(storedIndex([0, 0], [2, 0]));
+    settle(plan, MIDDLE);
+    plan.compare(MIDDLE, plantsAt(...PLANTS), []);
+    // On to where the next file is asked for, and does not come.
+    const on = { x: 2 * BLOCK - 100, z: MIDDLE.z };
+    settle(plan, on, false);
+    expect(plan.step(on, STORED_SUN, true, 10)).toEqual({ sky: 0, sun: 0 });
+    expect(plan.needsDevice(on, STORED_SUN)).toBe(true);
+    // Where every file is, it is drawn: the one that is late is all that held it.
+    settle(plan, MIDDLE);
+    expect(plan.step(MIDDLE, STORED_SUN, true, 10)).toEqual({ sky: 1, sun: 1 });
   });
 
   it('needs the device no more once all of it is drawn, and again as soon as it is not', () => {
@@ -248,54 +298,129 @@ describe('how much of the stored light is drawn', () => {
 });
 
 describe('the planting the light was worked out for', () => {
-  const PLANTS = [
-    [260, 250],
-    [250, 262],
-    [270, 240],
-    [240, 270],
-  ] as const;
-  const planted = (places: readonly (readonly [number, number])[]): StoredPlan => {
+  const ready = (houses: readonly ScatterItem[] = []): StoredPlan => {
     const plan = new StoredPlan(storedIndex([0, 0]));
     const [entry] = plan.toRead(MIDDLE);
     if (entry === undefined) throw new Error('nothing asked for');
     const squares = full(0, 0);
-    const { side } = LIGHT_PLANES.witness;
-    for (const [x, z] of places) {
-      const [ix, iz] = [Math.floor(x / 64), Math.floor(z / 64)];
-      const square = squares.find((each) => each.ix === ix && each.iz === iz) as StoredSquare;
-      square.planes.witness[Math.floor((z - iz * 64) / 2) * side + Math.floor((x - ix * 64) / 2)] =
-        1;
-    }
+    for (const house of houses) stood(squares, house.x, house.z, standingMark(house));
     plan.read(entry, storedBlock(0, 0, squares));
     while (plan.toWrite(MIDDLE) !== undefined);
     return plan;
   };
+  const drawn = (plan: StoredPlan): number => plan.step(MIDDLE, STORED_SUN, true, 10).sky;
 
-  it('draws it where the ride’s plants are its own, one of four aside', () => {
-    const plan = planted(PLANTS);
-    plan.compare(MIDDLE, plantsAt(...PLANTS));
-    expect(plan.step(MIDDLE, STORED_SUN, true, 10).sky).toBe(1);
-    plan.compare(MIDDLE, plantsAt(...PLANTS.slice(1)));
-    expect(plan.step(MIDDLE, STORED_SUN, true, 10).sky).toBe(1);
+  it('is drawn where the ride’s plants are its own, one of four aside', () => {
+    const plan = ready();
+    plan.compare(MIDDLE, plantsAt(...PLANTS), []);
+    expect(drawn(plan)).toBe(1);
+    plan.compare(MIDDLE, plantsAt(...PLANTS.slice(1)), []);
+    expect(drawn(plan)).toBe(1);
   });
 
   it('turns to the device’s where the planting is another, and back where it is not', () => {
-    const plan = planted(PLANTS);
+    const plan = ready();
+    plan.compare(MIDDLE, plantsAt(...PLANTS), []);
     plan.step(MIDDLE, STORED_SUN, true, 10);
-    plan.compare(MIDDLE, plantsAt(...PLANTS.map(([x, z]) => [x + 5, z + 5] as const)));
+    plan.compare(MIDDLE, plantsAt(...PLANTS.map(([x, z]) => [x + 5, z + 5] as const)), []);
     expect(plan.needsDevice(MIDDLE, STORED_SUN)).toBe(true);
     expect(plan.step(MIDDLE, STORED_SUN, true, 1).sky).toBe(0.5);
     expect(plan.step(MIDDLE, STORED_SUN, true, 1).sky).toBe(0);
-    plan.compare(MIDDLE, plantsAt(...PLANTS));
+    plan.compare(MIDDLE, plantsAt(...PLANTS), []);
     expect(plan.step(MIDDLE, STORED_SUN, true, 1).sky).toBe(0.5);
   });
 
-  it('says nothing where too little stands to tell by, and counts nothing further off', () => {
-    const square = (): undefined => undefined;
-    expect(agreement(MIDDLE, plantsAt(...PLANTS.slice(1)), square)).toBeUndefined();
-    expect(agreement(MIDDLE, plantsAt(...PLANTS), square)).toBe(0);
+  it('is not drawn before there were plants enough to tell by — #4845', () => {
+    const plan = ready();
+    expect(drawn(plan)).toBe(0);
+    expect(plan.needsDevice(MIDDLE, STORED_SUN)).toBe(true);
+    // Nothing near this rider, in the ride or in the light.
+    const bare = { x: MIDDLE.x + 100, z: MIDDLE.z + 100 };
+    for (let look = 0; look < 5; look += 1) plan.compare(bare, plantsAt(), []);
+    expect(drawn(plan)).toBe(0);
+    plan.compare(MIDDLE, plantsAt(...PLANTS), []);
+    expect(drawn(plan)).toBe(1);
+    // And what the ride has shown holds over a stretch with nothing to tell by.
+    plan.compare(bare, plantsAt(), []);
+    expect(drawn(plan)).toBe(1);
+  });
+
+  it('counts the few plants of one look with those of the next, either way — #4845', () => {
+    const own = ready();
+    // Two of the four are out of this rider's reach.
+    const aside = { x: MIDDLE.x + 34, z: MIDDLE.z - 30 };
+    expect(seen(aside, PLANTS)).toEqual({ both: 2, either: 2, houses: true });
+    own.compare(aside, plantsAt(...PLANTS), []);
+    expect(drawn(own)).toBe(0);
+    own.compare(aside, plantsAt(...PLANTS), []);
+    expect(drawn(own)).toBe(1);
+    // Two plants the light has none of, and the same two again: another planting.
+    const bare = { x: MIDDLE.x + 100, z: MIDDLE.z + 100 };
+    const strange = plantsAt([bare.x, bare.z], [bare.x + 9, bare.z]);
+    own.compare(bare, strange, []);
+    expect(drawn(own)).toBe(1);
+    own.compare(bare, strange, []);
+    expect(drawn(own)).toBe(0);
+  });
+
+  /** What {@link agreement} sees of `places` round `rider`, against the squares {@link full} makes. */
+  const seen = (
+    rider: { x: number; z: number },
+    places: readonly (readonly [number, number])[],
+    items: readonly ScatterItem[] = [],
+  ): Agreement => {
+    const block = storedBlock(0, 0, full(0, 0));
+    return agreement(rider, plantsAt(...places), items, (ix, iz) => block.at(ix, iz));
+  };
+
+  it('counts what is within reach of the rider and nothing further off', () => {
+    expect(seen(MIDDLE, PLANTS)).toEqual({ both: 4, either: 4, houses: true });
+    expect(seen(MIDDLE, PLANTS.slice(1))).toEqual({ both: 3, either: 4, houses: true });
+    const more = [...PLANTS, [MIDDLE.x, MIDDLE.z]] as const;
+    expect(seen(MIDDLE, more)).toEqual({ both: 4, either: 5, houses: true });
     const far = PLANTS.map(([x, z]) => [x + LIGHT_AGREE_METRES + 20, z] as const);
-    expect(agreement(MIDDLE, plantsAt(...far), square)).toBeUndefined();
+    expect(seen(MIDDLE, [...PLANTS, ...far])).toEqual({ both: 4, either: 4, houses: true });
+  });
+
+  const HOUSE: ScatterItem = {
+    kind: 'building',
+    x: 275,
+    y: 0,
+    z: 262,
+    rotation: 1,
+    scale: 1,
+    variant: 0,
+  };
+
+  it('is another where one house among all its plants is gone, new, or another — #4845', () => {
+    const own = plantsAt(...PLANTS);
+    const plan = ready([HOUSE]);
+    plan.compare(MIDDLE, own, [HOUSE]);
+    expect(drawn(plan)).toBe(1);
+    for (const items of [
+      [],
+      [{ ...HOUSE, house: 3 }],
+      [{ ...HOUSE, scale: 1.2 }],
+      [{ ...HOUSE, x: HOUSE.x - 3 }],
+      [HOUSE, { ...HOUSE, z: HOUSE.z - 12 }],
+    ]) {
+      plan.compare(MIDDLE, own, items);
+      expect(drawn(plan), JSON.stringify(items)).toBe(0);
+      plan.compare(MIDDLE, own, [HOUSE]);
+      expect(drawn(plan)).toBe(1);
+    }
+    // With no plant to tell by, a house is enough to say it is another scene.
+    const bare = { x: HOUSE.x + 38, z: HOUSE.z };
+    plan.compare(bare, plantsAt(), []);
+    expect(drawn(plan)).toBe(0);
+  });
+
+  it('takes no notice of a fence, or of a house too far off to have been compared', () => {
+    const plan = ready([HOUSE]);
+    const fence: ScatterItem = { ...HOUSE, kind: 'fence', x: 262 };
+    const far = { ...HOUSE, x: MIDDLE.x + LIGHT_AGREE_METRES + 5 };
+    plan.compare(MIDDLE, plantsAt(...PLANTS), [HOUSE, fence, far]);
+    expect(drawn(plan)).toBe(1);
   });
 
   it('is compared once its squares are here, and again after as far as the device goes between bakes', () => {
@@ -303,9 +428,75 @@ describe('the planting the light was worked out for', () => {
     expect(plan.compareDue(MIDDLE)).toBe(false);
     settle(plan, MIDDLE);
     expect(plan.compareDue(MIDDLE)).toBe(true);
-    plan.compare(MIDDLE, plantsAt());
+    plan.compare(MIDDLE, plantsAt(), []);
     expect(plan.compareDue({ x: MIDDLE.x + 23, z: MIDDLE.z })).toBe(false);
     expect(plan.compareDue({ x: MIDDLE.x + 24, z: MIDDLE.z })).toBe(true);
+  });
+});
+
+describe('the buildings the light was worked out for — #4845', () => {
+  /** Two buildings, one of them in a square of its own well ahead of the rider. */
+  const NEAR = standingPlan(330, 300, 12);
+  const AHEAD = standingPlan(MIDDLE.x, 480, 12);
+  const OWN = mappedBuildingsOf([NEAR, AHEAD]);
+
+  /** A ride among `buildings`, all of whose plants are its own, with the light worked out for {@link OWN}. */
+  const riding = (buildings: MappedBuildings | undefined, rider = MIDDLE): StoredPlan => {
+    const plan = new StoredPlan(ABOUT);
+    plan.drawnWith(buildings);
+    settle(plan, rider, true, OWN);
+    plan.compare(MIDDLE, plantsAt(...PLANTS), []);
+    return plan;
+  };
+  const drawn = (plan: StoredPlan, rider = MIDDLE): number =>
+    plan.step(rider, STORED_SUN, true, 10).sky;
+
+  it('is drawn among the same ones, planned again as they are on every ride', () => {
+    const plan = riding(mappedBuildingsOf([NEAR, AHEAD]));
+    expect(drawn(plan)).toBe(1);
+    expect(plan.needsDevice(MIDDLE, STORED_SUN)).toBe(false);
+  });
+
+  it.each([
+    ['one gone', mappedBuildingsOf([AHEAD])],
+    ['one new', mappedBuildingsOf([NEAR, AHEAD, standingPlan(200, 200)])],
+    ['one a storey taller', mappedBuildingsOf([standingPlan(330, 300, 15), AHEAD])],
+    ['none, on a map with none', mappedBuildingsOf([])],
+    ['no map at all', undefined],
+  ])('draws the device’s light with %s, however well the plants agree', (_, buildings) => {
+    const plan = riding(buildings);
+    expect(drawn(plan)).toBe(0);
+    expect(plan.needsDevice(MIDDLE, STORED_SUN)).toBe(true);
+  });
+
+  it('turns back only while ground the building shaded is drawn', () => {
+    const plan = riding(mappedBuildingsOf([AHEAD]));
+    expect(drawn(plan)).toBe(0);
+    const on = { x: MIDDLE.x, z: MIDDLE.z + 3 * LIGHT_NEAR_METRES[1] };
+    settle(plan, on, true, OWN);
+    expect(drawn(plan, on)).toBe(1);
+  });
+
+  it('notices one ahead before any ground it shaded is drawn', () => {
+    const short = { x: MIDDLE.x, z: MIDDLE.z - 200 };
+    const plan = riding(mappedBuildingsOf([NEAR]), short);
+    // Its square is held, and past what is drawn.
+    expect(drawn(plan, short)).toBe(1);
+    settle(plan, MIDDLE, true, OWN);
+    expect(drawn(plan)).toBe(0);
+  });
+
+  it('compares every square again among other buildings, and none among the same', () => {
+    const plan = riding(OWN);
+    plan.drawnWith(OWN);
+    expect(plan.toWrite(MIDDLE)).toBeUndefined();
+    plan.drawnWith(mappedBuildingsOf([AHEAD]));
+    expect(plan.covers(MIDDLE)).toBe(false);
+    expect(settle(plan, MIDDLE)).toBe(LIGHT_WINDOW_SQUARES ** 2);
+    expect(plan.covers(MIDDLE)).toBe(false);
+    plan.drawnWith(OWN);
+    settle(plan, MIDDLE);
+    expect(plan.covers(MIDDLE)).toBe(true);
   });
 });
 

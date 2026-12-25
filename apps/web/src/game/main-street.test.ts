@@ -59,6 +59,7 @@ import {
 } from './footprint-buildings';
 import {
   buildingBeside,
+  overItsLowerPart,
   landBeside,
   mixedTownFixture,
   plinthTriangles,
@@ -415,12 +416,12 @@ describe('a main street — #1590, over the mixed town', () => {
       covered: () => true,
       coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
       landUse: [landBeside(profile, origin, 'landuse', 'commercial', 900, 1_200, -80, 80)],
-      buildings: [building],
+      buildings: overItsLowerPart(building),
       paths: [],
       streets: [],
     };
     const { plans, verdicts } = footprintPlans(corridor, landClassMask(corridor), profile, origin);
-    expect(verdicts.kept, JSON.stringify(verdicts)).toBe(1);
+    expect(verdicts.kept, JSON.stringify(verdicts)).toBe(corridor.buildings.length);
     return plans[0] as FootprintPlan;
   }
 

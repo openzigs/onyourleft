@@ -83,8 +83,10 @@ function planOf(
   name: FootprintFixtureName,
   land: LandClassMask = mask,
 ): FootprintPlan | FootprintVerdict {
+  // #4861: a part is drawn as mapped only over something.
+  const under = name === 'part' ? [fixture.named.underPart] : [];
   const { plans, verdicts } = footprintPlans(
-    { ...fixture.corridor, buildings: [fixture.named[name]] },
+    { ...fixture.corridor, buildings: [fixture.named[name], ...under] },
     land,
     fixture.profile,
     fixture.origin,

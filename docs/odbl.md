@@ -263,7 +263,9 @@ ignores the two places `light:bake` writes them to until then.
 - **What it is.** For a built-in preset route, the shade and one bounce of light over the land
   beside its road, worked out by Blender from the scene the app draws, which is drawn from the
   archive's OpenStreetMap data. No outline, name, address or OpenStreetMap identifier, though a
-  building's place can be roughly read back from its shade.
+  building's place can be roughly read back from its shade. For the buildings that shade each 64 m
+  square there is one sixteen-bit number, by which a ride notices that they are others now
+  ([#4845](https://github.com/openzigs/onyourleft/issues/4845)); it says less of them than the shade.
 - **What the ODbL asks.** ADR 0118 treats the files as a Derivative Database that is Publicly
   Conveyed: offered under ODbL 1.0, with the licence named in each index and in a `LICENCE.txt`
   beside the files (which `light:bake` already writes), the credit a ride on a preset already shows,

@@ -46,6 +46,7 @@ import {
 } from './footprint-buildings';
 import {
   buildingBeside,
+  overItsLowerPart,
   landBeside,
   planFingerprint,
   plinthTriangles,
@@ -87,7 +88,7 @@ function planOne(
     covered: () => true,
     coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
     landUse: [landBeside(profile, origin, 'landuse', 'residential', 900, 1_200, -80, 80)],
-    buildings: [building],
+    buildings: overItsLowerPart(building),
     paths: [],
     streets: [],
   };
@@ -101,7 +102,7 @@ function planOne(
     // #1794: the civic block's steeple, not the church's.
     { landmarkChurches: false, ...options },
   );
-  expect(plans).toHaveLength(1);
+  expect(plans).toHaveLength(corridor.buildings.length);
   return plans[0] as FootprintPlan;
 }
 

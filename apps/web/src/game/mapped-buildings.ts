@@ -19,6 +19,8 @@
  *   procedural structures (#1586) inside `realistic-budget.ts`
  *   §`MAPPED_BUILDING_TRIANGLES`, every one beyond {@link MAPPED_BUILDING_NEAR_METRES} at its far level, and
  *   in at most {@link MAPPED_BUILDING_DRAW_CALLS} surfaces.
+ * - Since #4861 a building mapped in parts is ranked where its foot is, and
+ *   no part is drawn without the one it stands on (`held-parts.ts`).
  * - {@link mappedChunk}: when a refill is due — only when the rider's chunk
  *   of {@link MAPPED_CHUNK_METRES} changes.
  * - Since #1585 a near plan with a house model that fits it
@@ -102,6 +104,19 @@ export interface MappedBuildings {
   readonly order: Uint32Array;
   readonly distances: Float64Array;
   /**
+   * #4861: for each plan, the plan it stands on (`FootprintPlan.on`), or -1
+   * on the ground; the plan at the foot of them all, itself on the ground; and
+   * how many plans down that is. A building mapped in parts is taken to be
+   * where its foot is, and is drawn from the foot up.
+   */
+  readonly on: Int32Array;
+  readonly foot: Uint32Array;
+  readonly storey: Uint16Array;
+  /** How tall the whole of what stands on each plan is, over the ground, metres: at a foot. */
+  readonly height: Float32Array;
+  /** Scratch, as {@link order} is: 1 where this refill draws the plan. */
+  readonly drawn: Uint8Array;
+  /**
    * #1638: the most buildings a refill draws, those past
    * {@link MAPPED_BUILDING_MAX} a city centre's at their far level only —
    * `realistic-budget.ts` §`MAPPED_BUILDING_MAX_CITY_FAR`. Absent, off: at
@@ -175,15 +190,55 @@ export function rankFrom(
   return nearest;
 }
 
+/** Those of `asked` whose holder, and its holder, are among them; and what each stands on. */
+function stacksOf(
+  asked: readonly FootprintPlan[],
+): Pick<MappedBuildings, 'plans' | 'on' | 'foot' | 'storey' | 'height'> {
+  const at = new Map<number, number>();
+  const index = (plans: readonly FootprintPlan[]): void => {
+    at.clear();
+    plans.forEach(({ own }, place) => {
+      if (own !== undefined) at.set(own, place);
+    });
+  };
+  let plans = asked;
+  index(plans);
+  // One left out can leave the next one up with nothing under it.
+  for (let before = -1; before !== plans.length; index(plans)) {
+    before = plans.length;
+    if (plans.some((plan) => plan.on !== undefined && !at.has(plan.on))) {
+      plans = plans.filter((plan) => plan.on === undefined || at.has(plan.on));
+    }
+  }
+  const on = Int32Array.from(plans, (plan) =>
+    plan.on === undefined ? -1 : (at.get(plan.on) ?? -1),
+  );
+  const foot = new Uint32Array(plans.length);
+  const storey = new Uint16Array(plans.length);
+  const height = new Float32Array(plans.length);
+  plans.forEach((plan, place) => {
+    let under = place;
+    for (; (on[under] as number) >= 0; under = on[under] as number) {
+      storey[place] = (storey[place] as number) + 1;
+    }
+    foot[place] = under;
+    height[under] = Math.max(height[under] as number, plan.eaves - plan.ground);
+  });
+  return { plans, on, foot, storey, height };
+}
+
 /**
  * Indexes a ride's plans — once, at the press. `cityFarMax` is #1638's city
  * centre's far-level cap, `realistic-budget.ts` §`MAPPED_BUILDING_MAX_CITY_FAR`
  * unless the owner's page names a candidate; `undefined` is off. A cap that is
  * not a whole number above {@link MAPPED_BUILDING_MAX} is refused: at or
  * under it there is nothing for it to add.
+ *
+ * #4861: a part whose plan to stand on is not among `asked` is left out: a
+ * caller that filters a ride's plans takes the crown with the tower.
  */
 export function mappedBuildingsOf(
-  plans: readonly FootprintPlan[],
+  asked: readonly FootprintPlan[],
   cityFarMax: number | undefined = MAPPED_BUILDING_MAX_CITY_FAR,
 ): MappedBuildings {
   if (
@@ -194,6 +249,7 @@ export function mappedBuildingsOf(
       `a city centre's far-level cap is a whole number above ${String(MAPPED_BUILDING_MAX)}, not ${String(cityFarMax)}`,
     );
   }
+  const { plans, ...stacks } = stacksOf(asked);
   const radii = new Float32Array(plans.length);
   const cells = new Map<number, number[]>();
   plans.forEach((plan, index) => {
@@ -230,6 +286,8 @@ export function mappedBuildingsOf(
     cells,
     order: new Uint32Array(plans.length),
     distances: new Float64Array(plans.length),
+    ...stacks,
+    drawn: new Uint8Array(plans.length),
     ...(cityFarMax === undefined ? {} : { cityFarMax }),
   };
 }
@@ -426,9 +484,12 @@ export const NO_RIVALS: RivalStructures = {
  */
 export const MAPPED_LANDMARKS_AHEAD = 4;
 
-/** Whether a plan is a landmark — {@link MAPPED_LANDMARKS_AHEAD}. */
+/**
+ * Whether a plan is a landmark — {@link MAPPED_LANDMARKS_AHEAD}. Not a part
+ * another holds (#4861), which cannot be drawn ahead of that one.
+ */
 function isLandmark(plan: FootprintPlan): boolean {
-  return plan.family === 'civic';
+  return plan.family === 'civic' && plan.on === undefined;
 }
 
 /**
@@ -799,22 +860,29 @@ function walkMappedBuildings(
     }
     return true;
   };
-  const { plans, order, distances } = buildings;
+  const { plans, order, distances, on, foot, storey, drawn } = buildings;
+  drawn.fill(0);
   let inReach = 0;
   for (let index = 0; index < plans.length; index += 1) {
-    const plan = plans[index] as FootprintPlan;
-    const apart = Math.hypot(plan.centroid.x - x, plan.centroid.z - z);
+    // #4861: a part is where the foot of its building is, so the whole of it ranks as one.
+    const { centroid } = plans[foot[index] as number] as FootprintPlan;
+    const apart = Math.hypot(centroid.x - x, centroid.z - z);
     if (apart > reach) continue;
     // #2429: ranked by the road ahead, where there is one.
-    distances[index] =
-      ahead === undefined ? apart : rankFrom(ahead, x, z, plan.centroid.x, plan.centroid.z);
+    distances[index] = ahead === undefined ? apart : rankFrom(ahead, x, z, centroid.x, centroid.z);
     order[inReach] = index;
     inReach += 1;
   }
-  // Ties broken by index, so the same ride draws the same town every time.
+  // Ties broken from the foot up (#4861), and then by index, so the same ride draws the same
+  // town every time.
   order
     .subarray(0, inReach)
-    .sort((a, b) => (distances[a] as number) - (distances[b] as number) || a - b);
+    .sort(
+      (a, b) =>
+        (distances[a] as number) - (distances[b] as number) ||
+        (storey[a] as number) - (storey[b] as number) ||
+        a - b,
+    );
   const landmarks = landmarksAhead(plans, order, inReach);
   // #3334: which plans may be wraps: the nearest to the rider, never the road's ranking.
   const kitted = wraps > 0 ? nearWraps(buildings, x, z, ahead, wraps, WALK_WRAPS) : NO_WRAPS;
@@ -825,6 +893,9 @@ function walkMappedBuildings(
   for (let at = 0; at < inReach && into.count < most; at += 1) {
     const index = order[at] as number;
     const plan = plans[index] as FootprintPlan;
+    // #4861: never without what holds it, which came before it.
+    const holder = on[index] as number;
+    if (holder >= 0 && drawn[holder] === 0) continue;
     const rank = distances[index] as number;
     const far = Math.hypot(plan.centroid.x - x, plan.centroid.z - z) > MAPPED_BUILDING_NEAR_METRES;
     // #1638: past MAPPED_BUILDING_MAX, a city centre's far boxes and nothing
@@ -879,6 +950,7 @@ function walkMappedBuildings(
     const modelGroup = into.modelCount > 0 ? 1 : 0;
     if (modelTriangles !== undefined) {
       into.plans[into.count] = index;
+      drawn[index] = 1;
       into.far[into.count] = 0;
       into.modelled[into.count] = 1;
       into.kitted[into.count] = 0;
@@ -908,6 +980,7 @@ function walkMappedBuildings(
       }
       into.paved[into.count] = paved ? 1 : 0;
       into.plans[into.count] = index;
+      drawn[index] = 1;
       into.far[into.count] = 0;
       into.modelled[into.count] = 0;
       into.kitted[into.count] = 1;
@@ -941,6 +1014,7 @@ function walkMappedBuildings(
       into.surfaceTriangles[slot] = (into.surfaceTriangles[slot] ?? 0) + roleTriangles(plan, role);
     }
     into.plans[into.count] = index;
+    drawn[index] = 1;
     into.far[into.count] = far ? 1 : 0;
     into.modelled[into.count] = 0;
     into.kitted[into.count] = 0;

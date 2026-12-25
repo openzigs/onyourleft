@@ -23,6 +23,12 @@
  * whose outer ring holds the centroid of a `building_part`'s outer ring. The
  * outline is left out; every part, and every other building, is kept.
  *
+ * ⚠️ **But not the outline that is the lower part itself** — #4861. Some
+ * buildings are mapped as a podium's outline and, over it, a tower's part from
+ * the podium's top up. With the outline left out, that tower stood in the air.
+ * So an outline no taller than where every part in it starts is kept. No wall
+ * of it is beside a part's, so nothing flickers.
+ *
  * ⚠️ **Bounded**: a tile is untrusted input. The work — a candidate looked at,
  * or a vertex of a ring tested — is pooled at {@link PART_OUTLINE_WORK_PER_FOOTPRINT}
  * a footprint, and once it is spent every outline not yet found is kept, which
@@ -77,6 +83,8 @@ export function withoutPartOutlines(
       []) {
       budget -= 1;
       if (outlines.has(index) || budget <= 0) continue;
+      const top = buildings[index]?.heightMetres ?? Number.POSITIVE_INFINITY;
+      if ((part.minHeightMetres ?? 0) >= top) continue;
       const [minX, maxX, minZ, maxZ] = boxes.get(index) as readonly [
         number,
         number,

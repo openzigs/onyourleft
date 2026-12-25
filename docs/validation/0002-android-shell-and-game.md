@@ -4544,6 +4544,21 @@ Central Park loop)**. The machine was busy with other work throughout, so the sp
   percentile 3.1 and 3.2 against 3.0 and 3.5. The slowest frame of a lap with stored light was 6.2 ms.
 - **Texture memory**: 1 245 184 bytes more (`stored-light.ts` §`storedLightBytes`), beside the
   device's window, which is kept.
+- **How much of a lap draws stored light, before and after
+  [#4845](https://github.com/openzigs/onyourleft/issues/4845)** compared the buildings too. Worked out
+  in Node and not drawn: the loop's own planner, frames and belts, a frame every 2 m, 4 886 a lap, with
+  a file whose light is made up and whose marks are the scene's.
+
+| The ride | Before | After | Turns after |
+|---|---|---|---|
+| With the map the light was made from | 100.0 % | 100.0 % | 1, onto it at the start |
+| With no map data | 6.7 % | 1.6 % | 4 |
+| One building of 9 742 gone, 56 m off the road | 100.0 % | 94.1 % | 2, off it and back |
+| The same building 3 m taller | 100.0 % | 94.1 % | 2 |
+| The same land with no building on it | 100.0 % | 11.1 % | 14 |
+
+  What is left with no map data is where no building shaded the ground and the plants are the same. A
+  ride begun without its map is never handed stored light by the product in any case (`GameView.tsx`).
 
 #### For the owner, on the tablet
 

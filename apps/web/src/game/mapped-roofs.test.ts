@@ -706,7 +706,8 @@ describe('mapped storeys — #1790', () => {
       levels: 2,
     };
     const { plans } = footprintPlans(
-      { ...corridor, buildings: [part] },
+      // #4861: over something, or it would be brought down to the ground.
+      { ...corridor, buildings: [part, { ...part, minHeightMetres: null, heightMetres: 3 }] },
       landClassMask(corridor),
       profile,
       origin,

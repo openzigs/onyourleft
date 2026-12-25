@@ -24,7 +24,8 @@ import { rideFrame } from '../../browser/realistic/frame';
 import { plannedTown } from '../../browser/realistic/town';
 import { mappedTown } from '../../src/game/footprint-buildings';
 import { blobCasters, type BlobCaster } from '../../src/game/ground-blob';
-import { mappedBuildingsOf } from '../../src/game/mapped-buildings';
+import { standingMark } from '../../src/game/light-witness';
+import { mappedBuildingsOf, type MappedBuildings } from '../../src/game/mapped-buildings';
 import { parsePresetFile } from '../../src/game/presets/preset-file';
 import { presetCards } from '../../src/game/presets/presets';
 import { REALISTIC_LADDER, type QualitySettings } from '../../src/game/quality';
@@ -77,6 +78,13 @@ export interface ScenePrism {
   readonly top: number;
 }
 
+/** A house a frame places, as a ride tells it from another: `light-witness.ts` §`standingMark`. */
+export interface SceneHouse {
+  readonly x: number;
+  readonly z: number;
+  readonly mark: number;
+}
+
 /** A route's scene. */
 export interface LightScene {
   readonly route: string;
@@ -87,6 +95,9 @@ export interface LightScene {
   readonly crowns: readonly SceneCrown[];
   readonly boxes: readonly SceneBox[];
   readonly prisms: readonly ScenePrism[];
+  readonly houses: readonly SceneHouse[];
+  /** The mapped buildings {@link prisms} are the shapes of, as a ride plans them. */
+  readonly buildings: MappedBuildings;
   /** The land beside the road, as the app stands things on it. */
   readonly land: Land;
 }
@@ -311,6 +322,7 @@ export async function lightScene(
   const rung = REALISTIC_LADDER[0] as QualitySettings;
   const crowns = new Gathered<SceneCrown>();
   const boxes = new Gathered<SceneBox>();
+  const stood = new Gathered<SceneHouse>();
   const plants = blobCasters(SCATTER_MAX_ITEMS);
   const structures = blobCasters(SCATTER_MAX_ITEMS);
   let sun: SunStyle | undefined;
@@ -333,6 +345,11 @@ export async function lightScene(
       drawing.vegetation.castShade(frame.scatter, frame.camera, plants);
       for (const caster of plants.casters.slice(0, plants.count)) {
         if (near(caster, frame.camera)) crowns.add(crownOf(caster));
+      }
+      for (const item of frame.scatter) {
+        const mark = standingMark(item);
+        if (mark !== undefined && near(item, frame.camera))
+          stood.add({ x: item.x, z: item.z, mark });
       }
       // A plot drawn as a house model casts its model's own box, below.
       const houses = drawing.villageHouses.stats.houses > 0;
@@ -361,6 +378,8 @@ export async function lightScene(
     archiveIdentity,
     crowns: crowns.all(),
     boxes: boxes.all(),
+    houses: stood.all(),
+    buildings: town.buildings,
     prisms: plans.map((plan) => ({
       outline: Array.from(plan.footprint),
       foot: plan.base,
