@@ -508,7 +508,8 @@ export function createRoom(settings: RoomSettings, admit: Admit, mayTakeSeat?: M
     // the session that said it may already take the room to hold. The welcome
     // below says what the seat holds, so it is taken now: one assignment, on
     // a path that costs a ticket. The window and its count are left as they
-    // are, so the new connection gets no more changes than the old one had.
+    // are, so the new connection gets no more changes than the old one had,
+    // and its start too (#4785), so it waits no longer than the old one would.
     if (seat.strengthWaiting !== undefined) {
       seat.draftStrengthPercent = seat.strengthWaiting;
       seat.strengthWaiting = undefined;
