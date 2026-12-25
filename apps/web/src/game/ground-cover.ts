@@ -2,10 +2,10 @@
 
 /**
  * The small things on the ground beside the road — #4642, and #631's
- * measurement settled: rough grass, low weeds, wild flowers, fallen leaves
- * and small stones close to the rider, fading out with distance, and a
- * fringe of short grass leaning over the road's own edge, in the realistic world. The
- * ground there was a photograph of grass and nothing stood on it.
+ * measurement settled: grass with height, low weeds, wild flowers, fallen
+ * leaves and small stones close to the rider, thinning out with distance, and
+ * a fringe of short grass leaning over the road's own edge, in the realistic
+ * world. The ground there was a photograph of grass and nothing stood on it.
  *
  * ⚠️ **Decided here (#631): ground cover is a placer of its own**, neither a
  * kind `scatter.ts` places nor a property of the ground's surface. So
@@ -20,12 +20,17 @@
  * heliophila and periwinkle seen from the side, ambientCG's fallen maple
  * leaves and a Poly Haven rock set's stones seen from above, made by
  * `tools/realistic/blender/process_ground_cover.py` and recorded in
- * `ASSETS.toml`. A tile is a PATCH, many small plants side by side at the
- * size they were scanned at ({@link COVER_TILE_METRES}), so a daisy's head is
- * the two or three centimetres it is and a frame's {@link GROUND_COVER_MAX}
- * cards run together into rough grass. A standing card stands; a card of
- * leaves or of stones lies on the ground. They are **one instanced draw
- * call** (`three-renderer.ts` §`GroundCoverBelt`).
+ * `ASSETS.toml`. A tile is a PATCH, many small plants side by side near the
+ * size they were scanned at ({@link COVER_TILE_METRES}). The grass is a
+ * SWARD: a tile two cells of the atlas wide, three metres of grass
+ * photographed a little from above, as the rider sees it, so a card's foot is
+ * as ragged as its top. A standing card stands; a card of leaves or of stones
+ * lies on the ground. They are **one instanced draw call**
+ * (`three-renderer.ts` §`GroundCoverBelt`).
+ *
+ * ⚠️ **Drawn BEFORE the ground** (`three-renderer.ts`
+ * §`GROUND_COVER_RENDER_ORDER`), which is what pays for it: the ground's is
+ * the dearest program in the frame, and is not run where grass stands.
  *
  * ⚠️ **Why 460 cards and not more.** `realistic-budget.ts`
  * §`REALISTIC_FRAME_TRIANGLES` (300 000) had 936 triangles left with every
@@ -51,15 +56,20 @@
  *
  * ## How thick, and how tall
  *
- * Not evenly. The first {@link COVER_MOWN_METRES} beside the road are MOWN
- * ({@link CoverForm}): the ground's own photograph is the mown grass, and no
- * tuft stands in it, only grit, a low weed and the fringe at the road's edge.
- * So is a lawn ({@link COVER_LAWNS}). Past them the grass is a meadow's, in
- * patches ({@link coverPatch}): thick in one place and thin in the next, tall
- * and gone to seed where it is thickest. And half of the candidates within
- * {@link COVER_BOUNDARY_PULL_METRES} of a fence, a hedge, a wall or a post are
- * MOVED to its foot and grow rough there, which is where a mower does not
- * reach ({@link CoverGround.boundary}).
+ * Not evenly. The strip beside the road is short, and past
+ * {@link COVER_SWARD_EDGE_METRES} the grass rises to the height of the open
+ * verge: a sward of half a metre at its tallest, in patches
+ * ({@link coverPatch}), thick in one place and thin in the next, gone to seed
+ * where it is thickest, and shorter and sparser again out to twelve metres or
+ * so past a roadside fence ({@link swardCandidate}). A lawn
+ * ({@link COVER_LAWNS}) is short and mown and has none: the ground's own
+ * photograph is the mown grass. Along the foot of every hedge and wall stands
+ * a line of rough grass ({@link footCandidate}), on a lawn too, and some of
+ * the small things near a fence or a post are MOVED to its foot, which is
+ * where a mower does not reach ({@link CoverGround.boundary}).
+ *
+ * Wild flowers stand in a few patches of the open verge ({@link coverBloom}),
+ * one kind to a stretch, and never on a lawn.
  *
  * ## The road's edge
  *
@@ -78,7 +88,8 @@
  * ({@link coverScale}), measured along the road from the rider. So the detail
  * thins out a piece at a time with no ring where it ends, and a piece joins
  * the frame's list only while it is still nothing ({@link coverListed}).
- * Behind the rider a metre counts as {@link COVER_BEHIND_STRETCH}.
+ * Behind the rider the first {@link COVER_BEHIND_FREE_METRES} count as
+ * nothing, and a metre past them as {@link COVER_BEHIND_STRETCH}.
  *
  * ## How it stays on the ground
  *
@@ -94,7 +105,7 @@
  * ## By season
  *
  * {@link coverShown}: flowers until autumn, fallen leaves only in it, more dry
- * grass as the year goes on, and little of anything under snow.
+ * grass as the year goes on, and out of snow only a few bent stalks.
  *
  * Pure: no three, no DOM, no clock.
  */
@@ -103,7 +114,7 @@ import type { RouteProfile } from '@onyourleft/domain';
 
 import type { LandClass, LandClassMask } from './land-class';
 import type { TerrainMesh } from './landform';
-import { TERRAIN_COLUMN_OFFSETS } from './landform';
+import { RELIEF_CLEAR_METRES, TERRAIN_COLUMN_OFFSETS } from './landform';
 import type { LinearColour } from './realistic-light';
 import type { Nature } from './season';
 import { sceneryAnchor } from './scenery-anchor';
@@ -148,16 +159,14 @@ export const COVER_FORMS = ['mown', 'meadow', 'rough'] as const;
 export type CoverForm = (typeof COVER_FORMS)[number];
 
 /**
- * The atlas's tiles, in the order they lie in it, {@link COVER_ATLAS_COLUMNS}
- * to a row from the bottom. `process_ground_cover.py` §`LAYOUT` says which
- * scanned plants stand in each.
+ * The atlas's tiles, in the order they lie in it from the bottom, the first
+ * {@link COVER_WIDE_TILES} of them two cells wide ({@link coverCellOf}).
+ * `process_ground_cover.py` §`LAYOUT` says which scanned plants stand in each.
  */
 export const COVER_TILES = [
-  'tuft',
-  'tuft-rough',
-  'tuft-seeding',
-  'tuft-dry',
-  'tuft-dry-seeding',
+  'sward',
+  'sward-seeding',
+  'sward-dry',
   'fringe',
   'weeds',
   'clover',
@@ -165,7 +174,7 @@ export const COVER_TILES = [
   'flowers-yellow',
   'flowers-violet',
   'leaves',
-  'leaves-few',
+  'stalks',
   'stones',
   'grit',
 ] as const;
@@ -174,12 +183,7 @@ export const COVER_TILES = [
 export type CoverTile = (typeof COVER_TILES)[number];
 
 /** The tiles that lie on the ground; every other stands. */
-export const LYING_TILES: ReadonlySet<CoverTile> = new Set([
-  'leaves',
-  'leaves-few',
-  'stones',
-  'grit',
-]);
+export const LYING_TILES: ReadonlySet<CoverTile> = new Set(['leaves', 'stones', 'grit']);
 
 /**
  * The tiles of GRASS, which the atlas holds grey about
@@ -187,16 +191,15 @@ export const LYING_TILES: ReadonlySet<CoverTile> = new Set([
  * every other tile is its photograph's own colour.
  */
 export const GRASS_TILES: ReadonlySet<CoverTile> = new Set([
-  'tuft',
-  'tuft-rough',
-  'tuft-seeding',
-  'tuft-dry',
-  'tuft-dry-seeding',
+  'sward',
+  'sward-seeding',
+  'sward-dry',
   'fringe',
+  'stalks',
 ]);
 
 /** The grass tiles that are dry whatever the season: their blades are the scan's dry colouring. */
-const DRY_TILES: ReadonlySet<CoverTile> = new Set(['tuft-dry', 'tuft-dry-seeding']);
+const DRY_TILES: ReadonlySet<CoverTile> = new Set(['sward-dry', 'stalks']);
 
 /**
  * What a grass tile's texels average, in linear light: **0.5**, which
@@ -207,69 +210,88 @@ const DRY_TILES: ReadonlySet<CoverTile> = new Set(['tuft-dry', 'tuft-dry-seeding
 export const COVER_GRASS_MEAN = 0.5;
 
 /**
- * How much lighter than the route's ground colour a STANDING tuft's own
- * colour is: **1.35**, part 1's figure. The ground is that colour times a photograph
- * and its tone (`realistic-look.ts` §`grassTone`), which between them leave
- * it lighter than the colour alone; a tuft of the colour alone is a dark
- * stain on it.
+ * How much lighter than the route's ground colour a sward's own colour is:
+ * **1.05**. The ground is that colour times a photograph and its tone
+ * (`realistic-look.ts` §`grassTone`). It was 1.35 while the grass was single
+ * tufts, which on that ground had to be lighter to be seen at all; a verge
+ * full of it at 1.35 is a pale one.
  */
-export const COVER_GRASS_LIFT = 1.35;
+export const COVER_GRASS_LIFT = 1.05;
+
+/** {@link COVER_GRASS_LIFT} for the fringe at the road's edge, thin and against bare soil: **1.35**. */
+export const COVER_FRINGE_LIFT = 1.35;
 
 /**
  * How large each tile is on the ground, in metres: a standing tile's width
- * and height, a lying one's two sides. **The size the plants in it were
+ * and height, a lying one's two sides. **Near the size the plants in it were
  * scanned at**: `sources.ts` hands these to `process_ground_cover.py` as the
  * camera's frame, so a card drawn at its tile's size shows a dandelion's head
- * three centimetres across.
+ * three or four centimetres across. Only a sward's height is stretched from
+ * there, up to twice, as grass grows.
  *
- * ⚠️ **The tiles one piece may wear are one size** ({@link coverTilesOf},
- * held by `ground-cover.test.ts`), so the ground a piece is kept clear of is
- * the ground its card covers whatever the season makes of it.
+ * ⚠️ **No tile a piece may wear is wider than the first of its list**
+ * ({@link coverTilesOf}, held by `ground-cover.test.ts`), so the ground a
+ * piece is kept clear of is at least the ground its card covers whatever the
+ * season makes of it.
  */
 export const COVER_TILE_METRES: Readonly<Record<CoverTile, readonly [number, number]>> = {
-  tuft: [0.7, 0.26],
-  'tuft-rough': [0.8, 0.4],
-  'tuft-seeding': [0.8, 0.4],
-  'tuft-dry': [0.7, 0.26],
-  'tuft-dry-seeding': [0.8, 0.4],
+  sward: [3.2, 0.36],
+  'sward-seeding': [3.2, 0.36],
+  'sward-dry': [3.2, 0.36],
   fringe: [0.9, 0.18],
   weeds: [0.6, 0.2],
   clover: [0.6, 0.2],
-  'flowers-white': [0.7, 0.3],
-  'flowers-yellow': [0.7, 0.3],
-  'flowers-violet': [0.7, 0.3],
+  'flowers-white': [1.2, 0.36],
+  'flowers-yellow': [1.2, 0.36],
+  'flowers-violet': [1.2, 0.36],
   leaves: [0.7, 0.7],
-  'leaves-few': [0.7, 0.7],
+  stalks: [0.8, 0.36],
   stones: [0.5, 0.5],
   grit: [0.5, 0.5],
 };
 
 /**
  * The tiles a piece of `family`, its grass kept as `form`, may be drawn with:
- * which of them, the season says ({@link coverShown}). Every tile is in
- * exactly one of these lists, and mown grass has none: it is the ground's.
+ * which of them, the season says ({@link coverShown}). Dry grass and the
+ * stalks that stand through snow are both forms' of grass; every other tile
+ * is in exactly one of these lists, and mown grass has none: it is the
+ * ground's.
  */
 export function coverTilesOf(family: CoverFamily, form: CoverForm): readonly CoverTile[] {
   if (family === 'fringe') return ['fringe'];
   if (family === 'weed') return ['weeds', 'clover'];
   if (family === 'flower') return ['flowers-white', 'flowers-yellow', 'flowers-violet'];
-  if (family === 'leaf') return ['leaves', 'leaves-few'];
+  if (family === 'leaf') return ['leaves'];
   if (family === 'stone') return ['stones', 'grit'];
   if (form === 'mown') return [];
   return form === 'meadow'
-    ? ['tuft', 'tuft-dry']
-    : ['tuft-rough', 'tuft-seeding', 'tuft-dry-seeding'];
+    ? ['sward', 'sward-dry', 'stalks']
+    : ['sward-seeding', 'sward-dry', 'stalks'];
 }
 
 /**
- * How a land class's candidates divide between the families — grass, weed,
- * flower, leaf, stone, in {@link COVER_FAMILIES}' order — and how many of
- * them it keeps at all: this project's own numbers, for the owner's pictures
- * to settle.
+ * How many of {@link COVER_TILES}, the first of them, are two cells of the
+ * atlas wide: the **3** swards.
+ */
+export const COVER_WIDE_TILES = 3;
+
+/** The atlas's cell the tile at `tile` of {@link COVER_TILES} begins at, counted along its rows from the bottom. */
+export function coverCellOf(tile: number): number {
+  return tile + Math.min(tile, COVER_WIDE_TILES);
+}
+
+/**
+ * How a land class's SMALL candidates divide between the families — grass at
+ * the foot of a fence or a post, weed, flower, leaf, stone, in
+ * {@link COVER_FAMILIES}' order — and how many of its candidates of every
+ * sort it keeps at all: this project's own numbers, for the owner's pictures
+ * to settle. No share is the flowers': they come with the sward they stand in
+ * ({@link swardCandidate}), and there is none on a lawn.
  *
- * - Open country (farmland, unmapped and unclassed ground): mostly grass.
- * - A wood: less grass, and most of the leaves.
- * - A park: a lawn ({@link COVER_LAWNS}), and daisies.
+ * - Open country (farmland, unmapped and unclassed ground): a sward, and some
+ *   of everything.
+ * - A wood: a sward too, and most of the leaves.
+ * - A park: a lawn ({@link COVER_LAWNS}).
  * - Built-up land: **0.4** of the pieces, the maintainer's "fewer pieces in a
  *   street of houses than in open country", and a lawn.
  * - Bare ground: stones only, and none on ice, sand or paving
@@ -279,12 +301,12 @@ export function coverTilesOf(family: CoverFamily, form: CoverForm): readonly Cov
 export const COVER_MIX: Readonly<
   Record<LandClass, { readonly keep: number; readonly shares: readonly number[] }>
 > = {
-  unknown: { keep: 1, shares: [0.62, 0.1, 0.12, 0.1, 0.06] },
-  other: { keep: 1, shares: [0.62, 0.1, 0.12, 0.1, 0.06] },
-  farmland: { keep: 1, shares: [0.64, 0.1, 0.13, 0.07, 0.06] },
-  wood: { keep: 1, shares: [0.4, 0.1, 0.05, 0.37, 0.08] },
-  park: { keep: 0.8, shares: [0.5, 0.1, 0.18, 0.17, 0.05] },
-  'built-up': { keep: 0.4, shares: [0.52, 0.1, 0.08, 0.22, 0.08] },
+  unknown: { keep: 1, shares: [0.3, 0.25, 0, 0.3, 0.15] },
+  other: { keep: 1, shares: [0.3, 0.25, 0, 0.3, 0.15] },
+  farmland: { keep: 1, shares: [0.35, 0.3, 0, 0.2, 0.15] },
+  wood: { keep: 1, shares: [0.1, 0.15, 0, 0.65, 0.1] },
+  park: { keep: 0.8, shares: [0.5, 0.28, 0, 0.17, 0.05] },
+  'built-up': { keep: 0.4, shares: [0.52, 0.18, 0, 0.22, 0.08] },
   bare: { keep: 0.5, shares: [0, 0, 0, 0, 1] },
   water: { keep: 0, shares: [1, 0, 0, 0, 0] },
 };
@@ -309,19 +331,112 @@ const ROAD_EDGE_METRES = ROAD_WIDTH_METRES / 2;
 export const COVER_CHUNK_METRES = 4;
 
 /**
- * How many candidates a chunk has, both sides together: **84**, the first
- * {@link COVER_CHUNK_FRINGE} of them its fringe — as many as open country can
- * list, thinned to patches ({@link coverPatch}), without one being left out
- * (`ground-cover.test.ts` holds what it lists of the 460).
+ * How many candidates a chunk has, both sides together: **88** — its fringe
+ * ({@link COVER_CHUNK_FRINGE}), the feet of its hedges
+ * ({@link COVER_CHUNK_FEET}), its sward ({@link COVER_CHUNK_SWARD}) and
+ * twenty small things. As many as open country can list, thinned to patches
+ * ({@link coverPatch}), without one being left out (`ground-cover.test.ts`
+ * holds what it lists of the 460).
  */
-export const COVER_CHUNK_CANDIDATES = 84;
+export const COVER_CHUNK_CANDIDATES = 88;
 
 /** How many of a chunk's candidates are the fringe at the road's edge: **8**, one a metre a side. */
 export const COVER_CHUNK_FRINGE = 8;
 
 /**
- * How far from the road's edge a piece's middle stands, in metres: from
- * **0.35** to **8** ({@link coverOffset}).
+ * Where a chunk looks for a hedge or a wall to stand grass at the foot of, a
+ * side, in metres from the centreline: three looks at the verge's own row
+ * (`settlements.ts` §`FIELD_EDGE_LATERAL_METRES`), which runs along the road,
+ * and one every two metres or so past it, for the rows between two
+ * fields, which run away from it. @see footCandidate
+ */
+export const COVER_FOOT_LOOKS: readonly number[] = [5.6, 5.6, 5.6, 7.5, 10, 13.3, 15, 16.7];
+
+/** How far from a look a hedge or a wall is found, in metres: **2.4**. @see COVER_FOOT_LOOKS */
+export const COVER_FOOT_LOOK_REACH_METRES = 2.4;
+
+/**
+ * How thick a thing must be for grass to be stood ALONG its foot, from its
+ * middle line to its face in metres: **0.2**. A hedge and a wall are; under a
+ * fence's rails the sward runs through.
+ */
+export const COVER_FOOT_THICK_METRES = 0.2;
+
+/** How many of a chunk's candidates stand along the foot of a hedge or a wall, both sides together. */
+export const COVER_CHUNK_FEET = 2 * COVER_FOOT_LOOKS.length;
+
+/** How many of a chunk's candidates are its SWARD, both sides together: **44**. @see swardCandidate */
+export const COVER_CHUNK_SWARD = 44;
+
+/**
+ * How far from the road's edge a sward's middle stands, in metres: from
+ * **1.6** to **16**, which is ten to thirteen metres past a roadside fence;
+ * and how strongly they gather at the near side: the power **1.7**, so half
+ * of them are inside six metres.
+ */
+export const COVER_SWARD_BAND_METRES: readonly [number, number] = [1.6, 16];
+export const COVER_SWARD_GATHER = 1.7;
+
+/**
+ * How near the road's edge a sward's own end comes, in metres: **0.7**. One
+ * whose middle is nearer than half its width is made narrower, and shorter
+ * with it, so the grass rises from the mown edge and does not begin as a step.
+ */
+export const COVER_SWARD_EDGE_METRES = 0.7;
+
+/**
+ * Where the drawn ground bends across a sward's band, in metres from the
+ * centreline: the columns of the ground from {@link RELIEF_CLEAR_METRES} out,
+ * where the level strip beside the road ends and a hillside begins.
+ *
+ * ⚠️ **No sward's card stands across one.** A card's foot is one straight
+ * line, by the slope under its middle ({@link standCover}); three metres wide
+ * and across the fold, an end of it hung up to 0.3 m over a slope that falls.
+ * @see besideFold
+ */
+export const COVER_GROUND_FOLDS: readonly number[] = TERRAIN_COLUMN_OFFSETS.filter(
+  (offset) =>
+    offset >= RELIEF_CLEAR_METRES && offset < ROAD_EDGE_METRES + COVER_SWARD_BAND_METRES[1],
+);
+
+/** {@link COVER_FACING_SPREAD} for a sward, in radians: **0.55**. A wide card turned further is seen along its length. */
+export const COVER_SWARD_SPREAD = 0.55;
+
+/**
+ * How much of a wood's sward stands: **0.6**. Grass is thin under trees, and
+ * the rest of its candidates are small things, most of them leaves.
+ */
+export const COVER_WOOD_SWARD = 0.6;
+
+/** The least of a thin patch's sward that is kept: **0.45**. */
+export const COVER_SWARD_KEEP = 0.45;
+
+/** How much the patch's thickness adds to a sward's height: nought to **0.9** of its tile's. */
+export const COVER_SWARD_RISE = 0.9;
+
+/** How much shorter the sward is at the far side of its band: **0.3**, grazed ground beyond the fence. */
+export const COVER_SWARD_FAR_SHORTER = 0.3;
+
+/**
+ * The wild flowers: they stand in a few patches of the open verge, where
+ * {@link coverBloom} is over **0.8** and no further than **7** metres from
+ * the road's edge; the sward they stand in is no taller than **0.36** m and
+ * their own card is **0.46** m, **0.12** m behind it, so what the rider sees
+ * of them is their heads over the grass.
+ */
+export const COVER_BLOOM_FROM = 0.8;
+export const COVER_BLOOM_BAND_METRES = 7;
+export const COVER_BLOOM_SWARD_METRES = 0.36;
+export const COVER_BLOOM_HEIGHT_METRES = 0.46;
+export const COVER_BLOOM_BEHIND_METRES = 0.12;
+
+/** How long a stretch of one side of the road one kind of wild flower keeps to, in metres: **28**. */
+export const COVER_BLOOM_STRETCH_METRES = 28;
+
+/**
+ * How far from the road's edge the middle of a SMALL piece stands, in metres:
+ * from **0.35** to **8** ({@link coverOffset}); a sward's is
+ * {@link COVER_SWARD_BAND_METRES}.
  */
 export const COVER_BAND_METRES: readonly [number, number] = [0.35, 8];
 
@@ -378,11 +493,26 @@ export const COVER_REACH_METRES: readonly [number, number] = [8, 30];
 export const COVER_FADE_FROM = 0.55;
 
 /**
- * How many metres ahead a metre behind the rider counts as: **4**, so the
- * detail behind reaches no further than the camera, which follows the rider,
- * sees of it (7.5 m at the most).
+ * How many metres ahead a metre behind the rider counts as, past
+ * {@link COVER_BEHIND_FREE_METRES}: **12**, so nearly none of the frame's
+ * cards are spent behind the camera.
  */
-export const COVER_BEHIND_STRETCH = 4;
+export const COVER_BEHIND_STRETCH = 12;
+
+/**
+ * How far behind the rider the ground is still drawn as if beside them, in
+ * metres: **2**. The camera is 4.5 m back (`camera.ts`
+ * §`CAMERA_BEHIND_METRES`) and sees the verge from about a metre behind the
+ * rider on: counted from the rider themselves, every piece was already going
+ * at the bottom corners of the picture, which is the ground nearest the eye.
+ */
+export const COVER_BEHIND_FREE_METRES = 2;
+
+/**
+ * {@link COVER_REACH_METRES} for a SWARD and what stands in it, in metres:
+ * from **10** to **30**. The shortest is longer than a stone's: grass with height is seen further.
+ */
+export const COVER_SWARD_REACH_METRES: readonly [number, number] = [10, 30];
 
 /**
  * How far either way a standing card is turned from square to the road, in
@@ -481,17 +611,18 @@ export const COVER_PATCH_METRES: readonly [number, number] = [5, 3];
 /**
  * The patch values between which the grass goes from none to all of it, and
  * above which it is rough: **0.22** to **0.62**, and **0.5**. A fifth of the
- * ground carries none, so the rest can be thick.
+ * ground carries less than half of it ({@link COVER_SWARD_KEEP}), so the rest can
+ * be thick.
  */
 export const COVER_PATCH_THIN: readonly [number, number] = [0.22, 0.62];
 export const COVER_PATCH_ROUGH = 0.5;
 
 /**
  * The share of the worn verge's candidates that are the road's grit:
- * **0.4**, whatever the land's own share of stones. The rest are nothing: the
+ * **0.6**, whatever the land's own share of stones. The rest are nothing: the
  * verge is earth and gravel, which the ground's own picture draws.
  */
-export const COVER_VERGE_GRIT_SHARE = 0.4;
+export const COVER_VERGE_GRIT_SHARE = 0.6;
 
 /** The least of the mown strip's grass a thin patch keeps: **0.45**, so the road's edge is never bare. */
 export const COVER_MOWN_KEEP = 0.45;
@@ -546,6 +677,8 @@ export interface CoverPiece {
   readonly reach: number;
   /** A number in [0, 1) of its own, for the season's share and its tint. */
   readonly roll: number;
+  /** For a flower, which kind its stretch of road grows, in [0, 1). @see COVER_BLOOM_STRETCH_METRES */
+  readonly bloom?: number;
 }
 
 /** A length of road's pieces. */
@@ -684,8 +817,10 @@ function patchKeep(patch: number): number {
  * its most. So every piece is drawn inside eight metres and one in four past
  * nineteen, and the detail thins with distance without an edge.
  */
-export function coverReach(u: number): number {
-  const [least, most] = COVER_REACH_METRES;
+export function coverReach(
+  u: number,
+  [least, most]: readonly [number, number] = COVER_REACH_METRES,
+): number {
   return least + (most - least) * u * u;
 }
 
@@ -697,7 +832,7 @@ export function coverReach(u: number): number {
  * @test-facing a step of {@link coverScale}, the shader's arithmetic written again; the product runs the GLSL
  */
 export function coverDistance(ahead: number): number {
-  return ahead >= 0 ? ahead : -ahead * COVER_BEHIND_STRETCH;
+  return Math.max(0, ahead, (-ahead - COVER_BEHIND_FREE_METRES) * COVER_BEHIND_STRETCH);
 }
 
 /**
@@ -725,7 +860,7 @@ function glsl(value: number): string {
  * the larger exactly where `ahead` is under 0.
  */
 export const COVER_SCALE_GLSL = `float oylCoverScale( float ahead, float reach ) {
-	float along = max( ahead, -ahead * ${glsl(COVER_BEHIND_STRETCH)} );
+	float along = max( 0.0, max( ahead, ( -ahead - ${glsl(COVER_BEHIND_FREE_METRES)} ) * ${glsl(COVER_BEHIND_STRETCH)} ) );
 	return 1.0 - smoothstep( reach * ${glsl(COVER_FADE_FROM)}, reach, along );
 }`;
 
@@ -887,7 +1022,9 @@ export function coverFarAlpha(alpha: number, level: number): number {
 /**
  * Where up a standing card its foot begins to show, the share of its height
  * over which the darkest of its picture comes in, and how light a texel
- * (linear) is all there from the first: **0.05**, **0.6** and a third.
+ * (linear) is all there from the first: **0.02**, **0.2** and a third. (It
+ * was 0.05 and 0.6 before a sward was photographed from above: its foot is
+ * ragged in the picture already, and what 0.6 took was the grass.)
  *
  * ⚠️ **A tuft must grow out of the ground, not end at it** (the owner's
  * tablet, 2026-12-24: "some tufts end in a hard straight line at the
@@ -898,7 +1035,7 @@ export function coverFarAlpha(alpha: number, level: number): number {
  * it, where the ground shows through instead. The line the ground cuts is
  * then as ragged as the blades are.
  */
-export const COVER_FOOT: readonly [number, number] = [0.05, 0.6];
+export const COVER_FOOT: readonly [number, number] = [0.02, 0.2];
 export const COVER_FOOT_LIGHT = 3;
 
 /**
@@ -959,6 +1096,18 @@ float oylCoverLean( float packed ) {
 }`;
 
 /**
+ * Where a tile lies in the atlas, in GLSL: `float oylCoverCell( float tile )`,
+ * {@link coverCellOf}, and `float oylCoverCells( float tile )`, how many cells
+ * wide it is: two for the first {@link COVER_WIDE_TILES} and one for the rest.
+ */
+export const COVER_CELL_GLSL = `float oylCoverCell( float tile ) {
+	return tile + min( tile, ${glsl(COVER_WIDE_TILES)} );
+}
+float oylCoverCells( float tile ) {
+	return 2.0 - min( 1.0, floor( tile / ${glsl(COVER_WIDE_TILES)} ) );
+}`;
+
+/**
  * Whether a piece of reach `reach` in chunk `chunk` is in a frame's list
  * while the rider is anywhere in chunk `riderChunk`.
  *
@@ -982,14 +1131,17 @@ export function coverLeast(chunk: number, riderChunk: number): number {
   const gap = chunk - riderChunk;
   return gap >= 0
     ? Math.max(0, gap - 1) * COVER_CHUNK_METRES
-    : Math.max(0, -gap - 1) * COVER_CHUNK_METRES * COVER_BEHIND_STRETCH;
+    : Math.max(0, (-gap - 1) * COVER_CHUNK_METRES - COVER_BEHIND_FREE_METRES) *
+        COVER_BEHIND_STRETCH;
 }
 
 /** The chunks a rider in `riderChunk` can have a piece of, first and last. */
 export function coverChunksAbout(riderChunk: number): readonly [number, number] {
-  const most = COVER_REACH_METRES[1];
+  const most = COVER_SWARD_REACH_METRES[1];
   const ahead = Math.ceil(most / COVER_CHUNK_METRES);
-  const behind = Math.ceil(most / COVER_BEHIND_STRETCH / COVER_CHUNK_METRES);
+  const behind = Math.ceil(
+    (COVER_BEHIND_FREE_METRES + most / COVER_BEHIND_STRETCH) / COVER_CHUNK_METRES,
+  );
   return [riderChunk - behind, riderChunk + ahead];
 }
 
@@ -1108,6 +1260,222 @@ function fringeCandidate(
   return fringeAt(frame, along, edgeX, edgeZ, frame.normalX * side, frame.normalZ * side, base);
 }
 
+/**
+ * One of a length's cards of rough grass standing ALONG the foot of a hedge
+ * or a wall ({@link COVER_FOOT_LOOKS}), against the face the rider comes
+ * towards: the road's side of a roadside row, and the near side of one that
+ * runs away from the road. Cards side by side along a face are a ragged line
+ * of grass where a hedge's own foot is a straight one.
+ */
+function footCandidate(
+  ground: Pick<CoverGround, 'profile' | 'origin' | 'land' | 'boundary'>,
+  at: number,
+  start: number,
+  base: number,
+): CoverPiece | undefined {
+  const { profile, origin, land, boundary } = ground;
+  if (boundary === undefined) return undefined;
+  // A third of the length each, in turn, so a row's own three leave no gap.
+  const along =
+    start + ((((at >> 1) % 3) + uniformFrom(base, STREAM.along)) / 3) * COVER_CHUNK_METRES;
+  if (!profile.loop && (along < 0 || along > profile.totalDistance)) return undefined;
+  const frame = drawnRoadFrame(profile, origin, along);
+  if (frame === undefined) return undefined;
+  const side = at % 2 === 0 ? -1 : 1;
+  const look = side * (COVER_FOOT_LOOKS[at >> 1] as number);
+  const foot = boundary(
+    frame.x + frame.normalX * look,
+    frame.z + frame.normalZ * look,
+    COVER_FOOT_LOOK_REACH_METRES,
+  );
+  if (foot === undefined || foot.half < COVER_FOOT_THICK_METRES) return undefined;
+  // The face towards the rider as they come: a point of the road ten metres back.
+  const fromX = frame.x - frame.normalZ * 10 - foot.x;
+  const fromZ = frame.z + frame.normalX * 10 - foot.z;
+  const face = fromX * foot.acrossX + fromZ * foot.acrossZ < 0 ? -1 : 1;
+  const [least, most] = COVER_BOUNDARY_FOOT_METRES;
+  const off = face * (foot.half + least + (most - least) * 0.5 * uniformFrom(base, STREAM.foot));
+  const x = foot.x + foot.acrossX * off;
+  const z = foot.z + foot.acrossZ * off;
+  const here = land.classAt(x, z);
+  if (here === 'bare' || COVER_MIX[here].keep === 0 || insideThing(ground, x, z)) return undefined;
+  const dx = x - frame.x;
+  const dz = z - frame.z;
+  const [wide, tall] = COVER_TILE_METRES['sward-seeding'];
+  const width = wide * (0.6 + 0.15 * uniformFrom(base, STREAM.size));
+  const lateral = dx * frame.normalX + dz * frame.normalZ;
+  // How far it reaches across the road's own line: nothing along the verge's
+  // row, and half its width where the row runs away from the road.
+  const across = Math.abs(foot.acrossX * frame.normalZ - foot.acrossZ * frame.normalX);
+  if (besideFold(Math.abs(lateral), (width / 2) * across) !== Math.abs(lateral)) return undefined;
+  return {
+    along: along + dx * frame.normalZ - dz * frame.normalX,
+    lateral,
+    x,
+    z,
+    tangentX: frame.normalZ,
+    tangentZ: -frame.normalX,
+    family: 'grass',
+    form: 'rough',
+    // Along the face, its top leaning away from it.
+    yaw:
+      Math.atan2(-foot.acrossX * face, foot.acrossZ * face) +
+      (uniformFrom(base, STREAM.yaw) * 2 - 1) * COVER_FOOT_SPREAD,
+    width,
+    height: tall * (COVER_LAWNS.has(here) ? 0.7 : 1.1) * spanOf(uniformFrom(base, STREAM.lean)),
+    depth: 0,
+    lean: COVER_LEAN * uniformFrom(base, STREAM.lean),
+    reach: coverReach(uniformFrom(base, STREAM.reach), COVER_SWARD_REACH_METRES),
+    roll: uniformFrom(base, STREAM.roll),
+  };
+}
+
+/**
+ * Whether `(x, z)` is inside a fence, a hedge, a wall or a post, or nearer its
+ * face than a piece stands: any of them, or those `thick` metres from their
+ * middle to their face and more.
+ */
+function insideThing(
+  ground: Pick<CoverGround, 'boundary'>,
+  x: number,
+  z: number,
+  thick = 0,
+): boolean {
+  const thing = ground.boundary?.(x, z, COVER_BOUNDARY_PULL_METRES);
+  return (
+    thing !== undefined &&
+    thing.half >= thick &&
+    Math.hypot(x - thing.x, z - thing.z) < thing.half + COVER_BOUNDARY_FOOT_METRES[0] - 1e-9
+  );
+}
+
+/**
+ * `offset` metres from the centreline, or the nearest place to it from which a
+ * card `half` metres either way of it is on one side of every fold of the
+ * ground ({@link COVER_GROUND_FOLDS}), and inside the sward's band.
+ */
+function besideFold(offset: number, half: number): number {
+  for (const fold of COVER_GROUND_FOLDS) {
+    if (Math.abs(offset - fold) >= half) continue;
+    const past = fold + half;
+    return offset < fold || past > ROAD_EDGE_METRES + COVER_SWARD_BAND_METRES[1]
+      ? fold - half
+      : past;
+  }
+  return offset;
+}
+
+/** How wide a tuft at the foot of a fence or a post is, as a share of a sward: **0.4**, over a metre. */
+export const COVER_TUFT_SHARE = 0.4;
+
+/** How far either way a card along a hedge's foot is turned from the face, in radians: **0.15**. */
+const COVER_FOOT_SPREAD = 0.15;
+
+/**
+ * How well a place suits wild flowers, 0 to 1: {@link coverPatch}'s noise from
+ * a seed of its own, in patches some eighteen metres long and six across.
+ */
+export function coverBloom(seed: number, along: number, lateral: number): number {
+  return coverPatch(seed ^ COVER_BLOOM_SEED, along / 3.5, lateral / 2);
+}
+
+/**
+ * One of a length's SWARD candidates: a card three metres wide of grass with
+ * height, standing across the road, and the wild flowers in it where there
+ * are any.
+ *
+ * ⚠️ **Wide, because the cards are few.** From the rider's eye, two metres
+ * up, a card half a metre tall hides one to three metres of ground behind
+ * it, so three metres of width by a card every couple of metres is a meadow
+ * for {@link GROUND_COVER_MAX} cards, where cards of 0.8 m were tufts on a
+ * lawn. The candidates are laid out by strips from the road outwards, one a
+ * strip, so none of the verge is left out by chance.
+ *
+ * None on a lawn, which is short and mown and is the ground's own photograph,
+ * and none on bare ground or water. `undefined` where no sward grows, whose
+ * candidate is then one more of the small things (a town's weeds, a desert's
+ * stones); empty where one does and this one is not kept.
+ */
+function swardCandidate(
+  ground: Pick<CoverGround, 'profile' | 'origin' | 'seed' | 'land' | 'boundary'>,
+  at: number,
+  along: number,
+  end: number,
+  base: number,
+): readonly CoverPiece[] | undefined {
+  const { profile, origin, seed, land } = ground;
+  const frame = drawnRoadFrame(profile, origin, along);
+  if (frame === undefined) return [];
+  const side = at % 2 === 0 ? -1 : 1;
+  const strip = ((at >> 1) + uniformFrom(base, STREAM.offset)) / (COVER_CHUNK_SWARD / 2);
+  const [near, far] = COVER_SWARD_BAND_METRES;
+  const [wide, tall] = COVER_TILE_METRES.sward;
+  const fromEdge = near + (far - near) * strip ** COVER_SWARD_GATHER;
+  const width = Math.min(
+    wide * (0.8 + 0.3 * uniformFrom(base, STREAM.size)),
+    2 * (fromEdge - COVER_SWARD_EDGE_METRES),
+  );
+  const drawn = besideFold(ROAD_EDGE_METRES + fromEdge, width / 2) - ROAD_EDGE_METRES;
+  const lateral = side * (ROAD_EDGE_METRES + drawn);
+  const x = frame.x + frame.normalX * lateral;
+  const z = frame.z + frame.normalZ * lateral;
+  const here = land.classAt(x, z);
+  if (here === 'bare' || COVER_LAWNS.has(here)) return undefined;
+  if (here === 'wood' && uniformFrom(base, STREAM.family) >= COVER_WOOD_SWARD) return undefined;
+  if (insideThing(ground, x, z, COVER_FOOT_THICK_METRES)) return [];
+  const ride = along + rideShift(profile);
+  const patch = coverPatch(seed, ride, lateral);
+  const keep = COVER_SWARD_KEEP + (1 - COVER_SWARD_KEEP) * patchKeep(patch);
+  if (!(uniformFrom(base, STREAM.keep) < COVER_MIX[here].keep * keep)) return [];
+  const height =
+    tall *
+    Math.min(1, 0.35 + (0.65 * width) / wide) *
+    (1 + COVER_SWARD_RISE * patch) *
+    (1 - COVER_SWARD_FAR_SHORTER * strip);
+  const blooms =
+    here !== 'wood' &&
+    drawn < COVER_BLOOM_BAND_METRES &&
+    coverBloom(seed, ride, lateral) > COVER_BLOOM_FROM;
+  const grass: CoverPiece = {
+    along,
+    lateral,
+    x,
+    z,
+    tangentX: frame.normalZ,
+    tangentZ: -frame.normalX,
+    family: 'grass',
+    form: patch > COVER_PATCH_ROUGH ? 'rough' : 'meadow',
+    // Half of them turned right about, so a tile is seen as often in the mirror.
+    yaw:
+      Math.atan2(frame.normalZ, frame.normalX) +
+      (uniformFrom(base, STREAM.yaw) * 2 - 1) * COVER_SWARD_SPREAD +
+      (uniformFrom(base, STREAM.pull) < 0.5 ? 0 : Math.PI),
+    width,
+    height: blooms ? Math.min(height, COVER_BLOOM_SWARD_METRES) : height,
+    depth: 0,
+    lean: (uniformFrom(base, STREAM.lean) * 2 - 1) * COVER_LEAN,
+    reach: coverReach(uniformFrom(base, STREAM.reach), COVER_SWARD_REACH_METRES),
+    roll: uniformFrom(base, STREAM.roll),
+  };
+  if (!blooms || along + COVER_BLOOM_BEHIND_METRES >= end) return [grass];
+  return [
+    grass,
+    {
+      ...grass,
+      along: along + COVER_BLOOM_BEHIND_METRES,
+      x: x + frame.normalZ * COVER_BLOOM_BEHIND_METRES,
+      z: z - frame.normalX * COVER_BLOOM_BEHIND_METRES,
+      family: 'flower',
+      width: Math.min(width, COVER_TILE_METRES['flowers-white'][0]),
+      height: COVER_BLOOM_HEIGHT_METRES,
+      bloom: uniformFrom(
+        slotHash(seed ^ COVER_BLOOM_SEED, Math.floor(ride / COVER_BLOOM_STRETCH_METRES), side),
+        0,
+      ),
+    },
+  ];
+}
+
 /** How far apart {@link pathEdgeNear} reads a path's distance to find which way its edge runs, in metres. */
 const PATH_PROBE_METRES = 0.05;
 
@@ -1174,6 +1542,19 @@ export function coverCandidates(
       const fringe = fringeCandidate(ground, along, base);
       if (fringe !== undefined) pieces.push(fringe);
       continue;
+    }
+    if (slot < COVER_CHUNK_FRINGE + COVER_CHUNK_FEET) {
+      const foot = footCandidate(ground, slot - COVER_CHUNK_FRINGE, start, base);
+      if (foot !== undefined && coverChunkAt(profile, foot.along) === index) pieces.push(foot);
+      continue;
+    }
+    if (slot < COVER_CHUNK_FRINGE + COVER_CHUNK_FEET + COVER_CHUNK_SWARD) {
+      const at = slot - COVER_CHUNK_FRINGE - COVER_CHUNK_FEET;
+      const sward = swardCandidate(ground, at, along, start + COVER_CHUNK_METRES, base);
+      if (sward !== undefined) {
+        pieces.push(...sward);
+        continue;
+      }
     }
     let frame = drawnRoadFrame(profile, origin, along);
     if (frame === undefined) continue;
@@ -1247,14 +1628,15 @@ export function coverCandidates(
     // What grows at the foot of a fence is grass, weeds and the wild flowers
     // no mower reaches: no leaf is laid and no stone is swept there.
     if (rooted && (family === 'leaf' || family === 'stone')) family = 'grass';
-    // Mown grass is the ground's own photograph: no tuft stands in it.
-    if (family === 'grass' && form === 'mown') continue;
+    // The grass away from a foot is the sward's ({@link swardCandidate}).
+    if (family === 'grass' && !rooted) continue;
     const span = spanOf(uniformFrom(base, STREAM.size));
     const first = coverTilesOf(family, form)[0] as CoverTile;
     const [wide, tall] = COVER_TILE_METRES[first];
     // Leaves, stones and grit lie; what grows stands.
     const lying = LYING_TILES.has(first);
-    const width = wide * span;
+    // A tuft at the foot of a fence or a post is a small piece of sward.
+    const width = wide * span * (family === 'grass' ? COVER_TUFT_SHARE : 1);
     const height = lying ? 0 : tall * span;
     // A card too wide for where it was drawn is moved out to fit, not
     // dropped: its own edge is never nearer the carriageway than
@@ -1266,13 +1648,7 @@ export function coverCandidates(
     if (here === 'bare' && BARE_WITHOUT_STONES.has(land.bareSurfaceAt(x, z) ?? '')) continue;
     // Nothing stands INSIDE a wall or a hedge: not one left where it was
     // drawn, and not one moved to one thing's foot that is within another.
-    const within = ground.boundary?.(x, z, COVER_BOUNDARY_PULL_METRES);
-    if (
-      within !== undefined &&
-      Math.hypot(x - within.x, z - within.z) < within.half + COVER_BOUNDARY_FOOT_METRES[0] - 1e-9
-    ) {
-      continue;
-    }
+    if (insideThing(ground, x, z)) continue;
     pieces.push({
       along,
       lateral,
@@ -1302,6 +1678,9 @@ const COVER_SEED = 0x4642_c0e5;
 
 /** And for {@link coverPatch}, so where the grass is thick is not where a candidate falls. */
 const COVER_PATCH_SEED = 0x4642_9a7c;
+
+/** And for the wild flowers, so they are not where the grass is thickest. */
+const COVER_BLOOM_SEED = 0x4642_f10e;
 
 /** How far a piece reaches over the ground about its middle, in metres. */
 export function coverRadius(piece: Pick<CoverPiece, 'width'>): number {
@@ -1495,12 +1874,15 @@ export function leafShare(nature: Nature, snow: number): number {
 }
 
 /**
- * The share of the grass that is dry and gone to seed: **0.15**, more through
+ * The share of the grass that is dry and gone to seed: **0.06**, more through
  * autumn and winter, and all of what stands out of snow.
  */
 export function dryShare(nature: Nature, snow: number): number {
-  return Math.min(1, 0.15 + 0.5 * nature.autumn + 0.6 * nature.winter + snowBuried(snow));
+  return Math.min(1, 0.06 + 0.59 * nature.autumn + 0.6 * nature.winter + snowBuried(snow));
 }
+
+/** How much further over the stalks that stand through snow lean than the grass they were: **2** times. */
+export const COVER_SNOW_BENDS = 2;
 
 /** The share of the tufts that still stand out of `snow` of snow cover: all, down to **0.15**. */
 export function snowShare(snow: number): number {
@@ -1528,7 +1910,7 @@ export function weedShare(nature: Nature, snow: number): number {
  * in flower on the bare half of it either.
  */
 export function coverShown(
-  piece: Pick<CoverPiece, 'family' | 'form' | 'roll'>,
+  piece: Pick<CoverPiece, 'family' | 'form' | 'roll' | 'bloom'>,
   nature: Nature,
   snow: number,
   route: number = snow,
@@ -1540,11 +1922,12 @@ export function coverShown(
   const third = (roll * 13.7) % 1;
   if (family === 'flower') {
     if (!(second < flowerShare(nature, Math.max(snow, route)))) return undefined;
-    return roll < 0.45 ? 'flowers-white' : roll < 0.8 ? 'flowers-yellow' : 'flowers-violet';
+    const hue = piece.bloom ?? roll;
+    return hue < 0.45 ? 'flowers-white' : hue < 0.8 ? 'flowers-yellow' : 'flowers-violet';
   }
   if (family === 'leaf') {
     if (!(second < leafShare(nature, snow))) return undefined;
-    return third < 0.55 ? 'leaves' : 'leaves-few';
+    return 'leaves';
   }
   if (family === 'weed') {
     if (!(second < weedShare(nature, snow))) return undefined;
@@ -1559,13 +1942,23 @@ export function coverShown(
   }
   if (!(second < snowShare(snow))) return undefined;
   if (form === 'mown') return undefined;
+  if (third < snowBuried(snow)) return 'stalks';
   const dry = roll < dryShare(nature, snow);
-  if (form === 'meadow') return dry ? 'tuft-dry' : 'tuft';
-  return dry ? 'tuft-dry-seeding' : third < 0.5 ? 'tuft-rough' : 'tuft-seeding';
+  if (dry) return 'sward-dry';
+  return form === 'meadow' ? 'sward' : 'sward-seeding';
 }
 
 /** Dry grass, linear: what a dry tuft is tinted, whatever the route's ground. */
 export const DRY_GRASS: LinearColour = [0.15, 0.125, 0.06];
+
+/**
+ * How far from the ground's own colour towards {@link DRY_GRASS} grass is
+ * tinted: a dry tuft from **0.3** where the season has dried hardly any of
+ * it to all of the way where it has dried it all, and a green one up to
+ * **0.55**, by the same share ({@link dryShare}). So a field turns as one:
+ * straw tufts at full colour stood on July's green one by one, card by card.
+ */
+export const COVER_STRAW: readonly [number, number] = [0.3, 0.55];
 
 /**
  * How much lighter than its photograph each tile that is not grass is drawn:
@@ -1607,14 +2000,17 @@ export function coverTint(
     const own = vary * (COVER_PHOTO_LIFT[tile] ?? 1);
     return [own, own, own];
   }
-  const grass =
-    DRY_TILES.has(tile) || (!COVER_GREEN_TILES.has(tile) && roll < dry) ? DRY_GRASS : ground;
-  const lift = (COVER_GRASS_LIFT * vary) / COVER_GRASS_MEAN;
-  return [grass[0] * lift, grass[1] * lift, grass[2] * lift];
+  const share = Math.min(1, Math.max(0, dry));
+  const straw =
+    DRY_TILES.has(tile) || (tile === 'fringe' && roll < dry)
+      ? COVER_STRAW[0] + (1 - COVER_STRAW[0]) * share
+      : COVER_STRAW[1] * share;
+  const lift =
+    ((tile === 'fringe' ? COVER_FRINGE_LIFT : COVER_GRASS_LIFT) * vary) / COVER_GRASS_MEAN;
+  const mixed = (at: 0 | 1 | 2): number =>
+    (ground[at] + (DRY_GRASS[at] - ground[at]) * straw) * lift;
+  return [mixed(0), mixed(1), mixed(2)];
 }
-
-/** The grass tiles {@link coverShown} gives only to a piece that is not dry: the season's share is already in which piece wears them. */
-const COVER_GREEN_TILES: ReadonlySet<CoverTile> = new Set(['tuft', 'tuft-rough', 'tuft-seeding']);
 
 /** What {@link writeCover} fills: a frame's cards as the belt's attributes hold them. */
 export interface CoverCards {
@@ -1674,11 +2070,16 @@ export function writeCover(
     into.place[at * 4 + 1] = piece.z;
     into.place[at * 4 + 2] = piece.along - into.base;
     into.place[at * 4 + 3] = piece.reach;
-    into.shape[at * 4] = piece.width;
+    // What stands through snow is stalks, narrower than any sward and bent.
+    const stalks = tile === 'stalks';
+    into.shape[at * 4] = stalks ? Math.min(piece.width, COVER_TILE_METRES.stalks[0]) : piece.width;
     // A lying card's other side, negated: which is how the shader knows it lies.
     into.shape[at * 4 + 1] = piece.height > 0 ? piece.height : -piece.depth;
     into.shape[at * 4 + 2] = piece.yaw;
-    into.shape[at * 4 + 3] = coverTileAndLean(COVER_TILES.indexOf(tile), piece.lean);
+    into.shape[at * 4 + 3] = coverTileAndLean(
+      COVER_TILES.indexOf(tile),
+      stalks ? piece.lean * COVER_SNOW_BENDS : piece.lean,
+    );
     const tint = coverTint(tile, piece.roll, ground, dryShare(nature, here));
     into.tint[at * 3] = tint[0];
     into.tint[at * 3 + 1] = tint[1];
@@ -1831,7 +2232,7 @@ export const COVER_TILE_PIXELS: readonly [number, number] = [256, 128];
 export const COVER_ATLAS_COLUMNS = 4;
 
 /** How many rows of tiles the atlas has. */
-export const COVER_ATLAS_ROWS = Math.ceil(COVER_TILES.length / COVER_ATLAS_COLUMNS);
+export const COVER_ATLAS_ROWS = Math.ceil(coverCellOf(COVER_TILES.length) / COVER_ATLAS_COLUMNS);
 
 /**
  * The texels `process_ground_cover.py` §`MARGIN` clears at EVERY edge of a
