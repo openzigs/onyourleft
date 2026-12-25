@@ -15,6 +15,8 @@ import type { SunStyle } from './world';
 import { REALISTIC_RIDER_SILHOUETTE_BYTES } from './realistic-budget';
 import {
   rasteriseSilhouette,
+  DAY_RIM,
+  DUSK_RIM,
   silhouetteCoverage,
   silhouetteFootprint,
   silhouetteThrow,
@@ -82,7 +84,8 @@ describe('rasteriseSilhouette — #626', () => {
 
   it('is one texture inside #626’s 128 KiB', () => {
     expect(SILHOUETTE_TEXTURE_BYTES).toBe(64 * 1024);
-    expect(SILHOUETTE_TEXTURE_BYTES).toBeLessThanOrEqual(REALISTIC_RIDER_SILHOUETTE_BYTES);
+    // #4877: the day's and dusk's.
+    expect(2 * SILHOUETTE_TEXTURE_BYTES).toBeLessThanOrEqual(REALISTIC_RIDER_SILHOUETTE_BYTES);
     expect(REALISTIC_RIDER_SILHOUETTE_BYTES).toBe(128 * 1024);
   });
 });
@@ -167,6 +170,48 @@ describe('softenedSilhouette — #4644', () => {
   });
 });
 
+describe('dusk’s rim — #4877', () => {
+  // A saddle's height of leg and a trunk over it, about a rider's, 8° under the sun abeam.
+  const side = new Float32Array([...panel(-0.9, 0.9, 0.03, 0.05), ...panel(-0.2, 0.2, 1.6, 0.15)]);
+  const thrown = { x: 1 / Math.tan((8 * Math.PI) / 180), z: 0 };
+  /** The square metres of road covered more than `least`. */
+  const covered = (of: RiderSilhouette, least: number): number => {
+    const step = 0.03;
+    let points = 0;
+    for (let across = -1; across < 13; across += step) {
+      for (let along = -1.2; along < 1.2; along += step) {
+        if (silhouetteCoverage(of, thrown, across, along) > least) points += 1;
+      }
+    }
+    return points * step * step;
+  };
+  const crisp = rasteriseSilhouette(side);
+  const dusk = softenedSilhouette(side, DUSK_RIM);
+
+  it('leaves the solid part of a long shadow as large as the shape casts it, where the day’s does not', () => {
+    const solid = covered(crisp, 0.9);
+    expect(solid).toBeGreaterThan(3);
+    expect(covered(dusk, 0.9) / solid).toBeGreaterThan(0.95);
+    expect(covered(dusk, 0.9) / solid).toBeLessThan(1.05);
+    // THE CONTROL: the day's own softness, cast by the same sun.
+    expect(covered(softenedSilhouette(side, DAY_RIM), 0.9) / solid).toBeLessThan(0.85);
+  });
+
+  it('is firm by the wheels and softer the further the shadow is thrown', () => {
+    /** How much road along the bicycle the edge of the trunk's shadow takes, `y` up it. */
+    const rim = (y: number): number => {
+      let points = 0;
+      for (let along = 0; along < 0.6; along += 0.002) {
+        const cover = silhouetteCoverage(dusk, thrown, y * thrown.x, along, 200);
+        if (cover > 0.05 && cover < 0.95) points += 1;
+      }
+      return points * 0.002;
+    };
+    expect(rim(0.2)).toBeLessThan(0.02);
+    expect(rim(1.4)).toBeGreaterThan(rim(0.2) + 0.015);
+  });
+});
+
 describe('silhouetteCoverage — the shader’s arithmetic — #626', () => {
   // A thin post 1 m tall at z = 0, 2 cm across, and two specks a metre either
   // side that set the bounds; seen from the side.
@@ -198,13 +243,18 @@ describe('silhouetteCoverage — the shader’s arithmetic — #626', () => {
     expect(silhouetteCoverage(post, thrown, 0.25, 1)).toBe(0);
   });
 
-  it('never covers a point outside the footprint the quad is drawn over', () => {
+  it.each([
+    ['as it was rasterised', post.rim],
+    ['with the day’s rim', DAY_RIM],
+    ['with dusk’s', DUSK_RIM],
+  ])('never covers a point outside the footprint the quad is drawn over, %s', (_, rim) => {
+    const soft = { ...post, rim };
     for (const thrown of [
       { x: 0.7, z: 0 },
       { x: 0, z: -0.7 },
       { x: -0.3, z: 0.4 },
     ]) {
-      const area = silhouetteFootprint(post.bounds, thrown, {
+      const area = silhouetteFootprint(soft, thrown, {
         acrossMin: 0,
         acrossMax: 0,
         alongMin: 0,
@@ -213,7 +263,7 @@ describe('silhouetteCoverage — the shader’s arithmetic — #626', () => {
       let inside = 0;
       for (let a = -3; a <= 3; a += 0.05) {
         for (let c = -3; c <= 3; c += 0.05) {
-          const covered = silhouetteCoverage(post, thrown, a, c) > 0;
+          const covered = silhouetteCoverage(soft, thrown, a, c) > 0;
           const within =
             a >= area.acrossMin && a <= area.acrossMax && c >= area.alongMin && c <= area.alongMax;
           if (covered) {
@@ -228,7 +278,9 @@ describe('silhouetteCoverage — the shader’s arithmetic — #626', () => {
 });
 
 describe('the silhouette belt — one instanced transparent draw — #626', () => {
-  const silhouette = rasteriseSilhouette(new Float32Array(panel(-0.8, 0.8, 1.5, 0.2)));
+  const side = new Float32Array(panel(-0.8, 0.8, 1.5, 0.2));
+  const silhouette = rasteriseSilhouette(side);
+  const dusk = softenedSilhouette(side, DUSK_RIM);
   const sun: SunStyle = { x: 0.3, y: 0.8, z: -0.4, ambient: 0.4, direct: 0.75 };
   const at = (kind: RiderMarker['kind'], z: number): RiderMarker => ({
     ...facingNorth(kind),
@@ -237,7 +289,7 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
   });
 
   it('draws one silhouette per rider who casts one, none for the ghost, each with its own throw', () => {
-    const belt = new RiderSilhouetteBelt(silhouette);
+    const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
     belt.setShown(true);
     belt.place([at('rider', 0), at('ghost', -20), at('bot', 50)], sun);
     expect(belt.mesh.count).toBe(2);
@@ -258,7 +310,7 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
   });
 
   it('#2596 — casts none for a rider faded out, and a lighter one as it is part faded', () => {
-    const belt = new RiderSilhouetteBelt(silhouette);
+    const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
     belt.setShown(true);
     const rider = at('rider', 0);
     const line = riderFadeLine(
@@ -286,7 +338,7 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
   });
 
   it('is as dark as the light has it, whatever a gate asked once it lets go — PR #3409, #4644', () => {
-    const belt = new RiderSilhouetteBelt(silhouette);
+    const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
     const material = belt.mesh.material as unknown as {
       uniforms: {
         oylDarkness: { value: number };
@@ -308,8 +360,33 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
     expect(uniforms.oylDarkness.value).toBe(0.2);
   });
 
+  it('casts dusk’s picture at dusk and the day’s again after it, all of it and in one draw — #4877', () => {
+    const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
+    const { uniforms } = belt.mesh.material as unknown as {
+      uniforms: {
+        oylSilhouette: { value: { image: { data: Uint8Array } } };
+        oylBounds: { value: { toArray(): number[] } };
+        oylRim: { value: { toArray(): number[] } };
+      };
+    };
+    const casts = (of: RiderSilhouette): void => {
+      const { zMin, zMax, height, reach } = of.bounds;
+      expect(belt.silhouette).toBe(of);
+      expect(uniforms.oylSilhouette.value.image.data).toBe(of.texels);
+      expect(uniforms.oylBounds.value.toArray()).toEqual([zMin, zMax, height, reach]);
+      expect(uniforms.oylRim.value.toArray()).toEqual([of.rim.perMetre, of.rim.outside]);
+    };
+    // Not vacuous: the two are different pictures of different sizes.
+    expect(dusk.bounds.height).not.toBe(silhouette.bounds.height);
+    casts(silhouette);
+    belt.setDusk(true);
+    casts(dusk);
+    belt.setDusk(false);
+    casts(silhouette);
+  });
+
   it('draws nothing until it is shown, and nothing once it is hidden', () => {
-    const belt = new RiderSilhouetteBelt(silhouette);
+    const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
     belt.place([at('rider', 0)], sun);
     expect(belt.mesh.count).toBe(0);
     expect(belt.mesh.visible).toBe(false);
@@ -322,7 +399,7 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
   });
 
   it('wears one constructed material: transparent, writing no depth, depth-TESTED, unfogged, with the silhouette as its one texture', () => {
-    const belt = new RiderSilhouetteBelt(silhouette);
+    const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
     const material = belt.mesh.material as unknown as {
       transparent: boolean;
       depthWrite: boolean;

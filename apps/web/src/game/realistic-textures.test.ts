@@ -4124,7 +4124,7 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
     const riders = renderer.realisticRidersOfLoadedWorld();
     if (riders === undefined) throw new Error('no world');
     const { BICYCLE_LENGTH_METRES, RIDER_HEIGHT_METRES } = await import('./bicycle');
-    const silhouette = riders.silhouette();
+    const silhouette = riders.silhouettes().day;
     const { zMin, zMax, height, reach } = silhouette.bounds;
     console.log(`#626: the side view spans ${JSON.stringify(silhouette.bounds)}`);
     // #4644: with the room round it that the shadow's softness spreads into.
@@ -4156,7 +4156,7 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
     const renderer = await loadedOn(TABLET);
     const riders = renderer.realisticRidersOfLoadedWorld();
     if (riders === undefined) throw new Error('no world');
-    const silhouette = riders.silhouette();
+    const silhouette = riders.silhouettes().day;
     const rows: string[] = [];
     for (const elevation of ELEVATIONS) {
       for (const heading of HEADINGS) {
@@ -4164,7 +4164,7 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
         const marker = riderFacing(heading);
         const thrown = { x: 0, z: 0 };
         expect(silhouettes.silhouetteThrow(marker, sun, thrown)).toBe(true);
-        const area = silhouettes.silhouetteFootprint(silhouette.bounds, thrown, {
+        const area = silhouettes.silhouetteFootprint(silhouette, thrown, {
           acrossMin: 0,
           acrossMax: 0,
           alongMin: 0,
@@ -4205,15 +4205,17 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
     silhouettes = await import('./rider-silhouette');
     const riders = (await loadedOn(TABLET)).realisticRidersOfLoadedWorld();
     if (riders === undefined) throw new Error('no world');
-    const silhouette = riders.silhouette();
-    // And at dusk, where a point is cast on from a few centimetres of height.
+    const { day, dusk } = riders.silhouettes();
+    // And at dusk, where a point is cast on from a few centimetres of height,
+    // from #4877's firm picture.
     for (const elevation of [DUSK_SUN_ELEVATION_DEGREES, 20, 35, ...ELEVATIONS]) {
+      const silhouette = elevation === DUSK_SUN_ELEVATION_DEGREES ? dusk : day;
       let missed = 0;
       let points = 0;
       for (const heading of [0, 45, 90, 225]) {
         const thrown = { x: 0, z: 0 };
         silhouettes.silhouetteThrow(riderFacing(heading), sunAt(elevation), thrown);
-        const area = silhouettes.silhouetteFootprint(silhouette.bounds, thrown, {
+        const area = silhouettes.silhouetteFootprint(silhouette, thrown, {
           acrossMin: 0,
           acrossMax: 0,
           alongMin: 0,
@@ -4231,6 +4233,50 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
       expect(points).toBeGreaterThan(500);
       expect(missed / points, `${String(elevation)} degrees`).toBeLessThan(0.04);
     }
+  });
+
+  it('keeps at dusk the solid shadow the owner approved, to a tenth — #4877', async () => {
+    silhouettes = await import('./rider-silhouette');
+    const riders = (await loadedForAView()).realisticRidersOfLoadedWorld();
+    if (riders === undefined) throw new Error('no world');
+    const { day, dusk } = riders.silhouettes();
+    const solid = (silhouette: typeof day, heading: number): number => {
+      const thrown = { x: 0, z: 0 };
+      silhouettes.silhouetteThrow(riderFacing(heading), sunAt(DUSK_SUN_ELEVATION_DEGREES), thrown);
+      const area = silhouettes.silhouetteFootprint(silhouette, thrown, {
+        acrossMin: 0,
+        acrossMax: 0,
+        alongMin: 0,
+        alongMax: 0,
+      });
+      const step = 0.03;
+      let points = 0;
+      for (let across = area.acrossMin; across <= area.acrossMax; across += step) {
+        for (let along = area.alongMin; along <= area.alongMax; along += step) {
+          if (silhouettes.silhouetteCoverage(silhouette, thrown, across, along) > 0.9) points += 1;
+        }
+      }
+      return points * step * step;
+    };
+    // The road more than 0.9 covered in the shadow approved on 2026-11-28,
+    // measured the same way on `main` at d392e176f, by the rider's heading.
+    const APPROVED = [
+      [0, 6.22],
+      [90, 6.19],
+      [135, 5.59],
+      [180, 6.29],
+    ] as const;
+    const rows = APPROVED.map(([heading, approved]) => ({
+      heading,
+      share: solid(dusk, heading) / approved,
+    }));
+    console.log(`#4877: of the approved solid shadow, by heading: ${JSON.stringify(rows)}`);
+    for (const { heading, share } of rows) {
+      expect(share, `heading ${String(heading)}°`).toBeGreaterThan(0.9);
+      expect(share, `heading ${String(heading)}°`).toBeLessThan(1.1);
+    }
+    // THE CONTROL, and the defect: the day's rim under the same sun keeps a third of it.
+    expect(solid(day, APPROVED[1][0]) / APPROVED[1][1]).toBeLessThan(0.5);
   });
 
   it('casts none for the ghost, and none under a sun on the horizon', async () => {

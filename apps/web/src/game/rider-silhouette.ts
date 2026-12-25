@@ -52,10 +52,11 @@ export const SILHOUETTE_ALONG_TEXELS = 256;
 export const SILHOUETTE_UP_TEXELS = 128;
 
 /**
- * The silhouette's bytes on the GPU: two 8-bit channels — covered, and how far
+ * One silhouette's bytes on the GPU: two 8-bit channels — covered, and how far
  * across it reaches — at {@link SILHOUETTE_ALONG_TEXELS} ×
- * {@link SILHOUETTE_UP_TEXELS}, with no mipmaps: **64 KiB**, inside #626's
- * 128 KiB (`realistic-budget.ts` §`REALISTIC_RIDER_SILHOUETTE_BYTES`).
+ * {@link SILHOUETTE_UP_TEXELS}, with no mipmaps: **64 KiB**. The day's and
+ * dusk's together (#4877) are #626's 128 KiB
+ * (`realistic-budget.ts` §`REALISTIC_RIDER_SILHOUETTE_BYTES`).
  *
  * @test-facing held by `rider-silhouette.test.ts` against that ceiling and
  * against the texture the belt builds; the belt sizes the texture from the
@@ -113,6 +114,42 @@ export const SILHOUETTE_MARGIN_METRES = 0.05;
  */
 export const SILHOUETTE_SOFTEN_PER_METRE = 0.08;
 
+/** How soft the edge of a cast silhouette is, and on which side of the shape's own edge. */
+export interface SilhouetteRim {
+  /** How far the softness reaches either side of the rim's middle, for every metre up the rider. */
+  readonly perMetre: number;
+  /**
+   * How much of the rim lies outside the shape: a half is centred on its edge,
+   * and takes as much off a thin or a small shape as it puts round it.
+   */
+  readonly outside: number;
+}
+
+/** A picture's edge as it was rasterised. */
+const CRISP_RIM: SilhouetteRim = Object.freeze({ perMetre: 0, outside: 0.5 });
+
+/** The day's rim: a tree's shadow's own, centred as that is. */
+export const DAY_RIM: SilhouetteRim = Object.freeze({
+  perMetre: SILHOUETTE_SOFTEN_PER_METRE,
+  outside: 0.5,
+});
+
+/**
+ * Dusk's rim — #4877: a quarter of the day's softness and three quarters of it
+ * outside the shape. A sun 8° up throws a rider seven times their height, so
+ * the day's rim thins a head's shadow over metres of road: the solid part of
+ * the shadow the owner approved on 2026-11-28 fell from 6.2 to 2.0 m². With
+ * this one it is 5.8 m², an edge is firm where a wheel stands on its tyre, and
+ * the head's is still spread over a third of a metre along the throw.
+ * `realistic-textures.test.ts` holds the solid part to the crisp shape's.
+ */
+export const DUSK_RIM: SilhouetteRim = Object.freeze({ perMetre: 0.02, outside: 0.75 });
+
+/** How far past a shape's edge its rim reaches, for a softness of one. */
+function rimReach(rim: SilhouetteRim): number {
+  return 2 * rim.outside;
+}
+
 /** Where the side view sits in the bicycle's frame, and how far it reaches across. */
 export interface SilhouetteBounds {
   /** The rearmost and foremost `z` the picture spans. */
@@ -127,8 +164,18 @@ export interface SilhouetteBounds {
 /** The side view: its bounds, and two bytes a texel — covered, and reach as a share of `bounds.reach`. */
 export interface RiderSilhouette {
   readonly bounds: SilhouetteBounds;
+  /** How its shadow's edge is softened: along and up in the texels already, across by the shader. */
+  readonly rim: SilhouetteRim;
   /** Row by row from the road up, `SILHOUETTE_ALONG_TEXELS` a row, red then green. */
   readonly texels: Uint8Array;
+}
+
+/** A rider's side view as each light casts it. */
+export interface RiderSilhouettes {
+  /** With {@link DAY_RIM}. */
+  readonly day: RiderSilhouette;
+  /** With {@link DUSK_RIM}. */
+  readonly dusk: RiderSilhouette;
 }
 
 /**
@@ -210,21 +257,24 @@ export function rasteriseSilhouette(positions: Float32Array, room = 0): RiderSil
     texels[index * 2] = 255;
     texels[index * 2 + 1] = reach > 0 ? Math.round((found / reach) * 255) : 0;
   }
-  return { bounds, texels };
+  return { bounds, rim: CRISP_RIM, texels };
 }
 
 /**
  * The rider's side view as their shadow is cast from it — #4644: rasterised
- * with room round it, and each row softened along and up by
- * {@link SILHOUETTE_SOFTEN_PER_METRE} times its height. The softness ACROSS the
- * bicycle is the shader's, since the picture has no texels across.
+ * with room round it, and each row softened along and up by `rim` times its
+ * height. The softness ACROSS the bicycle is the shader's, since the picture
+ * has no texels across.
  *
  * Done once, when the picture is made: the shader takes the taps it took.
  */
-export function softenedSilhouette(positions: Float32Array): RiderSilhouette {
+export function softenedSilhouette(
+  positions: Float32Array,
+  rim: SilhouetteRim = DAY_RIM,
+): RiderSilhouette {
   let top = 0;
   for (let at = 1; at < positions.length; at += 3) top = Math.max(top, positions[at] as number);
-  const crisp = rasteriseSilhouette(positions, top * SILHOUETTE_SOFTEN_PER_METRE);
+  const crisp = rasteriseSilhouette(positions, top * rim.perMetre);
   const { zMin, zMax, height } = crisp.bounds;
   const across = SILHOUETTE_ALONG_TEXELS;
   const up = SILHOUETTE_UP_TEXELS;
@@ -238,7 +288,7 @@ export function softenedSilhouette(positions: Float32Array): RiderSilhouette {
     reached[index] = (covered[index] as number) * (crisp.texels[index * 2 + 1] as number);
   }
   // Two box passes each way: a tent, whose edge has no corner in it.
-  const radius = (row: number): number => ((row + 0.5) * texelY * SILHOUETTE_SOFTEN_PER_METRE) / 2;
+  const radius = (row: number): number => ((row + 0.5) * texelY * rim.perMetre) / 2;
   for (let pass = 0; pass < 2; pass += 1) {
     for (const [stride, count, texel, alongRow] of [
       [1, across, texelZ, true],
@@ -252,10 +302,11 @@ export function softenedSilhouette(positions: Float32Array): RiderSilhouette {
   for (let index = 0; index < across * up; index += 1) {
     const cover = covered[index] as number;
     if (cover * 255 < 0.5) continue;
-    texels[index * 2] = Math.round(cover * 255);
+    // A rim wholly outside is whole from the shape's own edge, where the average is a half.
+    texels[index * 2] = Math.round(Math.min(1, cover * 2 * rim.outside) * 255);
     texels[index * 2 + 1] = Math.round((reached[index] as number) / cover);
   }
-  return { bounds: crisp.bounds, texels };
+  return { bounds: crisp.bounds, rim, texels };
 }
 
 /** One box average of `from` along `stride`, `radius` of its row either way, nothing past the edge. */
@@ -344,9 +395,9 @@ export interface SilhouetteFootprint {
 }
 
 /**
- * Where on the ground, in the bicycle's frame, a silhouette thrown by `thrown`
- * can land — the quad the shader is run over — written into `into`. The
- * picture's four corners cast, widened by its reach and a margin.
+ * Where on the ground, in the bicycle's frame, a `silhouette` thrown by
+ * `thrown` can land — the quad the shader is run over — written into `into`.
+ * The picture's four corners cast, widened by its reach, its rim and a margin.
  *
  * @test-facing the vertex shader's own arithmetic (`three-renderer.ts`
  * §`SILHOUETTE_VERTEX`) in TypeScript: `rider-silhouette.test.ts` holds that
@@ -354,14 +405,14 @@ export interface SilhouetteFootprint {
  * `realistic-textures.test.ts` measures the real shadow over it
  */
 export function silhouetteFootprint(
-  bounds: SilhouetteBounds,
+  { bounds, rim }: Pick<RiderSilhouette, 'bounds' | 'rim'>,
   thrown: SunThrow,
   into: SilhouetteFootprint,
 ): SilhouetteFootprint {
   const topAcross = bounds.height * thrown.x;
   const topAlong = bounds.height * thrown.z;
   const edge =
-    bounds.reach + SILHOUETTE_MARGIN_METRES + bounds.height * SILHOUETTE_SOFTEN_PER_METRE;
+    bounds.reach + SILHOUETTE_MARGIN_METRES + bounds.height * rim.perMetre * rimReach(rim);
   into.acrossMin = Math.min(0, topAcross) - edge;
   into.acrossMax = Math.max(0, topAcross) + edge;
   into.alongMin = bounds.zMin + Math.min(0, topAlong) - SILHOUETTE_MARGIN_METRES;
@@ -393,17 +444,19 @@ export function silhouetteCoverage(
   most?: number,
 ): number {
   const { zMin, zMax, height, reach } = silhouette.bounds;
+  const { perMetre, outside } = silhouette.rim;
   let low = 0;
   let high = height;
   if (Math.abs(thrown.x) > 1e-4) {
     // #4644: and the softness past the reach, each height's own: the point is
     // inside `wide + y * soften` of the cast at the heights between these.
-    const wide = reach + SILHOUETTE_EDGE_METRES;
+    const wide = reach + SILHOUETTE_EDGE_METRES * rimReach(silhouette.rim);
+    const soften = perMetre * rimReach(silhouette.rim);
     const away = Math.abs(thrown.x);
     const side = thrown.x < 0 ? -across : across;
-    low = Math.max(0, (side - wide) / (away + SILHOUETTE_SOFTEN_PER_METRE));
-    if (away > SILHOUETTE_SOFTEN_PER_METRE) {
-      high = Math.min(height, (side + wide) / (away - SILHOUETTE_SOFTEN_PER_METRE));
+    low = Math.max(0, (side - wide) / (away + soften));
+    if (away > soften) {
+      high = Math.min(height, (side + wide) / (away - soften));
     }
   }
   if (Math.abs(thrown.z) > 1e-4) {
@@ -432,8 +485,8 @@ export function silhouetteCoverage(
     const index = (row * SILHOUETTE_ALONG_TEXELS + column) * 2;
     const covered = (silhouette.texels[index] as number) / 255;
     const edge = ((silhouette.texels[index + 1] as number) / 255) * reach;
-    const soft = SILHOUETTE_EDGE_METRES + y * SILHOUETTE_SOFTEN_PER_METRE;
-    const inside = Math.min(1, Math.max(0, (edge - x) / (2 * soft) + 0.5));
+    const soft = SILHOUETTE_EDGE_METRES + y * perMetre;
+    const inside = Math.min(1, Math.max(0, (edge - x) / (2 * soft) + outside));
     cover = Math.max(cover, covered * inside);
   }
   return cover;
