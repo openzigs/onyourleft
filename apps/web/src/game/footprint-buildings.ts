@@ -1125,7 +1125,7 @@ export const FOOTPRINT_MAX_GROUND_RANGE_METRES = 2.5;
  * **a tenth** — #4870, so a building of 25 m and less keeps the house's rule.
  * A tower's foot is wide, so on a gentle slope it went over the 2.5 m a house
  * may stand on, and a city's skyline had gaps where its tallest buildings are:
- * 434 of them over 30 m high on the densest built-in route, 319 of which this
+ * 428 of them over 30 m high on the densest built-in route, 317 of which this
  * lets stand.
  */
 const TOWER_GROUND_RANGE_SHARE = 0.1;
