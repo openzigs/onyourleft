@@ -26,11 +26,13 @@ import {
   REALISTIC_BICYCLE_MAP_NAMES,
   REALISTIC_GROWN_BARK,
   REALISTIC_GROWN_LEAVES,
+  REALISTIC_BARE_TREES,
   REALISTIC_SIGN_ATLAS,
   REALISTIC_WORDMARK,
   grownMapFiles,
 } from '../../src/game/realistic-assets';
 import { GROWN_BARK_NAMES, GROWN_BARK_PIXELS, GROWN_LEAF_ATLAS } from '../../src/game/grown-maps';
+import { BARE_ATLAS } from '../../src/game/bare-trees';
 import { SIGN_ATLAS_PIXELS } from '../../src/game/road-sign-atlas';
 import { fileKtx2Facts } from '../../src/game/realistic-bytes-testing';
 import {
@@ -42,6 +44,7 @@ import {
 } from '../brand/game-wordmark';
 
 import { drawBicycleMap, pixelDigest } from './draw-bicycle-maps';
+import { bareTreesDigest } from './draw-bare-trees';
 import { drawSignAtlas, signAtlasDigest } from './draw-sign-atlas';
 import { GENERATED_TREES, speciesOf } from './generated-trees';
 import {
@@ -65,6 +68,8 @@ import {
   PINNED_KTX,
   PIPELINE_DIRECTORY,
   RIDER_KIT,
+  BARE_TREES_DRAWN_ON,
+  BARE_TREES_SCRIPT,
   SIGN_ATLAS_SCRIPT,
   GROWN_MAPS_DRAWN_ON,
   GROWN_MAPS_SCRIPT,
@@ -149,6 +154,8 @@ describe('the realistic files and the pipeline that makes them', () => {
         output.recipe.how === 'drawn' ||
         // #3279: nor has the road signs' atlas: §"the road signs' atlas".
         output.recipe.how === 'signs' ||
+        // #4860: nor has the bare broadleaves': §"the bare broadleaves' picture".
+        output.recipe.how === 'bare-trees' ||
         // #3322: nor have the grown species' maps: §"the grown species' maps".
         output.recipe.how === 'grown' ||
         output.recipe.how === 'wordmark' ||
@@ -256,11 +263,13 @@ describe('the realistic files and the pipeline that makes them', () => {
               ? DRAW_SCRIPT
               : recipe.how === 'signs'
                 ? SIGN_ATLAS_SCRIPT
-                : recipe.how === 'grown'
-                  ? GROWN_MAPS_SCRIPT
-                  : recipe.how === 'generated'
-                    ? GENERATED_TREE_SCRIPT
-                    : recipe.script;
+                : recipe.how === 'bare-trees'
+                  ? BARE_TREES_SCRIPT
+                  : recipe.how === 'grown'
+                    ? GROWN_MAPS_SCRIPT
+                    : recipe.how === 'generated'
+                      ? GENERATED_TREE_SCRIPT
+                      : recipe.script;
       const script = readFileSync(join(REPOSITORY, 'apps/web/tools/realistic', name), 'utf8');
       expect(script.split('\n').slice(0, 5).join('\n'), name).toContain(
         'SPDX-License-Identifier: AGPL-3.0-or-later',
@@ -605,6 +614,36 @@ describe('the road signs’ atlas — #3279', () => {
     expect(output?.recipe.how).toBe('signs');
     expect(SOURCES.map((source) => source.id)).not.toContain(output?.from);
     expect(lock.sources.map((source) => source.id)).not.toContain(output?.from);
+  });
+});
+
+describe('the bare broadleaves’ picture — #4860', () => {
+  const row = (manifest.entries.find(
+    (each) => each.path === `${OUTPUT_DIRECTORY}/${REALISTIC_BARE_TREES}`,
+  ) ?? {}) as Readonly<Record<string, string | undefined>>;
+
+  it('records its rows’ digests as its input, and that nothing was fetched for it', () => {
+    // `draw-bare-trees.test.ts` holds each row's digest to what it draws today.
+    expect(row['inputsha256']).toBe(bareTreesDigest());
+    expect(row['input']).toBe(`${PIPELINE_DIRECTORY}${BARE_TREES_SCRIPT}`);
+    expect(row['script']).toBe(`${PIPELINE_DIRECTORY}${BARE_TREES_SCRIPT}`);
+    expect(row['read']).toBe(BARE_TREES_DRAWN_ON);
+    expect(row['licence']).toBe('CC0-1.0');
+    expect(row['tool']).toContain(PINNED_EZ_TREE);
+    expect(row['tool']).toContain(PINNED_KTX);
+    expect(row['source']).toContain('nothing was downloaded');
+  });
+
+  it('commits it at a row a species and a cell a view, ETC1S with alpha, with its whole mipmap chain', () => {
+    const { views, rows, cellPixels } = BARE_ATLAS;
+    expect(fileKtx2Facts(join(REPOSITORY, OUTPUT_DIRECTORY, REALISTIC_BARE_TREES))).toMatchObject({
+      width: views * cellPixels,
+      height: rows * cellPixels,
+      scheme: 'etc1s',
+      alpha: true,
+      transfer: 'srgb',
+      levels: Math.floor(Math.log2(rows * cellPixels)) + 1,
+    });
   });
 });
 

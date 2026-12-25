@@ -380,6 +380,11 @@ describe('the pipeline’s own table', () => {
         expect(output.from, output.file).toBe(DRAWN_FROM);
         continue;
       }
+      // #4860: and the bare broadleaves' picture.
+      if (output.recipe.how === 'bare-trees') {
+        expect(output.from, output.file).toBe(DRAWN_FROM);
+        continue;
+      }
       // #3322: and so are the grown species' maps.
       if (output.recipe.how === 'grown') {
         expect(output.from, output.file).toBe(DRAWN_FROM);
@@ -417,6 +422,7 @@ describe('the pipeline’s own table', () => {
     expect(OUTPUTS.filter((output) => output.recipe.how === 'wordmark')).toHaveLength(1);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'modelled')).toHaveLength(1);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'signs')).toHaveLength(1);
+    expect(OUTPUTS.filter((output) => output.recipe.how === 'bare-trees')).toHaveLength(1);
     // #3322: the leaf atlas's two maps and four barks' two each.
     expect(OUTPUTS.filter((output) => output.recipe.how === 'grown')).toHaveLength(10);
   });
@@ -596,6 +602,8 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
       if (recipe.how === 'drawn') expect(recipe.ktx2.origin, output.file).toBe('top-left');
       // #3279: and so is the signs' atlas, whose cells the shader reads by row from the top.
       if (recipe.how === 'signs') expect(recipe.ktx2.origin, output.file).toBe('top-left');
+      // #4860: and the bare broadleaves', a species a row from the top.
+      if (recipe.how === 'bare-trees') expect(recipe.ktx2.origin, output.file).toBe('top-left');
       // #3322: and the grown species' maps, read from the top row by cell.
       if (recipe.how === 'grown') expect(recipe.ktx2.origin, output.file).toBe('top-left');
       if (recipe.how === 'blender') {
@@ -661,6 +669,8 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
         // #4642: and the ground cover's atlas, every tile of it.
         recipe.how === 'wordmark' ||
           recipe.how === 'signs' ||
+          // #4860: and a bare tree is as opaque as it is wood.
+          recipe.how === 'bare-trees' ||
           output.file === REALISTIC_GROUND_COVER_ATLAS ||
           output.file === REALISTIC_GROWN_LEAVES.colour
           ? 'colour-alpha'

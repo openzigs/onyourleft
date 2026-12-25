@@ -865,6 +865,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         refusal (#237) — the one place in the client a
                         BotPacerPlan is built, and therefore the only place the
                         rider's own mass could get into one
+    src/game/bare-trees.ts
+                        a broadleaf with its leaves down (#4860): the same tree,
+                        its leaf cards drawn as the twigs they grew on, a third
+                        of them once every leaf is down, and its distant picture
+                        drawn the same way (`tools/realistic/draw-bare-trees.ts`).
+                        ⚠️ Twigs are BLENDED, so while any leaf is down the
+                        broadleaves leave `FOLIAGE_RENDER_ORDER` and are drawn
+                        furthest first (`three-renderer.ts`
+                        §`RealisticVegetationBelt.setBare`). ⚠️ A built-in
+                        route's stored light is worked out for crowns in leaf,
+                        so it is not drawn past `STORED_LIGHT_BARE`: the
+                        device's own shade is, which thins with the crowns
     src/game/tree-levels.ts
                         the realistic trees' three levels of detail (#617) —
                         full, middle and impostor by RANK, both tree kinds

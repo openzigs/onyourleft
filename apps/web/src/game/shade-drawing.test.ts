@@ -21,6 +21,7 @@ import type { BlobCaster, BlobCasters } from './ground-blob';
 import { blobCasters } from './ground-blob';
 import {
   BOX_SUNK_METRES,
+  crownInk,
   CROWN_MIDDLE_SHARE,
   SHADE_ABOVE,
   SHADE_PIECES,
@@ -377,9 +378,15 @@ describe('a bake’s passes, one piece a frame — #4682', () => {
   it('stands a crown in for each plant and a box for each building, and nothing for what is not there', () => {
     const window = new ShadeWindow();
     const to = recorded();
-    const plant = (x: number, z: number, radius: number, height: number): void => {
+    const plant = (
+      x: number,
+      z: number,
+      radius: number,
+      height: number,
+      strength: number,
+    ): void => {
       const caster = window.crowns.casters[window.crowns.count] as BlobCaster;
-      Object.assign(caster, { x, y: 30, z, round: true, halfAcross: radius, height });
+      Object.assign(caster, { x, y: 30, z, round: true, halfAcross: radius, height, strength });
       window.crowns.count += 1;
     };
     const buildings = blobCasters(4);
@@ -401,8 +408,8 @@ describe('a bake’s passes, one piece a frame — #4682', () => {
     const gather = (): readonly BlobCasters[] => {
       asked += 1;
       window.crowns.count = 0;
-      plant(210, -590, 2.5, 12);
-      plant(190, -640, 1, 3);
+      plant(210, -590, 2.5, 12, 1);
+      plant(190, -640, 1, 3, 0.4);
       return [buildings, blobCasters(2)];
     };
     ride(window, to, SHADE_PIECES.length, RIDER, gather);
@@ -413,6 +420,10 @@ describe('a bake’s passes, one piece a frame — #4682', () => {
     expect(cast.counts.slice(1)).toEqual([2, 1]);
     const [, crowns, boxes] = cast.meshes as [DrawnMesh, DrawnMesh, DrawnMesh];
     const crown = crowns.instanceMatrix?.array ?? new Float32Array(16);
+    // Its ink, in the number of its matrix nothing else reads: the bare one's less — #4860.
+    expect(crown[15]).toBe(1);
+    expect(crown[31]).toBeCloseTo(crownInk(0.4), 6);
+    expect(crownInk(0.4)).toBeLessThan(0.2);
     // Its place: where it stands, its middle 0.6 of its height up.
     expect([crown[12], crown[14]]).toEqual([210, -590]);
     expect(crown[13]).toBeCloseTo(30 + 12 * CROWN_MIDDLE_SHARE, 4);
@@ -422,6 +433,7 @@ describe('a bake’s passes, one piece a frame — #4682', () => {
     expect([box[12], box[14]]).toEqual([230, -580]);
     expect(box[13]).toBeCloseTo(30 + (9 - BOX_SUNK_METRES) / 2, 5);
     expect([box[0], box[5], box[10]]).toEqual([8, 9 + BOX_SUNK_METRES, 12]);
+    expect(box[15]).toBe(1);
     // The cast from above draws the same stand-ins: they are gathered once.
     expect((to.passes[3] as Pass).counts.slice(1)).toEqual([2, 1]);
     // A bake with nothing standing casts nothing but the wipe's clean texture.

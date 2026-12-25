@@ -1517,8 +1517,8 @@ function realisticImageCount(): number {
     // #623: the rider's kit, relief and occlusion maps.
     REALISTIC_RIDER_MAP_NAMES.length +
     // #966: the wordmark; #3279: the road signs' atlas; #4642: the ground
-    // cover's.
-    3 +
+    // cover's; #4860: the bare broadleaves', once.
+    4 +
     // #3322, #4640: the grown species' leaf atlas, and the bark of a species
     // some setting plants — what a load asks for, not every file committed.
     plantedGrownMapFiles().length +

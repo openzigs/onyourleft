@@ -1127,6 +1127,16 @@ describe('the page’s day and its decorations — #1622', () => {
       expect(hidden.nature).toEqual(shown.nature);
     }
   });
+
+  it('keeps every leaf up on any date with -nature, and leaves the holiday alone — #4860', () => {
+    const season = (levers: string) =>
+      seasonWithLevers(parseConfig(`?date=2026-12-20${levers}`), NORTH, MID_JULY);
+    expect(season('').nature.winter).toBeGreaterThan(0.5);
+    expect(season('&levers=-nature')).toEqual({
+      holiday: 'winter-lights',
+      nature: { autumn: 0, winter: 0 },
+    });
+  });
 });
 
 describe('nearest-rank percentiles', () => {

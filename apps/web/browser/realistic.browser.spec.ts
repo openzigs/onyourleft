@@ -124,8 +124,12 @@ const ridden = async (page: Page, query: string, date: string): Promise<Ridden> 
   return { ...run, files: [...new Set(fetched)].sort(), shot };
 };
 
-/** The same frame in the same calls, from the same files, as `july`. */
-const costsNothing = (run: Ridden, july: Ridden): void => {
+/**
+ * The same frame in the same calls, from the same files, as `july`; and in
+ * the same triangles, or in fewer once its broadleaves are `bare` (#4860: a
+ * bare crown is drawn from about a third of its cards).
+ */
+const costsNothing = (run: Ridden, july: Ridden, bare = false): void => {
   // Not vacuous: the page fetched the world it draws.
   expect(july.files.length).toBeGreaterThan(10);
   // #4642: but for the ground cover, whose cards ARE the season's — flowers
@@ -141,11 +145,12 @@ const costsNothing = (run: Ridden, july: Ridden): void => {
     july.result.lastFrame.calls - coverCalls(july),
   );
   expect(cover(run)).toBeLessThanOrEqual(REALISTIC_GROUND_COVER_TRIANGLES);
-  expect(run.result.lastFrame.triangles - cover(run)).toBe(
-    july.result.lastFrame.triangles - cover(july),
-  );
+  const [now, then] = [run, july].map((each) => each.result.lastFrame.triangles - cover(each));
+  if (bare) expect(now).toBeLessThan(then as number);
+  else expect(now).toBe(then);
   expect(run.result.drawCalls - coverCalls(run)).toBe(july.result.drawCalls - coverCalls(july));
-  // No texture, no sky and no model is added: the same files, the same bytes held.
+  // No texture, no sky and no model is added: the same files, the same bytes held
+  // (#4860: the bare trees' picture is loaded with the rest, in July too).
   expect(run.files).toEqual(july.files);
   expect(run.page.textures?.bytes).toBe(july.page.textures?.bytes);
   expect(run.result.rung).toBe(july.result.rung);
@@ -298,7 +303,7 @@ test.describe('the route’s own season, in the realistic world — #1623', { ta
     for (const load of [july, january]) {
       expect(load.result.drawingBuffer).toEqual([SIXTEENTH_PAGE.width, SIXTEENTH_PAGE.height]);
     }
-    costsNothing(january, july);
+    costsNothing(january, july, true);
     // The ground and the roofs are drawn under the route's own winter.
     expect(january.shot.equals(july.shot)).toBe(false);
   });
