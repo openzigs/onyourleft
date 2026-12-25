@@ -41,9 +41,10 @@
  * while it moves, so no step of this may be long whatever the map says. It is
  * put down at each piece, and within one's search at the latest each
  * {@link HELD_WORK_PER_STEP}; the search is pooled at
- * {@link HELD_WORK_PER_PIECE} a piece ({@link Work}). A piece not reached before the pool is spent, one longer than any
- * building ({@link MAX_CELLS}), or one that touches more than
- * {@link MAX_CONTACTS} others, has nothing more found to hold it.
+ * {@link HELD_WORK_PER_PIECE} a piece ({@link Work}). A piece not reached
+ * before the pool is spent, one longer than any building ({@link MAX_CELLS}),
+ * or one that touches more than {@link MAX_CONTACTS} others, has nothing more
+ * found to hold it.
  *
  * Names no coordinate and formats no string (ADR 0004 D).
  */
@@ -240,11 +241,16 @@ export function* heldParts(
     }
     return points;
   };
-  /** Which drawn piece holds `index`: of those it stands on, the one most of it is over. */
+  /**
+   * Which drawn piece holds `index`: of those it stands on, the one most of it
+   * is over; and of those it is fixed to, the one whose building is nearest, so
+   * that how far a chain reaches is not the map's order (#4882).
+   */
   const holderOf = (index: number): number | undefined => {
     let under = 0;
     let standsOn: Contact | undefined;
     let fixedTo: Contact | undefined;
+    let reach = Number.POSITIVE_INFINITY;
     const tall = at(index).top - at(index).base;
     for (const contact of touching(index)) {
       if (!isDrawn(contact.other)) continue;
@@ -256,13 +262,15 @@ export function* heldParts(
         }
       }
       if (
-        fixedTo === undefined &&
         contact.beside &&
         height >= Math.min(SIDE_METRES.up, tall) - MEETS_METRES &&
-        standsAsMapped(contact.other) &&
-        near(boxes.get(index) as Box, footOf(contact.other), SIDE_REACH_METRES)
+        standsAsMapped(contact.other)
       ) {
-        fixedTo = contact;
+        const away = apart(boxes.get(index) as Box, footOf(contact.other));
+        if (away <= SIDE_REACH_METRES && away < reach) {
+          fixedTo = contact;
+          reach = away;
+        }
       }
     }
     const missing = missingUnder(index);
@@ -385,7 +393,7 @@ function* contactsOf(
         }
         seen.add(index);
         if (work.spent || full(index) || full(other)) continue;
-        if (!near(box, boxes.get(index) as Box, BESIDE_METRES)) continue;
+        if (!(apart(box, boxes.get(index) as Box) <= BESIDE_METRES)) continue;
         const above = pieces[index] as Piece;
         work.spend(3 * POINTS * (floatsOf(above) + floatsOf(piece)));
         own ??= pointsIn(piece, box);
@@ -494,8 +502,9 @@ const standsAt = (piece: Piece, x: number, z: number): boolean =>
   insideRing(piece.outline, x, z) && !piece.holes.some((hole) => insideRing(hole, x, z));
 
 /** Whether two boxes are within `metres` of each other. */
-const near = (a: Box, b: Box, metres: number): boolean =>
-  a[0] <= b[1] + metres && b[0] <= a[1] + metres && a[2] <= b[3] + metres && b[2] <= a[3] + metres;
+/** How far apart two boxes are, along whichever axis that is most; under nought where they overlap. */
+const apart = (a: Box, b: Box): number =>
+  Math.max(a[0] - b[1], b[0] - a[1], a[2] - b[3], b[2] - a[3]);
 
 function boxOf(ring: Ring): Box {
   let [minX, maxX, minZ, maxZ] = [Infinity, -Infinity, Infinity, -Infinity];

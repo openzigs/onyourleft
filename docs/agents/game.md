@@ -2605,6 +2605,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sheet at a hairpin), is no evidence, and the piece
                         runs straight on through its middle, but is LEFT OUT
                         where that end would hang above a lower sheet.
+                        ⚠️ Since #4882 it stands on its OWN leg's ground, the
+                        sheet by the height it was planned at, where another
+                        leg's comes over that, or failing one the lowest over
+                        it (§`ownGround`): on bends of 14 m
+                        a sheet did for two frames in ten, and fences 65 m
+                        ahead blinked. And an end behind the line the frame's
+                        ground starts on hangs over nothing (§`endGround`).
                         ⚠️ The line the ground itself ends on is ground
                         (§`groundAtEnd`, #4863): a field's fence stands on it
                         where a route starts, and blinked. So it is where
@@ -3157,7 +3164,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         nothing mapped under most of it, where it is fixed to
                         the side of one that is drawn as mapped (a real
                         overhang), within 50 m of the building on the ground
-                        (#4871). Otherwise it is
+                        (#4871), the nearest it is joined to (#4882). Otherwise it is
                         brought down onto what is drawn under it, or to the
                         ground, if it is at least as tall as the gap; or it is
                         left out, `in-the-air`. Pure, at plan time, its work

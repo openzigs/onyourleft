@@ -1083,6 +1083,39 @@ describe('a bend does not fold the scenery into the road — #348', () => {
     }
   });
 
+  // #4882: a chord that a route's end cuts short is read over its own length.
+  // Three quarters of a circuit, so it starts and finishes on the bend.
+  it('goes no deeper into a bend at either end of a route than further along it', () => {
+    let nearAnEnd = 0;
+    for (let radiusMetres = 20; radiusMetres < 45; radiusMetres += 0.5) {
+      const whole = circuit(radiusMetres);
+      const steps = Math.ceil(whole.totalDistance * 0.075);
+      const profile = routeProfile(
+        Array.from({ length: steps }, (_, index) => ({
+          position: positionAt(whole, index * 10),
+          elevation: altitudeMetres(0),
+        })),
+      );
+      const centre = circuitCentre(radiusMetres, whole);
+      const length = profile.totalDistance;
+      for (const [from, to] of [
+        [0, 30],
+        [length - 30, length],
+      ] as const) {
+        const depths = place(profile, from, to).map((item) =>
+          Math.abs(Math.hypot(item.x - centre.x, item.z - centre.z) - radiusMetres),
+        );
+        nearAnEnd += depths.length;
+        expect({
+          radiusMetres,
+          from,
+          deepest: Math.max(0, ...depths) <= 0.7 * radiusMetres,
+        }).toEqual({ radiusMetres, from, deepest: true });
+      }
+    }
+    expect(nearAnEnd).toBeGreaterThan(50);
+  });
+
   // ⚠️ **A `NaN` here is invisible rather than loud**, which is why it is
   // asserted over the sweep rather than left to the eye: `three-renderer.ts`
   // makes the same argument about a degenerate look-at — a `NaN` in a vertex

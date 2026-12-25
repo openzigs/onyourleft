@@ -148,6 +148,29 @@ describe('a piece fixed to the side of another raised one — #4871', () => {
     expect(on.slice(0, 6)).toEqual([0, 1, 2, 3, 4, 5]);
     expect(on.slice(6)).toEqual([undefined, undefined, undefined, undefined]);
   });
+
+  it('reaches those 50 m from the nearest building it is joined to, in whatever order the map lists them — #4882', () => {
+    const far = foot(SHAFT, 60);
+    // Beside the bridge's fifth piece, and nothing else of it.
+    const nearest = foot(box(60, 4, 10, 20), 60);
+    const bridge = Array.from({ length: 7 }, (_, at) =>
+      raised(box(20 + at * 10, 0, 10, 4), [20, 24]),
+    );
+    const heldOf = (pieces: readonly Piece[]): number =>
+      held(...pieces).filter((each) => each?.lift === 20).length;
+    // The last piece is 60 m from the far building and 10 from the nearest.
+    expect(heldOf([far, ...bridge])).toBe(6);
+    expect(
+      [
+        [far, nearest, ...bridge],
+        [nearest, far, ...bridge],
+        [far, ...bridge, nearest],
+        [nearest, ...bridge, far],
+        [...bridge, far, nearest],
+        [...bridge, nearest, far],
+      ].map(heldOf),
+    ).toEqual([7, 7, 7, 7, 7, 7]);
+  });
 });
 
 describe('a piece that nothing drawn holds — #4861', () => {
@@ -322,5 +345,18 @@ describe('how long one step of the search is, whatever the map says — #4871', 
     const under = foot(box(0, 0, 99, 99), 40);
     expect(held(under, ...low, roof)[0]?.on).toBe(0);
     expect(held(...low, under, roof)).toEqual([undefined]);
+  });
+
+  it('and at 1,024 of what touches a piece listed after them — #4882', () => {
+    // Small rooms on one wide hall, none touching another.
+    const rooms = (count: number): readonly Piece[] =>
+      Array.from({ length: count }, (_, at) =>
+        raised(box((at % 32) * 3, Math.floor(at / 32) * 3, 2, 2), [40, 45]),
+      );
+    const hall = foot(box(0, 0, 99, 99), 40);
+    const leftOut = (count: number): number =>
+      held(...rooms(count), hall).filter((each) => each === undefined).length;
+    expect(leftOut(1_024)).toBe(0);
+    expect(leftOut(1_030)).toBe(6);
   });
 });
