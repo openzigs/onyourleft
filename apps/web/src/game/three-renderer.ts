@@ -1109,7 +1109,7 @@ import {
 import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
   bareSurfaceColourIn,
-  grassInAutumn,
+  grassInSeason,
   groundColourIn,
   roofSnowIn,
   SNOW,
@@ -1154,6 +1154,7 @@ import {
   cardsLast,
   crownDrawn,
   leavesIn,
+  type Leaves,
   shadeOfBare,
   twigLevels,
   type BareSpecies,
@@ -10405,6 +10406,14 @@ async function loadEveryRealisticFile(
       await rest();
       if (signal?.aborted === true) throw new RealisticLoadAborted();
     };
+    // #4886: and each broadleaf's index in its winter order, a mesh a step.
+    const readyForWinter = async (shape: RealisticShape): Promise<void> => {
+      if (bareWearOf(shape.name) === undefined) return;
+      for (const part of [...shape.parts, ...(shape.middle?.parts ?? [])]) {
+        await rested();
+        readyWinter(part);
+      }
+    };
     const vegetation = new Map<RealisticVegetationKind, readonly RealisticShape[]>();
     // #3252: each committed tree before its materials are merged, by name.
     const hosts = new Map<string, RealisticShape>();
@@ -10435,6 +10444,7 @@ async function loadEveryRealisticFile(
         loaded.shapes[loaded.shapes.length - 1] = shape;
         // #630: every plant's foliage sways, and a rock does not.
         if (each.kind !== 'rock') withFoliageSwayOf(shape);
+        await readyForWinter(shape);
         prepared.push(shape);
       }
       vegetation.set(each.kind, prepared);
@@ -10466,6 +10476,7 @@ async function loadEveryRealisticFile(
       const shape = realisticMaterialsMerged ? mergeShapeMaterials(grown, species.id) : grown;
       loaded.shapes[loaded.shapes.length - 1] = shape;
       withFoliageSwayOf(shape);
+      await readyForWinter(shape);
       vegetation.set(species.kind, [...(vegetation.get(species.kind) ?? []), shape]);
     }
     const [skyTexture, roadColour, roadNormal, groundColour, groundNormal, body] =
@@ -12755,25 +12766,64 @@ const BARE_TAUGHT = new WeakSet<Material>();
 /** Where the crown starts in a broadleaf's index, once it has been put last. @see thinCrown */
 const CROWN_STARTS = new WeakMap<BufferGeometry, number>();
 
+/** A broadleaf's index with its crown put last, and where that starts. @see readyWinter */
+interface WinterIndex {
+  readonly indices: Uint16Array | Uint32Array;
+  readonly start: number;
+}
+
+/** Each loaded broadleaf's, until the first leaf is down and it is drawn by it. */
+const WINTER_INDICES = new WeakMap<BufferGeometry, WinterIndex>();
+
+/** @see bare-trees.ts §`cardsLast` */
+function winterIndexOf({ geometry, material }: RealisticPart): WinterIndex | undefined {
+  const index = geometry.getIndex();
+  if (index === null) return undefined;
+  const cut = FOLIAGE_LAYERS.get(material);
+  const layer = geometry.getAttribute('oylLayer') as BufferAttribute | undefined;
+  const single = material.alphaTest > 0;
+  const indices = (index.array as Uint16Array | Uint32Array).slice();
+  const start = cardsLast(indices, (vertex) =>
+    layer === undefined ? single : cut?.[layer.getX(vertex)] === true,
+  );
+  return { indices, start };
+}
+
 /**
- * Draws a broadleaf's mesh with the cards its leaves down leave it — #4860,
- * `bare-trees.ts` §`cardsLast`. Its index is put in order the first time any
- * leaf is down, so a summer's ride never pays for it.
+ * Puts a loaded broadleaf's index in its winter order ahead of the first
+ * winter frame — #4886: for thirty meshes that was one stop of the main
+ * thread as a ride began. The loader does it a mesh at a time, behind the
+ * loading screen, in every season: which one it is the loader is not told, and
+ * a loaded world is kept from ride to ride. In leaf the mesh is drawn by the
+ * index it came with, so a summer's frame is what it was.
  */
-function thinCrown({ geometry, material }: InstancedMesh, bare: number): void {
+function readyWinter(part: RealisticPart): void {
+  const winter = winterIndexOf(part);
+  if (winter !== undefined) WINTER_INDICES.set(part.geometry, winter);
+}
+
+/**
+ * Draws a broadleaf's mesh with the cards its leaves down leave it — #4860.
+ * From the first day any leaf is down it is drawn by its winter index: the
+ * loader's ({@link readyWinter}), or one worked out here for a mesh no loader
+ * made.
+ */
+function thinCrown(mesh: InstancedMesh, bare: number): void {
+  const { geometry } = mesh;
   const index = geometry.getIndex();
   if (index === null) return;
   let start = CROWN_STARTS.get(geometry);
   if (start === undefined) {
     if (bare === 0) return;
-    const cut = FOLIAGE_LAYERS.get(material as Material);
-    const layer = geometry.getAttribute('oylLayer') as BufferAttribute | undefined;
-    const single = (material as Material).alphaTest > 0;
-    start = cardsLast(index.array as Uint16Array | Uint32Array, (vertex) =>
-      layer === undefined ? single : cut?.[layer.getX(vertex)] === true,
-    );
+    const winter =
+      WINTER_INDICES.get(geometry) ??
+      winterIndexOf({ geometry, material: mesh.material as MeshStandardMaterial });
+    if (winter === undefined) return;
+    (index.array as Uint16Array | Uint32Array).set(winter.indices);
     index.needsUpdate = true;
+    start = winter.start;
     CROWN_STARTS.set(geometry, start);
+    WINTER_INDICES.delete(geometry);
   }
   geometry.setDrawRange(0, start + crownDrawn(index.count - start, bare));
 }
@@ -21426,6 +21476,11 @@ export class RealisticVegetationBelt {
   #ordered = true;
   /** #4860: the share of the broadleaves' leaves that are down. @see setBare */
   #bare = 0;
+  /** Every mesh that goes bare, once each, and its level: the ones {@link setBare} is asked for. */
+  readonly #shedding: readonly {
+    readonly mesh: InstancedMesh;
+    readonly level: keyof typeof FOLIAGE_RENDER_ORDER;
+  }[];
   /** #1523: each fir mesh's depth pre-pass, and the materials they wear. @see withDepthPrepass */
   readonly #prepasses: DepthPrepass[] = [];
   readonly #prepassMaterials: MeshStandardMaterial[] = [];
@@ -21563,6 +21618,24 @@ export class RealisticVegetationBelt {
       });
     }
     this.#prepareFirs();
+    this.#shedding = this.#kinds.flatMap((each) => {
+      const shed = (
+        level: keyof typeof FOLIAGE_RENDER_ORDER,
+        meshes: readonly (InstancedMesh | undefined)[],
+      ) =>
+        // Once each: a tree with no picture of its own is drawn in its host's.
+        [...new Set(meshes)].flatMap((mesh) =>
+          mesh !== undefined && goesBare(mesh.material as Material) ? [{ mesh, level }] : [],
+        );
+      return [
+        ...shed('near', each.near.flat()),
+        ...shed(
+          'middle',
+          each.middle.flatMap((meshes) => meshes ?? []),
+        ),
+        ...shed('impostor', each.far),
+      ];
+    });
   }
 
   /**
@@ -21702,26 +21775,17 @@ export class RealisticVegetationBelt {
   setBare(bare: number): void {
     this.#bare = bare;
     const on = bare > 0;
-    for (const each of this.#kinds) {
-      const levels = [
-        ['near', each.near.flat()],
-        ['middle', each.middle.flatMap((meshes) => meshes ?? [])],
-        ['impostor', each.far],
-      ] as const;
-      for (const [level, meshes] of levels) {
-        for (const mesh of meshes) {
-          if (mesh === undefined || !goesBare(mesh.material as Material)) continue;
-          (mesh.material as Material).transparent = on;
-          // A picture of nothing but twigs hides nothing behind it.
-          (mesh.material as Material).depthWrite = level !== 'impostor' || bare < 1;
-          if (level !== 'impostor') thinCrown(mesh, bare);
-          mesh.renderOrder = on
-            ? -FOLIAGE_RENDER_ORDER[level]
-            : this.#ordered
-              ? foliageRenderOrder(mesh, level)
-              : 0;
-        }
-      }
+    for (const { mesh, level } of this.#shedding) {
+      const material = mesh.material as Material;
+      material.transparent = on;
+      // A picture of nothing but twigs hides nothing behind it.
+      material.depthWrite = level !== 'impostor' || bare < 1;
+      if (level !== 'impostor') thinCrown(mesh, bare);
+      mesh.renderOrder = on
+        ? -FOLIAGE_RENDER_ORDER[level]
+        : this.#ordered
+          ? foliageRenderOrder(mesh, level)
+          : 0;
     }
   }
 
@@ -37654,6 +37718,8 @@ class ThreeGameView implements GameView {
   #riderKit: RiderKit = RIDER_KITS.rider;
   /** What {@link setSeason} was last told. #1623 to #1627 draw from it. */
   #season: Season = NO_SEASON;
+  /** What that season leaves on the broadleaves. @see bare-trees.ts leavesIn */
+  #leaves: Leaves = leavesIn(NO_SEASON.nature);
   /** What each holiday decorates with — #1624: the product's, or the owner's page's probe. @see decorationKindsOf */
   #decorationKinds: ItemTable = HOLIDAY_DECORATIONS;
   /** Which surfaces' shaders the realistic road and ground are built with. @see realisticSurfacesOf */
@@ -38087,11 +38153,14 @@ class ThreeGameView implements GameView {
     // #1692: and the verge's ploughed slush, so the road's edge line still reads.
     SEASON.oylVergeSlush.value = vergeSlushIn(frame.world, winter);
     const snowCover = snowCoverIn(frame.world, winter);
-    // #4865: and under its autumn, so much of it as shows out of the snow.
+    // #4865, #4886: and under its autumn and its bare trees, so much of it as
+    // shows out of the snow.
     const autumn = this.#drawing === 'realistic' ? this.#season.nature.autumn : 0;
-    const ground = grassInAutumn(
+    const dull = this.#drawing === 'realistic' ? this.#leaves.bare : 0;
+    const ground = grassInSeason(
       winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter),
       autumn * (1 - snowCover),
+      dull * (1 - snowCover),
     );
     // #4710: and the ground's photograph under that snow. @see snowedTexel
     SEASON.oylGroundSnow.value = snowCover;
@@ -38099,7 +38168,7 @@ class ThreeGameView implements GameView {
     // realistic world, whose ground's program lays them. @see snow-patches.ts
     const bare =
       this.#drawing === 'realistic' && this.#surfaces.groundBlend && snowIsPatchy(snowCover)
-        ? grassInAutumn(frame.world.snow.bareColour, autumn)
+        ? grassInSeason(frame.world.snow.bareColour, autumn, dull)
         : undefined;
     if (bare !== undefined) {
       SEASON.oylSnowOver.value = 1 / snowCover;
@@ -38236,7 +38305,7 @@ class ThreeGameView implements GameView {
       frame.camera,
     );
     // #4860: before anything asks what a broadleaf shades or how it is drawn.
-    this.#realistic?.vegetation.setBare(leavesIn(this.#season.nature).bare);
+    this.#realistic?.vegetation.setBare(this.#leaves.bare);
     this.#realistic?.updateScenery(scenery, frame.camera, frame);
     this.#realistic?.groundScenery(
       scenery,
@@ -38417,7 +38486,11 @@ class ThreeGameView implements GameView {
       colours: hillColours(
         // What a card's leaves are lit by, for their reason: these hills are
         // unlit, and at dusk the ground in front of them is not.
-        linearUnder(frame.world.groundColour, this.#weatherShading.share),
+        // The ground's own green, turned with the season as it is (#4886).
+        linearUnder(
+          grassInSeason(frame.world.groundColour, this.#season.nature.autumn, this.#leaves.bare),
+          this.#weatherShading.share,
+        ),
         linearUnder(ground, this.#weatherShading.share),
         this.#season.nature.autumn,
         snow,
@@ -39000,6 +39073,7 @@ class ThreeGameView implements GameView {
    */
   setSeason(season: Season): void {
     this.#season = season;
+    this.#leaves = leavesIn(season.nature);
     this.#writeLeaves();
     // #1626: the mapped doors' wreath, while the winter lights are on.
     SEASON.oylWreath.value = wreathOf(season);
@@ -39007,9 +39081,8 @@ class ThreeGameView implements GameView {
 
   /** #1623, #4860: how far this view's leaves have turned, and how many are down. */
   #writeLeaves(): void {
-    const { bare, turned } = leavesIn(this.#season.nature);
-    SEASON.oylAutumn.value = turned;
-    SEASON.oylBare.value = bare;
+    SEASON.oylAutumn.value = this.#leaves.turned;
+    SEASON.oylBare.value = this.#leaves.bare;
   }
 
   /** @see seasonOf */

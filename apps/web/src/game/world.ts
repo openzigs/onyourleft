@@ -624,18 +624,37 @@ export function snowCoverIn(world: Pick<WorldStyle, 'snow'>, winter: number): nu
 export const AUTUMN_GRASS: readonly [number, number, number] = [1.11, 0.98, 0.84];
 
 /**
- * The ground colour `bare` in an autumn 0 to 1 deep (`season.ts`
- * §`Nature.autumn`), for the realistic world's ground and the grass standing
- * on it: #4865. The dry grass beside the road is straw then, and
- * on ground left at July's green each tuft of it was a clump by itself. As
- * a share of what the ground is, so it turns alike at noon and at dusk. With no
- * autumn it is `bare`, exactly.
+ * And with every leaf down: **1.08**, **0.94** and **0.96**, July's green gone
+ * dull and a little yellow (#4886). Grass stops growing before December and
+ * is green again as the leaves are. Never brown: green leads in it yet.
  */
-export function grassInAutumn(bare: number, autumn: number): number {
-  const [red, green, blue] = AUTUMN_GRASS.map((share, at) =>
-    Math.min(255, Math.round(((bare >> (16 - at * 8)) & 0xff) * share)),
-  ) as [number, number, number];
-  return mix(bare, (red << 16) | (green << 8) | blue, clamp01(autumn));
+export const WINTER_GRASS: readonly [number, number, number] = [1.08, 0.94, 0.96];
+
+/** `colour`, each packed channel multiplied by its share. */
+function inShares(colour: number, shares: readonly [number, number, number]): number {
+  const channel = (shift: number, share: number): number =>
+    Math.min(255, Math.round(((colour >> shift) & 0xff) * share)) << shift;
+  return channel(16, shares[0]) | channel(8, shares[1]) | channel(0, shares[2]);
+}
+
+/**
+ * The ground colour `bare` in the route's season, for the realistic world's
+ * ground, the grass standing on it and the far hills: in an autumn 0 to 1 deep
+ * (`season.ts` §`Nature.autumn`), and `winter` of the way to the grass a bare
+ * tree stands on (`bare-trees.ts` §`Leaves.bare`).
+ *
+ * In autumn the dry grass beside the road is straw, and on ground left at
+ * July's green each tuft of it was a clump by itself (#4865). Under a bare
+ * tree July's green was another season's (#4886), so the grass goes dull as the
+ * leaves come down and turns green as they come back. Both are shares of what
+ * the ground is, so it turns alike at noon and at dusk. With neither it is
+ * `bare`, exactly.
+ */
+export function grassInSeason(bare: number, autumn: number, winter: number): number {
+  let grass = bare;
+  if (autumn > 0) grass = mix(grass, inShares(bare, AUTUMN_GRASS), clamp01(autumn));
+  if (winter > 0) grass = mix(grass, inShares(bare, WINTER_GRASS), clamp01(winter));
+  return grass;
 }
 
 /**

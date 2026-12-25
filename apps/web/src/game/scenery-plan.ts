@@ -237,6 +237,8 @@ export const SCENERY_SPECIES: readonly ScenerySpecies[] = [
     words: 'a dense, rounded thorn bush: a hedgerow bush',
     making: 'grown',
     shapes: ['grown_thorn'],
+    // #4886: a hawthorn's leaves turn before they fall, as every broadleaf's do.
+    turns: true,
   },
   {
     id: 'laurel',
@@ -459,7 +461,7 @@ export function shapeNameFor(
  * Whether a bush's shape turns in autumn — #4669: a species marked
  * {@link ScenerySpecies.turns}. `three-renderer.ts` teaches such a shape's
  * materials the broadleaves' autumn; every tree is taught by its kind, and
- * the three bushes that came before #4669 stay green.
+ * the evergreen bushes stay green. The thorn sheds its leaves and turns too (#4886).
  */
 export function turnsInAutumnShape(shape: string): boolean {
   const species = speciesOfShape(shape);

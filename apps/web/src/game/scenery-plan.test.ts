@@ -434,13 +434,17 @@ describe('more bushes and rocks, by the ground they stand on — #4669', () => {
   });
 
   it('turns the bushes that shed their leaves in autumn, and no evergreen, tree or rock by this rule', () => {
-    expect(['fern_02_b', 'didelta_spinosa_small'].map(turnsInAutumnShape)).toEqual([true, true]);
+    // #4886: the hawthorn too, whose leaves fall as every broadleaf's do.
+    expect(['fern_02_b', 'didelta_spinosa_small', 'grown_thorn'].map(turnsInAutumnShape)).toEqual([
+      true,
+      true,
+      true,
+    ]);
     for (const shape of [
       'othonna_cerarioides_g',
       'othonna_cerarioides_d',
       'shrub_02_a',
       'shrub_02_c',
-      'grown_thorn',
       'grown_laurel',
       'generated_oak_a',
       'boulder_01',

@@ -50,7 +50,7 @@ import {
   WORLD_HIGHEST_LAND_METRES,
   WORLD_SAMPLE_LIMIT,
   fogFactor,
-  grassInAutumn,
+  grassInSeason,
   groundColourIn,
   irradianceOn,
   roofSnowIn,
@@ -642,19 +642,48 @@ describe('the ground under the route’s own winter — #1623', () => {
       (packed >> 8) & 0xff,
       packed & 0xff,
     ];
-    expect(grassInAutumn(july, 0)).toBe(july);
+    expect(grassInSeason(july, 0, 0)).toBe(july);
     const [red, green, blue] = channels(july);
-    const [turnedRed, turnedGreen, turnedBlue] = channels(grassInAutumn(july, 1));
+    const [turnedRed, turnedGreen, turnedBlue] = channels(grassInSeason(july, 1, 0));
     // Redder and less blue, the two shares its straw is: and green leads yet.
     expect(turnedRed / turnedGreen).toBeGreaterThan((red / green) * 1.08);
     expect(turnedBlue / turnedGreen).toBeLessThan((blue / green) * 0.92);
     expect(turnedGreen).toBeGreaterThan(turnedRed);
     // By degrees as the season comes on.
-    const [halfRed] = channels(grassInAutumn(july, 0.5));
+    const [halfRed] = channels(grassInSeason(july, 0.5, 0));
     expect(halfRed).toBeGreaterThan(red);
     expect(halfRed).toBeLessThan(turnedRed);
     // A channel that has no further to go stays a channel.
-    expect(grassInAutumn(0xffffff, 1) >> 16).toBe(0xff);
+    expect(grassInSeason(0xffffff, 1, 0) >> 16).toBe(0xff);
+  });
+
+  it('dulls the grass under bare trees and yellows it a little, and never browns it — #4886', () => {
+    for (const latitude of [30, 41, 51.5, 60]) {
+      const july = worldStyle(routeAt({ latitude, altitude: 0 })).groundColour;
+      const channels = (packed: number): readonly [number, number, number] => [
+        (packed >> 16) & 0xff,
+        (packed >> 8) & 0xff,
+        packed & 0xff,
+      ];
+      /** How far a colour is from grey, and how far its red has come up to its green. */
+      const read = (packed: number) => {
+        const [red, green, blue] = channels(packed);
+        return { strong: (green - Math.min(red, blue)) / green, yellow: red / green, green };
+      };
+      const [before, winter] = [read(july), read(grassInSeason(july, 0, 1))];
+      expect(winter.green).toBeLessThan(before.green);
+      expect(winter.strong).toBeLessThan(before.strong);
+      expect(winter.yellow).toBeGreaterThan(before.yellow * 1.08);
+      // Red level with green is where a dull yellow is a brown.
+      expect(winter.yellow).toBeLessThan(0.93);
+      // By degrees, as the leaves come down.
+      const half = read(grassInSeason(july, 0, 0.5));
+      expect(half.yellow).toBeGreaterThan(before.yellow);
+      expect(half.yellow).toBeLessThan(winter.yellow);
+      // Deep in winter none of the autumn's straw is left in it.
+      expect(grassInSeason(july, 1, 1)).toBe(grassInSeason(july, 0, 1));
+      expect(grassInSeason(july, 0.5, 0.5)).not.toBe(grassInSeason(july, 0, 0.5));
+    }
   });
 
   it('draws exactly today’s ground with no winter, and for a route with no positions', () => {
