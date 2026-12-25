@@ -855,7 +855,7 @@ export const REALISTIC_SIGN_ATLAS = 'road_signs_atlas.ktx2';
 export const REALISTIC_BARE_TREES = 'bare_trees_atlas.ktx2';
 
 /**
- * The ground cover's one atlas — #4642: photographed plants, fifteen tiles
+ * The ground cover's one atlas — #4642: photographed plants, thirteen tiles
  * to the layout `ground-cover.ts` §`COVER_TILES` states. Poly Haven's scanned
  * grasses, weeds and wild flowers seen from the side, and ambientCG's fallen
  * leaves and a Poly Haven rock set's stones seen from above, rendered by

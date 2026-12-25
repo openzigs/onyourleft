@@ -19,6 +19,10 @@
  * ground still opens, under trees too: `terrain.ts` §`ribbonNormals` has the
  * counts and what was tried (#4841).
  *
+ * And the ground's own first line is ground (#4863): a field's fence stands on
+ * it, square to the road where a route starts, and every piece was there and
+ * gone every other metre over the first 60 m (`landform.ts` §`groundAtEnd`).
+ *
  * What is read back is what the renderer draws: `sceneFrame(...).scatter`, a
  * metre at a time.
  *
@@ -49,12 +53,17 @@ import { describe, expect, it } from 'vitest';
 import { metres, type RouteProfile } from '@onyourleft/domain';
 
 import { groundHeightReader } from './landform';
-import { hairpinRoute, windingRoute } from './route-fixtures-testing';
+import { hairpinRoute, northRoute, windingRoute } from './route-fixtures-testing';
 import type { ScatterItem, StructureKind } from './scatter';
 import { sceneFrame } from './scene';
 import { BOUNDARY_KINDS, BOUNDARY_PIECE_METRES } from './settlements';
 import { atStartLine } from './simulation';
-import { CORRIDOR_DENSE_AHEAD_METRES, corridorOrigin, drawnRoadFrame } from './terrain';
+import {
+  CORRIDOR_DENSE_AHEAD_METRES,
+  corridorOrigin,
+  drawnRoadFrame,
+  drawnRoadPosition,
+} from './terrain';
 
 type Frame = ReturnType<typeof sceneFrame>;
 
@@ -97,6 +106,27 @@ function blinks(profile: RouteProfile, from: number, to: number, most: number): 
   return found;
 }
 
+/** Every item that leaves and comes back, however long after, over `odometers` in order: which, and where it was first gone. */
+function goneAndBack(
+  profile: RouteProfile,
+  odometers: readonly number[],
+  within: (item: ScatterItem) => boolean,
+): readonly string[] {
+  const last = new Map<string, number>();
+  const found: string[] = [];
+  odometers.forEach((along, index) => {
+    // With no budget, so that what comes and goes does so for its place alone.
+    for (const item of frameAt(profile, along, Number.MAX_SAFE_INTEGER).scatter) {
+      const key = keyOf(item);
+      const was = last.get(key);
+      last.set(key, index);
+      if (was === undefined || was === index - 1 || !within(item)) continue;
+      found.push(`${key} at ${String(odometers[was + 1])} m`);
+    }
+  });
+  return found;
+}
+
 /** Whether a frame's ground lies under an item's middle. */
 function overGround(frame: Frame, item: ScatterItem): boolean {
   return !Number.isNaN(groundHeightReader(frame.terrain.mesh)(item.x, item.z));
@@ -126,6 +156,99 @@ describe('the ground inside a bend does not open where the dense rows end — #4
         }
       }
       expect(asked).toBe(61 * 7);
+    },
+  );
+});
+
+describe('what stands beside the start of a ride stays there — #4863', () => {
+  const START_METRES = 100;
+  const starts = [
+    ['a winding road that sets off at 40°', windingRoute(1_500, 40, 300)],
+    ['a tighter one that sets off at 60°', windingRoute(1_500, 45, 160)],
+    ['a winding road', windingRoute(1_500)],
+    ['a road due north', northRoute(1_500, () => 0)],
+  ] as const;
+  /** Whether an item stands nearest a point of the road within {@link START_METRES} of its start. */
+  const byTheStart = (profile: RouteProfile) => {
+    const origin = corridorOrigin(profile);
+    return (item: ScatterItem): boolean => {
+      let nearest = Number.POSITIVE_INFINITY;
+      let at = 0;
+      for (let along = 0; along <= 2 * START_METRES + 100; along += 2) {
+        const road = drawnRoadPosition(profile, origin, along);
+        const gap = Math.hypot(road.x - item.x, road.z - item.z);
+        if (gap < nearest) [nearest, at] = [gap, along];
+      }
+      return at <= START_METRES;
+    };
+  };
+
+  // Past the last of it by the corridor's 60 m behind the rider, a metre at a time; and while the
+  // start is in the corridor, by a step that puts the rows at another place on it every frame.
+  it.each(
+    starts.flatMap(([name, profile]) => [
+      [name, 1, START_METRES + 70, profile] as const,
+      [name, 0.37, 62, profile] as const,
+    ]),
+  )(
+    'is never there, gone and there again, on %s, a frame every %f m to %d m',
+    (_name, step, to, profile) => {
+      const odometers = Array.from({ length: Math.ceil(to / step) }, (_, index) => index * step);
+      expect(goneAndBack(profile, odometers, byTheStart(profile))).toStrictEqual([]);
+    },
+  );
+
+  it.each(starts.slice(0, 2))(
+    'and the fence out from the start line is there from the first frame until the ground goes, on %s',
+    (_name, profile) => {
+      const line = drawnRoadFrame(profile, corridorOrigin(profile), 0);
+      if (line === undefined) throw new Error('no road');
+      // Square to the road at its very start: on the line the ground begins at.
+      const onTheLine = (frame: Frame): readonly string[] =>
+        frame.scatter
+          .filter(
+            (item) =>
+              BOUNDARY_KINDS.has(item.kind as StructureKind) &&
+              Math.abs((item.x - line.x) * line.normalZ - (item.z - line.z) * line.normalX) < 1e-3,
+          )
+          .map(keyOf);
+      const first = onTheLine(frameAt(profile, 0));
+      expect(first.length).toBeGreaterThanOrEqual(4);
+      for (let along = 0; along <= 59; along += 1) {
+        expect(onTheLine(frameAt(profile, along)), `at ${String(along)} m`).toStrictEqual(first);
+      }
+      // And not for ever: the corridor lets the start go 60 m behind.
+      expect(onTheLine(frameAt(profile, 61))).toStrictEqual([]);
+    },
+  );
+
+  // Two roads that come back past their own start, so another stretch's ground lies under or over
+  // the line too. The pieces on the line alone: further along, the second one's tight bends drop a few (#4841).
+  it.each([
+    ['a road that comes back by its start', windingRoute(1_500, 30, 160)],
+    ['one that comes back closer, metres lower', windingRoute(1_500, 70, 160)],
+  ] as const)(
+    'and holds its height where another stretch’s ground is on that line, on %s',
+    (_name, profile) => {
+      const line = drawnRoadFrame(profile, corridorOrigin(profile), 0);
+      if (line === undefined) throw new Error('no road');
+      const heights = new Map<string, number[]>();
+      const frames = 59;
+      for (let along = 0; along < frames; along += 1) {
+        for (const item of frameAt(profile, along, Number.MAX_SAFE_INTEGER).scatter) {
+          if (!BOUNDARY_KINDS.has(item.kind as StructureKind)) continue;
+          const off = (item.x - line.x) * line.normalZ - (item.z - line.z) * line.normalX;
+          if (Math.abs(off) >= 1e-3) continue;
+          const key = keyOf(item);
+          heights.set(key, [...(heights.get(key) ?? []), item.y]);
+        }
+      }
+      expect(heights.size).toBeGreaterThanOrEqual(4);
+      for (const [key, seen] of heights) {
+        expect(seen, key).toHaveLength(frames);
+        const steps = seen.slice(1).map((y, index) => Math.abs(y - (seen[index] as number)));
+        expect(Math.max(...steps), key).toBeLessThan(0.03);
+      }
     },
   );
 });

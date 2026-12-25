@@ -4687,8 +4687,12 @@ describe('a procedural structure’s roof under snow, and its wall without it �
             const { fragment, uniforms } = programOf(mesh.material);
             expect(fragment).toContain('uniform float oylRoofSnow;');
             // After the normals, by the surface's own facing — and after the lot's cladding.
+            // A hedge's is laid by where it stands: #4837, `clipped-hedge.test.ts`.
+            const up =
+              'dot(normalize(nonPerturbedNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz))';
+            const snow = kind === 'hedge' ? `oylHedgeSnow(${up}, oylRoofSnow)` : 'oylRoofSnow';
             const at = fragment.indexOf(
-              'diffuseColor.rgb = oylSnowedRoof(diffuseColor.rgb, dot(normalize(nonPerturbedNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)), oylRoofSnow);',
+              `diffuseColor.rgb = oylSnowedRoof(diffuseColor.rgb, ${up}, ${snow});`,
             );
             expect(at).toBeGreaterThan(fragment.indexOf('#include <normal_fragment_maps>'));
             expect(at).toBeGreaterThan(fragment.indexOf('#include <color_fragment>'));

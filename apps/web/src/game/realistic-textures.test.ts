@@ -115,6 +115,7 @@ import { snowEven, snowLine } from './snow-patches';
 import { atStartLine } from './simulation';
 import { LOADING_SLICE_MS, nextTask } from './steps';
 import {
+  grassInAutumn,
   groundColourIn,
   roofSnowIn,
   routeHemisphere,
@@ -521,7 +522,7 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
         .filter((each) => each.role === 'signs')
         .map((each) => [each.format, each.width, each.height]),
     ).toEqual([['ETC2 RGBA', 512, 512]]);
-    // #4642: and the ground cover's photographed plants, fifteen tiles on
+    // #4642: and the ground cover's photographed plants, thirteen tiles on
     // 1024 by 512 px, inside its own ceiling once its mip levels are counted.
     const cover = worn.filter((each) => each.role === 'cover');
     expect(cover.map((each) => [each.format, each.width, each.height])).toEqual([
@@ -4127,7 +4128,7 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
     const riders = renderer.realisticRidersOfLoadedWorld();
     if (riders === undefined) throw new Error('no world');
     const { BICYCLE_LENGTH_METRES, RIDER_HEIGHT_METRES } = await import('./bicycle');
-    const silhouette = riders.silhouette();
+    const silhouette = riders.silhouettes().day;
     const { zMin, zMax, height, reach } = silhouette.bounds;
     console.log(`#626: the side view spans ${JSON.stringify(silhouette.bounds)}`);
     // #4644: with the room round it that the shadow's softness spreads into.
@@ -4159,7 +4160,7 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
     const renderer = await loadedOn(TABLET);
     const riders = renderer.realisticRidersOfLoadedWorld();
     if (riders === undefined) throw new Error('no world');
-    const silhouette = riders.silhouette();
+    const silhouette = riders.silhouettes().day;
     const rows: string[] = [];
     for (const elevation of ELEVATIONS) {
       for (const heading of HEADINGS) {
@@ -4167,7 +4168,7 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
         const marker = riderFacing(heading);
         const thrown = { x: 0, z: 0 };
         expect(silhouettes.silhouetteThrow(marker, sun, thrown)).toBe(true);
-        const area = silhouettes.silhouetteFootprint(silhouette.bounds, thrown, {
+        const area = silhouettes.silhouetteFootprint(silhouette, thrown, {
           acrossMin: 0,
           acrossMax: 0,
           alongMin: 0,
@@ -4208,15 +4209,17 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
     silhouettes = await import('./rider-silhouette');
     const riders = (await loadedOn(TABLET)).realisticRidersOfLoadedWorld();
     if (riders === undefined) throw new Error('no world');
-    const silhouette = riders.silhouette();
-    // And at dusk, where a point is cast on from a few centimetres of height.
+    const { day, dusk } = riders.silhouettes();
+    // And at dusk, where a point is cast on from a few centimetres of height,
+    // from #4877's firm picture.
     for (const elevation of [DUSK_SUN_ELEVATION_DEGREES, 20, 35, ...ELEVATIONS]) {
+      const silhouette = elevation === DUSK_SUN_ELEVATION_DEGREES ? dusk : day;
       let missed = 0;
       let points = 0;
       for (const heading of [0, 45, 90, 225]) {
         const thrown = { x: 0, z: 0 };
         silhouettes.silhouetteThrow(riderFacing(heading), sunAt(elevation), thrown);
-        const area = silhouettes.silhouetteFootprint(silhouette.bounds, thrown, {
+        const area = silhouettes.silhouetteFootprint(silhouette, thrown, {
           acrossMin: 0,
           acrossMax: 0,
           alongMin: 0,
@@ -4234,6 +4237,50 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
       expect(points).toBeGreaterThan(500);
       expect(missed / points, `${String(elevation)} degrees`).toBeLessThan(0.04);
     }
+  });
+
+  it('keeps at dusk the solid shadow the owner approved, to a tenth — #4877', async () => {
+    silhouettes = await import('./rider-silhouette');
+    const riders = (await loadedOn(TABLET)).realisticRidersOfLoadedWorld();
+    if (riders === undefined) throw new Error('no world');
+    const { day, dusk } = riders.silhouettes();
+    const solid = (silhouette: typeof day, heading: number): number => {
+      const thrown = { x: 0, z: 0 };
+      silhouettes.silhouetteThrow(riderFacing(heading), sunAt(DUSK_SUN_ELEVATION_DEGREES), thrown);
+      const area = silhouettes.silhouetteFootprint(silhouette, thrown, {
+        acrossMin: 0,
+        acrossMax: 0,
+        alongMin: 0,
+        alongMax: 0,
+      });
+      const step = 0.03;
+      let points = 0;
+      for (let across = area.acrossMin; across <= area.acrossMax; across += step) {
+        for (let along = area.alongMin; along <= area.alongMax; along += step) {
+          if (silhouettes.silhouetteCoverage(silhouette, thrown, across, along) > 0.9) points += 1;
+        }
+      }
+      return points * step * step;
+    };
+    // The road more than 0.9 covered in the shadow approved on 2026-11-28,
+    // measured the same way on `main` at d392e176f, by the rider's heading.
+    const APPROVED = [
+      [0, 6.22],
+      [90, 6.19],
+      [135, 5.59],
+      [180, 6.29],
+    ] as const;
+    const rows = APPROVED.map(([heading, approved]) => ({
+      heading,
+      share: solid(dusk, heading) / approved,
+    }));
+    console.log(`#4877: of the approved solid shadow, by heading: ${JSON.stringify(rows)}`);
+    for (const { heading, share } of rows) {
+      expect(share, `heading ${String(heading)}°`).toBeGreaterThan(0.9);
+      expect(share, `heading ${String(heading)}°`).toBeLessThan(1.1);
+    }
+    // THE CONTROL, and the defect: the day's rim under the same sun keeps a third of it.
+    expect(solid(day, APPROVED[1][0]) / APPROVED[1][1]).toBeLessThan(0.5);
   });
 
   it('casts none for the ghost, and none under a sun on the horizon', async () => {
@@ -5433,6 +5480,8 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
         );
       expect(snowCoverIn(frame.world, 1)).toBe(1);
       expect(patchy()).toBe(false);
+      // #4837: what stands on the ground, a hedge, is told so too.
+      expect(groundUniform(realistic, 'oylSnowOver')).toBe(0);
       const thaw = [on(2, 20), on(2, 25), on(3, 1), on(3, 5), on(3, 10)].find((season) => {
         const cover = snowCoverIn(frame.world, season.nature.winter);
         return cover > 0.2 && cover < 0.8;
@@ -5481,6 +5530,34 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       realistic.setSeason(winter);
       realistic.render(framed());
       expect(patchy()).toBe(false);
+      expect(groundUniform(realistic, 'oylSnowOver')).toBe(0);
+
+      // #4865: in autumn the ground turns, and the plants beside the road are
+      // told the ground they stand on; and it is the season's, over with it.
+      const autumn = on(10, 20);
+      expect(autumn.nature.autumn).toBeGreaterThan(0.5);
+      expect(snowCoverIn(frame.world, autumn.nature.winter)).toBe(0);
+      realistic.setSeason(autumn);
+      realistic.render(framed(700, true));
+      const turned = grassInAutumn(frame.world.groundColour, autumn.nature.autumn);
+      expect(turned).not.toBe(frame.world.groundColour);
+      expect(groundOf(realistic)).toBe(turned);
+      expect(told.mock.calls.at(-1)?.[4]).toBe(turned);
+      // Under all the snow there is no grass to turn, whatever is left of the autumn.
+      realistic.setSeason({ ...winter, nature: { autumn: 1, winter: 1 } });
+      realistic.render(framed());
+      expect(groundOf(realistic)).toBe(snowedGround);
+      // And under part of it, the bare places' has.
+      realistic.setSeason({ ...thaw, nature: { ...thaw.nature, autumn: 1 } });
+      realistic.render(framed());
+      expect((groundUniform(realistic, 'oylBareGround') as { getHex(): number }).getHex()).toBe(
+        grassInAutumn(frame.world.snow.bareColour, 1),
+      );
+      stylised.setSeason(autumn);
+      stylised.render(framed());
+      expect(groundOf(stylised)).toBe(frame.world.groundColour);
+      realistic.setSeason(winter);
+      realistic.render(framed());
 
       // The stylised world draws no season on the same snowy day: its own
       // ground, and the roofs' uniform, which both worlds share, back to 0.

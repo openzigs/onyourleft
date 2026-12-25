@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import { FOOTPRINT_MAX_AREA } from './footprint-buildings';
 import { heldParts, type Held, type Piece } from './held-parts';
-import { finished } from './steps';
+import { finished, type Steps } from './steps';
 
 type Heights = readonly [from: number, to: number];
 
@@ -106,6 +106,39 @@ describe('a piece fixed to the side of one — #4861', () => {
   });
 });
 
+describe('a piece fixed to the side of another raised one — #4871', () => {
+  it('is not held in the air by a piece that was itself brought down', () => {
+    // The two halves of one tower, over nothing.
+    const halves = [raised(box(0, 0, 10, 20), [15, 60]), raised(box(10, 0, 10, 20), [15, 60])];
+    const down = { on: undefined, ground: 0, lift: 0 };
+    expect(held(...halves)).toEqual([down, down]);
+    // Nor by one brought down onto a lower building.
+    const low = foot(box(0, 0, 10, 20), 12);
+    expect(held(low, ...halves)).toEqual([{ on: 0, ground: 0, lift: 12 }, down]);
+  });
+
+  it('is held by one that stands as mapped on what was brought down', () => {
+    const tower = raised(box(0, 0, 10, 20), [15, 60]);
+    const upper = raised(box(0, 0, 10, 20), [60, 80]);
+    const beside = raised(box(10, 0, 4, 20), [62, 80]);
+    expect(held(tower, upper, beside)).toEqual([
+      { on: undefined, ground: 0, lift: 0 },
+      { on: 0, ground: 0, lift: 60 },
+      { on: 1, ground: 0, lift: 62 },
+    ]);
+  });
+
+  it('is held up to 50 m from the building on the ground, and no further', () => {
+    // A bridge in pieces of 10 m, out from a wall and over nothing.
+    const bridge = Array.from({ length: 10 }, (_, at) =>
+      raised(box(20 + at * 10, 0, 10, 4), [20, 24]),
+    );
+    const on = held(foot(SHAFT, 60), ...bridge).map((each) => each?.on);
+    expect(on.slice(0, 6)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(on.slice(6)).toEqual([undefined, undefined, undefined, undefined]);
+  });
+});
+
 describe('a piece that nothing drawn holds — #4861', () => {
   it('is left out where the gap under it is taller than it is: a crown whose shaft was dropped', () => {
     expect(held(dropped(SHAFT, [0, 60]), raised(CROWN, [60, 64]))).toEqual([undefined]);
@@ -179,5 +212,104 @@ describe('what the search may cost — #4861', () => {
   it('is put down between pieces, and looks at nothing on a town with none raised', () => {
     expect([...heldParts([foot(SHAFT, 60), undefined])]).toHaveLength(0);
     expect([...heldParts([foot(SHAFT, 60), raised(CROWN, [60, 64])])].length).toBeGreaterThan(1);
+  });
+});
+
+/** The most of `reads()` between two places `steps` can be put down, and all of them. */
+function readsOf(steps: Steps<unknown>, reads: () => number): { longest: number; all: number } {
+  let longest = 0;
+  let before = reads();
+  const from = before;
+  for (let done = false; !done;) {
+    done = steps.next().done === true;
+    longest = Math.max(longest, reads() - before);
+    before = reads();
+  }
+  return { longest, all: before - from };
+}
+
+/**
+ * Counted by what the search reads, and not by the clock or by its own count
+ * of its work: what it does not count itself is the fault this looks for.
+ */
+describe('how long one step of the search is, whatever the map says — #4871', () => {
+  /** Wide pieces over one another, over many low buildings that none of them stands on. */
+  const plates = [
+    ...Array.from({ length: 12 }, (_, at) => raised(box(at, 0, 100, 100), [40, 45])),
+    ...Array.from({ length: 300 }, (_, at) =>
+      foot(box(12 + (at % 20) * 4, Math.floor(at / 20) * 6, 3, 5), 30),
+    ),
+  ];
+  const plateReads = (workPerPiece?: number): ReturnType<typeof readsOf> => {
+    let reads = 0;
+    const counted = new Proxy(plates, {
+      get(pieces, key) {
+        reads += 1;
+        return Reflect.get(pieces, key) as unknown;
+      },
+    });
+    return readsOf(heldParts(counted, workPerPiece), () => reads);
+  };
+
+  it('is short where each of many pieces asks a wide one again what holds it', () => {
+    const { longest, all } = plateReads(Number.POSITIVE_INFINITY);
+    // Control: the square of the low ones, which was one step.
+    expect(all).toBeGreaterThan(2_000_000);
+    expect(longest).toBeLessThan(100_000);
+  });
+
+  it('takes the asking from the pool, so a town of them ends', () => {
+    expect(plateReads().all).toBeLessThan(300_000);
+  });
+
+  it('is short where a wide piece with a long outline meets many', () => {
+    const hole = Float32Array.from({ length: 4_000 }, (_, at) => {
+      const turn = (Math.floor(at / 2) / 2_000) * 2 * Math.PI;
+      return 50 + 2 * (at % 2 === 0 ? Math.cos(turn) : Math.sin(turn));
+    });
+    let reads = 0;
+    const wide: Piece = {
+      ...raised(box(0, 0, 100, 100), [40, 45]),
+      get holes() {
+        reads += 1;
+        return [hole];
+      },
+    };
+    const small = Array.from({ length: 150 }, (_, at) =>
+      raised(box((at % 15) * 6, Math.floor(at / 15) * 8, 5, 5), [30, 40]),
+    );
+    const { longest, all } = readsOf(
+      heldParts([...small, wide], Number.POSITIVE_INFINITY),
+      () => reads,
+    );
+    expect(all).toBeGreaterThan(5_000);
+    expect(longest).toBeLessThan(1_000);
+  });
+
+  it('is short where a map has raised pieces and nothing else', () => {
+    let reads = 0;
+    const pieces = Array.from({ length: 3_000 }, (_, at): Piece => {
+      const outline = box((at % 60) * 40, Math.floor(at / 60) * 40, 5, 5);
+      return {
+        ...raised(outline, [30, 40]),
+        get outline() {
+          reads += 1;
+          return outline;
+        },
+      };
+    });
+    const { longest, all } = readsOf(heldParts(pieces), () => reads);
+    expect(all).toBeGreaterThan(8_000);
+    expect(longest).toBeLessThan(3_000);
+  });
+
+  it('looks at 1,024 of what a piece touches', () => {
+    const low = Array.from({ length: 1_024 }, (_, at) =>
+      foot(box((at % 32) * 3, Math.floor(at / 32) * 3, 2, 2), 10),
+    );
+    const roof = raised(box(0, 0, 100, 100), [40, 45]);
+    const under = foot(box(0, 0, 99, 99), 40);
+    expect(held(under, ...low, roof)[0]?.on).toBe(0);
+    expect(held(...low, under, roof)).toEqual([undefined]);
   });
 });

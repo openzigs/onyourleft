@@ -9,7 +9,12 @@
 import type { BuildingFeature } from '@onyourleft/map-features';
 import { describe, expect, it } from 'vitest';
 
-import { FOOTPRINT_VERTEX_FLOATS, footprintPlans, type FootprintPlan } from './footprint-buildings';
+import {
+  FOOTPRINT_VERTEX_FLOATS,
+  footprintPlans,
+  footprintPlansSteps,
+  type FootprintPlan,
+} from './footprint-buildings';
 import {
   besideRoad,
   buildingBeside,
@@ -128,6 +133,40 @@ describe('a building mapped in parts, as a ride plans it — #4861', () => {
     const { plans, verdicts } = planned(core, upper, beside);
     expect(verdicts.kept).toBe(3);
     expect(plans.map((plan) => Math.round(plan.base - plan.ground))).toEqual([0, 30, 6]);
+  });
+
+  it('brings both halves of a tower down where the map has nothing under either — #4871', () => {
+    const [along, lateral] = ON_THE_LEVEL;
+    const { plans } = planned(
+      block([along - 5, lateral], [10, 20], 60, 15),
+      block([along + 5, lateral], [10, 20], 60, 15),
+    );
+    expect(plans).toHaveLength(2);
+    for (const plan of plans) expect(footOf(plan)).toBeLessThan(plan.ground + 3);
+  });
+
+  it('measures one of many it brings down in a step — #4871', () => {
+    const [along, lateral] = ON_THE_LEVEL;
+    let reads = 0;
+    const buildings = Array.from({ length: 40 }, (_, at): BuildingFeature => {
+      const place = [along - 100 + (at % 10) * 20, lateral + Math.floor(at / 10) * 20] as const;
+      return {
+        ...block(place, [8, 8], 60, 15),
+        get heightMetres() {
+          reads += 1;
+          return 60;
+        },
+      };
+    });
+    let longest = 0;
+    const steps = footprintPlansSteps({ ...fixture.corridor, buildings }, land, profile, origin);
+    for (let done = false; !done;) {
+      const before = reads;
+      done = steps.next().done === true;
+      longest = Math.max(longest, reads - before);
+    }
+    expect(reads).toBeGreaterThanOrEqual(80);
+    expect(longest).toBeLessThan(10);
   });
 
   it('stands a part on a `min_height` of nought where it always did', () => {

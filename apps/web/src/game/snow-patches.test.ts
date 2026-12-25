@@ -22,9 +22,11 @@ import {
   groundHollows,
   markHollows,
   SNOW_BROKEN_GONE_METRES,
+  SNOW_BROKEN_SCALE,
   SNOW_HOLLOW_LENGTH,
   SNOW_HOLLOW_METRES,
   SNOW_LIE_METRES,
+  SNOW_LYING_GLSL,
   SNOW_NOISE_REACH,
   SNOW_NOISE_SHARES,
   SNOW_PATCH_GLSL,
@@ -58,9 +60,18 @@ function* places(x: number, z: number, side: number, step: number): Generator<[n
   }
 }
 
+/** Where the noise is read for each of its two scales at a place: 0.045 a metre turned by 37°, and 0.19 by 16° the other way. */
+function readAt(x: number, z: number): [[number, number], [number, number]] {
+  return [
+    [0.036 * x - 0.027 * z, 0.027 * x + 0.036 * z],
+    [0.1824 * x + 0.0532 * z, -0.0532 * x + 0.1824 * z],
+  ];
+}
+
 /** The noise's two scales at a place, each read as the program reads it. */
 function scales(x: number, z: number): [number, number] {
-  return [snowNoise(x * 0.045, z * 0.045), snowNoise(x * 0.11, z * 0.11)];
+  const [large, broken] = readAt(x, z);
+  return [snowNoise(...large), snowNoise(...broken)];
 }
 
 /** GLSL's `smoothstep`. */
@@ -75,7 +86,7 @@ function mean(values: readonly number[]): number {
 
 describe('how much of level ground is white', () => {
   it('is the cover asked for, near the route’s start and as far as 80 km from it', () => {
-    for (const corner of [-1_500, 18_000, 80_000]) {
+    for (const corner of [-1_500, 18_000, 40_000, 80_000]) {
       const square = [...places(corner, corner, 3_000, 17)];
       for (const cover of [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95]) {
         const share = mean(square.map(([x, z]) => snowLyingAt(x, z, cover)));
@@ -106,6 +117,33 @@ describe('how much of level ground is white', () => {
     expect(mixed).toBeGreaterThan(95);
   });
 
+  it('runs no edge straight along the frame’s axes, as roads and the crests beside them do — #4837', () => {
+    // An edge between a line and the one 4 m from it, for 30 m together or
+    // more. Off a lattice laid along the axes there were 87 of them here, up
+    // to 50 m, and one along the top of a bank was a white strip.
+    let straight = 0;
+    let edges = 0;
+    for (let line = 0; line < 1_500; line += 4) {
+      for (const at of [
+        (along: number, off: number) => snowLyingAt(along, line + off, 0.5) > 0.5,
+        (along: number, off: number) => snowLyingAt(line + off, along, 0.5) > 0.5,
+      ]) {
+        let run = 0;
+        for (let along = 0; along <= 1_500; along += 2) {
+          if (at(along, 0) !== at(along, 4)) {
+            run += 2;
+            edges += 1;
+          } else {
+            if (run >= 30) straight += 1;
+            run = 0;
+          }
+        }
+      }
+    }
+    expect(edges).toBeGreaterThan(50_000);
+    expect(straight).toBeLessThan(20);
+  });
+
   it('has a soft edge: no place changes by half within 10 cm', () => {
     let steepest = 0;
     let soft = 0;
@@ -122,19 +160,18 @@ describe('how much of level ground is white', () => {
     const square = [...places(0, 0, 400, 13)];
     const own = square.map(([x, z]) => snowLyingAt(x, z, 0.5));
     let closest = 0;
-    const shifts = Array.from({ length: 118 }, (_, at) => 60 + at * 20);
-    // And 2 327 m, where the noise's finer scale comes round by itself (`noise-corners.ts`).
-    for (const shift of [...shifts, SURFACE_NOISE_CELLS / 0.11]) {
-      for (const [dx, dz] of [
-        [shift, 0],
-        [0, shift],
-        [shift, shift],
-      ] as const) {
-        const alike = square.filter(
-          ([x, z], at) => Math.abs(snowLyingAt(x + dx, z + dz, 0.5) - (own[at] as number)) < 0.5,
-        ).length;
-        closest = Math.max(closest, alike / square.length);
-      }
+    const shifts = Array.from({ length: 118 }, (_, at) => 60 + at * 20).flatMap((shift) => [
+      [shift, 0] as const,
+      [0, shift] as const,
+      [shift, shift] as const,
+    ]);
+    // And 1 347 m along its own lattice, where the noise's finer scale comes round by itself (`noise-corners.ts`).
+    const round = SURFACE_NOISE_CELLS / 0.19;
+    for (const [dx, dz] of [...shifts, [round * 0.96, round * 0.28] as const]) {
+      const alike = square.filter(
+        ([x, z], at) => Math.abs(snowLyingAt(x + dx, z + dz, 0.5) - (own[at] as number)) < 0.5,
+      ).length;
+      closest = Math.max(closest, alike / square.length);
     }
     // Two unlike patterns of half and half agree by chance on half; the pattern on itself on all.
     expect(closest).toBeLessThan(0.75);
@@ -174,6 +211,15 @@ describe('how much of level ground is white', () => {
         );
       }
     }
+  });
+
+  it('lets the scale that breaks a patch up go before a pixel is as wide as one of its own, and no sooner than it is lost to sight — #4837', () => {
+    const [from, gone] = SNOW_BROKEN_GONE_METRES;
+    const patch = 1 / SNOW_BROKEN_SCALE;
+    expect(gone).toBeLessThan(patch);
+    expect(gone).toBeGreaterThan(patch / 2);
+    expect(from).toBeGreaterThan(patch / 5);
+    expect(from).toBeLessThan(gone);
   });
 });
 
@@ -428,13 +474,13 @@ describe('the ground’s program and the plants’ arithmetic are one', () => {
   it('reads the noise once at each scale, where the twin does, and hands it to the vertex’s weights in their order', () => {
     expect(SNOW_PATCH_MAIN.split('oylNoise(')).toHaveLength(3);
     expect(SNOW_PATCH_MAIN).toContain(
-      'dot(vec3(oylNoise(vOylGround.xz * 0.045), oylNoise(vOylGround.xz * 0.11), 1.0), vOylSnowEdge)',
+      'dot(vec3(oylNoise(vec2(dot(vOylGround.xz, vec2(0.036, -0.027)), dot(vOylGround.xz, vec2(0.027, 0.036)))), oylNoise(vec2(dot(vOylGround.xz, vec2(0.1824, 0.0532)), dot(vOylGround.xz, vec2(-0.0532, 0.1824)))), 1.0), vOylSnowEdge)',
     );
     for (const [x, z] of [
       [12.5, -340],
       [-9_000, 4_321],
     ] as const)
-      expect(snowNoiseScore(x, z)).toBe(snowScore(...scales(x, z), 0));
+      expect(snowNoiseScore(x, z)).toBeCloseTo(snowScore(...scales(x, z), 0), 12);
   });
 
   it('is told the noise the ground reads off its table, however far down the route', () => {
@@ -464,12 +510,9 @@ describe('the ground’s program and the plants’ arithmetic are one', () => {
     let past = 0;
     for (const corner of [0, 900, 1_300, 3_500, -20_000, 80_000]) {
       for (const [x, z] of places(corner - 40, corner / 2, 250, 31)) {
-        for (const scale of [0.045, 0.11]) {
-          expect(snowNoise(x * scale, z * scale), `${String(x)}, ${String(z)}`).toBeCloseTo(
-            read(x * scale, z * scale),
-            6,
-          );
-          if (Math.abs(x * scale) > cells / 2) past += 1;
+        for (const at of readAt(x, z)) {
+          expect(snowNoise(...at), `${String(x)}, ${String(z)}`).toBeCloseTo(read(...at), 6);
+          if (Math.abs(at[0]) > cells / 2) past += 1;
         }
       }
     }
@@ -604,7 +647,7 @@ ${block(
       const here = smooth(
         0,
         1,
-        -2 * noise(x * 0.045, z * 0.045) - 1.5 * noise(x * 0.11, z * 0.11) + 2.2,
+        -2 * noise(...readAt(x, z)[0]) - 1.5 * noise(...readAt(x, z)[1]) + 2.2,
       );
       seen.add(Math.round(here * 4));
       const drawn = colour(x, z);
@@ -618,6 +661,25 @@ ${block(
         expect(tinted(x, z)[channel]).toBeCloseTo((tint[channel] as number) * (1 - here) + here, 9);
       });
       expect(lit).toBeCloseTo(((white[1] as number) * here) / (drawn[1] as number), 9);
+    }
+    expect([...seen].sort()).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('lays on a hedge’s top what lies on the ground at the same place — #4837', () => {
+    // Any noise will do, the same to both; where each scale is asked is `readAt`'s.
+    const noise = (x: number, y: number): number => (Math.abs(x * 0.7 + y * 0.3) * 1.7) % 1;
+    const program = new GlslProgram(
+      `float oylNoise(vec2 p) { return fract(abs(p.x * 0.7 + p.y * 0.3) * 1.7); }\n${SNOW_PATCH_GLSL}\n${SNOW_LYING_GLSL}`,
+    );
+    const seen = new Set<number>();
+    for (const cover of [0.25, 0.5, 0.75]) {
+      for (const [x, z] of places(-40, 700, 60, 7)) {
+        const [large, broken] = readAt(x, z);
+        const score = snowScore(noise(...large), noise(...broken), 0);
+        const lying = program.call('oylSnowLyingAt', [x, z], snowLine(cover)) as number;
+        expect(lying).toBeCloseTo(snowPatch(score, snowLine(cover), 0, cover), 4);
+        seen.add(Math.round(lying * 4));
+      }
     }
     expect([...seen].sort()).toEqual([0, 1, 2, 3, 4]);
   });

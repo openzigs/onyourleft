@@ -979,9 +979,10 @@ describe('a hostile map’s bridge costs no more than it must — #4832', () => 
     line: ArrayLike<number>,
     from: number,
     to: number,
+    along = 1_085,
   ): boolean => {
     const points = Array.from({ length: Math.round((to - from) / 2) + 1 }, (_, index) =>
-      besideRoad(LEVEL, origin, 1_085, from + index * 2),
+      besideRoad(LEVEL, origin, along, from + index * 2),
     );
     const on = Uint8Array.from(points, ([x, z]) =>
       nearestOnDrawnRoad(LEVEL, origin, x, z, 8) === undefined ? 0 : 1,
@@ -1051,6 +1052,21 @@ describe('a hostile map’s bridge costs no more than it must — #4832', () => 
     ) as [CorridorStreet, CorridorStreet];
     return isUnder(onStraightBridge([...before, near, far]), near.line, -91, -5);
   };
+  /**
+   * A street `along` the road that stops `short` of its middle and that nothing carries on, after
+   * `before` in the map's order: is it taken to go under? A T, where the map was all read.
+   */
+  const stopIsUnder = (
+    before: readonly CorridorStreet[],
+    { along = 1_085, short = 5 }: { readonly along?: number; readonly short?: number } = {},
+  ): boolean => {
+    const stops = street(LEVEL, [
+      [along, -86 - short],
+      [along, -short],
+    ]);
+    const world = onStraightBridge([...before, stops]);
+    return isUnder(world, stops.line, -86 - short, -short, along);
+  };
   /** A line of `segments` pieces from side to side of the map's middle line, `across` metres each, from `z` to `z`. */
   const zigzag = (segments: number, fromZ: number, toZ: number, across = 10): CorridorStreet => ({
     ...(STRAIGHT[0] as CorridorStreet),
@@ -1068,9 +1084,39 @@ describe('a hostile map’s bridge costs no more than it must — #4832', () => 
 
   it('is not spent by the streets between two bridges, near neither — #4841', () => {
     // More short segments than it may file, all in the box round the two and none beside either.
-    expect(cutIsUnder(farBridge(0, 2_800), zigzag(120_000, 1_300, 2_600))).toBe(true);
+    const between = [farBridge(0, 2_800), zigzag(120_000, 1_300, 2_600)];
+    expect(cutIsUnder(...between)).toBe(true);
+    expect(stopIsUnder(between)).toBe(false);
     // Control: as many beside the bridge are each filed, and the street that comes after is not.
-    expect(cutIsUnder(zigzag(120_000, 1_010, 1_070))).toBe(false);
+    expect(stopIsUnder([zigzag(120_000, 1_010, 1_070)])).toBe(true);
+  });
+
+  it('leaves the wall whole at an end it could not read on from — #4863', () => {
+    // The issue's own map: a million short segments between two bridges 1.8 km apart.
+    const million = [farBridge(0, 2_800), zigzag(1_000_000, 1_300, 2_600)];
+    const beside = [zigzag(120_000, 1_010, 1_070)];
+    for (const crowd of [million, beside]) {
+      expect(cutIsUnder(...crowd)).toBe(true);
+      expect(stopIsUnder(crowd)).toBe(true);
+      // And no more than the wall: an end on the bridge's own line is a T whatever else was read,
+      // and so is one that joins the road on the ground, past the bridge.
+      expect(stopIsUnder(crowd, { short: 0.5 })).toBe(false);
+      expect(stopIsUnder(crowd, { along: BRIDGE.to + 12 })).toBe(false);
+    }
+  });
+
+  it('takes a street that comes up to the bridge and turns back for one that meets it', () => {
+    const places: readonly Place[] = [
+      ...Array.from({ length: 13 }, (_, index): Place => [1_085, -30 + index * 2]),
+      ...Array.from({ length: 5 }, (_, index): Place => [1_087 + index * 2, -6]),
+      ...Array.from({ length: 12 }, (_, index): Place => [1_095, -8 - index * 2]),
+    ];
+    const turns = street(LEVEL, places);
+    const points = places.flatMap(([along, lateral]) => besideRoad(LEVEL, origin, along, lateral));
+    const on = Uint8Array.from(places, ([, lateral]) => (lateral >= -8 ? 1 : 0));
+    const was = [...on];
+    clearRunsUnderRiddenBridge(onStraightBridge([turns]), LEVEL, origin, turns.line, points, on, 8);
+    expect([...on]).toStrictEqual(was);
   });
 
   it('looks in so many cells and no more, though the lines there file nothing — #4841', () => {
@@ -1089,33 +1135,35 @@ describe('a hostile map’s bridge costs no more than it must — #4832', () => 
     };
     for (const up of [true, false]) {
       const far = up ? farBridge(0, 2_800) : farBridge(2_800, 2_800);
-      expect(cutIsUnder(far, ...lines(2, up))).toBe(true);
-      expect(cutIsUnder(far, ...lines(48, up))).toBe(false);
+      expect(stopIsUnder([far, ...lines(2, up)])).toBe(false);
+      // Not all read, and the wall is left (#4863).
+      expect(stopIsUnder([far, ...lines(48, up)])).toBe(true);
     }
   });
 
-  it('gives up joining ends once it has read as many segments as it may, and takes them for Ts', () => {
+  it('gives up joining ends once it has read as many segments as it may, and leaves the wall', () => {
     const half = (from: number, to: number): CorridorStreet =>
       street(LEVEL, [
         [1_085, from],
         [1_085, to],
       ]);
     const near = half(-91, -5);
+    // None of them carries it on: a T, until there is no more to be read (#4863).
     const crowd = Array.from({ length: 1_000 }, () => half(-5, -6));
-    const world = onStraightBridge([near, half(-5, 90), ...crowd]);
-    expect(isUnder(world, near.line, -91, -5)).toBe(true);
+    const world = onStraightBridge([near, ...crowd]);
+    expect(isUnder(world, near.line, -91, -5)).toBe(false);
     let calls = 1;
-    while (isUnder(world, near.line, -91, -5) && calls < 2_000) calls += 1;
+    while (!isUnder(world, near.line, -91, -5) && calls < 2_000) calls += 1;
     expect(calls).toBeGreaterThan(100);
     expect(calls).toBeLessThan(1_000);
     // And reading whether a crossing crosses the road is some of that: a crowd of them runs out sooner.
     const crossings = Array.from({ length: 1_000 }, (): PathFeature => {
       return { kind: 'path', kindDetail: 'crossing', line: half(-5, 5).line };
     });
-    const crossed = onStraightBridge([near, half(-5, 90)], { paths: crossings });
+    const crossed = onStraightBridge([near], { paths: crossings });
     let fewer = 0;
-    while (isUnder(crossed, near.line, -91, -5) && fewer < 2_000) fewer += 1;
-    expect(fewer).toBeGreaterThan(10);
+    while (!isUnder(crossed, near.line, -91, -5) && fewer < 2_000) fewer += 1;
+    expect(fewer).toBeGreaterThan(5);
     expect(fewer).toBeLessThan(calls / 2);
   });
 });

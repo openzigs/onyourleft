@@ -2410,11 +2410,11 @@ export const MAPPED_KIT_TRIANGLES = MAPPED_KIT_NEAR_MAX * REALISTIC_KIT_WRAP_TRI
 
 /**
  * What the realistic riders' bike-shaped shadow may hold on the GPU — #626's
- * own ceiling, inside {@link REALISTIC_TEXTURE_MEMORY_BYTES}: **128 KiB**, one
- * texture. The silhouette spends 64 KiB — 256 × 128 texels, two bytes each,
- * no mipmaps (`rider-silhouette.ts` §`SILHOUETTE_TEXTURE_BYTES`) — and adds no
- * build byte: it is made from the rider when a view builds its realistic
- * world, never committed.
+ * own ceiling, inside {@link REALISTIC_TEXTURE_MEMORY_BYTES}: **128 KiB**. Two
+ * silhouettes spend all of it since #4877, the day's and dusk's, 64 KiB each —
+ * 256 × 128 texels, two bytes each, no mipmaps (`rider-silhouette.ts`
+ * §`SILHOUETTE_TEXTURE_BYTES`) — and add no build byte: both are made from the
+ * rider when a view builds its realistic world, never committed.
  *
  * ⚠️ **No triangles in the frame and no draw call**: two triangles a rider in
  * the one instanced draw the round blob was, which the realistic world no

@@ -139,7 +139,8 @@ const CARRIED_ON_STEP_METRES = 2;
 
 /**
  * The most segments one corridor's ends are read against: **500 000**. A
- * hostile map can end thousands of lines in one cell; past this an end is a T.
+ * hostile map can end thousands of lines in one cell; past this an end is
+ * unread. @see WayOn
  */
 const CARRIED_ON_MOST_WORK = 500_000;
 
@@ -188,6 +189,8 @@ interface WaysNear {
   readonly cells: ReadonlyMap<string, readonly number[]>;
   /** Those of `lines` mapped as a pedestrian crossing. @see crossesTheRoad */
   readonly crossings: ReadonlySet<ArrayLike<number>>;
+  /** Whether {@link fileNear} gave up before the last of them, so a cell may lack a way that is there. */
+  readonly unread: boolean;
   /** How many more segments may be read. @see CARRIED_ON_MOST_WORK */
   work: number;
 }
@@ -245,7 +248,7 @@ export function gradedStreets(corridor: WorldCorridor): GradedStreets | undefine
 /**
  * Hands `file` every finite segment of `lines` with each cell of `kept` it
  * passes within {@link SPAN_TOLERANCE_METRES} of, {@link SPAN_MAX_CELLS} times
- * at most.
+ * at most. False where it gave up with some still to read.
  *
  * ⚠️ That budget is charged only for what is filed — #4841. Every cell looked
  * in was, wanted or not, so a city's streets between two bridges, near neither,
@@ -257,7 +260,7 @@ function fileNear(
   lines: readonly ArrayLike<number>[],
   kept: ReadonlyMap<string, unknown> | ReadonlySet<string>,
   file: (key: string, line: number, at: number) => void,
-): void {
+): boolean {
   // Only the box of the cells kept is walked, whatever a tile's segments span.
   let firstColumn = Number.POSITIVE_INFINITY;
   let lastColumn = Number.NEGATIVE_INFINITY;
@@ -316,6 +319,7 @@ function fileNear(
       }
     }
   }
+  return work > 0 && looks > 0;
 }
 
 /** Adds `values` to `key`'s list in `cells`. */
@@ -357,10 +361,10 @@ function waysNear(corridor: WorldCorridor, streets: GradedStreets): WaysNear {
     corridor.paths.filter(({ kindDetail }) => kindDetail === 'crossing').map(({ line }) => line),
   );
   const cells = new Map<string, number[]>();
-  fileNear(lines, kept, (key, index, at) => {
+  const all = fileNear(lines, kept, (key, index, at) => {
     addTo(cells, key, index, at);
   });
-  streets.ways = { lines, cells, crossings, work: CARRIED_ON_MOST_WORK };
+  streets.ways = { lines, cells, crossings, unread: !all, work: CARRIED_ON_MOST_WORK };
   return streets.ways;
 }
 
@@ -694,10 +698,21 @@ function straightOn(
 }
 
 /**
+ * What {@link carriedOn} finds where a way ends beside the bridge: it goes
+ * `on` past the road, it `ends` there, or it is `unread` — #4863: no line was
+ * found to carry it on, and the map there was not all read, because one of the
+ * budgets above ran out ({@link SPAN_MAX_LOOKED} can between two bridges 1.8 km
+ * apart with a million short segments between them). ⚠️ Until #4863 that was an
+ * end like any other, and a T opens the bridge's wall. Now the wall is left:
+ * a street nobody read is no crossroads.
+ */
+type WayOn = 'on' | 'ends' | 'unread';
+
+/**
  * Follows a way on from its `end`, over the lines that carry it straight on
  * ({@link straightOn}), until it is `reach` from the drawn road: its points
- * onto `points`, and those lines onto `lines`. False where it stops first, or
- * ends on the bridge's own line: it joins the road there. @see the header
+ * onto `points`, and those lines onto `lines`. It `ends` where it stops first, or
+ * on the bridge's own line: it joins the road there. @see the header
  *
  * ⚠️ A map cuts one street into two lines where a tag changes, and a tile
  * where the tile ends, a few metres past its edge, so that two neighbours'
@@ -713,7 +728,7 @@ function carriedOn(
   reach: number,
   points: number[],
   lines: ArrayLike<number>[],
-): boolean {
+): WayOn {
   let from = end;
   let left = CARRIED_ON_MOST_POINTS;
   const ways = waysNear(corridor, streets);
@@ -723,11 +738,11 @@ function carriedOn(
   for (;;) {
     const { x, z } = from;
     const beside = nearestOnDrawnRoad(profile, origin, x, z, reach);
-    if (beside === undefined) return false;
+    if (beside === undefined) return 'ends';
     const bridges = bridgesNear(streets, x, z, reach, placeAt(profile, origin, beside.along));
-    if (isOnAny(x, z, bridges, END_ON_BRIDGE_METRES)) return false;
+    if (isOnAny(x, z, bridges, END_ON_BRIDGE_METRES)) return 'ends';
     const next = straightOn(ways, from, lines, crosses);
-    if (next === undefined) return false;
+    if (next === undefined) return ways.unread || ways.work <= 0 ? 'unread' : 'ends';
     const { line, by } = next;
     lines.push(line);
     // On from the far vertex of the segment it is on, and from there a vertex at a time.
@@ -735,20 +750,20 @@ function carriedOn(
       const dx = (line[at] as number) - from.x;
       const dz = (line[at + 1] as number) - from.z;
       const length = Math.hypot(dx, dz);
-      if (!Number.isFinite(length)) return false;
+      if (!Number.isFinite(length)) return 'ends';
       if (length === 0) continue;
       const start = from;
       const steps = Math.ceil(length / CARRIED_ON_STEP_METRES);
       for (let step = 1; step <= steps; step += 1) {
         left -= 1;
-        if (left < 0) return false;
+        if (left < 0) return 'ends';
         from = {
           x: start.x + (dx * step) / steps,
           z: start.z + (dz * step) / steps,
           headingX: dx / length,
           headingZ: dz / length,
         };
-        if (nearestOnDrawnRoad(profile, origin, from.x, from.z, reach) === undefined) return true;
+        if (nearestOnDrawnRoad(profile, origin, from.x, from.z, reach) === undefined) return 'on';
         points.push(from.x, from.z);
       }
     }
@@ -772,7 +787,8 @@ function endAt(points: ArrayLike<number>, index: number, before: number): WayEnd
  * comes in on one side of the road and goes out on the other, crosses more than
  * {@link UNDER_BRIDGE_END_METRES} from either end of the bridge, and nothing the
  * map holds makes the two meet there. A way that ENDS at the bridge joins it,
- * and is a junction, unless another line carries it on ({@link carriedOn}).
+ * and is a junction, unless another line carries it on ({@link carriedOn}), or
+ * the map there was not all read ({@link WayOn}).
  * @see the header for what that is and what the map cannot tell apart
  */
 function passesUnderRiddenBridge(
@@ -791,21 +807,26 @@ function passesUnderRiddenBridge(
   const nearestTo = (at: number, of: ArrayLike<number>) =>
     nearestOnDrawnRoad(profile, origin, of[at * 2] as number, of[at * 2 + 1] as number, reach);
   const lines = [line];
-  const follow = (end: WayEnd, onto: number[]): boolean =>
+  const follow = (end: WayEnd, onto: number[]): WayOn =>
     // Nowhere near a bridge, which is nearly every street that ends at the road.
-    bridgesNear(streets, end.x, end.z, 3 * reach).length > 0 &&
-    carriedOn(corridor, streets, profile, origin, end, reach, onto, lines);
+    bridgesNear(streets, end.x, end.z, 3 * reach).length > 0
+      ? carriedOn(corridor, streets, profile, origin, end, reach, onto, lines)
+      : 'ends';
   const before: number[] = [];
-  if (first <= 0 && !follow(endAt(points, 0, 1), before)) return false;
+  const back = first <= 0 ? follow(endAt(points, 0, 1), before) : 'on';
+  if (back === 'ends') return false;
   const run: number[] = [];
   for (let at = before.length - 2; at >= 0; at -= 2) {
     run.push(before[at] as number, before[at + 1] as number);
   }
   for (let at = first * 2; at < last * 2 + 2; at += 1) run.push(points[at] as number);
-  if (last >= count - 1 && !follow(endAt(points, count - 1, count - 2), run)) return false;
+  const ahead = last >= count - 1 ? follow(endAt(points, count - 1, count - 2), run) : 'on';
+  if (ahead === 'ends') return false;
   const into = nearestTo(0, run);
   const out = nearestTo(run.length / 2 - 1, run);
-  if (into === undefined || out === undefined || into.lateral * out.lateral > 0) return false;
+  if (into === undefined || out === undefined) return false;
+  // One unread at an end may go out on either side.
+  if (back === 'on' && ahead === 'on' && into.lateral * out.lateral > 0) return false;
   let crossing = into;
   let at = 0;
   for (let index = 1; index < run.length / 2; index += 1) {

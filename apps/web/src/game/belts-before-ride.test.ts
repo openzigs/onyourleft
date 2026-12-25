@@ -12,6 +12,10 @@
  * front of the call in `#updateParkedCars`, `#updateParkDressing` or
  * `#updateSignalPosts` is not seen by those.
  *
+ * And what else a view hands its materials on every frame: the far air's ease
+ * (#4643), the light a rider takes off the ground and which of the two
+ * pictures their shadow is cast from (both #4877).
+ *
  * ⚠️ **In the REQUIRED run, and so not on the whole loaded world.**
  * `realistic-textures.test.ts` §"#4779" asks the same of the committed world,
  * nightly. Here the rider and the cars are the committed files, through the
@@ -43,11 +47,16 @@ import {
   loadRealisticWorld,
   parkDressingMeshOf,
   parkedCarStatsOf,
+  realisticRidersOfLoadedWorld,
+  realisticSilhouetteOf,
   ScatterBelt,
   signalPostMeshOf,
+  takesRiderShade,
   threeGameRenderer,
   type RealisticLoaders,
 } from './three-renderer';
+import { DAY_RIM, DUSK_RIM } from './rider-silhouette';
+import { groundColourIn } from './world';
 
 const PUBLIC = fileURLToPath(new URL('../../public', import.meta.url));
 const ORIGIN = 'http://oyl.test';
@@ -256,6 +265,111 @@ describe('a view writes the far air’s ease on every frame — #4643', () => {
       // Not vacuous: the thicker fog's is another number, and the first comes back.
       expect(eased[1]).toBeLessThan(eased[0] as number);
       expect(eased[2]).toBe(eased[0]);
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+describe('a view lights a rider with the ground it draws — #4877', () => {
+  /** What the ground gives back at a rider, read through a rider's own program as three binds it. */
+  function lightOffTheGround(): readonly (readonly number[])[] {
+    const riders = realisticRidersOfLoadedWorld();
+    if (riders === undefined) throw new Error('no world');
+    let taught: { onBeforeCompile(shader: unknown, renderer: unknown): void } | undefined;
+    riders.group.traverse((node) => {
+      const { material } = node as { material?: Parameters<typeof takesRiderShade>[0] };
+      if (material !== undefined && takesRiderShade(material)) taught ??= material as never;
+    });
+    if (taught === undefined) throw new Error('no part of a rider takes the ground’s light');
+    const chunks = (names: readonly string[]): string =>
+      names.map((name) => `#include <${name}>`).join('\n');
+    const shader = {
+      vertexShader: chunks([
+        'common',
+        'fog_pars_vertex',
+        'beginnormal_vertex',
+        'begin_vertex',
+        'project_vertex',
+        'fog_vertex',
+      ]),
+      fragmentShader: chunks([
+        'common',
+        'fog_pars_fragment',
+        'clipping_planes_fragment',
+        'map_fragment',
+        'roughnessmap_fragment',
+        'lights_physical_fragment',
+        'lights_fragment_maps',
+        'lights_fragment_end',
+        'fog_fragment',
+      ]),
+      uniforms: {} as Record<string, { value: { toArray(): number[] } } | undefined>,
+    };
+    taught.onBeforeCompile(shader, undefined);
+    return ['oylBounceSun', 'oylBounceSky'].map((name) => {
+      const uniform = shader.uniforms[name];
+      if (uniform === undefined) throw new Error(`no ${name}`);
+      return uniform.value.toArray();
+    });
+  }
+
+  it('in the snow’s colour where the winter has whitened it, and in the bare ground’s where it has not', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10, { latitude: 61 });
+    const frame = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+    );
+    const snowed = groundColourIn(frame.world, 1);
+    // Not vacuous: a full winter here whitens this ground.
+    expect(snowed).not.toBe(frame.world.groundColour);
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const lit = (winter: number, groundColour: number): readonly (readonly number[])[] => {
+      view.setSeason({ holiday: undefined, nature: { autumn: 0, winter } });
+      view.render({ ...frame, world: { ...frame.world, groundColour } });
+      return lightOffTheGround();
+    };
+    try {
+      const bare = lit(0, frame.world.groundColour);
+      const winter = lit(1, frame.world.groundColour);
+      // The sun's light off it and the sky's, each what a ground of the snow's own colour gives.
+      expect(winter).toEqual(lit(0, snowed));
+      for (const light of [0, 1]) {
+        for (const channel of [0, 1, 2]) {
+          expect(winter[light]?.[channel]).toBeGreaterThan(bare[light]?.[channel] as number);
+        }
+      }
+      // And the thaw gives it back.
+      expect(lit(0, frame.world.groundColour)).toEqual(bare);
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+describe('a view casts dusk’s firm shadow at dusk and no other time — #4877', () => {
+  it('under an open sky at dusk, and the day’s by day, in cloud and in rain', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10);
+    const frame = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+    );
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const cast = (weather: NonNullable<typeof frame.weather> | undefined): unknown => {
+      view.render({ ...frame, weather });
+      return realisticSilhouetteOf(view)?.rim;
+    };
+    try {
+      expect(cast(undefined)).toBe(DAY_RIM);
+      expect(cast({ rain: false, dusk: true })).toBe(DUSK_RIM);
+      expect(cast({ rain: true, dusk: true })).toBe(DAY_RIM);
+      expect(cast({ rain: false, dusk: true })).toBe(DUSK_RIM);
+      expect(cast({ rain: false, dusk: false, overcast: true })).toBe(DAY_RIM);
+      expect(cast({ rain: false, dusk: false })).toBe(DAY_RIM);
     } finally {
       view.destroy();
     }

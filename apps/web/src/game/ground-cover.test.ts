@@ -57,7 +57,7 @@ import {
   COVER_FACING_SPREAD,
   COVER_BEHIND_FREE_METRES,
   COVER_BLOOM_BAND_METRES,
-  COVER_BLOOM_BEHIND_METRES,
+  COVER_BLOOM_BEFORE_METRES,
   COVER_BLOOM_FROM,
   COVER_CELL_GLSL,
   COVER_CHUNK_FEET,
@@ -65,6 +65,8 @@ import {
   COVER_FOOT_THICK_METRES,
   COVER_FRINGE_LIFT,
   COVER_SNOW_BENDS,
+  COVER_BLOOM_HEIGHT_METRES,
+  COVER_MIX,
   COVER_STRAW,
   COVER_SWARD_BAND_METRES,
   COVER_SWARD_EDGE_METRES,
@@ -646,6 +648,25 @@ describe('where a candidate stands — #4642', () => {
   });
 });
 
+describe('the small things in a wood — #4865', () => {
+  it('are the shares its mix says, whichever of its candidates its thin grass leaves to them', () => {
+    const [, weed = 0, , leaf = 0, stone = 0] = COVER_MIX.wood.shares;
+    // Past the worn verge, whose stones are the road's grit; the grass is the sward's.
+    const small = candidates(groundOf(undefined, landOf('wood')), 100, 300).filter(
+      (each) =>
+        Math.abs(each.lateral) - ROAD_EDGE >= COVER_VERGE_METRES &&
+        ['weed', 'leaf', 'stone'].includes(each.family),
+    );
+    expect(small.length).toBeGreaterThan(3_000);
+    const share = (family: CoverPiece['family']): number =>
+      small.filter((each) => each.family === family).length / small.length;
+    const all = weed + leaf + stone;
+    expect(Math.abs(share('weed') - weed / all)).toBeLessThan(0.02);
+    expect(Math.abs(share('leaf') - leaf / all)).toBeLessThan(0.02);
+    expect(Math.abs(share('stone') - stone / all)).toBeLessThan(0.02);
+  });
+});
+
 describe('grass with height — #4642', () => {
   const grass = swards(candidates(groundOf()));
   const offsetOf = (each: CoverPiece): number => Math.abs(each.lateral) - ROAD_EDGE;
@@ -746,23 +767,26 @@ describe('the wild flowers — #4642', () => {
     for (const each of flowers) {
       expect(Math.abs(each.lateral) - ROAD_EDGE).toBeLessThan(COVER_BLOOM_BAND_METRES);
       expect(
-        coverBloom(ground.seed, each.along - COVER_BLOOM_BEHIND_METRES, each.lateral),
+        coverBloom(ground.seed, each.along + COVER_BLOOM_BEFORE_METRES, each.lateral),
       ).toBeGreaterThan(COVER_BLOOM_FROM);
     }
   });
 
-  it('show their heads over the grass they stand in, just behind it', () => {
+  it('stand just before the grass that is their stems, as wide as a tile of heads and taller than it', () => {
     const grass = new Map(
       all.filter((each) => each.family === 'grass').map((each) => [each.lateral, each]),
     );
     expect(flowers.length).toBeGreaterThan(300);
     for (const each of flowers) {
-      const before = grass.get(each.lateral) as CoverPiece;
-      expect(each.along - before.along).toBeCloseTo(COVER_BLOOM_BEHIND_METRES, 9);
-      expect(each.height).toBeGreaterThan(before.height * 1.2);
-      expect(each.width).toBeLessThanOrEqual(before.width);
-      // They go before it: no flower is left standing where its grass has faded.
-      expect(each.reach).toBeLessThan(before.reach);
+      const stems = grass.get(each.lateral) as CoverPiece;
+      // #4865: nearer the rider than the grass, which hid all but the tallest of them.
+      expect(stems.along - each.along).toBeCloseTo(COVER_BLOOM_BEFORE_METRES, 9);
+      expect((stems.z - each.z) * stems.tangentZ).toBeCloseTo(COVER_BLOOM_BEFORE_METRES, 9);
+      expect(each.height).toBeGreaterThan(stems.height * 1.2);
+      expect(each.width).toBe(Math.min(stems.width, COVER_TILE_METRES['flowers-white'][0]));
+      expect(each.width).toBeGreaterThan(1.7);
+      // They fade before it does: no flower is left standing where its grass has gone.
+      expect(each.reach).toBeLessThan(stems.reach);
       expect(each.reach).toBeGreaterThanOrEqual(COVER_REACH_METRES[0]);
     }
   });
@@ -770,7 +794,7 @@ describe('the wild flowers — #4642', () => {
   it('are one kind to a stretch, and every kind somewhere', () => {
     const kinds = new Map<string, Set<string | undefined>>();
     for (const each of flowers) {
-      const stretch = `${String(Math.floor((each.along - COVER_BLOOM_BEHIND_METRES) / 28))}:${String(Math.sign(each.lateral))}`;
+      const stretch = `${String(Math.floor((each.along + COVER_BLOOM_BEFORE_METRES) / 28))}:${String(Math.sign(each.lateral))}`;
       const known = kinds.get(stretch) ?? new Set();
       known.add(coverShown(each, SUMMER, 0));
       kinds.set(stretch, known);
@@ -1310,9 +1334,11 @@ describe('what the season shows — #4642', () => {
     );
     expect(shown('flower', AUTUMN, 0)).toEqual([]);
     expect(shown('flower', WINTER, 0)).toEqual([]);
-    const fading = shown('flower', { autumn: 0.5, winter: 0 }, 0).length / rolls.length;
+    const fading = shown('flower', { autumn: 0.3, winter: 0 }, 0).length / rolls.length;
     expect(fading).toBeGreaterThan(0.4);
     expect(fading).toBeLessThan(0.6);
+    // #4865: the last is over while the leaves are still turning, not one clump at their height.
+    expect(shown('flower', { autumn: 0.65, winter: 0 }, 0)).toEqual([]);
   });
 
   it('lays the fallen leaves in autumn, a few through winter, and none in summer or under snow', () => {
@@ -1451,12 +1477,24 @@ describe('what the season shows — #4642', () => {
       return (tint[0] / tint[1] - from) / (to - from);
     };
     // "A field turns as one": a dry tuft in a green July is part of the way
-    // to straw, not a straw slab on green, and all of it by the time all is dry.
-    for (const tile of ['sward-dry', 'stalks'] as const) {
-      expect(straw(tile, 0.06)).toBeGreaterThan(0.2);
-      expect(straw(tile, 0.06)).toBeLessThan(0.75);
-      expect(straw(tile, 1)).toBeCloseTo(1, 9);
-    }
+    // to straw, not a straw slab on green, and further when all is dry.
+    expect(straw('sward-dry', 0.06)).toBeGreaterThan(0.2);
+    expect(straw('sward-dry', 0.06)).toBeLessThan(0.75);
+    expect(straw('sward-dry', 1)).toBeGreaterThan(straw('sward-dry', 0.06) + 0.2);
+    // #4865: at autumn's height a dry tuft and the green one beside it are
+    // near one colour, neither of them a clump on the other.
+    const apart = (dry: number): number =>
+      Math.max(
+        ...([0, 1, 2] as const).map((at) => {
+          const [straws, greens] = [
+            coverTint('sward-dry', roll, ground, dry)[at],
+            coverTint('sward', roll, ground, dry)[at],
+          ];
+          return Math.max(straws, greens) / Math.min(straws, greens) - 1;
+        }),
+      );
+    expect(apart(dryShare(AUTUMN, 0))).toBeGreaterThan(0.02);
+    expect(apart(dryShare(AUTUMN, 0))).toBeLessThan(0.12);
     // And the green about it turns with it, never as far.
     expect(straw('sward', 0)).toBeCloseTo(0, 9);
     for (const dry of [0.06, 0.65, 1]) {
@@ -1488,7 +1526,8 @@ describe('what the season shows — #4642', () => {
     for (const tile of COVER_TILES.filter((each) => !GRASS_TILES.has(each))) {
       const lift = coverTint(tile, 0.5, ground)[0] / coverTint('leaves', 0.5, ground)[0];
       expect(lift, tile).toBeCloseTo(COVER_PHOTO_LIFT[tile] ?? 1, 9);
-      if (tile.startsWith('leaves')) expect(lift).toBe(1);
+      // The flowers' own colours are the atlas's, given each tile as it is made.
+      if (tile === 'leaves' || tile.startsWith('flowers')) expect(lift, tile).toBe(1);
       else expect(lift, tile).toBeGreaterThan(1.3);
     }
   });
@@ -1956,17 +1995,19 @@ describe('the atlas the cards wear — #4642', () => {
     expect(coverTilesOf('grass', 'mown')).toEqual([]);
   });
 
-  it('holds every tile near the size its plants are: a flower’s tile a hand high, and a sward three metres of grass', () => {
+  it('holds every tile near the size its plants are: a tile of flowers two metres of heads, and a sward three metres of grass', () => {
     COVER_TILES.forEach((tile, at) => {
       const [wide, tall] = COVER_TILE_METRES[tile];
       const cells = at < COVER_WIDE_TILES ? 2 : 1;
+      const flowers = tile.startsWith('flowers');
       expect(wide, tile).toBeGreaterThanOrEqual(0.5);
-      expect(wide, tile).toBeLessThanOrEqual(cells === 2 ? 3.2 : 1.2);
-      expect(tall, tile).toBeLessThanOrEqual(LYING_TILES.has(tile) ? wide : 0.4);
-      // Under 7 mm a texel, so a blade is one and a 25 mm flower head five of them.
-      expect((wide / cells / COVER_TILE_PIXELS[0]) * 1000, tile).toBeLessThan(
-        tile.startsWith('flowers') ? 5 : 7,
+      expect(wide, tile).toBeLessThanOrEqual(cells === 2 ? 3.2 : flowers ? 1.8 : 1.2);
+      expect(tall, tile).toBeLessThanOrEqual(
+        LYING_TILES.has(tile) ? wide : flowers ? COVER_BLOOM_HEIGHT_METRES : 0.4,
       );
+      // Under 7 mm a texel, so a blade is one; and a 50 mm flower head, all
+      // that a tile of flowers has in it, six of them.
+      expect((wide / cells / COVER_TILE_PIXELS[0]) * 1000, tile).toBeLessThan(flowers ? 8.3 : 7);
     });
     // A lying tile is square on the ground; the fringe stands, shorter than any tuft.
     for (const tile of ['leaves', 'stones', 'grit'] as const) {
@@ -1975,7 +2016,7 @@ describe('the atlas the cards wear — #4642', () => {
     expect(COVER_TILE_METRES.fringe[1]).toBeLessThan(COVER_TILE_METRES.sward[1]);
     expect([...LYING_TILES].sort()).toEqual(['grit', 'leaves', 'stones']);
     expect([...GRASS_TILES].sort()).toEqual(
-      ['fringe', 'stalks', 'sward', 'sward-dry', 'sward-seeding'].sort(),
+      ['fringe', 'sward', 'sward-dry', 'sward-seeding'].sort(),
     );
   });
 });

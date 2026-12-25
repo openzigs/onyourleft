@@ -481,18 +481,18 @@ import {
   type Uv,
 } from './bicycle-surfaces';
 import {
+  DAY_RIM,
+  DUSK_RIM,
   softenedSilhouette,
   silhouetteThrow,
   SILHOUETTE_ALONG_TEXELS,
   SILHOUETTE_EDGE_METRES,
   SILHOUETTE_MARGIN_METRES,
-  SILHOUETTE_SOFTEN_PER_METRE,
   SILHOUETTE_COVERED,
-  SILHOUETTE_TAPS,
   SILHOUETTE_TAPS_PER_METRE,
-  SILHOUETTE_TAPS_PER_SHADOW_METRE,
   SILHOUETTE_UP_TEXELS,
   type RiderSilhouette,
+  type RiderSilhouettes,
 } from './rider-silhouette';
 import {
   CASTS_CONTACT_SHADOW,
@@ -898,6 +898,8 @@ import {
   markHollows,
   SNOW_SIGHT_PARS,
   SNOW_SIGHT_VERTEX,
+  SNOW_LYING_GLSL,
+  SNOW_PATCH_GLSL,
   SNOW_PATCH_MAIN,
   SNOW_PATCH_PARS,
   snowIsPatchy,
@@ -1107,6 +1109,7 @@ import {
 import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
   bareSurfaceColourIn,
+  grassInAutumn,
   groundColourIn,
   roofSnowIn,
   SNOW,
@@ -5205,14 +5208,26 @@ function contactShadowGeometry(): BufferGeometry {
  * Not fogged: it lies under a rider, where
  * the fog has taken next to nothing (the blob's own #622 argument).
  *
- * ⚠️ **One texture, 64 KiB, and no depth pass**: the quad a rider is drawn
+ * ⚠️ **One texture a draw, 64 KiB, and no depth pass** — the day's picture or
+ * dusk's ({@link setDusk}, #4877), a second 64 KiB: the quad a rider is drawn
  * over is its cast silhouette's footprint on the road, and each fragment walks
  * up the heights that could have cast onto it (`rider-silhouette.ts`
  * §`silhouetteCoverage` is the same arithmetic in TypeScript). The ghost
  * casts none (`contact-shadow.ts` §`CASTS_CONTACT_SHADOW`).
  */
 export class RiderSilhouetteBelt {
-  readonly #texture: DataTexture;
+  readonly #day: SilhouettePicture;
+  readonly #dusk: SilhouettePicture;
+  /** The picture being cast. @see setDusk */
+  #picture: SilhouettePicture;
+  /** The five uniforms that are a picture's. @see setDusk */
+  readonly #cast: {
+    readonly oylSilhouette: { value: DataTexture };
+    readonly oylBounds: { value: Vector4 };
+    readonly oylRim: { value: Vector2 };
+    readonly oylReads: { value: Vector3 };
+    readonly oylTaper: { value: Vector2 };
+  };
   readonly #material: ShaderMaterial;
   readonly #mesh: InstancedMesh;
   readonly #throws: InstancedBufferAttribute;
@@ -5230,26 +5245,21 @@ export class RiderSilhouetteBelt {
   readonly #unit = new Vector3(1, 1, 1);
   #shown = false;
 
-  constructor(silhouette: RiderSilhouette) {
-    this.#texture = new DataTexture(
-      silhouette.texels,
-      SILHOUETTE_ALONG_TEXELS,
-      SILHOUETTE_UP_TEXELS,
-      RGFormat,
-      UnsignedByteType,
-    );
-    this.#texture.magFilter = LinearFilter;
-    this.#texture.minFilter = LinearFilter;
-    this.#texture.generateMipmaps = false;
-    this.#texture.wrapS = ClampToEdgeWrapping;
-    this.#texture.wrapT = ClampToEdgeWrapping;
-    this.#texture.needsUpdate = true;
-    const { zMin, zMax, height, reach } = silhouette.bounds;
+  constructor(silhouettes: RiderSilhouettes) {
+    this.#day = silhouettePicture(silhouettes.day);
+    this.#dusk = silhouettePicture(silhouettes.dusk);
+    this.#picture = this.#day;
+    this.#cast = {
+      oylSilhouette: { value: this.#day.texture },
+      oylBounds: { value: this.#day.bounds },
+      oylRim: { value: this.#day.rim },
+      oylReads: { value: this.#day.reads },
+      oylTaper: { value: this.#day.taper },
+    };
     this.#material = constructed(
       new ShaderMaterial({
         uniforms: {
-          oylSilhouette: { value: this.#texture },
-          oylBounds: { value: new Vector4(zMin, zMax, height, reach) },
+          ...this.#cast,
           oylDarkness: this.#darkness,
           oylOccluded: this.#occluded,
           oylTyres: {
@@ -5339,6 +5349,24 @@ export class RiderSilhouetteBelt {
     this.#occluded.value.set(darkness.occludedOpen, darkness.occludedShade);
   }
 
+  /**
+   * Casts dusk's picture, whose edge is firm, or the day's — #4877,
+   * `rider-silhouette.ts` §`DUSK_RIM`. Uniforms: no call, no compile.
+   */
+  setDusk(dusk: boolean): void {
+    this.#picture = dusk ? this.#dusk : this.#day;
+    this.#cast.oylSilhouette.value = this.#picture.texture;
+    this.#cast.oylBounds.value = this.#picture.bounds;
+    this.#cast.oylRim.value = this.#picture.rim;
+    this.#cast.oylReads.value = this.#picture.reads;
+    this.#cast.oylTaper.value = this.#picture.taper;
+  }
+
+  /** The silhouette the next draw casts. For the browser gate and the jsdom suite. */
+  get silhouette(): RiderSilhouette {
+    return this.#picture.silhouette;
+  }
+
   /** The darkness the next draw uses. For the jsdom suite. */
   darkness(): number {
     return this.#darkness.value;
@@ -5378,14 +5406,63 @@ export class RiderSilhouetteBelt {
     this.#mesh.geometry.dispose();
     this.#mesh.dispose();
     this.#material.dispose();
-    this.#texture.dispose();
+    this.#day.texture.dispose();
+    this.#dusk.texture.dispose();
   }
 }
 
-/** The silhouette's quad, stretched over one rider's cast footprint. @see RiderSilhouetteBelt */
+/** One silhouette as {@link SILHOUETTE_FRAGMENT} reads it. */
+interface SilhouettePicture {
+  readonly silhouette: RiderSilhouette;
+  readonly texture: DataTexture;
+  /** `zMin`, `zMax`, `height` and `reach`. */
+  readonly bounds: Vector4;
+  /** `perMetre` and `outside`. */
+  readonly rim: Vector2;
+  /** `most`, `perShadowMetre` and `foot`. */
+  readonly reads: Vector3;
+  /** `from` and `grows`. */
+  readonly taper: Vector2;
+}
+
+function silhouettePicture(silhouette: RiderSilhouette): SilhouettePicture {
+  const texture = new DataTexture(
+    silhouette.texels,
+    SILHOUETTE_ALONG_TEXELS,
+    SILHOUETTE_UP_TEXELS,
+    RGFormat,
+    UnsignedByteType,
+  );
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearFilter;
+  texture.generateMipmaps = false;
+  texture.wrapS = ClampToEdgeWrapping;
+  texture.wrapT = ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  const { zMin, zMax, height, reach } = silhouette.bounds;
+  const { perMetre, outside, most, perShadowMetre, foot } = silhouette.rim;
+  return {
+    silhouette,
+    texture,
+    bounds: new Vector4(zMin, zMax, height, reach),
+    rim: new Vector2(perMetre, outside),
+    reads: new Vector3(most, perShadowMetre, foot),
+    taper: new Vector2(silhouette.taper.from, silhouette.taper.grows),
+  };
+}
+
+/**
+ * The silhouette's quad, stretched over one rider's cast footprint, and the
+ * lines the heights that can cast on a point lie between: straight over the
+ * quad, so its corners have them and a fragment does not work them out (#4877).
+ * @see RiderSilhouetteBelt
+ */
 const SILHOUETTE_VERTEX = /* glsl */ `
 attribute vec3 oylThrow;
 uniform vec4 oylBounds;
+uniform vec2 oylRim;
+uniform vec3 oylReads;
+uniform vec2 oylTaper;
 uniform vec3 oylShadeSunU;
 uniform vec3 oylShadeSunV;
 uniform vec4 oylShadeSunFrame;
@@ -5395,6 +5472,9 @@ varying vec2 vOylGround;
 varying vec2 vOylThrow;
 varying float vOylFaded;
 varying float vOylOften;
+varying vec2 vOylLow;
+varying vec2 vOylHigh;
+varying vec2 vOylEnds;
 ${LIGHT_UNIFORMS_GLSL}
 ${LIGHT_NEAR_GLSL}
 ${RIDER_EDGE_GLSL}
@@ -5403,7 +5483,7 @@ void main() {
   float margin = ${glslFloat(SILHOUETTE_MARGIN_METRES)};
   float topAcross = oylBounds.z * oylThrow.x;
   float topAlong = oylBounds.z * oylThrow.y;
-  float edge = oylBounds.w + margin + oylBounds.z * ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)};
+  float edge = oylBounds.w + margin + oylBounds.z * oylRim.x * 2.0 * oylRim.y;
   float across = mix(min(0.0, topAcross) - edge, max(0.0, topAcross) + edge, position.x);
   float along = mix(
     oylBounds.x + min(0.0, topAlong) - margin,
@@ -5412,7 +5492,27 @@ void main() {
   );
   vOylGround = vec2(across, along);
   vOylThrow = oylThrow.xy;
-  vOylOften = max(${glslFloat(SILHOUETTE_TAPS_PER_METRE)}, ${glslFloat(SILHOUETTE_TAPS_PER_SHADOW_METRE)} * length(oylThrow.xy));
+  float away = abs(oylThrow.x);
+  float side = oylThrow.x < 0.0 ? -across : across;
+  float soften = oylRim.x * 2.0 * oylRim.y;
+  vec2 wide = vec2(oylBounds.w, oylTaper.x) + ${glslFloat(SILHOUETTE_EDGE_METRES)} * 2.0 * oylRim.y;
+  vec2 grows = vec2(soften, soften + oylTaper.y);
+  vOylLow = vec2(0.0);
+  vOylHigh = vec2(oylBounds.z);
+  if (away > 1e-4) {
+    vOylLow = (side - wide) / (away + grows);
+    vOylHigh = vec2(
+      away > grows.x ? (side + wide.x) / (away - grows.x) : oylBounds.z,
+      away > grows.y ? (side + wide.y) / (away - grows.y) : oylBounds.z
+    );
+  }
+  vOylEnds = vec2(0.0, oylBounds.z);
+  if (abs(oylThrow.y) > 1e-4) {
+    float a = (along - oylBounds.y) / oylThrow.y;
+    float b = (along - oylBounds.x) / oylThrow.y;
+    vOylEnds = vec2(min(a, b), max(a, b));
+  }
+  vOylOften = max(${glslFloat(SILHOUETTE_TAPS_PER_METRE)}, oylReads.y * length(oylThrow.xy));
   vec4 at = modelMatrix * instanceMatrix * vec4(across, 0.0, along, 1.0);
   vec2 shadeAt = vec2(dot(at.xyz, oylShadeSunU), dot(at.xyz, oylShadeSunV)) - oylShadeSunFrame.xy;
   shadeAt *= oylShadeSunFrame.zw;
@@ -5437,6 +5537,8 @@ void main() {
 const SILHOUETTE_FRAGMENT = /* glsl */ `
 uniform sampler2D oylSilhouette;
 uniform vec4 oylBounds;
+uniform vec2 oylRim;
+uniform vec3 oylReads;
 uniform float oylDarkness;
 uniform vec2 oylOccluded;
 uniform vec2 oylTyres;
@@ -5448,38 +5550,26 @@ varying vec2 vOylGround;
 varying vec2 vOylThrow;
 varying float vOylFaded;
 varying float vOylOften;
+varying vec2 vOylLow;
+varying vec2 vOylHigh;
+varying vec2 vOylEnds;
 ${CONTACT_GLSL}
 void main() {
   float height = oylBounds.z;
   float reach = oylBounds.w;
-  float low = 0.0;
-  float high = height;
-  if (abs(vOylThrow.x) > 1e-4) {
-    float wide = reach + ${glslFloat(SILHOUETTE_EDGE_METRES)};
-    float away = abs(vOylThrow.x);
-    float side = vOylThrow.x < 0.0 ? -vOylGround.x : vOylGround.x;
-    low = max(0.0, (side - wide) / (away + ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)}));
-    if (away > ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)}) {
-      high = min(height, (side + wide) / (away - ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)}));
-    }
-  }
-  if (abs(vOylThrow.y) > 1e-4) {
-    float a = (vOylGround.y - oylBounds.y) / vOylThrow.y;
-    float b = (vOylGround.y - oylBounds.x) / vOylThrow.y;
-    low = max(low, min(a, b));
-    high = min(high, max(a, b));
-  }
+  float low = max(max(0.0, vOylLow.x), max(vOylLow.y, vOylEnds.x));
+  float high = min(min(height, vOylHigh.x), min(vOylHigh.y, vOylEnds.y));
   float contact = oylContact(vOylGround.x, vOylGround.y, oylTyres.x, oylTyres.y);
   float range = high - low;
   if (range <= 0.0 && contact <= 0.0) discard;
   float cover = 0.0;
-  float taps = min(${glslFloat(SILHOUETTE_TAPS)}, ceil(range * vOylOften));
+  float taps = min(oylReads.x, ceil(range * vOylOften));
   for (float tap = 0.5; tap < taps && cover <= ${glslFloat(SILHOUETTE_COVERED)}; tap += 1.0) {
     float along = tap / taps;
-    float y = low + range * along * (0.5 + 0.5 * along);
+    float y = low + range * along * (oylReads.z + (1.0 - oylReads.z) * along);
     vec2 texel = textureLod(oylSilhouette, vec2((vOylGround.y - y * vOylThrow.y - oylBounds.x) / (oylBounds.y - oylBounds.x), y / height), 0.0).rg;
-    float soft = ${glslFloat(SILHOUETTE_EDGE_METRES)} + y * ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)};
-    float inside = clamp((texel.g * reach - abs(vOylGround.x - y * vOylThrow.x)) / (2.0 * soft) + 0.5, 0.0, 1.0);
+    float soft = ${glslFloat(SILHOUETTE_EDGE_METRES)} + y * oylRim.x;
+    float inside = clamp((texel.g * reach - abs(vOylGround.x - y * vOylThrow.x)) / (2.0 * soft) + oylRim.y, 0.0, 1.0);
     cover = max(cover, texel.r * inside);
   }
   if (cover <= 0.0 && contact <= 0.0) discard;
@@ -7614,6 +7704,20 @@ function setDefine(material: Material, name: string, on: boolean): void {
 /** {@link surfaceNoiseTable} as a texture, made when a realistic surface is first built. */
 let surfaceNoiseTexture: DataTexture | undefined;
 
+/** {@link surfaceNoiseTexture}, made if it is not yet. */
+function surfaceNoise(): DataTexture {
+  if (surfaceNoiseTexture !== undefined) return surfaceNoiseTexture;
+  const cells = SURFACE_NOISE_CELLS;
+  const table = new DataTexture(surfaceNoiseTable(), cells, cells, RGBAFormat, UnsignedByteType);
+  table.wrapS = RepeatWrapping;
+  table.wrapT = RepeatWrapping;
+  table.magFilter = LinearFilter;
+  table.minFilter = LinearFilter;
+  table.needsUpdate = true;
+  surfaceNoiseTexture = table;
+  return table;
+}
+
 /**
  * Has a realistic surface read its noise off a table, in place of working it
  * out at every pixel — #4688, `surface-noise.ts`. Every `oylNoise` in the
@@ -7624,17 +7728,7 @@ let surfaceNoiseTexture: DataTexture | undefined;
  * One table for every view, as {@link NO_SHADE} is: it never changes.
  */
 function withSurfaceNoise(material: MeshStandardMaterial): MeshStandardMaterial {
-  if (surfaceNoiseTexture === undefined) {
-    const cells = SURFACE_NOISE_CELLS;
-    const table = new DataTexture(surfaceNoiseTable(), cells, cells, RGBAFormat, UnsignedByteType);
-    table.wrapS = RepeatWrapping;
-    table.wrapT = RepeatWrapping;
-    table.magFilter = LinearFilter;
-    table.minFilter = LinearFilter;
-    table.needsUpdate = true;
-    surfaceNoiseTexture = table;
-  }
-  const uniform = { value: surfaceNoiseTexture };
+  const uniform = { value: surfaceNoise() };
   const earlier = material.onBeforeCompile.bind(material);
   const earlierKey = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
@@ -12511,11 +12605,11 @@ const SEASON = {
   /** #4710: how much of the ground snow covers (`world.ts` §`snowCoverIn`). */
   oylGroundSnow: { value: 0 },
   /**
-   * #4759: one over that; the score snow lies under
+   * #4759: one over that, and 0 where it does not lie in patches; the score snow lies under
    * (`snow-patches.ts` §`snowLine`), and the two colours the patches are of:
    * the route's ground with no snow on it, and the snow.
    */
-  oylSnowOver: { value: 1 },
+  oylSnowOver: { value: 0 },
   oylSnowLine: { value: 0 },
   oylSnowPixel: { value: 0 },
   oylSnowEven: { value: 0 },
@@ -25371,11 +25465,12 @@ export class RealisticRiderBelt {
    * The rider and bicycle seen from the side, with the cranks level — #626's
    * silhouette, made from THIS belt's own body, posed by this belt's own
    * `#pose`, and the bicycle's own meshes, so the shadow is the shape that is
-   * drawn. Made once, when a view builds its realistic world; it poses slot 0
+   * drawn: with the day's soft edge and with dusk's firm one (#4877). Made
+   * once, when a view builds its realistic world; it poses slot 0
    * at the origin and leaves it hidden, so it must run before a frame is
    * placed, which `RealisticDrawing`'s constructor is.
    */
-  silhouette(): RiderSilhouette {
+  silhouettes(): RiderSilhouettes {
     const level: RiderMarker = {
       kind: 'rider',
       x: 0,
@@ -25418,7 +25513,11 @@ export class RealisticRiderBelt {
       );
     }
     rider.root.visible = false;
-    return softenedSilhouette(new Float32Array(corners));
+    const triangles = new Float32Array(corners);
+    return {
+      day: softenedSilhouette(triangles, DAY_RIM),
+      dusk: softenedSilhouette(triangles, DUSK_RIM),
+    };
   }
 
   /**
@@ -28735,7 +28834,7 @@ function clippedHedgeMaterials(
   textures: RealisticWorld['structures'],
 ): ShadedMaterials {
   const made = structureMaterials(surface, textures);
-  return { lit: withClippedHedge(made.lit), flat: withClippedHedge(made.flat) };
+  return { lit: withHedgeSnow(withClippedHedge(made.lit)), flat: withClippedHedge(made.flat) };
 }
 
 /**
@@ -29290,6 +29389,71 @@ function withClippedHedge<M extends Material>(material: M): M {
     );
   };
   material.customProgramCacheKey = () => `${earlierKey}|oyl-clipped-hedge`;
+  return material;
+}
+
+/**
+ * How much snow a hedge's top carries at this fragment — #4837: where part
+ * snow lies in patches, what the ground at the same place carries
+ * (`snow-patches.ts` §`snowLyingAt`), less what a roof's is less than the
+ * ground's; and `even`, the roofs', wherever it does not. A side carries none
+ * ({@link ROOF_SNOW_UP}), and asks nothing.
+ */
+const hedgeSnowPars = (): string => /* glsl */ `
+varying vec2 vOylHedge;
+uniform float oylSnowOver;
+uniform float oylSnowLine;
+${SURFACE_NOISE_GLSL}
+${SNOW_PATCH_GLSL}
+${SNOW_LYING_GLSL}
+float oylHedgeSnow(float up, float even) {
+  if (oylSnowOver == 0.0 || up < ${glslFloat(ROOF_SNOW_UP[0])}) return even;
+  return even * oylSnowOver * oylSnowLyingAt(vOylHedge, oylSnowLine);
+}
+`;
+
+/**
+ * Teaches the realistic hedge's lit material its patches of snow — #4837
+ * ({@link hedgeSnowPars}): a hedge is several patches long, and one even
+ * half-white top ran from a bare field into a white one.
+ */
+function withHedgeSnow<M extends Material>(material: M): M {
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#4837's snow on a hedge";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.uniforms.oylSnowOver = SEASON.oylSnowOver;
+    shader.uniforms.oylSnowLine = SEASON.oylSnowLine;
+    shader.uniforms.oylNoiseTable = { value: surfaceNoise() };
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        'varying vec2 vOylHedge;\n#include <common>',
+        'vertex',
+        spliced,
+      ),
+      HEDGE_FOLD_GLSL,
+      `${HEDGE_FOLD_GLSL}\nvOylHedge = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;`,
+      'vertex',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        `#include <common>\n${hedgeSnowPars()}`,
+        'fragment',
+        spliced,
+      ),
+      ROOF_SNOW_LINE,
+      ROOF_SNOW_LINE.replace('oylRoofSnow)', `oylHedgeSnow(${ROOF_SNOW_FACING}, oylRoofSnow))`),
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-hedge-snow`;
   return material;
 }
 
@@ -31510,6 +31674,10 @@ const ROOF_SNOW_GLSL = (() => {
 `;
 })();
 
+/** How far a surface faces up, by its own facing and not its map's, in GLSL. */
+const ROOF_SNOW_FACING =
+  'dot(normalize(nonPerturbedNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz))';
+
 /**
  * The line that lays {@link ROOF_SNOW_GLSL}'s snow, spliced after
  * `normal_fragment_maps` — #1623: by the surface's own facing, not its map's,
@@ -31517,8 +31685,7 @@ const ROOF_SNOW_GLSL = (() => {
  * snows shares ({@link withFacade}, {@link withRoofSnow}), so a mapped roof, a
  * house model's and a procedural structure's hold it alike.
  */
-const ROOF_SNOW_LINE =
-  'diffuseColor.rgb = oylSnowedRoof(diffuseColor.rgb, dot(normalize(nonPerturbedNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)), oylRoofSnow);';
+const ROOF_SNOW_LINE = `diffuseColor.rgb = oylSnowedRoof(diffuseColor.rgb, ${ROOF_SNOW_FACING}, oylRoofSnow);`;
 
 /** The materials that lay a roof's snow: {@link withFacade}'s and {@link withRoofSnow}'s. */
 const ROOF_SNOW_TAUGHT = new WeakSet<Material>();
@@ -34851,7 +35018,6 @@ interface RealisticBelts {
   readonly structures: RealisticStructureBelts;
   readonly primitives: ScatterBelt;
   readonly riders: RealisticRiderBelt;
-  readonly silhouette: RiderSilhouette;
   readonly shadows: RiderSilhouetteBelt;
   readonly grounding: GroundBlobBelt;
   readonly gantries: GantryBelt;
@@ -34922,8 +35088,7 @@ function* realisticDrawingSteps(
   const riders = new RealisticRiderBelt(world.body, world.bicycle, world.rider, world);
   riders.setRiderKit(riderKit);
   yield undefined;
-  const silhouette = riders.silhouette();
-  const shadows = new RiderSilhouetteBelt(silhouette);
+  const shadows = new RiderSilhouetteBelt(riders.silhouettes());
   yield undefined;
   const grounding = new GroundBlobBelt();
   const gantries = new GantryBelt(world.banners, 'realistic', world.roadside?.barrier);
@@ -34959,7 +35124,6 @@ function* realisticDrawingSteps(
     structures,
     primitives,
     riders,
-    silhouette,
     shadows,
     grounding,
     gantries,
@@ -34998,8 +35162,6 @@ class RealisticDrawing {
   readonly riders: RealisticRiderBelt;
   /** The riders' bike-shaped shadow, made from the riders just built — #626. */
   readonly shadows: RiderSilhouetteBelt;
-  /** What {@link shadows} casts. For the browser gate. */
-  readonly silhouette: RiderSilhouette;
   readonly grounding: GroundBlobBelt;
   /** #4682: the window of soft shade the ground, the road and the paths read. */
   readonly shade: ShadeWindow;
@@ -35129,7 +35291,6 @@ class RealisticDrawing {
     this.structures = belts.structures;
     this.primitives = belts.primitives;
     this.riders = belts.riders;
-    this.silhouette = belts.silhouette;
     this.shadows = belts.shadows;
     this.grounding = belts.grounding;
     this.gantries = belts.gantries;
@@ -35919,8 +36080,8 @@ export function riderSilhouetteDarknessOf(view: GameView, darkness: number | und
 }
 
 /**
- * The silhouette a view's realistic riders cast, while it draws the realistic
- * world — #626: the browser gate holds the SHIPPED shader's shadow to
+ * The silhouette a view's realistic riders cast in the frame it last drew,
+ * while it draws the realistic world — #626: the browser gate holds the SHIPPED shader's shadow to
  * `rider-silhouette.ts` §`silhouetteCoverage` over this very picture.
  *
  * @test-facing read by `game-harness.ts`; nothing in the render path asks
@@ -37905,6 +38066,8 @@ class ThreeGameView implements GameView {
     if (this.#riderShadow !== undefined) {
       this.#realistic?.shadows.setDarkening(this.#riderShadow.darkness);
     }
+    // #4877: and the dusk the owner approved keeps the firm edge it was approved with.
+    this.#realistic?.shadows.setDusk(approved !== undefined);
   }
 
   /** Everything {@link render} does to the scene before it draws it. */
@@ -37920,15 +38083,20 @@ class ThreeGameView implements GameView {
     SEASON.oylRoofSnow.value = roofSnowIn(frame.world, winter);
     // #1692: and the verge's ploughed slush, so the road's edge line still reads.
     SEASON.oylVergeSlush.value = vergeSlushIn(frame.world, winter);
-    const ground = winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter);
     const snowCover = snowCoverIn(frame.world, winter);
+    // #4865: and under its autumn, so much of it as shows out of the snow.
+    const autumn = this.#drawing === 'realistic' ? this.#season.nature.autumn : 0;
+    const ground = grassInAutumn(
+      winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter),
+      autumn * (1 - snowCover),
+    );
     // #4710: and the ground's photograph under that snow. @see snowedTexel
     SEASON.oylGroundSnow.value = snowCover;
     // #4759: which lies in patches where it is part of the ground, in the
     // realistic world, whose ground's program lays them. @see snow-patches.ts
     const bare =
       this.#drawing === 'realistic' && this.#surfaces.groundBlend && snowIsPatchy(snowCover)
-        ? frame.world.snow.bareColour
+        ? grassInAutumn(frame.world.snow.bareColour, autumn)
         : undefined;
     if (bare !== undefined) {
       SEASON.oylSnowOver.value = 1 / snowCover;
@@ -37936,7 +38104,7 @@ class ThreeGameView implements GameView {
       SEASON.oylSnowEven.value = snowEven(snowCover);
       SEASON.oylSnowPixel.value = pixelAcross(this.#frameSize, this.#quality.renderScale);
       SEASON.oylBareGround.value.setHex(bare);
-    }
+    } else SEASON.oylSnowOver.value = 0;
     // #2700: the bare ground under the same snow as the rest of it.
     this.#terrain.update(frame.terrain.mesh, ground, snowCover, bare);
     // #2699: and the overpasses' embankments, in the ground's own material.
@@ -39452,7 +39620,7 @@ class ThreeGameView implements GameView {
 
   /** The realistic riders' silhouette, while a realistic world is drawn. @see realisticSilhouetteOf */
   get realisticSilhouette(): RiderSilhouette | undefined {
-    return this.#realistic?.silhouette;
+    return this.#realistic?.shadows.silhouette;
   }
 
   /** @see realisticRidersShownOf */

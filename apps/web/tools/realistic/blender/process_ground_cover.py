@@ -22,7 +22,7 @@ named here and not there, or there and not here, stops the run.
 objects are set down by a seeded generator (`random.Random`, the Mersenne
 Twister, whose `random()` is the same on every machine): many SMALL plants
 side by side, so one card reads as a patch of rough grass and not as one
-plant. Each tile has one of three views, by an orthographic camera whose frame
+plant. Each tile has one of these views, by an orthographic camera whose frame
 is the tile's own width and height:
 
 - `side`: from the side, its bottom edge on the ground.
@@ -30,6 +30,15 @@ is the tile's own width and height:
   either way of the middle, their heights in waves (`tussock`). From the side
   a stand of grass is a hedge with a level foot; from the rider's eye it is
   clumps one behind another, and its nearest feet are as uneven as its tops.
+  Its plants get shorter towards both ends (`tapered`), so a card is a rise in
+  the grass and not a loaf with two cut ends.
+- `frosted`: as a sward, half as deep, for what stands through snow: white to
+  FROST above its foot, so it stands in the snow and is not laid on it.
+- `heads`: the wild flowers, from HEADS_DOWN above the level, their HEADS
+  ALONE (`HEADS`), at every height of the frame from HEADS_FROM up: the stems
+  and the leaves are cut away, for the grass each card is drawn before is what
+  they stand in. A tile of whole plants was brown stems with a dozen heads at
+  the top of them, four fifths of it behind the grass.
 - `top`: from straight above, everything inside the circle the frame holds
   (`ground-cover.ts` section "The circle, not the square").
 
@@ -54,10 +63,15 @@ sun of its own -- the frame's light is the renderer's to add
    COVER_GRASS_MEAN), so a tuft is the colour of the ground it stands in and
    keeps the photograph's own light and dark, blade by blade.
 2. **The alpha is raised** by ALPHA_GAIN, so a blade half a texel wide still
-   passes the renderer's cut in the smaller mip levels.
-3. **MARGIN texels at every edge of a tile are cleared**, so no tile's mip
+   passes the renderer's cut in the smaller mip levels. Not a flower's head,
+   which is several texels wide: raised, a patch far off ran into one sheet.
+3. **A tile of heads is given its flower's colour** (`HEADS`): each channel is
+   divided by the tile's own mean and multiplied by that colour, in linear
+   light. The scans were photographed in the shade, and their white was a grey
+   no lighter than the grass.
+4. **MARGIN texels at every edge of a tile are cleared**, so no tile's mip
    levels carry its neighbour's.
-4. **A clear texel carries the colour of the nearest covered one**, so a
+5. **A clear texel carries the colour of the nearest covered one**, so a
    filtered edge is never darkened by black.
 
 ADR 0026 D-5: every choice is an argument or a constant here, the inputs are
@@ -115,6 +129,20 @@ DEPTH = 0.1
 # The same for a sward, and how far below the level its camera looks.
 SWARD_DEPTH = 0.3
 SWARD_DOWN = math.radians(20)
+# How much of its height a sward's plant has at the very end of its tile, and
+# the share of the tile, from either end, over which it comes to all of it.
+TAPER = (0.45, 0.2)
+# The wild flowers: how far below the level their camera looks, how far before
+# or behind the middle a head is, and the share of the frame's height the
+# lowest of them stands at.
+HEADS_DOWN = math.radians(40)
+HEADS_DEPTH = 0.05
+HEADS_FROM = 0.2
+# How far up a stalk the snow it stands in clings, in metres: white at its
+# foot, and its own colour from here.
+FROST = 0.09
+# The snow's white, linear. `world.ts` section SNOW is what it stands on.
+FROST_WHITE = (0.8, 0.82, 0.85)
 # The fallen leaves' sheet: four cells by four, each a leaf with its stalk.
 LEAF_CELLS = 4
 # A leaf's card, in metres: its cell is twice as wide as tall, and the blade is the right-hand half of it.
@@ -125,6 +153,11 @@ LEAF_CARD = (0.2, 0.1)
 # whole inside the frame every plant stood on the one spot in its middle. A
 # trailing stem may end at the tile's margin.
 CORE = {"flower_heliophila": 0.4}
+
+# How far before or behind its tile's middle a plant is set down, by its view: DEPTH for one not here.
+DEPTHS = {"sward": SWARD_DEPTH, "frosted": SWARD_DEPTH / 2, "heads": HEADS_DEPTH}
+# How far below the level each view's camera looks; none for `side`.
+DOWN = {"sward": SWARD_DOWN, "frosted": SWARD_DOWN, "heads": HEADS_DOWN}
 
 LEAVES = "LeafSet028"
 ROCKS = "rock_moss_set_02"
@@ -139,19 +172,27 @@ SMALL = ["small_a_LOD0", "small_b_LOD0", "mid_b_LOD0", "mid_c_LOD0"]
 TINY = ["tiny_a_LOD0", "tiny_b_LOD0", "tiny_c_LOD0", "tiny_d_LOD0", "tiny_e_LOD0", "tiny_f_LOD0"]
 TALL = ["tall_a_LOD0", "tall_b_LOD0", "tall_c_LOD0"]
 LAYOUT = {
-    "sward": ("sward", True, False, [(G1, SMALL, 96, (1.2, 2.0)), (G1, TINY, 170, (1.3, 2.4)), (G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0"], 40, (0.9, 1.25)), (G1, TALL, 8, (0.6, 0.8))]),
-    "sward-seeding": ("sward", True, False, [(G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0", "small_a_LOD0"], 84, (1.0, 1.4)), (G1, TALL, 34, (0.6, 0.9)), (G2, ["a", "b", "c", "d", "e"], 24, (0.55, 0.85)), (G1, TINY, 120, (1.3, 2.4))]),
-    "sward-dry": ("sward", True, True, [(G1, SMALL, 80, (1.2, 2.0)), (G1, TALL, 26, (0.6, 0.9)), (G1, ["mid_a_LOD0", "mid_b_LOD0"], 40, (0.95, 1.3)), (G1, TINY, 130, (1.3, 2.4))]),
+    "sward": ("sward", True, False, [(G1, SMALL, 132, (1.2, 2.0)), (G1, TINY, 240, (1.3, 2.4)), (G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0"], 54, (0.9, 1.25)), (G1, TALL, 8, (0.6, 0.8))]),
+    "sward-seeding": ("sward", True, False, [(G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0", "small_a_LOD0"], 118, (1.0, 1.4)), (G1, TALL, 40, (0.6, 0.9)), (G2, ["a", "b", "c", "d", "e"], 30, (0.55, 0.85)), (G1, TINY, 190, (1.3, 2.4))]),
+    "sward-dry": ("sward", True, True, [(G1, SMALL, 116, (1.2, 2.0)), (G1, TALL, 32, (0.6, 0.9)), (G1, ["mid_a_LOD0", "mid_b_LOD0"], 56, (0.95, 1.3)), (G1, TINY, 200, (1.3, 2.4))]),
     "fringe": ("side", True, False, [(G1, TINY, 170, (1.0, 1.7)), (G1, SMALL, 44, (0.5, 0.75)), (GB, ["seedling_a", "seedling_b", "seedling_c", "seedling_d"], 14, (0.7, 1.0))]),
     "weeds": ("side", False, False, [("dandelion_01", ["c_LOD0", "d_LOD0", "e_LOD0"], 4, (0.8, 1.0))]),
     "clover": ("side", False, False, [("celandine_01", ["a_LOD0", "b_LOD0", "e_LOD0"], 4, (0.6, 0.85))]),
-    "flowers-white": ("side", False, False, [("flower_heliophila", ["small"], 15, (0.75, 1.15))]),
-    "flowers-yellow": ("side", False, False, [("dandelion_01", ["a_LOD0", "b_LOD0"], 9, (1.0, 1.45)), ("celandine_01", ["c_LOD0", "d_LOD0"], 7, (0.9, 1.3)), (G1, TINY, 20, (1.0, 1.7))]),
-    "flowers-violet": ("side", False, False, [("periwinkle_plant", ["04_LOD0", "05_LOD0", "06_LOD0"], 14, (0.8, 1.25)), (G1, TINY, 20, (1.0, 1.7))]),
+    "flowers-white": ("heads", False, False, [("flower_heliophila", ["small"], 18, (1.4, 1.9))]),
+    "flowers-yellow": ("heads", False, False, [("dandelion_01", ["a_LOD0", "b_LOD0"], 31, (1.1, 1.6)), ("celandine_01", ["c_LOD0", "d_LOD0"], 15, (1.3, 1.8))]),
+    "flowers-violet": ("heads", False, False, [("periwinkle_plant", ["04_LOD0", "05_LOD0", "06_LOD0"], 34, (1.3, 1.9))]),
     "leaves": ("top", False, False, [(LEAVES, [], 18, (0.55, 0.85))]),
-    "stalks": ("side", True, True, [(G1, TALL, 9, (0.7, 1.0)), (G1, ["mid_a_LOD0", "small_a_LOD0"], 3, (0.7, 0.9)), (G1, TINY, 5, (1.0, 1.6))]),
+    "stalks": ("frosted", False, True, [(G1, TALL, 10, (0.65, 1.0)), (G1, ["mid_a_LOD0", "small_a_LOD0"], 4, (0.6, 0.9)), (G1, TINY, 10, (0.8, 1.6))]),
     "stones": ("top", False, False, [(ROCKS, ["rock07", "rock08", "rock09", "rock12", "rock13"], 7, (0.022, 0.05))]),
     "grit": ("top", False, False, [(ROCKS, ["rock07", "rock08", "rock09", "rock12", "rock13"], 46, (0.006, 0.014))]),
+}
+
+# A tile of heads: which of its texels are a flower, by the scan's own colour
+# (linear, a channel each), and the colour the flower is made.
+HEADS = {
+    "flowers-white": (lambda r, g, b: (b > 0.88 * g) & (r > 0.8 * g) & (g > 0.06), (0.72, 0.72, 0.68)),
+    "flowers-yellow": (lambda r, g, b: (r > 0.92 * g) & (b < 0.45 * g) & (g > 0.1), (0.8, 0.52, 0.03)),
+    "flowers-violet": (lambda r, g, b: (r > 1.15 * g) & (b > 0.95 * g) & (r > 0.06), (0.5, 0.13, 0.42)),
 }
 
 if sorted(name for name, _, _, _ in TILES) != sorted(LAYOUT):
@@ -168,8 +209,8 @@ def cut_out_of(scan):
     return None
 
 
-def matte(name, colour_image, alpha_image):
-    """A material that is `colour_image` under an even light, cut out by `alpha_image`."""
+def matte(name, colour_image, alpha_image, frosted=False):
+    """A material that is `colour_image` under an even light, cut out by `alpha_image`; `frosted`, white with snow up to FROST."""
     material = bpy.data.materials.new(name)
     material.use_nodes = True
     nodes, links = material.node_tree.nodes, material.node_tree.links
@@ -179,7 +220,20 @@ def matte(name, colour_image, alpha_image):
     diffuse = nodes.new("ShaderNodeBsdfDiffuse")
     colour = nodes.new("ShaderNodeTexImage")
     colour.image = colour_image
-    links.new(colour.outputs["Color"], diffuse.inputs["Color"])
+    if frosted:
+        up = nodes.new("ShaderNodeSeparateXYZ")
+        links.new(nodes.new("ShaderNodeNewGeometry").outputs["Position"], up.inputs["Vector"])
+        share = nodes.new("ShaderNodeMapRange")
+        share.interpolation_type = "SMOOTHSTEP"
+        share.inputs["From Max"].default_value = FROST
+        links.new(up.outputs["Z"], share.inputs["Value"])
+        snow = nodes.new("ShaderNodeMixRGB")
+        snow.inputs["Color1"].default_value = (*FROST_WHITE, 1.0)
+        links.new(share.outputs["Result"], snow.inputs["Fac"])
+        links.new(colour.outputs["Color"], snow.inputs["Color2"])
+        links.new(snow.outputs["Color"], diffuse.inputs["Color"])
+    else:
+        links.new(colour.outputs["Color"], diffuse.inputs["Color"])
     if alpha_image is None:
         links.new(diffuse.outputs["BSDF"], out.inputs["Surface"])
         return material
@@ -237,6 +291,7 @@ for scan in scans:
     dry = os.path.join(RAW[scan], f"{scan}_dry_diff_1k.jpg")
     if os.path.exists(dry):
         materials[(scan, True)] = matte(f"{scan}-dry", load(dry), alpha)
+        materials[(scan, "frosted")] = matte(f"{scan}-frosted", load(dry), alpha, frosted=True)
     for made in sorted(set(bpy.data.objects) - before, key=lambda each: each.name):
         for collection in list(made.users_collection):
             collection.objects.unlink(made)
@@ -330,6 +385,12 @@ def tussock(along, waves):
     return 0.8 + 0.12 * roll
 
 
+def tapered(along):
+    """How tall a sward's plant is `along` its tile for the tile's ends' sake: TAPER."""
+    t = min(1.0, min(along, 1 - along) / TAPER[1])
+    return TAPER[0] + (1 - TAPER[0]) * t * t * (3 - 2 * t)
+
+
 def to_linear(srgb):
     return np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
 
@@ -391,7 +452,7 @@ for index, (name, wide, tall, cells) in enumerate(TILES):
             turn = numbers.random() * math.tau
             along = (each + numbers.random()) / count
             if view == "sward":
-                scale *= tussock(along, waves)
+                scale *= tussock(along, waves) * tapered(along)
             if scan == LEAVES:
                 source_mesh = leaf_meshes[int(numbers.random() * len(leaf_meshes))]
                 radius = math.hypot(LEAF_CARD[0], LEAF_CARD[1]) / 2 * scale
@@ -401,14 +462,17 @@ for index, (name, wide, tall, cells) in enumerate(TILES):
                 source = objects[(scan, suffixes[int(numbers.random() * len(suffixes))])]
                 radius = source["radius"] * scale * CORE.get(scan, 1.0)
                 item = bpy.data.objects.new(f"{name}-{each}", source.data)
-                item.data.materials[0] = materials[(scan, dry and (scan, True) in materials)]
+                item.data.materials[0] = materials[(scan, "frosted" if view == "frosted" else dry and (scan, True) in materials)]
                 lift = 0.0
+                if view == "heads":
+                    # Its head, which is its top, anywhere in the frame above HEADS_FROM.
+                    lift = tall * (HEADS_FROM + (0.94 - HEADS_FROM) * numbers.random()) - source["height"] * scale
             if view != "top":
                 # Along the frame, the whole plant inside it; and a little
                 # before or behind, so the plants overlap as a patch's do.
                 reach = max(0.0, wide / 2 - inset_x - radius)
                 x = (along * 2 - 1) * reach
-                y = (numbers.random() * 2 - 1) * (SWARD_DEPTH if view == "sward" else DEPTH)
+                y = (numbers.random() * 2 - 1) * DEPTHS.get(view, DEPTH)
             else:
                 # Anywhere in the circle the frame holds, the whole of it inside.
                 reach = max(0.0, min(wide, tall) / 2 - max(inset_x, inset_y) - radius)
@@ -425,11 +489,12 @@ for index, (name, wide, tall, cells) in enumerate(TILES):
     square = wide * TILE_H / tile_w
     scene.render.pixel_aspect_x = max(1.0, square / tall)
     scene.render.pixel_aspect_y = max(1.0, tall / square)
-    if view == "sward":
+    if view in DOWN:
         # The nearest plants' feet are on the first texel above the margin.
-        up = tall / 2 - FOOT - inset_y - SWARD_DEPTH * math.sin(SWARD_DOWN)
-        camera.location = (0, -5 * math.cos(SWARD_DOWN) + up * math.sin(SWARD_DOWN), 5 * math.sin(SWARD_DOWN) + up * math.cos(SWARD_DOWN))
-        camera.rotation_euler = (math.pi / 2 - SWARD_DOWN, 0, 0)
+        down = DOWN[view]
+        up = tall / 2 - FOOT - inset_y - DEPTHS[view] * math.sin(down)
+        camera.location = (0, -5 * math.cos(down) + up * math.sin(down), 5 * math.sin(down) + up * math.cos(down))
+        camera.rotation_euler = (math.pi / 2 - down, 0, 0)
     elif view == "side":
         foot = FOOT + inset_y
         camera.location = (0, -5, tall / 2 - foot)
@@ -450,13 +515,20 @@ for index, (name, wide, tall, cells) in enumerate(TILES):
     pixels[-MARGIN:, :, 3] = 0
     pixels[:, :MARGIN, 3] = 0
     pixels[:, -MARGIN:, 3] = 0
+    if name in HEADS:
+        is_flower, flower = HEADS[name]
+        linear = to_linear(pixels[:, :, :3])
+        pixels[:, :, 3] *= is_flower(linear[:, :, 0], linear[:, :, 1], linear[:, :, 2])
+        weight = pixels[:, :, 3:4]
+        mean = (linear * weight).sum(axis=(0, 1)) / max(float(weight.sum()), 1e-6)
+        pixels[:, :, :3] = to_srgb(linear / np.maximum(mean, 1e-4) * np.array(flower, dtype=np.float32))
     coverage = float(pixels[:, :, 3].mean())
     if grey:
         linear = to_linear(pixels[:, :, :3])
         weight = pixels[:, :, 3:4]
         mean = (linear * weight).sum(axis=(0, 1)) / max(float(weight.sum()), 1e-6)
         pixels[:, :, :3] = to_srgb(linear / np.maximum(mean, 1e-4) * GREY_MEAN)
-    pixels[:, :, 3] = np.clip(pixels[:, :, 3] * ALPHA_GAIN, 0.0, 1.0)
+    pixels[:, :, 3] = np.clip(pixels[:, :, 3] * (1.0 if name in HEADS else ALPHA_GAIN), 0.0, 1.0)
     pixels = carried(pixels)
     column, row = cell % COLUMNS, cell // COLUMNS
     if column + cells > COLUMNS:
