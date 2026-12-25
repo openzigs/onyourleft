@@ -221,6 +221,36 @@ describe('what stands beside the start of a ride stays there — #4863', () => {
       expect(onTheLine(frameAt(profile, 61))).toStrictEqual([]);
     },
   );
+
+  // Two roads that come back past their own start, so another stretch's ground lies under or over
+  // the line too. The pieces on the line alone: further along, the second one's tight bends drop a few (#4841).
+  it.each([
+    ['a road that comes back by its start', windingRoute(1_500, 30, 160)],
+    ['one that comes back closer, metres lower', windingRoute(1_500, 70, 160)],
+  ] as const)(
+    'and holds its height where another stretch’s ground is on that line, on %s',
+    (_name, profile) => {
+      const line = drawnRoadFrame(profile, corridorOrigin(profile), 0);
+      if (line === undefined) throw new Error('no road');
+      const heights = new Map<string, number[]>();
+      const frames = 59;
+      for (let along = 0; along < frames; along += 1) {
+        for (const item of frameAt(profile, along, Number.MAX_SAFE_INTEGER).scatter) {
+          if (!BOUNDARY_KINDS.has(item.kind as StructureKind)) continue;
+          const off = (item.x - line.x) * line.normalZ - (item.z - line.z) * line.normalX;
+          if (Math.abs(off) >= 1e-3) continue;
+          const key = keyOf(item);
+          heights.set(key, [...(heights.get(key) ?? []), item.y]);
+        }
+      }
+      expect(heights.size).toBeGreaterThanOrEqual(4);
+      for (const [key, seen] of heights) {
+        expect(seen, key).toHaveLength(frames);
+        const steps = seen.slice(1).map((y, index) => Math.abs(y - (seen[index] as number)));
+        expect(Math.max(...steps), key).toBeLessThan(0.03);
+      }
+    },
+  );
 });
 
 describe('scenery that leaves a frame and comes back — #4789', () => {

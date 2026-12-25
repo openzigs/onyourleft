@@ -2566,7 +2566,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         where that end would hang above a lower sheet.
                         ⚠️ The line the ground itself ends on is ground
                         (§`groundAtEnd`, #4863): a field's fence stands on it
-                        where a route starts, and blinked. A dip under its
+                        where a route starts, and blinked. So it is where
+                        another stretch's ground lies under that line, and
+                        the higher is drawn on. A dip under its
                         middle deeper than §`BOUNDARY_FOOT_METRES` (0.25 m:
                         the chain-link reaches 0.29 m below its point, every
                         other shape 0.4 m, `boundary-shapes.test.ts`) lowers

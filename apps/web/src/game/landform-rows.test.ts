@@ -25,7 +25,8 @@
  *
  * ⚠️ **#4863 changed one answer on purpose**: a point on the very line the
  * ground ends on is on the ground. §`before` has the same rule, written out
- * again, so everything else is still held to the bit.
+ * again, so everything else is still held to the bit. That holds where another
+ * stretch's ground is under that line too: the higher of the two is the answer.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -307,9 +308,10 @@ function before(
   const bounds = table(boundsBefore(mesh));
   return (x, z) => {
     const top = groundTopBefore(mesh, across, fanned, bounds, x, z);
-    if (!Number.isNaN(top)) return top;
-    // #4863, the one answer changed on purpose: over no triangle and within a
-    // slack of the first row's line or the last's, the ground two slacks in.
+    // #4863, the one answer changed on purpose: within a slack of the first row's
+    // line or the last's, the ground two slacks in, where nothing else is over the
+    // point or that is more than 3 cm above what is.
+    let highest = top;
     for (const [row, inward] of [
       [0, 1],
       [mesh.rows - 1, -1],
@@ -323,9 +325,9 @@ function before(
       if (!(Math.abs((x - rx) * hx + (z - rz) * hz) <= CROSSING_SLACK_METRES)) continue;
       const by = 2 * inward * CROSSING_SLACK_METRES;
       const further = groundTopBefore(mesh, across, fanned, bounds, x + hx * by, z + hz * by);
-      if (!Number.isNaN(further)) return further;
+      if (Number.isNaN(highest) || further - highest > 0.03) highest = further;
     }
-    return Number.NaN;
+    return highest;
   };
 }
 
@@ -1318,5 +1320,42 @@ describe('at a road’s end a reading costs what it does mid-road, but on the en
     const { on } = atTheEnd(mesh);
     expect(on.length / 2).toBeGreaterThan(500);
     expect(numbersRead(mesh, on).tables).toBeGreaterThan(READ_ON_A_STRAIGHT * 20);
+  });
+});
+
+describe('the ground’s own edge is found with another stretch’s ground on its line — #4863', () => {
+  // A road due north, so the line its ground ends on is an edge of a box, and the third of its
+  // rows furthest from there turned about to run back over that line, 100 m below. A third, so
+  // that the first cut's nearer half is all the edge's own. Asked 5 mm outside the box.
+  it.each(['first', 'last'] as const)('at the %s row', (end) => {
+    const straight = groundOf(
+      northRoute(3_000, () => 10),
+      800,
+    );
+    const perRow = COLUMNS * 2 * 3;
+    const third = Math.round(straight.rows / 3);
+    const zOf = (row: number): number => straight.vertices[row * perRow + 2] as number;
+    const edge = zOf(end === 'first' ? 0 : straight.rows - 1);
+    const outward = Math.sign(edge - zOf(straight.rows >> 1));
+    const [from, to] = end === 'first' ? [straight.rows - third, straight.rows] : [0, third];
+    // The middle of the third that is turned goes on the edge.
+    const middle = (zOf(from) + zOf(to - 1)) / 2;
+    const mesh = reshaped(straight, (vertices) => {
+      for (let at = from * perRow; at < to * perRow; at += 3) {
+        vertices[at] = -(vertices[at] as number);
+        vertices[at + 1] = (vertices[at + 1] as number) - 100;
+        vertices[at + 2] = edge + middle - (vertices[at + 2] as number);
+      }
+    });
+    const [read, whole] = [groundHeightReader(mesh), groundHeightReader(straight)];
+    let asked = 0;
+    for (const x of [-60, -45, -30, -15, 15, 30, 45, 60]) {
+      const ground = whole(x, edge - outward * 0.5);
+      expect(read(x, edge + outward * 5e-3), `${String(x)} m across`).toBeCloseTo(ground, 0);
+      // The control: past the slack it is the other ground, well below.
+      expect(read(x, edge + outward * 0.05)).toBeLessThan(ground - 50);
+      asked += 1;
+    }
+    expect(asked).toBe(8);
   });
 });
