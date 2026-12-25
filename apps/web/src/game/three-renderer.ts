@@ -1146,13 +1146,13 @@ import {
   LEAF_FALL_GLSL,
   LEAF_PIECE,
   LEAF_SHADE,
-  STORED_LIGHT_BARE,
   TWIG_LEAST,
   bareSpeciesOf,
   bareWearOf,
   cardsLast,
   crownDrawn,
   leavesIn,
+  lightTreesOf,
   type Leaves,
   shadeOfBare,
   twigLevels,
@@ -35837,9 +35837,9 @@ class RealisticDrawing {
     index: StoredIndex | undefined,
     buildings: MappedBuildings | undefined,
   ): StoredPlan | undefined {
-    // #4860: and nothing once the leaves are coming down, which it was worked out with.
-    const leafy = this.vegetation.bare <= STORED_LIGHT_BARE;
-    const wanted = this.shade.on && leafy ? index : undefined;
+    // #4860, #4846: and nothing under trees that are not the ones it was worked out with.
+    const own = index?.trees === lightTreesOf(this.vegetation.bare);
+    const wanted = this.shade.on && own ? index : undefined;
     if (this.#light?.plan.index !== wanted) {
       this.#light?.dispose();
       this.#light = wanted === undefined ? undefined : new StoredWindow(wanted);

@@ -161,3 +161,16 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   on a preset already shows, and `ODbL-1.0` admitted at that one directory with each file's digest in
   `ASSETS.toml`. The app's code stays `AGPL-3.0-or-later`. `docs/odbl.md` says what a file holds and
   what it owes the map.
+- **2026-12-25** — **A route's light comes in two sets**, one worked out with its trees in leaf and one
+  with them bare, by the owner's ruling of this date for the Central Park loop
+  ([#4846](https://github.com/openzigs/onyourleft/issues/4846)): since
+  [#4860](https://github.com/openzigs/onyourleft/issues/4860) a broadleaf stands bare in winter, and light
+  worked out under leaves is wrong there. So D-1 item 2's one index is two,
+  `src/game/light-data/<route>.leaf.json` and `<route>.bare.json`, each naming its trees and what it was
+  made from; both sets' blocks are at D-1 item 1's path. D-3's notice is one text for every route's
+  files, `public/licences/light-ODbL.txt`, copied beside them as `LICENCE.txt`. **D-5's figure has
+  drifted**: with the planting of [#4645](https://github.com/openzigs/onyourleft/issues/4645) the loop's
+  light measures 1,014,982 bytes in leaf and 929,238 bare, 103,874 and 95,099 a kilometre, against the
+  68,272 of D-5. One set for each of the ten routes at that rate is 32.9 MB, in the 49.7 MB that is left;
+  two sets for each would be 63.1 MB, and would not fit. The ruling is for the loop alone, and D-5's
+  ceiling is not raised. D-7's question 4 has the ways down, for whoever lights the other nine.

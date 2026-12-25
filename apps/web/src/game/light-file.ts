@@ -50,12 +50,23 @@ export function lightBlockUrl(route: string, entry: StoredBlockEntry, base = '/'
 }
 
 /**
- * What a route's index says — `light-index.ts` reads one. Here, and not
+ * The two sets a route's light may come in — #4846: worked out with its trees
+ * in leaf, and with the ones that shed them bare. From the same planting and
+ * the same buildings, by one run of `light:bake`.
+ */
+export const LIGHT_TREES = ['leaf', 'bare'] as const;
+
+/** Which trees a set was worked out under. @see bare-trees.ts §lightTreesOf */
+export type LightTrees = (typeof LIGHT_TREES)[number];
+
+/**
+ * What the index of one set of a route's light says — `light-index.ts` reads one. Here, and not
  * there: that module reads the store's route ids, and nothing the scene is
  * drawn by may reach the store (#1645, #1808).
  */
 export interface StoredIndex {
   readonly route: string;
+  readonly trees: LightTrees;
   /** The direction toward the sun the light was worked out for: the clear day's, in every season. */
   readonly sun: { readonly x: number; readonly y: number; readonly z: number };
   readonly blocks: readonly StoredBlockEntry[];

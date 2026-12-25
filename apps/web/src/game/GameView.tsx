@@ -613,11 +613,12 @@ export interface GamePort {
    */
   composition?(routeId: string): Promise<Composition | undefined>;
   /**
-   * The stored light of a built-in route — #4641, `light-index.ts`
-   * §`storedIndexFor` — or `undefined` for every route with none. ⚠️ Optional,
-   * as {@link listPresets} is: `stored-light-wiring.test.tsx` is what goes red.
+   * The stored light of a built-in route for its trees as they stand in
+   * `nature` — #4641, #4846, `light-index.ts` §`storedIndexFor` — or
+   * `undefined` for every route with none. ⚠️ Optional, as
+   * {@link listPresets} is: `stored-light-wiring.test.tsx` is what goes red.
    */
-  storedShade?(routeId: string): Promise<StoredIndex | undefined>;
+  storedShade?(routeId: string, nature: Season['nature']): Promise<StoredIndex | undefined>;
   /**
    * Keep a lap of one of the rider's loops, ridden in a solo lap race, as its
    * best lap if it is the fastest — #2319 (`@onyourleft/store`
@@ -4973,8 +4974,9 @@ function GameScreen({
       // out with the mapped buildings standing. A ride with no map draws none of
       // them, and one that takes its map up late (#4408) leaves them out for good
       // about where the rider was.
+      // #4846: the set for the trees as this ride's own season has them.
       if (realistic && onPreset && rideSceneryRef.current !== undefined) {
-        void port?.storedShade?.(route.id).then(
+        void port?.storedShade?.(route.id, seasonRef.current.nature).then(
           (index) => {
             if (simulationRef.current === simulation) storedShadeRef.current = index;
           },

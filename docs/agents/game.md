@@ -879,9 +879,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         broadleaves leave `FOLIAGE_RENDER_ORDER` and are drawn
                         furthest first (`three-renderer.ts`
                         §`RealisticVegetationBelt.setBare`). ⚠️ A built-in
-                        route's stored light is worked out for crowns in leaf,
-                        so it is not drawn past `STORED_LIGHT_BARE`: the
-                        device's own shade is, which thins with the crowns
+                        route's stored light is one set for crowns in leaf and
+                        one for bare ones (#4846), each drawn within
+                        `STORED_LIGHT_BARE` of its own trees (§`lightTreesOf`):
+                        between the two the device's own shade is, which thins
+                        with the crowns
     src/game/tree-levels.ts
                         the realistic trees' three levels of detail (#617) —
                         full, middle and impostor by RANK, both tree kinds
@@ -947,11 +949,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         and one bounce, worked out by Blender with
                         `light:bake` (`tools/light/`) and read a 512 m block
                         at a time, for the ground and for what stands on it.
+                        It comes in two sets, trees in leaf and trees bare
+                        (#4846): a ride reads the index of the one its season
+                        asks for as it starts, and no file of the other.
                         ⚠️ None is committed yet (ADR 0118: the Central Park
-                        loop first, after #4645), so every ride still draws
-                        the device's. ⚠️ Nothing in
-                        the command knows what stands: run it again when the
-                        planting or a building changes. Until then a ride
+                        loop first, #4846), so every ride still draws
+                        the device's. ⚠️ Run the command again when the
+                        planting or a building changes: `tools/light/shipped.ts`
+                        says when a set is stale. Until then a ride
                         whose plants, houses or mapped buildings are not the
                         ones it was made for draws the device's light there,
                         with no error (`light-witness.ts`, §`agreement`,

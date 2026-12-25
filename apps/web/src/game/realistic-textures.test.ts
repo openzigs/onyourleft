@@ -6005,7 +6005,12 @@ describe('a built-in route’s stored light, drawn by a view in place of the dev
         digest: '0123456789ab',
       })),
     );
-    const index: StoredIndex = { route: 'somewhere', sun: plain.world.sun, blocks };
+    const index: StoredIndex = {
+      route: 'somewhere',
+      trees: 'leaf',
+      sun: plain.world.sun,
+      blocks,
+    };
     const houses = plain.scatter.flatMap((item) => {
       const mark = standingMark(item);
       return mark === undefined ? [] : [{ x: item.x, z: item.z, mark }];
@@ -6098,6 +6103,17 @@ describe('a built-in route’s stored light, drawn by a view in place of the dev
       own.view.setSeason({ holiday: undefined, nature: { autumn: 0, winter: 1 } });
       own.view.render(own.frame);
       expect(renderer.storedPlanOf(own.view)).toBeUndefined();
+      // #4846: the set worked out for bare trees is drawn then, and in no
+      // other season, nor while the leaves are coming or going.
+      const bareSet = { ...own.frame, storedShade: { ...index, trees: 'bare' as const } };
+      own.view.render(bareSet);
+      expect(renderer.storedPlanOf(own.view)?.index.trees).toBe('bare');
+      for (const winter of [0.15, 0]) {
+        own.view.setSeason({ holiday: undefined, nature: { autumn: 0, winter } });
+        own.view.render(bareSet);
+        expect(renderer.storedPlanOf(own.view), String(winter)).toBeUndefined();
+      }
+      own.view.setSeason({ holiday: undefined, nature: { autumn: 0, winter: 1 } });
       // Far enough on for the next window to be baked.
       own.view.render({ ...own.frame, camera: { ...own.frame.camera, x: x + 50 } });
       const crowns = renderer.shadeWindowOf(own.view)?.crowns;

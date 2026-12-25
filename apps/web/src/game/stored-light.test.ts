@@ -347,20 +347,49 @@ describe('the planting the light was worked out for', () => {
 
   it('counts the few plants of one look with those of the next, either way — #4845', () => {
     const own = ready();
-    // Two of the four are out of this rider's reach.
+    // Two of the four are out of this rider's reach, and the other two of the next look's.
     const aside = { x: MIDDLE.x + 34, z: MIDDLE.z - 30 };
+    const across = { x: MIDDLE.x - 34, z: MIDDLE.z + 30 };
     expect(seen(aside, PLANTS)).toEqual({ both: 2, either: 2, houses: true });
+    expect(seen(across, PLANTS)).toEqual({ both: 2, either: 2, houses: true });
     own.compare(aside, plantsAt(...PLANTS), []);
     expect(drawn(own)).toBe(0);
-    own.compare(aside, plantsAt(...PLANTS), []);
+    own.compare(across, plantsAt(...PLANTS), []);
     expect(drawn(own)).toBe(1);
-    // Two plants the light has none of, and the same two again: another planting.
+    // Two plants the light has none of, and two more further on: another planting.
     const bare = { x: MIDDLE.x + 100, z: MIDDLE.z + 100 };
-    const strange = plantsAt([bare.x, bare.z], [bare.x + 9, bare.z]);
-    own.compare(bare, strange, []);
+    const on = { x: bare.x, z: bare.z + 90 };
+    const strange = [bare, on].flatMap(({ x, z }) => [[x, z] as const, [x + 9, z] as const]);
+    own.compare(bare, plantsAt(...strange), []);
     expect(drawn(own)).toBe(1);
-    own.compare(bare, strange, []);
+    own.compare(on, plantsAt(...strange), []);
     expect(drawn(own)).toBe(0);
+  });
+
+  it('counts a plant once however many looks it is in reach of: two agree in none of them — #4846', () => {
+    const own = ready();
+    const aside = { x: MIDDLE.x + 34, z: MIDDLE.z - 30 };
+    for (const step of [0, 1, 2, 3]) {
+      own.compare({ ...aside, x: aside.x + step }, plantsAt(...PLANTS), []);
+      expect(drawn(own), String(step)).toBe(0);
+    }
+    // The other two, with the first still in reach, make four.
+    own.compare(MIDDLE, plantsAt(...PLANTS), []);
+    expect(drawn(own)).toBe(1);
+    // And once told by, all of them tell again.
+    own.compare(MIDDLE, plantsAt(), []);
+    expect(drawn(own)).toBe(0);
+    own.compare(MIDDLE, plantsAt(...PLANTS), []);
+    expect(drawn(own)).toBe(1);
+  });
+
+  it('is not told by three plants, all of them its own — #4846', () => {
+    // Out of reach of the fourth, 14 metres north-west of the middle.
+    const three = { x: MIDDLE.x + 18, z: MIDDLE.z - 18 };
+    expect(seen(three, PLANTS)).toEqual({ both: 3, either: 3, houses: true });
+    const plan = ready();
+    plan.compare(three, plantsAt(...PLANTS), []);
+    expect(drawn(plan)).toBe(0);
   });
 
   /** What {@link agreement} sees of `places` round `rider`, against the squares {@link full} makes. */
@@ -484,6 +513,24 @@ describe('the buildings the light was worked out for — #4845', () => {
     expect(drawn(plan, short)).toBe(1);
     settle(plan, MIDDLE, true, OWN);
     expect(drawn(plan)).toBe(0);
+  });
+
+  it('is drawn over a square nothing is stored for, whatever has been built there — #4846', () => {
+    // Its light is open ground's, which no building can have made wrong.
+    const plan = new StoredPlan(ABOUT);
+    const [ix, iz] = [Math.floor(NEAR.centroid.x / 64), Math.floor(NEAR.centroid.z / 64)];
+    const without = (each: StoredSquare): boolean =>
+      Math.abs(each.ix - ix) > 1 || Math.abs(each.iz - iz) > 1;
+    plan.drawnWith(mappedBuildingsOf([NEAR]));
+    for (const { bx, bz, ...entry } of plan.toRead(MIDDLE)) {
+      const block = storedBlock(bx, bz, full(bx, bz).filter(without));
+      plan.read({ bx, bz, ...entry }, block);
+    }
+    while (plan.toWrite(MIDDLE) !== undefined);
+    expect(plan.covers(MIDDLE)).toBe(true);
+    // Where the square IS stored, and says nothing stood there, it is not.
+    const stored = riding(mappedBuildingsOf([NEAR]));
+    expect(stored.covers(MIDDLE)).toBe(false);
   });
 
   it('compares every square again among other buildings, and none among the same', () => {
