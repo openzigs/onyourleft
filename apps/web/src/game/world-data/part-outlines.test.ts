@@ -41,6 +41,22 @@ describe('withoutPartOutlines — #3132', () => {
     expect(withoutPartOutlines(none)).toBe(none);
   });
 
+  it('keeps the outline that is the lower part itself: every part in it starts over its top — #4861', () => {
+    const podium = { ...square(0, 0, 20), heightMetres: 26 };
+    const tower = {
+      ...square(2, 2, 10, 'building_part'),
+      minHeightMetres: 26,
+      heightMetres: 122,
+    };
+    expect(withoutPartOutlines([podium, tower])).toStrictEqual([podium, tower]);
+    // Not where one part starts under its top, whose walls would be the outline's too.
+    const wing = { ...square(12, 2, 6, 'building_part'), minHeightMetres: 4, heightMetres: 26 };
+    expect(withoutPartOutlines([podium, tower, wing])).toStrictEqual([tower, wing]);
+    // Nor where the map does not say how tall it is.
+    const unsaid = { ...podium, heightMetres: null };
+    expect(withoutPartOutlines([unsaid, tower])).toStrictEqual([tower]);
+  });
+
   it('keeps both once its work is spent: a building drawn twice, never one drawn not at all', () => {
     const both = [square(0, 0, 20), square(0, 0, 10, 'building_part')];
     expect(withoutPartOutlines(both, 0)).toStrictEqual(both);

@@ -123,6 +123,17 @@ export function buildingBeside(
   };
 }
 
+/**
+ * `building`, and after it, where it is a part on a `min_height`, what it
+ * stands on: a lower part of the same outline (#4861). A part over nothing is
+ * brought down to the ground, where it is a building like any other.
+ */
+export function overItsLowerPart(building: BuildingFeature): BuildingFeature[] {
+  const { minHeightMetres } = building;
+  if (minHeightMetres === null) return [building];
+  return [building, { ...building, heightMetres: minHeightMetres, minHeightMetres: null }];
+}
+
 /** A land-use rectangle from `from` to `to` along the road and `near` to `far` across it. */
 export function landBeside(
   profile: RouteProfile,
@@ -167,6 +178,7 @@ export const FOOTPRINT_FIXTURE_VERDICTS = {
   ring200: 'kept',
   wide: 'kept',
   part: 'kept',
+  underPart: 'kept',
   low: 'kept',
   barn: 'kept',
   farmhouse: 'kept',
@@ -229,6 +241,8 @@ export function footprintFixture(): {
     ]),
     wide: building([rectangleBeside(220, 130, 140, 140)], 12),
     part: building([rectangleBeside(520, 120, 12, 12)], 15, { minHeightMetres: 6 }),
+    // #4861: what the part stands on.
+    underPart: building([rectangleBeside(520, 120, 16, 16)], 6),
     low: building([rectangleBeside(640, 40, 8, 8)], 1.4),
     shed: building([rectangleBeside(380, 120, 3, 3)]),
     // Commercial, 800–1 300 m along on the right.
