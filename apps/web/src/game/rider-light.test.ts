@@ -11,7 +11,8 @@ import { describe, expect, it } from 'vitest';
 
 import { ASPHALT_MEAN } from '../../browser/realistic-surfaces-fixture';
 import { glslFunction } from './glsl-testing';
-import { agxToneMapped } from './realistic-look';
+import { REALISTIC_EXPOSURE, realisticExposureShareIn } from './realistic-light';
+import { agxToneMapped, realisticSharesIn } from './realistic-look';
 import {
   BOUNCE_ROAD_SHARE,
   bounceShare,
@@ -40,6 +41,8 @@ import {
   skinBleed,
 } from './rider-light';
 import { shadeEdge, SHADE_FLECK_FLOOR, SHADE_RECEIVER_GLSL, shadeLit } from './shade-window';
+import { shadowShareIn, weatheredWorld } from './weather-look';
+import { SUN_AMBIENT_SHARE, type WorldStyle } from './world';
 
 /** A clear day's light on a horizontal surface, and what it is drawn at. */
 const OPEN = { sky: 0.312, sun: 0.9 };
@@ -159,6 +162,36 @@ describe('how dark a rider’s shadow is — #4644', () => {
     expect(shadowDarkness(OPEN, 0.5, ROAD, EXPOSURE).sun).toBeLessThan(clear);
     expect(shadowDarkness({ sky: 0.3, sun: 0 }, 1, ROAD, EXPOSURE).sun).toBe(0);
     expect(shadowAlpha(ROAD, 0, 0, EXPOSURE)).toBe(0);
+  });
+
+  // The figures `weather-look.ts` states, which #4644's pull request asks the
+  // owner about: it was 0.45, 0.45, 0.225 and 0.135. Under a sun 62° up by day.
+  it.each([
+    ['a clear day', undefined, 0.48],
+    ['dusk', { rain: false, dusk: true }, 0.18],
+    ['an overcast', { rain: false, dusk: false, overcast: true }, 0.14],
+    ['rain', { rain: true, dusk: false }, 0.085],
+  ] as const)('is as dark as stated in %s', (_, weather, stated) => {
+    const up = Math.sin((62 * Math.PI) / 180);
+    const day = {
+      groundColour: 0x4f6b3a,
+      sun: {
+        x: 0,
+        y: up,
+        z: Math.sqrt(1 - up * up),
+        ambient: SUN_AMBIENT_SHARE,
+        direct: (1 - SUN_AMBIENT_SHARE) / up,
+      },
+    } as WorldStyle;
+    const { sun } = weather === undefined ? day : weatheredWorld(day, weather);
+    const light = realisticSharesIn(weather);
+    const { sun: alpha } = shadowDarkness(
+      { sky: sun.ambient * light.sky, sun: sun.direct * sun.y * light.sun },
+      shadowShareIn(weather),
+      ROAD,
+      REALISTIC_EXPOSURE * realisticExposureShareIn(weather) * light.exposure,
+    );
+    expect(Math.abs(alpha - stated)).toBeLessThan(0.006);
   });
 
   it('has the sky’s absence show more in shade than in the sun, which is what grounds a tyre there', () => {

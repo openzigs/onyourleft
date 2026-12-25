@@ -47,7 +47,11 @@
  *   §`realisticSkyShareIn`);
  * - the light comes from high overhead ({@link CLOUD_SUN_ELEVATION_DEGREES})
  *   and every sun shadow is lighter ({@link shadowShareIn}), the rider's
- *   included, so the shadows are soft and short;
+ *   included, so the shadows are soft and short. Since #4644 the realistic
+ *   rider's is as dark as this weather's light makes it, dusk's included
+ *   (`rider-light.ts` §`shadowDarkness`): 0.48 on a clear day, 0.18 at dusk,
+ *   0.14 under an overcast and 0.085 in rain, where it was 0.45, 0.45, 0.225
+ *   and 0.135;
  * - in rain the road is wet: darker ({@link RAIN_ROAD_TINT},
  *   {@link WET_ROAD_SHADE}) with a little of the sky's sheen
  *   ({@link RAIN_ROAD_SHEEN}, {@link WET_ROAD_ROUGHNESS});
@@ -159,6 +163,9 @@ export const CLOUD_SUN_ELEVATION_DEGREES = 80;
  * its clear-day darkness — PR #3409's ruling: **0.5** and **0.3**. Applied by
  * `three-renderer.ts` to every sun shadow it draws, the riders' and the
  * scenery's, in both worlds, as a material's opacity or a uniform: no call.
+ * ⚠️ What the realistic world lights takes it as a share of the SUN and not of
+ * a darkness: the shade on the road since #4682, and the riders' own shadows
+ * since #4644, which are therefore lighter than this share of a clear day's.
  * @see shadowShareIn
  */
 export const OVERCAST_SHADOW_SHARE = 0.5;
@@ -217,8 +224,12 @@ function duskSun(sun: SunStyle): SunStyle {
 /**
  * How dark a sun shadow is drawn under `weather`, as a share of its clear-day
  * darkness — PR #3409's ruling: {@link RAIN_SHADOW_SHARE} in rain,
- * {@link OVERCAST_SHADOW_SHARE} under an overcast, 1 otherwise (dusk keeps its
- * shadows, approved as it is).
+ * {@link OVERCAST_SHADOW_SHARE} under an overcast, 1 otherwise. So this takes
+ * nothing off a shadow at dusk, which the owner approved as it was. ⚠️ Since
+ * #4644 the realistic riders' shadows at dusk are lighter all the same, because
+ * they take only what the low sun gives the road (`rider-light.ts`
+ * §`shadowDarkness`): 0.18 where that approval saw 0.45, which #4644's pull
+ * request asks the owner about.
  */
 export function shadowShareIn(weather?: DeliveryWeatherFrame): number {
   if (weather?.rain === true) return RAIN_SHADOW_SHARE;

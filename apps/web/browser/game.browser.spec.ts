@@ -4138,6 +4138,25 @@ const SHADE_DRAWN_SHARE = 0.5;
 const RIDER_SHADED_SHARE = 0.7;
 
 /**
+ * #4644: the least of its luminance the road in a whole shade keeps where a
+ * rider's own shadow would fall on it, **0.95**: there is no sun left there for
+ * the rider to take. It kept 1.00 on 2026-12-24 and 0.40 out of the shade, and
+ * 0.40 in it with the shadow not giving way.
+ */
+const SHADOW_IN_SHADE_SHARE = 0.95;
+const SHADOW_IN_OPEN_SHARE = 0.6;
+
+/**
+ * #4644: how much brighter a rider's calves are over a white ground than over
+ * a black one, under the sky alone and under the sun alone, at the least:
+ * **1.06** and **1.4**. They were 1.12 and 1.93 on 2026-12-24, the sky lighting
+ * a calf itself where the sun ahead does not; with no light off the ground
+ * both are 1.
+ */
+const BOUNCE_OF_SKY_LEAST = 1.06;
+const BOUNCE_OF_SUN_LEAST = 1.4;
+
+/**
  * #4682: how much lighter than the file's whole shadow the ground deep in a
  * tree's own may be, as a share of its unshaded luminance: **0.05**, the
  * softened texture's last few hundredths short of whole.
@@ -5839,6 +5858,16 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(shade.riderShaded).toBeLessThan(RIDER_SHADED_SHARE);
     expect(shade.riderShaded).toBeGreaterThan(SHADE_DEEPEST_SHARE);
     expect(shade.riderOpenLargest).toBe(0);
+    // #4644: a rider's own shadow is on the road in the sun, and gives way to
+    // the shade it is in.
+    expect(shade.shadowSamples).toBeGreaterThanOrEqual(10);
+    expect(shade.shadowInOpen).toBeLessThan(SHADOW_IN_OPEN_SHARE);
+    expect(shade.shadowInShade).toBeGreaterThan(SHADOW_IN_SHADE_SHARE);
+    // #4644: and the ground lights a rider from below, with what the sky gives
+    // it and with what the sun does.
+    expect(shade.bounceSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
+    expect(shade.bounceOfSky).toBeGreaterThan(BOUNCE_OF_SKY_LEAST);
+    expect(shade.bounceOfSun).toBeGreaterThan(BOUNCE_OF_SUN_LEAST);
     // Under the tree the ground is as dark as under the file's whole shadow or
     // darker, the leaves overhead taking some of the sky's light too, and is no hole.
     expect(shade.shadedSamples).toBeGreaterThan(SHADE_PROBE_SAMPLES);
@@ -6435,7 +6464,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     console.log(
       `#626: the silhouette ${describe(measured.riderShadow)}; ` +
         `control, the round blob: ${describe(measured.riderShadowControl)}; ` +
-        `control, drawn black: ${describe(measured.riderShadowBlack)}`,
+        `control, drawn black: ${describe(measured.riderShadowBlack)}; ` +
+        `the contact at the tyres: ${JSON.stringify(measured.tyreContact)}`,
     );
     // A bicycle's shadow — two wheels, a frame, a body and the gaps between
     // them — fills well under its own rectangle. `realistic-textures.test.ts`
@@ -6465,6 +6495,13 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // THE CONTROL: the round blob is a solid ellipse, about π/4 of its rectangle.
     expect(measured.riderShadowControl.fill).toBeGreaterThan(RIDER_SHADOW_FILL_BELOW);
     expect(measured.riderShadowControl.squareMetres).toBeGreaterThan(0.3);
+    // #4644: with the sun's shadow drawn at nought, the road where the tyres
+    // stand is still darker, by 0.30 on 2026-12-24, and is no hole; and past the
+    // contact's reach it is the bare road, to a step of each channel.
+    expect(measured.tyreContact.points).toBeGreaterThan(50);
+    expect(measured.tyreContact.darkening).toBeGreaterThan(0.15);
+    expect(measured.tyreContact.darkening).toBeLessThan(0.6);
+    expect(measured.tyreContact.elsewhereLargest).toBeLessThanOrEqual(3);
   });
 
   test('draws the distant hills between the ground and the sky, converging on the sky, with no hard edge — #544', async ({
