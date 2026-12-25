@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The composition file and its one reader — #4645. The reader is held over
+ * made-up files; the shipped ones are read for their shape, what they rest on
+ * and that they cover their own route, and nothing here draws one (ADR 0112
+ * D-6.4).
+ */
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import { looksFor } from './composed-scenery';
+import { parseComposition } from './composition-file';
+import { compositionFor, stretchOfComposition } from './compositions';
+import {
+  fixtureComposition,
+  fixtureCompositionFile,
+  fixtureLamps,
+  fixtureRow,
+  type RawRow,
+} from './fixture-testing';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const read = (path: string): RawRow => JSON.parse(readFileSync(join(HERE, path), 'utf8')) as RawRow;
+const FILES = readdirSync(join(HERE, 'data')).filter((name) => name.endsWith('.json'));
+
+describe('parseComposition — #4645', () => {
+  it('reads a file, a row standing one at a slot where it names no group', () => {
+    const { route, length, covers, plants, furniture } = parseComposition(
+      fixtureCompositionFile(),
+      'fixture',
+    );
+    expect([route, length, covers]).toStrictEqual(['fixture', 3_000, [[0, 3_000]]]);
+    expect(plants[0]).toMatchObject({ name: 'avenue', near: 3, far: 5, group: 1, seen: 200 });
+    expect(furniture[0]).toMatchObject({ kind: 'lamp-post', near: 1.4, every: 40 });
+  });
+
+  it.each<[string, RawRow, string]>([
+    ['another format', { format: 'else' }, 'format'],
+    ['a later version', { version: 2 }, 'format'],
+    ['a key the format does not have', { places: [] }, 'places'],
+    ['a stretch past the end', { covers: [[0, 3_001]] }, 'covers[0][1]'],
+    ['two rows of one name', { plants: [fixtureRow(), fixtureRow()] }, 'plants[1].name'],
+    ['a side there is not', { plants: [fixtureRow({ side: 'up' })] }, 'plants[0].side'],
+    ['a source nobody wrote', { plants: [fixtureRow({ rests: 'memory' })] }, 'plants[0].rests'],
+    ['a row on two laps', { plants: [fixtureRow({ to: 3_001 + 3_000 })] }, 'plants[0].to'],
+    ['a row that runs backwards', { plants: [fixtureRow({ from: 9, to: 8 })] }, 'plants[0].to'],
+    ['a band inside out', { plants: [fixtureRow({ near: 9, far: 5 })] }, 'plants[0].near[1]'],
+    ['a plant nobody draws', { plants: [fixtureRow({ grow: { triffid: 1 } })] }, 'triffid'],
+    ['a row of nothing', { plants: [fixtureRow({ grow: {} })] }, 'plants[0].grow'],
+    ['a height as text', { plants: [fixtureRow({ tall: ['8', 9] })] }, 'plants[0].tall[0]'],
+    ['no number at all', { plants: [fixtureRow({ every: Number.NaN })] }, 'plants[0].every'],
+    [
+      'more slots than a ride plants',
+      { lengthMetres: 200_000, plants: [fixtureRow({ to: 200_000, every: 1 })] },
+      'plants[0]',
+    ],
+    ['planting on water', { plants: [fixtureRow({ on: ['water'] })] }, 'plants[0].on'],
+    ['a missing field', { plants: [{ name: 'bare' }] }, 'is missing'],
+    [
+      'furniture there is no model of',
+      { furniture: [fixtureLamps({ kind: 'arch' })] },
+      'furniture[0].kind',
+    ],
+    ['furniture in the road', { furniture: [fixtureLamps({ near: 0 })] }, 'furniture[0].near'],
+  ])('refuses %s, naming the field', (_, change, field) => {
+    expect(() => parseComposition(fixtureCompositionFile(change))).toThrow(field);
+  });
+
+  it('refuses a file under another route’s name', () => {
+    expect(() => parseComposition(fixtureCompositionFile(), 'other')).toThrow('route');
+  });
+});
+
+describe('compositionFor — #4645', () => {
+  const loaders = {
+    './data/fixture.json': () => Promise.resolve(fixtureCompositionFile()),
+    './data/fixture-two.json': () => Promise.reject(new Error('another route’s file was read')),
+  };
+  const none = () => Promise.resolve(undefined);
+
+  it('is a built-in route’s own file, and nothing for a rider’s route or an uncomposed one', async () => {
+    expect((await compositionFor('preset:fixture', loaders, none))?.route).toBe('fixture');
+    expect(await compositionFor('fixture', loaders, none)).toBeUndefined();
+    expect(await compositionFor('preset:bare', loaders, none)).toBeUndefined();
+  });
+
+  it('is the whole route’s over a trainer segment’s own stretch, counted from its start', async () => {
+    const segment = { id: 'ramp', name: 'Ramp', startMetres: 600, endMetres: 1_400 };
+    const cut = await compositionFor('preset:fixture/ramp', loaders, () =>
+      Promise.resolve(segment),
+    );
+    expect(cut?.covers).toStrictEqual([[0, 800]]);
+    expect(cut?.plants[0]).toMatchObject({ from: 0, to: 800 });
+    // 600 m is 15 lamps on: the next is still 40 m after it.
+    expect(cut?.furniture[0]).toMatchObject({ from: 0, to: 800, every: 40 });
+    expect(await compositionFor('preset:fixture/ramp', loaders, none)).toBeUndefined();
+  });
+
+  it('keeps a row’s spacing where a stretch begins between two slots, and a row that runs past a loop’s end', () => {
+    const whole = fixtureComposition({ plants: [fixtureRow({ from: 2_500, to: 3_600 })] });
+    expect(stretchOfComposition(whole, { startMetres: 2_505, endMetres: 2_800 }).plants).toEqual([
+      expect.objectContaining({ from: 7, to: 295 }),
+    ]);
+    expect(stretchOfComposition(whole, { startMetres: 0, endMetres: 1_000 }).plants).toEqual([
+      expect.objectContaining({ from: 4, to: 600 }),
+    ]);
+  });
+});
+
+describe('the shipped compositions — #4645', () => {
+  it('there is one for the Central Park loop', () => {
+    expect(FILES).toContain('central-park.json');
+  });
+
+  it.each(FILES)('%s reads, is its route’s length, and covers all of it', (name) => {
+    const route = name.replace(/\.json$/, '');
+    const preset = read(`../presets/data/${name}`);
+    const { length, covers, plants } = parseComposition(read(`data/${name}`), route);
+    expect(length).toBe(preset.lengthMetres);
+    expect(covers).toStrictEqual([[0, length]]);
+    // No 100 m of either side has nothing wanted beside it, the seam included.
+    const bare: string[] = [];
+    for (let from = 0; from < length; from += 100) {
+      for (const side of ['left', 'right'] as const) {
+        const planted = plants.some(
+          (row) =>
+            (row.side === side || row.side === 'both') &&
+            [0, length].some((lap) => row.from - lap < from + 100 && row.to - lap > from),
+        );
+        if (!planted) bare.push(`${side} from ${String(from)} m`);
+      }
+    }
+    expect(bare).toStrictEqual([]);
+  });
+
+  it.each(FILES)('%s names only plants that are drawn, and holds no coordinate', (name) => {
+    const { plants } = parseComposition(read(`data/${name}`));
+    const named = new Set(plants.flatMap(({ grow }) => Object.keys(grow)));
+    expect([...named].filter((plant) => looksFor(plant).length === 0)).toStrictEqual([]);
+    const text = JSON.stringify(read(`data/${name}`));
+    expect(text).not.toMatch(/"(lat|lon|latitude|longitude|position|point)s?"/i);
+    // Distances to the metre, and nothing with a coordinate's places.
+    expect(text).not.toMatch(/\d\.\d{4,}/);
+    // ADR 0112 D-3.2: nothing in it rests on the map.
+    expect(text).not.toMatch(/openstreetmap|osm|satellite|street ?view/i);
+  });
+});

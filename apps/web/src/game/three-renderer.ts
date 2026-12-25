@@ -847,7 +847,7 @@ import {
   writeInterval,
   type TreeLevels,
 } from './tree-levels';
-import { nearTreeKeep, type NearTreeFade } from './near-tree-fade';
+import { farTreeKeep, nearTreeKeep, type NearTreeFade } from './near-tree-fade';
 import {
   emptyRiderFadeLine,
   riderFadeLine,
@@ -15807,6 +15807,8 @@ export class FurnitureBelt {
   update(
     streets: readonly VillageStreet[],
     camera: { readonly x: number; readonly z: number },
+    /** #4645: and what stands on no street, a built-in route's own. */
+    setOut: readonly FurnitureItem[] = [],
   ): void {
     for (const kind of FURNITURE_KINDS) this.#drawn.set(kind, 0);
     for (const kind of LITTER_KINDS) this.#litterDrawn.set(kind, 0);
@@ -15814,8 +15816,8 @@ export class FurnitureBelt {
     for (const reach of this.#inReach.values()) reach.length = 0;
     this.#anchors.clear();
     if (this.#shown && this.#switchedOn) {
-      for (const street of streets) {
-        for (const item of street.furniture) {
+      for (const { furniture } of [...streets, { furniture: setOut }]) {
+        for (const item of furniture) {
           if (Math.hypot(item.x - camera.x, item.z - camera.z) > FURNITURE_DRAW_METRES) continue;
           const drawn = this.#drawn.get(item.kind) ?? 0;
           if (drawn >= FURNITURE_CAPACITY) continue;
@@ -21163,7 +21165,8 @@ export class RealisticVegetationBelt {
       // #545: a tree near the camera fades out, and one faded to nothing is
       // neither drawn nor ranked — it no more shows than one out of view.
       if (each.tree) {
-        const keep = nearTreeKeep(item.x, item.z, pose, this.#nearFade);
+        // #4645: and a composed one fades in at the end of its own distance.
+        const keep = nearTreeKeep(item.x, item.z, pose, this.#nearFade) * farTreeKeep(item, pose);
         this.#keep[index] = keep;
         if (keep <= 0) continue;
       }
@@ -37074,8 +37077,8 @@ class ThreeGameView implements GameView {
     // #2972: and the mapped footways and zebras, in the realistic world only.
     this.#realistic?.footways.update(frame.footways);
     // #1536: and what stands on them, within reach of the camera.
-    this.#realistic?.furniture.update(frame.streets, frame.camera);
-    this.#furniture.update(frame.streets, frame.camera);
+    this.#realistic?.furniture.update(frame.streets, frame.camera, frame.setOut);
+    this.#furniture.update(frame.streets, frame.camera, frame.setOut);
     // #1624: the holiday's decorations on the villages in reach, in ONE call;
     // none with no holiday. The hidden world's draw nothing.
     // #3282: on a rung that draws them.

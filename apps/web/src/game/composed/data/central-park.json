@@ -1,0 +1,1938 @@
+{
+  "format": "onyourleft-composition",
+  "version": 1,
+  "route": "central-park",
+  "lengthMetres": 9771,
+  "sources": [
+    {
+      "id": "park",
+      "what": "The park's trees, lawns, rocks and benches in words: American elms, over 20 000 trees, the lawns and where they lie, the rocks climbed on at the south end, Summit Rock, McGown's Pass, the plane at 96th Street, and the benches",
+      "url": "https://en.wikipedia.org/wiki/Central_Park",
+      "licence": "CC-BY-SA-4.0",
+      "read": "2026-12-24"
+    },
+    {
+      "id": "reservoir",
+      "what": "The reservoir's cherries and rhododendrons",
+      "url": "https://en.wikipedia.org/wiki/Jacqueline_Kennedy_Onassis_Reservoir",
+      "licence": "CC-BY-SA-4.0",
+      "read": "2026-12-24"
+    },
+    {
+      "id": "north",
+      "what": "The North Woods' oaks, elms, maples, hickories and ashes, the North Meadow, the Pool and the Great Hill",
+      "url": "https://en.wikipedia.org/wiki/North_Woods_and_North_Meadow",
+      "licence": "CC-BY-SA-4.0",
+      "read": "2026-12-24"
+    },
+    {
+      "id": "elms",
+      "what": "Where the park's American elms stand, how tall and what shape they grow",
+      "url": "https://www.centralparknyc.org/plants/american-elm",
+      "licence": "facts read, no text or picture kept",
+      "read": "2026-12-24"
+    },
+    {
+      "id": "edge",
+      "what": "Oaks along the park's west side and elms along its east",
+      "url": "https://www.centralparknyc.org/restoration/park-perimeter",
+      "licence": "facts read, no text or picture kept",
+      "read": "2026-12-24"
+    },
+    {
+      "id": "hill",
+      "what": "The Great Hill: an open meadow ringed by trees, and the rock outcrops by it",
+      "url": "https://www.centralparknyc.org/locations/great-hill",
+      "licence": "facts read, no text or picture kept",
+      "read": "2026-12-24"
+    },
+    {
+      "id": "lamps",
+      "what": "The park's own cast-iron lampposts, standing throughout it",
+      "url": "https://forgotten-ny.com/2003/08/secrets-of-central-park/",
+      "licence": "facts read, no text or picture kept",
+      "read": "2026-12-24"
+    },
+    {
+      "id": "benches",
+      "what": "The park's settee, cast iron and wood, and that benches stand all over it",
+      "url": "https://www.centralparknyc.org/articles/central-park-benches",
+      "licence": "facts read, no text or picture kept",
+      "read": "2026-12-24"
+    },
+    {
+      "id": "places",
+      "what": "Where the park's named places are, as points",
+      "url": "https://query.wikidata.org/",
+      "licence": "CC0-1.0",
+      "read": "2026-12-24"
+    }
+  ],
+  "covers": [[0, 9771]],
+  "plants": [
+    {
+      "name": "reservoir east, city side avenue",
+      "rests": "edge",
+      "from": 9100,
+      "to": 10291,
+      "side": "right",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "plane": 6,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "reservoir east, city side behind",
+      "rests": "edge",
+      "from": 9100,
+      "to": 10291,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "reservoir cherries, east",
+      "rests": "reservoir",
+      "from": 9100,
+      "to": 10201,
+      "side": "left",
+      "near": 3.5,
+      "far": 7,
+      "every": 15,
+      "grow": {
+        "hornbeam": 3,
+        "birch": 1
+      },
+      "tall": [4.5, 6.5],
+      "seen": 240
+    },
+    {
+      "name": "reservoir bank, east",
+      "rests": "reservoir",
+      "from": 9100,
+      "to": 10201,
+      "side": "left",
+      "near": 8,
+      "far": 18,
+      "every": 9,
+      "grow": {
+        "flowering-bush": 3,
+        "laurel": 3
+      },
+      "tall": [0.8, 1.6],
+      "seen": 55,
+      "group": 3
+    },
+    {
+      "name": "reservoir tall trees, east",
+      "rests": "eye",
+      "from": 9100,
+      "to": 10201,
+      "side": "left",
+      "near": 4,
+      "far": 7,
+      "every": 75,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [12, 15],
+      "seen": 400
+    },
+    {
+      "name": "north meadow, east avenue",
+      "rests": "park",
+      "from": 430,
+      "to": 1080,
+      "side": "left",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "plane": 6,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "north meadow, east behind",
+      "rests": "north",
+      "from": 430,
+      "to": 1080,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "old plane",
+      "rests": "park",
+      "from": 470,
+      "to": 500,
+      "side": "left",
+      "near": 5,
+      "far": 6,
+      "every": 30,
+      "grow": {
+        "plane": 1
+      },
+      "tall": [16, 17],
+      "seen": 400
+    },
+    {
+      "name": "east meadow edge",
+      "rests": "park",
+      "from": 520,
+      "to": 860,
+      "side": "right",
+      "near": 3.5,
+      "far": 6,
+      "every": 44,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [12, 15],
+      "seen": 400
+    },
+    {
+      "name": "east meadow far line",
+      "rests": "park",
+      "from": 520,
+      "to": 860,
+      "side": "right",
+      "near": 58,
+      "far": 95,
+      "every": 11,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "conservatory garden avenue",
+      "rests": "elms",
+      "from": 860,
+      "to": 1200,
+      "side": "right",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "plane": 6,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "conservatory garden behind",
+      "rests": "elms",
+      "from": 860,
+      "to": 1200,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "conservatory garden under",
+      "rests": "eye",
+      "from": 900,
+      "to": 1200,
+      "side": "right",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "the pass avenue",
+      "rests": "north",
+      "from": 1080,
+      "to": 1760,
+      "side": "left",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "hornbeam": 4,
+        "oak": 3,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "the pass behind",
+      "rests": "north",
+      "from": 1080,
+      "to": 1760,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "the pass wood",
+      "rests": "north",
+      "from": 1080,
+      "to": 1760,
+      "side": "left",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "the pass under",
+      "rests": "north",
+      "from": 1080,
+      "to": 1760,
+      "side": "left",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 4,
+        "thorn": 1,
+        "flowering-bush": 1
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "the pass rocks",
+      "rests": "park",
+      "from": 1120,
+      "to": 1420,
+      "side": "left",
+      "near": 5,
+      "far": 14,
+      "every": 34,
+      "grow": {
+        "moss-slab": 2,
+        "field-block": 2,
+        "moss-block": 2
+      },
+      "tall": [1.2, 2.6],
+      "seen": 180,
+      "group": 4
+    },
+    {
+      "name": "the meer edge",
+      "rests": "eye",
+      "from": 1200,
+      "to": 1760,
+      "side": "right",
+      "near": 3.5,
+      "far": 6,
+      "every": 30,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [11, 14],
+      "seen": 400
+    },
+    {
+      "name": "the meer bank",
+      "rests": "eye",
+      "from": 1200,
+      "to": 1760,
+      "side": "right",
+      "near": 7,
+      "far": 16,
+      "every": 12,
+      "grow": {
+        "flowering-bush": 1,
+        "laurel": 3
+      },
+      "tall": [0.7, 1.3],
+      "seen": 50,
+      "group": 2
+    },
+    {
+      "name": "north woods avenue",
+      "rests": "north",
+      "from": 1760,
+      "to": 2950,
+      "side": "both",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "hornbeam": 4,
+        "oak": 3,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "north woods behind",
+      "rests": "north",
+      "from": 1760,
+      "to": 2950,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "north woods, west behind",
+      "rests": "north",
+      "from": 1760,
+      "to": 2380,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "north woods under",
+      "rests": "north",
+      "from": 1760,
+      "to": 2950,
+      "side": "both",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 4,
+        "thorn": 1,
+        "flowering-bush": 1
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "north woods rocks",
+      "rests": "hill",
+      "from": 2150,
+      "to": 2650,
+      "side": "both",
+      "near": 5,
+      "far": 13,
+      "every": 46,
+      "grow": {
+        "moss-slab": 2,
+        "field-low": 1,
+        "moss-block": 2
+      },
+      "tall": [1, 2.4],
+      "seen": 180,
+      "group": 4
+    },
+    {
+      "name": "great hill ring behind",
+      "rests": "hill",
+      "from": 2380,
+      "to": 2780,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "the pool avenue",
+      "rests": "north",
+      "from": 2950,
+      "to": 3520,
+      "side": "right",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "oak": 3,
+        "plane": 3,
+        "hornbeam": 2,
+        "maple": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "the pool behind",
+      "rests": "north",
+      "from": 2780,
+      "to": 3520,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "north meadow, west edge",
+      "rests": "north",
+      "from": 2950,
+      "to": 3480,
+      "side": "left",
+      "near": 3.5,
+      "far": 6,
+      "every": 30,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [11, 15],
+      "seen": 400
+    },
+    {
+      "name": "north meadow, west far line",
+      "rests": "north",
+      "from": 3050,
+      "to": 3480,
+      "side": "left",
+      "near": 58,
+      "far": 95,
+      "every": 11,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "the pool under",
+      "rests": "eye",
+      "from": 2950,
+      "to": 3520,
+      "side": "right",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "tennis avenue",
+      "rests": "park",
+      "from": 3480,
+      "to": 3760,
+      "side": "left",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "oak": 3,
+        "plane": 3,
+        "hornbeam": 2,
+        "maple": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "tennis behind",
+      "rests": "park",
+      "from": 3480,
+      "to": 3760,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "west side avenue",
+      "rests": "edge",
+      "from": 3520,
+      "to": 4950,
+      "side": "right",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "oak": 3,
+        "plane": 3,
+        "hornbeam": 2,
+        "maple": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "west side behind",
+      "rests": "edge",
+      "from": 3520,
+      "to": 4950,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "west side wood",
+      "rests": "edge",
+      "from": 3520,
+      "to": 4950,
+      "side": "right",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "west side under",
+      "rests": "eye",
+      "from": 3520,
+      "to": 4950,
+      "side": "right",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "reservoir cherries, west",
+      "rests": "reservoir",
+      "from": 3760,
+      "to": 4480,
+      "side": "left",
+      "near": 3.5,
+      "far": 7,
+      "every": 13,
+      "grow": {
+        "hornbeam": 3,
+        "birch": 1
+      },
+      "tall": [4.5, 6.5],
+      "seen": 240
+    },
+    {
+      "name": "reservoir bank, west",
+      "rests": "reservoir",
+      "from": 3760,
+      "to": 4480,
+      "side": "left",
+      "near": 9,
+      "far": 18,
+      "every": 9,
+      "grow": {
+        "flowering-bush": 3,
+        "laurel": 3
+      },
+      "tall": [0.8, 1.6],
+      "seen": 55,
+      "group": 3
+    },
+    {
+      "name": "reservoir tall trees, west",
+      "rests": "eye",
+      "from": 3760,
+      "to": 4480,
+      "side": "left",
+      "near": 4,
+      "far": 7,
+      "every": 70,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [12, 15],
+      "seen": 400
+    },
+    {
+      "name": "summit rock",
+      "rests": "park",
+      "from": 4440,
+      "to": 4680,
+      "side": "right",
+      "near": 7,
+      "far": 18,
+      "every": 24,
+      "grow": {
+        "field-block": 2,
+        "moss-slab": 2,
+        "field-low": 1
+      },
+      "tall": [1.4, 3],
+      "seen": 220,
+      "group": 5
+    },
+    {
+      "name": "great lawn, west avenue",
+      "rests": "park",
+      "from": 4480,
+      "to": 4980,
+      "side": "left",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "oak": 3,
+        "plane": 3,
+        "hornbeam": 2,
+        "maple": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "great lawn, west behind",
+      "rests": "park",
+      "from": 4480,
+      "to": 4980,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "great lawn, west under",
+      "rests": "eye",
+      "from": 4480,
+      "to": 4980,
+      "side": "left",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "the lake, west side avenue",
+      "rests": "edge",
+      "from": 4950,
+      "to": 5700,
+      "side": "right",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "oak": 3,
+        "plane": 3,
+        "hornbeam": 2,
+        "maple": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "the lake, west side behind",
+      "rests": "edge",
+      "from": 4950,
+      "to": 5700,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "the lake, west side under",
+      "rests": "eye",
+      "from": 4950,
+      "to": 5700,
+      "side": "right",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "the lake edge",
+      "rests": "eye",
+      "from": 4980,
+      "to": 5620,
+      "side": "left",
+      "near": 3.5,
+      "far": 6,
+      "every": 27,
+      "grow": {
+        "maple": 3,
+        "oak": 2,
+        "birch": 1
+      },
+      "tall": [10, 14],
+      "seen": 400
+    },
+    {
+      "name": "the lake bank",
+      "rests": "eye",
+      "from": 4980,
+      "to": 5620,
+      "side": "left",
+      "near": 8,
+      "far": 16,
+      "every": 12,
+      "grow": {
+        "laurel": 3,
+        "flowering-bush": 1
+      },
+      "tall": [0.7, 1.4],
+      "seen": 50,
+      "group": 2
+    },
+    {
+      "name": "sheep meadow edge",
+      "rests": "park",
+      "from": 5700,
+      "to": 6180,
+      "side": "left",
+      "near": 3.5,
+      "far": 6,
+      "every": 24,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [12, 15],
+      "seen": 400
+    },
+    {
+      "name": "sheep meadow far line",
+      "rests": "park",
+      "from": 5700,
+      "to": 6180,
+      "side": "left",
+      "near": 58,
+      "far": 95,
+      "every": 11,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "tavern avenue",
+      "rests": "edge",
+      "from": 5700,
+      "to": 6420,
+      "side": "right",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "oak": 3,
+        "plane": 3,
+        "hornbeam": 2,
+        "maple": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "tavern behind",
+      "rests": "edge",
+      "from": 5700,
+      "to": 6420,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "tavern under",
+      "rests": "eye",
+      "from": 5700,
+      "to": 6420,
+      "side": "right",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "ballfields avenue",
+      "rests": "park",
+      "from": 6180,
+      "to": 7000,
+      "side": "left",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "plane": 6,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "ballfields behind",
+      "rests": "park",
+      "from": 6180,
+      "to": 7000,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "umpire rock",
+      "rests": "park",
+      "from": 6420,
+      "to": 6700,
+      "side": "left",
+      "near": 7,
+      "far": 20,
+      "every": 24,
+      "grow": {
+        "field-block": 3,
+        "moss-slab": 2,
+        "field-low": 2
+      },
+      "tall": [1.4, 3.2],
+      "seen": 220,
+      "group": 5
+    },
+    {
+      "name": "south end avenue",
+      "rests": "park",
+      "from": 6420,
+      "to": 7300,
+      "side": "right",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "plane": 6,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "south end behind",
+      "rests": "park",
+      "from": 6420,
+      "to": 7300,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "south end wood",
+      "rests": "park",
+      "from": 6420,
+      "to": 7300,
+      "side": "right",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "south end under",
+      "rests": "eye",
+      "from": 6420,
+      "to": 7300,
+      "side": "both",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "south end rocks",
+      "rests": "park",
+      "from": 6780,
+      "to": 7280,
+      "side": "right",
+      "near": 6,
+      "far": 15,
+      "every": 60,
+      "grow": {
+        "moss-slab": 2,
+        "field-block": 2
+      },
+      "tall": [1.2, 2.6],
+      "seen": 200,
+      "group": 4
+    },
+    {
+      "name": "the mall avenue",
+      "rests": "elms",
+      "from": 7000,
+      "to": 8060,
+      "side": "left",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "plane": 6,
+        "oak": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "the mall behind",
+      "rests": "elms",
+      "from": 7000,
+      "to": 8060,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "plane": 6,
+        "oak": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "east side avenue",
+      "rests": "elms",
+      "from": 7300,
+      "to": 9100,
+      "side": "right",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "plane": 6,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "east side behind",
+      "rests": "elms",
+      "from": 7300,
+      "to": 8300,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "east side under",
+      "rests": "eye",
+      "from": 7300,
+      "to": 8300,
+      "side": "right",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "the ramble avenue",
+      "rests": "park",
+      "from": 8060,
+      "to": 9100,
+      "side": "left",
+      "near": 3,
+      "far": 6,
+      "every": 8,
+      "grow": {
+        "hornbeam": 4,
+        "oak": 3,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [12, 16],
+      "seen": 400
+    },
+    {
+      "name": "the ramble behind",
+      "rests": "park",
+      "from": 8060,
+      "to": 8700,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "the ramble wood",
+      "rests": "park",
+      "from": 8060,
+      "to": 8700,
+      "side": "left",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "the ramble under",
+      "rests": "eye",
+      "from": 8060,
+      "to": 9100,
+      "side": "left",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 4,
+        "thorn": 1,
+        "flowering-bush": 1
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "ramble rocks",
+      "rests": "park",
+      "from": 8150,
+      "to": 8480,
+      "side": "left",
+      "near": 5,
+      "far": 13,
+      "every": 40,
+      "grow": {
+        "moss-slab": 2,
+        "moss-block": 2,
+        "field-low": 1
+      },
+      "tall": [1.2, 2.6],
+      "seen": 200,
+      "group": 4
+    },
+    {
+      "name": "cedar hill far line",
+      "rests": "eye",
+      "from": 8330,
+      "to": 8640,
+      "side": "right",
+      "near": 58,
+      "far": 95,
+      "every": 11,
+      "grow": {
+        "pine": 3,
+        "oak": 1
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "museum behind",
+      "rests": "elms",
+      "from": 8640,
+      "to": 9100,
+      "side": "right",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "great lawn, east behind",
+      "rests": "park",
+      "from": 8700,
+      "to": 9100,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [10, 15],
+      "seen": 330
+    },
+    {
+      "name": "city side far",
+      "rests": "edge",
+      "from": 860,
+      "to": 1200,
+      "side": "right",
+      "near": 50,
+      "far": 98,
+      "every": 22,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "north far",
+      "rests": "north",
+      "from": 430,
+      "to": 3000,
+      "side": "left",
+      "near": 50,
+      "far": 98,
+      "every": 22,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "north west far",
+      "rests": "north",
+      "from": 1760,
+      "to": 2950,
+      "side": "right",
+      "near": 50,
+      "far": 98,
+      "every": 22,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "west far",
+      "rests": "edge",
+      "from": 2950,
+      "to": 6420,
+      "side": "right",
+      "near": 50,
+      "far": 98,
+      "every": 22,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "great lawn west far",
+      "rests": "park",
+      "from": 4480,
+      "to": 4980,
+      "side": "left",
+      "near": 50,
+      "far": 98,
+      "every": 22,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "south far",
+      "rests": "park",
+      "from": 6180,
+      "to": 8300,
+      "side": "both",
+      "near": 50,
+      "far": 98,
+      "every": 22,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "ramble far",
+      "rests": "park",
+      "from": 8060,
+      "to": 9100,
+      "side": "left",
+      "near": 50,
+      "far": 98,
+      "every": 22,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "east far",
+      "rests": "elms",
+      "from": 8640,
+      "to": 10291,
+      "side": "right",
+      "near": 50,
+      "far": 98,
+      "every": 22,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "east wood",
+      "rests": "elms",
+      "from": 7300,
+      "to": 8300,
+      "side": "right",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "mall wood",
+      "rests": "elms",
+      "from": 7000,
+      "to": 8060,
+      "side": "left",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "museum wood",
+      "rests": "elms",
+      "from": 8640,
+      "to": 10291,
+      "side": "right",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "ballfields wood",
+      "rests": "park",
+      "from": 6180,
+      "to": 7000,
+      "side": "left",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "tavern wood",
+      "rests": "edge",
+      "from": 4950,
+      "to": 6420,
+      "side": "right",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "the pool wood",
+      "rests": "north",
+      "from": 2780,
+      "to": 3520,
+      "side": "right",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "garden wood",
+      "rests": "elms",
+      "from": 860,
+      "to": 1200,
+      "side": "right",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "north meadow wood",
+      "rests": "north",
+      "from": 430,
+      "to": 1080,
+      "side": "left",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "reservoir east, inner behind",
+      "rests": "eye",
+      "from": 8900,
+      "to": 10201,
+      "side": "left",
+      "near": 9,
+      "far": 24,
+      "every": 26,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [10, 14],
+      "seen": 330
+    },
+    {
+      "name": "reservoir east, inner far",
+      "rests": "eye",
+      "from": 9000,
+      "to": 9400,
+      "side": "left",
+      "near": 50,
+      "far": 98,
+      "every": 22,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [11, 16],
+      "seen": 380,
+      "group": 2
+    },
+    {
+      "name": "great lawn, east wood",
+      "rests": "park",
+      "from": 8700,
+      "to": 9250,
+      "side": "left",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "plane": 5,
+        "oak": 2,
+        "maple": 2
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "great lawn, west wood",
+      "rests": "park",
+      "from": 4480,
+      "to": 4980,
+      "side": "left",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "the lake, west side near wood",
+      "rests": "edge",
+      "from": 4950,
+      "to": 5700,
+      "side": "right",
+      "near": 22,
+      "far": 58,
+      "every": 9,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "the lake head",
+      "rests": "park",
+      "from": 4900,
+      "to": 5120,
+      "side": "left",
+      "near": 10,
+      "far": 40,
+      "every": 9,
+      "grow": {
+        "maple": 3,
+        "oak": 2,
+        "birch": 2
+      },
+      "tall": [9, 14],
+      "seen": 300
+    },
+    {
+      "name": "tennis wood",
+      "rests": "park",
+      "from": 3480,
+      "to": 3760,
+      "side": "left",
+      "near": 22,
+      "far": 58,
+      "every": 13,
+      "grow": {
+        "oak": 5,
+        "maple": 2,
+        "plane": 1
+      },
+      "tall": [9, 15],
+      "seen": 230,
+      "group": 2
+    },
+    {
+      "name": "north woods deep",
+      "rests": "north",
+      "from": 1760,
+      "to": 2950,
+      "side": "both",
+      "near": 10,
+      "far": 40,
+      "every": 14,
+      "grow": {
+        "oak": 5,
+        "maple": 3,
+        "hornbeam": 2,
+        "birch": 1
+      },
+      "tall": [10, 16],
+      "seen": 240,
+      "group": 2
+    },
+    {
+      "name": "east side, lower under",
+      "rests": "eye",
+      "from": 8300,
+      "to": 10291,
+      "side": "right",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "ballfields under",
+      "rests": "eye",
+      "from": 6180,
+      "to": 6420,
+      "side": "left",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "north meadow under",
+      "rests": "eye",
+      "from": 430,
+      "to": 860,
+      "side": "left",
+      "near": 3,
+      "far": 12,
+      "every": 14,
+      "grow": {
+        "laurel": 5,
+        "flowering-bush": 2
+      },
+      "tall": [0.9, 2.2],
+      "seen": 48,
+      "group": 4
+    },
+    {
+      "name": "north woods ferns",
+      "rests": "north",
+      "from": 1080,
+      "to": 2950,
+      "side": "both",
+      "near": 2.5,
+      "far": 16,
+      "every": 16,
+      "grow": {
+        "fern": 1
+      },
+      "tall": [0.5, 0.95],
+      "seen": 40,
+      "group": 3
+    },
+    {
+      "name": "ramble ferns",
+      "rests": "eye",
+      "from": 8060,
+      "to": 8700,
+      "side": "left",
+      "near": 2.5,
+      "far": 14,
+      "every": 18,
+      "grow": {
+        "fern": 1
+      },
+      "tall": [0.5, 0.95],
+      "seen": 40,
+      "group": 3
+    }
+  ],
+  "furniture": [
+    {
+      "name": "lamps, left",
+      "rests": "lamps",
+      "kind": "lamp-post",
+      "from": 0,
+      "to": 9771,
+      "side": "left",
+      "near": 1.4,
+      "every": 48
+    },
+    {
+      "name": "lamps, right",
+      "rests": "lamps",
+      "kind": "lamp-post",
+      "from": 24,
+      "to": 9795,
+      "side": "right",
+      "near": 1.4,
+      "every": 48
+    },
+    {
+      "name": "benches, left",
+      "rests": "benches",
+      "kind": "bench",
+      "from": 12,
+      "to": 9783,
+      "side": "left",
+      "near": 2.2,
+      "every": 55
+    },
+    {
+      "name": "benches, right",
+      "rests": "benches",
+      "kind": "bench",
+      "from": 36,
+      "to": 9807,
+      "side": "right",
+      "near": 2.2,
+      "every": 65
+    }
+  ]
+}

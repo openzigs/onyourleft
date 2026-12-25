@@ -231,6 +231,13 @@ authoring script are #4335's; the ten route files are #4336 to #4345.
   steps, about 76 KB, for the longest course shipped at ADR 0115). No position, name or height is
   sent. ADR 0115 D-3.7 gives the reading of that list under the licence, as its author's reading and
   not a legal opinion. A ride on one saves as an activity like any other ride.
+- **What is planted beside one is not in the database.** A preset may have a composition file
+  (`apps/web/src/game/composed/data/`, #4645): rows of trees, rocks and furniture as start and end
+  distances along the preset's line. As a trainer segment's distances are (ADR 0112 D-3.2), they are
+  the project's own and add no OpenStreetMap data: they are placed from Wikidata's points (CC0-1.0)
+  and written descriptions, each named in the file. Which ground is water, path or building is asked
+  of the ride's map on the device, and is never written into the file. The file is under the app's
+  own licence.
 - **The on-device store is unchanged.** A preset's corridor, with the realistic world chosen, is
   read and kept like any route's, under its `preset:` key and the owner, and never leaves the
   device.

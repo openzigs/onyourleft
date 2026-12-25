@@ -4261,3 +4261,40 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         gets wrong with the bound on it. `GameView` holds the
                         single frame of memory and clears it in `start`
 ```
+
+### Composing a built-in route (#4645)
+
+A built-in route may have a **composition file**: what is planted and set out by eye beside it, as
+rows (`apps/web/src/game/composed/data/<preset>.json`; the format is `composition-file.ts`).
+Central Park has the first. A second route needs a second file and no code: `compositions.ts` finds
+it by its name, `composed-scenery.ts` stands it, and `composition-file.test.ts` reads every file
+there is.
+
+- **Where the file covers the route, nothing generated is planted.** The rows are all there is, so a
+  stretch with no row is bare on purpose (a lawn).
+- **The map has the last word, and is never in the file.** A row says where something is wanted. The
+  ride's own map keeps it off roads, footways, water, pitches, playgrounds and buildings, on the
+  device. So the file holds nothing from OpenStreetMap, and a row must not be placed by reading the
+  map's drawing of a path or a lake: use `water: "only"` or `"never"`, or `on`.
+- **Every row says what it rests on**: the id of a written, open source listed in the file, or `eye`.
+  Never a photograph, street-level imagery or satellite imagery.
+- **Only the eight nearest shrubs and twelve nearest rocks are drawn**, and a rung has one budget for
+  all scenery, nearest first. A shrub row `seen` past about 55 m spends that budget on nothing.
+- Wide trees (oak, maple) need 5 m or more to a footway; plane and hornbeam fit beside one.
+
+The steps, with what each took for Central Park (9.8 km, 104 rows of plants and 4 of furniture) when an agent did
+it on 2026-12-24, on a desktop (steps 1, 4 and 5 off the files' own times, the rest rounded up):
+
+| Step | How | Time |
+|---|---|---|
+| 1. Read what is known of the place, in open written sources | by eye | 13 min with step 4 |
+| 2. Fetch its named places as a table (Wikidata, CC0), and put them on the route: `composition:look -- <preset> --places` | command | 2 min |
+| 3. The "before" pictures: `composition:look -- <preset> --only before --out DIR` | command | 1 min |
+| 4. Write the rows, stretch by stretch, from the table and the sources | by eye | in step 1's |
+| 5. Look at 24 places, change rows, look again (six rounds) | command, then by eye | 9 min |
+| 6. Look again at other seasons and skies, and every 8 m along two stretches | command, then by eye | 5 min |
+| 7. `composition:look -- <preset> --cost`, and thin what is over | command | 2 min |
+| 8. The tests: `composition-file.test.ts` holds the file | command | 1 min |
+
+The stored light of ADR 0118, where a route has one, is worked out again after its planting changes,
+and last.

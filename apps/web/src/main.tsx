@@ -975,6 +975,10 @@ function buildGamePort(
     // so each file is a chunk of its own. ⚠️ An optional member, as
     // `listCircuits` is; `game/presets/presets-wiring.test.tsx` is what goes red.
     listPresets: async () => (await import('./game/presets/presets')).loadBuiltInPresets(),
+    // #4645: what is planted beside a built-in route, from the bundle too.
+    // ⚠️ An optional member; `game/composed/composition-wiring.test.tsx` is what goes red.
+    composition: async (routeId) =>
+      (await import('./game/composed/compositions')).compositionFor(routeId),
     // #2362, ADR 0065: the built-in Delivery levels, from the bundle — no
     // store, no instance, no request. The list is the catalogue's and reads
     // no level file; a level's own file is read only when it is chosen

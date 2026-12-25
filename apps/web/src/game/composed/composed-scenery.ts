@@ -1,0 +1,596 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **What a built-in route's composition file says, stood beside its road** —
+ * #4645. The file (`composition-file.ts`) holds rows set by eye; this file
+ * makes trees, shrubs, rocks and street furniture of them, the same ones on
+ * every ride and every lap, and knows nothing of any one route.
+ *
+ * ## The map has the last word
+ *
+ * A row says where something is WANTED. It stands only where the ride's own
+ * map data lets it: off every pass of the road, the mapped footways, water,
+ * built-up and bare ground, a mown pitch or a playground, and every mapped building's
+ * ground. A plant a footway is in the way of is moved, straight out from the
+ * road, up to {@link COMPOSED_SHIFT_METRES}: a park's paths run beside its
+ * drive, and an avenue with every tree a path touches left out is not one.
+ * `scene.ts` then puts each through what every planted tree goes through
+ * (side roads, driveways, structures), as it does a town's trees.
+ *
+ * ## Shed by distance, before the budget is
+ *
+ * A row says how far ahead it is carried: the trees at the road's edge as far
+ * as a frame reaches, what stands behind them no further than it shows. Each
+ * plant's own distance is spread about its row's ({@link SEEN_SPREAD}), so a
+ * row comes into view a plant at a time and not as a line. The scatter budget
+ * of the rung then cuts, nearest first (`scene.ts` §`nearestWithin`).
+ *
+ * ## Cost
+ *
+ * Built a {@link COMPOSED_CHUNK_METRES} chunk at a time, on first ask, and
+ * kept with the route's profile, as `town-trees.ts` builds a town's. A frame
+ * is handed the same arrays until the rider has moved
+ * {@link COMPOSED_STEP_METRES}. No model, material or draw call is added:
+ * every plant is a shape `scenery-plan.ts` plants somewhere already.
+ *
+ * Pure, and names no rendering library. Formats no coordinate into a string.
+ */
+
+import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
+
+import type { FootwayGround } from '../footway-surfaces';
+import { nothingGrowsAt, type LandClassMask } from '../land-class';
+import { terrainHeightAt } from '../landform';
+import { onMappedGround, type MappedBuildings } from '../mapped-buildings';
+import { sceneryReach } from '../near-field';
+import { nearestOnDrawnRoad } from '../road-grid';
+import { sameOrigin, SCATTER_VARIANT_SLOTS, type ScatterItem, type ScatterKind } from '../scatter';
+import {
+  ageScale,
+  SCENERY_SPECIES,
+  shapeNameFor,
+  type PlannedKind,
+  type ScenerySetting,
+} from '../scenery-plan';
+import { mixInto, uniformFrom } from '../seeded';
+import type { FurnitureItem } from '../streets';
+import type { Steps } from '../steps';
+import {
+  drawnRoadFrame,
+  drawnRoadPosition,
+  ROAD_WIDTH_METRES,
+  type CorridorOrigin,
+} from '../terrain';
+import { walkedGroundMargin } from '../walked-ground';
+import { inWater, waterways, type Waterways } from '../waterways';
+import {
+  COMPOSED_ROCKS,
+  type Composition,
+  type FurnitureRow,
+  type PlantRow,
+} from './composition-file';
+
+/** How long a stretch of the route is built for at once, metres: **100**, a town's trees' own. */
+export const COMPOSED_CHUNK_METRES = 100;
+
+/** How far the rider goes before what is in reach is gathered again, metres: **4**. */
+export const COMPOSED_STEP_METRES = 4;
+
+/** How far behind the rider the planting is carried, metres: **30**, past the camera and its widest crown. */
+export const COMPOSED_BEHIND_METRES = 30;
+
+/** The furthest a plant is moved out from the road to clear a footway, metres: **8**, and the step it goes by. */
+export const COMPOSED_SHIFT_METRES = 8;
+const SHIFT_STEP_METRES = 0.5;
+
+/** How much each plant's own carrying distance is spread about its row's: from **0.75** to **1.25** of it. */
+export const SEEN_SPREAD = 0.25;
+
+/**
+ * How far apart two plants stand, as a share of their two heights together:
+ * **0.22** — crowns of neighbours meet, as an avenue's do, and trunks do not.
+ */
+export const COMPOSED_SEPARATION_SHARE = 0.22;
+
+/** How far a group's plants stand from its first, each way: **1** metre and **0.6** of their height. */
+const GROUP_METRES = 1;
+const GROUP_SHARE = 0.6;
+
+/** How far a plant stands from a lamp post, a bench or a bin, metres: **1.6**. */
+export const COMPOSED_FURNITURE_METRES = 1.6;
+
+/** How far a piece of furniture stands off a mapped footway's edge, metres: **0.35**. */
+const FURNITURE_FOOTWAY_METRES = 0.35;
+
+/** How far from the road's edge a trunk stands at least, metres: **2**, a street tree's own verge. */
+export const COMPOSED_ROAD_METRES = 2;
+
+/** Where behind a band water is looked for, metres from the road's edge. */
+const WATER_LOOKED_AT: readonly number[] = [12, 20, 30, 45, 60];
+
+/** How far from the road's middle a generated plant is asked which stretch it is beside, metres: **120**. */
+export const COMPOSED_COVER_METRES = 120;
+
+const HALF_ROAD_METRES = ROAD_WIDTH_METRES / 2;
+
+/** One way to draw a species: the item fields `scenery-plan.ts` reads its shape from. */
+interface Look {
+  readonly kind: ScatterKind & PlannedKind;
+  readonly setting: ScenerySetting;
+  readonly variant: number;
+}
+
+/**
+ * The settings a species' shapes are looked for in, first found first: a
+ * street's is last, because its trees stand plumb, and is there only for the
+ * two planes no other setting plants. Never `garden`, whose shrubs the scene
+ * counts, nor `wild`, whose trees are all of one build.
+ */
+const LOOKED_IN: readonly ScenerySetting[] = [
+  'park',
+  'pasture',
+  'wood',
+  'wood-edge',
+  'hedgerow',
+  'open',
+  'street',
+];
+
+/** Every look of each species and rock a file may name, one a shape. */
+const LOOKS: ReadonlyMap<string, readonly Look[]> = new Map([
+  ...SCENERY_SPECIES.map((species) => [species.id, looksOf(species.kind, species.shapes)] as const),
+  ...Object.entries(COMPOSED_ROCKS).map(([id, shape]) => [id, looksOf('rock', [shape])] as const),
+]);
+
+function looksOf(kind: ScatterKind & PlannedKind, shapes: readonly string[]): readonly Look[] {
+  const looks: Look[] = [];
+  for (const shape of shapes) {
+    const look = LOOKED_IN.flatMap((setting) =>
+      Array.from({ length: SCATTER_VARIANT_SLOTS }, (_, variant) => ({ kind, setting, variant })),
+    ).find((each) => shapeNameFor(kind, each.setting, each.variant) === shape);
+    if (look !== undefined) looks.push(look);
+  }
+  return looks;
+}
+
+/** The looks a file's `plant` is drawn as: none for a name with no planted shape. */
+export function looksFor(plant: string): readonly Look[] {
+  return LOOKS.get(plant) ?? [];
+}
+
+/** What the planting is kept off, all of it the ride's own. */
+export interface ComposedGround {
+  readonly profile: RouteProfile;
+  readonly origin: CorridorOrigin;
+  readonly seed: number;
+  readonly land: LandClassMask;
+  readonly footways: FootwayGround;
+  readonly buildings: MappedBuildings | undefined;
+}
+
+/** One plant that may stand, and how far ahead of the rider it is carried. */
+interface Stood {
+  readonly item: ScatterItem;
+  /** First-lap distance of its row's slot. */
+  readonly along: number;
+  readonly seen: number;
+  readonly tall: number;
+  /** Which of two too near each other stands: the lower. */
+  readonly rank: number;
+}
+
+interface StoodFurniture {
+  readonly item: FurnitureItem;
+  readonly along: number;
+}
+
+interface Built {
+  readonly composition: Composition;
+  readonly ground: ComposedGround;
+  readonly ways: Waterways;
+  /** Everything that may stand in a chunk, before neighbours are weighed. */
+  readonly candidates: Map<number, readonly Stood[]>;
+  readonly plants: Map<number, readonly Stood[]>;
+  readonly furniture: Map<number, readonly StoodFurniture[]>;
+  step: number;
+  last: ComposedInView;
+}
+
+/** What a frame is handed: the same arrays until the rider has moved a step. */
+export interface ComposedInView {
+  readonly plants: readonly ScatterItem[];
+  readonly furniture: readonly FurnitureItem[];
+}
+
+const NOTHING: ComposedInView = Object.freeze({
+  plants: Object.freeze([]),
+  furniture: Object.freeze([]),
+});
+
+/**
+ * What is built, by route, the latest ground first. Two, because a ride whose
+ * map arrives late (`late-scenery.ts`) has the new ground's built while it
+ * draws the old one's.
+ */
+const built = new WeakMap<RouteProfile, readonly Built[]>();
+const GROUNDS_KEPT = 2;
+
+function builtFor(composition: Composition, ground: ComposedGround): Built {
+  const kept = built.get(ground.profile) ?? [];
+  const known = kept.find((entry) => sameGround(entry, composition, ground));
+  if (known !== undefined) return known;
+  const made: Built = {
+    composition,
+    ground,
+    ways: waterways(ground.profile, ground.seed, ground.land),
+    candidates: new Map(),
+    plants: new Map(),
+    furniture: new Map(),
+    step: Number.NaN,
+    last: NOTHING,
+  };
+  built.set(ground.profile, [made, ...kept].slice(0, GROUNDS_KEPT));
+  return made;
+}
+
+/** The whole route's planting built a chunk at a time, behind the loading screen, so no frame builds one. */
+export function* composedSteps(composition: Composition, ground: ComposedGround): Steps<void> {
+  const entry = builtFor(composition, ground);
+  for (let chunk = 0; chunk < chunkCount(ground.profile); chunk += 1) {
+    plantsOf(entry, chunk);
+    yield undefined;
+  }
+}
+
+/**
+ * What `composition` stands about a rider at the odometer reading
+ * `riderMetres`, over the span a frame draws, `[fromMetres, toMetres]`.
+ */
+export function composedInView(
+  composition: Composition,
+  ground: ComposedGround,
+  riderMetres: number,
+  fromMetres: number,
+  toMetres: number,
+): ComposedInView {
+  const { profile } = ground;
+  const entry = builtFor(composition, ground);
+  const step = Math.floor(riderMetres / COMPOSED_STEP_METRES);
+  if (step === entry.step) return entry.last;
+  const at = step * COMPOSED_STEP_METRES;
+  const plants: ScatterItem[] = [];
+  const furniture: FurnitureItem[] = [];
+  const total = profile.totalDistance;
+  const from = Math.max(fromMetres, at - COMPOSED_BEHIND_METRES);
+  /** How far ahead of the rider, the short way round a loop: behind is below nought. */
+  const ahead = (along: number): number => {
+    const away = along - distanceOnRoute(profile, at);
+    if (!profile.loop) return away;
+    const wrapped = ((away % total) + total) % total;
+    return wrapped > total - COMPOSED_BEHIND_METRES - COMPOSED_CHUNK_METRES
+      ? wrapped - total
+      : wrapped;
+  };
+  const rider = drawnRoadPosition(profile, ground.origin, at);
+  for (const chunk of chunksOver(profile, from, toMetres)) {
+    for (const { item, along, seen } of plantsOf(entry, chunk)) {
+      // As the crow flies: across a bend, what is far along the road is near.
+      if (Math.hypot(item.x - rider.x, item.z - rider.z) > seen) continue;
+      if (ahead(along) >= -COMPOSED_BEHIND_METRES) plants.push(item);
+    }
+    for (const stood of furnitureOf(entry, chunk)) {
+      if (ahead(stood.along) >= -COMPOSED_BEHIND_METRES) furniture.push(stood.item);
+    }
+  }
+  entry.step = step;
+  entry.last = { plants, furniture };
+  return entry.last;
+}
+
+/** Whether the file alone plants the route at `metres` along it: the generated scenery is left out there. */
+export function coveredBy(
+  composition: Composition,
+  profile: RouteProfile,
+  metres: number,
+): boolean {
+  const at = distanceOnRoute(profile, metres);
+  return composition.covers.some(([from, to]) => at >= from && at <= to);
+}
+
+/** Whether the file alone plants the whole of the route. */
+export function coversAll(composition: Composition, profile: RouteProfile): boolean {
+  return composition.covers.some(([from, to]) => from <= 0 && to >= profile.totalDistance);
+}
+
+function sameGround(entry: Built, composition: Composition, ground: ComposedGround): boolean {
+  const kept = entry.ground;
+  return (
+    entry.composition === composition &&
+    sameOrigin(kept.origin, ground.origin) &&
+    kept.seed === ground.seed &&
+    kept.land === ground.land &&
+    kept.footways === ground.footways &&
+    kept.buildings === ground.buildings
+  );
+}
+
+function chunkCount(profile: RouteProfile): number {
+  return Math.max(1, Math.ceil(profile.totalDistance / COMPOSED_CHUNK_METRES));
+}
+
+function chunkOf(profile: RouteProfile, metres: number): number {
+  return Math.min(
+    chunkCount(profile) - 1,
+    Math.floor(distanceOnRoute(profile, metres) / COMPOSED_CHUNK_METRES),
+  );
+}
+
+/** The first lap's chunks the span reaches, each once. ⚠️ The last of a lap is short: a stride of a whole chunk would step over it. */
+function chunksOver(profile: RouteProfile, from: number, to: number): ReadonlySet<number> {
+  const chunks = new Set<number>();
+  const count = chunkCount(profile);
+  const last = chunkOf(profile, to);
+  for (let chunk = chunkOf(profile, from); !chunks.has(chunk); chunk = (chunk + 1) % count) {
+    chunks.add(chunk);
+    if (chunk === last) break;
+  }
+  return chunks;
+}
+
+/** The chunk before and after `chunk`, round a loop's seam, and itself. */
+function besides(profile: RouteProfile, chunk: number): readonly number[] {
+  const count = chunkCount(profile);
+  const near = profile.loop
+    ? [(chunk + count - 1) % count, chunk, (chunk + 1) % count]
+    : [chunk - 1, chunk, chunk + 1].filter((each) => each >= 0 && each < count);
+  return [...new Set(near)];
+}
+
+/**
+ * The slots of a row whose first-lap distance is in the chunk, as `(along,
+ * key)`. A slot is the row's own, counted from its start, so a chunk's edge
+ * and the start line move none.
+ */
+function eachSlot(
+  profile: RouteProfile,
+  row: PlantRow | FurnitureRow,
+  chunk: number,
+  spread: number,
+  visit: (along: number, key: number) => void,
+): void {
+  const total = profile.totalDistance;
+  const start = chunk * COMPOSED_CHUNK_METRES;
+  const end = Math.min(total, start + COMPOSED_CHUNK_METRES);
+  const base = nameHash(row.name);
+  const count = Math.floor((row.to - row.from) / row.every);
+  // The row on the lap the chunk is on, and on the lap a row past the seam began.
+  for (const lap of profile.loop ? [0, total] : [0]) {
+    const first = Math.max(0, Math.floor((start + lap - row.from) / row.every) - 1);
+    const last = Math.min(count - 1, Math.ceil((end + lap - row.from) / row.every) + 1);
+    for (let slot = first; slot <= last; slot += 1) {
+      const key = mixInto(base, slot);
+      const along =
+        row.from + (slot + 0.5 + spread * (uniformFrom(key, 0) - 0.5)) * row.every - lap;
+      if (along >= start && along < end) visit(along, key);
+    }
+  }
+}
+
+/** A row's name as a seed: FNV-1a over its characters. */
+function nameHash(name: string): number {
+  let hash = 0x811c_9dc5;
+  for (let at = 0; at < name.length; at += 1) {
+    hash = Math.imul(hash ^ name.charCodeAt(at), 0x0100_0193);
+  }
+  return hash >>> 0;
+}
+
+function sidesOf(side: PlantRow['side']): readonly (1 | -1)[] {
+  // The normal is the road's right (`terrain.ts` §`drawnRoadFrame`).
+  return side === 'both' ? [1, -1] : side === 'right' ? [1] : [-1];
+}
+
+/** Whether mapped water lies beside the road at `along`, on that side. */
+function waterBeside(ground: ComposedGround, along: number, side: 1 | -1): boolean {
+  const frame = drawnRoadFrame(ground.profile, ground.origin, along);
+  if (frame === undefined) return false;
+  return WATER_LOOKED_AT.some((out) => {
+    const lateral = side * (HALF_ROAD_METRES + out);
+    return (
+      ground.land.classAt(frame.x + frame.normalX * lateral, frame.z + frame.normalZ * lateral) ===
+      'water'
+    );
+  });
+}
+
+/** Everything the rows want in a chunk that the map lets stand. */
+function candidatesOf(entry: Built, chunk: number): readonly Stood[] {
+  const known = entry.candidates.get(chunk);
+  if (known !== undefined) return known;
+  const { ground, composition } = entry;
+  const found: Stood[] = [];
+  for (const row of composition.plants) {
+    eachSlot(ground.profile, row, chunk, 0.7, (along, slotKey) => {
+      for (const side of sidesOf(row.side)) {
+        if (
+          row.water !== undefined &&
+          waterBeside(ground, along, side) !== (row.water === 'only')
+        ) {
+          continue;
+        }
+        const sideKey = mixInto(slotKey, side);
+        const place = row.near + (row.far - row.near) * uniformFrom(sideKey, 0);
+        for (let of = 0; of < row.group; of += 1) {
+          const stood = standing(entry, row, along, side, mixInto(sideKey, of), place, of);
+          if (stood !== undefined) found.push(stood);
+        }
+      }
+    });
+  }
+  entry.candidates.set(chunk, found);
+  return found;
+}
+
+/** One plant of a row, where the map lets it stand, or none. */
+function standing(
+  entry: Built,
+  row: PlantRow,
+  along: number,
+  side: 1 | -1,
+  key: number,
+  /** Where across the band its group stands, metres from the road's edge. */
+  place: number,
+  of: number,
+): Stood | undefined {
+  const { ground } = entry;
+  const { profile, origin, land } = ground;
+  const look = pick(row, uniformFrom(key, 1), uniformFrom(key, 2));
+  if (look === undefined) return undefined;
+  const tall = row.tall[0] + (row.tall[1] - row.tall[0]) * uniformFrom(key, 3);
+  // A group's others stand about its first, further apart the taller they are.
+  const spread = of === 0 ? 0 : GROUP_METRES + GROUP_SHARE * tall;
+  const beside = (uniformFrom(key, 4) - 0.5) * 2 * spread;
+  const frame = drawnRoadFrame(profile, origin, along + beside);
+  if (frame === undefined) return undefined;
+  const across = place + (uniformFrom(key, 5) - 0.5) * 2 * spread;
+  const wanted = HALF_ROAD_METRES + Math.min(row.far, Math.max(row.near, across));
+  const shape = shapeNameFor(look.kind, look.setting, look.variant);
+  for (let shift = 0; shift <= COMPOSED_SHIFT_METRES; shift += SHIFT_STEP_METRES) {
+    const lateral = side * (wanted + shift);
+    const x = frame.x + frame.normalX * lateral;
+    const z = frame.z + frame.normalZ * lateral;
+    const item: ScatterItem = {
+      kind: look.kind,
+      x,
+      y: 0,
+      z,
+      rotation: uniformFrom(key, 6) * Math.PI * 2,
+      // `tall` is metres: the kind's fitted height and the setting's own ageing taken out.
+      scale:
+        tall / (sceneryReach(look.kind, 'realistic').top * ageScale(look.setting, shape, x, z)),
+      variant: look.variant,
+      // ⚠️ Both keys, in `scatter.ts`' order: one shape of object. @see street-trees.ts §plantedTree
+      setting: look.setting,
+      exposure: undefined,
+    };
+    const margin = walkedGroundMargin(item);
+    // A footway in the way moves it out; anything else leaves it out.
+    if (ground.footways.any && ground.footways.distance(x, z, margin) < margin) continue;
+    if (!mayGrow(row, land, x, z)) return undefined;
+    // On its own pass's side of any other: that pass's rows plant the ground nearer it.
+    const near = nearestOnDrawnRoad(profile, origin, x, z, wanted + shift + 1);
+    if (near === undefined || !nearlyAt(profile, near.along, along + beside)) return undefined;
+    if (near.distance < HALF_ROAD_METRES + Math.max(COMPOSED_ROAD_METRES, margin)) continue;
+    if (inWater(entry.ways, profile, near.along, near.lateral)) return undefined;
+    if (ground.buildings !== undefined && onMappedGround(ground.buildings, x, z)) return undefined;
+    const y = terrainHeightAt(profile, origin, ground.seed, near.along, near.lateral, land);
+    const seen = row.seen * (1 - SEEN_SPREAD + 2 * SEEN_SPREAD * uniformFrom(key, 7));
+    return {
+      item: { ...item, y, carried: seen },
+      along: distanceOnRoute(profile, along + beside),
+      seen,
+      tall,
+      rank: uniformFrom(key, 8),
+    };
+  }
+  return undefined;
+}
+
+/** Whether two first-lap distances are the same stretch of road, across a loop's seam too. */
+function nearlyAt(profile: RouteProfile, first: number, second: number): boolean {
+  const apart = Math.abs(distanceOnRoute(profile, first) - distanceOnRoute(profile, second));
+  return Math.min(apart, profile.loop ? profile.totalDistance - apart : apart) < 60;
+}
+
+function mayGrow(row: PlantRow, land: LandClassMask, x: number, z: number): boolean {
+  if (nothingGrowsAt(land, x, z)) return false;
+  const here = land.classAt(x, z);
+  if (here === 'park') {
+    const look = land.parkLookAt(x, z);
+    if (look === 'pitch' || look === 'playground') return false;
+  }
+  return row.on === undefined || here === 'unknown' || row.on.includes(here);
+}
+
+function pick(row: PlantRow, share: number, which: number): Look | undefined {
+  const plants = Object.entries(row.grow);
+  let left = share * plants.reduce((sum, [, weight]) => sum + weight, 0);
+  for (const [plant, weight] of plants) {
+    left -= weight;
+    if (left < 0) {
+      const looks = looksFor(plant);
+      return looks[Math.min(looks.length - 1, Math.floor(which * looks.length))];
+    }
+  }
+  return undefined;
+}
+
+/** A chunk's plants: of two too near each other, the lower ranked, whichever chunk is built first. */
+function plantsOf(entry: Built, chunk: number): readonly Stood[] {
+  const known = entry.plants.get(chunk);
+  if (known !== undefined) return known;
+  const { profile } = entry.ground;
+  const near = besides(profile, chunk);
+  const others = near.flatMap((each) => candidatesOf(entry, each));
+  const pieces = near.flatMap((each) => furnitureOf(entry, each));
+  const kept = candidatesOf(entry, chunk).filter(
+    (plant) =>
+      !pieces.some(
+        ({ item }) =>
+          Math.hypot(item.x - plant.item.x, item.z - plant.item.z) < COMPOSED_FURNITURE_METRES,
+      ) &&
+      !others.some(
+        (other) =>
+          other !== plant &&
+          other.rank < plant.rank &&
+          Math.hypot(other.item.x - plant.item.x, other.item.z - plant.item.z) <
+            COMPOSED_SEPARATION_SHARE * (other.tall + plant.tall),
+      ),
+  );
+  entry.plants.set(chunk, kept);
+  return kept;
+}
+
+/** A chunk's lamp posts, benches and bins, each facing the road. */
+function furnitureOf(entry: Built, chunk: number): readonly StoodFurniture[] {
+  const known = entry.furniture.get(chunk);
+  if (known !== undefined) return known;
+  const { ground, composition, ways } = entry;
+  const { profile, origin, land } = ground;
+  const found: StoodFurniture[] = [];
+  for (const row of composition.furniture) {
+    eachSlot(profile, row, chunk, 0, (along) => {
+      const frame = drawnRoadFrame(profile, origin, along);
+      if (frame === undefined) return;
+      for (const side of sidesOf(row.side)) {
+        const wanted = HALF_ROAD_METRES + row.near;
+        const x = frame.x + frame.normalX * wanted * side;
+        const z = frame.z + frame.normalZ * wanted * side;
+        const near = nearestOnDrawnRoad(profile, origin, x, z, wanted + 1);
+        if (near === undefined || near.distance < wanted - 0.2) continue;
+        if (nothingGrowsAt(land, x, z) || inWater(ways, profile, near.along, near.lateral))
+          continue;
+        if (
+          ground.footways.any &&
+          ground.footways.distance(x, z, FURNITURE_FOOTWAY_METRES) < FURNITURE_FOOTWAY_METRES
+        ) {
+          continue;
+        }
+        if (ground.buildings !== undefined && onMappedGround(ground.buildings, x, z)) continue;
+        found.push({
+          along,
+          item: {
+            kind: row.kind,
+            x,
+            y: terrainHeightAt(profile, origin, ground.seed, near.along, near.lateral, land),
+            z,
+            // Its own +z to the road: against the side's outward normal.
+            rotation: Math.atan2(-frame.normalX * side, -frame.normalZ * side),
+          },
+        });
+      }
+    });
+  }
+  entry.furniture.set(chunk, found);
+  return found;
+}

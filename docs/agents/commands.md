@@ -683,6 +683,19 @@ FONTTOOLS_PYTHON=… pnpm --filter @onyourleft/web run fonts:subset --check
 # the PNG's ASSETS.toml digest in the same commit.
 pnpm --filter @onyourleft/web run wordmark:generate
 
+# Pictures of a built-in route, before and after its composition (#4645), for
+# the person placing what stands beside it. Draws with the shipped renderer on
+# this machine's GPU, and reads the route's map from the published archive.
+# ⚠️ Never in CI and never into the repository: a picture of a real road is a
+# Produced Work of its map (ADR 0112 D-6.4). Options in
+# `tools/composition/main.ts`; the recipe is docs/agents/game.md
+# §"Composing a built-in route".
+pnpm --filter @onyourleft/web run composition:look -- central-park --out /tmp/look
+# What 24 places cost to draw, before and after, with seven riders ahead.
+pnpm --filter @onyourleft/web run composition:look -- central-park --cost
+# How far along the route, and on which side, a table of named places is.
+pnpm --filter @onyourleft/web run composition:look -- central-park --places places.csv
+
 # Regenerate the #29 synthetic FIT fixture corpus from its generator. It is
 # DETERMINISTIC: running it on a clean tree leaves `git status` clean, which is
 # what makes a corpus that is committed and generated the same corpus. It writes

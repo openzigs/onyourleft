@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * #4645's `composition:look` entry point: runs `main.ts` through Vite's module
+ * runner, as `scene-profile/run.mjs` runs its own. See `main.ts` for the command.
+ */
+
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+import { runnerImport } from 'vite';
+
+const { main } = (await runnerImport(fileURLToPath(import.meta.resolve('./main.ts')))).module;
+process.exitCode = await main(process.argv.slice(2).filter((arg) => arg !== '--'));

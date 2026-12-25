@@ -34,7 +34,9 @@ import { courseJunctionsTurned } from './course-junctions';
 import { mappedJunctionsSteps, mappedTracks, routeBridgesSteps } from './cross-streets';
 import { FOOTPRINT_MAX_VERTICES, footprintPlansSteps, mappedTown } from './footprint-buildings';
 import { fieldLifeSiteSteps } from './field-life';
-import { footwayGroundSteps, footwaySurfacesSteps } from './footway-surfaces';
+import { composedSteps } from './composed/composed-scenery';
+import type { Composition } from './composed/composition-file';
+import { footwayGround, footwayGroundSteps, footwaySurfacesSteps } from './footway-surfaces';
 import { pavementSides } from './footways';
 import { landClassMaskSteps, type LandClassMask } from './land-class';
 import { streetMapCellsSteps } from './hud/street-map';
@@ -74,6 +76,8 @@ export interface RideSceneryChoice {
   readonly facadeKit: boolean;
   /** #3245: whether the route's street names are painted: never on a built-in circuit or level. */
   readonly streetNames: boolean;
+  /** #4645: what is planted by eye beside a built-in route, stood here so no frame does it. */
+  readonly composition?: Composition | undefined;
 }
 
 /**
@@ -123,6 +127,12 @@ export function* rideScenerySteps(
   );
   const buildings = mappedBuildingsOf(plans);
   yield undefined;
+  if (choice.composition !== undefined) {
+    const seed = scatterSeed(profile);
+    yield* footwayGroundSteps(corridor, profile, origin, seed, land);
+    const footways = footwayGround(corridor, profile, origin, seed, land);
+    yield* composedSteps(choice.composition, { profile, origin, seed, land, footways, buildings });
+  }
   return { corridor, land, buildings, town: mappedTown(corridor, plans, urban), streetNames };
 }
 

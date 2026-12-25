@@ -137,6 +137,22 @@ export function presetCards(file: PresetFile): readonly PresetCard[] {
   ];
 }
 
+/** Which preset a trainer segment's id is a segment of, and its stretch of it, or `undefined` — #4645. */
+export async function presetStretch(
+  routeId: string,
+  loaders: PresetLoaders = SHIPPED,
+): Promise<PresetSegment | undefined> {
+  for (const [path, load] of Object.entries(loaders)) {
+    const id = idOfPath(path);
+    const whole = presetRouteId(id);
+    if (!routeId.startsWith(`${whole}/`)) continue;
+    return parsePresetFile(await load(), id).segments.find(
+      (segment) => routeId === `${whole}/${segment.id}`,
+    );
+  }
+  return undefined;
+}
+
 /** `./data/central-park.json` → `central-park`. */
 function idOfPath(path: string): string {
   return path.replace(/^.*\//, '').replace(/\.json$/, '');

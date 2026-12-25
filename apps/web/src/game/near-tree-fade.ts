@@ -61,6 +61,7 @@
 
 import { CAMERA_BEHIND_METRES } from './camera';
 import type { CameraPose } from './port';
+import type { ScatterItem } from './scatter';
 
 /** Where the fade starts (`whole`) and where a tree is gone (`gone`), from the eye in plan. */
 export const NEAR_TREE_FADE_METRES = { gone: 4.5, whole: 6 } as const;
@@ -87,4 +88,19 @@ export function nearTreeKeep(x: number, z: number, pose: CameraPose, fade: NearT
   const { gone, whole } = NEAR_TREE_FADE_METRES;
   if (fade === 'cut') return distance > (gone + whole) / 2 ? 1 : 0;
   return Math.min(1, Math.max(0, (distance - gone) / (whole - gone)));
+}
+
+/** The last share of the distance a tree is carried that it fades in over — #4645: **0.15**. */
+export const FAR_TREE_FADE_SHARE = 0.15;
+
+/**
+ * The share of its pixels a tree keeps for how near the end of its own
+ * carrying distance it is — #4645, `scatter.ts` §`ScatterItem.carried`: 0 at
+ * it and beyond, 1 from {@link FAR_TREE_FADE_SHARE} inside it, and 1 for every
+ * tree without one. Allocates nothing.
+ */
+export function farTreeKeep({ carried, x, z }: ScatterItem, pose: CameraPose): number {
+  if (carried === undefined) return 1;
+  const left = carried - Math.hypot(x - pose.x, z - pose.z);
+  return Math.min(1, Math.max(0, left / (FAR_TREE_FADE_SHARE * carried)));
 }
