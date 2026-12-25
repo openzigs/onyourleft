@@ -613,6 +613,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         it has ~2.8× the rows, which is why `landform.ts`
                         §`foldReach` reads its fold per pair of rows rather
                         than per row: the rows are no longer evenly spaced.
+                        Since #4789 the row where the two spacings meet shares
+                        the bend between its two quads (§`ribbonNormals`), so
+                        the ground inside a bend no longer opens there for a
+                        few frames (`scenery-blinks.test.ts`).
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is
                         WEST** (`localGroundPosition`): north `+z`, up `+y`,
                         east `−x`, which is what a right-handed renderer needs

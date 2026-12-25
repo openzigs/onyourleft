@@ -731,7 +731,7 @@ export function roadCorridor(
     centre.push(pointAt(profile, origin, layout.start + grid * gridStep, smoothing));
   }
 
-  let routeNormals = ribbonNormals(centre);
+  let routeNormals = ribbonNormals(centre, gridStep / pieces);
   const surfaceVertices = centre.length * ROAD_COLUMNS;
   // Fixed for a given corridor configuration, and that is what makes the road's
   // buffer a constant size — see `markSlotCount`.
@@ -760,7 +760,7 @@ export function roadCorridor(
       : steadiedAtTurns(profile, origin, centre, turning, gridStep / pieces, smoothing);
   if (steadied !== undefined) {
     centre = steadied;
-    routeNormals = ribbonNormals(centre);
+    routeNormals = ribbonNormals(centre, gridStep / pieces);
     retraced = retracedRows(centre, routeNormals, atDistance + RETRACE_LOOK_AHEAD_METRES, partners);
   }
   // #3061: the points the road and the ground are drawn on. #4594: laid
@@ -908,8 +908,32 @@ function markSlotCount(spanMetres: number): number {
  * road's outermost one to the bit — at distance 0, across a loop's wrap and
  * everywhere between — rather than on a second calculation that agrees with
  * this one to a tolerance. #440 is what a second calculation cost.
+ *
+ * ⚠️ **The row where the dense points meet the coarse ones shares the turn
+ * between its two quads — #4789.** `stepMetres` is how far apart the dense
+ * points are (about {@link CORRIDOR_STEP_METRES}); nought, the default, is a
+ * line of evenly spaced points, which has no such row. A segment's heading is
+ * the road's at its middle: one metre on from the point it starts at among the
+ * dense points, five among the coarse. So on a bend the last dense row and the
+ * first coarse one, two metres apart, stood six metres of bend apart, and
+ * `landform.ts` §`foldReach` read a bend three times as tight and stopped its
+ * inside there: 12 m out rather than 36 on a 40 m hairpin. That row is
+ * {@link CORRIDOR_DENSE_AHEAD_METRES} and a grid step ahead of the rider and
+ * goes with them, so the ground opened and closed again under whatever stood
+ * there, and a wall, a post or a house blinked. Now the two quads turn 1.33
+ * times as far as the road does each, and the inside reaches 27 m: 0.67 of
+ * the bend's radius, past the 0.6 `scatter.ts` §`BEND_INNER_SHARE` keeps a
+ * tree within. A field's fence further in than that can still lose its ground
+ * for a few frames.
+ *
+ * ⚠️ That row alone. Turning every coarse row to match the dense ones reaches
+ * the bend's whole 36 m, and was tried: it moves the corridor's last rows too,
+ * and with them the ground `turnaround-sheets.test.ts` holds coming up to a
+ * turnaround. And only on a bend, a joint of under 90°: where the road turns
+ * back on itself those rules lay the ground, and one point of that file's
+ * views had none under it.
  */
-export function ribbonNormals(centre: readonly CorridorPoint[]): Float64Array {
+export function ribbonNormals(centre: readonly CorridorPoint[], stepMetres = 0): Float64Array {
   const normals = new Float64Array(centre.length * 2);
   let normalX = 1;
   let normalZ = 0;
@@ -934,6 +958,8 @@ export function ribbonNormals(centre: readonly CorridorPoint[]): Float64Array {
         // joint (`MAXIMUM_CORRIDOR_JOINT_DEGREES`); only a reversal does.
         const reverses =
           firstReal !== -1 && (dx * headingX + dz * headingZ) / length < REVERSAL_COSINE;
+        const beforeX = headingX;
+        const beforeZ = headingZ;
         headingX = dx / length;
         headingZ = dz / length;
         if (!reverses) {
@@ -942,6 +968,23 @@ export function ribbonNormals(centre: readonly CorridorPoint[]): Float64Array {
           // width, and banking it would put the rider's wheels off the surface.
           normalX = -headingZ;
           normalZ = headingX;
+          const back = index > 0 ? here.along - (centre[index - 1] as CorridorPoint).along : 0;
+          const gap = next.along - here.along;
+          const bends = beforeX * headingX + beforeZ * headingZ > 0;
+          if (bends && stepMetres > 0 && gap > stepMetres * 1.5) {
+            // #4789: how far on from here, in metres, the two quads either
+            // side of this row turn through as much road for their lengths as
+            // each other, and the heading there, between the middles of the
+            // two segments. Between two as long as each other that is this
+            // segment's own, so the coarse rows past the first are unmoved.
+            const on = (back * gap) / (back + gap);
+            const share = (on + back / 2) / ((back + gap) / 2);
+            const x = beforeX + (headingX - beforeX) * share;
+            const z = beforeZ + (headingZ - beforeZ) * share;
+            const size = Math.hypot(x, z);
+            normalX = -z / size;
+            normalZ = x / size;
+          }
         }
         if (firstReal === -1) {
           firstReal = index;
