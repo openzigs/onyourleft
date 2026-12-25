@@ -374,7 +374,12 @@ import {
 import gameWordmarkPngUrl from '../src/game/brand/game-wordmark.png?url';
 import { FINISH_WORD } from '../src/game/gantry-wording';
 import { PATCH_CELL_METRES, patchInCell, WHEEL_TRACK_OFFSETS_METRES } from '../src/game/road-wear';
-import { groundBlobAlpha, groundUnder, roadClipFade } from '../src/game/ground-blob';
+import {
+  GROUND_BLOB_LIFT_METRES,
+  groundBlobAlpha,
+  groundUnder,
+  roadClipFade,
+} from '../src/game/ground-blob';
 import { CROWN_MIDDLE_SHARE, SHADE_PIECES } from '../src/game/shade-window';
 import {
   encodeStoredBlock,
@@ -15516,6 +15521,11 @@ function groundBlobClip(
     hidden: number[],
   ): GroundBlobClipPoint => {
     const rim = a.rim(at.x, at.z);
+    // Where the eye sees THROUGH to this ground: the blob lies a hand above it,
+    // which from a low eye is a fifth of a metre nearer, a seventh of the fade.
+    const { eye } = cameraRig(scene.camera);
+    const nearer = GROUND_BLOB_LIFT_METRES / (eye.y - at.y);
+    const seen = { x: at.x + (eye.x - at.x) * nearer, z: at.z + (eye.z - at.z) * nearer };
     return {
       metres: at.metres,
       pixels: at.pixels,
@@ -15524,7 +15534,12 @@ function groundBlobClip(
       expected: groundBlobAlpha(rim),
       expectedForced:
         groundBlobAlpha(rim) *
-        roadClipFade(Float32Array.of(...forcedPlane, ...NO_CLIP_PLANE), 0, at.x - a.x, at.z - a.z),
+        roadClipFade(
+          Float32Array.of(...forcedPlane, ...NO_CLIP_PLANE),
+          0,
+          seen.x - a.x,
+          seen.z - a.z,
+        ),
       forced: forced ?? [],
       control: control ?? [],
       hidden,
