@@ -34357,7 +34357,7 @@ class RealisticDrawing {
   #structureCap = Number.POSITIVE_INFINITY;
   /** What the last refill left the procedural structures, re-applied on every frame that carries the town. */
   #mappedCap = Number.POSITIVE_INFINITY;
-  /** The route's stored light, once a frame has carried an index — #4641. @see@see followStored */
+  /** The route's stored light, once a frame has carried an index — #4641. @see #followStored */
   #light: StoredWindow | undefined;
   /** When the last frame's shade was drawn, for the turn between the two lights. */
   #lightAt = 0;

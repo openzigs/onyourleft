@@ -916,8 +916,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         and one bounce, worked out by Blender with
                         `light:bake` (`tools/light/`) and read a 512 m block
                         at a time, for the ground and for what stands on it.
-                        ⚠️ None is committed until ADR 0118 is accepted, so
-                        every ride still draws the device's. ⚠️ Nothing in
+                        ⚠️ None is committed yet (ADR 0118: the Central Park
+                        loop first, after #4645), so every ride still draws
+                        the device's. ⚠️ Nothing in
                         the command knows what is planted: run it again when
                         the planting changes. Until then a ride whose plants
                         are not the ones it was made for draws the device's

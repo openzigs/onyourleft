@@ -1,8 +1,11 @@
 # ADR 0118: A built-in route's light, worked out offline from map data and shipped with the app under the ODbL
 
-- **Status**: **Proposed, 2026-12-24**. It waits on the owner's answers to D-7. Until it is accepted
-  no light file may be committed or shipped, and the code that makes and reads them
-  ([#4641](https://github.com/openzigs/onyourleft/issues/4641)) runs with none
+- **Status**: **Accepted, 2026-12-24**, by the owner, with each of D-7's four questions answered as
+  recommended ([ruling](https://github.com/openzigs/onyourleft/issues/4641#issuecomment-8051658594)):
+  shipped under the ODbL, committed, the Central Park loop first once
+  [#4645](https://github.com/openzigs/onyourleft/issues/4645) has settled its planting and the other
+  nine as each is finished, and no cut in size. [#4641](https://github.com/openzigs/onyourleft/issues/4641)'s
+  pull request commits no light: the loop's files follow #4645
 - **Date**: 2026-12-24
 - **Deciders**: **the owner**, for every question in D-7. **The author** wrote the wording and every
   reading marked *author's reading*, which is a reading of the licence and not a legal opinion
@@ -10,7 +13,7 @@
   [#4637](https://github.com/openzigs/onyourleft/issues/4637)
 - **Number**: **0118**. On 2026-12-24 `main` held ADRs up to 0117 and no open pull request added a
   higher one
-- **Would extend**, if accepted, and for the light files of D-1 only:
+- **Extends**, for the light files of D-1 only:
   - [ADR 0112](0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md) **D-1** and
     **D-2.2**: *"No corridor is shipped"*. None is, but a file worked out from one would be
   - ADR 0112 **D-6.2**, on where `ODbL-1.0` is admitted
@@ -44,10 +47,10 @@ What the accepted ADRs already settle:
 | 0056 | The demo may ship a corridor under the ODbL, never committed | That one build, and no other |
 | [0064](0064-built-in-lap-race-circuits-shipped-in-the-app-under-odbl.md), [0065](0065-built-in-delivery-levels-shipped-in-the-app-under-odbl.md), 0112 | Named OpenStreetMap-derived files may be committed and shipped under the ODbL | Those files only: each says *"nothing else"* |
 
-**No accepted ADR covers light files**, so #4641's pull request carries the command and the loader
+**No ADR accepted before this one covers light files**, so #4641's pull request carries the command and the loader
 and no light.
 
-## Decision (proposed)
+## Decision
 
 ### D-1 — What would be shipped
 

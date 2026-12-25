@@ -6,9 +6,9 @@
  * its light; the light itself is `light-file.ts`' blocks, under
  * `public/light/<route>/`.
  *
- * ⚠️ **No route has one in the repository yet.** The light is worked out from
- * a route's map data, no accepted ADR says such a file may be shipped, and
- * ADR 0118 asks. Until it is answered both directories are ignored by git, so
+ * ⚠️ **No route has one in the repository yet.** ADR 0118 lets a route's
+ * light be shipped under the ODbL, the Central Park loop's first, once #4645
+ * has settled its planting. Until then both directories are ignored by git, so
  * {@link SHIPPED} is empty, nothing here is ever a request, and every ride
  * draws the light the device works out (#4682).
  */

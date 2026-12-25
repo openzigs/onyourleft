@@ -98,7 +98,7 @@ export interface StoredPlaneLayout {
  * well**, so a square can be drawn out finer without the square beside it and
  * the two agree where they meet. The `air` planes are what stands on the
  * ground reads, a sample every four metres. `witness` has a bit for each two
- * metres that a plant or a building stood in when the light was worked out:
+ * metres that a plant stood in, never a building, when the light was worked out:
  * @see stored-light.ts §agreement.
  */
 export const LIGHT_PLANES = {

@@ -151,8 +151,8 @@ deploy_ed25519.pub
 \#*#
 
 # A built-in route's stored light (#4641), worked out from OpenStreetMap's data
-# by `light:bake`. Whether it may be committed is ADR 0118's question to the
-# owner: until it is accepted, neither the files nor their index are.
+# by `light:bake`. ADR 0118 lets it be committed under the ODbL, a route at a
+# time: the pull request that commits the first one takes these lines out.
 /apps/web/public/light/
 /apps/web/src/game/light-data/
 

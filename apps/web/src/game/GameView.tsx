@@ -3037,9 +3037,9 @@ function GameScreen({
    * caller of `sceneFrame`, can change what this one draws. Made on first use
    * rather than on every render.
    */
+  const movingCarMemoryRef = useRef<MovingCarMemory | undefined>(undefined);
   /** #4641: the stored light of THIS ride's route, once its index is read. */
   const storedShadeRef = useRef<StoredIndex | undefined>(undefined);
-  const movingCarMemoryRef = useRef<MovingCarMemory | undefined>(undefined);
   /**
    * #4554, ADR 0114: the round's moving cars, planned once as it begins from
    * what it placed (`delivery/traffic.ts`), on a ride with a map; none

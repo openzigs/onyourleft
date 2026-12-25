@@ -16,15 +16,18 @@
  * - `public/light/<route>/`, one file a block, and `LICENCE.txt`;
  * - `src/game/light-data/<route>.json`, the index the app finds them by.
  *
- * ⚠️ **Git ignores both.** They are worked out from OpenStreetMap's data, and
- * whether such files may be committed is ADR 0118's question to the owner.
+ * ⚠️ **Git ignores both.** They are worked out from OpenStreetMap's data. ADR
+ * 0118 lets a route's be committed under the ODbL, once its planting is
+ * settled; the first to be committed takes the two lines out of `.gitignore`.
  * `check:repo` refuses them while they are there (`ASSET001`), and a build
  * made then ships them: move them away before either.
  *
  * **Run it again whenever what is planted changes.** Nothing here knows what
  * is planted: a ride whose trees are not the ones the light was worked out
  * for draws the device's light instead (`stored-light.ts` §`agreement`), so
- * old files are never wrong light, only no light.
+ * plants that moved never leave wrong light, only no light. ⚠️ Buildings are
+ * not compared: run it again when a building or a house front changes, or the
+ * old one's shade stays.
  *
  * `--metres` stops the ride there: a look at the first of a route in a tenth
  * of the time. `--check` writes nothing, and exits 1 if what it made is not

@@ -239,7 +239,7 @@ export async function corridorOf(
 /**
  * Whether a caster stands where a rider at `rider` is drawn the stored light.
  * A frame also draws, at the far end of its view, a tree that the next frame,
- * knowing more of the land there, does not: on the Central Park loop 14 plants
+ * knowing more of the land there, does not: on the Central Park loop 16 plants
  * of 2 556 are drawn from 400 metres away and from no place near them. Their
  * shade would lie under nothing.
  */

@@ -686,8 +686,8 @@ pnpm --filter @onyourleft/web run wordmark:generate
 # Work out a built-in route's light offline (#4641): rides the route as the app
 # draws it, from the published archive, has Blender work out the shade and one
 # bounce, and writes `public/light/<route>/` and `src/game/light-data/<route>.json`.
-# ⚠️ Git ignores both until ADR 0118 is accepted: they are worked out from
-# OpenStreetMap's data. Needs the pinned Blender (`BLENDER` names another place)
+# ⚠️ Git ignores both until a route's light is committed (ADR 0118: under the
+# ODbL, the Central Park loop first, after #4645). Needs the pinned Blender (`BLENDER` names another place)
 # and the network; never in CI. Two to seven minutes for the Central Park loop.
 # Run it again when what is planted changes. `--metres` stops it early, `--check`
 # writes nothing and exits 1 where what it made is not what is on disk.

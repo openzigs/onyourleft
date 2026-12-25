@@ -4517,8 +4517,8 @@ ADR wrong* names D-5.3 to D-5.5 as what to amend with the measurement.
 [#4641](https://github.com/openzigs/onyourleft/issues/4641): `light:bake` works out a built-in
 route's sun shade, sky shade and one bounce in Blender, and a ride reads it 512 m of land at a time
 in place of the window of shade the device works out (#4682). ⚠️ **No light is committed**
-([ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md) is
-proposed), so these were measured with files made on the desktop that measured them.
+([ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md) has
+the order), so these were measured with files made on the desktop that measured them.
 
 **On a desktop (2026-12-24, Chromium with Metal, 1280 × 720, the top rung, the
 Central Park loop)**. The machine was busy with other work throughout, so the spread is wide.
@@ -4548,7 +4548,7 @@ Central Park loop)**. The machine was busy with other work throughout, so the sp
 #### For the owner, on the tablet
 
 ⚠️ **The rows below are empty.** #4641's scope says no tablet run, and they need a build with light
-in it, so they wait on ADR 0118. Each run is 600 s, for #4682's reason above.
+in it, so they wait on the first route's. Each run is 600 s, for #4682's reason above.
 
 | Step | What to do |
 |---|---|
