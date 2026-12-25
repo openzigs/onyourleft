@@ -18,6 +18,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 
 import { describe, expect, it } from 'vitest';
 
@@ -55,6 +56,7 @@ import {
 } from './three-renderer';
 import { mappedBuildingsOf } from './mapped-buildings';
 import type { StructureSurface } from './realistic-assets';
+import { highBound, lowBound, writeInterval, type TreeLevel } from './tree-levels';
 import { WeatherShading } from './weather-look';
 import { routeHemisphere, routeLatitudeMagnitude, type WorldStyle } from './world';
 
@@ -513,6 +515,124 @@ describe('a broadleaf with its leaves down — #4860', () => {
     }
     expect(goesBare(fir.impostor?.material as Parameters<typeof goesBare>[0])).toBe(false);
     expect(impostorOf(fir).uniforms['oylBareTrees']).toBeUndefined();
+  });
+
+  describe('a hand-over between two levels, run from the programs three is handed', () => {
+    /** What a program's hand-over leaves at one pixel, from one `writeInterval`. */
+    interface Kept {
+      readonly oylShare: number;
+      readonly oylWoodShare: number;
+      readonly oylWoodOther: boolean;
+      readonly oylBelow: boolean;
+    }
+    type HandOver = (from: number, to: number, under?: boolean, pixel?: number) => Kept;
+
+    /** The hand-over's own lines of `fragment`, run as they stand over what `writeInterval` writes. */
+    function handOverOf(fragment: string): HandOver {
+      const lines = /bool oylOther = false;[\s\S]*?(?=float oylSeen = 1\.0;)/.exec(fragment)?.[0];
+      if (lines === undefined) throw new Error('the program has no hand-over');
+      const body = lines
+        .replace(/#(?:if|else|endif)[\s\S]*$/, '')
+        .replace(/\b(?:float|bool) (?=oyl)/g, 'let ')
+        .replace(/\bdiscard;/g, 'throw new Error("cut whole");');
+      const run = runInNewContext(
+        `(vOylKeep, gl_FragCoord) => {
+          const oylBare = 1;
+          const { min, max } = Math;
+          const fract = (value) => value - Math.floor(value);
+          const vec2 = (x, y) => [x, y];
+          const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+          ${body}
+          return { oylShare, oylWoodShare, oylWoodOther, oylBelow };
+        }`,
+      ) as (keep: { x: number; y: number }, at: { xy: readonly number[] }) => Kept;
+      return (from, to, under = false, pixel = 0) => {
+        const written = new Float32Array(3);
+        writeInterval(written, 0, from, to, under);
+        const [x = NaN, y = NaN] = written;
+        return run({ x, y }, { xy: [pixel + 0.5, 7 * pixel + 0.5] });
+      };
+    }
+
+    /** The mesh's program and the picture's. */
+    function programs(): { readonly mesh: string; readonly picture: string } {
+      const { oak } = aWinterWood();
+      return {
+        mesh: compiled(oak.parts[0]?.material).fragment,
+        picture: impostorOf(oak).fragmentShader,
+      };
+    }
+    const FADES = [0.02, 0.1, 0.25, 0.5, 0.75, 0.9, 0.98];
+
+    it('gives each level its part of the twigs, and the parts add up to the tree, or to what the camera’s nearness keeps', () => {
+      const { mesh, picture } = programs();
+      // What is worked out below is what the twigs are drawn at.
+      expect(mesh).toContain('oylSeen = oylTwig * oylShare;');
+      expect(picture).toContain('oylSeen = oylWood.a * oylShare;');
+      const [ofMesh, ofPicture] = [handOverOf(mesh), handOverOf(picture)];
+      /** The full mesh's part, the middle level's and the picture's, as the belt places them. */
+      const parts = (level: TreeLevel, fade: number, keep: number): readonly number[] => {
+        const [low, high] = [lowBound(level, fade) * keep, highBound(level, fade) * keep];
+        const under = high < keep && keep === 1;
+        return [
+          high < keep ? ofMesh(high, keep).oylShare : 0,
+          high > low ? ofMesh(low, high, under).oylShare : 0,
+          low > 0 ? ofPicture(0, low).oylShare : 0,
+        ];
+      };
+      for (const keep of [1, 0.6, 0.1]) {
+        for (const fade of FADES) {
+          const nearer = keep * (1 - fade);
+          const further = keep * fade;
+          const wanted = {
+            'full-middle': [nearer, further, 0],
+            'middle-impostor': [0, nearer, further],
+          };
+          for (const level of ['full-middle', 'middle-impostor'] as const) {
+            const found = parts(level, fade, keep);
+            for (const [at, part] of wanted[level].entries()) {
+              expect(found[at], `${level} ${String(fade)} of ${String(keep)}`).toBeCloseTo(part, 5);
+            }
+            expect(found.reduce((sum, part) => sum + part)).toBeCloseTo(keep, 5);
+          }
+        }
+        // And a tree at one level is all of what is kept of it.
+        for (const level of ['full', 'middle', 'impostor'] as const) {
+          const found = parts(level, 0, keep);
+          expect(found.reduce((sum, part) => sum + part)).toBeCloseTo(keep, 5);
+        }
+      }
+    });
+
+    it('makes only the twigs under a full crown wait until they show, and fades every other out to nothing', () => {
+      const { mesh } = programs();
+      expect(mesh).toContain('if ((oylBelow ? oylSeen : oylTwig) < 0.1');
+      const of = handOverOf(mesh);
+      for (const fade of FADES) {
+        expect(of(0, fade, true).oylBelow, 'under a full crown').toBe(true);
+        expect(of(fade, 1).oylBelow, 'the nearer level').toBe(false);
+        expect(of(0, fade).oylBelow, 'near the camera').toBe(false);
+      }
+      expect(of(0, 1).oylBelow, 'one level alone').toBe(false);
+    });
+
+    it('keeps the trunk under a full one whole at every pixel, and lets the nearer one go before its level does', () => {
+      const wood = handOverOf(programs().mesh);
+      for (const fade of FADES) {
+        for (let pixel = 0; pixel < 50; pixel += 1) {
+          expect(wood(0, fade, true, pixel)).toMatchObject({
+            oylWoodShare: 1,
+            oylWoodOther: false,
+          });
+          expect(wood(fade, 1, false, pixel)).toMatchObject({
+            oylWoodOther: false,
+            oylBelow: false,
+          });
+        }
+        // The full one over it, and a middle level handing over to its picture.
+        expect(wood(fade, 1).oylWoodShare).toBeCloseTo(Math.min(1, 4 * (1 - fade)), 5);
+      }
+    });
   });
 
   it('writes one share of leaves down into the mesh’s program and its distant picture’s', () => {

@@ -12412,15 +12412,19 @@ const TREE_DITHER_DISCARD = /* glsl */ `
  * see-through crowns the dither's pixels show as a grid of dots, so only what
  * is left of the leaves is cut by it (`oylOther`; in full leaf that is
  * everything, and the picture is unchanged). A twig is blended at `oylShare`,
- * its level's part of the hand-over; and the wood of a mesh is there whole
- * from the first of it (`oylWoodShare`), or one level's twigs, which hide
- * what is behind them, would cut holes in the other's trunk. A `y` past 1 is
- * a middle level under a full one: `y - 1`, and its wood whole
- * (`tree-levels.ts` §`writeInterval`).
+ * its level's part of the hand-over, so that the levels' parts add up to one
+ * tree. An edge at 0 is written -1, which is a mark for the hash and not a
+ * length: it counts as 0 there. A `y` between 1 and 2 is a middle level under
+ * a full one (`oylBelow`): `y - 1`, and its wood whole from the first of the
+ * hand-over (`oylWoodShare`), or what little there was of it, which hides what
+ * is behind it, would cut holes in the full one's trunk. Any other wood goes
+ * over the last quarter of its level's part (`tree-levels.ts`
+ * §`writeInterval`).
  */
 const BARE_DITHER = /* glsl */ `
   bool oylOther = false;
   bool oylWoodOther = false;
+  bool oylBelow = false;
   float oylShare = 1.0;
   float oylWoodShare = 1.0;
   if (vOylKeep.y > vOylKeep.x) {
@@ -12429,8 +12433,9 @@ const BARE_DITHER = /* glsl */ `
     oylOther = oylDither < vOylKeep.x || oylDither >= oylTop;
     oylWoodOther = oylDither >= vOylKeep.y;
     if (oylOther && oylBare <= 0.0) discard;
-    oylShare = oylTop - vOylKeep.x;
-    oylWoodShare = min(1.0, oylShare * 4.0);
+    oylShare = oylTop - max(vOylKeep.x, 0.0);
+    oylBelow = vOylKeep.y > 1.0 && vOylKeep.y < 2.0;
+    oylWoodShare = oylBelow ? 1.0 : min(1.0, oylShare * 4.0);
   }
 `;
 
@@ -12755,7 +12760,8 @@ if (oylBare > 0.0) {
 bool oylTwigOn = oylCard && (vOylBare >= 1.0 || oylLeafFalls(vOylLeafAt, ${glslFloat(LEAF_PIECE)}) < vOylBare);
 if (oylTwigOn) {
   oylSeen = oylTwig${dithered ? ' * oylShare' : ''};
-  if (oylSeen < ${glslFloat(TWIG_LEAST / 2)}) discard;
+  // A twig that is hardly there under the full mesh would hide the full one's: it waits.
+  if (${dithered ? '(oylBelow ? oylSeen : oylTwig)' : 'oylTwig'} < ${glslFloat(TWIG_LEAST / 2)}) discard;
   float oylUnder = (oylSunAmbient + oylSunDirect
       * max(dot(inverseTransformDirection(normalize(vNormal), viewMatrix), oylSunToward), 0.0))
     / max(oylSunAmbient + oylSunDirect * 0.5, 1e-4);
