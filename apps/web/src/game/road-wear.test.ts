@@ -22,7 +22,13 @@ import {
   writeRoadAcross,
   writeRoadPatchReach,
 } from './road-wear';
-import { COLUMN_OFFSETS, ROAD_COLUMNS, corridorOrigin, roadCorridor } from './terrain';
+import {
+  COLUMN_OFFSETS,
+  ROAD_COLUMNS,
+  corridorOrigin,
+  drawnRoadFrame,
+  roadCorridor,
+} from './terrain';
 import { photographicRoadMaterial } from './three-renderer';
 
 describe('the road’s wear — #628', () => {
@@ -125,6 +131,65 @@ describe('the road’s wear — #628', () => {
     const lap = route.totalDistance as number;
     expect(distanceOnRoute(route, 300 + lap)).toBeCloseTo(300, 6);
     expect(read(300 + lap)).toEqual(read(300));
+  });
+
+  it('lays the patch just short of a loop’s start line from far off too — #4863', () => {
+    let asked = 0;
+    // Loops of many lengths, so that some have a patch in the one step that crosses the line.
+    for (let radius = 150; radius <= 400; radius += 10) {
+      const route = circuitRoute(radius);
+      const origin = corridorOrigin(route);
+      const lap: number = route.totalDistance;
+      for (let from = lap - 390; from <= lap; from += 7) {
+        const corridor = roadCorridor(route, origin, from);
+        const into = new Float32Array(MAXIMUM_ROAD_PATCHES * ROAD_PATCH_FLOATS);
+        const count = roadPatchUniforms(corridor, into);
+        // Full: one further on may be left out.
+        if (count === MAXIMUM_ROAD_PATCHES) continue;
+        const { centre } = corridor;
+        const after = centre.findIndex(
+          (point, index) => index > 0 && point.distance < (centre[index - 1]?.distance ?? 0),
+        );
+        const here = centre[after - 1];
+        if (here === undefined) continue;
+        // Every patch of the lap that is on this road, and no other: the lap's last stretch of
+        // 35 m is cut short, and the patch it would have had past the line is no patch.
+        const first = centre[0]?.distance ?? 0;
+        const last = centre[centre.length - 1]?.distance ?? 0;
+        const onIt = Array.from({ length: Math.ceil(lap / PATCH_CELL_METRES) }, (_, cell) =>
+          patchInCell(cell),
+        ).filter(
+          (each) =>
+            each !== undefined &&
+            each.distance < lap &&
+            (each.distance >= first || each.distance < last),
+        );
+        expect(count, `${String(radius)} m, from ${String(from)} m`).toBe(onIt.length);
+        const patch = patchInCell(Math.floor(here.distance / PATCH_CELL_METRES));
+        if (patch === undefined || patch.distance < here.distance || patch.distance >= lap) {
+          continue;
+        }
+        const at = drawnRoadFrame(route, origin, patch.distance);
+        if (at === undefined) throw new Error('no road');
+        const there = Array.from(
+          { length: count },
+          (_, slot) =>
+            Math.hypot(
+              (into[slot * ROAD_PATCH_FLOATS] as number) - (at.x + at.normalX * patch.across),
+              (into[slot * ROAD_PATCH_FLOATS + 1] as number) - (at.z + at.normalZ * patch.across),
+            ),
+          // On a chord of the bend among the far rows, so not to the millimetre.
+        ).filter((gap) => gap < 0.5);
+        expect(there, `${String(radius)} m, from ${String(from)} m`).toHaveLength(1);
+        asked += 1;
+      }
+    }
+    expect(asked).toBeGreaterThan(10);
+  });
+
+  it('has no patch on from the line within the step that crosses it, on any loop — #4863', () => {
+    // A step is a route's own grid, about 10 m, so none of it is past this.
+    expect(patchInCell(0)?.distance ?? Number.POSITIVE_INFINITY).toBeGreaterThan(12);
   });
 
   it('writes each surface vertex’s offset across the road, and nought for the marks', () => {

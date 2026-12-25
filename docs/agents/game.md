@@ -616,8 +616,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         Since #4789 the row where the two spacings meet shares
                         the bend between its two quads (§`ribbonNormals`), so
                         the ground inside a bend no longer opens there for a
-                        few frames (`scenery-blinks.test.ts`), except on a
-                        bend tighter than about 25 m (#4841, its comment).
+                        few frames (`scenery-blinks.test.ts`), except on bends
+                        of about 17 m and 14 m radius, the tightest measured,
+                        and under one item inside a 28 m bend (#4841, #4863,
+                        its comment: the counts, and what a cure would cost).
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is
                         WEST** (`localGroundPosition`): north `+z`, up `+y`,
                         east `−x`, which is what a right-handed renderer needs
@@ -2445,7 +2447,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         is taken for a T, and a traffic signal on both lines
                         is a junction. Since #4841 that line may be on a
                         bridge of its own, and is never a mapped pedestrian
-                        crossing of the ridden road itself. ⚠️ Its header lists what the map cannot
+                        crossing of the ridden road itself. Since #4863 an end
+                        beside the bridge that the map ran past a reading
+                        budget at leaves the wall whole (`WayOn`): it was a T.
+                        ⚠️ Its header lists what the map cannot
                         tell apart, and why `cross-streets.ts`
                         §`routeBridges` reads other distances: read it before
                         changing either
@@ -2558,7 +2563,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         §`BOUNDARY_STEEPEST` off its middle (another leg's
                         sheet at a hairpin), is no evidence, and the piece
                         runs straight on through its middle, but is LEFT OUT
-                        where that end would hang above a lower sheet; a dip under its
+                        where that end would hang above a lower sheet.
+                        ⚠️ The line the ground itself ends on is ground
+                        (§`groundAtEnd`, #4863): a field's fence stands on it
+                        where a route starts, and blinked. A dip under its
                         middle deeper than §`BOUNDARY_FOOT_METRES` (0.25 m:
                         the chain-link reaches 0.29 m below its point, every
                         other shape 0.4 m, `boundary-shapes.test.ts`) lowers

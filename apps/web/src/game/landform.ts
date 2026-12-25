@@ -2955,7 +2955,8 @@ export function fannedPairs(mesh: TerrainMesh): Uint8Array {
 /**
  * How far past a cross-section, in metres, a point still counts as between
  * two rows: **1 cm**, for Float32 vertices a kilometre from the origin. Only
- * which triangles are asked depends on it; the triangles decide.
+ * which triangles are asked depends on it; the triangles decide. And how near
+ * the line the ground ends on a point is still on it (@see groundAtEnd).
  */
 const CROSSING_SLACK_METRES = 1e-2;
 
@@ -3358,6 +3359,7 @@ function groundTop(
   limits: Float64Array,
   x: number,
   z: number,
+  within = false,
 ): number {
   let top = Number.NaN;
   const { undrawn } = mesh;
@@ -3454,7 +3456,50 @@ function groundTop(
       behind = ahead;
     }
   }
-  return top;
+  // #4863: `within` is a point the ground's edge asked about, asked once.
+  if (within || !Number.isNaN(top)) return top;
+  return groundAtEnd(mesh, across, fanned, bounds, limits, x, z);
+}
+
+/**
+ * The height of the ground's own edge over a point no triangle covers, where
+ * the point is within {@link CROSSING_SLACK_METRES} of the line the first row
+ * or the last lies on: the ground twice that far in along the road. `NaN`
+ * anywhere else — #4863.
+ *
+ * ⚠️ **A field's fence stands exactly on that line.** `settlements.ts` runs one
+ * out from where a point-to-point route starts, square to the road, and the
+ * ground starts on the same cross-section. The rows go with the rider, so the
+ * first triangle there is another one every frame, and Float32 puts its edge a
+ * few micrometres to one side of the fence or the other: beside the start of a
+ * winding road every piece of it was there and gone every other metre, until
+ * the corridor let the start go. {@link heightIn}'s own slack is a share of its
+ * triangle, a micrometre or two of one that may be next to no length at all.
+ */
+function groundAtEnd(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  x: number,
+  z: number,
+): number {
+  const last = (mesh.rows - 1) * 4;
+  for (let end = 0; end < 2; end += 1) {
+    const at = end === 0 ? 0 : last;
+    const headingX = across[at + 2] as number;
+    const headingZ = across[at + 3] as number;
+    const past =
+      (x - (across[at] as number)) * headingX + (z - (across[at + 1] as number)) * headingZ;
+    if (!(Math.abs(past) <= CROSSING_SLACK_METRES)) continue;
+    const inward = (end === 0 ? 2 : -2) * CROSSING_SLACK_METRES;
+    const inX = x + headingX * inward;
+    const inZ = z + headingZ * inward;
+    const top = groundTop(mesh, across, fanned, bounds, limits, inX, inZ, true);
+    if (!Number.isNaN(top)) return top;
+  }
+  return Number.NaN;
 }
 
 /**

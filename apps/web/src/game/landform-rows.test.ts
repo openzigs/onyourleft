@@ -22,6 +22,10 @@
  * is not copied again, because no answer was changed on purpose. What that
  * change is for is held by the count of the ground's vertices looked up
  * (§`VERTICES_SHARE`), and what a road's end costs is held beside it.
+ *
+ * ⚠️ **#4863 changed one answer on purpose**: a point on the very line the
+ * ground ends on is on the ground. §`before` has the same rule, written out
+ * again, so everything else is still held to the bit.
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -301,7 +305,28 @@ function before(
   const across = table(crossingsBefore(mesh));
   const fanned = Uint8Array.from(fannedPairs(mesh));
   const bounds = table(boundsBefore(mesh));
-  return (x, z) => groundTopBefore(mesh, across, fanned, bounds, x, z);
+  return (x, z) => {
+    const top = groundTopBefore(mesh, across, fanned, bounds, x, z);
+    if (!Number.isNaN(top)) return top;
+    // #4863, the one answer changed on purpose: over no triangle and within a
+    // slack of the first row's line or the last's, the ground two slacks in.
+    for (const [row, inward] of [
+      [0, 1],
+      [mesh.rows - 1, -1],
+    ] as const) {
+      const [rx, rz, hx, hz] = [0, 1, 2, 3].map((k) => across[row * 4 + k] ?? Number.NaN) as [
+        number,
+        number,
+        number,
+        number,
+      ];
+      if (!(Math.abs((x - rx) * hx + (z - rz) * hz) <= CROSSING_SLACK_METRES)) continue;
+      const by = 2 * inward * CROSSING_SLACK_METRES;
+      const further = groundTopBefore(mesh, across, fanned, bounds, x + hx * by, z + hz * by);
+      if (!Number.isNaN(further)) return further;
+    }
+    return Number.NaN;
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -651,6 +676,27 @@ const BROKEN: readonly (readonly [string, number, () => TerrainMesh])[] = [
           }
         },
       );
+    },
+  ],
+  [
+    'its last row on the line its first is on, going the same way',
+    2_000,
+    () => {
+      // #4863: what is on the edge of its one end is on the line of the other's too, and 2 cm
+      // further in from that one is off it.
+      const straight = groundOf(
+        northRoute(3_000, () => 10),
+        800,
+      );
+      return reshaped(straight, (vertices) => {
+        const perRow = COLUMNS * 2 * 3;
+        const last = (straight.rows - 1) * perRow;
+        const back = (vertices[last + 2] as number) - (vertices[2] as number);
+        for (let at = (straight.rows >> 1) * perRow; at < vertices.length; at += 3) {
+          vertices[at] = (vertices[at] as number) + 1_500;
+          vertices[at + 2] = (vertices[at + 2] as number) - back;
+        }
+      });
     },
   ],
   [
