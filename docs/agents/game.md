@@ -619,8 +619,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         Since #4789 the row where the two spacings meet shares
                         the bend between its two quads (§`ribbonNormals`), so
                         the ground inside a bend no longer opens there for a
-                        few frames (`scenery-blinks.test.ts`), except on a
-                        bend tighter than about 25 m (#4841, its comment).
+                        few frames (`scenery-blinks.test.ts`), except on bends
+                        of about 17 m and 14 m radius, the tightest measured,
+                        and under one item inside a 28 m bend (#4841, #4863,
+                        its comment: the counts, and what a cure would cost).
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is
                         WEST** (`localGroundPosition`): north `+z`, up `+y`,
                         east `−x`, which is what a right-handed renderer needs
@@ -2460,7 +2462,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         is taken for a T, and a traffic signal on both lines
                         is a junction. Since #4841 that line may be on a
                         bridge of its own, and is never a mapped pedestrian
-                        crossing of the ridden road itself. ⚠️ Its header lists what the map cannot
+                        crossing of the ridden road itself. Since #4863 an end
+                        beside the bridge that the map ran past a reading
+                        budget at leaves the wall whole (`WayOn`): it was a T.
+                        ⚠️ Its header lists what the map cannot
                         tell apart, and why `cross-streets.ts`
                         §`routeBridges` reads other distances: read it before
                         changing either
@@ -2573,7 +2578,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         §`BOUNDARY_STEEPEST` off its middle (another leg's
                         sheet at a hairpin), is no evidence, and the piece
                         runs straight on through its middle, but is LEFT OUT
-                        where that end would hang above a lower sheet; a dip under its
+                        where that end would hang above a lower sheet.
+                        ⚠️ The line the ground itself ends on is ground
+                        (§`groundAtEnd`, #4863): a field's fence stands on it
+                        where a route starts, and blinked. So it is where
+                        another stretch's ground lies under that line, and
+                        the higher is drawn on. A dip under its
                         middle deeper than §`BOUNDARY_FOOT_METRES` (0.25 m:
                         the chain-link reaches 0.29 m below its point, every
                         other shape 0.4 m, `boundary-shapes.test.ts`) lowers
@@ -3109,21 +3119,29 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         it stands on drawn parts that are at least as much of
                         what the map puts under it as was dropped, or, with
                         nothing mapped under most of it, where it is fixed to
-                        the side of one (a real overhang). Otherwise it is
+                        the side of one that is drawn as mapped (a real
+                        overhang), within 50 m of the building on the ground
+                        (#4871). Otherwise it is
                         brought down onto what is drawn under it, or to the
                         ground, if it is at least as tall as the gap; or it is
                         left out, `in-the-air`. Pure, at plan time, its work
-                        bounded. `FootprintPlan.on` names what a part stands
-                        on: the belt never draws the one without the other,
-                        and ranks a building by its foot
+                        and each step of it bounded (a step of any planner is
+                        time that a write to the trainer can wait: test it by
+                        a count, on a map made to be bad). `FootprintPlan.on`
+                        names what a part stands on: the belt never draws the
+                        one without the other, and ranks a building by its foot
                         (`mapped-buildings.ts` §`mappedBuildingsOf`). A free
                         ride keeps an outline that is itself the lower part
                         (`world-data/part-outlines.ts`).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as
-                        `FootprintVerdicts`; storeys, a roof and surfaces by
-                        `land-class.ts` §`kindAt`; since #1581 a seeded gable
+                        `FootprintVerdicts` (since #4870 the ground may fall
+                        under a tower by a tenth of its mapped height, not a
+                        house's 2.5 m: it has no plinth and no shared wall,
+                        its own walls run down into the ground with windows
+                        below the ground floor); storeys, a roof and surfaces
+                        by `land-class.ts` §`kindAt`; since #1581 a seeded gable
                         or hip at a seeded pitch, overhanging, a chimney, a
                         door canopy and four seeded paints no neighbour within
                         30 m shares (`paintTown`); since #1588 a US house —

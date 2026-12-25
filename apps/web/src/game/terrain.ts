@@ -925,16 +925,31 @@ function markSlotCount(spanMetres: number): number {
  * the bend's radius.
  *
  * ⚠️ **Not a cure on a tighter bend, for a tree or anything else** — #4841.
- * On `windingRoute(1_500, 60, 200)`, whose bends are about 17 m in radius, 67
- * items still lose their ground for 1 to 5 m of riding, 6 of them for one
- * frame: three conifers, two shrubs and a post, 13 to 16 m from the road and
- * 156 to 160 m ahead, so past the 0.6 of the radius `scatter.ts`
- * §`BEND_INNER_SHARE` holds an item within on the bend itself. 42 of the 67 are
- * gone for 3 m at a time, under the coarse rows further on: ten metres of road
- * turns over a third of a right angle there. Tried: this turn spread back over
- * the last 3 to 20 dense rows, on every bend or only on those under 30 m. The 6
- * became 1 to 4, some of them other items, the 67 no fewer than 60, and on
- * winding roads of three other shapes about as many blinked as before.
+ * On `windingRoute(1_500, 60, 200)`, whose bends are about 17 m in radius, an
+ * item still loses its ground for 1 to 5 m of riding 67 times, 12 items between
+ * them, and 6 of those for one frame: three conifers, two shrubs and a post, 13
+ * to 16 m from the road and 156 to 160 m ahead, so past the 0.6 of the radius
+ * `scatter.ts` §`BEND_INNER_SHARE` holds an item within on the bend itself. 42
+ * of the 67 are for 3 m at a time, under the coarse rows further on: ten metres
+ * of road turns over a third of a right angle there. Tried: this turn spread
+ * back over the last 3 to 20 dense rows, on every bend or only on those under
+ * 30 m. The 6 became 1 to 4, some of them other items, the 67 no fewer than 60,
+ * and on winding roads of three other shapes about as many blinked as before.
+ *
+ * ⚠️ **Nor are denser rows further ahead one, on such bends alone** — #4863,
+ * measured and not built. Times an item was gone over no ground, on that road,
+ * on `windingRoute(1_500, 45, 160)` (about 14 m) and on `windingRoute(1_500)`
+ * (28 m), and the most triangles of ground and road a frame of the first had:
+ *
+ * | Coarse rows | 17 m | 14 m | 28 m | Triangles |
+ * | --- | --- | --- | --- | --- |
+ * | 10 m apart, as now | 67 | 174 | 1 | 7 330 |
+ * | 5 m on bends under 25 m | 44 | 196 | 1 | 7 546 |
+ * | 2 m on bends under 25 m | 104 | 322 | 1 | 8 194 |
+ * | 5 m everywhere | 52 | 115 | 0 | 8 626 |
+ * | 2 m everywhere | 0 | 179 | 23 | 12 514 |
+ *
+ * Wherever the spacing changes on a bend is one more row like this one.
  *
  * ⚠️ That row alone. Turning every coarse row to match the dense ones reaches
  * the bend's whole 36 m, and was tried: it moves the corridor's last rows too,

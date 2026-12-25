@@ -63,6 +63,11 @@
  *    `buildings.ts` §`FOUNDATION_METRES`. Ground that varies by more than
  *    {@link FOOTPRINT_MAX_GROUND_RANGE_METRES} under it — after #1547 has
  *    levelled built-up land — and it is dropped: `too-steep`.
+ *    ⚠️ Since #4870 a tower may stand on ground that falls by a tenth of its
+ *    mapped height ({@link groundRangeOf}). It has no plinth, which would be
+ *    a cliff: its ground floor is level with the ground before its door, its
+ *    walls run on down to its foot, with windows on every whole storey that
+ *    stands over the lowest ground, and the ground rises over them uphill.
  * 5. **Size**: under {@link FOOTPRINT_MIN_AREA} m², a shed the map drew, is
  *    `too-small`; over {@link FOOTPRINT_MAX_AREA} m² is `too-large`.
  * 6. **Simplified** to at most {@link FOOTPRINT_MAX_VERTICES} outer vertices
@@ -1114,6 +1119,37 @@ export const FOOTPRINT_MAX_AREA = 100_000;
 
 /** The most the drawn ground may vary under a footprint: **2.5 m**. */
 export const FOOTPRINT_MAX_GROUND_RANGE_METRES = 2.5;
+
+/**
+ * How far the ground may fall under a tower, as a share of its mapped height:
+ * **a tenth** — #4870, so a building of 25 m and less keeps the house's rule.
+ * A tower's foot is wide, so on a gentle slope it went over the 2.5 m a house
+ * may stand on, and a city's skyline had gaps where its tallest buildings are:
+ * 428 of them over 30 m high on the densest built-in route, 317 of which this
+ * lets stand.
+ */
+const TOWER_GROUND_RANGE_SHARE = 0.1;
+
+/** How often the ground along a tower's outline is read for its foot, metres. */
+const TOWER_GROUND_STEP_METRES = 4;
+
+/**
+ * About how many places it is read at, at the most: **128**. An outline is a
+ * tile's, and one kilometres long held the plan up for 88 ms in one step.
+ */
+const TOWER_GROUND_READS = 128;
+
+/**
+ * How far the ground may fall under `building`, metres — rule 4. By its height
+ * only where the map gives one. A place of worship's is its spire's, over a
+ * nave of a house's height, so it keeps the house's.
+ */
+function groundRangeOf(building: BuildingFeature, mapped: boolean): number {
+  if (isWorship(building.buildingType, building.landmark)) return FOOTPRINT_MAX_GROUND_RANGE_METRES;
+  const levels = mapped ? (levelsOf(building.levels) ?? 0) : 0;
+  const height = building.heightMetres ?? levels * STOREY_METRES;
+  return Math.max(FOOTPRINT_MAX_GROUND_RANGE_METRES, height * TOWER_GROUND_RANGE_SHARE);
+}
 
 /** The most triangles a plan is: `realistic-budget.ts` §`REALISTIC_TRIANGLES.structure`, **640**. */
 export const FOOTPRINT_MAX_TRIANGLES = REALISTIC_TRIANGLES.structure;
@@ -2859,6 +2895,12 @@ interface Windows {
    * bay and the windows are mirrored about it: a town hall's and a school's.
    */
   readonly oddFront?: boolean;
+  /**
+   * #4870: how many whole storeys of a tower on a slope stand over the ground
+   * under its ground floor, on its downhill side. Every wall but the door's
+   * has its windows down there too.
+   */
+  readonly below?: number;
 }
 
 /** How near a wall must stand to a rectangle's side to be under its eaves: **0.5 m** (#1660). */
@@ -3084,8 +3126,9 @@ function wallPiece(
     front && windows?.oddFront === true && counted > 0 && counted % 2 === 0 ? counted + 1 : counted;
   // #1790: the facade's storeys are the mapped levels' where the plan has them.
   const storey = windows?.storey ?? STOREY_METRES;
-  const f0 = (bottom - from) / storey;
-  const f1 = (top - from) / storey;
+  const below = front ? 0 : (windows?.below ?? 0);
+  const f0 = (bottom - from) / storey + below;
+  const f1 = (top - from) / storey + below;
   let face: Face = PLAIN;
   let facade: Four<Pair> = [
     [0, f0],
@@ -3119,7 +3162,7 @@ function wallPiece(
       bays === 0
         ? plainIn(style)
         : {
-            top: windows.top,
+            top: windows.top + below,
             skip: front && bays % 2 === 1 ? (bays - 1) / 2 : -1,
             style,
           };
@@ -5445,6 +5488,15 @@ export const PARTY_WALL_FLUSH_METRES = 0.01;
 const PARTY_CELL_METRES = 16;
 
 /**
+ * The most edges a cell of that grid holds: **1,024** — #4871. The fullest of
+ * a dense city's holds 76. A tile is untrusted input, and every edge of one
+ * that stacks its buildings on one place was tested against every other, in
+ * one step of the plan and with a wall kept for each pair. An edge past this
+ * finds no party wall there, and is drawn whole.
+ */
+const PARTY_CELL_EDGES = 1_024;
+
+/**
  * Every kept footprint's party walls, by its corridor index — #1635: an edge
  * of one and an edge of another within {@link PARTY_WALL_OFFSET_METRES} and
  * {@link PARTY_WALL_ANGLE_DEGREES} of one line, overlapping by at least
@@ -5483,7 +5535,9 @@ function* partyWallsOf(
     }
   };
   for (const [owner, each] of measured.entries()) {
-    if (each === undefined || each.part) continue;
+    // #4870: a tower on a slope shares none. The skyline may draw a tower and not the lower
+    // one beside it, and a wall left to that one was a hole in the tower.
+    if (each === undefined || each.part || each.steep) continue;
     yield undefined;
     const n = each.drawn.length / 2;
     for (let edge = 0; edge < n; edge += 1) {
@@ -5493,7 +5547,7 @@ function* partyWallsOf(
       cellsOf(each.drawn, edge, (cell) => {
         const list = cells.get(cell);
         if (list === undefined) cells.set(cell, [index]);
-        else list.push(index);
+        else if (list.length < PARTY_CELL_EDGES) list.push(index);
       });
     }
   }
@@ -5551,7 +5605,10 @@ function* partyWallsOf(
       }
     });
   }
-  for (const list of walls.values()) list.sort((p, q) => p.edge - q.edge || p.from - q.from);
+  for (const list of walls.values()) {
+    yield undefined;
+    list.sort((p, q) => p.edge - q.edge || p.from - q.from);
+  }
   return walls;
 }
 
@@ -5791,6 +5848,8 @@ export function* footprintPlansSteps(
     measured.map((each, own) => pieceOf(corridor.buildings[own] as BuildingFeature, each)),
   );
   for (const [own, how] of held) {
+    // #4871: one that is brought down is measured again.
+    yield undefined;
     const each = how && asHeld(measured[own] as Measured, how, (as) => measure(as, own));
     if (each === undefined) counts['in-the-air'] += 1;
     measured[own] = each;
@@ -6935,6 +6994,8 @@ interface Measured {
   readonly eaves: number;
   /** #2902: the seed its own choices are drawn from, which may not be the ground's. */
   readonly draws: number;
+  /** #4870: whether the ground under it falls further than a house may stand on. */
+  readonly steep: boolean;
 }
 
 /**
@@ -6945,10 +7006,11 @@ interface Measured {
 function pieceOf(building: BuildingFeature, each: Measured | undefined): Piece | undefined {
   const [outline, ...holes] = building.rings;
   if (each !== undefined) {
-    const { drawn, part, ground, base, eaves } = each;
+    const { drawn, part, ground, base, eaves, floor, steep } = each;
     // A part whose `min_height` is nought stands on the ground.
     const kind = part && base > ground ? 'raised' : 'foot';
-    return { outline: drawn, holes, kind, ground, base, top: eaves };
+    const level = part ? ground : floor - PLINTH_TOP_METRES;
+    return { outline: drawn, holes, kind, ground, level, steep, base, top: eaves };
   }
   const { heightMetres, minHeightMetres } = building;
   if (building.kind !== 'building_part' || outline === undefined || heightMetres === null) {
@@ -6996,15 +7058,20 @@ function asHeld(
  * channel is longer than a footprint the map draws across one.
  */
 function outlineOnOpenWater(ring: Ring, wet: (x: number, z: number) => boolean): boolean {
-  for (let at = 0, before = ring.length - 2; at + 1 < ring.length; before = at, at += 2) {
+  return alongOutline(ring, OPEN_WATER_STEP_METRES, wet);
+}
+
+/** Whether `at` holds anywhere along `ring`'s outline, asked at least every `metres` until it does. */
+function alongOutline(ring: Ring, metres: number, at: (x: number, z: number) => boolean): boolean {
+  for (let to = 0, before = ring.length - 2; to + 1 < ring.length; before = to, to += 2) {
     const ax = ring[before] as number;
     const az = ring[before + 1] as number;
-    const dx = (ring[at] as number) - ax;
-    const dz = (ring[at + 1] as number) - az;
-    const steps = Math.ceil(Math.hypot(dx, dz) / OPEN_WATER_STEP_METRES);
+    const dx = (ring[to] as number) - ax;
+    const dz = (ring[to + 1] as number) - az;
+    const steps = Math.ceil(Math.hypot(dx, dz) / metres);
     // From the edge's start, its end being the next edge's start.
     for (let step = 0; step < steps; step += 1) {
-      if (wet(ax + (dx * step) / steps, az + (dz * step) / steps)) return true;
+      if (at(ax + (dx * step) / steps, az + (dz * step) / steps)) return true;
     }
   }
   return false;
@@ -7110,21 +7177,49 @@ function measureFootprint(
   const twice = ridesARoadTwice(profile);
   let lowest = Number.POSITIVE_INFINITY;
   let highest = Number.NEGATIVE_INFINITY;
-  const groundAt = (x: number, z: number): void => {
+  // The most the two passes' ground differs by at one place, metres.
+  let passes = 0;
+  /** The ground at a place, and the higher of two passes'. */
+  const groundAt = (x: number, z: number): number => {
     nearestOnRoadSegments(road, nearSegments, x, z, beside);
     const own = terrainHeightAt(profile, origin, seed, beside.along, beside.lateral, land);
     lowest = Math.min(lowest, own);
     highest = Math.max(highest, own);
-    if (!twice || !groundOfAnotherPass(road, nearSegments, x, z, beside, otherPass)) return;
+    if (!twice || !groundOfAnotherPass(road, nearSegments, x, z, beside, otherPass)) return own;
     const theirs = terrainHeightAt(profile, origin, seed, otherPass.along, otherPass.lateral, land);
     lowest = Math.min(lowest, theirs);
     highest = Math.max(highest, theirs);
+    passes = Math.max(passes, Math.abs(own - theirs));
+    return Math.max(own, theirs);
   };
   groundAt(centroid.x, centroid.z);
   for (let i = 0; i + 1 < drawn.length; i += 2) {
     groundAt(drawn[i] as number, drawn[i + 1] as number);
   }
-  if (highest - lowest > FOOTPRINT_MAX_GROUND_RANGE_METRES) return 'too-steep';
+  if (highest - lowest > groundRangeOf(building, mapped)) return 'too-steep';
+  const steep = highest - lowest > FOOTPRINT_MAX_GROUND_RANGE_METRES;
+  // #4870: a tower on a slope has its ground floor at the ground before its door, and its
+  // foot under the lowest ground anywhere along its outline, which may be between its corners.
+  let level = highest;
+  if (steep) {
+    let round = 0;
+    for (let i = 0, j = drawn.length - 2; i + 1 < drawn.length; j = i, i += 2) {
+      round += Math.hypot(
+        (drawn[i] as number) - (drawn[j] as number),
+        (drawn[i + 1] as number) - (drawn[j + 1] as number),
+      );
+    }
+    alongOutline(drawn, Math.max(TOWER_GROUND_STEP_METRES, round / TOWER_GROUND_READS), (x, z) => {
+      groundAt(x, z);
+      return false;
+    });
+    // #3140: and no more of it than a house's may be between two passes of the road, each of
+    // which draws the ground under it at its own height.
+    if (passes > FOOTPRINT_MAX_GROUND_RANGE_METRES) return 'too-steep';
+    const front = doorEdgeOf(drawn, road, nearSegments);
+    const at = front === undefined ? undefined : edgeFrameOf(drawn, front.edge);
+    level = groundAt(at?.mx ?? centroid.x, at?.mz ?? centroid.z);
+  }
   // #2728: rule 2 again, over the water the scene DRAWS — a mapped lake's shores are
   // smoothed and its surface reaches past them, so mapped land can be under drawn
   // water, and a house there stood in it on the lake bed.
@@ -7219,7 +7314,7 @@ function measureFootprint(
   const wallHeight = span !== null && span > 0 ? span : storeys * STOREY_METRES;
   const storey = levels === null ? STOREY_METRES : storeyMetresOf(wallHeight, levels);
   const base = part ? lowest + minHeight : lowest - FOUNDATION_METRES;
-  const floor = part ? base : highest + PLINTH_TOP_METRES;
+  const floor = part ? base : level + PLINTH_TOP_METRES;
   return {
     building,
     centroid,
@@ -7248,6 +7343,7 @@ function measureFootprint(
     floor,
     eaves: floor + wallHeight,
     draws,
+    steep,
   };
 }
 
@@ -7954,7 +8050,7 @@ function planFootprint(
   }
   const { building, centroid, drawn, road, segments, urbanClass, lowest, area, part, use } =
     measured;
-  const { base, ground, floor, family, inferred } = measured;
+  const { base, ground, floor, family, inferred, steep } = measured;
   // #1791: a mapped garage or shed stands on a home's land and is no home — no window, no
   // house feature; a civic block is no house and no shop.
   const outbuilding = family === 'garage' || family === 'shed';
@@ -8537,6 +8633,7 @@ function planFootprint(
     ...(outbuilding || pole ? { blind: true } : {}),
     // #1795: a town hall's and a school's front an odd number of bays, its door the middle one.
     ...(civicLandmark !== undefined ? { oddFront: true } : {}),
+    ...(!part && steep ? { below: Math.floor((floor - lowest) / storey) } : {}),
   };
   // The slope the gutters' downpipe and the dormers are on: the one facing the front.
   // Since #1785 each rectangle's, for a saltbox's front.
@@ -8648,7 +8745,8 @@ function planFootprint(
     const walled: Windows = corniced
       ? { ...windows, flags: windows.flags + STYLE_CORNICE }
       : windows;
-    if (!part) {
+    // #4870: but a tower's on a slope, whose own walls run down into the ground.
+    if (!part && !steep) {
       ringWalls(
         writing.plinth,
         rings,
@@ -8656,7 +8754,10 @@ function planFootprint(
         clapboard ? { metres: [cladOf(brickFoundation ? CLAD_BRICK : CLAD_BLOCK), 0, 0, -1] } : {},
       );
     }
-    ringWalls(writing.wall, rings, [floor, eaves, floor], { windows: walled, ...shared });
+    ringWalls(writing.wall, rings, [!part && steep ? base : floor, eaves, floor], {
+      windows: walled,
+      ...shared,
+    });
     if (roof === 'flat') {
       flatRoof(writing.roof, rings, eaves);
       ringWalls(writing.parapet, rings, [eaves, eaves + PARAPET_METRES, floor], {
@@ -8974,9 +9075,11 @@ function planFootprint(
   // roof would close over the courtyard its extrusion keeps open, at the near level's reach.
   // Never where a house model fits (the owner's ruling on #3273: the brick shop stays), nor a
   // mapped type that is not a shop's or a house's, nor a landmark.
+  // Nor a tower on a slope (#4870), whose storeys below its ground floor the wrap would leave blank.
   const kitKind =
     choice.facadeKit === true &&
     model === undefined &&
+    !steep &&
     front !== undefined &&
     roof === 'flat' &&
     !holed &&
