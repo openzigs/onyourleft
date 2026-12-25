@@ -9,7 +9,16 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { presetRouteId } from '@onyourleft/store';
+
 import { rideFrame } from '../../browser/realistic/frame';
+import { compositionFor } from '../../src/game/composed/compositions';
+import { parseComposition } from '../../src/game/composed/composition-file';
+import {
+  fixtureCompositionFile,
+  fixtureLamps,
+  fixtureRow,
+} from '../../src/game/composed/fixture-testing';
 import type { FootprintPlan } from '../../src/game/footprint-buildings';
 import { neighbourhoodFixture } from '../../src/game/footprint-fixtures-testing';
 import {
@@ -43,7 +52,7 @@ import {
 import { indexText, licenceText, lightAsked } from './main';
 import { loadShapes, withoutPictures } from './models';
 import { lightBlocks, lightFade, lightSquares, meanOver } from './pack';
-import { lightScene, near, type LightScene } from './scene';
+import { COMPOSITIONS, lightScene, near, type LightScene } from './scene';
 
 describe('what the command is asked', () => {
   it('takes any route by its file’s name, and no other argument is a route', () => {
@@ -139,6 +148,9 @@ describe('a model with its pictures taken out', () => {
 
 describe('a made-up route’s light, from its scene to a ride’s files', () => {
   const place = neighbourhoodFixture(undefined, { heading: 0, length: 2_200 });
+  const ride = finished(
+    rideScenerySteps(place.corridor, place.profile, { facadeKit: true, streetNames: true }),
+  );
   let scene: LightScene;
 
   beforeAll(async () => {
@@ -288,11 +300,61 @@ describe('a made-up route’s light, from its scene to a ride’s files', () => 
     expect(seen).toEqual({ both: seen.either, either: seen.either, houses: true });
   });
 
+  it('gathers a composed route’s own planting and none the app would have made up — #4645', async () => {
+    const file = {
+      ...fixtureCompositionFile({
+        lengthMetres: 2_200,
+        covers: [[0, 2_200]],
+        plants: [fixtureRow({ to: 2_200, every: 9, tall: [8, 9] })],
+        furniture: [
+          fixtureLamps({ to: 2_200 }),
+          fixtureLamps({ name: 'benches', kind: 'bench', to: 2_200, near: 3 }),
+        ],
+      }),
+      route: 'made-up',
+    };
+    const composed = await lightScene('made-up', place.profile, place.corridor, 'an-archive', 120, {
+      './data/made-up.json': () => Promise.resolve(file),
+    });
+    const { scatter, setOut } = rideFrame({
+      profile: place.profile,
+      origin: place.origin,
+      distance: 60,
+      elapsed: 0,
+      rung: REALISTIC_LADDER[0] as QualitySettings,
+      composition: parseComposition(file),
+      town: {
+        corridor: place.corridor,
+        land: ride.land,
+        buildings: ride.buildings,
+        lots: ride.town,
+      },
+    });
+    const at = ({ x, z }: { x: number; z: number }): string => `${x.toFixed(2)} ${z.toFixed(2)}`;
+    const planted = new Set(composed.crowns.map(at));
+    const rider = scene.land.road[10] as { x: number; z: number };
+    const beside = scatter.filter(
+      (item) => item.carried !== undefined && Math.hypot(item.x - rider.x, item.z - rider.z) < 60,
+    );
+    // What the ride draws ahead of it is in the scene, and nothing of the uncomposed scene is.
+    expect(beside.length).toBeGreaterThan(8);
+    expect(beside.filter((item) => !planted.has(at(item)))).toEqual([]);
+    expect(scene.crowns.filter((crown) => planted.has(at(crown)))).toEqual([]);
+    // The lamps and the benches it sets out are in neither world's shade.
+    expect(setOut?.length).toBeGreaterThan(3);
+    expect(composed.boxes).toEqual(scene.boxes);
+  });
+
+  it('finds the shipped compositions without importing one, which the command cannot — #4645', async () => {
+    const files = Object.keys(COMPOSITIONS);
+    expect(files).toContain('./data/central-park.json');
+    const shipped = await compositionFor(presetRouteId('central-park'));
+    expect(shipped).toBeDefined();
+    expect(await compositionFor(presetRouteId('central-park'), COMPOSITIONS)).toEqual(shipped);
+  });
+
   it('marks a square’s buildings as a ride that plans its own does — #4845', () => {
     expect(scene.buildings.plans.length).toBe(scene.prisms.length);
-    const ride = finished(
-      rideScenerySteps(place.corridor, place.profile, { facadeKit: true, streetNames: true }),
-    );
     // Another plan of them. ⚠️ Not `not.toBe`, which compares the two whole.
     expect(ride.buildings === scene.buildings).toBe(false);
     let shaded = 0;

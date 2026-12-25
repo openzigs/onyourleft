@@ -4346,6 +4346,8 @@ there is.
   satellite imagery.
 - **Only the eight nearest shrubs and twelve nearest rocks are drawn**, and a rung has one budget for
   all scenery, nearest first. A shrub row `seen` past about 55 m spends that budget on nothing.
+- **Of two pieces of furniture nearer than 2.5 m, the one whose row the file names first stands**, and the
+  other is left out. So the lamps are named before the benches.
 - Wide trees (oak, maple) need 5 m or more to a footway; plane and hornbeam fit beside one.
 
 The steps, with what each took for Central Park (9.8 km, 104 rows of plants and 4 of furniture) when an agent did
@@ -4363,4 +4365,6 @@ it on 2026-12-24, on a desktop (steps 1, 4 and 5 off the files' own times, the r
 | 8. The tests: `composition-file.test.ts` holds the file | command | 1 min |
 
 The stored light of ADR 0118, where a route has one, is worked out again after its planting changes,
-and last.
+and last. `light:bake` finds the route's composition by its name, as a ride does. A ride tells whether
+its light is still its own by the plants 40 m round it, so the planting is carried 50 m behind the rider
+(`composed-scenery.ts` §`COMPOSED_BEHIND_METRES`): carried less, the light turns off and on.

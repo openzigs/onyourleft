@@ -83,8 +83,14 @@ export const COMPOSED_CHUNK_METRES = 100;
 /** How far the rider goes before what is in reach is gathered again, metres: **4**. */
 export const COMPOSED_STEP_METRES = 4;
 
-/** How far behind the rider the planting is carried, metres: **30**, past the camera and its widest crown. */
-export const COMPOSED_BEHIND_METRES = 30;
+/**
+ * How far behind the rider the planting is carried, metres: **50**. Past the
+ * camera and its widest crown, and past what a route's stored light is told by
+ * (`stored-light.ts` §`LIGHT_AGREE_METRES`, 40 m round a camera that is itself
+ * behind the rider, asked up to a step late): plants dropped nearer than that
+ * read as gone, and at 30 m the light turned off and on five times a lap.
+ */
+export const COMPOSED_BEHIND_METRES = 50;
 
 /** The furthest a plant is moved out from the road to clear a footway, metres: **8**, and the step it goes by. */
 export const COMPOSED_SHIFT_METRES = 8;

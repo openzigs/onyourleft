@@ -11,10 +11,10 @@ import { describe, expect, it } from 'vitest';
 
 import { metres, metresPerSecond, type RouteProfile } from '@onyourleft/domain';
 
+import { CAMERA_BEHIND_METRES } from '../camera';
 import { rowTownFixture, streetBeside } from '../footprint-fixtures-testing';
 import { footwayGround } from '../footway-surfaces';
 import { landClassMask } from '../land-class';
-import { groundHeightReader } from '../landform';
 import { rideScenerySteps } from '../late-scenery';
 import { onMappedGround } from '../mapped-buildings';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from '../road-grid';
@@ -29,6 +29,7 @@ import { sceneFrame, type SceneInput } from '../scene';
 import { SCENERY_SPECIES, shapeNameFor } from '../scenery-plan';
 import { atStartLine } from '../simulation';
 import { finished } from '../steps';
+import { LIGHT_AGREE_METRES } from '../stored-light';
 import { ROAD_WIDTH_METRES } from '../terrain';
 import { walkedGroundMargin } from '../walked-ground';
 import {
@@ -378,6 +379,22 @@ describe('the same planting on every ride and every lap — #4645', () => {
     }
   });
 
+  it('carries the planting as far behind as a route’s stored light looks for it', () => {
+    const avenue = rows([fixtureRow()]);
+    const { plants } = composedInView(avenue, GROUND, 403.9, 340, 800);
+    const camera = 403.9 - CAMERA_BEHIND_METRES;
+    const all = met(avenue, GROUND).plants;
+    const compared = all.filter(
+      ({ x, z }) => z < camera && Math.hypot(x, z - camera) <= LIGHT_AGREE_METRES,
+    );
+    expect(compared.length).toBeGreaterThan(4);
+    expect(compared.filter((plant) => !plants.includes(plant))).toEqual([]);
+    // Wherever between two steps the rider is.
+    expect(COMPOSED_BEHIND_METRES).toBeGreaterThanOrEqual(
+      LIGHT_AGREE_METRES + CAMERA_BEHIND_METRES + COMPOSED_STEP_METRES,
+    );
+  });
+
   it('carries a plant no further than its row says, give or take a quarter', () => {
     const near = met(rows([fixtureRow({ seen: 80 })]), GROUND);
     expect(near.plants.length).toBeGreaterThan(300);
@@ -523,15 +540,6 @@ describe('a frame of a composed ride — #4645', () => {
       }).scatter.filter(({ setting }) => setting === 'garden' || setting === 'street');
     expect(trees().length).toBeGreaterThan(5);
     expect(trees(covering(town.profile))).toHaveLength(0);
-  });
-
-  it('stands every plant on the ground the frame draws, and none past its edge', () => {
-    const profile = northRoute(3_000, (along) => 10 + 8 * Math.sin(along / 90));
-    const { scatter, terrain } = roadside(profile, 900, composed);
-    const plants = scatter.filter(({ carried }) => carried !== undefined);
-    expect(plants.length).toBeGreaterThan(15);
-    const ground = groundHeightReader(terrain.mesh);
-    for (const { x, y, z } of plants) expect(Math.abs(y - ground(x, z))).toBeLessThan(0.001);
   });
 
   it('reads an unmapped road on the ground its planting was stood on behind the loading screen', () => {

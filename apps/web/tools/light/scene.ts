@@ -7,21 +7,26 @@
  * wall is what `browser/realistic/frame.ts` §`rideFrame` hands the renderer at
  * the top rung, and each one's size is what the renderer's own belts say it
  * casts (`three-renderer.ts` §`castShade`, §`structureCasters`). So a change
- * to the planting is lit by running the command again, and to no line here.
+ * to the planting is lit by running the command again, and to no line here. A
+ * route with a composition (#4645) is ridden with it, found as a ride finds it.
+ * Its lamp posts and benches are in no scene, as no street's are: the app draws
+ * no shade for one, and the light must not have what the ride's own has not.
  *
  * What a ride draws at one place is what is in view and inside the rung's
  * budget. So the route is ridden, a frame every {@link SCENE_STEP_METRES}, and
  * the scene is everything any of those frames drew {@link near} the rider.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { RouteProfile } from '@onyourleft/domain';
+import { presetRouteId } from '@onyourleft/store';
 
 import { rideFrame } from '../../browser/realistic/frame';
 import { plannedTown } from '../../browser/realistic/town';
+import { compositionFor, type CompositionLoaders } from '../../src/game/composed/compositions';
 import { mappedTown } from '../../src/game/footprint-buildings';
 import { blobCasters, type BlobCaster } from '../../src/game/ground-blob';
 import { standingMark } from '../../src/game/light-witness';
@@ -207,6 +212,7 @@ export class Land {
 }
 
 const DATA = fileURLToPath(new URL('../../src/game/presets/data/', import.meta.url));
+const COMPOSED = fileURLToPath(new URL('../../src/game/composed/data/', import.meta.url));
 const PUBLIC = fileURLToPath(new URL('../../public/', import.meta.url));
 
 /** A built-in route's profile, from its own committed file, as the chooser rides it. */
@@ -219,6 +225,20 @@ export function routeOf(route: string): RouteProfile {
   if (whole === undefined) throw new Error(`light: ${route} has no line to ride`);
   return whole.route.profile;
 }
+
+/**
+ * The shipped compositions, read off the disk. ⚠️ Not `compositions.ts`' own
+ * loaders, which import a file when it is asked for: `run.mjs`' module runner
+ * is closed by then, and refuses.
+ */
+export const COMPOSITIONS: CompositionLoaders = Object.fromEntries(
+  readdirSync(COMPOSED)
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => [
+      `./data/${name}`,
+      () => Promise.resolve(JSON.parse(readFileSync(join(COMPOSED, name), 'utf8')) as unknown),
+    ]),
+);
 
 /** The route's map data, read from `archive` as a ride reads it. */
 export async function corridorOf(
@@ -300,6 +320,7 @@ const boxOf = (caster: BlobCaster): SceneBox => ({
 /**
  * Everything a ride of `route` draws that throws shade, gathered by riding it
  * in `corridor`. `until` stops the ride there, for a trial of the first metres.
+ * `compositions` are the shipped ones, unless a test has its own.
  */
 export async function lightScene(
   route: string,
@@ -307,7 +328,9 @@ export async function lightScene(
   corridor: WorldCorridor,
   archiveIdentity: string,
   until: number = profile.totalDistance,
+  compositions: CompositionLoaders = COMPOSITIONS,
 ): Promise<LightScene> {
+  const composition = await compositionFor(presetRouteId(route), compositions);
   await loadShapes(PUBLIC);
   const drawing = realisticDrawingOfLoadedWorld();
   if (drawing === undefined) throw new Error('light: no realistic world is loaded');
@@ -339,6 +362,7 @@ export async function lightScene(
         pacerOff: true,
         parkedCarsOff: true,
         town,
+        ...(composition === undefined ? {} : { composition }),
       });
       sun ??= frame.world.sun;
       drawing.updateScenery(frame.scatter, frame.camera);
