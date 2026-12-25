@@ -225,7 +225,7 @@ interface Built {
   /** #4385: each house's garden shrub spots, by its plan's index. @see shrubSpotsOf */
   readonly shrubSpots: Map<number, readonly Spot[]>;
   /**
-   * The last span's first and last chunk and whether it was a whole lap,
+   * The last span's first and last chunk and whether it reached all of them,
    * which say which chunks it reached, and the array a frame was handed for
    * them: a frame over the same chunks is handed it again, allocating nothing.
    */
@@ -287,12 +287,12 @@ export function townTreesAt(
   }
   const first = chunkOf(profile, fromMetres);
   const last = chunkOf(profile, toMetres);
-  const whole = profile.loop && toMetres - fromMetres >= profile.totalDistance;
+  const whole = reachesAll(profile, fromMetres, toMetres);
   if (first === entry.lastFirst && last === entry.lastLast && whole === entry.lastWhole) {
     return entry.last;
   }
   const found: ScatterItem[] = [];
-  for (const chunk of chunksOver(profile, fromMetres, toMetres)) {
+  for (const chunk of chunksOver(chunkCount(profile), first, last, whole)) {
     let trees = entry.chunks.get(chunk);
     if (trees === undefined) {
       trees = chunkTrees(profile, entry, chunk);
@@ -307,30 +307,44 @@ export function townTreesAt(
   return found;
 }
 
-/** The chunk of the first lap `metres` of the odometer is in. */
-function chunkOf(profile: RouteProfile, metres: number): number {
-  const count = Math.max(1, Math.ceil(profile.totalDistance / TOWN_TREE_CHUNK_METRES));
-  return Math.min(count - 1, Math.floor(distanceOnRoute(profile, metres) / TOWN_TREE_CHUNK_METRES));
+/** How many chunks a lap has. The last is short wherever the route is not a multiple of a chunk long. */
+function chunkCount(profile: RouteProfile): number {
+  return Math.max(1, Math.ceil(profile.totalDistance / TOWN_TREE_CHUNK_METRES));
 }
 
-/** The chunks of the first lap the span reaches, each once, in order. */
-function chunksOver(profile: RouteProfile, fromMetres: number, toMetres: number): number[] {
-  const total = profile.totalDistance;
-  const count = Math.max(1, Math.ceil(total / TOWN_TREE_CHUNK_METRES));
-  const chunks: number[] = [];
-  const add = (chunk: number): void => {
-    if (!chunks.includes(chunk)) chunks.push(chunk);
-  };
-  if (!profile.loop || toMetres - fromMetres < total) {
-    // Walk the span a chunk at a time: a loop's wraps back to its first chunk.
-    for (let metres = fromMetres; metres < toMetres; metres += TOWN_TREE_CHUNK_METRES) {
-      add(chunkOf(profile, metres));
-    }
-    add(chunkOf(profile, toMetres));
-  } else {
-    for (let chunk = 0; chunk < count; chunk += 1) add(chunk);
-  }
-  return chunks;
+/** The chunk of the first lap `metres` of the odometer is in. */
+function chunkOf(profile: RouteProfile, metres: number): number {
+  return Math.min(
+    chunkCount(profile) - 1,
+    Math.floor(distanceOnRoute(profile, metres) / TOWN_TREE_CHUNK_METRES),
+  );
+}
+
+/**
+ * Whether the span reaches every chunk of a loop: a whole lap of it, or so
+ * nearly one that it ends back in the chunk it began in, behind its start.
+ */
+function reachesAll(profile: RouteProfile, fromMetres: number, toMetres: number): boolean {
+  if (!profile.loop) return false;
+  if (toMetres - fromMetres >= profile.totalDistance) return true;
+  return (
+    chunkOf(profile, fromMetres) === chunkOf(profile, toMetres) &&
+    distanceOnRoute(profile, toMetres) < distanceOnRoute(profile, fromMetres)
+  );
+}
+
+/**
+ * The chunks of the first lap from `first` on to `last`, round a loop's start
+ * line where `last` is before it, or all `count` of them: each once, in order.
+ *
+ * ⚠️ Walked by number, not by metres along the road (#4859): a loop's last
+ * chunk is short, and a stride of a whole chunk stepped over it, so its trees
+ * came and went as the rider moved.
+ */
+function chunksOver(count: number, first: number, last: number, whole: boolean): number[] {
+  if (whole) return Array.from({ length: count }, (_, chunk) => chunk);
+  const reached = ((last - first + count) % count) + 1;
+  return Array.from({ length: reached }, (_, step) => (first + step) % count);
 }
 
 /** One chunk's trees: its verges', then its gardens'. */
