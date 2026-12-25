@@ -27,6 +27,7 @@ import {
   ANKLE_SWING_RADIANS,
   BREATH_PITCH_RADIANS,
   BREATH_SECONDS,
+  COASTING_HEEL_DROP_RADIANS,
   cadenceTurns,
   CRANK_PARKING_LEAN_RADIANS as PARKED_AT,
   emptyRiderMotion,
@@ -1370,8 +1371,10 @@ describe('a rider who moves like a rider — #625', () => {
       const still = riderMotion(crank, 0, quarter, emptyRiderMotion());
       expect(Math.abs(still.pelvisRoll)).toBe(0);
       expect(Math.abs(still.trunkRoll)).toBe(0);
-      expect(Math.abs(still.ankle[0])).toBe(0);
-      expect(Math.abs(still.ankle[1])).toBe(0);
+      // #4644: the heels a little down at every crank angle alike: a pose, no motion.
+      expect(still.ankle[0]).toBeCloseTo(COASTING_HEEL_DROP_RADIANS, 12);
+      expect(still.ankle[1]).toBeCloseTo(COASTING_HEEL_DROP_RADIANS, 12);
+      expect(still.ankle[0]).toBeGreaterThan(0.05);
       // A coasting rider breathes: a quarter of a breath is the peak.
       expect(still.trunkPitch).toBeCloseTo(BREATH_PITCH_RADIANS, 12);
     }

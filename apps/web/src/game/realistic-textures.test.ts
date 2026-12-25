@@ -50,9 +50,11 @@ import {
   RIDER_BICYCLE_PARTS,
   RIDER_CRANK_PARTS,
   RIDER_HALF_WIDTH_METRES,
+  BREATH_SECONDS,
   type RiderKit,
   type RiderPart,
 } from './bicycle';
+import { SILHOUETTE_SOFTEN_PER_METRE } from './rider-silhouette';
 import { blindCanvas, blindWebGl2, programCountingCanvas } from './blind-webgl-testing';
 import { WOOD_SWAY_SHARE } from './foliage-light';
 import { LOAD_MARK_PREFIX } from './load-marks';
@@ -98,8 +100,10 @@ import { SNOW_GRAIN_BLUR_LEVELS } from './realistic-look';
 import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
 import { retainedFrame } from './frame-testing';
+import { declaredTwice } from './glsl-testing';
 import { scatterSeed } from './scatter';
 import { SHADE_PIECES } from './shade-window';
+import { DUSK_SUN_ELEVATION_DEGREES } from './weather-look';
 import { siteAt, siteSpacing, STRUCTURE_FOOTPRINTS, type Site } from './settlements';
 import { streetsAt } from './streets';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
@@ -819,6 +823,142 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
     riders.dispose();
   });
 
+  it('teaches every part of a rider, in either body, the light of where they are — #4644', async () => {
+    const { takesRiderShade } = (await models()).renderer;
+    const { riders, female } = await belt();
+    riders.addBody('female', female);
+    const untaught: string[] = [];
+    let parts = 0;
+    const walk = (node: { children: readonly unknown[]; name: string; material?: unknown }) => {
+      if (node.material !== undefined) {
+        parts += 1;
+        if (!takesRiderShade(node.material as Parameters<typeof takesRiderShade>[0])) {
+          untaught.push(node.name);
+        }
+      }
+      for (const child of node.children) walk(child as never);
+    };
+    walk(riders.group);
+    // The frame, the rubber, the metal, the cranks, two helmets, and every body.
+    expect(parts).toBeGreaterThanOrEqual(8);
+    expect(untaught).toEqual([]);
+
+    // And the body's own program calls each of what cloth and skin do.
+    const body = riders.bodiesOf('female')[0]?.material as unknown as {
+      onBeforeCompile(shader: unknown, renderer: unknown): void;
+    };
+    const chunks = (names: readonly string[]): string =>
+      names.map((name) => `#include <${name}>`).join('\n');
+    const shader = {
+      vertexShader: chunks([
+        'common',
+        'fog_pars_vertex',
+        'beginnormal_vertex',
+        'begin_vertex',
+        'project_vertex',
+        'fog_vertex',
+      ]),
+      fragmentShader: chunks([
+        'common',
+        'fog_pars_fragment',
+        'clipping_planes_fragment',
+        'map_fragment',
+        'roughnessmap_fragment',
+        'lights_physical_fragment',
+        'lights_fragment_maps',
+        'lights_fragment_end',
+        'fog_fragment',
+      ]),
+      uniforms: {} as Record<string, unknown>,
+    };
+    body.onBeforeCompile(shader, undefined);
+    expect(shader.vertexShader).toContain('attribute float oylFold;');
+    expect(shader.vertexShader).toMatch(
+      /objectNormal = .*vec3\( 0\.0, 1\.0, 0\.0 \) \* oylFold \*/,
+    );
+    // The folds that program reads are on both bodies' own vertices.
+    for (const shape of ['male', 'female'] as const) {
+      const { attributes } = (
+        riders.bodiesOf(shape)[0] as unknown as {
+          geometry: { attributes: Record<string, { array: ArrayLike<number>; count: number }> };
+        }
+      ).geometry;
+      const folds = attributes['oylFold'];
+      expect(folds?.count, shape).toBe(attributes['position']?.count);
+      const deep = Array.from(folds?.array ?? []).filter((fold) => Math.abs(fold) > 0.1).length;
+      // Some of a body's vertices, and nowhere near them all.
+      expect(deep / (folds?.count ?? 0), shape).toBeGreaterThan(0.03);
+      expect(deep / (folds?.count ?? 0), shape).toBeLessThan(0.5);
+    }
+    const { fragmentShader } = shader;
+    expect(fragmentShader).toContain('roughnessFactor = oylClothRoughness( roughnessFactor,');
+    expect(fragmentShader).toContain('diffuseColor.rgb += oylClothNap(');
+    // The skin's bleed before the shade, so that the shade is on it too.
+    const bleed = fragmentShader.indexOf('oylSkinShare * oylSkinBleed(');
+    expect(bleed).toBeGreaterThan(0);
+    expect(bleed).toBeLessThan(fragmentShader.indexOf('directDiffuse *= vOylRiderLight.w'));
+    for (const uniform of ['oylShadeSun', 'oylShadeAbove', 'oylBounceSun', 'oylBounceSky']) {
+      expect(shader.uniforms[uniform], uniform).toBeDefined();
+    }
+    riders.dispose();
+  });
+
+  it('turns no hip, knee or shoulder with a jump, round a whole stroke and as the stroke starts and stops, in either body — #4644', async () => {
+    const { riders, female } = await belt();
+    riders.addBody('female', female);
+    const joints = ['upperleg01L', 'lowerleg01L', 'upperarm01L', 'lowerarm01L', 'spine05'];
+    for (const body of ['male', 'female'] as const) {
+      const posed = (crankAngle: number, pedalling: number, rideSeconds: number): number[][] => {
+        const at = marker('rider', 0, body) as object;
+        riders.place([{ ...at, crankAngle, pedalling, rideSeconds } as never]);
+        const bones = riders.bodiesOf(body)[0]?.skeleton.bones ?? [];
+        return joints.map((name) => {
+          const bone = bones.find((each) => each.name === name);
+          if (bone === undefined) throw new Error(`no bone ${name}`);
+          return [...bone.matrixWorld.elements];
+        });
+      };
+      const turned = (a: readonly number[], b: readonly number[]): number =>
+        Math.max(
+          ...[0, 4, 8].map((column) => {
+            const u = a.slice(column, column + 3);
+            const v = b.slice(column, column + 3);
+            const dot = u.reduce((sum, each, i) => sum + each * (v[i] ?? 0), 0);
+            const cosine = dot / (Math.hypot(...u) * Math.hypot(...v));
+            return (Math.acos(Math.min(1, cosine)) * 180) / Math.PI;
+          }),
+        );
+      const most = (frames: readonly number[][][]): number =>
+        Math.max(
+          ...frames
+            .slice(1)
+            .flatMap((frame, at) =>
+              frame.map((bone, index) => turned(frames[at]?.[index] ?? [], bone)),
+            ),
+        );
+      const DEGREE = Math.PI / 180;
+      // Three degrees of crank a frame, a slow turn, so that a jump is one
+      // joint's own and not the legs' speed.
+      const round = Array.from({ length: 121 }, (_, at) =>
+        posed(at * 3 * DEGREE, 1, 100 + at / 30),
+      );
+      // Cranks held at the bottom of a downstroke while the cadence comes and goes.
+      const held = Array.from({ length: 60 }, (_, at) =>
+        posed(90 * DEGREE, at >= 10 && at < 40 ? 1 : 0, 200 + at / 60),
+      );
+      const [turning, changing] = [most(round), most(held)];
+      console.log(
+        `#4644 ${body}: most a joint turns, ${turning.toFixed(2)}° in 3° of crank, ` +
+          `${changing.toFixed(2)}° a frame as the stroke starts and stops`,
+      );
+      expect(turning).toBeLessThan(2);
+      expect(turning).toBeGreaterThan(1);
+      expect(changing).toBeLessThan(1);
+      expect(changing).toBeGreaterThan(0.05);
+    }
+    riders.dispose();
+  });
+
   it('costs a field of one body the draw calls it cost before, and a mixed field one more', async () => {
     const { riders, female } = await belt();
     const field = (bodies: readonly (string | undefined)[]): number => {
@@ -1466,6 +1606,26 @@ describe('the dressed rider — #623', () => {
       }
     }
     console.log(`#3214: the helmet mesh is ${JSON.stringify(roles)} vertices`);
+    // #4644: the shell's facets are drawn as one curve: where the file has two
+    // or more normals at one point of it, most now have the one.
+    const place = helmet.geometry.getAttribute('position');
+    const facing = helmet.geometry.getAttribute('normal');
+    const points = new Map<string, Set<string>>();
+    const at3 = (from: typeof place, index: number, digits: number): string =>
+      [from.getX(index), from.getY(index), from.getZ(index)]
+        .map((each) => each.toFixed(digits))
+        .join();
+    let shared = 0;
+    for (let index = 0; index < place.count; index += 1) {
+      const key = at3(place, index, 4);
+      const normals = points.get(key) ?? new Set<string>();
+      if (normals.size > 0) shared += 1;
+      normals.add(at3(facing, index, 2));
+      points.set(key, normals);
+    }
+    const creased = [...points.values()].filter((each) => each.size > 2).length;
+    expect(shared).toBeGreaterThan(100);
+    expect(creased / points.size).toBeLessThan(0.2);
     expect(roles.bare).toBeGreaterThan(20);
     expect(roles.shell).toBeGreaterThan(100);
     // And its material reads the mark, which a helmet that lost it would not.
@@ -1486,6 +1646,7 @@ describe('the dressed rider — #623', () => {
         'void main() {',
         '#include <begin_vertex>',
         '#include <color_vertex>',
+        '#include <project_vertex>',
         '#include <fog_vertex>',
         '}',
       ].join('\n'),
@@ -1494,6 +1655,7 @@ describe('the dressed rider — #623', () => {
         '#include <fog_pars_fragment>',
         'void main() {',
         '#include <clipping_planes_fragment>',
+        '#include <lights_fragment_end>',
         '#include <opaque_fragment>',
         '#include <fog_fragment>',
         '}',
@@ -1722,8 +1884,9 @@ describe('the realistic rider moves like a rider — #625', () => {
     // The bicycle faces +Z, so across it is world X.
     const rocked =
       shoulders(posed(riders, HALF_PI, 1, 0)) - shoulders(posed(riders, 3 * HALF_PI, 1, 0));
+    // #4644: a second later, by when the stroke's motion has eased out.
     const still =
-      shoulders(posed(riders, HALF_PI, 0, 0)) - shoulders(posed(riders, 3 * HALF_PI, 0, 0));
+      shoulders(posed(riders, HALF_PI, 0, 1)) - shoulders(posed(riders, 3 * HALF_PI, 0, 1));
     console.log(
       `#625: the shoulders half a stroke apart — ${(Math.abs(rocked) * 100).toFixed(2)} cm ` +
         `pedalling, ${(Math.abs(still) * 100).toFixed(3)} cm with no cadence`,
@@ -1756,8 +1919,9 @@ describe('the realistic rider moves like a rider — #625', () => {
       expect(turned(bone(a, name), bone(b, name)), name).toBeLessThan(1e-4);
     }
     // …where pedalling turns every one of them.
-    const c = posed(riders, HALF_PI, 1, 0);
-    const d = posed(riders, 3 * HALF_PI, 1, 0);
+    // #4644: a breath later, by when the stroke's motion has eased in.
+    const c = posed(riders, HALF_PI, 1, BREATH_SECONDS);
+    const d = posed(riders, 3 * HALF_PI, 1, BREATH_SECONDS);
     for (const name of ['pelvisL', 'pelvisR', 'spine05']) {
       expect(turned(bone(c, name), bone(d, name)), name).toBeGreaterThan(2);
     }
@@ -3964,15 +4128,18 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
     const silhouette = riders.silhouette();
     const { zMin, zMax, height, reach } = silhouette.bounds;
     console.log(`#626: the side view spans ${JSON.stringify(silhouette.bounds)}`);
+    // #4644: with the room round it that the shadow's softness spreads into.
+    const top = height / (1 + SILHOUETTE_SOFTEN_PER_METRE);
+    const length = zMax - zMin - 2 * top * SILHOUETTE_SOFTEN_PER_METRE;
     // Tyre to tyre, within a tyre's width of the bicycle's own length.
-    expect(zMax - zMin).toBeGreaterThan(BICYCLE_LENGTH_METRES - 0.05);
-    expect(zMax - zMin).toBeLessThan(BICYCLE_LENGTH_METRES + 0.1);
+    expect(length).toBeGreaterThan(BICYCLE_LENGTH_METRES - 0.05);
+    expect(length).toBeLessThan(BICYCLE_LENGTH_METRES + 0.1);
     // Up to the helmet, and across to the bars.
-    expect(height).toBeGreaterThan(RIDER_HEIGHT_METRES - 0.15);
+    expect(top).toBeGreaterThan(RIDER_HEIGHT_METRES - 0.15);
     // ⚠️ +0.2 until PR #2116's third pass sat the hoods' back up from 48° to
     // 58° (so the arm reaches the hood), which lifts the realistic helmet's
     // top to 1.74 m: still a seated rider's height.
-    expect(height).toBeLessThan(RIDER_HEIGHT_METRES + 0.25);
+    expect(top).toBeLessThan(RIDER_HEIGHT_METRES + 0.25);
     expect(reach).toBeGreaterThan(0.15);
     expect(reach).toBeLessThan(0.4);
     // The picture is a real share of itself: not empty, not solid.
@@ -4034,6 +4201,38 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
     }
     console.log(`#626:\n${rows.join('\n')}`);
   }, 120_000);
+
+  it('reads as few heights as it does and still draws what two hundred of them would — #4644', async () => {
+    silhouettes = await import('./rider-silhouette');
+    const riders = (await loadedOn(TABLET)).realisticRidersOfLoadedWorld();
+    if (riders === undefined) throw new Error('no world');
+    const silhouette = riders.silhouette();
+    // And at dusk, where a point is cast on from a few centimetres of height.
+    for (const elevation of [DUSK_SUN_ELEVATION_DEGREES, 20, 35, ...ELEVATIONS]) {
+      let missed = 0;
+      let points = 0;
+      for (const heading of [0, 45, 90, 225]) {
+        const thrown = { x: 0, z: 0 };
+        silhouettes.silhouetteThrow(riderFacing(heading), sunAt(elevation), thrown);
+        const area = silhouettes.silhouetteFootprint(silhouette.bounds, thrown, {
+          acrossMin: 0,
+          acrossMax: 0,
+          alongMin: 0,
+          alongMax: 0,
+        });
+        for (let across = area.acrossMin; across < area.acrossMax; across += 0.06) {
+          for (let along = area.alongMin; along < area.alongMax; along += 0.06) {
+            const whole = silhouettes.silhouetteCoverage(silhouette, thrown, across, along, 200);
+            if (whole < 0.02) continue;
+            points += 1;
+            missed += whole - silhouettes.silhouetteCoverage(silhouette, thrown, across, along);
+          }
+        }
+      }
+      expect(points).toBeGreaterThan(500);
+      expect(missed / points, `${String(elevation)} degrees`).toBeLessThan(0.04);
+    }
+  });
 
   it('casts none for the ghost, and none under a sun on the horizon', async () => {
     silhouettes = await import('./rider-silhouette');
@@ -6991,6 +7190,51 @@ describe('a belt’s first piece builds no program in its frame, on a view prepa
       expect(second.programs() - drawnAtOnce).toBe(3);
     } finally {
       control.destroy();
+      view.destroy();
+    }
+  });
+});
+
+describe('what a rider’s programs declare — #4644, #4641', () => {
+  it('declares each name once in every program that draws a rider, and shades none of them twice', async () => {
+    // The text three hands the driver, its own chunks in it. There is no
+    // compiler here: `game.browser.spec.ts` §"#4644" links them.
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const route = northRoute(3_000, () => 10);
+    const { canvas, sources } = programCountingCanvas();
+    const view = renderer.threeGameRenderer.create(canvas, top);
+    try {
+      await view.prepare(
+        retainedFrame(
+          sceneFrame({
+            profile: route,
+            origin: corridorOrigin(route),
+            state: atStartLine(route),
+          }),
+        ),
+      );
+      const riders = sources().filter((text) => text.includes('vOylRiderLight'));
+      const vertices = riders.filter((text) => text.includes('vOylRiderLight = vec4('));
+      // The body, the bicycle's three, the helmet, the people and the stylised rider.
+      expect(new Set(vertices).size).toBeGreaterThanOrEqual(7);
+      expect(riders.length).toBe(2 * vertices.length);
+      for (const text of riders) {
+        expect(declaredTwice(text)).toEqual([]);
+        // `lightAsPlaced` is everything else's that stands on the ground.
+        expect(text).not.toContain('vOylPlace');
+      }
+      // The control: the road's shade and a tree's in one text are caught.
+      const [tree] = sources().filter((text) => text.includes('vOylPlace = oylStoredAt('));
+      expect(tree).toBeDefined();
+      expect(declaredTwice(`${tree ?? ''}\n${vertices[0] ?? ''}`)).toEqual(
+        expect.arrayContaining(['oylShadeShare', 'oylShadeLit', 'oylStoredHeld']),
+      );
+    } finally {
       view.destroy();
     }
   });

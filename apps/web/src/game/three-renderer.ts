@@ -423,6 +423,8 @@ import {
 } from './buildings';
 import {
   BICYCLE_COLOURS,
+  BICYCLE_REAR_CONTACT_METRES,
+  WHEELBASE_METRES,
   CRANK_AXIS_Y,
   HOUSE_KIT,
   PACER_KIT,
@@ -457,10 +459,14 @@ import {
 } from './bicycle';
 import {
   drawnStance,
+  softReach,
   emptyPostureTracker,
+  emptyStrokeTracker,
   ridingEffort,
   trackPosture,
+  trackStroke,
   type PostureTracker,
+  type StrokeTracker,
 } from './posture';
 import {
   cassetteUv,
@@ -475,12 +481,16 @@ import {
   type Uv,
 } from './bicycle-surfaces';
 import {
-  rasteriseSilhouette,
+  softenedSilhouette,
   silhouetteThrow,
   SILHOUETTE_ALONG_TEXELS,
   SILHOUETTE_EDGE_METRES,
   SILHOUETTE_MARGIN_METRES,
+  SILHOUETTE_SOFTEN_PER_METRE,
+  SILHOUETTE_COVERED,
   SILHOUETTE_TAPS,
+  SILHOUETTE_TAPS_PER_METRE,
+  SILHOUETTE_TAPS_PER_SHADOW_METRE,
   SILHOUETTE_UP_TEXELS,
   type RiderSilhouette,
 } from './rider-silhouette';
@@ -861,6 +871,7 @@ import {
   GRASS_TONE_GLSL,
   gradedToneMapping,
   realisticSharesIn,
+  type RealisticShares,
   TARMAC_GLSL,
   TARMAC_TONE_FADE_METRES,
   TARMAC_TONE_GLSL,
@@ -893,6 +904,27 @@ import {
   snowLine,
 } from './snow-patches';
 import {
+  CONTACT_GLSL,
+  creasedNormals,
+  foldSlope,
+  groundBounce,
+  HELMET_CREASE_RADIANS,
+  RIDER_CLOTH_FRAGMENT,
+  RIDER_CLOTH_GLSL,
+  RIDER_EDGE_GLSL,
+  RIDER_FOLD_ATTRIBUTE,
+  RIDER_FOLD_VERTEX,
+  RIDER_FOLD_VERTEX_PARS,
+  RIDER_LIGHT_FRAGMENT,
+  RIDER_LIGHT_FRAGMENT_PARS,
+  RIDER_LIGHT_VERTEX,
+  RIDER_LIGHT_VERTEX_PARS,
+  ROAD_UNDER_RIDER,
+  shadowDarkness,
+  RIDER_SKIN_FRAGMENT,
+  type ShadowDarkness,
+} from './rider-light';
+import {
   boxPlacement,
   CROWN_LUMPS,
   crownPlacement,
@@ -923,8 +955,10 @@ import {
   groundTexels,
   LIGHT_AIR_TEXELS,
   LIGHT_GROUND_TEXELS,
+  LIGHT_NEAR_GLSL,
   LIGHT_PLACE_GLSL,
   LIGHT_UNIFORMS_GLSL,
+  LIGHT_WINDOW_METRES,
   LIGHT_WINDOW_SQUARES,
   StoredPlan,
   LIGHT_TURN_SECONDS,
@@ -1056,6 +1090,7 @@ import {
   DUSK_LIT_ROOM_SHARE,
   greysTheSky,
   roadTintIn,
+  riderShadowIn,
   shadowShareIn,
   WeatherShading,
   sunColourIn,
@@ -5144,8 +5179,9 @@ function contactShadowGeometry(): BufferGeometry {
  *
  * Drawn the way the blob is, and for its reasons: transparent with no depth
  * write, depth-tested, lifted {@link CONTACT_SHADOW_LIFT_METRES} and
- * polygon-offset toward the camera, black with an alpha no darker than
- * {@link CONTACT_SHADOW_DARKNESS}. Not fogged: it lies under a rider, where
+ * polygon-offset toward the camera, black. Since #4644 as dark as the trees'
+ * shadows on the same road ({@link setDarkening}), and not the blob's one figure.
+ * Not fogged: it lies under a rider, where
  * the fog has taken next to nothing (the blob's own #622 argument).
  *
  * ⚠️ **One texture, 64 KiB, and no depth pass**: the quad a rider is drawn
@@ -5160,12 +5196,12 @@ export class RiderSilhouetteBelt {
   readonly #mesh: InstancedMesh;
   readonly #throws: InstancedBufferAttribute;
   readonly #throw: SunThrow = { x: 0, z: 0 };
-  /** The `oylDarkness` uniform itself: {@link #base} times {@link #share}. @see setDarkness */
-  readonly #darkness = { value: CONTACT_SHADOW_DARKNESS };
-  /** The darkness asked of a clear day. @see setDarkness */
-  #base = CONTACT_SHADOW_DARKNESS;
-  /** PR #3409: the weather's share of it. @see setShare */
-  #share = 1;
+  /** The `oylDarkness` uniform itself. @see setDarkening */
+  readonly #darkness = { value: 0 };
+  /** The whole sky hidden from the road in the sun, and in shade. @see setDarkening */
+  readonly #occluded = { value: new Vector2(0, 0) };
+  /** The browser gate's own darkness, in place of the light's. @see setDarkness */
+  #asked: number | undefined;
   readonly #position = new Vector3();
   readonly #turn = new Quaternion();
   readonly #matrix = new Matrix4();
@@ -5194,6 +5230,21 @@ export class RiderSilhouetteBelt {
           oylSilhouette: { value: this.#texture },
           oylBounds: { value: new Vector4(zMin, zMax, height, reach) },
           oylDarkness: this.#darkness,
+          oylOccluded: this.#occluded,
+          oylTyres: {
+            value: new Vector2(
+              BICYCLE_REAR_CONTACT_METRES,
+              BICYCLE_REAR_CONTACT_METRES + WHEELBASE_METRES,
+            ),
+          },
+          // #4644: the shade the road itself reads. @see SHADE
+          oylShadeSun: SHADE.oylShadeSun,
+          oylShadeSunU: SHADE.oylShadeSunU,
+          oylShadeSunV: SHADE.oylShadeSunV,
+          oylShadeSunFrame: SHADE.oylShadeSunFrame,
+          oylStoredGround: LIGHT.oylStoredGround,
+          oylStoredShare: LIGHT.oylStoredShare,
+          oylStoredRider: LIGHT.oylStoredRider,
         },
         vertexShader: SILHOUETTE_VERTEX,
         fragmentShader: SILHOUETTE_FRAGMENT,
@@ -5247,22 +5298,24 @@ export class RiderSilhouetteBelt {
   }
 
   /**
-   * How dark a whole silhouette is — {@link CONTACT_SHADOW_DARKNESS} unless the
-   * browser gate's control asks otherwise. @see riderSilhouetteDarknessOf
+   * Draws a whole silhouette at `darkness` whatever the light, or as the light
+   * has it again (`undefined`) — the browser gate's control.
+   * @see riderSilhouetteDarknessOf
    */
-  setDarkness(darkness: number): void {
-    this.#base = darkness;
-    this.#darkness.value = this.#base * this.#share;
+  setDarkness(darkness: number | undefined): void {
+    this.#asked = darkness;
+    if (darkness !== undefined) this.#darkness.value = darkness;
   }
 
   /**
-   * How dark a silhouette is under this frame's weather, as a share of
-   * {@link setDarkness}' — PR #3409: lighter under cloud
-   * (`weather-look.ts` §`shadowShareIn`). A uniform: no call, no compile.
+   * How dark a silhouette and the contact at the tyres are in this frame's
+   * light — #4644, `rider-light.ts` §`shadowDarkness`: as dark as a tree's
+   * shadow beside it, and lighter under cloud as that is. Uniforms: no call,
+   * no compile.
    */
-  setShare(share: number): void {
-    this.#share = share;
-    this.#darkness.value = this.#base * this.#share;
+  setDarkening(darkness: ShadowDarkness): void {
+    this.#darkness.value = this.#asked ?? darkness.sun;
+    this.#occluded.value.set(darkness.occludedOpen, darkness.occludedShade);
   }
 
   /** The darkness the next draw uses. For the jsdom suite. */
@@ -5312,15 +5365,24 @@ export class RiderSilhouetteBelt {
 const SILHOUETTE_VERTEX = /* glsl */ `
 attribute vec3 oylThrow;
 uniform vec4 oylBounds;
+uniform vec3 oylShadeSunU;
+uniform vec3 oylShadeSunV;
+uniform vec4 oylShadeSunFrame;
+varying vec3 vOylShadeAt;
+varying vec3 vOylStoredAt;
 varying vec2 vOylGround;
 varying vec2 vOylThrow;
 varying float vOylFaded;
+varying float vOylOften;
+${LIGHT_UNIFORMS_GLSL}
+${LIGHT_NEAR_GLSL}
+${RIDER_EDGE_GLSL}
 void main() {
   vOylFaded = oylThrow.z;
   float margin = ${glslFloat(SILHOUETTE_MARGIN_METRES)};
   float topAcross = oylBounds.z * oylThrow.x;
   float topAlong = oylBounds.z * oylThrow.y;
-  float edge = oylBounds.w + margin;
+  float edge = oylBounds.w + margin + oylBounds.z * ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)};
   float across = mix(min(0.0, topAcross) - edge, max(0.0, topAcross) + edge, position.x);
   float along = mix(
     oylBounds.x + min(0.0, topAlong) - margin,
@@ -5329,51 +5391,82 @@ void main() {
   );
   vOylGround = vec2(across, along);
   vOylThrow = oylThrow.xy;
-  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(across, 0.0, along, 1.0);
+  vOylOften = max(${glslFloat(SILHOUETTE_TAPS_PER_METRE)}, ${glslFloat(SILHOUETTE_TAPS_PER_SHADOW_METRE)} * length(oylThrow.xy));
+  vec4 at = modelMatrix * instanceMatrix * vec4(across, 0.0, along, 1.0);
+  vec2 shadeAt = vec2(dot(at.xyz, oylShadeSunU), dot(at.xyz, oylShadeSunV)) - oylShadeSunFrame.xy;
+  shadeAt *= oylShadeSunFrame.zw;
+  vOylShadeAt = vec3(shadeAt, oylRiderEdge(shadeAt.x, shadeAt.y) * (1.0 - oylStoredShare.y));
+  vOylStoredAt = vec3(at.xz * ${glslFloat(1 / LIGHT_WINDOW_METRES)}, oylStoredNear(distance(at.xz, oylStoredRider)) * oylStoredShare.y);
+  gl_Position = projectionMatrix * viewMatrix * at;
 }
 `;
 
 /**
  * How covered a point on the road is by the cast silhouette — #626.
  * `rider-silhouette.ts` §`silhouetteCoverage` is this, in TypeScript.
+ *
+ * #4644: where a tree or a building already shades that point there is no sun
+ * for the rider to take, so their shadow gives way to the one it is in by as
+ * much as that covers: the shade the ROAD draws there, a route's stored light
+ * or the device's window or some of each (`shade-window.ts`
+ * §`SHADE_RECEIVER_SAMPLES`). And the sky the rider hides from the road is taken
+ * whatever the light (`rider-light.ts` §`contactOcclusion`), which is what
+ * stands the tyres on the road under a tree and under cloud.
  */
 const SILHOUETTE_FRAGMENT = /* glsl */ `
 uniform sampler2D oylSilhouette;
 uniform vec4 oylBounds;
 uniform float oylDarkness;
+uniform vec2 oylOccluded;
+uniform vec2 oylTyres;
+uniform sampler2D oylShadeSun;
+uniform sampler2D oylStoredGround;
+varying vec3 vOylShadeAt;
+varying vec3 vOylStoredAt;
 varying vec2 vOylGround;
 varying vec2 vOylThrow;
 varying float vOylFaded;
+varying float vOylOften;
+${CONTACT_GLSL}
 void main() {
   float height = oylBounds.z;
   float reach = oylBounds.w;
   float low = 0.0;
   float high = height;
   if (abs(vOylThrow.x) > 1e-4) {
-    float a = (vOylGround.x - reach) / vOylThrow.x;
-    float b = (vOylGround.x + reach) / vOylThrow.x;
-    low = max(0.0, min(a, b));
-    high = min(height, max(a, b));
+    float wide = reach + ${glslFloat(SILHOUETTE_EDGE_METRES)};
+    float away = abs(vOylThrow.x);
+    float side = vOylThrow.x < 0.0 ? -vOylGround.x : vOylGround.x;
+    low = max(0.0, (side - wide) / (away + ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)}));
+    if (away > ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)}) {
+      high = min(height, (side + wide) / (away - ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)}));
+    }
   }
-  if (high < low) discard;
+  if (abs(vOylThrow.y) > 1e-4) {
+    float a = (vOylGround.y - oylBounds.y) / vOylThrow.y;
+    float b = (vOylGround.y - oylBounds.x) / vOylThrow.y;
+    low = max(low, min(a, b));
+    high = min(high, max(a, b));
+  }
+  float contact = oylContact(vOylGround.x, vOylGround.y, oylTyres.x, oylTyres.y);
+  float range = high - low;
+  if (range <= 0.0 && contact <= 0.0) discard;
   float cover = 0.0;
-  for (int tap = 0; tap < ${String(SILHOUETTE_TAPS)}; tap++) {
-    float y = low + (high - low) * (float(tap) + 0.5) / ${glslFloat(SILHOUETTE_TAPS)};
-    float z = vOylGround.y - y * vOylThrow.y;
-    float x = abs(vOylGround.x - y * vOylThrow.x);
-    vec2 uv = vec2((z - oylBounds.x) / (oylBounds.y - oylBounds.x), y / height);
-    if (uv.x < 0.0 || uv.x >= 1.0 || uv.y < 0.0 || uv.y >= 1.0) continue;
-    vec2 texel = texture2D(oylSilhouette, uv).rg;
-    float edge = texel.g * reach;
-    float inside = 1.0 - smoothstep(
-      edge - ${glslFloat(SILHOUETTE_EDGE_METRES)},
-      edge + ${glslFloat(SILHOUETTE_EDGE_METRES)},
-      x
-    );
+  float taps = min(${glslFloat(SILHOUETTE_TAPS)}, ceil(range * vOylOften));
+  for (float tap = 0.5; tap < taps && cover <= ${glslFloat(SILHOUETTE_COVERED)}; tap += 1.0) {
+    float along = tap / taps;
+    float y = low + range * along * (0.5 + 0.5 * along);
+    vec2 texel = textureLod(oylSilhouette, vec2((vOylGround.y - y * vOylThrow.y - oylBounds.x) / (oylBounds.y - oylBounds.x), y / height), 0.0).rg;
+    float soft = ${glslFloat(SILHOUETTE_EDGE_METRES)} + y * ${glslFloat(SILHOUETTE_SOFTEN_PER_METRE)};
+    float inside = clamp((texel.g * reach - abs(vOylGround.x - y * vOylThrow.x)) / (2.0 * soft) + 0.5, 0.0, 1.0);
     cover = max(cover, texel.r * inside);
   }
-  if (cover <= 0.0) discard;
-  gl_FragColor = vec4(0.0, 0.0, 0.0, oylDarkness * cover * (1.0 - vOylFaded));
+  if (cover <= 0.0 && contact <= 0.0) discard;
+  float shade = vOylShadeAt.z > 0.0 ? textureLod(oylShadeSun, vOylShadeAt.xy, 0.0).r * vOylShadeAt.z : 0.0;
+  if (vOylStoredAt.z > 0.0) shade += textureLod(oylStoredGround, vOylStoredAt.xy, 0.0).r * vOylStoredAt.z;
+  float sunTaken = oylDarkness * cover * (1.0 - shade);
+  float skyTaken = contact * mix(oylOccluded.x, oylOccluded.y, max(shade, cover));
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - (1.0 - sunTaken) * (1.0 - skyTaken)) * (1.0 - vOylFaded));
 }
 `;
 
@@ -6195,6 +6288,31 @@ function markBareHelmet(geometry: BufferGeometry): BufferGeometry {
   return geometry;
 }
 
+/** Gives a body's vertices the folds of its cloth — #4644. @see foldSlope */
+function withFolds(geometry: BufferGeometry): void {
+  const at = geometry.getAttribute('position');
+  const folds = new Float32Array(at.count);
+  for (let index = 0; index < at.count; index += 1) {
+    folds[index] = foldSlope(at.getX(index), at.getY(index), at.getZ(index));
+  }
+  geometry.setAttribute(RIDER_FOLD_ATTRIBUTE, new BufferAttribute(folds, 1));
+}
+
+/** A helmet's facets drawn as a curved shell — #4644. @see creasedNormals */
+function curvedShell(geometry: BufferGeometry): BufferGeometry {
+  const read = (name: string): Float32Array => {
+    const from = geometry.getAttribute(name);
+    const into = new Float32Array(from.count * 3);
+    for (let at = 0; at < from.count; at += 1) {
+      into.set([from.getX(at), from.getY(at), from.getZ(at)], at * 3);
+    }
+    return into;
+  };
+  const normals = creasedNormals(read('position'), read('normal'), HELMET_CREASE_RADIANS);
+  geometry.setAttribute('normal', new BufferAttribute(normals, 3));
+  return geometry;
+}
+
 /**
  * Teaches an instanced, vertex-coloured material {@link markKit}'s
  * {@link KIT_BARE} — #3214: a vertex so marked is drawn in its own colour and
@@ -6316,7 +6434,11 @@ function physicalRiderMaterial(): MeshStandardMaterial {
   );
   withKitPerInstance(material);
   // #3408: and the rear light, as the stylised pair glow.
-  return withDuskGlow(withAtmosphere(withRiderInstance(material, true)), 'oylTailLampGlow');
+  // #4644: and lit by where the rider is, as the bodies beside them are.
+  return withDuskGlow(
+    withRiderShade(withAtmosphere(withRiderInstance(material, true))),
+    'oylTailLampGlow',
+  );
 }
 
 /**
@@ -12138,12 +12260,19 @@ ${FAR_AIR_GLSL}
       spliced,
     );
     // #4641: and what stands on the ground is lit as its place is. The ground
-    // itself reads its own shade, a fragment at a time (`withShade`).
-    if (!SHADED.has(material)) lightAsPlaced(shader);
+    // itself reads its own shade, a fragment at a time (`withShade`), and so
+    // does a rider, with the light off the ground (#4644, `withRiderShade`):
+    // asked here as well, a rider would be shaded twice.
+    if (!litByItself(material)) lightAsPlaced(shader);
   };
   material.customProgramCacheKey = () =>
-    `${earlierKey}|oyl-atmosphere${SHADED.has(material) ? '' : '|oyl-place'}`;
+    `${earlierKey}|oyl-atmosphere${litByItself(material) ? '' : '|oyl-place'}`;
   return material;
+}
+
+/** Whether a material asks for the shade of its place itself. @see lightAsPlaced */
+function litByItself(material: Material): boolean {
+  return SHADED.has(material) || RIDER_LIT.has(material);
 }
 
 /**
@@ -24553,15 +24682,17 @@ export class RealisticRiderBelt {
     // #623: the helmet and glasses are the file's own, coloured per vertex.
     // #2596: faded with the rider who wears it.
     // #3214: and its face and hair drawn as they are, untinted.
-    const helmetMaterial = withRiderInstance(
-      withAtmosphere(
-        withBareVertices(
-          constructed(
-            new MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0 }),
+    const helmetMaterial = withRiderShade(
+      withRiderInstance(
+        withAtmosphere(
+          withBareVertices(
+            constructed(
+              new MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0 }),
+            ),
           ),
         ),
+        false,
       ),
-      false,
     );
     this.#helmetMaterial = helmetMaterial;
     this.#dressed = dressed;
@@ -24609,7 +24740,11 @@ export class RealisticRiderBelt {
     this.#handAlong = [new Vector3(), new Vector3()];
     this.#footBall = [new Vector3(), new Vector3()];
     this.#helmets = riderInstanceChannels(
-      tintable(markBareHelmet(helmetSource.geometry.clone()), helmetMaterial, instances),
+      tintable(
+        curvedShell(markBareHelmet(helmetSource.geometry.clone())),
+        helmetMaterial,
+        instances,
+      ),
       instances,
     );
     this.#helmets.count = 0;
@@ -24634,6 +24769,8 @@ export class RealisticRiderBelt {
       if (slot === 0) source.dispose();
       skinned.material = material;
       skinned.frustumCulled = false;
+      // Every body here shares the one geometry.
+      if (slot === 0) withFolds(skinned.geometry);
       const bones = new Map<string, Bone>();
       for (const bone of skinned.skeleton.bones) bones.set(bone.name, bone);
       if (slot === 0) {
@@ -24693,6 +24830,7 @@ export class RealisticRiderBelt {
         restPositions: ordered.map((bone) => bone.position.clone()),
         angle: 0,
         posture: emptyPostureTracker(),
+        stroke: emptyStrokeTracker(),
       });
     }
     this.#scale = scale;
@@ -24867,7 +25005,7 @@ export class RealisticRiderBelt {
       );
     }
     rider.root.visible = false;
-    return rasteriseSilhouette(new Float32Array(corners));
+    return softenedSilhouette(new Float32Array(corners));
   }
 
   /**
@@ -25134,7 +25272,7 @@ export class RealisticRiderBelt {
     // it is drawn at, how much of the stroke is drawn, and the RIDE's clock.
     const motion = riderMotion(
       rider.angle,
-      marker.pedalling,
+      trackStroke(rider.stroke, marker.pedalling, marker.rideSeconds),
       marker.rideSeconds,
       this.#motion,
       ridingEffort(marker.riding),
@@ -25317,6 +25455,14 @@ export class RealisticRiderBelt {
         .set(this.#handTip.x - steered.x, this.#handTip.y - steered.y, this.#handTip.z - steered.z)
         .transformDirection(rider.root.matrixWorld);
       const wrist = this.#wristAt.copy(grip).addScaledVector(along, -this.#handReach[index]);
+      // #4644: an arm that would lock straight stops just short of it, so the
+      // elbow does not snap as the shoulder rocks past its reach.
+      const asked = wrist.distanceTo(shoulder);
+      if (asked > 0)
+        wrist
+          .sub(shoulder)
+          .multiplyScalar(softReach(asked, upper + fore) / asked)
+          .add(shoulder);
       // The elbow's bend: out from straight down by the position's own angle,
       // swung with the stroke by a SHARE of that angle (`RiderMotion.elbow`),
       // and turned back toward the saddle by the position's own angle. ⚠️ PR
@@ -25595,6 +25741,8 @@ interface RealisticRiderSlot {
   angle: number;
   /** Which position this body is drawn in, over time — #1999. @see trackPosture */
   readonly posture: PostureTracker;
+  /** #4644: how much of the stroke's motion it is drawn with. */
+  readonly stroke: StrokeTracker;
 }
 
 /**
@@ -25845,12 +25993,49 @@ function riderBodyMaterial(
     shader.uniforms['oylKitPlain'] = plain;
     shader.uniforms['oylRiderFade'] = fade;
     shader.uniforms['oylSkin'] = skin;
+    // #4644: the cloth's folds, in each vertex's own normal.
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\n${RIDER_FOLD_VERTEX_PARS}`,
+        'vertex',
+        "#4644's folds",
+      ),
+      '#include <beginnormal_vertex>',
+      `#include <beginnormal_vertex>\n${RIDER_FOLD_VERTEX}`,
+      'vertex',
+      "#4644's folds",
+    );
+    // #4644: cloth without a gloss coat and with a nap, skin that bleeds light.
+    let answered = replacedOrThrown(
+      shader.fragmentShader,
+      '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>\n${RIDER_CLOTH_FRAGMENT}`,
+      'fragment',
+      "#4644's cloth",
+    );
+    answered = replacedOrThrown(
+      answered,
+      '#include <lights_physical_fragment>',
+      /* glsl */ `diffuseColor.rgb += oylClothNap(dot(normal, normalize(vViewPosition)), oylClothShare);
+#include <lights_physical_fragment>`,
+      'fragment',
+      "#4644's cloth",
+    );
+    answered = replacedOrThrown(
+      answered,
+      '#include <lights_fragment_maps>',
+      `#include <lights_fragment_maps>\n${RIDER_SKIN_FRAGMENT}`,
+      'fragment',
+      "#4644's skin",
+    );
     shader.fragmentShader = replacedOrThrown(
       replacedOrThrown(
         replacedOrThrown(
-          shader.fragmentShader,
+          answered,
           '#include <common>',
-          `#include <common>\nuniform vec3 oylKitColour;\nuniform float oylKitPlain;\nuniform float oylRiderFade;\nuniform vec3 oylSkin;${RIDER_BODY_GLSL}`,
+          `#include <common>\nuniform vec3 oylKitColour;\nuniform float oylKitPlain;\nuniform float oylRiderFade;\nuniform vec3 oylSkin;${RIDER_BODY_GLSL}${RIDER_CLOTH_GLSL}\nfloat oylSkinShare = 0.0;\nfloat oylClothShare = 0.0;`,
           'fragment',
           spliced,
         ),
@@ -25867,6 +26052,7 @@ float oylKitShare = 0.0;
 oylKitShare = texture2D(roughnessMap, vRoughnessMapUv).b;
 #endif
 diffuseColor.rgb = oylBodyAlbedo(sampledDiffuseColor.rgb, oylKitShare, oylKitColour, diffuse, oylSkin);
+oylSkinShare = oylSkinOfMap(sampledDiffuseColor.rgb);
 #endif
 diffuseColor.rgb = mix(
   diffuseColor.rgb,
@@ -25878,7 +26064,7 @@ diffuseColor.rgb = mix(
     );
   };
   material.customProgramCacheKey = () => 'oyl-rider-kit';
-  return withAtmosphere(material);
+  return withRiderShade(withAtmosphere(material));
 }
 
 /**
@@ -26866,7 +27052,8 @@ diffuseColor.rgb *= vOylColour * oylTexel.rgb * 2.0;`,
   };
   material.customProgramCacheKey = () =>
     `oyl-people-${String(baked.layout.width)}-${String(baked.layout.blocks)}-${String(baked.triangles)}`;
-  return withAtmosphere(material);
+  // #4644: a scenery cyclist's body is one of these, on a bicycle lit so.
+  return withRiderShade(withAtmosphere(material));
 }
 
 /**
@@ -27222,7 +27409,8 @@ export function realisticBicycleMeshes(
   // #2494: the fork, the front wheel and the bar turned by each rider's steer.
   // #2596: and every part of a rider faded by its instance, the cranks too.
   for (const material of [frameMaterial, rubberMaterial, metalMaterial]) {
-    withRiderInstance(material, true);
+    // #4644: and lit by where the rider is.
+    withRiderShade(withRiderInstance(material, true));
   }
   // #3408: the saddle's back is the rear light, and the saddle is rubber.
   withDuskGlow(rubberMaterial, 'oylTailLampGlow');
@@ -33522,6 +33710,84 @@ function withShade<M extends Material>(material: M): M {
 }
 
 /**
+ * What the ground under a rider gives back of the sun's light and of the
+ * sky's — #4644, `rider-light.ts` §`groundBounce`. Written by the view about to
+ * draw, for {@link SHADE}'s reason.
+ */
+const RIDER_BOUNCE = {
+  oylBounceSun: { value: new Vector3(0, 0, 0) },
+  oylBounceSky: { value: new Vector3(0, 0, 0) },
+};
+
+/** {@link ROAD_UNDER_RIDER} as {@link groundBounce} takes it. */
+const ROAD_GIVING_BACK = new Color(...ROAD_UNDER_RIDER);
+/** The sky's light on the ground, for {@link groundBounce}: white, as three's lamps have it. */
+const SKYLIGHT = new Color(1, 1, 1);
+
+/** The materials {@link withRiderShade} has taught. */
+const RIDER_LIT = new WeakSet<Material>();
+
+/**
+ * Teaches a realistic rider's or person's material the light of where they
+ * are — #4644, `rider-light.ts`: the shade the road under them is in, read at
+ * each vertex once it is posed and placed, and the light the ground gives
+ * back. No draw call, no triangle and no texture of its own; two texture reads
+ * a VERTEX, a route's stored light in place of the device's window where that
+ * is what the road draws (#4641). ⚠️ In place of {@link lightAsPlaced} and
+ * never beside it: both declare the same names, and a rider with both is not
+ * drawn. Chained and keyed as {@link withShade} is. Idempotent.
+ */
+function withRiderShade<M extends Material>(material: M): M {
+  if (RIDER_LIT.has(material)) return material;
+  RIDER_LIT.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#4644's rider light";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    Object.assign(shader.uniforms, SHADE, RIDER_BOUNCE);
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        `#include <common>\n${RIDER_LIGHT_VERTEX_PARS}`,
+        'vertex',
+        spliced,
+      ),
+      '#include <project_vertex>',
+      `#include <project_vertex>\n${RIDER_LIGHT_VERTEX}`,
+      'vertex',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        `#include <common>\n${RIDER_LIGHT_FRAGMENT_PARS}`,
+        'fragment',
+        spliced,
+      ),
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>\n${RIDER_LIGHT_FRAGMENT}`,
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-rider-light`;
+  return material;
+}
+
+/**
+ * Whether a material takes the light of where a rider is — #4644.
+ *
+ * @test-facing held by `rider-light.test.ts` and `realistic-textures.test.ts`,
+ * which assert every part of a realistic rider is taught it
+ */
+export function takesRiderShade(material: Material): boolean {
+  return RIDER_LIT.has(material);
+}
+
+/**
  * Whether a material is shaded — #4682.
  *
  * @test-facing held by `shade-drawing.test.ts`, which asserts the ground, the
@@ -35222,12 +35488,11 @@ export function riderSilhouettesOf(view: GameView, on: boolean): void {
  * control draws it at `1`, full black, which the gate must refuse (#872's
  * review: a shadow bounded in shape and not in darkness passed as black).
  *
- * @test-facing called by `game-harness.ts` for that control; a clear ride
- * draws {@link CONTACT_SHADOW_DARKNESS}, and since PR #3409 a ride under
- * cloud the weather's share of whatever this set (`weather-look.ts`
- * §`shadowShareIn`)
+ * @test-facing called by `game-harness.ts` for that control; `undefined` puts
+ * back what every ride draws, which since #4644 is the light's own
+ * (`rider-light.ts` §`shadowDarkness`)
  */
-export function riderSilhouetteDarknessOf(view: GameView, darkness: number): void {
+export function riderSilhouetteDarknessOf(view: GameView, darkness: number | undefined): void {
   if (view instanceof ThreeGameView) view.setRiderSilhouetteDarkness(darkness);
 }
 
@@ -36870,6 +37135,17 @@ class ThreeGameView implements GameView {
   #valleyHaze = true;
   /** #622: this frame's air, linear, for the horizon ring; `undefined` off the realistic sky. */
   #air: RealisticAir | undefined;
+  /** #4644: how dark the riders' shadows are, and the light that was solved for. @see #litRiders */
+  #riderShadow:
+    | {
+        readonly sun: number;
+        readonly sky: number;
+        readonly shadow: number;
+        readonly exposure: number;
+        readonly approved: number | undefined;
+        readonly darkness: ShadowDarkness;
+      }
+    | undefined;
   /** #622: the table {@link #airOutput} was last converted from, and at what intensity. */
   #airFrom: { readonly table: readonly LinearColour[]; readonly intensity: number } | undefined;
   /** #622: the last table {@link #airFor} worked out, linear and drawn. */
@@ -37119,7 +37395,6 @@ class ThreeGameView implements GameView {
     const shadow = shadowShareIn(this.#weather);
     this.#contactShadows.setShare(shadow);
     this.#shadowCatcher.material.opacity = CONTACT_SHADOW_DARKNESS * shadow;
-    this.#realistic?.shadows.setShare(shadow);
     this.#realistic?.grounding.setShare(shadow);
     // PR #2522: the scenery goes down at dusk with the ground it stands on,
     // and what the lamps do not reach — the far impostors and the rain — is
@@ -37168,10 +37443,46 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
       // #4682: this view's window of shade, lighter under cloud as every sun shadow is.
       this.#realistic?.applyShade(shadow);
+      this.#litRiders(frame.world, light, shadow);
     }
     // #4638: with the edge smoothing this device started the ride with, which
     // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
     this.#edges.render(this.#renderer, this.#scene, this.#camera, this.#quality.edgeSmoothing);
+  }
+
+  /**
+   * What the riders' materials and shadows take from this frame's light —
+   * #4644: the ground's own light back up at them, and how dark their shadow
+   * is on the road beside the trees'. `rider-light.ts` decides both.
+   */
+  #litRiders(world: WorldStyle, light: RealisticShares, shadow: number): void {
+    const winter = this.#season.nature.winter;
+    const ground = AIR_SCRATCH.setHex(
+      winter === 0 ? world.groundColour : groundColourIn(world, winter),
+    );
+    const sun = world.sun.direct * world.sun.y * light.sun;
+    const sky = world.sun.ambient * light.sky;
+    const sunColour = this.#lighting.lamps[1].color;
+    groundBounce(ROAD_GIVING_BACK, ground, sunColour, sun, RIDER_BOUNCE.oylBounceSun.value);
+    groundBounce(ROAD_GIVING_BACK, ground, SKYLIGHT, sky, RIDER_BOUNCE.oylBounceSky.value);
+    const exposure = this.#renderer?.toneMappingExposure ?? 1;
+    const approved = riderShadowIn(this.#weather);
+    const held = this.#riderShadow;
+    if (
+      held === undefined ||
+      held.approved !== approved ||
+      held.sun !== sun ||
+      held.sky !== sky ||
+      held.shadow !== shadow ||
+      held.exposure !== exposure
+    ) {
+      const road = ROAD_UNDER_RIDER[1];
+      const darkness = shadowDarkness({ sky, sun }, shadow, road, exposure, approved);
+      this.#riderShadow = { sun, sky, shadow, exposure, approved, darkness };
+    }
+    if (this.#riderShadow !== undefined) {
+      this.#realistic?.shadows.setDarkening(this.#riderShadow.darkness);
+    }
   }
 
   /** Everything {@link render} does to the scene before it draws it. */
@@ -38709,7 +39020,7 @@ class ThreeGameView implements GameView {
   }
 
   /** @see riderSilhouetteDarknessOf */
-  setRiderSilhouetteDarkness(darkness: number): void {
+  setRiderSilhouetteDarkness(darkness: number | undefined): void {
     this.#realistic?.shadows.setDarkness(darkness);
   }
 
