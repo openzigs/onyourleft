@@ -4274,10 +4274,17 @@ there is.
   stretch with no row is bare on purpose (a lawn).
 - **The map has the last word, and is never in the file.** A row says where something is wanted. The
   ride's own map keeps it off roads, footways, water, pitches, playgrounds and buildings, on the
-  device. So the file holds nothing from OpenStreetMap, and a row must not be placed by reading the
-  map's drawing of a path or a lake: use `water: "only"` or `"never"`, or `on`.
-- **Every row says what it rests on**: the id of a written, open source listed in the file, or `eye`.
-  Never a photograph, street-level imagery or satellite imagery.
+  device. So never measure where a path or a lake is off a picture and write a row to it: use
+  `water: "only"` or `"never"`, or `on`.
+- **The pictures of steps 3, 5 and 6 are drawn over that map**, so what is changed after looking at them
+  is not free of it. How close, tall and far off a row stands may be changed after looking. A row put
+  in because of what a picture showed of the map (more trees where the paths leave the edge bare) says
+  `"rests": "pictures"`, and the route's entry in `docs/odbl.md` says how many there are. Whether such
+  rows may stay under the app's own licence is asked of the maintainer in #4645's pull request: read
+  the answer there before composing a second route.
+- **Every row says what it rests on**: the id of a written, open source listed in the file, `eye`, or
+  `pictures` (above, and it wins over the other two). Never a photograph, street-level imagery or
+  satellite imagery.
 - **Only the eight nearest shrubs and twelve nearest rocks are drawn**, and a rung has one budget for
   all scenery, nearest first. A shrub row `seen` past about 55 m spends that budget on nothing.
 - Wide trees (oak, maple) need 5 m or more to a footway; plane and hornbeam fit beside one.
@@ -4291,7 +4298,7 @@ it on 2026-12-24, on a desktop (steps 1, 4 and 5 off the files' own times, the r
 | 2. Fetch its named places as a table (Wikidata, CC0), and put them on the route: `composition:look -- <preset> --places` | command | 2 min |
 | 3. The "before" pictures: `composition:look -- <preset> --only before --out DIR` | command | 1 min |
 | 4. Write the rows, stretch by stretch, from the table and the sources | by eye | in step 1's |
-| 5. Look at 24 places, change rows, look again (six rounds) | command, then by eye | 9 min |
+| 5. Look at 24 places, change rows, look again (six rounds); mark a row the map's drawing led to `pictures` | command, then by eye | 9 min |
 | 6. Look again at other seasons and skies, and every 8 m along two stretches | command, then by eye | 5 min |
 | 7. `composition:look -- <preset> --cost`, and thin what is over | command | 2 min |
 | 8. The tests: `composition-file.test.ts` holds the file | command | 1 min |

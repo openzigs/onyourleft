@@ -11,27 +11,34 @@ import { describe, expect, it } from 'vitest';
 
 import { metres, metresPerSecond, type RouteProfile } from '@onyourleft/domain';
 
-import { streetBeside } from '../footprint-fixtures-testing';
-import { footwayGround, NO_FOOTWAY_GROUND } from '../footway-surfaces';
-import { landClassMask, NO_LAND_CLASS } from '../land-class';
+import { rowTownFixture, streetBeside } from '../footprint-fixtures-testing';
+import { footwayGround } from '../footway-surfaces';
+import { landClassMask } from '../land-class';
 import { rideScenerySteps } from '../late-scenery';
 import { onMappedGround } from '../mapped-buildings';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from '../road-grid';
-import { circuitRoute } from '../route-fixtures-testing';
+import {
+  circuitRoute,
+  levelHairpinRoute,
+  northRoute,
+  valleyRoute,
+} from '../route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from '../scatter';
 import { sceneFrame, type SceneInput } from '../scene';
 import { SCENERY_SPECIES, shapeNameFor } from '../scenery-plan';
 import { atStartLine } from '../simulation';
 import { finished } from '../steps';
-import { corridorOrigin, ROAD_WIDTH_METRES } from '../terrain';
+import { ROAD_WIDTH_METRES } from '../terrain';
 import { walkedGroundMargin } from '../walked-ground';
 import {
+  COMPOSED_BEHIND_METRES,
   COMPOSED_FURNITURE_METRES,
   COMPOSED_ROAD_METRES,
   COMPOSED_SEPARATION_SHARE,
   COMPOSED_STEP_METRES,
   composedInView,
   looksFor,
+  unmappedGround,
   type ComposedGround,
 } from './composed-scenery';
 import { COMPOSED_ROCKS, type Composition } from './composition-file';
@@ -61,18 +68,6 @@ const GROUND: ComposedGround = {
   footways: FOOTWAYS,
   buildings: SCENERY.buildings,
 };
-
-/** Nothing mapped about a route. */
-function bare(profile: RouteProfile): ComposedGround {
-  return {
-    profile,
-    origin: corridorOrigin(profile),
-    seed: scatterSeed(profile),
-    land: NO_LAND_CLASS,
-    footways: NO_FOOTWAY_GROUND,
-    buildings: undefined,
-  };
-}
 
 function rows(plants: readonly RawRow[], furniture: readonly RawRow[] = []): Composition {
   return fixtureComposition({ plants, furniture });
@@ -193,6 +188,39 @@ describe('where a row’s plants stand — #4645', () => {
     expect(Math.sin(lamp?.rotation ?? 0) * (lamp?.x ?? 0)).toBeLessThan(-5);
   });
 
+  it('sets no lamp on a footway', () => {
+    // Lamps wanted where the footway runs, 6 m from the road's middle.
+    const { furniture } = met(rows([], [fixtureLamps({ near: 6 - HALF_ROAD })]), GROUND);
+    const along = furniture.map((piece) => beside(piece).along);
+    expect(along.filter((each) => each > 1_705 && each < 1_995)).toEqual([]);
+    expect(along.filter((each) => each > 1_400 && each < 1_695).length).toBeGreaterThan(5);
+  });
+
+  it('leaves the ground nearer another pass of the road to that pass', () => {
+    // Two straights 16 m apart, so what stands past 8 m on the inside is nearer the other.
+    const folded = unmappedGround(levelHairpinRoute(8, 1_000));
+    const row = { to: 900, near: 6, far: 12 };
+    const { plants: stood, furniture } = met(
+      rows([fixtureRow(row)], [fixtureLamps({ to: 900, near: 6, side: 'both' })]),
+      folded,
+    );
+    // The first pass runs along +z through x = 0, and the second at x = -16.
+    for (const items of [stood, furniture]) {
+      expect(items.filter(({ x }) => x > 0).length).toBeGreaterThan(15);
+      expect(items.filter(({ x }) => x < 0)).toHaveLength(0);
+    }
+  });
+
+  it('stands no plant in a stream or on its banks', () => {
+    const valley = unmappedGround(valleyRoute());
+    // The stream crosses at the valley's floor, 1 000 m along.
+    const along = met(rows([fixtureRow()]), valley).plants.map(
+      (plant) => beside(plant, valley).along,
+    );
+    expect(along.filter((each) => Math.abs(each - 1_000) < 28)).toEqual([]);
+    expect(along.filter((each) => Math.abs(each - 1_000) < 100).length).toBeGreaterThan(10);
+  });
+
   it('grows a row asked for beside water there alone, and one asked never to, everywhere else', () => {
     const only = met(rows([fixtureRow({ water: 'only', near: 0.5, far: 1 })]), GROUND).plants;
     const never = met(rows([fixtureRow({ water: 'never' })]), GROUND).plants;
@@ -202,7 +230,7 @@ describe('where a row’s plants stand — #4645', () => {
     // Water the row can stand before: 12 m out and further.
     const lake = { ...PARK.corridor, landUse: [], paths: [] };
     const behind: ComposedGround = {
-      ...bare(PARK.profile),
+      ...unmappedGround(PARK.profile),
       land: {
         ...landClassMask(lake),
         classAt: (x: number, z: number) => (Math.abs(x) > 15 && z < 300 ? 'water' : 'park'),
@@ -218,7 +246,7 @@ describe('where a row’s plants stand — #4645', () => {
     expect(met(rows([fixtureRow({ on: ['park'] })]), GROUND).plants.length).toBeGreaterThan(300);
     // A ride with no map data is asked nothing.
     expect(
-      met(rows([fixtureRow({ on: ['wood'] })]), bare(PARK.profile)).plants.length,
+      met(rows([fixtureRow({ on: ['wood'] })]), unmappedGround(PARK.profile)).plants.length,
     ).toBeGreaterThan(300);
   });
 
@@ -240,7 +268,7 @@ describe('where a row’s plants stand — #4645', () => {
 describe('the same planting on every ride and every lap — #4645', () => {
   const loop = circuitRoute(166);
   const length = loop.totalDistance;
-  const ground = bare(loop);
+  const ground = unmappedGround(loop);
   const composition = fixtureComposition({
     lengthMetres: Math.ceil(length),
     covers: [[0, length]],
@@ -297,6 +325,21 @@ describe('the same planting on every ride and every lap — #4645', () => {
     expect(at(400 + COMPOSED_STEP_METRES)).not.toBe(first);
   });
 
+  it('leaves what the rider has passed out of the frame', () => {
+    const { plants, furniture } = composedInView(
+      rows([fixtureRow()], [fixtureLamps({ every: 10 })]),
+      GROUND,
+      400,
+      300,
+      800,
+    );
+    for (const items of [plants, furniture]) {
+      const along = items.map((item) => item.z);
+      expect(Math.min(...along)).toBeGreaterThanOrEqual(400 - COMPOSED_BEHIND_METRES - 1);
+      expect(Math.min(...along)).toBeLessThan(400);
+    }
+  });
+
   it('carries a plant no further than its row says, give or take a quarter', () => {
     const near = met(rows([fixtureRow({ seen: 80 })]), GROUND);
     expect(near.plants.length).toBeGreaterThan(300);
@@ -336,7 +379,7 @@ describe('a frame of a composed ride — #4645', () => {
   const natural = (items: readonly ScatterItem[]) =>
     items.filter(({ carried }) => carried === undefined);
 
-  it('draws the rows, and none of the generated trees, shrubs, rocks or posts it covers', () => {
+  it('draws the rows, and none of the generated trees, shrubs and rocks it covers', () => {
     const before = frameAt(200);
     expect(natural(before.scatter).length).toBeGreaterThan(10);
     expect(before.setOut).toBeUndefined();
@@ -347,6 +390,74 @@ describe('a frame of a composed ride — #4645', () => {
     for (const { x, z } of after.scatter) {
       expect(distanceToDrawnRoad(PARK.profile, PARK.origin, x, z, 50)).toBeGreaterThan(HALF_ROAD);
     }
+  });
+
+  /** A frame of an unmapped road, or of a town's, with a file that covers it all and without. */
+  function roadside(profile: RouteProfile, rider: number, composition?: Composition) {
+    return frameAt(rider, composition, {
+      profile,
+      origin: unmappedGround(profile).origin,
+      worldCorridor: undefined,
+      landClass: undefined,
+      mappedBuildings: undefined,
+      state: {
+        ...atStartLine(profile),
+        ride: { speed: metresPerSecond(8), distance: metres(rider) },
+      },
+    });
+  }
+  const covering = (profile: RouteProfile) =>
+    fixtureComposition({
+      lengthMetres: Math.ceil(profile.totalDistance),
+      covers: [[0, Math.ceil(profile.totalDistance)]],
+      plants: [],
+      furniture: [],
+    });
+
+  it('stands no marker post and lays no village street where a file covers the route', () => {
+    const profile = northRoute(6_000, () => 10);
+    const riders = Array.from({ length: 28 }, (_, at) => at * 200);
+    const count = (composition?: Composition) => {
+      let posts = 0;
+      let streets = 0;
+      for (const rider of riders) {
+        const frame = roadside(profile, rider, composition);
+        posts += frame.markerPosts?.length ?? 0;
+        streets += frame.streets?.length ?? 0;
+      }
+      return { posts, streets };
+    };
+    const generated = count();
+    expect(generated.posts).toBeGreaterThan(10);
+    expect(generated.streets).toBeGreaterThan(0);
+    expect(count(covering(profile))).toEqual({ posts: 0, streets: 0 });
+  });
+
+  it('plants no town’s verge or garden tree where a file covers the route', () => {
+    const town = rowTownFixture();
+    const planned = finished(
+      rideScenerySteps(town.corridor, town.profile, { facadeKit: false, streetNames: false }),
+    );
+    const trees = (composition?: Composition) =>
+      frameAt(1_000, composition, {
+        profile: town.profile,
+        origin: town.origin,
+        worldCorridor: planned.corridor,
+        landClass: planned.land,
+        mappedBuildings: planned.buildings,
+        mappedTown: planned.town,
+      }).scatter.filter(({ setting }) => setting === 'garden' || setting === 'street');
+    expect(trees().length).toBeGreaterThan(5);
+    expect(trees(covering(town.profile))).toHaveLength(0);
+  });
+
+  it('reads an unmapped road on the ground its planting was stood on behind the loading screen', () => {
+    const profile = northRoute(3_000, () => 10);
+    const [lamp] = roadside(profile, 200, composed).setOut ?? [];
+    expect(lamp).toBeDefined();
+    // The same object, so what was stood for the one ground is what the frame drew.
+    const stood = composedInView(composed, unmappedGround(profile), 200, 140, 600).furniture;
+    expect(stood.some((piece) => piece === lamp)).toBe(true);
   });
 
   it('leaves the generated scenery where a file covers part of a route, beside that part alone', () => {
@@ -384,10 +495,15 @@ describe('a frame of a composed ride — #4645', () => {
         ),
       ],
     };
-    const thick = rows([fixtureRow({ every: 3, far: 30, side: 'right' })]);
-    const across = (items: readonly ScatterItem[]) =>
+    const thick = rows(
+      [fixtureRow({ every: 3, far: 30, side: 'right' })],
+      [fixtureLamps({ every: 3, near: 4 })],
+    );
+    const across = (items: readonly { readonly x: number; readonly z: number }[]) =>
       items.filter((item) => Math.abs(beside(item).along - 250) < 3);
-    expect(across(frameAt(200, thick).scatter).length).toBeGreaterThan(0);
+    const open = frameAt(200, thick);
+    expect(across(open.scatter).length).toBeGreaterThan(0);
+    expect(across(open.setOut ?? []).length).toBeGreaterThan(0);
     const joined = finished(
       rideScenerySteps(corridor, PARK.profile, { facadeKit: false, streetNames: false }),
     );
@@ -399,5 +515,7 @@ describe('a frame of a composed ride — #4645', () => {
     });
     expect(frame.sideRoads.length).toBeGreaterThan(0);
     expect(across(frame.scatter)).toHaveLength(0);
+    expect(frame.setOut?.length).toBeGreaterThan(5);
+    expect(across(frame.setOut ?? [])).toHaveLength(0);
   });
 });

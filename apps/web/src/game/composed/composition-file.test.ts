@@ -113,6 +113,25 @@ describe('compositionFor — #4645', () => {
 });
 
 describe('the shipped compositions — #4645', () => {
+  it('Central Park’s says which rows were put in for what pictures of the map showed', () => {
+    const { plants } = read('data/central-park.json') as { plants: readonly RawRow[] };
+    const names = plants.filter(({ rests }) => rests === 'pictures').map(({ name }) => name);
+    // Put in where the mapped footways left the road's edge bare (`docs/odbl.md`).
+    expect(names).toStrictEqual([
+      'reservoir east, inner behind',
+      'reservoir east, inner far',
+      'great lawn, east wood',
+      'great lawn, west wood',
+      'the lake, west side near wood',
+      'the lake head',
+      'tennis wood',
+      'north woods deep',
+      'east side, lower under',
+      'ballfields under',
+      'north meadow under',
+    ]);
+  });
+
   it('there is one for the Central Park loop', () => {
     expect(FILES).toContain('central-park.json');
   });
@@ -146,7 +165,7 @@ describe('the shipped compositions — #4645', () => {
     expect(text).not.toMatch(/"(lat|lon|latitude|longitude|position|point)s?"/i);
     // Distances to the metre, and nothing with a coordinate's places.
     expect(text).not.toMatch(/\d\.\d{4,}/);
-    // ADR 0112 D-3.2: nothing in it rests on the map.
+    // No row names the map, or a picture of the real place, as its source.
     expect(text).not.toMatch(/openstreetmap|osm|satellite|street ?view/i);
   });
 });

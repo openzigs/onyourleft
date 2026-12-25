@@ -38,13 +38,19 @@
 
 import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
 
-import type { FootwayGround } from '../footway-surfaces';
-import { nothingGrowsAt, type LandClassMask } from '../land-class';
+import { NO_FOOTWAY_GROUND, type FootwayGround } from '../footway-surfaces';
+import { NO_LAND_CLASS, nothingGrowsAt, type LandClassMask } from '../land-class';
 import { terrainHeightAt } from '../landform';
 import { onMappedGround, type MappedBuildings } from '../mapped-buildings';
 import { sceneryReach } from '../near-field';
 import { nearestOnDrawnRoad } from '../road-grid';
-import { sameOrigin, SCATTER_VARIANT_SLOTS, type ScatterItem, type ScatterKind } from '../scatter';
+import {
+  sameOrigin,
+  SCATTER_VARIANT_SLOTS,
+  scatterSeed,
+  type ScatterItem,
+  type ScatterKind,
+} from '../scatter';
 import {
   ageScale,
   SCENERY_SPECIES,
@@ -56,6 +62,7 @@ import { mixInto, uniformFrom } from '../seeded';
 import type { FurnitureItem } from '../streets';
 import type { Steps } from '../steps';
 import {
+  corridorOrigin,
   drawnRoadFrame,
   drawnRoadPosition,
   ROAD_WIDTH_METRES,
@@ -166,6 +173,18 @@ export interface ComposedGround {
   readonly land: LandClassMask;
   readonly footways: FootwayGround;
   readonly buildings: MappedBuildings | undefined;
+}
+
+/** The ground of a ride with no map data, as `scene.ts` reads it for one. */
+export function unmappedGround(profile: RouteProfile): ComposedGround {
+  return {
+    profile,
+    origin: corridorOrigin(profile),
+    seed: scatterSeed(profile),
+    land: NO_LAND_CLASS,
+    footways: NO_FOOTWAY_GROUND,
+    buildings: undefined,
+  };
 }
 
 /** One plant that may stand, and how far ahead of the rider it is carried. */

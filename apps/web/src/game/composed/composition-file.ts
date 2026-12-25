@@ -20,9 +20,15 @@
  * Where a path, a lake, a building or a pitch is. The ride's own map data says
  * that, on the device, and `composed-scenery.ts` keeps every plant off them;
  * a row may ask for "only beside water", and which places those are is read
- * then. So a file holds nothing taken from OpenStreetMap: its places are
+ * then. So no path, lake or building is written in a file: its places are
  * distances along the preset's line, as a trainer segment's are (ADR 0112
- * D-3.2), and what they rest on is written in `sources`.
+ * D-3.2), and what each row rests on is written in it, `rests`.
+ *
+ * ⚠️ That is not the same as owing the map nothing. Whoever sets the rows looks
+ * at pictures of the ride, which are drawn over its map, and changes rows after
+ * looking. A row put in because of what such a picture showed of the map rests
+ * on `pictures`, whatever else is true of it, so that they can be counted.
+ * `docs/odbl.md` says what Central Park's file owes to that.
  *
  * No coordinate is in a file, so an error may quote what it names.
  */
@@ -202,9 +208,9 @@ export function parseComposition(value: unknown, expected?: string): Composition
     if (side !== 'left' && side !== 'right' && side !== 'both') {
       throw new CompositionFileError(`${field}.side`, 'must be left, right or both');
     }
-    // What a row rests on: a source of this file, or the eye's own choice.
-    if (typeof row.rests !== 'string' || (row.rests !== 'eye' && !sources.includes(row.rests))) {
-      throw new CompositionFileError(`${field}.rests`, 'must be a source’s id, or eye');
+    // What a row rests on. @see the header, for `pictures`
+    if (![...sources, 'eye', 'pictures'].includes(row.rests as string)) {
+      throw new CompositionFileError(`${field}.rests`, 'must be a source’s id, eye or pictures');
     }
     const from = number(row.from, `${field}.from`, 0, length);
     const to = number(row.to, `${field}.to`, from, from + length);

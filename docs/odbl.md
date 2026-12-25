@@ -233,11 +233,19 @@ authoring script are #4335's; the ten route files are #4336 to #4345.
   not a legal opinion. A ride on one saves as an activity like any other ride.
 - **What is planted beside one is not in the database.** A preset may have a composition file
   (`apps/web/src/game/composed/data/`, #4645): rows of trees, rocks and furniture as start and end
-  distances along the preset's line. As a trainer segment's distances are (ADR 0112 D-3.2), they are
-  the project's own and add no OpenStreetMap data: they are placed from Wikidata's points (CC0-1.0)
-  and written descriptions, each named in the file. Which ground is water, path or building is asked
-  of the ride's map on the device, and is never written into the file. The file is under the app's
-  own licence.
+  distances along the preset's line, as a trainer segment's are (ADR 0112 D-3.2). Which ground is
+  water, path or building is asked of the ride's map on the device, and is never written into the
+  file. **But the map was looked at while the rows were set.** Of the 104 rows of plants in Central
+  Park's file, 75 were first placed from a table of Wikidata's points (CC0-1.0) and written
+  descriptions, each named in the file, after looking at pictures of the ride without them. The other
+  29 were added after looking at pictures of the ride with the first rows in it. All those pictures
+  are drawn over the map. Eleven of the 29 stand where they do because the mapped footways left the
+  road's edge bare: they carry `"rests": "pictures"`. How close, how tall and how far off the rows
+  stand was also changed after looking, and after counting how many plants the map refused and why;
+  the avenues were asked for closer because the paths thin them. No position of a path, a shore or an
+  outline was written into a row. *Author's reading, not a legal opinion:* the rows are still the
+  project's own choice of where trees go, so the file is under the app's own licence.
+  Whether that reading stands is for the maintainer, and is asked in #4645's pull request.
 - **The on-device store is unchanged.** A preset's corridor, with the realistic world chosen, is
   read and kept like any route's, under its `preset:` key and the owner, and never leaves the
   device.

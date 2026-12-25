@@ -9,8 +9,8 @@
  * service hands one (CC0-1.0). What comes out is a distance along the line and
  * off it and a side, never a coordinate.
  *
- * ⚠️ Not from OpenStreetMap: a composition file holds nothing taken from it
- * (`composition-file.ts` §"What a file must never say").
+ * ⚠️ Never a table taken from OpenStreetMap: no place the map has is written
+ * into a composition file (`composition-file.ts` §"What a file must never say").
  */
 
 import type { GeographicPosition, RouteProfile } from '@onyourleft/domain';

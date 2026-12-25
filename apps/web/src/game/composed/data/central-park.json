@@ -1668,7 +1668,7 @@
     },
     {
       "name": "reservoir east, inner behind",
-      "rests": "eye",
+      "rests": "pictures",
       "from": 8900,
       "to": 10201,
       "side": "left",
@@ -1685,7 +1685,7 @@
     },
     {
       "name": "reservoir east, inner far",
-      "rests": "eye",
+      "rests": "pictures",
       "from": 9000,
       "to": 9400,
       "side": "left",
@@ -1703,7 +1703,7 @@
     },
     {
       "name": "great lawn, east wood",
-      "rests": "park",
+      "rests": "pictures",
       "from": 8700,
       "to": 9250,
       "side": "left",
@@ -1721,7 +1721,7 @@
     },
     {
       "name": "great lawn, west wood",
-      "rests": "park",
+      "rests": "pictures",
       "from": 4480,
       "to": 4980,
       "side": "left",
@@ -1739,7 +1739,7 @@
     },
     {
       "name": "the lake, west side near wood",
-      "rests": "edge",
+      "rests": "pictures",
       "from": 4950,
       "to": 5700,
       "side": "right",
@@ -1757,7 +1757,7 @@
     },
     {
       "name": "the lake head",
-      "rests": "park",
+      "rests": "pictures",
       "from": 4900,
       "to": 5120,
       "side": "left",
@@ -1774,7 +1774,7 @@
     },
     {
       "name": "tennis wood",
-      "rests": "park",
+      "rests": "pictures",
       "from": 3480,
       "to": 3760,
       "side": "left",
@@ -1792,7 +1792,7 @@
     },
     {
       "name": "north woods deep",
-      "rests": "north",
+      "rests": "pictures",
       "from": 1760,
       "to": 2950,
       "side": "both",
@@ -1811,7 +1811,7 @@
     },
     {
       "name": "east side, lower under",
-      "rests": "eye",
+      "rests": "pictures",
       "from": 8300,
       "to": 10291,
       "side": "right",
@@ -1828,7 +1828,7 @@
     },
     {
       "name": "ballfields under",
-      "rests": "eye",
+      "rests": "pictures",
       "from": 6180,
       "to": 6420,
       "side": "left",
@@ -1845,7 +1845,7 @@
     },
     {
       "name": "north meadow under",
-      "rests": "eye",
+      "rests": "pictures",
       "from": 430,
       "to": 860,
       "side": "left",

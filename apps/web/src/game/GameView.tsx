@@ -332,6 +332,7 @@ import {
   type RideScenery,
   type RideSceneryChoice,
 } from './late-scenery';
+import { composedSteps, unmappedGround } from './composed/composed-scenery';
 import type { Composition } from './composed/composition-file';
 import { clearLoadParts, loadPart } from './load-marks';
 import { finished, inTasks, nextTask } from './steps';
@@ -4474,9 +4475,9 @@ function GameScreen({
           // nothing starts. Where the plan was begun beside the file load
           // (above), its end is waited for here and nothing is planned twice.
           const corridor = corridorAtStart();
+          const waiting = held;
+          const left = (): boolean => unmountedRef.current || worldWaitRef.current !== waiting;
           if (corridor !== undefined) {
-            const waiting = held;
-            const left = (): boolean => unmountedRef.current || worldWaitRef.current !== waiting;
             const begun = plannedBesideFiles === undefined ? undefined : await plannedBesideFiles;
             if (left()) return;
             if (begun?.corridor === corridor) {
@@ -4489,6 +4490,11 @@ function GameScreen({
               );
               planTimed();
             }
+            if (left()) return;
+          } else if (composition !== undefined) {
+            // #4645: and with no map, a built-in route's own planting on the
+            // bare ground, which each frame would else stand as it came to it.
+            await inTasks(composedSteps(composition, unmappedGround(route.profile)), left);
             if (left()) return;
           }
         } else {

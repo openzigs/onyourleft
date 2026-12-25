@@ -29,9 +29,13 @@ import type { GameRenderer } from '../port';
 import { fixtureLoopFile } from '../presets/fixture-testing';
 import { parsePresetFile } from '../presets/preset-file';
 import { presetCards } from '../presets/presets';
+import { NO_LAND_CLASS } from '../land-class';
 import { northRoute } from '../route-fixtures-testing';
 import type { SceneInput } from '../scene';
+import { corridorOrigin } from '../terrain';
+import type { WorldCorridor } from '../world-data/corridor';
 import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from '../world-preference';
+import type { ComposedGround } from './composed-scenery';
 import type { Composition } from './composition-file';
 import { fixtureComposition } from './fixture-testing';
 
@@ -48,12 +52,31 @@ vi.mock('../scene', async (importOriginal) => {
   };
 });
 
+/** Each planting stood whole behind the loading screen, and how many frames were drawn before it. */
+const stood: {
+  readonly composition: Composition;
+  readonly ground: ComposedGround;
+  readonly frames: number;
+}[] = [];
+
+vi.mock('./composed-scenery', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./composed-scenery')>();
+  return {
+    ...actual,
+    composedSteps: function* (composition: Composition, ground: ComposedGround) {
+      yield* actual.composedSteps(composition, ground);
+      stood.push({ composition, ground, frames: inputs.length });
+    },
+  };
+});
+
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
 let mounted: Mounted | undefined;
 
 beforeEach(() => {
   inputs.length = 0;
+  stood.length = 0;
   pending = [];
   nowMs = 0;
   localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
@@ -80,10 +103,10 @@ const CARDS = presetCards(parsePresetFile(fixtureLoopFile('bbb-loop', 'Bbb Loop'
 const LOOP = CARDS[0]?.route as RidableRoute;
 const COMPOSITION = fixtureComposition({ route: 'bbb-loop' });
 
-function renderer(loaded: boolean): GameRenderer {
+function renderer(loaded: boolean, files: Promise<void>): GameRenderer {
   return {
     loadRealisticWorld: () =>
-      Promise.resolve(loaded ? { loaded } : { loaded, offline: false, detail: 'no files' }),
+      files.then(() => (loaded ? { loaded } : { loaded, offline: false, detail: 'no files' })),
     create: () => ({
       hasContext: true,
       prepare: () => Promise.resolve(),
@@ -133,7 +156,14 @@ async function pump(count: number): Promise<void> {
 async function open(
   route: RidableRoute,
   composition: (routeId: string) => Promise<Composition | undefined>,
-  extra: { readonly loaded?: boolean; readonly rooms?: RoomsPort } = {},
+  extra: {
+    readonly loaded?: boolean;
+    readonly rooms?: RoomsPort;
+    /** The route's map data, ready before the press. */
+    readonly corridor?: WorldCorridor;
+    /** Settles when the realistic world's files are in. */
+    readonly files?: Promise<void>;
+  } = {},
 ): Promise<readonly string[]> {
   const asked: string[] = [];
   const port: GamePort = {
@@ -144,6 +174,12 @@ async function open(
       return composition(routeId);
     },
     loadGhost: () => Promise.resolve(undefined),
+    ...(extra.corridor === undefined
+      ? {}
+      : {
+          loadWorldCorridor: () =>
+            Promise.resolve({ kind: 'ready' as const, corridor: extra.corridor as WorldCorridor }),
+        }),
     readSensors: () => ({
       rider: { power: watts(250), live: true, paired: true },
       cadence: { value: 90, live: true, paired: true },
@@ -153,7 +189,9 @@ async function open(
   mounted = await mount(
     <GameView
       port={port}
-      renderer={() => Promise.resolve(renderer(extra.loaded ?? true))}
+      renderer={() =>
+        Promise.resolve(renderer(extra.loaded ?? true, extra.files ?? Promise.resolve()))
+      }
       now={() => nowMs}
       riderMass={kilograms(72)}
       {...(extra.rooms === undefined ? {} : { rooms: extra.rooms })}
@@ -204,6 +242,54 @@ describe('a ride on a composed built-in route — #4645', () => {
     await until(() => pending.length > 0);
     await pump(5);
     expect(handed()).toStrictEqual([COMPOSITION]);
+  });
+
+  it('stands the whole of it behind the loading screen on a ride with no map, on the ground its frames read', async () => {
+    writeRealisticWorldChoice(localStorage, true);
+    await open(LOOP, () => Promise.resolve(COMPOSITION));
+    await press(/^Ride /);
+    await until(() => pending.length > 0);
+    await pump(5);
+    expect(stood).toHaveLength(1);
+    expect(stood[0]).toMatchObject({ frames: 0, composition: COMPOSITION });
+    expect(stood[0]?.ground.land).toBe(NO_LAND_CLASS);
+    expect(stood[0]?.ground.profile).toBe(inputs[0]?.profile);
+    expect(inputs[0]?.landClass).toBeUndefined();
+  });
+
+  it('is in the plan begun beside the file load, which waits for one that is slower than the map', async () => {
+    writeRealisticWorldChoice(localStorage, true);
+    let arrive: (read: Composition) => void = () => undefined;
+    let filesIn: () => void = () => undefined;
+    await open(LOOP, () => new Promise((resolve) => (arrive = resolve)), {
+      corridor: {
+        routeId: LOOP.id,
+        origin: corridorOrigin(LOOP.profile),
+        covered: () => true,
+        coveredBoxes: [],
+        landUse: [],
+        buildings: [],
+        paths: [],
+        streets: [],
+      },
+      files: new Promise((resolve) => (filesIn = resolve)),
+    });
+    await press(/^Ride /);
+    for (let tries = 0; tries < 20; tries += 1) await settle();
+    expect(stood).toHaveLength(0);
+    arrive(COMPOSITION);
+    // While the files still load.
+    await until(() => stood.length === 1);
+    await act(async () => {
+      filesIn();
+      await Promise.resolve();
+    });
+    await until(() => pending.length > 0);
+    await pump(5);
+    expect(stood).toHaveLength(1);
+    expect(stood[0]).toMatchObject({ frames: 0, composition: COMPOSITION });
+    expect(inputs[0]?.landClass).toBeDefined();
+    expect(stood[0]?.ground.land).toBe(inputs[0]?.landClass);
   });
 
   it('rides without one that does not read', async () => {
