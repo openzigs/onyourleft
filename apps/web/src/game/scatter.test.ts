@@ -49,8 +49,10 @@ import {
   SCATTER_SCALE_LOWEST,
   SCATTER_VARIANT_SLOTS,
   cellSpanMetres,
+  plantedInBudget,
   scatterAt,
   scatterSeed,
+  type PlantedRoad,
   type ScatterBudget,
   type ScatterItem,
   type SceneryKind,
@@ -1190,6 +1192,50 @@ describe('the budget', () => {
       }
       expect(place(road, 40, 500, { maxItems: 40, riderMetres: 100 }).length).toBeGreaterThan(25);
     }
+  });
+
+  it('draws all a loop shorter than the view has where there is room for it, but for one cell of it', () => {
+    const road = circuit(60);
+    const all = place(road, 40, 500, { maxItems: 100_000, riderMetres: 100 });
+    expect(all.length).toBeGreaterThan(40);
+    const drawn = place(road, 40, 500, { maxItems: all.length, riderMetres: 100 });
+    // But for one cell's worth: which end of the view the cell at the seam is
+    // in turns on where in their own cell the rider is, so room is kept for both.
+    expect(drawn.length).toBeGreaterThanOrEqual(all.length - 2 * SCATTER_BANDS_PER_SIDE);
+  });
+
+  it('is shared with trees planted along the road, half of it kept for the rest and none of either coming back', () => {
+    // More planted trees in any view than the whole budget: one every 3 m.
+    const planted: PlantedRoad = {
+      between: (start, end) => {
+        const found: number[] = [];
+        for (let at = Math.ceil(start / 3) * 3; at < end; at += 3) found.push(at);
+        return found;
+      },
+    };
+    const most = 60;
+    const seen = new Map<number, number>();
+    for (let rider = from + 60; rider < from + 460; rider += 4) {
+      const span = [rider - 60, rider + 400] as const;
+      const budget = { maxItems: most, riderMetres: rider, planted };
+      const drawn = plantedInBudget(
+        profile,
+        corridorOrigin(profile),
+        scatterSeed(profile),
+        ...span,
+        budget,
+      );
+      const trees = planted.between(...span).filter(drawn);
+      const rest = place(profile, ...span, budget);
+      expect(trees.length + rest.length).toBeLessThanOrEqual(most);
+      expect(trees.length).toBeGreaterThan(most * 0.3);
+      expect(rest.length).toBeGreaterThan(most * 0.4);
+      for (const tree of trees) {
+        expect(seen.get(tree) ?? rider - 4, `tree at ${String(tree)}`).toBe(rider - 4);
+        seen.set(tree, rider);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(100);
   });
 
   it('is spent the same however the rider came there, on a route nobody has ridden or one ridden round', () => {

@@ -592,8 +592,14 @@ describe('a frame of a composed ride — #4645', () => {
   });
 
   /** A frame of an unmapped road, or of a town's, with a file that covers it all and without. */
-  function roadside(profile: RouteProfile, rider: number, composition?: Composition) {
+  function roadside(
+    profile: RouteProfile,
+    rider: number,
+    composition?: Composition,
+    scatterItems = 240,
+  ) {
     return frameAt(rider, composition, {
+      scatterItems,
       profile,
       origin: unmappedGround(profile).origin,
       worldCorridor: undefined,
@@ -837,6 +843,32 @@ describe('a frame of a composed ride — #4645', () => {
     expect(Math.max(...few.map(({ z }) => z))).toBeLessThan(
       Math.max(...frame.scatter.map(({ z }) => z)),
     );
+  });
+
+  it('brings no plant back that a frame let go, at the lowest rung’s budget — #4833', () => {
+    const profile = windingRoute(1_500);
+    const length = Math.ceil(profile.totalDistance);
+    const thick = fixtureComposition({
+      lengthMetres: length,
+      covers: [[0, length]],
+      plants: [fixtureRow({ to: length, every: 4, far: 30, seen: 300 })],
+      furniture: [],
+    });
+    const last = new Map<string, number>();
+    let full = 0;
+    for (let step = 0; step < 300; step += 1) {
+      const { scatter } = roadside(profile, 100 + step * 2, thick, 60);
+      const plants = scatter.filter(({ kind }) => kind === 'tree-broadleaf');
+      expect(plants.length).toBeLessThanOrEqual(60);
+      if (plants.length > 40) full += 1;
+      for (const { x, z } of plants) {
+        const key = `${String(x)},${String(z)}`;
+        const gone = step - 1 - (last.get(key) ?? step - 1);
+        last.set(key, step);
+        if (gone > 0 && gone <= 5) expect.fail(`gone for ${String(gone)} at step ${String(step)}`);
+      }
+    }
+    expect(full).toBeGreaterThan(150);
   });
 
   it('stands nothing across a street that meets the road', () => {
