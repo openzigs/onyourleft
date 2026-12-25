@@ -94,6 +94,7 @@ import { DRAFT_READING_STORAGE_KEY, readDraftReadingChoice } from '../game/draft
 import { readSoloDraftChoice } from '../game/solo-draft-preference';
 import { OSM_ATTRIBUTION, readBasemapConfig, type BasemapConfig } from '../map/basemap';
 import { MAP_TILES_STORAGE_KEY, readMapTilesChoice } from '../map/tiles-preference';
+import { readRoutingGraphConfig, type RoutingGraphConfig } from '../routing/browser-graph';
 
 const OWNER = athleteId('local');
 
@@ -2022,6 +2023,72 @@ describe('the ride map’s tiles — the owner’s decision of 2026-09-25', () =
     without.unmount();
   });
 
+  /**
+   * #4843: a routing graph file's name says which square it is, so the record
+   * says more about a drawn route than "not which part of the map". The words
+   * are the owner's (2026-12-24), typed here rather than imported.
+   */
+  const SQUARES =
+    'One exception: when you draw a route that follows roads and no instance of yours works it out, the record also shows which large squares of the map the route crosses, each about 28 by 22 km in the United States.';
+
+  async function ridePanel(
+    basemap: BasemapConfig | undefined,
+    routingGraph: RoutingGraphConfig | undefined,
+  ): Promise<string> {
+    const mounted = await mount(
+      <SettingsView
+        selection="maps"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+        announcements={disk()}
+        basemap={basemap}
+        routingGraph={routingGraph}
+      />,
+    );
+    const copy = mounted.container.querySelector('.oyl-map-tiles')?.textContent ?? '';
+    mounted.unmount();
+    return copy.replace(/\s+/g, ' ');
+  }
+
+  it('says, straight after what Cloudflare keeps, that a drawn route’s squares are in it — #4843', async () => {
+    const graph = readRoutingGraphConfig({});
+    expect(graph).toBeDefined();
+    expect(await ridePanel(PUBLISHED, graph)).toContain(
+      `that our Cloudflare account can see for up to 7 days. ${SQUARES} We don’t use it or share it.`,
+    );
+  });
+
+  it('says nothing of the squares in a build whose record cannot hold them — #4843', async () => {
+    const theirs: BasemapConfig = {
+      archiveUrl: 'https://maps.example.net/a.pmtiles',
+      attribution: OSM_ATTRIBUTION,
+    };
+    const ours = readRoutingGraphConfig({});
+    const elsewhere: RoutingGraphConfig = {
+      manifestUrl: 'https://maps.example.net/routing/r/manifest.json',
+    };
+    const builds: readonly [
+      string,
+      BasemapConfig | undefined,
+      RoutingGraphConfig | undefined,
+      boolean,
+    ][] = [
+      ['our tile host, no routing map', PUBLISHED, undefined, true],
+      ['our tile host, a routing map on another', PUBLISHED, elsewhere, true],
+      ['another tile host with a routing map of its own', theirs, elsewhere, false],
+      ['another tile host, our routing map', theirs, ours, false],
+      ['no map', undefined, undefined, false],
+    ];
+    for (const [build, basemap, graph, recordNamed] of builds) {
+      const copy = await ridePanel(basemap, graph);
+      expect(copy, build).toContain('Ride map');
+      expect(copy.includes('keeps a record of each map request'), build).toBe(recordNamed);
+      expect(copy, build).not.toContain('One exception');
+      expect(copy, build).not.toContain('28 by 22 km');
+    }
+  });
+
   it('offers no switch in a build with no map, and says it asks for nothing', async () => {
     const mounted = await settings(disk(), undefined);
     expect(toggleIn(mounted)).toBeNull();
@@ -2112,17 +2179,34 @@ describe('the ride map’s tiles — the owner’s decision of 2026-09-25', () =
         ]);
         const said = parts.map((each) => each.textContent ?? '').join(' ');
         expect(sentences(said)).toEqual(sentences(paragraphBefore3646(host, terrain, ours)));
-        // The switch is still after the text.
-        const toggle = toggleIn(mounted);
-        expect(
-          block !== undefined &&
-            toggle !== null &&
-            (block.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-        ).toBe(true);
         mounted.unmount();
       });
     }
   }
+
+  it('puts the switch, and what became of a press, above the sentences — #4848', async () => {
+    const mounted = await settings(disk(), PUBLISHED);
+    const toggle = toggleIn(mounted);
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    // The order a screen reader reads them in is the order on the page.
+    const panel = mounted.container.querySelector('.oyl-map-tiles');
+    const parts = ['h3', '[role="switch"]', '.oyl-status', '[data-oyl-kept-visible]'];
+    const order = [...(panel?.querySelectorAll(parts.join(', ')) ?? [])].map((each) =>
+      parts.find((part) => each.matches(part)),
+    );
+    expect(order).toEqual(parts);
+    expect(panel?.querySelector('.oyl-status')?.textContent).toContain(ANNOUNCEMENTS_SAVED);
+
+    // On the switch itself, a screen reader hears the first of the sentences below it.
+    const lead = document.getElementById(toggle?.getAttribute('aria-describedby') ?? '');
+    expect(lead?.textContent).toBe(
+      'When this is on, opening a ride that has GPS asks tiles.openzigs.com for the map around where you rode.',
+    );
+    mounted.unmount();
+  });
 });
 
 /**

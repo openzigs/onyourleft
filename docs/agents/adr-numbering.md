@@ -12,6 +12,11 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0118 is [ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md)**,
+  taken by [#4641](https://github.com/openzigs/onyourleft/issues/4641) on 2026-12-24 for whether a
+  built-in route's light, worked out offline from map data, may be shipped, and what the ODbL then
+  asks. **Proposed**: it waits on the owner's four answers in its D-7, and no light file is
+  committed until then. The next free number is **0119**.
   ⚠️ **0117 is [ADR 0117](../adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)**,
   taken by [#4639](https://github.com/openzigs/onyourleft/issues/4639) on 2026-12-22 for the
   realistic world's clear-day light, a colour grade inside AgX, the road drawn in its photograph's
@@ -20,7 +25,7 @@ It has the same authority as the root file. Where the text below says "this file
   ([ruling](https://github.com/openzigs/onyourleft/pull/4687#issuecomment-7974197470)). It supersedes in part ADR 0026
   D-9 and one sentence of its *What does not change*; ADR 0026 gained one dated `## Amendments`
   pointer. It followed **0116**, which #4408's pull request #4636 claimed while open and has since
-  written. The next free number is **0118**.
+  written. The next free number was then 0118.
   ⚠️ **0116 is [ADR 0116](../adr/0116-a-late-corridor-is-taken-up-while-the-ride-runs.md)**, taken by
   [#4408](https://github.com/openzigs/onyourleft/issues/4408) on 2026-12-22 for a route's map data that
   finishes loading after the ride has started being taken up during it, past what the rider can see,

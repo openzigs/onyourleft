@@ -47,6 +47,7 @@ import type { MovingCar } from './moving-car-frame';
 import type { ParkedCarsInView } from './parked-cars';
 import type { FieldLifeInView } from './field-life';
 import type { GroundCoverInView } from './ground-cover';
+import type { StoredIndex } from './light-file';
 import type { MappedBuildingsInView } from './mapped-buildings';
 import type { Embankment } from './overpasses';
 import type { PeopleInView } from './people';
@@ -605,6 +606,13 @@ export interface SceneFrame {
    * world, ADR 0054 D-6).
    */
   readonly mappedBuildings?: MappedBuildingsInView;
+  /**
+   * The stored light of the ride's route — #4641, `light-index.ts`: which
+   * files it is in. The SAME object on every frame of a ride; the realistic
+   * renderer reads the files as the rider comes to them. Absent on every
+   * route with none, whose light is worked out on the device (#4682).
+   */
+  readonly storedShade?: StoredIndex;
   /**
    * #3052, ADR 0096: an open-world ride's street names in view, each letter
    * a quad on its street's surface (`street-names.ts` §`streetNamesInView`).

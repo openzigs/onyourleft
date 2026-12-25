@@ -45,7 +45,7 @@ export interface PrecacheFile {
  *
  * ⚠️ An **exclusion** list, which is the opposite failure mode from the
  * inclusion list the header refuses: a pattern nobody updates leaves a new file
- * *in* the precache, which is the safe direction. Four entries:
+ * *in* the precache, which is the safe direction. Five entries:
  *
  * - a source map is a debugging artefact a rider never requests, and the
  *   product build emits none today, so this is insurance rather than a filter;
@@ -83,6 +83,11 @@ export interface PrecacheFile {
  *   offline once the camera has been used: the page keeps what it read
  *   (`src/offline/kept-text.ts`), and this list has no part in it.
  *
+ * - ⚠️ **`light/`, since #4641** — the built-in routes' stored light
+ *   (`src/game/light-file.ts`), some 70 KB a kilometre once any is shipped
+ *   (ADR 0118): a ride reads the few files round it. Offline in a browser a
+ *   ride draws the light the device works out, as every other route does.
+ *
  * ⚠️ **`glyphs/` is deliberately NOT here, since #578.** The map's label
  * glyphs — six Roboto ranges and the font's licence, 586 KiB (about 312 KiB
  * gzipped) out of `public/glyphs/`, about a sixth on top of what a first
@@ -106,6 +111,8 @@ export const PRECACHE_EXCLUSIONS: readonly RegExp[] = [
   /^sw\.js$/,
   /^realistic\//,
   /^pose\//,
+  // #4641: a built-in route's stored light, read a stretch at a time on a ride of it.
+  /^light\//,
   // #2734: the in-browser routing engine, fetched on the first routed leg (`tools/routing/runtime-assets.ts`).
   /^routing\//,
 ];

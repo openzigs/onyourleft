@@ -32,7 +32,6 @@ import {
   shadeWindowAt,
   softenStep,
   sunAxes,
-  type ShadeFile,
   type ShadePiece,
   type ShadeVector,
 } from './shade-window';
@@ -676,73 +675,6 @@ describe('what the shaded programs are handed — #4682', () => {
   });
 });
 
-describe('the same two textures from a file — #4682, ADR 0117 D-5.6', () => {
-  const axes = sunAxes(SUN);
-  const dot = (a: ShadeVector, b: ShadeVector): number => a.x * b.x + a.y * b.y + a.z * b.z;
-  const file: ShadeFile = {
-    toward: [axes.toward.x, axes.toward.y, axes.toward.z],
-    sun: {
-      u: [axes.u.x, axes.u.y, axes.u.z],
-      v: [axes.v.x, axes.v.y, axes.v.z],
-      minU: dot(RIDER, axes.u) - 1500,
-      minV: dot(RIDER, axes.v) - 1500,
-      span: 3000,
-    },
-    above: { minX: RIDER.x - 1000, minZ: RIDER.z - 1000, span: 2000 },
-  };
-  const pictures = { sun: { name: 'sun' } as unknown as Texture, above: {} as Texture };
-
-  it('hands the programs the file’s two textures and place, and draws no pass where it covers the rider', () => {
-    const window = new ShadeWindow();
-    const to = recorded();
-    const uniforms = programUniforms();
-    window.setFile(file, pictures);
-    expect(ride(window, to, 20)).toEqual(['show', ...Array.from({ length: 19 }, () => undefined)]);
-    expect(to.calls).toEqual([]);
-    window.apply(1);
-    expect(uniforms['oylShadeSun']?.value).toBe(pictures.sun);
-    expect(uniforms['oylShadeAbove']?.value).toBe(pictures.above);
-    expect(numbers(uniforms['oylShadeSunFrame']?.value)).toEqual([
-      file.sun.minU,
-      file.sun.minV,
-      1 / 3000,
-      1 / 3000,
-    ]);
-    expect(numbers(uniforms['oylShadeAboveFrame']?.value)).toEqual([
-      file.above.minX,
-      file.above.minZ,
-      1 / 2000,
-      1 / 2000,
-    ]);
-    expect(uniforms['oylShadeShare']?.value).toBe(1);
-    window.dispose();
-  });
-
-  it('bakes on the device where the file does not reach, and lets go of a file', () => {
-    const window = new ShadeWindow();
-    const to = recorded();
-    const uniforms = programUniforms();
-    window.setFile(file, pictures);
-    ride(window, to, 1);
-    const outside = { ...RIDER, x: RIDER.x + 1200 };
-    expect(ride(window, to, SHADE_PIECES.length, outside)).toEqual([...SHADE_PIECES]);
-    window.apply(1);
-    expect(uniforms['oylShadeSun']?.value).toBe(window.sunTarget?.texture);
-    // Back inside: the file's again, with no pass.
-    const passes = to.passes.length;
-    expect(ride(window, to, 2)).toEqual(['show', undefined]);
-    expect(to.passes).toHaveLength(passes);
-    window.apply(1);
-    expect(uniforms['oylShadeSun']?.value).toBe(pictures.sun);
-    // Let go of: the device's from the next frame, and the file's pictures are not this window's to free.
-    window.setFile(undefined);
-    expect(ride(window, to, 1)).toEqual(['gather']);
-    window.apply(1);
-    expect(uniforms['oylShadeSun']?.value).not.toBe(pictures.sun);
-    window.dispose();
-  });
-});
-
 describe('the surfaces built with the shade’s code, and without it — #4682', () => {
   it('builds the road and the ground without it unless asked, as every surface was before', () => {
     for (const material of [road(), ground(), road(false), ground(false)]) {
@@ -762,7 +694,10 @@ describe('the surfaces built with the shade’s code, and without it — #4682',
       expect(receivesShade(shaded), name).toBe(true);
       const { vertex, fragment, key, uniforms } = compiled(shaded);
       // A program of its own: the last rung's is not this one with a switch in it.
-      expect(key, name).toBe(`${compiled(plain).key}|oyl-shade`);
+      // It reads its own shade a fragment at a time, so it is not also shaded as
+      // what stands on it is (#4641).
+      expect(key, name).toBe(`${compiled(plain).key.replace('|oyl-place', '')}|oyl-shade`);
+      expect(vertex).not.toContain('vOylPlace');
       const summed = fragment.indexOf('#include <lights_fragment_end>');
       expect(summed).toBeGreaterThan(0);
       expect(fragment.indexOf(SHADE_RECEIVER_SAMPLES)).toBeGreaterThan(summed);

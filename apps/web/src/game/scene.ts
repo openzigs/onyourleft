@@ -307,6 +307,7 @@ import {
 import { NO_WALL_GAPS } from './wall-gaps';
 import { worldStyle } from './world';
 import type { WorldCorridor } from './world-data/corridor';
+import type { StoredIndex } from './light-file';
 import {
   COMPOSED_COVER_METRES,
   COMPOSED_FURNITURE_METRES,
@@ -454,6 +455,8 @@ export interface SceneInput {
    * `world-data/corridor-wiring.test.tsx` reads it back off the input.
    */
   readonly mappedBuildings?: MappedBuildings | undefined;
+  /** #4641: the stored light of the ride's route, carried on to the renderer. @see port.ts §SceneFrame.storedShade */
+  readonly storedShade?: StoredIndex | undefined;
   /**
    * #4645: what is planted and set out by eye beside a built-in route
    * (`composed/composition-file.ts`): its rows stood beside the road, and the
@@ -1611,6 +1614,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
             input.mappedBranches,
           ),
         }),
+    ...(input.storedShade === undefined ? {} : { storedShade: input.storedShade }),
     corridor,
     // The camera follows the rider sideways — their drawn place, not the line's
     // — so the rider stays where `camera.ts` §`riderFrameBox` says they are.

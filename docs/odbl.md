@@ -250,6 +250,26 @@ authoring script are #4335's; the ten route files are #4336 to #4345.
   read and kept like any route's, under its `preset:` key and the owner, and never leaves the
   device.
 
+## A built-in route's light, worked out offline (accepted, none shipped yet)
+
+[ADR 0118](adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md),
+**Accepted** by the owner on 2026-12-24 for
+[#4641](https://github.com/openzigs/onyourleft/issues/4641). **No such file is in the repository or
+in any build yet**: the Central Park loop's come first, once
+[#4645](https://github.com/openzigs/onyourleft/issues/4645) has settled its planting, and git
+ignores the two places `light:bake` writes them to until then.
+
+- **What it is.** For a built-in preset route, the shade and one bounce of light over the land
+  beside its road, worked out by Blender from the scene the app draws, which is drawn from the
+  archive's OpenStreetMap data. No outline, name, address or OpenStreetMap identifier, though a
+  building's place can be roughly read back from its shade.
+- **What the ODbL asks.** ADR 0118 treats the files as a Derivative Database that is Publicly
+  Conveyed: offered under ODbL 1.0, with the licence named in each index and in a `LICENCE.txt`
+  beside the files (which `light:bake` already writes), the credit a ride on a preset already shows,
+  and the files themselves as the §4.6 a offer.
+- **What it does not change.** The on-device store: the command reads the archive, never a rider's
+  corridor. Tests draw with light made up in the test.
+
 ## What does not change
 
 The archive itself is distributed by Protomaps as *"an Open Database License Produced Work

@@ -15,20 +15,20 @@
  * ## What it reads, and what it throws for
  *
  * Top-level `const TYPE name = expr;` and `const TYPE name[N] = TYPE[N](…);`
- * and functions `TYPE name(TYPE param, …) { … }` over `float`, `int`, `vec2`
- * and `vec3`; statements `TYPE name = expr;`, `name = expr;` and `name op=
+ * and functions `TYPE name(TYPE param, …) { … }` over `float`, `int`, `vec2`,
+ * `vec3` and `vec4`; statements `TYPE name = expr;`, `name = expr;` and `name op=
  * expr;`, `if` / `else if` / `else`, and `return`; expressions `+ - * /`
  * (a vector with a vector or a float), `< <= > >= == !=`, `&& ||`, `?:`,
- * unary `-` and `!`, `.x .y .z .w` swizzles, `a[i]`, and calls — the
- * program's own, the constructors `vec2` `vec3` `float` `int` and `TYPE[N]`,
+ * unary `-` and `!`, `.xyzw` and `.rgba` swizzles, `a[i]`, and calls — the
+ * program's own, the constructors `vec2` `vec3` `vec4` `float` `int` and `TYPE[N]`,
  * and `abs min max clamp floor ceil fract sin cos mod mix step smoothstep
- * sign dot length normalize sqrt pow`. Anything else (`out` parameters, loops,
+ * sign dot length distance normalize sqrt pow`. Anything else (`out` parameters, loops,
  * structs, `uniform`) is a thrown error rather than a guess. Evaluated in
  * double precision, where the GPU uses single, so a comparison with the twin
  * is exact only where the twin is double too.
  */
 
-/** A value in the subset: a float or an int, or a `vec2` or `vec3` as an array. */
+/** A value in the subset: a float or an int, or a `vec2`, `vec3` or `vec4` as an array. */
 export type GlslNumbers = number | readonly number[];
 
 type Token = { readonly kind: 'number' | 'name' | 'symbol'; readonly text: string };
@@ -62,7 +62,7 @@ type Expr = (scope: Scope) => Value;
 /** A statement answers `undefined` to carry on, or `{ value }` once it has returned. */
 type Stmt = (scope: Scope) => { readonly value: Value } | undefined;
 
-const TYPES = new Set(['float', 'int', 'vec2', 'vec3', 'void']);
+const TYPES = new Set(['float', 'int', 'vec2', 'vec3', 'vec4', 'void']);
 
 function lookup(scope: Scope, name: string): Value {
   for (let s: Scope | undefined = scope; s !== undefined; s = s.parent) {
@@ -123,6 +123,7 @@ const BUILT_INS: Readonly<Record<string, (...args: Value[]) => Value>> = {
     return componentsOf(a).reduce((sum, x, i) => sum + x * (v[i] ?? 0), 0);
   },
   length: (a) => Math.hypot(...componentsOf(a)),
+  distance: (a, b) => Math.hypot(...componentsOf(lift((x, y) => x - y, [a, b]))),
   normalize: (a) => lift((x, l) => x / l, [a, Math.hypot(...componentsOf(a))]),
   int: (x) => lift(Math.trunc, [x]),
   float: (x) => x,
@@ -279,7 +280,7 @@ class Parser {
         value = (scope) => {
           const v = inner(scope);
           const parts = letters.map((letter) => {
-            const index = 'xyzw'.indexOf(letter);
+            const index = Math.max('xyzw'.indexOf(letter), 'rgba'.indexOf(letter));
             if (typeof v === 'number' || index < 0 || index >= v.length) {
               throw new Error(`glsl-program-testing: no swizzle .${letters.join('')}`);
             }
@@ -342,8 +343,8 @@ class Parser {
     }
     if (this.peek() !== '(') return (scope) => lookup(scope, name);
     const args = this.args();
-    if (name === 'vec2' || name === 'vec3') {
-      const width = name === 'vec2' ? 2 : 3;
+    if (name === 'vec2' || name === 'vec3' || name === 'vec4') {
+      const width = Number(name.slice(3));
       return (scope) => {
         const parts = args.flatMap((arg) => [arg(scope)].flat());
         if (parts.length === 1) return Array.from({ length: width }, () => parts[0] as number);

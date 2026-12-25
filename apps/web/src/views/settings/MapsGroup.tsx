@@ -11,10 +11,23 @@ import { KeptVisible } from '../../design/KeptVisible';
 import { StatusMessage } from '../../design/StatusMessage';
 import { deviceStorage, type PreferenceStorage } from '../../game/hud/announce-preference';
 import { PUBLISHED_BASEMAP_URL, type BasemapConfig } from '../../map/basemap';
+import type { RoutingGraphConfig } from '../../routing/browser-graph';
 import type { TerrainConfig } from '../../terrain/config';
 import { readMapTilesChoice, writeMapTilesChoice } from '../../map/tiles-preference';
 import { ANNOUNCEMENTS_NOT_KEPT, ANNOUNCEMENTS_SAVED, type PanelMessage } from './shared';
 import type { SettingsViewProps } from '../SettingsView';
+
+/**
+ * What Cloudflare's record does say about where: a routing graph is one file
+ * per square, so a file's name says which square a drawn route reached (#2734,
+ * #4843). The owner's words of 2026-12-24, and the privacy policy's too:
+ * `privacy/no-network.test.ts` holds the policy to this text.
+ */
+export const ROUTING_SQUARES_KEPT =
+  'One exception: when you draw a route that follows roads and no instance of yours works it out, the record also shows which large squares of the map the route crosses, each about 28 by 22 km in the United States.';
+
+/** The first sentence under the switch, which the switch names as its description. */
+const MAP_TILES_LEAD_ID = 'oyl-map-tiles-lead';
 
 /**
  * Whether a ride's map draws tiles under the line — the owner's decision of
@@ -22,7 +35,7 @@ import type { SettingsViewProps } from '../SettingsView';
  *
  * ⚠️ **One of two Settings switches here that start ON** (the draft reading
  * is the other, which contacts nothing), and the only one that
- * decides whether this app contacts a host. So the sentence beside it says
+ * decides whether this app contacts a host. So the text under it says
  * exactly what turning it on sends and to whom — the map area around a ride
  * and the device's IP address, to the host named in the build's own basemap
  * URL rather than a host typed beside it — and what turning it off keeps: the
@@ -39,10 +52,12 @@ function MapTilesPanel({
   storage,
   basemap,
   terrain,
+  routingGraph,
 }: {
   readonly storage: PreferenceStorage | undefined;
   readonly basemap: BasemapConfig | undefined;
   readonly terrain: TerrainConfig | undefined;
+  readonly routingGraph: RoutingGraphConfig | undefined;
 }): JSX.Element {
   const [drawn, setDrawn] = useState(() => readMapTilesChoice(storage));
   const [message, setMessage] = useState<PanelMessage | undefined>(undefined);
@@ -54,6 +69,11 @@ function MapTilesPanel({
   // somebody else's server, and this app can say nothing either way about its
   // logs — so for that host there is no retention sentence at all.
   const ours = host !== undefined && host === new URL(PUBLISHED_BASEMAP_URL).host;
+  // The squares are in that record only when the routing graph is on that host
+  // too: a build with none asks for none, and one with its own graph asks
+  // somebody else for them.
+  const squaresKept =
+    ours && routingGraph !== undefined && new URL(routingGraph.manifestUrl).host === host;
   return (
     <section
       className="oyl-panel oyl-announce oyl-map-tiles"
@@ -70,6 +90,38 @@ function MapTilesPanel({
       ) : (
         <>
           {/*
+            #4848: the switch first, and what became of a press straight under
+            it, then the sentences: it is how a rider says no to the requests
+            they describe, and below them it started under a phone's fold. A
+            screen reader hears the first of them with the switch, and the rest
+            next.
+          */}
+          <p>
+            <label className="oyl-announce__switch">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-describedby={MAP_TILES_LEAD_ID}
+                checked={drawn}
+                onChange={(event) => {
+                  const next = event.currentTarget.checked;
+                  setDrawn(next);
+                  setMessage(
+                    writeMapTilesChoice(storage, next)
+                      ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
+                      : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
+                  );
+                }}
+              />{' '}
+              Use map tiles for ride maps and the realistic world’s towns
+            </label>
+          </p>
+          {message === undefined ? null : (
+            <StatusMessage tone={message.tone} live>
+              {message.text}
+            </StatusMessage>
+          )}
+          {/*
             #666: kept on the screen, whole. What leaves the device and to whom
             is the privacy sentence #534's review and #558 put beside this
             switch, and a closed disclosure is one press from hidden.
@@ -79,13 +131,12 @@ function MapTilesPanel({
             laid out as a lead, a list and a closing line instead of one
             168-word paragraph: split only at sentence ends, and the
             conditional ones on the same values as before. The list is
-            spaced tightly and indented by one step, not the browser's 40 px:
-            a bulleted list is taller than the paragraph it was, and the switch
-            below must still clear a phone's fold
-            (`browser/controls-first.browser.spec.ts`).
+            spaced tightly and indented by one step, not the browser's 40 px.
+            However long it grows, the switch is above it and clears a phone's
+            fold (`browser/controls-first.browser.spec.ts`).
           */}
           <KeptVisible>
-            <p className="oyl-muted tw:mb-xs">
+            <p className="oyl-muted tw:mb-xs" id={MAP_TILES_LEAD_ID}>
               When this is on, opening a ride that has GPS asks {host} for the map around where you
               rode.
             </p>
@@ -104,7 +155,7 @@ function MapTilesPanel({
               )}
               {ours ? (
                 <li>
-                  {`Cloudflare, which runs ${host} for us, keeps a record of each map request — your IP address, the time, and your device or browser type, not which part of the map — that our Cloudflare account can see for up to 7 days. We don’t use it or share it.`}
+                  {`Cloudflare, which runs ${host} for us, keeps a record of each map request — your IP address, the time, and your device or browser type, not which part of the map — that our Cloudflare account can see for up to 7 days.${squaresKept ? ` ${ROUTING_SQUARES_KEPT}` : ''} We don’t use it or share it.`}
                 </li>
               ) : null}
             </ul>
@@ -113,46 +164,31 @@ function MapTilesPanel({
               background.
             </p>
           </KeptVisible>
-          <p>
-            <label className="oyl-announce__switch">
-              <input
-                type="checkbox"
-                role="switch"
-                checked={drawn}
-                onChange={(event) => {
-                  const next = event.currentTarget.checked;
-                  setDrawn(next);
-                  setMessage(
-                    writeMapTilesChoice(storage, next)
-                      ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
-                      : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
-                  );
-                }}
-              />{' '}
-              Use map tiles for ride maps and the realistic world’s towns
-            </label>
-          </p>
         </>
-      )}
-      {message === undefined ? null : (
-        <StatusMessage tone={message.tone} live>
-          {message.text}
-        </StatusMessage>
       )}
     </section>
   );
 }
 
 /** What the Maps group is handed. */
-export type MapsGroupProps = Pick<SettingsViewProps, 'announcements' | 'basemap' | 'terrain'>;
+export type MapsGroupProps = Pick<
+  SettingsViewProps,
+  'announcements' | 'basemap' | 'terrain' | 'routingGraph'
+>;
 
 /** Settings → Maps: the map-tile switch, and what it sends. */
-export function MapsGroup({ announcements, basemap, terrain }: MapsGroupProps): JSX.Element {
+export function MapsGroup({
+  announcements,
+  basemap,
+  terrain,
+  routingGraph,
+}: MapsGroupProps): JSX.Element {
   return (
     <MapTilesPanel
       storage={announcements === undefined ? deviceStorage() : announcements}
       basemap={basemap}
       terrain={terrain}
+      routingGraph={routingGraph}
     />
   );
 }

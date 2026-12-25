@@ -1,19 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-The ground cover's atlas: photoscanned grasses, weeds and wild flowers seen
-from the side, and fallen leaves and small stones seen from above -- #4642.
+The ground cover's atlas: photoscanned grass seen as a rider sees it, a
+little from above, weeds and wild flowers from the side, and fallen leaves and
+small stones from straight above -- #4642.
 
 Run by `process-assets.ts`, never by hand:
 
     Blender -b --factory-startup --python process_ground_cover.py -- \
         <first-scan.gltf> <out.png> <report.json> <columns> <tile-px-w> <tile-px-h> \
-        <tile>=<metres-wide>x<metres-tall> ... <raw-dir> ...
+        <tile>=<metres-wide>x<metres-tall>x<cells> ... <raw-dir> ...
 
 `src/game/ground-cover.ts` section COVER_TILES names the tiles, in the order
-they lie in the atlas, and section COVER_TILE_METRES says how large each is on
-the ground: `sources.ts` hands both over as arguments, so this file has no
-size of its own and a card is drawn at the size it was photographed at. A
-tile named here and not there, or there and not here, stops the run.
+they lie in the atlas, section COVER_TILE_METRES how large each is on the
+ground and section COVER_WIDE_TILES which are two cells wide: `sources.ts`
+hands them over as arguments, so this file has no size of its own. A tile
+named here and not there, or there and not here, stops the run.
 
 ## What a tile is
 
@@ -21,10 +22,16 @@ tile named here and not there, or there and not here, stops the run.
 objects are set down by a seeded generator (`random.Random`, the Mersenne
 Twister, whose `random()` is the same on every machine): many SMALL plants
 side by side, so one card reads as a patch of rough grass and not as one
-plant. A standing tile is seen from the side by an orthographic camera whose
-frame is the tile's own width and height, its bottom edge on the ground; a
-lying tile from straight above, everything inside the circle the frame holds
-(`ground-cover.ts` section "The circle, not the square").
+plant. Each tile has one of three views, by an orthographic camera whose frame
+is the tile's own width and height:
+
+- `side`: from the side, its bottom edge on the ground.
+- `sward`: from SWARD_DOWN above the level, over plants set down SWARD_DEPTH
+  either way of the middle, their heights in waves (`tussock`). From the side
+  a stand of grass is a hedge with a level foot; from the rider's eye it is
+  clumps one behind another, and its nearest feet are as uneven as its tops.
+- `top`: from straight above, everything inside the circle the frame holds
+  (`ground-cover.ts` section "The circle, not the square").
 
 The fallen leaves are ambientCG's photographs: each a flat card wearing one
 cell of the set's four-by-four sheet, cut out by the set's own opacity map.
@@ -83,8 +90,8 @@ RAW = {os.path.basename(os.path.dirname(FIRST_GLTF)): os.path.dirname(FIRST_GLTF
 for arg in args[6:]:
     if "=" in arg:
         name, size = arg.split("=")
-        wide, tall = size.split("x")
-        TILES.append((name, float(wide), float(tall)))
+        wide, tall, cells = size.split("x")
+        TILES.append((name, float(wide), float(tall), int(cells)))
     else:
         RAW[os.path.basename(os.path.normpath(arg))] = arg
 
@@ -105,6 +112,9 @@ MARGIN = 4
 FOOT = 0.004
 # How far before or behind a standing tile's middle a plant is set down, in metres.
 DEPTH = 0.1
+# The same for a sward, and how far below the level its camera looks.
+SWARD_DEPTH = 0.3
+SWARD_DOWN = math.radians(20)
 # The fallen leaves' sheet: four cells by four, each a leaf with its stalk.
 LEAF_CELLS = 4
 # A leaf's card, in metres: its cell is twice as wide as tall, and the blade is the right-hand half of it.
@@ -129,26 +139,24 @@ SMALL = ["small_a_LOD0", "small_b_LOD0", "mid_b_LOD0", "mid_c_LOD0"]
 TINY = ["tiny_a_LOD0", "tiny_b_LOD0", "tiny_c_LOD0", "tiny_d_LOD0", "tiny_e_LOD0", "tiny_f_LOD0"]
 TALL = ["tall_a_LOD0", "tall_b_LOD0", "tall_c_LOD0"]
 LAYOUT = {
-    "tuft": ("side", True, False, [(G1, SMALL, 12, (0.75, 1.1)), (G1, TINY, 26, (0.9, 1.5))]),
-    "tuft-rough": ("side", True, False, [(G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0", "small_a_LOD0"], 9, (0.9, 1.2)), (G1, TALL, 5, (0.8, 1.05)), (G1, TINY, 14, (1.0, 1.6))]),
-    "tuft-seeding": ("side", True, False, [(G2, ["c", "d", "e"], 4, (0.72, 0.9)), (G2, ["a", "b"], 6, (0.8, 1.15)), (G1, TALL, 4, (0.9, 1.15)), (G1, TINY, 10, (1.0, 1.5))]),
-    "tuft-dry": ("side", True, True, [(G1, SMALL, 11, (0.75, 1.1)), (G1, TALL, 3, (0.55, 0.72)), (G1, TINY, 20, (0.9, 1.5))]),
-    "tuft-dry-seeding": ("side", True, True, [(G1, TALL, 8, (0.85, 1.12)), (G1, ["mid_a_LOD0", "mid_b_LOD0", "small_a_LOD0"], 7, (0.9, 1.15)), (G1, TINY, 12, (1.0, 1.6))]),
+    "sward": ("sward", True, False, [(G1, SMALL, 96, (1.2, 2.0)), (G1, TINY, 170, (1.3, 2.4)), (G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0"], 40, (0.9, 1.25)), (G1, TALL, 8, (0.6, 0.8))]),
+    "sward-seeding": ("sward", True, False, [(G1, ["mid_a_LOD0", "large_b_LOD0", "mid_c_LOD0", "small_a_LOD0"], 84, (1.0, 1.4)), (G1, TALL, 34, (0.6, 0.9)), (G2, ["a", "b", "c", "d", "e"], 24, (0.55, 0.85)), (G1, TINY, 120, (1.3, 2.4))]),
+    "sward-dry": ("sward", True, True, [(G1, SMALL, 80, (1.2, 2.0)), (G1, TALL, 26, (0.6, 0.9)), (G1, ["mid_a_LOD0", "mid_b_LOD0"], 40, (0.95, 1.3)), (G1, TINY, 130, (1.3, 2.4))]),
     "fringe": ("side", True, False, [(G1, TINY, 170, (1.0, 1.7)), (G1, SMALL, 44, (0.5, 0.75)), (GB, ["seedling_a", "seedling_b", "seedling_c", "seedling_d"], 14, (0.7, 1.0))]),
     "weeds": ("side", False, False, [("dandelion_01", ["c_LOD0", "d_LOD0", "e_LOD0"], 4, (0.8, 1.0))]),
     "clover": ("side", False, False, [("celandine_01", ["a_LOD0", "b_LOD0", "e_LOD0"], 4, (0.6, 0.85))]),
-    "flowers-white": ("side", False, False, [("flower_heliophila", ["small"], 5, (0.4, 0.68)), (G1, TINY, 16, (0.9, 1.4))]),
-    "flowers-yellow": ("side", False, False, [("dandelion_01", ["a_LOD0", "b_LOD0"], 3, (0.8, 1.0)), ("celandine_01", ["c_LOD0", "d_LOD0"], 2, (0.7, 0.9)), (G1, TINY, 12, (0.9, 1.4))]),
-    "flowers-violet": ("side", False, False, [("periwinkle_plant", ["04_LOD0", "05_LOD0", "06_LOD0"], 5, (0.7, 0.95)), (G1, TINY, 16, (0.9, 1.4))]),
+    "flowers-white": ("side", False, False, [("flower_heliophila", ["small"], 15, (0.75, 1.15))]),
+    "flowers-yellow": ("side", False, False, [("dandelion_01", ["a_LOD0", "b_LOD0"], 9, (1.0, 1.45)), ("celandine_01", ["c_LOD0", "d_LOD0"], 7, (0.9, 1.3)), (G1, TINY, 20, (1.0, 1.7))]),
+    "flowers-violet": ("side", False, False, [("periwinkle_plant", ["04_LOD0", "05_LOD0", "06_LOD0"], 14, (0.8, 1.25)), (G1, TINY, 20, (1.0, 1.7))]),
     "leaves": ("top", False, False, [(LEAVES, [], 18, (0.55, 0.85))]),
-    "leaves-few": ("top", False, False, [(LEAVES, [], 7, (0.55, 0.85))]),
+    "stalks": ("side", True, True, [(G1, TALL, 9, (0.7, 1.0)), (G1, ["mid_a_LOD0", "small_a_LOD0"], 3, (0.7, 0.9)), (G1, TINY, 5, (1.0, 1.6))]),
     "stones": ("top", False, False, [(ROCKS, ["rock07", "rock08", "rock09", "rock12", "rock13"], 7, (0.022, 0.05))]),
     "grit": ("top", False, False, [(ROCKS, ["rock07", "rock08", "rock09", "rock12", "rock13"], 46, (0.006, 0.014))]),
 }
 
-if sorted(name for name, _, _ in TILES) != sorted(LAYOUT):
-    raise SystemExit(f"the tiles asked for are {[name for name, _, _ in TILES]}; this script lays out {sorted(LAYOUT)}")
-ROWS = math.ceil(len(TILES) / COLUMNS)
+if sorted(name for name, _, _, _ in TILES) != sorted(LAYOUT):
+    raise SystemExit(f"the tiles asked for are {[name for name, _, _, _ in TILES]}; this script lays out {sorted(LAYOUT)}")
+ROWS = math.ceil(sum(cells for _, _, _, cells in TILES) / COLUMNS)
 
 
 def cut_out_of(scan):
@@ -316,6 +324,12 @@ atlas = np.zeros((ROWS * TILE_H, COLUMNS * TILE_W, 4), dtype=np.float32)
 report_tiles = {}
 
 
+def tussock(along, waves):
+    """How tall the sward is `along` its tile, against its plants' own height."""
+    roll = math.sin(along * math.tau * 2 + waves[0]) + math.sin(along * math.tau * 3 + waves[1]) + 0.7 * math.sin(along * math.tau * 7 + waves[2])
+    return 0.8 + 0.12 * roll
+
+
 def to_linear(srgb):
     return np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
 
@@ -360,17 +374,24 @@ def carried(pixels):
     return out
 
 
-for index, (name, wide, tall) in enumerate(TILES):
+cell = 0
+for index, (name, wide, tall, cells) in enumerate(TILES):
+    tile_w = cells * TILE_W
+    scene.render.resolution_x = tile_w
     view, grey, dry, pieces = LAYOUT[name]
     numbers = random.Random(SEED * 1000 + index)
     placed = []
+    waves = [numbers.random() * math.tau for _ in range(3)]
     # The share of the frame the margin takes, each way.
-    inset_x = wide * MARGIN / TILE_W
+    inset_x = wide * MARGIN / tile_w
     inset_y = tall * MARGIN / TILE_H
     for scan, suffixes, count, (least, most) in pieces:
         for each in range(count):
             scale = least + (most - least) * numbers.random()
             turn = numbers.random() * math.tau
+            along = (each + numbers.random()) / count
+            if view == "sward":
+                scale *= tussock(along, waves)
             if scan == LEAVES:
                 source_mesh = leaf_meshes[int(numbers.random() * len(leaf_meshes))]
                 radius = math.hypot(LEAF_CARD[0], LEAF_CARD[1]) / 2 * scale
@@ -382,12 +403,12 @@ for index, (name, wide, tall) in enumerate(TILES):
                 item = bpy.data.objects.new(f"{name}-{each}", source.data)
                 item.data.materials[0] = materials[(scan, dry and (scan, True) in materials)]
                 lift = 0.0
-            if view == "side":
+            if view != "top":
                 # Along the frame, the whole plant inside it; and a little
                 # before or behind, so the plants overlap as a patch's do.
                 reach = max(0.0, wide / 2 - inset_x - radius)
-                x = (numbers.random() * 2 - 1) * reach
-                y = (numbers.random() * 2 - 1) * DEPTH
+                x = (along * 2 - 1) * reach
+                y = (numbers.random() * 2 - 1) * (SWARD_DEPTH if view == "sward" else DEPTH)
             else:
                 # Anywhere in the circle the frame holds, the whole of it inside.
                 reach = max(0.0, min(wide, tall) / 2 - max(inset_x, inset_y) - radius)
@@ -401,10 +422,15 @@ for index, (name, wide, tall) in enumerate(TILES):
             placed.append(item)
     camera_data.ortho_scale = wide
     # The frame is `wide` across; its height is set by the pixels' shape.
-    square = wide * TILE_H / TILE_W
+    square = wide * TILE_H / tile_w
     scene.render.pixel_aspect_x = max(1.0, square / tall)
     scene.render.pixel_aspect_y = max(1.0, tall / square)
-    if view == "side":
+    if view == "sward":
+        # The nearest plants' feet are on the first texel above the margin.
+        up = tall / 2 - FOOT - inset_y - SWARD_DEPTH * math.sin(SWARD_DOWN)
+        camera.location = (0, -5 * math.cos(SWARD_DOWN) + up * math.sin(SWARD_DOWN), 5 * math.sin(SWARD_DOWN) + up * math.cos(SWARD_DOWN))
+        camera.rotation_euler = (math.pi / 2 - SWARD_DOWN, 0, 0)
+    elif view == "side":
         foot = FOOT + inset_y
         camera.location = (0, -5, tall / 2 - foot)
         camera.rotation_euler = (math.pi / 2, 0, 0)
@@ -415,7 +441,7 @@ for index, (name, wide, tall) in enumerate(TILES):
     scene.render.filepath = path
     bpy.ops.render.render(write_still=True)
     image = bpy.data.images.load(path)
-    pixels = np.array(image.pixels[:], dtype=np.float32).reshape(TILE_H, TILE_W, 4)
+    pixels = np.array(image.pixels[:], dtype=np.float32).reshape(TILE_H, tile_w, 4)
     bpy.data.images.remove(image)
     for item in placed:
         bpy.data.objects.remove(item)
@@ -432,8 +458,11 @@ for index, (name, wide, tall) in enumerate(TILES):
         pixels[:, :, :3] = to_srgb(linear / np.maximum(mean, 1e-4) * GREY_MEAN)
     pixels[:, :, 3] = np.clip(pixels[:, :, 3] * ALPHA_GAIN, 0.0, 1.0)
     pixels = carried(pixels)
-    column, row = index % COLUMNS, index // COLUMNS
-    atlas[row * TILE_H : (row + 1) * TILE_H, column * TILE_W : (column + 1) * TILE_W, :] = pixels
+    column, row = cell % COLUMNS, cell // COLUMNS
+    if column + cells > COLUMNS:
+        raise SystemExit(f"{name} would run over the end of a row of the atlas")
+    atlas[row * TILE_H : (row + 1) * TILE_H, column * TILE_W : column * TILE_W + tile_w, :] = pixels
+    cell += cells
     report_tiles[name] = round(coverage * 1000)
 
 out = bpy.data.images.new("ground-cover", COLUMNS * TILE_W, ROWS * TILE_H, alpha=True)

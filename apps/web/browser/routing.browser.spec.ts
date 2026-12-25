@@ -21,14 +21,25 @@
  *   clicks follow the grid's roads (the control).
  *
  * And that every request the engine makes, from the page or its worker, is to
- * this origin: the SDK reports nowhere else.
+ * this origin: the SDK reports nowhere else. And that the files it asks for
+ * are the ones `apps/mobile/RELEASE.md` §8 lists for the person who checks
+ * Cloudflare's record before a tag (#4843).
  *
  * What it does not prove is `routing-harness.tsx`'s list.
  */
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import { expect, test, type Page } from '@playwright/test';
 
 import { HARNESS_ORIGIN } from '../playwright.config';
+import { GRID_PATH, GRID_RELEASE } from './valhalla-grid-release';
+
+const RELEASE_DOC = readFileSync(
+  fileURLToPath(new URL('../../mobile/RELEASE.md', import.meta.url)),
+  'utf8',
+);
 
 async function open(page: Page): Promise<void> {
   const response = await page.goto(`${HARNESS_ORIGIN}/routing.html`);
@@ -117,6 +128,35 @@ test.describe('in-browser routing in a real engine — #2734', () => {
     expect(off?.filter((result) => result.failure !== undefined)).toHaveLength(2);
     // The SDK, its worker and its WebAssembly, and every tile: this origin and nowhere else.
     expect([...origins]).toStrictEqual([HARNESS_ORIGIN]);
+  });
+
+  test('the engine asks for the files RELEASE.md §8 lists, and no other — #4843', async ({
+    page,
+  }) => {
+    const release = `${GRID_PATH}${GRID_RELEASE}/`;
+    const asked = new Set<string>();
+    page.context().on('request', (request) => {
+      const { pathname } = new URL(request.url());
+      if (!pathname.startsWith(release)) return;
+      // A tile as the table writes one: its level, and not which it is.
+      asked.add(pathname.slice(release.length).replace(/^(tiles\/\d+)\/.+\.gph$/, '$1/…/<id>.gph'));
+    });
+    await open(page);
+    await page.evaluate(() => window.__oylRouting?.contract());
+    // The rows of §8's table that are the routing graph's, less the release's own directory.
+    const listed = [...RELEASE_DOC.matchAll(/^\| `\/routing\/[^/`]+\/([^`]+)`/gm)].map(
+      (match) => match[1]!,
+    );
+    expect([...asked].filter((file) => !listed.includes(file))).toStrictEqual([]);
+    // Asked for at all. The grid has no level 0.
+    expect([...asked]).toEqual(
+      expect.arrayContaining([
+        'manifest.json',
+        'config.json',
+        'tiles/2/…/<id>.gph',
+        'tiles/1/…/<id>.gph',
+      ]),
+    );
   });
 
   test('dragging one of five waypoints asks the engine for the two legs beside it, and no more', async ({
