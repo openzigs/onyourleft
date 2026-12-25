@@ -70,7 +70,7 @@
  * (`way-roads.ts`), which a village's street trees are not, since a verge
  * tree stands along the route's road and knows nothing of a way's mouth; and
  * the natural scenery keeps up to half the budget ahead of them
- * (`scene.ts` §`NATURAL_SCATTER_SHARE`), so a low rung at a town's edge does
+ * (`scatter.ts` §`NATURAL_SCATTER_SHARE`), so a low rung at a town's edge does
  * not strip the countryside round the rider for the town's trees ahead.
  *
  * Only the route's own road is planted. After an open-world junction press

@@ -207,9 +207,10 @@ function digest(lines: readonly string[]): string {
 
 /**
  * Every item of every frame of a sweep along the fixture, in frame order.
- * `wooded` is #1534's control: the settlements' ground left as it was.
+ * `wooded` is #1534's control: the settlements' ground left as it was;
+ * `scatterItems` #4833's: a budget that takes nothing away.
  */
-function sweep(wooded = false): readonly ScatterItem[] {
+function sweep(wooded = false, scatterItems?: number): readonly ScatterItem[] {
   const profile = routeProfile(bendingRoute());
   const origin = corridorOrigin(profile);
   const start = atStartLine(profile);
@@ -220,6 +221,7 @@ function sweep(wooded = false): readonly ScatterItem[] {
       origin,
       state: { ...start, ride: { ...start.ride, distance: metres(at) } },
       settlementsWooded: wooded,
+      ...(scatterItems === undefined ? {} : { scatterItems }),
     });
     items.push(...frame.scatter);
   }
@@ -387,7 +389,24 @@ describe('the arrangement a route produces — #341', () => {
     // the drawn ground's triangles beside it, about 150 m ahead, are others:
     // 234 of the sweep's 8 599 items stand up to 16 mm higher or lower, three
     // by more than 10 mm. The plan digest and the counts are unmoved.
-    expect(digest(placed.map(serialise))).toBe('fe251645');
+    //
+    // ⚠️ **And for #4833, which changes what the scatter budget leaves out and
+    // moves nothing** — `fe251645` before it. An item is drawn where the budget
+    // has room for it there and at every place still to come
+    // (`scatter.ts` §`SteadyBudget`), so that none comes and goes, and a frame
+    // of this fixture, whose budget binds nearly all along it, carries a
+    // twelfth less. "takes none of it away", below, is the evidence that
+    // nothing stands anywhere else: with no budget to spend, the sweep is the
+    // one `main` had before it, to the digit.
+    expect(digest(placed.map(serialise))).toBe('29b31a6c');
+  });
+
+  it('places the same scenery with a budget that takes none of it away — #4833', () => {
+    // Taken on `main` at a219a215c, before a line of #4833 was written.
+    const every = sweep(false, 1_000_000);
+    expect(every).toHaveLength(10_245);
+    expect(digest(every.map(serialise))).toBe('381ea420');
+    expect(digest(every.map(serialisePlan))).toBe('c4b65dc1');
   });
 
   it('places the same scenery IN PLAN as it did before the terrain — #458', () => {
@@ -421,7 +440,10 @@ describe('the arrangement a route produces — #341', () => {
     // 1 % longer or shorter, so a village's trees each side moved along by
     // under a metre (0.15 m to 0.8 m measured on such an arc). The counts
     // below did not move.
-    expect(digest(placed.map(serialisePlan))).toBe('c973d774');
+    //
+    // ⚠️ **#4833 moved it, and it was `c973d774` until then**: what the budget
+    // leaves out, as above, and only that.
+    expect(digest(placed.map(serialisePlan))).toBe('4cd38946');
   });
 
   it('places exactly what it did before #1534 with the settlements’ ground left wooded — #1534’s control', () => {
@@ -482,11 +504,13 @@ describe('the arrangement a route produces — #341', () => {
     // of its houses and rows of shops (`320c99ae` before and after with
     // those two kinds' heights written as `h`).
     // ⚠️ **And `dcebd2d6` until #4789**, for the sweep's reason: heights only.
-    expect(digest(wooded.map(serialise))).toBe('6e9f3d1c');
+    // ⚠️ **#4833 moved this control, for the sweep's reason, and it was
+    // `6e9f3d1c` / `39211790`, 6 961 natural items in 1 025 places until then.**
+    expect(digest(wooded.map(serialise))).toBe('47b452f5');
     // ⚠️ And `ab1429af` until #3319's review, for the same reason.
-    expect(digest(wooded.map(serialisePlan))).toBe('39211790');
-    expect(natural.length).toBe(6961);
-    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(1025);
+    expect(digest(wooded.map(serialisePlan))).toBe('b3dc49b1');
+    expect(natural.length).toBe(6340);
+    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(1011);
     expect(wooded.length - natural.length).toBe(1901);
   });
 
@@ -568,8 +592,11 @@ describe('the arrangement a route produces — #341', () => {
     // ⚠️ **6 661 in 968 places until #3319**: its 66 street trees are a
     // natural kind (`tree-broadleaf`) and are counted here, and the natural
     // scenery cedes 29 items of the budget to them.
-    expect(natural.length).toBe(6698);
-    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(977);
+    //
+    // ⚠️ **6 698 in 977 places until #4833**, whose budget draws nothing it has
+    // no room for further on. Of the places, 14 are never drawn at all.
+    expect(natural.length).toBe(6114);
+    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(963);
     // ⚠️ 1 917 until #1565, whose crossroads takes each village's middle plot.
     expect(placed.length - natural.length).toBe(1901);
   });
@@ -657,11 +684,15 @@ describe('the arrangement a route produces — #341', () => {
     // ⚠️ And since #3319 (`tree-conifer 779.333 23.179 173.764 5.459 0.741`
     // until then), 37 items longer (its street trees, less what they took of
     // the budget), so the middle is another again; the first and last did not move.
+    // ⚠️ And since #4833 the middle and the last (`tree-broadleaf 679.466
+    // 17.846 266.489 5.600 1.233` and `tree-conifer 696.874 42.979 -291.754
+    // 0.240 1.178` until then): the budget leaves out more, and what it leaves
+    // is in the road's order, where it was in the order it was wanted in.
     expect(middle === undefined ? '' : serialise(middle)).toBe(
-      'tree-broadleaf 679.466 17.846 266.489 5.600 1.233',
+      'tree-conifer 752.680 21.384 210.989 5.205 0.857',
     );
     expect(last === undefined ? '' : serialise(last)).toBe(
-      'tree-conifer 696.874 42.979 -291.754 0.240 1.178',
+      'shrub 429.785 45.958 -415.741 1.634 1.212',
     );
     // ⚠️ #2101 moved all three heights and nothing else: `-0.280`, `23.185`
     // and `42.982` until then. Each item stands at the height of the drawn

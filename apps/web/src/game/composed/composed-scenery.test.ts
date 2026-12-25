@@ -29,6 +29,7 @@ import {
   northRoute,
   steepValleyRoute,
   valleyRoute,
+  windingRoute,
 } from '../route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from '../scatter';
 import { sceneFrame, type SceneInput } from '../scene';
@@ -37,7 +38,7 @@ import { PLOT_METRES } from '../settlements';
 import { atStartLine } from '../simulation';
 import { finished } from '../steps';
 import { LIGHT_AGREE_METRES } from '../stored-light';
-import { ROAD_WIDTH_METRES } from '../terrain';
+import { drawnRoadPosition, ROAD_WIDTH_METRES } from '../terrain';
 import { walkedGroundMargin } from '../walked-ground';
 import {
   COMPOSED_BEHIND_METRES,
@@ -469,6 +470,92 @@ describe('the same planting on every ride and every lap — #4645', () => {
   });
 });
 
+describe('under the rung’s budget — #4833', () => {
+  // Close enough planted that every frame has several times what a low rung has room for.
+  const dense = (length: number): Composition =>
+    fixtureComposition({
+      lengthMetres: Math.floor(length),
+      covers: [[0, Math.floor(length)]],
+      plants: [
+        fixtureRow({ to: Math.floor(length), every: 4, seen: 400 }),
+        fixtureRow({
+          name: 'behind',
+          to: Math.floor(length),
+          near: 12,
+          far: 30,
+          every: 3,
+          seen: 300,
+        }),
+      ],
+      furniture: [],
+    });
+  const roads = [
+    ['a winding road', windingRoute(1_500)],
+    ['a loop', circuitRoute(300)],
+  ] as const;
+
+  it.each(
+    roads.flatMap(([name, profile]) =>
+      [60, 160, 240].map((most) => [name, most, profile] as const),
+    ),
+  )(
+    'brings each plant in once on %s with a budget of %d, and never carries more',
+    (_name, most, profile) => {
+      const composition = dense(profile.totalDistance);
+      const ground = unmappedGround(profile);
+      const last = new Map<ScatterItem, number>();
+      const all = new Map<number, number>();
+      let spent = 0;
+      let bound = 0;
+      let step = 0;
+      for (let at = 0; at < profile.totalDistance; at += COMPOSED_STEP_METRES) {
+        step += 1;
+        const { plants } = composedInView(composition, ground, at, at - 60, at + REACH, most);
+        expect(plants.length).toBeLessThanOrEqual(most);
+        all.set(step, plants.length);
+        for (const plant of plants) {
+          const was = last.get(plant);
+          last.set(plant, step);
+          // Gone a while is a plant the road has turned from, past its own distance.
+          if (was !== undefined && was !== step - 1)
+            expect(step - was, `at ${String(at)} m`).toBeGreaterThan(5);
+        }
+      }
+      step = 0;
+      for (let at = 0; at < profile.totalDistance; at += COMPOSED_STEP_METRES) {
+        step += 1;
+        if (composedInView(composition, ground, at, at - 60, at + REACH).plants.length <= most)
+          continue;
+        bound += 1;
+        spent += all.get(step) ?? 0;
+      }
+      expect(bound).toBeGreaterThan(50);
+      expect(spent / bound).toBeGreaterThan(most * 0.75);
+    },
+  );
+
+  it('fades a plant in from where the budget has room for it, and leaves the rest their row’s own distance', () => {
+    const profile = northRoute(3_000, () => 10);
+    const composition = dense(3_000);
+    const ground = unmappedGround(profile);
+    const at = 1_000;
+    const few = composedInView(composition, ground, at, at - 60, at + REACH, 60).plants;
+    const every = composedInView(composition, ground, at, at - 60, at + REACH).plants;
+    const place = ({ x, z }: ScatterItem): string => `${String(x)},${String(z)}`;
+    const own = new Map(every.map((plant) => [place(plant), plant.carried ?? Number.NaN]));
+    const away = (plant: ScatterItem): number =>
+      Math.hypot(
+        plant.x - drawnRoadPosition(profile, ground.origin, at).x,
+        plant.z - drawnRoadPosition(profile, ground.origin, at).z,
+      );
+    expect(few.length).toBeGreaterThan(30);
+    for (const plant of few) {
+      expect(plant.carried).toBeLessThan((own.get(place(plant)) ?? Number.NaN) / 2);
+      expect(plant.carried).toBeGreaterThanOrEqual(away(plant) - COMPOSED_STEP_METRES);
+    }
+  });
+});
+
 describe('a frame of a composed ride — #4645', () => {
   function frameAt(rider: number, composition?: Composition, change: Partial<SceneInput> = {}) {
     return sceneFrame({
@@ -505,8 +592,14 @@ describe('a frame of a composed ride — #4645', () => {
   });
 
   /** A frame of an unmapped road, or of a town's, with a file that covers it all and without. */
-  function roadside(profile: RouteProfile, rider: number, composition?: Composition) {
+  function roadside(
+    profile: RouteProfile,
+    rider: number,
+    composition?: Composition,
+    scatterItems = 240,
+  ) {
     return frameAt(rider, composition, {
+      scatterItems,
       profile,
       origin: unmappedGround(profile).origin,
       worldCorridor: undefined,
@@ -750,6 +843,32 @@ describe('a frame of a composed ride — #4645', () => {
     expect(Math.max(...few.map(({ z }) => z))).toBeLessThan(
       Math.max(...frame.scatter.map(({ z }) => z)),
     );
+  });
+
+  it('brings no plant back that a frame let go, at the lowest rung’s budget — #4833', () => {
+    const profile = windingRoute(1_500);
+    const length = Math.ceil(profile.totalDistance);
+    const thick = fixtureComposition({
+      lengthMetres: length,
+      covers: [[0, length]],
+      plants: [fixtureRow({ to: length, every: 4, far: 30, seen: 300 })],
+      furniture: [],
+    });
+    const last = new Map<string, number>();
+    let full = 0;
+    for (let step = 0; step < 300; step += 1) {
+      const { scatter } = roadside(profile, 100 + step * 2, thick, 60);
+      const plants = scatter.filter(({ kind }) => kind === 'tree-broadleaf');
+      expect(plants.length).toBeLessThanOrEqual(60);
+      if (plants.length > 40) full += 1;
+      for (const { x, z } of plants) {
+        const key = `${String(x)},${String(z)}`;
+        const gone = step - 1 - (last.get(key) ?? step - 1);
+        last.set(key, step);
+        if (gone > 0 && gone <= 5) expect.fail(`gone for ${String(gone)} at step ${String(step)}`);
+      }
+    }
+    expect(full).toBeGreaterThan(150);
   });
 
   it('stands nothing across a street that meets the road', () => {

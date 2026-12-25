@@ -107,10 +107,14 @@ import type {
   WaterFrame,
 } from './port';
 import {
+  NATURAL_SCATTER_SHARE,
+  plantedInBudget,
+  sameOrigin,
   SCATTER_MAX_ITEMS,
   SCATTER_WAY_REACH_METRES,
   scatterAt,
   scatterSeed,
+  type PlantedRoad,
   type ScatterItem,
   type ScatterWay,
   type StructureKind,
@@ -226,7 +230,7 @@ import { railTrack, railTrackAt } from './rail-track';
 import { TURNED_OFF_REACH_METRES, wayRoads, type WayReached } from './way-roads';
 import { courseJunctionsTurned } from './course-junctions';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
-import { standsOnPavement, streetTreesAt } from './street-trees';
+import { standsOnPavement, streetTreeAlong, streetTreesAt } from './street-trees';
 import { townTreesAt } from './town-trees';
 import { clearOfWalkedGround, distanceToStreetPaving, type WalkedGround } from './walked-ground';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
@@ -1383,6 +1387,9 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #4349: the side streets on the ground this frame draws, not on the
   // nearest stretch's, which may be another pass of the route.
   layOnDrawnGround(sideRoads, ground);
+  // #4833: and their trees over the whole route, where they can be told from it,
+  // so the generated scenery's budget is shared with them ahead of the rider.
+  const planted = streetTreesAhead(input, seed);
   // #4631: what a person walks, rides or drives on, which every tree, shrub
   // and rock is kept off, whoever placed it: every pass of the road, the
   // corridor's mapped footways (all of them, not the pieces this frame has in
@@ -1425,6 +1432,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           riderDistance,
           (corridor.centre[0] as CorridorPoint).along,
           (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+          // Beside generated scenery the two share it below, frame by frame.
+          coversAll(composition, input.profile) ? scatterBudgetOf(input) : undefined,
         );
   const {
     scatter: items,
@@ -1446,12 +1455,19 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // a slot of the scatter budget and then be dropped.
     standingOnGround(
       [
-        ...streetTreesAt(
-          roadStreets,
-          input.profile,
-          input.origin,
+        ...inTheirBudget(
+          streetTreesAt(
+            roadStreets,
+            input.profile,
+            input.origin,
+            seed,
+            input.landClass ?? NO_LAND_CLASS,
+          ),
+          planted,
+          corridor,
+          input,
+          riderDistance,
           seed,
-          input.landClass ?? NO_LAND_CLASS,
         ),
         ...wayStreetTrees,
       ],
@@ -1478,6 +1494,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       ),
       ground,
     ),
+    planted,
     composed?.plants,
     ground,
   );
@@ -3307,6 +3324,8 @@ function scenery(
   streetTreeRoads: readonly SideRoad[],
   /** PR #3578: a mapped town's verge and garden trees (`town-trees.ts`). */
   townTrees: readonly ScatterItem[],
+  /** #4833: the street trees that are in their budget already. @see streetTreesAhead */
+  plantedAhead: PlantedRoad | undefined,
   /** #4645: a built-in route's own planting in view (`composed/composed-scenery.ts`). */
   composedPlants: readonly ScatterItem[] | undefined,
   /** The ground this frame draws, which that planting is stood on once it is cleared. */
@@ -3408,7 +3427,7 @@ function scenery(
   // frame built at the rung before last spends its budget in frame order and
   // stops where it runs out (`three-renderer.ts` §`ScatterBelt.setBudget`,
   // §`RealisticVegetationBelt.setBudget`), and keeps the street trees then.
-  const scatterBudget = Math.max(0, input.scatterItems ?? SCATTER_MAX_ITEMS);
+  const scatterBudget = scatterBudgetOf(input);
   // #4631: the ONE check that keeps a tree, a shrub and a rock off the road,
   // the mapped footways and the pavements — asked of every source below,
   // FIRST: a planted tree it moves off a footway is then cleared off the
@@ -3474,7 +3493,7 @@ function scenery(
         );
   const candidates = composed.length === 0 ? townsOwn : [...townsOwn, ...composed];
   // #4645: and nothing generated where the route's own file plants alone.
-  const naturalAt = (most: number): readonly ScatterItem[] =>
+  const naturalAt = (room?: number): readonly ScatterItem[] =>
     generatedOnly(
       input,
       scatterAt(
@@ -3483,7 +3502,7 @@ function scenery(
         seed,
         first.along,
         last.along,
-        { maxItems: most, riderMetres: riderDistance },
+        { maxItems: scatterBudget, riderMetres: riderDistance, planted: plantedAhead, room },
         land,
         countryside,
         // #3051: and along every way out the route does not take, in the one budget.
@@ -3491,17 +3510,16 @@ function scenery(
       ),
     );
   // PR #3578's review: the natural scenery keeps up to
-  // {@link NATURAL_SCATTER_SHARE} of the budget where it wants that much, so
+  // `scatter.ts` §`NATURAL_SCATTER_SHARE` of the budget where it wants that much, so
   // a low rung at a town's edge does not give every slot to the town's trees
   // ahead and strip the countryside round the rider. What it does not want
   // the planted trees may take.
-  const wanted = candidates.length === 0 ? undefined : naturalAt(scatterBudget);
-  const reserve =
-    wanted === undefined
-      ? 0
-      : Math.min(wanted.length, Math.floor(scatterBudget * NATURAL_SCATTER_SHARE));
+  // #4833: where the trees ahead are known the two have shared the budget
+  // already, by the same rule and for every place still to come.
+  const wanted = naturalAt();
+  const reserve = Math.min(wanted.length, Math.floor(scatterBudget * NATURAL_SCATTER_SHARE));
   const planted =
-    candidates.length === 0
+    candidates.length === 0 || plantedAhead !== undefined
       ? candidates
       : nearestWithin(
           candidates,
@@ -3509,7 +3527,7 @@ function scenery(
           scatterBudget - reserve,
         );
   const natural =
-    wanted !== undefined && wanted.length <= scatterBudget - planted.length
+    wanted.length <= scatterBudget - planted.length
       ? wanted
       : naturalAt(scatterBudget - planted.length);
   // #1549: and off every mapped building's ground, by #1534's rule — whose
@@ -3645,13 +3663,85 @@ function nearestBoundaryFoot(
   return nearest;
 }
 
+/** How many trees, shrubs, rocks and posts this frame may carry. */
+function scatterBudgetOf({ scatterItems }: SceneInput): number {
+  return Math.max(0, scatterItems ?? SCATTER_MAX_ITEMS);
+}
+
+/** The one ride's street trees along its route. @see streetTreesAhead */
+let villageTrees:
+  | {
+      readonly profile: RouteProfile;
+      readonly origin: CorridorOrigin;
+      readonly seed: number;
+      readonly planted: PlantedRoad;
+    }
+  | undefined;
+
 /**
- * The share of the scatter budget the natural scenery keeps, where it wants
- * that much, ahead of the planted street and town trees: **0.5** — PR #3578's
- * review. Measured at the 60-item rung at the edge of `mixedTownFixture`
- * before it: the town's trees took 55 slots and left the countryside 5.
+ * The street trees of the villages made up along a ride's route, wherever on
+ * it — #4833: what `scatter.ts` shares the scatter budget with ahead of the
+ * rider, so that neither they nor the trees round them come and go.
+ *
+ * Only where a village's street is the one thing planted out of that budget
+ * and the route says where they all are: a ride with no map data, no file of
+ * its own and no junction to choose at. Elsewhere a frame shares the budget
+ * by what stands in it, as every frame did.
  */
-export const NATURAL_SCATTER_SHARE = 0.5;
+function streetTreesAhead(input: SceneInput, seed: number): PlantedRoad | undefined {
+  const { profile, origin, composition } = input;
+  if (
+    composition !== undefined ||
+    input.mappedTown !== undefined ||
+    input.worldCorridor !== undefined ||
+    (input.landClass ?? NO_LAND_CLASS) !== NO_LAND_CLASS ||
+    sceneryAnchor(profile) !== undefined
+  ) {
+    return undefined;
+  }
+  if (
+    villageTrees?.profile !== profile ||
+    villageTrees.seed !== seed ||
+    !sameOrigin(villageTrees.origin, origin)
+  ) {
+    const between = (fromMetres: number, toMetres: number): readonly number[] =>
+      streetTreesAt(
+        streetsAt(profile, origin, seed, fromMetres, toMetres),
+        profile,
+        origin,
+        seed,
+        NO_LAND_CLASS,
+      )
+        .map((tree): number => distanceOnRoute(profile, streetTreeAlong(tree) ?? Number.NaN))
+        .filter((along) => along >= fromMetres && along < toMetres)
+        .sort((a, b) => a - b);
+    villageTrees = { profile, origin, seed, planted: { between } };
+  }
+  return villageTrees.planted;
+}
+
+/** Of a route's street trees in view, those its budget has room for. @see streetTreesAhead */
+function inTheirBudget(
+  trees: readonly ScatterItem[],
+  planted: PlantedRoad | undefined,
+  corridor: RoadCorridor,
+  input: SceneInput,
+  riderMetres: number,
+  seed: number,
+): readonly ScatterItem[] {
+  if (planted === undefined || trees.length === 0) return trees;
+  const drawn = plantedInBudget(
+    input.profile,
+    input.origin,
+    seed,
+    (corridor.centre[0] as CorridorPoint).along,
+    (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+    { maxItems: scatterBudgetOf(input), riderMetres, planted },
+    NO_LAND_CLASS,
+    countrysideWithout(input.countrysideOff ?? []),
+  );
+  return trees.filter((tree) => drawn(streetTreeAlong(tree) ?? Number.NaN));
+}
 
 /**
  * How many of the gardens' shrubs a frame carries: **16**, twice
