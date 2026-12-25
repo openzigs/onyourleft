@@ -98,6 +98,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { HARNESS_ORIGIN } from '../playwright.config';
 import { THEMES } from '../src/design/tokens';
 import { SCRIPTED_STATUS } from '../src/instance/testing';
 import {
@@ -537,11 +538,11 @@ function lineFaults(
   viewport: Viewport,
   /**
    * #3642: a Settings group, opened at its address. Its sections keep the
-   * text they always kept above their own controls — the map tiles' host, what
-   * masking cannot do, where the goals go — which stood above THEIR controls on
-   * the one page too, where #993 never read it because Units came first. #993's
-   * rule is about the top of a SCREEN, so in a group it holds the route's own
-   * notes alone, and only where the group has a control to hold them below.
+   * text they always kept above their own controls — what masking cannot do,
+   * where the goals go — which stood above THEIR controls on the one page
+   * too, where #993 never read it because Units came first. #993's rule is
+   * about the top of a SCREEN, so in a group it holds the route's own notes
+   * alone, and only where the group has a control to hold them below.
    */
   group = false,
 ): string[] {
@@ -945,6 +946,63 @@ test.describe('#666 — the first control is above the fold on every route', () 
       const empty = judgeEmptyState('devices', true, seen, viewport.margin);
       console.log(`  ${empty.line ?? ''}`);
       expect(empty.faults).toEqual([]);
+    });
+  }
+
+  // #4848. The walk's map is this page's own fixture, so its Ride map panel is
+  // short three sentences: the heights, Cloudflare's record and the squares a
+  // drawn route crosses. With all of them the switch that says no to the
+  // requests they describe started at 1,123 px of a phone's 783.
+  for (const viewport of [PHONE, ...TABLETS]) {
+    test(`Settings → Maps with every sentence shown: the map-tiles switch is in view, on a ${viewport.name}`, async ({
+      page,
+    }) => {
+      const elsewhere: string[] = [];
+      page.on('request', (request) => {
+        const { origin, protocol } = new URL(request.url());
+        if (protocol.startsWith('http') && origin !== HARNESS_ORIGIN) elsewhere.push(origin);
+      });
+      await open(page, viewport, 'data=empty&maps=published');
+      const seen = await page.evaluate(
+        async (hash) => window.__oylReflow?.visit(hash),
+        hrefForSettingsGroup('maps'),
+      );
+      if (seen === undefined) throw new Error('the reflow harness published no measurement');
+
+      // The state is the one with every sentence, each laid out, or this
+      // measured the short panel again.
+      const sentences = page.locator('.oyl-map-tiles [data-oyl-kept-visible]');
+      await expect(sentences.locator('li')).toHaveCount(5);
+      for (const opening of [
+        'When this is on',
+        'Drawing or redrawing a route also asks',
+        'Cloudflare, which runs',
+        'One exception: when you draw a route',
+        'When it is off',
+      ]) {
+        await expect(sentences.getByText(opening)).toBeVisible();
+      }
+
+      // The whole row, not only its top: a label half behind the bar is not in view.
+      const row = page.locator('.oyl-map-tiles label:has([role="switch"])');
+      const box = await row.boundingBox();
+      if (box === null) throw new Error('the map-tiles switch was not laid out');
+      const bottom = box.y + box.height;
+      console.log(
+        `[#4848] ${viewport.name}: the switch from ${box.y.toFixed(0)} to ${bottom.toFixed(0)} px, ` +
+          `fold ${seen.fold.toFixed(0)}`,
+      );
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(bottom + viewport.margin, 'the switch is below the fold').toBeLessThan(seen.fold);
+
+      // Pressed, what became of the choice is said where the rider is looking.
+      await page.getByRole('switch', { name: /^Use map tiles/u }).click();
+      const said = await page.locator('.oyl-map-tiles .oyl-status').boundingBox();
+      if (said === null) throw new Error('turning the switch off said nothing');
+      expect(said.y + said.height, 'what was saved is below the fold').toBeLessThan(seen.fold);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+      expect(elsewhere, 'the page asked another host for something').toEqual([]);
     });
   }
 

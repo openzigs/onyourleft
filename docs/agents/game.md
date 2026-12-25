@@ -616,7 +616,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         Since #4789 the row where the two spacings meet shares
                         the bend between its two quads (§`ribbonNormals`), so
                         the ground inside a bend no longer opens there for a
-                        few frames (`scenery-blinks.test.ts`).
+                        few frames (`scenery-blinks.test.ts`), except on a
+                        bend tighter than about 25 m (#4841, its comment).
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is
                         WEST** (`localGroundPosition`): north `+z`, up `+y`,
                         east `−x`, which is what a right-handed renderer needs
@@ -2444,7 +2445,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         over the line that carries it straight on
                         (`carriedOn`: a tag change, a tile's edge) before it
                         is taken for a T, and a traffic signal on both lines
-                        is a junction. ⚠️ Its header lists what the map cannot
+                        is a junction. Since #4841 that line may be on a
+                        bridge of its own, and is never a mapped pedestrian
+                        crossing of the ridden road itself. ⚠️ Its header lists what the map cannot
                         tell apart, and why `cross-streets.ts`
                         §`routeBridges` reads other distances: read it before
                         changing either
@@ -2878,9 +2881,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `clock=` beside it for the same frame at another
                         moment.
     src/game/ground-cover.ts
-                        the ground cover beside the road (#4642): grass tufts
-                        (fresh, rough, seeding, dry), low weeds and clover,
-                        small flowers, fallen leaves, small stones and grit,
+                        the ground cover beside the road (#4642): GRASS WITH
+                        HEIGHT (fresh, seeding, dry), low weeds and clover,
+                        wild flowers, fallen leaves, small stones and grit,
                         and a FRINGE of short grass standing at the road's
                         and the mapped paths' edges and leaning over the
                         line (`fringeAt`, `fringeLines`), SCENERY,
@@ -2894,15 +2897,26 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         chosen by land class (`COVER_MIX`:
                         fewer in a built-up street, stones only on bare
                         ground, none in water), each with its own reach of 8
-                        to 30 m. NOT evenly: the first 1.2 m beside the road
-                        and a lawn (`COVER_LAWNS`) are mown and carry no
-                        tuft, the verge's first 0.9 m only grit, and the
-                        rough grass and weeds gather in patches
-                        (`coverPatch`), on the outer verge and at the FOOT of
-                        the frame's fences, hedges, walls and posts
-                        (`CoverGround.boundary`, from `scene.ts`
-                        §`nearestBoundaryFoot`, the nearest by its face),
-                        on either side and never inside one. A length is planned ONCE, as it comes into
+                        to 30 m. NOT evenly. The grass is a SWARD
+                        (`swardCandidate`): cards three metres wide standing
+                        across the road from 0.7 m to 16 m off its edge,
+                        half a metre tall at the most, lower and narrower by
+                        the road, thick and tall in one place and thin in the
+                        next (`coverPatch`), sparser and shorter outwards;
+                        none on a lawn (`COVER_LAWNS`), which is the ground's
+                        own mown photograph, and less in a wood. ⚠️ No card
+                        stands across a FOLD of the drawn ground
+                        (`COVER_GROUND_FOLDS`, `besideFold`): three metres of
+                        straight foot over one hung 0.3 m in the air. Wild
+                        flowers stand in a few patches of it (`coverBloom`),
+                        one kind to 28 m of a side, their heads over the
+                        grass. Rough grass stands ALONG the face of every
+                        hedge and wall the rider comes towards
+                        (`footCandidate`), on a lawn too. The verge's first
+                        0.9 m has only grit, and weeds and tufts gather at
+                        the foot of fences and posts (`CoverGround.boundary`,
+                        from `scene.ts` §`nearestBoundaryFoot`, the nearest by
+                        its face), never inside one. A length is planned ONCE, as it comes into
                         reach (`scene.ts` §`groundCover`), and kept off every
                         pass of the road, the mapped footways, the streets'
                         paving, water and everything built by the functions
@@ -2915,11 +2929,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         nothing pops; the fade is by distance ALONG the road
                         from the rider, in the vertex shader
                         (`COVER_SCALE_GLSL`, its TypeScript twin `coverScale`
-                        run against it through `glsl-testing.ts`). Drawn by
+                        run against it through `glsl-testing.ts`); the first
+                        2 m behind the rider count as beside them, being the
+                        bottom corners of the picture. Drawn by
                         `three-renderer.ts` §`GroundCoverBelt`: ONE instanced
                         call of two-triangle cut-out cards, 460 at most (920
-                        triangles, what the 300 000 ceiling had left), wearing
-                        `ground_cover_atlas.ktx2`: fifteen tiles of
+                        triangles, what the 300 000 ceiling had left). ⚠️ It
+                        is drawn BEFORE the ground
+                        (`GROUND_COVER_RENDER_ORDER`): the grass covers a
+                        tenth of an open road's picture, and drawn after it
+                        those pixels ran the ground's program for nothing,
+                        6 % of the frame. The cards wear
+                        `ground_cover_atlas.ktx2`: thirteen tiles, the three
+                        swards two cells wide (`coverCellOf`), of
                         PHOTOGRAPHED plants on 1024 × 512 px, rendered by
                         `tools/realistic/blender/process_ground_cover.py`
                         from CC0 scans (`ASSETS.toml` has its row and its
@@ -2937,9 +2959,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`coverRootShade`, `coverFootAlpha`). The
                         season picks the tiles (`coverShown`: flowers until
                         autumn, leaves in it; on snow only what stands
-                        through it, dry tufts, 15 % of them at full cover:
+                        through it, narrow bent stalks for 15 % of the grass:
                         `snowBuried`) and grass takes the ground's own
-                        colour. With the cover the road's EDGE is worn, in
+                        colour, turning to straw as the season dries it
+                        (`COVER_STRAW`). With the cover the road's EDGE is worn, in
                         the ground's own program (`realistic-look.ts`
                         §`edgeWobble`, §`edgeSoil`): the grass's line moved
                         in and out and soil in the bays it leaves, behind

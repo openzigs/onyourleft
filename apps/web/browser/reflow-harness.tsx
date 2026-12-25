@@ -82,6 +82,14 @@
  * *Your trainer* sentence, which is not safety text, marked kept-visible too
  * ({@link markAnUnrelatedSentence}), which the controls-first gate must still
  * fail.
+ *
+ * ## The maps the published build names — #4848
+ *
+ * `?maps=published` hands the shell the map, heights and routing-map addresses
+ * a build with nothing configured uses, all on our own tile host, so Settings →
+ * Maps shows every sentence it has. In every other walk the map is this
+ * page's own fixture. Settings draws no map, so nothing is asked of that host,
+ * and the spec holds it to that.
  */
 
 import { StrictMode, type JSX } from 'react';
@@ -104,7 +112,7 @@ import { AdvancedOptions } from '../src/design/AdvancedOptions';
 import { Button } from '../src/design/Button';
 import { ScrollTable } from '../src/design/ScrollTable';
 import { VisuallyHidden } from '../src/design/VisuallyHidden';
-import { OSM_ATTRIBUTION } from '../src/map/basemap';
+import { OSM_ATTRIBUTION, readBasemapConfig } from '../src/map/basemap';
 import type { MapPort } from '../src/map/port';
 import { LOCAL_ATHLETE, localAthleteRecord } from '../src/local-athlete';
 import { PRIMARY_BUTTON_SELECTOR } from '../src/a11y/button-hierarchy';
@@ -115,6 +123,8 @@ import {
   type RouteId,
   type RouteLayout,
 } from '../src/shell/routes';
+import { readRoutingGraphConfig } from '../src/routing/browser-graph';
+import { readTerrainConfig } from '../src/terrain/config';
 import { webCryptoDigest } from '../src/transfer/browser';
 import { fileJob, type FileJobId } from '../src/transfer/file-jobs';
 import type { TransferPort } from '../src/transfer/store-port';
@@ -765,6 +775,11 @@ function shell(populated: boolean, transfer: TransferPort): JSX.Element {
   if (setBy !== null && (setBy !== 'stale' || thresholdPower === undefined)) {
     throw new Error(`reflow harness: ?setby must be "stale", with a ?threshold, not ${setBy}`);
   }
+  // #4848: `?maps=published`, the addresses of a build that configures none.
+  const maps = new URLSearchParams(window.location.search).get('maps');
+  if (maps !== null && maps !== 'published') {
+    throw new Error(`reflow harness: ?maps must be "published", not ${maps}`);
+  }
   return (
     <PopulatedShell
       populated={populated}
@@ -781,10 +796,18 @@ function shell(populated: boolean, transfer: TransferPort): JSX.Element {
       {...(setBy === 'stale' ? { thresholdPowerSetBy: STALE_SET_BY } : {})}
       transfer={transfer}
       map={realMap}
-      basemap={{
-        archiveUrl: new URL('/basemap-fixture.pmtiles', window.location.origin).toString(),
-        attribution: OSM_ATTRIBUTION,
-      }}
+      {...(maps === 'published'
+        ? {
+            basemap: readBasemapConfig({}),
+            terrain: readTerrainConfig({}),
+            routingGraph: readRoutingGraphConfig({}),
+          }
+        : {
+            basemap: {
+              archiveUrl: new URL('/basemap-fixture.pmtiles', window.location.origin).toString(),
+              attribution: OSM_ATTRIBUTION,
+            },
+          })}
     />
   );
 }

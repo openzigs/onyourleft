@@ -2179,17 +2179,34 @@ describe('the ride map’s tiles — the owner’s decision of 2026-09-25', () =
         ]);
         const said = parts.map((each) => each.textContent ?? '').join(' ');
         expect(sentences(said)).toEqual(sentences(paragraphBefore3646(host, terrain, ours)));
-        // The switch is still after the text.
-        const toggle = toggleIn(mounted);
-        expect(
-          block !== undefined &&
-            toggle !== null &&
-            (block.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-        ).toBe(true);
         mounted.unmount();
       });
     }
   }
+
+  it('puts the switch, and what became of a press, above the sentences — #4848', async () => {
+    const mounted = await settings(disk(), PUBLISHED);
+    const toggle = toggleIn(mounted);
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    // The order a screen reader reads them in is the order on the page.
+    const panel = mounted.container.querySelector('.oyl-map-tiles');
+    const parts = ['h3', '[role="switch"]', '.oyl-status', '[data-oyl-kept-visible]'];
+    const order = [...(panel?.querySelectorAll(parts.join(', ')) ?? [])].map((each) =>
+      parts.find((part) => each.matches(part)),
+    );
+    expect(order).toEqual(parts);
+    expect(panel?.querySelector('.oyl-status')?.textContent).toContain(ANNOUNCEMENTS_SAVED);
+
+    // On the switch itself, a screen reader hears the first of the sentences below it.
+    const lead = document.getElementById(toggle?.getAttribute('aria-describedby') ?? '');
+    expect(lead?.textContent).toBe(
+      'When this is on, opening a ride that has GPS asks tiles.openzigs.com for the map around where you rode.',
+    );
+    mounted.unmount();
+  });
 });
 
 /**

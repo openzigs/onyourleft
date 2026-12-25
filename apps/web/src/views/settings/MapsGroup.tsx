@@ -26,13 +26,16 @@ import type { SettingsViewProps } from '../SettingsView';
 export const ROUTING_SQUARES_KEPT =
   'One exception: when you draw a route that follows roads and no instance of yours works it out, the record also shows which large squares of the map the route crosses, each about 28 by 22 km in the United States.';
 
+/** The first sentence under the switch, which the switch names as its description. */
+const MAP_TILES_LEAD_ID = 'oyl-map-tiles-lead';
+
 /**
  * Whether a ride's map draws tiles under the line — the owner's decision of
  * 2026-09-25 on #534's review: **on by default, with a switch to turn it off**.
  *
  * ⚠️ **One of two Settings switches here that start ON** (the draft reading
  * is the other, which contacts nothing), and the only one that
- * decides whether this app contacts a host. So the sentence beside it says
+ * decides whether this app contacts a host. So the text under it says
  * exactly what turning it on sends and to whom — the map area around a ride
  * and the device's IP address, to the host named in the build's own basemap
  * URL rather than a host typed beside it — and what turning it off keeps: the
@@ -87,6 +90,38 @@ function MapTilesPanel({
       ) : (
         <>
           {/*
+            #4848: the switch first, and what became of a press straight under
+            it, then the sentences: it is how a rider says no to the requests
+            they describe, and below them it started under a phone's fold. A
+            screen reader hears the first of them with the switch, and the rest
+            next.
+          */}
+          <p>
+            <label className="oyl-announce__switch">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-describedby={MAP_TILES_LEAD_ID}
+                checked={drawn}
+                onChange={(event) => {
+                  const next = event.currentTarget.checked;
+                  setDrawn(next);
+                  setMessage(
+                    writeMapTilesChoice(storage, next)
+                      ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
+                      : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
+                  );
+                }}
+              />{' '}
+              Use map tiles for ride maps and the realistic world’s towns
+            </label>
+          </p>
+          {message === undefined ? null : (
+            <StatusMessage tone={message.tone} live>
+              {message.text}
+            </StatusMessage>
+          )}
+          {/*
             #666: kept on the screen, whole. What leaves the device and to whom
             is the privacy sentence #534's review and #558 put beside this
             switch, and a closed disclosure is one press from hidden.
@@ -96,13 +131,12 @@ function MapTilesPanel({
             laid out as a lead, a list and a closing line instead of one
             168-word paragraph: split only at sentence ends, and the
             conditional ones on the same values as before. The list is
-            spaced tightly and indented by one step, not the browser's 40 px:
-            a bulleted list is taller than the paragraph it was, and the switch
-            below must still clear a phone's fold
-            (`browser/controls-first.browser.spec.ts`).
+            spaced tightly and indented by one step, not the browser's 40 px.
+            However long it grows, the switch is above it and clears a phone's
+            fold (`browser/controls-first.browser.spec.ts`).
           */}
           <KeptVisible>
-            <p className="oyl-muted tw:mb-xs">
+            <p className="oyl-muted tw:mb-xs" id={MAP_TILES_LEAD_ID}>
               When this is on, opening a ride that has GPS asks {host} for the map around where you
               rode.
             </p>
@@ -130,31 +164,7 @@ function MapTilesPanel({
               background.
             </p>
           </KeptVisible>
-          <p>
-            <label className="oyl-announce__switch">
-              <input
-                type="checkbox"
-                role="switch"
-                checked={drawn}
-                onChange={(event) => {
-                  const next = event.currentTarget.checked;
-                  setDrawn(next);
-                  setMessage(
-                    writeMapTilesChoice(storage, next)
-                      ? { tone: 'success', text: ANNOUNCEMENTS_SAVED }
-                      : { tone: 'warning', text: ANNOUNCEMENTS_NOT_KEPT },
-                  );
-                }}
-              />{' '}
-              Use map tiles for ride maps and the realistic world’s towns
-            </label>
-          </p>
         </>
-      )}
-      {message === undefined ? null : (
-        <StatusMessage tone={message.tone} live>
-          {message.text}
-        </StatusMessage>
       )}
     </section>
   );
