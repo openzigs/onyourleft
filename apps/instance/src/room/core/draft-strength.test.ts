@@ -23,7 +23,12 @@ import {
 import type { Welcome } from '@onyourleft/protocol';
 
 import type { Outbound, Room } from './room.ts';
-import { DRAFT_STRENGTH_CHANGES_PER_WINDOW, roomSettings, RoomSettingsError } from './settings.ts';
+import {
+  DRAFT_STRENGTH_CHANGES_PER_WINDOW,
+  DRAFT_STRENGTH_WINDOW_MS,
+  roomSettings,
+  RoomSettingsError,
+} from './settings.ts';
 import {
   FLAT_COURSE,
   helloText,
@@ -530,6 +535,53 @@ describe('a burst of strengths past the window’s count — #4716', () => {
       expect(draftPercentOf(tickAt(room, 11, 11 * SECOND, [1, 3]), 1, 1)).toBeGreaterThan(0);
       expect(draftPercentOf(tickAt(room, 12, 12 * SECOND, [1, 3]), 1, 1)).toBe(0);
     });
+
+    // #4785: and its START. Were the window begun again at the rejoin, the
+    // rider's newest strength would be held back by up to a second more at
+    // every reconnect. Rejoined 800 ms in; the window ends 200 ms later.
+    it('takes the new connection’s waiting strength when the old one’s window has passed, not a window from the rejoin', () => {
+      const room = roomOf('ride');
+      onTheWheel(room, 10);
+      burst(room, 700, at, 100, []);
+      room.disconnect(2, at + 700);
+      expect(rejoined(room, 3, at + 800)?.roomConfig.draftStrengthPercent).toBe(100);
+      room.receive(3, strengthText(1, at + 850, 0), at + 850);
+      // The count is spent, so it waits for the last millisecond of the window …
+      const inside = at + DRAFT_STRENGTH_WINDOW_MS - 1;
+      expect(draftPercentOf(tickAt(room, 11, inside, [1, 3]), 1, 1)).toBeGreaterThan(0);
+      // … and for no longer.
+      expect(draftPercentOf(tickAt(room, 12, inside + 1, [1, 3]), 1, 1)).toBe(0);
+    });
+
+    it('takes a change said after that window at once, with none waiting', () => {
+      const room = roomOf('ride');
+      onTheWheel(room, 10);
+      burst(room, 700, at, 100, []);
+      room.disconnect(2, at + 700);
+      rejoined(room, 3, at + 800);
+      const passed = at + DRAFT_STRENGTH_WINDOW_MS;
+      room.receive(3, strengthText(1, passed, 0), passed);
+      expect(draftPercentOf(tickAt(room, 11, passed + 100, [1, 3]), 1, 1)).toBe(0);
+    });
+  });
+
+  // #4785: `apps/web` §`net/room-session.ts` takes a strength to be the room's
+  // once a frame acknowledges a report said after it. So no strength may be
+  // acknowledged and not taken for the seat being held: a held seat has no
+  // connection, and what still arrives on the one that dropped, the strength
+  // and the report after it alike, is no rider's.
+  it('takes neither a strength nor a report for a seat it holds: the dropped connection is closed', () => {
+    const room = roomOf('ride');
+    onTheWheel(room, 10);
+    const at = 10 * SECOND + 100;
+    room.disconnect(2, at);
+    expect(room.view().seats[1]?.state).toBe('held');
+    const closed = [{ kind: 'close', connection: 2 }];
+    expect(room.receive(2, strengthText(700, at + 100, 0), at + 100)).toEqual(closed);
+    expect(room.receive(2, reportText(701, at + 100, 250), at + 100)).toEqual(closed);
+    // Nothing was taken, and nothing said on the old link is acknowledged on the new.
+    expect(rejoined(room, 3, at + 200)?.roomConfig.draftStrengthPercent).toBe(100);
+    expect(lastFrame(room.tick(11 * SECOND), 3)).not.toHaveProperty('ackSequence');
   });
 
   // #4764, the review of #4762. The session that said the strength is gone
