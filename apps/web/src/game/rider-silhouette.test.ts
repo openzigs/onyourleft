@@ -18,6 +18,8 @@ import {
   silhouetteCoverage,
   silhouetteFootprint,
   silhouetteThrow,
+  softenedSilhouette,
+  SILHOUETTE_SOFTEN_PER_METRE,
   SILHOUETTE_ALONG_TEXELS,
   SILHOUETTE_TEXTURE_BYTES,
   SILHOUETTE_UP_TEXELS,
@@ -123,6 +125,48 @@ describe('silhouetteThrow — #626', () => {
   });
 });
 
+describe('softenedSilhouette — #4644', () => {
+  // A post 1.6 m tall and 4 cm along the bicycle, on a base that sets the length.
+  const positions = new Float32Array([
+    ...panel(-1, 1, 0.02, 0.05),
+    ...panel(-0.02, 0.02, 1.6, 0.05),
+  ]);
+  const crisp = rasteriseSilhouette(positions, 1.6 * SILHOUETTE_SOFTEN_PER_METRE);
+  const soft = softenedSilhouette(positions);
+  /** A row's covers along the bicycle, `y` up, 0 to 1. */
+  const row = (of: RiderSilhouette, y: number): number[] => {
+    const at = Math.floor((y / of.bounds.height) * SILHOUETTE_UP_TEXELS);
+    return Array.from(
+      { length: SILHOUETTE_ALONG_TEXELS },
+      (_, z) => (of.texels[(at * SILHOUETTE_ALONG_TEXELS + z) * 2] ?? 0) / 255,
+    );
+  };
+  const wide = (covers: readonly number[]): number => covers.filter((each) => each > 0).length;
+
+  it('spreads each row by its height, so a shadow is sharp at the tyre and soft at the head', () => {
+    const widths = [0.15, 0.7, 1.4].map((y) => wide(row(soft, y)));
+    const [low = 0, middle = 0, high = 0] = widths;
+    expect(low).toBeLessThan(wide(row(crisp, 0.15)) + 6);
+    expect(middle).toBeGreaterThan(low * 1.5);
+    expect(high).toBeGreaterThan(middle * 1.5);
+  });
+
+  it('spreads the shadow and does not add to it, inside the room it makes', () => {
+    const sum = (covers: readonly number[]): number => covers.reduce((all, each) => all + each, 0);
+    for (const y of [0.7, 1.1]) {
+      expect(sum(row(soft, y)) / sum(row(crisp, y))).toBeCloseTo(1, 1);
+      expect(Math.max(...row(soft, y))).toBeLessThan(1);
+    }
+    expect(soft.bounds.zMin).toBeCloseTo(crisp.bounds.zMin, 6);
+    expect(soft.bounds.height).toBeCloseTo(1.6 * (1 + SILHOUETTE_SOFTEN_PER_METRE), 5);
+    // Nothing reaches the picture's own edge, where it would be cut off square.
+    const top = Array.from({ length: SILHOUETTE_ALONG_TEXELS }, (_, z) => z).map(
+      (z) => soft.texels[((SILHOUETTE_UP_TEXELS - 1) * SILHOUETTE_ALONG_TEXELS + z) * 2] ?? 0,
+    );
+    expect(Math.max(...top)).toBeLessThan(8);
+  });
+});
+
 describe('silhouetteCoverage — the shader’s arithmetic — #626', () => {
   // A thin post 1 m tall at z = 0, 2 cm across, and two specks a metre either
   // side that set the bounds; seen from the side.
@@ -147,7 +191,9 @@ describe('silhouetteCoverage — the shader’s arithmetic — #626', () => {
 
   it('casts it across when the sun is abeam, and covers nothing a metre off', () => {
     const thrown = { x: 0.5, z: 0 };
-    expect(silhouetteCoverage(post, thrown, 0.25, 0)).toBeGreaterThan(0.5);
+    // #4644: 0.4, and 0.5 until its edge was softened: half a metre up, a post
+    // 2 cm across is thinner than its shadow's own rim.
+    expect(silhouetteCoverage(post, thrown, 0.25, 0)).toBeGreaterThan(0.4);
     expect(silhouetteCoverage(post, thrown, -0.25, 0)).toBe(0);
     expect(silhouetteCoverage(post, thrown, 0.25, 1)).toBe(0);
   });
@@ -230,27 +276,36 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
     expect(belt.mesh.instanceMatrix.array[16 + 12]).toBeCloseTo(0.25, 5);
     // The shader takes that share off the darkness.
     const material = belt.mesh.material as unknown as { fragmentShader: string };
-    expect(material.fragmentShader).toContain('oylDarkness * cover * (1.0 - vOylFaded)');
+    expect(material.fragmentShader).toMatch(
+      /gl_FragColor = vec4\(.*sunTaken.*skyTaken.* \* \(1\.0 - vOylFaded\)\);/,
+    );
     // With no line, the control, both bots cast whole.
     belt.place([rider, at('bot', -2.05), part], sun);
     expect(belt.mesh.count).toBe(3);
     expect(throws.getZ(1)).toBe(0);
   });
 
-  it('draws its silhouettes lighter under cloud, as a share of the darkness asked of it — PR #3409', () => {
+  it('is as dark as the light has it, whatever a gate asked once it lets go — PR #3409, #4644', () => {
     const belt = new RiderSilhouetteBelt(silhouette);
     const material = belt.mesh.material as unknown as {
-      uniforms: { oylDarkness: { value: number } };
+      uniforms: {
+        oylDarkness: { value: number };
+        oylOccluded: { value: { x: number; y: number } };
+      };
     };
-    const base = material.uniforms.oylDarkness.value;
-    expect(belt.darkness()).toBe(base);
-    belt.setShare(0.5);
-    expect(material.uniforms.oylDarkness.value).toBeCloseTo(base * 0.5, 12);
-    // The gate's own darkness kept under the weather's share, either order.
-    belt.setDarkness(0.8);
-    expect(material.uniforms.oylDarkness.value).toBeCloseTo(0.4, 12);
-    belt.setShare(1);
-    expect(belt.darkness()).toBeCloseTo(0.8, 12);
+    const uniforms = material.uniforms;
+    belt.setDarkening({ sun: 0.4, occludedOpen: 0.1, occludedShade: 0.6 });
+    expect(uniforms.oylDarkness.value).toBe(0.4);
+    expect(belt.darkness()).toBe(0.4);
+    expect(uniforms.oylOccluded.value.x).toBe(0.1);
+    expect(uniforms.oylOccluded.value.y).toBe(0.6);
+    // The gate's own darkness is kept over the light's until it lets go.
+    belt.setDarkness(1);
+    belt.setDarkening({ sun: 0.2, occludedOpen: 0.1, occludedShade: 0.6 });
+    expect(uniforms.oylDarkness.value).toBe(1);
+    belt.setDarkness(undefined);
+    belt.setDarkening({ sun: 0.2, occludedOpen: 0.1, occludedShade: 0.6 });
+    expect(uniforms.oylDarkness.value).toBe(0.2);
   });
 
   it('draws nothing until it is shown, and nothing once it is hidden', () => {

@@ -901,7 +901,7 @@ const FRONT_HUB_Z = 0.52;
  * this and {@link RIDER_HELMET_AHEAD_METRES} so that the rectangle the HUD is
  * kept clear of is the rectangle the rider is in.
  *
- * @test-facing {@link RIDER_HELMET_AHEAD_METRES}'s reason applies unchanged.
+ * #4644: and where `three-renderer.ts` stands the rear tyre's contact.
  */
 export const BICYCLE_REAR_CONTACT_METRES = REAR_HUB_Z;
 
@@ -2481,6 +2481,9 @@ export function emptyRiderMotion(): RiderMotion {
  *
  * Both are scaled by `pedalling` with everything else from the stroke, so with
  * no cadence nothing rocks, standing or not (#349).
+ *
+ * #4644: a rider not pedalling stands on their pedals with the heels down by
+ * {@link COASTING_HEEL_DROP_RADIANS}, which is a pose and no motion.
  */
 export function riderMotion(
   crankAngle: number,
@@ -2499,8 +2502,10 @@ export function riderMotion(
   into.trunkPitch = Number.isFinite(rideSeconds)
     ? BREATH_PITCH_RADIANS * Math.sin((TAU * rideSeconds) / BREATH_SECONDS)
     : 0;
-  into.ankle[0] = drawn * ANKLE_SWING_RADIANS * stroke;
-  into.ankle[1] = -drawn * ANKLE_SWING_RADIANS * stroke;
+  // #4644: and the heels a little down while the legs rest.
+  const rested = (1 - drawn) * COASTING_HEEL_DROP_RADIANS;
+  into.ankle[0] = rested + drawn * ANKLE_SWING_RADIANS * stroke;
+  into.ankle[1] = rested - drawn * ANKLE_SWING_RADIANS * stroke;
   // Away from the downstroke: `+X`'s pedal going down tips the bicycle's top
   // toward `−X`, a POSITIVE roll in this sign.
   into.bicycleRock = drawn * STANDING_BICYCLE_ROCK_RADIANS * stood * stroke;
@@ -2562,6 +2567,13 @@ export const HEAD_NOD_RADIANS = (2 * Math.PI) / 180;
  * position whose elbows are in keeps them in on both sides.
  */
 export const ELBOW_SWING_SHARE = 0.5;
+
+/**
+ * How far the heels hang below level while the legs rest: **6°** — #4644.
+ * ⚠️ **Chosen**: a coasting rider lets the weight drop into the heels, and both
+ * feet held flat is what made a coasting rider read as a stopped film.
+ */
+export const COASTING_HEEL_DROP_RADIANS = (6 * Math.PI) / 180;
 
 /**
  * How much of the pedal stroke's motion a rider leaning this far is drawn

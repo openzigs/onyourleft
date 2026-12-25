@@ -64,12 +64,34 @@ export const SILHOUETTE_UP_TEXELS = 128;
 export const SILHOUETTE_TEXTURE_BYTES = SILHOUETTE_ALONG_TEXELS * SILHOUETTE_UP_TEXELS * 2;
 
 /**
- * How many heights the shader reads for one ground point: **32**. Over the
- * tallest range a ground point can be cast from (the rider's whole height,
- * when the sun is straight along the bicycle) that is a tap every 5 cm of
- * height — about 3 cm along the ground under the lowest sun `world.ts` has.
+ * The most heights the shader reads for one ground point: **24** — 32 until
+ * #4644, over the rider's whole height, evenly and at every point. They are
+ * spent where they are needed now: only over the heights whose cast can fall on
+ * that point, {@link SILHOUETTE_TAPS_PER_METRE} of them, closer together near
+ * the road ({@link silhouetteTapAt}), where the shadow is sharp, and no more once
+ * the point is as good as covered ({@link SILHOUETTE_COVERED}).
+ * `realistic-textures.test.ts` holds them to 200 on the real rider.
  */
-export const SILHOUETTE_TAPS = 32;
+export const SILHOUETTE_TAPS = 24;
+
+/** How many a metre of height, up to {@link SILHOUETTE_TAPS}. */
+export const SILHOUETTE_TAPS_PER_METRE = 16;
+
+/**
+ * And how many a metre of SHADOW, for a sun that throws it longer than the
+ * rider is tall: at dusk a point is cast on from a few centimetres of height,
+ * which are half a metre of road, and by the metre of height alone one read
+ * went between them and the wheels cast nothing.
+ */
+export const SILHOUETTE_TAPS_PER_SHADOW_METRE = 24;
+
+/** How covered a point is when the shader stops reading: the rest is under a grey level. */
+export const SILHOUETTE_COVERED = 0.98;
+
+/** How far up its range a tap `share` of the way through is read: half as far apart at the foot. */
+function silhouetteTapAt(share: number): number {
+  return share * (0.5 + 0.5 * share);
+}
 
 /**
  * How much a covered texel's reach is softened either side, in metres: 1 cm,
@@ -79,6 +101,17 @@ export const SILHOUETTE_EDGE_METRES = 0.01;
 
 /** How much room the quad leaves round the cast silhouette, in metres. */
 export const SILHOUETTE_MARGIN_METRES = 0.05;
+
+/**
+ * How much softer the shadow is for every metre up the rider it is cast from:
+ * **0.08** — #4644. A tree's shadow beside it is softened over 1.6 m either way
+ * (`shade-window.ts` §`SHADE_SUN`), a Gaussian about 0.7 m wide for a crown
+ * whose middle is 5 to 9 m up: 0.08 to 0.14 a metre, and this is the least of
+ * them, at which a wheel and a leg still read. So a wheel's shadow is sharp
+ * where it meets its tyre, the head's is soft, and the two shadows on one road
+ * read as one sun's.
+ */
+export const SILHOUETTE_SOFTEN_PER_METRE = 0.08;
 
 /** Where the side view sits in the bicycle's frame, and how far it reaches across. */
 export interface SilhouetteBounds {
@@ -106,9 +139,12 @@ export interface RiderSilhouette {
  * triangle is filled where it covers a texel's centre, and the texel keeps the
  * largest `|x|` found there. Nothing under the road (`y < 0`) is drawn.
  *
+ * `room` is how much empty picture is left behind, ahead and above, in metres,
+ * for {@link softenedSilhouette} to spread into.
+ *
  * @throws on a list that is not whole triangles or holds no triangle at all.
  */
-export function rasteriseSilhouette(positions: Float32Array): RiderSilhouette {
+export function rasteriseSilhouette(positions: Float32Array, room = 0): RiderSilhouette {
   if (positions.length === 0 || positions.length % 9 !== 0) {
     throw new Error(`a silhouette needs whole triangles, not ${String(positions.length)} numbers`);
   }
@@ -125,6 +161,9 @@ export function rasteriseSilhouette(positions: Float32Array): RiderSilhouette {
     height = Math.max(height, y);
     reach = Math.max(reach, Math.abs(x));
   }
+  zMin -= room;
+  zMax += room;
+  height += room;
   const bounds: SilhouetteBounds = { zMin, zMax, height, reach };
   const across = SILHOUETTE_ALONG_TEXELS;
   const up = SILHOUETTE_UP_TEXELS;
@@ -172,6 +211,79 @@ export function rasteriseSilhouette(positions: Float32Array): RiderSilhouette {
     texels[index * 2 + 1] = reach > 0 ? Math.round((found / reach) * 255) : 0;
   }
   return { bounds, texels };
+}
+
+/**
+ * The rider's side view as their shadow is cast from it — #4644: rasterised
+ * with room round it, and each row softened along and up by
+ * {@link SILHOUETTE_SOFTEN_PER_METRE} times its height. The softness ACROSS the
+ * bicycle is the shader's, since the picture has no texels across.
+ *
+ * Done once, when the picture is made: the shader takes the taps it took.
+ */
+export function softenedSilhouette(positions: Float32Array): RiderSilhouette {
+  let top = 0;
+  for (let at = 1; at < positions.length; at += 3) top = Math.max(top, positions[at] as number);
+  const crisp = rasteriseSilhouette(positions, top * SILHOUETTE_SOFTEN_PER_METRE);
+  const { zMin, zMax, height } = crisp.bounds;
+  const across = SILHOUETTE_ALONG_TEXELS;
+  const up = SILHOUETTE_UP_TEXELS;
+  const texelZ = (zMax - zMin) / across;
+  const texelY = height / up;
+  // Two channels: how covered, and the reach where it is, weighted by the cover.
+  let covered = new Float32Array(across * up);
+  let reached = new Float32Array(across * up);
+  for (let index = 0; index < across * up; index += 1) {
+    covered[index] = (crisp.texels[index * 2] as number) / 255;
+    reached[index] = (covered[index] as number) * (crisp.texels[index * 2 + 1] as number);
+  }
+  // Two box passes each way: a tent, whose edge has no corner in it.
+  const radius = (row: number): number => ((row + 0.5) * texelY * SILHOUETTE_SOFTEN_PER_METRE) / 2;
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (const [stride, count, texel, alongRow] of [
+      [1, across, texelZ, true],
+      [across, up, texelY, false],
+    ] as const) {
+      covered = boxed(covered, stride, count, texel, alongRow, radius);
+      reached = boxed(reached, stride, count, texel, alongRow, radius);
+    }
+  }
+  const texels = new Uint8Array(across * up * 2);
+  for (let index = 0; index < across * up; index += 1) {
+    const cover = covered[index] as number;
+    if (cover * 255 < 0.5) continue;
+    texels[index * 2] = Math.round(cover * 255);
+    texels[index * 2 + 1] = Math.round((reached[index] as number) / cover);
+  }
+  return { bounds: crisp.bounds, texels };
+}
+
+/** One box average of `from` along `stride`, `radius` of its row either way, nothing past the edge. */
+function boxed(
+  from: Float32Array,
+  stride: number,
+  count: number,
+  texel: number,
+  alongRow: boolean,
+  radius: (row: number) => number,
+): Float32Array<ArrayBuffer> {
+  const into = new Float32Array(from.length);
+  const lines = from.length / count;
+  const sums = new Float64Array(count + 1);
+  for (let line = 0; line < lines; line += 1) {
+    const start = alongRow ? line * count : line;
+    for (let at = 0; at < count; at += 1) {
+      sums[at + 1] = (sums[at] as number) + (from[start + at * stride] as number);
+    }
+    for (let at = 0; at < count; at += 1) {
+      const reach = Math.round(radius(alongRow ? line : at) / texel);
+      const low = Math.max(0, at - reach);
+      const high = Math.min(count, at + reach + 1);
+      into[start + at * stride] =
+        ((sums[high] as number) - (sums[low] as number)) / (reach * 2 + 1);
+    }
+  }
+  return into;
 }
 
 /**
@@ -248,7 +360,8 @@ export function silhouetteFootprint(
 ): SilhouetteFootprint {
   const topAcross = bounds.height * thrown.x;
   const topAlong = bounds.height * thrown.z;
-  const edge = bounds.reach + SILHOUETTE_MARGIN_METRES;
+  const edge =
+    bounds.reach + SILHOUETTE_MARGIN_METRES + bounds.height * SILHOUETTE_SOFTEN_PER_METRE;
   into.acrossMin = Math.min(0, topAcross) - edge;
   into.acrossMax = Math.max(0, topAcross) + edge;
   into.alongMin = bounds.zMin + Math.min(0, topAlong) - SILHOUETTE_MARGIN_METRES;
@@ -263,7 +376,8 @@ export function silhouetteFootprint(
  *
  * Every height that could have cast onto the point is one where `|x|` —
  * `across − y·t_a` — is inside the picture's largest reach; the shader reads
- * {@link SILHOUETTE_TAPS} of them, evenly, and keeps the most covered. Texels
+ * some of them ({@link SILHOUETTE_TAPS}, or `most`) and keeps the most covered.
+ * Since #4644 only over the heights where `z` is inside the picture too. Texels
  * are read NEAREST here; the shader's texture filter is linear, which only
  * softens an edge by a texel.
  *
@@ -276,20 +390,38 @@ export function silhouetteCoverage(
   thrown: SunThrow,
   across: number,
   along: number,
+  most?: number,
 ): number {
   const { zMin, zMax, height, reach } = silhouette.bounds;
   let low = 0;
   let high = height;
   if (Math.abs(thrown.x) > 1e-4) {
-    const a = (across - reach) / thrown.x;
-    const b = (across + reach) / thrown.x;
-    low = Math.max(0, Math.min(a, b));
-    high = Math.min(height, Math.max(a, b));
+    // #4644: and the softness past the reach, each height's own: the point is
+    // inside `wide + y * soften` of the cast at the heights between these.
+    const wide = reach + SILHOUETTE_EDGE_METRES;
+    const away = Math.abs(thrown.x);
+    const side = thrown.x < 0 ? -across : across;
+    low = Math.max(0, (side - wide) / (away + SILHOUETTE_SOFTEN_PER_METRE));
+    if (away > SILHOUETTE_SOFTEN_PER_METRE) {
+      high = Math.min(height, (side + wide) / (away - SILHOUETTE_SOFTEN_PER_METRE));
+    }
+  }
+  if (Math.abs(thrown.z) > 1e-4) {
+    const a = (along - zMax) / thrown.z;
+    const b = (along - zMin) / thrown.z;
+    low = Math.max(low, Math.min(a, b));
+    high = Math.min(high, Math.max(a, b));
   }
   if (high < low) return 0;
   let cover = 0;
-  for (let tap = 0; tap < SILHOUETTE_TAPS; tap += 1) {
-    const y = low + ((high - low) * (tap + 0.5)) / SILHOUETTE_TAPS;
+  const often = Math.max(
+    SILHOUETTE_TAPS_PER_METRE,
+    SILHOUETTE_TAPS_PER_SHADOW_METRE * Math.hypot(thrown.x, thrown.z),
+  );
+  const taps = most ?? Math.min(SILHOUETTE_TAPS, Math.ceil((high - low) * often));
+  for (let tap = 0; tap < taps; tap += 1) {
+    if (cover > SILHOUETTE_COVERED) break;
+    const y = low + (high - low) * silhouetteTapAt((tap + 0.5) / taps);
     const z = along - y * thrown.z;
     const x = Math.abs(across - y * thrown.x);
     const u = (z - zMin) / (zMax - zMin);
@@ -300,16 +432,11 @@ export function silhouetteCoverage(
     const index = (row * SILHOUETTE_ALONG_TEXELS + column) * 2;
     const covered = (silhouette.texels[index] as number) / 255;
     const edge = ((silhouette.texels[index + 1] as number) / 255) * reach;
-    const inside = 1 - smoothstep(edge - SILHOUETTE_EDGE_METRES, edge + SILHOUETTE_EDGE_METRES, x);
+    const soft = SILHOUETTE_EDGE_METRES + y * SILHOUETTE_SOFTEN_PER_METRE;
+    const inside = Math.min(1, Math.max(0, (edge - x) / (2 * soft) + 0.5));
     cover = Math.max(cover, covered * inside);
   }
   return cover;
-}
-
-/** GLSL's `smoothstep`. */
-function smoothstep(low: number, high: number, value: number): number {
-  const t = Math.min(1, Math.max(0, (value - low) / (high - low)));
-  return t * t * (3 - 2 * t);
 }
 
 /**

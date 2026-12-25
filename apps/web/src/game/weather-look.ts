@@ -47,7 +47,11 @@
  *   §`realisticSkyShareIn`);
  * - the light comes from high overhead ({@link CLOUD_SUN_ELEVATION_DEGREES})
  *   and every sun shadow is lighter ({@link shadowShareIn}), the rider's
- *   included, so the shadows are soft and short;
+ *   included, so the shadows are soft and short. Since #4644 the realistic
+ *   rider's is as dark as this weather's light makes it (`rider-light.ts`
+ *   §`shadowDarkness`): 0.48 on a clear day, 0.14 under an overcast and 0.085
+ *   in rain, where it was 0.45, 0.225 and 0.135. At dusk it is the 0.45 the
+ *   owner approved ({@link riderShadowIn});
  * - in rain the road is wet: darker ({@link RAIN_ROAD_TINT},
  *   {@link WET_ROAD_SHADE}) with a little of the sky's sheen
  *   ({@link RAIN_ROAD_SHEEN}, {@link WET_ROAD_ROUGHNESS});
@@ -159,6 +163,10 @@ export const CLOUD_SUN_ELEVATION_DEGREES = 80;
  * its clear-day darkness — PR #3409's ruling: **0.5** and **0.3**. Applied by
  * `three-renderer.ts` to every sun shadow it draws, the riders' and the
  * scenery's, in both worlds, as a material's opacity or a uniform: no call.
+ * ⚠️ What the realistic world lights takes it as a share of the SUN and not of
+ * a darkness: the shade on the road since #4682, and the riders' own shadows
+ * since #4644, which are therefore lighter than this share of a clear day's
+ * (dusk's is stated: {@link riderShadowIn}).
  * @see shadowShareIn
  */
 export const OVERCAST_SHADOW_SHARE = 0.5;
@@ -224,6 +232,25 @@ export function shadowShareIn(weather?: DeliveryWeatherFrame): number {
   if (weather?.rain === true) return RAIN_SHADOW_SHARE;
   if (weather?.overcast === true) return OVERCAST_SHADOW_SHARE;
   return 1;
+}
+
+/**
+ * How dark a realistic rider's own shadow is drawn at dusk: **0.45**, an alpha
+ * of black, the darkness the owner approved dusk with on 2026-11-28 (PR #3409).
+ * Worked out from dusk's light as in every other weather it is 0.18 (#4644),
+ * and the long evening shadow, which is most of what a low sun shows on the
+ * road, is all but gone. So it is darker than a tree's shadow beside it.
+ */
+export const DUSK_RIDER_SHADOW = 0.45;
+
+/**
+ * The darkness a realistic rider's shadow is drawn with whatever the light
+ * makes it, where the owner approved one: {@link DUSK_RIDER_SHADOW} at dusk
+ * under an open sky. `undefined` in every other weather, a dusk of cloud or
+ * rain among them, where `rider-light.ts` §`shadowDarkness` works it out.
+ */
+export function riderShadowIn(weather?: DeliveryWeatherFrame): number | undefined {
+  return weather?.dusk === true && !greysTheSky(weather) ? DUSK_RIDER_SHADOW : undefined;
 }
 
 /**
