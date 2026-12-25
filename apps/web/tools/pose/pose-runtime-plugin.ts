@@ -43,8 +43,10 @@
  *
  * ⚠️ The loader is bundled into a WORKER, and a build bundles a worker with
  * `worker.plugins`, not `plugins`. So {@link poseRuntimeLoader} is a plugin of
- * its own, which both configs name there; {@link poseRuntime} carries the same
- * transform, so the development server runs the code a build ships.
+ * its own, which both configs name there. The development server gets the loader
+ * as it is: Vite pre-bundles it (`optimizeDeps`), so no plugin's `transform`
+ * sees it under its own name, and there is no `assets/` there for a second copy
+ * to land in (#4822).
  */
 
 import { readFileSync } from 'node:fs';
@@ -93,7 +95,7 @@ function loaderTransform(
   code: string,
   id: string,
 ): { code: string; map: null } | null {
-  if (!POSE_LOADER.test(id.split('?')[0] ?? id)) return null;
+  if (!POSE_LOADER.test(id)) return null;
   try {
     return { code: withoutOwnWasmUrl(code), map: null };
   } catch (error: unknown) {
@@ -119,7 +121,6 @@ export function poseRuntime(): Plugin {
       base = config.base;
       root = config.root;
     },
-    transform: loaderTransform,
     configureServer(server) {
       const path = `${base}${POSE_DIRECTORY}${POSE_RUNTIME_WASM_FILE}`;
       server.middlewares.use((request, response, next) => {

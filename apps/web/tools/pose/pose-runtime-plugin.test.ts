@@ -16,12 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { POSE_RUNTIME_WASM_FILE } from '../../src/camera/pose-files';
 
-import {
-  poseRuntime,
-  poseRuntimeLoader,
-  poseRuntimeSource,
-  withoutOwnWasmUrl,
-} from './pose-runtime-plugin';
+import { poseRuntimeLoader, poseRuntimeSource, withoutOwnWasmUrl } from './pose-runtime-plugin';
 
 const WEB = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -36,7 +31,7 @@ const ASSET_URL = /new URL\(\s*["'][^"']+["']\s*,\s*import\.meta\.url\s*\)/;
 
 /** A plugin's `transform`, called as the bundler calls it, with an `error` that throws. */
 function transformOf(
-  plugin: ReturnType<typeof poseRuntime>,
+  plugin: ReturnType<typeof poseRuntimeLoader>,
 ): (code: string, id: string) => { code: string } | null {
   const transform = plugin.transform as unknown as (
     this: { error(message: string): never },
@@ -84,14 +79,9 @@ describe('the pose runtime, copied once — #530', () => {
     expect(() => withoutOwnWasmUrl(code)).toThrow(/found 0/);
   });
 
-  it.each([
-    ['the worker bundles’ plugin', poseRuntimeLoader],
-    ['the plugin the development server runs', poseRuntime],
-  ])('%s rewrites the loader where the bundler finds it, and no other module', (_, plugin) => {
-    const transform = transformOf(plugin());
+  it('rewrites the loader where a worker’s bundle finds it, and no other module', () => {
+    const transform = transformOf(poseRuntimeLoader());
     expect(transform(loaderSource(), LOADER)?.code).not.toMatch(ASSET_URL);
-    // With a query, as Vite's development server asks for it.
-    expect(transform(loaderSource(), `${LOADER}?v=1`)?.code).not.toMatch(ASSET_URL);
     expect(transform('export {};', join(WEB, 'src/camera/pose-worker.ts'))).toBeNull();
     expect(() => transform('export {};', LOADER)).toThrow(/found 0/);
   });
