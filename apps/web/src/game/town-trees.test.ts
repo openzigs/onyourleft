@@ -943,27 +943,32 @@ describe('a mapped town’s trees round a loop’s start line — #4859', () => 
   /** The most a garden's tree or shrub stands along the road from its house, whose stretch it is built with. */
   const FROM_ITS_HOUSE_METRES = 20;
 
-  /** The trees within a frame's reach of `rider` that the placer does not hand over. */
-  function missing(town: Town, rider: number): readonly number[] {
-    const lap = town.profile.totalDistance;
-    const from = rider - VIEW_BEHIND_METRES;
-    const reach = VIEW_BEHIND_METRES + VIEW_AHEAD_METRES;
-    const handed = new Set(placed(town, from, from + reach).map(place));
-    return everyTree(town)
-      .filter(({ tree, along }) => {
-        const past = (((along - from) % lap) + lap) % lap;
-        const edge = tree.setting === 'garden' ? FROM_ITS_HOUSE_METRES : 0;
-        return past >= edge && past <= reach - edge && !handed.has(place(tree));
-      })
-      .map(({ along }) => along);
-  }
-
   /** Every tree of the loop, from a span of the whole lap, with where it stands along it. */
   function everyTree(town: Town) {
     return placed(town, 0, town.profile.totalDistance).map((tree) => ({
       tree,
+      place: place(tree),
       along: beside(town, tree).along,
     }));
+  }
+
+  /** Where along the loop each of `every` stands that is within a frame's reach of `rider` and not handed over. */
+  function missing(
+    town: Town,
+    every: ReturnType<typeof everyTree>,
+    rider: number,
+  ): readonly number[] {
+    const lap = town.profile.totalDistance;
+    const from = rider - VIEW_BEHIND_METRES;
+    const reach = VIEW_BEHIND_METRES + VIEW_AHEAD_METRES;
+    const handed = new Set(placed(town, from, from + reach).map(place));
+    return every
+      .filter(({ tree, place: at, along }) => {
+        const past = (((along - from) % lap) + lap) % lap;
+        const edge = tree.setting === 'garden' ? FROM_ITS_HOUSE_METRES : 0;
+        return past >= edge && past <= reach - edge && !handed.has(at);
+      })
+      .map(({ along }) => along);
   }
 
   // A last stretch of 43 m, and of all but a whole one; and loops the view
@@ -975,9 +980,10 @@ describe('a mapped town’s trees round a loop’s start line — #4859', () => 
       expect(Math.abs(lap - length)).toBeLessThan(2);
       // Non-vacuity: the last, short stretch has trees to miss.
       const last = Math.floor(lap / 100) * 100;
-      expect(everyTree(town).filter(({ along }) => along >= last).length).toBeGreaterThan(1);
+      const every = everyTree(town);
+      expect(every.filter(({ along }) => along >= last).length).toBeGreaterThan(1);
       for (let rider = 0; rider < 2 * lap; rider += 7) {
-        expect(missing(town, rider), `from ${String(rider)} m`).toEqual([]);
+        expect(missing(town, every, rider), `from ${String(rider)} m`).toEqual([]);
       }
     });
   }
@@ -990,7 +996,7 @@ describe('a mapped town’s trees round a loop’s start line — #4859', () => 
     expect(round.length).toBeGreaterThan(short.length);
     expect(round.map(place).sort()).toEqual(
       everyTree(town)
-        .map(({ tree }) => place(tree))
+        .map((each) => each.place)
         .sort(),
     );
   });
