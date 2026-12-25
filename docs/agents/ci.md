@@ -1748,7 +1748,7 @@ one job over every shard":
 - **The name.** Exactly one job is named `Repository rules`, and the workflow is.
 - **No other condition can switch a gate off.** The verdict step has no `if:`, `shell:` or
   `continue-on-error`, the only `if:` lines in `rules.yml` are the aggregating job's `always()` and,
-  since #3615, the `ios` shard's own and, since #4676, the nine test shards'
+  since #3615, the `ios` shard's own and, since #4676, the ten test shards'
   `github.event_name != 'pull_request'`, and
   `pull_request:` has no path filter; the test fails on each. A superseded pull-request run
   (`cancel-in-progress`) is expected to report `Repository rules` as failure on the old commit
@@ -3848,7 +3848,11 @@ for the reason above.
 ⚠️ **When a run warns, or a row brings a part past 576 s**, what to do depends on which run it is.
 **The `game` run** is one spec file whose cases take milliseconds, so there is nothing to draw
 again: its time is its two page loads. The log has a `harness phase:` line for each part of each
-load; make the longest cheaper (§"The game run's headroom — #4808"). **A `chromium` run**: read each
+load; make the longest cheaper (§"The game run's headroom — #4808"). **A `nightly` part**: if a case
+failed, start there, because one failed case can pay for its file's page loads again (§"The game spec
+alone in its shard — #4701"). If none did, shard 1 is the game spec alone, so make its longest
+`harness phase:` cheaper; from any other part move a describe to the part with the fewest loads, or
+add a part (§"Four nightly browser shards — #1698"). **A `chromium` run**: read each
 file's time in its worker from that run's log and draw the lists again the same way, by measuring. If one file is the floor,
 divide it by section with nothing changed inside a case (#1414's way): `ride-room` at §"a race's
 voice button on its line — #875", as §"Five browser shards — #2376" sets out, and `rideview`,

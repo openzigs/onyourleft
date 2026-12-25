@@ -244,6 +244,7 @@ interface GameHarnessResult {
     readonly drawCallsBare: number;
     readonly withMs: number;
     readonly withoutMs: number;
+    readonly timedFrames: number;
     readonly pavement: RealisticMeasurement['pavement'];
     /** #4774: the pieces a frame of a made-up hill holds on a slope, and the stylised view's drawn sheared. */
     readonly slopedOnTheHill: number;
@@ -2041,8 +2042,12 @@ test.describe('a village and its fields — #460', () => {
       settlement.kinds + 2,
     );
     expect(settlement.drawCalls - settlement.drawCallsBare).toBeLessThan(settlement.structures);
-    // Published, never bounded — validation 0002 Part X is the phone.
+    // Published, never bounded — validation 0002 Part X is the phone. What is
+    // held is that frames were timed: over none, a mean is a time divided by 0,
+    // which is infinite and above 0 (#4823).
+    expect(settlement.timedFrames).toBeGreaterThanOrEqual(15);
     expect(settlement.withMs).toBeGreaterThan(0);
+    expect(settlement.withoutMs).toBeGreaterThan(0);
     // #4774: a wall, hedge or fence on a hillside is drawn sheared along its
     // ground, through the view's own `render`. The control: the frame holds
     // pieces on a slope, and no more are sheared than it holds.

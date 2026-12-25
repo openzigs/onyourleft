@@ -49,10 +49,12 @@
  * baseline is inside the same cap rather than added to it, which makes the bound
  * conservative rather than generous.
  *
- * Read again on Node 26.15 under `heapCapFlags` (#4817), which each child here
+ * Read again on Node 26.15 under `heapCapFlags` (#4817), which each decode here
  * has now, so that a busy machine does not move them: streaming decodes at
  * 65 MiB and aborts at 55, as it did without them, and the array arm at the
- * size it runs (`VACUITY_COPIES`, a cap of 37 MiB) aborts at 105.
+ * size it runs (`VACUITY_COPIES`, a cap of 37 MiB) aborts at 105. The two
+ * children of "the harness that measures it" decode nothing and do without
+ * them: one has no cap, and the other must abort.
  */
 
 import { spawnSync } from 'node:child_process';
