@@ -4141,7 +4141,7 @@ const RIDER_SHADED_SHARE = 0.7;
  * #4644: the least of its luminance the road in a whole shade keeps where a
  * rider's own shadow would fall on it, **0.95**: there is no sun left there for
  * the rider to take. It kept 1.00 on 2026-12-24 and 0.40 out of the shade, and
- * 0.40 in it with the shadow not giving way.
+ * 0.45 in it with the shadow not giving way.
  */
 const SHADOW_IN_SHADE_SHARE = 0.95;
 const SHADOW_IN_OPEN_SHARE = 0.6;
