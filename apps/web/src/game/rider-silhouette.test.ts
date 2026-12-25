@@ -173,6 +173,12 @@ describe('softenedSilhouette — #4644', () => {
   });
 });
 
+/** A rider's own shape: a wheel at the road, and shoulders wider than it over it. */
+const SHOULDERED = new Float32Array([
+  ...panel(-0.9, 0.9, 0.8, 0.03),
+  ...panel(-0.2, 0.2, 0.7, 0.25).map((each, at) => (at % 3 === 1 ? each + 0.8 : each)),
+]);
+
 describe('dusk’s rim — #4877', () => {
   // A trunk and three limbs as thin as an arm, about a rider's height, with the
   // sun abeam of them and 8° up: the limbs are what a soft edge thins away.
@@ -207,14 +213,7 @@ describe('dusk’s rim — #4877', () => {
   });
 
   it('is read over fewer heights than its whole reach, and none that is covered is left out', () => {
-    // A rider's own shape: a wheel at the road, and shoulders over it.
-    const shoulders = panel(-0.2, 0.2, 0.7, 0.25).map((each, at) =>
-      at % 3 === 1 ? each + 0.8 : each,
-    );
-    const wide = softenedSilhouette(
-      new Float32Array([...panel(-0.9, 0.9, 0.8, 0.03), ...shoulders]),
-      DUSK_RIM,
-    );
+    const wide = softenedSilhouette(SHOULDERED, DUSK_RIM);
     const { height, reach } = wide.bounds;
     const loose = { ...wide, taper: { from: reach, grows: 0 } };
     let closest = Infinity;
@@ -429,7 +428,10 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
   });
 
   it('casts either picture as the TypeScript twin does, over a quad that holds it all — #4877', () => {
-    const belt = new RiderSilhouetteBelt({ day: softenedSilhouette(side, DAY_RIM), dusk });
+    const belt = new RiderSilhouetteBelt({
+      day: softenedSilhouette(SHOULDERED, DAY_RIM),
+      dusk: softenedSilhouette(SHOULDERED, DUSK_RIM),
+    });
     const { vertexShader, fragmentShader } = belt.mesh.material as unknown as {
       vertexShader: string;
       fragmentShader: string;

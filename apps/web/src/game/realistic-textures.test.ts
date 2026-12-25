@@ -4237,7 +4237,7 @@ describe('the realistic riders’ bike-shaped shadow — #626', () => {
 
   it('keeps at dusk the solid shadow the owner approved, to a tenth — #4877', async () => {
     silhouettes = await import('./rider-silhouette');
-    const riders = (await loadedForAView()).realisticRidersOfLoadedWorld();
+    const riders = (await loadedOn(TABLET)).realisticRidersOfLoadedWorld();
     if (riders === undefined) throw new Error('no world');
     const { day, dusk } = riders.silhouettes();
     const solid = (silhouette: typeof day, heading: number): number => {

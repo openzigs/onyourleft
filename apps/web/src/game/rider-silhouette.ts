@@ -170,19 +170,19 @@ export const DAY_RIM: SilhouetteRim = Object.freeze({
  * the shadow the owner approved on 2026-11-28 fell from 6.2 to 2.0 m². With
  * this one it is 6.2 m², an edge is firm where a wheel stands on its tyre, and
  * the head's is still spread over a third of a metre along the throw.
- * `realistic-textures.test.ts` holds the solid part to the crisp shape's.
+ * `realistic-textures.test.ts` holds the solid part to the approved one's.
  *
- * Read evenly and closer together than the day's, up to **36** a point. With
+ * Read evenly and closer together than the day's, up to **32** a point. With
  * the day's reads it missed 0.07 of itself, where 0.04 is allowed. What that
  * costs is had back from the heights that cannot reach a point, which are not
- * read ({@link SilhouetteTaper}): a tenth fewer reads in all than the day's
- * picture takes under the same sun, and the same GPU time.
+ * read ({@link SilhouetteTaper}): fewer reads in all than the day's picture
+ * takes under the same sun, and no more GPU time.
  */
 export const DUSK_RIM: SilhouetteRim = Object.freeze({
   perMetre: 0.02,
   outside: 0.75,
-  most: 36,
-  perShadowMetre: 40,
+  most: 32,
+  perShadowMetre: 48,
   foot: 1,
   tapered: true,
 });
