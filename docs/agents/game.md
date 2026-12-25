@@ -180,7 +180,7 @@ take its entry off**, and from then it is a gate. `steady-efforts.test.ts` (#349
 180 W and 200 W for 15 minutes of level road and `breaks-away` once: the front had, no bot past them on
 it, never `off-the-front`, and one re-seat for a real break.
 `sample-rides.rolling.test.ts` (#3593) rides the sample rides of 2026-12-01 from rest over 2 % and
-3 % rollers at 22 mph: a steady 180 W and 200 W are never *Ahead* with no break, the front stays
+3 % rollers at 22 mph: a steady 180 W and 200 W are never _Ahead_ with no break, the front stays
 under the target and 5.5 % after the rider's pull, the line loses its speed to a hill as a rider
 does, an attack is still counted, and a drop ride leaves with the rider. A stop on a
 climb and one just short of a crest are ridden by `climb-stop` (#3405) and `crest-stop` (#3406).
@@ -2424,8 +2424,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         through way on the ground, crossing over 4 m inside
                         both ends of the ridden bridge with no vertex of
                         either on the other, off the junctions of
-                        `cross-streets.ts` and `nearby-streets.ts`. ⚠️ Its header lists what the
-                        map cannot tell apart: read it before changing either
+                        `cross-streets.ts` and `nearby-streets.ts`. Since
+                        #4832 a line that ends near the bridge is followed
+                        over the line that carries it straight on
+                        (`carriedOn`: a tag change, a tile's edge) before it
+                        is taken for a T, and a traffic signal on both lines
+                        is a junction. ⚠️ Its header lists what the map cannot
+                        tell apart, and why `cross-streets.ts`
+                        §`routeBridges` reads other distances: read it before
+                        changing either
     src/game/parapet-mouths.ts, wall-gaps.ts
                         where the ridden road's walls are left open (#4821):
                         for each side, the stretches a drawn side road's
@@ -2436,7 +2443,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         cuts all three walls (`waterways.ts` §`deckPieces`,
                         `mapped-spans.ts`, `overpasses.ts`) and what a guard
                         rail ends at (`roadside-safety.ts` §`wallsOutside`)
-                        by the same `WallGaps`. ⚠️ **A new thing that joins
+                        by the same `WallGaps`. A guard rail also stops at a
+                        footway's, a crossing's and a driveway's opening, on a
+                        bridge or off it (`somethingJoinsAt`, #4832). ⚠️ **A new thing that joins
                         the road goes in the list `openAtMouths` is handed**,
                         and a new wall is cut by `waterways.ts`
                         §`wallLengths`, which places a gap on the wall's own
