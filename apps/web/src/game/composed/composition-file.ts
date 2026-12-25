@@ -37,20 +37,24 @@
  */
 
 import type { LandClass } from '../land-class';
-import { PRESET_LICENCE } from '../presets/preset-file';
 import { SCENERY_SPECIES } from '../scenery-plan';
 
 export const COMPOSITION_FORMAT = 'onyourleft-composition';
 export const COMPOSITION_VERSION = 1;
 
 /**
- * The licence every composition carries, field for field: the presets' own, and
- * the credit. The credit is `map/basemap.ts`'s `OSM_ATTRIBUTION`, written out
- * and held equal by a test: the ride chooser reaches this file and may load
- * nothing of the map (#940).
+ * The licence every composition carries, field for field: `PRESET_LICENCE`, and
+ * `OSM_ATTRIBUTION` as the credit. Both are written out and held equal by a
+ * test, because the files they are in load the map, and the ride chooser, which
+ * reaches this one, may not (#940).
  */
 export const COMPOSITION_LICENCE = Object.freeze({
-  ...PRESET_LICENCE,
+  id: 'ODbL-1.0',
+  url: 'https://opendatacommons.org/licenses/odbl/1-0/',
+  source: 'OpenStreetMap contributors',
+  sourceUrl: 'https://www.openstreetmap.org/copyright',
+  notice:
+    'Contains information from OpenStreetMap, which is made available here under the Open Database License (ODbL).',
   attribution: '© OpenStreetMap contributors',
 });
 
