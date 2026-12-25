@@ -294,6 +294,30 @@ describe('a wall, hedge or fence on a tight bend stays on its own ground — #48
   );
 });
 
+describe('nor does one hop onto a low sheet of another leg’s and off again — #4882', () => {
+  it('so none comes, goes or moves by a metre for 50 m of riding on a bend of 14 m', () => {
+    const profile = windingRoute(1_500, 60, 160);
+    const last = new Map<string, { readonly along: number; readonly y: number }>();
+    const moved: string[] = [];
+    let seen = 0;
+    for (let along = 1_510; along <= 1_560; along += 1) {
+      for (const item of frameAt(profile, along).scatter) {
+        if (!BOUNDARY_KINDS.has(item.kind as StructureKind)) continue;
+        seen += 1;
+        const key = keyOf(item);
+        const was = last.get(key);
+        last.set(key, { along, y: item.y });
+        if (was === undefined) continue;
+        if (was.along !== along - 1 || Math.abs(was.y - item.y) > 1) {
+          moved.push(`${key} at ${String(along)} m`);
+        }
+      }
+    }
+    expect(moved).toStrictEqual([]);
+    expect(seen).toBeGreaterThan(2_000);
+  });
+});
+
 describe('nothing is planted deeper inside a bend by the finish than its ground reaches — #4882', () => {
   it('so nothing beside the last 150 m is there, gone and there again', () => {
     const profile = windingRoute(1_500, 45, 160);

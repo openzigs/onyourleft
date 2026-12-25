@@ -609,6 +609,35 @@ describe('where the ground under a piece is not one slope — #4774', () => {
     },
   );
 
+  // #4882: only the line beside a piece excuses its end. That line runs on
+  // across the hairpin's other leg, and a piece there is behind it by more.
+  it('leaves out a wall over the edge of a sheet, however it lies to the line the ground starts on', () => {
+    const frame = frameAt(hairpinRoute(40), 340);
+    const mesh = frame.terrain.mesh;
+    const ground = groundHeightReader(mesh);
+    const [first] = frame.corridor.centre;
+    if (first === undefined) throw new Error('no road');
+    const walls: ScatterItem[] = [];
+    for (let east = -160; east <= 160; east += 4) {
+      for (let north = -160; north <= 160; north += 8) {
+        const [x, z] = [first.x + east, first.z + north];
+        const y = ground(x, z);
+        if (Number.isNaN(y)) continue;
+        walls.push({ kind: 'wall', x, y, z, rotation: 0, scale: 1, variant: 0 });
+      }
+    }
+    const { scatter: stood, scatterSlopes: slopes } = stand(walls, mesh);
+    expect(stood.length).toBeGreaterThan(1_000);
+    expect(walls.length - stood.length).toBeGreaterThan(20);
+    for (const [at, wall] of stood.entries()) {
+      const planned = { ...wall, y: ground(wall.x, wall.z) };
+      const own = groundOf({ corridor: frame.corridor, mesh }, planned);
+      expect(clearanceOf(own, wall, slopes[at] as number).ends).toBeLessThanOrEqual(
+        BOUNDARY_FOOT_METRES + 1e-5,
+      );
+    }
+  });
+
   it('lowers the higher end into a dip deeper than its foot, then the two together', () => {
     // Heights under the back, the middle and the front of a piece 8 m long, by hand.
     const over = (back: number, middle: number, front: number): RunOnGround =>
