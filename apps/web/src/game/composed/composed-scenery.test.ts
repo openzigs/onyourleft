@@ -53,6 +53,7 @@ import {
   looksFor,
   unmappedGround,
   type ComposedGround,
+  type ComposedPiece,
 } from './composed-scenery';
 import { COMPOSED_ROCKS, type Composition } from './composition-file';
 import {
@@ -89,7 +90,7 @@ function rows(plants: readonly RawRow[], furniture: readonly RawRow[] = []): Com
 /** Every plant and piece met over a ride of the route, each once. */
 function met(composition: Composition, ground: ComposedGround) {
   const plants = new Set<ScatterItem>();
-  const furniture = new Set<{ readonly x: number; readonly z: number }>();
+  const furniture = new Set<ComposedPiece>();
   for (let at = 0; at < ground.profile.totalDistance; at += 20) {
     const seen = composedInView(composition, ground, at, at - 60, at + REACH);
     for (const plant of seen.plants) plants.add(plant);
@@ -205,7 +206,7 @@ describe('where a row’s plants stand — #4645', () => {
     const hill = unmappedGround(valleyRoute());
     const { profile, origin, seed, land } = hill;
     const { furniture } = met(rows([], [fixtureLamps({ to: 2_000, side: 'both' })]), hill);
-    const heights = (furniture as readonly { x: number; y: number; z: number }[]).map((piece) => {
+    const heights = furniture.map((piece) => {
       const { along, lateral } = beside(piece, hill);
       expect(piece.y).toBeCloseTo(terrainHeightAt(profile, origin, seed, along, lateral, land), 6);
       return piece.y;
@@ -228,8 +229,7 @@ describe('where a row’s plants stand — #4645', () => {
     const benches = fixtureLamps({ name: 'benches', kind: 'bench', near: 2.2, every: 11 });
     const kinds = (furniture: readonly RawRow[]) => {
       const { furniture: stood } = met(rows([], furniture), GROUND);
-      const of = (kind: string) =>
-        stood.filter((piece) => (piece as { kind?: string }).kind === kind);
+      const of = (kind: string) => stood.filter((piece) => piece.kind === kind);
       return { lamps: of('lamp-post'), benches: of('bench') };
     };
     const tooNear = (first: readonly { x: number; z: number }[], second: typeof first): number =>

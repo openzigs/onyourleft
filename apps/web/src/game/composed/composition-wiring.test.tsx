@@ -410,7 +410,7 @@ describe('a ride on a composed built-in route — #4645', () => {
         paths: [],
         streets: [],
       },
-      files: new Promise((resolve) => (filesIn = resolve)),
+      files: new Promise<void>((resolve) => (filesIn = resolve)),
     });
     await press(/^Ride /);
     for (let tries = 0; tries < 20; tries += 1) await settle();
