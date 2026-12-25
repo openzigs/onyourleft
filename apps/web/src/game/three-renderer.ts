@@ -506,7 +506,6 @@ import {
 import {
   blobCasters,
   blobRoadClip,
-  GROUND_BLOB_CLIP_FADE,
   GROUND_BLOB_CORE,
   GROUND_BLOB_DARKNESS,
   GROUND_BLOB_LIFT_METRES,
@@ -5807,17 +5806,15 @@ function groundBlobGeometry(): BufferGeometry {
 /**
  * What {@link withGroundBlobShading} adds to the vertex shader: the quad's own
  * coordinates, and how far inside each of its road planes the fragment is, in
- * fades (`ground-blob.ts` §`roadClip`, §`clipFadeMetres`): level across the
+ * fades (`ground-blob.ts` §`roadClip`): level across the
  * quad, so worked out at its corners. The mesh itself stands at the origin, so
  * the instance matrix alone places it.
  */
 const GROUND_BLOB_VERTEX = /* glsl */ `
   vBlobLocal = position.xz;
   vec2 blobOffset = (instanceMatrix * vec4(position, 1.0)).xz - instanceMatrix[3].xz;
-  float blobHalf = min(length(instanceMatrix[0].xyz), length(instanceMatrix[2].xyz));
   vBlobInside = vec2(dot(blobClipFirst.xy, blobOffset) - blobClipFirst.z,
-      dot(blobClipSecond.xy, blobOffset) - blobClipSecond.z)
-    / min(${glslFloat(GROUND_BLOB_CLIP_FADE[1])}, ${glslFloat(GROUND_BLOB_CLIP_FADE[0])} * blobHalf);
+      dot(blobClipSecond.xy, blobOffset) - blobClipSecond.z);
   vBlobStrength = blobStrength;
 `;
 

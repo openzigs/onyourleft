@@ -29,7 +29,6 @@ import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import { REALISTIC_FLOOR, REALISTIC_LADDER, type QualitySettings } from './quality';
 import {
   blobCasters,
-  GROUND_BLOB_CLIP_FADE,
   GROUND_BLOB_CORE,
   GROUND_BLOB_DARKNESS,
   GROUND_BLOB_LIFT_METRES,
@@ -3277,8 +3276,8 @@ describe('the ground blob belt — #620', () => {
     expect(strengths[1]).toBe(0.25);
     // Non-vacuity: the nearest blob, 7 m out with a 3 m crown, reaches the
     // road and IS clipped; the one 30 m out is not.
-    expect(Math.hypot(first[0] as number, first[1] as number)).toBeCloseTo(1, 5);
-    expect(Array.from(first.slice(6, 9))).toEqual([0, 0, -1_000]);
+    expect(Math.hypot(first[0] as number, first[1] as number)).toBeCloseTo(1 / 0.05, 4);
+    expect(Array.from(first.slice(6, 9))).toEqual([0, 0, -1]);
   });
 
   it('draws the blob of a tree whose middle the sun throws onto the road, clipped, rather than dropping it', () => {
@@ -3328,7 +3327,7 @@ describe('the ground blob belt — #620', () => {
     expect(groundUnder(terrain, corridor.centre, middleX, middleZ, { ...foot })).toBe(false);
     // And the road clip is a real one, through the blob.
     const first = belt.mesh.geometry.getAttribute('blobClipFirst').array;
-    expect(Math.hypot(first[0] as number, first[1] as number)).toBeCloseTo(1, 5);
+    expect(Math.hypot(first[0] as number, first[1] as number)).toBeCloseTo(1 / 0.05, 4);
     expect(first[2] as number).toBeGreaterThan(0);
   });
 
@@ -3365,9 +3364,8 @@ describe('the ground blob belt — #620', () => {
     const inside = shader.vertexShader.replace(/\s+/g, ' ');
     expect(inside).toContain(
       'vBlobInside = vec2(dot(blobClipFirst.xy, blobOffset) - blobClipFirst.z, ' +
-        'dot(blobClipSecond.xy, blobOffset) - blobClipSecond.z) / min(3.0, 0.7 * blobHalf);',
+        'dot(blobClipSecond.xy, blobOffset) - blobClipSecond.z);',
     );
-    expect(GROUND_BLOB_CLIP_FADE).toEqual([0.7, 3]);
     expect(shader.fragmentShader).toContain(
       'blobAlpha *= smoothstep(0.0, 1.0, vBlobInside.x) * smoothstep(0.0, 1.0, vBlobInside.y);',
     );

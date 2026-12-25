@@ -575,11 +575,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         lies in the foot's plane rather than being dropped),
                         and clipped at the road's edge by two half-planes, one
                         per stretch of road in reach (`roadClip`; a third
-                        folds into one of them), fading out TOWARDS them over
-                        `clipFadeMetres` (#4876): a plane is straight and runs
-                        metres short of the kerb inside a bend, and a blob cut
-                        there at full strength was a straight line across the
-                        verge. ⚠️ **What gates the clip is
+                        folds into one of them), fading out TOWARDS a plane as
+                        far as the road bends away from it (`CLIP_FADE_BEND`,
+                        #4876): inside a bend a plane runs metres short of the
+                        kerb, and a blob cut there was a straight line across
+                        the verge. ⚠️ **What gates the clip is
                         two things, and the unit test alone is not one of
                         them**: `ground-blob.test.ts` holds `roadClip`'s
                         planes through `keptByRoadClip`, a TypeScript twin of

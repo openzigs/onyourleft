@@ -9726,9 +9726,11 @@ export interface GroundBlobClipPoint {
   readonly pixels: number;
   /** Whether no tree covers the strip read. */
   readonly clear: boolean;
-  /** How far from the middle as a share of the rim, and the blob's alpha there with the plane forced. */
+  /** How far from the middle as a share of the rim, and the blob's alpha there. */
   readonly rim: number;
   readonly expected: number;
+  /** The same with the plane forced, which fades it on the kept side (#4876). */
+  readonly expectedForced: number;
   /** The forced plane, the control's no-op planes, and the blobs hidden. */
   readonly forced: readonly number[];
   readonly control: readonly number[];
@@ -9736,7 +9738,10 @@ export interface GroundBlobClipPoint {
 }
 
 /** What `ground-blob.ts` §`roadClip` writes for a plane that clips nothing. */
-const NO_CLIP_PLANE: readonly [number, number, number] = [0, 0, -1_000];
+const NO_CLIP_PLANE: readonly [number, number, number] = [0, 0, -1];
+
+/** How wide a fade the forced plane has, in metres (#4876): the point read inside it is partly through. */
+const FORCED_CLIP_FADE_METRES = 1.4;
 
 const NO_CLIP_POINT: GroundBlobClipPoint = {
   metres: 0,
@@ -9744,6 +9749,7 @@ const NO_CLIP_POINT: GroundBlobClipPoint = {
   clear: false,
   rim: 0,
   expected: 0,
+  expectedForced: 0,
   forced: [],
   control: [],
   hidden: [],
@@ -15426,23 +15432,12 @@ function groundBlobClip(
     kept: NO_CLIP_POINT,
     clipped: NO_CLIP_POINT,
   };
-  const mesh = (
-    view as unknown as {
-      readonly groundBlobMesh?: {
-        geometry: BlobClipGeometry;
-        instanceMatrix: { readonly array: ArrayLike<number> };
-      };
-    }
-  ).groundBlobMesh;
+  const mesh = (view as unknown as { readonly groundBlobMesh?: { geometry: BlobClipGeometry } })
+    .groundBlobMesh;
   const geometry = mesh?.geometry;
   const first = geometry?.getAttribute('blobClipFirst');
   const second = geometry?.getAttribute('blobClipSecond');
-  if (mesh === undefined || geometry === undefined) return none;
-  if (first === undefined || second === undefined) return none;
-  /** The probe's blob is the first drawn: its shorter half is what the fade is measured by (#4876). */
-  const axis = (at: number): number =>
-    Math.hypot(...Array.from({ length: 3 }, (_, k) => mesh.instanceMatrix.array[at + k] as number));
-  const half = Math.min(axis(0), axis(8));
+  if (geometry === undefined || first === undefined || second === undefined) return none;
   /** Half the width of the strip read at each point: small, so it stays one side of the line. */
   const HALF = 3;
   const heading = { x: right.z, z: -right.x };
@@ -15484,6 +15479,12 @@ function groundBlobClip(
     }
     return sum.map((channel) => channel / (width * 3));
   };
+  /** Through the blob's middle, keeping the right. */
+  const forcedPlane = [
+    right.x / FORCED_CLIP_FADE_METRES,
+    right.z / FORCED_CLIP_FADE_METRES,
+    0,
+  ] as const;
   const drawWith = (plane: readonly [number, number, number]): number[][] => {
     const forcedFirst = first.clone();
     const forcedSecond = second.clone();
@@ -15498,7 +15499,7 @@ function groundBlobClip(
     geometry.setAttribute('blobClipSecond', second);
     return read;
   };
-  const [keptForced, clippedForced] = drawWith([right.x, right.z, 0]);
+  const [keptForced, clippedForced] = drawWith(forcedPlane);
   const [keptControl, clippedControl] = drawWith(NO_CLIP_PLANE);
   showGroundBlobsOf(view, false);
   drawnUnread(view, scene, 3, size);
@@ -15520,15 +15521,10 @@ function groundBlobClip(
       pixels: at.pixels,
       clear: clearOfTrees(at, HALF),
       rim,
-      expected:
+      expected: groundBlobAlpha(rim),
+      expectedForced:
         groundBlobAlpha(rim) *
-        roadClipFade(
-          Float32Array.of(right.x, right.z, 0, ...NO_CLIP_PLANE),
-          0,
-          at.x - a.x,
-          at.z - a.z,
-          half,
-        ),
+        roadClipFade(Float32Array.of(...forcedPlane, ...NO_CLIP_PLANE), 0, at.x - a.x, at.z - a.z),
       forced: forced ?? [],
       control: control ?? [],
       hidden,

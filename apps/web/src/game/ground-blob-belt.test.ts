@@ -266,11 +266,11 @@ describe('GroundBlobBelt.update — #1674', () => {
     // now, and 24 more blobs beside it. Each of the other eight frames' own
     // digest was taken on `main` and on the change and is the same.
     // `2622 1d9fb5d1…70c7ac` before it.
-    // Re-taken for #4876, whose plane that clips nothing is a kilometre off
-    // and not one metre, past any blob's fade: with that one number put back
-    // the digest is the one before it, `2646 7cf6bd14…d950d4`.
+    // Re-taken for #4876, whose planes are each as long as one over their
+    // fade: with every fade put at 1 the digest is the one before it,
+    // `2646 7cf6bd14…d950d4`.
     expect(`${drawn} ${hash.digest('hex')}`).toBe(
-      '2646 c197b52a8bbac741ffb8eca8124229e2b308cf8bd9899eac54448dd9077a094f',
+      '2646 f771b26f8dd1453876dcb017fab83b390c12322097e29105bfaa96d9136ed4ca',
     );
   });
 });
