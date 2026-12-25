@@ -228,7 +228,12 @@ export function parseComposition(value: unknown, expected?: string): Composition
       ['name', 'rests', 'from', 'to', 'side', 'near', 'far', 'every', 'grow', 'tall', 'seen'],
       ['group', 'on', 'water'],
     );
-    const [near, far] = range([row.near, row.far], `${field}.near`, 0, 100);
+    const near = number(row.near, `${field}.near`, 0, 100);
+    const far = number(row.far, `${field}.far`, near, 100);
+    const group = row.group === undefined ? 1 : number(row.group, `${field}.group`, 1, 12);
+    if (!Number.isInteger(group)) {
+      throw new CompositionFileError(`${field}.group`, 'must be a whole number');
+    }
     const grow = object(
       row.grow,
       `${field}.grow`,
@@ -252,7 +257,7 @@ export function parseComposition(value: unknown, expected?: string): Composition
       grow: grow as Readonly<Record<string, number>>,
       tall: range(row.tall, `${field}.tall`, 0.2, 30),
       seen: number(row.seen, `${field}.seen`, 10, 400),
-      group: row.group === undefined ? 1 : number(row.group, `${field}.group`, 1, 12),
+      group,
       ...(on === undefined ? {} : { on: on as readonly LandClass[] }),
       ...(row.water === undefined ? {} : { water: row.water }),
     };

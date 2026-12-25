@@ -26,6 +26,7 @@ import { mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { stripComments } from '../../units/no-inline-units';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import type { GameRenderer } from '../port';
+import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 import { fixtureLoopFile } from '../presets/fixture-testing';
 import { parsePresetFile } from '../presets/preset-file';
 import { presetCards } from '../presets/presets';
@@ -59,12 +60,19 @@ const stood: {
   readonly frames: number;
 }[] = [];
 
+/** What is done once some of a planting is stood, on the loading screen: the rider's own doing. */
+let whileStanding: (() => void) | undefined;
+
 vi.mock('./composed-scenery', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./composed-scenery')>();
   return {
     ...actual,
     composedSteps: function* (composition: Composition, ground: ComposedGround) {
-      yield* actual.composedSteps(composition, ground);
+      for (const step of actual.composedSteps(composition, ground)) {
+        yield step;
+        whileStanding?.();
+        whileStanding = undefined;
+      }
       stood.push({ composition, ground, frames: inputs.length });
     },
   };
@@ -77,6 +85,7 @@ let mounted: Mounted | undefined;
 beforeEach(() => {
   inputs.length = 0;
   stood.length = 0;
+  whileStanding = undefined;
   pending = [];
   nowMs = 0;
   localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
@@ -163,6 +172,7 @@ async function open(
     readonly corridor?: WorldCorridor;
     /** Settles when the realistic world's files are in. */
     readonly files?: Promise<void>;
+    readonly trainer?: GameTrainerPort;
   } = {},
 ): Promise<readonly string[]> {
   const asked: string[] = [];
@@ -195,6 +205,7 @@ async function open(
       now={() => nowMs}
       riderMass={kilograms(72)}
       {...(extra.rooms === undefined ? {} : { rooms: extra.rooms })}
+      {...(extra.trainer === undefined ? {} : { trainer: extra.trainer })}
     />,
   );
   await until(() => !(mounted?.container.textContent ?? '').includes('Loading your routes'));
@@ -255,6 +266,43 @@ describe('a ride on a composed built-in route — #4645', () => {
     expect(stood[0]?.ground.land).toBe(NO_LAND_CLASS);
     expect(stood[0]?.ground.profile).toBe(inputs[0]?.profile);
     expect(inputs[0]?.landClass).toBeUndefined();
+  });
+
+  it('begins no ride where the rider leaves while it is stood', async () => {
+    writeRealisticWorldChoice(localStorage, true);
+    const said: string[] = [];
+    const trainer: GameTrainerPort = {
+      readTrainer: () => NO_GAME_TRAINER,
+      askForControlOnRide: () => Promise.resolve(),
+      workoutRescue: () => undefined,
+      recordingMayStop: () => false,
+      gameRideBegan: () => {
+        said.push('began');
+      },
+      gameRideEnded: () => {
+        said.push('ended');
+      },
+      rideMovingSeconds: () => undefined,
+      watchRide: () => () => undefined,
+    };
+    await open(LOOP, () => Promise.resolve(COMPOSITION), { trainer });
+    let left = false;
+    whileStanding = () => {
+      left = true;
+      mounted?.unmount();
+      mounted = undefined;
+    };
+    await press(/^Ride /);
+    await until(() => left);
+    for (let tries = 0; tries < 20; tries += 1) await settle();
+    // One begun now would never be ended: the ride controller would hold it open.
+    expect(said).toStrictEqual([]);
+    expect(inputs).toHaveLength(0);
+    // The same ride, stayed for, is begun.
+    await open(LOOP, () => Promise.resolve(COMPOSITION), { trainer });
+    await press(/^Ride /);
+    await until(riding);
+    expect(said).toStrictEqual(['began']);
   });
 
   it('is in the plan begun beside the file load, which waits for one that is slower than the map', async () => {

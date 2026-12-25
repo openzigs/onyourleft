@@ -237,7 +237,8 @@ authoring script are #4335's; the ten route files are #4336 to #4345.
   water, path or building is asked of the ride's map on the device, and is never written into the
   file. **But the map was looked at while the rows were set.** Of the 104 rows of plants in Central
   Park's file, 75 were first placed from a table of Wikidata's points (CC0-1.0) and written
-  descriptions, each named in the file, after looking at pictures of the ride without them. The other
+  descriptions, each named in the file, after looking at pictures of the ride without them. One point
+  of that table, the middle of the reservoir, was typed in by hand with no source recorded. The other
   29 were added after looking at pictures of the ride with the first rows in it. All those pictures
   are drawn over the map. Eleven of the 29 stand where they do because the mapped footways left the
   road's edge bare: they carry `"rests": "pictures"`. How close, how tall and how far off the rows

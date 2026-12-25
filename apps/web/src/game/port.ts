@@ -553,9 +553,10 @@ export interface SceneFrame {
   readonly streets: readonly VillageStreet[];
   /**
    * #4645: the lamp posts, benches and bins a built-in route's own file sets
-   * out in view (`composed/composed-scenery.ts`), the same objects every frame
-   * while the same are in reach, drawn with the streets' in their mesh
-   * (`three-renderer.ts` §`FurnitureBelt`). Absent on every other ride.
+   * out in view (`composed/composed-scenery.ts`), drawn with the streets' in
+   * their mesh (`three-renderer.ts` §`FurnitureBelt`). The list is a frame's
+   * own; the pieces in it are the same objects from frame to frame, which is
+   * what the belt compares. Absent on every other ride.
    */
   readonly setOut?: readonly FurnitureItem[] | undefined;
   /**

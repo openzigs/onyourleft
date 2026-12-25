@@ -106,6 +106,14 @@ const GROUP_SHARE = 0.6;
 /** How far a plant stands from a lamp post, a bench or a bin, metres: **1.6**. */
 export const COMPOSED_FURNITURE_METRES = 1.6;
 
+/**
+ * How far two pieces of furniture stand apart, middle to middle, metres:
+ * **2.5** — half a bench, and a rider's or a walker's own width past its end.
+ * Rows of different spacings drift past each other, and a lamp post is not to
+ * end up before a bench's seat.
+ */
+export const COMPOSED_PIECES_METRES = 2.5;
+
 /** How far a piece of furniture stands off a mapped footway's edge, metres: **0.35**. */
 const FURNITURE_FOOTWAY_METRES = 0.35;
 
@@ -201,6 +209,8 @@ interface Stood {
 interface StoodFurniture {
   readonly item: FurnitureItem;
   readonly along: number;
+  /** Which of two too near each other stands: the lower, so the one whose row the file names first. */
+  readonly rank: number;
 }
 
 interface Built {
@@ -210,6 +220,8 @@ interface Built {
   /** Everything that may stand in a chunk, before neighbours are weighed. */
   readonly candidates: Map<number, readonly Stood[]>;
   readonly plants: Map<number, readonly Stood[]>;
+  /** Every piece the map lets stand in a chunk, before neighbours are weighed. */
+  readonly pieces: Map<number, readonly StoodFurniture[]>;
   readonly furniture: Map<number, readonly StoodFurniture[]>;
   step: number;
   last: ComposedInView;
@@ -244,6 +256,7 @@ function builtFor(composition: Composition, ground: ComposedGround): Built {
     ways: waterways(ground.profile, ground.seed, ground.land),
     candidates: new Map(),
     plants: new Map(),
+    pieces: new Map(),
     furniture: new Map(),
     step: Number.NaN,
     last: NOTHING,
@@ -314,6 +327,23 @@ export function coveredBy(
 ): boolean {
   const at = distanceOnRoute(profile, metres);
   return composition.covers.some(([from, to]) => at >= from && at <= to);
+}
+
+/**
+ * Whether the file alone plants any of the route between two odometer
+ * readings: a stretch may cover the middle of it and neither end.
+ */
+export function coversAny(
+  composition: Composition,
+  profile: RouteProfile,
+  fromMetres: number,
+  toMetres: number,
+): boolean {
+  const start = distanceOnRoute(profile, fromMetres);
+  const end = start + (toMetres - fromMetres);
+  return (profile.loop ? [0, profile.totalDistance] : [0]).some((lap) =>
+    composition.covers.some(([from, to]) => from + lap <= end && to + lap >= start),
+  );
 }
 
 /** Whether the file alone plants the whole of the route. */
@@ -570,15 +600,35 @@ function plantsOf(entry: Built, chunk: number): readonly Stood[] {
   return kept;
 }
 
-/** A chunk's lamp posts, benches and bins, each facing the road. */
+/**
+ * A chunk's lamp posts, benches and bins: of two nearer than
+ * {@link COMPOSED_PIECES_METRES}, the one whose row comes first in the file.
+ */
 function furnitureOf(entry: Built, chunk: number): readonly StoodFurniture[] {
   const known = entry.furniture.get(chunk);
+  if (known !== undefined) return known;
+  const others = besides(entry.ground.profile, chunk).flatMap((each) => piecesOf(entry, each));
+  const kept = piecesOf(entry, chunk).filter(
+    ({ item, rank }) =>
+      !others.some(
+        (other) =>
+          other.rank < rank &&
+          Math.hypot(other.item.x - item.x, other.item.z - item.z) < COMPOSED_PIECES_METRES,
+      ),
+  );
+  entry.furniture.set(chunk, kept);
+  return kept;
+}
+
+/** Every piece the rows want in a chunk that the map lets stand, each facing the road. */
+function piecesOf(entry: Built, chunk: number): readonly StoodFurniture[] {
+  const known = entry.pieces.get(chunk);
   if (known !== undefined) return known;
   const { ground, composition, ways } = entry;
   const { profile, origin, land } = ground;
   const found: StoodFurniture[] = [];
-  for (const row of composition.furniture) {
-    eachSlot(profile, row, chunk, 0, (along) => {
+  composition.furniture.forEach((row, order) => {
+    eachSlot(profile, row, chunk, 0, (along, key) => {
       const frame = drawnRoadFrame(profile, origin, along);
       if (frame === undefined) return;
       for (const side of sidesOf(row.side)) {
@@ -598,6 +648,7 @@ function furnitureOf(entry: Built, chunk: number): readonly StoodFurniture[] {
         if (ground.buildings !== undefined && onMappedGround(ground.buildings, x, z)) continue;
         found.push({
           along,
+          rank: order + uniformFrom(mixInto(key, side), 0),
           item: {
             kind: row.kind,
             x,
@@ -609,7 +660,7 @@ function furnitureOf(entry: Built, chunk: number): readonly StoodFurniture[] {
         });
       }
     });
-  }
-  entry.furniture.set(chunk, found);
+  });
+  entry.pieces.set(chunk, found);
   return found;
 }
