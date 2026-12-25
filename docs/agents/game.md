@@ -616,7 +616,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         Since #4789 the row where the two spacings meet shares
                         the bend between its two quads (§`ribbonNormals`), so
                         the ground inside a bend no longer opens there for a
-                        few frames (`scenery-blinks.test.ts`).
+                        few frames (`scenery-blinks.test.ts`), except on a
+                        bend tighter than about 25 m (#4841, its comment).
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is
                         WEST** (`localGroundPosition`): north `+z`, up `+y`,
                         east `−x`, which is what a right-handed renderer needs
@@ -2429,7 +2430,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         over the line that carries it straight on
                         (`carriedOn`: a tag change, a tile's edge) before it
                         is taken for a T, and a traffic signal on both lines
-                        is a junction. ⚠️ Its header lists what the map cannot
+                        is a junction. Since #4841 that line may be on a
+                        bridge of its own, and is never a mapped pedestrian
+                        crossing. ⚠️ Its header lists what the map cannot
                         tell apart, and why `cross-streets.ts`
                         §`routeBridges` reads other distances: read it before
                         changing either

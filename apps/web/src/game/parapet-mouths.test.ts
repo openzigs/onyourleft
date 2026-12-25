@@ -714,6 +714,72 @@ describe('a line that ends near the bridge and goes on as another — #4832', ()
     }
   });
 
+  it.each<readonly [string, readonly CorridorStreet[]]>([
+    ['for as wide as the road', pieces([-90, -6], [-6, 6, 'bridge'], [6, 90])],
+    ['from one side of it on', pieces([-90, -5], [-5, 90, 'bridge'])],
+  ])('and joins nothing where it goes on on a bridge of its own, %s — #4841', (_, streets) => {
+    for (const world of [onStraightBridge(streets), onBridge(streets)]) {
+      const frame = frameAt(LEVEL, RIDER, world);
+      // Its own deck is drawn as an overpass's is: a road with no arm, and walls that are
+      // not the ridden bridge's.
+      expect(frame.sideRoads.flatMap(({ junction }) => junction.arms)).toStrictEqual([]);
+      const { bridges } = frame.water;
+      const ridden = {
+        ...frame,
+        water: { ...frame.water, bridges: bridges.filter((part) => part.finish === undefined) },
+      };
+      expectWhole(ridden, 1);
+      expectWhole(ridden, -1);
+    }
+  });
+
+  it('and is a crossroads where the line it goes on as meets the bridge — #4841', () => {
+    const [near] = pieces([-90, -5]) as [CorridorStreet];
+    const goesOn = (grade: StreetGrade, ...places: readonly Place[]): CorridorStreet =>
+      street(LEVEL, [[1_085, -5], ...places, [1_085, 90]], grade);
+    const [x, z] = besideRoad(LEVEL, corridorOrigin(LEVEL), 1_085, 0);
+    const signals = { signals: [{ kind: 'traffic_signals' as const, x, z }] };
+    for (const world of [
+      // Its vertex on the bridge, on the ground or on a bridge of its own.
+      onStraightBridge([near, goesOn('ground', [1_085, 0])]),
+      onStraightBridge([near, goesOn('bridge', [1_085, 0])]),
+      // No vertex, and the junction's own signal.
+      onStraightBridge([near, goesOn('ground')], signals),
+    ]) {
+      const frame = frameAt(LEVEL, RIDER, world);
+      expect(arms(frame)).toBeGreaterThan(0);
+      expect(standingOnSideRoads(frame)).toStrictEqual([]);
+      expect(wallsOn(LEVEL, frame, -1)).toHaveLength(2);
+    }
+    // Both of its walls, where the line that goes on is drawn from the road too.
+    const both = frameAt(LEVEL, RIDER, onStraightBridge([near, goesOn('ground', [1_085, 0])]));
+    expect(wallsOn(LEVEL, both, 1)).toHaveLength(2);
+    // Control: with neither, it passes under.
+    expectUnder(onStraightBridge([near, goesOn('ground')]));
+  });
+
+  it('and a mapped pedestrian crossing carries nothing on: it lies on the road — #4841', () => {
+    const halves = pieces([-90, -5], [5, 90]);
+    const between = (kindDetail: string): Partial<WorldCorridor> => ({
+      paths: [
+        path(
+          LEVEL,
+          [
+            [1_085, -5],
+            [1_085, 5],
+          ],
+          kindDetail,
+        ),
+      ],
+    });
+    const frame = frameAt(LEVEL, RIDER, onStraightBridge(halves, between('crossing')));
+    expect(arms(frame)).toBe(1);
+    expect(standingOnSideRoads(frame)).toStrictEqual([]);
+    for (const side of [1, -1] as const) expect(wallsOn(LEVEL, frame, side)).toHaveLength(2);
+    // Control: a footway there does, and the three pass under.
+    expectUnder(onStraightBridge(halves, between('footway')));
+  });
+
   it('is followed over the straightest of the lines that go on from there', () => {
     const slip = street(LEVEL, [
       [1_085, -5],
@@ -769,6 +835,23 @@ describe('a line that ends near the bridge and goes on as another — #4832', ()
         halves[1] as CorridorStreet,
       ]);
       expect(arms(frameAt(profile, 100, joins))).toBe(1);
+    }
+  });
+
+  it('at a slant too, over one long line, whichever way that is drawn — #4841', () => {
+    // 45°, so it runs through several of the 32 m cells the ways are filed in.
+    for (const lean of [1, -1]) {
+      for (let along = 1_050; along <= 1_110; along += 10) {
+        const at = (lateral: number): Place => [along + lean * lateral, lateral];
+        const near = street(LEVEL, [at(-90), at(-5)]);
+        const whole = [at(-100), at(100)];
+        for (const far of [whole, [...whole].reverse()]) {
+          const frame = frameAt(LEVEL, RIDER, onStraightBridge([near, street(LEVEL, far)]));
+          expect(arms(frame), `${String(along)} m, ${String(lean)}`).toBe(0);
+        }
+        // Control: the near one alone joins the road.
+        expect(arms(frameAt(LEVEL, RIDER, onStraightBridge([near])))).toBe(1);
+      }
     }
   });
 
@@ -854,6 +937,56 @@ describe('a hostile map’s bridge costs no more than it must — #4832', () => 
       ]);
     expectUnder(wanders(60));
     expect(arms(frameAt(LEVEL, RIDER, wanders(140)))).toBeGreaterThan(0);
+  });
+
+  /** One street across the road at 1 085 m in two lines, and `before` it in the map's order: is the first under? */
+  const cutIsUnder = (...before: readonly CorridorStreet[]): boolean => {
+    const [near, far] = [
+      [-91, -5],
+      [-5, 90],
+    ].map(([from, to]) =>
+      street(LEVEL, [
+        [1_085, from as number],
+        [1_085, to as number],
+      ]),
+    ) as [CorridorStreet, CorridorStreet];
+    return isUnder(onStraightBridge([...before, near, far]), near.line, -91, -5);
+  };
+  /** A line of `segments` pieces from side to side of the map's middle line, `across` metres each, from `z` to `z`. */
+  const zigzag = (segments: number, fromZ: number, toZ: number, across = 10): CorridorStreet => ({
+    ...(STRAIGHT[0] as CorridorStreet),
+    line: Float32Array.from({ length: (segments + 1) * 2 }, (_, index) =>
+      index % 2 === 0
+        ? (Math.floor(index / 2) % 2) * across
+        : fromZ + ((toZ - fromZ) * Math.floor(index / 2)) / segments,
+    ),
+  });
+  /** A second bridge from `(x, z)`, so the box the ways are read in runs that far. */
+  const farBridge = (x: number, z: number): CorridorStreet => ({
+    ...(STRAIGHT[1] as CorridorStreet),
+    line: Float32Array.of(x, z, x + 10, z),
+  });
+
+  it('is not spent by the streets between two bridges, near neither — #4841', () => {
+    // More short segments than it may file, all in the box round the two and none beside either.
+    expect(cutIsUnder(farBridge(0, 2_800), zigzag(120_000, 1_300, 2_600))).toBe(true);
+    // Control: as many beside the bridge are each filed, and the street that comes after is not.
+    expect(cutIsUnder(zigzag(120_000, 1_010, 1_070))).toBe(false);
+  });
+
+  it('is spent by segments longer than any map’s, though they file nothing — #4841', () => {
+    // 160 km each, back and forth past the bridge's own cells: up the map, and across it.
+    const long = (segments: number, up: boolean): CorridorStreet => ({
+      ...(STRAIGHT[0] as CorridorStreet),
+      line: Float32Array.from({ length: (segments + 1) * 2 }, (_, index) =>
+        (index % 2 === 1) === up ? 2_000 + (Math.floor(index / 2) % 2) * 160_000 : up ? 0 : 2_000,
+      ),
+    });
+    for (const up of [true, false]) {
+      const far = up ? farBridge(0, 200_000) : farBridge(200_000, 2_800);
+      expect(cutIsUnder(far, long(2, up))).toBe(true);
+      expect(cutIsUnder(far, long(40, up))).toBe(false);
+    }
   });
 
   it('gives up joining ends once it has read as many segments as it may, and takes them for Ts', () => {
