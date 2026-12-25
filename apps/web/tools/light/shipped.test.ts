@@ -201,5 +201,11 @@ describe('what stands beside the route now, held to a set’s files', () => {
     expect(await squaresApart(sceneOf([first, second], []), written.leaf, web)).toBeGreaterThan(0);
     const on = { ...SCENE, land: { road: [{ x: 300, z: 700 }] } } as unknown as LightScene;
     expect(await squaresApart(on, written.leaf, web)).toBeGreaterThan(10);
+    // Nor where the route goes on past the last file, and all there is is as it was.
+    const longer = {
+      ...SCENE,
+      land: { road: [...SCENE.land.road, { x: 300, z: 700 }] },
+    } as unknown as LightScene;
+    expect(await squaresApart(longer, written.leaf, web)).toBeGreaterThan(10);
   });
 });
