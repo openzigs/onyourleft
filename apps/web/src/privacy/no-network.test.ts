@@ -2224,3 +2224,70 @@ describe('the in-browser routing graph is disclosed — #2734', () => {
     expect(builder).toMatch(/readMapTilesChoice\(deviceStorage\(\)\)/);
   });
 });
+
+/**
+ * **The check before a release tag knows what the app requests — #4830.**
+ *
+ * `apps/mobile/RELEASE.md` §8 has a person compare the paths Cloudflare kept
+ * for the tile host with the paths the app asks for. It named one path after
+ * the app had come to ask for more, so a correct release failed it. The table
+ * it compares with is held here to the defaults a build with nothing
+ * configured uses, and to every other URL on that host in the client's source.
+ *
+ * ⚠️ **What it cannot see**: a URL put together from pieces, and what
+ * Cloudflare really kept. The second is why a person runs the query.
+ */
+describe('the check before a release tag knows the paths the app requests — #4830', () => {
+  const REPOSITORY_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
+  const release = readFileSync(join(REPOSITORY_ROOT, 'apps', 'mobile', 'RELEASE.md'), 'utf8');
+  const start = release.indexOf('\n### Before every release tag');
+  const check = start === -1 ? '' : release.slice(start, release.indexOf('\n### ', start + 1));
+  /** The first cell of each row of the section's table whose first cell is a path. */
+  const listed = [...check.matchAll(/^\| `(\/[^`]+)`/gm)].map((match) => match[1]!);
+
+  const archive = new URL(readBasemapConfig({})!.archiveUrl);
+  const terrain = new URL(readTerrainConfig({})!.archiveUrl);
+  const manifest = new URL(readRoutingGraphConfig({})!.manifestUrl);
+  const graph = new URL('.', manifest).pathname;
+
+  it('lists exactly the files the defaults name, and the routing graph’s own', () => {
+    expect(listed).toStrictEqual([
+      archive.pathname,
+      terrain.pathname,
+      manifest.pathname,
+      `${graph}config.json`,
+      // `valhalla-browser` asks for `tiles/<level>/…/<id>.gph` beside the manifest.
+      `${graph}tiles/2/…/<id>.gph`,
+      `${graph}tiles/1/…/<id>.gph`,
+      `${graph}tiles/0/…/<id>.gph`,
+    ]);
+  });
+
+  it('lists every other URL on that host in the client’s source', () => {
+    const named = scannable().flatMap((path) =>
+      [...stripComments(readFileSync(path, 'utf8')).matchAll(/https:\/\/[^\s'"`]+/g)]
+        .map((match) => match[0])
+        .filter((url) => url.startsWith(`${archive.origin}/`))
+        .map((url) => url.slice(archive.origin.length)),
+    );
+    // The three defaults at least, or the scan read nothing.
+    expect(new Set(named).size).toBeGreaterThanOrEqual(3);
+    expect(named.filter((path) => !listed.includes(path))).toStrictEqual([]);
+  });
+
+  it('gives a routing file’s square the size the policy and the Location `why` give it', () => {
+    const size = 'about 28 by 22 km';
+    expect(normalised(check)).toContain(size);
+    expect(
+      normalised(readFileSync(join(REPOSITORY_ROOT, 'docs', 'privacy-policy.md'), 'utf8')),
+    ).toContain(size);
+    expect(
+      locationWhy(
+        readFileSync(
+          join(REPOSITORY_ROOT, 'apps', 'mobile', 'src', 'android', 'data-safety.ts'),
+          'utf8',
+        ),
+      ),
+    ).toContain(size);
+  });
+});
