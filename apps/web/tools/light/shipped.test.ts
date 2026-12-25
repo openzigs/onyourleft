@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FootprintPlan } from '../../src/game/footprint-buildings';
 import type { LightTrees, StoredIndex, StoredSquare } from '../../src/game/light-file';
@@ -20,7 +20,7 @@ import { fixtureClimbFile } from '../../src/game/presets/fixture-testing';
 import { standingPlan, STORED_SUN, storedSquare } from '../../src/game/stored-light-testing';
 
 import { squaresOf } from './bake';
-import { indexText } from './main';
+import { indexText, main } from './main';
 import { lightBlocks, marksOf } from './pack';
 import type { LightScene } from './scene';
 import {
@@ -57,6 +57,8 @@ const sceneOf = (
     metres,
     crowns,
     houses: [],
+    boxes: [],
+    prisms: [],
     buildings: mappedBuildingsOf(plans),
     land: { road: [{ x: 300, z: 300 }] },
   }) as unknown as LightScene;
@@ -94,11 +96,11 @@ const lit = (
 ): StoredIndex => {
   const files = lightBlocks(squares);
   const text = indexText(scene, trees, files, 'Blender 0', { ...madeFromNow(ROUTE, web), ...from });
-  write(indexPath(ROUTE, trees), text);
+  write(indexPath(scene.route, trees), text);
   const index = lightIndexOf(JSON.parse(text));
   if (index === undefined) throw new Error('not an index');
   index.blocks.forEach((entry, at) => {
-    write(blockPath(ROUTE, entry), files[at]?.bytes ?? '');
+    write(blockPath(scene.route, entry), files[at]?.bytes ?? '');
   });
   return index;
 };
@@ -305,5 +307,66 @@ describe('what stands beside the route now, held to a set’s files', () => {
       land: { road: [...SCENE.land.road, { x: 300, z: 700 }] },
     } as unknown as LightScene;
     expect(await squaresApart(longer, written.leaf, web)).toBeGreaterThan(10);
+  });
+});
+
+describe('light:bake -- --stands, whose exit code is all the nightly step goes by', () => {
+  const OTHER = 'another';
+  const other = { ...SCENE, route: OTHER };
+  /** Either route with a plant gone since. */
+  const changed = (route: string): LightScene => ({
+    ...sceneOf([plant(290, 300)], [standingPlan(340, 300)]),
+    route,
+  });
+
+  let asked: string[] = [];
+  /** Runs the command over `web`, where the routes stand as `now`. */
+  const run = (now: readonly LightScene[], ...args: readonly string[]): Promise<number> =>
+    main([...args, '--stands'], {
+      web,
+      gather: (route) => {
+        asked.push(route);
+        const scene = now.find((each) => each.route === route);
+        return scene === undefined
+          ? Promise.reject(new Error(`asked of ${route}`))
+          : Promise.resolve(scene);
+      },
+    });
+
+  beforeEach(() => {
+    asked = [];
+    lit(other, 'leaf');
+    lit(other, 'bare');
+    const quiet = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')];
+    for (const each of quiet) each.mockImplementation(() => undefined);
+    return () => {
+      for (const each of quiet) each.mockRestore();
+    };
+  });
+
+  it('is 0 where every route with light stands as it did', async () => {
+    expect(await run([SCENE, other])).toBe(0);
+    expect(asked).toEqual([OTHER, ROUTE]);
+  });
+
+  it.each([
+    ['first', [changed(OTHER), SCENE]],
+    ['last', [other, changed(ROUTE)]],
+  ])('is 1 where only the %s route asked has changed, and asks them all', async (_, now) => {
+    expect(await run(now)).toBe(1);
+    expect(asked).toEqual([OTHER, ROUTE]);
+  });
+
+  it.each(['leaf', 'bare'] as const)('is 1 where only the %s set is stale', async (trees) => {
+    lit(changed(ROUTE), trees);
+    expect(await run([SCENE], ROUTE)).toBe(1);
+    expect(asked).toEqual([ROUTE]);
+  });
+
+  it('is 0 with no light at all, and 1 for a route named that has none', async () => {
+    rmSync(join(web, 'src'), { recursive: true });
+    expect(await run([])).toBe(0);
+    expect(asked).toEqual([]);
+    expect(await run([SCENE], ROUTE)).toBe(1);
   });
 });

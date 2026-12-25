@@ -164,15 +164,15 @@ export function indexText(
   return `${JSON.stringify(said, null, 1)}\n`;
 }
 
-/** Holds what is on disk to `scene`: whether every set there is still the light of what stands. */
-async function stands(scene: LightScene): Promise<boolean> {
+/** Holds what is on disk under `web` to `scene`: whether every set there is still the light of what stands. */
+async function stands(scene: LightScene, web: string): Promise<boolean> {
   let [found, whole] = [0, true];
   for (const trees of LIGHT_TREES) {
-    const path = join(WEB, indexPath(scene.route, trees));
+    const path = join(web, indexPath(scene.route, trees));
     if (!existsSync(path)) continue;
     const index = lightIndexOf(JSON.parse(readFileSync(path, 'utf8')));
     if (index === undefined) throw new Error(`light: ${path} is not an index`);
-    const apart = await squaresApart(scene, index);
+    const apart = await squaresApart(scene, index, web);
     found += 1;
     whole &&= apart === 0;
     console.log(
@@ -244,18 +244,38 @@ export async function madeLight(
   };
 }
 
-export async function main(args: readonly string[]): Promise<number> {
+/** Where a run finds things: a test gives its own, and so needs neither the map nor this checkout's light. */
+export interface LightPlaces {
+  /** `apps/web`, or a directory laid out as it is. */
+  readonly web: string;
+  /** A route's scene as it stands now, of its first `metres` or the whole. */
+  readonly gather: (route: string, metres: number | undefined) => Promise<LightScene>;
+}
+
+/** Reads `route`'s surroundings from the published map, and rides it. */
+async function gatherFromMap(route: string, metres: number | undefined): Promise<LightScene> {
+  const profile = routeOf(route);
+  const { archive } = archiveOf(PUBLISHED_BASEMAP_URL);
+  const { corridor, identity } = await corridorOf(route, profile, archive);
+  return lightScene(route, profile, corridor, identity, metres);
+}
+
+/** Runs the command. Answers the exit code: of several routes, the worst of theirs. */
+export async function main(
+  args: readonly string[],
+  places: LightPlaces = { web: WEB, gather: gatherFromMap },
+): Promise<number> {
   const asked = lightAsked(args);
   if (asked === undefined) {
     console.error(USAGE);
     return 2;
   }
   const { route } = asked;
-  if (route !== undefined) return lightRoute(route, asked);
-  const lit = litRoutes();
+  if (route !== undefined) return lightRoute(route, asked, places);
+  const lit = litRoutes(places.web);
   if (lit.length === 0) console.log('light: no route has stored light here');
   let worst = 0;
-  for (const each of lit) worst = Math.max(worst, await lightRoute(each, asked));
+  for (const each of lit) worst = Math.max(worst, await lightRoute(each, asked, places));
   return worst;
 }
 
@@ -263,23 +283,21 @@ export async function main(args: readonly string[]): Promise<number> {
 async function lightRoute(
   route: string,
   asked: NonNullable<ReturnType<typeof lightAsked>>,
+  { web, gather }: LightPlaces,
 ): Promise<number> {
   const tool = asked.stands ? '' : blenderVersion();
   const started = performance.now();
   const took = (): string => `${((performance.now() - started) / 1000).toFixed(0)} s`;
-  const profile = routeOf(route);
-  const { archive } = archiveOf(PUBLISHED_BASEMAP_URL);
-  const { corridor, identity } = await corridorOf(route, profile, archive);
-  const scene = await lightScene(route, profile, corridor, identity, asked.metres);
+  const scene = await gather(route, asked.metres);
   const shed = scene.crowns.filter(({ bare }) => bare < 1).length;
   console.log(
     `${route}: ${String(scene.crowns.length)} plants, ${String(shed)} of them bare in winter, ` +
       `${String(scene.boxes.length)} models and ${String(scene.prisms.length)} mapped buildings, ` +
       `gathered by ${took()}`,
   );
-  if (asked.stands) return (await stands(scene)) ? 0 : 1;
+  if (asked.stands) return (await stands(scene, web)) ? 0 : 1;
   const { written, sets, wrong } = await madeLight(scene, {
-    from: madeFromNow(route),
+    from: madeFromNow(route, web),
     tool,
     threads: asked.threads,
   });
@@ -293,15 +311,15 @@ async function lightRoute(
   if (wrong.length > 0) return 1;
   if (asked.check) {
     const differ = [...written].filter(([path, content]) => {
-      const at = join(WEB, path);
+      const at = join(web, path);
       return !existsSync(at) || !readFileSync(at).equals(Buffer.from(content));
     });
     for (const [path] of differ) console.error(`differs: ${path}`);
     return differ.length === 0 ? 0 : 1;
   }
-  rmSync(join(WEB, blocksPath(route)), { recursive: true, force: true });
-  mkdirSync(join(WEB, blocksPath(route)), { recursive: true });
-  mkdirSync(join(WEB, INDEXES), { recursive: true });
-  for (const [path, content] of written) writeFileSync(join(WEB, path), content);
+  rmSync(join(web, blocksPath(route)), { recursive: true, force: true });
+  mkdirSync(join(web, blocksPath(route)), { recursive: true });
+  mkdirSync(join(web, INDEXES), { recursive: true });
+  for (const [path, content] of written) writeFileSync(join(web, path), content);
   return 0;
 }
