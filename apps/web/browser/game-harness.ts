@@ -605,6 +605,8 @@ interface SettlementMeasurement {
   /** Milliseconds a frame, with the structures and without. */
   readonly withMs: number;
   readonly withoutMs: number;
+  /** Frames that drew something in the timing that had fewest of them. */
+  readonly timedFrames: number;
   /** #1535: the village's pavement, in the stylised world. @see pavementProbe */
   readonly pavement: PavementMeasurement;
   /**
@@ -3541,6 +3543,7 @@ function settlementProbe(): SettlementMeasurement {
     drawCallsBare: 0,
     withMs: 0,
     withoutMs: 0,
+    timedFrames: 0,
     pavement: NO_PAVEMENT,
     slopedOnTheHill: 0,
     slopedDrawn: 0,
@@ -3561,13 +3564,21 @@ function settlementProbe(): SettlementMeasurement {
     };
     const [present, drawCalls] = drawn(frame);
     const [absent, drawCallsBare] = drawn(bare);
+    const framesDrawn: number[] = [];
     const timed = (scene: SceneFrame): number => {
       for (let index = 0; index < 5; index += 1) view.render(scene);
       awaitTheGpu(gl);
+      let frames = 0;
       const started = performance.now();
-      for (let index = 0; index < PUBLISHED_MEAN_FRAMES; index += 1) view.render(scene);
+      for (let index = 0; index < PUBLISHED_MEAN_FRAMES; index += 1) {
+        const before = calls();
+        view.render(scene);
+        if (calls() > before) frames += 1;
+      }
       awaitTheGpu(gl);
-      return (performance.now() - started) / PUBLISHED_MEAN_FRAMES;
+      const took = performance.now() - started;
+      framesDrawn.push(frames);
+      return took / PUBLISHED_MEAN_FRAMES;
     };
     const rounds = [timed(frame), timed(bare), timed(bare), timed(frame)];
     measured = {
@@ -3577,6 +3588,7 @@ function settlementProbe(): SettlementMeasurement {
       drawCallsBare,
       withMs: ((rounds[0] ?? 0) + (rounds[3] ?? 0)) / 2,
       withoutMs: ((rounds[1] ?? 0) + (rounds[2] ?? 0)) / 2,
+      timedFrames: Math.min(...framesDrawn),
     };
     view.destroy();
   });
@@ -7543,6 +7555,7 @@ const NO_SETTLEMENT: SettlementMeasurement = {
   drawCallsBare: 0,
   withMs: 0,
   withoutMs: 0,
+  timedFrames: 0,
   pavement: NO_PAVEMENT,
   slopedOnTheHill: 0,
   slopedDrawn: 0,
@@ -9382,15 +9395,15 @@ const SWEEP_STEP_METRES = 3.7;
  * rung — level 2 since #482; the top two rungs draw at the display's rate).
  *
  * ⚠️ **No mean is taken over it now**: each load has a count of its own, a
- * half or a quarter of this ({@link SHADOW_MAP_LOAD_FRAMES}, #2775;
+ * half or a quarter of this ({@link SHADING_MEAN_FRAMES}, #2775;
  * {@link REALISTIC_TIMING_FRAMES}, #4736; {@link PUBLISHED_MEAN_FRAMES}, #4808).
  * It is still where the realistic run's fifteen frames start from.
  */
-const SHADING_FRAMES = 60;
+const FIRST_MEAN_FRAMES = 60;
 
 /**
  * How many frames each mean of the `?shadow-map` load's shading timing (#286)
- * is taken over: **30**, half of {@link SHADING_FRAMES} (#2775).
+ * is taken over: **30**, half of {@link FIRST_MEAN_FRAMES} (#2775).
  *
  * ⚠️ **Fewer samples, not a longer wait.** Every frame of it is a
  * software-rasterised draw: on a slow runner this load's three timings took
@@ -9405,12 +9418,12 @@ const SHADING_FRAMES = 60;
  * riding at 30 fps, and each shading is still timed {@link SHADING_ROUNDS}
  * times, alternating.
  */
-const SHADOW_MAP_LOAD_FRAMES = 30;
+const SHADING_MEAN_FRAMES = 30;
 
 /**
  * How many frames each of the `?realistic` load's two frame-cost means is
  * taken over — the realistic world's and the stylised one's beside it:
- * **15**, a quarter of {@link SHADING_FRAMES} (#4736).
+ * **15**, a quarter of {@link FIRST_MEAN_FRAMES} (#4736).
  *
  * ⚠️ **Fewer samples, as #2775 took, and of a figure nothing bounds.** Both
  * means are published and never asserted (`RealisticMeasurement`
@@ -9425,7 +9438,7 @@ const REALISTIC_TIMING_FRAMES = 15;
 /**
  * How many frames each frame-cost mean of the two default loads that is
  * published and never bounded is taken over: **15**, a quarter of
- * {@link SHADING_FRAMES} (#4808). They are the water's (#459) and the
+ * {@link FIRST_MEAN_FRAMES} (#4808). They are the water's (#459) and the
  * settlement's (#460) on the plain page, and the shadow map's (#426) and the
  * presence check's (#390) on `?shadow-map`.
  *
@@ -16333,7 +16346,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   view.setQuality(top);
 
   // #4736: the last fifteen frames of the sixty this stretch was. @see REALISTIC_TIMING_FRAMES
-  const timedFrom = 800 + (SHADING_FRAMES - REALISTIC_TIMING_FRAMES) * SWEEP_STEP_METRES;
+  const timedFrom = 800 + (FIRST_MEAN_FRAMES - REALISTIC_TIMING_FRAMES) * SWEEP_STEP_METRES;
   const frameAt = (distance: number, build: FrameBuild): SceneFrame =>
     riding(valleyRoute(), timedFrom + distance, build);
   const realisticFrameMs = timeFrames(view, frameAt, gl, REALISTIC_TIMING_FRAMES);
@@ -17048,7 +17061,7 @@ function emptyHarness(errors: readonly string[]): NonNullable<Window['__oylGameH
     riderMovePixels: 0,
     litFrameMs: 0,
     flatFrameMs: 0,
-    shadedFrames: SHADOW_MAP_LOAD_FRAMES,
+    shadedFrames: SHADING_MEAN_FRAMES,
     frameMsNoise: 0,
     litDrawCalls: 0,
     flatDrawCalls: 0,
@@ -18013,7 +18026,7 @@ async function run(): Promise<void> {
         if (SHADOW_MAP_LOAD) {
           for (const settings of [lit, flat]) {
             view.setQuality(settings);
-            void timeFrames(view, frameAt, gl, SHADOW_MAP_LOAD_FRAMES);
+            void timeFrames(view, frameAt, gl, SHADING_MEAN_FRAMES);
           }
 
           const litRounds: number[] = [];
@@ -18030,7 +18043,7 @@ async function run(): Promise<void> {
             const flatFirst = round % 2 === 0;
             for (const shading of flatFirst ? ([flat, lit] as const) : ([lit, flat] as const)) {
               view.setQuality(shading);
-              const each = timeFrames(view, frameAt, gl, SHADOW_MAP_LOAD_FRAMES);
+              const each = timeFrames(view, frameAt, gl, SHADING_MEAN_FRAMES);
               (shading === lit ? litRounds : flatRounds).push(each);
             }
           }
@@ -18262,7 +18275,7 @@ async function run(): Promise<void> {
     litMarkerDarkest,
     litFrameMs,
     flatFrameMs,
-    shadedFrames: SHADOW_MAP_LOAD_FRAMES,
+    shadedFrames: SHADING_MEAN_FRAMES,
     frameMsNoise,
     litDrawCalls,
     flatDrawCalls,

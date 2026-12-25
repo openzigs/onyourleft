@@ -22,8 +22,10 @@ describe('the flags of a child whose heap is capped', () => {
     expect(settings).toContain('--max-old-space-size=24');
   });
 
-  // Each is on by default, so each line is red if the flag that turns it off
-  // is dropped or stops meaning this in a later Node.
+  // Each is on by default, so each line is red if what turns it off is dropped
+  // or stops meaning this in a later Node. For five of them that is one flag.
+  // Either flag turns `concurrent-marking` off, so its line is red only when
+  // both are gone (#4823).
   it.each([
     'incremental-marking',
     'concurrent-marking',

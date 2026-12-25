@@ -99,6 +99,7 @@ describe('a browser run says how near its stop it came — #4797', () => {
     const told = paragraphs.filter((each) => each.startsWith(`⚠️ **${named}`)).join('\n');
     expect(told).toContain('`chromium`');
     expect(told).toContain('`game`');
+    expect(told).toContain('`nightly`');
   });
 
   it('files one warning annotation for it on CI, and only there', () => {
