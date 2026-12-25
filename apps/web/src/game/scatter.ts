@@ -2281,7 +2281,19 @@ function curvatureAt(profile: RouteProfile, origin: CorridorOrigin, at: number):
   // merely appeared on bends twice as open as that constant's own comment
   // claims — and it stopped being invisible when {@link bandsAt} started
   // deciding how far scenery may stand from a bending road.
-  return Math.abs(turn) / CURVATURE_WINDOW_METRES;
+  //
+  // ⚠️ **And by the road between those midpoints, not always one window —
+  // #4882.** A point-to-point route ends inside a window near its start and
+  // its finish, so that chord is shorter and its midpoint nearer. Divided by
+  // the whole window, a bend of 25 m read as 38 m ten metres before the
+  // finish, and scenery was planted 20 m inside it where the ground reaches
+  // 17 to 21: a conifer there blinked every other metre up to the finish.
+  const spans = profile.loop
+    ? CURVATURE_WINDOW_METRES
+    : (distanceOnRoute(profile, at + CURVATURE_WINDOW_METRES) -
+        distanceOnRoute(profile, at - CURVATURE_WINDOW_METRES)) /
+      2;
+  return Math.abs(turn) / spans;
 }
 
 /** How much of each cell is filled, where this route runs. */

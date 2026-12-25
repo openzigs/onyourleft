@@ -2352,7 +2352,9 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * shears it by that line's slope (`slopes`, {@link RunSlopes}), so each end
  * meets its ground and the next piece's end, and its uprights stay plumb.
  * Nothing is dropped for a slope, so nothing comes and goes at a limit. One
- * is left out only where an end would hang over another leg's sheet.
+ * is left out only where an end would hang over another leg's sheet. Since
+ * #4882 it stands on its OWN ground, by the height it was planned at, where
+ * another leg's lies over that for a frame or two ({@link ownGround}).
  * ⚠️ The slope is NOT a field on the item: an eighth optional field is one
  * more shape of object in a frame's scenery, and the renderer's reads of an
  * item's place then allocate on every frame (`mapped-blobs.test.ts`
@@ -2410,7 +2412,21 @@ export function standingOnGround<
     const half = runs?.halfOf(item);
     if (runs !== undefined && half !== undefined) {
       // #4774: along the ground under its two ends. @see runAlong
-      if (!runAlong(mesh, across, fanned, bounds, limits, item, half, y, runs)) continue;
+      // #4882: its own ground, where another leg's lies over it. @see ownGround
+      const own = ownGround(
+        mesh,
+        across,
+        fanned,
+        bounds,
+        limits,
+        item.x,
+        item.z,
+        y,
+        item.y,
+        OWN_GROUND_METRES,
+        runs.steepest * half,
+      );
+      if (!runAlong(mesh, across, fanned, bounds, limits, item, half, own, runs)) continue;
       stands = RUN[0] as number;
       if (slopes !== undefined) slopes.values[kept.length] = RUN[1] as number;
     }
@@ -2773,9 +2789,11 @@ function runAlong<T extends { readonly x: number; readonly z: number; readonly r
   const most = runs.steepest * half;
   // Each end's ground above its middle's.
   const underBack =
-    groundTop(mesh, across, fanned, bounds, limits, item.x - dx, item.z - dz) - middle;
+    endGround(mesh, across, fanned, bounds, limits, item.x - dx, item.z - dz, middle, most) -
+    middle;
   const underFront =
-    groundTop(mesh, across, fanned, bounds, limits, item.x + dx, item.z + dz) - middle;
+    endGround(mesh, across, fanned, bounds, limits, item.x + dx, item.z + dz, middle, most) -
+    middle;
   // Over no ground it is `NaN`, which is within no limit.
   const backKnown = Math.abs(underBack) <= most;
   const frontKnown = Math.abs(underFront) <= most;
@@ -2798,6 +2816,104 @@ function runAlong<T extends { readonly x: number; readonly z: number; readonly r
   RUN[0] = middle + (back + front) / 2;
   RUN[1] = (front - back) / (2 * half);
   return true;
+}
+
+/**
+ * How far above the height it was planned at a long piece's ground may be and
+ * still be its own, in metres: **1** — #4882. The mesh runs straight between
+ * its columns and rows where the surface it is built from bends, so the two
+ * differ by a little. Over the whole of `windingRoute(1_500, 60, 160)` a piece
+ * hopped more than a metre up or down 1 324 times at 4, 323 at 2, 224 at 1
+ * and 224 at 0.5.
+ */
+const OWN_GROUND_METRES = 1;
+
+/**
+ * The ground a long piece's point is on — #4882: `top`, the highest over it;
+ * or, where `top` is more than `above` over `near`, the height it is looked
+ * for by, the highest that is not, if that is within `below` under `near`.
+ *
+ * ⚠️ **On a tight bend a sheet of another leg's ground comes over the ground
+ * beside the road, metres above it, for two frames in ten**: the coarse rows
+ * go with the rider, and one 230 m further on reached back over a fence 65 m
+ * ahead on `windingRoute(1_500, 60, 160)`. Read as the fence's ground it stood
+ * the fence 5 m up, or left it out where one end was still on the road's own,
+ * 11 and 14 times in the first 100 m. But a piece knows its height: it is
+ * planned on the surface the mesh is built from ({@link terrainHeightAt}). So
+ * it stays on the sheet by that height, under the other, as it stood a metre
+ * of riding before. An end is looked for by the ground under the middle.
+ *
+ * Its own may be further under its planned height than over it: where two legs
+ * meet each is drawn towards the other and sunk past it (@see seamReach). With
+ * none by that height `top` stands, as it did.
+ */
+function ownGround(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  x: number,
+  z: number,
+  top: number,
+  near: number,
+  above: number,
+  below: number,
+): number {
+  if (!(top - near > above)) return top;
+  const own = groundTop(mesh, across, fanned, bounds, limits, x, z, false, near + above);
+  return near - own <= below ? own : top;
+}
+
+/**
+ * The ground under a long piece's end, for {@link runAlong}: its own by the
+ * height of the ground under its `middle` ({@link ownGround}), or `NaN`, no
+ * ground, where it is behind the line this frame's ground starts on — #4882.
+ *
+ * ⚠️ **What lies under an end behind that line is another leg's ground, and
+ * says nothing.** The line goes with the rider, 60 m behind, so a fence across
+ * it had nothing under its end in one frame and a sheet 40 m down in the next,
+ * and was left out as a piece in the air. Its own ground is drawn as far back
+ * as the frame draws any. So an end is behind the line only where the piece's
+ * ground is at the line beside it: the edge of one leg's sheet over a lower one
+ * is no line of the frame's, and a piece out over that is still left out.
+ *
+ * ⚠️ **Not the line the ground ends on**, some 400 m of road ahead: past a
+ * hairpin that can be 110 m from the camera and in its view, where a piece let
+ * hang over a lower leg is seen to. Behind, an end hung 1 482 times over the
+ * whole of eleven winding roads and hairpins, a frame a metre, and was in the
+ * camera's view for one of them, 95 m away.
+ *
+ * ⚠️ **Nor a piece whose MIDDLE has no ground**, which goes, as everything
+ * does. Kept at its planned height while either end had some, it came and went
+ * at the edge 4 m further out instead: 116 times became 137 on
+ * `windingRoute(1_500, 70, 160)`, and 8 became 45 on `(1_500, 60, 200)`.
+ */
+function endGround(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  x: number,
+  z: number,
+  middle: number,
+  most: number,
+): number {
+  const top = groundTop(mesh, across, fanned, bounds, limits, x, z);
+  const own = ownGround(mesh, across, fanned, bounds, limits, x, z, top, middle, most, most);
+  // Only an end over ground far below asks where the frame's ground starts.
+  if (!(middle - own > most)) return own;
+  const headingX = across[2] as number;
+  const headingZ = across[3] as number;
+  const behind = (x - (across[0] as number)) * headingX + (z - (across[1] as number)) * headingZ;
+  if (!(behind < 0 && behind >= -most)) return own;
+  // The ground just inside the line, beside the end.
+  const inward = 2 * CROSSING_SLACK_METRES - behind;
+  const inX = x + headingX * inward;
+  const inZ = z + headingZ * inward;
+  const edge = groundTop(mesh, across, fanned, bounds, limits, inX, inZ, true);
+  return Math.abs(edge - middle) <= most ? Number.NaN : own;
 }
 
 /**
@@ -3350,6 +3466,9 @@ const QUAD_SLACK_METRES = 1e-2;
  * is tested as every box was before, and so is each of its rows. A ground of
  * one row or none has no box: the one that is then looked in has no pair, and
  * nothing is asked.
+ *
+ * `ceiling` leaves out every triangle higher than it over the point — #4882.
+ * @see ownGround
  */
 function groundTop(
   mesh: TerrainMesh,
@@ -3360,6 +3479,7 @@ function groundTop(
   x: number,
   z: number,
   within = false,
+  ceiling = Number.POSITIVE_INFINITY,
 ): number {
   let top = Number.NaN;
   const { undrawn } = mesh;
@@ -3452,6 +3572,7 @@ function groundTop(
             x,
             z,
             top,
+            ceiling,
           );
         }
       }
@@ -3462,7 +3583,7 @@ function groundTop(
   // point on the ground's end has looked in that end's box, which is wider than
   // its rows, so one over ground that looked in neither pays for no plane.
   if (within || (!endBox && !Number.isNaN(top))) return top;
-  return groundAtEnd(mesh, across, fanned, bounds, limits, x, z, top);
+  return groundAtEnd(mesh, across, fanned, bounds, limits, x, z, top, ceiling);
 }
 
 /**
@@ -3503,6 +3624,7 @@ function groundAtEnd(
   x: number,
   z: number,
   top: number,
+  ceiling: number,
 ): number {
   const last = (mesh.rows - 1) * 4;
   let highest = top;
@@ -3516,7 +3638,7 @@ function groundAtEnd(
     const inward = (end === 0 ? 2 : -2) * CROSSING_SLACK_METRES;
     const inX = x + headingX * inward;
     const inZ = z + headingZ * inward;
-    const edge = groundTop(mesh, across, fanned, bounds, limits, inX, inZ, true);
+    const edge = groundTop(mesh, across, fanned, bounds, limits, inX, inZ, true, ceiling);
     if (Number.isNaN(highest) || edge - highest > END_SHEET_METRES) highest = edge;
   }
   return highest;
@@ -3537,6 +3659,7 @@ function topOfRowPair(
   x: number,
   z: number,
   top: number,
+  ceiling: number,
 ): number {
   const perRow = COLUMNS * 2;
   let highest = top;
@@ -3592,8 +3715,8 @@ function topOfRowPair(
       innerMostZ = mostZ;
       if (outside > QUAD_SLACK_METRES) continue;
       // {@link terrainIndices}' two triangles of the quad, whichever way wound.
-      highest = heightIn(vertices, a, b, c, x, z, highest);
-      highest = heightIn(vertices, b, d, c, x, z, highest);
+      highest = heightIn(vertices, a, b, c, x, z, highest, ceiling);
+      highest = heightIn(vertices, b, d, c, x, z, highest, ceiling);
     }
   }
   return highest;
@@ -3601,7 +3724,8 @@ function topOfRowPair(
 
 /**
  * The higher of `top` and a triangle's height over a point, if the point lies
- * in it in plan, edges included; `top` if it does not.
+ * in it in plan, edges included; `top` if it does not, or if that height is
+ * over `ceiling`.
  */
 function heightIn(
   vertices: Float32Array,
@@ -3611,6 +3735,7 @@ function heightIn(
   x: number,
   z: number,
   top: number,
+  ceiling: number,
 ): number {
   const ax = vertices[a * 3] as number;
   const az = vertices[a * 3 + 2] as number;
@@ -3630,7 +3755,7 @@ function heightIn(
     u * (vertices[a * 3 + 1] as number) +
     v * (vertices[b * 3 + 1] as number) +
     w * (vertices[c * 3 + 1] as number);
-  return Number.isNaN(top) || height > top ? height : top;
+  return height <= ceiling && !(height <= top) ? height : top;
 }
 
 /**

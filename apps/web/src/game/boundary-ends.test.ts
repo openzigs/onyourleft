@@ -26,7 +26,14 @@ import { describe, expect, it } from 'vitest';
 
 import { metres, type RouteProfile } from '@onyourleft/domain';
 
-import { clearanceOf, runEnd, runHalf, runOver, type RunOnGround } from './boundary-runs-testing';
+import {
+  clearanceOf,
+  groundOf,
+  runEnd,
+  runHalf,
+  runOver,
+  type RunOnGround,
+} from './boundary-runs-testing';
 import { groundHeightReader, standingOnGround, type TerrainMesh } from './landform';
 import { hairpinRoute, hillRoute, northRoute, windingRoute } from './route-fixtures-testing';
 import type { ScatterItem, StructureKind } from './scatter';
@@ -495,6 +502,8 @@ describe('where the ground under a piece is not one slope — #4774', () => {
         const frame = frameAt(profile, along);
         const mesh = frame.terrain.mesh;
         const ground = groundHeightReader(mesh);
+        const own = (piece: ScatterItem) =>
+          groundOf({ corridor: frame.corridor, mesh }, { ...piece, y: ground(piece.x, piece.z) });
         const turned: ScatterItem[] = [];
         for (const base of frame.scatter.slice(0, 300)) {
           for (const scale of [1, 1.5]) {
@@ -502,7 +511,8 @@ describe('where the ground under a piece is not one slope — #4774', () => {
               turned.push({
                 kind: BOUNDARIES[turn % 3] as (typeof BOUNDARIES)[number],
                 x: base.x,
-                y: 0,
+                // As a planner hands it on: at the height of the ground there.
+                y: ground(base.x, base.z),
                 z: base.z,
                 rotation: (turn * Math.PI) / 4,
                 scale,
@@ -514,14 +524,14 @@ describe('where the ground under a piece is not one slope — #4774', () => {
         const { scatter: stood, scatterSlopes: slopes } = stand(turned, mesh);
         // None left out for its slope: every piece with ground under its middle
         // is there, but one an end of which would hang over another sheet.
-        const staying = turned.filter((piece) => runOver(ground, piece)?.hangs === false);
+        const staying = turned.filter((piece) => runOver(own(piece), piece)?.hangs === false);
         seen.hung += turned.length - staying.length;
         expect(stood).toHaveLength(staying.length);
         for (const [at, item] of stood.entries()) {
           const piece = staying[at] as ScatterItem;
           expect([item.x, item.z, item.kind]).toEqual([piece.x, piece.z, piece.kind]);
-          const expected = runOver(ground, piece) as RunOnGround;
-          expect(clearanceOf(ground, item, slopes[at] as number).ends).toBeLessThanOrEqual(
+          const expected = runOver(own(piece), piece) as RunOnGround;
+          expect(clearanceOf(own(piece), item, slopes[at] as number).ends).toBeLessThanOrEqual(
             BOUNDARY_FOOT_METRES * item.scale + 1e-5,
           );
           expect(item.y).toBeCloseTo(expected.y, 6);
@@ -578,11 +588,11 @@ describe('where the ground under a piece is not one slope — #4774', () => {
       let clearBetween = 0;
       for (let along = 0; along <= to; along += step) {
         const frame = frameAt(profile, along);
-        const ground = groundHeightReader(frame.terrain.mesh);
         const slopes = frame.scatterSlopes as ArrayLike<number>;
         for (const [at, item] of frame.scatter.entries()) {
           if (!isBoundary(item)) continue;
           pieces += 1;
+          const ground = groundOf({ corridor: frame.corridor, mesh: frame.terrain.mesh }, item);
           const foot = BOUNDARY_FOOT_METRES * item.scale;
           const { ends, between, buried } = clearanceOf(ground, item, slopes[at] as number);
           const where = `${item.kind} at ${String(along)} m`;
@@ -641,13 +651,12 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
    * it, and that ground drifts a little between frames as the rows of the
    * drawn ground move with the rider: at bends a piece close ahead came and
    * went. Now nothing is left out for a slope, and where a piece stands is
-   * continuous in the three heights it reads. One comes and goes only with
-   * the ground itself, where it steps by more than a metre under one of its
-   * three points from one frame to the next, as another leg's sheet comes over
-   * it or leaves it (by 1.5 m at the least in these two sweeps, and by 4 m or
-   * more at every other edge). And never for want of ground under its middle:
-   * until #4789 the ground inside a bend opened for some metres of riding
-   * where the dense rows end, and this let a piece go with it.
+   * continuous in the three heights it reads. Until #4882 one still came and
+   * went with another leg's sheet, as that came over it, or past the line this
+   * frame's ground starts on, and left it; now it stands on its own ground
+   * (`landform.ts` §`ownGround`, §`endGround`). Nor is one gone for want of
+   * ground under its middle: until #4789 the ground inside a bend opened for
+   * some metres of riding where the dense rows end.
    */
   it.each([
     ['a 4 % hairpin of 40 m', hairpinRoute(40), 250, 400, 0.5],
@@ -658,36 +667,30 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
       readonly under: readonly [number, number, number];
       readonly ends: readonly [number, number];
       readonly evidence: readonly [boolean, boolean];
-      readonly item: ScatterItem;
-      readonly along: number;
     }
-    const underOf = (item: ScatterItem, mesh: TerrainMesh): Seen['under'] => {
-      const ground = groundHeightReader(mesh);
+    const underOf = (item: ScatterItem, frame: Frame): Seen['under'] => {
+      const ground = groundOf({ corridor: frame.corridor, mesh: frame.terrain.mesh }, item);
       return [ground(...runEnd(item, -1)), ground(item.x, item.z), ground(...runEnd(item, 1))];
     };
     let before = new Map<string, Seen>();
-    const last = new Map<string, Seen>();
-    let withASheet = 0;
+    const last = new Map<string, number>();
     let pairs = 0;
     let moved = 0;
     let furthest = 0;
     let evidenceChanged = 0;
     for (let along = from; along <= to; along += 1) {
       const frame = frameAt(profile, along);
-      const mesh = frame.terrain.mesh;
-      const ground = groundHeightReader(mesh);
       const slopes = frame.scatterSlopes as ArrayLike<number>;
       const now = new Map<string, Seen>();
       for (const [at, item] of frame.scatter.entries()) {
         if (!isBoundary(item)) continue;
         const key = `${item.kind}:${item.x.toFixed(3)}:${item.z.toFixed(3)}`;
+        const ground = groundOf({ corridor: frame.corridor, mesh: frame.terrain.mesh }, item);
         const expected = runOver(ground, item) as RunOnGround;
         const here: Seen = {
-          under: underOf(item, mesh),
+          under: underOf(item, frame),
           ends: drawnEnds(item, slopes[at] as number),
           evidence: expected.evidence,
-          item,
-          along,
         };
         now.set(key, here);
         const was = before.get(key);
@@ -713,24 +716,11 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
         if (jump > 0.25) moved += 1;
         furthest = Math.max(furthest, jump);
       }
-      // A piece that is there, gone and there again: at each edge of the gap,
-      // ground under its middle, and a step of it under the piece.
-      for (const [key, here] of now) {
+      // And none is there, gone and there again.
+      for (const key of now.keys()) {
         const was = last.get(key);
-        last.set(key, here);
-        if (was === undefined || was.along === along - 1) continue;
-        for (const [there, gone] of [
-          [was, was.along + 1],
-          [here, along - 1],
-        ] as const) {
-          const under = underOf(there.item, frameAt(profile, gone).terrain.mesh);
-          expect(under[1], `${there.item.kind} at ${String(gone)} m`).not.toBeNaN();
-          const step = Math.max(
-            ...under.map((height, k) => Math.abs(height - (there.under[k] as number)) || 0),
-          );
-          expect(step, `${there.item.kind} at ${String(gone)} m`).toBeGreaterThan(1);
-          withASheet += 1;
-        }
+        last.set(key, along);
+        expect(was === undefined || was === along - 1, `${key} at ${String(along)} m`).toBe(true);
       }
       before = now;
     }
@@ -741,7 +731,6 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
     expect(moved).toBeGreaterThan(0);
     expect(furthest).toBeGreaterThan(steps);
     expect(evidenceChanged).toBeGreaterThan(0);
-    expect(withASheet).toBeGreaterThan(0);
   });
 });
 

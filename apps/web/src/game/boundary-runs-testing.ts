@@ -8,7 +8,9 @@
  * it, each with a reader of its own.
  */
 
+import { groundHeightReader, type TerrainMesh } from './landform';
 import { BOUNDARY_FOOT_METRES, BOUNDARY_PIECE_METRES, BOUNDARY_STEEPEST } from './settlements';
+import type { RoadCorridor } from './terrain';
 
 /** What a piece is asked about: where it stands in plan, its yaw and its scale. */
 export interface RunPiece {
@@ -73,6 +75,62 @@ export function clearanceOf(
     else between = Math.max(between, above);
   }
   return { ends, between, buried: ground(piece.x, piece.z) - piece.y };
+}
+
+/** The height of every triangle drawn over a point in plan, edges included. */
+function sheetsOver({ vertices, indices }: TerrainMesh, x: number, z: number): readonly number[] {
+  const found: number[] = [];
+  for (let at = 0; at + 2 < indices.length; at += 3) {
+    const [a, b, c] = [0, 1, 2].map((corner) => {
+      const from = (indices[at + corner] as number) * 3;
+      return [vertices[from], vertices[from + 1], vertices[from + 2]] as [number, number, number];
+    }) as [[number, number, number], [number, number, number], [number, number, number]];
+    const area = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+    if (Math.abs(area) < 1e-9) continue;
+    const u = ((b[0] - x) * (c[2] - z) - (c[0] - x) * (b[2] - z)) / area;
+    const v = ((c[0] - x) * (a[2] - z) - (a[0] - x) * (c[2] - z)) / area;
+    const w = 1 - u - v;
+    if (Math.min(u, v, w) >= -1e-6) found.push(u * a[1] + v * b[1] + w * c[1]);
+  }
+  return found;
+}
+
+/**
+ * The ground `piece` stands on, as #4882 says it, for {@link runOver} and
+ * {@link clearanceOf} to ask: the highest drawn at each point, but for a sheet
+ * of another leg's more than a metre over its middle, or further over an end
+ * than it follows ground, under which its own is looked for; and none behind
+ * the line the frame's ground starts on. `piece.y` is the height it was
+ * planned at, or stands at.
+ */
+export function groundOf(
+  { corridor, mesh }: { readonly corridor: RoadCorridor; readonly mesh: TerrainMesh },
+  piece: RunPiece & { readonly y: number },
+): (x: number, z: number) => number {
+  const highest = groundHeightReader(mesh);
+  const reach = BOUNDARY_STEEPEST * runHalf(piece);
+  const by = (x: number, z: number, height: number, above: number): number => {
+    const top = highest(x, z);
+    if (!(top - height > above)) return top;
+    const own = sheetsOver(mesh, x, z).filter(
+      (each) => each - height <= above && height - each <= reach,
+    );
+    return own.length === 0 ? top : Math.max(...own);
+  };
+  const middle = by(piece.x, piece.z, piece.y, 1);
+  const [first] = corridor.centre;
+  const next = corridor.centre.find(({ x, z }) => x !== first?.x || z !== first.z);
+  if (first === undefined || next === undefined) throw new Error('no road');
+  const apart = Math.hypot(next.x - first.x, next.z - first.z);
+  const [aheadX, aheadZ] = [(next.x - first.x) / apart, (next.z - first.z) / apart];
+  return (x, z) => {
+    if (x === piece.x && z === piece.z) return middle;
+    const under = by(x, z, middle, reach);
+    const past = (x - first.x) * aheadX + (z - first.z) * aheadZ;
+    if (past >= 0 || past < -reach || middle - under <= reach) return under;
+    const inside = highest(x + aheadX * (0.02 - past), z + aheadZ * (0.02 - past));
+    return Math.abs(inside - middle) <= reach ? Number.NaN : under;
+  };
 }
 
 /** Half a piece's length along the way it faces, at its scale. */
