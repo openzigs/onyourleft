@@ -12550,11 +12550,7 @@ function thinCrown({ geometry, material }: InstancedMesh, bare: number): void {
   geometry.setDrawRange(0, start + crownDrawn(index.count - start, bare));
 }
 
-/**
- * Whether a material loses its leaves in winter — #4860.
- *
- * @test-facing held by `seasonal-nature.test.ts`
- */
+/** Whether a material loses its leaves in winter — #4860. */
 export function goesBare(material: Material): boolean {
   return BARE_TAUGHT.has(material);
 }
