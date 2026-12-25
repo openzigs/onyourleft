@@ -460,8 +460,9 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
       2 * PHOTOGRAPHIC_STRUCTURE_SURFACES.length +
       REALISTIC_BICYCLE_MAP_NAMES.length +
       REALISTIC_RIDER_MAP_NAMES.length +
-      // #966: the wordmark; #3279: the road signs' atlas; #4642: the ground cover's.
-      3 +
+      // #966: the wordmark; #3279: the road signs' atlas; #4642: the ground cover's;
+      // #4860: the bare broadleaves', ONCE, whatever number of trees wear it.
+      4 +
       // #3322: the grown species' leaf atlas, ONCE: every species reads the
       // one atlas through a texture of its own over one image. #4640: and no
       // bark, since no setting plants a tree grown in code.
@@ -485,6 +486,7 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
         'model',
         'impostor',
         'impostor-normals',
+        'bare-trees',
         'bicycle',
         'rider',
         'wordmark',
@@ -4097,6 +4099,7 @@ describe('the generated trees, loaded and drawn through the product’s own path
         '#include <normal_fragment_begin>',
         '#include <normal_fragment_maps>',
         '#include <lights_physical_fragment>',
+        '#include <opaque_fragment>',
         '#include <fog_fragment>',
       ].join('\n'),
     };
@@ -5710,6 +5713,20 @@ describe('a built-in route’s stored light, drawn by a view in place of the dev
       // Off the stored light's route the same view draws the device's, at once.
       own.view.render({ ...own.frame, storedShade: undefined });
       expect(renderer.storedPlanOf(own.view)).toBeUndefined();
+      // #4860: nor in winter, whose bare trees it was not worked out for: the
+      // device draws their own thinner shade. In summer again, it is asked for again.
+      own.view.render(own.frame);
+      expect(renderer.storedPlanOf(own.view)).toBeDefined();
+      own.view.setSeason({ holiday: undefined, nature: { autumn: 0, winter: 1 } });
+      own.view.render(own.frame);
+      expect(renderer.storedPlanOf(own.view)).toBeUndefined();
+      // Far enough on for the next window to be baked.
+      own.view.render({ ...own.frame, camera: { ...own.frame.camera, x: x + 50 } });
+      const crowns = renderer.shadeWindowOf(own.view)?.crowns;
+      expect(crowns?.casters.slice(0, crowns.count).some(({ strength }) => strength < 1)).toBe(
+        true,
+      );
+      own.view.setSeason({ holiday: undefined, nature: { autumn: 0, winter: 0 } });
       // The rung without the shade reads neither.
       own.view.render(own.frame);
       own.view.setQuality({ ...top, deviceShade: false });

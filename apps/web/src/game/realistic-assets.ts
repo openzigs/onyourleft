@@ -847,6 +847,14 @@ export const REALISTIC_WORDMARK = 'game-wordmark.ktx2';
 export const REALISTIC_SIGN_ATLAS = 'road_signs_atlas.ktx2';
 
 /**
+ * The broadleaves' distant picture with their leaves down — #4860: five
+ * species from four sides, drawn from the committed trees' own geometry by
+ * `tools/realistic/draw-bare-trees.ts` to `bare-trees.ts` §`BARE_ATLAS`,
+ * dedicated `CC0-1.0`, and encoded as KTX2 (ETC1S with its alpha).
+ */
+export const REALISTIC_BARE_TREES = 'bare_trees_atlas.ktx2';
+
+/**
  * The ground cover's one atlas — #4642: photographed plants, fifteen tiles
  * to the layout `ground-cover.ts` §`COVER_TILES` states. Poly Haven's scanned
  * grasses, weeds and wild flowers seen from the side, and ambientCG's fallen
@@ -1120,6 +1128,7 @@ export function realisticFiles(): readonly string[] {
     ...REALISTIC_BICYCLE_MAP_NAMES.map((map) => REALISTIC_BICYCLE_MAPS[map]),
     REALISTIC_WORDMARK,
     REALISTIC_SIGN_ATLAS,
+    REALISTIC_BARE_TREES,
     REALISTIC_GROUND_COVER_ATLAS,
     ...grownMapFiles(),
     ...REALISTIC_HOUSE_MODEL_IDS.map(houseModelFile),

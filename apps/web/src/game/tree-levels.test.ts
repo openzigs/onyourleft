@@ -127,6 +127,17 @@ describe('what a level keeps of the screen — #617', () => {
     expect([...into]).toEqual([7, 7, 7, 0, 0, 0, 7, 7, 7]);
   });
 
+  it('marks a bare tree’s middle level under its full one, and nothing else — #4860', () => {
+    const written = new Float32Array(3);
+    writeInterval(written, 0, 0, 0.25, true);
+    expect([...written]).toEqual([-1, 1.25, 0]);
+    // A whole level, and one whose upper edge is the screen’s, are as they were.
+    writeInterval(written, 0, 0, 1, true);
+    expect([...written]).toEqual([0, 0, 0]);
+    writeInterval(written, 0, 0.5, 1, true);
+    expect([...written]).toEqual([0.5, 2, 0]);
+  });
+
   it('puts each level’s split where the table says', () => {
     expect([lowBound('full', 0.3), highBound('full', 0.3)]).toEqual([0, 0]);
     expect([lowBound('full-middle', 0.3), highBound('full-middle', 0.3)]).toEqual([0, 0.3]);
