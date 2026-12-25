@@ -152,7 +152,7 @@ expect_status 0 'the commands run concurrently — the first sees what the secon
 export CI=true
 WARN_PAST_S=1 run quick 'true' slow 'sleep 2.5'
 expect_status 0 'a step past WARN_PAST_S is still green'
-if grep -qE "^::warning title=A concurrent step took [0-9]+ s, past its 1 s::The step took [2-9] s, its longest command 'slow'; it warns past 1 s — #4800\. Make it room" <<<"$out"; then
+if grep -qE "^::warning title=A concurrent step took [0-9]+ s and warns past 1 s::The step took [2-9] s, its longest command 'slow'; it warns past 1 s — #4800\. Make it room" <<<"$out"; then
   ok 'and it files a warning annotation, with its seconds and its longest command'
 else
   not_ok 'and it files a warning annotation, with its seconds and its longest command'

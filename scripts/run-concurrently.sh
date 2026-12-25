@@ -130,7 +130,8 @@ if [[ -n ${WARN_PAST_S:-} ]]; then
     took+=" Make it room before a slow runner reaches the job's stop (docs/agents/ci.md §4c says how). Do not raise the stop."
     # `CI`, as near-stop-reporter.ts reads it.
     if [[ ${CI:-} == true ]]; then
-      printf '::warning title=A concurrent step took %d s, past its %d s::%s\n' "$longest" "$WARN_PAST_S" "$took"
+      # No comma in the title: the runner splits a command's properties on it.
+      printf '::warning title=A concurrent step took %d s and warns past %d s::%s\n' "$longest" "$WARN_PAST_S" "$took"
     fi
   fi
   printf '%s\n' "$took"

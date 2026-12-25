@@ -231,15 +231,16 @@ const jobField = (job: string, key: string): string | undefined =>
 
 /**
  * Every call of `part` in a shell suite, as the name it passes — #4800: `part`
- * where a command may stand, in any spelling (`if part x && …; then`, indented,
- * `part x || …`, `! part x`), comments out. Its definition is no call, nor is
+ * where a command may stand (`if part x && …; then`, indented, `part x || …`,
+ * `! part x`, a case's arm), comments out. Not read: a call behind another word,
+ * as `time part x`, `command part x` or `X=1 part x`. Its definition is no call, nor is
  * `--part`, nor the word in a string. A call whose name is not one plain word,
  * quoted or not, is given as `''`, which is no part's name.
  */
 const partCalls = (suite: string): string[] =>
   [
     ...uncommented(suite).matchAll(
-      /(?:^|[;&|({!]|\b(?:if|elif|while|until|then|do|else)\s)[^\S\n]*part(?=[\s;&|)]|$)(?:[^\S\n]+(["']?)([a-z0-9-]+)\1(?=[\s;&|)]|$))?/gm,
+      /(?:^|[;&|(){!]|\b(?:if|elif|while|until|then|do|else)\s)[^\S\n]*part(?=[\s;&|)]|$)(?:[^\S\n]+(["']?)([a-z0-9-]+)\1(?=[\s;&|)]|$))?/gm,
     ),
   ].map((match) => match[2] ?? '');
 
@@ -1913,8 +1914,8 @@ describe('the required check is one job over every shard — #1285', () => {
       expect(slowest, id).toBeGreaterThan(60);
       expect(stop - slowest, id).toBeGreaterThanOrEqual(300);
     }
-    // #4800: a shard with a table of its own has no column in the shared one,
-    // where nothing would read it and a row added there would move no bound.
+    // #4800: `ios` and `vps` have a table of their own and no column in the shared
+    // one, where nothing would read it and a row added there would move no bound.
     for (const id of Object.keys(own)) {
       expect(() => measured(id), id).toThrow(`the table has a "${id}" column`);
     }

@@ -3610,7 +3610,7 @@ command's start to its output closing, eleven commands on two cores of two threa
    stack's and alerting's, 76) and `cap` (the connection cap's, 32). Five entries, where there were
    three; a part starts from what the one before it leaves in the shell, so the whole suite and the
    five parts run each case alike. `nightly-split.test.ts` reads the parts from the suite's own
-   `if part <name>; then` lines, so a part added there and run by no job is a red case.
+   calls of `part`, so a part added there and run by no job is a red case.
 
 **1 248 cases before, 1 252 after**, by `passed` line of the stopped run and of this change's first
 run: every case of the stopped run is in the new one by name, with four new ones (two for each
@@ -3656,10 +3656,11 @@ fewer than five rows.
 **A run says how near its stop it came** (#4800), as a browser part's does (§"Six browser shards —
 #4797") and by the same way: a line in the log, and past the bound one `::warning` annotation, which
 the run's summary page shows while the run is still green. The step sets `WARN_PAST_S: 420`, the
-five-minute bound above, and `scripts/run-concurrently.sh` ends with `The step took 296 s, its longest
-command 'vps deploy tests'; it warns past 420 s — #4800.` It is in bash because this shard installs
-nothing, and it never fails a run: the stop does. `nightly-split.test.ts` holds the figure to the
-job's stop, and `run-concurrently.test.sh` the line and the annotation.
+five-minute bound above read on the step's own time (the job runs some 11 to 19 s longer), and
+`scripts/run-concurrently.sh` ends with `The step took 296 s, its longest command 'vps deploy
+tests'; it warns past 420 s — #4800.` It is in bash because this shard installs nothing, and it
+never fails a run: the stop does. `nightly-split.test.ts` holds the figure to the job's stop, and
+`run-concurrently.test.sh` the line and the annotation.
 
 **`vps` still runs on every pull request, whatever it changes.** #4786 asked whether it should run
 only for a change that can reach what it tests, by the `changes` filter. It does not, for three
