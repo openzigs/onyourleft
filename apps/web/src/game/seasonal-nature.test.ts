@@ -468,7 +468,7 @@ describe('a broadleaf with its leaves down — #4860', () => {
       rotation: 0,
       scale: 1,
       variant: 0,
-    })) as unknown as ScatterItem[];
+    }));
   const pose: Parameters<RealisticVegetationBelt['update']>[1] = {
     x: 0,
     y: 2,

@@ -53,6 +53,7 @@ import {
   type RiderKit,
   type RiderPart,
 } from './bicycle';
+import { TWIG_CARDS } from './bare-trees';
 import { blindCanvas, blindWebGl2, programCountingCanvas } from './blind-webgl-testing';
 import { WOOD_SWAY_SHARE } from './foliage-light';
 import { LOAD_MARK_PREFIX } from './load-marks';
@@ -5593,6 +5594,106 @@ describe('the shade worked out on the device, baked by a view from the frames it
     } finally {
       view.destroy();
     }
+  });
+});
+
+describe('the committed broadleaves with their leaves down, on the loaded world — #4860', () => {
+  /** What is read of a tree's mesh, without naming three (`three-seam.test.ts`). */
+  interface TreeMesh {
+    readonly geometry: {
+      readonly index: { readonly array: ArrayLike<number>; readonly count: number };
+      readonly drawRange: { readonly start: number; readonly count: number };
+      getAttribute(name: 'oylLayer'): { getX(at: number): number };
+    };
+    readonly material: {
+      onBeforeCompile(shader: Program, renderer: undefined): void;
+    } & Partial<Program>;
+  }
+  interface Program {
+    readonly uniforms: Record<string, { value: unknown }>;
+    vertexShader: string;
+    fragmentShader: string;
+  }
+  /** Every place of three's own program these materials are spliced at. */
+  const PROGRAM = {
+    vertexShader: ['common', 'uv_vertex', 'color_vertex', 'begin_vertex', 'project_vertex'],
+    fragmentShader: [
+      ...['common', 'map_pars_fragment', 'normalmap_pars_fragment', 'clipping_planes_fragment'],
+      ...['map_fragment', 'color_fragment', 'alphamap_fragment', 'alphatest_fragment'],
+      ...['roughnessmap_fragment', 'normal_fragment_begin', 'normal_fragment_maps'],
+      ...['lights_physical_fragment', 'opaque_fragment'],
+    ],
+  };
+  const included = (chunks: readonly string[], fog: readonly string[]): string =>
+    [...chunks, ...fog].map((chunk) => `#include <${chunk}>`).join('\n');
+  const levelsOf = async (kind: 'tree-broadleaf' | 'tree-conifer') => {
+    const renderer = await loadedForAView();
+    const belt = renderer.realisticVegetationOfLoadedWorld();
+    if (belt === undefined) throw new Error('no world is loaded');
+    const { full, middle, impostor } = belt.levelsOf(kind) as unknown as {
+      readonly full: readonly (readonly TreeMesh[])[];
+      readonly middle: readonly (readonly TreeMesh[] | undefined)[];
+      readonly impostor: readonly (TreeMesh | undefined)[];
+    };
+    return { renderer, belt, meshes: [...full, ...middle].flatMap((each) => each ?? []), impostor };
+  };
+
+  it('draws all of a tree’s wood and half of its cards, and all of it in leaf', async () => {
+    const { belt, meshes } = await levelsOf('tree-broadleaf');
+    // Five species of three, at two levels.
+    expect(meshes).toHaveLength(30);
+    const drawn = ({ geometry }: TreeMesh) => {
+      const { index, drawRange } = geometry;
+      const layer = geometry.getAttribute('oylLayer');
+      const last = Math.min(index.count, drawRange.start + drawRange.count);
+      const seen = { wood: 0, leaves: 0 };
+      const all = { wood: 0, leaves: 0 };
+      for (let at = 0; at < index.count; at += 3) {
+        // `GENERATED_MATERIALS`: the bark is the first layer.
+        const part = layer.getX(index.array[at] as number) === 0 ? 'wood' : 'leaves';
+        all[part] += 1;
+        if (at < last) seen[part] += 1;
+      }
+      return { wood: seen.wood / all.wood, leaves: seen.leaves / all.leaves, count: all.leaves };
+    };
+    belt.setBare(1);
+    for (const mesh of meshes) {
+      const { wood, leaves, count } = drawn(mesh);
+      expect(count).toBeGreaterThan(100);
+      expect(wood).toBe(1);
+      expect(leaves).toBeCloseTo(TWIG_CARDS, 2);
+    }
+    belt.setBare(0);
+    for (const mesh of meshes) expect(drawn(mesh)).toMatchObject({ wood: 1, leaves: 1 });
+  });
+
+  it('frees the bare trees’ picture and the twigs with the rest of the world', async () => {
+    const { renderer, impostor, meshes } = await levelsOf('tree-broadleaf');
+    const textureOf = (mesh: TreeMesh | undefined, uniform: string) => {
+      if (mesh === undefined) throw new Error('no such mesh');
+      // A `ShaderMaterial` brings its own text and uniforms; three writes the others'.
+      const own = mesh.material;
+      const shader: Program = {
+        uniforms: own.uniforms ?? {},
+        vertexShader:
+          own.vertexShader ?? included(PROGRAM.vertexShader, ['fog_pars_vertex', 'fog_vertex']),
+        fragmentShader:
+          own.fragmentShader ??
+          included(PROGRAM.fragmentShader, ['fog_pars_fragment', 'fog_fragment']),
+      };
+      own.onBeforeCompile(shader, undefined);
+      return shader.uniforms[uniform]?.value as {
+        addEventListener(type: 'dispose', listener: () => void): void;
+      };
+    };
+    const freed = new Set<string>();
+    textureOf(
+      impostor.find((mesh) => mesh !== undefined),
+      'oylBareTrees',
+    ).addEventListener('dispose', () => freed.add('picture'));
+    textureOf(meshes[0], 'oylTwigs').addEventListener('dispose', () => freed.add('twigs'));
+    renderer.evictRealisticWorldFromGpu();
+    expect([...freed].sort()).toEqual(['picture', 'twigs']);
   });
 });
 
