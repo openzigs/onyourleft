@@ -897,6 +897,8 @@ import {
   markHollows,
   SNOW_SIGHT_PARS,
   SNOW_SIGHT_VERTEX,
+  SNOW_LYING_GLSL,
+  SNOW_PATCH_GLSL,
   SNOW_PATCH_MAIN,
   SNOW_PATCH_PARS,
   snowIsPatchy,
@@ -1105,6 +1107,7 @@ import {
 import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
   bareSurfaceColourIn,
+  grassInAutumn,
   groundColourIn,
   roofSnowIn,
   SNOW,
@@ -7679,6 +7682,20 @@ function setDefine(material: Material, name: string, on: boolean): void {
 /** {@link surfaceNoiseTable} as a texture, made when a realistic surface is first built. */
 let surfaceNoiseTexture: DataTexture | undefined;
 
+/** {@link surfaceNoiseTexture}, made if it is not yet. */
+function surfaceNoise(): DataTexture {
+  if (surfaceNoiseTexture !== undefined) return surfaceNoiseTexture;
+  const cells = SURFACE_NOISE_CELLS;
+  const table = new DataTexture(surfaceNoiseTable(), cells, cells, RGBAFormat, UnsignedByteType);
+  table.wrapS = RepeatWrapping;
+  table.wrapT = RepeatWrapping;
+  table.magFilter = LinearFilter;
+  table.minFilter = LinearFilter;
+  table.needsUpdate = true;
+  surfaceNoiseTexture = table;
+  return table;
+}
+
 /**
  * Has a realistic surface read its noise off a table, in place of working it
  * out at every pixel — #4688, `surface-noise.ts`. Every `oylNoise` in the
@@ -7689,17 +7706,7 @@ let surfaceNoiseTexture: DataTexture | undefined;
  * One table for every view, as {@link NO_SHADE} is: it never changes.
  */
 function withSurfaceNoise(material: MeshStandardMaterial): MeshStandardMaterial {
-  if (surfaceNoiseTexture === undefined) {
-    const cells = SURFACE_NOISE_CELLS;
-    const table = new DataTexture(surfaceNoiseTable(), cells, cells, RGBAFormat, UnsignedByteType);
-    table.wrapS = RepeatWrapping;
-    table.wrapT = RepeatWrapping;
-    table.magFilter = LinearFilter;
-    table.minFilter = LinearFilter;
-    table.needsUpdate = true;
-    surfaceNoiseTexture = table;
-  }
-  const uniform = { value: surfaceNoiseTexture };
+  const uniform = { value: surfaceNoise() };
   const earlier = material.onBeforeCompile.bind(material);
   const earlierKey = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
@@ -12526,11 +12533,11 @@ const SEASON = {
   /** #4710: how much of the ground snow covers (`world.ts` §`snowCoverIn`). */
   oylGroundSnow: { value: 0 },
   /**
-   * #4759: one over that; the score snow lies under
+   * #4759: one over that, and 0 where it does not lie in patches; the score snow lies under
    * (`snow-patches.ts` §`snowLine`), and the two colours the patches are of:
    * the route's ground with no snow on it, and the snow.
    */
-  oylSnowOver: { value: 1 },
+  oylSnowOver: { value: 0 },
   oylSnowLine: { value: 0 },
   oylSnowPixel: { value: 0 },
   oylSnowEven: { value: 0 },
@@ -28413,7 +28420,7 @@ function clippedHedgeMaterials(
   textures: RealisticWorld['structures'],
 ): ShadedMaterials {
   const made = structureMaterials(surface, textures);
-  return { lit: withClippedHedge(made.lit), flat: withClippedHedge(made.flat) };
+  return { lit: withHedgeSnow(withClippedHedge(made.lit)), flat: withClippedHedge(made.flat) };
 }
 
 /**
@@ -28968,6 +28975,71 @@ function withClippedHedge<M extends Material>(material: M): M {
     );
   };
   material.customProgramCacheKey = () => `${earlierKey}|oyl-clipped-hedge`;
+  return material;
+}
+
+/**
+ * How much snow a hedge's top carries at this fragment — #4837: where part
+ * snow lies in patches, what the ground at the same place carries
+ * (`snow-patches.ts` §`snowLyingAt`), less what a roof's is less than the
+ * ground's; and `even`, the roofs', wherever it does not. A side carries none
+ * ({@link ROOF_SNOW_UP}), and asks nothing.
+ */
+const hedgeSnowPars = (): string => /* glsl */ `
+varying vec2 vOylHedge;
+uniform float oylSnowOver;
+uniform float oylSnowLine;
+${SURFACE_NOISE_GLSL}
+${SNOW_PATCH_GLSL}
+${SNOW_LYING_GLSL}
+float oylHedgeSnow(float up, float even) {
+  if (oylSnowOver == 0.0 || up < ${glslFloat(ROOF_SNOW_UP[0])}) return even;
+  return even * oylSnowOver * oylSnowLyingAt(vOylHedge, oylSnowLine);
+}
+`;
+
+/**
+ * Teaches the realistic hedge's lit material its patches of snow — #4837
+ * ({@link hedgeSnowPars}): a hedge is several patches long, and one even
+ * half-white top ran from a bare field into a white one.
+ */
+function withHedgeSnow<M extends Material>(material: M): M {
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#4837's snow on a hedge";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.uniforms.oylSnowOver = SEASON.oylSnowOver;
+    shader.uniforms.oylSnowLine = SEASON.oylSnowLine;
+    shader.uniforms.oylNoiseTable = { value: surfaceNoise() };
+    shader.vertexShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.vertexShader,
+        '#include <common>',
+        'varying vec2 vOylHedge;\n#include <common>',
+        'vertex',
+        spliced,
+      ),
+      HEDGE_FOLD_GLSL,
+      `${HEDGE_FOLD_GLSL}\nvOylHedge = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;`,
+      'vertex',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        `#include <common>\n${hedgeSnowPars()}`,
+        'fragment',
+        spliced,
+      ),
+      ROOF_SNOW_LINE,
+      ROOF_SNOW_LINE.replace('oylRoofSnow)', `oylHedgeSnow(${ROOF_SNOW_FACING}, oylRoofSnow))`),
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-hedge-snow`;
   return material;
 }
 
@@ -31188,6 +31260,10 @@ const ROOF_SNOW_GLSL = (() => {
 `;
 })();
 
+/** How far a surface faces up, by its own facing and not its map's, in GLSL. */
+const ROOF_SNOW_FACING =
+  'dot(normalize(nonPerturbedNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz))';
+
 /**
  * The line that lays {@link ROOF_SNOW_GLSL}'s snow, spliced after
  * `normal_fragment_maps` — #1623: by the surface's own facing, not its map's,
@@ -31195,8 +31271,7 @@ const ROOF_SNOW_GLSL = (() => {
  * snows shares ({@link withFacade}, {@link withRoofSnow}), so a mapped roof, a
  * house model's and a procedural structure's hold it alike.
  */
-const ROOF_SNOW_LINE =
-  'diffuseColor.rgb = oylSnowedRoof(diffuseColor.rgb, dot(normalize(nonPerturbedNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz)), oylRoofSnow);';
+const ROOF_SNOW_LINE = `diffuseColor.rgb = oylSnowedRoof(diffuseColor.rgb, ${ROOF_SNOW_FACING}, oylRoofSnow);`;
 
 /** The materials that lay a roof's snow: {@link withFacade}'s and {@link withRoofSnow}'s. */
 const ROOF_SNOW_TAUGHT = new WeakSet<Material>();
@@ -37588,15 +37663,20 @@ class ThreeGameView implements GameView {
     SEASON.oylRoofSnow.value = roofSnowIn(frame.world, winter);
     // #1692: and the verge's ploughed slush, so the road's edge line still reads.
     SEASON.oylVergeSlush.value = vergeSlushIn(frame.world, winter);
-    const ground = winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter);
     const snowCover = snowCoverIn(frame.world, winter);
+    // #4865: and under its autumn, so much of it as shows out of the snow.
+    const autumn = this.#drawing === 'realistic' ? this.#season.nature.autumn : 0;
+    const ground = grassInAutumn(
+      winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter),
+      autumn * (1 - snowCover),
+    );
     // #4710: and the ground's photograph under that snow. @see snowedTexel
     SEASON.oylGroundSnow.value = snowCover;
     // #4759: which lies in patches where it is part of the ground, in the
     // realistic world, whose ground's program lays them. @see snow-patches.ts
     const bare =
       this.#drawing === 'realistic' && this.#surfaces.groundBlend && snowIsPatchy(snowCover)
-        ? frame.world.snow.bareColour
+        ? grassInAutumn(frame.world.snow.bareColour, autumn)
         : undefined;
     if (bare !== undefined) {
       SEASON.oylSnowOver.value = 1 / snowCover;
@@ -37604,7 +37684,7 @@ class ThreeGameView implements GameView {
       SEASON.oylSnowEven.value = snowEven(snowCover);
       SEASON.oylSnowPixel.value = pixelAcross(this.#frameSize, this.#quality.renderScale);
       SEASON.oylBareGround.value.setHex(bare);
-    }
+    } else SEASON.oylSnowOver.value = 0;
     // #2700: the bare ground under the same snow as the rest of it.
     this.#terrain.update(frame.terrain.mesh, ground, snowCover, bare);
     // #2699: and the overpasses' embankments, in the ground's own material.

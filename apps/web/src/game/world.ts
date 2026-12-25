@@ -617,6 +617,28 @@ export function snowCoverIn(world: Pick<WorldStyle, 'snow'>, winter: number): nu
 }
 
 /**
+ * What grass is multiplied by at the height of autumn, red, green and blue as
+ * the packed colour holds them: **1.11**, **0.98** and **0.84**, a green gone
+ * towards straw and still a green, since most October grass is.
+ */
+export const AUTUMN_GRASS: readonly [number, number, number] = [1.11, 0.98, 0.84];
+
+/**
+ * The ground colour `bare` in an autumn 0 to 1 deep (`season.ts`
+ * §`Nature.autumn`), for the realistic world's ground and the grass standing
+ * on it: #4865. The dry grass beside the road is straw then, and
+ * on ground left at July's green each tuft of it was a clump by itself. As
+ * a share of what the ground is, so it turns alike at noon and at dusk. With no
+ * autumn it is `bare`, exactly.
+ */
+export function grassInAutumn(bare: number, autumn: number): number {
+  const [red, green, blue] = AUTUMN_GRASS.map((share, at) =>
+    Math.min(255, Math.round(((bare >> (16 - at * 8)) & 0xff) * share)),
+  ) as [number, number, number];
+  return mix(bare, (red << 16) | (green << 8) | blue, clamp01(autumn));
+}
+
+/**
  * The ground's colour in a winter 0 to 1 deep — #1623: the colour the realistic
  * world's ground mesh is drawn in (`three-renderer.ts` §`#stage`), and at no
  * winter exactly {@link worldStyle}'s `groundColour`, which is this at 0.

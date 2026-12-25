@@ -188,18 +188,18 @@ export const LYING_TILES: ReadonlySet<CoverTile> = new Set(['leaves', 'stones', 
 /**
  * The tiles of GRASS, which the atlas holds grey about
  * {@link COVER_GRASS_MEAN} and the renderer colours ({@link coverTint}):
- * every other tile is its photograph's own colour.
+ * every other tile is its photograph's own colour. The stalks are not among
+ * them: they are photographed standing in snow, white at the foot (#4865).
  */
 export const GRASS_TILES: ReadonlySet<CoverTile> = new Set([
   'sward',
   'sward-seeding',
   'sward-dry',
   'fringe',
-  'stalks',
 ]);
 
 /** The grass tiles that are dry whatever the season: their blades are the scan's dry colouring. */
-const DRY_TILES: ReadonlySet<CoverTile> = new Set(['sward-dry', 'stalks']);
+const DRY_TILES: ReadonlySet<CoverTile> = new Set(['sward-dry']);
 
 /**
  * What a grass tile's texels average, in linear light: **0.5**, which
@@ -225,9 +225,11 @@ export const COVER_FRINGE_LIFT = 1.35;
  * How large each tile is on the ground, in metres: a standing tile's width
  * and height, a lying one's two sides. **Near the size the plants in it were
  * scanned at**: `sources.ts` hands these to `process_ground_cover.py` as the
- * camera's frame, so a card drawn at its tile's size shows a dandelion's head
- * three or four centimetres across. Only a sward's height is stretched from
- * there, up to twice, as grass grows.
+ * camera's frame, so a card drawn at its tile's size shows its plants at
+ * theirs. The wild flowers' heads alone are larger than life, four to seven
+ * centimetres across: at their own three they were two pixels each from the
+ * saddle, and not seen (#4865). Only a sward's height is stretched from there,
+ * up to twice, as grass grows.
  *
  * ⚠️ **No tile a piece may wear is wider than the first of its list**
  * ({@link coverTilesOf}, held by `ground-cover.test.ts`), so the ground a
@@ -241,9 +243,9 @@ export const COVER_TILE_METRES: Readonly<Record<CoverTile, readonly [number, num
   fringe: [0.9, 0.18],
   weeds: [0.6, 0.2],
   clover: [0.6, 0.2],
-  'flowers-white': [1.2, 0.36],
-  'flowers-yellow': [1.2, 0.36],
-  'flowers-violet': [1.2, 0.36],
+  'flowers-white': [1.8, 0.42],
+  'flowers-yellow': [1.8, 0.42],
+  'flowers-violet': [1.8, 0.42],
   leaves: [0.7, 0.7],
   stalks: [0.8, 0.36],
   stones: [0.5, 0.5],
@@ -420,15 +422,17 @@ export const COVER_SWARD_FAR_SHORTER = 0.3;
 /**
  * The wild flowers: they stand in a few patches of the open verge, where
  * {@link coverBloom} is over **0.76** and no further than **7** metres from
- * the road's edge; the sward they stand in is no taller than **0.36** m and
- * their own card is **0.46** m, **0.12** m behind it, so what the rider sees
- * of them is their heads over the grass.
+ * the road's edge; the sward they stand in is no taller than **0.34** m and
+ * their own card is **0.42** m, **0.12** m BEFORE it. Their tiles are heads
+ * and nothing else, at every height, so the grass behind is their stems and
+ * a patch is as many heads as were photographed (#4865: it stood behind, and
+ * all the rider saw of it was the few tallest).
  */
 export const COVER_BLOOM_FROM = 0.76;
 export const COVER_BLOOM_BAND_METRES = 7;
-export const COVER_BLOOM_SWARD_METRES = 0.36;
-export const COVER_BLOOM_HEIGHT_METRES = 0.46;
-export const COVER_BLOOM_BEHIND_METRES = 0.12;
+export const COVER_BLOOM_SWARD_METRES = 0.34;
+export const COVER_BLOOM_HEIGHT_METRES = 0.42;
+export const COVER_BLOOM_BEFORE_METRES = 0.12;
 
 /** How far off flowers go, as a share of their grass's reach: **0.8**, so none is left with its grass gone. */
 export const COVER_BLOOM_REACH_SHARE = 0.8;
@@ -758,6 +762,7 @@ const STREAM = {
   lean: 9,
   foot: 10,
   pull: 11,
+  wood: 12,
 } as const;
 
 /** Where on the route a reading is: wrapped on a loop, and itself on a road that is not one. */
@@ -1403,7 +1408,7 @@ function swardCandidate(
   ground: Pick<CoverGround, 'profile' | 'origin' | 'seed' | 'land' | 'boundary'>,
   at: number,
   along: number,
-  end: number,
+  start: number,
   base: number,
 ): readonly CoverPiece[] | undefined {
   const { profile, origin, seed, land } = ground;
@@ -1424,7 +1429,9 @@ function swardCandidate(
   const z = frame.z + frame.normalZ * lateral;
   const here = land.classAt(x, z);
   if (here === 'bare' || COVER_LAWNS.has(here)) return undefined;
-  if (here === 'wood' && uniformFrom(base, STREAM.family) >= COVER_WOOD_SWARD) return undefined;
+  // ⚠️ A number of its own: by the family's, only candidates high in it went
+  // on to be small things, and a wood had half its weeds and twice its stones.
+  if (here === 'wood' && uniformFrom(base, STREAM.wood) >= COVER_WOOD_SWARD) return undefined;
   if (insideThing(ground, x, z, COVER_FOOT_THICK_METRES)) return [];
   const ride = along + rideShift(profile);
   const patch = coverPatch(seed, ride, lateral);
@@ -1460,14 +1467,14 @@ function swardCandidate(
     reach: coverReach(uniformFrom(base, STREAM.reach), COVER_SWARD_REACH_METRES),
     roll: uniformFrom(base, STREAM.roll),
   };
-  if (!blooms || along + COVER_BLOOM_BEHIND_METRES >= end) return [grass];
+  if (!blooms || along - COVER_BLOOM_BEFORE_METRES < start) return [grass];
   return [
     grass,
     {
       ...grass,
-      along: along + COVER_BLOOM_BEHIND_METRES,
-      x: x + frame.normalZ * COVER_BLOOM_BEHIND_METRES,
-      z: z - frame.normalX * COVER_BLOOM_BEHIND_METRES,
+      along: along - COVER_BLOOM_BEFORE_METRES,
+      x: x - frame.normalZ * COVER_BLOOM_BEFORE_METRES,
+      z: z + frame.normalX * COVER_BLOOM_BEFORE_METRES,
       family: 'flower',
       width: Math.min(width, COVER_TILE_METRES['flowers-white'][0]),
       height: COVER_BLOOM_HEIGHT_METRES,
@@ -1554,7 +1561,7 @@ export function coverCandidates(
     }
     if (slot < COVER_CHUNK_FRINGE + COVER_CHUNK_FEET + COVER_CHUNK_SWARD) {
       const at = slot - COVER_CHUNK_FRINGE - COVER_CHUNK_FEET;
-      const sward = swardCandidate(ground, at, along, start + COVER_CHUNK_METRES, base);
+      const sward = swardCandidate(ground, at, along, start, base);
       if (sward !== undefined) {
         pieces.push(...sward);
         continue;
@@ -1859,12 +1866,18 @@ export function snowBuried(snow: number): number {
   return Math.min(1, Math.max(0, snow) / COVER_SNOW_BURIES);
 }
 
+/** How far into autumn the last of the flowers is over: **0.6**. */
+export const COVER_BLOOM_OVER = 0.6;
+
 /**
  * The share of the flowers that are out: all of them until autumn or winter
- * begins, and none at the height of either or under snow ({@link snowBuried}).
+ * begins, and none past {@link COVER_BLOOM_OVER} of the one, at the height of
+ * the other or under snow ({@link snowBuried}).
  */
 export function flowerShare(nature: Nature, snow: number): number {
-  return (1 - nature.autumn) * (1 - nature.winter) * (1 - snowBuried(snow));
+  return (
+    Math.max(0, 1 - nature.autumn / COVER_BLOOM_OVER) * (1 - nature.winter) * (1 - snowBuried(snow))
+  );
 }
 
 /**
@@ -1958,11 +1971,13 @@ export const DRY_GRASS: LinearColour = [0.15, 0.125, 0.06];
 /**
  * How far from the ground's own colour towards {@link DRY_GRASS} grass is
  * tinted: a dry tuft from **0.3** where the season has dried hardly any of
- * it to all of the way where it has dried it all, and a green one up to
- * **0.55**, by the same share ({@link dryShare}). So a field turns as one:
- * straw tufts at full colour stood on July's green one by one, card by card.
+ * it to **0.7** where it has dried it all, and a green one up to **0.55**, by
+ * the same share ({@link dryShare}). So a field turns as one: straw tufts at
+ * full colour stood on July's green one by one, card by card, and in autumn
+ * as pale clumps on a green field. The ground they stand on turns as well
+ * (`world.ts` §`grassInAutumn`, #4865), and it is that colour they start from.
  */
-export const COVER_STRAW: readonly [number, number] = [0.3, 0.55];
+export const COVER_STRAW: readonly [number, number, number] = [0.3, 0.55, 0.7];
 
 /**
  * How much lighter than its photograph each tile that is not grass is drawn:
@@ -1970,14 +1985,15 @@ export const COVER_STRAW: readonly [number, number] = [0.3, 0.55];
  * colour. The scans are of shaded undergrowth and wet rock, and laid beside
  * the ground's own photograph unlifted a dandelion's leaves were a black
  * stain on the grass and the verge's grit a scratch on the soil. The leaves
- * are as light as the ground already.
+ * are as light as the ground already, and the flowers are made their own
+ * colour in the atlas (`process_ground_cover.py` §`HEADS`). The stalks' is
+ * what brings the snow at their foot, dark there by {@link COVER_ROOT_SHADE},
+ * back to the white it stands in.
  */
 export const COVER_PHOTO_LIFT: Readonly<Partial<Record<CoverTile, number>>> = {
   weeds: 1.7,
   clover: 1.7,
-  'flowers-white': 1.5,
-  'flowers-yellow': 1.6,
-  'flowers-violet': 1.7,
+  stalks: 1.4,
   stones: 2,
   grit: 2.8,
 };
@@ -2007,7 +2023,7 @@ export function coverTint(
   const share = Math.min(1, Math.max(0, dry));
   const straw =
     DRY_TILES.has(tile) || (tile === 'fringe' && roll < dry)
-      ? COVER_STRAW[0] + (1 - COVER_STRAW[0]) * share
+      ? COVER_STRAW[0] + (COVER_STRAW[2] - COVER_STRAW[0]) * share
       : COVER_STRAW[1] * share;
   const lift =
     ((tile === 'fringe' ? COVER_FRINGE_LIFT : COVER_GRASS_LIFT) * vary) / COVER_GRASS_MEAN;
@@ -2232,7 +2248,7 @@ export function standCover(
  */
 export const COVER_TILE_PIXELS: readonly [number, number] = [256, 128];
 
-/** How many tiles lie in a row of the atlas: **4**, so {@link COVER_TILES}' fifteen are four rows, the last a tile short. */
+/** How many tiles lie in a row of the atlas: **4**, so {@link COVER_TILES}' thirteen, three of them two cells wide, fill four rows. */
 export const COVER_ATLAS_COLUMNS = 4;
 
 /** How many rows of tiles the atlas has. */

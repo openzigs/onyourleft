@@ -26,12 +26,14 @@ import {
   COVER_SINK_METRES,
   COVER_STAND_FLOATS,
   GROUND_COVER_MAX,
+  coverCandidates,
   coverRadius,
   coverScale,
   coverStandingCorner,
   fringeLines,
   fringeReach,
   standCover,
+  type CoverGround,
   type CoverPiece,
 } from './ground-cover';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
@@ -751,6 +753,74 @@ describe('on the frame’s own ground — #4642', () => {
     expect(measured).toBeGreaterThan(2_000);
     // Non-vacuity: the hill is one, so the slope was read and not nought.
     expect(sloped).toBeGreaterThan(200);
+  });
+
+  it('stands no end of a card at a hedge’s foot in the air, where the hedge crosses the ground’s fold — #4865', () => {
+    const profile = hillRoute();
+    const origin = corridorOrigin(profile);
+    const input: CensusInput = { profile, origin, groundCover: true };
+    /**
+     * A hedge a chunk, running away from the road on either side: every other
+     * one across the fold twelve metres out, and the rest ending on it.
+     */
+    const rows: NonNullable<CoverGround['boundary']> = (x, z, reach) => {
+      const which = Math.round(z / COVER_CHUNK_METRES);
+      const at = which * COVER_CHUNK_METRES;
+      const end = which % 2 === 0 ? RELIEF_CLEAR_METRES : Infinity;
+      return Math.abs(z - at) - 0.5 < reach
+        ? {
+            x: Math.sign(x) * Math.min(Math.abs(x), end),
+            z: at,
+            acrossX: 0,
+            acrossZ: 1,
+            half: 0.5,
+          }
+        : undefined;
+    };
+    const stand = new Float32Array(GROUND_COVER_MAX * COVER_STAND_FLOATS);
+    /** The cards met beyond the level strip, and inside it but reaching near its edge. */
+    let beyond = 0;
+    let beside = 0;
+    for (let distance = 200; distance < profile.totalDistance - 100; distance += 97) {
+      const { mesh } = censusFrame(input, distance).terrain;
+      const ground = groundHeightReader(mesh);
+      const feet = Array.from({ length: 8 }, (_, ahead) =>
+        coverCandidates(
+          { profile, origin, seed: 7, land: NO_LAND_CLASS, boundary: rows },
+          Math.floor(distance / COVER_CHUNK_METRES) + ahead,
+        ),
+      )
+        .flat()
+        // Along a hedge's face: across the road, and as wide as only a hedge's foot is there.
+        .filter((piece) => piece.form === 'rough' && piece.width > 1.8 && piece.width < 2.5)
+        .filter((piece) => Math.abs(Math.sin(piece.yaw)) < 0.16)
+        .slice(0, GROUND_COVER_MAX);
+      standCover(mesh, feet, stand);
+      feet.forEach((piece, at) => {
+        const [y, slopeX, slopeZ, show] = stand.subarray(at * 4, at * 4 + 4) as unknown as [
+          number,
+          number,
+          number,
+          number,
+        ];
+        if (!(show > 0)) return;
+        const lateral = Math.abs(piece.lateral);
+        if (lateral > RELIEF_CLEAR_METRES) beyond += 1;
+        else if (lateral > RELIEF_CLEAR_METRES - 3) beside += 1;
+        for (const across of [-0.5, 0.5]) {
+          const corner = coverStandingCorner(
+            [across, 0, 0],
+            [piece.x, y, piece.z],
+            [piece.width, piece.height, piece.yaw],
+            [slopeX, slopeZ, 1],
+          );
+          expect(corner[1]).toBeLessThanOrEqual(ground(corner[0], corner[2]) + 0.02);
+        }
+      });
+    }
+    // Non-vacuity: hedges' feet on both sides of the fold, near it.
+    expect(beyond).toBeGreaterThan(100);
+    expect(beside).toBeGreaterThan(50);
   });
 
   it('moves with the ground as its rows slide: the same piece on two frames stands on each frame’s ground', () => {

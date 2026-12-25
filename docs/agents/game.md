@@ -2936,8 +2936,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`COVER_GROUND_FOLDS`, `besideFold`): three metres of
                         straight foot over one hung 0.3 m in the air. Wild
                         flowers stand in a few patches of it (`coverBloom`),
-                        one kind to 28 m of a side, their heads over the
-                        grass. Rough grass stands ALONG the face of every
+                        one kind to 28 m of a side: a card of HEADS alone,
+                        in the flower's own colour, just before the grass
+                        that is their stems (#4865). Rough grass stands ALONG the face of every
                         hedge and wall the rider comes towards
                         (`footCandidate`), on a lawn too. The verge's first
                         0.9 m has only grit, and weeds and tufts gather at
@@ -2986,10 +2987,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`coverRootShade`, `coverFootAlpha`). The
                         season picks the tiles (`coverShown`: flowers until
                         autumn, leaves in it; on snow only what stands
-                        through it, narrow bent stalks for 15 % of the grass:
-                        `snowBuried`) and grass takes the ground's own
+                        through it, narrow bent stalks for 15 % of the grass,
+                        white at their foot in the atlas: `snowBuried`) and grass takes the ground's own
                         colour, turning to straw as the season dries it
-                        (`COVER_STRAW`). With the cover the road's EDGE is worn, in
+                        (`COVER_STRAW`); in autumn the ground turns with it
+                        (`world.ts` §`grassInAutumn`, #4865), or each straw
+                        tuft is a clump on July's green. With the cover the road's EDGE is worn, in
                         the ground's own program (`realistic-look.ts`
                         §`edgeWobble`, §`edgeSoil`): the grass's line moved
                         in and out and soil in the bays it leaves, behind
