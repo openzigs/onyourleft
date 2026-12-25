@@ -370,6 +370,7 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
         oylSilhouette: { value: { image: { data: Uint8Array } } };
         oylBounds: { value: { toArray(): number[] } };
         oylRim: { value: { toArray(): number[] } };
+        oylReads: { value: { toArray(): number[] } };
       };
     };
     const casts = (of: RiderSilhouette): void => {
@@ -377,7 +378,9 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
       expect(belt.silhouette).toBe(of);
       expect(uniforms.oylSilhouette.value.image.data).toBe(of.texels);
       expect(uniforms.oylBounds.value.toArray()).toEqual([zMin, zMax, height, reach]);
-      expect(uniforms.oylRim.value.toArray()).toEqual([of.rim.perMetre, of.rim.outside]);
+      const { perMetre, outside, most, perShadowMetre, foot } = of.rim;
+      expect(uniforms.oylRim.value.toArray()).toEqual([perMetre, outside]);
+      expect(uniforms.oylReads.value.toArray()).toEqual([most, perShadowMetre, foot]);
     };
     // Not vacuous: the two are different pictures of different sizes.
     expect(dusk.bounds.height).not.toBe(silhouette.bounds.height);
@@ -399,12 +402,26 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
       if (start < 0 || end < start) throw new Error(`the shader has no ${from}`);
       return text.slice(start, end);
     };
-    // The shipped text of the heights a point is cast from, of one read of the
-    // picture, and of the quad; the loop round the read is this test's own.
+    // The shipped text of the heights a point is cast from, of how many of them
+    // are read and where, of one read of the picture, and of the quad; the loop
+    // round the read is this test's own.
     const program = new GlslProgram(`
 vec2 heights(vec2 vOylGround, vec2 vOylThrow, vec4 oylBounds, vec2 oylRim) {
   ${between(fragmentShader, 'float height = oylBounds.z;', 'float contact =')}
   return vec2(low, high);
+}
+float often(vec3 oylThrow, vec3 oylReads) {
+  float vOylOften = 0.0;
+  ${between(vertexShader, 'vOylOften = max(', 'vec4 at =')}
+  return vOylOften;
+}
+float tapsOf(float range, float vOylOften, vec3 oylReads) {
+  ${between(fragmentShader, 'float taps =', 'for (float tap')}
+  return taps;
+}
+float heightOf(float tap, float taps, float low, float range, vec3 oylReads) {
+  ${between(fragmentShader, 'float along = tap', 'vec2 texel =')}
+  return y;
 }
 float read(vec2 vOylGround, vec2 vOylThrow, vec2 oylRim, float y, float reach, vec2 texel) {
   ${between(fragmentShader, 'float soft =', 'cover = max(').replaceAll('texel.g', 'texel.y')}
@@ -421,6 +438,7 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
       const { zMin, zMax, height, reach } = of.bounds;
       const bounds = [zMin, zMax, height, reach];
       const rim = [of.rim.perMetre, of.rim.outside];
+      const reads = [of.rim.most, of.rim.perShadowMetre, of.rim.foot];
       // The sun of a clear day, and dusk's 8°, from either side.
       for (const thrown of [
         { x: 0.5, z: 0.3 },
@@ -437,6 +455,7 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
           Math.min(0, height * thrown.x) - area.acrossMin,
           6,
         );
+        const often = program.call('often', [thrown.x, thrown.z, 0], reads) as number;
         let covered = 0;
         for (let across = area.acrossMin; across <= area.acrossMax; across += 0.31) {
           for (let along = area.alongMin; along <= area.alongMax; along += 0.23) {
@@ -447,10 +466,10 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
               number,
             ];
             let cover = 0;
-            const taps = high < low ? 0 : 24;
-            for (let tap = 0; tap < taps; tap += 1) {
-              const at = (tap + 0.5) / taps;
-              const y = low + (high - low) * at * (0.5 + 0.5 * at);
+            const range = high - low;
+            const taps = range <= 0 ? 0 : (program.call('tapsOf', range, often, reads) as number);
+            for (let tap = 0.5; tap < taps; tap += 1) {
+              const y = program.call('heightOf', tap, taps, low, range, reads) as number;
               const u = (along - y * thrown.z - zMin) / (zMax - zMin);
               if (u < 0 || u >= 1 || y >= height) continue;
               const texel =
@@ -464,7 +483,7 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
               cover = Math.max(cover, red * (inside as number));
               if (cover > SILHOUETTE_COVERED) break;
             }
-            expect(cover).toBeCloseTo(silhouetteCoverage(of, thrown, across, along, 24), 6);
+            expect(cover).toBeCloseTo(silhouetteCoverage(of, thrown, across, along), 6);
             if (cover > 0.5) covered += 1;
           }
         }

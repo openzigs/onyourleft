@@ -489,9 +489,7 @@ import {
   SILHOUETTE_EDGE_METRES,
   SILHOUETTE_MARGIN_METRES,
   SILHOUETTE_COVERED,
-  SILHOUETTE_TAPS,
   SILHOUETTE_TAPS_PER_METRE,
-  SILHOUETTE_TAPS_PER_SHADOW_METRE,
   SILHOUETTE_UP_TEXELS,
   type RiderSilhouette,
   type RiderSilhouettes,
@@ -5197,11 +5195,12 @@ export class RiderSilhouetteBelt {
   readonly #dusk: SilhouettePicture;
   /** The picture being cast. @see setDusk */
   #picture: SilhouettePicture;
-  /** The three uniforms that are a picture's. @see setDusk */
+  /** The four uniforms that are a picture's. @see setDusk */
   readonly #cast: {
     readonly oylSilhouette: { value: DataTexture };
     readonly oylBounds: { value: Vector4 };
     readonly oylRim: { value: Vector2 };
+    readonly oylReads: { value: Vector3 };
   };
   readonly #material: ShaderMaterial;
   readonly #mesh: InstancedMesh;
@@ -5228,6 +5227,7 @@ export class RiderSilhouetteBelt {
       oylSilhouette: { value: this.#day.texture },
       oylBounds: { value: this.#day.bounds },
       oylRim: { value: this.#day.rim },
+      oylReads: { value: this.#day.reads },
     };
     this.#material = constructed(
       new ShaderMaterial({
@@ -5331,6 +5331,7 @@ export class RiderSilhouetteBelt {
     this.#cast.oylSilhouette.value = this.#picture.texture;
     this.#cast.oylBounds.value = this.#picture.bounds;
     this.#cast.oylRim.value = this.#picture.rim;
+    this.#cast.oylReads.value = this.#picture.reads;
   }
 
   /** The silhouette the next draw casts. For the browser gate and the jsdom suite. */
@@ -5390,6 +5391,8 @@ interface SilhouettePicture {
   readonly bounds: Vector4;
   /** `perMetre` and `outside`. */
   readonly rim: Vector2;
+  /** `most`, `perShadowMetre` and `foot`. */
+  readonly reads: Vector3;
 }
 
 function silhouettePicture(silhouette: RiderSilhouette): SilhouettePicture {
@@ -5407,12 +5410,13 @@ function silhouettePicture(silhouette: RiderSilhouette): SilhouettePicture {
   texture.wrapT = ClampToEdgeWrapping;
   texture.needsUpdate = true;
   const { zMin, zMax, height, reach } = silhouette.bounds;
-  const { perMetre, outside } = silhouette.rim;
+  const { perMetre, outside, most, perShadowMetre, foot } = silhouette.rim;
   return {
     silhouette,
     texture,
     bounds: new Vector4(zMin, zMax, height, reach),
     rim: new Vector2(perMetre, outside),
+    reads: new Vector3(most, perShadowMetre, foot),
   };
 }
 
@@ -5421,6 +5425,7 @@ const SILHOUETTE_VERTEX = /* glsl */ `
 attribute vec3 oylThrow;
 uniform vec4 oylBounds;
 uniform vec2 oylRim;
+uniform vec3 oylReads;
 uniform vec3 oylShadeSunU;
 uniform vec3 oylShadeSunV;
 uniform vec4 oylShadeSunFrame;
@@ -5447,7 +5452,7 @@ void main() {
   );
   vOylGround = vec2(across, along);
   vOylThrow = oylThrow.xy;
-  vOylOften = max(${glslFloat(SILHOUETTE_TAPS_PER_METRE)}, ${glslFloat(SILHOUETTE_TAPS_PER_SHADOW_METRE)} * length(oylThrow.xy));
+  vOylOften = max(${glslFloat(SILHOUETTE_TAPS_PER_METRE)}, oylReads.y * length(oylThrow.xy));
   vec4 at = modelMatrix * instanceMatrix * vec4(across, 0.0, along, 1.0);
   vec2 shadeAt = vec2(dot(at.xyz, oylShadeSunU), dot(at.xyz, oylShadeSunV)) - oylShadeSunFrame.xy;
   shadeAt *= oylShadeSunFrame.zw;
@@ -5473,6 +5478,7 @@ const SILHOUETTE_FRAGMENT = /* glsl */ `
 uniform sampler2D oylSilhouette;
 uniform vec4 oylBounds;
 uniform vec2 oylRim;
+uniform vec3 oylReads;
 uniform float oylDarkness;
 uniform vec2 oylOccluded;
 uniform vec2 oylTyres;
@@ -5510,10 +5516,10 @@ void main() {
   float range = high - low;
   if (range <= 0.0 && contact <= 0.0) discard;
   float cover = 0.0;
-  float taps = min(${glslFloat(SILHOUETTE_TAPS)}, ceil(range * vOylOften));
+  float taps = min(oylReads.x, ceil(range * vOylOften));
   for (float tap = 0.5; tap < taps && cover <= ${glslFloat(SILHOUETTE_COVERED)}; tap += 1.0) {
     float along = tap / taps;
-    float y = low + range * along * (0.5 + 0.5 * along);
+    float y = low + range * along * (oylReads.z + (1.0 - oylReads.z) * along);
     vec2 texel = textureLod(oylSilhouette, vec2((vOylGround.y - y * vOylThrow.y - oylBounds.x) / (oylBounds.y - oylBounds.x), y / height), 0.0).rg;
     float soft = ${glslFloat(SILHOUETTE_EDGE_METRES)} + y * oylRim.x;
     float inside = clamp((texel.g * reach - abs(vOylGround.x - y * vOylThrow.x)) / (2.0 * soft) + oylRim.y, 0.0, 1.0);

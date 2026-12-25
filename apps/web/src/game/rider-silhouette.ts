@@ -65,12 +65,13 @@ export const SILHOUETTE_UP_TEXELS = 128;
 export const SILHOUETTE_TEXTURE_BYTES = SILHOUETTE_ALONG_TEXELS * SILHOUETTE_UP_TEXELS * 2;
 
 /**
- * The most heights the shader reads for one ground point: **24** — 32 until
- * #4644, over the rider's whole height, evenly and at every point. They are
+ * The most heights the shader reads for one ground point of the day's picture:
+ * **24** — 32 until #4644, over the rider's whole height, evenly and at every point. They are
  * spent where they are needed now: only over the heights whose cast can fall on
  * that point, {@link SILHOUETTE_TAPS_PER_METRE} of them, closer together near
  * the road ({@link silhouetteTapAt}), where the shadow is sharp, and no more once
- * the point is as good as covered ({@link SILHOUETTE_COVERED}).
+ * the point is as good as covered ({@link SILHOUETTE_COVERED}). Dusk's picture
+ * has its own ({@link DUSK_RIM}).
  * `realistic-textures.test.ts` holds them to 200 on the real rider.
  */
 export const SILHOUETTE_TAPS = 24;
@@ -89,9 +90,12 @@ export const SILHOUETTE_TAPS_PER_SHADOW_METRE = 24;
 /** How covered a point is when the shader stops reading: the rest is under a grey level. */
 export const SILHOUETTE_COVERED = 0.98;
 
-/** How far up its range a tap `share` of the way through is read: half as far apart at the foot. */
-function silhouetteTapAt(share: number): number {
-  return share * (0.5 + 0.5 * share);
+/** How much closer together than evenly the lowest of them are, by day: half as far apart. */
+const SILHOUETTE_TAPS_FOOT = 0.5;
+
+/** How far up its range a tap `share` of the way through is read, `foot` as far apart at the foot. */
+function silhouetteTapAt(share: number, foot: number): number {
+  return share * (foot + (1 - foot) * share);
 }
 
 /**
@@ -114,7 +118,11 @@ export const SILHOUETTE_MARGIN_METRES = 0.05;
  */
 export const SILHOUETTE_SOFTEN_PER_METRE = 0.08;
 
-/** How soft the edge of a cast silhouette is, and on which side of the shape's own edge. */
+/**
+ * How soft the edge of a cast silhouette is, on which side of the shape's own
+ * edge, and how the shader looks for an edge that soft: a firm one falls
+ * between reads that a soft one does not.
+ */
 export interface SilhouetteRim {
   /** How far the softness reaches either side of the rim's middle, for every metre up the rider. */
   readonly perMetre: number;
@@ -123,15 +131,33 @@ export interface SilhouetteRim {
    * and takes as much off a thin or a small shape as it puts round it.
    */
   readonly outside: number;
+  /** @see SILHOUETTE_TAPS */
+  readonly most: number;
+  /** @see SILHOUETTE_TAPS_PER_SHADOW_METRE */
+  readonly perShadowMetre: number;
+  /** How far apart the lowest reads are, as a share of evenly: 1 is evenly. */
+  readonly foot: number;
 }
 
+/** How the shader reads the day's picture. */
+const DAY_READS = {
+  most: SILHOUETTE_TAPS,
+  perShadowMetre: SILHOUETTE_TAPS_PER_SHADOW_METRE,
+  foot: SILHOUETTE_TAPS_FOOT,
+} as const;
+
 /** A picture's edge as it was rasterised. */
-const CRISP_RIM: SilhouetteRim = Object.freeze({ perMetre: 0, outside: 0.5 });
+const CRISP_RIM: SilhouetteRim = Object.freeze({
+  perMetre: 0,
+  outside: 0.5,
+  ...DAY_READS,
+});
 
 /** The day's rim: a tree's shadow's own, centred as that is. */
 export const DAY_RIM: SilhouetteRim = Object.freeze({
   perMetre: SILHOUETTE_SOFTEN_PER_METRE,
   outside: 0.5,
+  ...DAY_READS,
 });
 
 /**
@@ -142,8 +168,19 @@ export const DAY_RIM: SilhouetteRim = Object.freeze({
  * this one it is 5.8 m², an edge is firm where a wheel stands on its tyre, and
  * the head's is still spread over a third of a metre along the throw.
  * `realistic-textures.test.ts` holds the solid part to the crisp shape's.
+ *
+ * Read evenly and closer together than the day's, up to **36** a point. With
+ * the day's reads it missed 0.07 of itself, where 0.04 is allowed. A firm
+ * point is covered sooner and is read no more, so a rider's whole shadow takes
+ * as many reads as the day's picture took under the same sun, to 4 %.
  */
-export const DUSK_RIM: SilhouetteRim = Object.freeze({ perMetre: 0.02, outside: 0.75 });
+export const DUSK_RIM: SilhouetteRim = Object.freeze({
+  perMetre: 0.02,
+  outside: 0.75,
+  most: 36,
+  perShadowMetre: 40,
+  foot: 1,
+});
 
 /** How far past a shape's edge its rim reaches, for a softness of one. */
 function rimReach(rim: SilhouetteRim): number {
@@ -427,7 +464,7 @@ export function silhouetteFootprint(
  *
  * Every height that could have cast onto the point is one where `|x|` —
  * `across − y·t_a` — is inside the picture's largest reach; the shader reads
- * some of them ({@link SILHOUETTE_TAPS}, or `most`) and keeps the most covered.
+ * some of them (the rim's `most`, or `most` here) and keeps the most covered.
  * Since #4644 only over the heights where `z` is inside the picture too. Texels
  * are read NEAREST here; the shader's texture filter is linear, which only
  * softens an edge by a texel.
@@ -444,7 +481,7 @@ export function silhouetteCoverage(
   most?: number,
 ): number {
   const { zMin, zMax, height, reach } = silhouette.bounds;
-  const { perMetre, outside } = silhouette.rim;
+  const { perMetre, outside, foot } = silhouette.rim;
   let low = 0;
   let high = height;
   if (Math.abs(thrown.x) > 1e-4) {
@@ -469,12 +506,12 @@ export function silhouetteCoverage(
   let cover = 0;
   const often = Math.max(
     SILHOUETTE_TAPS_PER_METRE,
-    SILHOUETTE_TAPS_PER_SHADOW_METRE * Math.hypot(thrown.x, thrown.z),
+    silhouette.rim.perShadowMetre * Math.hypot(thrown.x, thrown.z),
   );
-  const taps = most ?? Math.min(SILHOUETTE_TAPS, Math.ceil((high - low) * often));
+  const taps = most ?? Math.min(silhouette.rim.most, Math.ceil((high - low) * often));
   for (let tap = 0; tap < taps; tap += 1) {
     if (cover > SILHOUETTE_COVERED) break;
-    const y = low + (high - low) * silhouetteTapAt((tap + 0.5) / taps);
+    const y = low + (high - low) * silhouetteTapAt((tap + 0.5) / taps, foot);
     const z = along - y * thrown.z;
     const x = Math.abs(across - y * thrown.x);
     const u = (z - zMin) / (zMax - zMin);
