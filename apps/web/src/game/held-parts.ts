@@ -57,6 +57,10 @@ export interface Piece {
   readonly kind: 'foot' | 'raised' | 'dropped';
   /** The ground under it, local: nought for a dropped one, whose heights are the map's own. */
   readonly ground: number;
+  /** The level its ground floor is at, where it has one. */
+  readonly level?: number;
+  /** #4870: whether the ground under it falls further than a house may stand on. */
+  readonly steep?: boolean;
   readonly base: number;
   readonly top: number;
 }
@@ -142,7 +146,9 @@ export function* heldParts(
     at(index).kind === 'foot' || found.get(index) !== undefined;
   /** The ground `index` is counted from where `other` holds it. */
   const groundOn = (index: number, other: number): number =>
-    found.get(other)?.ground ?? at(index).ground;
+    found.get(other)?.ground ??
+    (at(index).steep === true || at(other).steep === true ? at(other).level : undefined) ??
+    at(index).ground;
   /** A drawn piece's base and top, as it is drawn. */
   const spanOf = (index: number): readonly [base: number, top: number] => {
     const { ground, base, top } = at(index);

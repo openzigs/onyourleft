@@ -3109,8 +3109,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as
-                        `FootprintVerdicts`; storeys, a roof and surfaces by
-                        `land-class.ts` §`kindAt`; since #1581 a seeded gable
+                        `FootprintVerdicts` (since #4870 the ground may fall
+                        under a tower by a tenth of its mapped height, not a
+                        house's 2.5 m: it has no plinth and no shared wall,
+                        its own walls run down into the ground with windows
+                        below the ground floor); storeys, a roof and surfaces
+                        by `land-class.ts` §`kindAt`; since #1581 a seeded gable
                         or hip at a seeded pitch, overhanging, a chimney, a
                         door canopy and four seeded paints no neighbour within
                         30 m shares (`paintTown`); since #1588 a US house —
