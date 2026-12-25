@@ -1105,6 +1105,7 @@ import {
 import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
   bareSurfaceColourIn,
+  grassInAutumn,
   groundColourIn,
   roofSnowIn,
   SNOW,
@@ -37585,15 +37586,20 @@ class ThreeGameView implements GameView {
     SEASON.oylRoofSnow.value = roofSnowIn(frame.world, winter);
     // #1692: and the verge's ploughed slush, so the road's edge line still reads.
     SEASON.oylVergeSlush.value = vergeSlushIn(frame.world, winter);
-    const ground = winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter);
     const snowCover = snowCoverIn(frame.world, winter);
+    // #4865: and under its autumn, so much of it as shows out of the snow.
+    const autumn = this.#drawing === 'realistic' ? this.#season.nature.autumn : 0;
+    const ground = grassInAutumn(
+      winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter),
+      autumn * (1 - snowCover),
+    );
     // #4710: and the ground's photograph under that snow. @see snowedTexel
     SEASON.oylGroundSnow.value = snowCover;
     // #4759: which lies in patches where it is part of the ground, in the
     // realistic world, whose ground's program lays them. @see snow-patches.ts
     const bare =
       this.#drawing === 'realistic' && this.#surfaces.groundBlend && snowIsPatchy(snowCover)
-        ? frame.world.snow.bareColour
+        ? grassInAutumn(frame.world.snow.bareColour, autumn)
         : undefined;
     if (bare !== undefined) {
       SEASON.oylSnowOver.value = 1 / snowCover;

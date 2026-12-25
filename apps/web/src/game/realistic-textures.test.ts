@@ -114,6 +114,7 @@ import { snowEven, snowLine } from './snow-patches';
 import { atStartLine } from './simulation';
 import { LOADING_SLICE_MS, nextTask } from './steps';
 import {
+  grassInAutumn,
   groundColourIn,
   roofSnowIn,
   routeHemisphere,
@@ -518,7 +519,7 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
         .filter((each) => each.role === 'signs')
         .map((each) => [each.format, each.width, each.height]),
     ).toEqual([['ETC2 RGBA', 512, 512]]);
-    // #4642: and the ground cover's photographed plants, fifteen tiles on
+    // #4642: and the ground cover's photographed plants, thirteen tiles on
     // 1024 by 512 px, inside its own ceiling once its mip levels are counted.
     const cover = worn.filter((each) => each.role === 'cover');
     expect(cover.map((each) => [each.format, each.width, each.height])).toEqual([
@@ -5523,6 +5524,33 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
       realistic.setSeason(winter);
       realistic.render(framed());
       expect(patchy()).toBe(false);
+
+      // #4865: in autumn the ground turns, and the plants beside the road are
+      // told the ground they stand on; and it is the season's, over with it.
+      const autumn = on(10, 20);
+      expect(autumn.nature.autumn).toBeGreaterThan(0.5);
+      expect(snowCoverIn(frame.world, autumn.nature.winter)).toBe(0);
+      realistic.setSeason(autumn);
+      realistic.render(framed(700, true));
+      const turned = grassInAutumn(frame.world.groundColour, autumn.nature.autumn);
+      expect(turned).not.toBe(frame.world.groundColour);
+      expect(groundOf(realistic)).toBe(turned);
+      expect(told.mock.calls.at(-1)?.[4]).toBe(turned);
+      // Under all the snow there is no grass to turn, whatever is left of the autumn.
+      realistic.setSeason({ ...winter, nature: { autumn: 1, winter: 1 } });
+      realistic.render(framed());
+      expect(groundOf(realistic)).toBe(snowedGround);
+      // And under part of it, the bare places' has.
+      realistic.setSeason({ ...thaw, nature: { ...thaw.nature, autumn: 1 } });
+      realistic.render(framed());
+      expect((groundUniform(realistic, 'oylBareGround') as { getHex(): number }).getHex()).toBe(
+        grassInAutumn(frame.world.snow.bareColour, 1),
+      );
+      stylised.setSeason(autumn);
+      stylised.render(framed());
+      expect(groundOf(stylised)).toBe(frame.world.groundColour);
+      realistic.setSeason(winter);
+      realistic.render(framed());
 
       // The stylised world draws no season on the same snowy day: its own
       // ground, and the roofs' uniform, which both worlds share, back to 0.

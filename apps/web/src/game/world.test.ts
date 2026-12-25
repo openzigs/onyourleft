@@ -50,6 +50,7 @@ import {
   WORLD_HIGHEST_LAND_METRES,
   WORLD_SAMPLE_LIMIT,
   fogFactor,
+  grassInAutumn,
   groundColourIn,
   irradianceOn,
   roofSnowIn,
@@ -632,6 +633,28 @@ describe('the ground under the route’s own winter — #1623', () => {
       previous = cover;
     }
     expect(previous).toBeGreaterThan(snowCoverIn(alpine, 0));
+  });
+
+  it('turns the ground towards straw in autumn, still a green, and leaves it alone the rest of the year — #4865', () => {
+    const july = worldStyle(routeAt({ latitude: 46, altitude: 0 })).groundColour;
+    const channels = (packed: number): readonly [number, number, number] => [
+      (packed >> 16) & 0xff,
+      (packed >> 8) & 0xff,
+      packed & 0xff,
+    ];
+    expect(grassInAutumn(july, 0)).toBe(july);
+    const [red, green, blue] = channels(july);
+    const [turnedRed, turnedGreen, turnedBlue] = channels(grassInAutumn(july, 1));
+    // Redder and less blue, the two shares its straw is: and green leads yet.
+    expect(turnedRed / turnedGreen).toBeGreaterThan((red / green) * 1.08);
+    expect(turnedBlue / turnedGreen).toBeLessThan((blue / green) * 0.92);
+    expect(turnedGreen).toBeGreaterThan(turnedRed);
+    // By degrees as the season comes on.
+    const [halfRed] = channels(grassInAutumn(july, 0.5));
+    expect(halfRed).toBeGreaterThan(red);
+    expect(halfRed).toBeLessThan(turnedRed);
+    // A channel that has no further to go stays a channel.
+    expect(grassInAutumn(0xffffff, 1) >> 16).toBe(0xff);
   });
 
   it('draws exactly today’s ground with no winter, and for a route with no positions', () => {
