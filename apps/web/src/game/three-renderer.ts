@@ -12616,14 +12616,20 @@ vOylBare = 0.0;
     // light: it is lit as the distant picture is, and leaves by a door of its own.
     const first = `float oylSeen = 1.0;
 bool oylCard = oylBare > 0.0 && ${card};
+// Read before the way parts: a neighbour's difference is not defined past it.
+float oylTwig = 0.0;
+float oylRound = 0.0;
+if (oylBare > 0.0) {
+  oylRound = length(fwidth(vNormal));
+  oylTwig = texture2D(oylTwigs, vMapUv * oylTwigCells).r;
+  // A card turned edge-on is a streak, not a spray of twigs.
+  vec3 oylFace = cross(dFdx(vViewPosition), dFdy(vViewPosition));
+  oylFace /= max(length(oylFace), 1e-12);
+  oylTwig *= smoothstep(0.05, 0.3, abs(dot(oylFace, normalize(vViewPosition)))) * step(${glslFloat(TWIG_LEAST)}, oylTwig);
+}
 bool oylTwigOn = oylCard && (vOylBare >= 1.0 || oylLeafFalls(vOylLeafAt, ${glslFloat(LEAF_PIECE)}) < vOylBare);
 if (oylTwigOn) {
-  oylSeen = texture2D(oylTwigs, vMapUv * oylTwigCells).r;
-  if (oylSeen < ${glslFloat(TWIG_LEAST)}) discard;
-  // A card turned edge-on is a streak, not a spray of twigs.
-  oylSeen *= smoothstep(0.05, 0.3, abs(dot(
-    normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))));
-  ${dithered ? 'oylSeen *= oylShare;' : ''}
+  oylSeen = oylTwig${dithered ? ' * oylShare' : ''};
   if (oylSeen < ${glslFloat(TWIG_LEAST / 2)}) discard;
   float oylUnder = (oylSunAmbient + oylSunDirect
       * max(dot(inverseTransformDirection(normalize(vNormal), viewMatrix), oylSunToward), 0.0))
@@ -12663,7 +12669,7 @@ ${LEAF_FALL_GLSL}`,
       `if (oylBare > 0.0) {
   if (!oylCard) {
     // A branch a pixel wide or less turns its whole side to the eye in it: as faint as a twig there.
-    oylSeen = mix(1.0, clamp(1.0 / max(length(fwidth(vNormal)), 0.001), 0.3, 1.0), vOylBare);
+    oylSeen = mix(1.0, clamp(1.0 / max(oylRound, 0.001), 0.3, 1.0), vOylBare);
     diffuseColor.rgb = mix(oylTwigColour, diffuseColor.rgb, oylSeen);
     ${dithered ? 'oylSeen *= oylWoodShare;' : ''}
   }
@@ -20882,10 +20888,10 @@ function impostorMaterial(
           vec4 texel = vOylBare < 1.0 ? texture2D(strip, vStripUv) : vec4(0.0);
           // Where the leaves are down, the wood, as much of it as there is.
           if (oylBare > 0.0) {
+            vec4 oylWood = texture(oylBareTrees, vOylBareUv, oylTextureLodBias - 0.7);
             vec3 oylPiece = vec3(vStripUv * vec2(FRAMES * QUAD_W, QUAD_H), 0.0);
             if (texel.a < ${REALISTIC_ALPHA_CUTOFF.toFixed(2)}
               || oylLeafFalls(oylPiece, ${glslFloat(LEAF_PIECE)}) < vOylBare) {
-              vec4 oylWood = texture(oylBareTrees, vOylBareUv, oylTextureLodBias - 0.7);
               // A tree that has shed nothing yet has no wood to show past its leaves.
               oylSeen = oylWood.a * oylShare;
               if (vOylBare <= 0.0 || oylWood.a < ${glslFloat(TWIG_LEAST)}) discard;
@@ -20900,7 +20906,8 @@ function impostorMaterial(
         #ifdef OYL_LIT_IMPOSTOR
         {
           // #630: relit by the world's sun, from the strip's own normals.
-          vec3 oylLocal = oylLeafy ? texture2D(stripNormals, vStripUv).xyz * 2.0 - 1.0 : vec3(0.0);
+          vec3 oylLocal = texture2D(stripNormals, vStripUv).xyz * 2.0 - 1.0;
+          if (!oylLeafy) oylLocal = vec3(0.0);
           if (!oylLeafy || dot(oylLocal, oylLocal) > 0.0025) {
             vec3 oylAcrossW = vec3(vOylAcross.x, 0.0, vOylAcross.y);
             vec3 oylAlongW = vec3(vOylAlong.x, 0.0, vOylAlong.y);
