@@ -1280,12 +1280,22 @@ const GRAPH: WorkoutGraphInput | undefined =
  * every second, with a sample added, as the game's capture hands it over:
  * a NEW object once a second and the same object between, so a frame that
  * renders the HUD hands the strip the same workout. What
- * `ride-workout.browser.spec.ts` §"#3662 frames" rides for twenty seconds.
+ * `ride-workout.browser.spec.ts` §"what the HUD strip costs a frame" rides.
+ *
+ * #4904: that case rides with the strip and without it by turns, on this one
+ * page, so `window.oylDrawWorkout(false)` takes the workout away — the HUD is
+ * handed none, as on a page with no `?graph=`, and draws the route plan — and
+ * `true` gives it back where it was. It does not tick while it is away.
  */
 const GRAPH_TICKS = new URLSearchParams(window.location.search).has('tick');
 let graphNow: WorkoutGraphInput | undefined = GRAPH;
+let graphDrawn = true;
 if (GRAPH_TICKS && GRAPH !== undefined) {
+  (window as unknown as Partial<FrameHarness>).oylDrawWorkout = (drawn) => {
+    graphDrawn = drawn;
+  };
   window.setInterval(() => {
+    if (!graphDrawn) return;
     const was = graphNow ?? GRAPH;
     const at = was.elapsedSeconds + 1;
     const trace = was.trace ?? [];
@@ -1305,17 +1315,27 @@ if (GRAPH_TICKS && GRAPH !== undefined) {
   }, 1000);
 }
 
+/** What the frame case in `ride-workout.browser.spec.ts` reads off the window. */
+export interface FrameHarness {
+  /** Every long task since the page loaded: when it began and how long it ran, in milliseconds. */
+  readonly oylLongTasks: readonly { readonly at: number; readonly ms: number }[];
+  /** With `&tick` only. @see GRAPH_TICKS */
+  oylDrawWorkout: (drawn: boolean) => void;
+}
+
 /**
- * #3662: every long task (over 50 ms) the page has run since it loaded, in
- * milliseconds, on `window.oylLongTasks` — what the frame cases in
- * `ride-workout.browser.spec.ts` count. No browser spec measured this before.
+ * #3662: every long task (over 50 ms) the page has run since it loaded, on
+ * `window.oylLongTasks` — what the frame case in `ride-workout.browser.spec.ts`
+ * counts. No browser spec measured this before. Since #4904 each says when it
+ * began, on `performance.now()`'s clock, so a task is counted in the turn it
+ * ran in and not in the one the browser reported it in.
  */
-const LONG_TASKS: number[] = [];
-(window as unknown as { oylLongTasks?: number[] }).oylLongTasks = LONG_TASKS;
+const LONG_TASKS: { at: number; ms: number }[] = [];
+(window as unknown as { oylLongTasks?: FrameHarness['oylLongTasks'] }).oylLongTasks = LONG_TASKS;
 if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
-      LONG_TASKS.push(entry.duration);
+      LONG_TASKS.push({ at: entry.startTime, ms: entry.duration });
     }
   }).observe({ type: 'longtask', buffered: true });
 }
@@ -1391,7 +1411,7 @@ const TRAINER: GameTrainerPort = {
   rideLapSeconds: () => (LAP === 'ended' || LAP === 'riding' ? 59 * 60 + 59 : undefined),
   // #2263: the lap in progress's average power, as wide as the laps' own.
   rideLapAveragePower: () => (LAP === 'ended' || LAP === 'riding' ? watts(342) : undefined),
-  runningWorkout: () => graphNow,
+  runningWorkout: () => (graphDrawn ? graphNow : undefined),
   // #1244: a re-plan waiting, which is what puts *Keep the plan* on the HUD.
   workoutPlanChange: () => (GRAPH_REPLAN ? { waiting: REPLAN_WAITING, quiet: false } : undefined),
   keepThePlan: () => undefined,

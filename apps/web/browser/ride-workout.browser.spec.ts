@@ -33,7 +33,8 @@ import {
   TABLET_VIEWPORTS,
 } from './ride-stage';
 
-import type { Box, StageMeasurement } from './ride-harness';
+import type { Box, FrameHarness, StageMeasurement } from './ride-harness';
+import { stripCostsAFrame, worseRounds } from './long-task-rounds';
 import { longestReplanSentence } from './replan-longest';
 import {
   RIDE_TIME_CONTROLS,
@@ -708,100 +709,137 @@ test.describe('a running workout drawn on the HUD — #1307', () => {
  *
  * The HUD strip is the one workout graph that shares a frame with the 3D
  * world, and a ride-screen change that looked harmless has taken a moving
- * ride on the tablet to about 5 fps before. So the same 1280 × 800 ride is
- * run for twenty seconds twice: once with the strip, its workout moving on a
- * second every second (`ride-harness.tsx` §`&tick`), and once with no
- * workout drawn (no `?graph=`), the route plan in its place. Each run counts
- * the frames rendered (`requestAnimationFrame`) and the long tasks over
- * 50 ms (`ride-harness.tsx` §`oylLongTasks`) and prints both.
+ * ride on the tablet to about 5 fps before. So one 1280 × 800 ride is ridden
+ * by turns, {@link FRAME_ROUNDS} rounds of two: a turn with no workout drawn,
+ * the route plan in its place, then a turn with the strip, its workout moving
+ * on a second every second (`ride-harness.tsx` §`&tick`). Each turn counts the
+ * frames rendered (`requestAnimationFrame`) and the long tasks over 50 ms
+ * (`ride-harness.tsx` §`oylLongTasks`), and the case prints both.
+ *
+ * ⚠️ **Until #4904 it was two rides of twenty seconds, one after the other**,
+ * and one stall of the runner in the second was a failure.
+ * `long-task-rounds.ts` has the rule that replaced it and why.
  *
  * ⚠️ CI's software renderer is not the tablet: these figures guard against a
  * regression only. The device check on the issue is the real gate.
- *
- * Serial, so the two runs are one worker's, one after the other, and the last
- * case compares them.
  */
-const FRAME_RUN_SECONDS = 20;
+const FRAME_ROUNDS = 5;
+/**
+ * One turn, the change of what is drawn included: ten are the forty seconds
+ * the two rides took, and each of the strip's has at least two of its ticks.
+ */
+const FRAME_TURN_MS = 4000;
 
-interface FrameRun {
+interface FrameTurn {
   readonly frames: number;
-  readonly longTasks: number;
-  readonly longest: number;
-  /** The strip's now tick before and after: that the workout moved. */
+  /** When the count began and ended, on the page's `performance.now()`. */
+  readonly began: number;
+  readonly ended: number;
+  /** The strip's now tick at each end: that the workout moved. */
   readonly from: number | undefined;
   readonly to: number | undefined;
 }
 
-async function rideForTwentySeconds(page: Page): Promise<FrameRun> {
-  return page.evaluate(async (seconds) => {
-    const fraction = (): number | undefined => {
-      const value = document
-        .querySelector('.oyl-workout-strip__now')
-        ?.getAttribute('data-fraction');
-      return value === undefined || value === null ? undefined : Number(value);
-    };
-    const tasks = (window as unknown as { oylLongTasks?: number[] }).oylLongTasks ?? [];
-    const from = fraction();
-    const before = tasks.length;
-    let frames = 0;
-    let running = true;
-    const count = (): void => {
-      if (!running) return;
-      frames += 1;
-      requestAnimationFrame(count);
-    };
-    requestAnimationFrame(count);
-    await new Promise((resolve) => window.setTimeout(resolve, seconds * 1000));
-    running = false;
-    const during = tasks.slice(before);
-    return {
-      frames,
-      longTasks: during.length,
-      longest: Math.max(0, ...during),
-      from,
-      to: fraction(),
-    };
-  }, FRAME_RUN_SECONDS);
+/**
+ * Ride one turn, with the strip or without it. The count begins two frames
+ * after the HUD has changed over: putting the strip on the page is not what a
+ * tick of it costs, and the old rides did not count it either.
+ */
+async function rideATurn(page: Page, strip: boolean): Promise<FrameTurn> {
+  return page.evaluate(
+    async ({ drawn, turn }) => {
+      const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      const now = () => document.querySelector('.oyl-hud__route .oyl-workout-strip__now');
+      const fraction = (): number | undefined => {
+        const value = now()?.getAttribute('data-fraction');
+        return value === undefined || value === null ? undefined : Number(value);
+      };
+      const end = performance.now() + turn;
+      (window as unknown as FrameHarness).oylDrawWorkout(drawn);
+      while ((now() !== null) !== drawn) {
+        if (performance.now() > end) {
+          throw new Error(`the strip was ${drawn ? 'not drawn' : 'still drawn'} a whole turn on`);
+        }
+        await nextFrame();
+      }
+      await nextFrame();
+      await nextFrame();
+      const began = performance.now();
+      const from = fraction();
+      let frames = 0;
+      while (performance.now() < end) {
+        await nextFrame();
+        frames += 1;
+      }
+      return { frames, began, ended: performance.now(), from, to: fraction() };
+    },
+    { drawn: strip, turn: FRAME_TURN_MS },
+  );
+}
+
+/**
+ * Every long task the page has run, once a 60 ms one made here is among them.
+ * The browser reports them in order and late, so by then it has reported the
+ * ride's; and a count that is nought on nearly every run is shown to count.
+ */
+async function longTasksOf(page: Page): Promise<FrameHarness['oylLongTasks']> {
+  const made = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        window.setTimeout(() => {
+          const began = performance.now();
+          while (performance.now() - began < 60);
+          resolve(began);
+        }, 0);
+      }),
+  );
+  await page.waitForFunction(
+    (began) =>
+      (window as unknown as FrameHarness).oylLongTasks.some(({ at, ms }) => at + ms >= began + 60),
+    made,
+  );
+  return page.evaluate(() => (window as unknown as FrameHarness).oylLongTasks);
 }
 
 test.describe('what the HUD strip costs a frame — #3662', () => {
-  test.describe.configure({ mode: 'serial' });
-  const runs = new Map<'strip' | 'control', FrameRun>();
   const viewport = GRAPH_VIEWPORTS[0];
 
-  for (const [name, query] of [
-    ['control', '?trainer=workout'],
-    ['strip', '?trainer=workout&graph=plain&tick'],
-  ] as const) {
-    test(`rides ${String(FRAME_RUN_SECONDS)} s ${name === 'strip' ? 'with the strip ticking' : 'with no workout drawn'}, counting frames and long tasks`, async ({
-      page,
-    }) => {
-      if (viewport === undefined) throw new Error('no viewport');
-      await openRide(page, viewport, query);
-      await expect(page.locator('.oyl-hud__route .oyl-workout-strip')).toHaveCount(
-        name === 'strip' ? 1 : 0,
-      );
-      const run = await rideForTwentySeconds(page);
-      runs.set(name, run);
-      console.log(
-        `#3662 frames — ${name}, ${viewport.name}: ${String(run.frames)} frames in ${String(FRAME_RUN_SECONDS)} s (${(run.frames / FRAME_RUN_SECONDS).toFixed(1)} a second), ${String(run.longTasks)} long tasks, the longest ${run.longest.toFixed(0)} ms${run.from === undefined ? '' : `; the now tick from ${run.from.toFixed(4)} to ${(run.to ?? Number.NaN).toFixed(4)}`}`,
-      );
-      expect(run.frames).toBeGreaterThan(0);
-      if (name === 'strip') {
-        // The workout moved: about one second in 2400 for every second ridden.
-        expect(run.to ?? 0).toBeGreaterThan((run.from ?? 1) + 10 / 2400);
-      }
-    });
-  }
+  test('has no long task that comes back round after round with the strip and not without it', async ({
+    page,
+  }) => {
+    if (viewport === undefined) throw new Error('no viewport');
+    await openRide(page, viewport, '?trainer=workout&graph=plain&tick');
+    const turns: { readonly control: FrameTurn; readonly strip: FrameTurn }[] = [];
+    for (let round = 0; round < FRAME_ROUNDS; round += 1) {
+      turns.push({ control: await rideATurn(page, false), strip: await rideATurn(page, true) });
+    }
+    const tasks = await longTasksOf(page);
 
-  test('has no more long tasks with the strip than without it', () => {
-    const strip = runs.get('strip');
-    const control = runs.get('control');
-    if (strip === undefined || control === undefined) throw new Error('a run did not report');
-    console.log(
-      `#3662 frames — the strip ${String(strip.frames)} frames and ${String(strip.longTasks)} long tasks; with no workout drawn ${String(control.frames)} and ${String(control.longTasks)}`,
-    );
-    expect(strip.longTasks).toBeLessThanOrEqual(control.longTasks);
+    const within = ({ began, ended }: FrameTurn) =>
+      tasks.filter(({ at }) => at >= began && at < ended).map(({ ms }) => ms);
+    const rounds = turns.map(({ control, strip }) => ({
+      control: within(control).length,
+      strip: within(strip).length,
+    }));
+    for (const ride of ['control', 'strip'] as const) {
+      const ridden = turns.map((round) => round[ride]);
+      const frames = ridden.reduce((sum, turn) => sum + turn.frames, 0);
+      const counted = ridden.reduce((sum, turn) => sum + turn.ended - turn.began, 0) / 1000;
+      console.log(
+        `#3662 frames — ${ride}, ${viewport.name}: ${String(frames)} frames in ${counted.toFixed(1)} s (${(frames / counted).toFixed(1)} a second), long tasks by round ${rounds.map((round) => round[ride]).join(' ')}, the longest ${Math.max(0, ...ridden.flatMap(within)).toFixed(0)} ms`,
+      );
+    }
+
+    for (const { control, strip } of turns) {
+      expect(control.from).toBeUndefined();
+      // The workout moved in every turn of the strip's: two seconds in 2400 at least.
+      expect(strip.to ?? 0).toBeGreaterThan((strip.from ?? 1) + 1.5 / 2400);
+    }
+    const worse = worseRounds(rounds);
+    expect(
+      stripCostsAFrame(rounds),
+      `more long tasks with the strip in ${String(worse.strip)} of ${String(FRAME_ROUNDS)} rounds, and without it in ${String(worse.control)}`,
+    ).toBe(false);
   });
 });
 
