@@ -1109,11 +1109,10 @@ import {
 import { BARE_SURFACES, type BareSurface } from './land-class';
 import {
   bareSurfaceColourIn,
-  grassInSeason,
-  groundColourIn,
+  type GroundNow,
+  groundNowIn,
   roofSnowIn,
   SNOW,
-  snowCoverIn,
   thinnedFogDensity,
   vergeSlushIn,
   type SunStyle,
@@ -29461,10 +29460,17 @@ function withClippedHedge<M extends Material>(material: M): M {
 
 /**
  * How much snow a hedge's top carries at this fragment — #4837: where part
- * snow lies in patches, what the ground at the same place carries
+ * snow lies in patches, what LEVEL ground at the same place carries
  * (`snow-patches.ts` §`snowLyingAt`), less what a roof's is less than the
  * ground's; and `even`, the roofs', wherever it does not. A side carries none
  * ({@link ROOF_SNOW_UP}), and asks nothing.
+ *
+ * ⚠️ **By the noise alone, as the plants beside the road are.** Past 12 m from
+ * the road the ground goes by its lean and its hollows too
+ * (`snow-patches.ts` §`SNOW_LIE_METRES`), so on a hillside a hedge and the
+ * ground at its foot differ in places: on a shaded slope of 10°, past 30 m, in
+ * about a fifth of them one is white and the other bare. The ground's program
+ * reads both off its own mesh, and a hedge's is told of neither.
  */
 const hedgeSnowPars = (): string => /* glsl */ `
 varying vec2 vOylHedge;
@@ -38054,7 +38060,7 @@ class ThreeGameView implements GameView {
     this.#weatherShading.update(given.world, this.#weather);
     const { shade, share } = this.#weatherShading;
     this.#scatter.setShade(shade);
-    this.#stage(frame);
+    const ground = this.#stage(frame);
     // #619 lever 2: this view's rung, written into the one uniform every
     // textured realistic material reads — here, because several views share
     // those materials. @see REALISTIC_TEXTURE_LOD_BIAS
@@ -38095,7 +38101,7 @@ class ThreeGameView implements GameView {
       ATMOSPHERE.oylValleyHaze.value = this.#valleyHaze ? REALISTIC_VALLEY_HAZE : 1;
       // #4682: this view's window of shade, lighter under cloud as every sun shadow is.
       this.#realistic?.applyShade(shadow);
-      this.#litRiders(frame.world, light, shadow);
+      this.#litRiders(frame.world, ground.drawn, light, shadow);
     }
     // #4638: with the edge smoothing this device started the ride with, which
     // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
@@ -38107,11 +38113,8 @@ class ThreeGameView implements GameView {
    * #4644: the ground's own light back up at them, and how dark their shadow
    * is on the road beside the trees'. `rider-light.ts` decides both.
    */
-  #litRiders(world: WorldStyle, light: RealisticShares, shadow: number): void {
-    const winter = this.#season.nature.winter;
-    const ground = AIR_SCRATCH.setHex(
-      winter === 0 ? world.groundColour : groundColourIn(world, winter),
-    );
+  #litRiders(world: WorldStyle, drawnGround: number, light: RealisticShares, shadow: number): void {
+    const ground = AIR_SCRATCH.setHex(drawnGround);
     const sun = world.sun.direct * world.sun.y * light.sun;
     const sky = world.sun.ambient * light.sky;
     const sunColour = this.#lighting.lamps[1].color;
@@ -38139,8 +38142,8 @@ class ThreeGameView implements GameView {
     this.#realistic?.shadows.setDusk(approved !== undefined);
   }
 
-  /** Everything {@link render} does to the scene before it draws it. */
-  #stage(frame: SceneFrame): void {
+  /** Everything {@link render} does to the scene before it draws it. Answers with the ground's colours. */
+  #stage(frame: SceneFrame): GroundNow {
     this.#updateWorld(frame.world);
     this.#world = frame.world;
     // Worked out once a frame: the horizon, the near-plane cull and the camera
@@ -38152,23 +38155,19 @@ class ThreeGameView implements GameView {
     SEASON.oylRoofSnow.value = roofSnowIn(frame.world, winter);
     // #1692: and the verge's ploughed slush, so the road's edge line still reads.
     SEASON.oylVergeSlush.value = vergeSlushIn(frame.world, winter);
-    const snowCover = snowCoverIn(frame.world, winter);
-    // #4865, #4886: and under its autumn and its bare trees, so much of it as
-    // shows out of the snow.
-    const autumn = this.#drawing === 'realistic' ? this.#season.nature.autumn : 0;
-    const dull = this.#drawing === 'realistic' ? this.#leaves.bare : 0;
-    const ground = grassInSeason(
-      winter === 0 ? frame.world.groundColour : groundColourIn(frame.world, winter),
-      autumn * (1 - snowCover),
-      dull * (1 - snowCover),
-    );
+    // #4865, #4886: the ground under its autumn and its bare trees as well.
+    const now =
+      this.#drawing === 'realistic'
+        ? groundNowIn(frame.world, this.#season.nature.autumn, winter, this.#leaves.bare)
+        : groundNowIn(frame.world, 0, 0, 0);
+    const { snowCover, drawn: ground } = now;
     // #4710: and the ground's photograph under that snow. @see snowedTexel
     SEASON.oylGroundSnow.value = snowCover;
     // #4759: which lies in patches where it is part of the ground, in the
     // realistic world, whose ground's program lays them. @see snow-patches.ts
     const bare =
       this.#drawing === 'realistic' && this.#surfaces.groundBlend && snowIsPatchy(snowCover)
-        ? grassInSeason(frame.world.snow.bareColour, autumn, dull)
+        ? now.bare
         : undefined;
     if (bare !== undefined) {
       SEASON.oylSnowOver.value = 1 / snowCover;
@@ -38239,7 +38238,7 @@ class ThreeGameView implements GameView {
       // #1686: and its ridge is hazed from the ground the terrain is drawn in.
       ground,
       // #4643: and it is country, in that ground's colours and this frame's light.
-      this.#farHills(frame, ground, snowCover, rig.eye.y),
+      this.#farHills(frame, now, rig.eye.y),
     );
     this.#valleyMiddle = frame.terrain.horizon.middle;
     // #629: the realistic water reflects the scene's environment, turned as
@@ -38395,6 +38394,7 @@ class ThreeGameView implements GameView {
     );
     this.#updateShadows(frame);
     this.#placeCamera(rig);
+    return now;
   }
 
   /**
@@ -38471,8 +38471,7 @@ class ThreeGameView implements GameView {
    */
   #farHills(
     frame: SceneFrame,
-    ground: number,
-    snow: number,
+    { drawn, grass, snowCover }: GroundNow,
     eye: number,
   ): FarHillsLook | undefined {
     if (!this.#horizonIsSky) return undefined;
@@ -38486,14 +38485,10 @@ class ThreeGameView implements GameView {
       colours: hillColours(
         // What a card's leaves are lit by, for their reason: these hills are
         // unlit, and at dusk the ground in front of them is not.
-        // The ground's own green, turned with the season as it is (#4886).
-        linearUnder(
-          grassInSeason(frame.world.groundColour, this.#season.nature.autumn, this.#leaves.bare),
-          this.#weatherShading.share,
-        ),
-        linearUnder(ground, this.#weatherShading.share),
+        linearUnder(grass, this.#weatherShading.share),
+        linearUnder(drawn, this.#weatherShading.share),
         this.#season.nature.autumn,
-        snow,
+        snowCover,
       ),
       eye,
       treeLine: frame.terrain.mesh.treeLine,
