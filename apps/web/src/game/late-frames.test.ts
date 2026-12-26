@@ -66,6 +66,18 @@ const town = (at: number): number => {
   return at % 10 === 0 ? 2 * VSYNC : VSYNC;
 };
 const smooth = (): number => VSYNC;
+/**
+ * The whole loop's, away from its heavy stretch: the town's frames, and every
+ * 45 seconds a burst of eight late ones inside three seconds. One in a hundred
+ * late over all, and never a minute without a window that is not smooth.
+ */
+const loop = (at: number): number => {
+  const place = (at % 2450) - 1200;
+  return place >= 0 && place < 160 && place % 20 === 10 ? 3 * VSYNC : town(at);
+};
+/** The bare heavy stretch's: one frame in 33 late, but for ten seconds or so in each minute. */
+const bare = (at: number): number =>
+  at % 3300 < 2700 && at % 33 === 16 ? 3 * VSYNC : at % 5 === 0 ? 2 * VSYNC : VSYNC;
 
 interface Move {
   readonly at: number;
@@ -130,6 +142,9 @@ describe('a ride that stutters steps down — #4933', () => {
     expect(1000 / mean(stretch)).toBeGreaterThan(35);
     expect(1000 / mean(stretch)).toBeLessThan(41);
     expect(share(seconds(60, town))).toBeCloseTo(1 / 160, 3);
+    expect(share(seconds(660, loop))).toBeCloseTo(0.01, 2);
+    expect(share(seconds(660, bare))).toBeGreaterThan(0.02);
+    expect(share(seconds(660, bare))).toBeLessThan(0.03);
   });
 
   it('softens the picture within a few seconds of riding into the heavy stretch, and one rung only', () => {
@@ -292,13 +307,71 @@ describe('a ride gets its quality back, and does not swing — #4933', () => {
     ).toEqual([0]);
   });
 
-  it('asks for a whole smooth minute: a burst inside it starts the minute again', () => {
+  it('climbs on the rest of the loop, whose bursts of late frames never leave a whole minute smooth', () => {
+    const before = seconds(20, heavy);
+    const entered = before.reduce((sum, ms) => sum + ms, 0) / 1000;
+    const { moves, state } = ride([...before, ...seconds(660, loop)]);
+    const downs = moves.filter((move) => move.to > move.from);
+    const ups = moves.filter((move) => move.to < move.from);
+    // Non-vacuity: it had more than one rung to give back, and the loop itself takes none.
+    expect(downs.length).toBeGreaterThan(1);
+    expect(downs.every((move) => move.at < entered + 1)).toBe(true);
+    expect(ups).toHaveLength(downs.length);
+    expect(state.quality.level).toBe(0);
+    expect((ups[0]?.at ?? Infinity) - entered).toBeLessThan(150);
+    // Non-vacuity: the loop's bursts are what a minute without a break would refuse.
+    const frames = seconds(660, loop);
+    const late = frames.map((ms) => (ms > FRAME_MS_REDUCE_ABOVE ? 1 : 0));
+    let longest = 0;
+    let run = 0;
+    for (let at = LATE_WINDOW_FRAMES; at <= frames.length; at += LATE_BLOCK_FRAMES) {
+      const count = late
+        .slice(at - LATE_WINDOW_FRAMES, at)
+        .reduce<number>((sum, one) => sum + one, 0);
+      run =
+        count > LATE_FRAMES_WHEN_SMOOTH
+          ? 0
+          : run + frames.slice(at - LATE_BLOCK_FRAMES, at).reduce((sum, ms) => sum + ms, 0);
+      longest = Math.max(longest, run);
+    }
+    expect(longest).toBeGreaterThan(0);
+    expect(longest).toBeLessThan(FIRST_CLIMB_WAIT_MS);
+  });
+
+  it('climbs at 46 frames a second with one frame in sixty late, as the runs that never step down are drawn', () => {
+    const fair = seconds(120, (at) => {
+      if (at % 60 === 30) return 3 * VSYNC;
+      return at % 15 < 4 ? 2 * VSYNC : VSYNC;
+    });
+    const window = fair.slice(0, LATE_WINDOW_FRAMES);
+    expect(window.filter((ms) => ms > FRAME_MS_REDUCE_ABOVE)).toHaveLength(5);
+    expect(window.reduce((sum, ms) => sum + ms, 0) / window.length).toBeGreaterThan(21.2);
+    expect(ride(fair, ride(seconds(12, heavy)).state).moves.map(({ to }) => to)).toEqual([0]);
+  });
+
+  it('does not climb where the ride is rough for most of each minute, however long it goes on', () => {
+    // Ten smooth seconds first, so no late frame of the heavy stretch is still in the window.
+    const down = ride([...seconds(12, heavy), ...seconds(10, smooth)]).state;
+    expect(down.quality.level).toBe(1);
+    expect(ride(seconds(1200, bare), down).moves).toEqual([]);
+  });
+
+  it('takes off for a burst what a smooth stretch of its length would have added, and no more', () => {
     const down = ride(seconds(12, heavy)).state;
-    const burst = Array.from({ length: LATE_FRAMES_WHEN_SMOOTH + 1 }, () => 50);
-    const { moves } = ride([...seconds(50, smooth), ...burst, ...seconds(50, smooth)], down);
-    expect(moves).toEqual([]);
-    // The control: the same length without the burst climbs.
-    expect(ride(seconds(100, smooth), down).moves).toHaveLength(1);
+    const climbedAt = (burst: number): number => {
+      const late = Array.from({ length: burst }, () => 50);
+      const { moves } = ride([...seconds(40, smooth), ...late, ...seconds(100, smooth)], down);
+      expect(moves.map(({ to }) => to)).toEqual([0]);
+      return moves[0]?.at ?? Infinity;
+    };
+    const window = (LATE_WINDOW_FRAMES * VSYNC) / 1000;
+    // Few enough late frames for a smooth window cost nothing.
+    const without = climbedAt(LATE_FRAMES_WHEN_SMOOTH);
+    expect(without).toBeLessThan(FIRST_CLIMB_WAIT_MS / 1000 + window + 1);
+    // One more, and the window's own length is lost twice: not added, and taken off.
+    const cost = climbedAt(LATE_FRAMES_WHEN_SMOOTH + 1) - without;
+    expect(cost).toBeGreaterThan(2 * window - 1);
+    expect(cost).toBeLessThan(2 * window + 1.5);
   });
 
   it('starts the minute again after a return from the background, whose length is no part of it', () => {

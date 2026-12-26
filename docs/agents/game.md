@@ -515,8 +515,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         when a realistic ride steps down for STUTTERING (#4933)
                         and when it is given a rung back: 15 late of the last
                         300 drawn frames, all through the window, beside
-                        `quality.ts`' run of slow frames; a smooth minute
-                        before a climb, doubled when a climb does not hold. The
+                        `quality.ts`' run of slow frames; a minute of smooth
+                        riding before a climb, a rough window taking its time
+                        off and not starting it again (the loop is 1 % late in
+                        bursts), doubled when a climb does not hold. The
                         header has the recorded tablet runs the figures came
                         from. ⚠️ Realistic rungs only, and it never leaves
                         realism. The first rung down gives up sharpness and

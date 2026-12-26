@@ -1758,8 +1758,8 @@ export function realisticWorldArrived(state: WorldQualityState): WorldQualitySta
  * rules ({@link StepRule}): {@link nextQuality}'s own run of slow frames, or
  * the share of late frames in a window, which is what a ride that stutters at
  * a fair average trips (`late-frames.ts` has the figures and the recorded runs
- * they were chosen from). It climbs one rung once every window has been smooth
- * for a minute or more (`late-frames.ts` §`hasRoom`), and not on
+ * they were chosen from). It climbs one rung after a minute or more of smooth
+ * riding, less the riding that was not (`late-frames.ts` §`hasRoom`), and not on
  * {@link SUSTAINED_SAMPLES} comfortable frames, half a second, as it did
  * before and as the stylised ladder still does: a stutter is all comfortable
  * frames between the late ones, and that climb would have undone each step at

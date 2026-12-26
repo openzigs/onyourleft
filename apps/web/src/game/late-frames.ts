@@ -47,9 +47,31 @@
  * whole bare loop once it is on that stretch, at 266 s. At 18 the whole loop
  * never does. At 9 one run from 2,000 m does.
  *
+ * ## Coming back, on the same runs
+ *
+ * A climb waits for a minute of smooth riding ({@link FIRST_CLIMB_WAIT_MS}). A
+ * window that is not smooth takes its time off that minute rather than starting
+ * it again, because the loop is 1.0 % late in short bursts. Asked for a minute
+ * without a break, a ride that had stepped down got nothing back on the loop with
+ * smooth at 1 % late, whose longest unbroken stretch is 49 s, and one rung in the
+ * lap at the marks below. Played back as it is:
+ *
+ * | Ride | Steps down | Climbs |
+ * |---|--:|--:|
+ * | The town, the leaf stretch, the town | 5 | 5, to the top, about 65 s apart |
+ * | The town, the leaf stretch, the whole bare loop | 5, and 3 more on the loop | 4, the first 113 s after the last step of the stretch |
+ * | The leaf stretch, the four runs from 2,000 m | 5 | 4, the first after 142 s |
+ * | The whole bare loop alone | 4 | 2, 136 s and 74 s after a step |
+ * | The six bare runs from 3,400 m, one after another | 5 | none |
+ * | The leaf stretch four times over | 5 | none |
+ *
+ * No two climbs, and no step down and the climb after it, are under a minute
+ * apart in any of them.
+ *
  * ⚠️ **A recording does not get cheaper when the ladder steps down**, so played
- * back the later steps come as if the first had saved nothing. How far down a
- * real ride goes is the tablet's to say.
+ * back the later steps come as if the first had saved nothing, and the climbs as
+ * if the rung below stuttered as much as the top one. How far down a real ride
+ * goes, and how soon it comes back, is the tablet's to say.
  *
  * Pure throughout: the state is the caller's, and no clock is read. Every
  * realistic rung draws at the display's rate, so every frame is a drawn one and
@@ -90,8 +112,12 @@ export const LATE_FRAMES_IN_WINDOW = 15;
 export const LATE_BLOCKS_IN_WINDOW = 6;
 
 /**
- * How long a ride must stay smooth before it is given a rung back, at first:
- * a minute, so no ride steps down and up more than once a minute.
+ * How much smooth riding a rung is given back for, at first: a minute, so no
+ * ride steps down and up more than once a minute. It is the smooth windows'
+ * time less the others', never under nought, so a burst puts a climb off for a
+ * few seconds and a ride that is rough for most of each minute does not climb.
+ * Taking nothing off instead gives the bare stretch from 3,400 m, rough nearly
+ * all the way, a rung back that it loses inside a minute.
  */
 export const FIRST_CLIMB_WAIT_MS = 60_000;
 
@@ -105,18 +131,21 @@ export const FIRST_CLIMB_WAIT_MS = 60_000;
 export const LONGEST_CLIMB_WAIT_MS = 8 * FIRST_CLIMB_WAIT_MS;
 
 /**
- * Smooth, for a window: at most this many of its 300 frames late — 1 %, the
- * mark #4637 sets for a ride.
+ * Smooth, for a window: at most this many of its 300 frames late, a third of
+ * what steps the ladder down. 1 % would be 3, the mark #4637 sets for a ride,
+ * but the loop is 1 % late over all and so over that in a third of its windows.
  */
-export const LATE_FRAMES_WHEN_SMOOTH = 3;
+export const LATE_FRAMES_WHEN_SMOOTH = 5;
 
 /**
  * And its mean frame at or under this. The room a climb asks for: over a 50 Hz
  * display's 20 ms, so that one can climb too, and under the 26 ms the leaf
  * stretch was drawn at, where most of the frames were already missing a
- * refresh.
+ * refresh. The runs from 2,000 m, which never step down, are drawn at 20 ms and
+ * their windows either side of it: at 21 a ride that came to them on the last
+ * rung stays on it.
  */
-export const MEAN_MS_WHEN_SMOOTH = 21;
+export const MEAN_MS_WHEN_SMOOTH = 22;
 
 /**
  * A gap longer than this is the page not being drawn — a return from the
@@ -139,7 +168,7 @@ export interface LateFrames {
   readonly frames: number;
   readonly late: number;
   readonly ms: number;
-  /** How long every window has been smooth, without a break. */
+  /** The smooth windows' time less the others', never under nought. */
   readonly smoothMs: number;
   /** How long a climb waits for. */
   readonly waitMs: number;
@@ -178,7 +207,7 @@ export function countFrame(state: LateFrames, frameMs: number, isLate: boolean):
     late: 0,
     ms: 0,
     sinceStepMs,
-    smoothMs: isSmooth(blocks) ? state.smoothMs + ms : 0,
+    smoothMs: isSmooth(blocks) ? state.smoothMs + ms : Math.max(0, state.smoothMs - ms),
   };
 }
 
@@ -209,7 +238,7 @@ export function stutters({ frames, blocks }: LateFrames): boolean {
   );
 }
 
-/** Whether the ride has been smooth for as long as a climb waits. */
+/** Whether the ride has had as much smooth riding as a climb waits for. */
 export function hasRoom(state: LateFrames): boolean {
   return state.smoothMs >= state.waitMs;
 }

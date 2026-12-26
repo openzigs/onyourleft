@@ -711,8 +711,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   `apps/web/src/game/late-frames.ts`. Three things follow. The realistic ladder has a sixth rung, in
   front of #3282's: the first step down gives up sharpness, 0.83 of what the ride started at, and no
   tree, building or light. A step back up, by whichever rule the ride stepped down, now waits for a
-  smooth minute, and longer each time a climb does not hold, where it took half a second. And the
-  share never takes a ride out of the realistic world: only the slow average does, as before. Frame
-  time stays the only input, 45 ms is unchanged, stepping down out of realism is still by whole
+  minute of smooth riding, from which riding that is not smooth is taken off, and for longer each
+  time a climb does not hold, where it took half a second. And the share never takes a ride out
+  of the realistic world: only the slow average does, as before. Frame time stays the only input, 45 ms is unchanged, stepping down out of realism is still by whole
   world and for the rest of the ride, and the stylised ladder is untouched. Nothing else in this
   ADR's decisions changes.
