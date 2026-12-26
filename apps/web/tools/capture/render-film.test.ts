@@ -41,4 +41,16 @@ describe('a film render stops — #4937', () => {
     expect(filmLaunchArgs('darwin')).toContain('--use-angle=metal');
     expect(filmLaunchArgs('linux')).toBe(LAUNCH_ARGS);
   });
+
+  it('has the browser draw the ride screen the same way every time', () => {
+    // Read back by rendering, not here: without these no two runs' corners matched.
+    expect(filmLaunchArgs('darwin')).toEqual(
+      expect.arrayContaining([
+        '--disable-gpu-rasterization',
+        '--run-all-compositor-stages-before-draw',
+        '--disable-threaded-animation',
+        '--disable-partial-raster',
+      ]),
+    );
+  });
 });

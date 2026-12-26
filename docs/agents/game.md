@@ -4439,6 +4439,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         Calories, folded in memory by `recording/totals.ts`
                         §`rideTotals` from the readings it rode, never stored;
                         and its laps over a course's line (#3153)
+    src/game/capture-film.ts
+                        a film shot's camera (#4937): a path, a target, a lens
+                        and an ease, written as a `CameraPose` so culling
+                        follows it, and why it may not stand where it is
+                        (`filmFault`; plants are `GameView.filmCut`). Capture
+                        build only, as the scenes are: `capture-stays-out.ts`
+                        finds it by `oyl-capture-film:`, and `three-renderer.ts`
+                        §`FilmGate`, which averages the draws, by `oyl-film-`.
+                        `capture-film-wiring.test.tsx`, `film-gate.test.ts`,
+                        `film.browser.spec.ts`; `docs/demo-video.md` §"Film shots"
     src/game/capture-free-ride.ts
                         a free-ride capture (#3154): the command's start, read
                         from `start=` in a capture build only, and the

@@ -70,10 +70,24 @@ export interface FilmResult {
 /**
  * Chromium's arguments for a film on `platform`: this machine's GPU on a Mac,
  * and the gate's own software drawing anywhere else.
+ *
+ * ⚠️ The last four are what makes a feature scene the same twice. Its ride
+ * screen is drawn by the browser, not by us: left to the GPU and to its own
+ * threads, the rounded corners of the panels came out a few levels different
+ * from one run to the next (three runs, three pictures; with these, eight
+ * runs and one).
  */
 export function filmLaunchArgs(platform: string): readonly string[] {
   return platform === 'darwin'
-    ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']
+    ? [
+        '--use-angle=metal',
+        '--enable-gpu',
+        '--ignore-gpu-blocklist',
+        '--disable-gpu-rasterization',
+        '--run-all-compositor-stages-before-draw',
+        '--disable-threaded-animation',
+        '--disable-partial-raster',
+      ]
     : LAUNCH_ARGS;
 }
 
