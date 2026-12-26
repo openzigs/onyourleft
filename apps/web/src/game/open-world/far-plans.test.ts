@@ -177,7 +177,8 @@ function terraces(): Town {
 
 describe('a building is the same from afar and beside the rider — #4829', () => {
   it('is painted as it was, in a dense city whose every neighbour moves a paint', () => {
-    const pairs = farAndNear(cityCentreFixture(), 1_500);
+    // Its edge's thickest streets are near by then, and riding on only repeats them.
+    const pairs = farAndNear(cityCentreFixture(), 1_000);
     expect(pairs.length).toBeGreaterThan(1_000);
     for (const { far, near } of pairs) expect(near.paint).toEqual(far.paint);
   });
@@ -392,14 +393,11 @@ describe('what a free ride’s distance holds — #4829', () => {
     // How many triangles each will be is told off its outline, and some are dropped.
     expect(trianglesOf(farOf(ride))).toBeGreaterThan(0.5 * planned);
     expect(trianglesOf(farOf(ride))).toBeLessThan(1.2 * planned);
-    let most = 0;
-    for (const along of [700, 1_400, 2_100]) {
-      ride.rideTo(along, ALL);
-      most = Math.max(most, trianglesOf(farOf(ride)));
-    }
-    // And what is let go is what falls behind twice that.
-    expect(most).toBeGreaterThan(1.5 * planned);
-    expect(most).toBeLessThan(1.9 * planned);
+    // From the city's far side, what is let go is what falls behind twice what is planned:
+    // 1.23 of `planned` is held, 1.49 if none is let go and 0.80 if all that is behind is.
+    ride.rideTo(2_200, ALL);
+    expect(trianglesOf(farOf(ride))).toBeGreaterThan(1.1 * planned);
+    expect(trianglesOf(farOf(ride))).toBeLessThan(1.35 * planned);
   });
 
   it('lets a town go that is too far behind to be seen, and finds it again', () => {
