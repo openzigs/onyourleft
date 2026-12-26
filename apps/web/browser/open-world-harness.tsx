@@ -293,7 +293,7 @@ const failing = new URLSearchParams(location.search).get('build');
  * realistic belts made. The prefilter is the dearest thing this page asks of
  * a software rasteriser (1.1 s to 1.6 s of a 3.4 s to 5.0 s case on a Mac,
  * spent by the next view waiting for it), and the case it made was the
- * slower of the two, 27.7 s to 31.3 s of its 60 s on an AMD EPYC 7763. A
+ * slower of the two, 27.7 s to 32.4 s of its 60 s on an AMD EPYC 7763. A
  * view let go with that work behind it, on the context the next one draws
  * on, is what `dress` holds, with every belt built too; and that a part
  * which throws further on leaves nothing behind is
@@ -303,7 +303,7 @@ const FAILS_AT_ASK = 2;
 /**
  * How old the page may be before {@link OpenWorldHarness.startAfterAFailedBuild}
  * stops waiting and reports what there is — #4791: **45 s**, 1.4 times the
- * slowest whole case read in the merge queue (31.3 s on an AMD EPYC 7763), and
+ * slowest whole case read in the merge queue (32.4 s on an AMD EPYC 7763), and
  * 15 s inside the limit Playwright stops a case at. It waited for a number of
  * waits before, each longer than the 10 ms it counted, so a ride that drew
  * nothing was stopped by that limit and said only that.

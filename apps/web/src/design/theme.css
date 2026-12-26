@@ -5148,9 +5148,15 @@ a.oyl-button {
    * after the button, and the two are the same state only by what
    * `TrainerPanel.tsx` renders: after the button, *No ERG* or the ERG
    * sentence's `div`, never both and no other notice; and beside the button,
-   * *No ERG* only while a target may still be held (`ergShown`), which is how
-   * losing control leaves it. Another notice put straight after the button
-   * would take this tightest setting without anyone having chosen it.
+   * *No ERG* only while a target may still be held (`ergShown`). Another notice
+   * put straight after the button would take this tightest setting without
+   * anyone having chosen it.
+   *
+   * ⚠️ And only the fixture draws the two today (`rideview.html?erg=none`),
+   * as far as this could be traced. *No ERG* is for a trainer that reports it
+   * takes no power target, and `createTrainerControl` refuses one for it before
+   * anything is written, so its target is `none` throughout: when it loses
+   * control, *No ERG* goes and the button stands alone.
    *
    * Spacing and line height only, as above: every sentence is whole, at its own
    * size and in its own place, the buttons keep their 48 px and the 8 px on
