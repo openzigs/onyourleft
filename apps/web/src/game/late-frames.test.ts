@@ -472,6 +472,45 @@ describe('a ride gets its quality back, and does not swing — #4933', () => {
     }
   });
 
+  /** After a climb that was lost to a stutter at once, so the next waits for two minutes; at rung `level`. */
+  const lostOnce = (level: 1 | 3): WorldQualityState => {
+    // Ten smooth seconds between two stutters, so each takes its own rung and no more.
+    const { moves, state } = ride([
+      ...seconds(9, heavy),
+      ...seconds(10, smooth),
+      ...seconds(9, heavy),
+      ...seconds(70, smooth),
+      ...seconds(9, heavy),
+      ...seconds(10, smooth),
+    ]);
+    expect(moves.map(({ to }) => to)).toEqual([1, 2, 1, 2]);
+    return { ...state, quality: { ...state.quality, level } };
+  };
+
+  it('waits a minute for a rung again, and not two, once a climb that waited for two has held', () => {
+    const { moves } = ride(seconds(330, smooth), lostOnce(3));
+    expect(moves.map(({ to }) => to)).toEqual([2, 1, 0]);
+    const [first = 0, second = 0, third = Infinity] = moves.map(({ at }) => at);
+    // Two minutes for the climb, and two more for it to hold.
+    expect(first).toBeGreaterThan((2 * FIRST_CLIMB_WAIT_MS) / 1000 - 10);
+    expect(second - first).toBeGreaterThan((2 * FIRST_CLIMB_WAIT_MS) / 1000);
+    expect(third - second).toBeGreaterThan(FIRST_CLIMB_WAIT_MS / 1000);
+    expect(third - second).toBeLessThan(75);
+  });
+
+  it('asks a climb that waited for two minutes to hold for two, not one', () => {
+    // The climb after the lost one, itself lost after eighty smooth seconds.
+    const { moves, state } = ride(
+      [...seconds(125, smooth), ...seconds(77, smooth), ...seconds(8, heavy)],
+      // One rung down, so the climb is to the top and none follows it.
+      lostOnce(1),
+    );
+    expect(moves.map(({ to }) => to)).toEqual([0, 1]);
+    const again = ride(seconds(260, smooth), state).moves;
+    expect(again.map(({ to }) => to)).toEqual([0]);
+    expect(again[0]?.at).toBeGreaterThan((4 * FIRST_CLIMB_WAIT_MS) / 1000);
+  });
+
   it('gives a rung back on fewer and fewer laps of a loop that is never smooth long enough to keep it', () => {
     /** Under three minutes: ninety seconds fair, sixty uneven, and a stutter. */
     const lap = [...seconds(90, town), ...seconds(60, uneven), ...seconds(8, heavy)];

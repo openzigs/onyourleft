@@ -4892,7 +4892,7 @@ down, so how many rungs a real ride gives up, and what each buys, is this table'
 |---|---|
 | AL5 | The Central Park loop in the app, trees in leaf, from 3,400 m, with the ladder free, two minutes |
 | AL6 | From the same ride's record (Settings › Game world, and `rule` in `oyl.game.realisticReport.v1`): each step, when it came, and which rule made it. Late frames over 33.4 ms in the 10 s before each step and the 10 s after it |
-| AL7 | Ride on past the stretch: when each rung comes back, and whether a rider sees the change |
+| AL7 | Ride on past the stretch: when each rung comes back, and whether a rider sees the change. A steady ride at a mean over 22 ms a frame, about 45 a second, never climbs even with no late frame: say whether the tablet settles there on a lower rung, and at what mean |
 
 | Step down | After, s | Rule | Rung drawn | Late before / after, % | Seen by the rider? |
 |---|---|---|---|---|---|

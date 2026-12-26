@@ -38,7 +38,7 @@
  * | The dense town, 11 minutes | 3 | 0.12 % |
  * | The loop from 2,000 m, bare trees, four runs | 4 to 10, most inside three seconds | 0.3–0.6 % |
  * | The whole loop, bare trees, 11 minutes | 17 | 1.0 % |
- * | The loop from 3,400 m, bare trees, six runs | 18 to 24 | 2.8–3.7 % |
+ * | The loop from 3,400 m, bare trees, six runs | 18 to 24 | 2.8–3.4 % |
  * | The loop from 3,400 m, in leaf, two runs | 72 and 77 | 10 % |
  *
  * So the limit sits between 10 and 72, and {@link LATE_FRAMES_IN_WINDOW} is 15:
@@ -84,10 +84,13 @@
  * | Steps down and climbs in each 11-minute lap | First | Second | Third |
  * |---|--:|--:|--:|
  * | Asked for time on the clock | 4 and 2 | 4 and 4 | 4 and 4 |
- * | Asked for smooth riding | 4 and 1 | 4 and 2 | 1 and 1 |
+ * | Asked for smooth riding | 4 and 1 | 4 and 2 | 2 and 2 |
  *
- * What that costs: after those three laps the wait is at its longest, and eleven
- * minutes of the dense town give back one rung.
+ * Once a climb has held, the wait is a minute again, whether the next move is
+ * down or up. So a ride that has turned smooth waits twice for what the last bad
+ * stretch earned, once for a rung and once for it to hold, and not for every rung:
+ * after those three laps, eleven minutes of the dense town give back all five.
+ * With the grown wait asked for every rung they gave back one.
  *
  * ⚠️ **A recording does not get cheaper when the ladder steps down**, so played
  * back the later steps come as if the first had saved nothing, and the climbs as
@@ -280,7 +283,13 @@ export function afterStepDown(state: LateFrames): LateFrames {
   return { ...NO_LATE_FRAMES, waitMs };
 }
 
-/** The count after a climb: it starts again, and the wait stands until the climb has held. */
+/**
+ * The count after a climb: it starts again, and the wait stands until the climb
+ * has held. A second climb running is the first one held, because `hasRoom` asks
+ * for the same smooth riding as {@link LateFrames.held}: from there the wait is
+ * the first one again.
+ */
 export function afterClimb(state: LateFrames): LateFrames {
-  return { ...NO_LATE_FRAMES, waitMs: state.waitMs, climbed: true };
+  const waitMs = state.climbed ? FIRST_CLIMB_WAIT_MS : state.waitMs;
+  return { ...NO_LATE_FRAMES, waitMs, climbed: true };
 }
