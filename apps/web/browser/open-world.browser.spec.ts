@@ -207,7 +207,14 @@ test.describe('an open-world ride in the realistic world — #3107', { tag: NIGH
  * Required, unlike the realistic ride above: each case loads the realistic
  * world's files and builds no more of it than the failure leaves, and what
  * it then draws is the simple world (2.4 s and 3.4 s a case on the pinned
- * Chromium, 2026-12-24, where the realistic ride above takes 10 s to start).
+ * Chromium on a Mac, 2026-12-24, where the realistic ride above takes 10 s to
+ * start). ⚠️ **In the merge queue on an AMD EPYC 7763 they took 29.0 s and
+ * 20.6 s of their 60 s** (run 51562317351), and 27.7 s to 31.3 s and 18.4 s to
+ * 21.9 s over the eight runs that drew one by 2026-12-25. So since #4791 the
+ * first fails before the sky is prefiltered and not after
+ * (`open-world-harness.tsx` §`FAILS_AT_ASK`), which took it from 3.4 s to 4.7 s
+ * to 2.3 s to 2.5 s on a Mac. Not read on the 7763 since: each case's report
+ * line has the page's age at every stage, for whoever reads it next.
  */
 test.describe('a realistic ride whose view cannot be built — #4736', () => {
   /** The page's text, read off the document: the page keeps `requestAnimationFrame`. */
@@ -224,26 +231,29 @@ test.describe('a realistic ride whose view cannot be built — #4736', () => {
       const report = (await page.evaluate(async () =>
         window.__oylOpenWorld?.startAfterAFailedBuild(),
       )) as FailedBuildReport;
-      console.log(`#4736 ${build}: ${JSON.stringify(report)}`);
+      // #4791: with every claim below, so that a failure says which it was: a
+      // ride that drew nothing, one drawn late, or one past its notice.
+      const facts = `#4736 ${build}: ${JSON.stringify(report)}`;
+      console.log(facts);
       expect(await page.evaluate(() => window.__oylOpenWorld?.errors ?? [])).toEqual([]);
 
       // One view was built in the failed one's place, and it draws: it holds
       // a context, and the stage shows a world's worth of colours where a
       // canvas with no context shows one.
-      expect(report.created, 'one view built in one go').toBe(1);
-      expect(report.frames, 'the ride drew frames').toBeGreaterThanOrEqual(3);
-      expect(report.context, 'the view that drew them holds a context').toBe(true);
-      expect(report.colours, 'the stage shows a drawn world').toBeGreaterThan(16);
+      expect(report.created, `one view built in one go — ${facts}`).toBe(1);
+      expect(report.frames, `the ride drew frames — ${facts}`).toBeGreaterThanOrEqual(3);
+      expect(report.context, `the view that drew them holds a context — ${facts}`).toBe(true);
+      expect(report.colours, `the stage shows a drawn world — ${facts}`).toBeGreaterThan(16);
       // The simple world, and the failed view let go with the context kept
       // for the one after it (a view that failed in parts is let go inside
       // the renderer, where this page does not see it).
-      expect(report.world).toBe('stylised');
-      expect(report.destroyed).toEqual(destroyed);
+      expect(report.world, facts).toBe('stylised');
+      expect(report.destroyed, facts).toEqual(destroyed);
 
       // The rider is off the loading screen and is told which world this is.
       const text = await said(page);
-      expect(text).not.toContain('Loading the realistic world');
-      expect(text).toContain(
+      expect(text, facts).not.toContain('Loading the realistic world');
+      expect(text, facts).toContain(
         'The realistic world could not be loaded, so this ride is in the standard world.',
       );
     });

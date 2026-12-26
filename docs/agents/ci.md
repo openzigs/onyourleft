@@ -2368,12 +2368,27 @@ probe to either load, ask whether a pixel of each frame it draws is read back.
 ⚠️ **And #2663's `worldArrivalProbe` is gone from `?realistic`** (23 s to 24 s of it on the 7763):
 its case reads the first frames of the two views `streetArrivalProbe` already builds on
 `?realistic&town`, built holding the world as a ride's view is since #4362. What went with it is
-stated there: no browser case draws a view that drew the stylised world first and was then handed
-the realistic rung.
+stated there: no browser case asks `prepare` of a view that has already drawn one world and is then
+handed the other. A view that draws the stylised world and then takes the realistic rung, unprepared,
+is still drawn by one: the demo's (`src/demo/stage.ts`, held by `demo-world.browser.spec.ts`).
+**What that left on the 7763** ([#4791](https://github.com/openzigs/onyourleft/issues/4791)): **157 s**
+in the first nightly run after it to draw one (run 51625732189), as the arithmetic had it, and
+154 to 178 s in the fifteen that drew one by 2026-12-25, 178 s in a red run's second load and 171 s at
+most in a green one. That is 65 % of the 275 s at the slowest, inside two thirds of it (183 s). It is
+growing: 157 s on December 24 and 170 s a day later (run 51867994704), 6 s of it in the shade's phase
+(9.1 s to 15.2 s) and the rest a second or less a phase. `?realistic&town` read 128 to 147 s of its
+225 s in the same runs. `main`'s own nightly after it drew a Xeon 8573C: 143 s and 118 s.
 ⚠️ **`open-world.browser.spec.ts` §"#4736" is REQUIRED and loads the realistic world's files**
 (`open-world.html?world=realistic&build=parts` and `&build=dress`): the real `GameView` on the real
-renderer with the build of a held ride's view made to fail, and the stage's pixels read back. It
-builds no realistic view whole and draws the simple world, 2.4 s and 3.4 s a case on a Mac.
+renderer with the build of a held ride's view made to fail, and the stage's pixels read back. What is
+drawn is the simple world, and only `dress` builds a realistic view whole. On a Mac they took 2.4 s
+and 3.4 s a case; **in the merge queue on the EPYC 7763, 27.7 to 31.3 s and 18.4 to 21.9 s** of their
+60 s, over the eight runs that drew one from 2026-12-24 to 25 (29.0 s and 20.6 s in the first). The
+first stood at half its limit, so since #4791 it fails before the sky is prefiltered and not after
+(`open-world-harness.tsx` §`FAILS_AT_ASK`): 3.4 to 4.7 s became 2.3 to 2.5 s on a Mac. **Not read on
+the 7763 since**: the case's own report line says how old the page was at each stage (`pageMs`), so
+the queue's log has the reading. That page gives up at 45 s and reports what it has, so a ride that
+draws nothing fails on its own message and not on the limit.
 ⚠️ **Since [#651](https://github.com/openzigs/onyourleft/issues/651) every load has a budget of
 its own, every describe pays for the load it reads, the game spec runs LAST, and the whole gate
 has a `globalTimeout`** — a reviewer who remembers the plain page and `?shadow-map` loaded inside a
@@ -3658,9 +3673,10 @@ fewer than five rows.
 | attempt 3 | Xeon Platinum 8573C | 261 | `vps deploy tests` | 247 |
 | attempt 4 | EPYC 9V74 | 308 | `vps deploy tests` | 290 |
 | attempt 5 | EPYC 9V74 | 308 | `vps deploy tests` | 296 |
+| [51865216278](https://github.com/openzigs/onyourleft/actions/runs/51865216278), #4901's | **EPYC 7763** | 366 | `vps deploy tests` | 353 |
 <!-- vps-measurements:end -->
 
-- **`vps` took 220 to 308 s, 412 s inside its 720 s stop at the slowest**, against 528 to 713 s and
+- **`vps` took 220 to 308 s on those five, 412 s inside its 720 s stop at the slowest**, against 528 to 713 s and
   stopped. The longest entry is now the deploy suite's every time, a
   suite this change did not touch, and the others end close behind it: on attempt 1 the seven long
   entries ended between 117 and 201 s, where the stopped run's ended between 241 and 713.
@@ -3670,10 +3686,10 @@ fewer than five rows.
   which at twelve minutes is 420 s and so the tighter of the two. It was no help on the day because
   it read the shared table's `vps` column, last measured at 404 s; it reads this table now. Add a row
   when the job is measured again; do not replace one.
-- **Not measured: the EPYC 7763**, the machine of the stopped run. No attempt drew one. The nearest
-  is the EPYC 9V74 of attempts 4 and 5: on #3874's runs above the 7763 took 404 s where the 9V74 took
-  363, a ninth longer, which would put it near 340 s here. That is a projection, not a reading: add
-  the row when a run draws one.
+- **On the EPYC 7763, the machine of the stopped run, 366 s**: 354 s inside the stop, and 54 s inside
+  the tighter bound of 420 s. No attempt above drew one; the last row is the run of
+  [#4901](https://github.com/openzigs/onyourleft/pull/4901), a day later, which did (#4791). It had
+  been projected near 340 s from the 9V74's.
 
 **A run says how near its stop it came** (#4800), as a browser part's does (§"Six browser shards —
 #4797") and by the same way: a line in the log, and past the bound one `::warning` annotation, which

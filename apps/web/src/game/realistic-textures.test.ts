@@ -56,7 +56,12 @@ import {
 } from './bicycle';
 import { leavesIn, TWIG_CARDS } from './bare-trees';
 import { SILHOUETTE_SOFTEN_PER_METRE } from './rider-silhouette';
-import { blindCanvas, blindWebGl2, programCountingCanvas } from './blind-webgl-testing';
+import {
+  blindCanvas,
+  blindWebGl2,
+  losableCanvas,
+  programCountingCanvas,
+} from './blind-webgl-testing';
 import { WOOD_SWAY_SHARE } from './foliage-light';
 import { LOAD_MARK_PREFIX } from './load-marks';
 import {
@@ -5284,49 +5289,6 @@ describe('the village models and the procedural belts, through the drawing a vie
 });
 
 /**
- * A {@link blindCanvas} whose context can be lost as a browser's can, and
- * which writes down what is asked of it — #4736: how often the context was
- * given up (`WEBGL_lose_context`), and each `useProgram`, which three calls
- * with no program only when it puts a context back as a new one is
- * (`WebGLState.reset`).
- */
-function losableCanvas(): {
-  readonly canvas: HTMLCanvasElement;
-  readonly lost: () => number;
-  readonly programs: unknown[];
-} {
-  const blind = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
-  let lost = 0;
-  const programs: unknown[] = [];
-  const context = new Proxy(blind, {
-    get(target, property) {
-      const asked: unknown = Reflect.get(target, property, target);
-      if (property === 'getExtension') {
-        return (name: string): unknown =>
-          name === 'WEBGL_lose_context'
-            ? {
-                loseContext: (): void => {
-                  lost += 1;
-                },
-              }
-            : null;
-      }
-      if (property === 'useProgram') {
-        return (program: unknown): void => {
-          programs.push(program);
-        };
-      }
-      return asked;
-    },
-  });
-  return {
-    canvas: { ...blindCanvas(), getContext: () => context } as unknown as HTMLCanvasElement,
-    lost: () => lost,
-    programs,
-  };
-}
-
-/**
  * What a three view holds that this reads: the ground mesh, the mapped
  * buildings' belt and its house models' mesh, and the horizon ridge's colours.
  */
@@ -7752,70 +7714,6 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     } finally {
       view.destroy();
       whole.destroy();
-    }
-  });
-
-  it('makes the drawing’s belts in the one order they are drawn in — #4736', async () => {
-    // Three numbers every object as it is made, and where nothing else
-    // decides between two it draws the lower number first. These belts'
-    // meshes all stand at the origin, so the order they are made in is an
-    // order they are drawn in, and `create` and `createInParts` run one
-    // body: they agree with each other whatever that order is. This is the
-    // order written down. A belt is asked for its objects as a view asks, by
-    // adding it to a scene, which here only writes them down (one file
-    // imports three: `three-seam.test.ts`); the two belts that add nothing
-    // are not listed. So the places of `shade` and `silhouette` among the
-    // others are NOT held here, and need not be: neither has an object of
-    // its own to be drawn before or after another belt's.
-    const renderer = await loadedForAView();
-    const drawing = renderer.realisticDrawingOfLoadedWorld();
-    if (drawing === undefined) throw new Error('no realistic world is loaded');
-    const MADE_IN_ORDER = [
-      'footways',
-      'vegetation',
-      'structures',
-      'primitives',
-      'riders',
-      'shadows',
-      'grounding',
-      'gantries',
-      'logos',
-      'signs',
-      'pavements',
-      'furniture',
-      'people',
-      'decorations',
-      'villageHouses',
-    ] as const;
-    interface Made {
-      readonly id: number;
-      readonly children: readonly Made[];
-    }
-    const lowestOf = (made: readonly Made[]): number =>
-      made.reduce(
-        (lowest, each) => Math.min(lowest, each.id, lowestOf(each.children)),
-        Number.POSITIVE_INFINITY,
-      );
-    try {
-      const firstMade = MADE_IN_ORDER.map((belt) => {
-        const added: Made[] = [];
-        const scene = {
-          add: (...objects: Made[]) => {
-            added.push(...objects);
-          },
-        };
-        const addTo = drawing[belt].addTo.bind(drawing[belt]) as unknown as (
-          to: typeof scene,
-        ) => void;
-        addTo(scene);
-        return { belt, lowest: lowestOf(added) };
-      });
-      // Every belt listed made an object as it was built, or it pins nothing.
-      for (const each of firstMade) expect(each.lowest, each.belt).toBeLessThan(Infinity);
-      const sorted = [...firstMade].sort((a, b) => a.lowest - b.lowest);
-      expect(sorted.map((each) => each.belt)).toEqual([...MADE_IN_ORDER]);
-    } finally {
-      drawing.dispose();
     }
   });
 

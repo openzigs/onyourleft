@@ -675,14 +675,16 @@ export function renderNotices(root) {
   const separateDocuments = new Map();
   // #4777: the packages whose notices are written to one, by NAME.
   const ownDocuments = web.separateDocuments ?? {};
-  const ownDocumentsUsed = new Set();
+  /** Each of those names met in the closure, with the first version of it met. */
+  const ownDocumentsUsed = new Map();
 
   for (const dependency of union) {
     const key = `${dependency.name}@${dependency.version}`;
     const files = licenceFiles(dependency.directory);
     const reviewed = supplied[key];
     const own = ownDocuments[dependency.name];
-    if (own !== undefined) ownDocumentsUsed.add(dependency.name);
+    const otherVersion = ownDocumentsUsed.get(dependency.name);
+    if (own !== undefined && otherVersion === undefined) ownDocumentsUsed.set(dependency.name, key);
     // The canonical texts this package's own document appends, where it has one.
     const ownAppendices = new Set();
     const sections = files.map((file) => ({
@@ -762,6 +764,18 @@ export function renderNotices(root) {
     };
     if (own === undefined) {
       entries.push(entry({ ...rendered, sections }));
+      continue;
+    }
+
+    // #4791: the entry is by name and the closure by name AND version, so two
+    // installed versions ask for one document, which names one version.
+    if (otherVersion !== undefined) {
+      problems.push(
+        `NOT005 ${key} and ${otherVersion} are both in the app's distributed closure, and ` +
+          `${WEB_INPUTS} §separateDocuments gives ${dependency.name} one document, ` +
+          `${String(own.document)}, which holds the notices of one version. Find what brings ` +
+          `the second in (\`pnpm why -r ${dependency.name}\`) and bring them to one version.`,
+      );
       continue;
     }
 

@@ -1022,10 +1022,18 @@ export interface GameRenderer {
    * over on the rung `wanted` answered. A renderer that does not ask builds
    * every part, and `GameView` puts the view on its rung afterwards.
    *
-   * ⚠️ **It rejects only with nothing left behind** — #4736: a part that
-   * throws has what was built destroyed first, because `GameView` then builds
-   * a view in one go on the same canvas. Destroyed with the canvas's context
-   * kept ({@link GameView.destroy}), or that view would have none.
+   * ⚠️ **It rejects with no view left behind** — #4736: a part that throws
+   * has what was built destroyed first, because `GameView` then builds a view
+   * in one go on the same canvas. Destroyed with the canvas's context kept
+   * ({@link GameView.destroy}), or that view would have none.
+   *
+   * ⚠️ **One failure does leave something**: the view's own constructor, the
+   * part before every other (#4791). Where it throws there is no view to
+   * destroy, so the three renderer it had made stays on the canvas, holding
+   * what it had put on the context until the canvas goes. The view built next
+   * is given that same context and draws on it, as every ride whose build
+   * failed did until #4736. A browser with no context to give is not that
+   * case: the constructor takes it, and answers with a view that has none.
    *
    * ⚠️ **Optional**, unlike {@link loadRealisticWorld}: a renderer without it
    * is built by `create` in one task, which is slower and never wrong, and a

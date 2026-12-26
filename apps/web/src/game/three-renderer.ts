@@ -23355,8 +23355,10 @@ export class ParkDressingBelt {
  * frame, mid-ride, wherever the ride's first frame stood out of reach of a
  * golf course, a cemetery, a pitch and a playground
  * (`browser/game-harness.ts` §`streetArrivalProbe` counted the one program).
- * An empty belt is one hidden mesh: it is drawn nothing and written nothing
- * until a frame hands it a piece.
+ * An empty belt is one hidden mesh, which is not drawn. Its first empty list
+ * is written once, as a list of none: the count is 0 and its two buffers are
+ * marked as changed, which uploads nothing while the mesh is hidden. Every
+ * empty frame after that writes nothing, until one hands it a piece.
  *
  * Exported for `park-dressing-belt.test.ts`, which holds this condition.
  * That the view calls it on a frame with no piece is
@@ -37959,7 +37961,7 @@ class ThreeGameView implements GameView {
   #parkDressing: ParkDressingBelt | undefined;
   /** #3278: the parked and the moving cars' belt, built on the first realistic frame, with a car or none (#4721). */
   #parkedCars: ParkedCarBelt | undefined;
-  /** #3286: the cows, sheep and bales' belt, built on the first realistic frame that carries one. */
+  /** #3286: the cows, sheep and bales' belt, built on the first realistic frame, with one or none. @see fieldLifeBeltFor */
   #fieldLife: FieldLifeBelt | undefined;
   /** #4642: the tufts, flowers, leaves and stones beside the road. @see groundCoverBeltFor */
   #groundCover: GroundCoverBelt | undefined;
@@ -40391,9 +40393,12 @@ function settledWhen(done: () => boolean): Promise<void> {
  * draws its world. This polls the same status and stops on all three: the
  * view gone (`stopped`), the context lost, and the limit.
  *
- * Settles at once where there is no `KHR_parallel_shader_compile` to poll —
- * the programs then link, blocking, inside the warm-up draw, exactly as they
- * do under `compileAsync` on such a device. A program whose GL object is gone
+ * Settles at once where there is no `KHR_parallel_shader_compile` to poll:
+ * since #4761 every program there has linked before this is called, on the
+ * main thread and a few a task, at the first use {@link compiledInTasks} makes
+ * of each as it is written ({@link FirstUses}). Until then they linked inside
+ * the warm-up draw, as they do after `compileAsync` on such a device. A
+ * program whose GL object is gone
  * counts as linked: there is nothing left to wait for.
  */
 export function programsLinked(
@@ -40479,7 +40484,9 @@ function upload(attribute: BufferAttribute, values: Float32Array | Uint32Array):
  * behind: what was built is destroyed before this rejects, with the canvas's
  * context kept for the view `GameView` builds in its place — unless the ride
  * has gone meanwhile, when nothing will be built there and the context goes
- * with the view.
+ * with the view. ⚠️ Not the view's own constructor, which is the one thing
+ * outside the `try` (#4791): it hands nothing over to destroy where it throws
+ * (`port.ts` §`createInParts`).
  */
 async function viewInParts(
   canvas: HTMLCanvasElement,
@@ -40492,10 +40499,10 @@ async function viewInParts(
   await nextTask();
   if (stopped()) return undefined;
   const view = new ThreeGameView(canvas, settings, 'later');
-  const steps = view.qualitySteps(settings);
   const asked: { other: QualitySettings | undefined } = { other: undefined };
   let left: boolean;
   try {
+    const steps = view.qualitySteps(settings);
     await inTasks(steps, () => {
       if (stopped()) return true;
       const now = wanted();

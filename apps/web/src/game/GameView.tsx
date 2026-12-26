@@ -5230,9 +5230,11 @@ function GameScreen({
         return;
       }
       if (ended.kind === 'simple') {
-        // The stylised world's top, as D-7's fallback lands, unsaid: the rider
-        // chose it. Prepared before it is drawn (#2663), and a round waiting
-        // for the town begins in it (#2392).
+        // The stylised world's top, as D-7's fallback lands. Nothing is said
+        // here: the rider pressed *Start in the simple world*, or, since #4736,
+        // the realistic view could not be built and `inOneGo` has said so.
+        // Prepared before it is drawn (#2663), and a round waiting for the
+        // town begins in it (#2392).
         qualityRef.current = STYLISED_START;
         realisticWatchRef.current = undefined;
         // #4645: the realistic world alone draws the route's own planting.

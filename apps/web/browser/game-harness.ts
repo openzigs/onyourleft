@@ -8269,9 +8269,13 @@ function slabAt(
  * the GPU awaited, for nothing but those frames: the prepared view links no
  * program in them, none of its programs failed to link (#4750), and its
  * first frame keeps under half the control's excess (`ride-start.ts`).
- * ⚠️ What went with the old probe: a view that has DRAWN the stylised world
- * and is then handed the realistic rung is drawn by no browser case now.
- * The stylised programs' links are `rideStartProbe`'s, required.
+ * ⚠️ What went with the old probe is narrower than it may read: `prepare`
+ * asked of a view that has already DRAWN one world and is then handed the
+ * other. No browser case asks that now. A view that draws the stylised world
+ * and then takes the realistic rung, unprepared, is still drawn by one: the
+ * demo's (`src/demo/stage.ts`), whose page `demo-world.browser.spec.ts` sees
+ * reach the realistic world. The stylised programs' links are
+ * `rideStartProbe`'s, required.
  */
 async function streetArrivalProbe(): Promise<StreetArrivalMeasurement> {
   const WIDTH = 320;

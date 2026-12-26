@@ -20,6 +20,10 @@
  * And that a frame's own lamps and benches reach the blobs under its scenery
  * (#4876).
  *
+ * And what the realistic world's drawing owes to being built a part a task
+ * (#4736, here since #4791): the order its belts are made in, and that a part
+ * that throws leaves no view behind.
+ *
  * And that what a broadleaf's winter costs a load is paid by the load, a mesh
  * at a time, and not by a ride's first winter frame (#4886).
  *
@@ -39,10 +43,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { metres } from '@onyourleft/domain';
 
 import { leavesIn } from './bare-trees';
-import { programCountingCanvas } from './blind-webgl-testing';
+import { losableCanvas, programCountingCanvas } from './blind-webgl-testing';
 import { farAirEase } from './far-air';
 import { retainedFrame } from './frame-testing';
-import { REALISTIC_LADDER } from './quality';
+import { QUALITY_LADDER, REALISTIC_LADDER } from './quality';
 import { REALISTIC_DELIVERY_CAR, REALISTIC_RIDER, realisticUrl } from './realistic-assets';
 import { northRoute } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
@@ -58,6 +62,7 @@ import {
   loadRealisticWorld,
   parkDressingMeshOf,
   parkedCarStatsOf,
+  realisticDrawingOfLoadedWorld,
   realisticRidersOfLoadedWorld,
   realisticSilhouetteOf,
   realisticVegetationOfLoadedWorld,
@@ -211,13 +216,11 @@ afterEach(() => {
 });
 
 describe('a view holds the first-piece belts before the ride — #4779', () => {
-  it('has the cars’, the park dressing’s and the traffic lights’ belts in the scene once prepared with none in view, and builds no program on the frame that carries the first of each', async () => {
-    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
-    vi.stubGlobal('requestAnimationFrame', () => 0);
-    vi.stubGlobal('cancelAnimationFrame', () => undefined);
-    const top = REALISTIC_LADDER[0];
-    if (top === undefined) throw new Error('no realistic rung');
-
+  /** A frame that carries nothing of the three belts', and the same with the first piece of each. */
+  function firstOfEach(): {
+    readonly bare: ReturnType<typeof retainedFrame>;
+    readonly arrival: ReturnType<typeof retainedFrame>;
+  } {
     // Open farmland with no corridor: nothing of the three belts' on any frame.
     const route = northRoute(3_000, () => 10);
     const origin = corridorOrigin(route);
@@ -273,7 +276,17 @@ describe('a view holds the first-piece belts before the ride — #4779', () => {
       },
       signalPosts: [{ ...beside(4.5), rotation: 0, along: 1_020 }],
     };
+    return { bare, arrival };
+  }
 
+  it('has the cars’, the park dressing’s and the traffic lights’ belts in the scene once prepared with none in view, and builds no program on the frame that carries the first of each', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+
+    const { bare, arrival } = firstOfEach();
     const { canvas, programs } = programCountingCanvas();
     const view = threeGameRenderer.create(canvas, top);
     try {
@@ -296,6 +309,137 @@ describe('a view holds the first-piece belts before the ride — #4779', () => {
       expect(programs() - before).toBe(0);
     } finally {
       view.destroy();
+    }
+  });
+
+  it('builds none of the three in the simple world, whatever a frame carries, and all of them once it draws the realistic one — #4791', async () => {
+    // Asked for there too, each would be a hidden mesh and a program more to
+    // build before every ride in the simple world, which draws none of them.
+    // The `…BeltFor` suites hold what each answers for either world; this
+    // holds the world the view asks them for.
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const simple = QUALITY_LADDER[0];
+    const top = REALISTIC_LADDER[0];
+    if (simple === undefined || top === undefined) throw new Error('no rung');
+    const { bare, arrival } = firstOfEach();
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, simple);
+    const built = (): readonly boolean[] =>
+      [parkedCarStatsOf(view), parkDressingMeshOf(view), signalPostMeshOf(view)].map(
+        (belt) => belt !== undefined,
+      );
+    try {
+      await view.prepare(bare);
+      view.render(bare);
+      view.render(arrival);
+      expect(drawnWorldOf(view)).toBe('stylised');
+      expect(built()).toEqual([false, false, false]);
+      // The control: the same view and frame, in the world that has them.
+      view.setQuality(top);
+      view.render(arrival);
+      expect(drawnWorldOf(view)).toBe('realistic');
+      expect(built()).toEqual([true, true, true]);
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
+describe('the realistic world is built a part a task — #4736', () => {
+  it('makes the drawing’s belts in the one order they are drawn in — #4736', async () => {
+    // Three numbers every object as it is made, and where nothing else
+    // decides between two it draws the lower number first. These belts'
+    // meshes all stand at the origin, so the order they are made in is an
+    // order they are drawn in, and `create` and `createInParts` run one
+    // body: they agree with each other whatever that order is. This is the
+    // order written down. A belt is asked for its objects as a view asks, by
+    // adding it to a scene, which here only writes them down (one file
+    // imports three: `three-seam.test.ts`); the two belts that add nothing
+    // are not listed. So the places of `shade` and `silhouette` among the
+    // others are NOT held here, and need not be: neither has an object of
+    // its own to be drawn before or after another belt's.
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const drawing = realisticDrawingOfLoadedWorld();
+    if (drawing === undefined) throw new Error('no realistic world is loaded');
+    const MADE_IN_ORDER = [
+      'footways',
+      'vegetation',
+      'structures',
+      'primitives',
+      'riders',
+      'shadows',
+      'grounding',
+      'gantries',
+      'logos',
+      'signs',
+      'pavements',
+      'furniture',
+      'people',
+      'decorations',
+      'villageHouses',
+    ] as const;
+    interface Made {
+      readonly id: number;
+      readonly children: readonly Made[];
+    }
+    const lowestOf = (made: readonly Made[]): number =>
+      made.reduce(
+        (lowest, each) => Math.min(lowest, each.id, lowestOf(each.children)),
+        Number.POSITIVE_INFINITY,
+      );
+    try {
+      const firstMade = MADE_IN_ORDER.map((belt) => {
+        const added: Made[] = [];
+        const scene = {
+          add: (...objects: Made[]) => {
+            added.push(...objects);
+          },
+        };
+        const addTo = drawing[belt].addTo.bind(drawing[belt]) as unknown as (
+          to: typeof scene,
+        ) => void;
+        addTo(scene);
+        return { belt, lowest: lowestOf(added) };
+      });
+      // Every belt listed made an object as it was built, or it pins nothing.
+      for (const each of firstMade) expect(each.lowest, each.belt).toBeLessThan(Infinity);
+      const sorted = [...firstMade].sort((a, b) => a.lowest - b.lowest);
+      expect(sorted.map((each) => each.belt)).toEqual([...MADE_IN_ORDER]);
+    } finally {
+      drawing.dispose();
+    }
+  });
+
+  it('leaves no view behind when a part throws: its context is kept for the next one, and given up once the ride has gone', async () => {
+    // `realistic-textures.test.ts` §"#4736" asks this of the committed world
+    // with belts already built, and is nightly. Here the part that throws is
+    // the first, straight after the view and its context were made.
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    for (const { gone, contextsLost } of [
+      { gone: false, contextsLost: 0 },
+      { gone: true, contextsLost: 1 },
+    ]) {
+      const { canvas, lost, programs } = losableCanvas();
+      const letGo = vi.spyOn(canvas, 'removeEventListener');
+      let asks = 0;
+      await expect(
+        threeGameRenderer.createInParts?.(canvas, top, () => {
+          asks += 1;
+          if (asks === 2) throw new Error('a part could not be built');
+          return asks > 2 && gone;
+        }),
+      ).rejects.toThrow('a part could not be built');
+      // Before the context, before the first part, and whether the ride has gone.
+      expect(asks).toBe(3);
+      // three was disposed of on this canvas, and left it no program in use.
+      expect(letGo).toHaveBeenCalled();
+      expect(lost()).toBe(contextsLost);
+      if (!gone) expect(programs.at(-1)).toBeNull();
     }
   });
 });
