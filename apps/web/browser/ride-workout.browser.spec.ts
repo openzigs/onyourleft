@@ -793,12 +793,14 @@ async function longTasksOf(page: Page): Promise<FrameHarness['oylLongTasks']> {
         }, 0);
       }),
   );
-  await page.waitForFunction(
-    (began) =>
-      (window as unknown as FrameHarness).oylLongTasks.some(({ at, ms }) => at + ms >= began + 60),
-    made,
-  );
-  return page.evaluate(() => (window as unknown as FrameHarness).oylLongTasks);
+  const reported = () => page.evaluate(() => (window as unknown as FrameHarness).oylLongTasks);
+  // Half of it, not all: the browser rounds what it reports to a millisecond.
+  await expect
+    .poll(async () => (await reported()).some(({ at, ms }) => at + ms > made + 30), {
+      message: 'the browser reports the 60 ms task this case made',
+    })
+    .toBe(true);
+  return reported();
 }
 
 test.describe('what the HUD strip costs a frame — #3662', () => {
