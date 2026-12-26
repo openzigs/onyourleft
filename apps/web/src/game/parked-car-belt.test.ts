@@ -33,6 +33,7 @@ import { neighbourhoodFixture } from './footprint-fixtures-testing';
 import { landClassMask } from './land-class';
 import { mappedBuildingsOf } from './mapped-buildings';
 import {
+  NO_PARKED_CARS,
   PARKED_CAR_BOX,
   PARKED_CARS_MAX,
   PARKED_CARS_NEAR_MAX,
@@ -873,6 +874,20 @@ describe('the parked cars’ belt — #3278', () => {
     expect(parkedCarBeltFor(scene, undefined, true)).toBeUndefined();
     expect(parkedCarBeltFor(scene, WORN, false)).toBeUndefined();
     expect(added).toHaveLength(1);
+  });
+
+  it('writes its empty list once, whether a frame has no parked cars’ view or an empty one — #4915', () => {
+    const belt = new ParkedCarBelt(WORN);
+    // No view (no corridor yet, or a rung that draws none), then a view of
+    // none (`NO_PARKED_CARS`, what the scene hands), and back.
+    const rebuilds = [undefined, undefined, NO_PARKED_CARS, NO_PARKED_CARS, undefined].map(
+      (view) => {
+        belt.update(view, undefined);
+        return belt.stats.rebuilds;
+      },
+    );
+    expect(rebuilds).toEqual([1, 1, 1, 1, 1]);
+    belt.dispose();
   });
 });
 

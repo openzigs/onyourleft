@@ -996,6 +996,18 @@ describe('the animals moved — #4388', () => {
     expect(added).toHaveLength(1);
   });
 
+  it('writes its empty list once, whether a frame has no field life’s view or an empty one — #4915', () => {
+    const belt = new FieldLifeBelt(RIGGED);
+    // No view (no corridor yet, or a rung that draws none), then a view of
+    // none (`NO_FIELD_LIFE`, what the scene hands), and back.
+    const rebuilds = [undefined, undefined, NO_FIELD_LIFE, NO_FIELD_LIFE, undefined].map((view) => {
+      belt.update(view, NO_SEASON, 1);
+      return belt.stats.rebuilds;
+    });
+    expect(rebuilds).toEqual([1, 1, 1, 1, 1]);
+    belt.dispose();
+  });
+
   it('moves no two of a herd alike: the same moment, the same coat, different heads', () => {
     const belt = new FieldLifeBelt(RIGGED);
     const herd = Array.from({ length: FIELD_ANIMALS_NEAR_MAX }, (_, at) =>
