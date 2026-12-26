@@ -958,9 +958,11 @@ async function harness(
  * the first frames of two views `?realistic&town` already builds, and five
  * faults that turned the old case red were each seen to turn that case or
  * #547's required one red (#4736's pull request lists them). By the
- * arithmetic that leaves this load near 157 s on the 7763, 1.75 times
- * under this budget. ⚠️ That is 181 less 24, not a reading: the pull
- * request says which runner its nightly drew.
+ * arithmetic that left this load near 157 s on the 7763, 1.75 times
+ * under this budget, and the first nightly run to draw one after it read
+ * **157 s** (51625732189, #4791). The fifteen that had by 2026-12-25 read 154 s
+ * to 178 s, 171 s at most in a green run: 65 % of this budget at the slowest.
+ * It is growing again; `docs/agents/ci.md` has the phase.
  */
 const REALISTIC_LOAD_BUDGET_MS = 275_000;
 

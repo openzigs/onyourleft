@@ -738,6 +738,21 @@ generate
 assert_exit 'a vendored work asking for the package'\''s document fails' 1
 assert_says 'as NOT005' 'NOT005 pose/e.wasm is Engine@3.8.3, whose notices are to be written to pose/third-party.txt'
 
+# Two installed versions of the package ask for its one document (#4791). It
+# fails closed, and says that: not that the document is another work's.
+new_fixture
+poselib 1.5.0
+printf 'Poselib fixture notice text\n' > "${POSELIB}/NOTICE"
+OLDER="$(package poselib 1.4.0)"
+printf 'Poselib older notice text\n' > "${OLDER}/NOTICE"
+closure @onyourleft/web "{$(entry MIT react 19.0.0 "${REACT}"),$(entry Apache-2.0 poselib 1.5.0 "${POSELIB}"),$(entry MIT poselib 1.4.0 "${OLDER}")}"
+inputs "{\"noLicenceFile\":{},${OWN},${COPIED}}"
+generate
+assert_exit 'two installed versions of a package with one document fail' 1
+assert_says 'as NOT005, naming both and the document they share' "NOT005 poselib@1.5.0 and poselib@1.4.0 are both in the app's distributed closure"
+assert_says 'and what to do about it' '`pnpm why -r poselib`'
+assert_silent 'and not as a document of another work' "is another work's"
+
 # An entry for a package the app no longer ships is stale.
 new_fixture
 inputs '{"noLicenceFile":{},"separateDocuments":{"poselib":{"document":"pose/third-party.txt"}},"copiedIntoBuild":[]}'

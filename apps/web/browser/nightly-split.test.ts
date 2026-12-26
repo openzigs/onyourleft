@@ -1760,6 +1760,8 @@ describe('the required check is one job over every shard — #1285', () => {
       'part next || return',
       'if part next',
       'if (part next); then',
+      // #4791: a case's arm, which the reader took and nothing here held.
+      'case x in x) part next && : ;; esac',
     ]) {
       expect(partCalls(`x=1\n${call}\n`), call).toEqual(['next']);
     }

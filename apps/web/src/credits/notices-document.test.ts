@@ -172,11 +172,11 @@ describe('the pose library’s licence texts with the network off (#4777)', () =
   const CHUNK = '../../public/pose/third-party.txt?raw';
   const NAME = 'pose/third-party.txt';
 
-  /** A browser the app's worker controls, whose Cache Storage starts empty. */
+  /** A browser with the app's worker registered, whose Cache Storage starts empty. */
   function browser(): void {
     const scope = new FakeWorkerScope({ scope: 'http://localhost/', network: new Map() });
     vi.stubGlobal('caches', scope.caches);
-    vi.stubGlobal('navigator', { serviceWorker: { controller: {} } });
+    vi.stubGlobal('navigator', { serviceWorker: { getRegistration: () => Promise.resolve({}) } });
   }
 
   /** The loader as a page that has read nothing yet has it, its chunk out of reach. */

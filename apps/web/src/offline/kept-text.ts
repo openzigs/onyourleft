@@ -16,17 +16,25 @@
  * so an update's tidy-up leaves it; it cannot grow, because a text is written
  * over the last one kept under its name.
  *
- * ⚠️ **Only on a page a worker controls.** Without one the app itself does not
- * open offline, so there is nobody to keep the text for; and inside the
- * Android and iOS apps, which register none (ADR 0024 D-4), every file is
- * already on the device.
+ * ⚠️ **Only where this origin has a worker registered.** Without one the app
+ * itself does not open offline, so there is nobody to keep the text for; and
+ * inside the Android and iOS apps, which register none (ADR 0024 D-4), every
+ * file is already on the device.
+ *
+ * ⚠️ **Registered, and not in control of this page**, which it asked until
+ * #4791. On a first visit the worker is registered, is still filling its
+ * cache and controls nothing yet; a page reloaded past the cache is
+ * controlled by none either. A side camera started then kept no copy, and
+ * nothing asks a second time. The app opens offline on the next visit all
+ * the same, so the copy is wanted. A text read before the registration has
+ * been asked for, in a page's first moments, is still not kept.
  */
 export const KEPT_TEXTS_CACHE = 'oyl-kept-texts';
 
 /** Keep `text` under `name`. Never rejects: a device with no room for it has still shown it. */
 export async function keepText(name: string, text: string): Promise<void> {
   try {
-    if (navigator.serviceWorker.controller !== null) {
+    if ((await navigator.serviceWorker.getRegistration()) !== undefined) {
       await (await caches.open(KEPT_TEXTS_CACHE)).put(name, new Response(text));
     }
   } catch {

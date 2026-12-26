@@ -117,6 +117,21 @@ export interface FailedBuildReport {
   /** Views made by `create`, and each `destroy` the page saw, with what it was told. */
   readonly created: number;
   readonly destroyed: readonly string[];
+  /** #4791: how many times the page waited for a frame, 10 ms and a turn of the ride's loop each. */
+  readonly waits: number;
+  /** #4791: the ride's clock at the end, milliseconds: the notice stands for the first 15 s of it. */
+  readonly rideMs: number;
+  /**
+   * #4791: how old the page was, milliseconds, when it was ready, when the
+   * ride was pressed, when its first frame was drawn (`undefined`: none was)
+   * and when this was written: which part of a slow case was slow.
+   */
+  readonly pageMs: {
+    readonly ready: number;
+    readonly pressed: number;
+    readonly drawn: number | undefined;
+    readonly reported: number;
+  };
 }
 
 export interface OpenWorldHarness {
@@ -230,6 +245,8 @@ function coloursOf(canvas: HTMLCanvasElement): number {
 
 /** #4736: the colours the stage showed straight after its last frame, and what the page saw destroyed. */
 let coloursDrawn = 0;
+/** #4791: how old the page was when a view first drew a frame. */
+let firstDrawnAt: number | undefined;
 let createdInOneGo = 0;
 const destroyed: string[] = [];
 
@@ -243,6 +260,7 @@ function kept(made: RenderedView, canvas?: HTMLCanvasElement): RenderedView {
           lastFrame = frame;
           framesDrawn += 1;
           target.render(frame);
+          firstDrawnAt ??= performance.now();
           if (failing !== null && canvas !== undefined) coloursDrawn = coloursOf(canvas);
         };
       }
@@ -262,13 +280,35 @@ function kept(made: RenderedView, canvas?: HTMLCanvasElement): RenderedView {
 
 /**
  * `?build=`: how the build of the held ride's view is made to fail — #4736.
- * `parts`: the build in parts throws between two parts, with the sky
- * prefiltered and the first realistic belts made, and rejects. `dress`: the
- * view is built whole and cannot be dressed. `null`: nothing fails.
+ * `parts`: the build in parts throws before its first realistic part, with
+ * the context made and the belts both worlds share built, and rejects.
+ * `dress`: the view is built whole and cannot be dressed. `null`: nothing
+ * fails.
  */
 const failing = new URLSearchParams(location.search).get('build');
-/** The ask of `stopped` that throws: the context, the sky and the first belts are behind it. */
-const FAILS_AT_ASK = 5;
+/**
+ * The ask of `stopped` that throws: the second, straight after the context.
+ *
+ * ⚠️ **It was the fifth until #4791**, with the sky prefiltered and two
+ * realistic belts made. The prefilter is the dearest thing this page asks of
+ * a software rasteriser (1.1 s to 1.6 s of a 3.4 s to 5.0 s case on a Mac,
+ * spent by the next view waiting for it), and the case it made was the
+ * slower of the two, 27.7 s to 31.3 s of its 60 s on an AMD EPYC 7763. A
+ * view let go with that work behind it, on the context the next one draws
+ * on, is what `dress` holds, with every belt built too; and that a part
+ * which throws further on leaves nothing behind is
+ * `realistic-textures.test.ts` §"#4736"'s.
+ */
+const FAILS_AT_ASK = 2;
+/**
+ * How old the page may be before {@link OpenWorldHarness.startAfterAFailedBuild}
+ * stops waiting and reports what there is — #4791: **45 s**, 1.4 times the
+ * slowest whole case read in the merge queue (31.3 s on an AMD EPYC 7763), and
+ * 15 s inside the limit Playwright stops a case at. It waited for a number of
+ * waits before, each longer than the 10 ms it counted, so a ride that drew
+ * nothing was stopped by that limit and said only that.
+ */
+const REPORTS_BY_MS = 45_000;
 
 const renderer: GameRenderer = {
   ...threeGameRenderer,
@@ -404,6 +444,7 @@ async function main(): Promise<void> {
     </StrictMode>,
   );
 
+  const readyAt = performance.now();
   const rideButton = (): HTMLButtonElement | undefined =>
     [...document.querySelectorAll('button')].find(
       (button) => (button.textContent ?? '') === 'Ride Open world',
@@ -487,20 +528,21 @@ async function main(): Promise<void> {
     },
     shaderErrorsChecked: () => (view === undefined ? undefined : programsOf(view)?.checked),
     startAfterAFailedBuild: async () => {
-      for (let waited = 0; rideButton() === undefined && waited < 20_000; waited += 20) {
-        await sleep(20);
-      }
+      while (rideButton() === undefined && performance.now() < REPORTS_BY_MS) await sleep(20);
       const button = rideButton();
       if (button === undefined) throw new Error('the open-world ride was never offered');
+      const pressedAt = performance.now();
       button.click();
       // The build fails behind the loading screen; the ride is given another
       // view, which is prepared off the screen and then drawn. A millisecond
       // of ride a frame: the notice stands for 15 s of ride, and at a frame's
       // own length a machine slow to prepare the view rode past it before the
       // first frame was drawn (an AMD EPYC 7763, 2026-12-24).
-      for (let waited = 0; framesDrawn < 3 && waited < 30_000; waited += 10) {
+      let waits = 0;
+      while (framesDrawn < 3 && performance.now() < REPORTS_BY_MS) {
         pump(1);
         await sleep(10);
+        waits += 1;
       }
       return {
         frames: framesDrawn,
@@ -509,6 +551,14 @@ async function main(): Promise<void> {
         colours: coloursDrawn,
         created: createdInOneGo,
         destroyed: [...destroyed],
+        waits,
+        rideMs: Math.round(nowMs),
+        pageMs: {
+          ready: Math.round(readyAt),
+          pressed: Math.round(pressedAt),
+          drawn: firstDrawnAt === undefined ? undefined : Math.round(firstDrawnAt),
+          reported: Math.round(performance.now()),
+        },
       };
     },
   };

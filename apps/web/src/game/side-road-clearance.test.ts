@@ -403,6 +403,36 @@ describe('the side roads clearance, remembered — #2439', () => {
       expect(ofOther(onOtherAlone, point, 1.5)).toBe(true);
       expect(ofOther(onOneAlone, point, 1.5)).toBe(false);
     });
+
+    it('writes none of a later list’s answers into those an earlier list holds, nor the other way round — #4791', () => {
+      // Two roads that cross corner to corner of one square, so that neither's
+      // box passes over a thing on the other: every question below is asked
+      // of a road's answers, where the roads of the case above lie apart and
+      // most of its things are passed over by the box alone.
+      const from = roads[0] as SideRoad;
+      const corner = (...segments: number[]): SideRoad => ({
+        ...from,
+        segments: Float32Array.from(segments),
+        halfWidths: Float32Array.of(3),
+      });
+      const rising = corner(0, 0, 40, 40);
+      const falling = corner(0, 40, 40, 0);
+      const onRising = { x: 10, z: 10, rotation: 0 };
+      const onFalling = { x: 30, z: 10, rotation: 0 };
+      const test = vi.fn(realOnSideRoad);
+      const clearance = sideRoadClearance(test);
+      const earlier = clearance.against([rising]);
+      const later = clearance.against([falling]);
+      // The earlier list's question first, then the later's of the same two things.
+      expect([onRising, onFalling].map((at) => earlier(at, point, 1.5))).toEqual([true, false]);
+      expect([onRising, onFalling].map((at) => later(at, point, 1.5))).toEqual([false, true]);
+      // Neither thing was passed over, and each road was asked for itself.
+      expect(test.mock.calls.map(([only]) => only[0])).toEqual([rising, rising, falling, falling]);
+      // And each keeps its own: asked again, none is worked out again or changed.
+      expect([onRising, onFalling].map((at) => earlier(at, point, 1.5))).toEqual([true, false]);
+      expect([onRising, onFalling].map((at) => later(at, point, 1.5))).toEqual([false, true]);
+      expect(test).toHaveBeenCalledTimes(4);
+    });
   });
 
   it('answers each margin apart, at the same place with the same footprint', () => {

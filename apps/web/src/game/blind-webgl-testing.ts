@@ -103,3 +103,46 @@ export function programCountingCanvas(): {
   const canvas = { ...blindCanvas(), getContext: () => counting } as unknown as HTMLCanvasElement;
   return { canvas, programs: () => programs, sources: () => sources };
 }
+
+/**
+ * A {@link blindCanvas} whose context can be lost as a browser's can, and
+ * which writes down what is asked of it — #4736: how often the context was
+ * given up (`WEBGL_lose_context`), and each `useProgram`, which three calls
+ * with no program only when it puts a context back as a new one is
+ * (`WebGLState.reset`).
+ */
+export function losableCanvas(): {
+  readonly canvas: HTMLCanvasElement;
+  readonly lost: () => number;
+  readonly programs: unknown[];
+} {
+  const blind = blindWebGl2() as Record<string, (...args: unknown[]) => unknown>;
+  let lost = 0;
+  const programs: unknown[] = [];
+  const context = new Proxy(blind, {
+    get(target, property) {
+      const asked: unknown = Reflect.get(target, property, target);
+      if (property === 'getExtension') {
+        return (name: string): unknown =>
+          name === 'WEBGL_lose_context'
+            ? {
+                loseContext: (): void => {
+                  lost += 1;
+                },
+              }
+            : null;
+      }
+      if (property === 'useProgram') {
+        return (program: unknown): void => {
+          programs.push(program);
+        };
+      }
+      return asked;
+    },
+  });
+  return {
+    canvas: { ...blindCanvas(), getContext: () => context } as unknown as HTMLCanvasElement,
+    lost: () => lost,
+    programs,
+  };
+}
