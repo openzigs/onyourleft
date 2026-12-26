@@ -2797,11 +2797,11 @@ interface GroundSpan {
   readonly highest: number;
 }
 
-/** How many places along each side of an outline {@link groundUnder} asks at. */
+/** How many places along each side of an outline {@link groundSpans} asks at. */
 const GROUND_ASKED = 5;
 
 /** The ground under the front half of `outline` at `item` and under its back half. */
-function groundUnder(
+function groundSpans(
   item: ScatterItem,
   { x, back, front }: Pick<GroundedFootprint, 'x' | 'back' | 'front'>,
   ground: (x: number, z: number) => number,
@@ -2865,7 +2865,7 @@ export function floorOverAll(
         const cutBehind =
           outline === model ? (model.cutBehind ?? HOUSE_CUT_METRES) : HOUSE_CUT_METRES;
         const wider = { x: x + by, back: back - by, front: front + by };
-        const [ahead, behind] = groundUnder(item, wider, ground);
+        const [ahead, behind] = groundSpans(item, wider, ground);
         highest = Math.max(highest, ahead.highest - HOUSE_CUT_METRES, behind.highest - cutBehind);
         lowest = Math.min(lowest, ahead.lowest, behind.lowest);
       }

@@ -141,7 +141,9 @@ describe('a village’s litter — #1274', () => {
       Math.hypot((moved?.x ?? tyre.x) - tyre.x, (moved?.z ?? tyre.z) - tyre.z),
     ).toBeGreaterThanOrEqual(LITTER_DOOR_CLEARANCE_METRES);
     // #4810: and it stays there as that path's plot empties.
-    const [less] = withoutEmptyPlots([crossed], [{ ...path.plot, floor: Number.NaN }]) as [VillageStreet];
+    const [less] = withoutEmptyPlots([crossed], [{ ...path.plot, floor: Number.NaN }]) as [
+      VillageStreet,
+    ];
     expect(less.doorPaths.length).toBeLessThan(crossed.doorPaths.length);
     expect(litterOf(less)).toEqual(litterOf(crossed));
   });
