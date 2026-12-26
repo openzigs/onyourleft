@@ -329,6 +329,8 @@ import { cornerCredit, HEIGHTS_UNAVAILABLE_NOTICE } from './open-world/heights-t
 import {
   prepareLateScenery,
   rideScenerySteps,
+  sceneryAgain,
+  type PlannedRide,
   type RideScenery,
   type RideSceneryChoice,
 } from './late-scenery';
@@ -3552,6 +3554,13 @@ function GameScreen({
    */
   const rideSceneryRef = useRef<RideScenery | undefined>(undefined);
   /**
+   * #4932: the last ride's scenery as its start planned it, and what from, so
+   * a second ride of the same route is not planned again. One ride's, held
+   * from its start to the next ride's planning, as {@link rideSceneryRef}
+   * always was. `undefined` after a ride that started with no map data.
+   */
+  const plannedRideRef = useRef<PlannedRide | undefined>(undefined);
+  /**
    * #4408: the picker's read that was still running when this ride started,
    * which the ride now owns: its answer is this ride's, and `teardown` stops
    * it. Held to the end of the ride, and `undefined` on a ride with none.
@@ -4350,6 +4359,29 @@ function GameScreen({
         streetNames: !onCircuit && !onLevel,
         composition: realisticWorld ? composition : undefined,
       });
+      /**
+       * #4932: the last ride's scenery, where this ride's would be planned
+       * the same. Where it would not, this screen lets that one go here, before
+       * this ride's is planned: a city's two at once are half a gigabyte.
+       * ⚠️ That frees it only once nothing else holds it, and what a module
+       * keeps by the route's profile (`composed-scenery.ts`, `town-trees.ts`,
+       * `parapet-mouths.ts`) does for as long as the profile lives: a built-in
+       * route's, as long as this screen.
+       */
+      const plannedBefore = (
+        corridor: WorldCorridor | undefined,
+        choice: RideSceneryChoice,
+      ): RideScenery | undefined => {
+        const again =
+          corridor === undefined
+            ? undefined
+            : sceneryAgain(plannedRideRef.current, corridor, route.profile, choice);
+        if (again === undefined) {
+          plannedRideRef.current = undefined;
+          rideSceneryRef.current = undefined;
+        }
+        return again;
+      };
       const loadRenderer = props.renderer;
       if (realisticAsked && loadRenderer !== undefined) {
         const files = worldWait();
@@ -4386,10 +4418,17 @@ function GameScreen({
           // up what arrives later (#4408). One that ends after this wait is
           // over is stopped before its first step, by `inTasks`' own ask.
           const corridor = corridorAtStart();
-          if (corridor === undefined) return;
+          // Left meanwhile, and perhaps riding again: what is kept is not this press's to let go.
+          if (corridor === undefined || !stageOneOrTwo()) return;
+          const choice = sceneryChoiceIn(true);
+          const again = plannedBefore(corridor, choice);
+          if (again !== undefined) {
+            plannedBesideFiles = Promise.resolve(again);
+            return;
+          }
           const planTimed = loadPart('plan');
           plannedBesideFiles = inTasks(
-            rideScenerySteps(corridor, route.profile, sceneryChoiceIn(true)),
+            rideScenerySteps(corridor, route.profile, choice),
             () => !stageOneOrTwo(),
           )
             // A plan that throws is planned again in stage 2, and throws there.
@@ -4496,12 +4535,16 @@ function GameScreen({
             if (begun?.corridor === corridor) {
               plannedOnScreen = begun;
             } else {
-              const planTimed = loadPart('plan');
-              plannedOnScreen = await inTasks(
-                rideScenerySteps(corridor, route.profile, sceneryChoiceIn(true)),
-                left,
-              );
-              planTimed();
+              const choice = sceneryChoiceIn(true);
+              plannedOnScreen = plannedBefore(corridor, choice);
+              if (plannedOnScreen === undefined) {
+                const planTimed = loadPart('plan');
+                plannedOnScreen = await inTasks(
+                  rideScenerySteps(corridor, route.profile, choice),
+                  left,
+                );
+                planTimed();
+              }
             }
             if (left()) return;
           } else if (composition !== undefined) {
@@ -4962,12 +5005,17 @@ function GameScreen({
       const sceneryChoice = sceneryChoiceIn(realistic);
       // #4709: a held ride planned it on its loading screen, a slice a task;
       // every other ride plans it here, in one go.
-      rideSceneryRef.current =
-        given === undefined
-          ? undefined
-          : plannedOnScreen?.corridor === given
-            ? plannedOnScreen
-            : finished(rideScenerySteps(given, route.profile, sceneryChoice));
+      const scenery =
+        plannedOnScreen !== undefined && plannedOnScreen.corridor === given
+          ? plannedOnScreen
+          : (plannedBefore(given, sceneryChoice) ??
+            (given && finished(rideScenerySteps(given, route.profile, sceneryChoice))));
+      rideSceneryRef.current = scenery;
+      plannedRideRef.current = scenery && {
+        scenery,
+        profile: route.profile,
+        choice: sceneryChoice,
+      };
       // #4641: asked for as the ride begins, and waited for by nothing: until
       // it comes, or if it never does, the ride draws the device's own light.
       // Only with the route's map planned from the start: the light was worked

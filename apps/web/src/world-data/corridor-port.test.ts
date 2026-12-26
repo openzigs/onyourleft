@@ -203,6 +203,49 @@ describe('read once, then from the store', () => {
     expect(second.kind === 'ready' && second.corridor.covered(0, 0)).toBe(true);
   });
 
+  it('answers a route chosen again with the very corridor it answered with before, and reads no tile — #4932', async () => {
+    const route = await savedRoute();
+    const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
+    const port = portOver(freshStore(), source, on());
+    const first = await load(port, route);
+    const calls = source.calls.length;
+    const second = await load(port, route);
+    if (first.kind !== 'ready' || second.kind !== 'ready') throw new Error('no corridor');
+    // The one object: a second ride's scenery is told by it to be planned already.
+    expect(second.corridor).toBe(first.corridor);
+    expect(source.calls.length).toBe(calls);
+  });
+
+  it('answers with a corridor of its own for another route, and for a row read again since', async () => {
+    const route = await savedRoute();
+    const other = await savedRoute(circuitRoute(300));
+    const store = freshStore();
+    const tiles = [...corridorTiles(route.profile), ...corridorTiles(other.profile)];
+    const source = countingSource(await buildArchive({ tiles }));
+    const port = portOver(store, source, on());
+    const first = await load(port, route);
+    const another = await load(port, other);
+    if (first.kind !== 'ready' || another.kind !== 'ready') throw new Error('no corridor');
+    expect(another.corridor.routeId).toBe(other.id);
+    expect(another.corridor).not.toBe(first.corridor);
+    const row = await store.getWorldCorridor(ATHLETE_A, other.id);
+    if (row === undefined) throw new Error('nothing was kept');
+    // The same route's row, written since by another tab, with no building in it.
+    await store.putWorldCorridor({
+      ...row,
+      readAt: '2026-10-22T12:00:00.000Z',
+      features: await packCorridorFeatures({
+        ...another.corridor,
+        places: another.corridor.places ?? [],
+        buildings: [],
+      }),
+    });
+    const since = await load(port, other);
+    if (since.kind !== 'ready') throw new Error('no corridor');
+    expect(another.corridor.buildings.length).toBeGreaterThan(0);
+    expect(since.corridor.buildings).toStrictEqual([]);
+  });
+
   it('keeps one row for the owner and route, declared ODbL, with every tile’s state', async () => {
     const route = await savedRoute();
     const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));

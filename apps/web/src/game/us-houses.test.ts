@@ -82,7 +82,12 @@ import {
 import { FOUNDATION_METRES } from './buildings';
 import { archetypeFeaturesOf } from './house-archetypes';
 import { landClassMask } from './land-class';
-import { nearestOnRoadSegments, roadSegmentsNear, type BesideTheRoad } from './road-grid';
+import {
+  nearestOnRoadSegments,
+  roadSegmentsNear,
+  roadSquareNear,
+  type BesideTheRoad,
+} from './road-grid';
 import { rectanglesOf } from './rectilinear-roofs';
 import { northRoute } from './route-fixtures-testing';
 import { corridorOrigin, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
@@ -823,15 +828,13 @@ describe('a garage’s driveway keeps off its own house — #1588', () => {
     bay: number,
     out = 26,
   ): ReturnType<typeof garageOf> => {
-    const segments: number[] = [];
     const wall = frame(out);
-    const road = roadSegmentsNear(profile, origin, wall.mx, wall.mz, 100, segments);
+    const road = roadSquareNear(profile, origin, wall.mx, wall.mz, 100);
     const ring = ringBeside(profile, origin, pairs);
     return garageOf(
       { length: 10.5, bays: 3, bay },
       wall,
       road,
-      segments,
       { ring, others: { grid: new RingGrid([ring]), own: 0 } },
       () => 10,
     );

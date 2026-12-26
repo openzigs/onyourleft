@@ -15,11 +15,13 @@ import type { RouteProfile } from '@onyourleft/domain';
 import {
   distanceToDrawnRoad,
   drawnRoadPoints,
+  nearestInRoadSquare,
   nearestOnRoadSegments,
   nearestOnWholeRoad,
   otherRoadWithin,
   roadNeighbourhood,
   roadSegmentsNear,
+  roadSquareNear,
   squaredToSegment,
   type BesideTheRoad,
 } from './road-grid';
@@ -104,6 +106,10 @@ describe('where beside the drawn road a point is — #1540', () => {
     const beside: BesideTheRoad = { along: 7, lateral: 7, distance: 7 };
     expect(nearestOnRoadSegments(road, segments, 5_000, 5_000, beside)).toBe(false);
     expect(beside).toStrictEqual({ along: 7, lateral: 7, distance: 7 });
+    // A square with no road in it, asked from beside the road itself — #4932.
+    const square = roadSquareNear(profile, corridorOrigin(profile), 5_000, 5_000, 50);
+    expect(nearestInRoadSquare(square, 0, 500, beside)).toBe(false);
+    expect(beside).toStrictEqual({ along: 7, lateral: 7, distance: 7 });
   });
 });
 
@@ -153,6 +159,9 @@ function sweepSamples(profile: RouteProfile): { x: number; z: number; reach: num
   return out;
 }
 
+const sameAt = (a: BesideTheRoad, b: BesideTheRoad, key: string): boolean =>
+  Object.is(a[key as keyof BesideTheRoad], b[key as keyof BesideTheRoad]);
+
 describe('the whole road from its tree of boxes — #1696', () => {
   // The mirrored hairpin and the circuits are where the cells' scan order decides a tie: a loop's
   // closing segment and its first share a point, and a hairpin's legs are 200 m apart.
@@ -180,6 +189,53 @@ describe('the whole road from its tree of boxes — #1696', () => {
     }
     expect(differ).toBe(0);
   });
+
+  it.each([
+    ['a hairpin of radius 100 m, to the left', hairpinRoute(100, 'left')],
+    ['a hairpin of radius 6 m', hairpinRoute(6)],
+    ['a circuit of radius 100 m', circuitRoute(100)],
+    ['an S-bend of radius 50 m', sBendRoute(50)],
+    ['a 90° planner corner', plannerCornerRoute(90)],
+  ])(
+    'answers from a square of %s as its cells’ list does, with and without a stretch of it — #4932',
+    (_, profile) => {
+      const origin = corridorOrigin(profile);
+      const segments: number[] = [];
+      let differ = 0;
+      let left = 0;
+      sweepSamples(profile).forEach(({ x, z, reach }, index) => {
+        if (index % 3 !== 0) return;
+        const near = roadSegmentsNear(profile, origin, x, z, reach, segments);
+        const square = roadSquareNear(profile, origin, x, z, reach);
+        // Asked from the square's own middle, from a corner of the building it is about,
+        // and from outside it: the square is what is searched, wherever it is asked from.
+        for (const [askedX, askedZ] of [
+          [x, z],
+          [x + 11.3, z - 7.9],
+          [x - reach * 2, z + 31],
+        ] as const) {
+          const cells: BesideTheRoad = { along: -1, lateral: -1, distance: -1 };
+          const tree: BesideTheRoad = { along: -1, lateral: -1, distance: -1 };
+          const listed = nearestOnRoadSegments(near, segments, askedX, askedZ, cells);
+          if (nearestInRoadSquare(square, askedX, askedZ, tree) !== listed) differ += 1;
+          else if (!Object.keys(cells).every((key) => sameAt(cells, tree, key))) differ += 1;
+          // And the other pass of the road, with the nearest one's stretch left out.
+          const but = { along: cells.along, by: 40 };
+          const others = segments.filter(
+            (segment) =>
+              Math.abs(Math.min(near.total, (segment + 0.5) * near.step) - but.along) > but.by,
+          );
+          const another = nearestOnRoadSegments(near, others, askedX, askedZ, cells);
+          if (nearestInRoadSquare(square, askedX, askedZ, tree, but) !== another) differ += 1;
+          else if (!Object.keys(cells).every((key) => sameAt(cells, tree, key))) differ += 1;
+          if (another) left += 1;
+        }
+      });
+      expect(differ).toBe(0);
+      // The control: some squares hold road past the stretch.
+      expect(left).toBeGreaterThan(100);
+    },
+  );
 
   it('finds nothing nearer than its reach, and leaves its answer alone', () => {
     const profile = northRoute(1_000, () => 0);

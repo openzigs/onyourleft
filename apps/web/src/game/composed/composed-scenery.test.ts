@@ -52,6 +52,7 @@ import {
   coversAny,
   coveredBy,
   looksFor,
+  nearerThan,
   unmappedGround,
   type ComposedGround,
   type ComposedPiece,
@@ -166,6 +167,21 @@ describe('where a row’s plants stand — #4645', () => {
     for (const plant of tight) {
       expect(beside(plant).distance).toBeGreaterThanOrEqual(HALF_ROAD + COMPOSED_ROAD_METRES);
     }
+  });
+
+  it('takes two things to be nearer than a length by the straight line between them — #4932', () => {
+    const at = (x: number, z: number) => ({ x, z });
+    for (const [x, z] of [
+      [3, 4],
+      [-4, 3],
+      [5, 0],
+      [0, -5],
+    ] as const) {
+      expect(nearerThan(5.01, at(1, 1), at(1 + x, 1 + z))).toBe(true);
+      expect(nearerThan(5, at(1, 1), at(1 + x, 1 + z))).toBe(false);
+    }
+    // Within it either way alone, and past it across.
+    expect(nearerThan(5, at(0, 0), at(4, 4))).toBe(false);
   });
 
   it('stands no two plants in each other, nor one in a lamp post', () => {
