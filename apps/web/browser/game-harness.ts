@@ -11754,8 +11754,8 @@ export interface FadeStation {
   readonly most: number;
   /**
    * How many of the strip's pixels differ at all; in a control that asks for
-   * more ({@link GROUND_FOLLOWS_BYTES}, {@link SURFACE_GONE_BYTES}), how many
-   * differ by more than that many bytes.
+   * more, how many differ by what it asks for ({@link GROUND_FOLLOWS_BYTES},
+   * {@link ROAD_GONE_BYTES}, {@link SURFACE_GONE_BYTES}).
    */
   readonly changed: number;
   /**
@@ -11780,9 +11780,10 @@ export interface DistanceFadeMeasurement {
   readonly tarmac: FadeMeasurement;
   /**
    * THE CONTROL for {@link tarmac} — #4783: the same strips on black ground
-   * with the road and without it, a pixel counted when it moves by more than
-   * {@link SURFACE_GONE_BYTES}. Only a pixel the road is drawn in does: not
-   * the sky past its end, and not the ground beside it.
+   * with the road and the worn verge and without either, a pixel counted when
+   * it moves by more than {@link ROAD_GONE_BYTES}. Past the fade's end only a
+   * pixel the road is drawn in does: not the sky past its end, and not the
+   * verge beside it, which moves by less (#4915).
    */
   readonly tarmacDrawn: readonly FadeStation[];
   /** The grass past the worn verge, with the variation and without: the grass's tone. */
@@ -11801,9 +11802,11 @@ export interface DistanceFadeMeasurement {
    */
   readonly verge: FadeMeasurement;
   /**
-   * THE CONTROL for {@link verge} — #4783: the same strips on that black
-   * ground with the worn verge and without it, counted as {@link tarmacDrawn}
-   * is. Only a pixel of worn verge moves.
+   * THE CONTROL for {@link verge} — #4783: the same strips in the two frames
+   * of {@link tarmacDrawn}, a pixel counted when it moves by more than
+   * {@link SURFACE_GONE_BYTES} and by no more than {@link ROAD_GONE_BYTES}.
+   * Past the fade's end only a pixel of worn verge does: a pixel of road
+   * moves too, the road being gone as well, but by more (#4915).
    */
   readonly vergeDrawn: readonly FadeStation[];
   /** The ground under full snow, with its own photograph and with another in its place: the snow's grain. */
@@ -11844,7 +11847,7 @@ const FADE_SHIFT_METRES = 0.6;
  * each way: **2**, so 1 280 × 720. On the page's 640 × 360 a row of pixels
  * 165 m out is 50 m of road, and the tarmac past its fade's end was four
  * pixels (#4737's review). Here it is 30, of which a fade that never begins
- * moves 10 (38 were counted until #4766, 8 of them past the end of the
+ * moved 10 (3 on 2026-12-26; 38 were counted until #4766, 8 of them past the end of the
  * road). ⚠️ Not 3: that read 100 and moved 34, counted the same way before
  * #4766, and the probe then took
  * 22.8 s of the page's load on CI's runner, where at the page's own frame
@@ -11862,12 +11865,21 @@ const GROUND_FOLLOWS_BYTES = 40;
 
 /**
  * #4783: how many bytes a pixel must move by, when the road and the worn
- * verge are taken off black ground, to be counted as one of theirs: more than
+ * verge are taken off black ground, to be counted as the verge's: more than
  * **3**. Measured in the pinned Chromium on 2026-12-26, past each fade's end:
  * 39 and 40 on the road, 6 to 13 on the verge, whose wear thins towards the
  * grass, and 0 on the sky, which stands over the same black in both frames.
  */
 const SURFACE_GONE_BYTES = 3;
+
+/**
+ * #4915: and what tells the road from the verge there: a pixel that moves by
+ * more than **25** bytes is the road's, and one that moves by no more is not.
+ * About midway between the two ranges above. Until then both controls asked
+ * for more than {@link SURFACE_GONE_BYTES} alone, and the verge's stayed green
+ * with every far strip of it laid on the road, which has no break-up to read.
+ */
+const ROAD_GONE_BYTES = 25;
 
 /**
  * #4783: how far up the road from the rider the snow's strips are asked for:
@@ -11972,7 +11984,8 @@ const stationsAhead = (from: number, step: number, count: number): number[] =>
  * no road and with the variation out, whose wear the verge is. The road's
  * strips and the verge's are read on it and on `earth`, where both are drawn
  * on that same black, so a pixel moves exactly where the road or the worn
- * verge is what is drawn in it, and the spec holds that every one does.
+ * verge is what is drawn in it, by how much says which of the two
+ * ({@link ROAD_GONE_BYTES}, #4915), and the spec holds that every one does.
  *
  * ⚠️ **These terms are faint, and that is measured**: in the product's own
  * air and on its own green the tones move a byte or two beside the camera.
@@ -12098,13 +12111,15 @@ function distanceFadeProbe(
     view.render(scene);
     return readRegion(gl, 0, 0, canvas.width, canvas.height);
   };
-  // A pixel counts as changed when a channel of it moves by more than
-  // `moreThan` bytes: at all, unless a control says otherwise.
+  // A pixel counts as changed when the channel of it that moves most does so
+  // by more than `moreThan` bytes, and by no more than `atMost`: at all,
+  // unless a control says otherwise.
   const compared = (
     places: ReturnType<typeof stations>,
     one: Uint8Array,
     other: Uint8Array,
     moreThan = 0,
+    atMost = Number.POSITIVE_INFINITY,
   ): FadeStation[] =>
     places.map(({ metres, y, columns, inFrame }) => {
       let most = 0;
@@ -12120,7 +12135,7 @@ function distanceFadeProbe(
             );
           }
           most = Math.max(most, apart);
-          if (apart > moreThan) changed += 1;
+          if (apart > moreThan && apart <= atMost) changed += 1;
         }
       }
       return { metres, most, changed, pixels: columns.length, inFrame };
@@ -12264,11 +12279,11 @@ function distanceFadeProbe(
   // width of the buffer they were read from.
   const measured: DistanceFadeMeasurement = {
     tarmac: { metres: TARMAC_TONE_FADE_METRES, stations: compared(lane, varied, plain) },
-    tarmacDrawn: compared(lane, earth, nothing, SURFACE_GONE_BYTES),
+    tarmacDrawn: compared(lane, earth, nothing, ROAD_GONE_BYTES),
     grass: { metres: GRASS_TONE_FADE_METRES, stations: compared(field, varied, plain) },
     grassGround: compared(field, varied, earth, GROUND_FOLLOWS_BYTES),
     verge: { metres: VERGE_BREAKUP_FADE_METRES, stations: compared(worn, earth, earthFurther) },
-    vergeDrawn: compared(worn, earth, nothing, SURFACE_GONE_BYTES),
+    vergeDrawn: compared(worn, earth, nothing, SURFACE_GONE_BYTES, ROAD_GONE_BYTES),
     snow: { metres: SNOW_GRAIN_FADE_METRES, stations: compared(snowy, ownSnowed, otherSnowed) },
     snowless: compared(snowy, varied, otherGrass),
     roadEnds,
@@ -12916,7 +12931,11 @@ function shadeForgotten(view: GameView): void {
   realisticSurfacesOf(view, SURFACES_DRAWN);
 }
 
-/** Draws `frame` until the window of shade is baked for it — #4758: one frame where this page bakes it whole. */
+/**
+ * Draws `frame` until the window of shade is baked for it — #4758: one frame
+ * where this page bakes it whole, and one a piece in the firs' probe, which is
+ * what holds this wait (#4915).
+ */
 function shadeBakedFor(
   view: GameView,
   frame: SceneFrame,
@@ -12935,8 +12954,8 @@ function shadeBakedFor(
  *
  * Two things in a picture come from the frames before it, and either makes
  * two reads of one frame differ: the window of shade, and the trees' levels.
- * ⚠️ **On this page it was the trees.** Every bake here is whole on its frame
- * (`shadeBakedWhole`), but a tree drawn after a frame that held OTHER trees
+ * ⚠️ **On this page it was the trees.** Every bake here was whole on its frame
+ * (`shadeBakedWhole`; since #4915 not the firs' probe's), but a tree drawn after a frame that held OTHER trees
  * starts as its impostor and walks in over ten frames; after a frame with none
  * it starts where it belongs (`tree-levels.ts` §`TreeHandOver`). So a probe
  * that ended on a wooded frame moved the firs' check by 185 levels, and one
@@ -15982,8 +16001,9 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   phaseEnds('realistic: surface look — #4639');
 
   // #4723: each distance fade of the road and the ground, at known distances.
-  // Before the shade's probe, as #4723 left it: the probes after no longer go
-  // by which was called last (#4758, `settledOn`).
+  // Before the shade's probe, as #4723 left it. Three probes after it were
+  // found to go by which was called last, and those three settle first now:
+  // the firs', the smoothing's and the blobs' (#4758, `settledOn`).
   const distanceFades = distanceFadeProbe(
     view,
     gl,
@@ -16004,7 +16024,12 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   // leave is left first.
   const size = { width: WIDTH, height: HEIGHT };
   leftUnsettled(view, riding(level, 400), size);
+  // #4915: and with the product's bake, a piece a frame. Baked whole on its
+  // frame the window is there by the first read whether `settledOn` waits for
+  // it or not; so, without that wait the check below is 42 levels out.
+  shadeBakedWhole(false);
   const firPrepass = firPrepassProbe(view, gl, canvas, wooded, size);
+  shadeBakedWhole(true);
   phaseEnds('realistic: fir depth pre-pass — #1523');
 
   // #1534: no tree, shrub or rock drawn on a village's ground.

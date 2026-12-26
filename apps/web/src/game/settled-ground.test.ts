@@ -16,8 +16,11 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
 import { metres, type RouteProfile } from '@onyourleft/domain';
+import type { LandUseFeature } from '@onyourleft/map-features';
 
 import { parseComposition, type Composition } from './composed/composition-file';
+import { fixtureComposition } from './composed/fixture-testing';
+import { landBeside } from './footprint-fixtures-testing';
 import {
   groundBuiltAside,
   groundHeightReader,
@@ -25,6 +28,7 @@ import {
   terrainMeshIsCurrent,
 } from './landform';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
+import { lateScenerySteps, rideScenerySteps, type RideScenery } from './late-scenery';
 import { drawnPastTheFinish } from './past-the-finish';
 import { parsePresetFile } from './presets/preset-file';
 import { presetCards } from './presets/presets';
@@ -33,9 +37,11 @@ import { climbLoop, switchbacks } from './road-signs-fixtures-testing';
 import { SCATTER_KINDS, scatterSeed, type SceneryKind } from './scatter';
 import { anchorScenery } from './scenery-anchor';
 import { sceneFrame } from './scene';
-import { settledHeightAt } from './settled-ground';
+import { settledHeightAt, settlePastTheFinish } from './settled-ground';
 import { atStartLine } from './simulation';
+import { finished } from './steps';
 import { corridorOrigin, drawnRoadPosition, roadCorridor } from './terrain';
+import type { WorldCorridor } from './world-data/corridor';
 
 vi.mock('./landform', async (original) => {
   const own = await original<typeof import('./landform')>();
@@ -52,7 +58,12 @@ const LOOP = presetCards(parsePresetFile(read('presets/data/central-park.json'),
   ?.route.profile as RouteProfile;
 const PLANTED = parseComposition(read('composed/data/central-park.json'), 'central-park');
 
-function frameAt(profile: RouteProfile, along: number, composition?: Composition): Frame {
+function frameAt(
+  profile: RouteProfile,
+  along: number,
+  composition?: Composition,
+  scenery?: RideScenery,
+): Frame {
   const start = atStartLine(profile);
   return sceneFrame({
     profile,
@@ -61,6 +72,14 @@ function frameAt(profile: RouteProfile, along: number, composition?: Composition
     scatterItems: 960,
     structureItems: 0,
     ...(composition === undefined ? {} : { composition }),
+    ...(scenery === undefined
+      ? {}
+      : {
+          worldCorridor: scenery.corridor,
+          landClass: scenery.land,
+          mappedBuildings: scenery.buildings,
+          mappedTown: scenery.town,
+        }),
   });
 }
 
@@ -355,5 +374,229 @@ describe('what the height is asked of — #4907', () => {
     const profile = northRoute(1_000, LEVEL);
     const { x, z } = drawnRoadPosition(profile, corridorOrigin(profile), 500);
     expect(heightOf(profile, 480, x + 5_000, z)).toBeUndefined();
+  });
+});
+
+describe('how much ground one frame builds — #4919', () => {
+  const built = vi.mocked(groundBuiltAside).mock.calls;
+  /** The most one frame may, but a ride's first: a stretch and its two neighbours. */
+  const MOST = 3;
+
+  /** How many grounds the frame at each of `riders` built, in order; and the last frame. */
+  function builds(riders: readonly number[], frame: (rider: number) => Frame) {
+    // Another road first, so that the ride begins with nothing kept.
+    frameAt(northRoute(500, LEVEL), 0);
+    let last: Frame | undefined;
+    const counts = riders.map((rider) => {
+      built.length = 0;
+      last = frame(rider);
+      return built.length;
+    });
+    return { counts, last: last as Frame };
+  }
+
+  const heightsOf = ({ scatter }: Frame) =>
+    new Map(
+      scatter
+        .filter(({ kind }) => PLANTS.includes(kind))
+        .map(({ kind, x, y, z }) => [`${kind} ${x.toFixed(3)},${z.toFixed(3)}`, y]),
+    );
+
+  /** A town, a park and a water all along `profile`, on a map that reaches past every side of it. */
+  function mapRound(profile: RouteProfile): WorldCorridor {
+    const origin = corridorOrigin(profile);
+    const landUse = every(20, profile.totalDistance - 200, 200).flatMap(
+      (from): LandUseFeature[] => [
+        landBeside(profile, origin, 'landuse', 'residential', from, from + 190, 10, 90),
+        landBeside(profile, origin, 'landuse', 'park', from, from + 190, -10, -120),
+        landBeside(profile, origin, 'water', 'water', from, from + 190, 200, 420),
+      ],
+    );
+    return {
+      routeId: 'late',
+      origin,
+      covered: () => true,
+      coveredBoxes: [{ minX: -8_000, maxX: 8_000, minZ: -8_000, maxZ: 8_000 }],
+      landUse,
+      buildings: [],
+      streets: [],
+      paths: [],
+    };
+  }
+
+  const HILLS = northRoute(6_000, (along) => 10 + 8 * Math.sin(along / 300));
+
+  it.each([
+    ['the Central Park loop', LOOP, PLANTED, 300],
+    ['a winding road', windingRoute(4_000), undefined, 300],
+    ['a road over hills', HILLS, undefined, 300],
+    // As far on as `prepareLateScenery` hands a map over: all the road kept out.
+    ['the Central Park loop', LOOP, PLANTED, 1_000],
+    ['a winding road', windingRoute(4_000), undefined, 1_000],
+    ['a road over hills', HILLS, undefined, 850],
+    ['a road over hills', HILLS, undefined, 1_000],
+  ] as const)(
+    'is no view of it as the map comes late to %s, and no plant moves',
+    (_, profile, composition, ridden) => {
+      const taken = 300 + ridden;
+      const choice = {
+        facadeKit: false,
+        streetNames: false,
+        ...(composition === undefined ? {} : { composition }),
+      };
+      const map = mapRound(profile);
+      const riders = [...every(taken - 40, taken + 300, 1)];
+      const rideWith = (scenery: RideScenery) => {
+        const frames: Frame[] = [];
+        const { counts } = builds(riders, (rider) => {
+          const frame = frameAt(profile, rider, composition, rider < taken ? undefined : scenery);
+          if (rider >= taken - 1 && rider <= taken) frames.push(frame);
+          return frame;
+        });
+        return { counts, frames };
+      };
+      const late = finished(lateScenerySteps(map, profile, choice, 300, 1_000));
+      if (late === undefined) throw new Error('nothing taken up');
+      const { counts, frames } = rideWith(late);
+      expect(counts[0]).toBeGreaterThan(10);
+      expect(counts[taken - (riders[0] as number)]).toBeLessThanOrEqual(MOST);
+      // Riding on out of the box, one frame asks the first stretch of the new
+      // land, three grounds, and may ask the next one of the old land too.
+      expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(MOST + 1);
+
+      const [before, after] = frames.map(heightsOf);
+      const both = [...(before ?? [])].filter(([key]) => after?.has(key));
+      expect(both.length).toBeGreaterThan(0.9 * (before?.size ?? 0));
+      expect(both.length).toBeGreaterThan(40);
+      for (const [key, y] of both) expect(after?.get(key)).toBe(y);
+      // And what was kept is what the new land would have been asked for.
+      frameAt(northRoute(500, LEVEL), 0);
+      expect(heightsOf(frameAt(profile, taken, composition, late))).toEqual(after);
+
+      // The control: the same map with nothing kept out of it is another ground.
+      const whole = rideWith(finished(rideScenerySteps(map, profile, choice)));
+      expect(whole.counts[taken - (riders[0] as number)]).toBeGreaterThan(10);
+    },
+  );
+
+  it.each([
+    ['a road over hills', northRoute(1_500, (along) => 10 + 8 * Math.sin(along / 300)), undefined],
+    ['a winding road', windingRoute(1_000), undefined],
+    ['a road that comes home beside its start', outAndBackRoute({ offset: 3 }), undefined],
+    [
+      'a road with a planting of its own, and no map',
+      northRoute(3_000, LEVEL),
+      fixtureComposition(),
+    ],
+  ] as const)('is no view of it past the finish of %s', (_, profile, composition) => {
+    const finish = profile.totalDistance;
+    const riders = every(finish - 130.5, finish + 60, 1);
+    const { counts, last } = builds(riders, (rider) => frameAt(profile, rider, composition));
+    expect(counts[0]).toBeGreaterThan(5);
+    expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(MOST);
+    // The road past the finish was drawn, and has plants beside it.
+    const on = drawnPastTheFinish(profile, finish + 1);
+    const { x, z } = drawnRoadPosition(on, corridorOrigin(profile), finish + 200);
+    const beside = last.scatter.filter((item) => Math.hypot(item.x - x, item.z - z) < 100);
+    expect(beside.length).toBeGreaterThan(5);
+  });
+
+  it.each([
+    ['as the ground past it is being built', 1_995, 2_905],
+    ['in the last metres before it', 1_995, 2_995],
+    ['and reaches the ground just past it', 1_550, 2_550],
+  ])('is no view of it past a finish, where the map came late %s', (_, from, taken) => {
+    const profile = northRoute(3_000, (along) => 10 + 8 * Math.sin(along / 300));
+    const choice = { facadeKit: false, streetNames: false };
+    const late = finished(lateScenerySteps(mapRound(profile), profile, choice, from, 1_000));
+    if (late === undefined) throw new Error('nothing taken up');
+    const { counts } = builds(every(taken - 40, 3_060, 1), (rider) =>
+      frameAt(profile, rider, undefined, rider < taken ? undefined : late),
+    );
+    expect(counts[0]).toBeGreaterThan(5);
+    expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(MOST);
+  });
+
+  it('is none past the finish of a loop, or of a road still a way from it', () => {
+    const kept = (profile: RouteProfile, rider: number): number => {
+      const [origin, seed] = [corridorOrigin(profile), scatterSeed(profile)];
+      settlePastTheFinish(northRoute(500, LEVEL), origin, seed, NO_LAND_CLASS, 0);
+      built.length = 0;
+      settlePastTheFinish(profile, origin, seed, NO_LAND_CLASS, rider);
+      return built.length;
+    };
+    expect(kept(HILLS, 5_000)).toBe(0);
+    expect(kept(HILLS, 5_950)).toBe(1);
+    expect(kept(LOOP, LOOP.totalDistance - 10)).toBe(0);
+    const open = northRoute(1_000, LEVEL);
+    anchorScenery(open, { seed: 1, origin: 0 });
+    expect(kept(open, 990)).toBe(0);
+  });
+
+  it('is asked again of the new map wherever that map reaches it', () => {
+    const profile = northRoute(3_000, (along) => 10 + 8 * Math.sin(along / 300));
+    const origin = corridorOrigin(profile);
+    const seed = scatterSeed(profile);
+    /** A town everywhere but in `keptOut`. */
+    const townRound = (keptOut: NonNullable<LandClassMask['keptOut']>): LandClassMask => ({
+      ...NO_LAND_CLASS,
+      bytes: 1,
+      levellingBytes: 1,
+      keptOut,
+      builtUpDistances: (points, count, out) => {
+        for (let at = 0; at < count; at += 1) {
+          const [x, z] = [points[at * 2] as number, points[at * 2 + 1] as number];
+          const { minX, maxX, minZ, maxZ } = keptOut;
+          const near = Math.max(0, Math.min(x - minX, maxX - x, z - minZ, maxZ - z));
+          out[at] = near < 250 ? near : Number.POSITIVE_INFINITY;
+        }
+      },
+    });
+    const places = every(20, 1_000, 20).flatMap((along) => {
+      const { x, z } = drawnRoadPosition(profile, origin, along);
+      return [-390, -290, -120, 60, 200, 290, 390].map((dx) => ({ along, x: x + dx, z }));
+    });
+    const heights = (on: LandClassMask) =>
+      places.map(({ along, x, z }) => settledHeightAt(profile, origin, seed, on, along, x, z));
+    const afresh = (on: LandClassMask) => {
+      frameAt(northRoute(500, LEVEL), 0);
+      return heights(on);
+    };
+    const clear = { minX: -2_000, maxX: 2_000, minZ: -2_000, maxZ: 5_000 };
+    const none = afresh(NO_LAND_CLASS);
+    // The town beside the road, near enough to lie under its ground, and then
+    // only to level it; on the road, and levelling the far side of a triangle
+    // whose near side is 290 m off it; behind its start; and across it.
+    for (const side of [
+      { minX: 100 },
+      { maxX: -100 },
+      { minX: -300 },
+      { minX: -500 },
+      { maxX: 300 },
+      { maxX: 500 },
+      { minZ: 0 },
+      { maxZ: 800 },
+    ]) {
+      const land = townRound({ ...clear, ...side });
+      const mapped = afresh(land);
+      expect(mapped).not.toEqual(none);
+      expect(afresh(NO_LAND_CLASS)).toEqual(none);
+      expect(heights(land)).toEqual(mapped);
+    }
+    // What it reaches nowhere is kept, and no less of it: the control on the ones above.
+    afresh(NO_LAND_CLASS);
+    built.length = 0;
+    expect(heights(townRound(clear))).toEqual(none);
+    expect(built).toHaveLength(0);
+    // And a ride that had a map says nothing of the ground on the next.
+    const town = townRound({ minX: 0, maxX: 0, minZ: 0, maxZ: 0 });
+    expect(afresh(town)).not.toEqual(none);
+    expect(heights(townRound(clear))).toEqual(none);
+    // Nor is water the ground without it, though no town levels either.
+    const lake: LandClassMask = { ...NO_LAND_CLASS, bytes: 1, classAt: () => 'water' };
+    const wet = afresh(lake);
+    expect(wet).not.toEqual(none);
+    afresh(NO_LAND_CLASS);
+    expect(heights(lake)).toEqual(wet);
   });
 });

@@ -23,7 +23,7 @@
  *   blade that ends at a cut is a blade ending among blades. Blending the cut
  *   needs a second read of the colour and of the normal map, and on a desktop
  *   cost 8 to 13 % of a frame, where the pieces of grass and stone together
- *   cost 2 at most.
+ *   cost 0.3 to 2.2 %: the most, 2.24 %, where snow lies in patches.
  * - **Stone** has ledges a cut would slice, so it is blended across a fifth of
  *   each piece ({@link STONE_SEAM}) and turned ({@link groundPiece}), without
  *   which its ledges all lean one way and still stand in rows. The second

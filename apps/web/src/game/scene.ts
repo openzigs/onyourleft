@@ -291,7 +291,7 @@ import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './t
 import { somethingJoinsAt, wallGaps } from './parapet-mouths';
 import { roadsideInView, wallsOutside, type ParapetSpan } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
-import { settledHeightAt } from './settled-ground';
+import { settledHeightAt, settlePastTheFinish } from './settled-ground';
 import {
   CITY_PAVEMENT_WIDTH_METRES,
   cityPavementOn,
@@ -1648,6 +1648,14 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           false)),
     BOUNDARY_RUNS,
     SCATTER_SLOPES,
+  );
+  // #4919: and on the way to a finish, a stretch of the plants' ground past it.
+  settlePastTheFinish(
+    input.profile,
+    input.origin,
+    seed,
+    input.landClass ?? NO_LAND_CLASS,
+    riderDistance,
   );
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.

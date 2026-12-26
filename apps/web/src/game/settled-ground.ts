@@ -28,12 +28,20 @@
  * Every height here is a function of the route and the place alone, so it is
  * the same on lap two, and the same whichever way the rider's odometer came
  * to it. What is kept is kept to save asking again, never to remember.
+ *
+ * ⚠️ **No frame after a ride's first asks for a whole view's ground at once**
+ * — #4919. Each is about half a millisecond on a desktop, and a view asks for
+ * some twenty. Two moments of a ride did: the frame its map came late in,
+ * where a plant the map says nothing of keeps the ground it had
+ * ({@link Unmapped}), and the first one past a finish, whose ground is built
+ * a stretch a frame on the way to it ({@link settlePastTheFinish}).
  */
 
 import type { RouteProfile } from '@onyourleft/domain';
 
-import type { LandClassMask } from './land-class';
-import { groundBuiltAside } from './landform';
+import { LEVELLING_REACH_METRES, type LandClassMask } from './land-class';
+import { groundBuiltAside, TERRAIN_COLUMN_OFFSETS } from './landform';
+import { drawnPastTheFinish } from './past-the-finish';
 import { nearestOnDrawnRoad, passesOnDrawnRoad } from './road-grid';
 import { sameOrigin } from './scatter';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
@@ -83,6 +91,21 @@ const FAR_REACHES = [120, 240, 480] as const;
  */
 const STRETCHES_SHORT = [2, 4, 8, 14] as const;
 
+/**
+ * How far short of a finish the ground past it is begun, in metres: some twenty
+ * stretches, one a frame, are a third of a second of riding.
+ */
+const FINISH_LEAD_METRES = 100;
+
+/**
+ * How far off the map can move the ground at a place, in metres: the ground's
+ * own reach, and the reach a town levels it from. A bound: the furthest
+ * measured was 380 m, on `switchbacks` and hairpins, a town at one edge of the
+ * widest triangle's ground.
+ */
+const LAND_REACHES_METRES =
+  (TERRAIN_COLUMN_OFFSETS[TERRAIN_COLUMN_OFFSETS.length - 1] as number) + LEVELLING_REACH_METRES;
+
 /** Stretches of ground kept: a view of {@link SETTLED_STRETCH_METRES} stretches, and a few of another leg's. */
 const STRETCHES_KEPT = 48;
 
@@ -103,6 +126,8 @@ interface Place {
    * and all of them, asked as it came into view, were a ground built for each.
    */
   readonly heights: (number | undefined)[];
+  /** The land the heights were asked on: on another only the passes hold. */
+  readonly land: LandClassMask;
 }
 
 interface Settled {
@@ -114,8 +139,25 @@ interface Settled {
   readonly seed: number;
   readonly land: LandClassMask;
   readonly stretches: Map<number, Ground>;
+  readonly unmapped: Unmapped | undefined;
   /** By {@link placeKey}. */
   readonly at: Map<number, Place>;
+}
+
+/**
+ * The ride as it was before its map came late, and the box that map was kept
+ * out of ({@link LandClassMask.keptOut}) — #4919. A place far enough inside
+ * the box has the same ground on either land, and is asked it of this one,
+ * which has built it for every plant in view.
+ *
+ * ⚠️ By the PLACE, and not by the stretch: a stretch's ground runs on 400 m
+ * past the last plant that asks it, and out of the box, for a rider near the
+ * end of the road kept out. Every plant in view is still far enough inside
+ * (`late-scenery.ts` §`LATE_SCENERY_CLEAR_METRES`).
+ */
+interface Unmapped {
+  readonly ride: Settled;
+  readonly box: NonNullable<LandClassMask['keptOut']>;
 }
 
 /** The ride's own, last asked: another route, land or seed replaces it. */
@@ -127,8 +169,10 @@ function placeKey(x: number, z: number): number {
 }
 
 /** The ground as the rider sees it coming up to `stretch`, counted in {@link SETTLED_STRETCH_METRES}. */
-function groundBefore(ride: Settled, stretch: number): Ground {
+function groundBefore(ride: Settled, asked: number): Ground {
   const { route, origin, seed, land, stretches } = ride;
+  // Before the start of a road that is not a loop is its start.
+  const stretch = route.loop ? asked : Math.max(0, asked);
   const known = stretches.get(stretch);
   if (known !== undefined) {
     // Last asked, last to go.
@@ -141,18 +185,13 @@ function groundBefore(ride: Settled, stretch: number): Ground {
   const total = route.totalDistance;
   const past = !route.loop && (stretch - 1) * SETTLED_STRETCH_METRES > total;
   const short = stretch * SETTLED_STRETCH_METRES - SETTLED_FROM_METRES;
-  // Before the start of a loop is the end of its lap; of any other road, its start.
+  // Before the start of a loop is the end of its lap.
   const rider = route.loop
     ? ((short % total) + total) % total
     : Math.max(0, past ? short : Math.min(total, short));
-  const profile = past ? ride.profile : route;
-  const ground = groundBuiltAside(
-    profile,
-    origin,
-    roadCorridor(profile, origin, rider),
-    seed,
-    land,
-  );
+  const profile = past ? drawnPastTheFinish(route, short) : route;
+  const corridor = roadCorridor(profile, origin, rider);
+  const ground = groundBuiltAside(profile, origin, corridor, seed, land);
   stretches.set(stretch, ground);
   if (stretches.size > STRETCHES_KEPT) {
     stretches.delete(stretches.keys().next().value as number);
@@ -185,12 +224,25 @@ function passesBeside(ride: Settled, x: number, z: number): readonly number[] {
   return [];
 }
 
+/** The ride whose ground `(x, z)` is asked of. @see Unmapped */
+function rideFor(ride: Settled, x: number, z: number): Settled {
+  if (ride.unmapped === undefined) return ride;
+  const { ride: unmapped, box } = ride.unmapped;
+  const clear =
+    x - LAND_REACHES_METRES > box.minX &&
+    x + LAND_REACHES_METRES < box.maxX &&
+    z - LAND_REACHES_METRES > box.minZ &&
+    z + LAND_REACHES_METRES < box.maxZ;
+  return clear ? unmapped : ride;
+}
+
 /**
  * The height of the ground at `(x, z)` as the rider comes up to `along`, or
  * `NaN` where none is drawn: the middle one of three neighbouring stretches'
  * grounds, so that a frame that draws another leg's there is outvoted.
  */
-function heightBefore(ride: Settled, along: number, x: number, z: number): number {
+function heightBefore(asked: Settled, along: number, x: number, z: number): number {
+  const ride = rideFor(asked, x, z);
   const stretch = Math.floor(along / SETTLED_STRETCH_METRES);
   const own = groundBefore(ride, stretch)(x, z);
   const before = groundBefore(ride, stretch - 1)(x, z);
@@ -208,9 +260,10 @@ function heightBefore(ride: Settled, along: number, x: number, z: number): numbe
 function placeAt(ride: Settled, x: number, z: number): Place {
   const key = placeKey(x, z);
   const known = ride.at.get(key);
-  if (known !== undefined && known.x === x && known.z === z) return known;
-  const along = passesBeside(ride, x, z);
-  const place = { x, z, along, heights: along.map(() => undefined) };
+  const same = known !== undefined && known.x === x && known.z === z;
+  if (same && known.land === ride.land) return known;
+  const along = same ? known.along : passesBeside(ride, x, z);
+  const place = { x, z, along, heights: along.map(() => undefined), land: ride.land };
   ride.at.set(key, place);
   if (ride.at.size > PLACES_KEPT) {
     ride.at.delete(ride.at.keys().next().value as number);
@@ -240,6 +293,82 @@ function standsOn(ride: Settled, place: Place, pass: number): number {
 }
 
 /**
+ * Whether two lands lay one ground: the same land, or the same map with a
+ * route's own planting set out on it (`composed/composed-scenery.ts`
+ * §`openLand`), which is a new object as a road is drawn on past its finish
+ * and says nothing the ground reads.
+ */
+function sameMap(one: LandClassMask, other: LandClassMask): boolean {
+  return one.classAt === other.classAt && one.builtUpDistances === other.builtUpDistances;
+}
+
+/** What `held` is to a ride that takes `land` up on the way, if that is what this is. */
+function unmappedOn(held: Settled, land: LandClassMask): Unmapped | undefined {
+  if (held.land.bytes > 0 || land.keptOut === undefined) return undefined;
+  return { ride: held, box: land.keptOut };
+}
+
+/** What is kept for this ride, begun again where the road, the land or the seed is another. */
+function rideOn(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  land: LandClassMask,
+): Settled {
+  const route = routeOf(profile);
+  const held =
+    settled?.route === route && settled.seed === seed && sameOrigin(settled.origin, origin)
+      ? settled
+      : undefined;
+  if (held?.profile === profile && held.land === land) return held;
+  const same = held !== undefined && sameMap(held.land, land);
+  settled = {
+    profile,
+    route,
+    origin,
+    seed,
+    land,
+    // The ground up to a finish is the same whether or not the road is drawn on past it.
+    stretches: same ? held.stretches : new Map<number, Ground>(),
+    unmapped: same ? held.unmapped : held && unmappedOn(held, land),
+    at: held?.profile === profile ? held.at : new Map<number, Place>(),
+  };
+  return settled;
+}
+
+/**
+ * Builds one stretch of the ground past a finish, if the rider is within
+ * {@link FINISH_LEAD_METRES} of it and one is still to be built — #4919, asked
+ * once a frame. The road past a finish is drawn from the first frame past it
+ * (`past-the-finish.ts`), the whole view of it at once with every plant beside
+ * it, and that frame built all their ground.
+ */
+export function settlePastTheFinish(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  land: LandClassMask,
+  riderDistance: number,
+): void {
+  const total = profile.totalDistance;
+  if (profile.loop || sceneryAnchor(profile) !== undefined) return;
+  // Nor past it: the road drawn on never ends within the lead.
+  if (riderDistance < total - FINISH_LEAD_METRES) return;
+  const ride = rideOn(profile, origin, seed, land);
+  // From the first stretch asked past the finish to the one after the last in view.
+  const first = Math.floor(total / SETTLED_STRETCH_METRES) + 2;
+  const last = Math.floor((total + VIEW_AHEAD_METRES) / SETTLED_STRETCH_METRES) + 1;
+  // Some plants there may be asked of the ride before its map, and some of this one.
+  for (const on of [ride.unmapped?.ride, ride]) {
+    for (let stretch = first; on !== undefined && stretch <= last; stretch += 1) {
+      if (on.stretches.has(stretch)) continue;
+      groundBefore(on, stretch);
+      return;
+    }
+  }
+}
+
+/**
  * The height of the ground a plant at `(x, z)` stands on with the rider at
  * `riderDistance`, or `undefined` where the ride has none to give: no ground
  * is drawn there from the road beside it, or the ride is through the open
@@ -256,27 +385,7 @@ export function settledHeightAt(
 ): number | undefined {
   const route = routeOf(profile);
   if (sceneryAnchor(route) !== undefined) return undefined;
-  const held =
-    settled?.route === route &&
-    settled.seed === seed &&
-    settled.land === land &&
-    sameOrigin(settled.origin, origin)
-      ? settled
-      : undefined;
-  const ride: Settled =
-    held?.profile === profile
-      ? held
-      : {
-          profile,
-          route,
-          origin,
-          seed,
-          land,
-          // The ground up to a finish is the same whether or not the road is drawn on past it.
-          stretches: held?.stretches ?? new Map<number, Ground>(),
-          at: new Map<number, Place>(),
-        };
-  settled = ride;
+  const ride = rideOn(profile, origin, seed, land);
   const place = placeAt(ride, x, z);
   // Of the passes that have ground there, the first still drawn: the one being
   // ridden up to or just past.
