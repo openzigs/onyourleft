@@ -577,8 +577,9 @@ is of light and not of the encoded numbers, after the tone mapping, and it is re
 sixteen bits a channel. ⚠️ A feature scene is a screenshot, so its master is ten bits holding a
 picture that had eight, and it has no motion blur.
 
-**It stops** on whatever stops a capture, on a rider who is not the film's, and on a camera in the ground, in a mapped building,
-against a rider, or inside a tree, bush, wall or post. ⚠️ It cannot tell a good shot from a bad one.
+**It stops** on whatever stops a capture, on a rider who is not the film's, and on a camera in the ground, in a building,
+close enough to a rider to cut them open, or inside a tree, bush, wall or post. So does a `road` place
+on road that is not built as the shot opens. ⚠️ It cannot tell a good shot from a bad one.
 The plants were made to be seen from the ride camera, so look at every new shot, and move a camera
 that shows one as flat.
 

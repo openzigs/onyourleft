@@ -60,7 +60,7 @@ import {
   type CaptureSnapshot,
 } from '../../src/game/capture-scene';
 import type { RideLook } from '../../src/game/ride-sky';
-import { encoders, startEncoder, type Encoder } from '../demo/render-video';
+import { encodeInto, encoders, startEncoder, type Encoder } from '../demo/render-video';
 import { hasEncoder } from '../demo/video';
 import {
   CAPTURE_DATE_MS,
@@ -594,9 +594,9 @@ export async function renderCapture(
     const encoder = options.encoder?.into ?? startEncoder(ffmpeg, captureMp4Args(request.fps, mp4));
     const stepMs = 1000 / request.fps;
     const frames = captureFrames(request);
-    let last: CaptureSnapshot | undefined;
+    let last = undefined as CaptureSnapshot | undefined;
     let drawnBefore = warm.drawn;
-    try {
+    const draw = async (): Promise<void> => {
       for (let frame = 1; frame <= frames; frame += 1) {
         const stepped = await page.evaluate(async (ms) => {
           const clock = window.__oylCaptureClock;
@@ -615,9 +615,8 @@ export async function renderCapture(
         );
         options.onFrame?.(frame - skip, frames - skip);
       }
-    } finally {
-      if (options.encoder === undefined) await encoder.end();
-    }
+    };
+    await (options.encoder === undefined ? encodeInto(encoder, draw) : draw());
     if (last === undefined) throw new Error('capture: no frame was captured');
     const events = join(options.out, captureEventsName(request));
     writeFileSync(events, `${JSON.stringify(captureEventsFile(request, last), null, 2)}\n`);

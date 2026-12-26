@@ -115,6 +115,8 @@ describe('capture’s arguments — #3152', () => {
     [['--scene', 'park'], /rides a built-in route, so it needs --archive/u],
     [['--scene', 'park', '--archive', 'a', '--start', '40.1,-75.2'], /takes no --start/u],
     [['--scene', 'climb', '--archive', 'a'], /for a scene that rides the open world/u],
+    // #4951: and it names the scene that takes the one and not the other.
+    [['--scene', 'climb', '--archive', 'a'], /--archive alone for one .*\(park\)/u],
     [['--seconds', '0'], /positive/u],
     [['--fps', '61'], /1 to 60/u],
     [['--fps', '2.5'], /1 to 60/u],

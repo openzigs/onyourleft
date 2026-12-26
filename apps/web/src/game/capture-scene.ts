@@ -575,7 +575,8 @@ export interface CaptureSnapshot {
    * stand where it is, if it may not, and how many trees, bushes, walls and
    * posts it is inside. The capture tool stops on either.
    */
-  readonly film?: { readonly fault: string | undefined; readonly cut: number } | undefined;
+  readonly film?:
+    { readonly fault: string | undefined; readonly cut: number | undefined } | undefined;
   /**
    * #4937: who the rider is drawn as, as the view was told when the ride
    * began. A film stops on any rider but its own

@@ -247,6 +247,18 @@ describe('a ride filmed by a camera of its own — #4937', () => {
     expect(page.__oylCaptureNegative?.()).toBe(NEGATIVE);
   });
 
+  it('passes on that the view did not say what the camera is inside, which is not that it is clear — #4951', async () => {
+    page[CAPTURE_SHOT_KEY] = SHOT;
+    const silent = renderer();
+    const view: GameRenderer = {
+      ...silent,
+      create: (...given) => ({ ...silent.create(...given), filmCut: undefined }),
+    };
+    await startCapture('#/game?capture=route-hud', view);
+    await stepTo(1_000);
+    expect(published()?.film).toEqual({ fault: undefined, cut: undefined });
+  });
+
   it('has the road built as far behind the rider as the shot asks, once there is that much', async () => {
     page[CAPTURE_SHOT_KEY] = SHOT;
     await startCapture('#/game?capture=climb');

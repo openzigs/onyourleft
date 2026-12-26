@@ -29,6 +29,10 @@ describe('a film render stops — #4937', () => {
       'film: frame 3: the camera is in the ground',
     );
     expect(filmProblem(3, 1, 7, drawn({ fault: undefined, cut: 1 }))).toMatch(/inside a plant/u);
+    // #4951: a view that does not say is not one that is clear.
+    expect(filmProblem(3, 1, 7, drawn({ fault: undefined, cut: undefined }))).toMatch(
+      /did not say what the camera is inside/u,
+    );
   });
 
   it('on whatever stops a capture: a moment drawn twice, or not in the realistic world', () => {

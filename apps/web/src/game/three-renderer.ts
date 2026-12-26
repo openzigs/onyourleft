@@ -39165,6 +39165,11 @@ class ThreeGameView implements GameView {
     // and why it asks the triangles rather than a box.
     // #3284: and, in the realistic world, the marker posts. @see withMarkerPosts
     const placed = withMarkerPosts(frame, this.#drawing);
+    // #4951: a film camera's near plane is as wide as its own lens makes it.
+    const halfTangent =
+      frame.film === undefined
+        ? undefined
+        : Math.tan((frame.film.lens.fieldOfViewDegrees * Math.PI) / 360);
     const scenery = this.#clearOfTheCamera
       ? clearOfTheCamera(
           placed,
@@ -39174,6 +39179,7 @@ class ThreeGameView implements GameView {
           nearFieldShapes(this.#drawing),
           // #630: the realistic foliage sways, so it is cleared by its sway too.
           this.#drawing === 'realistic' ? FOLIAGE_SWAY_METRES : 0,
+          halfTangent,
         )
       : placed;
     // #4937: what a film camera is inside is what was just left out for it.
@@ -39185,7 +39191,7 @@ class ThreeGameView implements GameView {
     // the cull on.
     const near =
       this.#clearOfTheCamera && this.#drawing === 'realistic'
-        ? nearPyramid(rig, this.#camera.aspect)
+        ? nearPyramid(rig, this.#camera.aspect, undefined, undefined, halfTangent)
         : undefined;
     // #3107: an open-world ride's buildings are planned after its first frame.
     // Its frames say which ride it is by carrying its street names, named or
