@@ -22830,7 +22830,7 @@ ${groundDerivatives(bounded, false)}
  * Which piece of the ground this fragment is on, and where the photographs lie
  * in it — #4740, `ground-pieces.ts`, which says why. With `varied` only, so
  * the lever that takes #4639's tone away gives the photographs back edge to
- * edge too.
+ * edge too, and so does the realistic ladder's last rung (§`#surfacesDrawn`).
  *
  * One read of #4688's table for the grass and the stone. The grass is moved
  * where it is bare and lies where it lay under snow.
@@ -39550,6 +39550,10 @@ class ThreeGameView implements GameView {
    * the surface detail. So the realistic ladder's last rung builds the road
    * and the ground without the variation's code, as it gives up the rest of
    * the detail, and a rung above it builds them with it again.
+   *
+   * ⚠️ So on that rung the photographs lie edge to edge again (#4740,
+   * {@link GROUND_PIECES_PARS}), and their pattern comes back on a far hill:
+   * kept so (#4919), the rung being there to save what a frame costs.
    */
   #surfacesDrawn(): RealisticSurfaces {
     const surfaces = this.#surfaces;

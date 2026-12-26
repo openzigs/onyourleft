@@ -1077,9 +1077,11 @@ const BLEND_MINIMUM_ROCK_PIXELS = 200;
 /**
  * How many times the grass's highest contrast the bank must read — **4** — and
  * how far the control may stray outside the grass's range, as a factor —
- * **1.5**. On a Mac on 2026-09-29 the bank read 0.096 against grass of 0.0017
- * to 0.0058, and 0.0081 with the rock off: 1.4 times the grass's highest,
- * which is the raking light on grass the level squares do not have.
+ * **1.5**. On a Mac on 2026-12-26, the bank being the mean of eight squares
+ * since #4740, it read 0.120 against grass of 0.0022 to 0.0099, and 0.010 with
+ * the rock off: 1.03 times the grass's highest. The single square read before
+ * was 1.4 times it, which is the raking light on grass the level squares do
+ * not have.
  */
 const BLEND_FACTOR = 4;
 const BLEND_LIGHT_FACTOR = 1.5;

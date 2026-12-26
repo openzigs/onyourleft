@@ -252,6 +252,10 @@ describe('the ground’s program — #4740', () => {
     expect(fragment).toContain(
       'if (oylByOwnSlope) oylNear = textureGrad(map, vMapUv + oylGrassMoved, oylGrassDx, oylGrassDy).rgb;',
     );
+    // …as many levels down as the biased read is: the rung's own bias, and the snow's.
+    expect(fragment).toContain(
+      'float oylGrassScale = exp2(oylTextureLodBias + oylSnowGrainLevels * oylSnowHere);',
+    );
     // The slopes are the coordinate's, not the moved one's, and taken outside the branch.
     expect(fragment).toContain('vec2 oylGrassDx = dFdx(vMapUv) * oylGrassScale;');
     expect(fragment).toContain('vec2 oylGrassDy = dFdy(vMapUv) * oylGrassScale;');
