@@ -306,6 +306,21 @@ class Gathered<T extends { readonly x: number; readonly z: number }> {
   }
 }
 
+/**
+ * A caster on the ground the light is laid on, whatever height a frame gave it.
+ * A frame that draws a tree from two hundred metres off may stand it on another
+ * ground than the one beside it does, and two stretches of road disagree about
+ * the land between them: on the Central Park loop 69 plants of 7 092 came out
+ * more than a metre off this ground, one of them 33 metres under it, with their
+ * shade under nothing (#4846).
+ */
+const stoodOn =
+  (land: Land) =>
+  <T extends { readonly x: number; readonly y: number; readonly z: number }>(each: T): T => ({
+    ...each,
+    y: land.at(each.x, each.z)?.height ?? each.y,
+  });
+
 const crownOf = (caster: BlobCaster): SceneCrown => ({
   x: caster.x,
   y: caster.y,
@@ -405,6 +420,7 @@ export async function lightScene(
     drawing.dispose();
   }
   if (sun === undefined) throw new Error('light: the route is too short to ride');
+  const ground = new Land(profile, origin, land, until);
   return {
     route,
     profile,
@@ -412,8 +428,8 @@ export async function lightScene(
     sun,
     archiveIdentity,
     metres: Math.min(until, profile.totalDistance),
-    crowns: crowns.all(),
-    boxes: boxes.all(),
+    crowns: crowns.all().map(stoodOn(ground)),
+    boxes: boxes.all().map(stoodOn(ground)),
     houses: stood.all(),
     buildings: town.buildings,
     prisms: plans.map((plan) => ({
@@ -421,6 +437,6 @@ export async function lightScene(
       foot: plan.base,
       top: plan.eaves,
     })),
-    land: new Land(profile, origin, land, until),
+    land: ground,
   };
 }

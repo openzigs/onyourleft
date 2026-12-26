@@ -8,12 +8,12 @@
  * the check that a set is still its route's own.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { presetRouteId } from '@onyourleft/store';
 
@@ -47,6 +47,7 @@ import { standingPlan } from '../../src/game/stored-light-testing';
 import type { WorldCorridor } from '../../src/game/world-data/corridor';
 import { finished } from '../../src/game/steps';
 import { ODBL_LICENCE_URL, ODBL_NOTICE } from '../../src/map/basemap';
+import { PINNED_BLENDER } from '../realistic/sources';
 
 import {
   crownsStop,
@@ -57,7 +58,7 @@ import {
   type Baked,
   type Raster,
 } from './bake';
-import { indexText, lightAsked, madeLight } from './main';
+import { indexText, lightAsked, madeLight, main } from './main';
 import { loadShapes, withoutPictures } from './models';
 import { lightBlocks, lightFade, lightSquares, meanOver } from './pack';
 import { COMPOSITIONS, lightScene, near, type LightScene } from './scene';
@@ -197,11 +198,36 @@ describe('a made-up route’s light, from its scene to a ride’s files', () => 
       // Past the trial's last cross-section the land is only that section's.
       if (far.indexOf(from) === road.length - 1) continue;
       beside += 1;
-      expect(Math.abs((scene.land.at(crown.x, crown.z)?.height ?? NaN) - crown.y)).toBeLessThan(1);
     }
     expect(beside).toBeGreaterThan(3);
     expect(near({ x: LIGHT_NEAR_METRES[1], z: 0 }, { x: 0, z: 0 })).toBe(true);
     expect(near({ x: LIGHT_NEAR_METRES[1] + 1, z: 0 }, { x: 0, z: 0 })).toBe(false);
+  });
+
+  it('stands everything that throws shade on the ground the light is laid on, which is the ride’s beside the rider', () => {
+    for (const { x, y, z } of [...scene.crowns, ...scene.boxes]) {
+      expect(y).toBe(scene.land.at(x, z)?.height);
+    }
+    const { scatter, camera } = rideFrame({
+      profile: place.profile,
+      origin: place.origin,
+      distance: 60,
+      elapsed: 0,
+      rung: REALISTIC_LADDER[0] as QualitySettings,
+      town: {
+        corridor: place.corridor,
+        land: ride.land,
+        buildings: ride.buildings,
+        lots: ride.town,
+      },
+    });
+    const beside = scatter.filter(
+      ({ kind, x, z }) => kind.startsWith('tree') && Math.hypot(x - camera.x, z - camera.z) < 50,
+    );
+    expect(beside.length).toBeGreaterThan(2);
+    for (const { x, y, z } of beside) {
+      expect(Math.abs((scene.land.at(x, z)?.height ?? NaN) - y)).toBeLessThan(1);
+    }
   });
 
   it('is one scene for both sets: bare, a crown that sheds stops less of the light, and one that keeps its leaves all — #4846', () => {
@@ -220,6 +246,10 @@ describe('a made-up route’s light, from its scene to a ride’s files', () => 
         path,
         `#!${process.execPath}
 import { readFileSync, writeFileSync } from 'node:fs';
+if (process.argv[2] === '--version') {
+  console.log(${JSON.stringify(PINNED_BLENDER)});
+  process.exit(0);
+}
 const work = process.argv.at(-1);
 const { squares, squareMetres, crownsStop, planes } = JSON.parse(readFileSync(work + '/scene.json', 'utf8'));
 const stops = ${stops};
@@ -286,6 +316,37 @@ for (const { name, texelMetres } of planes) {
       expect((await make('1')).wrong).toEqual([
         'made-up: the two sets are the same files, so one is of the other’s trees',
       ]);
+    });
+
+    it('writes two sets that are right, and nothing at all of a pair it refuses', async () => {
+      const web = join(work, 'web');
+      const files = (): Readonly<Record<string, string>> =>
+        Object.fromEntries(
+          readdirSync(web, { recursive: true, withFileTypes: true })
+            .filter((each) => each.isFile())
+            .map((each) => join(each.parentPath, each.name))
+            .sort()
+            .map((path) => [path, readFileSync(path, 'base64')]),
+        );
+      const bake = (stops: string): Promise<number> =>
+        main(['made-up'], { web, gather: () => Promise.resolve(scene), blender: standIn(stops) });
+      const quiet = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')];
+      for (const each of quiet) each.mockImplementation(() => undefined);
+      try {
+        mkdirSync(web);
+        expect(await bake('1')).toBe(1);
+        expect(files()).toEqual({});
+        expect(await bake(MEAN)).toBe(0);
+        const right = files();
+        for (const trees of ['leaf', 'bare'] as const) {
+          expect(right[join(web, indexPath('made-up', trees))]).toBeDefined();
+        }
+        // Nor does it take away or change what was there.
+        expect(await bake('1')).toBe(1);
+        expect(files()).toEqual(right);
+      } finally {
+        for (const each of quiet) each.mockRestore();
+      }
     });
   });
 

@@ -6,12 +6,14 @@
  * made up, over files made in a directory of the test's own.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { parseAssetManifest } from '../../src/credits/manifest';
 import type { FootprintPlan } from '../../src/game/footprint-buildings';
 import type { LightTrees, StoredIndex, StoredSquare } from '../../src/game/light-file';
 import { lightIndexOf } from '../../src/game/light-index';
@@ -32,6 +34,7 @@ import {
   pairWrong,
   shippedLight,
   squaresApart,
+  WEB,
   type MadeFrom,
 } from './shipped';
 
@@ -126,6 +129,30 @@ describe('the stored light in this build', () => {
       console.log(`#4846: ${route}, trees ${trees}: ${String(bytes)} bytes of stored light`);
     }
   });
+
+  it('is there for the Central Park loop, in leaf and bare', async () => {
+    const { sets } = await shippedLight();
+    const loop = sets.filter(({ route }) => route === 'central-park');
+    expect(loop.map(({ trees }) => trees).sort()).toEqual(['bare', 'leaf']);
+  });
+
+  it('is named file for file in ASSETS.toml, each under the ODbL with its digest, and nothing else is', () => {
+    const places = ['public/light', 'src/game/light-data'];
+    const here = places.flatMap((place) =>
+      readdirSync(join(WEB, place), { recursive: true, withFileTypes: true })
+        .filter((each) => each.isFile())
+        .map((each) => join(each.parentPath, each.name)),
+    );
+    const rows = parseAssetManifest(readFileSync(join(WEB, '../../ASSETS.toml'), 'utf8')).entries;
+    const said = rows
+      .filter(({ path }) => places.some((place) => path.startsWith(`apps/web/${place}/`)))
+      .map(({ path, licence, sha256 }) => `${path} ${licence} ${sha256}`);
+    const are = here.map((file) => {
+      const digest = createHash('sha256').update(readFileSync(file)).digest('hex');
+      return `apps/web/${relative(WEB, file)} ODbL-1.0 ${digest}`;
+    });
+    expect(said.sort()).toEqual(are.sort());
+  });
 });
 
 describe('the check of it', () => {
@@ -213,6 +240,18 @@ describe('the check of it', () => {
     expect((await wrong()).join('\n')).toContain('no more open to the sky than the leaf set');
   });
 
+  it('names a bare set with no leaf set beside it, which nothing holds to its trees', async () => {
+    rmSync(join(web, indexPath(ROUTE, 'leaf')));
+    for (const entry of written.leaf.blocks) rmSync(join(web, blockPath(ROUTE, entry)));
+    expect(await wrong()).toEqual([`${indexPath(ROUTE, 'bare')}: no leaf set beside it`]);
+  });
+
+  it('takes a leaf set alone: a route may have no light for its winter', async () => {
+    rmSync(join(web, indexPath(ROUTE, 'bare')));
+    for (const entry of written.bare.blocks) rmSync(join(web, blockPath(ROUTE, entry)));
+    expect(await wrong()).toEqual([]);
+  });
+
   it('refuses a part of a route, and an index that does not say how much it is of', async () => {
     const { crowns } = SCENE as unknown as { crowns: ReturnType<typeof plant>[] };
     lit(sceneOf(crowns, [standingPlan(340, 300)], 600), 'leaf');
@@ -278,7 +317,7 @@ describe('the check of it', () => {
     ]);
   });
 
-  it('holds nothing at all to be right, which is what the repository has until a route is lit', async () => {
+  it('holds nothing at all to be right, as before any route was lit', async () => {
     rmSync(join(web, 'src'), { recursive: true });
     rmSync(join(web, 'public'), { recursive: true });
     expect(await shippedLight(web)).toEqual({ sets: [], wrong: [] });
@@ -354,6 +393,11 @@ describe('light:bake -- --stands, whose exit code is all the nightly step goes b
     ['last', [other, changed(ROUTE)]],
   ])('is 1 where only the %s route asked has changed, and asks them all', async (_, now) => {
     expect(await run(now)).toBe(1);
+    expect(asked).toEqual([OTHER, ROUTE]);
+  });
+
+  it('is 1 where the first route cannot be asked at all, and still asks the next', async () => {
+    expect(await run([SCENE])).toBe(1);
     expect(asked).toEqual([OTHER, ROUTE]);
   });
 

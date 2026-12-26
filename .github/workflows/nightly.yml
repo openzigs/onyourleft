@@ -185,8 +185,9 @@ jobs:
       # published archive only when it is set (#2268), and it is set on `main`
       # alone (#2275). The OYL_BASEMAP_R2_* four are the read-only R2 token's,
       # in this step and the stored light's below and no other, so nothing else
-      # in the job's processes sees them; the install above ran without them. A runner without them reads
-      # the public URL and is answered 403, which the failure names.
+      # in the job's processes sees them; the install above ran without them. A
+      # runner without them reads the public URL and is answered 403, which the
+      # failure names.
       - name: Tests outside coverage
         env:
           OYL_DEMO_BAKE_ARCHIVE_CHECK: ${{ github.ref == 'refs/heads/main' && '1' || '' }}

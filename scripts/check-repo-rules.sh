@@ -2531,9 +2531,16 @@ ASSET_FONT_FILES="woff2 woff ttf otf"
 # files (what is planted beside a built-in route), directly in THEIR one
 # directory, on the same terms: a fourth directory and nothing else, held by
 # `apps/web/src/game/composed/composition-file.test.ts`.
-# Four directories, space-separated; no path holds a space.
+#
+# ADR 0118 D-4, #4846. And for the stored light of a built-in route: its
+# indexes, `.json` files directly in THEIR one directory, the fifth here; and
+# the blocks and the notice beside them, a `.light` file or `LICENCE.txt`
+# directly in a route's own directory under `ASSET_LIGHT_DIR`. Held by
+# `apps/web/tools/light/shipped.test.ts`.
+# Five directories, space-separated; no path holds a space.
 ASSET_LICENCES_DATABASE="ODbL-1.0"
-ASSET_DATABASE_DIRS="apps/web/src/game/circuits/data apps/web/src/game/delivery/levels/data apps/web/src/game/presets/data apps/web/src/game/composed/data"
+ASSET_DATABASE_DIRS="apps/web/src/game/circuits/data apps/web/src/game/delivery/levels/data apps/web/src/game/presets/data apps/web/src/game/composed/data apps/web/src/game/light-data"
+ASSET_LIGHT_DIR="apps/web/public/light"
 
 # `shasum` is what docs/agents/commands.md §4a documents and what macOS ships; `sha256sum` is
 # what the GNU coreutils on the CI runner ship. The same pair, and the same
@@ -2928,9 +2935,14 @@ asset_licence_permitted() {
   # A database licence admits a circuit file or a level file in its own
   # directory and nothing else (ADR 0064 D-6.2, ADR 0065 D-7.2): the directory
   # is the path's whole parent, so a file one level further up or down is
-  # refused, and the name must end `.json`.
+  # refused, and the name must end `.json`. Stored light's blocks and their
+  # notice are one directory down, a route's own, and no further (ADR 0118 D-4).
   for candidate in ${ASSET_LICENCES_DATABASE}; do
     [ "${candidate}" = "${licence}" ] || continue
+    case "${path#"${ASSET_LIGHT_DIR}"/}" in
+      "${path}" | */*/*) ;;
+      ?*/?*.light | ?*/LICENCE.txt) return 0 ;;
+    esac
     [ "${path##*.}" = "json" ] || return 1
     for directory in ${ASSET_DATABASE_DIRS}; do
       [ "${path%/*}" = "${directory}" ] && return 0
@@ -3036,7 +3048,7 @@ check_assets() {
         if [ -z "${licence}" ]; then
           report ASSET004 "${ASSET_MANIFEST_NAME}:${line}: ${path}: no licence recorded; an asset whose terms nobody wrote down is an asset nobody has read (#339)"
         elif ! asset_licence_permitted "${licence}" "${path}"; then
-          report ASSET004 "${ASSET_MANIFEST_NAME}:${line}: ${path}: licence ${licence} is not permitted at this path; permissive (${ASSET_LICENCES_PERMISSIVE}) anywhere, weak (${ASSET_LICENCES_WEAK}) and attribution-requiring (${ASSET_LICENCES_ATTRIBUTED}) under apps/ only, a font licence (${ASSET_LICENCES_FONT}) for a font file (${ASSET_FONT_FILES}) under apps/ only, a database licence (${ASSET_LICENCES_DATABASE}) for a .json file directly in one of ${ASSET_DATABASE_DIRS// //, }/ only, and anything else needs a decision recorded in an ADR first (ADR 0015 D-2, ADR 0023 D-1, ADR 0043 D-1, ADR 0064 D-6.2, ADR 0065 D-7.2)"
+          report ASSET004 "${ASSET_MANIFEST_NAME}:${line}: ${path}: licence ${licence} is not permitted at this path; permissive (${ASSET_LICENCES_PERMISSIVE}) anywhere, weak (${ASSET_LICENCES_WEAK}) and attribution-requiring (${ASSET_LICENCES_ATTRIBUTED}) under apps/ only, a font licence (${ASSET_LICENCES_FONT}) for a font file (${ASSET_FONT_FILES}) under apps/ only, a database licence (${ASSET_LICENCES_DATABASE}) for a .json file directly in one of ${ASSET_DATABASE_DIRS// //, }/ and for a .light file or LICENCE.txt in a route's directory under ${ASSET_LIGHT_DIR}/ only, and anything else needs a decision recorded in an ADR first (ADR 0015 D-2, ADR 0023 D-1, ADR 0043 D-1, ADR 0064 D-6.2, ADR 0065 D-7.2, ADR 0118 D-4)"
         elif asset_attribution_required "${licence}" && [ -n "${absent}" ]; then
           # ⚠️ Reported for a PERMITTED licence, which is what makes it a rule
           # of its own rather than a branch of ASSET004: the entry's licence is

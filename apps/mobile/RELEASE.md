@@ -482,9 +482,9 @@ put it back before tagging, or do all of these before the tag, not after:
 **The stored light's notice needs its files in the same release**
 ([#4846](https://github.com/openzigs/onyourleft/issues/4846)). The credits screen opens
 `apps/web/public/licences/light-ODbL.txt`, which offers the light files in `apps/web/public/light`.
-Until the first route's are committed that folder does not exist, so `release.yml` on a `v*` tag, and
-`ios-release.yml` on a tag or for `app-store`, stop before building (`tools/light-notice.sh`). Trial
-runs and TestFlight builds off a tag are not stopped.
+The Central Park loop's are committed. Were none there, `release.yml` on a `v*` tag, and
+`ios-release.yml` on a tag or for `app-store`, would stop before building (`tools/light-notice.sh`).
+A TestFlight build off a tag is not stopped: its run shows a warning. Trial runs say nothing.
 
 **To cut a release:** push a `v*` tag, **after the step above**. The same job runs, and the GitHub Release
 step publishes the APK as a release asset — the AGPL-native distribution path,

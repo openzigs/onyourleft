@@ -1982,8 +1982,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
   });
 
   it('counts the built-in routes’ stored light with the set, and says what all ten routes’ would leave — #4641, #4846', () => {
-    // None is committed (ADR 0118). What `light:bake` has written here, or a
-    // later pull request ships, is under the same ceiling as the models.
+    // The Central Park loop's is committed (ADR 0118), and it and any other
+    // `light:bake` has written here are under the same ceiling as the models.
     const light = join(WEB, 'public/light');
     const stored = existsSync(light)
       ? readdirSync(light, { recursive: true, encoding: 'utf8' })
@@ -1992,11 +1992,11 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       : [];
     const committed = realisticFiles().map(at);
     expect(fitsTheBuildCeiling([...committed, ...stored])).toBe(true);
-    // The Central Park loop's two sets, measured with #4645's planting:
-    // 103 874 bytes a kilometre in leaf and 95 099 bare. The ten built-in
+    // The Central Park loop's two sets, as committed: 103 634 bytes a
+    // kilometre in leaf and 94 780 bare. The ten built-in
     // routes are 317 km, the loop 9.8 of them. With both sets for the loop
     // and ONE for each other route, there is room.
-    const [leaf, bare, all, loop] = [103_874, 95_099, 317.06, 9.771];
+    const [leaf, bare, all, loop] = [103_634, 94_780, 317.06, 9.771];
     const left = REALISTIC_BUILD_BYTES - buildBytesOf(committed);
     const projected = leaf * all + bare * loop;
     expect(projected).toBeLessThanOrEqual(left);

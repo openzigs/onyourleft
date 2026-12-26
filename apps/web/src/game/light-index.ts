@@ -7,11 +7,9 @@
  * `<route>.<trees>.json`, that `light:bake` writes beside the light; the light
  * itself is `light-file.ts`' blocks, under `public/light/<route>/`.
  *
- * ⚠️ **No route has one in the repository yet.** ADR 0118 lets a route's
- * light be shipped under the ODbL, the Central Park loop's first (#4846).
- * Until then both directories are ignored by git, so
- * {@link SHIPPED} is empty, nothing here is ever a request, and every ride
- * draws the light the device works out (#4682).
+ * The Central Park loop's are shipped, under the ODbL (ADR 0118, #4846). For a
+ * route that {@link SHIPPED} does not name nothing here is ever a request, and
+ * its rides draw the light the device works out (#4682).
  */
 
 import { presetRouteId } from '@onyourleft/store';

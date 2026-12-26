@@ -190,6 +190,8 @@ export async function shippedLight(web: string = WEB): Promise<{
       wrong.push(`${blocksPath(route)}/LICENCE.txt: not the notice`);
     }
     const [leaf, bare] = LIGHT_TREES.map((trees) => indexes.find((each) => each.trees === trees));
+    // One run writes both, so a bare set alone is one nothing here can hold to its trees.
+    if (leaf === undefined) wrong.push(`${indexPath(route, 'bare')}: no leaf set beside it`);
     if (leaf === undefined || bare === undefined) continue;
     wrong.push(...(await pairWrong(leaf, bare, blocksOnDisk(route, web))));
   }

@@ -72,6 +72,10 @@ apps/instance/openapi.json
 # for files whose size is held under the owner's ceilings (D-3.2).
 apps/web/src/game/delivery/levels/data/*.json
 apps/web/src/game/delivery/levels/fixtures/*.json
+# The indexes of the built-in routes' stored light (#4846, ADR 0118), WRITTEN by
+# `apps/web/tools/light/main.ts` §`indexText`, which `light:bake -- --check`
+# compares with what is on disk byte for byte.
+apps/web/src/game/light-data/*.json
 # #2734: the synthetic routing graph's manifest records config.json's SHA-256
 # byte for byte, so neither may be reformatted (browser/valhalla-grid/README.md).
 apps/web/browser/valhalla-grid/

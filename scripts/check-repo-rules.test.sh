@@ -4866,6 +4866,46 @@ append_asset_entry apps/web/src/game/composed/data/fixture.glb ODbL-1.0 \
 assert_violation "ODbL-1.0 on a file in the compositions' directory that is not JSON is rejected" ASSET004 \
   "apps/web/src/game/composed/data/fixture.glb: licence ODbL-1.0 is not permitted at this path"
 
+# --- ASSET004 and ODbL-1.0: a built-in route's stored light, at its two places only ---
+#
+# ADR 0118 D-4, #4846. A route's indexes are `.json` files directly in
+# `apps/web/src/game/light-data/`; its blocks and their notice are directly in
+# the route's own directory under `apps/web/public/light/`. Those pass, and one
+# up, one down, another file there and a block among the indexes are each red.
+
+for light_file in apps/web/src/game/light-data/some-loop.leaf.json \
+  apps/web/public/light/some-loop/LICENCE.txt; do
+  new_fixture
+  write_good_app web
+  write_text_asset "${light_file}"
+  append_asset_entry "${light_file}" ODbL-1.0 "$(fixture_digest "${light_file}")"
+  assert_clean "ODbL-1.0 on ${light_file} passes"
+done
+
+new_fixture
+write_good_app web
+write_binary_asset apps/web/public/light/some-loop/0_-1.0123456789ab.light
+append_asset_entry apps/web/public/light/some-loop/0_-1.0123456789ab.light ODbL-1.0 \
+  "$(fixture_digest apps/web/public/light/some-loop/0_-1.0123456789ab.light)"
+assert_clean "ODbL-1.0 on a light block in its route's directory passes"
+
+for light_file in apps/web/public/light/0_0.0123456789ab.light \
+  apps/web/public/light/some-loop/more/0_0.0123456789ab.light \
+  apps/web/public/light/some-loop/more/LICENCE.txt \
+  apps/web/public/light/some-loop/picture.png \
+  apps/web/public/light/some-loop/index.json \
+  apps/web/public/lights/some-loop/0_0.0123456789ab.light \
+  apps/web/src/game/light-data/0_0.0123456789ab.light \
+  apps/web/src/game/light-data/more/some-loop.leaf.json \
+  packages/domain/fixtures/some-loop/0_0.0123456789ab.light; do
+  new_fixture
+  write_good_app web
+  write_binary_asset "${light_file}"
+  append_asset_entry "${light_file}" ODbL-1.0 "$(fixture_digest "${light_file}")"
+  assert_violation "ODbL-1.0 on ${light_file} is rejected" ASSET004 \
+    "${light_file}: licence ODbL-1.0 is not permitted at this path"
+done
+
 # --- ASSET006: a licence that requires attribution, and the entry that owes it -
 #
 # #357 and [ADR 0023](../docs/adr/0023-cc-by-assets-and-attribution.md). CC-BY is
