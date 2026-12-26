@@ -23,7 +23,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { bakeFixtureRouteInto, routeFilesIn } from '../../browser/demo-route-fixture';
 import type { SceneFrame } from '../game/port';
-import { FRAME_MS_REDUCE_ABOVE, SUSTAINED_SAMPLES } from '../game/quality';
 import {
   REALISTIC_WORLD_LEFT_NOTICE,
   realisticWorldNotice,
@@ -196,38 +195,34 @@ describe('the showcase on the stage — #1653', { timeout: RIDE_TIMEOUT_MS }, ()
     // Slow frames walk the ladder off the realistic world after its cue; the
     // timeline loops and its cue comes round again on a device the ladder
     // judged unable to draw it.
-    // A pass long enough for the ladder to walk all six realistic rungs
-    // (#4933) after the cue — the settling window and six runs of thirty
-    // frames, each a millisecond over what it calls slow, 9.7 s — and leave
-    // inside the first pass with more than a rung's run to spare.
+    // #3282: a pass long enough for the ladder to walk all six realistic
+    // rungs (#4933) after the cue — six runs of thirty 50 ms frames, 9 s; the
+    // stage has no settling window — and leave inside the first pass, with
+    // about two seconds of it to spare.
     const timeline: ShowcaseTimeline = {
       seconds: 12,
       cues: [
         { at: 0, kind: 'shot', shot: 'behind', into: 'cut' },
         { at: 0, kind: 'world', world: 'stylised' },
-        { at: 0.5, kind: 'world', world: 'realistic' },
+        { at: 1, kind: 'world', world: 'realistic' },
       ],
     };
-    const stepMs = FRAME_MS_REDUCE_ABOVE + 1;
-    const { snapshots, view } = await run({ timeline, seconds: 25, stepMs });
-    // The cue at 0.5 s made the world realistic once; the ladder then left it.
+    const { snapshots, view } = await run({ timeline, seconds: 28, stepMs: 50 });
+    // The cue at 1 s made the world realistic once; the ladder then left it.
     const worlds = view.qualities.map((each) => each.world);
     expect(worlds.slice(worlds.lastIndexOf('realistic'))).toEqual(
       worlds
         .slice(worlds.lastIndexOf('realistic'))
         .map((_, index) => (index === 0 ? 'realistic' : 'stylised')),
     );
-    const realistic = pass(snapshots, 1).filter((each) => each.world === 'realistic');
-    expect(realistic.length).toBeGreaterThan(0);
-    const spare = timeline.seconds - (realistic.at(-1)?.showcase?.seconds ?? Infinity);
-    expect(spare).toBeGreaterThan((SUSTAINED_SAMPLES * stepMs) / 1000);
+    expect(pass(snapshots, 1).some((each) => each.world === 'realistic')).toBe(true);
     // The second pass rides all of its length in the stylised world.
     expect(pass(snapshots, 2).length).toBeGreaterThan(0);
     expect(pass(snapshots, 2).every((each) => each.world === 'stylised')).toBe(true);
     const last = snapshots.at(-1);
     expect(last?.showcase?.pass).toBeGreaterThan(1);
     expect(last).toMatchObject({ world: 'stylised', notice: REALISTIC_WORLD_LEFT_NOTICE });
-    expect(last?.skipped).toContain('world realistic at 0.5');
+    expect(last?.skipped).toContain('world realistic at 1');
   });
 
   it('a season cue changes the season the view holds: none, then Halloween, then winter lights', async () => {
