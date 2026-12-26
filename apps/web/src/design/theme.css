@@ -5144,6 +5144,14 @@ a.oyl-button {
    * line ended 33 px under the fold with a workout name on two lines, 55 px on
    * Verdana, and 7 px on Verdana with a name on one.
    *
+   * ⚠️ The selector does not ask for both. It asks for ANY notice straight
+   * after the button, and the two are the same state only by what
+   * `TrainerPanel.tsx` renders: after the button, *No ERG* or the ERG
+   * sentence's `div`, never both and no other notice; and beside the button,
+   * *No ERG* only while a target may still be held (`ergShown`), which is how
+   * losing control leaves it. Another notice put straight after the button
+   * would take this tightest setting without anyone having chosen it.
+   *
    * Spacing and line height only, as above: every sentence is whole, at its own
    * size and in its own place, the buttons keep their 48 px and the 8 px on
    * either side of them. The lines are 1.25 of their size, as the card's are
