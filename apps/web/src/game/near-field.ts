@@ -92,13 +92,7 @@
  * Pure, and naming no rendering library — `three-seam.test.ts`.
  */
 
-import {
-  NEAR_PLANE_METRES,
-  horizontalSpread,
-  verticalHalfTangent,
-  type CameraRig,
-  type RigPoint,
-} from './camera';
+import { NEAR_PLANE_METRES, verticalHalfTangent, type CameraRig, type RigPoint } from './camera';
 import {
   FOOTPRINT_ROLES,
   FOOTPRINT_VERTEX_FLOATS,
@@ -373,12 +367,16 @@ function unit(a: RigPoint): RigPoint {
  * The camera's axes are three's `lookAt` with the world's up, which is how
  * `three-renderer.ts` §`#placeCamera` aims it: forward at the target, right
  * level, up square to both. The camera never rolls (#499).
+ *
+ * `halfTangent` is the tangent of half the lens's angle up the frame:
+ * `camera.ts`' own, unless a film camera's (#4951).
  */
 export function nearPyramid(
   rig: CameraRig,
   aspect: number,
   near: number = NEAR_PLANE_METRES,
   grow = 0,
+  halfTangent: number = verticalHalfTangent(aspect),
 ): NearPyramid {
   const forward = unit(minus(rig.target, rig.eye));
   const right = unit(cross(forward, vector(0, 1, 0)));
@@ -389,8 +387,7 @@ export function nearPyramid(
   // apex moves out by the distance times the sine of its half-angle, so the
   // narrower half-angle decides), and the near plane moves on by `grow`: a
   // pyramid holding every point within `grow` of the one it grew from.
-  const spread = horizontalSpread(aspect);
-  const halfTangent = verticalHalfTangent(aspect);
+  const spread = aspect * halfTangent;
   const narrowest = Math.min(spread, halfTangent);
   const back = grow > 0 ? grow / (narrowest / Math.hypot(1, narrowest)) : 0;
   if (back > 0) {
@@ -931,8 +928,10 @@ export function clearOfTheCamera(
   shapesOf: ShapesOf,
   /** How far a shape may move from where it stands — #630's breeze. @see nearPyramid */
   grow = 0,
+  /** @see nearPyramid */
+  halfTangent?: number,
 ): readonly ScatterItem[] {
-  const pyramid = nearPyramid(rig, aspect, NEAR_PLANE_METRES, grow);
+  const pyramid = nearPyramid(rig, aspect, NEAR_PLANE_METRES, grow, halfTangent);
   let kept: ScatterItem[] | undefined;
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index] as ScatterItem;

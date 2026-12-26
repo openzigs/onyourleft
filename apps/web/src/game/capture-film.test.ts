@@ -21,7 +21,8 @@ import {
   type RoutePoint,
 } from '@onyourleft/domain';
 
-import { cameraRig, type RigPoint } from './camera';
+import { BUILT_KINDS } from './buildings';
+import { cameraRig, NEAR_PLANE_METRES, type RigPoint } from './camera';
 import {
   alongRoad,
   CAPTURE_SHOT_KEY,
@@ -36,6 +37,7 @@ import {
   type FilmPlace,
   type FilmShot,
   focusSlide,
+  nearReach,
   poseFor,
   publishNegative,
   roadAt,
@@ -43,9 +45,13 @@ import {
 } from './capture-film';
 import { CAPTURE_MODE } from './capture-scene';
 import type { FootprintPlan } from './footprint-buildings';
+import { HOUSE_MODELS, plotModelFootprint } from './house-models';
 import { mappedBuildingsOf } from './mapped-buildings';
+import { nearPyramid } from './near-field';
 import type { SceneFrame } from './port';
+import type { ScatterItem } from './scatter';
 import { sceneFrame } from './scene';
+import { STRUCTURE_FOOTPRINTS } from './settlements';
 import { atStartLine } from './simulation';
 import { corridorOrigin, ROAD_WIDTH_METRES, VIEW_BEHIND_METRES } from './terrain';
 
@@ -305,14 +311,17 @@ describe('the lens — #4937', () => {
 
 describe('where a camera may not be — #4937', () => {
   const frame = frameAt(500);
+  /** A near plane as far off at its corners as at its middle: the narrowest lens there could be. */
+  const reach = NEAR_PLANE_METRES;
+  const wide = filmLens(shot(rider(0, 3, 1), rider(0, 0, 1), { millimetres: 14 }), 3, 16 / 9);
   const marker = markerOf(frame);
 
   it('is in the ground, or in the road', () => {
     const road = roadAt(frame.corridor, 500);
-    expect(filmFault(frame, { x: road.x, y: road.y + 0.05, z: road.z })).toMatch(/ground/u);
+    expect(filmFault(frame, { x: road.x, y: road.y + 0.05, z: road.z }, reach)).toMatch(/ground/u);
     const off = { x: road.x + road.rightX * 25, z: road.z + road.rightZ * 25 };
-    expect(filmFault(frame, { ...off, y: -200 })).toMatch(/ground/u);
-    expect(filmFault(frame, { ...off, y: 60 })).toBeUndefined();
+    expect(filmFault(frame, { ...off, y: -200 }, reach)).toMatch(/ground/u);
+    expect(filmFault(frame, { ...off, y: 60 }, reach)).toBeUndefined();
     // The road's width is `terrain.ts`'s: the verge past it is the ground's to say.
     expect(ROAD_WIDTH_METRES).toBe(7);
   });
@@ -323,10 +332,90 @@ describe('where a camera may not be — #4937', () => {
       y: marker.y + 1,
       z: marker.z + marker.headingZ * along + marker.headingX * across,
     });
-    expect(filmFault(frame, away(0, 0.3))).toMatch(/against a rider/u);
-    expect(filmFault(frame, away(1, 0))).toMatch(/against a rider/u);
-    expect(filmFault(frame, away(0, 1))).toBeUndefined();
-    expect(filmFault(frame, { ...away(0, 0), y: marker.y + 3 })).toBeUndefined();
+    expect(filmFault(frame, away(0, 0.3), reach)).toMatch(/against a rider/u);
+    expect(filmFault(frame, away(1, 0), reach)).toMatch(/against a rider/u);
+    expect(filmFault(frame, away(0, 1), reach)).toBeUndefined();
+    expect(filmFault(frame, { ...away(0, 0), y: marker.y + 3 }, reach)).toBeUndefined();
+    // #4951: half a metre off their side, the near plane is in their ribs.
+    expect(filmFault(frame, away(0, 0.6), reach)).toMatch(/against a rider/u);
+    expect(filmFault(frame, away(1.3, 0), reach)).toMatch(/against a rider/u);
+    expect(filmFault(frame, away(1.6, 0), reach)).toBeUndefined();
+    // Clear for the narrowest lens, and inside a wide one's near plane.
+    expect(filmFault(frame, away(0, 0.9), nearReach(wide, 16 / 9))).toMatch(/against a rider/u);
+    expect(filmFault(frame, away(0, 0.9), reach)).toBeUndefined();
+  });
+
+  it('keeps every corner of the near plane off them, through the lens it films with — #4951', () => {
+    for (const lens of [wide, filmLens(shot(rider(0, 3, 1), rider(0, 0, 1)), 3, 16 / 9)]) {
+      const { eye, target } = { eye: { x: 3, y: 2, z: 1 }, target: { x: 9, y: 1, z: 4 } };
+      const up = Math.tan((lens.fieldOfViewDegrees * Math.PI) / 360);
+      const { points } = nearPyramid({ eye, target }, 16 / 9, NEAR_PLANE_METRES, 0, up);
+      for (const corner of points.slice(1)) {
+        expect(apart(corner, eye)).toBeCloseTo(nearReach(lens, 16 / 9), 9);
+      }
+    }
+  });
+
+  it('is inside a building we placed, whichever way it is turned, and as long as its model — #4951', () => {
+    const at = { x: marker.x + 200, y: marker.y, z: marker.z + 200 };
+    const standing = (item: Partial<ScatterItem>): SceneFrame => ({
+      ...frame,
+      scatter: [{ kind: 'building', ...at, rotation: 0, scale: 1, variant: 0, ...item }],
+    });
+    /** `along` the item's own z and `across` it, turned by `rotation`. */
+    const place = (rotation: number, across: number, along: number, up: number): RigPoint => ({
+      x: at.x + across * Math.cos(rotation) + along * Math.sin(rotation),
+      y: at.y + up,
+      z: at.z - across * Math.sin(rotation) + along * Math.cos(rotation),
+    });
+    for (const kind of BUILT_KINDS) {
+      const { x, front } = STRUCTURE_FOOTPRINTS[kind];
+      for (const rotation of [0, 0.7, 2]) {
+        const built = standing({ kind, rotation });
+        expect(filmFault(built, place(rotation, 0, 0, 2), reach), kind).toMatch(/a building/u);
+        const corner = place(rotation, x - 0.1, front - 0.1, 2);
+        expect(filmFault(built, corner, reach), kind).toMatch(/a building/u);
+        for (const out of [
+          place(rotation, x + 0.2, 0, 2),
+          place(rotation, 0, front + 0.2, 2),
+          place(rotation, 0, 0, 20),
+        ]) {
+          expect(filmFault(built, out, reach), kind).toBeUndefined();
+        }
+      }
+    }
+    // Scaled up, it is as big as it is drawn.
+    const far = place(0, STRUCTURE_FOOTPRINTS.building.x + 1, 0, 2);
+    expect(filmFault(standing({ scale: 1.5 }), far, reach)).toMatch(/a building/u);
+    // A model longer than the plot's own house.
+    const house = HOUSE_MODELS.findIndex((model) => model.id === 'rva_detached_house_01a');
+    const { back } = plotModelFootprint(house, STRUCTURE_FOOTPRINTS.building.front);
+    const behind = place(0, 0, back + 0.5, 2);
+    expect(back).toBeLessThan(STRUCTURE_FOOTPRINTS.building.back - 1);
+    expect(filmFault(standing({ house }), behind, reach)).toMatch(/a building/u);
+    expect(filmFault(standing({}), behind, reach)).toBeUndefined();
+    // A hedge is not one to be inside: the view counts what its near plane cuts.
+    expect(filmFault(standing({ kind: 'hedge' }), place(0, 0, 0, 0.5), reach)).toBeUndefined();
+  });
+
+  it('is on road that is not built, on every frame of the shot — #4951', () => {
+    const road = (along: number): FilmPlace => ({ from: 'road', along, across: 0, up: 3 });
+    const { centre } = frame.corridor;
+    const [first, last] = [centre[0]?.along ?? 0, centre.at(-1)?.along ?? 0];
+    const fault = (eye: FilmPlace, target: FilmPlace): string | undefined =>
+      filmed(shot(eye, target))?.fault;
+    expect(fault(road(first + 5), road(last - 5))).toBeUndefined();
+    expect(fault(road(last + 5), road(500))).toMatch(/road that is not built/u);
+    expect(fault(road(500), road(last + 5))).toMatch(/road that is not built/u);
+    expect(fault(road(first - 5), road(500))).toMatch(/road that is not built/u);
+    expect(fault(road(500), road(last + 5))).not.toMatch(/\d/u);
+    // The road being built up to it later does not make it the place asked for.
+    const film = new CaptureFilm(shot(road(last + 5), road(500)));
+    film.start(0);
+    expect(film.frame(frame, 500, 5_000, 16 / 9)?.fault).toBeDefined();
+    expect(film.frame(frameAt(530), 530, 6_000, 16 / 9)?.fault).toMatch(/not built/u);
+    film.start(0);
+    expect(film.frame(frameAt(530), 530, 5_000, 16 / 9)?.fault).toBeUndefined();
   });
 
   it('is inside a mapped building, below its roof', () => {
@@ -345,11 +434,11 @@ describe('where a camera may not be — #4937', () => {
     } as unknown as FootprintPlan;
     const buildings = mappedBuildingsOf([plan]);
     const built = { ...frame, mappedBuildings: { buildings } } as unknown as SceneFrame;
-    expect(filmFault(built, { ...at, y: 30 })).toMatch(/inside a building/u);
-    expect(filmFault(built, { ...at, y: 90 })).toBeUndefined();
-    expect(filmFault(built, { x: at.x + 20, y: 30, z: at.z })).toBeUndefined();
+    expect(filmFault(built, { ...at, y: 30 }, reach)).toMatch(/inside a building/u);
+    expect(filmFault(built, { ...at, y: 90 }, reach)).toBeUndefined();
+    expect(filmFault(built, { x: at.x + 20, y: 30, z: at.z }, reach)).toBeUndefined();
     // Where it is, is a real place on a built-in road: never said.
-    expect(filmFault(built, { ...at, y: 30 })).not.toMatch(/\d/u);
+    expect(filmFault(built, { ...at, y: 30 }, reach)).not.toMatch(/\d/u);
   });
 });
 

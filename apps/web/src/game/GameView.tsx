@@ -7360,9 +7360,7 @@ function GameScreen({
               world: view.drawnWorld ?? 'stylised',
               events: captureLog.events(),
               rider: { body: riderBodyRef.current, kit: kitColourRef.current },
-              ...(filmed === undefined
-                ? {}
-                : { film: { fault: filmed.fault, cut: view.filmCut ?? 0 } }),
+              ...(filmed === undefined ? {} : { film: { fault: filmed.fault, cut: view.filmCut } }),
             });
             if (filmed !== undefined) publishNegative(() => view.negative?.());
           }

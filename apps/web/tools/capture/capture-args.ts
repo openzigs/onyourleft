@@ -99,6 +99,11 @@ function readFrame(
 /** What of the map a scene's ride needs: a free ride's start and blocks, or a built-in route's blocks. */
 type MapNeeded = 'open-world' | 'blocks' | 'none';
 
+/** #4951: the scenes that take `--archive` and no `--start`, as a message names them. */
+const MAPPED_SCENES = Object.keys(CAPTURE_SCENES)
+  .filter((scene) => mapNeededBy(scene) === 'blocks')
+  .join(', ');
+
 /** #4937: what `scene` needs of the map. */
 function mapNeededBy(scene: string): MapNeeded {
   const ridden = CAPTURE_SCENES[scene];
@@ -133,7 +138,9 @@ function readOpenWorld(
   if (needed === 'none' && (start !== undefined || archive !== undefined)) {
     return {
       ok: false,
-      message: 'capture: --start and --archive are for a scene that rides the open world',
+      message:
+        `capture: ${what} takes neither --start nor --archive: both are for a scene that rides the ` +
+        `open world, and --archive alone for one on a mapped built-in route (${MAPPED_SCENES})`,
     };
   }
   if (start !== undefined) {

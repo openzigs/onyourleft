@@ -30,18 +30,28 @@
  * camera's, not the ride's.
  */
 
-import { CAMERA_ABOVE_METRES, CAMERA_BEHIND_METRES, type RigPoint } from './camera';
-import { RIDER_HEIGHT_METRES } from './bicycle';
+import {
+  CAMERA_ABOVE_METRES,
+  CAMERA_BEHIND_METRES,
+  NEAR_PLANE_METRES,
+  type RigPoint,
+} from './camera';
+import { RIDER_HALF_WIDTH_METRES, RIDER_HEIGHT_METRES } from './bicycle';
+import { isBuiltKind } from './buildings';
+import { HOUSE_MODELS } from './house-models';
 import { groundHeightReader } from './landform';
 import { insideRing, plansNear } from './mapped-buildings';
+import { sceneryReach } from './near-field';
 import type { CameraPose, FilmExposure, FilmLens, SceneFrame } from './port';
 import { CAPTURE_MODE } from './capture-scene';
+import type { ScatterItem } from './scatter';
+import { groundedFootprintOf, STRUCTURE_FOOTPRINTS } from './settlements';
 import type { CorridorPoint, RoadCorridor } from './terrain';
 
 /**
  * Where the capture tool leaves the shot on the page. Also the mark a build
  * that carries this module is found by (`tools/capture/capture-stays-out.ts`
- * §`CAPTURE_FILM_MARK`, which mirrors it).
+ * §`CAPTURE_FILM_MARKS`, which mirrors it).
  */
 export const CAPTURE_SHOT_KEY = 'oyl-capture-film:shot';
 
@@ -54,7 +64,8 @@ export const CAPTURE_SHOT_KEY = 'oyl-capture-film:shot';
  *   so a camera ten metres ahead is round the bend and not in the hedge.
  * - from `road`: {@link along} is the route's own distance, {@link across} is
  *   from the middle of the road, and {@link up} from the ground there. It is
- *   found once, as the shot opens, and stands still.
+ *   found once, as the shot opens, and stands still. The road must be built
+ *   there by then, or no frame of the shot may be filmed.
  */
 export interface FilmPlace {
   readonly from: 'rider' | 'road';
@@ -106,9 +117,14 @@ export interface FilmShot {
 /** The width of the frame {@link FilmShot.millimetres} is of: a full-frame camera's. */
 export const FILM_GATE_MILLIMETRES = 36;
 
-/** The nearest a camera may come to the ground, and to a rider's body, metres. */
+/** The nearest a camera may come to the ground, metres. */
 export const FILM_GROUND_CLEAR_METRES = 0.12;
-export const FILM_RIDER_CLEAR_METRES = 0.45;
+
+/**
+ * How much further than its near plane reaches a camera is kept from a rider,
+ * metres: what of a knee or an elbow is outside the box they are taken to fill.
+ */
+export const FILM_RIDER_CLEAR_METRES = 0.1;
 
 /** `share` of the way through a shot, as the camera's {@link FilmEase} has it. */
 export function eased(ease: FilmEase, share: number): number {
@@ -279,15 +295,26 @@ export function filmLens(shot: FilmShot, focusMetres: number, aspect: number): F
 }
 
 /**
- * Why no camera may be at `eye` in `frame`, in words, or `undefined`: under
- * the ground, inside a mapped building, or against a rider. What the near
+ * How far from the eye the corners of its near plane are, metres, for `lens`
+ * on a frame `aspect` wide for its height: nothing nearer than this is sure to
+ * be drawn whole.
+ */
+export function nearReach(lens: FilmLens, aspect: number): number {
+  const up = Math.tan((lens.fieldOfViewDegrees * Math.PI) / 360);
+  return NEAR_PLANE_METRES * Math.hypot(1, up, up * aspect);
+}
+
+/**
+ * Why no camera whose near plane reaches `reach` ({@link nearReach}) may be at
+ * `eye` in `frame`, in words, or `undefined`: under the ground, inside a
+ * building, from map data or placed by us, or where it would cut a rider open. What the near
  * plane would cut of the scenery the view says itself, from the shapes it
  * draws (`port.ts` §`GameView.filmCut`).
  *
  * ⚠️ No message says where: a place on a built-in road is a real one, and the
  * tool prints these.
  */
-export function filmFault(frame: SceneFrame, eye: RigPoint): string | undefined {
+export function filmFault(frame: SceneFrame, eye: RigPoint, reach: number): string | undefined {
   const ground = groundHeightReader(frame.terrain.mesh)(eye.x, eye.z);
   const road = roadHeightUnder(frame.corridor, eye);
   const under = Math.max(Number.isNaN(ground) ? -Infinity : ground, road ?? -Infinity);
@@ -302,37 +329,56 @@ export function filmFault(frame: SceneFrame, eye: RigPoint): string | undefined 
         inside = true;
       }
     });
-    if (inside) return 'the camera is inside a building';
+    if (inside) return INSIDE_A_BUILDING;
   }
+  if (frame.scatter.some((item) => insidePlaced(item, eye))) return INSIDE_A_BUILDING;
   for (const marker of frame.markers) {
-    const up = Math.min(Math.max(eye.y, marker.y), marker.y + RIDER_HEIGHT_METRES);
-    if (
-      Math.hypot(eye.x - marker.x, eye.y - up, eye.z - marker.z) <
-      FILM_RIDER_CLEAR_METRES + BICYCLE_HALF_LENGTH_METRES * alongness(marker, eye)
-    ) {
+    if (fromRider(marker, eye) < reach + FILM_RIDER_CLEAR_METRES) {
       return `the camera is against a rider (${marker.kind})`;
     }
   }
   return undefined;
 }
 
+const INSIDE_A_BUILDING = 'the camera is inside a building';
+
+/**
+ * Whether `eye` is inside the box of a building we placed (`settlements.ts`):
+ * its kind's outline, or its house model's (#1566), which the realistic world
+ * may draw instead and which is longer.
+ */
+function insidePlaced(item: ScatterItem, eye: RigPoint): boolean {
+  if (!isBuiltKind(item.kind)) return false;
+  const cos = Math.cos(item.rotation);
+  const sin = Math.sin(item.rotation);
+  const dx = (eye.x - item.x) / item.scale;
+  const dz = (eye.z - item.z) / item.scale;
+  // Into the item's own frame, as `near-field.ts` §`intrudes` turns it out of it.
+  const x = dx * cos - dz * sin;
+  const z = dx * sin + dz * cos;
+  const { top } = sceneryReach(item.kind, 'realistic');
+  const model = item.house === undefined ? undefined : HOUSE_MODELS[item.house];
+  if (eye.y > item.y + Math.max(top, model?.height ?? 0) * item.scale) return false;
+  return [STRUCTURE_FOOTPRINTS[item.kind], groundedFootprintOf(item)].some(
+    (outline) =>
+      outline !== undefined && Math.abs(x) < outline.x && z > outline.back && z < outline.front,
+  );
+}
+
 /** Half a bicycle's length, near enough: a rider is longer than they are wide. */
 const BICYCLE_HALF_LENGTH_METRES = 0.85;
 
-/** How much of the way from a rider to `eye` is along their bicycle: 1 ahead or behind, 0 beside. */
-function alongness(
-  marker: {
-    readonly x: number;
-    readonly z: number;
-    readonly headingX: number;
-    readonly headingZ: number;
-  },
-  eye: RigPoint,
-): number {
+/** How far `eye` is from the box a rider and their bicycle fill, metres. */
+function fromRider(marker: SceneFrame['markers'][number], eye: RigPoint): number {
   const dx = eye.x - marker.x;
   const dz = eye.z - marker.z;
-  const range = Math.hypot(dx, dz);
-  return range > 0 ? Math.abs(dx * marker.headingX + dz * marker.headingZ) / range : 0;
+  const along = Math.abs(dx * marker.headingX + dz * marker.headingZ);
+  const across = Math.abs(dz * marker.headingX - dx * marker.headingZ);
+  return Math.hypot(
+    Math.max(0, along - BICYCLE_HALF_LENGTH_METRES),
+    Math.max(0, across - RIDER_HALF_WIDTH_METRES),
+    Math.max(0, marker.y - eye.y, eye.y - marker.y - RIDER_HEIGHT_METRES),
+  );
 }
 
 /** The road's height under `eye`, if it is over the carriageway. */
@@ -411,6 +457,8 @@ export class CaptureFilm {
   readonly #shot: FilmShot;
   /** Where each `road` place of the shot was found, by key and part, once it opened. */
   readonly #stood = new Map<string, RigPoint>();
+  /** Whether one of them is on road that is not built. @see FilmPlace */
+  #offTheRoad = false;
   #startedAtMs: number | undefined;
 
   constructor(shot: FilmShot) {
@@ -426,6 +474,7 @@ export class CaptureFilm {
   start(nowMs: number): void {
     this.#startedAtMs = nowMs;
     this.#stood.clear();
+    this.#offTheRoad = false;
   }
 
   /**
@@ -449,10 +498,13 @@ export class CaptureFilm {
     const eye = this.#place('eye', frame, on, share);
     const target = this.#place('target', frame, on, share);
     const range = Math.hypot(target.x - eye.x, target.y - eye.y, target.z - eye.z);
+    const lens = filmLens(this.#shot, range, aspect);
     return {
       camera: poseFor(eye, target),
-      lens: filmLens(this.#shot, range, aspect),
-      fault: filmFault(frame, eye),
+      lens,
+      fault: this.#offTheRoad
+        ? 'a place of the shot is on road that is not built'
+        : filmFault(frame, eye, nearReach(lens, aspect)),
     };
   }
 
@@ -482,6 +534,10 @@ export class CaptureFilm {
   #standing(name: string, frame: SceneFrame, place: FilmPlace): RigPoint {
     const known = this.#stood.get(name);
     if (known !== undefined) return known;
+    const { centre } = frame.corridor;
+    const [first, last] = [centre[0], centre.at(-1)] as [CorridorPoint, CorridorPoint];
+    // `roadAt` answers with the end of the road for a place past it.
+    if (place.along < first.along || place.along > last.along) this.#offTheRoad = true;
     const road = onRoad(frame.corridor, place.along, place.across, { up: 0 });
     const ground = groundHeightReader(frame.terrain.mesh)(road.x, road.z);
     const onTheRoad = Math.abs(place.across) <= ROAD_HALF_WIDTH_METRES;

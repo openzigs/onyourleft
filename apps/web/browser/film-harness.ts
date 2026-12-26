@@ -29,7 +29,7 @@ import { qualitySettings } from '../src/game/quality';
 import { sceneFrame } from '../src/game/scene';
 import { atStartLine } from '../src/game/simulation';
 import { corridorOrigin } from '../src/game/terrain';
-import { loadSceneryModels, threeGameRenderer } from '../src/game/three-renderer';
+import { loadSceneryModels, riderFadeOf, threeGameRenderer } from '../src/game/three-renderer';
 
 export interface FilmMeasurement {
   readonly bytes: number;
@@ -63,7 +63,20 @@ export interface FilmMeasurement {
     readonly clear: number | undefined;
     readonly inTree: number | undefined;
     readonly ridden: number | undefined;
+    /**
+     * #4951: a post off to one side of the eye, through the frame's own lens,
+     * whose near plane reaches it, and through a long one, whose does not.
+     */
+    readonly besideWide: number | undefined;
+    readonly besideLong: number | undefined;
   };
+  /**
+   * #4951: the most any pixel of a film frame changes when riders are told to
+   * fade, with another rider between, just after the ride's own frame faded
+   * them: their body, and their shadow on the ground. And the share of the
+   * ride's own frame that telling them changes: what there was to see.
+   */
+  readonly faded: { readonly film: number; readonly ridden: number };
   /** How much one pixel differs from the next, on average, through a pinhole and a wide lens. */
   readonly sharp: number;
   readonly blurred: number;
@@ -140,8 +153,8 @@ async function measure(): Promise<FilmMeasurement> {
   // Built again for each draw, as a ride's are: a second frame takes the first's ground.
   const a = 1_000;
   const b = 1_004;
-  const lens = (apertureMetres: number): FilmLens => ({
-    fieldOfViewDegrees: 60,
+  const lens = (apertureMetres: number, fieldOfViewDegrees = 60): FilmLens => ({
+    fieldOfViewDegrees,
     focusMetres: 6,
     apertureMetres,
     light: 1,
@@ -206,8 +219,8 @@ async function measure(): Promise<FilmMeasurement> {
     gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     return pixels;
   };
-  const covered = (film: SceneFrame['film']): number => {
-    const alone = canvasOf({ ...at(a), film });
+  /** The ride at `a` with another rider between the ride camera and the rider. */
+  const withOneBetween = (film: SceneFrame['film']): SceneFrame => {
     const frame = at(a);
     const rider = frame.markers.find((marker) => marker.kind === 'rider');
     if (rider === undefined) throw new Error('no rider');
@@ -217,7 +230,11 @@ async function measure(): Promise<FilmMeasurement> {
       x: rider.x - rider.headingX * 2.2,
       z: rider.z - rider.headingZ * 2.2,
     };
-    const both = canvasOf({ ...frame, film, markers: [...frame.markers, near] });
+    return { ...frame, film, markers: [...frame.markers, near] };
+  };
+  const covered = (film: SceneFrame['film']): number => {
+    const alone = canvasOf({ ...at(a), film });
+    const both = canvasOf(withOneBetween(film));
     let changed = 0;
     for (let pixel = 0; pixel < both.length; pixel += 4) {
       if (Math.abs((both[pixel + 1] as number) - (alone[pixel + 1] as number)) > 8) changed += 1;
@@ -225,6 +242,40 @@ async function measure(): Promise<FilmMeasurement> {
     return changed / (WIDTH * HEIGHT);
   };
   const riderBetween = [covered({ lens: lens(0) }), covered(undefined)] as const;
+  /** Every pixel's change in green, 0 to 255, when riders are told to fade. */
+  const fades = (film: SceneFrame['film']): number[] => {
+    const told = (['off', 'fade'] as const).map((fade) => {
+      riderFadeOf(view, fade);
+      // The ride's own frame first: it is what a shadow's fade would be left from.
+      canvasOf(withOneBetween(undefined));
+      return canvasOf(withOneBetween(film));
+    }) as [Uint8Array, Uint8Array];
+    return Array.from({ length: WIDTH * HEIGHT }, (_, pixel) =>
+      Math.abs((told[0][pixel * 4 + 1] as number) - (told[1][pixel * 4 + 1] as number)),
+    );
+  };
+  const faded = {
+    film: Math.max(...fades({ lens: lens(0) })),
+    ridden: mean(fades(undefined).map((change) => (change > 8 ? 1 : 0))),
+  };
+  /** What the view counts at the camera, with a post 0.45 m on and 0.3 m to one side. */
+  const besideBy = (fieldOfViewDegrees: number): number | undefined => {
+    const frame = at(a);
+    const { headingX, headingZ } = frame.camera;
+    const { eye } = cameraRig(frame.camera);
+    const post = {
+      kind: 'post' as const,
+      x: eye.x + headingX * 0.45 - headingZ * 0.3,
+      y: eye.y - 0.6,
+      z: eye.z + headingZ * 0.45 + headingX * 0.3,
+      rotation: 0,
+      scale: 1,
+      variant: 0,
+    };
+    const film = { lens: lens(0, fieldOfViewDegrees) };
+    view.render({ ...frame, film, scatter: [...frame.scatter, post] });
+    return view.filmCut;
+  };
   /** What the view counts at the camera, with a tree `ahead` metres in front of the eye. */
   const cutBy = (ahead: number, film: SceneFrame['film']): number | undefined => {
     const frame = at(a);
@@ -247,9 +298,12 @@ async function measure(): Promise<FilmMeasurement> {
     clear: cutBy(30, { lens: lens(0) }),
     inTree: cutBy(0.4, { lens: lens(0) }),
     ridden: cutBy(0.4, undefined),
+    besideWide: besideBy(60),
+    besideLong: besideBy(10),
   };
   const measured: FilmMeasurement = {
     riderBetween,
+    faded,
     cut,
     bytes: whole.length,
     expectedBytes: WIDTH * HEIGHT * 6,

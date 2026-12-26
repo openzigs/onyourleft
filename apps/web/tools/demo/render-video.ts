@@ -173,17 +173,46 @@ export function startEncoder(ffmpeg: string, args: readonly string[]): Encoder {
   });
   // A failed write is reported by the exit, with ffmpeg's own reason.
   child.stdin.on('error', () => undefined);
+  // #4951: and to the frame that is waiting for it, which no `drain` will come
+  // for. ⚠️ One listener, not one a frame: each would hold its frame for good.
+  let gone: Error | undefined;
+  let waiting: ((reason: Error) => void) | undefined;
+  const stop = (reason: Error): void => {
+    gone = reason;
+    waiting?.(reason);
+  };
+  exited.then(() => {
+    stop(new Error('ffmpeg ended before the last frame'));
+  }, stop);
   return {
-    write: (frame) =>
-      new Promise<void>((done) => {
-        if (child.stdin.write(frame)) done();
-        else child.stdin.once('drain', done);
-      }),
+    write: async (frame) => {
+      if (gone !== undefined) throw gone;
+      if (child.stdin.write(frame)) return;
+      await new Promise<void>((done, fail) => {
+        waiting = fail;
+        child.stdin.once('drain', done);
+      });
+      waiting = undefined;
+    },
     end: async () => {
       child.stdin.end();
       await exited;
     },
   };
+}
+
+/**
+ * Draw into `encoder` and end it. What stopped the drawing is the reason given:
+ * an encoder that was handed no whole video then fails too, of that — #4951.
+ */
+export async function encodeInto(encoder: Encoder, draw: () => Promise<void>): Promise<void> {
+  try {
+    await draw();
+  } catch (error) {
+    await encoder.end().catch(() => undefined);
+    throw error;
+  }
+  await encoder.end();
 }
 
 /** The encoders this `ffmpeg` has. Also the capture's (#3152). */

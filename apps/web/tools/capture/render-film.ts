@@ -36,7 +36,7 @@ import type { Page } from '@playwright/test';
 import { LAUNCH_ARGS } from '../../playwright.config';
 import type { CaptureFilmTarget } from '../../src/game/capture-film';
 import { CAPTURE_SCENES, type CaptureSnapshot } from '../../src/game/capture-scene';
-import { encoders, startEncoder, type Encoder } from '../demo/render-video';
+import { encodeInto, encoders, startEncoder, type Encoder } from '../demo/render-video';
 import { hasEncoder } from '../demo/video';
 import {
   clippedShare,
@@ -130,6 +130,7 @@ export function filmProblem(
   const at = `film: frame ${String(frame)}: `;
   if (film === undefined) return `${at}no film camera drew it`;
   if (film.fault !== undefined) return at + film.fault;
+  if (film.cut === undefined) return `${at}the view did not say what the camera is inside`;
   if (film.cut > 0) return `${at}the camera is inside a plant, a wall or a post`;
   return undefined;
 }
@@ -221,7 +222,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
       });
       const encoder = encode('png');
       const startedAt = Date.now();
-      try {
+      await encodeInto(encoder, async () => {
         let pressed = 0;
         for (let frame = 0; frame < frames; frame += 1) {
           await page.evaluate(async (ms) => {
@@ -234,9 +235,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
           await encoder.write(await picture(page));
           options.onFrame?.(frame + 1, frames);
         }
-      } finally {
-        await encoder.end();
-      }
+      });
       renameSync(partial, master);
       return { master, frames, secondsPerSecond: took(startedAt), along: [0, 0], clipped: 0 };
     });
@@ -269,7 +268,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
     let clipped = 0;
     const encoder = encode(camera === undefined ? 'png' : 'film');
     const startedAt = Date.now();
-    try {
+    await encodeInto(encoder, async () => {
       for (let frame = 0; frame < frames; frame += 1) {
         if (camera === undefined) {
           last = await move(1000 * (from + frame / request.fps), frame, riderProblem);
@@ -293,9 +292,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
         }
         options.onFrame?.(frame + 1, frames);
       }
-    } finally {
-      await encoder.end();
-    }
+    });
     renameSync(partial, master);
     return {
       master,
