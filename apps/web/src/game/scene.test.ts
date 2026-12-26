@@ -692,7 +692,9 @@ describe('the frame carries the scenery for the road it drew', () => {
     // so a frame beside houses carries a few fewer than it placed. The rung is
     // still what bounds it, and still binds: nowhere near the top rung's count.
     expect(atTheFloor).toBeLessThanOrEqual(floor);
-    expect(atTheFloor).toBeGreaterThan(floor * 0.8);
+    // ⚠️ And fewer again since #4833: what a frame ahead has no room for is not
+    // drawn in this one either (`scatter.ts` §`SteadyBudget`). 48 of 60 here.
+    expect(atTheFloor).toBeGreaterThan(floor * 0.75);
     // Non-vacuity: the top rung has to be carrying more than the floor allows,
     // or this fixture is too sparse for the budget to bind and the assertion
     // above is about a route rather than about a rung.

@@ -40,6 +40,7 @@ import {
   CLUSTER_SPAN_METRES,
   MINIMUM_SCATTER_SEPARATION_METRES,
   SCATTER_BAND_METRES,
+  SCATTER_CELL_METRES,
   SCATTER_KINDS,
   SCATTER_MAX_ITEMS,
   SCATTER_VERGE_METRES,
@@ -48,8 +49,10 @@ import {
   SCATTER_SCALE_LOWEST,
   SCATTER_VARIANT_SLOTS,
   cellSpanMetres,
+  plantedInBudget,
   scatterAt,
   scatterSeed,
+  type PlantedRoad,
   type ScatterBudget,
   type ScatterItem,
   type SceneryKind,
@@ -1186,13 +1189,145 @@ describe('the budget', () => {
     expect(unbounded.length).toBeGreaterThan(SCATTER_MAX_ITEMS);
   });
 
-  it('is never exceeded', () => {
-    const bounded = place(profile, from, from + span, {
-      maxItems: SCATTER_MAX_ITEMS,
-      riderMetres: from + 60,
-    });
+  it('is never exceeded, and most of it is spent', () => {
+    // ⚠️ Exactly the budget until #4833. What a frame ahead has no room for is
+    // kept out of this one, so that it does not come and go: 231 of 240 here.
+    // Every 7 m, which is every part of a cell the rider can be in.
+    let spent = 0;
+    let frames = 0;
+    for (let rider = from + 60; rider < from + 460; rider += 7) {
+      const bounded = place(profile, rider - 60, rider + 400, {
+        maxItems: SCATTER_MAX_ITEMS,
+        riderMetres: rider,
+      });
+      expect(bounded.length).toBeLessThanOrEqual(SCATTER_MAX_ITEMS);
+      if (place(profile, rider - 60, rider + 400).length <= SCATTER_MAX_ITEMS) continue;
+      spent += bounded.length;
+      frames += 1;
+    }
+    expect(frames).toBeGreaterThan(20);
+    expect(spent / frames).toBeGreaterThan(SCATTER_MAX_ITEMS * 0.9);
+  });
 
-    expect(bounded.length).toBe(SCATTER_MAX_ITEMS);
+  it('holds on a loop shorter than the view, and at both ends of a road that is not one', () => {
+    for (const road of [
+      circuit(60),
+      circuit(70),
+      eastRoute({ latitude: 45, altitude: 0, points: 60 }),
+    ]) {
+      for (let rider = 0; rider <= 2 * road.totalDistance; rider += 5) {
+        const budget = { maxItems: 40, riderMetres: rider };
+        const drawn = place(road, rider - 60, rider + 400, budget);
+        expect(drawn.length).toBeLessThanOrEqual(40);
+        expect(new Set(drawn.map((item) => `${String(item.x)},${String(item.z)}`)).size).toBe(
+          drawn.length,
+        );
+      }
+      expect(place(road, 40, 500, { maxItems: 40, riderMetres: 100 }).length).toBeGreaterThan(25);
+    }
+  });
+
+  it('draws all a loop shorter than the view has where there is room for it, but for one cell of it', () => {
+    const road = circuit(60);
+    const all = place(road, 40, 500, { maxItems: 100_000, riderMetres: 100 });
+    expect(all.length).toBeGreaterThan(40);
+    const drawn = place(road, 40, 500, { maxItems: all.length, riderMetres: 100 });
+    // But for one cell's worth: which end of the view the cell at the seam is
+    // in turns on where in their own cell the rider is, so room is kept for both.
+    expect(drawn.length).toBeGreaterThanOrEqual(all.length - 2 * SCATTER_BANDS_PER_SIDE);
+  });
+
+  it('is shared with trees planted along the road, half of it kept for the rest and none of either coming back', () => {
+    // More planted trees in any view than the whole budget: one every 3 m.
+    const planted: PlantedRoad = {
+      between: (start, end) => {
+        const found: number[] = [];
+        for (let at = Math.ceil(start / 3) * 3; at < end; at += 3) found.push(at);
+        return found;
+      },
+    };
+    const most = 60;
+    const seen = new Map<number, number>();
+    for (let rider = from + 60; rider < from + 460; rider += 4) {
+      const span = [rider - 60, rider + 400] as const;
+      const budget = { maxItems: most, riderMetres: rider, planted };
+      const drawn = plantedInBudget(
+        profile,
+        corridorOrigin(profile),
+        scatterSeed(profile),
+        ...span,
+        budget,
+      );
+      const trees = planted.between(...span).filter(drawn);
+      const rest = place(profile, ...span, budget);
+      expect(trees.length + rest.length).toBeLessThanOrEqual(most);
+      expect(trees.length).toBeGreaterThan(most * 0.3);
+      expect(rest.length).toBeGreaterThan(most * 0.4);
+      for (const tree of trees) {
+        expect(seen.get(tree) ?? rider - 4, `tree at ${String(tree)}`).toBe(rider - 4);
+        seen.set(tree, rider);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(100);
+  });
+
+  it('is spent the same however the rider came there, on a route nobody has ridden or one ridden round', () => {
+    const at = (road: RouteProfile, rider: number) =>
+      place(road, rider - 60, rider + 400, { maxItems: 60, riderMetres: rider });
+    const ridden = circuit(300);
+    const first = [0, 500, 1_000].map((rider) => at(ridden, rider));
+    for (let rider = 0; rider < 3 * ridden.totalDistance; rider += 50) at(ridden, rider);
+    // On the third lap, and on a profile of the same route made again.
+    const lap = (rider: number): number => 2 * ridden.totalDistance + rider;
+    expect([0, 500, 1_000].map((rider) => at(ridden, lap(rider)))).toEqual(first);
+    expect([1_000, 500, 0].map((rider) => at(circuit(300), rider)).reverse()).toEqual(first);
+  });
+
+  it('says how far off a tree starts that it lets in nearer than the end of the view, and of nothing else', () => {
+    const budget = (rider: number) => ({ maxItems: 100, riderMetres: rider });
+    const metresPerItem = (item: ScatterItem): number => routeDistanceOf(profile, item.x);
+    let faded = 0;
+    const before = new Set<string>();
+    for (let rider = from + 60; rider < from + 460; rider += 4) {
+      const drawn = place(profile, rider - 60, rider + 400, budget(rider));
+      for (const item of drawn) {
+        const key = `${String(item.x)},${String(item.z)}`;
+        const ahead = metresPerItem(item) - rider;
+        if (!item.kind.startsWith('tree')) expect(item.carried).toBeUndefined();
+        if (item.carried !== undefined) {
+          faded += 1;
+          // As far off as it was when it came in, so its fade starts from nothing.
+          expect(ahead).toBeLessThanOrEqual(item.carried + 1e-6);
+          if (!before.has(key) && rider > from + 60)
+            expect(ahead).toBeGreaterThan(item.carried - 5);
+        } else if (item.kind.startsWith('tree') && !before.has(key) && rider > from + 60) {
+          expect(ahead).toBeGreaterThan(400 - SCATTER_CELL_METRES * 2);
+        }
+        before.add(key);
+      }
+    }
+    expect(faded).toBeGreaterThan(100);
+    // With room for all, none starts nearer.
+    expect(place(profile, from, from + span).every(({ carried }) => carried === undefined)).toBe(
+      true,
+    );
+  });
+
+  it('leaves out of a frame with less room what it wants least, and nothing it drew comes in for it', () => {
+    let nearer = 0;
+    for (let rider = from + 60; rider < from + 460; rider += 10) {
+      const budget = { maxItems: 100_000, riderMetres: rider };
+      const all = place(profile, rider - 60, rider + 400, budget);
+      const some = place(profile, rider - 60, rider + 400, { ...budget, room: 50 });
+      expect(all.length).toBeGreaterThan(150);
+      expect(some).toHaveLength(50);
+      expect(some.every((item) => all.includes(item))).toBe(true);
+      const mean = (items: readonly ScatterItem[]): number =>
+        items.reduce((sum, item) => sum + routeDistanceOf(profile, item.x), 0) / items.length;
+      nearer += mean(all) - mean(some);
+    }
+    // Over forty frames, what is left stands metres nearer than what there was.
+    expect(nearer / 40).toBeGreaterThan(5);
   });
 
   it('thins the far view rather than truncating it', () => {

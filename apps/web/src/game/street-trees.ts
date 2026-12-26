@@ -167,6 +167,17 @@ interface Ground {
 /** Each street's trees, built on first ask. Keyed by the street object, which `streetsAt` keeps. */
 const planted = new WeakMap<VillageStreet, readonly ScatterItem[]>();
 
+/** The odometer reading each street tree was planted at. */
+const plantedAt = new WeakMap<ScatterItem, number>();
+
+/**
+ * Where along its road a street tree of {@link streetTreesAt}'s stands, on the
+ * odometer its street was laid on — #4833; `undefined` for any other item.
+ */
+export function streetTreeAlong(tree: ScatterItem): number | undefined {
+  return plantedAt.get(tree);
+}
+
 /** The trees {@link treesOf} stood on a pavement's top rather than in a verge. */
 const onPavements = new WeakSet<ScatterItem>();
 
@@ -233,6 +244,7 @@ function treesOf(street: VillageStreet, ground: Ground): readonly ScatterItem[] 
       const tree = treeAt(walk, at, t, out, stand.inVerge, ground);
       if (tree !== undefined && clearOfFurniture(street, tree) && clearOfDoorPaths(street, tree)) {
         trees.push(tree);
+        plantedAt.set(tree, along);
         if (!stand.inVerge) onPavements.add(tree);
       }
     }
@@ -323,8 +335,10 @@ export function plantedTree(
     // engine: a per-frame loop over the scatter that met one shape more read
     // its numbers boxed, allocating every frame (`mapped-blobs.test.ts`).
     // `exposure` (#3321) follows it, unset: a planted tree is not wind-cut.
+    // And `carried` (#4833), as unset here as on most of the natural ones.
     setting,
     exposure: undefined,
+    carried: undefined,
   };
 }
 

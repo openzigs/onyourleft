@@ -13,7 +13,7 @@
  * there, the same kind, in the same place, at the same height.
  *
  * ⚠️ **With no budget.** A frame's budget keeps the items nearest the rider
- * out of everything in view (`scatter.ts` §`thin`), so a change past the
+ * out of everything in view (`scatter.ts` §`thinned`), so a change past the
  * junction moves which near items a full budget keeps. That is the budget's
  * rule and not the seed's, so these frames carry room for everything.
  */
