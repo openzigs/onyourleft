@@ -5172,13 +5172,24 @@ for (const viewport of TABLETS) {
   }
 }
 
+const TWO_LINE_NAME = 'Workout: Two longer blocks at threshold';
+
+/** The workout's name on two lines, and that it is: the apparatus of #4715's and #4726's cases. */
+async function nameOnTwoLines(page: Page): Promise<void> {
+  const heading = page.locator('.oyl-workout-head > h3');
+  const before = (await heading.boundingBox())?.height ?? 0;
+  await heading.evaluate((element, name) => {
+    element.textContent = name;
+  }, TWO_LINE_NAME);
+  expect(before).toBeGreaterThan(0);
+  expect((await heading.boundingBox())?.height).toBeCloseTo(before * 2, 0);
+}
+
 /**
  * #4715 — the same state with a workout name that takes two lines: every line
  * of the card is on the screen, its edge too, and the two controls keep their
  * size. On a wide font at 1024×720 the *Next* line ended 18 px under the fold.
  */
-const TWO_LINE_NAME = 'Workout: Two longer blocks at threshold';
-
 for (const viewport of TABLETS) {
   for (const font of ['the platform’s font', 'a wide font'] as const) {
     test(`#4715 — with control lost and a two-line workout name, the card’s last line is on the screen — ${viewport.name} — ${font}`, async ({
@@ -5186,14 +5197,8 @@ for (const viewport of TABLETS) {
     }, testInfo) => {
       await openWorkoutAtItsFullest(page, viewport, 'control-taken');
       if (font === 'a wide font') await page.addStyleTag({ content: WIDE_FONT });
-      const heading = page.locator('.oyl-workout-head > h3');
-      const before = (await heading.boundingBox())?.height ?? 0;
-      await heading.evaluate((element, name) => {
-        element.textContent = name;
-      }, TWO_LINE_NAME);
-      // The apparatus: one line became two, with the notice and the pause there.
-      expect(before).toBeGreaterThan(0);
-      expect((await heading.boundingBox())?.height).toBeCloseTo(before * 2, 0);
+      await nameOnTwoLines(page);
+      // The apparatus: the notice and the pause are there.
       await expect(page.locator('.oyl-ride__group--trainer > .oyl-status')).toContainText(
         'Control lost',
       );
@@ -5344,23 +5349,18 @@ for (const viewport of [
 const AND_MAY_HOLD = '&erg=may-hold';
 const AND_NO_ERG = '&erg=none';
 
-/** The workout's name on two lines, and that it is: the apparatus of the cases around this. */
-async function nameOnTwoLines(page: Page): Promise<void> {
-  const heading = page.locator('.oyl-workout-head > h3');
-  const before = (await heading.boundingBox())?.height ?? 0;
-  await heading.evaluate((element, name) => {
-    element.textContent = name;
-  }, TWO_LINE_NAME);
-  expect(before).toBeGreaterThan(0);
-  expect((await heading.boundingBox())?.height).toBeCloseTo(before * 2, 0);
-}
-
 /**
  * #4726 — and mid-workout with a name on two lines, those 8 px do not cost the
  * card its *Next* line: with control lost the control sentence starts where
  * the heading beside it does (`theme.css` §"#4726"), which is 12 px of the
  * column. Without that the line ended 9 px under the fold at 1024×720 on a
  * wide font.
+ *
+ * ⚠️ The card's own lower edge is NOT held here, as #4715's case above holds
+ * it. On a wide font at 1024×720, and at 1280×800 in the shell, it ends 6 px
+ * under the fold (*Next* is 3 px above it). The 9 px between the two are the
+ * card's padding and border, with nothing in them to read: every line a rider
+ * reads is held.
  */
 for (const viewport of TABLETS) {
   for (const font of ['the platform’s font', 'a wide font'] as const) {
@@ -5404,6 +5404,10 @@ for (const viewport of TABLETS) {
  * words, the app's own figures) it is 0.1 px under it: measured with that font
  * file, in a script whose other numbers were the runner's to the tenth. With
  * the floor a run on a Mac says so too. With every rule it is 3.8 px on each.
+ *
+ * ⚠️ The card's own lower edge is NOT held here either, for the reason given
+ * for the ERG sentence above: with a name on two lines, on a wide font and at
+ * the same two sizes, it ends 5 px under the fold with *Next* above it.
  */
 const NEXT_CLEARS_THE_FOLD_BY = 2;
 
