@@ -840,12 +840,14 @@ export interface GameViewProps {
   /** Injected so a test can drive the loop without a real animation frame. */
   readonly now?: (() => number) | undefined;
   /**
-   * The wall clock the frame pacer and the quality ladder are timed on, when
-   * `now` is not it. Only a simulated ride (#1992) sets one: its `now` runs
-   * faster than the wall, and a 16.7 ms frame read on it is 16.7k ms, which
-   * the ladder would count as a hot frame and drop the world for.
+   * What the frame pacer and the quality ladder time an animation frame by,
+   * given the timestamp its callback was handed. Absent, it is `now` where a
+   * test injects one, and otherwise that timestamp itself ({@link
+   * animationFrameTime}, #4955). A simulated ride (#1992) sets it because its
+   * `now` runs faster than the wall, and a 16.7 ms frame read on it is 16.7k ms,
+   * which the ladder would count as a hot frame and drop the world for.
    */
-  readonly frameNow?: (() => number) | undefined;
+  readonly frameNow?: ((frameAt: number) => number) | undefined;
   /**
    * The rider's local calendar day — #1622. Read ONCE, when a live ride
    * starts, for the ride's holiday (`season.ts`). Absent, it is this device's
@@ -1833,13 +1835,21 @@ interface LateRead extends PickerRead {
   readonly takeUp: (corridor: WorldCorridor) => void;
 }
 
-/**
- * The wall clock a simulated ride's frames are timed by when none is injected.
- * A module-level function so its identity is the same on every render
- * (#2379): `frameNow` is a dependency of the ride effect.
- */
+/** The clock a ride runs on when none is injected. */
 function performanceNow(): number {
   return performance.now();
+}
+
+/**
+ * What a ride's frames are timed by when no clock is injected: the animation
+ * frame's own timestamp — #4955. `performance.now()` read inside the callback
+ * moves by several milliseconds from one to the next, and under a cap that
+ * wobble drew frames one and three refreshes apart (`frame-pacer.ts` "Even
+ * spacing"). A module-level function so its identity is the same on every
+ * render (#2379): `frameNow` is a dependency of the ride effect.
+ */
+function animationFrameTime(frameAt: number): number {
+  return frameAt;
 }
 
 /**
@@ -1884,11 +1894,11 @@ function useSimulatedRide(
     ...given,
     port,
     now,
-    // ⚠️ #2379: `performanceNow`, not an arrow written here. This is a
+    // ⚠️ #2379: `animationFrameTime`, not an arrow written here. This is a
     // dependency of the ride effect, and an arrow made on every render re-ran
     // that effect on every render of the screen — a loader call (every scenery
     // model again) cancelled before its view was made, so no frame was drawn.
-    frameNow: givenNow ?? performanceNow,
+    frameNow: givenNow ?? animationFrameTime,
     trainer: undefined,
     room: undefined,
     roomId: undefined,
@@ -5475,7 +5485,7 @@ function GameScreen({
       return;
     }
     const clock = props.now ?? (() => performance.now());
-    const wallClock = props.frameNow ?? clock;
+    const frameTime = props.frameNow ?? props.now ?? animationFrameTime;
     let frame = 0;
     let lastFrameAt = clock();
     // #3621, the owner's ride of 2026-12-03: a group ride's rider rides none
@@ -5741,10 +5751,11 @@ function GameScreen({
     }
 
     /**
-     * One animation frame of the ride. Returns whether the loop goes on: it
-     * stops when the ride has gone. A throw is {@link tick}'s to answer.
+     * One animation frame of the ride, at the timestamp its callback was
+     * handed. Returns whether the loop goes on: it stops when the ride has
+     * gone. A throw is {@link tick}'s to answer.
      */
-    const rideFrame = (held = false): boolean => {
+    const rideFrame = (frameAt: number, held = false): boolean => {
       const simulation = simulationRef.current;
       if (simulation === undefined) {
         return false;
@@ -5758,7 +5769,7 @@ function GameScreen({
       // settled, the announcer listens and the gradient is sampled — so what is
       // written to a trainer, and when, does not depend on the rung. What a cap
       // skips is the picture: the HUD's re-render and the world's draw.
-      const paced = pacer.frame(wallClock(), frameCapRef.current);
+      const paced = pacer.frame(frameTime(frameAt), frameCapRef.current);
       // ⚠️ **Read once**, and both halves used: the rider's power drives the
       // simulation and the cadence drives the cranks. Two calls would be two
       // samples of a live sensor on one frame, which is a HUD and a pair of
@@ -7576,7 +7587,7 @@ function GameScreen({
      * escaped, the next frame was never asked for, and the ride froze with the
      * trainer holding the last grade it was sent.
      */
-    const tick = (): void => {
+    const tick = (frameAt: number): void => {
       // #4362, stage 2 of `realistic-start.ts`: a realistic ride held until
       // its view is prepared. A frame is built only to ask that `prepare` —
       // again if the world's arrival overtook the ask (#2663) — and the wait
@@ -7589,7 +7600,7 @@ function GameScreen({
         } else if (view !== undefined && view !== preparingViewRef.current) {
           const frameTimed = loadPart('first-frame');
           try {
-            if (!rideFrame(true)) return;
+            if (!rideFrame(frameAt, true)) return;
           } catch (error: unknown) {
             if (!frameFailed(error)) return;
           } finally {
@@ -7603,7 +7614,7 @@ function GameScreen({
         return;
       }
       try {
-        if (!rideFrame()) return;
+        if (!rideFrame(frameAt)) return;
       } catch (error: unknown) {
         if (!frameFailed(error)) return;
       }
