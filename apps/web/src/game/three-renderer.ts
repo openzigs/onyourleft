@@ -701,6 +701,7 @@ import {
   type ParkPiece,
 } from './park-dressing';
 import {
+  NO_PARKED_CARS,
   PARKED_CARS_MAX,
   PARKED_CARS_NEAR_MAX,
   parkedCarBody,
@@ -735,6 +736,7 @@ import {
   FIELD_ANIMALS_MAX,
   FIELD_ANIMALS_NEAR_MAX,
   FIELD_BALES_MAX,
+  NO_FIELD_LIFE,
   balesInSeason,
   type FieldLife,
   type FieldLifeInView,
@@ -23939,7 +23941,7 @@ export class ParkedCarBelt {
    * moving cars moved, their corners are rewritten in place. None hides it.
    */
   update(view: ParkedCarsInView | undefined, moving?: readonly MovingCar[]): void {
-    const cars = view?.cars ?? NO_CARS;
+    const cars = view?.cars ?? NO_PARKED_CARS.cars;
     const driving = moving ?? NO_MOVING_CARS;
     const count = Math.min(driving.length, MOVING_CARS_MAX);
     const bodies = this.#moving.length;
@@ -24115,9 +24117,6 @@ export class ParkedCarBelt {
     (this.#mesh.material as Material).dispose();
   }
 }
-
-/** No cars: a frame that carries none. @see ParkedCarBelt.update */
-const NO_CARS: readonly ParkedCar[] = [];
 
 /** The shape one piece of field life is drawn as — #3286: its kind's coat by its hash, its pose and its level. */
 function fieldLifeShapeOf(shapes: FieldLifeShapes, piece: FieldLife): FieldLifeShape {
@@ -24327,7 +24326,7 @@ export class FieldLifeBelt {
     seconds = 0,
     still = prefersReducedMotion(),
   ): void {
-    const pieces = view?.pieces ?? NO_FIELD_PIECES;
+    const pieces = view?.pieces ?? NO_FIELD_LIFE.pieces;
     const bales = balesInSeason(season);
     if (pieces !== this.#held || bales !== this.#heldBales) {
       this.#held = pieces;
@@ -24511,7 +24510,8 @@ function fieldLifeGeometry(corners: number, boned: boolean): BufferGeometry {
  * first empty list is written once, as a list of none: the mesh is rebuilt as
  * a geometry of no corner, with a car's attributes still, and nothing of it is
  * uploaded while it is hidden. Every empty frame after that writes nothing,
- * until one hands it a car.
+ * until one hands it a car: a frame with no view and one whose view is empty
+ * hand it the same empty list (`parked-cars.ts` §`NO_PARKED_CARS`, #4915).
  *
  * Exported for `parked-car-belt.test.ts`, which holds this condition: no
  * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
@@ -24544,7 +24544,9 @@ export function parkedCarBeltFor(
  * drawn. Its first empty list is written once, as a list of none: the mesh is
  * rebuilt as a geometry of no corner, with a piece's attributes still, and
  * nothing of it is uploaded while it is hidden. Every empty frame after that
- * writes nothing, until one hands it a piece or the bales' season turns.
+ * writes nothing, until one hands it a piece or the bales' season turns: a
+ * frame with no view and one whose view is empty hand it the same empty list
+ * (`field-life.ts` §`NO_FIELD_LIFE`, #4915).
  *
  * Exported for `field-life-belt.test.ts`, which holds this condition: no
  * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
@@ -24963,9 +24965,6 @@ export function groundCoverBeltFor(
   belt.addTo(scene);
   return belt;
 }
-
-/** No field life: a frame that carries none. @see FieldLifeBelt.update */
-const NO_FIELD_PIECES: readonly FieldLife[] = [];
 
 /** No moving cars — #3283. @see ParkedCarBelt.update */
 const NO_MOVING_CARS: readonly MovingCar[] = [];
@@ -34624,7 +34623,8 @@ let shadeWhole = false;
  * @test-facing the browser gate's page (`game-harness.ts`), whose probes each
  * move the camera and read a frame or two later, counting its draw calls: a
  * bake spread over eight frames would be in one of two frames compared and
- * not in the other. §`shadeProbe` puts the product's way back to read it. And
+ * not in the other. §`shadeProbe` puts the product's way back to read it, and
+ * §`realisticProbe` for the firs' probe, which waits for a bake (#4915). And
  * the owner's page (`realistic-harness.ts`) for its first frame only, in the
  * place of {@link ThreeGameView.prepare}. The product never calls this
  */

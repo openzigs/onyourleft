@@ -5156,7 +5156,7 @@ a.oyl-button {
    * as far as this could be traced. *No ERG* is for a trainer that reports it
    * takes no power target, and `createTrainerControl` refuses one for it before
    * anything is written, so its target is `none` throughout: when it loses
-   * control, *No ERG* goes and the button stands alone.
+   * control, *No ERG* goes and nothing stands under the button.
    *
    * Spacing and line height only, as above: every sentence is whole, at its own
    * size and in its own place, the buttons keep their 48 px and the 8 px on
@@ -5511,10 +5511,11 @@ a.oyl-button {
 }
 
 /*
- * #4715: with control lost on a trainer that takes no power target, the *No
- * ERG* notice stands straight under *Ask the trainer for control*
- * (`ride/TrainerPanel.tsx`) and touched it: a notice has space under it and
- * none above. #669's 8 px, at every size.
+ * #4715: a notice straight under *Ask the trainer for control* touched it: a
+ * notice has space under it and none above. #669's 8 px, at every size. The one
+ * `ride/TrainerPanel.tsx` can put there is *No ERG*, and only the fixture draws
+ * the two together today (§"#4726" above says why): on a trainer that takes no
+ * power target, *No ERG* goes when control is lost.
  */
 .oyl-ride__group--trainer > .oyl-button + .oyl-status {
   margin-block-start: var(--oyl-space-sm);

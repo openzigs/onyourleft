@@ -1343,8 +1343,12 @@ const EVENED_RANGE_MAXIMUM = 4;
  */
 const GROUND_BLOB_SAME_LIE = 0.9999;
 
-/** What the surface detail puts into a program's key: its tone or variation, and the shade — #4722. */
-const SURFACE_DETAIL_KEY = /\|tone|\|varied|oyl-shade/;
+/**
+ * What the surface detail puts into a program's key: its tone (the road's) or
+ * variation (the ground's), and the shade — #4722. Each is asked for by itself
+ * (#4915): as one pattern, a key that had lost one name passed on the other.
+ */
+const SURFACE_DETAIL_KEYS = [/\|tone|\|varied/, /\|oyl-shade/] as const;
 
 /**
  * What the snow beside the rider may have of the grass's own grain there, and
@@ -5372,11 +5376,15 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // surface detail left on too, and the control passes at 1.026 (#4722). So
     // the road and the ground were drawn by programs without it…
     expect(grounding.evenedSurfaces).toHaveLength(2);
-    for (const key of grounding.evenedSurfaces) expect(key).not.toMatch(SURFACE_DETAIL_KEY);
-    // …and the ladder's top is drawn by programs with it, so the names above
-    // are the ones it goes by.
+    for (const key of grounding.evenedSurfaces) {
+      for (const name of SURFACE_DETAIL_KEYS) expect(key).not.toMatch(name);
+    }
+    // …and the ladder's top is drawn by programs with it, each of them under
+    // BOTH names, so the names above are the ones it goes by.
     expect(grounding.topSurfaces).toHaveLength(2);
-    for (const key of grounding.topSurfaces) expect(key).toMatch(SURFACE_DETAIL_KEY);
+    for (const key of grounding.topSurfaces) {
+      for (const name of SURFACE_DETAIL_KEYS) expect(key).toMatch(name);
+    }
     // The strength, BOTH sides: the encoded darkening at the middle within
     // the window about the stated 0.3 — neither a blob too faint to read nor
     // one darker than it says.
@@ -5868,11 +5876,12 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // rows past the corridor's end were read until then, 8 pixels of sky.
     expect(tarmac.far.furthest).toBeLessThan(fades.roadEnds);
     // #4783, THE CONTROL past the end: every pixel counted there is one the
-    // road is drawn in. Take the road away and each of them moves.
+    // road is drawn in. Take the road away and each of them moves, by more
+    // than the worn verge beside it does (#4915).
     expect(road.far.changed).toBe(tarmac.far.pixels);
     // Past its end the tone is not run, so the road is the road without it to
-    // the byte. A fade that never begins tones the road there, 10 pixels of
-    // the 30 measured, each by one level, and this is red.
+    // the byte. A fade that never begins tones the road there, 3 pixels of
+    // the 30 measured on 2026-12-26, each by one level, and this is red.
     expect(tarmac.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
     expect(tarmac.far.changed).toBe(0);
   });
@@ -5895,8 +5904,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // the 60 read until then 49 were sky, and they met the floor below.
     expect(ground.far.changed).toBe(grass.far.pixels);
     // Past its end the tone is not run, so the grass is the grass without it
-    // to the byte. A fade that never begins tones the grass there, 49 pixels
-    // of the 55 measured, and this is red.
+    // to the byte. A fade that never begins tones the grass there, 53 pixels
+    // of the 55 measured on 2026-12-26, and this is red.
     expect(grass.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
     expect(grass.far.changed).toBe(0);
   });
@@ -5916,11 +5925,12 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // piece of the break-up's noise, and the verge is drawn differently.
     expect(verge.near.changed).toBeGreaterThan(0);
     // #4783, THE CONTROL past the end: every pixel counted there is of the
-    // worn verge. Take the wear away and each of them moves.
+    // worn verge. Take the wear away and each of them moves, and by less than
+    // the road does, which goes with it and has no break-up to read (#4915).
     expect(worn.far.changed).toBe(verge.far.pixels);
     // Past its end the break-up is its mean wherever the rider is: not one
-    // byte moves. A fade that never begins leaves the noise there, 24 pixels
-    // of the 38 measured, and this is red.
+    // byte moves. A fade that never begins leaves the noise there, 22 pixels
+    // of the 38 measured on 2026-12-26, and this is red.
     expect(verge.far.pixels).toBeGreaterThanOrEqual(FADE_FAR_PIXELS);
     expect(verge.far.changed).toBe(0);
   });
