@@ -18,13 +18,15 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { metres, type RouteProfile } from '@onyourleft/domain';
 
-import { FOUNDATION_METRES } from './buildings';
+import { DOOR_FLIGHT_METRES, FOUNDATION_METRES, HOUSE_BASE_METRES } from './buildings';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import {
   HOUSE_CUT_BEHIND_METRES,
   HOUSE_CUT_METRES,
   HOUSE_DOOR_FOOTING_METRES,
   HOUSE_FOOTING_METRES,
+  BASE_UV_FROM,
+  HOUSE_DOOR_RISE_METRES,
   withHouseFooting,
   type FootedGeometry,
 } from './house-footing';
@@ -168,7 +170,7 @@ describe('the footing under a house model — #4775', () => {
     };
   })();
 
-  it('carries a wall’s foot straight down, facing the way the wall faces, in the texture at its foot', () => {
+  it('carries a wall’s foot straight down, facing the way the wall faces, in metres of stone', () => {
     const footed = withHouseFooting(wall, 2);
     // One edge on the ground under a wall: two triangles. The floor has an
     // edge on the ground too and faces down, and the raised wall touches no
@@ -192,13 +194,18 @@ describe('the footing under a house model — #4775', () => {
     expect(Array.from(footed.normal.subarray(36))).toEqual(
       Array.from({ length: 6 }, () => [0, 0, 1]).flat(),
     );
-    // Each vertex wears the texture of the foot it hangs under: of the
-    // wall's vertex at (0,0) or at (4,0), and no other.
-    const atFoot = [0, 1].map((vertex) => [wall.uv[vertex * 2], wall.uv[vertex * 2 + 1]]);
+    // Each vertex says where it is along the wall and up it, in metres, and
+    // that it is no place in the atlas: the walls above keep theirs.
     for (let vertex = 12; vertex < 18; vertex += 1) {
-      const x = footed.position[vertex * 3] as number;
-      expect([footed.uv[vertex * 2], footed.uv[vertex * 2 + 1]]).toEqual(atFoot[x === 0 ? 0 : 1]);
+      const [x, y] = [footed.position[vertex * 3], footed.position[vertex * 3 + 1]];
+      expect(footed.uv[vertex * 2]).toBeGreaterThan(BASE_UV_FROM);
+      expect(footed.uv[vertex * 2 + 1]).toBe(y);
+      const first = 12;
+      expect((footed.uv[vertex * 2] as number) - (footed.uv[first * 2] as number)).toBe(
+        (x as number) - (footed.position[first * 3] as number),
+      );
     }
+    expect(Math.max(...wall.uv)).toBeLessThan(BASE_UV_FROM);
   });
 
   it('reaches as far as it is asked to, and adds nothing to a model with no foot or for no depth', () => {
@@ -214,10 +221,56 @@ describe('the footing under a house model — #4775', () => {
       triangles: 1,
     };
     expect(withHouseFooting(raised)).toBe(raised);
-    // By default, as far as a model's footing reaches.
+    // By default, as far as every village house's base reaches.
     expect(
       Math.min(...Array.from(withHouseFooting(wall).position).filter((_, at) => at % 3 === 1)),
-    ).toBe(-HOUSE_FOOTING_METRES);
+    ).toBe(-HOUSE_BASE_METRES);
+  });
+
+  it('carries every village model’s own steps on down its base, a step at a time, to the ground a door may stand over', () => {
+    for (const index of VILLAGE_HOUSE_MODELS) {
+      const model = HOUSE_MODELS[index] as (typeof HOUSE_MODELS)[number];
+      const geometry = shipped(houseModelFile(model.id));
+      const plain = withHouseFooting(geometry);
+      const stepped = withHouseFooting(geometry, undefined, true);
+      const added = Array.from({ length: stepped.triangles - plain.triangles }, (_, at) =>
+        triangleAt(stepped, plain.triangles + at),
+      );
+      // 12 treads, 11 risers and the last to the foot of the base, and two sides: a
+      // flight, or a duplex's two.
+      const flights = added.length / (2 * (12 + 12 + 2));
+      expect([1, 2], model.id).toContain(flights);
+      // From the foot of the steps the model has, the furthest out it stands on the ground.
+      let own = -Infinity;
+      for (let vertex = 0; vertex < geometry.triangles * 3; vertex += 1) {
+        if (Math.abs(geometry.position[vertex * 3 + 1] as number) > 0.02) continue;
+        own = Math.max(own, geometry.position[vertex * 3] as number);
+      }
+      const level = added.filter((triangle) => facing(triangle)[1] > 0.99);
+      const treads = [...new Set(level.map(([a]) => (a?.[1] as number).toFixed(3)))].map(Number);
+      expect(treads.length, model.id).toBe(12);
+      // The first is a doorstep under the floor, each next one step down, the last a
+      // step over the lowest ground a door may stand over.
+      const down = [0, ...treads.sort((a, b) => b - a), -HOUSE_DOOR_RISE_METRES];
+      for (let step = 1; step < down.length; step += 1) {
+        const rise = (down[step - 1] as number) - (down[step] as number);
+        expect(rise, model.id).toBeGreaterThan(0.04);
+        expect(rise, model.id).toBeLessThan(0.201);
+      }
+      const outs = level.flat().map(([x]) => x as number);
+      expect(Math.min(...outs), model.id).toBeCloseTo(own, 1);
+      expect(Math.max(...outs) - Math.min(...outs), model.id).toBeCloseTo(DOOR_FLIGHT_METRES, 4);
+      // As wide as those steps, and every face wound the way its normal says.
+      const across = level.flat().map(([, , z]) => z as number);
+      expect(Math.max(...across) - Math.min(...across), model.id).toBeGreaterThan(1);
+      added.forEach((triangle, at) => {
+        const [nx, ny, nz] = facing(triangle);
+        const vertex = (plain.triangles + at) * 9;
+        const says = Array.from(stepped.normal.subarray(vertex, vertex + 3));
+        const dot = nx * (says[0] ?? 0) + ny * (says[1] ?? 0) + nz * (says[2] ?? 0);
+        expect(dot, model.id).toBeGreaterThan(0.99);
+      });
+    }
   });
 
   it('runs round the whole outline of every shipped model, porch and steps included, for a few dozen triangles', () => {
@@ -249,7 +302,7 @@ describe('the footing under a house model — #4775', () => {
           lowest = Math.min(lowest, y);
         }
       }
-      expect(lowest, model.id).toBeCloseTo(-HOUSE_FOOTING_METRES, 2);
+      expect(lowest, model.id).toBeCloseTo(-HOUSE_BASE_METRES, 2);
       // Its whole length and its whole depth, to within a porch's overhang…
       expect((extent[1] as number) - (extent[0] as number), model.id).toBeGreaterThan(
         model.length - 2.5,
@@ -314,7 +367,7 @@ describe('where a frame stands a village’s house models — #4775', () => {
       x: model.depth / 2,
       back: front - model.length,
       front,
-      depth: HOUSE_FOOTING_METRES,
+      depth: HOUSE_BASE_METRES,
       cut: HOUSE_CUT_METRES,
       // A house: its ground floor is raised, and the ground behind may reach it.
       cutBehind: HOUSE_CUT_BEHIND_METRES,
@@ -334,8 +387,10 @@ describe('where a frame stands a village’s house models — #4775', () => {
     expect(groundedFootprintOf({ ...item, house: 999 })).toBeUndefined();
   });
 
-  it('holds 2 m of footing, a doorstep of cut at the door end, 0.9 m behind a house, and a plan to 0.6 m under a door and 0.3 m short of the footing', () => {
+  it('holds 2 m of planned footing on a base of 4 m, a doorstep of cut at the door end, 0.9 m behind a house, and a plan to 0.6 m under a door and 0.3 m short of the footing', () => {
     expect(HOUSE_FOOTING_METRES).toBe(2);
+    expect(HOUSE_BASE_METRES).toBe(4);
+    expect(HOUSE_DOOR_RISE_METRES).toBeCloseTo(2.45, 9);
     expect(HOUSE_CUT_METRES).toBe(0.3);
     expect(HOUSE_CUT_BEHIND_METRES).toBe(0.9);
     expect(HOUSE_DOOR_FOOTING_METRES).toBe(0.6);
@@ -387,7 +442,7 @@ describe('where a frame stands a village’s house models — #4775', () => {
       x: 5_000,
       back: -5_000,
       front: 5_000,
-      depth: HOUSE_FOOTING_METRES,
+      depth: HOUSE_BASE_METRES,
       cut: HOUSE_CUT_METRES,
     };
     expect(footingCorners(item, vast).every(([x, z]) => Number.isNaN(ground(x, z)))).toBe(true);
@@ -433,12 +488,12 @@ describe('where a frame stands a village’s house models — #4775', () => {
   });
 
   it('stands a model on ground far steeper than any plan gives it with its footing on the lowest, and never leaves it out', () => {
-    // A made-up 25 % climb from 300 m to 900 m, and a model laid ALONG it,
-    // 12 m off the road: 5 m of fall under its 20 m. No plan puts one there
+    // A made-up 40 % climb from 300 m to 900 m, and a model laid ALONG it,
+    // 12 m off the road: 8 m of fall under its 20 m. No plan puts one there
     // (`settlements-variety.test.ts`); a frame may, where the ground it
     // draws is not the ground a plot was planned on.
     const profile = northRoute(1_400, (along) =>
-      along <= 300 ? 0 : along <= 900 ? (along - 300) * 0.25 : 150,
+      along <= 300 ? 0 : along <= 900 ? (along - 300) * 0.4 : 240,
     );
     const frame = frameAt(profile, 560);
     const ground = groundHeightReader(frame.terrain.mesh);
@@ -466,9 +521,9 @@ describe('where a frame stands a village’s house models — #4775', () => {
     expect(read.every((height) => !Number.isNaN(height))).toBe(true);
     const lowest = Math.min(...read);
     // The control: the ground falls further under it than its cut and footing hold.
-    expect(Math.max(...read) - lowest).toBeGreaterThan(4);
+    expect(Math.max(...read) - lowest).toBeGreaterThan(HOUSE_BASE_METRES + 1);
     // Its footing's foot is on the lowest ground under it: no corner over air…
-    expect(stoodSteep.y).toBeCloseTo(lowest + HOUSE_FOOTING_METRES, 9);
+    expect(stoodSteep.y).toBeCloseTo(lowest + HOUSE_BASE_METRES, 9);
     expect(stoodSteep.y).toBeCloseTo(footedOver(ground, steep, outline)?.floor ?? NaN, 9);
     // …and beside the level road before the climb the same model stands
     // within both: nothing under it past its cut, none of it past its footing.
@@ -687,7 +742,7 @@ describe('what the belt draws under a model — #4775', () => {
     for (const belt of made.splice(0)) belt.dispose();
   });
 
-  it('writes the shipped model and then its footing, 2 m under the plot’s floor, in the one mesh', () => {
+  it('writes the shipped model and then its base and its steps, 4 m under the plot’s floor, in the one mesh', () => {
     const index = VILLAGE_HOUSE_MODELS[0] as number;
     const model = HOUSE_MODELS[index];
     if (model === undefined) throw new Error('no model');
@@ -719,7 +774,7 @@ describe('what the belt draws under a model — #4775', () => {
       house: index,
     };
     expect(belt.update([plot], POSE, REALISTIC_STRUCTURE_ITEMS)).toEqual([]);
-    const footed = withHouseFooting(geometry);
+    const footed = withHouseFooting(geometry, undefined, true);
     expect(belt.mesh.geometry.drawRange.count).toBe(footed.triangles * 3);
     expect(belt.stats.triangles).toBe(footed.triangles);
     const position = belt.mesh.geometry.getAttribute('position').array;
@@ -727,17 +782,18 @@ describe('what the belt draws under a model — #4775', () => {
       Array.from({ length: to - from }, (_, at) => position[(from + at) * 3 + 1] as number);
     // The model stands on the plot's floor…
     expect(Math.min(...heights(0, geometry.triangles * 3))).toBeCloseTo(plot.y, 4);
-    // …and its footing hangs from that floor to 2 m under it.
+    // …and its footing hangs from that floor to 4 m under it.
     const under = heights(geometry.triangles * 3, footed.triangles * 3);
     expect(Math.max(...under)).toBeCloseTo(plot.y, 2);
-    expect(Math.min(...under)).toBeCloseTo(plot.y - HOUSE_FOOTING_METRES, 2);
-    // Under the model's own length back from its front, 4.5 m nearer the road than the plot.
+    expect(Math.min(...under)).toBeCloseTo(plot.y - HOUSE_BASE_METRES, 2);
+    // Under the model's own length back from its front, 4.5 m nearer the road than
+    // the plot, and its steps out before that.
     const xs = Array.from(
       { length: (footed.triangles - geometry.triangles) * 3 },
       (_, at) => position[(geometry.triangles * 3 + at) * 3] as number,
     );
     const front = STRUCTURE_FOOTPRINTS.building.front;
-    expect(Math.min(...xs)).toBeGreaterThan(plot.x - front - 0.5);
+    expect(Math.min(...xs)).toBeCloseTo(plot.x - front - DOOR_FLIGHT_METRES, 1);
     expect(Math.max(...xs)).toBeLessThan(plot.x - front + model.length + 0.5);
     expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(model.length - 2.5);
   });

@@ -574,10 +574,12 @@ export function streetWalks(
     );
   });
   doorPaths.forEach((path, index) => {
-    if (!street.doorPaths.includes(path)) return;
+    // Its own, or the same as far as the steps to a raised door.
+    const laid = street.doorPaths.find(({ plot }) => plot === path.plot);
+    if (laid === undefined) return;
     lines.push(
       ...walkLine(
-        path.walk,
+        laid.walk,
         3,
         'door-path',
         PEOPLE_PER_METRE['door-path'],

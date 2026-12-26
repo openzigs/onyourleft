@@ -20,7 +20,7 @@ import {
   placedPoint,
   VILLAGE_HOUSE_MODELS,
 } from './house-models';
-import { withHouseFooting } from './house-footing';
+import { BASE_UV_FROM, withHouseFooting } from './house-footing';
 import { MASONRY_TINT, packedInstanceTint } from './instance-tint';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import type { CameraPose } from './port';
@@ -359,5 +359,30 @@ describe('the village houses as models — #1566', () => {
     // Never past its room.
     appendCasters(into, belt.grounded);
     expect(into.count).toBe(2);
+  });
+});
+
+describe('the stone base under a village’s houses — #4810', () => {
+  it('is drawn past the atlas in the belt’s one program, and its own key', () => {
+    const material = aBelt().mesh.material as unknown as {
+      onBeforeCompile(shader: unknown, renderer: unknown): void;
+      customProgramCacheKey(): string;
+    };
+    const chunks = (names: readonly string[]) =>
+      names.map((name) => `#include <${name}>`).join('\n');
+    const shader = {
+      vertexShader: chunks(['common', 'color_vertex', 'fog_pars_vertex', 'fog_vertex']),
+      fragmentShader: chunks([
+        'common',
+        'color_fragment',
+        'normal_fragment_maps',
+        'fog_pars_fragment',
+        'fog_fragment',
+      ]),
+      uniforms: {},
+    };
+    material.onBeforeCompile(shader, undefined);
+    expect(shader.fragmentShader).toContain(`vMapUv.x > ${BASE_UV_FROM.toFixed(1)}`);
+    expect(material.customProgramCacheKey()).toContain('oyl-house-base');
   });
 });

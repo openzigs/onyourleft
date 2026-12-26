@@ -298,14 +298,16 @@ describe('what stands past a junction stays through a choice — #3095', () => {
       const elsewhere = (frame: SceneFrame) => people(frame).filter((person) => !alone(person));
       const before = pastTheCorner(pressed, elsewhere(pressed.before));
       compared += before.length;
-      withPath += people(pressed.before).length - elsewhere(pressed.before).length;
+      for (const frame of [pressed.before, pressed.after]) {
+        withPath += people(frame).length - elsewhere(frame).length;
+      }
       expect(changed(before, pastTheCorner(pressed, elsewhere(pressed.after)))).toStrictEqual({
         gone: [],
         added: [],
       });
     }
     expect(compared).toBeGreaterThan(10);
-    // The control: that leaves out hardly anybody.
+    // The control: that leaves out hardly anybody, of either frame.
     expect(withPath).toBeLessThan(0.2 * compared);
   });
 

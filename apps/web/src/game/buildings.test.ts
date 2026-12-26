@@ -34,6 +34,7 @@ import {
   type PlannedOpening,
   type Point,
 } from './buildings';
+import { HOUSE_DOOR_RISE_METRES } from './house-footing';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from './scatter';
 import { LOT_PORCH_FOOTPRINT, STRUCTURE_FOOTPRINTS, structuresAt } from './settlements';
@@ -514,8 +515,14 @@ describe('what the detail may cost, and where it may stand — #500', () => {
         // #1589: a lot's porch reaches its own, wider footprint, which `lotsAt` checks for it.
         const porch = role === 'porch' || role === 'porch-roof';
         const footprint = porch ? LOT_PORCH_FOOTPRINT : STRUCTURE_FOOTPRINTS[plan.kind];
-        for (const [x, , z] of trianglesOf(plan, role).flat()) {
+        for (const [x, y, z] of trianglesOf(plan, role).flat()) {
           const label = `${plan.kind} ${String(plan.variant)} ${role}`;
+          // #4810: the way up to a door the base has raised goes down past the front, under its floor.
+          if (role === 'plinth' && plan.kind === 'building' && y < 0 && z > footprint.front) {
+            expect(z, label).toBeLessThan(6);
+            expect(Math.abs(x), label).toBeLessThan(2);
+            continue;
+          }
           expect(Math.abs(x), label).toBeLessThanOrEqual(footprint.x + 1e-9);
           expect(z, label).toBeGreaterThanOrEqual(footprint.back - 1e-9);
           expect(z, label).toBeLessThanOrEqual(footprint.front + 1e-9);
@@ -722,4 +729,23 @@ describe('the supporting detail, each where it has to be — #500', () => {
       }
     }
   });
+});
+
+describe('the way up to a raised house’s door — #4810', () => {
+  it.each([0, 1])(
+    'slopes from the door’s step to as far down as its flight of steps does, variant %d',
+    (variant) => {
+      const plan = buildingPlan('building', variant);
+      const front = STRUCTURE_FOOTPRINTS.building.front;
+      const out = trianglesOf(plan, 'plinth')
+        .flat()
+        .filter(([, y, z]) => y < 0 && z > front);
+      expect(out.length).toBeGreaterThan(0);
+      for (const [, y, z] of out) {
+        // As far out as the near plane is told a structure's front comes, and no further.
+        expect(z).toBeCloseTo(5.95, 9);
+        expect(y).toBeCloseTo(-HOUSE_DOOR_RISE_METRES, 9);
+      }
+    },
+  );
 });

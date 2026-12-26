@@ -30,7 +30,9 @@
  * ({@link settledHeightAt} §`house`). On a frame's ground a house stood 1.8 m
  * up for a few metres of riding, in view, and down again. Where a road winds
  * back beside itself no one floor is on all the ground a pass draws there, 19 m
- * apart at the worst: such a plot is empty for the pass ({@link houseStandsOn}).
+ * apart at the worst: the house has one floor over all of it, on a base down to
+ * the lowest, or where that would be too tall an empty plot for the pass
+ * ({@link houseFloorOn}).
  *
  * Every height here is a function of the route and the place alone, so it is
  * the same on lap two, and the same whichever way the rider's odometer came
@@ -56,7 +58,14 @@ import { drawnPastTheFinish } from './past-the-finish';
 import { nearestOnDrawnRoad, passesOnDrawnRoad } from './road-grid';
 import { sameOrigin, type ScatterItem } from './scatter';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
-import { groundedFootprintOf, houseHeldBy, villageHousesAt, type HouseAlong } from './settlements';
+import {
+  floorOverAll,
+  groundedFootprintOf,
+  houseHeldBy,
+  villageHousesAt,
+  type HouseAlong,
+  type HouseFloor,
+} from './settlements';
 import {
   drawnRoadFrame,
   roadCorridor,
@@ -158,8 +167,8 @@ interface Place {
   readonly heights: (number | undefined)[];
   /** #4810: the house model that stands there, if one does: its heights are its floor's. */
   readonly house: ScatterItem | undefined;
-  /** Whether it stands on each pass, once asked. @see houseStandsOn */
-  readonly stands: (boolean | undefined)[];
+  /** Its floor on each pass, once asked; `NaN` where its plot is empty. @see houseFloorOn */
+  readonly floors: (number | undefined)[];
   /** The land the heights were asked on: on another only the passes hold. */
   readonly land: LandClassMask;
 }
@@ -332,7 +341,7 @@ function placeAt(ride: Settled, x: number, z: number, house?: ScatterItem): Plac
     along,
     heights: along.map(() => undefined),
     house,
-    stands: along.map(() => undefined),
+    floors: along.map(() => undefined),
     land: ride.land,
   };
   places.set(key, place);
@@ -425,24 +434,51 @@ function seenFrom(ride: Settled, x: number, z: number, along: number): readonly 
   return seen;
 }
 
+/** How near a house raised on its base another leg's ground may end, in metres. @see houseFloorOn */
+const SHEET_ROUND_METRES = 6;
+
 /**
- * Whether a house stands at `place` on its `pass`, or its plot is empty all
- * that pass: decided once, so that nothing comes and goes with the rider. It
- * stands where the pass holds it ({@link heldOn}), and so does every other pass
- * one view can hold with it: the house is in view as the rider goes from the
- * one to the other, and where only one held it, it went 20 m from them.
+ * The floor of the house at `place` on its `pass`, or `NaN` where its plot is
+ * empty all that pass: decided once, so that nothing comes and goes with the
+ * rider. It is the ground's from beside it where the pass holds it there
+ * ({@link heldOn}) and so does every other pass one view can hold with it: the
+ * house is in view as the rider goes from the one to the other, and where only
+ * one held it, it went 20 m from them. Where they do not, it is one floor over
+ * all of that ground, on a base down to the lowest of it (`settlements.ts`
+ * §`floorOverAll`), with steps up to its door; and the plot is empty where the
+ * base or the steps would be too many.
  */
-function houseStandsOn(ride: Settled, place: Place, pass: number): boolean {
-  const { along, stands } = place;
-  const known = stands[pass];
+function houseFloorOn(ride: Settled, place: Place, pass: number): number {
+  const known = place.floors[pass];
   if (known !== undefined) return known;
-  const answer = along.every((there, other) => {
-    if (between(ride.route, along[pass] as number, there) > VIEW_AHEAD_METRES) return true;
-    const floor = standsOn(ride, place, other);
-    return Number.isNaN(floor) || heldOn(ride, place, other, floor);
+  const { x, z, along, house } = place;
+  const near = along.flatMap((there, other) =>
+    between(ride.route, along[pass] as number, there) > VIEW_AHEAD_METRES ? [] : [other],
+  );
+  const held = near.every((other) => {
+    const own = standsOn(ride, place, other);
+    return Number.isNaN(own) || heldOn(ride, place, other, own);
   });
-  stands[pass] = answer;
-  return answer;
+  let floor = held ? standsOn(ride, place, pass) : Number.NaN;
+  if (!held && house !== undefined) {
+    const on = rideFor(ride, x, z);
+    const stretches = new Set(
+      near.flatMap((other) => stretchesOf(ride, x, z, along[other] as number)),
+    );
+    const grounds = [...stretches].map((stretch) => groundBefore(on, stretch));
+    const doors = near.map(
+      (other) => (atX: number, atZ: number) => heightBefore(ride, along[other] as number, atX, atZ),
+    );
+    floor = floorOverAll(house, grounds, SHEET_ROUND_METRES, doors) ?? Number.NaN;
+  }
+  place.floors[pass] = floor;
+  return floor;
+}
+
+/** The stretches a house at `(x, z)` is stood on over the pass at `along`: beside it, and seen from. */
+function stretchesOf(ride: Settled, x: number, z: number, along: number): readonly number[] {
+  const own = Math.floor(along / SETTLED_STRETCH_METRES);
+  return [own - 1, own, own + 1, ...seenFrom(ride, x, z, along)];
 }
 
 /**
@@ -563,7 +599,7 @@ function answerAt(ride: Settled, place: Place, riderDistance: number): number | 
     if (next < 0) return undefined;
     const height = standsOn(ride, place, next);
     if (Number.isNaN(height)) continue;
-    return place.house === undefined || houseStandsOn(ride, place, next) ? height : Number.NaN;
+    return place.house === undefined ? height : houseFloorOn(ride, place, next);
   }
   return undefined;
 }
@@ -602,27 +638,30 @@ export function settleHousesAhead(
 }
 
 /**
- * Where every plot of a village stands that is empty on the pass a rider at
- * `riderDistance` sees it on — #4810, for the front path that led to it
- * (`streets.ts` §`withoutEmptyPlots`). Of the plots settled so far: all in
- * view, and those {@link settleHousesAhead} has come to.
+ * The floor of every village house settled so far, on the pass a rider at
+ * `riderDistance` sees it on — #4810, for the front path that leads to it
+ * (`streets.ts` §`withoutEmptyPlots`): those a frame has asked for, which is
+ * every one it draws, and those {@link settleHousesAhead} has come to. A plot
+ * more than {@link VIEW_BEHIND_METRES} back along the road is neither, so where
+ * a road winds its path can stand in the frame of a ride begun there and not of
+ * one ridden there. No house's height is.
  */
-export function emptyPlots(
+export function houseFloors(
   profile: RouteProfile,
   origin: CorridorOrigin,
   seed: number,
   land: LandClassMask,
   riderDistance: number,
-): readonly { readonly x: number; readonly z: number }[] {
+): readonly HouseFloor[] {
   if (sceneryAnchor(routeOf(profile)) !== undefined) return [];
   const ride = rideOn(profile, origin, seed, land);
-  const empty: Place[] = [];
+  const floors: HouseFloor[] = [];
   for (const place of ride.houses.values()) {
-    // Most stand on every pass there is, and are asked no more.
-    if (!place.stands.includes(false) || place.land !== land) continue;
-    if (place.stands[passAt(ride, place, riderDistance)] === false) empty.push(place);
+    if (place.land !== land) continue;
+    const floor = place.floors[passAt(ride, place, riderDistance)];
+    if (floor !== undefined) floors.push({ x: place.x, z: place.z, floor });
   }
-  return empty;
+  return floors;
 }
 
 /** The houses still to be settled out to {@link HOUSE_LEAD_METRES} past the view, looked for a stretch at a time. */
@@ -656,7 +695,7 @@ function settleStep(ride: Settled, house: ComingHouse): boolean {
   while (rider <= along + VIEW_BEHIND_METRES) {
     const pass = passAt(ride, place, rider);
     if (pass < 0) return false;
-    if (place.stands[pass] === undefined) {
+    if (place.floors[pass] === undefined) {
       house.stretches ??= stretchesAsked(ride, place, pass);
       const on = rideFor(ride, place.x, place.z);
       const before = grounds;
@@ -677,18 +716,14 @@ function settleStep(ride: Settled, house: ComingHouse): boolean {
   return false;
 }
 
-/** Every stretch whose ground decides a house at `place` on its `pass`. @see houseStandsOn */
+/** Every stretch whose ground decides a house at `place` on its `pass`. @see houseFloorOn */
 function stretchesAsked(ride: Settled, { x, z, along }: Place, pass: number): number[] {
-  const asked = new Set<number>();
-  for (const there of along) {
-    if (between(ride.route, along[pass] as number, there) > VIEW_AHEAD_METRES) continue;
-    const own = Math.floor(there / SETTLED_STRETCH_METRES);
-    for (const stretch of [own - 1, own, own + 1, ...seenFrom(ride, x, z, there)]) {
-      asked.add(stretch);
-    }
-  }
-  return [...asked];
+  const near = along.filter(
+    (there) => between(ride.route, along[pass] as number, there) <= VIEW_AHEAD_METRES,
+  );
+  return [...new Set(near.flatMap((there) => stretchesOf(ride, x, z, there)))];
 }
+
 /**
  * The height of the ground a plant at `(x, z)` stands on with the rider at
  * `riderDistance`, or `undefined` where the ride has none to give: no ground
@@ -697,7 +732,7 @@ function stretchesAsked(ride: Settled, { x, z, along }: Place, pass: number): nu
  *
  * With a `house` there, the height of its floor (`landform.ts` §`footedOn`) over
  * the ground under it on that one pass, or `NaN` where its plot is empty on it
- * ({@link houseStandsOn}) — #4810: on a frame's own ground a house
+ * ({@link houseFloorOn}) — #4810: on a frame's own ground a house
  * stepped as another leg's came over a corner of it, 1.8 m up and down again
  * with its trees standing still.
  */

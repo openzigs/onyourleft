@@ -2637,7 +2637,10 @@ describe('the shapes the models bring — #341', () => {
       // files #3287 draws beside it are a batched belt's:
       // `stylised-folds.test.ts`.)
       for (const kind of Object.keys(SCENERY_MODELS) as SceneryKind[]) {
-        expect(meshFor(belt, kind)?.geometry.getAttribute('position').count).toBe(modelVertices);
+        // A village's house has its stone base under it besides — #4810.
+        const drawn = meshFor(belt, kind)?.geometry.getAttribute('position').count ?? 0;
+        if (kind === 'building') expect(drawn).toBeGreaterThan(modelVertices);
+        else expect(drawn).toBe(modelVertices);
       }
       // …and `post`, which ADR 0022 D-3 leaves alone, still draws its cylinder.
       expect(meshFor(belt, 'post')?.geometry.getAttribute('position').count).toBe(

@@ -294,7 +294,7 @@ import { somethingJoinsAt, wallGaps } from './parapet-mouths';
 import { roadsideInView, wallsOutside, type ParapetSpan } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
-  emptyPlots,
+  houseFloors,
   settledHeightAt,
   settleHousesAhead,
   settlePastTheFinish,
@@ -1684,8 +1684,20 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #4810: or of the village about to come into view, where one may be drawn.
   if ((input.structureItems ?? STRUCTURE_MAX_ITEMS) > 0) settleHousesAhead(...settling);
   // #4810: and the streets as they are drawn, with no front path to an empty
-  // plot. What is kept off the streets is kept off every path of them, above.
-  const drawnStreets = withoutEmptyPlots(streets, [...emptyPlots(...settling), ...emptiedOnWays]);
+  // plot, and one walked to the foot of the steps of a house on a base. What is
+  // kept off the streets is kept off every path of them, above.
+  const drawnStreets = withoutEmptyPlots(streets, [
+    ...houseFloors(...settling),
+    // Two ways plan one village's plots a hand apart, and one of the two may stand.
+    ...emptiedOnWays
+      .filter(
+        ({ x, z, kind }) =>
+          !scatter.some(
+            (item) => item.kind === kind && Math.abs(item.x - x) < 1 && Math.abs(item.z - z) < 1,
+          ),
+      )
+      .map(({ x, z }) => ({ x, z, floor: Number.NaN })),
+  ]);
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.
     ...(input.mappedBuildings === undefined

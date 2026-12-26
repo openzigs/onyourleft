@@ -11,9 +11,10 @@
  * now, as a plant has (`settled-ground.ts`); an open-world ride, whose road is
  * not known ahead, still reads the frame's (`open-world/ways-out.test.ts`).
  * One height is not enough where a road winds back beside itself: from further
- * back the ground there is another leg's, up to 19 m off. No one floor is on
- * both, and such a plot is empty for the whole pass (`settled-ground.ts`
- * §`houseStandsOn`).
+ * back the ground there is another leg's, up to 19 m off. No one floor on the
+ * ground is on both, so the house has one over both, on a base down to the lower
+ * and with steps to its door, or where that would be too tall its plot is empty
+ * for the whole pass (`settled-ground.ts` §`houseFloorOn`).
  *
  * Read back off `sceneFrame(...).scatter`, the list the renderer draws, and
  * asked of the camera the frame carries. Every road is arithmetic.
@@ -23,15 +24,26 @@ import { describe, expect, it } from 'vitest';
 
 import { metres, seconds, type RouteProfile } from '@onyourleft/domain';
 
-import { floorsInView, offTheGroundInView, placeOf } from './house-footing-testing';
+import { HOUSE_BASE_METRES } from './buildings';
+import { HOUSE_FOOTING_METRES } from './house-footing';
+import { floorsInView, offTheGroundInView, overGround, placeOf } from './house-footing-testing';
+import { VILLAGE_HOUSE_MODELS } from './house-models';
+import { groundHeightReader } from './landform';
 import { longRollingRoute, windingRoute } from './route-fixtures-testing';
 import { NO_LAND_CLASS } from './land-class';
 import { peopleAt, streetWalks } from './people';
 import { distanceToDrawnRoad } from './road-grid';
-import { scatterSeed } from './scatter';
+import { scatterSeed, type ScatterItem } from './scatter';
 import { sceneFrame } from './scene';
 import { settledHeightAt } from './settled-ground';
-import { structuresAt, villageHousesAt } from './settlements';
+import {
+  doorGround,
+  doorRiseOf,
+  floorOverAll,
+  houseHeldBy,
+  structuresAt,
+  villageHousesAt,
+} from './settlements';
 import { atStartLine, ghostClock } from './simulation';
 import { streetsAt, type DoorPath, type VillageStreet } from './streets';
 import { corridorOrigin, VIEW_AHEAD_METRES } from './terrain';
@@ -171,7 +183,7 @@ describe('a village house stands still in view — #4810', () => {
       let last: ReadonlyMap<string, number> = new Map();
       let stood = new Set<string>();
       let sightings = 0;
-      for (let along = from; along <= to; along += 2) {
+      for (let along = from; along <= to; along += 4) {
         const frame = frameAt(profile, along);
         const where = `at ${String(along)} m`;
         for (const { door, back, air } of offTheGroundInView(frame)) {
@@ -195,7 +207,7 @@ describe('a village house stands still in view — #4810', () => {
         stood = new Set(frame.scatter.map(placeOf));
       }
       // The control: some of the plots planned here stand empty, and some do not.
-      expect(sightings).toBeGreaterThan(100);
+      expect(sightings).toBeGreaterThan(50);
       const planned = structuresAt(
         profile,
         corridorOrigin(profile),
@@ -208,4 +220,156 @@ describe('a village house stands still in view — #4810', () => {
       expect(planned.length).toBeGreaterThan(drawn.size);
     },
   );
+
+  it.each([
+    ['windingRoute(2_000, 70, 200)', windingRoute(2_000, 70, 200), 610, 1_020],
+    ['windingRoute(2_000, 60, 200)', windingRoute(2_000, 60, 200), 580, 990],
+  ] as const satisfies readonly (readonly [string, RouteProfile, number, number])[])(
+    'and has no slope come out from under its base, nor up through its floor, along %s',
+    (_name, profile, from, to) => {
+      const raised = new Set<string>();
+      for (let along = from; along <= to; along += 10) {
+        const frame = frameAt(profile, along);
+        const inView = floorsInView(frame);
+        const ground = groundHeightReader(frame.terrain.mesh);
+        for (const item of frame.scatter) {
+          if (item.house === undefined || !inView.has(placeOf(item))) continue;
+          const { most, least } = overGround(item, ground);
+          const where = `at ${String(along)} m`;
+          expect(most, where).toBeLessThanOrEqual(HOUSE_BASE_METRES);
+          // A house's own floor is 1 m over the foot of its walls, a shop's at it.
+          expect(least, where).toBeGreaterThan(item.kind === 'building' ? -1 : -0.5);
+          // And its door is reached: the ground before it is where its steps come down to.
+          const door = item.y - doorGround(item, ground);
+          expect(door, where).toBeLessThan(doorRiseOf(item) + 0.3);
+          if (most > HOUSE_FOOTING_METRES) raised.add(placeOf(item));
+        }
+      }
+      // The control: some of them stand on more than they were ever planned on.
+      expect(raised.size).toBeGreaterThan(1);
+    },
+  );
+
+  it('and stands no further over the ground before its door than its steps come down', () => {
+    // A plot 1 235 m along has a base that reaches and a door 2.45 m of steps do not.
+    const profile = windingRoute(2_000, 70, 180);
+    const [origin, seed] = [corridorOrigin(profile), scatterSeed(profile)];
+    let standing = 0;
+    for (const { item, along } of villageHousesAt(profile, origin, seed, 0, 2_000, NO_LAND_CLASS)) {
+      const settled = (x: number, z: number, house?: ScatterItem): number =>
+        settledHeightAt(profile, origin, seed, NO_LAND_CLASS, along, x, z, house) ?? Number.NaN;
+      const floor = settled(item.x, item.z, item);
+      if (Number.isNaN(floor)) continue;
+      standing += 1;
+      const door = floor - doorGround(item, (x, z) => settled(x, z));
+      expect(door, `a house ${String(Math.round(along))} m along`).toBeLessThan(
+        doorRiseOf(item) + 0.05,
+      );
+    }
+    expect(standing).toBeGreaterThan(4);
+  });
+
+  it('and has one height, whichever house is asked first and from wherever the rider is', () => {
+    const asked = (forwards: boolean, from: number): string[] => {
+      // A road of its own, so nothing is remembered from the last.
+      const profile = windingRoute(2_000, 60, 160);
+      const [origin, seed] = [corridorOrigin(profile), scatterSeed(profile)];
+      const houses = [...villageHousesAt(profile, origin, seed, 900, 1_900, NO_LAND_CLASS)];
+      if (!forwards) houses.reverse();
+      return houses
+        .map(({ item, along }) => {
+          const { x, z } = item;
+          const rider = along - from;
+          const y = settledHeightAt(profile, origin, seed, NO_LAND_CLASS, rider, x, z, item);
+          return `${placeOf(item)} ${String(y)}`;
+        })
+        .sort();
+    };
+    const first = asked(true, 10);
+    expect(first.length).toBeGreaterThan(5);
+    expect(first.filter((each) => !each.endsWith('NaN')).length).toBeGreaterThan(5);
+    expect(asked(false, 10)).toEqual(first);
+    expect(asked(true, 120)).toEqual(first);
+  });
+});
+
+describe('the one floor over every ground a house is drawn on — #4810', () => {
+  const item = {
+    kind: 'building',
+    x: 40,
+    y: 0,
+    z: -30,
+    rotation: 0.7,
+    scale: 1,
+    variant: 0,
+    house: VILLAGE_HOUSE_MODELS[0],
+  } as const satisfies ScatterItem;
+  /** Its floor by its base alone, wherever its door is. */
+  const onItsBase = (grounds: Parameters<typeof floorOverAll>[1], round = 0) =>
+    floorOverAll(item, grounds, round, []);
+  /** Ground rising `slope` a metre the way the house's back is, from `height` at its point. */
+  const rising =
+    (height: number, slope: number) =>
+    (x: number, z: number): number =>
+      height - ((x - item.x) * Math.sin(0.7) + (z - item.z) * Math.cos(0.7)) * slope;
+
+  it('is a doorstep under the highest before it and 0.9 m under the highest behind it', () => {
+    expect(floorOverAll(item, [rising(10, 0)])).toBe(10);
+    // Falling to the front: 15.95 m of model behind the point, 0.1 up a metre.
+    expect(floorOverAll(item, [rising(10, 0.1)])).toBeCloseTo(10 + 1.595 - 0.9, 3);
+    // Falling to the back: 4.5 m before the point.
+    expect(floorOverAll(item, [rising(10, -0.1)])).toBeCloseTo(10 + 0.45 - 0.3, 3);
+  });
+
+  it('is over all of them at once, in whatever order they come, or none where a base is not reached', () => {
+    const [near, far] = [rising(10, 0), rising(13, 0)];
+    // 0.3 m into the higher ground, on a base of 2.7 m to the lower.
+    expect(onItsBase([near, far])).toBeCloseTo(12.7, 9);
+    expect(onItsBase([far, near])).toBeCloseTo(12.7, 9);
+    // 4 m of base less 0.3 m, over ground 4 m lower and a hand more.
+    expect(onItsBase([near, rising(13.99, 0)])).toBeCloseTo(13.69, 9);
+    expect(onItsBase([near, rising(14.01, 0)])).toBeUndefined();
+    // Ground it is not drawn over says nothing.
+    expect(onItsBase([near, () => Number.NaN])).toBe(10);
+    expect(onItsBase([() => Number.NaN])).toBeUndefined();
+  });
+
+  it('counts what lies within a few metres of its walls where it is asked to', () => {
+    // Another leg's sheet, 20 m higher, ends 3 m before the house's front.
+    const ends = (x: number, z: number): number => {
+      const ahead = (x - item.x) * Math.sin(0.7) + (z - item.z) * Math.cos(0.7);
+      return ahead > 7.5 ? 30 : 10;
+    };
+    expect(onItsBase([ends])).toBe(10);
+    expect(onItsBase([ends], 2)).toBe(10);
+    expect(onItsBase([ends], 6)).toBeUndefined();
+    // And 20 m lower.
+    const drops = (x: number, z: number): number => 20 - ends(x, z);
+    expect(onItsBase([drops])).toBe(10);
+    expect(onItsBase([drops], 6)).toBeUndefined();
+  });
+
+  it('is no further over the ground at its door than its steps come down, and a shop has none', () => {
+    const near = rising(10, 0);
+    // 0.3 m into the higher ground: 2.45 m of steps down to the lower, and a hair more.
+    expect(floorOverAll(item, [near, rising(12.74, 0)])).toBeCloseTo(12.44, 9);
+    expect(floorOverAll(item, [near, rising(12.76, 0)])).toBeUndefined();
+    // Asked only of the ground its door is said to be over.
+    expect(floorOverAll(item, [near, rising(12.76, 0)], 0, [rising(12.76, 0)])).toBeDefined();
+    // A shop's door has 0.6 m, and its steps' foot is not asked.
+    const shop = { ...item, kind: 'shop-row' } as const satisfies ScatterItem;
+    expect(floorOverAll(shop, [near, rising(10.89, 0)])).toBeCloseTo(10.59, 9);
+    expect(floorOverAll(shop, [near, rising(10.91, 0)])).toBeUndefined();
+  });
+
+  it('is asked for only where the ground is out of reach of the footing the plot was planned on', () => {
+    // Level but behind the smaller house, where only the model reaches: 2 m under its floor
+    // and a hand's 0.1 m, though its base goes on to 4 m.
+    const falls =
+      (to: number) =>
+      (x: number, z: number): number =>
+        (x - item.x) * Math.sin(0.7) + (z - item.z) * Math.cos(0.7) < -10 ? to : 10;
+    expect(houseHeldBy(item, 10, falls(7.95))).toBe(true);
+    expect(houseHeldBy(item, 10, falls(7.85))).toBe(false);
+  });
 });

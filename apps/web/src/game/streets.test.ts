@@ -982,7 +982,7 @@ describe('a street less the front paths of its empty plots — #4810', () => {
   if (street === undefined) throw new Error('no village');
   const gone = street.doorPaths[2] as DoorPath;
   // As far off as a lap's rounding, and more.
-  const empty = [{ x: gone.plot.x + 0.01, z: gone.plot.z }];
+  const empty = [{ x: gone.plot.x + 0.01, z: gone.plot.z, floor: Number.NaN }];
   const less = withoutEmptyPlots(streets, empty)[streets.indexOf(street)] as VillageStreet;
 
   it('drops that path and what a holiday stands at its door, and nothing else', () => {
@@ -1002,11 +1002,36 @@ describe('a street less the front paths of its empty plots — #4810', () => {
   it('is the same object every frame, and the list itself where nothing goes', () => {
     expect(withoutEmptyPlots(streets, empty)[streets.indexOf(street)]).toBe(less);
     expect(withoutEmptyPlots(streets, [])).toBe(streets);
-    expect(withoutEmptyPlots(streets, [{ x: 1e6, z: 0 }])).toBe(streets);
+    expect(withoutEmptyPlots(streets, [{ x: 1e6, z: 0, floor: Number.NaN }])).toBe(streets);
     // And the other streets of the list are themselves.
     expect(withoutEmptyPlots(streets, empty).filter((each) => !streets.includes(each))).toEqual([
       less,
     ]);
+  });
+
+  it('walks the path of a raised house to the foot of its steps, and lays it as it was', () => {
+    const { x, z } = gone.plot;
+    const end = gone.walk.at(-2) as number;
+    const at = streets.indexOf(street);
+    const raisedTo = (floor: number): readonly VillageStreet[] =>
+      withoutEmptyPlots(streets, [{ x, z, floor }]);
+    const raised = raisedTo(end + 1.5)[at] as VillageStreet;
+    const path = raised.doorPaths[2] as DoorPath;
+    expect(raised.doorPaths.length).toBe(street.doorPaths.length);
+    expect(path.mesh).toBe(gone.mesh);
+    // Nobody climbs through the steps: 4.5 m to the house's front, 12 steps of 0.28 m.
+    const fromPlot = (walk: Float32Array): number =>
+      Math.hypot((walk.at(-3) as number) - x, (walk.at(-1) as number) - z);
+    expect(fromPlot(gone.walk)).toBeLessThan(4.5);
+    expect(fromPlot(path.walk)).toBeGreaterThanOrEqual(4.5 + 12 * 0.28);
+    expect(path.walk.length).toBeGreaterThanOrEqual(6);
+    expect(path.walk).toEqual(gone.walk.slice(0, path.walk.length));
+    // What a holiday stands at that door stood on the ground there.
+    expect(raised.anchors.length).toBe(street.anchors.length - 2);
+    // One object however high, and the street itself where it is a doorstep up.
+    expect(raisedTo(end + 1.5)[at]).toBe(raised);
+    expect(raisedTo(end + 0.9)[at]).toBe(raised);
+    expect(raisedTo(end + 0.2)).toBe(streets);
   });
 
   it('keeps everybody else walking where they were', () => {

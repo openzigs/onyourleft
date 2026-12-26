@@ -617,7 +617,8 @@ describe('a frame’s village street trees — #3319, through `sceneFrame`', () 
   const placed = streetTreesAt([street], FARMLAND, origin, seed, NO_LAND_CLASS);
 
   it('carries the village street’s trees among the frame’s scenery, where the placer stood them', () => {
-    expect(frame.streets).toContain(street);
+    // Itself, or with a front path walked to a raised door's steps (#4810).
+    expect(frame.streets.map((each) => each.whole ?? each)).toContain(street);
     expect(trees.length).toBeGreaterThan(5);
     const at = new Set(placed.map((tree) => `${tree.x.toFixed(3)},${tree.z.toFixed(3)}`));
     for (const tree of trees) {
