@@ -40,7 +40,7 @@ import { PEOPLE_FAR_METRES } from '../people';
 import type { SceneFrame } from '../port';
 import { sceneFrame } from '../scene';
 import { atStartLine } from '../simulation';
-import type { FurnitureItem } from '../streets';
+import type { DoorPath, FurnitureItem } from '../streets';
 import { corridorOrigin, localGroundPosition } from '../terrain';
 import { OpenWorldRoad } from './road';
 
@@ -176,6 +176,27 @@ function changed(
   };
 }
 
+/** Whether a place is on a front path that one of the two frames has and the other has not. */
+function pathsOfOneFrame({ before, after }: Pressed): (place: { x: number; z: number }) => boolean {
+  const [was, now] = [before, after].map((frame) =>
+    frame.streets.flatMap(({ doorPaths }) => doorPaths),
+  ) as [DoorPath[], DoorPath[]];
+  const without = (paths: readonly DoorPath[], others: readonly DoorPath[]): DoorPath[] =>
+    paths.filter(({ plot }) => !others.some((other) => key(other.plot) === key(plot)));
+  const alone = [...without(was, now), ...without(now, was)];
+  return ({ x, z }) =>
+    alone.some(({ walk }) => {
+      for (let at = 0; at + 5 < walk.length; at += 3) {
+        const [ax, az] = [walk[at] as number, walk[at + 2] as number];
+        const [dx, dz] = [(walk[at + 3] as number) - ax, (walk[at + 5] as number) - az];
+        const share = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz);
+        const on = Math.max(0, Math.min(1, share));
+        if (Math.hypot(x - ax - on * dx, z - az - on * dz) < 1) return true;
+      }
+      return false;
+    });
+}
+
 /** Every vertex of a frame's village pavements. */
 function pavements(frame: SceneFrame): { x: number; z: number }[] {
   return frame.streets.flatMap((street) => {
@@ -269,15 +290,23 @@ describe('what stands past a junction stays through a choice — #3095', () => {
 
   it('walks the people on those pavements where they walked', () => {
     let compared = 0;
+    let withPath = 0;
     for (const pressed of [press(4, 110), press(5, 110)]) {
-      const before = pastTheCorner(pressed, people(pressed.before));
+      // Since #4810 a plot the road taken empties loses its front path, and one it
+      // fills has one: whoever walks a path only one of the frames has goes with it.
+      const alone = pathsOfOneFrame(pressed);
+      const elsewhere = (frame: SceneFrame) => people(frame).filter((person) => !alone(person));
+      const before = pastTheCorner(pressed, elsewhere(pressed.before));
       compared += before.length;
-      expect(changed(before, pastTheCorner(pressed, people(pressed.after)))).toStrictEqual({
+      withPath += people(pressed.before).length - elsewhere(pressed.before).length;
+      expect(changed(before, pastTheCorner(pressed, elsewhere(pressed.after)))).toStrictEqual({
         gone: [],
         added: [],
       });
     }
     expect(compared).toBeGreaterThan(10);
+    // The control: that leaves out hardly anybody.
+    expect(withPath).toBeLessThan(0.2 * compared);
   });
 
   it('rides the other cyclists along every way out where they rode', () => {
