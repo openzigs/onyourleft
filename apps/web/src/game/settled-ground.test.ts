@@ -427,21 +427,26 @@ describe('how much ground one frame builds — #4919', () => {
   const HILLS = northRoute(6_000, (along) => 10 + 8 * Math.sin(along / 300));
 
   it.each([
-    ['the Central Park loop', LOOP, PLANTED],
-    ['a winding road', windingRoute(4_000), undefined],
-    ['a road over hills', HILLS, undefined],
+    ['the Central Park loop', LOOP, PLANTED, 300],
+    ['a winding road', windingRoute(4_000), undefined, 300],
+    ['a road over hills', HILLS, undefined, 300],
+    // As far on as `prepareLateScenery` hands a map over: all the road kept out.
+    ['the Central Park loop', LOOP, PLANTED, 1_000],
+    ['a winding road', windingRoute(4_000), undefined, 1_000],
+    ['a road over hills', HILLS, undefined, 850],
+    ['a road over hills', HILLS, undefined, 1_000],
   ] as const)(
     'is no view of it as the map comes late to %s, and no plant moves',
-    (_, profile, composition) => {
-      const taken = 600;
+    (_, profile, composition, ridden) => {
+      const taken = 300 + ridden;
       const choice = {
         facadeKit: false,
         streetNames: false,
         ...(composition === undefined ? {} : { composition }),
       };
       const map = mapRound(profile);
-      const riders = [...every(taken - 40, taken + 40, 1)];
-      const ridden = (scenery: RideScenery) => {
+      const riders = [...every(taken - 40, taken + 300, 1)];
+      const rideWith = (scenery: RideScenery) => {
         const frames: Frame[] = [];
         const { counts } = builds(riders, (rider) => {
           const frame = frameAt(profile, rider, composition, rider < taken ? undefined : scenery);
@@ -450,22 +455,26 @@ describe('how much ground one frame builds — #4919', () => {
         });
         return { counts, frames };
       };
-      const late = finished(lateScenerySteps(map, profile, choice, taken - 300, 1_000));
+      const late = finished(lateScenerySteps(map, profile, choice, 300, 1_000));
       if (late === undefined) throw new Error('nothing taken up');
-      const { counts, frames } = ridden(late);
+      const { counts, frames } = rideWith(late);
       expect(counts[0]).toBeGreaterThan(10);
-      expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(MOST);
+      expect(counts[taken - (riders[0] as number)]).toBeLessThanOrEqual(MOST);
+      // Riding on out of the box, one frame asks the first stretch of the new
+      // land, three grounds, and may ask the next one of the old land too.
+      expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(MOST + 1);
 
       const [before, after] = frames.map(heightsOf);
       const both = [...(before ?? [])].filter(([key]) => after?.has(key));
-      expect(both.length).toBeGreaterThan(80);
+      expect(both.length).toBeGreaterThan(0.9 * (before?.size ?? 0));
+      expect(both.length).toBeGreaterThan(40);
       for (const [key, y] of both) expect(after?.get(key)).toBe(y);
       // And what was kept is what the new land would have been asked for.
       frameAt(northRoute(500, LEVEL), 0);
       expect(heightsOf(frameAt(profile, taken, composition, late))).toEqual(after);
 
       // The control: the same map with nothing kept out of it is another ground.
-      const whole = ridden(finished(rideScenerySteps(map, profile, choice)));
+      const whole = rideWith(finished(rideScenerySteps(map, profile, choice)));
       expect(whole.counts[taken - (riders[0] as number)]).toBeGreaterThan(10);
     },
   );
@@ -490,6 +499,22 @@ describe('how much ground one frame builds — #4919', () => {
     const { x, z } = drawnRoadPosition(on, corridorOrigin(profile), finish + 200);
     const beside = last.scatter.filter((item) => Math.hypot(item.x - x, item.z - z) < 100);
     expect(beside.length).toBeGreaterThan(5);
+  });
+
+  it.each([
+    ['as the ground past it is being built', 1_995, 2_905],
+    ['in the last metres before it', 1_995, 2_995],
+    ['and reaches the ground just past it', 1_550, 2_550],
+  ])('is no view of it past a finish, where the map came late %s', (_, from, taken) => {
+    const profile = northRoute(3_000, (along) => 10 + 8 * Math.sin(along / 300));
+    const choice = { facadeKit: false, streetNames: false };
+    const late = finished(lateScenerySteps(mapRound(profile), profile, choice, from, 1_000));
+    if (late === undefined) throw new Error('nothing taken up');
+    const { counts } = builds(every(taken - 40, 3_060, 1), (rider) =>
+      frameAt(profile, rider, undefined, rider < taken ? undefined : late),
+    );
+    expect(counts[0]).toBeGreaterThan(5);
+    expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(MOST);
   });
 
   it('is none past the finish of a loop, or of a road still a way from it', () => {
@@ -540,8 +565,11 @@ describe('how much ground one frame builds — #4919', () => {
     const clear = { minX: -2_000, maxX: 2_000, minZ: -2_000, maxZ: 5_000 };
     const none = afresh(NO_LAND_CLASS);
     // The town beside the road, near enough to lie under its ground, and then
-    // only to level it; behind its start; and across it.
+    // only to level it; on the road, and levelling the far side of a triangle
+    // whose near side is 290 m off it; behind its start; and across it.
     for (const side of [
+      { minX: 100 },
+      { maxX: -100 },
       { minX: -300 },
       { minX: -500 },
       { maxX: 300 },
