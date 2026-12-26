@@ -42,4 +42,10 @@ test('a film frame is the canvas’s picture, sixteen bits deep, averaged as lig
 
   // A wide lens blurs what is not at its focus.
   expect(film.blurred).toBeLessThan(film.sharp * 0.8);
+
+  // A film camera is placed to see the riders, so none fades for it; on the
+  // ride's own frame, the control, the one between is all but gone.
+  const [filmed, ridden] = film.riderBetween;
+  expect(filmed).toBeGreaterThan(0.02);
+  expect(ridden).toBeLessThan(filmed / 2);
 });

@@ -38793,11 +38793,9 @@ class ThreeGameView implements GameView {
         : undefined;
     // #2596: every rider but the rider's own faded out near the line from the
     // eye toward them, in both worlds' belts. @see riderFadeLine
-    // #4937: a film camera is placed to see them, so none is faded for it.
-    const fade =
-      this.#riderFade === 'fade' && frame.film === undefined
-        ? riderFadeLine(frame.camera, frame.markers, this.#fadeLine)
-        : undefined;
+    const fade = this.#fadesRiders(frame)
+      ? riderFadeLine(frame.camera, frame.markers, this.#fadeLine)
+      : undefined;
     // #2722: and the scenery cyclists' bicycles after them — exactly while
     // their bodies are drawn, which is while the people are.
     // #3282: and only on a rung that draws them.
@@ -40181,10 +40179,18 @@ class ThreeGameView implements GameView {
     this.#realistic?.riders.setShown(on);
   }
 
+  /**
+   * Whether `frame`'s riders fade as they come between the eye and the rider
+   * — #2596. Not on a film frame (#4937): its camera is placed to see them.
+   */
+  #fadesRiders(frame: SceneFrame): boolean {
+    return this.#riderFade === 'fade' && frame.film === undefined;
+  }
+
   /** Where this frame's shadows fall — #426. */
   #updateShadows(frame: SceneFrame): void {
     // #2596: a faded rider's shadow fades with it.
-    const fade = this.#riderFade === 'fade' ? this.#fadeLine : undefined;
+    const fade = this.#fadesRiders(frame) ? this.#fadeLine : undefined;
     this.#contactShadows.place(frame.markers, frame.world.sun, fade);
     this.#realistic?.shadows.place(frame.markers, frame.world.sun, fade);
     if (this.#riderShadows === 'map') {

@@ -48,6 +48,11 @@ export interface FilmMeasurement {
   readonly light: { readonly mean: number; readonly encoded: number };
   /** The mean difference between the two moments' frames: what there was to average. */
   readonly moved: number;
+  /**
+   * The share of the frame another rider covers, who rides between the ride
+   * camera and the rider: on a film frame, and on the ride's own, where they fade.
+   */
+  readonly riderBetween: readonly [number, number];
   /** How much one pixel differs from the next, on average, through a pinhole and a wide lens. */
   readonly sharp: number;
   readonly blurred: number;
@@ -182,7 +187,34 @@ async function measure(): Promise<FilmMeasurement> {
         return Math.abs(2 * ofAb - ofA - (2 * ofBb - ofB));
       }),
     );
+  /** The canvas, as `frame` is drawn on it. */
+  const canvasOf = (frame: SceneFrame): Uint8Array => {
+    view.render(frame);
+    const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
+    gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    return pixels;
+  };
+  const covered = (film: SceneFrame['film']): number => {
+    const alone = canvasOf({ ...at(a), film });
+    const frame = at(a);
+    const rider = frame.markers.find((marker) => marker.kind === 'rider');
+    if (rider === undefined) throw new Error('no rider');
+    const near = {
+      ...rider,
+      kind: 'bot' as const,
+      x: rider.x - rider.headingX * 2.2,
+      z: rider.z - rider.headingZ * 2.2,
+    };
+    const both = canvasOf({ ...frame, film, markers: [...frame.markers, near] });
+    let changed = 0;
+    for (let pixel = 0; pixel < both.length; pixel += 4) {
+      if (Math.abs((both[pixel + 1] as number) - (alone[pixel + 1] as number)) > 8) changed += 1;
+    }
+    return changed / (WIDTH * HEIGHT);
+  };
+  const riderBetween = [covered({ lens: lens(0) }), covered(undefined)] as const;
   const measured: FilmMeasurement = {
+    riderBetween,
     bytes: whole.length,
     expectedBytes: WIDTH * HEIGHT * 6,
     readEarly,
