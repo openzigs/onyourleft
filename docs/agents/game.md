@@ -2625,7 +2625,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         far off, a plant may stand over it or in it: read the
                         height off the plant and never off that frame's ground.
                         An open-world ride has no road known ahead, and keeps
-                        the frame's. `settled-ground.test.ts`.
+                        the frame's. ⚠️ And no frame but a ride's first asks for a
+                        whole view's ground (#4919): the stretches that a map
+                        taken up late says nothing of are kept
+                        (§`stretchesOn`), and those past a finish are built one
+                        a frame from 100 m short of it
+                        (§`settlePastTheFinish`). `settled-ground.test.ts`.
                         ⚠️ Since #4882 it stands on its OWN leg's ground, the
                         sheet by the height it was planned at, where another
                         leg's comes over that, or failing one the lowest over

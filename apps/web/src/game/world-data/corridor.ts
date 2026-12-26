@@ -157,8 +157,9 @@ export interface WorldCorridor {
   /**
    * #4408: the box a ride that took this corridor up while it was riding keeps
    * out of it (`corridor-outside.ts`, ADR 0116 D-2). Nothing in it is
-   * {@link covered}, so most rules need not know: read by `moving-cars.ts`
-   * alone, whose cars are placed wherever a corridor is given, covered or not.
+   * {@link covered}, so most rules need not know: read by `moving-cars.ts`,
+   * whose cars are placed wherever a corridor is given, covered or not, and by
+   * `settled-ground.ts`, whose ground in it is the ground it was (#4919).
    */
   readonly keptOut?: Box;
   readonly landUse: readonly LandUseFeature[];

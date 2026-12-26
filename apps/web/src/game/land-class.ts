@@ -705,6 +705,13 @@ export interface LandClassMask {
    * houses, street and crossroads take the one answer.
    */
   readonly keptOpen?: (fromMetres: number, toMetres: number) => boolean;
+  /**
+   * #4919: the corridor's own `keptOut` (`world-data/corridor.ts`), where a
+   * ride with no map took this one up while it was riding: nothing in the box
+   * is mapped. Read by `settled-ground.ts` alone, whose ground in it is the
+   * ground it was.
+   */
+  readonly keptOut?: WorldCorridor['keptOut'];
   /** What the mask holds, for the budget: the classes, and the park looks (#2685). */
   readonly bytes: number;
   /** What the levelling field holds, in bytes: 0 where no built-up land was mapped. */
@@ -1368,6 +1375,7 @@ export function* landClassMaskSteps(
     },
     parkLookAt,
     builtUpDistances,
+    keptOut: corridor.keptOut,
     bytes: (chunks.size + looks.size) * CHUNK_BYTES,
     levellingBytes,
   };
