@@ -445,21 +445,22 @@ describe('how much ground one frame builds — #4919', () => {
         ...(composition === undefined ? {} : { composition }),
       };
       const map = mapRound(profile);
-      const riders = [...every(taken - 40, taken + 300, 1)];
-      const rideWith = (scenery: RideScenery) => {
+      // Two metres a frame, faster than anyone rides: a frame has no less to build.
+      const riders = every(taken - 40, taken + 300, 2);
+      const rideWith = (scenery: RideScenery, riders: readonly number[]) => {
         const frames: Frame[] = [];
         const { counts } = builds(riders, (rider) => {
           const frame = frameAt(profile, rider, composition, rider < taken ? undefined : scenery);
-          if (rider >= taken - 1 && rider <= taken) frames.push(frame);
+          if (rider === taken - 2 || rider === taken) frames.push(frame);
           return frame;
         });
         return { counts, frames };
       };
       const late = finished(lateScenerySteps(map, profile, choice, 300, 1_000));
       if (late === undefined) throw new Error('nothing taken up');
-      const { counts, frames } = rideWith(late);
+      const { counts, frames } = rideWith(late, riders);
       expect(counts[0]).toBeGreaterThan(10);
-      expect(counts[taken - (riders[0] as number)]).toBeLessThanOrEqual(MOST);
+      expect(counts[riders.indexOf(taken)]).toBeLessThanOrEqual(MOST);
       // Riding on out of the box, one frame asks the first stretch of the new
       // land, three grounds, and may ask the next one of the old land too.
       expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(MOST + 1);
@@ -474,8 +475,8 @@ describe('how much ground one frame builds — #4919', () => {
       expect(heightsOf(frameAt(profile, taken, composition, late))).toEqual(after);
 
       // The control: the same map with nothing kept out of it is another ground.
-      const whole = rideWith(finished(rideScenerySteps(map, profile, choice)));
-      expect(whole.counts[taken - (riders[0] as number)]).toBeGreaterThan(10);
+      const whole = rideWith(finished(rideScenerySteps(map, profile, choice)), [taken - 2, taken]);
+      expect(whole.counts[1]).toBeGreaterThan(10);
     },
   );
 
