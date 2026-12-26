@@ -758,7 +758,10 @@ describe('a footprint wrapped — #3334', () => {
       // The middle bay of nine: the fifth, its middle the 20 m edge's, x = 10.
       expect(door?.bays).toBe(1);
       expect(door?.x).toBeCloseTo(10, 4);
-      for (const run of ground.filter((each) => each.z !== 0)) expect(run.piece).toBe(skin.pier);
+      // #4824: and on the ground floor of any other wall, the window over it.
+      for (const run of ground.filter((each) => each.z !== 0)) {
+        expect(run.piece).toBe(skin.windows[0]?.piece);
+      }
       // An upper storey of the street front is the wrap's window, and of any other wall the skin's first.
       for (const run of bayRuns(wrap).filter((each) => each.y > 10.4 && each.y < 19)) {
         expect(run.piece).toBe(run.z === 0 ? wrap.window : skin.windows[0]?.piece);
@@ -791,8 +794,8 @@ describe('a footprint wrapped — #3334', () => {
     // Edge 1 (x = 20) wholly shared, edge 3 (x = 0) shared for a third.
     const wrap = wrapped({
       shared: new Map([
-        [1, 12],
-        [3, 4],
+        [1, [[0, 12]]],
+        [3, [[0, 4]]],
       ]),
     });
     const storeys = bayRuns(wrap).filter((run) => run.y >= 10.4 && run.y < 19);
@@ -811,6 +814,89 @@ describe('a footprint wrapped — #3334', () => {
     for (const run of narrow) {
       expect(run.stretchX).toBeCloseTo(0.5, 6);
       expect(run.piece).toBe('brick-plain');
+    }
+  });
+
+  it('gives a commercial building’s other walls their upper storeys’ window on the ground floor, whatever it is built of — #4824', () => {
+    const skins = new Set<string>();
+    for (const kind of KIT_KINDS) {
+      for (const surface of ['brick', 'render', 'stone']) {
+        for (let seed = 0; seed < 12; seed += 1) {
+          const wrap = wrapped({ kind, surface, seed });
+          const label = `${kind} ${surface} ${String(seed)}`;
+          const sides = bayRuns(wrap).filter((run) => run.y === 10.4 && run.z !== 0);
+          // Two sides of 12 m and a back of 20 m: every bay of them a window with glass in it.
+          expect(
+            sides.reduce((sum, run) => sum + run.bays, 0),
+            label,
+          ).toBe(22);
+          for (const run of sides) {
+            expect(run.piece, label).toBe(KIT_SKINS[wrap.style.skin].windows[0]?.piece);
+            expect((KIT_PIECES[kitPieceIndex(run.piece)] as KitPiece).glass, label).toBe('dark');
+            // A shop's or an office's is its card, whatever is left of the budget.
+            if (kind !== 'townhouse') expect(run.relief, label).toBe(false);
+          }
+          if (kind !== 'townhouse') skins.add(wrap.style.skin);
+        }
+      }
+    }
+    expect([...skins].sort()).toEqual(['brick', 'metal', 'render', 'stone']);
+  });
+
+  it('costs no triangle more than it did with those walls bare — #4824', () => {
+    // Each wrap's triangles before #4824, when a bay there was the skin's pier, and now. A stone and a
+    // metal pier had relief, which a card has not: those wraps are cheaper now, and what that
+    // saves is not spent on another row.
+    for (const [ring, kind, surface, storeys, seed, before, now] of [
+      [BLOCK, 'retail', 'brick', 1, 1, 2_325, 2_325],
+      [BLOCK, 'shop', 'render', 3, 2, 2_323, 2_323],
+      [BLOCK, 'shop', 'stone', 3, 3, 2_943, 2_943],
+      // The row the saving would have paid for: 2 881 triangles, were it spent.
+      [BLOCK, 'retail', 'stone', 1, 11, 2_309, 2_309],
+      // A metal office.
+      [BLOCK, 'office', 'stone', 5, 2, 2_629, 2_629],
+      [NARROW, 'shop', 'brick', 3, 0, 2_871, 2_871],
+      [NARROW, 'retail', 'stone', 1, 0, 2_305, 1_633],
+      [NARROW, 'shop', 'stone', 2, 1, 2_853, 2_181],
+    ] as const) {
+      const wrap = wrapped({ ring, kind, surface, seed, storeys, eaves: 10.4 + storeys * 3 });
+      expect(wrap.triangles, `${kind} ${surface} ${String(seed)}`).toBe(now);
+      expect(trianglesOf(wrap), `${kind} ${surface} ${String(seed)}`).toBe(now);
+      expect(now).toBeLessThanOrEqual(before);
+    }
+  });
+
+  it('keeps a bay a neighbour stands against without a window, whichever way the ring runs — #4824', () => {
+    // The wall at x = 0, 12 m and six bays of 2 m, with a neighbour against it from z = 7 to
+    // z = 11: a third of it, so it is no party wall.
+    const clockwise = [0, 0, 0, 12, 20, 12, 20, 0];
+    for (const [ring, frontEdge, edge, stretch] of [
+      [BLOCK, 0, 3, [1, 5]],
+      [clockwise, 3, 0, [7, 11]],
+    ] as const) {
+      for (const surface of ['brick', 'stone']) {
+        const wrap = wrapped({ ring, frontEdge, surface, shared: new Map([[edge, [stretch]]]) });
+        const skin = KIT_SKINS[wrap.style.skin];
+        const bays = bayRuns(wrap)
+          .filter((run) => run.x === 0 && run.y === 10.4)
+          .flatMap((run) =>
+            Array.from({ length: run.bays }, (_, bay) => {
+              const [, , z] = kitPlacedPoint(wrap.runs, run.at, bay, 0, 0, 0);
+              return [Math.round(z), run.piece] as const;
+            }),
+          )
+          .sort(([a], [b]) => a - b);
+        const window = skin.windows[0]?.piece;
+        expect(bays, surface).toEqual([
+          [1, window],
+          [3, window],
+          [5, window],
+          // From 6 to 8 m, and from 10 to 12 m, the neighbour covers half the bay.
+          [7, skin.pier],
+          [9, skin.pier],
+          [11, skin.pier],
+        ]);
+      }
     }
   });
 
@@ -962,7 +1048,10 @@ describe('a footprint wrapped — #3334', () => {
     // With room for everything, every bay of the wrap is in relief.
     const all = wrapped({ budget: 100_000 });
     expect(all.front.relief).toBe(all.front.bays);
-    for (const run of runsOf(all)) expect(run.relief, run.piece).toBe(true);
+    // #4824: but for the ground floor's windows off the street, which are cards at every price.
+    const side = (run: Run): boolean => run.y === 10.4 && run.z !== 0;
+    for (const run of runsOf(all)) expect(run.relief, run.piece).toBe(!side(run));
+    expect(runsOf(all).filter(side).length).toBeGreaterThan(0);
   });
 
   it('hangs an awning or a sign band over every bay of the shop front, under the first floor', () => {

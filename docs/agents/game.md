@@ -3597,8 +3597,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `wrapFootprint` walks the footprint's OWN outline: 2 m
                         bays, each piece stretched to its bay and its storey,
                         a shop front and the door on the edge facing the
-                        street, windows above, plain party walls, a plinth, a
-                        cornice as tall as the parapet, a flat roof.
+                        street, windows above and (#4824) on a commercial
+                        building's other walls' ground floor, always as cards
+                        and in no bay a neighbour stands against, plain party
+                        walls, a plinth, a cornice as tall as the parapet, a
+                        flat roof.
                         ⚠️ A wrap holds `REALISTIC_KIT_WRAP_TRIANGLES`, 3 000
                         (the house models' price a building; it was the
                         structure class's 640, and most bays were flat
