@@ -62,6 +62,7 @@ import { PLACES } from '../../src/demo/synthetic-road';
 import { REALISTIC_TREE_SETS, REALISTIC_TREES_DEFAULT } from '../../src/game/realistic-assets';
 import {
   capRenderScale,
+  deviceRung,
   EDGE_SMOOTHINGS,
   QUALITY_LADDER,
   REALISTIC_LADDER,
@@ -1271,6 +1272,23 @@ describe('the page’s pixels: an edge smoothing and a render-scale ceiling — 
           capRenderScale(rung, scale),
         );
       }
+    }
+  });
+
+  it('draws the apps’ lower rungs at the scales this page’s table names, and not at the apps’ starting ones — #4933', () => {
+    const source = readFileSync(fileURLToPath(new URL('./config.ts', import.meta.url)), 'utf8');
+    const row = source.split('\n').find((line) => line.startsWith(' * | `scale` |')) ?? '';
+    const [rung] = REALISTIC_LADDER.slice(1);
+    for (const [smoothing, cap, scale] of [
+      ['fxaa', undefined, 0.689],
+      ['none', 0.67, 0.556],
+    ] as const) {
+      const drawn = deviceRung(rung as QualitySettings, smoothing, cap).renderScale;
+      expect(drawn).toBeCloseTo(scale, 3);
+      expect(row).toContain(`scale=${String(scale)}\``);
+      expect(
+        rungWithPixels(rung as QualitySettings, { smooth: smoothing, scale }).renderScale,
+      ).toBeCloseTo(drawn, 3);
     }
   });
 

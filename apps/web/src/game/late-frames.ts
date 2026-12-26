@@ -29,12 +29,14 @@
  *
  * Fourteen recorded tablet runs of 2026-12-26 on the top rung, their animation
  * frames played back through `quality.ts` §`nextWorldQuality`, from the frame
- * the loading screen went. The most late frames any window of 300 held:
+ * the loading screen went (13 s after the press on the runs from 2,000 m, which
+ * were ridden second in a page already open). The most late frames any window of
+ * 300 held:
  *
  * | Run | Late in the worst 300 | Late over the run |
  * |---|--:|--:|
  * | The dense town, 11 minutes | 3 | 0.12 % |
- * | The loop from 2,000 m, bare trees, four runs | 9 or 10, most inside three seconds | 0.5–0.7 % |
+ * | The loop from 2,000 m, bare trees, four runs | 4 to 10, most inside three seconds | 0.3–0.6 % |
  * | The whole loop, bare trees, 11 minutes | 17 | 1.0 % |
  * | The loop from 3,400 m, bare trees, six runs | 18 to 24 | 2.8–3.7 % |
  * | The loop from 3,400 m, in leaf, two runs | 72 and 77 | 10 % |
@@ -45,7 +47,7 @@
  * after 8.4 s where the ride starts in it, and 4.5 and 5.3 s after the town
  * where the ride rides into it; the bare stretch does after 21 to 49 s; and the
  * whole bare loop once it is on that stretch, at 266 s. At 18 the whole loop
- * never does. At 9 one run from 2,000 m does.
+ * never does. At 10 it does after 57 s, on a burst long before that stretch.
  *
  * ## Coming back, on the same runs
  *
@@ -59,14 +61,33 @@
  * | Ride | Steps down | Climbs |
  * |---|--:|--:|
  * | The town, the leaf stretch, the town | 5 | 5, to the top, about 65 s apart |
- * | The town, the leaf stretch, the whole bare loop | 5, and 3 more on the loop | 4, the first 113 s after the last step of the stretch |
- * | The leaf stretch, the four runs from 2,000 m | 5 | 4, the first after 142 s |
- * | The whole bare loop alone | 4 | 2, 136 s and 74 s after a step |
+ * | The town, the leaf stretch, the whole bare loop | 5, and 2 more on the loop | 2, the first 114 s after the last step of the stretch |
+ * | The leaf stretch, the four runs from 2,000 m | 5 | 4, the first 121 s after the last step |
+ * | The whole bare loop alone | 4 | 1, 136 s after a step |
  * | The six bare runs from 3,400 m, one after another | 5 | none |
  * | The leaf stretch four times over | 5 | none |
  *
- * No two climbs, and no step down and the climb after it, are under a minute
- * apart in any of them.
+ * Runs are joined whole and in the order named, each from the frame its own
+ * loading screen went to its last, with nothing between them. The row from
+ * 2,000 m is one leaf run, either of them, and then the four in the order they
+ * were ridden. No two climbs, and no step down and the climb after it, are under
+ * a minute apart in any of them.
+ *
+ * ## A climb that does not hold, on the same loop three times over
+ *
+ * The bare loop is smooth for long enough to climb and then not for long enough
+ * to keep it, so it is the ride that would breathe in and out. A climb is asked
+ * to hold for as much SMOOTH riding as it waited for. Asked for as much time on
+ * the clock instead, a climb that took 136 s to earn and was lost after 79 s
+ * counted as held, and the wait never grew:
+ *
+ * | Steps down and climbs in each 11-minute lap | First | Second | Third |
+ * |---|--:|--:|--:|
+ * | Asked for time on the clock | 4 and 2 | 4 and 4 | 4 and 4 |
+ * | Asked for smooth riding | 4 and 1 | 4 and 2 | 1 and 1 |
+ *
+ * What that costs: after those three laps the wait is at its longest, and eleven
+ * minutes of the dense town give back one rung.
  *
  * ⚠️ **A recording does not get cheaper when the ladder steps down**, so played
  * back the later steps come as if the first had saved nothing, and the climbs as
@@ -91,8 +112,8 @@ export const LATE_WINDOW_BLOCKS = 10;
  * It is judged only when it is full, which is what keeps the first seconds of
  * a ride, the seconds after a step and the seconds after a return from the
  * background from being judged on a handful of frames. Of 150, 300, 450 and
- * 600, at the same share: 150 takes the burst at 2,000 m, 10 late frames, over
- * the limit, and at 600 a ride that starts on the leaf stretch stutters for
+ * 600, at the same share: 150 steps the whole loop down after 57 s, on a burst long
+ * before its heavy stretch, and at 600 a ride that starts on the leaf stretch stutters for
  * fifteen seconds before its first step.
  */
 export const LATE_WINDOW_FRAMES = LATE_BLOCK_FRAMES * LATE_WINDOW_BLOCKS;
@@ -122,11 +143,12 @@ export const LATE_BLOCKS_IN_WINDOW = 6;
 export const FIRST_CLIMB_WAIT_MS = 60_000;
 
 /**
- * The longest that wait grows to. A rung that is given back and does not hold
- * for as long as the ride waited for it doubles the wait, so a ride whose top
- * rung stutters all the way round is not softened and sharpened every minute;
- * eight minutes still gives a long ride its quality back once the heavy
- * stretch is behind it.
+ * The longest that wait grows to. A rung that is given back and lost before the
+ * ride has had as much smooth riding on it as it waited for doubles the wait, so
+ * a ride whose top rung stutters all the way round is not softened and sharpened
+ * every minute; eight minutes still gives a long ride a rung back once the heavy
+ * stretch is behind it. Both are smooth riding counted the same way: a climb is
+ * never judged by the clock, which runs through the rough riding too.
  */
 export const LONGEST_CLIMB_WAIT_MS = 8 * FIRST_CLIMB_WAIT_MS;
 
@@ -143,7 +165,7 @@ export const LATE_FRAMES_WHEN_SMOOTH = 5;
  * stretch was drawn at, where most of the frames were already missing a
  * refresh. The runs from 2,000 m, which never step down, are drawn at 20 ms and
  * their windows either side of it: at 21 a ride that came to them on the last
- * rung stays on it.
+ * rung gets one rung back in the five minutes, where it gets four at 22.
  */
 export const MEAN_MS_WHEN_SMOOTH = 22;
 
@@ -172,9 +194,14 @@ export interface LateFrames {
   readonly smoothMs: number;
   /** How long a climb waits for. */
   readonly waitMs: number;
-  /** The time since the ladder last moved, and whether that was a climb. */
-  readonly sinceStepMs: number;
+  /** Whether the ladder's last move was a climb. */
   readonly climbed: boolean;
+  /**
+   * Whether there has been as much smooth riding since that move as a climb
+   * waits for. Kept once it is so: neither a rough stretch nor a return from the
+   * background afterwards unmakes a climb that held.
+   */
+  readonly held: boolean;
 }
 
 /** A ride that has counted nothing yet. */
@@ -185,8 +212,8 @@ export const NO_LATE_FRAMES: LateFrames = {
   ms: 0,
   smoothMs: 0,
   waitMs: FIRST_CLIMB_WAIT_MS,
-  sinceStepMs: 0,
   climbed: false,
+  held: false,
 };
 
 /** The count after one more drawn frame. */
@@ -197,17 +224,17 @@ export function countFrame(state: LateFrames, frameMs: number, isLate: boolean):
   const frames = state.frames + 1;
   const late = state.late + (isLate ? 1 : 0);
   const ms = state.ms + frameMs;
-  const sinceStepMs = state.sinceStepMs + frameMs;
-  if (frames < LATE_BLOCK_FRAMES) return { ...state, frames, late, ms, sinceStepMs };
+  if (frames < LATE_BLOCK_FRAMES) return { ...state, frames, late, ms };
   const blocks = [...state.blocks, { late, ms }].slice(-LATE_WINDOW_BLOCKS);
+  const smoothMs = isSmooth(blocks) ? state.smoothMs + ms : Math.max(0, state.smoothMs - ms);
   return {
     ...state,
     blocks,
     frames: 0,
     late: 0,
     ms: 0,
-    sinceStepMs,
-    smoothMs: isSmooth(blocks) ? state.smoothMs + ms : Math.max(0, state.smoothMs - ms),
+    smoothMs,
+    held: state.held || smoothMs >= state.waitMs,
   };
 }
 
@@ -245,10 +272,9 @@ export function hasRoom(state: LateFrames): boolean {
 
 /** The count after a step down, by either rule: it starts again, and a climb that did not hold doubles the wait. */
 export function afterStepDown(state: LateFrames): LateFrames {
-  const held = state.sinceStepMs >= state.waitMs;
   const waitMs = !state.climbed
     ? state.waitMs
-    : held
+    : state.held
       ? FIRST_CLIMB_WAIT_MS
       : Math.min(LONGEST_CLIMB_WAIT_MS, state.waitMs * 2);
   return { ...NO_LATE_FRAMES, waitMs };

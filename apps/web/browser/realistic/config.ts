@@ -35,7 +35,7 @@
  * | `look` | #3281: an ordinary ride's light and weather on every frame (`port.ts` §`SceneFrame.weather`, `ride-sky.ts` §`rideWeatherOf`), the rider's choice before the ride, for the owner's photographs of each look and the frame check in rain at dusk: drawn as a re-lighting, no call and no triangle, but for rain's falling streaks, one call (PR #3409). A frame carrying a round (`delivery`) draws the round's weather instead, as the product does | `overcast`, `rain`, `dusk`, `rain-dusk`; default none, clear daylight |
  * | `cityfar` | #1638: a CANDIDATE for a city centre's far-level cap (`realistic-budget.ts` §`MAPPED_BUILDING_MAX_CITY_FAR`, off in the product): a refill draws up to this many mapped buildings, every one past `MAPPED_BUILDING_MAX`'s 36 a `city-centre` building at its far level, for validation 0002 AE5's third row. A candidate to measure, never the cap: the cap is the number the tablet's rows support, which the owner rules on #1638. REFUSED unless `town=city`, the one town with a city-centre run | a whole number from 37 to 144 (`CITY_FAR_MOST`); default none, the product's cap |
  * | `smooth` | #4638: the frame's edge smoothing, in place of the rung's own (`quality.ts` §`QualitySettings.edgeSmoothing`, `none` on every rung of the ladder: the Android app's starting `fxaa` at 0.83 is `smooth=fxaa&scale=0.83` here, §`smoothedRung`), for the tablet's cost rows and the by-eye pictures: `fxaa`, one pass over the finished frame; `msaa`, two samples a pixel (`three-renderer.ts` §`EdgeSmoother`). One draw call and two triangles more than the world, either way | `none`, `fxaa`, `msaa`; default the rung's own |
- * | `scale` | #4638: a ceiling on the render scale of whichever rung is drawn (`quality.ts` §`capRenderScale`, the product's own #3358 ceiling), for the third candidate, drawing slightly below full resolution: `0.83` draws 69 % of the pixels. A ceiling and never a floor: a rung already at or under it is drawn as the ladder says. ⚠️ So the Android app's realistic rungs 1 to 4, which give up a share of what the ride started at (`quality.ts` §`deviceRung`), are `smooth=fxaa&scale=0.689` here. REFUSED outside (0, 1] | a number above 0 and at most 1; default none |
+ * | `scale` | #4638: a ceiling on the render scale of whichever rung is drawn (`quality.ts` §`capRenderScale`, the product's own #3358 ceiling), for the third candidate, drawing slightly below full resolution: `0.83` draws 69 % of the pixels. A ceiling and never a floor: a rung already at or under it is drawn as the ladder says. ⚠️ So the Android app's realistic rungs 1 to 4, which give up a share of what the ride started at (`quality.ts` §`deviceRung`), are `smooth=fxaa&scale=0.689` here, and the iOS app's, which starts at 0.67, are `scale=0.556`: `scale=0.67` there draws the top rung's pixels on every one of them. REFUSED outside (0, 1] | a number above 0 and at most 1; default none |
  *
  * ⚠️ **Unknown parameters and values are REFUSED**, as #457's page refused
  * them: a typo in a soak URL would otherwise measure the default under another
@@ -967,10 +967,15 @@ export const SMOOTHINGS = ['none', 'fxaa', 'msaa'] as const satisfies readonly E
 
 /**
  * A rung with this run's pixels — #4638: `?scale=`'s ceiling on its render
- * scale, as the product caps one (`quality.ts` §`capRenderScale`, which
+ * scale, a plain ceiling (`quality.ts` §`capRenderScale`, which
  * `config.test.ts` holds this equal to on every rung), and `?smooth=`'s edge
  * smoothing in place of its own. The rung itself, the same object, when the
  * URL names neither, so every other run hands the view exactly what it did.
+ *
+ * ⚠️ **The product caps only its top realistic rung and the stylised ones that
+ * way.** Since #4933 a lower realistic rung is a share of what the device starts
+ * at (§`deviceRung`), so name its own scale: 0.689 (0.83 × 0.83) for the Android
+ * app and 0.556 (0.67 × 0.83) for the iOS app, not the app's starting one.
  */
 export function rungWithPixels<
   R extends { readonly renderScale: number; readonly edgeSmoothing: EdgeSmoothing },

@@ -205,6 +205,43 @@ describe('a ride that stutters steps down — #4933', () => {
     expect(left.state).toEqual({ realistic: false, quality: INITIAL_QUALITY });
   });
 
+  it('starts the count again after a slow-run step, so the frames that made it make no second one', () => {
+    // A late frame in each of the window's last four blocks, too few to step on.
+    const before = Array.from({ length: LATE_WINDOW_FRAMES }, (_, at) =>
+      at >= LATE_WINDOW_FRAMES - 4 * LATE_BLOCK_FRAMES && at % LATE_BLOCK_FRAMES === 9 ? 50 : VSYNC,
+    );
+    // Slow for the thirty that step it down, and for one frame fewer than thirty again.
+    const slow = Array.from({ length: 2 * SUSTAINED_SAMPLES - 1 }, () => 60);
+    const after = Array.from({ length: LATE_WINDOW_FRAMES }, () => VSYNC);
+    // Non-vacuity: uncut, those late frames are over both of the share's marks.
+    expect(SUSTAINED_SAMPLES).toBe(LATE_BLOCK_FRAMES);
+    expect(4 + 2).toBeGreaterThanOrEqual(LATE_BLOCKS_IN_WINDOW);
+    expect(slow.length).toBeGreaterThan(LATE_FRAMES_IN_WINDOW);
+    const start: WorldQualityState = { realistic: true, quality: INITIAL_QUALITY };
+    const { moves } = ride([...before, ...slow, ...after], start);
+    expect(moves.map(({ to, rule }) => [to, rule])).toEqual([[1, 'slow-run']]);
+  });
+
+  it('leaves the slow run alone on the last rung, where a stutter has no rung to give up', () => {
+    // Nine blocks of stutter and half a one, then a slow run across the window's end.
+    const stutter = Array.from({ length: LATE_WINDOW_FRAMES - LATE_BLOCK_FRAMES / 2 }, (_, at) =>
+      at % 15 === 7 ? 50 : VSYNC,
+    );
+    const slow = Array.from({ length: SUSTAINED_SAMPLES }, () => 60);
+    const last = REALISTIC_LADDER.length - 1;
+    const from = (level: number): WorldQualityState => ({
+      realistic: true,
+      quality: { ...INITIAL_QUALITY, level: level as QualityState['level'] },
+    });
+    // Non-vacuity: a rung higher, the window's end is a step for the stutter.
+    expect(ride([...stutter, ...slow], from(last - 1)).moves).toMatchObject([
+      { to: last, rule: 'late-share' },
+    ]);
+    // On the last one the thirtieth slow frame leaves the world, and not one later.
+    expect(ride([...stutter, ...slow.slice(1)], from(last)).state.realistic).toBe(true);
+    expect(ride([...stutter, ...slow], from(last)).state.realistic).toBe(false);
+  });
+
   it('counts exactly its limit: one late frame fewer, or one block fewer, and it does not step', () => {
     /** One window, `late` late frames dealt over `blocks` of its blocks. */
     const window = (late: number, blocks: number): number[] => {
@@ -393,6 +430,63 @@ describe('a ride gets its quality back, and does not swing — #4933', () => {
     expect(Math.max(...gaps)).toBeLessThan((LONGEST_CLIMB_WAIT_MS / 1000) * 1.1);
     // It never went further than the rung that was smooth.
     expect(Math.max(...moves.map((move) => move.to))).toBe(1);
+  });
+
+  /** Uneven, never a step: nine late frames in every 300, so no window of it is smooth. */
+  const uneven = (at: number): number => (at % 33 === 16 ? 3 * VSYNC : town(at));
+  /** How long the next climb takes, smooth, after one that `then` was ridden on until it was lost. */
+  const nextClimbAfter = (then: readonly number[]): number => {
+    const top = ride([...seconds(12, heavy), ...seconds(70, smooth)]);
+    expect(top.moves.map(({ to }) => to)).toEqual([1, 0]);
+    let { state } = top;
+    for (const frameMs of then) {
+      if (state.quality.level === 0) state = nextWorldQuality(state, { frameMs });
+    }
+    expect(state.quality.level).toBe(1);
+    const again = ride(seconds(150, smooth), state);
+    expect(again.moves.map(({ to }) => to)).toEqual([0]);
+    return again.moves[0]?.at ?? Infinity;
+  };
+
+  it('does not call a climb held for the time it lasted: a climb is kept by smooth riding, as it is earned', () => {
+    // Ninety seconds on the top rung, longer than the minute waited for, and few of them smooth.
+    const lasted = [...seconds(90, uneven), ...seconds(8, heavy)];
+    expect(nextClimbAfter(lasted)).toBeGreaterThan((2 * FIRST_CLIMB_WAIT_MS) / 1000);
+  });
+
+  it('doubles the wait for a climb a slow run ended, as for one a stutter did', () => {
+    const slow = Array.from({ length: SUSTAINED_SAMPLES }, () => 60);
+    expect(nextClimbAfter([...seconds(50, smooth), ...slow])).toBeGreaterThan(
+      (2 * FIRST_CLIMB_WAIT_MS) / 1000,
+    );
+  });
+
+  it('keeps a climb that held as one, through a rough stretch or a return from the background after it', () => {
+    const held = seconds(80, smooth);
+    for (const [name, after] of [
+      ['rough', seconds(90, uneven)],
+      ['away', [90_000, ...seconds(10, smooth)]],
+    ] as const) {
+      const next = nextClimbAfter([...held, ...after, ...seconds(8, heavy)]);
+      expect(next, name).toBeLessThan(75);
+    }
+  });
+
+  it('gives a rung back on fewer and fewer laps of a loop that is never smooth long enough to keep it', () => {
+    /** Under three minutes: ninety seconds fair, sixty uneven, and a stutter. */
+    const lap = [...seconds(90, town), ...seconds(60, uneven), ...seconds(8, heavy)];
+    let { state } = ride(seconds(20, heavy));
+    const climbs: number[] = [];
+    for (let at = 0; at < 9; at += 1) {
+      const lapped = ride(lap, state);
+      climbs.push(lapped.moves.filter((move) => move.to < move.from).length);
+      state = lapped.state;
+    }
+    // Each climb outlasts a minute, and judged by the clock there was one on every lap.
+    expect(climbs[0]).toBe(1);
+    const all = climbs.reduce((sum, one) => sum + one, 0);
+    expect(all).toBeGreaterThan(1);
+    expect(all).toBeLessThan(4);
   });
 
   it('waits a minute again once a climb has held: an early heavy stretch does not cost a later one its quality', () => {
