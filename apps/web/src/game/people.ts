@@ -564,17 +564,22 @@ export function streetWalks(
   }
   const known = byRule.get(rule);
   if (known !== undefined) return known;
-  const density = villageDensity(street.doorPaths.length);
+  // #4810: as many on its pavements, and each front path's own people, whichever plots are empty.
+  const { doorPaths } = street.whole ?? street;
+  const density = villageDensity(doorPaths.length);
   const lines: WalkLine[] = [];
   street.walks.forEach((walk, index) => {
     lines.push(
       ...walkLine(walk, 3, 'pavement', density, slotHash(street.wrappedSite, index, 1), road, rule),
     );
   });
-  street.doorPaths.forEach((path, index) => {
+  doorPaths.forEach((path, index) => {
+    // Its own, or the same as far as the steps to a raised door.
+    const laid = street.doorPaths.find(({ plot }) => plot === path.plot);
+    if (laid === undefined) return;
     lines.push(
       ...walkLine(
-        path.walk,
+        laid.walk,
         3,
         'door-path',
         PEOPLE_PER_METRE['door-path'],

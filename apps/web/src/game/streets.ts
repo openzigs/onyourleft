@@ -92,7 +92,9 @@
  * door, or where any section of the path would be on ANY stretch of the
  * carriageway or in water. "Built" is #1535's: a plot `villagePlots` marks
  * built, whose house `structuresAt` may still drop for clearance or the
- * budget, leaving its path as it leaves its pavement. The paths are part of
+ * budget, leaving its path as it leaves its pavement. ⚠️ Not a plot left empty
+ * for its ground, since #4810: its path is taken off the street the frame
+ * draws ({@link withoutEmptyPlots}). The paths are part of
  * the street, so they are drawn in the pavements' ONE call, in their paving;
  * and they lie inside the
  * plot's cleared ground (`settlements.ts` §`SettlementFootprint` reaches from
@@ -165,7 +167,7 @@
 
 import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
 
-import { frontDoorOf, isBuiltKind } from './buildings';
+import { DOOR_FLIGHT_METRES, frontDoorOf, isBuiltKind } from './buildings';
 import {
   BEND_ARM_LEAST_DEGREES,
   SIDE_ROAD_WIDTHS,
@@ -183,7 +185,9 @@ import {
   siteOnMappedLand,
   siteSpacing,
   villagePlots,
+  STRUCTURE_FOOTPRINTS,
   VILLAGE_METRES,
+  type HouseFloor,
   type Plot,
 } from './settlements';
 import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
@@ -592,6 +596,8 @@ export interface DoorPath {
   /** Its plot's middle, on the odometer of the lap the street was built on, and its side. */
   readonly along: number;
   readonly side: 1 | -1;
+  /** #4810: where its plot's building stands, corridor frame. @see withoutEmptyPlots */
+  readonly plot: { readonly x: number; readonly z: number };
   readonly mesh: PavementMesh;
   /**
    * #1541: the path's middle, from the pavement to the door, on its top — `x,
@@ -648,6 +654,102 @@ export interface VillageStreet {
    * plot (`decorations.ts` §`villageAnchors`). Built with the street, once.
    */
   readonly anchors: readonly DecorationAnchor[];
+  /**
+   * #4810: the street as it was laid, where this is that street with the front
+   * paths of its empty plots taken off ({@link withoutEmptyPlots}): what is
+   * placed by all of its paths is placed by these, and stays where it was.
+   */
+  readonly whole?: VillageStreet;
+}
+
+/** How near a plot's building an empty plot is the same one, in metres: a lap apart they differ by a rounding. */
+const SAME_PLOT_METRES = 1;
+
+/** Each street as it was built, by its front paths. @see withoutEmptyPlots */
+const builtStreets = new WeakMap<VillageStreet, VillageStreet[]>();
+
+/** A front path as it is walked to a raised floor, by the path. @see toSteps */
+const raisedPaths = new WeakMap<DoorPath, DoorPath>();
+
+/** How far a floor may stand over the end of its front path before it has steps to it, in metres. */
+const DOOR_STEP_UP_METRES = 0.3;
+
+/** How far in front of a plot's point the steps to a raised door end: `buildings.ts` §`DOOR_FLIGHT`. */
+const FLIGHT_FOOT_METRES = STRUCTURE_FOOTPRINTS.building.front + DOOR_FLIGHT_METRES;
+
+/**
+ * `path` as it is walked where the house's `floor` stands over it on a base —
+ * #4810: as far as the foot of the steps to its door, which are the house's own
+ * and not the path's, where whoever walks it turns. Laid as it was, on under
+ * them. `path` itself where the floor is no more than a doorstep up.
+ */
+function toSteps(path: DoorPath, floor: number): DoorPath {
+  const { walk, plot } = path;
+  if (floor - (walk.at(-2) as number) <= DOOR_STEP_UP_METRES) return path;
+  return entryOf(raisedPaths, path, () => {
+    let end = walk.length;
+    while (
+      end > 6 &&
+      Math.hypot((walk[end - 3] as number) - plot.x, (walk[end - 1] as number) - plot.z) <
+        FLIGHT_FOOT_METRES
+    ) {
+      end -= 3;
+    }
+    return { ...path, walk: walk.slice(0, end) };
+  });
+}
+
+/**
+ * `streets` as `floors` leave them — #4810. An empty plot has no front path, nor
+ * what a holiday stands at its door: it is a gap in the row, and a path led to
+ * nothing, with people walking it. The path of a house raised on its base is
+ * walked {@link toSteps}. The same object for the same street and plots, so a
+ * renderer still tells "the same streets" by identity; `streets` itself where
+ * nothing changes.
+ */
+export function withoutEmptyPlots(
+  streets: readonly VillageStreet[],
+  floors: readonly HouseFloor[],
+): readonly VillageStreet[] {
+  if (floors.length === 0) return streets;
+  let changed = false;
+  const kept = streets.map((street) => {
+    const paths = street.doorPaths.map((path) => {
+      const { x, z } = path.plot;
+      const plot = floors.find((each) => Math.hypot(x - each.x, z - each.z) < SAME_PLOT_METRES);
+      if (plot === undefined) return path;
+      return Number.isNaN(plot.floor) ? undefined : toSteps(path, plot.floor);
+    });
+    if (paths.every((path, index) => path === street.doorPaths[index])) return street;
+    changed = true;
+    // A path to a raised floor is one object, and so a street is told by its paths.
+    const known = entryOf(builtStreets, street, () => [] as VillageStreet[]);
+    const doorPaths = paths.filter((path) => path !== undefined);
+    let less = known.find(
+      (each) =>
+        each.doorPaths.length === doorPaths.length &&
+        each.doorPaths.every((path, index) => path === doorPaths[index]),
+    );
+    if (less === undefined) {
+      less = {
+        ...street,
+        doorPaths,
+        // Its doorstep and its eave stand at its path's end (`decorations.ts`
+        // §`villageAnchors`), at the ground's height there: not a raised door's.
+        anchors: street.anchors.filter(
+          ({ x, z }) =>
+            !street.doorPaths.some(
+              (path, index) =>
+                path !== paths[index] && path.walk.at(-3) === x && path.walk.at(-1) === z,
+            ),
+        ),
+        whole: street,
+      };
+      known.push(less);
+    }
+    return less;
+  });
+  return changed ? kept : streets;
 }
 
 /** One village's street, or `null` where its site has no village or no pavement. */
@@ -1337,6 +1439,7 @@ function doorPathOf(
   return {
     along: plot.along - lap,
     side: plot.side,
+    plot: house,
     mesh: mesh.done(),
     walk: Float32Array.from(walk),
   };

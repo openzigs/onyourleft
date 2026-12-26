@@ -15,6 +15,7 @@ import type { PavementSides } from './footways';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { terrainHeightAt } from './landform';
 import { REALISTIC_STREET_TRIANGLES } from './realistic-budget';
+import { peopleAt, streetWalks, type PeopleOptions } from './people';
 import { distanceToDrawnRoad, nearestOnDrawnRoad, type NearestOnRoad } from './road-grid';
 import { circuitRoute, hairpinRoute, northRoute, valleyRoute } from './route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from './scatter';
@@ -60,6 +61,7 @@ import {
   type FurnitureKind,
   type PavementMesh,
   type VillageStreet,
+  withoutEmptyPlots,
 } from './streets';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
 import { inWater, waterways } from './waterways';
@@ -969,5 +971,91 @@ describe('a path to each front door — #1564', () => {
         );
       }
     }
+  });
+});
+
+describe('a street less the front paths of its empty plots — #4810', () => {
+  const route = valleyRoute();
+  const origin = corridorOrigin(route);
+  const streets = streetsAt(route, origin, scatterSeed(route), 0, route.totalDistance);
+  const street = streets.find(({ doorPaths, walks }) => doorPaths.length > 6 && walks.length > 1);
+  if (street === undefined) throw new Error('no village');
+  const gone = street.doorPaths[2] as DoorPath;
+  // As far off as a lap's rounding, and more.
+  const empty = [{ x: gone.plot.x + 0.01, z: gone.plot.z, floor: Number.NaN }];
+  const less = withoutEmptyPlots(streets, empty)[streets.indexOf(street)] as VillageStreet;
+
+  it('drops that path and what a holiday stands at its door, and nothing else', () => {
+    expect(less.doorPaths).toEqual(street.doorPaths.filter((path) => path !== gone));
+    const at = ({ x, z }: { x: number; z: number }): boolean =>
+      x === gone.walk.at(-3) && z === gone.walk.at(-1);
+    expect(street.anchors.filter(at).map(({ kind }) => kind)).toEqual(['doorstep', 'eave']);
+    expect(less.anchors).toEqual(street.anchors.filter((anchor) => !at(anchor)));
+    expect([less.pavement, less.furniture, less.walks]).toEqual([
+      street.pavement,
+      street.furniture,
+      street.walks,
+    ]);
+    expect(less.pavement).toBe(street.pavement);
+  });
+
+  it('is the same object every frame, and the list itself where nothing goes', () => {
+    expect(withoutEmptyPlots(streets, empty)[streets.indexOf(street)]).toBe(less);
+    expect(withoutEmptyPlots(streets, [])).toBe(streets);
+    expect(withoutEmptyPlots(streets, [{ x: 1e6, z: 0, floor: Number.NaN }])).toBe(streets);
+    // And the other streets of the list are themselves.
+    expect(withoutEmptyPlots(streets, empty).filter((each) => !streets.includes(each))).toEqual([
+      less,
+    ]);
+  });
+
+  it('walks the path of a raised house to the foot of its steps, and lays it as it was', () => {
+    const { x, z } = gone.plot;
+    const end = gone.walk.at(-2) as number;
+    const at = streets.indexOf(street);
+    const raisedTo = (floor: number): readonly VillageStreet[] =>
+      withoutEmptyPlots(streets, [{ x, z, floor }]);
+    const raised = raisedTo(end + 1.5)[at] as VillageStreet;
+    const path = raised.doorPaths[2] as DoorPath;
+    expect(raised.doorPaths.length).toBe(street.doorPaths.length);
+    expect(path.mesh).toBe(gone.mesh);
+    // Nobody climbs through the steps: 4.5 m to the house's front, 12 steps of 0.28 m.
+    const fromPlot = (walk: Float32Array): number =>
+      Math.hypot((walk.at(-3) as number) - x, (walk.at(-1) as number) - z);
+    expect(fromPlot(gone.walk)).toBeLessThan(4.5);
+    expect(fromPlot(path.walk)).toBeGreaterThanOrEqual(4.5 + 12 * 0.28);
+    expect(path.walk.length).toBeGreaterThanOrEqual(6);
+    expect(path.walk).toEqual(gone.walk.slice(0, path.walk.length));
+    // What a holiday stands at that door stood on the ground there.
+    expect(raised.anchors.length).toBe(street.anchors.length - 2);
+    // One object however high, and the street itself where it is a doorstep up.
+    expect(raisedTo(end + 1.5)[at]).toBe(raised);
+    expect(raisedTo(end + 0.9)[at]).toBe(raised);
+    expect(raisedTo(end + 0.2)).toBe(streets);
+  });
+
+  it('keeps everybody else walking where they were', () => {
+    const road = (x: number, z: number, reach: number): number =>
+      distanceToDrawnRoad(route, origin, x, z, reach);
+    const [x, , z] = street.walks[0] as Float32Array;
+    const options: PeopleOptions = {
+      x: x as number,
+      z: z as number,
+      seconds: 20,
+      near: 1_000,
+      rule: true,
+      road,
+      ground: () => 0,
+    };
+    const on = (of: VillageStreet): readonly unknown[] => {
+      const { near, far } = peopleAt(streetWalks(of, road), options);
+      return [...near, ...far].map((person) => JSON.stringify([person.x, person.z, person.height]));
+    };
+    const [before, after] = [on(street), on(less)];
+    const left = before.filter((person) => !after.includes(person));
+    expect(after.length).toBeGreaterThan(5);
+    expect(after.filter((person) => !before.includes(person))).toEqual([]);
+    expect(before.length - after.length).toBe(left.length);
+    expect(streetWalks(less, road)).toHaveLength(streetWalks(street, road).length - 1);
   });
 });

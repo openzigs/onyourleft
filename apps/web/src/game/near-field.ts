@@ -105,6 +105,7 @@ import {
   type FootprintPlan,
   type FootprintRole,
 } from './footprint-buildings';
+import { HOUSE_BASE_METRES } from './buildings';
 import type { PeopleInView, Person } from './people';
 import type { QualitySettings } from './quality';
 import type { SceneryKind, ScatterItem, StructureKind } from './scatter';
@@ -226,8 +227,8 @@ const STRUCTURE_TOPS: Readonly<Record<StructureKind, number>> = {
   signpost: 2.6,
 };
 
-/** How deep the deepest structure is set: `buildings.ts` §`FOUNDATION_METRES`. */
-const STRUCTURE_FOUNDATION_METRES = 0.6;
+/** How deep the deepest structure is set: `buildings.ts` §`HOUSE_BASE_METRES`. */
+const STRUCTURE_FOUNDATION_METRES = HOUSE_BASE_METRES;
 
 /**
  * How far past its footprint a structure is taken to reach, in plan: **0.1 m**.

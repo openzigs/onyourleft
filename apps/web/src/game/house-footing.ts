@@ -11,7 +11,8 @@
  * ground and its downhill side on a footing that reaches the ground. This is
  * that footing: every edge of the model that lies on `y = 0` under a wall —
  * the house's own outline, its porch's and its steps' — carried straight
- * down {@link HOUSE_FOOTING_METRES}, in the wall's own texture at its foot.
+ * down `buildings.ts` §`HOUSE_BASE_METRES`, in coursed stone, and the steps to
+ * its door carried on down it.
  *
  * - **How it stands** is `landform.ts` §`footedOn`, by the lengths here
  *   (`settlements.ts` §`groundedFootprintOf`): its floor no more than
@@ -21,9 +22,16 @@
  *   so far behind it that its door end would stand more than
  *   {@link HOUSE_DOOR_FOOTING_METRES} up, is planned as its kind — the 9 m
  *   procedural house, which has a foundation of its own (`settlements.ts`
- *   §`modelStands`) — and where a frame draws other ground than a plot was
- *   planned on, the floor stays within the footing's reach of the lowest
- *   ground and the uphill side is cut in deeper.
+ *   §`modelStands`). A plot along a way out of an open-world junction is asked
+ *   again on the ground of the road being ridden (§`plotOnRoad`, #4810), and
+ *   one along a route on all the ground drawn there from further back
+ *   (`settled-ground.ts` §`houseFloorOn`): on a hillside it stands on more of
+ *   its base, and the plot is empty only where that does not reach.
+ * - **When it moves**: along a route it has one height for a pass of the road
+ *   (`settled-ground.ts`, #4810), held in view on nine roads by
+ *   `house-steps.test.ts`. In the open world it stands on each frame's ground,
+ *   within its footing's reach of the lowest and its uphill side cut in deeper
+ *   where it must be, and moves a little with it (`landform.ts` §`footedOn`).
  * - **What it costs** is two triangles an edge, in the model's own mesh and
  *   material: no draw call, and priced with the model in the structure term
  *   (`three-renderer.ts` §`VillageHouseBelt`).
@@ -32,14 +40,23 @@
  * string here.
  */
 
+import { DOOR_FLIGHT, doorFlight, FOUNDATION_METRES, HOUSE_BASE_METRES } from './buildings';
+
 /**
- * How far below its floor a house model's footing reaches, in metres: **2**.
+ * The most footing a house model may be PLANNED on, in metres: **2**, of the
+ * `buildings.ts` §`HOUSE_BASE_METRES` it has since #4810.
  * A daylight basement's height under the low end of a house 10 m tall and
  * 20 m long; the tallest that does not read as a tower under it, and it is
  * under the BACK of a house whose ground falls away from the road, the end a
  * rider does not see first. *This repository's choice.*
  */
 export const HOUSE_FOOTING_METRES = 2;
+
+/**
+ * The most a village house's front may stand over the ground before its door,
+ * in metres: what `buildings.ts` §`DOOR_FLIGHT` comes down, a last step and all.
+ */
+export const HOUSE_DOOR_RISE_METRES = DOOR_FLIGHT.first + DOOR_FLIGHT.steps * DOOR_FLIGHT.rise;
 
 /**
  * How far above a house model's base the ground may stand at its door end,
@@ -66,14 +83,28 @@ export const HOUSE_CUT_BEHIND_METRES = 0.9;
  * the air against a blank wall, at the end of the house a rider sees first:
  * a plot that would need more is planned as its kind (`settlements.ts`
  * §`modelStands`). *This repository's choice.*
+ *
+ * On ground met later than the plan a door may be {@link HOUSE_DOOR_RISE_METRES}
+ * up, at the head of the steps its base has (#4810).
  */
-export const HOUSE_DOOR_FOOTING_METRES = 0.6;
+export const HOUSE_DOOR_FOOTING_METRES = FOUNDATION_METRES;
 
 /** How near `y = 0` a vertex is on the ground the model stands on, in metres. */
 const ON_THE_GROUND_METRES = 0.02;
 
 /** How near upright a triangle's normal is level with the ground: a wall's, not a floor's. */
 const WALL_NORMAL_UP = 0.5;
+
+/**
+ * Past this in `u` a vertex is the base's and not a place in the models' atlas:
+ * **32** — #4810. Its coordinates are metres then, along its wall round
+ * {@link BASE_UV_MIDDLE} and up from the floor, and `three-renderer.ts`
+ * §`withHouseBase` lays stone on it by them. The atlas is thirteen houses'
+ * walls in slivers and holds no masonry to repeat; the texel at a wall's foot,
+ * drawn on down, was three metres of streaks.
+ */
+export const BASE_UV_FROM = 32;
+const BASE_UV_MIDDLE = 2 * BASE_UV_FROM;
 
 /** A model's triangles, not indexed: `three-renderer.ts` §`HouseGeometry`'s shape. */
 export interface FootedGeometry {
@@ -89,10 +120,15 @@ export interface FootedGeometry {
  * `depth` metres straight down, facing the way that wall faces, in its
  * normal and in the texture at the edge's two ends. A model with no such
  * edge is returned as it is.
+ *
+ * With `steps`, a house whose door is at its +X end has its own steps carried
+ * on down its base (`buildings.ts` §`DOOR_FLIGHT`), from every such edge that
+ * is the furthest out there: the foot of the steps it has.
  */
 export function withHouseFooting(
   model: FootedGeometry,
-  depth: number = HOUSE_FOOTING_METRES,
+  depth: number = HOUSE_BASE_METRES,
+  steps = false,
 ): FootedGeometry {
   const { position, normal, uv } = model;
   // Each edge: the two vertices on the ground, in the triangle's own order.
@@ -116,7 +152,12 @@ export function withHouseFooting(
     else edges.push(first + a, first + b);
   }
   if (edges.length === 0 || !(depth > 0)) return model;
-  const added = edges.length; // two triangles an edge, an edge two numbers
+  const flights = steps
+    ? flightsOf(position, edges).flatMap(([out, from, to]) =>
+        doorFlight(from, to, depth).map((face) => ({ ...face, out })),
+      )
+    : [];
+  const added = edges.length + 2 * flights.length; // two triangles an edge, an edge two numbers
   const triangles = model.triangles + added;
   const outPosition = new Float32Array(triangles * 9);
   const outNormal = new Float32Array(triangles * 9);
@@ -136,8 +177,10 @@ export function withHouseFooting(
     outNormal[to * 3] = nx / length;
     outNormal[to * 3 + 1] = 0;
     outNormal[to * 3 + 2] = nz / length;
-    outUv[to * 2] = uv[from * 2] as number;
-    outUv[to * 2 + 1] = uv[from * 2 + 1] as number;
+    // Metres along the wall and up it. @see BASE_UV_FROM
+    const [px, pz] = [position[from * 3] as number, position[from * 3 + 2] as number];
+    outUv[to * 2] = BASE_UV_MIDDLE + (px * nz - pz * nx) / length;
+    outUv[to * 2 + 1] = (position[from * 3 + 1] as number) - drop;
     to += 1;
   };
   for (let edge = 0; edge < edges.length; edge += 2) {
@@ -151,5 +194,48 @@ export function withHouseFooting(
     put(p, depth);
     put(q, depth);
   }
+  for (const { corners, facing, out } of flights) {
+    const [nx, , nz] = facing;
+    // Wound to face the way it looks.
+    const [a, b, , d] = corners as [Corner, Corner, Corner, Corner];
+    const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const [vx, vy, vz] = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+    const looks =
+      (uy * vz - uz * vy) * nx + (uz * vx - ux * vz) * facing[1] + (ux * vy - uy * vx) * nz;
+    for (const corner of looks > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) {
+      const [x, y, z] = corners[corner] as Corner;
+      outPosition.set([out + x, y, z], to * 3);
+      outNormal.set(facing, to * 3);
+      outUv.set([BASE_UV_MIDDLE + (nz === 0 ? z : x), nx === 0 && nz === 0 ? x : y], to * 2);
+      to += 1;
+    }
+  }
   return { position: outPosition, normal: outNormal, uv: outUv, triangles };
+}
+
+type Corner = readonly [number, number, number];
+
+/** Where a house's own steps end: how far out, and from where to where across, each run of them once. */
+function flightsOf(
+  position: Float32Array,
+  edges: readonly number[],
+): (readonly [number, number, number])[] {
+  const ends: [number, number, number][] = [];
+  for (let edge = 0; edge < edges.length; edge += 2) {
+    const [p, q] = [(edges[edge] as number) * 3, (edges[edge + 1] as number) * 3];
+    const [px, qx] = [position[p] as number, position[q] as number];
+    if (Math.abs(px - qx) > ON_THE_GROUND_METRES) continue;
+    const [pz, qz] = [position[p + 2] as number, position[q + 2] as number];
+    ends.push([px, Math.min(pz, qz), Math.max(pz, qz)]);
+  }
+  const out = Math.max(...ends.map(([x]) => x));
+  const runs: [number, number, number][] = [];
+  for (const [x, from, to] of ends.sort((a, b) => a[1] - b[1])) {
+    if (out - x > ON_THE_GROUND_METRES) continue;
+    const last = runs.at(-1);
+    if (last !== undefined && from - last[2] <= ON_THE_GROUND_METRES)
+      last[2] = Math.max(last[2], to);
+    else runs.push([out, from, to]);
+  }
+  return runs;
 }

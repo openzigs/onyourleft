@@ -92,7 +92,9 @@ import {
 import { lotPaint } from './building-paint';
 import {
   BUILDING_VARIANTS,
+  DOOR_FLIGHT_METRES,
   FOUNDATION_METRES,
+  HOUSE_BASE_METRES,
   LOT_PORCH_FRONT_METRES,
   isBuiltKind,
 } from './buildings';
@@ -100,6 +102,7 @@ import {
   HOUSE_CUT_BEHIND_METRES,
   HOUSE_CUT_METRES,
   HOUSE_DOOR_FOOTING_METRES,
+  HOUSE_DOOR_RISE_METRES,
   HOUSE_FOOTING_METRES,
 } from './house-footing';
 import {
@@ -141,7 +144,12 @@ import {
 import type { ChainLinkPiece } from './chain-link';
 import { sceneryGrid, wrappedCell, type SceneryGrid } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
-import { leastSquaredNearRoad, nearestOnDrawnRoad, squaredToSegment } from './road-grid';
+import {
+  leastSquaredNearRoad,
+  nearestOnDrawnRoad,
+  squaredToSegment,
+  type NearestOnRoad,
+} from './road-grid';
 import { buildingSettingOf } from './stylised-shapes';
 import { drawnRoadFrame, type CorridorOrigin } from './terrain';
 import type { UrbanClassMap } from './urban-class';
@@ -334,6 +342,35 @@ export function structuresAt(
     if (structureClearance(profile, origin, item) >= ROAD_CLEARANCE_METRES) kept.push(item);
   }
   return kept;
+}
+
+/** A village's house model, and how far along the road its plot is. */
+export interface HouseAlong {
+  readonly item: ScatterItem;
+  readonly along: number;
+}
+
+/**
+ * The house models {@link structuresAt} stands between two odometer readings,
+ * the first along the road first, before any budget and with one too near
+ * another stretch of the road among them: what a frame further on may ask the
+ * ground of (`settled-ground.ts` §`settleHousesAhead`).
+ */
+export function villageHousesAt(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  fromMetres: number,
+  toMetres: number,
+  land: LandClassMask,
+): readonly HouseAlong[] {
+  const found: ScatterItem[] = [];
+  const alongs: number[] = [];
+  settlementsAt(profile, origin, seed, fromMetres, toMetres, found, [], undefined, land, alongs);
+  return found
+    .map((item, at) => ({ item, along: alongs[at] as number }))
+    .filter(({ item }) => item.house !== undefined)
+    .sort((one, other) => one.along - other.along);
 }
 
 /** What is built along a way out, in order along it. @see structuresOnWay */
@@ -639,7 +676,7 @@ const MODEL_FOOTINGS = new Map<string, (GroundedFootprint | undefined)[]>();
 /**
  * The outline a plot's house model is stood on — #4775: the model's own
  * ground on the plot ({@link plotModelFootprint}), a level floor with
- * `house-footing.ts` §`HOUSE_FOOTING_METRES` of footing under it, no more
+ * `buildings.ts` §`HOUSE_BASE_METRES` of base under it, no more
  * than §`HOUSE_CUT_METRES` of its door end in the ground and, for a house,
  * §`HOUSE_CUT_BEHIND_METRES` of its back. `undefined` for a model that
  * is not one of `house-models.ts` §`HOUSE_MODELS` or a kind with no outline:
@@ -656,7 +693,7 @@ function modelFootingOf(kind: ScatterItem['kind'], house: number): GroundedFootp
         ? undefined
         : {
             ...plotModelFootprint(index, shape.front),
-            depth: HOUSE_FOOTING_METRES,
+            depth: HOUSE_BASE_METRES,
             cut: HOUSE_CUT_METRES,
             cutBehind: model.use === 'residential' ? HOUSE_CUT_BEHIND_METRES : HOUSE_CUT_METRES,
           },
@@ -1230,6 +1267,8 @@ function settlementsAt(
   villages: (readonly [number, number])[],
   footprints: SettlementFootprint[] | undefined,
   land: LandClassMask,
+  /** How far along the road each of `found` is, where that is asked. */
+  alongs?: number[],
 ): void {
   const { sites, span, shift } = siteSpacing(profile);
   const reach = VILLAGE_METRES / 2 + PLOT_METRES;
@@ -1246,7 +1285,9 @@ function settlementsAt(
     if (site === undefined || siteOnMappedLand(profile, origin, site, land)) continue;
     const { centre, half, side } = site;
     const admit = (item: ScatterItem | undefined, along: number): void => {
-      if (item !== undefined && along >= fromMetres && along < toMetres) found.push(item);
+      if (item === undefined || along < fromMetres || along >= toMetres) return;
+      found.push(item);
+      alongs?.push(along);
     };
     if (site.kind === 'village') {
       villages.push([centre - half - PLOT_METRES, centre + half + PLOT_METRES]);
@@ -2656,34 +2697,248 @@ function modelStands(
   // back ends from the road.
   const footing = plot.house === undefined ? undefined : modelFootingOf(item.kind, plot.house);
   if (footing?.cut === undefined) return true;
-  let lowest = Number.POSITIVE_INFINITY;
-  let doorEnd = Number.POSITIVE_INFINITY;
-  let front = Number.NEGATIVE_INFINITY;
-  let behind = Number.NEGATIVE_INFINITY;
   for (let corner = 0; corner < 4; corner += 1) {
     const along = plot.along + (corner % 2 === 0 ? -model.x : model.x);
     const lateral = plot.lateral - (corner < 2 ? model.back : model.front);
-    const ground = terrainHeightAt(profile, origin, seed, along, lateral * plot.side, land);
-    if (ground < lowest) lowest = ground;
-    if (corner < 2) {
-      if (ground > behind) behind = ground;
-    } else {
-      if (ground > front) front = ground;
-      if (ground < doorEnd) doorEnd = ground;
+    PLOT_CORNERS[corner] = terrainHeightAt(profile, origin, seed, along, lateral * plot.side, land);
+  }
+  return footingHolds(footing, PLOT_CORNERS);
+}
+
+/** The ground under a plot's outline, its two back corners and then its two front ones, reused. */
+const PLOT_CORNERS = new Float64Array(4);
+
+/**
+ * Whether a model on `footing` stands as {@link modelStands} says on ground
+ * whose heights under its two back corners and its two front ones are
+ * `corners` — #4775, and since #4810 {@link plotOnRoad}'s question too.
+ */
+function footingHolds(footing: GroundedFootprint, corners: Float64Array): boolean {
+  const lowestFront = Math.min(corners[2] as number, corners[3] as number);
+  const floor = plotFloor(footing, corners);
+  return (
+    floor - Math.min(...corners) <= HOUSE_FOOTING_METRES - MODEL_PLOT_MARGIN_METRES &&
+    floor - lowestFront <= HOUSE_DOOR_FOOTING_METRES
+  );
+}
+
+/** Where `landform.ts` §`footedFloor` puts the floor of a model over `corners`. @see footingHolds */
+function plotFloor(footing: GroundedFootprint, corners: Float64Array): number {
+  const cut = footing.cut ?? 0;
+  return footedFloor(
+    Math.min(...corners),
+    Math.max(corners[2] as number, corners[3] as number),
+    Math.max(corners[0] as number, corners[1] as number),
+    footing.depth,
+    cut,
+    footing.cutBehind ?? cut,
+  );
+}
+
+/** How far from the road {@link plotOnRoad} looks for it: a little nearer first, as most are. */
+const PLOT_ROAD_REACHES = [64, 256, 480] as const;
+
+/**
+ * The house model `item`, a plot along a way out of an open-world junction, as
+ * the ground of the road being ridden lets it stand — #4810: at itself, on one
+ * floor over the highest of the ground under it and a base down to the lowest
+ * ({@link floorOverAll}), with steps up to its door; or `undefined`, an empty
+ * plot, where the base or the steps would be too tall.
+ *
+ * A way's plots are planned on the way's own ground (#4775), and a frame draws
+ * the ridden road's under them: by the crossroads of the lowland test grid that
+ * falls as much as 5.5 m under one house.
+ *
+ * A way's ground and the road's are one function each, so what this answers is
+ * too: the plot is one thing on every frame of a ride along one road, and
+ * changes only where the road does. Anything but a house model is itself, and so
+ * is one past the ground of the road, where no frame draws anything.
+ */
+export function plotOnRoad(
+  item: ScatterItem,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  land: LandClassMask,
+): ScatterItem | undefined {
+  if (item.house === undefined || groundedFootprintOf(item) === undefined) return item;
+  let near: NearestOnRoad | undefined;
+  for (const reach of PLOT_ROAD_REACHES) {
+    near ??= nearestOnDrawnRoad(profile, origin, item.x, item.z, reach);
+  }
+  const road = near && drawnRoadFrame(profile, origin, near.along);
+  // Past the ground of the road, where no frame draws anything.
+  if (near === undefined || road === undefined) return item;
+  const { along, lateral } = near;
+  const ground = (x: number, z: number): number => {
+    const [dx, dz] = [x - item.x, z - item.z];
+    return terrainHeightAt(
+      profile,
+      origin,
+      seed,
+      along + dx * road.normalZ - dz * road.normalX,
+      lateral + dx * road.normalX + dz * road.normalZ,
+      land,
+    );
+  };
+  return floorOverAll(item, [ground]) === undefined ? undefined : item;
+}
+
+/** A village house's plot, and its floor on the pass it is seen on: `NaN` for an empty one. */
+export interface HouseFloor {
+  readonly x: number;
+  readonly z: number;
+  readonly floor: number;
+}
+
+/** The lowest and the highest ground under half an outline, where there is any. */
+interface GroundSpan {
+  readonly lowest: number;
+  readonly highest: number;
+}
+
+/** How many places along each side of an outline {@link groundSpans} asks at. */
+const GROUND_ASKED = 5;
+
+/** The ground under the front half of `outline` at `item` and under its back half. */
+function groundSpans(
+  item: ScatterItem,
+  { x, back, front }: Pick<GroundedFootprint, 'x' | 'back' | 'front'>,
+  ground: (x: number, z: number) => number,
+): readonly [GroundSpan, GroundSpan] {
+  const cos = Math.cos(item.rotation);
+  const sin = Math.sin(item.rotation);
+  const spans = [front, back].map((end) => {
+    let lowest = Infinity;
+    let highest = -Infinity;
+    for (let step = 0; step < GROUND_ASKED; step += 1) {
+      const share = step / (GROUND_ASKED - 1);
+      const ahead = end + ((front + back) / 2 - end) * share;
+      for (let place = 0; place < GROUND_ASKED; place += 1) {
+        const across = x * ((2 * place) / (GROUND_ASKED - 1) - 1);
+        const under = ground(
+          item.x + across * cos + ahead * sin,
+          item.z - across * sin + ahead * cos,
+        );
+        // Over no ground it is `NaN`, which is neither lower nor higher.
+        if (under < lowest) lowest = under;
+        if (under > highest) highest = under;
+      }
+    }
+    return { lowest, highest };
+  });
+  return spans as [GroundSpan, GroundSpan];
+}
+
+/**
+ * The floor of the house at `item` on every one of `grounds` at once, on a base
+ * that reaches the lowest of them — #4810, the owner's ruling that a house on a
+ * hillside stays: the lowest floor no ground comes up through, of the model or
+ * of the smaller house a frame may draw there instead, with no more of either in
+ * the ground than it is cut (`house-footing.ts`). `undefined` where its base
+ * would be more than `buildings.ts` §`HOUSE_BASE_METRES`, less
+ * {@link MODEL_PLOT_MARGIN_METRES}, or its door further up over any of `doors` than
+ * its steps come down ({@link doorRiseOf}): such a plot is empty.
+ *
+ * With `round`, no ground within that many metres of its walls may be out of
+ * its base's reach either, nor stand over its floor by more than a steep slope
+ * does: another leg's sheet that ends there comes under the house a few metres
+ * of riding on, between two of the `grounds` asked.
+ */
+export function floorOverAll(
+  item: ScatterItem,
+  grounds: readonly ((x: number, z: number) => number)[],
+  round = 0,
+  doors = grounds,
+): number | undefined {
+  const [model, smaller] = [
+    groundedFootprintOf(item),
+    STRUCTURE_FOOTPRINTS[item.kind as StructureKind],
+  ];
+  if (model === undefined) return undefined;
+  const standing = (by: number): GroundSpan => {
+    let highest = -Infinity;
+    let lowest = Infinity;
+    for (const ground of grounds) {
+      for (const outline of [model, smaller]) {
+        const { x, back, front } = outline;
+        const cutBehind =
+          outline === model ? (model.cutBehind ?? HOUSE_CUT_METRES) : HOUSE_CUT_METRES;
+        const wider = { x: x + by, back: back - by, front: front + by };
+        const [ahead, behind] = groundSpans(item, wider, ground);
+        highest = Math.max(highest, ahead.highest - HOUSE_CUT_METRES, behind.highest - cutBehind);
+        lowest = Math.min(lowest, ahead.lowest, behind.lowest);
+      }
+    }
+    return { lowest, highest: Math.max(highest, lowest) };
+  };
+  const { lowest, highest: floor } = standing(0);
+  const wider = round > 0 ? standing(round) : { lowest, highest: floor };
+  const reach = HOUSE_BASE_METRES - MODEL_PLOT_MARGIN_METRES;
+  // Over no ground at all neither is a number, and there is no floor.
+  if (!(floor - wider.lowest <= reach && wider.highest - floor <= round / 2)) return undefined;
+  if (doors.some((ground) => floor - doorGround(item, ground) > doorRiseOf(item))) {
+    return undefined;
+  }
+  return floor;
+}
+
+/**
+ * The lowest `ground` a house's door is reached from: before the middle of its
+ * front, and for one with steps where they end (`buildings.ts` §`DOOR_FLIGHT`).
+ */
+export function doorGround(
+  { x, z, rotation, kind }: ScatterItem,
+  ground: (x: number, z: number) => number,
+): number {
+  const { front } = STRUCTURE_FOOTPRINTS[kind as StructureKind];
+  const at = (ahead: number): number =>
+    ground(x + Math.sin(rotation) * ahead, z + Math.cos(rotation) * ahead);
+  return kind === 'building' ? Math.min(at(front), at(front + DOOR_FLIGHT_METRES)) : at(front);
+}
+
+/** How far the floor at `item` may stand over the ground at its door: a shop has no room for steps. */
+export function doorRiseOf({ kind }: ScatterItem): number {
+  return kind === 'building' ? HOUSE_DOOR_RISE_METRES : HOUSE_DOOR_FOOTING_METRES;
+}
+
+/** How far the ground a frame draws may be off what a house is stood on, in metres: a triangle's width. */
+const HOUSE_GROUND_METRES = 0.1;
+
+/**
+ * Whether `ground`, a height at a point in plan and `NaN` where there is none,
+ * holds the house model `item` at `floor` — #4810's review: no corner of the
+ * model, nor of the smaller house a frame may draw there instead, over air,
+ * and neither its door nor its back further in the ground than it is cut
+ * (`house-footing.ts`), on the footing it was planned on: what needs more of its
+ * base than that is {@link floorOverAll}'s. A corner over no ground is no
+ * evidence. Asked of the
+ * ground a route draws there from further back (`settled-ground.ts` §`heldOn`).
+ */
+export function houseHeldBy(
+  item: ScatterItem,
+  floor: number,
+  ground: (x: number, z: number) => number,
+): boolean {
+  const { house, ...kind } = item;
+  if (house === undefined) return true;
+  const cos = Math.cos(item.rotation);
+  const sin = Math.sin(item.rotation);
+  for (const outline of [groundedFootprintOf(item), groundedFootprintOf(kind)]) {
+    if (outline === undefined) continue;
+    const { x, back, front, depth, cut = Infinity, cutBehind = cut } = outline;
+    for (let corner = 0; corner < 4; corner += 1) {
+      const ahead = corner < 2 ? back : front;
+      const across = corner % 2 === 0 ? -x : x;
+      const under = ground(
+        item.x + across * cos + ahead * sin,
+        item.z - across * sin + ahead * cos,
+      );
+      if (floor - Math.min(depth, HOUSE_FOOTING_METRES) - under > HOUSE_GROUND_METRES) return false;
+      if (under - floor > (corner < 2 ? cutBehind : cut) + HOUSE_GROUND_METRES) return false;
     }
   }
-  const floor = footedFloor(
-    lowest,
-    front,
-    behind,
-    footing.depth,
-    footing.cut,
-    footing.cutBehind ?? footing.cut,
-  );
-  return (
-    floor - lowest <= footing.depth - MODEL_PLOT_MARGIN_METRES &&
-    floor - doorEnd <= HOUSE_DOOR_FOOTING_METRES
-  );
+  return true;
 }
 
 /**

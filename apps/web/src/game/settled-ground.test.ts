@@ -32,15 +32,28 @@ import { lateScenerySteps, rideScenerySteps, type RideScenery } from './late-sce
 import { drawnPastTheFinish } from './past-the-finish';
 import { parsePresetFile } from './presets/preset-file';
 import { presetCards } from './presets/presets';
-import { northRoute, outAndBackRoute, reversalRoute, windingRoute } from './route-fixtures-testing';
-import { climbLoop, switchbacks } from './road-signs-fixtures-testing';
+import {
+  northRoute,
+  outAndBackRoute,
+  reversalRoute,
+  valleyRoute,
+  windingRoute,
+} from './route-fixtures-testing';
+import { climbBendRoute, climbLoop, switchbacks } from './road-signs-fixtures-testing';
 import { SCATTER_KINDS, scatterSeed, type SceneryKind } from './scatter';
 import { anchorScenery } from './scenery-anchor';
 import { sceneFrame } from './scene';
-import { settledHeightAt, settlePastTheFinish } from './settled-ground';
+import { settledHeightAt, settleHousesAhead, settlePastTheFinish } from './settled-ground';
+import { villageHousesAt } from './settlements';
 import { atStartLine } from './simulation';
 import { finished } from './steps';
-import { corridorOrigin, drawnRoadPosition, roadCorridor } from './terrain';
+import {
+  corridorOrigin,
+  drawnRoadPosition,
+  roadCorridor,
+  VIEW_AHEAD_METRES,
+  VIEW_BEHIND_METRES,
+} from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
 
 vi.mock('./landform', async (original) => {
@@ -63,14 +76,15 @@ function frameAt(
   along: number,
   composition?: Composition,
   scenery?: RideScenery,
+  { plants = 960, structures = 0 }: { readonly plants?: number; readonly structures?: number } = {},
 ): Frame {
   const start = atStartLine(profile);
   return sceneFrame({
     profile,
     origin: corridorOrigin(profile),
     state: { ...start, ride: { ...start.ride, distance: metres(along) } },
-    scatterItems: 960,
-    structureItems: 0,
+    scatterItems: plants,
+    structureItems: structures,
     ...(composition === undefined ? {} : { composition }),
     ...(scenery === undefined
       ? {}
@@ -541,6 +555,137 @@ describe('how much ground one frame builds — #4919', () => {
     );
     expect(counts[0]).toBeGreaterThan(5);
     expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(MOST);
+  });
+
+  const ALL = 100_000;
+  const VILLAGES = [
+    // Each from well short of where one frame built 17, 17, 17 and 14 for the first house.
+    ['valleyRoute', valleyRoute(), 1_330, 1_510],
+    ['climbBendRoute', climbBendRoute(), 1_210, 1_390],
+    ['outAndBackRoute', outAndBackRoute(), 2_000, 2_180],
+    ['windingRoute(2_000, 60, 160)', windingRoute(2_000, 60, 160), 580, 760],
+    // Where a frame for the first house of the next village built 14, and one 8.
+    ['windingRoute(2_000, 60, 160)', windingRoute(2_000, 60, 160), 1_190, 1_360],
+    ['windingRoute(2_000, 60, 160)', windingRoute(2_000, 60, 160), 2_800, 2_950],
+    // Where the plants' own did not cover it: 8 with 400 of them.
+    ['windingRoute(2_000, 70, 200)', windingRoute(2_000, 70, 200), 470, 650],
+    // Where 10 m to begin in made it 3, and houses asked of one pass alone 2 and 4.
+    ['windingRoute(3_000, 60, 120)', windingRoute(3_000, 60, 120), 1_080, 1_250],
+  ] as const;
+  const housesOf = ({ scatter }: Frame) =>
+    scatter
+      .filter(({ house }) => house !== undefined)
+      .map(({ x, y, z }) => `${String(x)},${String(z)}: ${String(y)}`);
+  it.each(
+    VILLAGES.flatMap(([name, profile, from, to]) =>
+      [0, 400].map(
+        (plants) =>
+          [
+            `${name} at ${String(from)} m, with ${String(plants)} plants`,
+            profile,
+            from,
+            to,
+            plants,
+          ] as const,
+      ),
+    ),
+  )(
+    'is no view of it as a village comes into view on %s — #4810',
+    (_, profile, from, to, plants) => {
+      const budget = { plants, structures: ALL };
+      const { counts, last } = builds(every(from, to, 2), (rider) =>
+        frameAt(profile, rider, undefined, undefined, budget),
+      );
+      // One a frame for the houses, and none in a frame that built for a plant.
+      expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(plants === 0 ? 1 : MOST);
+      // The control: houses are planned where only the frames after the first looked.
+      const [origin, seed] = [corridorOrigin(profile), scatterSeed(profile)];
+      const came = villageHousesAt(
+        profile,
+        origin,
+        seed,
+        from + VIEW_AHEAD_METRES + 126,
+        to + VIEW_AHEAD_METRES,
+        NO_LAND_CLASS,
+      );
+      expect(came.length).toBeGreaterThan(0);
+      expect(counts.slice(1).reduce((sum, count) => sum + count)).toBeGreaterThan(5);
+      // And each house stands where a ride begun there stands it.
+      frameAt(northRoute(500, LEVEL), 0);
+      expect(housesOf(frameAt(profile, to, undefined, undefined, budget))).toEqual(housesOf(last));
+    },
+  );
+
+  it('is no view of it as the map comes late to a road with villages, whose houses stay — #4810', () => {
+    const profile = windingRoute(2_000, 60, 160);
+    const choice = { facadeKit: false, streetNames: false };
+    const late = finished(lateScenerySteps(mapRound(profile), profile, choice, 300, 1_000));
+    if (late === undefined) throw new Error('nothing taken up');
+    const taken = 900;
+    const frames: Frame[] = [];
+    const { counts } = builds(every(taken - 40, taken + 160, 2), (rider) => {
+      const scenery = rider < taken ? undefined : late;
+      const frame = frameAt(profile, rider, undefined, scenery, { plants: 0, structures: ALL });
+      if (rider === taken - 2 || rider === taken) frames.push(frame);
+      return frame;
+    });
+    expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(MOST);
+    const [before, after] = frames.map(housesOf);
+    expect(before?.length).toBeGreaterThan(0);
+    expect(after).toEqual(before);
+  });
+
+  it.each([
+    // One frame built 9, 5 and 6: a village stands on the road drawn on.
+    ['valleyRoute', valleyRoute(), 0],
+    ['windingRoute(2_000, 70, 200)', windingRoute(2_000, 70, 200), 0],
+    ['windingRoute(2_000, 70, 200)', windingRoute(2_000, 70, 200), 400],
+    ['windingRoute(2_000, 100, 250)', windingRoute(2_000, 100, 250), 0],
+    // Its houses are begun again as the road drawn on past the finish takes over.
+    ['windingRoute(3_000, 90, 140)', windingRoute(3_000, 90, 140), 0],
+  ] as const)('nor where a village stands past the finish of %s — #4810', (_, profile, plants) => {
+    const finish = profile.totalDistance;
+    const { counts, last } = builds(every(finish - 131, finish + 21, 2), (rider) =>
+      frameAt(profile, rider, undefined, undefined, { plants, structures: ALL }),
+    );
+    expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(plants === 0 ? 1 : MOST);
+    expect(last.scatter.some(({ house }) => house !== undefined)).toBe(true);
+  });
+
+  it('nor where a house is about to leave the view, and is asked of the way home — #4810', () => {
+    const profile = outAndBackRoute({ offset: 3 });
+    const [origin, seed] = [corridorOrigin(profile), scatterSeed(profile)];
+    const [house] = villageHousesAt(profile, origin, seed, 0, 1_000, NO_LAND_CLASS);
+    if (house === undefined) throw new Error('no house');
+    // Its place on the way out is a few millimetres short of the house's own.
+    const leaves = house.along + VIEW_BEHIND_METRES;
+    const riders = [0, leaves - 1, leaves - 0.003];
+    const budget = { plants: 0, structures: ALL };
+    const { counts } = builds(riders, (rider) =>
+      frameAt(profile, rider, undefined, undefined, budget),
+    );
+    expect(counts[0]).toBeGreaterThan(10);
+    expect(Math.max(...counts.slice(1))).toBeLessThanOrEqual(1);
+  });
+
+  it('is none for a house to come in a frame that built one for a plant — #4810', () => {
+    const profile = windingRoute(2_000, 60, 160);
+    const ride = [profile, corridorOrigin(profile), scatterSeed(profile), NO_LAND_CLASS] as const;
+    /** What each frame's step built, with a plant far on asked for before the one at `planted`. */
+    const steps = (planted?: number): number[] => {
+      settledHeightAt(northRoute(500, LEVEL), ride[1], ride[2], NO_LAND_CLASS, 0, 0, 0);
+      return every(580, 760, 2).map((rider, frame) => {
+        const { x, z } = drawnRoadPosition(profile, ride[1], 1_800);
+        if (frame === planted) settledHeightAt(...ride, 1_800, x + 8, z);
+        built.length = 0;
+        settleHousesAhead(...ride, rider);
+        return built.length;
+      });
+    };
+    const alone = steps();
+    const frame = alone.indexOf(1, 1);
+    expect(frame).toBeGreaterThan(0);
+    expect(steps(frame).slice(0, frame + 2)).toEqual([...alone.slice(0, frame), 0, 1]);
   });
 
   it('is none past the finish of a loop, or of a road still a way from it', () => {
