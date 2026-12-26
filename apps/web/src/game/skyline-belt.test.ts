@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { footprintPlans, type FootprintPlan } from './footprint-buildings';
 import { landClassMask } from './land-class';
-import { mappedBuildingsOf } from './mapped-buildings';
+import { mappedBuildingsOf, type MappedBuildings } from './mapped-buildings';
 import { PHOTOGRAPHIC_STRUCTURE_SURFACES } from './realistic-assets';
 import {
   MAPPED_BUILDING_TRIANGLES,
@@ -24,9 +24,12 @@ import {
   SKYLINE_FACTS_A_FRAME,
   SKYLINE_HANDOVER_METRES,
   SKYLINE_LEAVES_METRES,
+  SKYLINE_VERTEX_PARS_GLSL,
+  skylineCover,
   SkylineShapes,
 } from './skyline';
 import { drawnRoadPosition } from './terrain';
+import { FreeRide } from './testing/free-ride-town';
 import { skylineCovers, skylinePlace } from './testing/skyline-covers';
 import { cityCentreFixture, skylineFixture } from './testing/urban-fixtures';
 import {
@@ -56,6 +59,16 @@ function townOf(fixture: ReturnType<typeof skylineFixture>) {
       footprintPlans(corridor, landClassMask(corridor), profile, origin).plans,
     ),
     at: (along: number) => drawnRoadPosition(profile, origin, along),
+    /** #4829: what a free ride from the start of the road has of it, planned as it is ridden. */
+    ridden: (from: number): ((along: number) => MappedBuildings) => {
+      const ride = new FreeRide(fixture);
+      for (let along = 0; along < from; along += 1) ride.rideTo(along, 1);
+      return (along) => {
+        ride.rideTo(along, 1);
+        if (ride.buildings === undefined) throw new Error('nothing planned');
+        return ride.buildings;
+      };
+    },
   };
 }
 const country = townOf(skylineFixture());
@@ -115,24 +128,35 @@ describe('nothing pops where the belt is refilled — #4643', () => {
   // Into a city from the country, and through the thick of one, where the
   // reach is short and the belt has no room for most of what is near.
   it.each([
-    { name: 'into a city', town: country, from: 1_080, to: 1_560 },
-    { name: 'through a city centre', town: centre, from: 560, to: 920 },
+    { name: 'into a city', town: country, from: 1_080, to: 1_560, free: false },
+    { name: 'through a city centre', town: centre, from: 560, to: 920, free: false },
+    // #4829: and as the buildings are planned while they ride, set after set.
+    { name: 'freely into a city', town: country, from: 1_080, to: 1_560, free: true },
+    { name: 'freely through a city centre', town: centre, from: 560, to: 920, free: true },
   ])(
     'as a rider rides $name, refill after refill of the product’s own belt',
-    ({ town, from, to }) => {
-      const { buildings, at } = town;
+    ({ town, from, to, free }) => {
+      const { at } = town;
+      const held = free ? town.ridden(from) : () => town.buildings;
+      let buildings = held(from);
       const belt = kept(new MappedBuildingBelt(buildings, textures));
       const shapes = new SkylineShapes(() => [1, 1, 1]);
       let refill = -1;
-      const places = buildings.plans.map(({ centroid }) => skylinePlace(centroid.x, centroid.z));
+      let sets = 0;
       let coversBefore = new Map<number, number>();
-      let ownBefore = new Map<number, number>();
+      let ownBefore = new Map<number, FootprintPlan>();
       let takenUp = 0;
       let letGo = 0;
       let gentlest = 0;
       const steps: string[] = [];
       for (let along = from; along < to; along += 1) {
         const { x, z } = at(along);
+        const now = held(along);
+        if (now !== buildings) {
+          sets += 1;
+          belt.rebind(now);
+          buildings = now;
+        }
         const ahead = new Float32Array(
           Array.from({ length: 17 }, (_, step) => at(along + step * 25)).flatMap((on) => [
             on.x,
@@ -154,8 +178,13 @@ describe('nothing pops where the belt is refilled — #4643', () => {
         }
         shapes.ride(x, z);
         const covers = skylineCovers(shapes, x, z);
-        // Each building the belt draws, and which plan it is.
-        const drawn = new Map([...own].map((index) => [places[index] as number, index]));
+        // Each building the belt draws, and its plan.
+        const drawn = new Map(
+          [...own].map((index) => {
+            const plan = buildings.plans[index] as FootprintPlan;
+            return [skylinePlace(plan.centroid.x, plan.centroid.z), plan];
+          }),
+        );
         const seen = new Set([...coversBefore.keys(), ...covers.keys(), ...drawn.keys()]);
         for (const place of along === from ? [] : seen) {
           const was = coversBefore.get(place) ?? 0;
@@ -166,15 +195,19 @@ describe('nothing pops where the belt is refilled — #4643', () => {
             steps.push(`${String(was)} to ${String(is)} at ${String(along)} m`);
           }
         }
-        for (const [place, index] of ownBefore) {
+        for (const [place, { centroid }] of ownBefore) {
           if (drawn.has(place)) continue;
           // The belt let it go in this frame, so its shape is there in this
-          // frame: whole, wherever a shape is ever drawn.
-          const { centroid } = buildings.plans[index] as FootprintPlan;
-          if (Math.hypot(centroid.x - x, centroid.z - z) < SKYLINE_LEAVES_METRES[0]) continue;
+          // frame: whole, wherever a shape is ever drawn. In the thick of a
+          // city, as whole as any building that far off: a short reach fades
+          // over its last fifth, on a route as on a free ride, and only the
+          // free ride here has one let go in it.
+          const away = Math.hypot(centroid.x - x, centroid.z - z);
+          if (away < SKYLINE_LEAVES_METRES[0]) continue;
           letGo += 1;
           const is = covers.get(place) ?? 0;
-          if (is <= 1 - GENTLE) steps.push(`let go and ${String(is)} at ${String(along)} m`);
+          const owed = free ? skylineCover(away, 1, shapes.reach, shapes.furthest, false) : 1;
+          if (is <= owed - GENTLE) steps.push(`let go and ${String(is)} at ${String(along)} m`);
         }
         coversBefore = covers;
         ownBefore = drawn;
@@ -184,6 +217,7 @@ describe('nothing pops where the belt is refilled — #4643', () => {
       expect(takenUp).toBeGreaterThan(5);
       expect(letGo).toBeGreaterThan(5);
       expect(gentlest).toBeGreaterThan(0.01);
+      if (free) expect(sets).toBeGreaterThan(1);
     },
   );
 });
@@ -235,6 +269,17 @@ describe('the town in the distance as it is drawn — #4643', () => {
     expect(Array.isArray(skyline.mesh.material)).toBe(false);
     expect(skyline.triangles).toBeGreaterThan(1_000);
     expect(skyline.mesh.geometry.drawRange.count).toBe(skyline.triangles * 3);
+  });
+
+  it('hands the GPU every number its shader reads, a vertex at a time', () => {
+    const { skyline } = seenFrom(300);
+    const read = [...SKYLINE_VERTEX_PARS_GLSL.matchAll(/attribute vec(\d) (\w+);/g)];
+    expect(read.length).toBeGreaterThan(3);
+    for (const [, size, name] of read) {
+      const attribute = skyline.mesh.geometry.getAttribute(name as string);
+      expect(attribute?.itemSize, name).toBe(Number(size));
+      expect(attribute.count).toBe(skyline.mesh.geometry.getAttribute('position').count);
+    }
   });
 
   it('is hidden, in the scene for its program to be compiled, until there is a town to draw', () => {

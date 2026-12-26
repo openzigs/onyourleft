@@ -946,6 +946,14 @@ export interface FootprintPlan {
   readonly on?: number;
   /** A number of its own, on a plan that holds another: not its index, since plans are filtered. */
   readonly own?: number;
+  /**
+   * #4829: on a free ride, the number this building has in every plan of the
+   * ride, by which its shape in the distance is found (`far-town.ts`); absent
+   * on a route. As {@link footprintPlans} hands it back, asked for with
+   * {@link FootprintPlanOptions.placed}, it is its footprint's place in the
+   * corridor's buildings, which `open-world/far-plans.ts` numbers.
+   */
+  readonly place?: number;
   readonly storeys: number;
   /** Metres, local: where the walls end and the roof starts. #1657's ground blob is cast from it. */
   readonly eaves: number;
@@ -5357,6 +5365,33 @@ function steeple(
   }
 }
 
+/** Scratch for {@link groundBesideRoad}. */
+const groundSegments: number[] = [];
+const groundBeside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
+
+/**
+ * The drawn ground at `(x, z)` beside `profile`'s road, as rule 4 reads it
+ * under a footprint's middle, or `undefined` where no road is near enough —
+ * #4829: what a building planned against one view of a free ride's road is
+ * raised or lowered by when the view is another.
+ */
+export function groundBesideRoad(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  x: number,
+  z: number,
+  land: LandClassMask,
+): number | undefined {
+  for (const reach of GROUND_REACHES) {
+    const road = roadSegmentsNear(profile, origin, x, z, reach, groundSegments);
+    if (!nearestOnRoadSegments(road, groundSegments, x, z, groundBeside)) continue;
+    if (groundBeside.distance > reach) continue;
+    const { along, lateral } = groundBeside;
+    return terrainHeightAt(profile, origin, scatterSeed(profile), along, lateral, land);
+  }
+  return undefined;
+}
+
 /** How many triangles a role's floats are. */
 function trianglesOf(floats: readonly number[]): number {
   return floats.length / (3 * FOOTPRINT_VERTEX_FLOATS);
@@ -5848,6 +5883,10 @@ export function* footprintPlansSteps(
       draws,
     );
   for (const [own, building] of corridor.buildings.entries()) {
+    if (options.only?.has(own) === false) {
+      measured.push(undefined);
+      continue;
+    }
     yield undefined;
     const each = measure(building, own);
     keeps.set(own, typeof each !== 'string');
@@ -5912,6 +5951,7 @@ export function* footprintPlansSteps(
       ...plan,
       ...(holders.has(index) ? { own: index } : {}),
       ...(on === undefined ? {} : { on }),
+      ...(options.placed === true ? { place: index } : {}),
     });
     // #1792: a mapped colour is the building's own, which no neighbour moves it off.
     // #2975: and a canopy's white, its band and its pumps are a canopy's own.
@@ -7575,6 +7615,14 @@ export interface FootprintPlanOptions {
    * nearby street either).
    */
   readonly nearbyStreets?: boolean;
+  /**
+   * #4829: which of the corridor's buildings are planned, by their place in it;
+   * absent, every one. The others are still there to plan beside: a house is
+   * no garage's neighbour the less for being planned another time.
+   */
+  readonly only?: ReadonlySet<number>;
+  /** #4829: whether each plan says which building it is ({@link FootprintPlan.place}). */
+  readonly placed?: boolean;
 }
 
 /**
