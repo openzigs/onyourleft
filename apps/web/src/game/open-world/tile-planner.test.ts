@@ -442,6 +442,42 @@ describe('the tile planner — #2901', () => {
     planner.stop();
   });
 
+  it('keeps in the distance the buildings of a set the next one replaced at once — #4829', () => {
+    const core = tilePlanWorkerCore();
+    const stalled: TilePlanRequest[] = [];
+    const worker: TilePlanWorkerLike = {
+      postMessage: (message) => stalled.push(message),
+      terminate: () => undefined,
+      onmessage: null,
+      onerror: null,
+    };
+    /** Every building the worker says it planned near the rider, a set at a time. */
+    const sets: (number | undefined)[][] = [];
+    /** The worker comes back, and answers all it was asked and is asked meanwhile. */
+    const resume = (): void => {
+      for (let message = stalled.shift(); message !== undefined; message = stalled.shift()) {
+        const reply = core.handle(message)?.reply;
+        if (reply?.kind === 'buildings') sets.push(reply.plans.map(({ place }) => place));
+        if (reply !== undefined) worker.onmessage?.({ data: reply });
+      }
+    };
+    const planner = createTilePlanner({ frame: FIXTURE_FRAME, make: () => worker });
+    planner.hold(blocks());
+    planner.want([TILE]);
+    resume();
+    // The rider goes 150 m on before the first ask is answered, and leaves the
+    // houses 500 m off out of reach of the second.
+    planner.planBuildings({ profile: ROAD, x: MID_X, z: MID_Z - 500 });
+    planner.planBuildings({ profile: ROAD, x: MID_X, z: MID_Z - 650 });
+    resume();
+    expect(sets).toHaveLength(2);
+    const [first = [], second = []] = sets;
+    const left = first.filter((place) => place !== undefined && !second.includes(place));
+    expect(left.length).toBeGreaterThan(0);
+    expect(planner.buildings?.far?.numbers).toEqual(expect.arrayContaining(left));
+    planner.stop();
+  });
+
   it('lets the distance go with the worker, and plans none on here — #4829', async () => {
     let fails = false;
     let tasks = 0;

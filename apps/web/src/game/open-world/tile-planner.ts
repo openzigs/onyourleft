@@ -479,6 +479,9 @@ export function createTilePlanner(options: TilePlannerOptions): TilePlanner {
     if (reply !== null && reply !== undefined && reply.id === buildingsInFlight) {
       buildingsInFlight = undefined;
       if (reply.kind === 'buildings') {
+        // The last set, where no answer for the distance came between: the
+        // worker counts it as planned, and hands none of it over again.
+        if (unadded && buildings !== undefined) addPlanned(far, buildings);
         buildings = { ...mappedBuildingsOf(reply.plans), far };
         version += 1;
         farDue = true;

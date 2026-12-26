@@ -122,7 +122,8 @@ const SQUARE_METRES = 128;
 /**
  * How far round a step's buildings the others are read, metres, for a tile's
  * copy, the parts that make up one building (`held-parts.ts`), the house a
- * garage belongs to, a party wall, and a neighbour to be painted off. And the streets, which a building's setback is read from.
+ * garage belongs to, a party wall, and a neighbour to be painted off. The
+ * streets are read too, which a building's setback is measured from.
  */
 const BESIDE_METRES = 60;
 const STREETS_METRES = BESIDE_METRES + SETBACK_SEARCH_METRES;
