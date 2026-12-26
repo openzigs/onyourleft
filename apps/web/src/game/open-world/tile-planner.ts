@@ -20,6 +20,15 @@
  * one in the planner's map is all the page does with it: no plan is built, and
  * no buffer copied, on the main thread while a worker runs.
  *
+ * ## The town in the distance
+ *
+ * Between those the page asks for the buildings past the ones it is near, for
+ * the skyline alone (#4829, `far-plans.ts`): `far`, which names no place, and
+ * is answered with a few of them and whether there are more. **One is in
+ * flight**, and the next is asked for on its answer, so a tile or the rider's
+ * own street waits for one step at the most. Nothing is asked for on the
+ * page's fallback, where a free ride draws no skyline.
+ *
  * ## When there is no worker, or it fails
  *
  * Where the platform has no `Worker`, or refuses to make one, or the worker
@@ -46,13 +55,16 @@ import {
   type TileId,
 } from '@onyourleft/map-features';
 
+import { FarTown, skylinePlanOf } from '../far-town';
 import type { FootprintPlan } from '../footprint-buildings';
 import { mappedBuildingsOf, type MappedBuildings } from '../mapped-buildings';
+import { skylineTallness, skylineTriangles } from '../skyline';
 import { StreetLevels } from '../street-levels';
+import { FarPlans, farStepBuffers, type FarStep } from './far-plans';
 import { openWorldStreetCorridor } from './street-corridor';
 import {
-  buildingsAlwaysPlanned,
   footprintPlanBuffers,
+  keyView,
   planBuildingsNear,
   type BuildingsRequest,
   type OwnedFootprints,
@@ -83,12 +95,15 @@ export type TilePlanRequest =
       readonly id: number;
       readonly request: BuildingsRequest;
       readonly detail: TilePlanDetail;
-    };
+    }
+  /** #4829: the next few buildings of the distance, round where `buildings` last was. */
+  | { readonly kind: 'far'; readonly id: number };
 
 /** What the worker sends back. */
 export type TilePlanReply =
   | { readonly kind: 'plan'; readonly id: number; readonly plan: TilePlan }
   | { readonly kind: 'buildings'; readonly id: number; readonly plans: readonly FootprintPlan[] }
+  | { readonly kind: 'far'; readonly id: number; readonly step: FarStep }
   | { readonly kind: 'failed'; readonly id: number };
 
 /** A reply, and the buffers to transfer with it. */
@@ -112,6 +127,8 @@ export function tilePlanWorkerCore(): { handle(data: unknown): TilePlanAnswer | 
    * dropped, and how far a place is from them, kept across requests.
    */
   let streets: readonly StreetFeature[] | undefined;
+  /** #4829: the ride's distance, from its first buildings at `full` detail on. */
+  let far: FarPlans | undefined;
   const levels = new StreetLevels(() => {
     if (streets === undefined && frame !== undefined) {
       streets = openWorldStreetCorridor(frame, blocks.values()).streets;
@@ -126,13 +143,16 @@ export function tilePlanWorkerCore(): { handle(data: unknown): TilePlanAnswer | 
         case 'frame':
           frame = request.frame;
           streets = undefined;
+          far = undefined;
           return undefined;
         case 'hold':
           blocks.set(request.block, request.features);
+          far?.hold(request.block, request.features);
           streets = undefined;
           return undefined;
         case 'drop':
           blocks.delete(request.block);
+          far?.drop(request.block);
           streets = undefined;
           for (const [key, tile] of owned) if (tile.block === request.block) owned.delete(key);
           return undefined;
@@ -141,6 +161,15 @@ export function tilePlanWorkerCore(): { handle(data: unknown): TilePlanAnswer | 
           if (frame === undefined)
             return { reply: { kind: 'failed', id: request.id }, transfer: [] };
           try {
+            if (request.detail === 'full') {
+              if (far === undefined) {
+                far = new FarPlans(frame);
+                for (const [block, features] of blocks) far.hold(block, features);
+              }
+              // Keyed before the distance reads its ground.
+              keyView(frame, request.request, levels);
+              far.around(request.request);
+            }
             const planned = planBuildingsNear(
               frame,
               blocks,
@@ -148,6 +177,7 @@ export function tilePlanWorkerCore(): { handle(data: unknown): TilePlanAnswer | 
               request.request,
               request.detail,
               levels,
+              request.detail === 'full' ? far : undefined,
             );
             // A copy, so what is transferred is the reply's alone and never a
             // buffer a planner's cache here still holds.
@@ -155,6 +185,20 @@ export function tilePlanWorkerCore(): { handle(data: unknown): TilePlanAnswer | 
             return {
               reply: { kind: 'buildings', id: request.id, plans },
               transfer: footprintPlanBuffers(plans),
+            };
+          } catch {
+            return { reply: { kind: 'failed', id: request.id }, transfer: [] };
+          }
+        }
+        case 'far': {
+          if (typeof request.id !== 'number') return undefined;
+          try {
+            const step = far?.next();
+            if (step === undefined)
+              return { reply: { kind: 'failed', id: request.id }, transfer: [] };
+            return {
+              reply: { kind: 'far', id: request.id, step },
+              transfer: farStepBuffers(step),
             };
           } catch {
             return { reply: { kind: 'failed', id: request.id }, transfer: [] };
@@ -229,7 +273,7 @@ function inlineTilePlanWorker(schedule: TaskSchedule): TilePlanWorkerLike {
   let live = true;
   const worker: TilePlanWorkerLike = {
     postMessage: (message) => {
-      if (message.kind !== 'plan' && message.kind !== 'buildings') {
+      if (!('id' in message)) {
         core.handle(message);
         return;
       }
@@ -274,7 +318,11 @@ export interface TilePlanner {
    * latest is planned next and the others are not.
    */
   planBuildings(request: BuildingsRequest): void;
-  /** #2902: the buildings last planned round the rider, indexed; `undefined` until there are. */
+  /**
+   * #2902: the buildings last planned round the rider, indexed; `undefined`
+   * until there are. And the town past them (#4829), which goes on filling
+   * between one set and the next ({@link MappedBuildings.far}).
+   */
   readonly buildings: MappedBuildings | undefined;
   /** Whether plans are being made in a worker: `false` on the page's fallback. */
   readonly inWorker: boolean;
@@ -294,6 +342,36 @@ export interface TilePlannerOptions {
 }
 
 const tileKey = (tile: TileId): number => tile.y * TILES_AT_Z15 + tile.x;
+
+const sameBlocks = (
+  a: ReadonlyMap<string, TileBlockFeatures>,
+  b: ReadonlyMap<string, TileBlockFeatures>,
+): boolean => a.size === b.size && [...b].every(([block, features]) => a.get(block) === features);
+
+/**
+ * #4829: puts each of `buildings` that is numbered into the distance too, for
+ * when the rider has left it behind, sharing its walls and its roof; and stands
+ * one that is there on the ground it is planned on now.
+ */
+function addPlanned(far: FarTown, { plans, foot, height }: MappedBuildings): void {
+  plans.forEach((plan, at) => {
+    if (plan.place === undefined) return;
+    if (far.at(plan.place) !== undefined) {
+      far.stand(plan.place, plan.ground);
+      return;
+    }
+    const stood = foot[at] as number;
+    const { x, z } = (plans[stood] as FootprintPlan).centroid;
+    far.add({
+      place: plan.place,
+      x,
+      z,
+      tallness: skylineTallness(height[stood] as number),
+      triangles: skylineTriangles(plan),
+      plan: skylinePlanOf(plan),
+    });
+  });
+}
 
 /** A planner over the worker `options.make` makes, falling back to this thread. See the header. */
 export function createTilePlanner(options: TilePlannerOptions): TilePlanner {
@@ -325,6 +403,12 @@ export function createTilePlanner(options: TilePlannerOptions): TilePlanner {
   let buildingsWaiting: BuildingsRequest | undefined;
   let buildings: MappedBuildings | undefined;
   let buildingsAsked: BuildingsRequest | undefined;
+  /** #4829: the ride's distance; the ask for more of it in flight; and whether there is more to ask for. */
+  const far = new FarTown();
+  let farInFlight: number | undefined;
+  let farDue = false;
+  /** Whether the buildings last planned round the rider are still to be put in it. */
+  let unadded = false;
 
   const send = (message: TilePlanRequest): boolean => {
     if (worker === undefined) return false;
@@ -362,20 +446,51 @@ export function createTilePlanner(options: TilePlannerOptions): TilePlanner {
     send({ kind: 'buildings', id, request, detail });
   };
 
+  /** Asks for the next few buildings of the distance: one ask at a time, each on the last one's answer. */
+  const askFar = (): void => {
+    if (stopped || worker === undefined || detail !== 'full') return;
+    if (!farDue || farInFlight !== undefined) return;
+    farDue = false;
+    const id = next++;
+    farInFlight = id;
+    send({ kind: 'far', id });
+  };
+
   const answer = (data: unknown): void => {
     const reply = data as TilePlanReply | null | undefined;
+    if (reply !== null && reply !== undefined && reply.id === farInFlight) {
+      farInFlight = undefined;
+      // In this task and not the one that indexed them, which is the page's longest.
+      if (unadded && buildings !== undefined) addPlanned(far, buildings);
+      unadded = false;
+      // A failed one leaves the distance as it is until the buildings are asked for again.
+      if (reply.kind === 'far') {
+        const { buildings: found, dropped, grounds, more } = reply.step;
+        for (const place of dropped) far.drop(place);
+        for (const building of found) far.add(building);
+        for (let at = 0; at + 1 < grounds.length; at += 2) {
+          far.stand(grounds[at] as number, grounds[at + 1] as number);
+        }
+        farDue ||= more;
+        askFar();
+      }
+      return;
+    }
     if (reply !== null && reply !== undefined && reply.id === buildingsInFlight) {
       buildingsInFlight = undefined;
       if (reply.kind === 'buildings') {
-        buildings = {
-          ...mappedBuildingsOf(reply.plans),
-          plannedReach: buildingsAlwaysPlanned(detail),
-        };
+        // The last set, where no answer for the distance came between: the
+        // worker counts it as planned, and hands none of it over again.
+        if (unadded && buildings !== undefined) addPlanned(far, buildings);
+        buildings = { ...mappedBuildingsOf(reply.plans), far };
         version += 1;
+        farDue = true;
+        unadded = true;
       }
       // A failed one leaves the tiles' planner alone: the buildings last
       // planned stay drawn, and only a newer ask is planned, never this again.
       askBuildings();
+      askFar();
       return;
     }
     if (reply === null || reply === undefined || inFlight === undefined) return;
@@ -413,6 +528,9 @@ export function createTilePlanner(options: TilePlannerOptions): TilePlanner {
     inFlight = undefined;
     if (buildingsInFlight !== undefined) buildingsWaiting ??= buildingsAsked;
     buildingsInFlight = undefined;
+    farInFlight = undefined;
+    farDue = false;
+    unadded = false;
     failed?.terminate();
     if (stopped) return;
     if (!inWorker) {
@@ -422,6 +540,8 @@ export function createTilePlanner(options: TilePlannerOptions): TilePlanner {
     }
     inWorker = false;
     detail = 'reduced';
+    // Nothing planned here says which building it is, so the shape of one would stand in it.
+    far.clear();
     options.log?.(describeTilePlanFailure());
     // Every plan is made again at the page's detail, so the world is one detail throughout.
     if (plans.size > 0) {
@@ -468,6 +588,11 @@ export function createTilePlanner(options: TilePlannerOptions): TilePlanner {
       }
       if (dropped) version += 1;
       pump();
+      // Another block held is more of the distance to plan, once the ride has buildings.
+      if (buildings !== undefined && !sameBlocks(before, held)) {
+        farDue = true;
+        askFar();
+      }
     },
     want: (tiles) => {
       if (stopped) return;

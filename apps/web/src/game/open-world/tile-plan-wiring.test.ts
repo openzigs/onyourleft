@@ -20,10 +20,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { corridorArchiveFrom } from '../../world-data/corridor-source';
 import { sceneryAnchor } from '../scenery-anchor';
-import { countingSource } from '../../world-data/archive-testing';
+import { countingSource, type CountingSource } from '../../world-data/archive-testing';
 import {
   fixtureStart,
   OPEN_WORLD_FIXTURE_STREETS,
+  OPEN_WORLD_NEW_AREA_HOUSES,
+  OPEN_WORLD_NEW_AREA_STREETS,
   openWorldFixtureArchive,
   START_COLUMN,
   START_ROW,
@@ -57,7 +59,7 @@ interface Made {
 }
 
 /** A `Worker` that runs the handler of the worker its URL names, a microtask later. */
-function stubWorkers(options: { tileWorkerErrors?: boolean } = {}): Made[] {
+function stubWorkers(options: { tileWorkerErrors?: boolean; withoutFar?: boolean } = {}): Made[] {
   const made: Made[] = [];
   vi.stubGlobal(
     'Worker',
@@ -84,6 +86,8 @@ function stubWorkers(options: { tileWorkerErrors?: boolean } = {}): Made[] {
             this.onerror?.({});
             return;
           }
+          // #4829: as before there was a distance to plan: no more of it, ever.
+          if (options.withoutFar === true && (message as TilePlanRequest).kind === 'far') return;
           const reply = this.#handle(structuredClone(message));
           if (reply !== undefined) this.onmessage?.({ data: structuredClone(reply) });
         });
@@ -100,8 +104,9 @@ async function openRide(
   wrap?: (planner: TilePlanner) => TilePlanner,
   /** #3105: plans the planner holds beside its own, as if a tile of the map had held them. */
   beside?: () => readonly TilePlan[],
+  source?: CountingSource,
 ) {
-  const archive = corridorArchiveFrom(countingSource(await openWorldFixtureArchive()));
+  const archive = corridorArchiveFrom(source ?? countingSource(await openWorldFixtureArchive()));
   const session = createOpenWorldSession({
     start: fixtureStart(START_COLUMN, START_ROW),
     archive,
@@ -288,6 +293,44 @@ describe('the open-world session makes the tile planner’s worker — #2901', (
     road.follow(TILE_ASK_METRES * 2);
     expect(wants).toHaveLength(2);
     session.stop();
+  });
+
+  it('plans the town further out from the blocks held, and asks the archive for nothing more — #4829', async () => {
+    const bytes = await openWorldFixtureArchive(
+      OPEN_WORLD_NEW_AREA_STREETS,
+      2,
+      OPEN_WORLD_NEW_AREA_HOUSES,
+    );
+    const ridden = async (withoutFar: boolean) => {
+      vi.unstubAllGlobals();
+      const made = stubWorkers({ withoutFar });
+      const source = countingSource(bytes);
+      const { session, road } = await openRide(undefined, undefined, undefined, undefined, source);
+      const farthest: number[] = [];
+      for (let rider = 0; rider <= 1_800; rider += 300) {
+        road.follow(rider);
+        await settle();
+        road.follow(rider);
+        await settle();
+        const far = road.buildings()?.far;
+        // The ride is east along the street, which is `x` less and less.
+        farthest.push(-Math.min(0, ...Array.from(far?.x.subarray(0, far.count) ?? [])) - rider);
+      }
+      session.stop();
+      const kinds = made.flatMap(({ asked }) =>
+        asked.map((each) => (each as TilePlanRequest).kind),
+      );
+      return { calls: source.calls, farthest, asked: kinds.filter((kind) => kind === 'far') };
+    };
+    const before = await ridden(true);
+    const after = await ridden(false);
+    // Control: the one ride planned nothing past the rider's own street, and the other did.
+    expect(Math.max(...before.farthest)).toBeLessThan(600);
+    expect(Math.max(...after.farthest)).toBeGreaterThan(1_300);
+    expect(after.asked.length).toBeGreaterThan(5);
+    // The same bytes, in the same order.
+    expect(before.calls.length).toBeGreaterThan(5);
+    expect(after.calls).toEqual(before.calls);
   });
 
   it('says a failed worker in words with no coordinate or tile, and the ride rides on', async () => {
