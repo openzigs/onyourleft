@@ -1334,6 +1334,17 @@ const GROUND_BLOB_WINDOW = [GROUND_BLOB_STATED - 0.05, GROUND_BLOB_STATED + 0.05
 const EVENED_RANGE_MAXIMUM = 4;
 
 /**
+ * How alike the ground at the blob's reference must lie to the ground at its
+ * probe: the cosine of the two normals, within 0.8° — #4722. Written here a
+ * second time on purpose: the harness chooses its reference by the same bound,
+ * and one loosened there, or no choice left to it, is red here.
+ */
+const GROUND_BLOB_SAME_LIE = 0.9999;
+
+/** What the surface detail puts into a program's key: its tone or variation, and the shade — #4722. */
+const SURFACE_DETAIL_KEY = /\|tone|\|varied|oyl-shade/;
+
+/**
  * What the snow beside the rider may have of the grass's own grain there, and
  * must keep of it — #4728. Each is a share of the same block's figure with no
  * snow, read off the same frame, so that a machine's own texture format
@@ -5326,7 +5337,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     console.log(
       `#620: probe ${JSON.stringify(grounding.probe.map(Math.round))} against ` +
         `${JSON.stringify(grounding.reference.map(Math.round))} ${grounding.referenceMetres.toFixed(1)} m ` +
-        `away (rims ${grounding.probeRim.toFixed(2)}, ${grounding.referenceRim.toFixed(2)}); luminance ratio ${ratio.toFixed(3)}, ` +
+        `away (rims ${grounding.probeRim.toFixed(2)}, ${grounding.referenceRim.toFixed(2)}, lie ${grounding.referenceLie.toFixed(5)}); luminance ratio ${ratio.toFixed(3)}, ` +
         `control ${controlRatio.toFixed(3)} (evened to ${String(grounding.evenedRange)} bytes); encoded darkening ${darkening.toFixed(3)} against ` +
         `${String(GROUND_BLOB_DARKNESS)} stated, window [${GROUND_BLOB_WINDOW[0].toFixed(2)}, ` +
         `${GROUND_BLOB_WINDOW[1].toFixed(2)}] → ratio [${ratioAt(GROUND_BLOB_WINDOW[1]).toFixed(3)}, ` +
@@ -5343,6 +5354,10 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(grounding.referenceClear).toBe(true);
     expect(grounding.referenceRim).toBeGreaterThanOrEqual(1);
     expect(grounding.referenceMetres).toBeCloseTo(5, 1);
+    // It passed every condition it is chosen by, and is not the point taken
+    // when nothing does; and the ground there lies as the probe's (#4722).
+    expect.soft(grounding.referenceFound).toBe(true);
+    expect.soft(grounding.referenceLie).toBeGreaterThan(GROUND_BLOB_SAME_LIE);
     // THE CONTROL: with the blobs hidden the two points read alike, so what
     // separates them below is the blob, not the ground's texture or light.
     expect(Math.abs(controlRatio - 1)).toBeLessThan(0.03);
@@ -5350,6 +5365,15 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // whichever part of a photograph it falls on, and the two can agree or not.
     // So the ground is evened for these reads, and here is that it was.
     expect(grounding.evenedRange).toBeLessThan(EVENED_RANGE_MAXIMUM);
+    // Evened in the photographs, that is: a strip reads one byte wide with the
+    // surface detail left on too, and the control passes at 1.026 (#4722). So
+    // the road and the ground were drawn by programs without it…
+    expect(grounding.evenedSurfaces).toHaveLength(2);
+    for (const key of grounding.evenedSurfaces) expect(key).not.toMatch(SURFACE_DETAIL_KEY);
+    // …and the ladder's top is drawn by programs with it, so the names above
+    // are the ones it goes by.
+    expect(grounding.topSurfaces).toHaveLength(2);
+    for (const key of grounding.topSurfaces) expect(key).toMatch(SURFACE_DETAIL_KEY);
     // The strength, BOTH sides: the encoded darkening at the middle within
     // the window about the stated 0.3 — neither a blob too faint to read nor
     // one darker than it says.

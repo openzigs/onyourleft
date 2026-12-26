@@ -302,6 +302,7 @@ import {
   showGroundBlobsOf,
   roadWearOf,
   groundBlendOf,
+  realisticSurfaceKeysOf,
   realisticSurfacesOf,
   shadeBakedWhole,
   shadeWindowOf,
@@ -9723,6 +9724,14 @@ export interface GroundBlobMeasurement {
    * front of it — #4702.
    */
   readonly evenedRange: number;
+  /**
+   * The road's and the ground's program keys, off the meshes the frame draws:
+   * on the ladder's top, and when the control was read — #4722. A photograph
+   * at its mean reads one byte wide with the surface detail on or off, so
+   * {@link evenedRange} cannot tell which it was. @see realisticSurfaceKeysOf
+   */
+  readonly topSurfaces: readonly string[];
+  readonly evenedSurfaces: readonly string[];
   /** How far the probe is from the blob's middle as a share of its rim, and whether no tree covers it. */
   readonly probeRim: number;
   readonly probeClear: boolean;
@@ -9731,6 +9740,13 @@ export interface GroundBlobMeasurement {
   readonly referenceClear: boolean;
   /** Metres between the two points, horizontally. */
   readonly referenceMetres: number;
+  /**
+   * Whether the reference passed every condition it is chosen by, and the
+   * cosine between the ground's normal there and at the probe: 1 where the two
+   * lie alike, 0 where there is no ground to ask — #4722.
+   */
+  readonly referenceFound: boolean;
+  readonly referenceLie: number;
   /** A point on the verge 0.5 m off the road's edge under a blob, drawn and hidden. */
   readonly verge: readonly number[];
   readonly vergeHidden: readonly number[];
@@ -9790,6 +9806,12 @@ export interface GroundBlobClipPoint {
   readonly hidden: readonly number[];
 }
 
+/**
+ * The cosine of the two normals past which the ground at the blob probe's
+ * reference lies as the ground at its probe does: within 0.8° — #4702.
+ */
+const GROUND_BLOB_SAME_LIE = 0.9999;
+
 /** What `ground-blob.ts` §`roadClip` writes for a plane that clips nothing. */
 const NO_CLIP_PLANE: readonly [number, number, number] = [0, 0, -1];
 
@@ -9814,11 +9836,15 @@ const NO_GROUNDING: GroundBlobMeasurement = {
   probeHidden: [],
   referenceHidden: [],
   evenedRange: 255,
+  topSurfaces: [],
+  evenedSurfaces: [],
   probeRim: 0,
   probeClear: false,
   referenceRim: 0,
   referenceClear: false,
   referenceMetres: 0,
+  referenceFound: false,
+  referenceLie: 0,
   verge: [],
   vergeHidden: [],
   vergeRim: 0,
@@ -15141,14 +15167,16 @@ function groundBlobProbe(
   const offColumn = (point: { x: number; y: number; z: number }): number =>
     Math.abs(pixelFor(scene, canvas, point).x - column);
   const lie = (point: { x: number; z: number }): { nx: number; ny: number; nz: number } => {
-    const under = { y: 0, nx: 0, ny: 1, nz: 0 };
-    groundUnder(frame.terrain.mesh, frame.corridor.centre, point.x, point.z, under);
-    return under;
+    const under = { y: 0, nx: 0, ny: 0, nz: 0 };
+    return groundUnder(frame.terrain.mesh, frame.corridor.centre, point.x, point.z, under)
+      ? under
+      : { nx: 0, ny: 0, nz: 0 };
   };
   const probeLie = lie(probePoint);
-  const liesAsTheProbe = (point: { x: number; z: number }): boolean => {
+  /** The cosine between the ground's normal at `point` and at the probe. */
+  const lieAgainstTheProbe = (point: { x: number; z: number }): number => {
     const { nx, ny, nz } = lie(point);
-    return nx * probeLie.nx + ny * probeLie.ny + nz * probeLie.nz > 0.9999;
+    return nx * probeLie.nx + ny * probeLie.ny + nz * probeLie.nz;
   };
   const candidates = Array.from({ length: 72 }, (_, step) => (step / 72) * 2 * Math.PI)
     .map((angle) =>
@@ -15162,10 +15190,11 @@ function groundBlobProbe(
         a.rim(point.x, point.z) >= 1.2 &&
         b.rim(point.x, point.z) >= 1.2 &&
         lateralOf(point) >= 6.5 &&
-        liesAsTheProbe(point) &&
+        lieAgainstTheProbe(point) > GROUND_BLOB_SAME_LIE &&
         clearOfTrees(point),
     )
     .sort((p, q) => offColumn(p) - offColumn(q));
+  // With no candidate, a point that passed none of them: `referenceFound` says so.
   const reference = candidates[0] ?? grounded({ x: probePoint.x, z: probePoint.z + 5 });
   // The road's edge abreast of B's middle: its distance up the road from the
   // centreline point abreast of the camera.
@@ -15199,6 +15228,7 @@ function groundBlobProbe(
 
   // The probe and the reference, last, on evened ground. 16 is past every
   // map's smallest mip, so each photograph is drawn as its mean.
+  const topSurfaces = realisticSurfaceKeysOf(view);
   view.setQuality({ ...top, surfaceDetail: false, textureLodBias: 16 });
   settle();
   const probe = meanAround(probePoint);
@@ -15208,6 +15238,7 @@ function groundBlobProbe(
   const probeHidden = meanAround(probePoint);
   const referenceHidden = meanAround(reference);
   const evenedRange = Math.max(rangeAround(probePoint), rangeAround(reference));
+  const evenedSurfaces = realisticSurfaceKeysOf(view);
   showGroundBlobsOf(view, true);
   view.setQuality(top);
   view.render(scene);
@@ -15217,11 +15248,15 @@ function groundBlobProbe(
     probeHidden,
     referenceHidden,
     evenedRange,
+    topSurfaces,
+    evenedSurfaces,
     probeRim: a.rim(probePoint.x, probePoint.z),
     probeClear: clearOfTrees(probePoint),
     referenceRim: a.rim(reference.x, reference.z),
     referenceClear: clearOfTrees(reference),
     referenceMetres: Math.hypot(reference.x - probePoint.x, reference.z - probePoint.z),
+    referenceFound: candidates.length > 0,
+    referenceLie: lieAgainstTheProbe(reference),
     verge: vergeShown,
     vergeHidden,
     vergeRim: b.rim(verge.x, verge.z),
