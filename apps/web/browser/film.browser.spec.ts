@@ -48,4 +48,10 @@ test('a film frame is the canvas’s picture, sixteen bits deep, averaged as lig
   const [filmed, ridden] = film.riderBetween;
   expect(filmed).toBeGreaterThan(0.02);
   expect(ridden).toBeLessThan(filmed / 2);
+
+  // A film camera inside a tree is counted, which is what stops the render
+  // (`render-film.ts` §`filmProblem`); the same tree 30 m off is not.
+  expect(film.cut.clear, 'a clear film frame').toBe(0);
+  expect(film.cut.inTree, 'a film camera inside a tree').toBe(1);
+  expect(film.cut.ridden, 'a frame no film camera drew').toBeUndefined();
 });

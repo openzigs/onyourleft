@@ -23,6 +23,7 @@ import {
   type RoutePoint,
 } from '@onyourleft/domain';
 
+import { cameraRig } from '../src/game/camera';
 import type { FilmExposure, FilmLens, SceneFrame } from '../src/game/port';
 import { qualitySettings } from '../src/game/quality';
 import { sceneFrame } from '../src/game/scene';
@@ -53,6 +54,16 @@ export interface FilmMeasurement {
    * camera and the rider: on a film frame, and on the ride's own, where they fade.
    */
   readonly riderBetween: readonly [number, number];
+  /**
+   * What the view says the near plane would cut (`port.ts` §`GameView.filmCut`):
+   * on a film frame with nothing at the camera, on one whose camera is in a
+   * tree's trunk, and on the ride's own frame with that tree, which counts none.
+   */
+  readonly cut: {
+    readonly clear: number | undefined;
+    readonly inTree: number | undefined;
+    readonly ridden: number | undefined;
+  };
   /** How much one pixel differs from the next, on average, through a pinhole and a wide lens. */
   readonly sharp: number;
   readonly blurred: number;
@@ -213,8 +224,32 @@ async function measure(): Promise<FilmMeasurement> {
     return changed / (WIDTH * HEIGHT);
   };
   const riderBetween = [covered({ lens: lens(0) }), covered(undefined)] as const;
+  /** What the view counts at the camera, with a tree `ahead` metres in front of the eye. */
+  const cutBy = (ahead: number, film: SceneFrame['film']): number | undefined => {
+    const frame = at(a);
+    const { headingX, headingZ } = frame.camera;
+    const { eye } = cameraRig(frame.camera);
+    const tree = {
+      kind: 'tree-conifer' as const,
+      x: eye.x + headingX * ahead,
+      y: frame.camera.eyeRoadY,
+      z: eye.z + headingZ * ahead,
+      rotation: 0,
+      scale: 1,
+      variant: 0,
+    };
+    view.render({ ...frame, film, scatter: [...frame.scatter, tree] });
+    return view.filmCut;
+  };
+  // The same tree each time, so the clear frame differs in nothing but where it stands.
+  const cut = {
+    clear: cutBy(30, { lens: lens(0) }),
+    inTree: cutBy(0.4, { lens: lens(0) }),
+    ridden: cutBy(0.4, undefined),
+  };
   const measured: FilmMeasurement = {
     riderBetween,
+    cut,
     bytes: whole.length,
     expectedBytes: WIDTH * HEIGHT * 6,
     readEarly,
