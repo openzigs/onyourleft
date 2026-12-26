@@ -3166,7 +3166,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         1 220 at 60, less what is ridden before the next are
                         read. Each building has one number for the ride
                         (`FootprintPlan.place`), by which its shape is found
-                        when the belt draws it whole. A city is held to 24 000
+                        when the belt draws it whole, and keeps its paint: each
+                        plan of it, near or far, wears the last one's. A city is held to 24 000
                         triangles and let go past twice that. A new view of
                         the road moves what is planned to its ground, and
                         tries again what the last one dropped. None on the

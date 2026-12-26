@@ -5774,6 +5774,26 @@ export interface PlannedFootprints {
   readonly verdicts: FootprintVerdicts;
 }
 
+/** Which of `buildings`, none of `only` and no part, come near enough one of `only` to share a wall. */
+function touching(
+  buildings: readonly BuildingFeature[],
+  only: ReadonlySet<number>,
+): ReadonlySet<number> {
+  const boxes = buildings.map(({ rings }) => boundsOf(rings[0] ?? new Float32Array(0)));
+  const chosen = [...only].map((at) => boxes[at] as (typeof boxes)[number]);
+  const reach = PARTY_WALL_OFFSET_METRES;
+  const found = new Set<number>();
+  boxes.forEach(([minX, maxX, minZ, maxZ], at) => {
+    if (only.has(at) || buildings[at]?.kind === 'building_part') return;
+    const meets = chosen.some(
+      ([x0, x1, z0, z1]) =>
+        minX <= x1 + reach && maxX >= x0 - reach && minZ <= z1 + reach && maxZ >= z0 - reach,
+    );
+    if (meets) found.add(at);
+  });
+  return found;
+}
+
 /** {@link footprintPlans}, put down between footprints — #4408. */
 export function* footprintPlansSteps(
   corridor: WorldCorridor,
@@ -5882,8 +5902,11 @@ export function* footprintPlansSteps(
       options.mappedPois ?? true,
       draws,
     );
+  // #4829: and those that may share a wall with one of the few asked for, which are not planned.
+  const beside =
+    options.only === undefined ? undefined : touching(corridor.buildings, options.only);
   for (const [own, building] of corridor.buildings.entries()) {
-    if (options.only?.has(own) === false) {
+    if (options.only?.has(own) === false && beside?.has(own) !== true) {
       measured.push(undefined);
       continue;
     }
@@ -5912,7 +5935,7 @@ export function* footprintPlansSteps(
   const party = yield* partyWallsOf(measured);
   const fronts: ShopFront[] = [];
   for (const [index, each] of measured.entries()) {
-    if (each === undefined) continue;
+    if (each === undefined || options.only?.has(index) === false) continue;
     yield undefined;
     counts.kept += 1;
     const plan = planFootprint(
@@ -6006,7 +6029,7 @@ export function* footprintPlansSteps(
       )),
     );
   }
-  return { plans: yield* paintTown(plans, pinned), verdicts: counts };
+  return { plans: yield* paintTown(plans, pinned, options.painted), verdicts: counts };
 }
 
 /**
@@ -6471,8 +6494,32 @@ function pinnedPaintOf(plan: FootprintPlan, building: BuildingFeature): PinnedPa
   };
 }
 
+/** What `paintTown` reads of a plan already painted, to paint the next one off it. */
+export type PaintedPlan = Pick<
+  FootprintPlan,
+  'centroid' | 'surfaces' | 'cladding' | 'paint' | 'kit'
+>;
+
+/** `plan`'s paint and what it is on, and none of the rest of it: what a ride keeps — #4829. */
+export function paintedPlanOf(plan: FootprintPlan): PaintedPlan {
+  const { centroid, surfaces, cladding, paint, kit } = plan;
+  return { centroid, surfaces, cladding, paint, kit };
+}
+
+/** Whether `kept`'s paints are entries of the lists `plan`'s are: the same surfaces, shingled alike. */
+function paintsFit(kept: PaintedPlan, plan: FootprintPlan): boolean {
+  return (
+    kept.surfaces.wall === plan.surfaces.wall &&
+    kept.surfaces.roof === plan.surfaces.roof &&
+    (kept.cladding.roof === 'shingle') === (plan.cladding.roof === 'shingle')
+  );
+}
+
 /** Whether two plans are painted alike: the same surfaces, in the same four paints. */
-export function paintedAlike(a: FootprintPlan, b: FootprintPlan): boolean {
+export function paintedAlike(
+  a: Pick<FootprintPlan, 'surfaces' | 'paint'>,
+  b: Pick<FootprintPlan, 'surfaces' | 'paint'>,
+): boolean {
   return (
     a.surfaces.wall === b.surfaces.wall &&
     a.surfaces.roof === b.surfaces.roof &&
@@ -6504,17 +6551,17 @@ function farthestEntry(start: number, count: number, nearest: (entry: number) =>
   return best;
 }
 
+/** No building painted before: a route's, planned whole. */
+const NONE_PAINTED: ReadonlyMap<number, PaintedPlan> = new Map();
+
 /** A plan already painted within {@link PAINT_NEIGHBOUR_METRES}, and how far off. */
 interface Neighbour {
-  readonly plan: FootprintPlan;
+  readonly plan: PaintedPlan;
   readonly apart: number;
 }
 
 /** How near the nearest of `near` that `wears` is: infinite where none does. */
-function nearestWearer(
-  near: readonly Neighbour[],
-  wears: (plan: FootprintPlan) => boolean,
-): number {
+function nearestWearer(near: readonly Neighbour[], wears: (plan: PaintedPlan) => boolean): number {
   let least = Number.POSITIVE_INFINITY;
   for (const { plan, apart } of near) if (apart < least && wears(plan)) least = apart;
   return least;
@@ -6549,13 +6596,18 @@ function nearestWearer(
  * Since #1792 a wall or roof paint that is its footprint's mapped colour
  * (`pinned`) is kept wherever it is, so two tagged neighbours in one colour
  * wear it alike; only their trims and doors walk.
+ *
+ * Since #4829 a building painted already (`before`, by its
+ * {@link FootprintPlan.place}) keeps its paint, and the others are painted off
+ * it wherever it is in the order, planned here or not.
  */
 function* paintTown(
   plans: readonly FootprintPlan[],
   pinned: readonly PinnedPaint[],
+  before: ReadonlyMap<number, PaintedPlan> = NONE_PAINTED,
 ): Steps<FootprintPlan[]> {
   const reach = PAINT_NEIGHBOUR_METRES;
-  const cells = new Map<number, number[]>();
+  const cells = new Map<number, PaintedPlan[]>();
   const painted: FootprintPlan[] = [];
   const near: Neighbour[] = [];
   const key = (ix: number, iz: number): number => (ix + 0x8000) * 0x1_0000 + (iz + 0x8000);
@@ -6570,17 +6622,36 @@ function* paintTown(
     if (list === undefined) pinnedWraps.set(cell, [plan]);
     else list.push(plan);
   }
+  const paintedAt = (plan: PaintedPlan): void => {
+    const cell = key(Math.floor(plan.centroid.x / reach), Math.floor(plan.centroid.z / reach));
+    const list = cells.get(cell);
+    if (list === undefined) cells.set(cell, [plan]);
+    else list.push(plan);
+  };
+  // #4829: what is painted already, but for a building whose surfaces are others now.
+  const remade = new Set<number>();
+  for (const plan of plans) {
+    const kept = plan.place === undefined ? undefined : before.get(plan.place);
+    if (kept !== undefined && !paintsFit(kept, plan)) remade.add(plan.place as number);
+  }
+  for (const [place, kept] of before) if (!remade.has(place)) paintedAt(kept);
   const walled: Neighbour[] = [];
   for (const [index, plan] of plans.entries()) {
     yield undefined;
+    const was =
+      plan.place === undefined || remade.has(plan.place) ? undefined : before.get(plan.place);
+    if (was !== undefined) {
+      // Its paint is the whole of it: a free ride has no urban class, so no wrap to shade.
+      painted.push({ ...plan, paint: was.paint });
+      continue;
+    }
     const fixed = pinned[index] ?? NOT_PINNED;
     const ix = Math.floor(plan.centroid.x / reach);
     const iz = Math.floor(plan.centroid.z / reach);
     near.length = 0;
     for (let dx = -1; dx <= 1; dx += 1) {
       for (let dz = -1; dz <= 1; dz += 1) {
-        for (const index of cells.get(key(ix + dx, iz + dz)) ?? []) {
-          const other = painted[index] as FootprintPlan;
+        for (const other of cells.get(key(ix + dx, iz + dz)) ?? []) {
           const apart = Math.hypot(
             other.centroid.x - plan.centroid.x,
             other.centroid.z - plan.centroid.z,
@@ -6665,10 +6736,7 @@ function* paintTown(
         worn(own) === Number.POSITIVE_INFINITY ? own : farthestEntry(own, kitWallCount(skin), worn);
       if (shade !== own) candidate = { ...candidate, kit: { ...wrap, wallShade: shade } };
     }
-    const cell = key(ix, iz);
-    const list = cells.get(cell);
-    if (list === undefined) cells.set(cell, [painted.length]);
-    else list.push(painted.length);
+    paintedAt(candidate);
     painted.push(candidate);
   }
   return painted;
@@ -7618,9 +7686,16 @@ export interface FootprintPlanOptions {
   /**
    * #4829: which of the corridor's buildings are planned, by their place in it;
    * absent, every one. The others are still there to plan beside: a house is
-   * no garage's neighbour the less for being planned another time.
+   * no garage's neighbour the less for being planned another time, and a wall
+   * it shares is a party wall.
    */
   readonly only?: ReadonlySet<number>;
+  /**
+   * #4829: how the corridor's buildings that were planned before are painted,
+   * by their place in it: each keeps its paint, and the others are painted off
+   * theirs as off a neighbour's. Read with {@link placed}.
+   */
+  readonly painted?: ReadonlyMap<number, PaintedPlan>;
   /** #4829: whether each plan says which building it is ({@link FootprintPlan.place}). */
   readonly placed?: boolean;
 }

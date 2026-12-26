@@ -23,6 +23,7 @@ import {
   rowAtLatitude,
   tileBox,
   TILES_AT_Z15,
+  type Box,
   type BuildingFeature,
   type CorridorFrame,
   type TileId,
@@ -203,7 +204,12 @@ export class FreeRide {
         );
       }),
       landUse: corridor.landUse,
-      tiles: tiles.map((tile) => ({ tile, streets: [] })),
+      tiles: tiles.map((tile, at) => ({
+        tile,
+        streets: corridor.streets
+          .filter(({ line }) => meets(line, boxes[at] as Box))
+          .map((street) => ({ ...street, oneway: 'no', access: 'open', isLink: false })),
+      })),
     };
     this.#blocks.set(blockKey(x, y), block);
     return block;
@@ -222,6 +228,18 @@ function tileOf({
   const [x, y] = [Math.floor(columnAtLongitude(longitude)), Math.floor(rowAtLatitude(latitude))];
   if (x < 0 || y < 0 || x >= TILES_AT_Z15 || y >= TILES_AT_Z15) throw new Error('off the map');
   return { z: 15, x, y };
+}
+
+/** Whether `line`'s box and `box` meet. */
+function meets(line: Float32Array, { minX, maxX, minZ, maxZ }: Box): boolean {
+  const across = line.filter((_, at) => at % 2 === 0);
+  const down = line.filter((_, at) => at % 2 === 1);
+  return (
+    Math.min(...across) < maxX &&
+    Math.max(...across) >= minX &&
+    Math.min(...down) < maxZ &&
+    Math.max(...down) >= minZ
+  );
 }
 
 function middleOf({ rings }: BuildingFeature): { readonly x: number; readonly z: number } {

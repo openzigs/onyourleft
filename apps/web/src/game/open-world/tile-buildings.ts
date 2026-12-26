@@ -176,7 +176,11 @@ export function planBuildingsNear(
     corridor.origin,
     FOOTPRINT_MAX_VERTICES,
     undefined,
-    { seed: frameSeed(frame), placed: far !== undefined },
+    {
+      seed: frameSeed(frame),
+      placed: far !== undefined,
+      painted: far?.painted(corridor.buildings),
+    },
   );
   return far === undefined ? plans : far.numbered(plans, corridor.buildings);
 }

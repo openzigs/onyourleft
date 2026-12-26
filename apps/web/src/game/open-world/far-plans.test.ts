@@ -9,15 +9,39 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { FarTown } from '../far-town';
-import { FOOTPRINT_MAX_GROUND_RANGE_METRES, type FootprintPlan } from '../footprint-buildings';
-import { buildingBeside, rectangleBeside } from '../footprint-fixtures-testing';
-import { REALISTIC_SKYLINE_TRIANGLES } from '../realistic-budget';
+import type { BuildingFeature, StreetFeature } from '@onyourleft/map-features';
+
+import type { FarTown, SkylinePlan } from '../far-town';
+import {
+  FOOTPRINT_MAX_GROUND_RANGE_METRES,
+  minimumAreaRectangle,
+  PAINT_NEIGHBOUR_METRES,
+  footprintPlans,
+  paintedAlike,
+  paintedPlanOf,
+  type FootprintPlan,
+  type PaintedPlan,
+} from '../footprint-buildings';
+import {
+  buildingBeside,
+  landBeside,
+  rectangleBeside,
+  streetBeside,
+  terraceStreetFixture,
+} from '../footprint-fixtures-testing';
+import { NO_LAND_CLASS } from '../land-class';
+import { MAPPED_BUILDING_REACH_METRES, REALISTIC_SKYLINE_TRIANGLES } from '../realistic-budget';
 import { SKYLINE_FURTHEST_METRES, SKYLINE_ROLES } from '../skyline';
 import { drawnRoadPosition } from '../terrain';
 import { FreeRide } from '../testing/free-ride-town';
 import { cityCentreFixture, skylineFixture } from '../testing/urban-fixtures';
-import { FAR_ROOMS, FAR_STEP_BUILDINGS, FAR_STEP_GROUNDS, type FarStep } from './far-plans';
+import {
+  FAR_ROOMS,
+  FAR_STEP_BUILDINGS,
+  FAR_STEP_GROUNDS,
+  FarPlans,
+  type FarStep,
+} from './far-plans';
 
 const city = skylineFixture();
 const ALL = Number.POSITIVE_INFINITY;
@@ -39,6 +63,204 @@ function rideOn(ride: FreeRide, from: number, to: number): FreeRide {
   for (let along = from; along <= to; along += 10) ride.rideTo(along, ALL);
   return ride;
 }
+
+type Town = ConstructorParameters<typeof FreeRide>[0];
+
+/**
+ * Rides `town`'s first `to` metres, and gives each building that was planned
+ * far off before it was near: what it was from afar, and each whole plan of it
+ * while the belt could draw it.
+ */
+function farAndNear(
+  town: Town,
+  to: number,
+): readonly { readonly far: SkylinePlan; readonly near: FootprintPlan }[] {
+  const ride = new FreeRide(town);
+  const far = new Map<number, SkylinePlan>();
+  const pairs: { readonly far: SkylinePlan; readonly near: FootprintPlan }[] = [];
+  let read = 0;
+  for (let along = 0; along <= to; along += 10) {
+    ride.rideTo(along, ALL);
+    const eye = drawnRoadPosition(town.profile, town.origin, along);
+    for (const reply of ride.replies.slice(read)) {
+      if (reply.kind === 'far') {
+        for (const { place, plan } of reply.step.buildings) far.set(place, plan);
+      } else if (reply.kind === 'buildings') {
+        for (const near of reply.plans) {
+          const seen = far.get(near.place as number);
+          const { x, z } = near.centroid;
+          if (seen === undefined) continue;
+          if (Math.hypot(x - eye.x, z - eye.z) > MAPPED_BUILDING_REACH_METRES) continue;
+          pairs.push({ far: seen, near });
+        }
+      }
+    }
+    read = ride.replies.length;
+  }
+  return pairs;
+}
+
+/** What is drawn alike from far and from near: all but the ground, which a view moves. */
+const looks = ({ centroid, surfaces, paint, cladding, tint, triangles }: SkylinePlan) => ({
+  centroid,
+  surfaces,
+  paint,
+  cladding,
+  tint,
+  floats: SKYLINE_ROLES.map((role) => triangles[role].length),
+});
+
+/** Where one held block ends and the next begins along a north road from the fixtures' start, metres. */
+const BLOCK_EDGE_METRES = 973.2;
+
+/**
+ * An untagged town on three kinds of land: rows of houses on streets, each
+ * with a garage behind it, farther from the street. And a hall across two
+ * blocks' edge, which the second block has as its tile's buffer cuts it.
+ */
+function streetsAndLand(): { readonly town: Town; readonly hall: number; readonly cut: number } {
+  const { profile, origin, corridor } = city;
+  const buildings: BuildingFeature[] = [];
+  const streets: StreetFeature[] = [];
+  const stand = (along: number, out: number, long: number, deep: number): void => {
+    buildings.push(buildingBeside(profile, origin, [rectangleBeside(along, out, long, deep)]));
+  };
+  for (const side of [1, -1]) {
+    // The second’s garages stand in another square of ground than their houses.
+    for (const street of [30, 107]) {
+      const line = [1_040, 1_760].map((along) => [along, street * side] as const);
+      streets.push(streetBeside(profile, origin, line, 'residential'));
+      for (let along = 1_060; along < 1_750; along += 22) {
+        stand(along, (street + 13) * side, 10, 10);
+        stand(along, (street + 28) * side, 6, 5.5);
+      }
+    }
+  }
+  const middles = [
+    [BLOCK_EDGE_METRES - 22, BLOCK_EDGE_METRES + 16],
+    [BLOCK_EDGE_METRES - 13, BLOCK_EDGE_METRES + 16],
+  ].map(([from = 0, to = 0]) => {
+    stand((from + to) / 2, 40, to - from, 20);
+    return drawnRoadPosition(profile, origin, (from + to) / 2).z;
+  });
+  const land = (kind: string, from: number, to: number) =>
+    landBeside(profile, origin, 'landuse', kind, from, to, -300, 300);
+  return {
+    town: {
+      profile,
+      origin,
+      corridor: {
+        ...corridor,
+        landUse: [
+          land('residential', 800, 1_250),
+          land('commercial', 1_250, 1_500),
+          land('industrial', 1_500, 1_800),
+        ],
+        buildings,
+        streets,
+      },
+    },
+    hall: middles[0] as number,
+    cut: middles[1] as number,
+  };
+}
+
+/** {@link terraceStreetFixture} mapped as terraces, which share their walls whatever is round them. */
+function terraces(): Town {
+  const town = terraceStreetFixture();
+  const buildings = town.corridor.buildings.map((each): BuildingFeature => ({
+    ...each,
+    buildingType: 'terrace',
+  }));
+  return { ...town, corridor: { ...town.corridor, buildings } };
+}
+
+describe('a building is the same from afar and beside the rider — #4829', () => {
+  it('is painted as it was, in a dense city whose every neighbour moves a paint', () => {
+    const pairs = farAndNear(cityCentreFixture(), 1_500);
+    expect(pairs.length).toBeGreaterThan(1_000);
+    for (const { far, near } of pairs) expect(near.paint).toEqual(far.paint);
+  });
+
+  it('is still painted unlike its neighbours, planned with them or not', () => {
+    const { plans } = farOf(rideOn(new FreeRide(cityCentreFixture()), 0, 300));
+    expect(plans.length).toBeGreaterThan(500);
+    let beside = 0;
+    plans.forEach((plan, at) => {
+      for (const other of plans.slice(at + 1)) {
+        const { x, z } = other.centroid;
+        const apart = Math.hypot(plan.centroid.x - x, plan.centroid.z - z);
+        if (apart > PAINT_NEIGHBOUR_METRES) continue;
+        beside += 1;
+        expect(paintedAlike(plan, other)).toBe(false);
+      }
+    });
+    expect(beside).toBeGreaterThan(1_000);
+  });
+
+  it('is planned beside the same streets, land and neighbours, and a tile’s copy is not it', () => {
+    const { town, hall, cut } = streetsAndLand();
+    const pairs = farAndNear(town, 1_500);
+    for (const { far, near } of pairs) expect(looks(far)).toEqual(looks(near));
+    const plans = new Set(pairs.map(({ near }) => near));
+    // A garage is one storey, by the street it stands back from and the house before it.
+    const garages = [...plans].filter(
+      ({ footprint, storeys }) => storeys === 1 && minimumAreaRectangle(footprint).area < 40,
+    );
+    expect(garages.length).toBeGreaterThan(50);
+    const along = [...plans].map(({ centroid }) => centroid.z);
+    expect(along.some((z) => Math.abs(z - hall) < 1)).toBe(true);
+    expect(along.some((z) => Math.abs(z - cut) < 1)).toBe(false);
+  });
+
+  it('shares the walls of a terrace, though its neighbour is planned another time', () => {
+    const pairs = farAndNear(terraces(), 1_200);
+    expect(pairs.length).toBeGreaterThan(100);
+    for (const { far, near } of pairs) expect(looks(far)).toEqual(looks(near));
+  });
+});
+
+describe('the paint a free ride keeps — #4829', () => {
+  const { profile, origin, corridor } = city;
+
+  it('is not put on walls that are of another surface now', () => {
+    const house = buildingBeside(profile, origin, [rectangleBeside(700, 30, 10, 10)], 6);
+    const plan = (painted?: ReadonlyMap<number, PaintedPlan>): FootprintPlan => {
+      const { plans } = footprintPlans(
+        { ...corridor, buildings: [house] },
+        NO_LAND_CLASS,
+        profile,
+        origin,
+        undefined,
+        undefined,
+        { placed: true, painted },
+      );
+      return plans[0] as FootprintPlan;
+    };
+    const own = plan();
+    const other = { ...own.paint, trim: own.paint.trim === 0 ? 1 : 0 };
+    const kept = { ...paintedPlanOf(own), paint: other };
+    expect(plan(new Map([[0, kept]])).paint).toEqual(other);
+    const surfaces = { ...kept.surfaces, wall: 'corrugated' as const };
+    expect(plan(new Map([[0, { ...kept, surfaces }]])).paint).toEqual(own.paint);
+  });
+
+  it('is let go with a town that is out of sight', () => {
+    const plans = new FarPlans(origin);
+    const { buildings } = corridor;
+    plans.hold('town', { buildings, landUse: [], tiles: [] });
+    const { x, z } = drawnRoadPosition(profile, origin, 1_000);
+    const see = (from: number): void => {
+      plans.around({ profile, x, z: from });
+      while (plans.next().more);
+    };
+    see(z);
+    expect(plans.painted(buildings).size).toBeGreaterThan(100);
+    see(z - 5_000);
+    see(z - 5_000);
+    expect(plans.painted(buildings).size).toBe(0);
+  });
+});
 
 describe('a free ride’s distance is planned a little at a time — #4829', () => {
   it('asks for one step at a time, names no place in the ask, and stops when there is no more', () => {

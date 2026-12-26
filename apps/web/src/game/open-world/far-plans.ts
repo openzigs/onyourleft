@@ -23,7 +23,11 @@
  * A building is planned by the one planner (`footprint-buildings.ts`), on its
  * own footprint and the ride's seed, so its shape from afar lies on the walls
  * the belt draws. Only its walls, roof and spire are kept, about an eighth of a
- * whole plan. It has **one number for the ride** ({@link FootprintPlan.place}),
+ * whole plan. ⚠️ **It keeps its paint**: a building is painted off its
+ * neighbours (`footprint-buildings.ts` §`paintTown`), and those planned with it
+ * from afar are not those planned with it near, so each plan of it takes the
+ * paint of the last, and its neighbours are painted off that
+ * ({@link FarPlans.painted}). It has **one number for the ride** ({@link FootprintPlan.place}),
  * known by where it stands and its mapped heights, whichever tile's copy of it
  * is read. ⚠️ **But not a copy that a tile's edge cuts short**
  * (`world-data/tile-copies.ts`), which stands elsewhere: where the tile that
@@ -60,7 +64,6 @@ import type {
   Box,
   BuildingFeature,
   CorridorFrame,
-  LandUseFeature,
   Ring,
   StreetFeature,
 } from '@onyourleft/map-features';
@@ -70,9 +73,11 @@ import {
   FOOTPRINT_MAX_VERTICES,
   footprintPlans,
   groundBesideRoad,
+  paintedPlanOf,
   SETBACK_SEARCH_METRES,
   STOREY_METRES,
   type FootprintPlan,
+  type PaintedPlan,
 } from '../footprint-buildings';
 import { NO_LAND_CLASS } from '../land-class';
 import { mappedBuildingsOf } from '../mapped-buildings';
@@ -116,8 +121,8 @@ const SQUARE_METRES = 128;
 
 /**
  * How far round a step's buildings the others are read, metres, for a tile's
- * copy, the parts that make up one building (`held-parts.ts`), and a house a
- * garage belongs to. And the streets, which a building's setback is read from.
+ * copy, the parts that make up one building (`held-parts.ts`), the house a
+ * garage belongs to, a party wall, and a neighbour to be painted off. And the streets, which a building's setback is read from.
  */
 const BESIDE_METRES = 60;
 const STREETS_METRES = BESIDE_METRES + SETBACK_SEARCH_METRES;
@@ -161,7 +166,6 @@ interface BlockTown {
   readonly triangles: Float32Array;
   readonly keys: (string | undefined)[];
   readonly streets: readonly Boxed<StreetFeature>[];
-  readonly landUse: readonly Boxed<LandUseFeature>[];
 }
 
 interface Boxed<T> {
@@ -247,10 +251,6 @@ function townOf(features: TileBlockFeatures): BlockTown {
         box: boxOf(line),
       })),
     ),
-    landUse: features.landUse.map((feature) => ({
-      feature,
-      box: boxOf(feature.rings[0] ?? new Float32Array(0)),
-    })),
   };
   buildings.forEach((building, at) => {
     const outer = building.rings[0];
@@ -274,6 +274,8 @@ export class FarPlans {
   readonly #frame: CorridorFrame;
   readonly #blocks = new Map<string, BlockTown>();
   readonly #planned = new Map<string, Planned>();
+  /** How each building planned so far, near or far, is painted. */
+  readonly #painted = new Map<string, PaintedPlan>();
   #next = 0;
   #view: BuildingsRequest | undefined;
   /** What is to be planned from where the rider last asked, the nearest counted first. */
@@ -319,7 +321,23 @@ export class FarPlans {
       }
       this.#view = request;
     }
+    // What is out of sight may be painted anew when it is met again.
+    for (const [key, { centroid }] of this.#painted) {
+      const away = Math.hypot(centroid.x - request.x, centroid.z - request.z);
+      if (away <= SKYLINE_FURTHEST_METRES + RIDDEN_METRES) continue;
+      if (this.#planned.get(key)?.place === undefined) this.#painted.delete(key);
+    }
     this.#choose();
+  }
+
+  /** How those of `buildings` that were planned before are painted, by their place in it. */
+  painted(buildings: readonly BuildingFeature[]): ReadonlyMap<number, PaintedPlan> {
+    const painted = new Map<number, PaintedPlan>();
+    buildings.forEach((building, at) => {
+      const paint = this.#painted.get(keyOf(building));
+      if (paint !== undefined) painted.set(at, paint);
+    });
+    return painted;
   }
 
   /**
@@ -488,7 +506,13 @@ export class FarPlans {
       FOOTPRINT_MAX_VERTICES,
       undefined,
       // The same choices as the near plan's; an apron is not seen from here.
-      { seed: frameSeed(this.#frame), placed: true, only, shopAprons: false },
+      {
+        seed: frameSeed(this.#frame),
+        placed: true,
+        only,
+        painted: this.painted(buildings),
+        shopAprons: false,
+      },
     );
     const found: FarBuilding[] = [];
     for (const [plan, planned] of this.#take(plans, buildings, view)) {
@@ -531,7 +555,6 @@ export class FarPlans {
   #corridorNear(box: Box): WorldCorridor {
     const buildings: BuildingFeature[] = [];
     const streets: StreetFeature[] = [];
-    const landUse: LandUseFeature[] = [];
     for (const town of this.#blocks.values()) {
       for (let at = 0; at < town.buildings.length; at += 1) {
         if ((town.radius[at] as number) < 0) continue;
@@ -541,14 +564,11 @@ export class FarPlans {
       for (const { feature, box: own } of town.streets) {
         if (near(own, box, STREETS_METRES)) streets.push(feature);
       }
-      for (const { feature, box: own } of town.landUse) {
-        if (near(own, box, BESIDE_METRES)) landUse.push(feature);
-      }
     }
     return {
+      // Its land use is read by nothing here: a free ride has no land class to plan on.
       ...openWorldStreetCorridor(this.#frame, []),
       streets,
-      landUse,
       buildings: withoutTileCopies(withoutPartOutlines(buildings)),
     };
   }
@@ -568,6 +588,10 @@ export class FarPlans {
     const keys = stacked.plans.map((plan) =>
       keyOf(buildings[plan.place as number] as BuildingFeature),
     );
+    // One not numbered yet is drawn near, and may be numbered later.
+    stacked.plans.forEach((plan, at) => {
+      this.#painted.set(keys[at] as string, paintedPlanOf(plan));
+    });
     const drawn = new Set<number>();
     keys.forEach((key, at) => {
       if (this.#wantedKeys.has(key) || this.#planned.get(key)?.place !== undefined) {
