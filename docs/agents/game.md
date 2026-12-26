@@ -956,8 +956,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         It comes in two sets, trees in leaf and trees bare
                         (#4846): a ride reads the index of the one its season
                         asks for as it starts, and no file of the other.
-                        ⚠️ None is committed yet (ADR 0118: the Central Park
-                        loop first, #4846), so every ride still draws
+                        The Central Park loop's is committed (ADR 0118,
+                        #4846), and a ride on any other route still draws
                         the device's. ⚠️ Run the command again when the
                         planting or a building changes: `tools/light/shipped.ts`
                         says when a set is stale, on every test run for the

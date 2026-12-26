@@ -4516,11 +4516,13 @@ ADR wrong* names D-5.3 to D-5.5 as what to amend with the measurement.
 
 [#4641](https://github.com/openzigs/onyourleft/issues/4641): `light:bake` works out a built-in
 route's sun shade, sky shade and one bounce in Blender, and a ride reads it 512 m of land at a time
-in place of the window of shade the device works out (#4682). ⚠️ **No light is committed**
-([ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md) has
-the order), so these were measured with files made on the desktop that measured them.
+in place of the window of shade the device works out (#4682). The Central Park loop's is committed
+since [#4846](https://github.com/openzigs/onyourleft/issues/4846)
+([ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md)),
+measured under *The committed light* below. The first figures are older, of files made on the
+desktop that measured them.
 
-**On a desktop (2026-12-24, Chromium with Metal, 1280 × 720, the top rung, the
+**On a desktop, before any was committed (2026-12-24, Chromium with Metal, 1280 × 720, the top rung, the
 Central Park loop)**. The machine was busy with other work throughout, so the spread is wide.
 
 - **The command**: Blender 4.4.3 on 4 cores, 140 s and 257 s for the whole 9,771 m in two runs. Both
@@ -4560,10 +4562,34 @@ Central Park loop)**. The machine was busy with other work throughout, so the sp
   What is left with no map data is where no building shaded the ground and the plants are the same. A
   ride begun without its map is never handed stored light by the product in any case (`GameView.tsx`).
 
+**The committed light (#4846, 2026-12-25, a desktop's Chromium with Metal, 1280 × 800, the top
+rung).** The machine was busy with other work, so the times spread widely.
+
+- **The files**: 1,012,634 bytes in leaf and 926,127 bare, 103,634 and 94,780 a kilometre. Two bakes
+  on 8 threads, 187 s and 171 s, were the same byte for byte.
+- **How much of a lap draws it**: one July lap and one 15 January lap, clear, each with 300 m more
+  over the start line, at 9 m/s and 30 frames a second on a made clock. In each, 33,463 of 33,571
+  frames were wholly on stored light (99.68 %); it came on once, 14.7 m in, and never went off. The
+  weeks when the leaves turn or come out have no stored light, by design, and were not ridden.
+- **GPU time a frame**, six frames to a reading, forty readings of each in turn, median (quartiles)
+  in ms. The device's light is what `main` draws there:
+
+| Place, date | Device's light | Stored light |
+|---|---|---|
+| 700 m, July | 1.59 (1.11 to 2.06) | 1.73 (1.31 to 2.18) |
+| 2 443 m, July | 2.00 (1.31 to 2.48) | 1.82 (1.48 to 2.53) |
+| 7 600 m, July | 1.46 (0.90 to 2.31) | 1.02 (0.88 to 1.18) |
+| 700 m, January | 1.69 (1.10 to 2.24) | 1.12 (0.93 to 1.55) |
+| 2 443 m, January | 1.42 (1.14 to 1.86) | 1.44 (1.20 to 1.95) |
+| 7 600 m, January | 1.16 (1.01 to 1.62) | 1.52 (1.20 to 1.81) |
+
+  No difference shows over the spread, which is not a finding that there is none. Draw calls and
+  triangles were the same with either light at all six.
+
 #### For the owner, on the tablet
 
 ⚠️ **The rows below are empty.** #4641's scope says no tablet run, and they need a build with light
-in it, so they wait on the first route's. Each run is 600 s, for #4682's reason above.
+in it: any made from `main` since #4846 has the loop's. The build with none is one made before it. Each run is 600 s, for #4682's reason above.
 
 | Step | What to do |
 |---|---|

@@ -729,8 +729,8 @@ goes and draws the device's own.
 - **A command and not a Vitest file**: a whole route takes longer than a Vitest case may.
 - **What it costs**: 11 s for the Central Park loop on the Mac it was written on, 2026-12-25, where
   `test:uninstrumented` took 57 s against 98 to 157 s in six runs of this job: so 20 to 30 s on a
-  runner, an estimate until the first light is committed, since the archive cannot be read from a
-  branch. With no light it is 2 s there. ⚠️ About 5 s of it is fixed and the rest grows with the
+  runner, an estimate until its first night with the loop's light, since the archive cannot be read
+  from a branch. With no light it was 2 s there. ⚠️ About 5 s of it is fixed and the rest grows with the
   route's length, so all ten routes, 317 km, would be some minutes and want a job of their own.
 
 #### Two nightly browser shards — #1675

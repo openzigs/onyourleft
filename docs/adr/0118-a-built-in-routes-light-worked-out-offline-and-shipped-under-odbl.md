@@ -174,3 +174,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   68,272 of D-5. One set for each of the ten routes at that rate is 32.9 MB, in the 49.7 MB that is left;
   two sets for each would be 63.1 MB, and would not fit. The ruling is for the loop alone, and D-5's
   ceiling is not raised. D-7's question 4 has the ways down, for whoever lights the other nine.
+- **2026-12-25** — **The Central Park loop's light is committed**, both sets, by
+  [#4846](https://github.com/openzigs/onyourleft/issues/4846), at D-1's paths as the entry above has
+  them, each file in `ASSETS.toml` with its digest. `ASSET004` admits `ODbL-1.0` there for a route's
+  indexes, its `.light` files and its `LICENCE.txt`, and for nothing else there. The files are 1,012,634
+  bytes in leaf and 926,127 bare, 103,634 and 94,780 a kilometre, which replace that entry's figures:
+  the light was made again once every plant stood on the ground the light is laid on. Of the 49.7 MB
+  left under the build ceiling it takes 1.9. One set for each of the ten routes would be 32.9 MB, and
+  two for each 62.9, which would still not fit.

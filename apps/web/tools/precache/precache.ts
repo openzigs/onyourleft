@@ -84,7 +84,7 @@ export interface PrecacheFile {
  *   (`src/offline/kept-text.ts`), and this list has no part in it.
  *
  * - ⚠️ **`light/`, since #4641** — the built-in routes' stored light
- *   (`src/game/light-file.ts`), some 70 KB a kilometre once any is shipped
+ *   (`src/game/light-file.ts`), some 100 KB a kilometre for each of two sets
  *   (ADR 0118): a ride reads the few files round it. Offline in a browser a
  *   ride draws the light the device works out, as every other route does.
  *

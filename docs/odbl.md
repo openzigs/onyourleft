@@ -270,14 +270,14 @@ ruling in its *Amendments*, for these files beside the light files it was writte
   world. The credits screen's *Map data* entry says so of these files too, in the owner's wording of
   2026-12-25, and reads their notice in place.
 
-## A built-in route's light, worked out offline (accepted, none shipped yet)
+## A built-in route's light, worked out offline
 
 [ADR 0118](adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md),
 **Accepted** by the owner on 2026-12-24 for
-[#4641](https://github.com/openzigs/onyourleft/issues/4641). **No such file is in the repository or
-in any build yet**: the Central Park loop's come first
-([#4846](https://github.com/openzigs/onyourleft/issues/4846)), and git ignores the two places
-`light:bake` writes them to until then.
+[#4641](https://github.com/openzigs/onyourleft/issues/4641). **The Central Park loop's are shipped**,
+since [#4846](https://github.com/openzigs/onyourleft/issues/4846): in the repository, at
+`apps/web/public/light/central-park/` and `apps/web/src/game/light-data/`, and in every build made
+from it. No other route has any yet.
 
 - **What it is.** For a built-in preset route, the shade and one bounce of light over the land
   beside its road, worked out by Blender from the scene the app draws, which is drawn from the
@@ -291,16 +291,18 @@ in any build yet**: the Central Park loop's come first
   planting's files and the published map it was made from; `tools/light/shipped.test.ts` fails when
   one of those is another now, when a set is of a part of its route, and when the bare one is no more
   open to the sky than the one in leaf. A change of the code that plants or builds is found by the
-  nightly job, which gathers the scene again from the map. The loop's two came to 1,014,982 and 929,238 bytes on 2026-12-25,
-  before the last changes to what stands beside it: they are to be made again.
+  nightly job, which gathers the scene again from the map. The loop's are 1,012,634 bytes in
+  leaf and 926,127 bare, in 53 files: where nothing sheds the two sets share one.
 - **What the ODbL asks.** ADR 0118 treats the files as a Derivative Database that is Publicly
   Conveyed: offered under ODbL 1.0, with the licence named in each index and in a `LICENCE.txt`
   beside the files, the credit a ride on a preset already shows, and the files themselves as the
   §4.6 a offer. The notice is one text for every route's files, `apps/web/public/licences/light-ODbL.txt`,
   which `light:bake` copies beside them; the credits screen reads it in place, and names the files in
   the sentence it gives the planting's. The notice offers the files by their folder in this
-  repository, which exists once the first are committed: `apps/mobile/tools/light-notice.sh` refuses
-  a release tag, and an App Store build, that has the notice and no light file.
+  repository. `ASSETS.toml` names each file with its digest, and `ASSET004` admits `ODbL-1.0` for the
+  indexes, the `.light` files and the `LICENCE.txt` beside them, and nothing else there.
+  `apps/mobile/tools/light-notice.sh` refuses a release tag, and an App Store build, that has the
+  notice and no light file, and warns of a TestFlight build that does.
 - **What it does not change.** The on-device store: the command reads the archive, never a rider's
   corridor. Tests draw with light made up in the test.
 

@@ -12,8 +12,12 @@
 # anything is built. The other way round, files with no notice beside them, is
 # apps/web/tools/light/shipped.test.ts's, on every test run.
 #
-# Usage, from the repository's root: bash apps/mobile/tools/light-notice.sh
+# Usage, from the repository's root: bash apps/mobile/tools/light-notice.sh [--warn]
+# With --warn it says so and passes: a TestFlight build off a tag is a trial, but
+# one that can be submitted to the App Store from App Store Connect afterwards.
 set -euo pipefail
+
+warn="${1:-}"
 
 notice=apps/web/public/licences/light-ODbL.txt
 files=apps/web/public/light
@@ -23,6 +27,10 @@ if [ ! -f "${notice}" ]; then
   exit 0
 fi
 if [ -z "$(find "${files}" -name '*.light' -type f 2>/dev/null | head -n 1)" ]; then
+  if [ "${warn}" = "--warn" ]; then
+    echo "::warning::${notice} offers the stored light's files in ${files}, and there is none there: do not submit this build to the App Store (#4846)."
+    exit 0
+  fi
   echo "::error::${notice} offers the stored light's files in ${files}, and there is none there."
   echo "::error::Commit a route's light first (#4846): the notice and the files go out in one release."
   exit 1

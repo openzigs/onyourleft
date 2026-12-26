@@ -34940,7 +34940,7 @@ let lightBytes: (route: string, entry: StoredBlockEntry) => Promise<Uint8Array<A
  * reader again.
  *
  * @test-facing the browser gate's page and `stored-light-drawing.test.ts`,
- * which hand over blocks they made: no built-in route ships any (ADR 0118)
+ * which hand over blocks they made, and never a built-in route's own (ADR 0118)
  */
 export function readsStoredWith(read?: typeof lightBytes): void {
   lightBytes =

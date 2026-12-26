@@ -3734,6 +3734,407 @@ licence = "ODbL-1.0"
 read = "2026-12-25"
 sha256 = "585a305a01807b9174f640bda166e68492d41b6168e9f1bfc951622053192547"
 
+# The stored light of the built-in routes (#4846, ADR 0118), a DATABASE too: worked
+# out by `light:bake` from the scene the app draws, which is drawn from OpenStreetMap
+# data, and offered under `ODbL-1.0`. `ASSET004` admits it for a route's indexes, the
+# `.json` files directly in `apps/web/src/game/light-data/`, and for the `.light`
+# files and the `LICENCE.txt` directly in the route's own directory under
+# `apps/web/public/light/`. A route's index records what its files were made from,
+# with what, and their digests. `apps/web/tools/light/shipped.test.ts` holds these
+# rows to the files: light a route again, and it says which rows are to change.
+
+[[asset]]
+path = "apps/web/src/game/light-data/central-park.bare.json"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); the index, trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "c04007c8cc8004b9b7dc97f78b5f00397744a26b6570d6d09d26cbd0e7e3f019"
+
+[[asset]]
+path = "apps/web/src/game/light-data/central-park.leaf.json"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); the index, trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "e929e926036377f58628145e29b09470fe5c13eb2ea5626413cdd25f739ee9f7"
+
+[[asset]]
+path = "apps/web/public/light/central-park/LICENCE.txt"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); the notice"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "4d5c10cfdf03743a71843248569cce06093785f48a574620c630b279cfd410f6"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_-1.252603d7d341.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "252603d7d341e74e551de467043633558ca7d7dcde06ca25f6d564e2244701db"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_-1.50611aaab755.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "50611aaab755c33ba0f9acb00a6303d9a51e3d866290ec74ccdc7f36f206b7d6"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_0.29ef0a6d69e7.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "29ef0a6d69e78c8f623e2355c7a30b0f2a93391ec2cbba1f47610b72e85b7fb3"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_0.d9670e2fdd67.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "d9670e2fdd6732ecb4ef4a7ca7db46ab3a740ec458c0cbe6adacf68f0459b2ca"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_1.2e62fc158967.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "2e62fc158967bd142e64215c8176ea8e326f5e6a90515b9d3c7ab34dc9f0cb20"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_1.bae5b9ecdd58.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "bae5b9ecdd587cff7d226453d142ea4d1362bfab36e4a5b10ad510f621df17d0"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_2.c5eb9d94f679.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "c5eb9d94f6793de7fda5d6aa1c3d6f9e42e1c1e303a4b939ab5f780df0da39bb"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_2.d8416afd8400.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "d8416afd8400844a4a913f4e407d458ae59fa18e18a7ed6524a4baa9c9a8be20"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_3.0967b02cc114.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "0967b02cc114e4f14c6ac0fa086f3276e3bd08d8c35fa626691894cc96801905"
+
+[[asset]]
+path = "apps/web/public/light/central-park/-1_3.88124df3fb00.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "88124df3fb00caf846f7469a0a5f482578b7b571fbaae062d6ea937e24af1c40"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_-1.63219d304557.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "63219d304557f52cb82f4d2e31af1fd14c05f2d7ffa8e1572922c3d456208903"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_-1.a43c2559356f.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "a43c2559356f5468f0b73d5d7d6a80fa96d12991be0741c3f8dd4b2834fb5627"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_-2.3959259cee90.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "3959259cee907694e4bd99e39507ff626b31881e934c9ab816f27390ed0e414d"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_-2.b82ae18c3136.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "b82ae18c3136fbdf957ba1d237118ff231e950d5072e698cfe5ea5cf5e6620c1"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_0.206cf12d127f.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "206cf12d127f8868322bdd4913b494c939da34230eb3ee73663b585938a706d4"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_0.8847218683d9.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "8847218683d9c84edaf2caf9c29b38fb7704f6e1e3ac1f290c57a98ea667e555"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_1.5c0f0a3330c1.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "5c0f0a3330c15d9839b78362e7035a43dc7723f515d28f8aaaf72f92ae078b2d"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_1.9c8624a299e6.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "9c8624a299e635e4a6ae19084bc72a91bcd20bc2f56aeff19a58e410c50637ec"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_2.3bd1b030f2b0.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "3bd1b030f2b031145a4c94a7110bf6af19ffc04046fdd249456d3b13e1ee2e4f"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_2.5790d0c9efb4.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "5790d0c9efb4cfbe4e4c650a7e474fdd9c13cdc6bbe8040689886adb6600c06a"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_3.2d2d07497348.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "2d2d07497348efd13ef490b74582317330788de9aa8fac8557ebaa8b6e25845f"
+
+[[asset]]
+path = "apps/web/public/light/central-park/0_3.928e6e51a795.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "928e6e51a795aacdcb2a53f699740e2ef37ea80a86b9ad54160d83a951beb327"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_-1.9453976acff7.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "9453976acff75fc2e93499be97cf37bdb93010e810fe57064ef55e822d77eef0"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_-1.adb5c3472f02.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "adb5c3472f026e1b31b06ce235ff96cda4d1f2ce44f8191bae95dd2800a49238"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_-2.02a8045929fc.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "02a8045929fc4e5e7d0cab889f37f49f3be86c1fb5e276d82d7c429facb37c74"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_-2.abbdd0e3837b.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "abbdd0e3837b394d33fd0a66ee573d16e1d31db395828c7824ee7088a5030417"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_-3.1823846076c8.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "1823846076c8669c7e2ba50636e99b507edf98ae933a798d5266612f2638be1d"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_-3.3e7546c620ac.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "3e7546c620ac9381dd5cbcc2cf5a415486faec04551e529867ddea47ab055cd8"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_-4.8dc28af40cd6.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "8dc28af40cd68b9ad413d284acec0849b8faa87402b3b7eb6f3f46aa04515544"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_-4.d686da18a779.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "d686da18a779b052ef8bc1aa03c7330bef47e771c234698616e9d75cdab02615"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_0.0a1f5f581754.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "0a1f5f58175403dacb7b57418097008ed5dd18e43057146b22f50c0226abbc9a"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_0.4efdb074fbe8.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "4efdb074fbe80b9e93099a37e15f6ddca1330df86dade0eb12f11c52dc8b944b"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_1.6159f6e976d9.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "6159f6e976d9d94d79650919e944fc397c288809a97e64df6bc2049067dbf5f3"
+
+[[asset]]
+path = "apps/web/public/light/central-park/1_1.e4a1213c85f1.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "e4a1213c85f1cc6352628b33dbc0a5e9335b09e7b6e0b447c0533b09a6b95423"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-1.59681c11018f.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "59681c11018f03245e9e2c88f181f1867d528fbb2d359804f96b971cba10588e"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-1.900a0568ca8f.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "900a0568ca8fe82c6ad86decf1ef6d9bff02b4251795c45dd41a9b64428dc742"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-2.3a7974cd583b.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "3a7974cd583b3fad2cc46e111a2c020f846a6c279d82e3ccfcc8c705b479a8f0"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-2.e6fe15b6bbc3.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "e6fe15b6bbc3124add616b0b3353ca9b876c19baf148b7ad041e12f1c28e46b2"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-3.53d5571a93ac.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "53d5571a93ac320254d03106484952ac16b058a1f1668b9142fb357130842aa9"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-3.c1005dc31176.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "c1005dc31176fb0a2cfa77f4fa5c4e1d235b60c16199dbc1e8eaccabc8153d1d"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-4.5af70042857c.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "5af70042857cd8e641ac0968c94d1f56dfc1c95b7066ec3389dfae794f7a9a06"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-4.eb38ac9132bb.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "eb38ac9132bb2cc3305751f4013ef1a69c670e6f1ddbe88e967fd7b34b8d7bb7"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-5.2f1b430e849a.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "2f1b430e849ad269fd67727ec669fa68a75691da050340cf0fe5df2eed950304"
+
+[[asset]]
+path = "apps/web/public/light/central-park/2_-5.6d14301de785.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "6d14301de785907ae4124f3f38ff7897d3dbb3e6785d402d34cb12dba3b1cf98"
+
+[[asset]]
+path = "apps/web/public/light/central-park/3_-2.02a115cdf87d.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "02a115cdf87db03ee94227a2c4ff82765875e8d3ccac7a252ab4ad08a36646cd"
+
+[[asset]]
+path = "apps/web/public/light/central-park/3_-2.b73e8a27c249.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "b73e8a27c249ac82788005c1c48cb8befce917df6ad339553c9360205f6b564c"
+
+[[asset]]
+path = "apps/web/public/light/central-park/3_-3.378fde6266c4.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "378fde6266c4d454a54f781759282092ed17ca9ea3615e6cb955ec45c9da6bfc"
+
+[[asset]]
+path = "apps/web/public/light/central-park/3_-3.4c6e809767e9.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "4c6e809767e9717d35fabc9fbbb1ad9800132015faa844c06334613edcaafe46"
+
+[[asset]]
+path = "apps/web/public/light/central-park/3_-4.c1793a9a1045.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "c1793a9a1045888843ea96018063242eac34a7cc8f17de297eb80c232963bd6c"
+
+[[asset]]
+path = "apps/web/public/light/central-park/3_-4.ca3f651efd88.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "ca3f651efd88a94e5c8369d04698babe234f2e4fe1aa7a88b81a061c3d96c61c"
+
+[[asset]]
+path = "apps/web/public/light/central-park/3_-5.46bd237fc8b7.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "46bd237fc8b7c5fc735c5197269982adc2e84b6465a5aec1542af2a6c962754a"
+
+[[asset]]
+path = "apps/web/public/light/central-park/3_-5.71f50d7e2e31.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "71f50d7e2e317978cf5bdfb0205bdcd060313fc123aedf2a432e54f2bbe4bcc5"
+
+[[asset]]
+path = "apps/web/public/light/central-park/4_-4.a6ff6c5a445c.light"
+source = "This repository, #4846: light:bake (apps/web/tools/light/), from a scene drawn from OpenStreetMap data (© OpenStreetMap contributors, ODbL 1.0); trees bare and trees in leaf"
+licence = "ODbL-1.0"
+read = "2026-12-25"
+sha256 = "a6ff6c5a445c364ace25209ea1a20e469af71517856b17f0e3f14524f037d189"
+
 # ⚠️ **The built-in Delivery levels (#2361, ADR 0065) are DATABASES too**, the
 # second ODbL one. Each level's line and its corridor's building footprints are
 # drawn from this project's own basemap archive, so each file is offered under

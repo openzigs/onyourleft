@@ -186,8 +186,8 @@ const placements = (
 };
 
 /** What Blender answers to `--version`, refused if it is not the pinned one. */
-export function blenderVersion(): string {
-  const run = spawnSync(BLENDER, ['--version'], { encoding: 'utf8' });
+export function blenderVersion(blender = BLENDER): string {
+  const run = spawnSync(blender, ['--version'], { encoding: 'utf8' });
   const version = run.stdout?.split('\n')[0]?.trim();
   if (run.status !== 0 || version !== PINNED_BLENDER) {
     throw new Error(`light: this needs ${PINNED_BLENDER}, and found ${version ?? 'none'}`);

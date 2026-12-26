@@ -25,11 +25,11 @@
  * is not the more open to the sky (`shipped.ts` §`pairWrong`): it would be the
  * leaf set under another name, which no ride can tell.
  *
- * ⚠️ **Git ignores both places.** They are worked out from OpenStreetMap's
- * data. ADR 0118 lets a route's be committed under the ODbL, once its planting
- * is settled; the first to be committed takes the two lines out of
- * `.gitignore`. `check:repo` refuses them while they are there (`ASSET001`),
- * and a build made then ships them: move them away before either.
+ * ⚠️ **Whatever stands in either place is shipped by a build made then**, and
+ * is worked out from OpenStreetMap's data: ADR 0118 lets a route's be committed
+ * under the ODbL, once its planting is settled. Each file has a row in
+ * `ASSETS.toml`, so a route lit again wants its rows made again: `check:repo`
+ * and `shipped.test.ts` say which.
  *
  * **Run it again whenever what is planted or built changes**, the published
  * map's buildings among it. A ride notices most of that and draws the device's
@@ -49,9 +49,10 @@
  * what stands beside the route now is not what the files on disk were made
  * for. With no route it asks that of every route that has light here, and is
  * content with none. Where the `OYL_BASEMAP_R2_*` variables are set the
- * archive is read through them (`tools/demo/r2-archive.ts`). `--threads` is how many cores Blender may have (4). The Blender version
- * is the asset pipeline's pinned one, and any other is refused; `BLENDER`
- * names another place it is installed.
+ * archive is read through them (`tools/demo/r2-archive.ts`). `--threads` is how
+ * many cores Blender may have (4). The Blender version is the asset pipeline's
+ * pinned one, and any other is refused; `BLENDER` names another place it is
+ * installed.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -250,6 +251,8 @@ export interface LightPlaces {
   readonly web: string;
   /** A route's scene as it stands now, of its first `metres` or the whole. */
   readonly gather: (route: string, metres: number | undefined) => Promise<LightScene>;
+  /** The program that works the light out: {@link BLENDER}, or a test's stand-in. */
+  readonly blender?: string;
 }
 
 /** Reads `route`'s surroundings from the published map, and rides it. */
@@ -275,7 +278,14 @@ export async function main(
   const lit = litRoutes(places.web);
   if (lit.length === 0) console.log('light: no route has stored light here');
   let worst = 0;
-  for (const each of lit) worst = Math.max(worst, await lightRoute(each, asked, places));
+  for (const each of lit) {
+    // A route that cannot be asked is no reason to leave the next one unasked.
+    const answer = await lightRoute(each, asked, places).catch((error: unknown) => {
+      console.error(`light: ${each} could not be asked:`, error);
+      return 1;
+    });
+    worst = Math.max(worst, answer);
+  }
   return worst;
 }
 
@@ -283,9 +293,9 @@ export async function main(
 async function lightRoute(
   route: string,
   asked: NonNullable<ReturnType<typeof lightAsked>>,
-  { web, gather }: LightPlaces,
+  { web, gather, blender }: LightPlaces,
 ): Promise<number> {
-  const tool = asked.stands ? '' : blenderVersion();
+  const tool = asked.stands ? '' : blenderVersion(blender);
   const started = performance.now();
   const took = (): string => `${((performance.now() - started) / 1000).toFixed(0)} s`;
   const scene = await gather(route, asked.metres);
@@ -300,6 +310,7 @@ async function lightRoute(
     from: madeFromNow(route, web),
     tool,
     threads: asked.threads,
+    ...(blender === undefined ? {} : { blender }),
   });
   for (const { trees, files, bytes } of sets) {
     console.log(

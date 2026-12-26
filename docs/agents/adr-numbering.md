@@ -15,8 +15,8 @@ It has the same authority as the root file. Where the text below says "this file
   ⚠️ **0118 is [ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md)**,
   taken by [#4641](https://github.com/openzigs/onyourleft/issues/4641) on 2026-12-24 for whether a
   built-in route's light, worked out offline from map data, may be shipped, and what the ODbL then
-  asks. **Proposed**: it waits on the owner's four answers in its D-7, and no light file is
-  committed until then. The next free number is **0119**.
+  asks. **Accepted** by the owner the same day, and the Central Park loop's light is committed since
+  [#4846](https://github.com/openzigs/onyourleft/issues/4846). The next free number is **0119**.
   ⚠️ **0117 is [ADR 0117](../adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)**,
   taken by [#4639](https://github.com/openzigs/onyourleft/issues/4639) on 2026-12-22 for the
   realistic world's clear-day light, a colour grade inside AgX, the road drawn in its photograph's

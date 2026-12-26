@@ -123,11 +123,16 @@ jobs:
           echo "Version ${marketing}."
 
       # The stored light's notice offers files by the folder they are in, so a
-      # release has both or neither (#4846). Not for a TestFlight build off a tag.
+      # release has both or neither (#4846). A TestFlight build off a tag is only
+      # warned of: it is a trial, but one that can be submitted afterwards.
       # Executed by apps/mobile/src/light-notice.test.ts.
       - name: Check the stored light's notice goes out with its files
         if: ${{ startsWith(github.ref, 'refs/tags/') || inputs.channel == 'app-store' }}
         run: bash apps/mobile/tools/light-notice.sh
+
+      - name: Warn where a TestFlight build has the notice without its files
+        if: ${{ !startsWith(github.ref, 'refs/tags/') && inputs.channel == 'testflight' }}
+        run: bash apps/mobile/tools/light-notice.sh --warn
 
       # ⚠️ The build number, CFBundleVersion (#1779). App Store Connect refuses
       # a second build with the number of one it already has for the version,
