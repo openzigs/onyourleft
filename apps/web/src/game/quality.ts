@@ -1512,8 +1512,9 @@ export function deviceRung(
  * and then the stylised top. **No rung lowers the frame cap**, so a hot
  * device still gives up realism before it gives up frame rate (D-3).
  * {@link nextWorldQuality} says what moves a ride down them and back up;
- * only a step past the last leaves realism, for good. `quality-rungs.test.ts` holds that each rung differs from the one
- * above in exactly the fields named here, and walks them.
+ * only a step past the last leaves realism, for good. `quality-rungs.test.ts`
+ * holds that each rung differs from the one above in exactly the fields named
+ * here, and walks them.
  *
  * ⚠️ **Capture and presence go on rung 1**, with the first thing the world
  * gives up and never after it: #382's and #390's ordering, the work that is
