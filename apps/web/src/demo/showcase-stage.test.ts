@@ -195,9 +195,10 @@ describe('the showcase on the stage — #1653', { timeout: RIDE_TIMEOUT_MS }, ()
     // Slow frames walk the ladder off the realistic world after its cue; the
     // timeline loops and its cue comes round again on a device the ladder
     // judged unable to draw it.
-    // #3282: a pass long enough for the ladder to walk all five realistic
-    // rungs after the cue — the settling window and five runs of thirty
-    // 50 ms frames, about 9 s — and leave inside the first pass.
+    // #3282: a pass long enough for the ladder to walk all six realistic
+    // rungs (#4933) after the cue — six runs of thirty 50 ms frames, 9 s; the
+    // stage has no settling window — and leave inside the first pass, with
+    // about two seconds of it to spare.
     const timeline: ShowcaseTimeline = {
       seconds: 12,
       cues: [

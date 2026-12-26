@@ -10,8 +10,9 @@
  *    realistic. A tuning that slips a second change into a rung, or moves a
  *    belt's stop, is a red case here.
  * 2. **The walk.** A run of slow frames walks every realistic rung in order,
- *    and only then the stylised world; a run that recovers at rung 3 climbs
- *    back to rung 0, through every rung between.
+ *    and only then the stylised world; a ride that recovers at rung 3 climbs
+ *    back to rung 0, through every rung between. Which rule moves a ride, and
+ *    when it climbs, is `late-frames.test.ts`.
  * 3. **The belt census.** Every class `three-renderer.ts` draws with is named
  *    here, either with the rung fields it reads or as one no rung sheds, and
  *    every field named is read by the view off the rung it was handed. A belt
@@ -46,6 +47,7 @@ import {
   type QualitySettings,
   type WorldQualityState,
 } from './quality';
+import { FIRST_CLIMB_WAIT_MS, LATE_BLOCK_FRAMES, LATE_WINDOW_FRAMES } from './late-frames';
 import { MAPPED_BUILDING_REACH_METRES } from './realistic-budget';
 import type { PeopleInView, Person } from './people';
 import { PeopleBelt } from './three-renderer';
@@ -78,23 +80,22 @@ function changed(above: QualitySettings, below: QualitySettings): string[] {
 }
 
 /**
- * What each step down gives up, the walk's order: rungs 1 to 4 of the
- * realistic ladder, and then the stylised top. #3282's proposal, rung by rung.
+ * What each step down gives up, the walk's order: rungs 1 to 5 of the
+ * realistic ladder, and then the stylised top. #4933's rung, then #3282's
+ * proposal, rung by rung.
  */
 const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }[] = [
   {
+    to: 'realistic, softer',
+    // #4933: sharpness before any scenery: no tree, no building and no light.
+    // #382 and #390: the work that is not the world goes with the first of it.
+    sheds: ['renderScale', 'capture', 'presence'],
+  },
+  {
     to: 'realistic, no cyclists or litter',
-    // #382 and #390: the work that is not the world goes with the first of it;
-    // #4682: and the shade worked out on the device, before any of the world it shades.
-    // #4642: and the ground cover beside the road, which #631 asked for on the top rung only.
-    sheds: [
-      'scenery.sceneryCyclists',
-      'scenery.litter',
-      'scenery.groundCover',
-      'capture',
-      'presence',
-      'deviceShade',
-    ],
+    // #4682: with the shade worked out on the device, before any of the world it shades.
+    // #4642: and the ground cover beside the road, which #631 asked for at full detail only.
+    sheds: ['scenery.sceneryCyclists', 'scenery.litter', 'scenery.groundCover', 'deviceShade'],
   },
   {
     to: 'realistic, no park dressing or decorations',
@@ -116,9 +117,9 @@ const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }
   {
     to: 'realistic, reduced resolution and scenery',
     // The stylised ladder's first step down inside the realistic world, the
-    // near people with it, and #619's mip — the second rung before #3282.
+    // near people with it, and #619's mip — the second rung before #3282. Its
+    // resolution went on rung 1 (#4933).
     sheds: [
-      'renderScale',
       'scatterItems',
       'sceneryVariants',
       'terrainBands',
@@ -160,14 +161,14 @@ const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }
   },
 ];
 
-/** The whole walk from the realistic top: its five rungs, then the stylised top. */
+/** The whole walk from the realistic top: its six rungs, then the stylised top. */
 const WALK: readonly QualitySettings[] = [
   ...REALISTIC_LADDER,
   QUALITY_LADDER[0] as QualitySettings,
 ];
 
 describe('each realistic rung sheds exactly what it names — #3282', () => {
-  it('has five realistic rungs, and every rung before the last of the walk is realistic', () => {
+  it('has six realistic rungs, and every rung before the last of the walk is realistic', () => {
     expect(REALISTIC_LADDER).toHaveLength(STEPS.length);
     WALK.slice(0, -1).forEach((rung) => expect(rung.world, rung.label).toBe('realistic'));
     expect(WALK.at(-1)?.world).toBe('stylised');
@@ -278,7 +279,12 @@ describe('the walk down the realistic ladder, and back up — #3282', () => {
     const down = ride(INITIAL_REALISTIC_QUALITY, HOT, SUSTAINED_SAMPLES * 3);
     expect(down.state).toMatchObject({ realistic: true, quality: { level: 3 } });
     expect(worldRung(down.state)).toBe(REALISTIC_LADDER[3]);
-    const up = ride(down.state, COOL, SUSTAINED_SAMPLES * 4);
+    // Two blocks short of a rung's climb it has not moved. @see late-frames.ts
+    const climb = FIRST_CLIMB_WAIT_MS / COOL.frameMs + LATE_WINDOW_FRAMES;
+    expect(ride(down.state, COOL, climb - LATE_BLOCK_FRAMES * 2).visited).toEqual([
+      REALISTIC_LADDER[3],
+    ]);
+    const up = ride(down.state, COOL, climb * 3);
     expect(up.visited).toEqual([
       REALISTIC_LADDER[3],
       REALISTIC_LADDER[2],

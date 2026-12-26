@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { FIRST_CLIMB_WAIT_MS, LATE_WINDOW_FRAMES } from './late-frames';
 import {
   ARRIVING_REALISTIC_QUALITY,
   FRAME_MS_REDUCE_ABOVE,
@@ -103,6 +104,7 @@ describe('a realistic ride’s record — #2289', () => {
     const left = steps.at(-1);
     expect(down).toEqual({
       rung: 0,
+      rule: 'slow-run',
       left: false,
       rideSeconds: SUSTAINED_SAMPLES * 0.05,
       frames: SUSTAINED_SAMPLES,
@@ -113,6 +115,7 @@ describe('a realistic ride’s record — #2289', () => {
     // The ladder's pressure starts again on a step, so the window is the last run.
     expect(left).toMatchObject({
       rung: REALISTIC_LADDER.length - 1,
+      rule: 'slow-run',
       left: true,
       frames: SUSTAINED_SAMPLES,
       medianMs: SLOW.frameMs,
@@ -148,7 +151,8 @@ describe('a realistic ride’s record — #2289', () => {
     const settled = { ...ARRIVING_REALISTIC_QUALITY, settling: 0 };
     const { state, reports } = ride(new RealisticWatch(), settled, [
       ...times(SUSTAINED_SAMPLES, SLOW),
-      ...times(SUSTAINED_SAMPLES, COMFORTABLE),
+      // #4933: a minute and a window of smooth frames, which is what a climb waits for.
+      ...times(LATE_WINDOW_FRAMES + FIRST_CLIMB_WAIT_MS / COMFORTABLE.frameMs, COMFORTABLE),
       ...times(SUSTAINED_SAMPLES, SLOW),
     ]);
     expect(state).toMatchObject({ realistic: true, quality: { level: 1 } });
@@ -157,5 +161,28 @@ describe('a realistic ride’s record — #2289', () => {
     expect(first?.rung).toBe(0);
     // Only slow samples: none of the comfortable ones before the climb.
     expect(second).toMatchObject({ rung: 0, frames: SUSTAINED_SAMPLES, medianMs: SLOW.frameMs });
+  });
+
+  it('records a step for stuttering as that rule’s, with the window it read — #4933', () => {
+    const settled = { ...ARRIVING_REALISTIC_QUALITY, settling: 0 };
+    // One frame in ten late, never two together: the slow run never starts.
+    const stutter = Array.from({ length: LATE_WINDOW_FRAMES }, (_, at) =>
+      at % 10 === 4 ? { frameMs: at === 4 ? 84 : 50 } : { frameMs: 20 },
+    );
+    const { state, reports } = ride(new RealisticWatch(), settled, stutter);
+    expect(state.quality.level).toBe(1);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.steps).toEqual([
+      {
+        rung: 0,
+        rule: 'late-share',
+        left: false,
+        rideSeconds: LATE_WINDOW_FRAMES * 0.05,
+        frames: LATE_WINDOW_FRAMES,
+        overFrameMs: LATE_WINDOW_FRAMES / 10,
+        medianMs: 20,
+        worstMs: 84,
+      },
+    ]);
   });
 });

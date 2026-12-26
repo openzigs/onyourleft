@@ -4,14 +4,15 @@
  * What each rung of the realistic ladder submits, on a page already loaded —
  * #3282.
  *
- * The ladder has five realistic rungs, each shedding one named thing
+ * The ladder has six realistic rungs (#4933), each shedding one named thing
  * (`quality.ts` §`REALISTIC_LADDER`). `quality-rungs.test.ts` holds which
  * fields each rung changes and that the view reads them; this holds what that
  * does to a frame the real view draws: the page's held frame is drawn at each
  * rung in turn (`realistic-harness.ts` §`__oylRealisticRungs`), and its draw
  * calls and triangles, counted at the WebGL entry points, may never rise from
  * one rung to the next and must fall where the frame holds what the rung
- * sheds.
+ * sheds. Rung 1 sheds sharpness alone, so its frame is the top rung's, call
+ * for call and triangle for triangle.
  *
  * ⚠️ **No load of its own, and so no case of its own.** A case of its own
  * would be a load of the page, and a load needs more than the 60 s a case is
@@ -35,7 +36,7 @@ import type { RungCost } from './realistic-harness';
 /**
  * How many times each rung's frame is drawn before it is counted: three times
  * `REALISTIC_TREE_LEVELS.handOverFrames`, so a tree moved down a level by
- * rung 3 has finished its hand-over, and the mapped buildings' refill a reach
+ * rung 4 has finished its hand-over, and the mapped buildings' refill a reach
  * change asks for has run.
  */
 const FRAMES_A_RUNG = 30;
@@ -44,9 +45,9 @@ const FRAMES_A_RUNG = 30;
  * How many rungs the realistic ladder has — `quality.ts` §`REALISTIC_LADDER`,
  * written down rather than imported: `quality.ts` reaches the scenery models'
  * PNG, which a spec's loader cannot read. `quality-rungs.test.ts` holds the
- * ladder to the same five.
+ * ladder to the same six.
  */
-const REALISTIC_RUNGS = 5;
+const REALISTIC_RUNGS = 6;
 
 /**
  * The loaded page's held frame drawn at every realistic rung, and held to
@@ -92,6 +93,9 @@ export async function holdsEveryRung(
       );
     }
   }
+  // #4933: the first step down takes no scenery at all.
+  expect(costs[1]?.calls, `${scene}: the softer rung's calls`).toBe(costs[0]?.calls);
+  expect(costs[1]?.triangles, `${scene}: the softer rung's triangles`).toBe(costs[0]?.triangles);
   surfacesFollowTheRungs(scene, costs);
   // The walk put the page's own rung back, and the meshes wear its surfaces again.
   const back = await page.evaluate(() => window.__oylRealisticSurfaces?.() ?? []);
@@ -108,8 +112,8 @@ export async function holdsEveryRung(
  * the detail up (`quality.ts` §`REALISTIC_LADDER`, whose last rung alone has
  * `surfaceDetail: false`; `quality-rungs.test.ts` holds that).
  *
- * ⚠️ The shade itself is BAKED on the top rung alone (`QualitySettings.deviceShade`):
- * rungs 1 to 3 keep its code, so that crossing that rung compiles nothing,
+ * ⚠️ The shade itself is BAKED on the top two rungs alone (`QualitySettings.deviceShade`):
+ * rungs 2 to 4 keep its code, so that crossing that rung compiles nothing,
  * and show no window.
  */
 function surfacesFollowTheRungs(scene: string, costs: readonly RungCost[]): void {
@@ -132,8 +136,8 @@ function surfacesFollowTheRungs(scene: string, costs: readonly RungCost[]): void
     expect(ground[0]?.includes('|oyl-shade'), `${scene} rung ${String(at)}'s ground shade`).toBe(
       detailed,
     );
-    // And a window of it is baked and shown on the top rung, and on no other:
-    // the shade is the first thing the ladder gives up.
-    expect(cost.shadeShown, `${scene} rung ${String(at)}'s window of shade`).toBe(at === 0);
+    // And a window of it is baked and shown on the top rung and on the one
+    // that only softens (#4933), and on no other.
+    expect(cost.shadeShown, `${scene} rung ${String(at)}'s window of shade`).toBe(at <= 1);
   }
 }

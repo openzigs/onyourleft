@@ -41,14 +41,23 @@
  */
 
 import { TERRAIN_BANDS } from './landform';
+import {
+  NO_LATE_FRAMES,
+  afterClimb,
+  afterStepDown,
+  countFrame,
+  hasRoom,
+  stutters,
+  type LateFrames,
+} from './late-frames';
 import { PEOPLE_NEAR_MAX } from './people';
 import { MAPPED_BUILDING_REACH_METRES, REALISTIC_STRUCTURE_ITEMS } from './realistic-budget';
 import { SCATTER_MAX_ITEMS } from './scatter';
 import { STRUCTURE_MAX_ITEMS } from './settlements';
 import { MAXIMUM_SCENERY_VARIANTS } from './scenery-models';
 
-/** How hard the renderer is working. Lower is cooler. */
-export type QualityLevel = 0 | 1 | 2 | 3 | 4;
+/** How hard the renderer is working. Lower is cooler. 5 is a rung of {@link REALISTIC_LADDER} alone. */
+export type QualityLevel = 0 | 1 | 2 | 3 | 4 | 5;
 
 /** The edge smoothings a rung may ask for — #4638. @see QualitySettings.edgeSmoothing */
 export const EDGE_SMOOTHINGS = ['none', 'fxaa', 'msaa'] as const;
@@ -324,12 +333,12 @@ export interface QualitySettings {
    * `people.ts` §`PEOPLE_NEAR_MAX` (16) within 60 m of the rider, and
    * impostors beyond. **0 draws nobody**, near or far.
    *
-   * **16 on {@link REALISTIC_LADDER}'s rungs 0 to 3 and 0 everywhere else.**
+   * **16 on every rung of {@link REALISTIC_LADDER} but its floor, and 0 everywhere else.**
    * The body is MakeHuman's, which only the realistic world loads; and the
    * step down to the reduced resolution inside the realistic world gives the
    * near people up whole, with the resolution and the scenery, rather than
    * thinning them, because a street with three people on it reads as emptier
-   * than one with none. ⚠️ **Since #3282 the far band goes first**, on rung 2
+   * than one with none. ⚠️ **Since #3282 the far band goes first**, on rung 3
    * (`scenery.farPeople`): an impostor a hundred metres off is a cheaper loss
    * than the person walking past.
    *
@@ -370,8 +379,7 @@ export interface QualitySettings {
   /**
    * How many mip levels coarser the realistic world's photographs are sampled
    * on this rung — [#619](https://github.com/openzigs/onyourleft/issues/619)
-   * lever 2: **0** everywhere but {@link REALISTIC_LADDER}'s floor (rung 4 since
-   * #3282, its second rung before), which takes **1**, so a hot tablet sheds texture bandwidth before it sheds the
+   * lever 2: **0** everywhere but {@link REALISTIC_LADDER}'s floor, which takes **1**, so a hot tablet sheds texture bandwidth before it sheds the
    * world.
    *
    * It is a level-of-detail BIAS, added to the mip level the GPU would pick,
@@ -405,10 +413,12 @@ export interface QualitySettings {
    * this rung — [#4682](https://github.com/openzigs/onyourleft/issues/4682),
    * [ADR 0117](../../../../docs/adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)
    * D-5.5, *"the quality ladder can switch the shade off"*: **`true` on
-   * {@link REALISTIC_LADDER}'s top rung and `false` on every other rung of
-   * both ladders.** So it is among the first things a ride gives up when
-   * frames run late (the maintainer's scope note on #4682, 2026-12-23), with
-   * the scenery cyclists and the litter, before any tree or building.
+   * {@link REALISTIC_LADDER}'s top two rungs and `false` on every other rung
+   * of both ladders.** So it is among the first things of the world a ride
+   * gives up when frames run late (the maintainer's scope note on #4682,
+   * 2026-12-23), with the scenery cyclists and the litter, before any tree or
+   * building. ⚠️ It was the top rung's alone until #4933, whose first step
+   * takes sharpness and no light.
    *
    * A rung without it bakes nothing and holds none of the window's targets
    * (`shade-window.ts` §`shadeWindowBytes`): no script for a bake, no pass
@@ -502,9 +512,9 @@ export interface QualitySettings {
    *
    * ## ⚠️ The realistic ladder, and the one place this is not monotonic
    *
-   * {@link REALISTIC_LADDER}'s top rung permits it and its four rungs below do
-   * not (#3282) — and the heat walk `nextWorldQuality` takes is realistic full
-   * → realistic rungs 1 to 4 → **stylised full** → stylised reduced, which
+   * {@link REALISTIC_LADDER}'s top rung permits it and its five rungs below do
+   * not (#3282, #4933) — and the heat walk `nextWorldQuality` takes is realistic full
+   * → realistic rungs 1 to 5 → **stylised full** → stylised reduced, which
    * means capture comes back on the step that leaves realism. That is stated rather than smoothed over, and it is not the
    * flap {@link keepsShadowMap} exists to prevent: leaving realism is a larger
    * saving than the reduced-resolution step inside it — ADR 0026 D-3's own
@@ -646,39 +656,42 @@ export type SceneryShown = Readonly<Record<OptionalScenery, boolean>>;
 /**
  * The first rung of {@link REALISTIC_LADDER} that does NOT draw each optional
  * belt — #3282, cheapest loss first: the scenery cyclists and the litter at
- * rung 1, then the park dressing, the decorations, the far band of people and
- * the parked cars at rung 2, and since #3286 the field life with them, and
+ * rung 2, then the park dressing, the decorations, the far band of people and
+ * the parked cars at rung 3, and since #3286 the field life with them, and
  * since #4365 the traffic lights. Since #4642 the ground cover beside the
- * road goes at rung 1 too, and since #4643 the town in the distance at rung 2.
+ * road goes at rung 2 too, and since #4643 the town in the distance at rung 3.
+ * ⚠️ Each was one rung higher up until #4933 put the sharpness first, on a
+ * rung of its own that sheds no belt.
  *
  * ## ⚠️ Provenance — the issue's proposal, for the owner to approve by screenshot
  *
  * #3282 proposes the order and the owner approves it by screenshot; none of
  * it is a measurement. The parked cars (#3278) are not named in the
- * proposal: they go at rung 2 with the park dressing, the other standing
+ * proposal: they go at rung 3 with the park dressing, the other standing
  * dressing a rider does not ride past, and after the cyclists, who move and so
  * draw the eye. The browser gate's per-rung counts are in
  * `browser/realistic-rungs.ts`, and validation 0002 holds the tablet's
  * frame times.
  */
 export const SCENERY_STOPS_AT: Readonly<Record<OptionalScenery, number>> = {
-  sceneryCyclists: 1,
-  litter: 1,
-  parkDressing: 2,
-  decorations: 2,
-  farPeople: 2,
-  parkedCars: 2,
+  sceneryCyclists: 2,
+  litter: 2,
+  parkDressing: 3,
+  decorations: 3,
+  farPeople: 3,
+  parkedCars: 3,
   // #3286: the cows, sheep and bales, standing dressing as the parked cars are.
-  fieldLife: 2,
+  fieldLife: 3,
   // #4365: the traffic lights at the mapped signals, standing dressing as the
   // parked cars are, and gone with them.
-  signalPosts: 2,
-  // #4642: the tufts, flowers, leaves and stones beside the road, the first
-  // thing to go: the picture without them is the picture before #4642, and
-  // #631 asked that ground cover be drawn on the top rung only.
-  groundCover: 1,
+  signalPosts: 3,
+  // #4642: the tufts, flowers, leaves and stones beside the road, among the
+  // first scenery to go: the picture without them is the picture before #4642.
+  // #631 asked that ground cover be drawn at full detail only; since #4933 the
+  // rung that only softens the picture keeps it.
+  groundCover: 2,
   // #4643: the town in the distance, gone with the rest of the far band.
-  skyline: 2,
+  skyline: 3,
 };
 
 /** The optional belts rung `level` of {@link REALISTIC_LADDER} draws. @see SCENERY_STOPS_AT */
@@ -692,7 +705,7 @@ export function sceneryAt(level: number): SceneryShown {
 export const ALL_SCENERY: SceneryShown = sceneryAt(0);
 
 /**
- * The mapped buildings' reach from {@link REALISTIC_LADDER}'s rung 3 down —
+ * The mapped buildings' reach from {@link REALISTIC_LADDER}'s rung 4 down —
  * #3282: **250 m**, against `MAPPED_BUILDING_REACH_METRES`' 400. Chosen, not
  * measured: a hundred metres beyond `MAPPED_BUILDING_NEAR_METRES`, so the
  * buildings drawn whole are untouched and what goes is the far level beyond
@@ -807,10 +820,11 @@ const REDUCED_AT_DISPLAY_RATE: QualitySettings = {
  *
  * {@link REALISTIC_LADDER} starts at this ladder's level 0 with the world
  * swapped, figure for figure but the structures (#506 — it says why), and
- * ends at its level 1 inside the realistic world, with three rungs between
- * since #3282 that each shed one named belt. Every realistic rung draws at the
+ * ends at its level 1 inside the realistic world, with four rungs between:
+ * #4933's, which sheds sharpness, and #3282's three that each shed a group of
+ * named belts. Every realistic rung draws at the
  * display's rate. The heat walk from the realistic top is realistic full
- * (display) → realistic rungs 1 to 4 (display) → stylised full (display) →
+ * (display) → realistic rungs 1 to 5 (display) → stylised full (display) →
  * stylised reduced (display) → 30 → 24 → 20:
  * realism is given up two steps before any frame rate is, which is D-3's order
  * with room to spare.
@@ -921,7 +935,7 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
 /**
  * The frame time above which a sample is hot — the ladder's only input since #2289.
  *
- * ## ⚠️ A ride at 25 frames a second does not step down — #4709
+ * ## ⚠️ A ride at 25 frames a second does not step down on this alone — #4709
  *
  * Measured on the test tablet on 2026-12-23: a minute at about 25 a second in
  * a dense town, 33 to 43 % of its frames late, and the realistic ladder stayed
@@ -936,16 +950,16 @@ export const QUALITY_LADDER: readonly QualitySettings[] = [
  * enough, with none shown on time in between: two late in three does it, a
  * steady 20 a second does it, and the tablet's two in five never does.
  *
- * ⚠️ **Not changed by #4709, and a decision for the owner.** #4637's floor is
- * 99 frames of 100 on time at 30 a second, which this ladder cannot hold a
- * ride to: it steps down when late frames outnumber the rest, and the floor
- * allows one in a hundred. Lowering this number is not the change. It must
- * stay above 33.4, or every rung that is capped at 30 would read its own cap
- * as hot, and a threshold between 33.4 and 50 is the same test as this one on
- * a 60 Hz display. A ladder that holds the floor counts the share of late
- * frames in a window, and what share and what window are measured on the
- * tablet before they are chosen.
- * `quality.test.ts` §"a ride at 25 frames a second" holds what is said here.
+ * ⚠️ **Lowering this number is not the way to hold a ride to #4637's floor**,
+ * 99 frames of 100 on time at 30 a second. It must stay above 33.4, or every
+ * rung that is capped at 30 would read its own cap as hot, and a threshold
+ * between 33.4 and 50 is the same test as this one on a 60 Hz display. What
+ * does it is the SHARE of late frames in a window, and since #4933 the
+ * realistic ladder counts that beside this rule and steps down on either:
+ * `late-frames.ts`, whose "late" is this same number. So the ride above steps
+ * down now, once that window is full. The stylised ladder still has this
+ * rule alone.
+ * `quality.test.ts` §"a ride at 25 frames a second" holds both halves.
  */
 export const FRAME_MS_REDUCE_ABOVE = 45;
 
@@ -1204,7 +1218,9 @@ export function readShadowMapChoice(
  * ⚠️ **It is a ceiling, never a floor or a multiplier.** A rung that already
  * draws at or below it is drawn as the ladder says, so a hot device still steps
  * down to 0.67 and 0.5 underneath it, and nothing stored here can make a frame
- * draw more pixels than the rung would ({@link capRenderScale}).
+ * draw more pixels than the rung would ({@link capRenderScale}). ⚠️ The
+ * realistic rungs that give sharpness up give it up from the ceiling, not from
+ * 1, since #4933 ({@link deviceRung}).
  */
 export const RENDER_SCALE_STORAGE_KEY = 'oyl.game.renderScale';
 
@@ -1267,7 +1283,9 @@ export function capRenderScale(
  * It is applied exactly as a stored value is ({@link capRenderScale}), because
  * that is what was measured. The ladder still moves on frame time from level
  * 0, and every rung keeps its own scenery and frame cap: level 1 and 2 draw
- * at 0.67 rather than 0.83, and the floor still draws at its own 0.5. **It is
+ * at 0.67 rather than 0.83, and the floor still draws at its own 0.5. (Those are
+ * the stylised ladder's levels. The realistic ladder's rungs below its top are
+ * 0.83 of 0.67 since #4933: {@link deviceRung}.) **It is
  * not a lower rung the ladder may climb out of**: at 0.67 the frames are about
  * 17 ms, which is cool, so a ladder free to raise the resolution would climb
  * back to 1 and stop there at 38 ms, the ride the ruling exists to end.
@@ -1414,18 +1432,49 @@ export function startingEdgeSmoothing(
  * the better picture on the tablet is the owner's eye, and
  * {@link startingEdgeSmoothing} is the one line that turns it off.
  *
- * ⚠️ **The ladder switches it off by itself.** A rung that has already given
- * pixels up — the realistic floor, at 0.83 — is left as it is, so a ride that
- * is too hot for the realistic world's first four rungs stops paying for the
- * pass before it leaves the world. The stylised world is never smoothed:
- * nothing here measured it.
+ * ⚠️ **The ladder softens it, and then switches it off.** Since #4933 the
+ * rungs below the top draw {@link SMOOTHED_RENDER_SCALE} of their own 0.83,
+ * smoothed: 0.69 of the screen's width, so the first step down gives up 31 % of
+ * the pixels on this device too, and no edge gains its steps back. The floor,
+ * the one realistic rung without the surface detail, keeps the pixels it has
+ * been brought down to and drops the pass, so a ride that is too hot for every
+ * rung above it stops paying for it before it leaves the world. The stylised
+ * world is never smoothed: nothing here measured it.
  *
  * ⚠️ Provenance: one tablet and two roads, one or two runs a row.
  */
 export function smoothedRung(settings: QualitySettings, smoothing: EdgeSmoothing): QualitySettings {
-  return smoothing === 'none' || settings.world !== 'realistic' || settings.renderScale < 1
+  return smoothing === 'none' || settings.world !== 'realistic'
     ? settings
-    : { ...settings, edgeSmoothing: smoothing, renderScale: SMOOTHED_RENDER_SCALE };
+    : {
+        ...settings,
+        edgeSmoothing: settings.surfaceDetail ? smoothing : 'none',
+        renderScale: settings.renderScale * SMOOTHED_RENDER_SCALE,
+      };
+}
+
+/**
+ * A rung as this device draws it: with its starting smoothing
+ * ({@link smoothedRung}) and under its render-scale ceiling
+ * ({@link capRenderScale}) — #4933. The rung itself, the same object, on a
+ * device with neither.
+ *
+ * ⚠️ **On a realistic rung the ceiling is what the top rung is drawn at, and
+ * the rung's own scale is a share of it.** As a plain ceiling it would swallow
+ * the first step down: an iPad starts at 0.67, rung 1's 0.83 is above that, and
+ * the step meant to give up sharpness would give up nothing and be followed by
+ * one that takes scenery. The stylised rungs are drawn under it as they always
+ * were.
+ */
+export function deviceRung(
+  settings: QualitySettings,
+  smoothing: EdgeSmoothing,
+  cap: number | undefined,
+): QualitySettings {
+  const smoothed = smoothedRung(settings, smoothing);
+  if (cap === undefined || settings.world !== 'realistic') return capRenderScale(smoothed, cap);
+  const top = smoothing === 'none' ? 1 : SMOOTHED_RENDER_SCALE;
+  return capRenderScale(smoothed, Math.min(cap, top) * settings.renderScale);
 }
 
 /**
@@ -1443,35 +1492,43 @@ export function smoothedRung(settings: QualitySettings, smoothing: EdgeSmoothing
  * {@link nextWorldQuality} and never re-entered, is the same latch the shadow
  * map has, for a whole world.
  *
- * ## Five rungs, each shedding one named thing — #3282
+ * ## Six rungs, each shedding one named thing — #3282 and #4933
  *
  * Until #3282 there were two: full, then the stylised ladder's first step
  * down inside the realistic world, and then the stylised world for the rest
  * of the ride. A slower tablet lost realism while its frames were still
- * drawing what a rider gives up first. Now, cheapest loss first:
+ * drawing what a rider gives up first. #3282 made them five, and #4933 put a
+ * sixth in front, sharpness before any scenery. Now, cheapest loss first:
  *
  * | Rung | Label | What that step gives up |
  * |---|---|---|
  * | 0 | realistic | — |
- * | 1 | realistic, no cyclists or litter | the scenery cyclists, the litter; capture and presence checking; since #4682 the soft shade worked out on the device ({@link QualitySettings.deviceShade}) |
- * | 2 | realistic, no park dressing or decorations | the park dressing, the holiday decorations, the far band of people, the parked cars |
- * | 3 | realistic, simpler trees and a shorter town | the nearest trees one level of detail down; mapped buildings beyond {@link REDUCED_MAPPED_BUILDING_REACH_METRES} |
- * | 4 | realistic, reduced resolution and scenery | the stylised ladder's first step down: resolution, scenery, variety, far ground, water shader, surface detail, the near people; one mip coarser (#619) |
+ * | 1 | realistic, softer | sharpness: {@link REDUCED_AT_DISPLAY_RATE}'s render scale, 0.83 of what the ride started at; capture and presence checking |
+ * | 2 | realistic, no cyclists or litter | the scenery cyclists, the litter, the ground cover; since #4682 the soft shade worked out on the device ({@link QualitySettings.deviceShade}) |
+ * | 3 | realistic, no park dressing or decorations | the park dressing, the holiday decorations, the far band of people, the parked cars |
+ * | 4 | realistic, simpler trees and a shorter town | the nearest trees one level of detail down; mapped buildings beyond {@link REDUCED_MAPPED_BUILDING_REACH_METRES} |
+ * | 5 | realistic, reduced resolution and scenery | the rest of the stylised ladder's first step down: scenery, variety, far ground, water shader, surface detail, the near people; one mip coarser (#619); the edge smoothing, where the device has it |
  *
  * and then the stylised top. **No rung lowers the frame cap**, so a hot
- * device still gives up realism before it gives up frame rate (D-3), and a
- * ride that recovers climbs back up these rungs exactly as the stylised
- * ladder climbs: {@link nextWorldQuality} moves within them by
- * {@link SUSTAINED_SAMPLES}, and only a step past rung 4 leaves realism, for
- * good. `quality-rungs.test.ts` holds that each rung differs from the one
- * above in exactly the fields named here, and walks them.
+ * device still gives up realism before it gives up frame rate (D-3).
+ * {@link nextWorldQuality} says what moves a ride down them and back up;
+ * only a step past the last leaves realism, for good. `quality-rungs.test.ts`
+ * holds that each rung differs from the one above in exactly the fields named
+ * here, and walks them.
  *
  * ⚠️ **Capture and presence go on rung 1**, with the first thing the world
  * gives up and never after it: #382's and #390's ordering, the work that is
  * not the world before any of it.
  *
- * ⚠️ **Rung 4 is the second rung there was before #3282**, its every figure
- * kept, plus what rungs 1 to 3 shed: so a device that reaches it draws less
+ * ⚠️ **Sharpness first, and on a rung of its own** — #4933, the maintainer's
+ * decision of 2026-12-26. A ride now steps down for stuttering as well as for
+ * being slow, so the first step is one many rides will take, and it may take
+ * no tree, building or light. It is a share of the pixels the DEVICE starts a
+ * ride at and not a scale of its own ({@link deviceRung}), or the iOS app,
+ * which starts at 0.67, would step down to the frame it already draws.
+ *
+ * ⚠️ **The floor is the second rung there was before #3282**, its every figure
+ * kept, plus what the rungs above it shed: so a device that reaches it draws less
  * than it did, never more, before the world is given up.
  *
  * ## ⚠️ Provenance — the issue's proposal, not a measurement
@@ -1509,37 +1566,44 @@ const REALISTIC_TOP: QualitySettings = {
   ...(QUALITY_LADDER[0] as QualitySettings),
   // #506. @see REALISTIC_STRUCTURE_ITEMS
   structureItems: REALISTIC_STRUCTURE_ITEMS,
-  // #1541: the people, down to rung 4. @see QualitySettings.people
+  // #1541: the people, down to the floor. @see QualitySettings.people
   people: PEOPLE_NEAR_MAX,
-  // #4682: the only rung that works the shade out. @see QualitySettings.deviceShade
+  // #4682: worked out here and on the rung that only softens. @see QualitySettings.deviceShade
   deviceShade: true,
   world: 'realistic',
   label: 'realistic',
 };
 
-/** #3282 rung 1: the scenery cyclists and the litter, the work that is not the world, and since #4682 the shade. */
-const REALISTIC_NO_CYCLISTS: QualitySettings = {
+/** #4933 rung 1: sharpness, and the work that is not the world. No tree, building or light. */
+const REALISTIC_SOFTER: QualitySettings = {
   ...REALISTIC_TOP,
-  scenery: sceneryAt(1),
-  // #382 and #390: before any of the world. @see QualitySettings.capture
+  renderScale: REDUCED_AT_DISPLAY_RATE.renderScale,
+  // #382 and #390: with the first thing given up. @see QualitySettings.capture
   capture: false,
   presence: false,
+  label: 'realistic, softer',
+};
+
+/** #3282 rung 2: the scenery cyclists and the litter, and since #4682 the shade. */
+const REALISTIC_NO_CYCLISTS: QualitySettings = {
+  ...REALISTIC_SOFTER,
+  scenery: sceneryAt(2),
   // #4682: and the shade worked out on the device, before any of the world it shades.
   deviceShade: false,
   label: 'realistic, no cyclists or litter',
 };
 
-/** #3282 rung 2: the park dressing, the decorations, the far people and the parked cars. */
+/** #3282 rung 3: the park dressing, the decorations, the far people and the parked cars. */
 const REALISTIC_NO_DRESSING: QualitySettings = {
   ...REALISTIC_NO_CYCLISTS,
-  scenery: sceneryAt(2),
+  scenery: sceneryAt(3),
   label: 'realistic, no park dressing or decorations',
 };
 
-/** #3282 rung 3: the trees one level of detail down, and a shorter town. */
+/** #3282 rung 4: the trees one level of detail down, and a shorter town. */
 const REALISTIC_SIMPLER: QualitySettings = {
   ...REALISTIC_NO_DRESSING,
-  scenery: sceneryAt(3),
+  scenery: sceneryAt(4),
   nearestTrees: 'middle',
   mappedBuildingReach: REDUCED_MAPPED_BUILDING_REACH_METRES,
   label: 'realistic, simpler trees and a shorter town',
@@ -1547,16 +1611,17 @@ const REALISTIC_SIMPLER: QualitySettings = {
 
 export const REALISTIC_LADDER: readonly QualitySettings[] = [
   REALISTIC_TOP,
+  REALISTIC_SOFTER,
   REALISTIC_NO_CYCLISTS,
   REALISTIC_NO_DRESSING,
   REALISTIC_SIMPLER,
   // The stylised first step down, at the display's rate, inside the realistic
-  // world — #482, and the second rung there was before #3282. The heat walk
+  // world — #482, and the second rung there was before #3282. Its render scale
+  // is given up on rung 1 since #4933. The heat walk
   // never raises the cap: realistic 60 → … → 60 → stylised full 60 → 30 → 24 → 20.
   {
     ...REALISTIC_SIMPLER,
-    scenery: sceneryAt(4),
-    renderScale: REDUCED_AT_DISPLAY_RATE.renderScale,
+    scenery: sceneryAt(5),
     scatterItems: REDUCED_AT_DISPLAY_RATE.scatterItems,
     sceneryVariants: REDUCED_AT_DISPLAY_RATE.sceneryVariants,
     terrainBands: REDUCED_AT_DISPLAY_RATE.terrainBands,
@@ -1575,7 +1640,7 @@ export const REALISTIC_LADDER: readonly QualitySettings[] = [
  * leaves realism.
  *
  * @test-facing the suites name the floor by this rather than by an index that
- * #3282 moved from 1 to 4; the product reaches it through {@link worldRung}
+ * #3282 and #4933 moved; the product reaches it through {@link worldRung}
  */
 export const REALISTIC_FLOOR = REALISTIC_LADDER[REALISTIC_LADDER.length - 1] as QualitySettings;
 
@@ -1593,7 +1658,21 @@ export interface WorldQualityState {
    * view ({@link realisticWorldArrived}). Read only while {@link realistic}.
    */
   readonly settling?: number;
+  /** How often the frames are late, and how long they have not been — #4933. Absent: none counted yet. */
+  readonly late?: LateFrames;
+  /** Which rule stepped the ladder down, on the one state that is a step down inside realism. */
+  readonly steppedBy?: StepRule;
 }
+
+/**
+ * The two rules a realistic ride steps down on — #4933.
+ *
+ * - `'slow-run'` — the mean: {@link SUSTAINED_SAMPLES} more late frames than
+ *   not. The only rule that leaves realism.
+ * - `'late-share'` — the stutter: `late-frames.ts` §`LATE_FRAMES_IN_WINDOW`
+ *   late frames in the last `LATE_WINDOW_FRAMES`.
+ */
+export type StepRule = 'slow-run' | 'late-share';
 
 /**
  * A ride the rider started in the realistic world.
@@ -1673,8 +1752,26 @@ export function realisticWorldArrived(state: WorldQualityState): WorldQualitySta
 /**
  * The next state after one more measurement, on whichever ladder the ride is.
  *
- * Within {@link REALISTIC_LADDER} it moves exactly as {@link nextQuality} does,
- * with the same hysteresis. **Stepping down past its last rung leaves realism**
+ * ## Two rules down and one up — #4933
+ *
+ * Within {@link REALISTIC_LADDER} a ride steps down one rung on EITHER of two
+ * rules ({@link StepRule}): {@link nextQuality}'s own run of slow frames, or
+ * the share of late frames in a window, which is what a ride that stutters at
+ * a fair average trips (`late-frames.ts` has the figures and the recorded runs
+ * they were chosen from). It climbs one rung after a minute or more of smooth
+ * riding, less the riding that was not (`late-frames.ts` §`hasRoom`), and not on
+ * {@link SUSTAINED_SAMPLES} comfortable frames, half a second, as it did
+ * before and as the stylised ladder still does: a stutter is all comfortable
+ * frames between the late ones, and that climb would have undone each step at
+ * once.
+ *
+ * ⚠️ **The stylised ladder reads neither.** No stylised ride was recorded, and
+ * its first step takes scenery with the sharpness.
+ *
+ * ⚠️ **The share never leaves realism**, so stuttering cannot take a rider out
+ * of the world they chose: on the last realistic rung it does nothing.
+ *
+ * **Stepping down past the last rung on the slow run leaves realism**
  * for the stylised ladder's level 0 — the TOP of that ladder, every kind at
  * once (D-3) — and nothing ever steps back: a device that was too hot for
  * realism once this ride is not handed it again the moment it cools, because
@@ -1711,11 +1808,37 @@ export function nextWorldQuality(
   if (settling > 0) {
     return { ...state, settling: settling - 1 };
   }
-  const moved = step(state.quality, sample, REALISTIC_LADDER.length - 1);
+  const last = REALISTIC_LADDER.length - 1;
+  const { level } = state.quality;
+  const late = countFrame(state.late ?? NO_LATE_FRAMES, sample.frameMs, isHot(sample));
+  // A comfortable frame ends a run of slow ones and starts none towards a
+  // climb: a realistic ride climbs on `hasRoom` alone. @see late-frames.ts
+  const moved = isCool(sample)
+    ? { level, pressure: 0, pastTheFloor: false }
+    : step(state.quality, sample, last);
   if (moved.pastTheFloor && !holdRealism) {
     return { realistic: false, quality: INITIAL_QUALITY };
   }
-  return { realistic: true, quality: { level: moved.level, pressure: moved.pressure } };
+  if (moved.level > level) {
+    return movedTo(moved.level, afterStepDown(late), 'slow-run');
+  }
+  // Never past the floor: leaving realism is for the rest of the ride.
+  if (level < last && stutters(late)) {
+    return movedTo(clampLevel(level + 1, last), afterStepDown(late), 'late-share');
+  }
+  if (level > 0 && hasRoom(late)) {
+    return movedTo(clampLevel(level - 1, last), afterClimb(late));
+  }
+  return { realistic: true, quality: { level, pressure: moved.pressure }, late };
+}
+
+function movedTo(level: QualityLevel, late: LateFrames, steppedBy?: StepRule): WorldQualityState {
+  return {
+    realistic: true,
+    quality: { level, pressure: 0 },
+    late,
+    ...(steppedBy === undefined ? {} : { steppedBy }),
+  };
 }
 
 /**

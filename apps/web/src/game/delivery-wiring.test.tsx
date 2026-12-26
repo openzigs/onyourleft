@@ -188,7 +188,7 @@ const trafficPlan = vi.hoisted((): { roads: 'own' | 'main' | 'bare' | 'none' } =
  * #4554: the rung a case holds the quality ladder at, where it holds one. A
  * scripted frame is 200 ms, which the ladder reads as a struggling tablet.
  */
-const ladder = vi.hoisted(() => ({ held: undefined as 0 | 2 | undefined }));
+const ladder = vi.hoisted(() => ({ held: undefined as 0 | 3 | undefined }));
 vi.mock('./quality', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./quality')>();
   return {
@@ -3995,7 +3995,7 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
         lanes = LANES,
         frames: riding = FRAMES,
       }: {
-        readonly rung?: 0 | 2;
+        readonly rung?: 0 | 3;
         readonly lanes?: ReadonlyMap<number, SteerIntent>;
         readonly frames?: number;
       } = {},
@@ -4183,10 +4183,10 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
     });
 
     it('draws the rider where they steered on a rung that draws no car, and carries none', async () => {
-      const ride = await driven('main', { rung: 2 });
+      const ride = await driven('main', { rung: 3 });
       expect(ride.frames.some((frame) => frame.movingCars !== undefined)).toBe(false);
       // It draws people still, so the cars are what is gone, and every car's ease with them.
-      expect(SCENERY_STOPS_AT.parkedCars).toBe(2);
+      expect(SCENERY_STOPS_AT.parkedCars).toBe(3);
       expect(ride.steered.length).toBeGreaterThan(50);
       expect(new Set(ride.steered)).toEqual(new Set([LEFT]));
     });

@@ -31,7 +31,9 @@ import type { LapRaceChoice } from './lap-race/choice';
 import type { GameRenderer } from './port';
 import {
   REALISTIC_LADDER,
+  REALISTIC_SETTLING_SAMPLES,
   RENDER_SCALE_STORAGE_KEY,
+  SUSTAINED_SAMPLES,
   smoothedRung,
   type QualitySettings,
 } from './quality';
@@ -116,12 +118,12 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function pump(count: number): Promise<void> {
+async function pump(count: number, frameMs = 1000 / 60): Promise<void> {
   for (let frame = 0; frame < count; frame += 1) {
     const due = pending;
     if (due.length === 0) throw new Error('the ride asked for no frame');
     pending = [];
-    nowMs += 1000 / 60;
+    nowMs += frameMs;
     await act(async () => {
       for (const callback of due) callback(nowMs);
       await Promise.resolve();
@@ -219,6 +221,26 @@ describe('an iPad’s realistic lap race is drawn at 0.67 from start to arrival 
     const realistic = handedOnArrival(rungs, before);
     expect(realistic.renderScale).toBe(0.67);
     expect({ ...realistic, renderScale: 1 }).toEqual(REALISTIC_LADDER[0]);
+  });
+});
+
+describe('the first step down gives sharpness up on an iPad too — #4933', () => {
+  it('hands the view 0.83 of the 0.67 its ride started at, every tree and light kept', async () => {
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios' });
+    vi.stubGlobal('devicePixelRatio', 2);
+    const rungs: QualitySettings[] = [];
+    const { renderer, arrive } = recordingRenderer(rungs);
+    await rideARace(renderer);
+    await arrive();
+    await pump(3);
+    const before = rungs.length;
+    // The settling window, and one whole run of slow frames.
+    await pump(REALISTIC_SETTLING_SAMPLES + SUSTAINED_SAMPLES, 60);
+    await settle();
+
+    const softer = handedOnArrival(rungs, before);
+    expect(softer.renderScale).toBeCloseTo(0.67 * 0.83, 10);
+    expect({ ...softer, renderScale: 0.83 }).toEqual(REALISTIC_LADDER[1]);
   });
 });
 

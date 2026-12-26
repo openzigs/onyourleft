@@ -10725,8 +10725,8 @@ export interface RealisticMeasurement {
   readonly skyOrderChangedPixels: number;
   /**
    * #619 lever 2: the share of the wooded frame that changes when a rung's
-   * texture bias is taken to 0 — at the realistic floor (rung 4 since #3282,
-   * the second rung before), which carries one, and at the top rung, the
+   * texture bias is taken to 0 — at the realistic floor,
+   * which carries one, and at the top rung, the
    * control, which must carry none.
    */
   readonly textureBiasReducedShare: number;

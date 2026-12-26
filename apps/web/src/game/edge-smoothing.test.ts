@@ -26,8 +26,10 @@ import {
   RENDER_SCALE_STORAGE_KEY,
   SMOOTHED_RENDER_SCALE,
   capRenderScale,
+  deviceRung,
   smoothedRung,
   startingEdgeSmoothing,
+  type EdgeSmoothing,
   type QualitySettings,
 } from './quality';
 import { EdgeSmoother, MSAA_SAMPLES, smoothingTarget } from './three-renderer';
@@ -285,21 +287,29 @@ describe('the smoothing a ride starts with — #4638', () => {
     }
   });
 
-  it('draws a realistic rung at full resolution at 0.83 with the smoothing, and nothing else of it moves', () => {
+  it('draws the realistic top at 0.83 with the smoothing, the rungs below it at 0.83 of their own scale, and nothing else of any moves', () => {
     expect(SMOOTHED_RENDER_SCALE).toBe(0.83);
-    const full = REALISTIC_LADDER.filter((rung) => rung.renderScale === 1);
-    expect(full).toHaveLength(4);
-    for (const rung of full) {
+    expect(smoothedRung(REALISTIC_LADDER[0] as QualitySettings, 'fxaa').renderScale).toBe(0.83);
+    const above = REALISTIC_LADDER.slice(0, -1);
+    expect(above).toHaveLength(5);
+    for (const rung of above) {
       const smoothed = smoothedRung(rung, 'fxaa');
       expect(smoothed.edgeSmoothing, rung.label).toBe('fxaa');
-      expect(smoothed.renderScale, rung.label).toBe(0.83);
-      expect({ ...smoothed, edgeSmoothing: 'none', renderScale: 1 }, rung.label).toEqual(rung);
+      expect(smoothed.renderScale, rung.label).toBeCloseTo(0.83 * rung.renderScale, 10);
+      expect(
+        { ...smoothed, edgeSmoothing: 'none', renderScale: rung.renderScale },
+        rung.label,
+      ).toEqual(rung);
     }
   });
 
-  it('is switched off by the ladder: the realistic floor, and every stylised rung, are the rungs themselves', () => {
-    expect(REALISTIC_FLOOR.renderScale).toBeLessThan(1);
-    expect(smoothedRung(REALISTIC_FLOOR, 'fxaa')).toBe(REALISTIC_FLOOR);
+  it('is switched off by the ladder: the realistic floor keeps the pixels and drops the pass, and every stylised rung is itself', () => {
+    const above = smoothedRung(REALISTIC_LADDER.at(-2) as QualitySettings, 'fxaa');
+    expect(smoothedRung(REALISTIC_FLOOR, 'fxaa')).toEqual({
+      ...REALISTIC_FLOOR,
+      renderScale: above.renderScale,
+    });
+    expect(REALISTIC_FLOOR.edgeSmoothing).toBe('none');
     for (const rung of QUALITY_LADDER) expect(smoothedRung(rung, 'fxaa'), rung.label).toBe(rung);
     // And with nothing to start with, every rung is itself.
     for (const rung of REALISTIC_LADDER) expect(smoothedRung(rung, 'none'), rung.label).toBe(rung);
@@ -310,5 +320,46 @@ describe('the smoothing a ride starts with — #4638', () => {
     const smoothed = smoothedRung(top, 'fxaa');
     expect(capRenderScale(smoothed, 0.67)).toEqual({ ...smoothed, renderScale: 0.67 });
     expect(capRenderScale(smoothed, 1)).toBe(smoothed);
+  });
+
+  it('gives sharpness up on the first step down on every device, whatever scale its ride starts at — #4933', () => {
+    // An Android tablet, an iPad, a browser, and a device that stored a ceiling.
+    const devices: readonly (readonly [EdgeSmoothing, number | undefined, number])[] = [
+      ['fxaa', undefined, 0.83],
+      ['none', 0.67, 0.67],
+      ['none', undefined, 1],
+      ['none', 0.9, 0.9],
+      ['none', 1, 1],
+    ];
+    for (const [smoothing, cap, starts] of devices) {
+      const drawn = REALISTIC_LADDER.map((rung) => deviceRung(rung, smoothing, cap));
+      const name = `${smoothing} under ${String(cap)}`;
+      expect(drawn[0]?.renderScale, name).toBe(starts);
+      expect(drawn[1]?.renderScale, name).toBeCloseTo(0.83 * starts, 10);
+      // And no rung below draws a pixel more than the one above it.
+      drawn.slice(1).forEach((rung, at) => {
+        expect(rung.renderScale, `${name}, rung ${String(at + 1)}`).toBeLessThanOrEqual(
+          drawn[at]?.renderScale ?? 0,
+        );
+      });
+      // The first step takes the pixels and the camera's work, and leaves the smoothing.
+      expect({
+        ...drawn[1],
+        renderScale: starts,
+        capture: true,
+        presence: true,
+        label: '',
+      }).toEqual({ ...drawn[0], label: '' });
+    }
+  });
+
+  it('hands a device with neither its rung itself, and draws a stylised rung under the ceiling as before — #4933', () => {
+    for (const rung of [...REALISTIC_LADDER, ...QUALITY_LADDER]) {
+      expect(deviceRung(rung, 'none', undefined), rung.label).toBe(rung);
+      expect(deviceRung(rung, 'none', 1), rung.label).toBe(rung);
+    }
+    for (const rung of QUALITY_LADDER) {
+      expect(deviceRung(rung, 'fxaa', 0.67), rung.label).toEqual(capRenderScale(rung, 0.67));
+    }
   });
 });
