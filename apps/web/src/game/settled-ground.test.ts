@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { metres, type RouteProfile } from '@onyourleft/domain';
 import type { LandUseFeature } from '@onyourleft/map-features';
@@ -426,27 +426,49 @@ describe('how much ground one frame builds — #4919', () => {
 
   const HILLS = northRoute(6_000, (along) => 10 + 8 * Math.sin(along / 300));
 
-  it.each([
-    ['the Central Park loop', LOOP, PLANTED, 300],
-    ['a winding road', windingRoute(4_000), undefined, 300],
-    ['a road over hills', HILLS, undefined, 300],
-    // As far on as `prepareLateScenery` hands a map over: all the road kept out.
-    ['the Central Park loop', LOOP, PLANTED, 1_000],
-    ['a winding road', windingRoute(4_000), undefined, 1_000],
-    ['a road over hills', HILLS, undefined, 850],
-    ['a road over hills', HILLS, undefined, 1_000],
-  ] as const)(
-    'is no view of it as the map comes late to %s, and no plant moves',
-    (_, profile, composition, ridden) => {
-      const taken = 300 + ridden;
+  /**
+   * A road a map comes late to, and how much of the road kept out is ridden by
+   * then: 1 000 m is as far on as `prepareLateScenery` hands a map over.
+   */
+  const LATE_ROADS: readonly (readonly [
+    string,
+    RouteProfile,
+    Composition | undefined,
+    readonly number[],
+  ])[] = [
+    ['the Central Park loop', LOOP, PLANTED, [300, 1_000]],
+    ['a winding road', windingRoute(4_000), undefined, [300, 1_000]],
+    ['a road over hills', HILLS, undefined, [300, 850, 1_000]],
+  ];
+
+  describe.each(LATE_ROADS)('as the map comes late to %s', (_, profile, composition, taking) => {
+    // Planned once for the road, as neither says how far on it is taken up: on
+    // the loop that is as much work as the ride — #4945.
+    let late: RideScenery;
+    let whole: RideScenery;
+    beforeAll(() => {
       const choice = {
         facadeKit: false,
         streetNames: false,
         ...(composition === undefined ? {} : { composition }),
       };
       const map = mapRound(profile);
-      // Two metres a frame, faster than anyone rides: a frame has no less to build.
-      const riders = every(taken - 40, taken + 300, 2);
+      const taken = finished(lateScenerySteps(map, profile, choice, 300, 1_000));
+      if (taken === undefined) throw new Error('nothing taken up');
+      late = taken;
+      whole = finished(rideScenerySteps(map, profile, choice));
+    });
+
+    it.each(taking)('is no view of it %i m on, and no plant moves', (ridden) => {
+      const taken = 300 + ridden;
+      // Ten metres a frame, and not the two nobody rides faster than (#4945): a
+      // frame has the builds of five to do under the same bound, and never two
+      // stretches to cross. But for the last frame before the map, 2 m short.
+      const riders = [
+        ...every(taken - 40, taken - 10, 10),
+        taken - 2,
+        ...every(taken, taken + 300, 10),
+      ];
       const rideWith = (scenery: RideScenery, riders: readonly number[]) => {
         const frames: Frame[] = [];
         const { counts } = builds(riders, (rider) => {
@@ -456,8 +478,6 @@ describe('how much ground one frame builds — #4919', () => {
         });
         return { counts, frames };
       };
-      const late = finished(lateScenerySteps(map, profile, choice, 300, 1_000));
-      if (late === undefined) throw new Error('nothing taken up');
       const { counts, frames } = rideWith(late, riders);
       expect(counts[0]).toBeGreaterThan(10);
       expect(counts[riders.indexOf(taken)]).toBeLessThanOrEqual(MOST);
@@ -475,10 +495,9 @@ describe('how much ground one frame builds — #4919', () => {
       expect(heightsOf(frameAt(profile, taken, composition, late))).toEqual(after);
 
       // The control: the same map with nothing kept out of it is another ground.
-      const whole = rideWith(finished(rideScenerySteps(map, profile, choice)), [taken - 2, taken]);
-      expect(whole.counts[1]).toBeGreaterThan(10);
-    },
-  );
+      expect(rideWith(whole, [taken - 2, taken]).counts[1]).toBeGreaterThan(10);
+    });
+  });
 
   it.each([
     ['a road over hills', northRoute(1_500, (along) => 10 + 8 * Math.sin(along / 300)), undefined],
@@ -511,7 +530,13 @@ describe('how much ground one frame builds — #4919', () => {
     const choice = { facadeKit: false, streetNames: false };
     const late = finished(lateScenerySteps(mapRound(profile), profile, choice, from, 1_000));
     if (late === undefined) throw new Error('nothing taken up');
-    const { counts } = builds(every(taken - 40, 3_060, 1), (rider) =>
+    // A metre a frame from where the ground past the finish is begun, 100 m short
+    // of it, and ten up to there: it is built a stretch a frame (#4945).
+    const riders = [
+      ...every(taken - 40, 2_870, 10),
+      ...every(Math.max(taken - 40, 2_880), 3_060, 1),
+    ];
+    const { counts } = builds(riders, (rider) =>
       frameAt(profile, rider, undefined, rider < taken ? undefined : late),
     );
     expect(counts[0]).toBeGreaterThan(5);
@@ -534,7 +559,7 @@ describe('how much ground one frame builds — #4919', () => {
     expect(kept(open, 990)).toBe(0);
   });
 
-  it('is asked again of the new map wherever that map reaches it', () => {
+  describe('of a new map', () => {
     const profile = northRoute(3_000, (along) => 10 + 8 * Math.sin(along / 300));
     const origin = corridorOrigin(profile);
     const seed = scatterSeed(profile);
@@ -564,40 +589,51 @@ describe('how much ground one frame builds — #4919', () => {
       return heights(on);
     };
     const clear = { minX: -2_000, maxX: 2_000, minZ: -2_000, maxZ: 5_000 };
-    const none = afresh(NO_LAND_CLASS);
-    // The town beside the road, near enough to lie under its ground, and then
-    // only to level it; on the road, and levelling the far side of a triangle
-    // whose near side is 290 m off it; behind its start; and across it.
-    for (const side of [
-      { minX: 100 },
-      { maxX: -100 },
-      { minX: -300 },
-      { minX: -500 },
-      { maxX: 300 },
-      { maxX: 500 },
-      { minZ: 0 },
-      { maxZ: 800 },
-    ]) {
+    let none: ReturnType<typeof heights>;
+    beforeAll(() => {
+      none = afresh(NO_LAND_CLASS);
+    });
+
+    // A side a case: all eight in one took a coverage run up to 7 s (#4945).
+    it.each([
+      ['over the road from one side of it', { minX: 100 }],
+      ['over the road from the other', { maxX: -100 }],
+      // Near enough to lie under its ground, and then only to level it: the far
+      // side of a triangle whose near side is 290 m off the road.
+      ['300 m off one side of it', { minX: -300 }],
+      ['500 m off one side of it', { minX: -500 }],
+      ['300 m off the other', { maxX: 300 }],
+      ['500 m off the other', { maxX: 500 }],
+      ['behind its start', { minZ: 0 }],
+      ['across it', { maxZ: 800 }],
+    ])('is asked again of a town %s', (_, side) => {
       const land = townRound({ ...clear, ...side });
       const mapped = afresh(land);
       expect(mapped).not.toEqual(none);
       expect(afresh(NO_LAND_CLASS)).toEqual(none);
       expect(heights(land)).toEqual(mapped);
-    }
-    // What it reaches nowhere is kept, and no less of it: the control on the ones above.
-    afresh(NO_LAND_CLASS);
-    built.length = 0;
-    expect(heights(townRound(clear))).toEqual(none);
-    expect(built).toHaveLength(0);
-    // And a ride that had a map says nothing of the ground on the next.
-    const town = townRound({ minX: 0, maxX: 0, minZ: 0, maxZ: 0 });
-    expect(afresh(town)).not.toEqual(none);
-    expect(heights(townRound(clear))).toEqual(none);
-    // Nor is water the ground without it, though no town levels either.
-    const lake: LandClassMask = { ...NO_LAND_CLASS, bytes: 1, classAt: () => 'water' };
-    const wet = afresh(lake);
-    expect(wet).not.toEqual(none);
-    afresh(NO_LAND_CLASS);
-    expect(heights(lake)).toEqual(wet);
+    });
+
+    // The control on the ones above.
+    it('is kept, and no less of it, where that map reaches nowhere', () => {
+      afresh(NO_LAND_CLASS);
+      built.length = 0;
+      expect(heights(townRound(clear))).toEqual(none);
+      expect(built).toHaveLength(0);
+    });
+
+    it('is not kept of a ride that had a map already', () => {
+      const town = townRound({ minX: 0, maxX: 0, minZ: 0, maxZ: 0 });
+      expect(afresh(town)).not.toEqual(none);
+      expect(heights(townRound(clear))).toEqual(none);
+    });
+
+    it('is asked again of water, though no town levels it', () => {
+      const lake: LandClassMask = { ...NO_LAND_CLASS, bytes: 1, classAt: () => 'water' };
+      const wet = afresh(lake);
+      expect(wet).not.toEqual(none);
+      afresh(NO_LAND_CLASS);
+      expect(heights(lake)).toEqual(wet);
+    });
   });
 });

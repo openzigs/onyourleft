@@ -178,6 +178,8 @@ interface Course {
   readonly weather?: boolean;
   /** #1688: each frame's length, when not `FRAME_MS`: the same ride in fewer frames. Divides a second. */
   readonly frameMs?: number;
+  /** #4945: how long the ride is, when not `RIDE_MS`. Whole seconds. */
+  readonly rideMs?: number;
 }
 
 const TOWN: Course = { corridor: town.corridor, profile: town.profile, origin: ORIGIN };
@@ -208,7 +210,9 @@ const WEEK: WeekProgress = { day: 2, houses: 3, score: 4 };
 const FRAME_MS = 200;
 const START_MS = 1_000_000;
 /** 66 s of riding: past the round's last house and its window. */
-const FRAMES = 330;
+const RIDE_MS = 66_000;
+/** #4945: the town's own round is settled at 49 s, and the 17 s after it were a fifth of its frames. */
+const TOWN_RIDE_MS = 52_000;
 const RIDE_ID = activityId('the-ride');
 
 function powerAt(nowMs: number): number {
@@ -339,7 +343,7 @@ function throwScript(
   });
   const frameMs = course.frameMs ?? FRAME_MS;
   const shadow: { along: number; speed: number }[] = [];
-  for (let frame = 1; frame <= (FRAMES * FRAME_MS) / frameMs; frame += 1) {
+  for (let frame = 1; frame <= (course.rideMs ?? RIDE_MS) / frameMs; frame += 1) {
     const at = START_MS + frame * frameMs;
     simulation.advanceTo(at, { power: watts(powerAt(at)), live: true });
     shadow.push({ along: simulation.state.ride.distance, speed: simulation.state.ride.speed });
@@ -524,7 +528,7 @@ async function rideFor(signal: AbortSignal, course: Course): Promise<Ridden> {
     await settle();
   }
   const frameMs = course.frameMs ?? FRAME_MS;
-  for (let index = 0; index < (FRAMES * FRAME_MS) / frameMs; index += 1) {
+  for (let index = 0; index < (course.rideMs ?? RIDE_MS) / frameMs; index += 1) {
     await pump(frameMs);
     stillRunning(signal);
     // The bench keeps whole seconds; five of the game's frames are one (#1688: or one of 1 s).
@@ -554,7 +558,7 @@ async function rideFor(signal: AbortSignal, course: Course): Promise<Ridden> {
 }
 
 /**
- * A shared ride's frames: half a second, the same 66 s in 132 frames, not 330
+ * A shared ride's frames: half a second, 66 s of riding in 132 frames, not 330
  * (#3167, #1688's ruling: cheaper, never a longer timeout). The simulation's
  * steps are fixed at 0.05 s whatever the frame, and the throws are scripted on
  * a shadow pumped the same way. A whole second a frame lands no parcel: the
@@ -577,14 +581,24 @@ function shared(ride: Promise<Ridden>, forget: () => void): Promise<Ridden> {
 let ridden: Promise<Ridden> | undefined;
 /** The one ride every case reads, ridden by the first that asks. */
 const theRide = (): Promise<Ridden> =>
-  (ridden ??= shared(rideAndSave({ ...TOWN, frameMs: SHARED_FRAME_MS }), () => {
-    ridden = undefined;
-  }));
+  (ridden ??= shared(
+    rideAndSave({ ...TOWN, frameMs: SHARED_FRAME_MS, rideMs: TOWN_RIDE_MS }),
+    () => {
+      ridden = undefined;
+    },
+  ));
 let riddenOnLevel: Promise<Ridden> | undefined;
 /** #2362: the one level ride its cases read, ridden by the first that asks. */
 const theLevelRide = (): Promise<Ridden> =>
   (riddenOnLevel ??= shared(rideAndSave({ ...ON_LEVEL, frameMs: SHARED_FRAME_MS }), () => {
     riddenOnLevel = undefined;
+  }));
+
+let riddenInClear: Promise<Ridden> | undefined;
+/** #2366: the level in clear daylight, in frames of 1 s, that the wet ride is compared with. */
+const theClearRide = (): Promise<Ridden> =>
+  (riddenInClear ??= shared(rideAndSave({ ...ON_LEVEL, frameMs: 1_000 }), () => {
+    riddenInClear = undefined;
   }));
 
 beforeEach(() => {
@@ -611,6 +625,7 @@ afterEach(async () => {
 afterAll(async () => {
   if (ridden !== undefined) await (await ridden).harness.destroy();
   if (riddenOnLevel !== undefined) await (await riddenOnLevel).harness.destroy();
+  if (riddenInClear !== undefined) await (await riddenInClear).harness.destroy();
   localStorage.clear();
 });
 
@@ -1374,13 +1389,28 @@ describe('a ride on a level in rain and at dusk records what a clear one does �
   // are the level's same 66 s in frames of 1 s, not 330 of 200 ms, with the
   // bench a second on each frame and the throws scripted on a shadow pumped
   // the same way: the simulation's steps are fixed at 0.05 s whatever the
-  // frame. On this Mac, Node 26, two runs each at load averages of 16 to 28,
-  // in the file's run: 1.3–1.7 s → 0.77–1.0 s without coverage, 3.2–7.6 s →
-  // 1.5–2.6 s with `--coverage`; run alone, when it also pays the first
-  // ride's warm-up, 6.9–10.9 s → 5.0 s with `--coverage`.
+  // frame. #4945: and a ride a case, as both in one still took a coverage run
+  // on CI 5.06 s.
+  const readBack = (ride: Ridden) =>
+    ride.harness.read(async (store) => [
+      await store.getActivity(ATHLETE_A, RIDE_ID),
+      await store.getStreamSet(ATHLETE_A, RIDE_ID),
+      await store.listLaps(ATHLETE_A, RIDE_ID),
+    ]);
+
+  it('stores a ride, streams and laps of the level ridden in clear daylight', async () => {
+    const clear = await theClearRide();
+    const [activity, streams, laps] = await readBack(clear);
+    expect(activity).toBeDefined();
+    expect(streams).toBeDefined();
+    expect(laps).toBeDefined();
+    expect(clear.drawn.length).toBeGreaterThan(20);
+    expect(clear.drawn.some((frame) => frame.delivery?.weather?.rain === true)).toBe(false);
+  });
+
   it('stores the same ride, streams and laps as the same level ridden in clear daylight', async () => {
+    const clear = await theClearRide();
     // Each ride on its own clock from the start line, as each case's would be.
-    const clear = await rideAndSave({ ...ON_LEVEL, frameMs: 1_000 });
     pending = [];
     nowMs = START_MS;
     const wet = await rideAndSave({
@@ -1396,31 +1426,23 @@ describe('a ride on a level in rain and at dusk records what a clear one does �
       frameMs: 1_000,
     });
     try {
-      const readBack = (ride: Ridden) =>
-        ride.harness.read(async (store) => [
-          await store.getActivity(ATHLETE_A, RIDE_ID),
-          await store.getStreamSet(ATHLETE_A, RIDE_ID),
-          await store.listLaps(ATHLETE_A, RIDE_ID),
-        ]);
       const [clearRead, wetRead] = [await readBack(clear), await readBack(wet)];
       expect(clearRead[0]).toBeDefined();
       expect(jsonOf(wetRead)).toBe(jsonOf(clearRead));
       // The same round's houses, in the same order: the weather picked nothing.
       expect(wet.targets).toStrictEqual(clear.targets);
-      // Not vacuous: the wet ride's frames were drawn in rain and at dusk, the clear one's not.
+      // Not vacuous: the wet ride's frames were drawn in rain and at dusk.
       expect(wet.drawn.length).toBeGreaterThan(20);
       expect(
         wet.drawn.every(
           (frame) => frame.delivery?.weather?.rain === true && frame.delivery.weather.dusk,
         ),
       ).toBe(true);
-      expect(clear.drawn.some((frame) => frame.delivery?.weather?.rain === true)).toBe(false);
       // And its markers showed later: fewer of them on its first frame.
       expect(wet.drawn[0]?.delivery?.markers.length ?? 0).toBeLessThan(
         clear.drawn[0]?.delivery?.markers.length ?? 0,
       );
     } finally {
-      await clear.harness.destroy();
       await wet.harness.destroy();
     }
   });
