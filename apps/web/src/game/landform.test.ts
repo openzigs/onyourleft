@@ -58,7 +58,7 @@ import {
 import { clearanceOf, groundOf, runOver } from './boundary-runs-testing';
 import { footedOver } from './house-footing-testing';
 import { cameraRig, horizontalSpread, projectToFrame } from './camera';
-import { scatterSeed, type StructureKind } from './scatter';
+import { SCATTER_KINDS, scatterSeed, type StructureKind } from './scatter';
 import { sceneFrame } from './scene';
 import { BOUNDARY_FOOT_METRES, BOUNDARY_KINDS, groundedFootprintOf } from './settlements';
 import { atStartLine } from './simulation';
@@ -1028,7 +1028,7 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
   ]);
 
   it.each([...corners, ...sampledCorners])(
-    'stands no scenery more than 0.3 m off the drawn ground, swept along the bend, %s',
+    'stands what is built on the drawn ground, and what grows there at one height a pass, swept along the bend, %s',
     (_name, profile) => {
       // ⚠️ Read off the frame's own triangles — the highest one under an
       // item, the one drawn on top. Measured before #2101 on this sweep: 295
@@ -1037,6 +1037,15 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
       // a folded row's, was the one drawn there.
       let items = 0;
       let overlapped = 0;
+      // ⚠️ Since #4907 a plant, a rock or a post does not follow each frame's
+      // ground: it has one height for each pass of the road beside it
+      // (`settled-ground.ts`), and the ground about a bend this sharp is drawn
+      // at more than one. Measured on these four within 60 m and in front of
+      // the camera: 4 to 14 of some 740 to 950 sightings more than 0.5 m off
+      // it, the furthest 1.7 m. Following it instead, they moved with it.
+      let beside = 0;
+      let besideOff = 0;
+      const heights = new Map<string, Set<string>>();
       for (let at = bend - 200; at <= bend + 200; at += 13) {
         const frame = sceneAt(profile, at);
         const ground = frame.terrain.mesh;
@@ -1080,9 +1089,23 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
             );
             continue;
           }
-          expect(Math.abs(each.y - stands), `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(
-            0.3,
-          );
+          const off = Math.abs(each.y - stands);
+          if ((SCATTER_KINDS as readonly string[]).includes(each.kind)) {
+            const place = `${each.kind} ${each.x.toFixed(3)} ${each.z.toFixed(3)}`;
+            const had = heights.get(place) ?? new Set<string>();
+            heights.set(place, had.add(each.y.toFixed(3)));
+            const { camera } = frame;
+            const [dx, dz] = [each.x - camera.x, each.z - camera.z];
+            const ahead = dx * camera.headingX + dz * camera.headingZ;
+            const across = dz * camera.headingX - dx * camera.headingZ;
+            if (Math.hypot(dx, dz) < 60 && ahead > 0 && Math.abs(across) < 1.15 * ahead) {
+              beside += 1;
+              if (off > 0.5) besideOff += 1;
+              expect(off, `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(2);
+            }
+          } else {
+            expect(off, `${each.kind} at ${String(at)}`).toBeLessThanOrEqual(0.3);
+          }
           items += 1;
           const alongs = hits.map(
             (hit) => (frame.corridor.centre[hit.row] as { along: number }).along,
@@ -1094,6 +1117,10 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
       // legs' ground lies under it — the case the owner's boulder was.
       expect(items).toBeGreaterThan(5_000);
       expect(overlapped).toBeGreaterThan(20);
+      expect(beside).toBeGreaterThan(500);
+      expect(besideOff / beside).toBeLessThan(0.03);
+      // One height, or one for each of the two legs.
+      for (const [place, had] of heights) expect(had.size, place).toBeLessThanOrEqual(2);
     },
     120_000,
   );

@@ -37,8 +37,9 @@
  * any mapped building near enough to shade the ground that is drawn, and the
  * plants and the houses the app places within 40 m of the rider. ⚠️ Not all:
  * a plant or such a house further off than that keeps its old shade until the
- * rider comes near, one plant of four may differ, and a building's change of
- * less than half a metre may read as none. So a stale set is to be found
+ * rider comes near, one plant of four may differ, a plant of another size or
+ * height is the same plant to a ride, and a building's change of less than half
+ * a metre may read as none. So a stale set is to be found
  * before it is ridden: `shipped.ts` says how, on every test run and, with
  * `--stands`, against the map itself, which `nightly.yml` does every night.
  *
@@ -46,13 +47,13 @@
  * of the time. Its index says how many, and the test run refuses it as a
  * route's light. `--check` writes nothing, and exits 1 if what it made is not
  * what is on disk. `--stands` neither writes nor needs Blender: it exits 1 if
- * what stands beside the route now is not what the files on disk were made
- * for. With no route it asks that of every route that has light here, and is
- * content with none. Where the `OYL_BASEMAP_R2_*` variables are set the
- * archive is read through them (`tools/demo/r2-archive.ts`). `--threads` is how
- * many cores Blender may have (4). The Blender version is the asset pipeline's
- * pinned one, and any other is refused; `BLENDER` names another place it is
- * installed.
+ * what stands beside the route now is not what the files on disk were made for,
+ * or a plant of it is of another size or height (#4907). With no route it asks
+ * that of every route that has light here, and is content with none. Where the
+ * `OYL_BASEMAP_R2_*` variables are set the archive is read through them
+ * (`tools/demo/r2-archive.ts`). `--threads` is how many cores Blender may have
+ * (4). The Blender version is the asset pipeline's pinned one, and any other is
+ * refused; `BLENDER` names another place it is installed.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -72,7 +73,7 @@ import { ODBL_LICENCE_URL, ODBL_NOTICE, PUBLISHED_BASEMAP_URL } from '../../src/
 import { archiveOf } from '../demo/bake-route';
 
 import { bakeLight, BLENDER, blenderVersion } from './bake';
-import { lightBlocks, lightSquares, type LightBlockFile } from './pack';
+import { crownsDigest, lightBlocks, lightSquares, type LightBlockFile } from './pack';
 import { corridorOf, lightScene, routeOf, type LightScene } from './scene';
 import {
   blockPath,
@@ -141,7 +142,7 @@ const entryOf = (file: LightBlockFile) => ({
 
 /** The index of one set of a route's files, as text. */
 export function indexText(
-  scene: Pick<LightScene, 'route' | 'sun' | 'archiveIdentity' | 'metres'>,
+  scene: Pick<LightScene, 'route' | 'sun' | 'archiveIdentity' | 'metres' | 'crowns'>,
   trees: LightTrees,
   files: readonly LightBlockFile[],
   tool: string,
@@ -158,6 +159,7 @@ export function indexText(
     metres: Math.round(scene.metres),
     from,
     archiveIdentity: scene.archiveIdentity,
+    crowns: crownsDigest(scene),
     tool,
     sun: [x, y, z],
     blocks: files.map(entryOf).map(({ bx, bz, bytes, digest }) => [bx, bz, bytes, digest]),
@@ -171,13 +173,16 @@ async function stands(scene: LightScene, web: string): Promise<boolean> {
   for (const trees of LIGHT_TREES) {
     const path = join(web, indexPath(scene.route, trees));
     if (!existsSync(path)) continue;
-    const index = lightIndexOf(JSON.parse(readFileSync(path, 'utf8')));
+    const said = JSON.parse(readFileSync(path, 'utf8')) as { readonly crowns?: unknown };
+    const index = lightIndexOf(said);
     if (index === undefined) throw new Error(`light: ${path} is not an index`);
     const apart = await squaresApart(scene, index, web);
+    const grown = said.crowns !== crownsDigest(scene);
     found += 1;
-    whole &&= apart === 0;
+    whole &&= apart === 0 && !grown;
     console.log(
-      `${scene.route}, trees ${trees}: ${String(apart)} squares with something else in them`,
+      `${scene.route}, trees ${trees}: ${String(apart)} squares with something else in them, ` +
+        `and its plants are ${grown ? 'NOT ' : ''}of the sizes and heights it was made for`,
     );
   }
   if (found === 0) console.error(`light: ${scene.route} has no stored light here`);

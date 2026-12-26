@@ -291,7 +291,9 @@ from it. No other route has any yet.
   planting's files and the published map it was made from; `tools/light/shipped.test.ts` fails when
   one of those is another now, when a set is of a part of its route, and when the bare one is no more
   open to the sky than the one in leaf. A change of the code that plants or builds is found by the
-  nightly job, which gathers the scene again from the map. The loop's are 1,012,634 bytes in
+  nightly job, which gathers the scene again from the map and holds it to the marks in the files and
+  to the index's one digest of every plant's place, size and height
+  ([#4907](https://github.com/openzigs/onyourleft/issues/4907)). The loop's are 1,012,634 bytes in
   leaf and 926,127 bare, in 53 files: where nothing sheds the two sets share one.
 - **What the ODbL asks.** ADR 0118 treats the files as a Derivative Database that is Publicly
   Conveyed: offered under ODbL 1.0, with the licence named in each index and in a `LICENCE.txt`

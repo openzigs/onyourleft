@@ -110,6 +110,7 @@ import {
   NATURAL_SCATTER_SHARE,
   plantedInBudget,
   sameOrigin,
+  SCATTER_KINDS,
   SCATTER_MAX_ITEMS,
   SCATTER_WAY_REACH_METRES,
   scatterAt,
@@ -117,6 +118,7 @@ import {
   type PlantedRoad,
   type ScatterItem,
   type ScatterWay,
+  type SceneryKind,
   type StructureKind,
   type WaysOutPlacing,
 } from './scatter';
@@ -289,6 +291,7 @@ import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './t
 import { somethingJoinsAt, wallGaps } from './parapet-mouths';
 import { roadsideInView, wallsOutside, type ParapetSpan } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
+import { settledHeightAt } from './settled-ground';
 import {
   CITY_PAVEMENT_WIDTH_METRES,
   cityPavementOn,
@@ -1628,7 +1631,21 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     items,
     ground,
     groundedFootprintOf,
-    onItsPavement,
+    // #4907: and a plant at its place's own height, whichever leg's ground
+    // this frame draws over it.
+    (item) =>
+      onItsPavement(item) ||
+      (isScattered(item) &&
+        (settledHeightAt(
+          input.profile,
+          input.origin,
+          seed,
+          input.landClass ?? NO_LAND_CLASS,
+          riderDistance,
+          item.x,
+          item.z,
+        ) ??
+          false)),
     BOUNDARY_RUNS,
     SCATTER_SLOPES,
   );
@@ -3885,6 +3902,11 @@ const CARRIED_LOWEST = new Float64Array(GARDEN_SHRUBS_CARRIED);
 
 /** {@link gardenShrubsCarried}'s result, rewritten by each call. */
 const CARRIED: ScatterItem[] = [];
+
+/** A tree, a shrub, a rock or a post, and nothing built. */
+function isScattered(item: ScatterItem): boolean {
+  return (SCATTER_KINDS as readonly SceneryKind[]).includes(item.kind);
+}
 
 /**
  * Whether `item` is a street tree stood on a pavement's top, which the drawn

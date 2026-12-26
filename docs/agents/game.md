@@ -962,7 +962,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         planting or a building changes: `tools/light/shipped.ts`
                         says when a set is stale, on every test run for the
                         files it was made from and every night for the code
-                        that places and builds (#4846). Until then a ride
+                        that places and builds (#4846), a plant's size and
+                        height among it (#4907). Until then a ride
                         whose plants, houses or mapped buildings are not the
                         ones it was made for draws the device's light there,
                         with no error (`light-witness.ts`, §`agreement`,
@@ -2611,6 +2612,20 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sheet at a hairpin), is no evidence, and the piece
                         runs straight on through its middle, but is LEFT OUT
                         where that end would hang above a lower sheet.
+                        ⚠️ **Since #4907 a PLANT, rock or post does not follow
+                        the frame's ground at all**: its height is asked of its
+                        place, `settled-ground.ts` §`settledHeightAt`, the
+                        ground as drawn with the rider 20 to 45 m short of it
+                        (`landform.ts` §`groundBuiltAside`), one for the ride,
+                        or one a pass where two passes run within 60 m of it at
+                        two heights. Following the frame, trees by the Central
+                        Park loop rose and sank by up to 9.5 m every few metres
+                        ridden. The frame still decides WHETHER one is drawn.
+                        ⚠️ So where a frame draws another leg's ground there,
+                        far off, a plant may stand over it or in it: read the
+                        height off the plant and never off that frame's ground.
+                        An open-world ride has no road known ahead, and keeps
+                        the frame's. `settled-ground.test.ts`.
                         ⚠️ Since #4882 it stands on its OWN leg's ground, the
                         sheet by the height it was planned at, where another
                         leg's comes over that, or failing one the lowest over

@@ -172,6 +172,17 @@ function frameOf(fixture: Fixture, at: number): ReturnType<typeof sceneFrame> {
   });
 }
 
+/** Whether an item is within 60 m of the camera and in front of it, inside the widest view. */
+function besideAndInView(
+  camera: ReturnType<typeof sceneFrame>['camera'],
+  item: { readonly x: number; readonly z: number },
+): boolean {
+  const [dx, dz] = [item.x - camera.x, item.z - camera.z];
+  const ahead = dx * camera.headingX + dz * camera.headingZ;
+  const across = dz * camera.headingX - dx * camera.headingZ;
+  return Math.hypot(dx, dz) < 60 && ahead > 0 && Math.abs(across) < 1.15 * ahead;
+}
+
 /** Every frame of `fixture`, a step apart. */
 function* framesOf(fixture: Fixture): Generator<ReturnType<typeof sceneFrame>> {
   for (let at = 20; at < fixture.until; at += fixture.step) {
@@ -309,20 +320,28 @@ describe('the mapped pools on the drawn ground where the route passes close twic
 
 describe('measured, not changed — #4357', () => {
   for (const fixture of FIXTURES) {
-    it(`stands every town and garden tree on the drawn ground, on ${fixture.name}`, () => {
-      // The frame stands its whole scatter on the ground it draws last
-      // (`scene.ts`, `standingOnGround`), so the nearest stretch a tree was
-      // planted beside never reaches its height. Measured: 0.00 m on all three.
+    it(`stands the town and garden trees a rider is beside on the drawn ground, on ${fixture.name}`, () => {
+      // Every one in every frame, until #4907: following each frame's ground,
+      // a tree between two legs rose and sank with it. It has one height for
+      // each pass now, the ground's as the rider comes up to it
+      // (`settled-ground.ts`), so where a frame draws the other leg's sheet
+      // there it is off that. Measured within 60 m and in front of the camera,
+      // more than 0.3 m off: 18 of 310 sightings on switchbacks(), whose
+      // ground between two legs is drawn at two heights up to 17 m apart, 4 of
+      // 134 on hairpinRoute(20), and none of 274 on the doubled-back descent.
       let trees = 0;
+      let off = 0;
       for (const frame of framesOf(fixture)) {
         const ground = groundHeightReader(frame.terrain.mesh);
         for (const item of frame.scatter) {
           if (item.setting !== 'garden' && item.setting !== 'street') continue;
-          expect(item.y).toBeCloseTo(ground(item.x, item.z), 3);
+          if (!besideAndInView(frame.camera, item)) continue;
+          if (Math.abs(item.y - ground(item.x, item.z)) > 0.3) off += 1;
           trees += 1;
         }
       }
-      expect(trees).toBeGreaterThan(200);
+      expect(trees).toBeGreaterThan(100);
+      expect(off / trees).toBeLessThan(0.07);
     });
 
     it(`lays no village door path, which needs a road under 3 %, on ${fixture.name}`, () => {

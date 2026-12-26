@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * One height for a plant, whatever stretch of road the frame draws — #4907.
+ *
+ * `landform.ts` §`standingOnGround` stands each item on the highest triangle
+ * THIS frame draws over it. Where a route comes back near itself that is not
+ * always the same ground: another leg's sheet comes into the far end of the
+ * view and lies over the first for a frame or two, or a frame draws the leg
+ * at another height altogether. On the Central Park loop, ridden every 2 m,
+ * 140 plants of 7 300 changed height by more than a metre in one lap, some of
+ * them up and down again every few metres.
+ *
+ * So a plant's height is asked of the PLACE and not of the frame: of the
+ * ground as it is drawn with the rider {@link SETTLED_FROM_METRES} to
+ * {@link SETTLED_FROM_METRES} + {@link SETTLED_STRETCH_METRES} short of it,
+ * which is the ground a rider sees it stand on. It is not `terrainHeightAt`,
+ * the height it was planned at: that knows nothing of what the ground gives
+ * way to, and stood trees 10 m in the air beside the loop's first kilometre.
+ *
+ * ⚠️ **One height a PASS, where two passes of the road run beside a plant.**
+ * Between two legs of a switchback the ground itself is drawn at one leg's
+ * height as the rider goes up the first, and at the other's as they come back
+ * on the second, 17 m higher on `road-signs-fixtures-testing.ts`' climb. No
+ * one height is on both. The plant has each pass's, and goes from one to the
+ * next in the frame that no longer draws the first: as its ground does.
+ *
+ * Every height here is a function of the route and the place alone, so it is
+ * the same on lap two, and the same whichever way the rider's odometer came
+ * to it. What is kept is kept to save asking again, never to remember.
+ */
+
+import type { RouteProfile } from '@onyourleft/domain';
+
+import type { LandClassMask } from './land-class';
+import { groundBuiltAside } from './landform';
+import { nearestOnDrawnRoad, passesOnDrawnRoad } from './road-grid';
+import { sameOrigin } from './scatter';
+import { routeOf, sceneryAnchor } from './scenery-anchor';
+import {
+  roadCorridor,
+  VIEW_AHEAD_METRES,
+  VIEW_BEHIND_METRES,
+  type CorridorOrigin,
+} from './terrain';
+
+/** How much road shares one build of the ground, in metres: a plant's height is asked of its stretch's. */
+export const SETTLED_STRETCH_METRES = 25;
+
+/** How far short of a stretch the rider is when its ground is asked, in metres. */
+export const SETTLED_FROM_METRES = 20;
+
+/**
+ * How near a pass of the road runs to a plant for the plant to have a height
+ * on it, in metres. Past it the pass's rider sees the plant across the pass
+ * it is nearer to.
+ */
+export const PASS_REACH_METRES = 60;
+
+/** How far apart along the road two passes are, at the least: closer, and every frame draws both. */
+const PASS_APART_METRES = VIEW_BEHIND_METRES;
+
+/**
+ * Two passes near enough along the road for one view to hold both share a
+ * height, the nearer's, where their two are this near the same, in metres:
+ * the two sides of one bend. Passes further apart do not, however near their
+ * heights: beside a road ridden out and back 3 m off itself, half a metre is
+ * a plant standing over the ground on the way home.
+ */
+const SAME_GROUND_METRES = 1;
+
+/** The reaches {@link passesBeside} asks at: a wide one alone runs the two legs of a hairpin together. */
+const PASS_REACHES = [15, 30, 45, PASS_REACH_METRES] as const;
+
+/** And for a plant no pass is beside: the nearest road there is, out to where the ground ends. */
+const FAR_REACHES = [120, 240, 480] as const;
+
+/**
+ * How many stretches short of its own a plant's ground is asked where its own
+ * draws none, the first that draws any there: a bend's ground is drawn further
+ * out from afar than from beside it (`landform.ts` §`foldReach`), and a plant
+ * seen only from there still has one height.
+ */
+const STRETCHES_SHORT = [2, 4, 8, 14] as const;
+
+/** Stretches of ground kept: a view of {@link SETTLED_STRETCH_METRES} stretches, and a few of another leg's. */
+const STRETCHES_KEPT = 48;
+
+/** Places kept, some eight kilometres of planted road; past it the oldest is asked again if it comes back. */
+const PLACES_KEPT = 8192;
+
+type Ground = (x: number, z: number) => number;
+
+/** One place: how far along the road each pass beside it is, the nearest first, and the ground's height on each. */
+interface Place {
+  readonly x: number;
+  readonly z: number;
+  readonly along: readonly number[];
+  /**
+   * `undefined` until a rider comes to that pass, and `NaN` where none of its
+   * ground is drawn there. ⚠️ Asked a pass at a time and never all at once: a
+   * recorded ride of forty laps of a park has forty passes beside every tree,
+   * and all of them, asked as it came into view, were a ground built for each.
+   */
+  readonly heights: (number | undefined)[];
+}
+
+interface Settled {
+  /** The road as the ride draws it: the route, or the route drawn on past its finish. */
+  readonly profile: RouteProfile;
+  /** The route itself. @see routeOf */
+  readonly route: RouteProfile;
+  readonly origin: CorridorOrigin;
+  readonly seed: number;
+  readonly land: LandClassMask;
+  readonly stretches: Map<number, Ground>;
+  /** By {@link placeKey}. */
+  readonly at: Map<number, Place>;
+}
+
+/** The ride's own, last asked: another route, land or seed replaces it. */
+let settled: Settled | undefined;
+
+/** One number a place, so that a lookup allocates nothing; {@link Place} says whose it is. */
+function placeKey(x: number, z: number): number {
+  return x * 73_856.093 + z;
+}
+
+/** The ground as the rider sees it coming up to `stretch`, counted in {@link SETTLED_STRETCH_METRES}. */
+function groundBefore(ride: Settled, stretch: number): Ground {
+  const { route, origin, seed, land, stretches } = ride;
+  const known = stretches.get(stretch);
+  if (known !== undefined) {
+    // Last asked, last to go.
+    stretches.delete(stretch);
+    stretches.set(stretch, known);
+    return known;
+  }
+  // Past a finish the road is the one drawn on. Up to the last stretch asked of
+  // a plant beside the route it is the route's own, so nothing moves at the line.
+  const total = route.totalDistance;
+  const past = !route.loop && (stretch - 1) * SETTLED_STRETCH_METRES > total;
+  const short = stretch * SETTLED_STRETCH_METRES - SETTLED_FROM_METRES;
+  // Before the start of a loop is the end of its lap; of any other road, its start.
+  const rider = route.loop
+    ? ((short % total) + total) % total
+    : Math.max(0, past ? short : Math.min(total, short));
+  const profile = past ? ride.profile : route;
+  const ground = groundBuiltAside(
+    profile,
+    origin,
+    roadCorridor(profile, origin, rider),
+    seed,
+    land,
+  );
+  stretches.set(stretch, ground);
+  if (stretches.size > STRETCHES_KEPT) {
+    stretches.delete(stretches.keys().next().value as number);
+  }
+  return ground;
+}
+
+/** How far apart two places on the road are along it, the shorter way round a loop. */
+function between(profile: RouteProfile, one: number, other: number): number {
+  const apart = Math.abs(one - other);
+  return profile.loop ? Math.min(apart, profile.totalDistance - apart) : apart;
+}
+
+/** How far along the road each pass beside `(x, z)` is nearest it, the nearest pass first. */
+function passesBeside(ride: Settled, x: number, z: number): readonly number[] {
+  const { profile, origin } = ride;
+  const passes: number[] = [];
+  for (const reach of PASS_REACHES) {
+    for (const { along } of passesOnDrawnRoad(profile, origin, x, z, reach)) {
+      if (passes.every((other) => between(profile, along, other) > PASS_APART_METRES)) {
+        passes.push(along);
+      }
+    }
+  }
+  if (passes.length > 0) return passes;
+  for (const reach of FAR_REACHES) {
+    const nearest = nearestOnDrawnRoad(profile, origin, x, z, reach);
+    if (nearest !== undefined) return [nearest.along];
+  }
+  return [];
+}
+
+/**
+ * The height of the ground at `(x, z)` as the rider comes up to `along`, or
+ * `NaN` where none is drawn: the middle one of three neighbouring stretches'
+ * grounds, so that a frame that draws another leg's there is outvoted.
+ */
+function heightBefore(ride: Settled, along: number, x: number, z: number): number {
+  const stretch = Math.floor(along / SETTLED_STRETCH_METRES);
+  const own = groundBefore(ride, stretch)(x, z);
+  const before = groundBefore(ride, stretch - 1)(x, z);
+  const after = groundBefore(ride, stretch + 1)(x, z);
+  const middle = Math.max(Math.min(own, before), Math.min(Math.max(own, before), after));
+  if (!Number.isNaN(middle)) return middle;
+  for (const height of [own, before, after]) if (!Number.isNaN(height)) return height;
+  for (const short of STRETCHES_SHORT) {
+    const height = groundBefore(ride, stretch - short)(x, z);
+    if (!Number.isNaN(height)) return height;
+  }
+  return Number.NaN;
+}
+
+function placeAt(ride: Settled, x: number, z: number): Place {
+  const key = placeKey(x, z);
+  const known = ride.at.get(key);
+  if (known !== undefined && known.x === x && known.z === z) return known;
+  const along = passesBeside(ride, x, z);
+  const place = { x, z, along, heights: along.map(() => undefined) };
+  ride.at.set(key, place);
+  if (ride.at.size > PLACES_KEPT) {
+    ride.at.delete(ride.at.keys().next().value as number);
+  }
+  return place;
+}
+
+/** The ground's own height at `place` on its `pass`, kept once it is asked. */
+function heightOn(ride: Settled, place: Place, pass: number): number {
+  const known = place.heights[pass];
+  if (known !== undefined) return known;
+  const height = heightBefore(ride, place.along[pass] as number, place.x, place.z);
+  place.heights[pass] = height;
+  return height;
+}
+
+/** The height a plant at `place` has on its `pass`: the pass's own, or a nearer pass's it shares. */
+function standsOn(ride: Settled, place: Place, pass: number): number {
+  const height = heightOn(ride, place, pass);
+  for (let nearer = 0; nearer < pass; nearer += 1) {
+    const [here, there] = [place.along[pass] as number, place.along[nearer] as number];
+    if (between(ride.route, here, there) > VIEW_AHEAD_METRES) continue;
+    const other = heightOn(ride, place, nearer);
+    if (Math.abs(height - other) <= SAME_GROUND_METRES) return other;
+  }
+  return height;
+}
+
+/**
+ * The height of the ground a plant at `(x, z)` stands on with the rider at
+ * `riderDistance`, or `undefined` where the ride has none to give: no ground
+ * is drawn there from the road beside it, or the ride is through the open
+ * world, whose road is the rider's to choose and is not known ahead.
+ */
+export function settledHeightAt(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  land: LandClassMask,
+  riderDistance: number,
+  x: number,
+  z: number,
+): number | undefined {
+  const route = routeOf(profile);
+  if (sceneryAnchor(route) !== undefined) return undefined;
+  const held =
+    settled?.route === route &&
+    settled.seed === seed &&
+    settled.land === land &&
+    sameOrigin(settled.origin, origin)
+      ? settled
+      : undefined;
+  const ride: Settled =
+    held?.profile === profile
+      ? held
+      : {
+          profile,
+          route,
+          origin,
+          seed,
+          land,
+          // The ground up to a finish is the same whether or not the road is drawn on past it.
+          stretches: held?.stretches ?? new Map<number, Ground>(),
+          at: new Map<number, Place>(),
+        };
+  settled = ride;
+  const place = placeAt(ride, x, z);
+  // Of the passes that have ground there, the first still drawn: the one being
+  // ridden up to or just past.
+  const from = riderDistance - VIEW_BEHIND_METRES;
+  const total = route.totalDistance;
+  const { along, heights } = place;
+  for (let tried = 0; tried < along.length; tried += 1) {
+    let next = -1;
+    let least = Infinity;
+    for (let pass = 0; pass < along.length; pass += 1) {
+      if (Number.isNaN(heights[pass])) continue;
+      const ahead = (along[pass] as number) - from;
+      // A lap comes round to a pass again. A road with none does not: once
+      // every pass is behind, the last one ridden is the one still standing.
+      const until = route.loop
+        ? ((ahead % total) + total) % total
+        : ahead >= 0
+          ? ahead
+          : total - ahead;
+      if (until < least) {
+        least = until;
+        next = pass;
+      }
+    }
+    if (next < 0) return undefined;
+    const height = standsOn(ride, place, next);
+    if (!Number.isNaN(height)) return height;
+  }
+  return undefined;
+}

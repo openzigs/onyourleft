@@ -12,11 +12,13 @@
  *   index; and a route's two sets to each other ({@link pairWrong}).
  * - {@link squaresApart} gathers the scene again from the published map and
  *   holds what stands in every square to the marks in the files
- *   (`light-witness.ts`). It is what sees a change of the CODE that places or
- *   builds, which no digest does. ⚠️ No pull request runs it: `nightly.yml`
- *   does, over every set there is (`light:bake -- --stands`), so such a change
- *   is found the morning after it merges. By hand before that, after a change
- *   to what is placed or built: `light:bake -- <route> --stands`.
+ *   (`light-witness.ts`), and `--stands` its plants' sizes and heights to the
+ *   index's digest of them (`pack.ts` §`crownsDigest`, #4907). It is what sees
+ *   a change of the CODE that places or builds, which no digest does. ⚠️ No
+ *   pull request runs it: `nightly.yml` does, over every set there is
+ *   (`light:bake -- --stands`), so such a change is found the morning after it
+ *   merges. By hand before that, after a change to what is placed or built:
+ *   `light:bake -- <route> --stands`.
  *
  * Neither is needed for a ride to be right: it compares what stands as it goes
  * and draws the device's light where that is another (`stored-light.ts`). They
@@ -80,6 +82,21 @@ export interface MadeFrom {
   readonly map: string;
 }
 
+/**
+ * What `ASSETS.toml` gives as `inputsha256` for every file of a set: one digest
+ * over all its index says the light was worked out from — the route's line, its
+ * planting, the published map by name and by identity, and the plants (#4907).
+ */
+export function inputDigest(index: {
+  readonly from: MadeFrom;
+  readonly archiveIdentity: string;
+  readonly crowns: string;
+}): string {
+  const { from, archiveIdentity, crowns } = index;
+  const said = [from.line, from.planting, from.map, archiveIdentity, crowns];
+  return sha256(Buffer.from(JSON.stringify(said)));
+}
+
 export const sha256 = (bytes: Uint8Array): string =>
   createHash('sha256').update(bytes).digest('hex');
 
@@ -130,6 +147,7 @@ export async function shippedLight(web: string = WEB): Promise<{
           readonly licence?: unknown;
           readonly metres?: unknown;
           readonly from?: Partial<MadeFrom>;
+          readonly crowns?: unknown;
         }
       | undefined;
     const index = lightIndexOf(said);
@@ -145,6 +163,9 @@ export async function shippedLight(web: string = WEB): Promise<{
     held.set(route, [...(held.get(route) ?? []), index]);
     sets.push({ route, trees, bytes: bytesOf(index) });
     if (said.licence !== 'ODbL-1.0') wrong.push(`${name}: does not say it is under the ODbL`);
+    if (typeof said.crowns !== 'string' || !/^[0-9a-f]{64}$/.test(said.crowns)) {
+      wrong.push(`${name}: does not say how big its plants were, or how high they stood`);
+    }
     const now = madeFromNow(route, web);
     if (said.from?.line !== now.line) wrong.push(`${name}: the route’s line has changed since`);
     else {

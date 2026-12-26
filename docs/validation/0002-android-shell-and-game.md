@@ -4571,6 +4571,10 @@ rung).** The machine was busy with other work, so the times spread widely.
   over the start line, at 9 m/s and 30 frames a second on a made clock. In each, 33,463 of 33,571
   frames were wholly on stored light (99.68 %); it came on once, 14.7 m in, and never went off. The
   weeks when the leaves turn or come out have no stored light, by design, and were not ridden.
+- **Made again for [#4907](https://github.com/openzigs/onyourleft/issues/4907), 2026-12-26**, once a
+  plant had one height for the ride: two more bakes, the same as each other and as the files above byte
+  for byte, with a digest of the plants' sizes and heights added to each index. The two laps gave the
+  same 33,463 of 33,571 frames each.
 - **GPU time a frame**, six frames to a reading, forty readings of each in turn, median (quartiles)
   in ms. The device's light is what `main` draws there:
 
@@ -4589,20 +4593,27 @@ rung).** The machine was busy with other work, so the times spread widely.
 #### For the owner, on the tablet
 
 ⚠️ **The rows below are empty.** #4641's scope says no tablet run, and they need a build with light
-in it: any made from `main` since #4846 has the loop's. The build with none is one made before it. Each run is 600 s, for #4682's reason above.
+in it: any made from `main` since #4846 has the loop's. Each run is 600 s, for #4682's reason above.
+
+⚠️ **Two builds of ONE commit** ([#4907](https://github.com/openzigs/onyourleft/issues/4907)). The one
+without light is the same commit built with `apps/web/src/game/light-data/` moved out of the way:
+with no index the app asks for no light file, and every other line is the same. A build from before
+#4846 differs by whatever else has merged since, so a difference between the two would be nobody's.
+Put the directory back before anything is committed.
 
 | Step | What to do |
 |---|---|
-| AH-4641-1 | **Before**: a whole lap of the Central Park loop on the product, realistic world, a clear day, in a build with no light files. `RUN=B1`, `B2` |
-| AH-4641-2 | **Cool again (AH3)**, the same lap in the same build with the loop's light. `RUN=A1`, `A2` |
+| AH-4641-1 | **Before**: a whole lap of the Central Park loop on the product, realistic world, a clear day, in the build with no light. `RUN=B1`, `B2` |
+| AH-4641-2 | **Cool again (AH3)**, the same lap in the build of the same commit with the loop's light. `RUN=A1`, `A2` |
 | AH-4641-3 | **By eye**, on `A1`: the first minute as the ride turns to the stored light, the start line passed a second time, and any pop or join between |
+| AH-4641-4 | **By eye, the tree crowns in July**, `B1` against `A1` at the same places: do they read as lit, or as flat or too dark? On a desktop the crowns differ between the two lights by 2.7 to 6.4 grey levels and the ground by 0.9 to 4.5, so it is the crowns that show it most |
 
 | run | build | presents / s | present p50 / p90 / p95 / p99 ms | over 34 ms % | over 67 ms | GPU mean MHz | script ms / s | skin start / end °C | Graphics MiB |
 |---|---|---|---|---|---|---|---|---|---|
-| B1 | no light | | | | | | | | |
-| B2 | no light | | | | | | | | |
-| A1 | the loop's light | | | | | | | | |
-| A2 | the loop's light | | | | | | | | |
+| B1 | one commit, no light | | | | | | | | |
+| B2 | one commit, no light | | | | | | | | |
+| A1 | the same commit, the loop's light | | | | | | | | |
+| A2 | the same commit, the loop's light | | | | | | | | |
 
 ### #4739's rows — the stretch of a town ride where the slow frames cluster
 
