@@ -148,6 +148,97 @@ export const BUILDING_VARIANTS = 2;
  */
 export const FOUNDATION_METRES = 0.6;
 
+/**
+ * How far below its floor a village house's masonry base reaches, in metres:
+ * **4** — the owner's ruling on #4810, that a house on a hillside stays and
+ * stands on a base. The house's and the shops' plinth here, and what
+ * `house-footing.ts` carries a house model down to. A plot the plan's ground
+ * suits is still planned on no more than `house-footing.ts`
+ * §`HOUSE_FOOTING_METRES`; this is for ground met later, along the road ridden
+ * or on the way to it, and a plot is left empty only where even this would not
+ * reach the lowest of it, less a margin (`settlements.ts`
+ * §`MODEL_PLOT_MARGIN_METRES`). A storey and a little over, under a house three
+ * times that: at five it is a tower with a house on top. *This repository's
+ * choice, off the pictures.*
+ *
+ * Always drawn whole, what the ground covers with it, so a base is the same
+ * triangles on any slope and never ends short as a frame's ground moves.
+ */
+export const HOUSE_BASE_METRES = 4;
+
+/**
+ * The steps that carry a village house's own on down its base — #4810, so that a
+ * door stays reachable on a floor {@link HOUSE_BASE_METRES} keeps out of a slope:
+ * how many, how far each goes down and out, and how far under the floor the first
+ * lies, which is in the ground wherever that comes up to the house. The last
+ * goes down as far as the base. Part of the house's mesh, always, as its base is.
+ * *This repository's choice*, an outdoor stair's proportions.
+ */
+export const DOOR_FLIGHT = { steps: 12, rise: 0.2, tread: 0.28, first: 0.05 } as const;
+
+/** How far out from the foot of a house's own steps {@link DOOR_FLIGHT} reaches, in metres. */
+export const DOOR_FLIGHT_METRES = DOOR_FLIGHT.steps * DOOR_FLIGHT.tread;
+
+/** One face of a flight: its corners in order round it, and the way it looks, as `(out, up, across)`. */
+export interface FlightFace {
+  readonly corners: readonly (readonly [number, number, number])[];
+  readonly facing: readonly [number, number, number];
+}
+
+/**
+ * {@link DOOR_FLIGHT} from `(0, 0)` out, between `from` and `to` across it and
+ * `depth` down: a riser and a tread a step, the last riser, and one wall a side
+ * up to the steps' edges. The first riser is the foot's it goes down from.
+ */
+export function doorFlight(
+  from: number,
+  to: number,
+  depth: number,
+  tread: number = DOOR_FLIGHT.tread,
+): readonly FlightFace[] {
+  const { steps, rise, first } = DOOR_FLIGHT;
+  const faces: FlightFace[] = [];
+  const riser = (out: number, top: number, foot: number): void => {
+    faces.push({
+      corners: [
+        [out, foot, from],
+        [out, foot, to],
+        [out, top, to],
+        [out, top, from],
+      ],
+      facing: [1, 0, 0],
+    });
+  };
+  for (let step = 0; step < steps; step += 1) {
+    const top = -first - step * rise;
+    // The first one's riser is the footing's own, under the house's lowest step.
+    if (step > 0) riser(step * tread, top + rise, top);
+    faces.push({
+      corners: [
+        [step * tread, top, from],
+        [step * tread, top, to],
+        [(step + 1) * tread, top, to],
+        [(step + 1) * tread, top, from],
+      ],
+      facing: [0, 1, 0],
+    });
+  }
+  const last = -first - (steps - 1) * rise;
+  riser(steps * tread, last, -depth);
+  for (const across of [from, to]) {
+    faces.push({
+      corners: [
+        [0, -depth, across],
+        [steps * tread, -depth, across],
+        [steps * tread, last, across],
+        [0, -first, across],
+      ],
+      facing: [0, 0, across === from ? Math.sign(from - to) : Math.sign(to - from)],
+    });
+  }
+  return faces;
+}
+
 /** The top of the plinth course, and so the threshold of every door: **0.3 m**. */
 export const PLINTH_TOP_METRES = 0.3;
 
@@ -679,13 +770,15 @@ function buildOpening(
       w: SILL_PROJECTION_METRES,
     });
   } else {
-    sillOrStep(soup, face, {
+    const step = {
       u0: hole.u0 - DOOR_STEP_OVERRUN_METRES,
       u1: hole.u1 + DOOR_STEP_OVERRUN_METRES,
       v0: 0,
       v1: hole.v0,
       w: DOOR_STEP_DEPTH_METRES,
-    });
+    };
+    // Its underside is on the ground, or on the base.
+    sillOrStep(soup, face, step, 'joinery', false);
   }
 }
 
@@ -701,6 +794,7 @@ function sillOrStep(
     readonly w: number;
   },
   role: BuildingRole = 'joinery',
+  underside = true,
 ): void {
   const at = (u: number, v: number, w: number): Point => onFace(face, u, v, w);
   const { u0, u1, v0, v1, w } = block;
@@ -708,7 +802,9 @@ function sillOrStep(
   const right = face.right;
   soup.quad(role, at(u0, v0, w), at(u1, v0, w), at(u1, v1, w), at(u0, v1, w), out);
   soup.quad(role, at(u0, v1, 0), at(u0, v1, w), at(u1, v1, w), at(u1, v1, 0), UP);
-  soup.quad(role, at(u0, v0, 0), at(u1, v0, 0), at(u1, v0, w), at(u0, v0, w), [0, -1, 0]);
+  if (underside) {
+    soup.quad(role, at(u0, v0, 0), at(u1, v0, 0), at(u1, v0, w), at(u0, v0, w), [0, -1, 0]);
+  }
   soup.quad(role, at(u1, v0, 0), at(u1, v1, 0), at(u1, v1, w), at(u1, v0, w), right);
   soup.quad(role, at(u0, v0, 0), at(u0, v0, w), at(u0, v1, w), at(u0, v1, 0), scaled(right, -1));
 }
@@ -743,6 +839,8 @@ interface BodySpec {
   readonly openings?: Partial<Record<'+z' | '-z' | '+x' | '-x', readonly OpeningSpec[]>>;
   readonly floors?: readonly number[];
   readonly ridge?: boolean;
+  /** How far below the ground its plinth reaches, in metres: {@link FOUNDATION_METRES} if not given. */
+  readonly base?: number;
   /** Where a chimney stands along x, if the body has one. */
   readonly chimneys?: readonly number[];
 }
@@ -804,7 +902,7 @@ function buildBody(soup: Soup, body: BodySpec, withOpenings: boolean): void {
   // The plinth: proud of the walls, from the foundation to the threshold.
   soup.box(
     'plinth',
-    [-halfX - PLINTH_PROUD_METRES, -FOUNDATION_METRES, -halfZ - PLINTH_PROUD_METRES],
+    [-halfX - PLINTH_PROUD_METRES, -(body.base ?? FOUNDATION_METRES), -halfZ - PLINTH_PROUD_METRES],
     [halfX + PLINTH_PROUD_METRES, PLINTH_TOP_METRES, halfZ + PLINTH_PROUD_METRES],
     ['-y'],
   );
@@ -1024,6 +1122,41 @@ function window(u: number, storey: 0 | 1): OpeningSpec {
   return { kind: 'window', u, v: SILL_HEIGHTS[storey], ...WINDOW };
 }
 
+/** How far out from its wall the wedge before a house's door may reach: `near-field.ts` holds a building to 6 m. */
+const DOOR_WEDGE_FRONT_METRES = 5.95;
+
+/**
+ * The way up to a door the base has raised, from the step at `u` of a front wall
+ * `wallZ` out: {@link DOOR_FLIGHT} as one slope and its two sides, four triangles.
+ * They are all a house has left of the 640 a structure may be
+ * (`realistic-budget.ts` §`REALISTIC_TRIANGLES`), and it is seen where a house
+ * model is not drawn.
+ */
+function buildDoorWedge(soup: Soup, u: number, wallZ: number): void {
+  const { first, steps, rise } = DOOR_FLIGHT;
+  const from = wallZ + DOOR_STEP_DEPTH_METRES;
+  const half = DOOR.width / 2 + DOOR_STEP_OVERRUN_METRES;
+  const foot = -first - steps * rise;
+  const at = (side: number, z: number, y: number): Point => [u + side * half, y, z];
+  soup.quad(
+    'plinth',
+    at(-1, from, -first),
+    at(1, from, -first),
+    at(1, DOOR_WEDGE_FRONT_METRES, foot),
+    at(-1, DOOR_WEDGE_FRONT_METRES, foot),
+    [0, 1, 1],
+  );
+  for (const side of [-1, 1]) {
+    soup.tri(
+      'plinth',
+      at(side, from, -first),
+      at(side, from, foot),
+      at(side, DOOR_WEDGE_FRONT_METRES, foot),
+      [side, 0, 0],
+    );
+  }
+}
+
 /** A house's or a shop's door, its threshold on the plinth. */
 function door(u: number): OpeningSpec {
   return { kind: 'door', u, v: PLINTH_TOP_METRES, ...DOOR };
@@ -1037,6 +1170,7 @@ function house(soup: Soup, variant: number, withOpenings: boolean): void {
       {
         halfX: 4,
         halfZ: 3.3,
+        base: HOUSE_BASE_METRES,
         eaves: 5.4,
         roof: { shape: 'gable', rise: 2.4, eaves: 0.5, verge: 0.44 },
         floors: [FIRST_FLOOR_METRES],
@@ -1057,6 +1191,7 @@ function house(soup: Soup, variant: number, withOpenings: boolean): void {
       },
       withOpenings,
     );
+    buildDoorWedge(soup, 0, 3.3);
     // #1589: on a lot, a front porch; on every other farmhouse it is folded away.
     buildLotPorch(soup, LOT_PORCH_WALL_Z);
     return;
@@ -1066,6 +1201,7 @@ function house(soup: Soup, variant: number, withOpenings: boolean): void {
     {
       halfX: 3.8,
       halfZ: 3,
+      base: HOUSE_BASE_METRES,
       eaves: 3.1,
       roof: { shape: 'gable', rise: 3, eaves: 0.5, verge: 0.4 },
       chimneys: [-2.8, 2.8],
@@ -1078,6 +1214,7 @@ function house(soup: Soup, variant: number, withOpenings: boolean): void {
     },
     withOpenings,
   );
+  buildDoorWedge(soup, -0.8, 3);
   if (withOpenings) buildCanopy(soup, -0.8, 3, 2.5);
 }
 
@@ -1224,6 +1361,7 @@ function shopRow(soup: Soup, variant: number, withOpenings: boolean): void {
     {
       halfX,
       halfZ: 3.3,
+      base: HOUSE_BASE_METRES,
       eaves: variant === 0 ? 6.4 : 6.1,
       roof: { shape: 'gable', rise: variant === 0 ? 2.2 : 2.8, eaves: 0.3, verge: 0.25 },
       floors: [3.8],

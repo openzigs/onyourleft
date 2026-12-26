@@ -333,8 +333,14 @@ import {
 } from './facade';
 import { settlingBasisWorker } from './basis-worker';
 import { FRONT_PORCH } from './porch';
-import { withHouseFooting } from './house-footing';
-import { HOUSE_MODELS, placedPoint, placeOnPlot, type HousePlacement } from './house-models';
+import { BASE_UV_FROM, withHouseFooting } from './house-footing';
+import {
+  HOUSE_MODELS,
+  placedPoint,
+  placeOnPlot,
+  type HousePlacement,
+  VILLAGE_HOUSE_MODELS,
+} from './house-models';
 import {
   KIT_PIECES,
   KIT_RUN_FLOATS,
@@ -411,15 +417,19 @@ import {
   BUILDING_ROLES,
   BUILDING_VARIANTS,
   buildingPlan,
+  DOOR_FLIGHT,
+  doorFlight,
   glassPaneCoordinates,
   PANE_STRIDE,
   FOUNDATION_METRES,
+  HOUSE_BASE_METRES,
   isBuiltKind,
   LOT_PORCH,
   PLINTH_TOP_METRES,
   type BuildingPlan,
   type BuildingRole,
   type BuiltKind,
+  type FlightFace,
 } from './buildings';
 import {
   BICYCLE_COLOURS,
@@ -2311,6 +2321,7 @@ export function prepareSceneryGeometry(
   source: Object3D,
   kind: SceneryKind,
   readImage: (image: unknown) => AtlasImage | undefined = readImagePixels,
+  base?: SceneryModel['base'],
 ): BufferGeometry {
   source.updateWorldMatrix(false, true);
   const parts: BufferGeometry[] = [];
@@ -2358,7 +2369,99 @@ export function prepareSceneryGeometry(
     }
   }
 
-  return fittedToKind(merged, kind);
+  const fitted = fittedToKind(merged, kind);
+  return base === undefined ? fitted : onItsBase(fitted, base === 'steps');
+}
+
+/** How deep a step to a stylised house's door is, in metres: its flight ends inside `near-field.ts`' 6 m. */
+const STYLISED_TREAD_METRES = 0.195;
+
+/** Half how wide the steps to a stylised house's door are, in metres: its door and its frame. */
+const STYLISED_FLIGHT_HALF_METRES = 0.75;
+
+/**
+ * A stylised village house on the stone base every one stands on — #4810,
+ * `buildings.ts` §`HOUSE_BASE_METRES`: four walls down from the box round its
+ * foot and a top a hair under it, and with `steps` the steps down from the middle
+ * of its front, where the files that say so have their door. In the file's own
+ * geometry, so no draw call; the one grey is the clapboard's foundation's.
+ */
+function onItsBase(house: BufferGeometry, steps: boolean): BufferGeometry {
+  const at = house.getAttribute('position');
+  const foot = new Box3();
+  for (let vertex = 0; vertex < at.count; vertex += 1) {
+    if (at.getY(vertex) < 0.05) foot.expandByPoint(new Vector3().fromBufferAttribute(at, vertex));
+  }
+  const { min, max } = foot;
+  const under = -DOOR_FLIGHT.first / 2;
+  const deep = -HOUSE_BASE_METRES;
+  type Corner = readonly [number, number, number];
+  const wall = (ax: number, az: number, bx: number, bz: number): FlightFace => ({
+    corners: [
+      [ax, deep, az],
+      [bx, deep, bz],
+      [bx, under, bz],
+      [ax, under, az],
+    ],
+    facing: [Math.sign(az === bz ? 0 : bz < az ? 1 : -1), 0, az === bz ? Math.sign(bx - ax) : 0],
+  });
+  const faces: FlightFace[] = [
+    wall(min.x, max.z, max.x, max.z),
+    wall(max.x, max.z, max.x, min.z),
+    wall(max.x, min.z, min.x, min.z),
+    wall(min.x, min.z, min.x, max.z),
+    {
+      corners: [
+        [min.x, under, max.z],
+        [max.x, under, max.z],
+        [max.x, under, min.z],
+        [min.x, under, min.z],
+      ],
+      facing: [0, 1, 0],
+    },
+  ];
+  if (steps) {
+    const [half, tread] = [STYLISED_FLIGHT_HALF_METRES, STYLISED_TREAD_METRES];
+    for (const { corners, facing } of doorFlight(-half, half, HOUSE_BASE_METRES, tread)) {
+      const turned = ([out, up, across]: Corner): Corner => [across, up, max.z + out];
+      faces.push({ corners: corners.map(turned), facing: [facing[2], facing[1], facing[0]] });
+    }
+  }
+  const position: number[] = [];
+  const normal: number[] = [];
+  const colour: number[] = [];
+  const index: number[] = [];
+  for (const { corners, facing } of faces) {
+    const [a, b, , d] = corners.map((corner) => new Vector3(...corner)) as [
+      Vector3,
+      Vector3,
+      Vector3,
+      Vector3,
+    ];
+    const looks = b
+      .sub(a)
+      .cross(d.sub(a))
+      .dot(new Vector3(...facing));
+    const first = position.length / 3;
+    for (const corner of corners) {
+      position.push(...corner);
+      normal.push(...facing);
+      colour.push(...FOUNDATION.blockColour.map((channel) => channel * FOUNDATION.bandShade));
+    }
+    index.push(...(looks > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]).map((to) => first + to));
+  }
+  const base = new BufferGeometry();
+  base.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
+  base.setAttribute('normal', new BufferAttribute(new Float32Array(normal), 3));
+  base.setAttribute('color', new BufferAttribute(new Float32Array(colour), 3));
+  base.setIndex(index);
+  const whole = mergeGeometries([
+    house.index === null ? house : house.toNonIndexed(),
+    base.toNonIndexed(),
+  ]);
+  house.dispose();
+  base.dispose();
+  return whole;
 }
 
 /**
@@ -2680,7 +2783,7 @@ export async function loadSceneryModels(
       const read = async (model: SceneryModel): Promise<BufferGeometry> => {
         const scene = await load(model.url);
         try {
-          return prepareSceneryGeometry(scene, kind, readImage);
+          return prepareSceneryGeometry(scene, kind, readImage, model.base);
         } finally {
           // ⚠️ **What makes "no texture reaches the GPU" structural rather
           // than a claim about timing.** The loader built a
@@ -3541,9 +3644,16 @@ function slopeAt(scatter: readonly ScatterItem[], item: ScatterItem, after: numb
  * metre of the shape's `z` goes, and a yaw leaves that column's `y` nought.
  *
  * ⚠️ three turns an instance's normals by the matrix's own three columns,
- * which is exact for a turn and a scale and not for a shear: a sheared
- * piece's top is lit as if it were level. On a 25 % slope that is 14° on a
- * coping; its sides, which face across the piece, are lit exactly.
+ * which is exact for a turn and a scale and not for a shear. On a 25 % slope
+ * each of these is 14° out:
+ *
+ * - a piece's top — a coping, a hedge's crown, a rail — which slopes and is lit
+ *   as if it were level;
+ * - every face that looks along the piece — its two ends, and the front and the
+ *   back of each post — which is still upright and is lit as if it leaned by the
+ *   slope (#4810).
+ *
+ * Its sides, which face across the piece, are lit exactly.
  */
 function shearAlong(matrix: Matrix4, slope: number, scale: number): void {
   if (slope !== 0) (matrix.elements as number[])[9] = slope * scale;
@@ -15313,7 +15423,7 @@ export function signalPostBeltFor(scene: Scene, realistic: boolean): SignalPostB
  * back off the drawn mesh ({@link doorPathsDrawnOf}).
  *
  * ⚠️ **Rebuilt only when the SET of streets changes**, which is when a village
- * comes into view or leaves it: `streets.ts` hands every frame the same
+ * comes into view or leaves it, or since #4810 a plot of one is found empty: `streets.ts` hands every frame the same
  * objects for the same villages, so a frame whose streets are the last
  * frame's, in the same order, uploads nothing. A street is fixed in the
  * corridor's frame, so nothing moves in between.
@@ -32464,6 +32574,57 @@ function mappedBuildingMaterial(
 }
 
 /**
+ * How much larger a house base's stones are than a foundation's blocks
+ * (`facade.ts` §`FOUNDATION`): 0.64 m by 0.32 m, coursed stone that still reads
+ * as stone from the road, where a brick's bond is one flat colour at 10 m.
+ */
+const HOUSE_BASE_STONES = 1.6;
+
+/**
+ * Teaches the house models' material the masonry base a village's stands on —
+ * #4810, `house-footing.ts`: where a fragment's `u` is past §`BASE_UV_FROM`, it
+ * is coursed stone by its metres, in the bond a clapboard house's foundation is
+ * drawn in ({@link CLADDING_HELPERS_GLSL}) and each stone a shade of its own, in
+ * place of the atlas and the house's paint. No texture and no draw call; a
+ * mapped or a kit building has no such coordinate and is drawn as it was.
+ * Throws, as the tint does, if three's program no longer holds an include it is
+ * spliced at.
+ */
+function withHouseBase<M extends Material>(material: M): M {
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#4810's base under a house";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        `#include <common>\n${CLADDING_HELPERS_GLSL}`,
+        'fragment',
+        spliced,
+      ),
+      '#include <color_fragment>',
+      `#include <color_fragment>
+#ifdef USE_MAP
+  vec2 oylBaseM = fwidth(vMapUv);
+  if (vMapUv.x > ${glslFloat(BASE_UV_FROM)}) {
+    vec2 oylStoneM = vMapUv / ${glslFloat(HOUSE_BASE_STONES)};
+    float oylCourse = floor(oylStoneM.y / oylBlock.y);
+    float oylStone = floor(oylStoneM.x / oylBlock.x + 0.5 * mod(oylCourse, 2.0));
+    diffuseColor.rgb = oylBond(oylStoneM, oylBaseM / ${glslFloat(HOUSE_BASE_STONES)}, 0.0) *
+      mix(0.42, 0.78, oylWindowHash(vec2(oylStone, oylCourse)));
+  }
+#endif`,
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-house-base`;
+  return material;
+}
+
+/**
  * The house models' one material — #1585: the atlas, the plan's paint as a
  * vertex colour, #621's tint, and the atmosphere every structure wears. A
  * belt built without the models carries it with no map and draws nothing in it.
@@ -32479,7 +32640,9 @@ function houseModelMaterial(atlas: Texture | undefined): MeshStandardMaterial {
   );
   // #1686: and the snow on their roofs, as the mapped roofs beside them carry it.
   const built = withRoofSnow(
-    withFarAir(withVertexTint(atlas === undefined ? material : withTextureLodBias(material))),
+    withFarAir(
+      withHouseBase(withVertexTint(atlas === undefined ? material : withTextureLodBias(material))),
+    ),
   );
   // PR #2522: and they go down at dusk with the scenery.
   withWeatherShade(built);
@@ -33710,7 +33873,9 @@ export class VillageHouseBelt {
   /** @param houses the house models and their atlas (#1585); without them nothing is modelled. */
   constructor(houses: RealisticHouses | undefined) {
     this.#houses = houses;
-    this.#footed = (houses?.models ?? []).map((model) => withHouseFooting(model));
+    this.#footed = (houses?.models ?? []).map((model, index) =>
+      withHouseFooting(model, undefined, VILLAGE_HOUSE_MODELS.includes(index)),
+    );
     if (houses !== undefined) {
       for (const kind of STRUCTURE_KINDS) this.#price.set(kind, realisticStructureTriangles(kind));
     }

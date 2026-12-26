@@ -2452,7 +2452,8 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * stands above it. It is kept or dropped as any other item is, and keeps its
  * own `y`, the same object. Where `onItsOwn` answers a height instead, the
  * item stands at that — #4907: a plant's, which is the ground's under it as it
- * is ridden up to and not this frame's (`settled-ground.ts`).
+ * is ridden up to and not this frame's (`settled-ground.ts`). Where that is
+ * `NaN` nothing stands there: a village house's plot left empty (#4810).
  *
  * ⚠️ **And a long piece along the ground under its two ends — #4740, #4774.**
  * A wall, hedge or fence is one 8 m piece ({@link GroundedRuns}, `runs`).
@@ -2508,6 +2509,8 @@ export function standingOnGround<
     if (Number.isNaN(y)) continue;
     if (slopes !== undefined) slopes.values[kept.length] = 0;
     const own = onItsOwn?.(item) ?? false;
+    // #4810: a house whose place this pass of the road does not hold it on.
+    if (Number.isNaN(own)) continue;
     if (own !== false) {
       kept.push(own === true || own === item.y ? item : { ...item, y: own });
       continue;
@@ -2516,7 +2519,9 @@ export function standingOnGround<
     const footprint = footprintOf?.(item);
     if (footprint?.cut !== undefined) {
       // #4775: a level floor on a footing. @see footedOn
-      stands = footedOn(mesh, across, fanned, bounds, limits, item, footprint, footprint.cut, y);
+      stands = footedOn(item, footprint, y, (x, z) =>
+        groundTop(mesh, across, fanned, bounds, limits, x, z),
+      );
     } else if (footprint !== undefined) {
       // How far its foot would stand above the lowest ground under its corners.
       const fall =
@@ -2770,37 +2775,41 @@ export function footedFloor(
 }
 
 /**
- * Where a building with a footing stands on this frame's ground — #4775, as
- * a house on a sloping plot does: its floor level, by {@link footedFloor}
- * over the ground under its four corners and its point — its low side on its
- * footing, its front in the ground by no more than `cut` and its back by no
- * more than `footprint.cutBehind`, and no corner over air whatever the
- * ground does.
+ * Where a building with a footing stands on `ground`, a height at a point in
+ * plan and `NaN` where there is none — #4775, as a house on a sloping plot
+ * does: its floor level, by {@link footedFloor} over the ground under its four
+ * corners and its point, `middle` — its low side on its footing, its front in
+ * the ground by no more than `footprint.cut` and its back by no more than
+ * `footprint.cutBehind`, and no corner of it over air whatever the ground does.
  *
- * ⚠️ **Never left out, unlike a building drawn as its kind (#2761).**
- * `settlements.ts` §`modelStands` keeps a model off a plot that falls more
- * than its cut and its footing hold when the plot is PLANNED, so past that
- * here is a plot whose drawn ground is not the ground it was planned on: a
- * village along a way out of an open-world junction, on the ground of the
- * road being ridden, or another leg's sheet at a hairpin. Left out there, 17
- * of a frame's 57 models went, and came back as the rider moved; set deeper
- * into its uphill ground than `cut`, a house stays where it is.
+ * ⚠️ **Never left out by a frame, unlike a building drawn as its kind
+ * (#2761).** `settlements.ts` §`modelStands` keeps a model off a plot that
+ * falls more than its cut and its footing hold when the plot is PLANNED, and
+ * since #4810 §`plotOnRoad` one along a way out of an open-world junction off
+ * the road being ridden. What is past that here is on ground those two did not
+ * see, another leg's sheet or a corner's fan. Left out for it, 17 of a frame's
+ * 57 models went, and came back as the rider moved; set deeper into its uphill
+ * ground than `cut`, a house stays.
  *
- * Continuous in every height it reads, so the house does not step between
- * frames as the drawn ground's rows move under it. A corner over no ground
- * is no evidence either way. @see lowestUnder
+ * ⚠️ **Continuous in each height it reads, but the heights are not in the
+ * ride** — #4810. On a FRAME's ground a corner gains or loses its ground, or
+ * another leg's sheet comes over it, from one metre to the next, and the whole
+ * house steps with it: on `windingRoute(2_000)` 1.8 m up, and a metre of riding
+ * on down again, in view. So a route's houses are stood on the ground of their
+ * place, which is one for the ride (`settled-ground.ts` §`settledHeightAt`), and
+ * only the open world's, whose road is not known ahead, on the frame's.
+ * There a house still steps, 0.46 m at most on the lowland test grid, but not
+ * in the camera's view (0.16 m there, 400 m off). `house-steps.test.ts` holds
+ * the routes, `open-world/ways-out.test.ts` the grid. A corner over no ground is
+ * no evidence either way. @see lowestUnder
  */
-function footedOn(
-  mesh: TerrainMesh,
-  across: Float64Array,
-  fanned: Uint8Array,
-  bounds: Float64Array,
-  limits: Float64Array,
+export function footedOn(
   item: { readonly x: number; readonly z: number; readonly rotation?: number },
   footprint: GroundedFootprint,
-  cut: number,
   middle: number,
+  ground: (x: number, z: number) => number,
 ): number {
+  const { cut = 0 } = footprint;
   const rotation = item.rotation ?? 0;
   const cos = Math.cos(rotation);
   const sin = Math.sin(rotation);
@@ -2810,21 +2819,16 @@ function footedOn(
   for (let corner = 0; corner < 4; corner += 1) {
     const ahead = corner < 2 ? footprint.back : footprint.front;
     const sideways = corner % 2 === 0 ? -footprint.x : footprint.x;
-    const ground = groundTop(
-      mesh,
-      across,
-      fanned,
-      bounds,
-      limits,
+    const under = ground(
       item.x + sideways * cos + ahead * sin,
       item.z - sideways * sin + ahead * cos,
     );
     // Over no ground it is `NaN`, which is neither lower nor higher.
-    if (ground < lowest) lowest = ground;
+    if (under < lowest) lowest = under;
     if (corner < 2) {
-      if (ground > behind) behind = ground;
-    } else if (ground > front) {
-      front = ground;
+      if (under > behind) behind = under;
+    } else if (under > front) {
+      front = under;
     }
   }
   return footedFloor(lowest, front, behind, footprint.depth, cut, footprint.cutBehind ?? cut);
@@ -2850,6 +2854,17 @@ export interface GroundedRuns<T> {
 const RUN = new Float64Array(2);
 
 /**
+ * Where `end` of a long piece goes so that its foot is in the ground half way
+ * to it — #4810: `end` itself where it is already, and lower where it is not.
+ * `under` is that ground, and is no dip of the piece's own more than `near`
+ * below its middle, nor where it is `NaN`. @see runAlong
+ */
+function overDip(end: number, other: number, under: number, foot: number, near: number): number {
+  const over = (3 * end + other) / 4 - under - foot;
+  return over > 0 && under >= -near ? end - (over * 4) / 3 : end;
+}
+
+/**
  * Where a long piece stands along this frame's ground — #4774: written into
  * {@link RUN}, the height of its point and the slope it is drawn sheared by,
  * a rise for a metre toward its front. `middle` is the ground under its
@@ -2858,7 +2873,7 @@ const RUN = new Float64Array(2);
  *
  * Its line runs from the ground under its back end to the ground under its
  * front, so a piece's end is on the same ground as the end of the piece that
- * follows it. Three things bend that:
+ * follows it. Three things bend that, and a fourth below:
  *
  * - **An end more than `steepest` off its middle is no evidence.** On the
  *   inside of a hairpin the ground under an end may be another leg's sheet,
@@ -2879,12 +2894,23 @@ const RUN = new Float64Array(2);
  * both its ends in the ground: drawn on through its middle, one stood 17.5 m
  * up on a 40 m hairpin. Ground ABOVE such an end hides it, and it stays.
  *
- * ⚠️ Every part of that is continuous in the three heights it reads, but for
- * an end's evidence coming or going. #4740's limit was on a slope, which
+ * **Nor is a dip half way to an end bridged** — #4810: that end is lowered
+ * into its ground until the foot is in the ground there too ({@link overDip}).
+ * Beside a tight bend a fold in the ground lay under a quarter of a piece whose
+ * two ends and middle were on the bank: a hedge 21 m from the rider on
+ * `hairpinRoute(12, 'left')` had a point 2 m over the grass. Of the 896 398
+ * pieces laid on eight roads ridden a metre at a time, those in the camera's
+ * frame with a point more than half a metre over the drawn ground went from
+ * 582 to 167, for two more heights read a piece. ⚠️ What is left is over
+ * another leg's sheet, too far down to be a dip of the piece's own. Leaving
+ * those pieces out as well, as an end in the air is, made pieces come and go in
+ * view 181 times where they did 89.
+ *
+ * ⚠️ Every part of that is continuous in the five heights it reads, but for
+ * the evidence of one coming or going. #4740's limit was on a slope, which
  * drifts, so a piece came and went at it between frames, close ahead of the
  * rider. A sheet comes over an end by a step, metres at once
  * (`boundary-ends.test.ts` §"frame by frame").
- * ⚠️ Three heights: a sliver of a lower sheet between them is not looked for.
  *
  * Ahead is `(sin, cos)`, as three turns a yaw. @see lowestUnder
  */
@@ -2924,6 +2950,18 @@ function runAlong<T extends { readonly x: number; readonly z: number; readonly r
     back -= (over - lean) / 2;
     front -= (over - lean) / 2;
   }
+  // #4810: half way to an end the line is a quarter of the way to the other.
+  const halfX = dx / 2;
+  const halfZ = dz / 2;
+  const near = most / 2;
+  const halfBack =
+    endGround(mesh, across, fanned, bounds, limits, item.x - halfX, item.z - halfZ, middle, near) -
+    middle;
+  back = overDip(back, front, halfBack, foot, near);
+  const halfFront =
+    endGround(mesh, across, fanned, bounds, limits, item.x + halfX, item.z + halfZ, middle, near) -
+    middle;
+  front = overDip(front, back, halfFront, foot, near);
   // An end with evidence is on its ground or in it. One without may be over a
   // sheet far below: in the air. Over no ground it is `NaN`, which is no more
   // than anything.

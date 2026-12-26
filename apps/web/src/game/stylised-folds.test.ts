@@ -170,6 +170,19 @@ const FOLDED: readonly {
 const DONORS: readonly SceneryKind[] = ['rock', 'tree-broadleaf', 'tree-conifer'];
 const SHAPE_TRIANGLES = DONORS.map(donorTriangles);
 
+/**
+ * What a village house's stone base adds to its file — #4810: a wall a side and
+ * a top, and for one with steps twelve treads, twelve risers and two sides, less
+ * the first riser, which is the base's own wall.
+ */
+const BASE_TRIANGLES = { plain: 2 * 5, steps: 2 * (5 + 12 + 12 + 2) } as const;
+
+/** The triangles of a mesh's own model, its base with it. */
+function ownTriangles(kind: SceneryKind, mesh: number): number {
+  const base = SCENERY_MODELS[kind]?.[mesh]?.base;
+  return (SHAPE_TRIANGLES[0] as number) + (base === undefined ? 0 : BASE_TRIANGLES[base]);
+}
+
 /** Which of its mesh's shapes the file at `url` is: 0 for a mesh's own model. */
 function shapeOfUrl(url: string): number {
   return FOLDED.find((each) => each.model.url === url)?.fold ?? 0;
@@ -271,7 +284,7 @@ describe('#3287 the files a load keeps beside each model', () => {
 
     // The first mesh is its model, instanced; the other two lose nothing.
     expect(belt.meshesOf('building')).toHaveLength(1);
-    expect(trianglesOf(meshFor(belt, 'building').geometry)).toBe(SHAPE_TRIANGLES[0]);
+    expect(trianglesOf(meshFor(belt, 'building').geometry)).toBe(ownTriangles('building', 0));
     expect(belt.batchesOf('building')).toHaveLength(2);
     expect(belt.batchesOf('rock')).toHaveLength(2);
     // And a commercial lot on that mesh is drawn, as the one shape it has.
@@ -327,7 +340,7 @@ describe('#3287 the belt a view builds where the driver has multi-draw', () => {
         const batch = batchFor(belt, kind, mesh);
         for (let shape = 0; shape <= folds.length; shape += 1) {
           expect(shapeTriangles(batch, shape), `${kind} ${String(mesh)} ${String(shape)}`).toBe(
-            SHAPE_TRIANGLES[shape],
+            shape === 0 ? ownTriangles(kind, mesh) : SHAPE_TRIANGLES[shape],
           );
         }
         // And no shape past the last file.
@@ -339,6 +352,52 @@ describe('#3287 the belt a view builds where the driver has multi-draw', () => {
       expect(belt.batchesOf(kind), kind).toHaveLength(0);
       expect(belt.meshesOf(kind).length, kind).toBeGreaterThan(0);
     }
+    belt.dispose();
+  });
+
+  it('stands a village house on a stone base as deep as every other, its steps within what the near plane is told — #4810', async () => {
+    await loadByShape();
+    const belt = new ScatterBelt(undefined, { batched: false });
+    belt.meshesOf('building').forEach((mesh, at) => {
+      const position = mesh.geometry.getAttribute('position');
+      const normal = mesh.geometry.getAttribute('normal');
+      const place = (vertex: number): [number, number, number] => [
+        position.getX(vertex),
+        position.getY(vertex),
+        position.getZ(vertex),
+      ];
+      const own = (SHAPE_TRIANGLES[0] as number) * 3;
+      const every = Array.from({ length: position.count }, (_, vertex) => place(vertex));
+      const foot = every.slice(0, own).filter(([, y]) => y < 0.05);
+      const most = (of: readonly number[][], axis: number): number =>
+        Math.max(...of.map((point) => point[axis] as number));
+      const least = (of: readonly number[][], axis: number): number =>
+        Math.min(...of.map((point) => point[axis] as number));
+      const base = every.slice(own);
+      expect(least(base, 1)).toBe(-4);
+      // Under all of what stands on the ground, and past it only by the steps before it.
+      const walls = base.slice(0, 3 * BASE_TRIANGLES.plain);
+      for (const axis of [0, 2]) {
+        expect([least(walls, axis), most(walls, axis)]).toEqual([
+          least(foot, axis),
+          most(foot, axis),
+        ]);
+      }
+      const steps = SCENERY_MODELS.building?.[at]?.base === 'steps';
+      expect(most(base, 2) - most(foot, 2)).toBeCloseTo(steps ? 12 * 0.195 : 0, 5);
+      // Drawn facing out: every triangle is wound the way its normal says.
+      for (let vertex = own; vertex < position.count; vertex += 3) {
+        const [a, b, c] = [place(vertex), place(vertex + 1), place(vertex + 2)];
+        const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const [vx, vy, vz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        const facing = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx] as const;
+        // A made-up shape that stands on a point has no walls to face anywhere.
+        if (Math.hypot(...facing) < 1e-9) continue;
+        const says = [normal.getX(vertex), normal.getY(vertex), normal.getZ(vertex)] as const;
+        const along = facing[0] * says[0] + facing[1] * says[1] + facing[2] * says[2];
+        expect(along / Math.hypot(...facing)).toBeCloseTo(1, 5);
+      }
+    });
     belt.dispose();
   });
 
@@ -369,7 +428,8 @@ describe('#3287 the belt a view builds where the driver has multi-draw', () => {
     // shape its mesh held, so a house cost three houses.
     await loadByShape();
     const belt = batchedBelt();
-    const [rural, suburban, commercial] = SHAPE_TRIANGLES as [number, number, number];
+    const [, suburban, commercial] = SHAPE_TRIANGLES as [number, number, number];
+    const rural = ownTriangles('building', 0);
     const batch = batchFor(belt, 'building', 0);
 
     belt.update([item({ kind: 'building', x: -6 })], POSE);
@@ -531,7 +591,10 @@ describe('#3287 the belt a view builds where the driver has multi-draw', () => {
     const second = batchedBelt();
 
     const batch = batchFor(second, 'building', 2);
-    expect([0, 1, 2].map((shape) => shapeTriangles(batch, shape))).toEqual(SHAPE_TRIANGLES);
+    expect([0, 1, 2].map((shape) => shapeTriangles(batch, shape))).toEqual([
+      ownTriangles('building', 2),
+      ...SHAPE_TRIANGLES.slice(1),
+    ]);
     second.update([item({ kind: 'building', variant: 2, lotSetting: 'suburban' })], POSE);
     expect(submittedBy(second, batch)).toBe(SHAPE_TRIANGLES[1]);
     second.dispose();
@@ -548,9 +611,9 @@ describe('#3287 the belt a view builds where the driver has NO multi-draw', () =
       expect(belt.meshes.size).toBe(MESHES_WITH_EVERY_MODEL);
       for (const kind of SCENERY_KINDS) expect(belt.batchesOf(kind), kind).toHaveLength(0);
       for (const kind of Object.keys(STYLISED_FOLD_MODELS) as SceneryKind[]) {
-        for (const mesh of belt.meshesOf(kind)) {
-          expect(trianglesOf(mesh.geometry), kind).toBe(SHAPE_TRIANGLES[0]);
-        }
+        belt.meshesOf(kind).forEach((mesh, at) => {
+          expect(trianglesOf(mesh.geometry), kind).toBe(ownTriangles(kind, at));
+        });
       }
       belt.update(
         [

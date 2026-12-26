@@ -624,12 +624,23 @@ interface StylisedFoldMeasurement {
   readonly drawnAs: readonly { readonly shape: string; readonly model: string }[];
 }
 
-/** A committed stylised model's triangles, read off its bytes — #3287. */
+/**
+ * What the stone base under a village house adds to its file — #4810: five faces,
+ * and with steps to its door twelve treads, twelve risers and two sides more
+ * (`stylised-folds.test.ts` §`BASE_TRIANGLES`).
+ */
+const STYLISED_BASE_TRIANGLES: Readonly<Record<string, number>> = {
+  'building-type-h': 62,
+  'building-type-i': 62,
+  'building-type-k': 10,
+};
+
+/** A committed stylised model's triangles, read off its bytes, and its base's — #3287. */
 function stylisedModelTriangles(name: string): number {
   const { json } = readGlb(
     fileURLToPath(new URL(`../src/game/models/${name}.glb`, import.meta.url)),
   );
-  let triangles = 0;
+  let triangles = STYLISED_BASE_TRIANGLES[name] ?? 0;
   for (const mesh of json.meshes ?? []) {
     for (const primitive of mesh.primitives) {
       const accessor = primitive.indices ?? primitive.attributes['POSITION'];
@@ -2072,11 +2083,12 @@ test.describe('a village and its fields — #460', () => {
     expect(settlement.withMs).toBeGreaterThan(0);
     expect(settlement.withoutMs).toBeGreaterThan(0);
     // #4774: a wall, hedge or fence on a hillside is drawn sheared along its
-    // ground, through the view's own `render`. The control: the frame holds
-    // pieces on a slope, and no more are sheared than it holds.
-    expect(settlement.slopedOnTheHill).toBeGreaterThan(10);
-    expect(settlement.slopedDrawn).toBeGreaterThan(5);
-    expect(settlement.slopedDrawn).toBeLessThanOrEqual(settlement.slopedOnTheHill);
+    // ground, through the view's own `render`. #4810: EVERY piece the frame
+    // holds on a slope, all of them ahead of the camera here, and not some: a
+    // view that drew half of them level passed "more than five". The control:
+    // the frame holds enough of them (30 when this was written).
+    expect(settlement.slopedOnTheHill).toBeGreaterThan(20);
+    expect(settlement.slopedDrawn).toBe(settlement.slopedOnTheHill);
   });
 
   test('lays a kerbed pavement through a village, in one call, and none in open country — #1535', async ({
@@ -4631,9 +4643,9 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // #4774: a wall, hedge or fence on a hillside is drawn sheared along its
     // ground in the realistic world too, through the view's own `render`
     // (the stylised world's is the required run's: `settlement.slopedDrawn`).
-    expect(measured.slopedOnTheHill).toBeGreaterThan(10);
-    expect(measured.slopedDrawnRealistic).toBeGreaterThan(5);
-    expect(measured.slopedDrawnRealistic).toBeLessThanOrEqual(measured.slopedOnTheHill);
+    // #4810: every one of them, as there.
+    expect(measured.slopedOnTheHill).toBeGreaterThan(20);
+    expect(measured.slopedDrawnRealistic).toBe(measured.slopedOnTheHill);
     // #475: the water on a realistic rung reflects the realistic sky — a
     // different colour at the brightness the stylised water was tuned to.
     const luminance = (rgb: readonly number[]): number =>

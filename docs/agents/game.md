@@ -2650,7 +2650,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (§`Unmapped`: by the plant and not by the stretch,
                         whose ground runs on out of the box), and the grounds
                         past a finish are built one a frame from 100 m short
-                        of it (§`settlePastTheFinish`). `settled-ground.test.ts`.
+                        of it (§`settlePastTheFinish`), and since #4810 those a
+                        village's houses are decided on from 100 m before it is
+                        in view (§`settleHousesAhead`), in frames that built
+                        none for a plant. `settled-ground.test.ts`.
                         ⚠️ Since #4882 it stands on its OWN leg's ground, the
                         sheet by the height it was planned at, where another
                         leg's comes over that, or failing one the lowest over
@@ -2677,8 +2680,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         belt allocates a number a height read. ⚠️ Lent: a
                         frame's slopes are the next frame's once it is
                         built, as its ground is. A sheared piece's top is
-                        lit as if level (three turns an instance's normals
-                        by its matrix's columns). `boundary-ends.test.ts`;
+                        lit as if level, and its end faces and the front and
+                        back of its posts as if they leaned (three turns an
+                        instance's normals by its matrix's columns).
+                        ⚠️ Since #4810 the ground half way to each end is read
+                        too, and a dip there lowers that end as one under the
+                        middle does (§`overDip`): beside a tight bend a hedge
+                        whose ends and middle were on the bank had a point 2 m
+                        over the grass, 21 m from the rider.
+                        `boundary-ends.test.ts`;
                         the view's own hand-off is the browser gate's
                         (`game.browser.spec.ts`, §`slopedSceneryOf`): the
                         stylised world's in the required run
@@ -2688,17 +2698,17 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         level floor on a footing** (§`footedOn`,
                         §`footedFloor`, `settlements.ts`
                         §`groundedFootprintOf`, §`modelFootingOf`): a model
-                        is 18 m to 24 m long with nothing under it, and stood
-                        on the ground under its point its far corner hung up
-                        to 2.5 m over air, or was 3.8 m in a rise. Its floor
-                        is on the lowest ground under its corners while that
-                        buries its DOOR END no more than 0.3 m
+                        is 18 m to 24 m long with nothing under it, and
+                        stood on the ground under its point its far corner
+                        hung up to 2.5 m over air, or was 3.8 m in a rise.
+                        Its floor is on the lowest ground under its corners
+                        while that buries its DOOR END no more than 0.3 m
                         (`house-footing.ts` §`HOUSE_CUT_METRES`) and, a
                         house, its BACK no more than 0.9 m
                         (§`HOUSE_CUT_BEHIND_METRES`: a house's ground floor
                         is 1.0 m over its base, a shop's is on it), and its
                         low side stands on a footing: every edge of the
-                        model on `y = 0` under a wall carried 2 m straight
+                        model on `y = 0` under a wall carried straight
                         down (§`withHouseFooting`, §`HOUSE_FOOTING_METRES`),
                         in the model's own mesh and price
                         (`three-renderer.ts` §`VillageHouseBelt`), so no
@@ -2714,7 +2724,54 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         open-world junction), the floor stays within the
                         footing's reach of the lowest ground and the uphill
                         side is cut in deeper; left out, 17 of one frame's
-                        57 models went and came back. `house-footing.test.ts`
+                        57 models went and came back. ⚠️ **Since #4810 a
+                        house on a hillside STAYS, on a stone base.** The
+                        base reaches 4 m under the floor (`buildings.ts`
+                        §`HOUSE_BASE_METRES`), always whole and mostly in
+                        the ground, under a house model
+                        (§`withHouseFooting`), the 9 m house and shops
+                        (`buildings.ts`) and the stylised world's house
+                        files (`three-renderer.ts` §`onItsBase`). On a model
+                        it is coursed stone from numbers, no texture
+                        (§`withHouseBase`: a vertex whose `u` is past
+                        `house-footing.ts` §`BASE_UV_FROM` is in metres), in
+                        the mesh the house already is. Twelve steps carry
+                        the model's own on down (`buildings.ts`
+                        §`DOOR_FLIGHT`); the 9 m house has a wedge there,
+                        all its triangle budget leaves. The 2 m and 0.6 m
+                        above are what a plot is PLANNED on and did not
+                        move. ⚠️ **A plot along a way out is asked again on
+                        the ground of the road being RIDDEN**
+                        (`settlements.ts` §`plotOnRoad`, once a road): one
+                        floor over the highest of it, a base down to the
+                        lowest (§`floorOverAll`), or EMPTY where that needs
+                        more than 3.7 m or a door more than 2.45 m up
+                        (§`doorRiseOf`). At one crossroads 62 of 73
+                        buildings stand, where 45 did with no base. The
+                        price is at a junction choice: the plots of the
+                        street left that the new road's ground does not hold
+                        go, 150 m off at the nearest. ⚠️ And a route's house
+                        has ONE floor height a pass, as a plant has
+                        (`settled-ground.ts` §`settledHeightAt`, `house`):
+                        off each frame's ground one went 1.8 m up and down
+                        again in view. ⚠️ Where a road winds back beside
+                        itself the ground drawn from further back was up to
+                        19 m over or under that floor: the floor is then
+                        over ALL of the ground seen (§`houseFloorOn`,
+                        §`floorOverAll`), and the plot is EMPTY for the pass
+                        where the base cannot reach it or another leg's
+                        sheet ends within 6 m (§`SHEET_ROUND_METRES`): 35 of
+                        154 plots on ten such roads, none of a straight
+                        one's. The front path of a house raised past a
+                        doorstep is walked only as far as the foot of its
+                        steps, and has no holiday piece at its end. An empty
+                        plot has no front path in `SceneFrame.streets`,
+                        nobody on it and no holiday piece at its door
+                        (`streets.ts` §`withoutEmptyPlots`); what is
+                        planted, and what litter lies, still reads the
+                        street with every path, so neither moves as a plot
+                        empties. `house-footing.test.ts`,
+                        `house-steps.test.ts`, `open-world/ways-out.test.ts`
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
                         (#4408, ADR 0116): planned in idle time, four
@@ -4499,7 +4556,7 @@ there is.
   device. So never measure where a path or a lake is off a picture and write a row to it: use
   `water: "only"` or `"never"`, or `on`.
 - **The file is published under OpenStreetMap's licence, the ODbL 1.0**, by the owner's ruling of
-  2026-12-25 (ADR 0118, *Amendments*): Central Park's, and each of the other nine as it is finished.
+  2026-12-25 (ADR 0118, _Amendments_): Central Park's, and each of the other nine as it is finished.
   So every file carries the `licence` block of `composition-file.ts` §`COMPOSITION_LICENCE`, word for
   word, `© OpenStreetMap contributors` included (the reader refuses a file without it), and is named
   in `ASSETS.toml` under `ODbL-1.0` with its digest, taken again whenever a row changes. The one
@@ -4525,16 +4582,16 @@ there is.
 The steps, with what each took for Central Park (9.8 km, 104 rows of plants and 4 of furniture) when an agent did
 it on 2026-12-24, on a desktop (steps 1, 4 and 5 off the files' own times, the rest rounded up):
 
-| Step | How | Time |
-|---|---|---|
-| 1. Read what is known of the place, in open written sources | by eye | 13 min with step 4 |
-| 2. Fetch its named places as a table (Wikidata, CC0), and put them on the route: `composition:look -- <preset> --places` | command | 2 min |
-| 3. The "before" pictures: `composition:look -- <preset> --only before --out DIR` | command | 1 min |
-| 4. Write the rows, stretch by stretch, from the table and the sources | by eye | in step 1's |
-| 5. Look at 24 places, change rows, look again (six rounds); mark a row the map's drawing led to `pictures` | command, then by eye | 9 min |
-| 6. Look again at other seasons and skies, and every 8 m along two stretches | command, then by eye | 5 min |
-| 7. `composition:look -- <preset> --cost`, and thin what is over | command | 2 min |
-| 8. The file's digest in `ASSETS.toml`, then the tests: `composition-file.test.ts` holds the file, `check:repo` the digest | command | 1 min |
+| Step                                                                                                                      | How                  | Time               |
+| ------------------------------------------------------------------------------------------------------------------------- | -------------------- | ------------------ |
+| 1. Read what is known of the place, in open written sources                                                               | by eye               | 13 min with step 4 |
+| 2. Fetch its named places as a table (Wikidata, CC0), and put them on the route: `composition:look -- <preset> --places`  | command              | 2 min              |
+| 3. The "before" pictures: `composition:look -- <preset> --only before --out DIR`                                          | command              | 1 min              |
+| 4. Write the rows, stretch by stretch, from the table and the sources                                                     | by eye               | in step 1's        |
+| 5. Look at 24 places, change rows, look again (six rounds); mark a row the map's drawing led to `pictures`                | command, then by eye | 9 min              |
+| 6. Look again at other seasons and skies, and every 8 m along two stretches                                               | command, then by eye | 5 min              |
+| 7. `composition:look -- <preset> --cost`, and thin what is over                                                           | command              | 2 min              |
+| 8. The file's digest in `ASSETS.toml`, then the tests: `composition-file.test.ts` holds the file, `check:repo` the digest | command              | 1 min              |
 
 The stored light of ADR 0118, where a route has one, is worked out again after its planting changes,
 and last. `light:bake` finds the route's composition by its name, as a ride does. A ride tells whether

@@ -36,7 +36,14 @@ import {
   type RunOnGround,
 } from './boundary-runs-testing';
 import { groundHeightReader, standingOnGround, type TerrainMesh } from './landform';
-import { hairpinRoute, hillRoute, northRoute, windingRoute } from './route-fixtures-testing';
+import {
+  crossingRoute,
+  hairpinRoute,
+  hillRoute,
+  northRoute,
+  stadiumRoute,
+  windingRoute,
+} from './route-fixtures-testing';
 import type { ScatterItem, StructureKind } from './scatter';
 import { sceneFrame } from './scene';
 import {
@@ -497,7 +504,15 @@ describe('where the ground under a piece is not one slope — #4774', () => {
     'stands a piece turned every way on %s as the rule says, and leaves out only one with an end in the air',
     (_name, profile, alongs, bend) => {
       // Each of the rule's cases, counted: the controls below say which a scene must hold.
-      const seen = { plain: 0, oneEnd: 0, neither: 0, dipped: 0, otherSheet: 0, hung: 0 };
+      const seen = {
+        plain: 0,
+        oneEnd: 0,
+        neither: 0,
+        dipped: 0,
+        halfWay: 0,
+        otherSheet: 0,
+        hung: 0,
+      };
       let pieces = 0;
       for (const along of alongs) {
         const frame = frameAt(profile, along);
@@ -540,6 +555,7 @@ describe('where the ground under a piece is not one slope — #4774', () => {
           // It follows nothing steeper than it says, whatever is under its ends.
           expect(Math.abs(slopes[at] as number)).toBeLessThanOrEqual(BOUNDARY_STEEPEST + 1e-6);
           pieces += 1;
+          if (expected.dippedHalfWay) seen.halfWay += 1;
           const known = expected.evidence.filter(Boolean).length;
           if (expected.dipped) seen.dipped += 1;
           else if (known === 2) seen.plain += 1;
@@ -565,6 +581,7 @@ describe('where the ground under a piece is not one slope — #4774', () => {
         expect(seen.hung).toBeGreaterThanOrEqual(bend.hung);
         expect(seen.oneEnd).toBeGreaterThan(5);
         expect(seen.dipped).toBeGreaterThan(5);
+        expect(seen.halfWay).toBeGreaterThan(5);
       } else {
         // And on a plain hill, where a wall was missing until #4774, none is.
         expect(seen.hung).toBe(0);
@@ -590,12 +607,14 @@ describe('where the ground under a piece is not one slope — #4774', () => {
       for (let along = 0; along <= to; along += step) {
         const frame = frameAt(profile, along);
         const slopes = frame.scatterSlopes as ArrayLike<number>;
+        const drawn = groundHeightReader(frame.terrain.mesh);
         for (const [at, item] of frame.scatter.entries()) {
           if (!isBoundary(item)) continue;
           pieces += 1;
           const ground = groundOf({ corridor: frame.corridor, mesh: frame.terrain.mesh }, item);
           const foot = BOUNDARY_FOOT_METRES * item.scale;
-          const { ends, between, buried } = clearanceOf(ground, item, slopes[at] as number);
+          const { ends, buried } = clearanceOf(ground, item, slopes[at] as number);
+          const { between } = clearanceOf(drawn, item, slopes[at] as number);
           const where = `${item.kind} at ${String(along)} m`;
           expect(ends, where).toBeLessThanOrEqual(foot + 1e-5);
           // Nor is it in the ground: its middle no deeper than this.
@@ -605,8 +624,43 @@ describe('where the ground under a piece is not one slope — #4774', () => {
       }
       expect(pieces).toBeGreaterThan(1_000);
       // ⚠️ What is left: a sliver of a lower sheet between a piece's ends,
-      // which no reading of three heights sees. Held to one piece in 500.
-      expect(clearBetween / pieces).toBeLessThan(1 / 500);
+      // which no reading of five heights sees. Held to one piece in 1 000.
+      expect(clearBetween / pieces).toBeLessThan(1 / 1_000);
+    },
+  );
+
+  /*
+   * #4810: roads no number here was chosen on, and the ground asked as it is
+   * drawn: the highest triangle over a point, and not which sheet of it the
+   * rule would call the piece's own ({@link groundOf} is that rule's).
+   */
+  it.each([
+    ['a hairpin of 12 m to the left', hairpinRoute(12, 'left')],
+    ['a hairpin of 12 m to the right', hairpinRoute(12, 'right')],
+    ['a loop of two 30 m bends', stadiumRoute(30)],
+    ['a road that crosses itself', crossingRoute()],
+  ] as const)(
+    'nor any point of one ahead of the rider over the drawn ground on %s',
+    (_name, profile) => {
+      let pieces = 0;
+      let clear = 0;
+      for (let along = 0; along < profile.totalDistance; along += 3) {
+        const { scatter, scatterSlopes, camera, terrain } = frameAt(profile, along);
+        const drawn = groundHeightReader(terrain.mesh);
+        for (const [at, item] of scatter.entries()) {
+          if (!isBoundary(item)) continue;
+          const ahead =
+            (item.x - camera.x) * camera.headingX + (item.z - camera.z) * camera.headingZ;
+          if (ahead < -BOUNDARY_PIECE_METRES) continue;
+          pieces += 1;
+          const foot = BOUNDARY_FOOT_METRES * item.scale;
+          const { ends, between } = clearanceOf(drawn, item, scatterSlopes?.[at] as number);
+          expect(ends, `${item.kind} at ${String(along)} m`).toBeLessThanOrEqual(foot + 1e-4);
+          if (between > 2 * foot) clear += 1;
+        }
+      }
+      expect(pieces).toBeGreaterThan(5_000);
+      expect(clear / pieces).toBeLessThan(1 / 1_000);
     },
   );
 
@@ -696,8 +750,15 @@ describe('where the ground under a piece is not one slope — #4774', () => {
 
   it('lowers the higher end into a dip deeper than its foot, then the two together', () => {
     // Heights under the back, the middle and the front of a piece 8 m long, by hand.
-    const over = (back: number, middle: number, front: number): RunOnGround =>
-      runOver((_x, z) => (z < -1 ? back : z > 1 ? front : middle), {
+    // Half way to an end the ground is half way there, unless it is given.
+    const over = (
+      back: number,
+      middle: number,
+      front: number,
+      halfBack = (back + middle) / 2,
+      halfFront = (front + middle) / 2,
+    ): RunOnGround =>
+      runOver((_x, z) => [back, halfBack, middle, halfFront, front][z / 2 + 2] as number, {
         x: 0,
         z: 0,
         rotation: 0,
@@ -727,6 +788,13 @@ describe('where the ground under a piece is not one slope — #4774', () => {
     expect(over(-1, 0, -9)).toMatchObject({ evidence: [true, false], hangs: true });
     // Over no ground there is nothing for it to hang above.
     expect(over(-1, 0, Number.NaN)).toMatchObject({ front: 1, hangs: false });
+    // #4810: a fold half way to its back: that end down until the foot is in it.
+    const fold = over(0, 0, 0, -1);
+    expect(fold.front).toBe(0);
+    expect((3 * fold.back + fold.front) / 4).toBeCloseTo(-1 + BOUNDARY_FOOT_METRES, 12);
+    expect(fold).toMatchObject({ dippedHalfWay: true, hangs: false });
+    // And further down than the ground it follows there it is another leg's: left as it was.
+    expect(over(0, 0, 0, -2.1)).toMatchObject({ y: 0, slope: 0, dippedHalfWay: false });
   });
 });
 
@@ -736,7 +804,7 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
    * it, and that ground drifts a little between frames as the rows of the
    * drawn ground move with the rider: at bends a piece close ahead came and
    * went. Now nothing is left out for a slope, and where a piece stands is
-   * continuous in the three heights it reads. Until #4882 one still came and
+   * continuous in the five heights it reads. Until #4882 one still came and
    * went with another leg's sheet, as that came over it, or past the line this
    * frame's ground starts on, and left it; now it stands on its own ground
    * (`landform.ts` §`ownGround`, §`endGround`). Nor is one gone for want of
@@ -749,9 +817,10 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
     ['a winding road', windingRoute(1_500), 380, 530, 0.25],
   ] as const)('frame by frame, a metre at a time, on %s', (_name, profile, from, to, steps) => {
     interface Seen {
-      readonly under: readonly [number, number, number];
+      /** Under its back, its middle, its front, and half way to each. */
+      readonly under: readonly number[];
       readonly ends: readonly [number, number];
-      readonly evidence: readonly [boolean, boolean];
+      readonly evidence: readonly boolean[];
     }
     // A frame does not say the height a piece was planned at, only where it
     // stands, which with a dip under it can be nearer another leg's sheet than
@@ -768,7 +837,11 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
         .reduce((best, next) => (off(next) < off(best) ? next : best), nearest);
     };
     const underOf = (item: ScatterItem, ground: ReturnType<typeof groundOf>): Seen['under'] => {
-      return [ground(...runEnd(item, -1)), ground(item.x, item.z), ground(...runEnd(item, 1))];
+      return [
+        ground(...runEnd(item, -1)),
+        ground(item.x, item.z),
+        ...[1, -0.5, 0.5].map((sign) => ground(...runEnd(item, sign))),
+      ];
     };
     let before = new Map<string, Seen>();
     const last = new Map<string, number>();
@@ -790,23 +863,30 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
         const here: Seen = {
           under: underOf(item, ground),
           ends: drawnEnds(item, slopes[at] as number),
-          evidence: expected.evidence,
+          evidence: [...expected.evidence, ...expected.halfWay],
         };
         now.set(key, here);
         const was = before.get(key);
         if (was === undefined) continue;
-        if (was.evidence[0] !== here.evidence[0] || was.evidence[1] !== here.evidence[1]) {
+        if (here.evidence.some((known, k) => known !== was.evidence[k])) {
           evidenceChanged += 1;
           continue;
         }
         pairs += 1;
         // How far the ground it reads moved: an end over none reads as not moving.
-        const ground3 = here.under.map((height, k) => {
+        const moves = here.under.map((height, k) => {
           const change = Math.abs(height - (was.under[k] as number));
           return Number.isNaN(change) ? 0 : change;
         });
-        const allowed =
-          (ground3[0] as number) + 2 * (ground3[1] as number) + (ground3[2] as number);
+        const [back, middle, front, halfBack, halfFront] = moves as [
+          number,
+          number,
+          number,
+          number,
+          number,
+        ];
+        // An end is four thirds as far from its middle as where the line meets a dip half way there.
+        const allowed = back + 2 * middle + front + (4 / 3) * (halfBack + halfFront);
         const jump = Math.max(
           Math.abs(here.ends[0] - was.ends[0]),
           Math.abs(here.ends[1] - was.ends[1]),

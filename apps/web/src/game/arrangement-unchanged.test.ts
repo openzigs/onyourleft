@@ -414,8 +414,13 @@ describe('the arrangement a route produces — #341', () => {
     // sweep's 6 114 are others by over half a millimetre, 347 by over 10 mm,
     // the most by 83 mm. With those kinds' heights left out it is `c483d426`
     // before and after, measured on both, and it is held next.
-    expect(digest(placed.map(serialise))).toBe('0d542c68');
-    expect(digest(placed.map(serialiseBuilt))).toBe('c483d426');
+    //
+    // ⚠️ **And for #4810, and ONLY the heights of house models moved** —
+    // `0d542c68` and `c483d426` before it. A model's floor has one height a
+    // pass too, where it had each frame's. With the models' heights left out
+    // the two are `a9fb74d7` and `54997501` before and after, measured on both.
+    expect(digest(placed.map(serialise))).toBe('0fb385b5');
+    expect(digest(placed.map(serialiseBuilt))).toBe('9e36386b');
   });
 
   it('places the same scenery with a budget that takes none of it away — #4833', () => {
@@ -423,8 +428,9 @@ describe('the arrangement a route produces — #341', () => {
     const every = sweep(false, 1_000_000);
     expect(every).toHaveLength(10_245);
     // ⚠️ `381ea420` until #4907, for the reason above: heights alone.
-    expect(digest(every.map(serialise))).toBe('729b67df');
-    expect(digest(every.map(serialiseBuilt))).toBe('0e7d6e2a');
+    // ⚠️ And `729b67df` and `0e7d6e2a` until #4810, for the reason above.
+    expect(digest(every.map(serialise))).toBe('c763e870');
+    expect(digest(every.map(serialiseBuilt))).toBe('0794ca83');
     expect(digest(every.map(serialisePlan))).toBe('c4b65dc1');
   });
 
@@ -526,8 +532,10 @@ describe('the arrangement a route produces — #341', () => {
     // ⚠️ **#4833 moved this control, for the sweep's reason, and it was
     // `6e9f3d1c` / `39211790`, 6 961 natural items in 1 025 places until then.**
     // ⚠️ `47b452f5` until #4907, for the sweep's reason: plants' heights alone.
-    expect(digest(wooded.map(serialise))).toBe('2cf00186');
-    expect(digest(wooded.map(serialiseBuilt))).toBe('91c89cdc');
+    // ⚠️ `2cf00186` and `91c89cdc` until #4810, for the sweep's reason: the
+    // house models' heights alone.
+    expect(digest(wooded.map(serialise))).toBe('f90bd28f');
+    expect(digest(wooded.map(serialiseBuilt))).toBe('82144f05');
     // ⚠️ And `ab1429af` until #3319's review, for the same reason.
     expect(digest(wooded.map(serialisePlan))).toBe('b3dc49b1');
     expect(natural.length).toBe(6340);
@@ -695,7 +703,7 @@ describe('the arrangement a route produces — #341', () => {
     // ⚠️ Since #4775 that house, a model, has its floor on the lowest ground
     // under its corners, 0.15 m under the ground at its point (`-0.284` before).
     expect(first === undefined ? '' : serialise(first)).toBe(
-      'building 32.895 -0.438 193.409 2.058 1.000',
+      'building 32.895 -0.437 193.409 2.058 1.000',
     );
     // ⚠️ Since #1534 the middle item is a different one again, for #571's
     // reason the other way round: the cleared village makes the sweep 291

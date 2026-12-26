@@ -2,8 +2,8 @@
 
 /**
  * #4774's rule for a wall, hedge or fence along the ground, restated for the
- * tests from the heights under its middle and its two ends, as absolute
- * heights and with nothing of `landform.ts` §`runAlong`: `boundary-ends.test.ts`
+ * tests from the heights under its middle, its two ends and half way to each
+ * (#4810), as absolute heights and with nothing of `landform.ts` §`runAlong`: `boundary-ends.test.ts`
  * and `landform.test.ts` hold the frame's scenery and the belts' instances to
  * it, each with a reader of its own.
  */
@@ -31,6 +31,10 @@ export interface RunOnGround {
   readonly evidence: readonly [boolean, boolean];
   /** Whether a dip under its middle lowered an end. */
   readonly dipped: boolean;
+  /** The same of the ground half way to each, where it was a dip for the foot to reach — #4810. */
+  readonly halfWay: readonly [boolean, boolean];
+  /** Whether that ground lowered an end. */
+  readonly dippedHalfWay: boolean;
   /**
    * Whether an end would stand further above the ground under it than the
    * piece's foot reaches: such a piece is left out.
@@ -102,8 +106,8 @@ export function sheetsOver(
 /**
  * The ground `piece` stands on, as #4882 says it, for {@link runOver} and
  * {@link clearanceOf} to ask: the highest drawn at each point, but for a sheet
- * of another leg's more than a metre over its middle, or further over an end
- * than it follows ground, under which its own is looked for, or failing one the
+ * of another leg's more than a metre over its middle, or further over a point
+ * of it than it follows ground to there, under which its own is looked for, or failing one the
  * lowest over it; and none behind the line the frame's ground starts on.
  * `piece.y` is the height it was planned at, or stands at.
  */
@@ -112,8 +116,7 @@ export function groundOf(
   piece: RunPiece & { readonly y: number },
 ): (x: number, z: number) => number {
   const highest = groundHeightReader(mesh);
-  const reach = BOUNDARY_STEEPEST * runHalf(piece);
-  const by = (x: number, z: number, height: number, above: number): number => {
+  const by = (x: number, z: number, height: number, above: number, reach: number): number => {
     const top = highest(x, z);
     if (!(top - height > above)) return top;
     const sheets = sheetsOver(mesh, x, z);
@@ -122,7 +125,7 @@ export function groundOf(
     // With none by that height, the lowest of those over it.
     return Math.min(top, ...sheets.filter((each) => each - height > above));
   };
-  const middle = by(piece.x, piece.z, piece.y, 1);
+  const middle = by(piece.x, piece.z, piece.y, 1, BOUNDARY_STEEPEST * runHalf(piece));
   const [first] = corridor.centre;
   const next = corridor.centre.find(({ x, z }) => x !== first?.x || z !== first.z);
   if (first === undefined || next === undefined) throw new Error('no road');
@@ -130,7 +133,8 @@ export function groundOf(
   const [aheadX, aheadZ] = [(next.x - first.x) / apart, (next.z - first.z) / apart];
   return (x, z) => {
     if (x === piece.x && z === piece.z) return middle;
-    const under = by(x, z, middle, reach);
+    const reach = BOUNDARY_STEEPEST * Math.hypot(x - piece.x, z - piece.z);
+    const under = by(x, z, middle, reach, reach);
     const past = (x - first.x) * aheadX + (z - first.z) * aheadZ;
     if (past >= 0 || past < -reach || middle - under <= reach) return under;
     const inside = highest(x + aheadX * (0.02 - past), z + aheadZ * (0.02 - past));
@@ -143,7 +147,7 @@ export function runHalf(piece: Pick<RunPiece, 'scale'>): number {
   return (BOUNDARY_PIECE_METRES / 2) * piece.scale;
 }
 
-/** Where a piece's end is in plan: `sign` −1 its back, +1 its front. Ahead is `(sin, cos)`. */
+/** Where a piece's end is in plan: `sign` −1 its back, +1 its front, ±½ half way there. Ahead is `(sin, cos)`. */
 export function runEnd(piece: RunPiece, sign: number): readonly [number, number] {
   const run = runHalf(piece) * sign;
   return [piece.x + Math.sin(piece.rotation) * run, piece.z + Math.cos(piece.rotation) * run];
@@ -187,6 +191,18 @@ export function runOver(
     back -= rest;
     front -= rest;
   }
+  // #4810: half way to each end its foot is in the ground, unless that ground
+  // is further down than half of what the end itself may be.
+  const foot = BOUNDARY_FOOT_METRES * piece.scale;
+  const quarters = [ground(...runEnd(piece, -0.5)), ground(...runEnd(piece, 0.5))] as const;
+  const halfWay: [boolean, boolean] = [
+    middle - quarters[0] <= reach / 2,
+    middle - quarters[1] <= reach / 2,
+  ];
+  // Where an end is with the line at that ground's foot half way to it.
+  const [level, tipped] = [back, front];
+  if (halfWay[0]) back = Math.min(back, (4 * (quarters[0] + foot) - front) / 3);
+  if (halfWay[1]) front = Math.min(front, (4 * (quarters[1] + foot) - back) / 3);
   return {
     y: (back + front) / 2,
     slope: (front - back) / (2 * half),
@@ -194,6 +210,8 @@ export function runOver(
     front,
     evidence,
     dipped: over > 0,
+    halfWay,
+    dippedHalfWay: back < level || front < tipped,
     // Over no ground there is nothing to hang above: `NaN` is no more than anything.
     hangs:
       back - under[0] > BOUNDARY_FOOT_METRES * piece.scale ||
