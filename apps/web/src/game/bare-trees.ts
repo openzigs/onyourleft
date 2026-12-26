@@ -345,7 +345,7 @@ const TRIANGLES_AT_MOST = 2 ** 21;
  * and no branch is stripped. In place. Answers where the crown starts.
  *
  * Every broadleaf's is put in order behind the loading screen, a mesh at a
- * time (#4886, `three-renderer.ts` §`readyWinter`), so it is written for speed.
+ * time (#4886, `three-renderer.ts` §`readyCrown`), so it is written for speed.
  */
 export function cardsLast(
   indices: Uint16Array | Uint32Array,
@@ -404,6 +404,72 @@ export function cardsLast(
   }
   indices.set(ordered);
   return start;
+}
+
+/** How many sides a crown is put in order from. @see crownFromSides */
+export const CROWN_SIDES = 4;
+
+/**
+ * Which side of a tree `(x, z)` is on, both measured from its trunk and along
+ * its OWN axes: a quarter turn each, the first about `+x`, the next about `+z`.
+ */
+export function crownSide(x: number, z: number): number {
+  if (Math.abs(x) >= Math.abs(z)) return x >= 0 ? 0 : 2;
+  return z >= 0 ? 1 : 3;
+}
+
+/**
+ * A crown in LEAF, put in order from each of its {@link CROWN_SIDES} sides —
+ * #4931: the leaf triangles whose middle is furthest out on that side first,
+ * then the wood. Drawn from the side it is seen from, a leaf is written before
+ * the leaves it hides, which the depth test then refuses before they are
+ * shaded; in the order the files hold them, most of a crown was shaded and
+ * then painted over. The same triangles whichever side it is, so the picture is
+ * the same.
+ *
+ * Three numbers a vertex in `positions`. At load, for {@link cardsLast}'s
+ * reason, and so written as it is: the place and the triangle in one number.
+ */
+export function crownFromSides(
+  indices: Uint16Array | Uint32Array,
+  isLeaf: (vertex: number) => boolean,
+  positions: ArrayLike<number>,
+): readonly (Uint16Array | Uint32Array)[] {
+  const leaves: number[] = [];
+  const wood: number[] = [];
+  for (let first = 0; first < indices.length; first += 3) {
+    (isLeaf(indices[first] as number) ? leaves : wood).push(first);
+  }
+  const along = (first: number, axis: 0 | 2): number =>
+    (positions[(indices[first] as number) * 3 + axis] as number) +
+    (positions[(indices[first + 1] as number) * 3 + axis] as number) +
+    (positions[(indices[first + 2] as number) * 3 + axis] as number);
+  let span = 0;
+  for (const first of leaves) {
+    span = Math.max(span, Math.abs(along(first, 0)), Math.abs(along(first, 2)));
+  }
+  const places = new Float64Array(leaves.length);
+  return Array.from({ length: CROWN_SIDES }, (_, side) => {
+    const axis = side % 2 === 0 ? 0 : 2;
+    const outward = side < 2 ? 1 : -1;
+    leaves.forEach((first, at) => {
+      // 0 at the outermost, and a whole number, so that the triangle fits under it.
+      const inward = Math.round((1 - (outward * along(first, axis)) / (span || 1)) * 2 ** 20);
+      places[at] = inward * TRIANGLES_AT_MOST + at;
+    });
+    places.sort();
+    const ordered = indices.slice();
+    let to = 0;
+    const put = (first: number): void => {
+      ordered[to] = indices[first] as number;
+      ordered[to + 1] = indices[first + 1] as number;
+      ordered[to + 2] = indices[first + 2] as number;
+      to += 3;
+    };
+    for (const place of places) put(leaves[place % TRIANGLES_AT_MOST] as number);
+    for (const first of wood) put(first);
+    return ordered;
+  });
 }
 
 /** The share of a crown's baked occlusion that was its leaves' own, and goes with them. */

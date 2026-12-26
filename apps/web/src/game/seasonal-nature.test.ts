@@ -42,6 +42,7 @@ import { seasonOn, type CalendarDay } from './season';
 import {
   AUTUMN_HUE_DEGREES,
   goesBare,
+  mergeShapeMaterials,
   prepareRealisticShape,
   MappedBuildingBelt,
   RealisticStructureBelts,
@@ -151,6 +152,7 @@ function aWood(): Record<'broadleaf' | 'conifer' | 'shrub' | 'rock', RealisticSh
 /** A material's program after its `onBeforeCompile`, and the uniforms it binds. */
 function compiled(material: unknown): {
   readonly fragment: string;
+  readonly vertex: string;
   readonly uniforms: Record<string, { value: unknown } | undefined>;
 } {
   const shader = {
@@ -158,13 +160,17 @@ function compiled(material: unknown): {
     vertexShader:
       '#include <common>\n#include <begin_vertex>\n#include <color_vertex>\n#include <fog_pars_vertex>\n#include <fog_vertex>',
     fragmentShader:
-      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <opaque_fragment>\n#include <fog_pars_fragment>\n#include <fog_fragment>',
+      '#include <common>\n#include <map_pars_fragment>\n#include <normalmap_pars_fragment>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <color_fragment>\n#include <opaque_fragment>\n#include <fog_pars_fragment>\n#include <fog_fragment>',
   };
   (material as { onBeforeCompile: (shader: unknown, renderer: unknown) => void }).onBeforeCompile(
     shader,
     undefined,
   );
-  return { fragment: shader.fragmentShader, uniforms: shader.uniforms };
+  return {
+    fragment: shader.fragmentShader,
+    vertex: shader.vertexShader,
+    uniforms: shader.uniforms,
+  };
 }
 
 /** Every surface a realistic structure wears. */
@@ -490,7 +496,7 @@ describe('a broadleaf with its leaves down — #4860', () => {
         // A twig is told before a map is read, and leaves past all of three's light.
         const [told, lit, blended] = [
           'if (oylTwigOn) {',
-          '#include <opaque_fragment>\n}',
+          '#include <opaque_fragment>\n#ifdef OYL_LEAVES_DOWN\n}',
           'gl_FragColor.a = oylSeen;',
         ].map((line) => fragment.indexOf(line)) as [number, number, number];
         expect(told, shape.name).toBeGreaterThan(0);
@@ -514,6 +520,113 @@ describe('a broadleaf with its leaves down — #4860', () => {
     }
     expect(goesBare(fir.impostor?.material as Parameters<typeof goesBare>[0])).toBe(false);
     expect(impostorOf(fir).uniforms['oylBareTrees']).toBeUndefined();
+  });
+
+  /** `text` as the compiler sees it: what our own `#ifdef`s leave with `defines` defined. */
+  const preprocessed = (text: string, defines: Readonly<Record<string, unknown>>): string => {
+    const taken: boolean[] = [];
+    return text
+      .split('\n')
+      .filter((line) => {
+        const [, asked, name = ''] = /^\s*#(ifdef|ifndef|if|else|endif)\b\s*(\w*)/.exec(line) ?? [];
+        if (asked === 'ifdef') taken.push(name in defines);
+        else if (asked === 'ifndef') taken.push(!(name in defines));
+        // Three's own, of what else a mesh has: kept.
+        else if (asked === 'if') taken.push(true);
+        else if (asked === 'else') taken.push(!(taken.pop() ?? true));
+        else if (asked === 'endif') taken.pop();
+        else return taken.every((each) => each);
+        return false;
+      })
+      .join('\n');
+  };
+
+  it('compiles a broadleaf for the leaves it has: nothing of a twig in leaf, and nothing falling once all are down — #4931', () => {
+    const { oak, belt } = aWinterWood();
+    const [part] = oak.parts;
+    const material = part?.material as unknown as {
+      readonly defines: Readonly<Record<string, unknown>>;
+      readonly version: number;
+    };
+    /** What is compiled, and how many times it was asked to be so far. */
+    const program = () => {
+      const { fragment, vertex } = compiled(material);
+      const defines = { ...material.defines, USE_INSTANCING: '' };
+      return {
+        fragment: preprocessed(fragment, defines),
+        vertex: preprocessed(vertex, defines),
+        version: material.version,
+      };
+    };
+    const first = program();
+    belt.setBare(0);
+    const summer = program();
+    expect(summer).toEqual(first);
+    for (const text of [summer.fragment, summer.vertex]) {
+      expect(text).not.toMatch(/oylBare|oylTwig|oylSeen|vOylLeafAt/);
+    }
+    // The levels still hand over by the dither.
+    expect(summer.fragment.match(/oylDither >= vOylKeep\.y\) discard;/g)).toHaveLength(1);
+
+    belt.setBare(0.5);
+    const autumn = program();
+    expect(autumn.version).toBeGreaterThan(summer.version);
+    expect(autumn.vertex).toContain('vOylBare = oylBareAt(');
+    expect(autumn.fragment).toContain('oylLeafFalls(vOylLeafAt');
+    expect(autumn.fragment).toContain('varying float vOylBare;');
+
+    belt.setBare(1);
+    const winter = program();
+    expect(winter.version).toBeGreaterThan(autumn.version);
+    expect(winter.vertex).not.toMatch(/oylBare|vOylLeafAt/);
+    expect(winter.fragment).toContain('const float vOylBare = 1.0;');
+    expect(winter.fragment).not.toContain('vOylLeafAt');
+    // The air between the twigs goes before anything of a twig is worked out,
+    // and after every difference between neighbours is taken.
+    const air = winter.fragment.indexOf('oylTwig < 0.2) discard;');
+    expect(air).toBeGreaterThan(winter.fragment.indexOf('dFdy(vViewPosition)'));
+    expect(air).toBeGreaterThan(winter.fragment.indexOf('texture2D(oylTwigs'));
+    expect(air).toBeLessThan(winter.fragment.indexOf('abs(dot(oylFace'));
+
+    // Asked on every frame, and compiled once a season.
+    belt.setBare(1);
+    expect(program()).toEqual(winter);
+    belt.setBare(0);
+    expect({ ...program(), version: 0 }).toEqual({ ...summer, version: 0 });
+  });
+
+  it('keys a merged tree’s program by which of its layers is the leaves, read first and by themselves — #4931', () => {
+    const texture = (): unknown => ({
+      matrix: { elements: [1, 0, 0, 0, 1, 0, 0, 0, 1], identity: () => undefined },
+      channel: 0,
+      clone: texture,
+      dispose: () => undefined,
+    });
+    /** A tree of bark and leaves in one material, its layers in the order given. */
+    const merged = (order: 'bark first' | 'leaves first') => {
+      const shape = aTree();
+      const parts = shape.parts.map(({ geometry, material }) => {
+        Object.assign(material, { map: texture(), normalMap: texture() });
+        const plane = geometry.clone();
+        plane.setAttribute('uv', plane.getAttribute('position').clone());
+        return { geometry: plane, material };
+      });
+      const [part] = mergeShapeMaterials(
+        { ...shape, parts: order === 'bark first' ? parts : parts.toReversed() },
+        'tree',
+      ).parts;
+      return {
+        key: part?.material.customProgramCacheKey(),
+        read: /oylOfCard = texture2D\((\w+), uv\);\n\s+if \(oylAt == (\d)\)/.exec(
+          compiled(part?.material).fragment,
+        ),
+      };
+    };
+    const [bark, leaves] = [merged('bark first'), merged('leaves first')];
+    expect(bark.read?.slice(1)).toEqual(['oylLayerMap1', '1']);
+    expect(leaves.read?.slice(1)).toEqual(['map', '0']);
+    // Two texts under one key are one program to three, and one of them reads its bark as leaves.
+    expect(bark.key).not.toBe(leaves.key);
   });
 
   describe('a hand-over between two levels, run from the programs three is handed', () => {
@@ -804,6 +917,43 @@ describe('a broadleaf with its leaves down — #4860', () => {
     });
     // Whichever species it is: the two lines drew them in opposite orders.
     expect(new Set(firstDrawn).size).toBe(2);
+  });
+
+  it('draws the species whose nearest tree is nearer first in leaf, inside its level — #4931', () => {
+    const [oak, plane] = [aTree('generated_oak_a', atlas), aTree('generated_plane_a', atlas)];
+    const belt = new RealisticVegetationBelt(new Map([['tree-broadleaf', [oak, plane]]] as const));
+    /** Each species' distant pictures: how near its nearest is, and when they are drawn. */
+    const pictures = (nearest: number) => {
+      belt.setBare(0);
+      belt.update(
+        Array.from({ length: 20 }, (_, at) => ({
+          ...(line('tree-broadleaf', 1)[0] as ScatterItem),
+          variant: at % 2,
+          z: 14 + Math.floor(at / 2) * 6 + (at % 2 === nearest ? 0 : 3),
+        })),
+        pose,
+      );
+      return drawn(belt.levelsOf('tree-broadleaf').impostor).map(
+        ({ count, instanceMatrix: { array }, renderOrder }) => ({
+          nearest: Math.min(...Array.from({ length: count }, (_, at) => array[at * 16 + 14] ?? 0)),
+          renderOrder,
+        }),
+      );
+    };
+    const firstDrawn = [0, 1].map((nearest) => {
+      const found = pictures(nearest);
+      const [first, last] = found.toSorted((a, b) => a.renderOrder - b.renderOrder);
+      expect(first?.nearest).toBeLessThan(last?.nearest ?? -Infinity);
+      expect(first?.renderOrder).toBeGreaterThanOrEqual(FOLIAGE_RENDER_ORDER.impostor);
+      // Still before whatever is drawn after its level.
+      expect(last?.renderOrder).toBeLessThan(FOLIAGE_RENDER_ORDER.impostor + 1);
+      return found.findIndex((each) => each === first);
+    });
+    // Whichever species it is: the two lines drew them in opposite orders.
+    expect(new Set(firstDrawn).size).toBe(2);
+    // The control, which draws by no order of ours, is left alone.
+    belt.setFoliageOrdered(false);
+    expect(pictures(0).map(({ renderOrder }) => renderOrder)).toEqual([0, 0]);
   });
 
   it('casts a thinner shade from a bare crown, and a fir’s and a laurel’s as ever', () => {

@@ -84,7 +84,8 @@ import { footwayTriangles } from './footway-surfaces';
 import { GROUND_BLOB_LIFT_METRES } from './ground-blob';
 import { landClassMask } from './land-class';
 import { mappedBuildingsOf } from './mapped-buildings';
-import { CAMERA_TARGET_AHEAD_METRES } from './camera';
+import type { ScatterItem } from './scatter';
+import { CAMERA_BEHIND_METRES, CAMERA_TARGET_AHEAD_METRES } from './camera';
 import type { StoredIndex } from './light-file';
 import type { GameView, RiderMarker, RidingInputs, SceneFrame } from './port';
 import { readGlb } from './model-bytes-testing';
@@ -5862,10 +5863,20 @@ describe('the committed broadleaves with their leaves down, on the loaded world 
   /** What is read of a tree's mesh, without naming three (`three-seam.test.ts`). */
   interface TreeMesh {
     readonly geometry: {
-      readonly index: { readonly array: ArrayLike<number>; readonly count: number };
+      readonly index: {
+        readonly array: ArrayLike<number>;
+        readonly count: number;
+        readonly version: number;
+      };
       readonly drawRange: { readonly start: number; readonly count: number };
-      getAttribute(name: 'oylLayer'): { getX(at: number): number };
+      getAttribute(name: 'oylLayer' | 'position'): {
+        getX(at: number): number;
+        getY(at: number): number;
+        getZ(at: number): number;
+      };
     };
+    readonly count: number;
+    readonly instanceMatrix: { readonly array: ArrayLike<number> };
     readonly material: {
       onBeforeCompile(shader: Program, renderer: undefined): void;
     } & Partial<Program>;
@@ -5887,6 +5898,22 @@ describe('the committed broadleaves with their leaves down, on the loaded world 
   };
   const included = (chunks: readonly string[], fog: readonly string[]): string =>
     [...chunks, ...fog].map((chunk) => `#include <${chunk}>`).join('\n');
+  /** The program three is handed for a mesh, and what it binds. */
+  const programOf = (mesh: TreeMesh | undefined): Program => {
+    if (mesh === undefined) throw new Error('no such mesh');
+    // A `ShaderMaterial` brings its own text and uniforms; three writes the others'.
+    const own = mesh.material;
+    const shader: Program = {
+      uniforms: own.uniforms ?? {},
+      vertexShader:
+        own.vertexShader ?? included(PROGRAM.vertexShader, ['fog_pars_vertex', 'fog_vertex']),
+      fragmentShader:
+        own.fragmentShader ??
+        included(PROGRAM.fragmentShader, ['fog_pars_fragment', 'fog_fragment']),
+    };
+    own.onBeforeCompile(shader, undefined);
+    return shader;
+  };
   const levelsOf = async (kind: 'tree-broadleaf' | 'tree-conifer') => {
     const renderer = await loadedForAView();
     const belt = renderer.realisticVegetationOfLoadedWorld();
@@ -5928,25 +5955,102 @@ describe('the committed broadleaves with their leaves down, on the loaded world 
     for (const mesh of meshes) expect(drawn(mesh)).toMatchObject({ wood: 1, leaves: 1 });
   });
 
+  it('draws a tree in leaf from the side the camera is on, by the nearest of the trees a mesh draws, and by its winter order with any leaf down — #4931', async () => {
+    const { belt, meshes } = await levelsOf('tree-broadleaf');
+    const tree = (z: number, rotation: number): ScatterItem => ({
+      kind: 'tree-broadleaf',
+      x: 1,
+      y: 0,
+      z,
+      rotation,
+      scale: 1,
+      variant: 0,
+    });
+    /** How far toward the camera from its trunk the first and the last leaves drawn of a mesh's nearest tree are. */
+    const toward = (mesh: TreeMesh): readonly [number, number] => {
+      const { index } = mesh.geometry;
+      const layer = mesh.geometry.getAttribute('oylLayer');
+      const position = mesh.geometry.getAttribute('position');
+      const { array } = mesh.instanceMatrix;
+      const eye = { x: 0, z: -CAMERA_BEHIND_METRES };
+      const nearest = Array.from({ length: mesh.count }, (_, each) => each * 16).toSorted(
+        (a, b) => (array[a + 14] ?? NaN) - (array[b + 14] ?? NaN),
+      )[0] as number;
+      const of = (element: number): number => array[nearest + element] ?? NaN;
+      const [dx, dz] = [eye.x - of(12), eye.z - of(14)];
+      const leaves = Array.from({ length: index.count }, (_, slot) => index.array[slot] ?? NaN)
+        .filter((vertex) => layer.getX(vertex) !== 0)
+        .map((vertex) => {
+          const [x, y, z] = [position.getX(vertex), position.getY(vertex), position.getZ(vertex)];
+          const wx = of(0) * x + of(4) * y + of(8) * z;
+          const wz = of(2) * x + of(6) * y + of(10) * z;
+          return (wx * dx + wz * dz) / Math.hypot(dx, dz);
+        });
+      const mean = (some: readonly number[]): number =>
+        some.reduce((sum, each) => sum + each, 0) / some.length;
+      const tenth = Math.floor(leaves.length / 10);
+      return [mean(leaves.slice(0, tenth)), mean(leaves.slice(-tenth))];
+    };
+    const POSE = {
+      ...{ x: 0, y: 0, z: 0, headingX: 0, headingZ: 1, eyeRoadY: 0, targetRoadY: 0 },
+      targetAheadMetres: CAMERA_TARGET_AHEAD_METRES,
+    };
+    /** The order a mesh is drawn in, as one word. */
+    const orderOf = ({ geometry: { index } }: TreeMesh): string => Array.from(index.array).join();
+    const orders = new Set<string>();
+    const held = new Map<TreeMesh, { readonly order: string; readonly version: number }>();
+    for (let turn = 0; turn < 8; turn += 1) {
+      belt.setBare(0);
+      // The further one first, and turned the other way about.
+      belt.update([tree(30, turn * 0.785 + Math.PI), tree(12, turn * 0.785)], POSE);
+      const seen = meshes.filter(({ count }) => count > 0);
+      expect(seen.length).toBeGreaterThan(0);
+      for (const mesh of seen) {
+        const [first, last] = toward(mesh);
+        expect(first, `turned ${String(turn)}`).toBeGreaterThan(0.5);
+        expect(last, `turned ${String(turn)}`).toBeLessThan(-0.5);
+        // An index three is not told of a change to is drawn as it was.
+        const { version } = mesh.geometry.index;
+        const before = held.get(mesh);
+        if (before !== undefined)
+          expect(version > before.version).toBe(before.order !== orderOf(mesh));
+        held.set(mesh, { order: orderOf(mesh), version });
+        orders.add(orderOf(mesh));
+      }
+    }
+    // Four sides of each mesh that was drawn, and no fifth.
+    expect(orders.size % 4).toBe(0);
+    expect(orders.size).toBeGreaterThanOrEqual(4);
+    belt.setBare(0.5);
+    belt.update([tree(12, 0)], POSE);
+    for (const mesh of meshes) expect(orders.has(orderOf(mesh))).toBe(false);
+  });
+
+  it('reads a tree’s leaves ahead of the branch between its layers, and names no gradients for them — #4931', async () => {
+    const { meshes } = await levelsOf('tree-broadleaf');
+    const { fragmentShader } = programOf(meshes[0]);
+    for (const [name, leaves] of [
+      ['oylLayerTexel', 'oylLayerMap1'],
+      ['oylLayerNormalTexel', 'oylLayerNormalMap1'],
+    ] as const) {
+      const body = fragmentShader.split(`vec4 ${name}(vec2 uv) {`)[1]?.split('\n}\n')[0] ?? '';
+      const read = body.indexOf(`vec4 oylOfCard = texture2D(${leaves}, uv);`);
+      expect(read, name).toBeGreaterThan(0);
+      // The first `if` of all is the one that hands a leaf its own.
+      expect(body.indexOf('if ('), name).toBeGreaterThan(read);
+      expect(body.slice(body.indexOf('if (')), name).toMatch(
+        /^if \(oylAt == 1\) return oylOfCard;\n#endif/,
+      );
+      expect(body, name).toMatch(/#ifndef OYL_LEAVES_DOWN\s+vec4 oylOfCard/);
+    }
+  });
+
   it('frees the bare trees’ picture and the twigs with the rest of the world', async () => {
     const { renderer, impostor, meshes } = await levelsOf('tree-broadleaf');
-    const textureOf = (mesh: TreeMesh | undefined, uniform: string) => {
-      if (mesh === undefined) throw new Error('no such mesh');
-      // A `ShaderMaterial` brings its own text and uniforms; three writes the others'.
-      const own = mesh.material;
-      const shader: Program = {
-        uniforms: own.uniforms ?? {},
-        vertexShader:
-          own.vertexShader ?? included(PROGRAM.vertexShader, ['fog_pars_vertex', 'fog_vertex']),
-        fragmentShader:
-          own.fragmentShader ??
-          included(PROGRAM.fragmentShader, ['fog_pars_fragment', 'fog_fragment']),
-      };
-      own.onBeforeCompile(shader, undefined);
-      return shader.uniforms[uniform]?.value as {
+    const textureOf = (mesh: TreeMesh | undefined, uniform: string) =>
+      programOf(mesh).uniforms[uniform]?.value as {
         addEventListener(type: 'dispose', listener: () => void): void;
       };
-    };
     const freed = new Set<string>();
     textureOf(
       impostor.find((mesh) => mesh !== undefined),
