@@ -6516,6 +6516,21 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(measured.crankHeldPixels).toBe(0);
   });
 
+  test('turns the realistic rider’s wheels, and the steered one about its own axle — #4944', async ({
+    harnessRun,
+  }) => {
+    const { wheelTurn } = await realistic(harnessRun);
+    console.log(`#4944: pixels the wheels change ${JSON.stringify(wheelTurn)}`);
+    expect(wheelTurn.held).toBe(0);
+    expect(wheelTurn.turned).toBeGreaterThan(200);
+    // The whole way round puts every spoke back, but for a 32-bit number's rounding.
+    expect(wheelTurn.wholeTurn).toBeLessThan(wheelTurn.turned / 20);
+    // With the bars turned the spokes move in the same two discs: a wheel
+    // turned about its old axle would swing out of its own.
+    expect(wheelTurn.steeredTurned).toBeGreaterThan(200);
+    expect(wheelTurn.steeredTurned).toBeLessThan(wheelTurn.turned * 1.25);
+  });
+
   test('rocks the realistic rider’s shoulders with the stroke, and not with the cadence gone — #625', async ({
     harnessRun,
   }) => {

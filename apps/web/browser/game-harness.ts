@@ -10566,6 +10566,21 @@ const NO_LAP_RACE_LIGHT: LapRaceLight = {
   stylisedMeshes: 0,
 };
 
+/**
+ * How many pixels the realistic rider's wheels change, seen from beside them —
+ * #4944. Every frame is the same but for how far the wheels have turned.
+ */
+export interface WheelTurnReading {
+  /** Turned a quarter and half a spoke's gap. */
+  readonly turned: number;
+  /** Not turned: the control. */
+  readonly held: number;
+  /** Turned the whole way round, which puts every spoke back. */
+  readonly wholeTurn: number;
+  /** {@link turned}, with the bars turned the same in both frames. */
+  readonly steeredTurned: number;
+}
+
 /** What the `?realistic` run measures — ADR 0026. @see realisticProbe */
 export interface RealisticMeasurement {
   readonly measured: boolean;
@@ -10661,6 +10676,8 @@ export interface RealisticMeasurement {
   /** Pixels that changed when the rider's cranks turned, and when the cadence went and they were held. */
   readonly crankTurnPixels: number;
   readonly crankHeldPixels: number;
+  /** What the rider's wheels change on the screen, seen from beside them — #4944. @see WheelTurnReading */
+  readonly wheelTurn: WheelTurnReading;
   /**
    * How far the realistic rider's shoulders moved ACROSS the bicycle between
    * two frames half a pedal stroke apart, in metres — #625: pedalling, and
@@ -14366,6 +14383,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   levelDescentLuminance: 0,
   crankTurnPixels: 0,
   crankHeldPixels: 0,
+  wheelTurn: { turned: 0, held: 0, wholeTurn: 0, steeredTurned: 0 },
   shoulderRock: 0,
   shoulderRockControl: 0,
   riderFade: {
@@ -16083,6 +16101,45 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const turned = whole();
   view.render(withCrank(undefined));
   const held = whole();
+  // #4944: the wheels, from beside the rider, where a turn of the spokes shows.
+  const wheelTurn = ((): WheelTurnReading => {
+    const rider = wooded.markers.find((marker) => marker.kind === 'rider');
+    if (rider === undefined) return NO_REALISTIC.wheelTurn;
+    const beside = (wheelAngle: number, steer: number): Uint8Array => {
+      const frame: SceneFrame = {
+        ...wooded,
+        scatter: [],
+        markers: [{ ...rider, wheelAngle, steer }],
+        // The chase camera's own distance, looking across the bicycle.
+        camera: {
+          ...wooded.camera,
+          x: rider.x,
+          y: rider.y,
+          z: rider.z,
+          headingX: rider.headingZ,
+          headingZ: -rider.headingX,
+          eyeRoadY: rider.y,
+          targetRoadY: rider.y,
+        },
+      };
+      view.render(frame);
+      view.render(frame);
+      return whole();
+    };
+    const steer = 0.3;
+    // A quarter turn and half the angle between two spokes, so that every spoke
+    // stands where none was, and a wheel turned about anything but its own
+    // axle has left its place.
+    const turn = Math.PI / 2 + Math.PI / 20;
+    const [straight, steered] = [beside(0, 0), beside(0, steer)];
+    return {
+      turned: pixelsChanged(straight, beside(turn, 0)),
+      held: pixelsChanged(straight, beside(0, 0)),
+      wholeTurn: pixelsChanged(straight, beside(2 * Math.PI, 0)),
+      steeredTurned: pixelsChanged(steered, beside(turn, steer)),
+    };
+  })();
+  phaseEnds('realistic: wheels — #4944');
   // #625: the shoulders read off the belt's own bones on two frames half a
   // stroke apart — pedalling, and with no cadence (the control).
   // #4644: each pair two breaths after the last, by when the stroke's motion
@@ -16762,6 +16819,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     levelDescentLuminance,
     crankTurnPixels: pixelsChanged(atRest, turned),
     crankHeldPixels: pixelsChanged(turned, held),
+    wheelTurn,
     shoulderRock,
     shoulderRockControl,
     riderFade,

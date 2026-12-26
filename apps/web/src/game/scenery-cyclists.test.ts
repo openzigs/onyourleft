@@ -25,7 +25,7 @@ import {
   type RouteProfile,
 } from '@onyourleft/domain';
 
-import { BICYCLE_LENGTH_METRES, HOUSE_KIT } from './bicycle';
+import { BICYCLE_LENGTH_METRES, HOUSE_KIT, wheelAngle } from './bicycle';
 import { forbiddenInTheTree, plantedOver, seamViolations } from './cannot-reach-trainer-testing';
 import { PEOPLE_NEAR_MAX } from './people';
 import { windingRoute } from './route-fixtures-testing';
@@ -259,6 +259,30 @@ describe('scenery cyclists in a ride’s frames — #2722', () => {
         );
       }
     }
+  });
+
+  it('turns each one’s wheels forward by the road it rides from frame to frame, whichever way it goes — #4944', () => {
+    const rolledFor = { oncoming: 0, slower: 0, faster: 0 };
+    for (const [index, { placed }] of frames.entries()) {
+      for (const cyclist of placed.cyclists) {
+        // The same cyclist a metre of the ride earlier: its kind and look, within 2 m.
+        const before = frames[index - 1]?.placed.cyclists.find(
+          (each) =>
+            each.kind === cyclist.kind &&
+            Math.abs(each.along - cyclist.along) < 2 &&
+            each.look.frame === cyclist.look.frame,
+        );
+        if (before === undefined) continue;
+        const rode = Math.abs(cyclist.along - before.along);
+        const turned = cyclist.wheelAngle - before.wheelAngle - wheelAngle(rode);
+        expect(Math.sin(turned / 2), `${cyclist.kind} at ${String(cyclist.along)}`).toBeCloseTo(
+          0,
+          6,
+        );
+        rolledFor[cyclist.kind] += 1;
+      }
+    }
+    for (const count of Object.values(rolledFor)) expect(count).toBeGreaterThan(20);
   });
 
   it('draws each one on its own side of the road, read off where it is drawn', () => {

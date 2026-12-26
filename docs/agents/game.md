@@ -1933,6 +1933,21 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the 72° head tube in the vertex shader
                         (`three-renderer.ts` §`withSteering`, no draw call);
                         the realistic hands are solved to the turned grips
+    src/game/bicycle.ts §`wheelAngle`
+                        ⚠️ **The realistic bicycle's wheels TURN since #4944**
+                        and are not placed by a matrix of their own: every
+                        marker and scenery cyclist carries how far they have
+                        turned (`RiderMarker.wheelAngle`), the metres it has
+                        been DRAWN going over the wheel's radius, and the
+                        rubber's and the metal's vertex shader turns each
+                        wheel about its hub before the bars steer it
+                        (`three-renderer.ts` §`withRiderInstance`, no draw
+                        call). Read from distances that never step back at a
+                        lap or a new open-world view
+                        (`SceneInput.profileStartsAt`). The stylised wheels
+                        have no spokes and stay still. Held by
+                        `wheels-turn.test.ts`, and on the screen by the
+                        nightly `game.browser.spec.ts` §"#4944"
     src/game/gamepad-port.ts, src/game/delivery/gamepad-input.ts
                         a gamepad's throws and lane changes (#1821), through
                         the W3C Gamepad API: polled once a frame by

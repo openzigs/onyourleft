@@ -295,6 +295,15 @@ describe('an open-world ride past its first view — #2982', () => {
         ),
       ).toBeLessThan(15);
     }
+    // #4944: and it was told how far the ride had gone where each view starts,
+    // so the distance the wheels turn by runs on across every new view.
+    const ridden = inputs.map((input) => (input.profileStartsAt ?? 0) + (input.riderDistance ?? 0));
+    for (let index = 1; index < ridden.length; index += 1) {
+      const step = (ridden[index] ?? Number.NaN) - (ridden[index - 1] ?? Number.NaN);
+      expect(step, `ridden on frame ${index}`).toBeGreaterThanOrEqual(0);
+      expect(step, `ridden on frame ${index}`).toBeLessThan(25 * (FRAME_MS / 1000));
+    }
+    expect(inputs[inputs.length - 1]?.profileStartsAt).toBeGreaterThan(1_500);
     // #2989: the scene was handed the road's drawn path on every frame, on
     // that frame's own view; and on each new view's first frame a path eased
     // in from the one drawn before, not the new view's own line, so the

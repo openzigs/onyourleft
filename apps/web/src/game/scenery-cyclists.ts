@@ -191,6 +191,8 @@ export interface SceneryCyclist {
   readonly lean: number;
   /** How far its cranks have turned, radians: from its own odometer, as the pacer's are. */
   readonly crankAngle: number;
+  /** How far its wheels have turned, radians, positive forward: from the same odometer — #4944. */
+  readonly wheelAngle: number;
   /** Where across the road it is, metres from the centreline, positive on the rider's right. */
   readonly lateral: number;
   /** Where along the route it is, metres. */
@@ -351,7 +353,7 @@ export interface CyclistInReach {
   /**
    * How far it has ridden, metres, by its own odometer — from its meeting
    * point, and a seeded few metres more so no two cyclists pedal in step:
-   * what turns its cranks.
+   * what turns its cranks and its wheels.
    */
   readonly ridden: number;
 }

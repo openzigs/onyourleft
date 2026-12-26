@@ -465,6 +465,7 @@ import {
   type RiderKit,
   type RiderPart,
   STEERING_AXIS,
+  WHEEL_RADIUS,
   steeredPoint,
 } from './bicycle';
 import {
@@ -6063,6 +6064,14 @@ const STEER_ATTRIBUTE = 'oylSteer';
  * straight, drawn whole.
  */
 const RIDER_INSTANCE_ATTRIBUTE = 'oylRiderInstance';
+/**
+ * The vertex attribute that says which wheel of the realistic bicycle a vertex
+ * is part of — #4944: how far ahead of the bicycle's own origin that wheel's
+ * hub is, in metres, and nought for a part that is no wheel's (neither hub is
+ * at nought). Both hubs are at `bicycle.ts` §`WHEEL_RADIUS`'s height, which is
+ * the rest of the axle {@link withRiderInstance} turns the vertex about.
+ */
+const WHEEL_HUB_ATTRIBUTE = 'oylWheelHub';
 
 /**
  * The fade of #2596 in GLSL: a fragment is kept only where the screen-space
@@ -6110,10 +6119,17 @@ export function fadesRiders(material: Material): boolean {
  *   geometry without the attributes reads them as nought (WebGL's default for
  *   an attribute with no array) and is drawn as it was: the cranks and the
  *   legs share a material with the frame.
+ * - **The wheels** (#4944), when `rolling`: the instance attribute is a `vec3`
+ *   here, and every vertex of a wheel ({@link WHEEL_HUB_ATTRIBUTE}) is turned
+ *   about its own axle by the instance's `.z`, its normal with it — `+Y`
+ *   toward `+Z`, as the cranks turn — and only THEN steered, so the front
+ *   wheel turns about the axle the bars have turned. On the realistic
+ *   bicycle's rubber and metal alone. The cranks share the metal and say
+ *   neither which wheel nor how far, so they read noughts and stay.
  *
  * Chained after whatever patch the material already had. Idempotent.
  */
-function withRiderInstance<M extends Material>(material: M, steering: boolean): M {
+function withRiderInstance<M extends Material>(material: M, steering: boolean, rolling = false): M {
   if (RIDER_FADE_TAUGHT.has(material)) return material;
   RIDER_FADE_TAUGHT.add(material);
   const earlier = material.onBeforeCompile.bind(material);
@@ -6129,7 +6145,7 @@ function withRiderInstance<M extends Material>(material: M, steering: boolean): 
       shader.vertexShader,
       '#include <common>',
       /* glsl */ `#include <common>
-attribute vec2 ${RIDER_INSTANCE_ATTRIBUTE};
+attribute ${rolling ? 'vec3' : 'vec2'} ${RIDER_INSTANCE_ATTRIBUTE};
 varying float vOylRiderFade;
 ${
   steering
@@ -6140,7 +6156,17 @@ vec3 oylTurned(vec3 v, float angle) {
   return v * c + cross(k, v) * sin(angle) + k * dot(k, v) * (1.0 - c);
 }`
     : ''
-}`,
+}${
+        rolling
+          ? `
+attribute float ${WHEEL_HUB_ATTRIBUTE};
+vec3 oylRolled(vec3 v) {
+  float c = cos(${RIDER_INSTANCE_ATTRIBUTE}.z);
+  float s = sin(${RIDER_INSTANCE_ATTRIBUTE}.z);
+  return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+}`
+          : ''
+      }`,
       'vertex',
       spliced,
     );
@@ -6154,11 +6180,30 @@ objectNormal = oylTurned(objectNormal, ${steer});`,
         spliced,
       );
     }
+    if (rolling) {
+      // After the steer's splice, so in the shader before it: rolled, then steered.
+      vertex = replacedOrThrown(
+        vertex,
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+if (${WHEEL_HUB_ATTRIBUTE} != 0.0) objectNormal = oylRolled(objectNormal);`,
+        'vertex',
+        spliced,
+      );
+    }
     shader.vertexShader = replacedOrThrown(
       vertex,
       '#include <begin_vertex>',
       `#include <begin_vertex>
 vOylRiderFade = ${RIDER_INSTANCE_ATTRIBUTE}.y;${
+        rolling
+          ? `
+if (${WHEEL_HUB_ATTRIBUTE} != 0.0) {
+  vec3 oylAxle = vec3(0.0, ${glslFloat(WHEEL_RADIUS)}, ${WHEEL_HUB_ATTRIBUTE});
+  transformed = oylAxle + oylRolled(transformed - oylAxle);
+}`
+          : ''
+      }${
         steering
           ? `
 transformed = ${vector(point)} + oylTurned(transformed - ${vector(point)}, ${steer});`
@@ -6182,16 +6227,22 @@ transformed = ${vector(point)} + oylTurned(transformed - ${vector(point)}, ${ste
     );
   };
   material.customProgramCacheKey = () =>
-    `${earlierKey}+${steering ? 'oyl-steering' : 'oyl-rider-fade'}`;
+    `${earlierKey}+${steering ? 'oyl-steering' : 'oyl-rider-fade'}${rolling ? '+oyl-rolling' : ''}`;
   return material;
 }
 
 /**
  * Gives an instanced rider mesh its per-instance {@link RIDER_INSTANCE_ATTRIBUTE},
- * every instance straight and whole — #2494, #2596.
+ * every instance straight and whole — #2494, #2596 — and, where it has wheels
+ * that turn, a third number for how far they have (#4944).
  */
-function riderInstanceChannels(mesh: InstancedMesh, capacity: number): InstancedMesh {
-  const channels = new InstancedBufferAttribute(new Float32Array(capacity * 2), 2);
+function riderInstanceChannels(
+  mesh: InstancedMesh,
+  capacity: number,
+  rolling = false,
+): InstancedMesh {
+  const size = rolling ? 3 : 2;
+  const channels = new InstancedBufferAttribute(new Float32Array(capacity * size), size);
   channels.setUsage(DynamicDrawUsage);
   mesh.geometry.setAttribute(RIDER_INSTANCE_ATTRIBUTE, channels);
   return mesh;
@@ -6210,6 +6261,19 @@ function steerInstance(mesh: InstancedMesh, slot: number, steer: number): void {
     InstancedBufferAttribute | undefined;
   if (held === undefined || held.getX(slot) === Math.fround(steer)) return;
   held.setX(slot, steer);
+  held.needsUpdate = true;
+}
+
+/**
+ * Sets how far one instance's wheels have turned — #4944, on a mesh made with
+ * `rolling`; only a change marks the buffer for upload, as
+ * {@link steerInstance}, so riders standing still upload nothing.
+ * @see riderInstanceChannels
+ */
+function rollInstance(mesh: InstancedMesh, slot: number, angle: number): void {
+  const held = mesh.geometry.getAttribute(RIDER_INSTANCE_ATTRIBUTE) as InstancedBufferAttribute;
+  if (held.getZ(slot) === Math.fround(angle)) return;
+  held.setZ(slot, angle);
   held.needsUpdate = true;
 }
 
@@ -26147,6 +26211,7 @@ export class RealisticRiderBelt {
       );
       steerInstance(mesh, slot, 0);
     }
+    this.#rollWheels(slot, cyclist.wheelAngle);
     this.#a.set(0, CRANK_AXIS_Y, CRANK_AXIS_Z);
     this.#turn.setFromAxisAngle(this.#acrossTheBicycle, cyclist.crankAngle);
     this.#local.compose(this.#a, this.#turn, this.#unit);
@@ -26194,6 +26259,12 @@ export class RealisticRiderBelt {
     for (const mesh of [this.#frame, this.#rubber, this.#metal, this.#cranks, this.#helmets]) {
       fadeInstance(mesh, slot, faded);
     }
+  }
+
+  /** Both wheels of the bicycle in `slot`, turned by `angle` — #4944: the tyres in the rubber, the rest in the metal. */
+  #rollWheels(slot: number, angle: number): void {
+    rollInstance(this.#rubber, slot, angle);
+    rollInstance(this.#metal, slot, angle);
   }
 
   #placeOne(slot: number, marker: RiderMarker): void {
@@ -26253,6 +26324,7 @@ export class RealisticRiderBelt {
       // #2494: the fork, the front wheel and the bar turned by this steer.
       steerInstance(mesh, slot, marker.steer ?? 0);
     }
+    this.#rollWheels(slot, marker.wheelAngle ?? 0);
     this.#a.set(0, CRANK_AXIS_Y, CRANK_AXIS_Z);
     this.#turn.setFromAxisAngle(this.#acrossTheBicycle, rider.angle);
     this.#local.compose(this.#a, this.#turn, this.#unit);
@@ -28351,15 +28423,16 @@ export function realisticBicycleMeshes(
   // #2494: the fork, the front wheel and the bar turned by each rider's steer.
   // #2596: and every part of a rider faded by its instance, the cranks too.
   for (const material of [frameMaterial, rubberMaterial, metalMaterial]) {
-    // #4644: and lit by where the rider is.
-    withRiderShade(withRiderInstance(material, true));
+    // #4644: and lit by where the rider is. #4944: the rubber's and the
+    // metal's wheels turned by how far each rider has ridden.
+    withRiderShade(withRiderInstance(material, true, material !== frameMaterial));
   }
   // #3408: the saddle's back is the rear light, and the saddle is rubber.
   withDuskGlow(rubberMaterial, 'oylTailLampGlow');
   return {
     frame: riderInstanceChannels(tintable(bike.frame, frameMaterial, capacity), capacity),
-    rubber: riderInstanceChannels(tintable(bike.rubber, rubberMaterial, capacity), capacity),
-    metal: riderInstanceChannels(tintable(bike.metal, metalMaterial, capacity), capacity),
+    rubber: riderInstanceChannels(tintable(bike.rubber, rubberMaterial, capacity), capacity, true),
+    metal: riderInstanceChannels(tintable(bike.metal, metalMaterial, capacity), capacity, true),
     cranks: riderInstanceChannels(tintable(realisticCrankset(), metalMaterial, capacity), capacity),
   };
 }
@@ -28606,7 +28679,11 @@ function realisticBicycle(): {
     // spokes, or one tube — turns with the bars if the part does. Only whole
     // parts steer on the bicycle, so where the piece now is does not matter.
     for (const [index, list] of [frame, rubber, metal].entries()) {
-      for (const piece of list.slice(before[index])) markSteering(piece, part);
+      for (const piece of list.slice(before[index])) {
+        markSteering(piece, part);
+        // #4944: and turns about its hub if it is a wheel's.
+        markWheel(piece, solid.shape === 'ring' ? part.z : 0);
+      }
     }
   }
   return {
@@ -28615,10 +28692,17 @@ function realisticBicycle(): {
     // whether it is lit; only the saddle's back is.
     rubber: merged(
       rubber.map((piece) => (piece.hasAttribute(DUSK_LIT_ATTRIBUTE) ? piece : markDuskLit(piece))),
-      ['uv', STEER_ATTRIBUTE, DUSK_LIT_ATTRIBUTE],
+      ['uv', STEER_ATTRIBUTE, WHEEL_HUB_ATTRIBUTE, DUSK_LIT_ATTRIBUTE],
     ),
-    metal: merged(metal, ['uv', STEER_ATTRIBUTE]),
+    metal: merged(metal, ['uv', STEER_ATTRIBUTE, WHEEL_HUB_ATTRIBUTE]),
   };
+}
+
+/** Says which wheel every vertex of a piece is part of — #4944. @see WHEEL_HUB_ATTRIBUTE */
+function markWheel(geometry: BufferGeometry, hubZ: number): BufferGeometry {
+  const hubs = new Float32Array(geometry.getAttribute('position').count).fill(hubZ);
+  geometry.setAttribute(WHEEL_HUB_ATTRIBUTE, new BufferAttribute(hubs, 1));
+  return geometry;
 }
 
 /** The realistic crankset, in the bottom bracket's own frame. */

@@ -6980,6 +6980,9 @@ function GameScreen({
           // drawn rider nor the camera (ADR 0089 C-6). Every other ride's is
           // its route's own line, which the scene builds.
           drawnPath: road.follower?.drawnPath(drawn.riderDistance),
+          // #4944: and how far the ride had gone where that view starts, so
+          // the wheels do not jump where it is laid again.
+          profileStartsAt: road.origin,
           // #237: the bot's odometer, from the state the simulation just
           // advanced. `SceneInput.botDistance` was declared and optional and
           // never supplied, which is why a built, tested and green pacer drew
