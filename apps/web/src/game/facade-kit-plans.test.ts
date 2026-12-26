@@ -26,7 +26,9 @@ import {
   KIT_STONE_PAINTS,
   kitPaletteOf,
   kitPieceIndex,
+  kitPlacedPoint,
   type KitKind,
+  type KitPiece,
 } from './facade-kit';
 import { committedKit } from './facade-kit-testing';
 import {
@@ -241,6 +243,48 @@ describe('a street planned for each urban class — #3334', () => {
   it('draws every kind the kit has on the town’s street', () => {
     const kinds = new Set(plansOf('town').plans.map((plan) => plan.kit?.kind));
     for (const kind of KIT_KINDS) expect(kinds.has(kind), kind).toBe(true);
+  });
+
+  it('gives a shop’s side the ground-floor windows it had none of, but in no bay the next shop stands against — #4824', () => {
+    // Two shops side by side, the second 8 m further back: 4 m of their side walls is shared,
+    // a third of each, so neither side is a party wall.
+    const { plans } = plansOf(
+      'town',
+      {},
+      corridorOf([
+        buildingBeside(road, origin, [box(1_200, 10, -26, -14)], 9),
+        buildingBeside(road, origin, [box(1_210, 10, -34, -22)], 9),
+      ]),
+    );
+    expect(plans.map((plan) => plan.kit?.kind)).toEqual(['shop', 'shop']);
+    plans.forEach((plan, at) => {
+      const wrap = plan.kit;
+      const next = plans[1 - at];
+      if (wrap === undefined || next === undefined) throw new Error('two wrapped shops');
+      let covered = 0;
+      let open = 0;
+      for (let run = 0; run < wrap.runs.length; run += KIT_RUN_FLOATS) {
+        // The ground floor: three storeys of 3 m under the eaves.
+        if (Math.abs((wrap.runs[run + 3] as number) - (plan.eaves - 9)) > 1e-3) continue;
+        const facing = [-(wrap.runs[run + 6] as number), wrap.runs[run + 5] as number] as const;
+        const street = facing[0] * wrap.facing[0] + facing[1] * wrap.facing[1];
+        if (street > Math.SQRT1_2) continue;
+        const piece = KIT_PIECES[wrap.runs[run] as number] as KitPiece;
+        for (let bay = 0; bay < (wrap.runs[run + 9] as number); bay += 1) {
+          // Ten centimetres out of the wall, a little in from either end of the bay.
+          const against = [-0.95, 0.95].some((x) => {
+            const [px, , pz] = kitPlacedPoint(wrap.runs, run, bay, x, 0, 0.1);
+            return outside(next.footprint, px, pz) === 0;
+          });
+          if (against) covered += 1;
+          else open += 1;
+          expect(piece.glass === undefined, piece.id).toBe(against);
+        }
+      }
+      expect(covered).toBe(2);
+      // Four more on that side, six on the other and five on the back.
+      expect(open).toBe(4 + 6 + 5);
+    });
   });
 
   it('wraps nothing on farmland, though its street is a town’s', () => {

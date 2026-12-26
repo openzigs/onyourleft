@@ -482,7 +482,14 @@ import {
   type PlanHouseArchetype,
   type RoofVariant,
 } from './house-archetypes';
-import { kitKindOf, kitWallCount, kitWallShadeOf, wrapFootprint, type KitWrap } from './facade-kit';
+import {
+  kitKindOf,
+  kitWallCount,
+  kitWallShadeOf,
+  wrapFootprint,
+  type KitStretch,
+  type KitWrap,
+} from './facade-kit';
 import {
   frontOf,
   HOUSE_MODELS,
@@ -5472,11 +5479,13 @@ interface PartyWall {
 
 const NO_PARTY_WALLS: readonly PartyWall[] = [];
 
-/** How much of each edge a neighbour shares, metres, by the edge's index — #3334. */
-function sharedLengths(party: readonly PartyWall[]): ReadonlyMap<number, number> {
-  const shared = new Map<number, number>();
-  for (const wall of party) {
-    shared.set(wall.edge, (shared.get(wall.edge) ?? 0) + Math.abs(wall.to - wall.from));
+/** Where a neighbour stands against each edge, metres along it, by the edge's index — #3334, #4824. */
+function sharedStretches(party: readonly PartyWall[]): ReadonlyMap<number, readonly KitStretch[]> {
+  const shared = new Map<number, KitStretch[]>();
+  for (const { edge, from, to } of party) {
+    const stretches = shared.get(edge) ?? [];
+    stretches.push([from, to]);
+    shared.set(edge, stretches);
   }
   return shared;
 }
@@ -9156,7 +9165,7 @@ function planFootprint(
           awning: shop !== undefined && shop.awning > 0,
           parapet: PARAPET_METRES,
           frontEdge: front.edge,
-          shared: sharedLengths(party),
+          shared: sharedStretches(party),
           budget: REALISTIC_KIT_WRAP_TRIANGLES,
         });
   // #2024: a pole building's roof grey `slate`, the nearest the belt has to a metal one.

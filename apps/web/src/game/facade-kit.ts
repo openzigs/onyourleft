@@ -86,6 +86,10 @@
  *   door in its middle bay;
  * - upper storeys have the style's window; a window two bays wide takes its
  *   bays in pairs, and an odd bay left over the skin's first window;
+ * - a commercial building's **other walls** have their upper storeys' window
+ *   on the ground floor too (#4824), as the extrusion has, but in no bay a
+ *   neighbour stands against; and always as its card, so that such a wall
+ *   costs no more than it did when its ground floor was bare;
  * - a **party wall** — an edge mostly shared with a neighbour — is plain;
  * - a plinth of the plain piece from the plan's foot to its floor;
  * - a cornice a bay at the eaves, as tall as the extrusion's parapet;
@@ -107,7 +111,7 @@
  * richest window that fits, then the plain cornice, then the cheapest door),
  * and what is left is spent, a whole row at a time, on
  * the sign, the columns, the pilasters, the fire escape, and the other walls'
- * ground floors and windows. A front too long for any window keeps the
+ * plinths, piers and upper windows. A front too long for any window keeps the
  * cheapest, and its rows stay cards from where the budget ends, the ground
  * floor last. A footprint whose cards alone pass the budget keeps its
  * extrusion.
@@ -730,7 +734,10 @@ export interface KitSkinPieces {
   readonly windows: readonly KitWindow[];
   /** Its cornices: the first is every wall's that does not face the street. */
   readonly cornices: readonly KitPieceId[];
-  /** The ground floor of a commercial wall that does not face the street. */
+  /**
+   * A bay of the ground floor of a commercial wall that does not face the
+   * street, where a neighbour stands against it: no window (#4824).
+   */
   readonly pier: KitPieceId;
   /** What stands between its bays, where it has pilasters. */
   readonly pilaster?: KitPieceId;
@@ -1236,6 +1243,9 @@ export interface KitWrap {
   readonly wallShade?: number;
 }
 
+/** A stretch of an edge, metres along it from its first corner. */
+export type KitStretch = readonly [from: number, to: number];
+
 /** What {@link wrapFootprint} reads of a plan. */
 export interface KitWrapInput extends KitStyleInput {
   /** The outer ring as drawn, `x, z` pairs in local metres, either way round. */
@@ -1248,8 +1258,11 @@ export interface KitWrapInput extends KitStyleInput {
   readonly parapet: number;
   /** The edge its front door is on. */
   readonly frontEdge: number;
-  /** How much of each edge a neighbour shares, metres, by the edge's index. */
-  readonly shared: ReadonlyMap<number, number>;
+  /**
+   * Where a neighbour stands against each edge, by the edge's index: each
+   * stretch from and to, metres along it from its first corner in the ring.
+   */
+  readonly shared: ReadonlyMap<number, readonly KitStretch[]>;
   /** The most triangles it may be. */
   readonly budget: number;
   /** #3352: its mapped wall colour, linear, where its plan's wall paint is pinned to one. */
@@ -1267,6 +1280,8 @@ interface Edge {
   readonly bays: number;
   readonly front: boolean;
   readonly party: boolean;
+  /** Where a neighbour stands against it, metres along the wall as its bays are laid. */
+  readonly against: readonly KitStretch[];
 }
 
 /**
@@ -1288,6 +1303,8 @@ interface Placed {
   readonly bay: boolean;
   /** Whether it is on an edge facing the street. */
   readonly front: boolean;
+  /** #4824: a card at every price, in place of the skin's pier, whose relief its row still pays for. */
+  readonly flat: boolean;
   relief: boolean;
 }
 
@@ -1353,9 +1370,10 @@ export function wrapFootprint(input: KitWrapInput): KitWrap | undefined {
   const style = kitStyleOf(input);
   const skin = KIT_SKINS[style.skin];
   const plain = kitPieceIndex(skin.plain);
+  const pier = kitPieceIndex(skin.pier);
   // The wall runs so that the piece's +Z, (-az, ax), is the outward normal.
   const outward = twiceArea(ring) > 0 ? 1 : -1;
-  const measure = (index: number): Omit<Edge, 'front' | 'party'> => {
+  const measure = (index: number): Omit<Edge, 'front' | 'party' | 'against'> => {
     const j = (index + 1) % n;
     const px = ring[index * 2] as number;
     const pz = ring[index * 2 + 1] as number;
@@ -1381,10 +1399,16 @@ export function wrapFootprint(input: KitWrapInput): KitWrap | undefined {
   for (let index = 0; index < n; index += 1) {
     const edge = measure(index);
     if (!(edge.length >= EDGE_MIN_METRES)) continue;
-    const party = (input.shared.get(index) ?? 0) >= KIT_PARTY_SHARE * edge.length;
+    const shared = input.shared.get(index) ?? [];
+    const metres = shared.reduce((sum, [from, to]) => sum + to - from, 0);
+    const party = metres >= KIT_PARTY_SHARE * edge.length;
+    // The bays run back along a counter-clockwise edge, as `measure` lays them.
+    const against = shared.map(([from, to]): KitStretch =>
+      outward > 0 ? [edge.length - to, edge.length - from] : [from, to],
+    );
     // The normals' cosine is the walls' own: both are a quarter turn from their wall.
     const facing = edge.ax * door.ax + edge.az * door.az;
-    edges.push({ ...edge, party, front: !party && facing >= KIT_FRONT_COSINE });
+    edges.push({ ...edge, party, against, front: !party && facing >= KIT_FRONT_COSINE });
   }
   const hasPlinth = floor - base >= PLINTH_MIN_METRES;
   const doorBay = Math.floor((door.bays - 1) / 2);
@@ -1410,6 +1434,7 @@ export function wrapFootprint(input: KitWrapInput): KitWrap | undefined {
         y: number,
         up: number,
         span = 1,
+        flat = false,
       ): void => {
         const piece = kitPieceIndex(id);
         const kit = KIT_PIECES[piece] as KitPiece;
@@ -1427,6 +1452,7 @@ export function wrapFootprint(input: KitWrapInput): KitWrap | undefined {
           row,
           bay,
           front: edge.front,
+          flat,
           relief: false,
         });
       };
@@ -1443,11 +1469,19 @@ export function wrapFootprint(input: KitWrapInput): KitWrap | undefined {
             row: edge.front ? ROW.frontGround : ROW.otherGround,
             bay: true,
             front: edge.front,
+            flat: false,
             relief: false,
           });
         }
         // The ground floor.
         const isDoor = own && at === doorBay;
+        // #4824: a window on a commercial wall off the street, where no neighbour stands against it.
+        const sideWindow =
+          commercial &&
+          !edge.front &&
+          !edge.party &&
+          shaped &&
+          !edge.against.some(([from, to]) => from < width * (at + 1) && to > width * at);
         const ground: KitPieceId =
           edge.party || !shaped
             ? skin.plain
@@ -1457,13 +1491,17 @@ export function wrapFootprint(input: KitWrapInput): KitWrap | undefined {
                 ? first.piece
                 : edge.front
                   ? (style.shopfront as KitShopfront).front
-                  : skin.pier;
+                  : sideWindow
+                    ? first.piece
+                    : skin.pier;
         put(
           ground,
           isDoor ? ROW.door : edge.front ? ROW.frontGround : ROW.otherGround,
           middle,
           floor,
           stretchY,
+          1,
+          sideWindow,
         );
         // The cornice: the front's on the street, the skin's own elsewhere.
         const cornice = edge.front ? frontCornice : plainCornice;
@@ -1539,6 +1577,9 @@ export function wrapFootprint(input: KitWrapInput): KitWrap | undefined {
   /** Pays for `placed`'s rows in order, each whole or not at all. */
   const pay = (placed: Placed[]): Attempt | undefined => {
     let triangles = roofTriangles;
+    // #4824: what the rows paid for and a flat piece does not draw. Paid all the same, so the
+    // rows after it are paid for, or not, as they were with a pier in its place.
+    let undrawn = 0;
     for (const each of placed) if (each.bay) triangles += KIT_CARD_TRIANGLES;
     if (triangles > budget) return undefined;
     const rows = new Map<number, Placed[]>();
@@ -1551,17 +1592,21 @@ export function wrapFootprint(input: KitWrapInput): KitWrap | undefined {
     for (const row of [...rows.keys()].sort((a, b) => a - b)) {
       const members = rows.get(row) as Placed[];
       let more = 0;
+      let flat = 0;
       for (const each of members) {
-        more += reliefOf(each.piece) - (each.bay ? KIT_CARD_TRIANGLES : 0);
+        const price = reliefOf(each.flat ? pier : each.piece) - (each.bay ? KIT_CARD_TRIANGLES : 0);
+        more += price;
+        if (each.flat) flat += price;
       }
       if (triangles + more > budget) {
         if (row < ROW.otherGround) whole = false;
         continue;
       }
       triangles += more;
-      for (const each of members) each.relief = true;
+      undrawn += flat;
+      for (const each of members) each.relief = !each.flat;
     }
-    return { placed, triangles, whole };
+    return { placed, triangles: triangles - undrawn, whole };
   };
 
   // The cheapest of all three FIRST: where even that cannot put the whole front in relief
