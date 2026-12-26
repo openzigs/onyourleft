@@ -392,6 +392,29 @@ test.describe('what the worker actually cached', () => {
   });
 });
 
+test.describe('the game’s renderer, in the built output — #4783', () => {
+  test('carries what the app asks it for, and none of what only this gate does', () => {
+    const chunks = distFiles().filter((file) => /^assets\/three-renderer-[^/]+\.js$/.test(file));
+    expect(chunks).toHaveLength(1);
+    const chunk = readFileSync(join(DIST, chunks[0] ?? ''), 'utf8');
+    // Non-vacuity: the renderer is in it, whole enough to draw the realistic sky.
+    expect(chunk).toContain('oyl-sky-backdrop');
+    // The names it exports, which is what a bundler could not leave out. The
+    // renderer's module has 395 more, for tests and this gate; `main.tsx`
+    // names these three, and a chunk handed over whole would list them all.
+    const exported = [
+      ...(/export\{([^}]*)\};?\s*(?:\/\/[^\n]*\s*)?$/.exec(chunk)?.[1] ?? '').matchAll(
+        / as (\w+)/g,
+      ),
+    ];
+    expect(exported.map(([, name]) => name).sort()).toEqual([
+      'loadGameWordmark',
+      'loadSceneryModels',
+      'threeGameRenderer',
+    ]);
+  });
+});
+
 test.describe('the web app manifest, in the built output', () => {
   test('is served, is linked from the shipped index.html, and names only files that exist', async ({
     page,

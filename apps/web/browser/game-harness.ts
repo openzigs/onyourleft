@@ -11711,11 +11711,21 @@ export interface FadeStation {
    * shaded: what its view depth is. Not the point the strip was asked for,
    * which far away is a row or more nearer. Where the ground is not level
    * across the strip, the nearest of its middle and its two ends.
+   *
+   * ⚠️ **On the grass past its fade's end it is another figure** (#4766): a
+   * strip there is every pixel of one row that is on drawn ground, wherever
+   * along the row (`distanceFadeProbe` §`groundPast`), and this is the NEAREST
+   * ground found in any of them. So 304 m, 302 m, 300 m is one row after
+   * another, and each runs on to the end of the ground that was drawn.
    */
   readonly metres: number;
   /** The most any channel of any pixel of the strip differs between the two frames, in bytes. */
   readonly most: number;
-  /** How many of the strip's pixels differ at all. */
+  /**
+   * How many of the strip's pixels differ at all; in a control that asks for
+   * more ({@link GROUND_FOLLOWS_BYTES}, {@link SURFACE_GONE_BYTES}), how many
+   * differ by more than that many bytes.
+   */
   readonly changed: number;
   /**
    * How many pixels the strip has that no nearer strip of the same read has:
@@ -11737,6 +11747,13 @@ export interface FadeMeasurement {
 export interface DistanceFadeMeasurement {
   /** The carriageway, with the surfaces' variation and without: the tarmac's tone. */
   readonly tarmac: FadeMeasurement;
+  /**
+   * THE CONTROL for {@link tarmac} — #4783: the same strips on black ground
+   * with the road and without it, a pixel counted when it moves by more than
+   * {@link SURFACE_GONE_BYTES}. Only a pixel the road is drawn in does: not
+   * the sky past its end, and not the ground beside it.
+   */
+  readonly tarmacDrawn: readonly FadeStation[];
   /** The grass past the worn verge, with the variation and without: the grass's tone. */
   readonly grass: FadeMeasurement;
   /**
@@ -11752,6 +11769,12 @@ export interface DistanceFadeMeasurement {
    * the verge's break-up, which is new every metre.
    */
   readonly verge: FadeMeasurement;
+  /**
+   * THE CONTROL for {@link verge} — #4783: the same strips on that black
+   * ground with the worn verge and without it, counted as {@link tarmacDrawn}
+   * is. Only a pixel of worn verge moves.
+   */
+  readonly vergeDrawn: readonly FadeStation[];
   /** The ground under full snow, with its own photograph and with another in its place: the snow's grain. */
   readonly snow: FadeMeasurement;
   /** THE CONTROL for {@link snow}: the same strips with no snow, the two photographs again. */
@@ -11768,9 +11791,11 @@ const NO_FADE: FadeMeasurement = { metres: [0, 0], stations: [] };
 
 const NO_DISTANCE_FADES: DistanceFadeMeasurement = {
   tarmac: NO_FADE,
+  tarmacDrawn: [],
   grass: NO_FADE,
   grassGround: [],
   verge: NO_FADE,
+  vergeDrawn: [],
   snow: NO_FADE,
   snowless: [],
   roadEnds: 0,
@@ -11803,6 +11828,26 @@ const FADE_FRAME_SCALE = 2;
  * past the end of the ground, which takes that much of the ground's colour.
  */
 const GROUND_FOLLOWS_BYTES = 40;
+
+/**
+ * #4783: how many bytes a pixel must move by, when the road and the worn
+ * verge are taken off black ground, to be counted as one of theirs: more than
+ * **3**. Measured in the pinned Chromium on 2026-12-26, past each fade's end:
+ * 39 and 40 on the road, 6 to 13 on the verge, whose wear thins towards the
+ * grass, and 0 on the sky, which stands over the same black in both frames.
+ */
+const SURFACE_GONE_BYTES = 3;
+
+/**
+ * #4783: how far up the road from the rider the snow's strips are asked for:
+ * **86** metres, whose row of pixels is 94 m from the camera. It was 120, and
+ * the control's swap moved the strip 112 m out by ONE byte in 7 of its 9
+ * pixels: the photograph out there is a few texels of its smallest mips, near
+ * its mean whichever it is (six other photographs were put in its place, and
+ * none moved that strip by more than 2). Here the weakest strip moves by 3, in
+ * every pixel. The grain is gone from 30 m, so nothing is lost by it.
+ */
+const SNOW_READ_UNTIL_METRES = 86;
 
 /** Metres up the road from the rider, `count` of them from `from` every `step`. */
 const stationsAhead = (from: number, step: number, count: number): number[] =>
@@ -11871,7 +11916,7 @@ const stationsAhead = (from: number, step: number, count: number): number[] =>
  *
  * What is read past each end: the tarmac's 30 pixels (the rows 194 m, 239 m
  * and 311 m out, both lanes), the grass's 55, the verge's 38 and the snow's
- * 543.
+ * 514.
  *
  * A fade is read as the difference between frames that differ in
  * the one thing it fades:
@@ -11890,6 +11935,13 @@ const stationsAhead = (from: number, step: number, count: number): number[] =>
  *   the fade's end the snow is drawn from the photograph's mean over itself,
  *   which is 1 whatever the photograph, so the two frames are the same.
  *   THE CONTROL is the same pair with no snow.
+ *
+ * ⚠️ **What says that a far strip is of the thing named, and not of the sky or
+ * the grass beside it — #4783.** One frame more, drawn once: black ground with
+ * no road and with the variation out, whose wear the verge is. The road's
+ * strips and the verge's are read on it and on `earth`, where both are drawn
+ * on that same black, so a pixel moves exactly where the road or the worn
+ * verge is what is drawn in it, and the spec holds that every one does.
  *
  * ⚠️ **These terms are faint, and that is measured**: in the product's own
  * air and on its own green the tones move a byte or two beside the camera.
@@ -11941,8 +11993,8 @@ function distanceFadeProbe(
   };
   // #4766: where the road that was drawn stops, off the corridor's own last
   // point, and the ground beside it with it. Nothing is read past it.
-  const roadsEnd = grey.corridor.centre.at(-1);
-  const roadEnds = roadsEnd === undefined ? 0 : depthOf(roadsEnd);
+  const lastPoint = grey.corridor.centre.at(-1);
+  const roadEnds = lastPoint === undefined ? 0 : depthOf(lastPoint);
   /**
    * Strips about points `aheads` metres up the road and `across` metres right
    * of its centre line, `reach` metres wide either side. `seen` is the pixels
@@ -12131,16 +12183,29 @@ function distanceFadeProbe(
     ...stations(-(edge + 1.5), 0.6, wornFar, wornSeen),
     ...stations(edge + 1.5, 0.6, wornFar, wornSeen),
   ];
-  const snowy = stations(8, 1.2, [2, 4, 6, 12, 20, ...past(SNOW_GRAIN_FADE_METRES, 120)]);
+  const snowy = stations(8, 1.2, [
+    2,
+    4,
+    6,
+    12,
+    20,
+    ...past(SNOW_GRAIN_FADE_METRES, SNOW_READ_UNTIL_METRES),
+  ]);
 
   realisticSurfacesOf(view, { ...SURFACES_DRAWN, variation: false });
   const plain = whole(grey);
+  // #4783: nothing but black, where the road and the worn verge are drawn in
+  // `earth` below: no road, and the verge's wear is the variation's, out here.
+  const black = bare(base, 0x000000);
+  // Drawn once: what `plain` settled is settled for it.
+  view.render({ ...black, corridor: { ...black.corridor, indices: new Uint32Array(0) } });
+  const nothing = readRegion(gl, 0, 0, canvas.width, canvas.height);
   realisticSurfacesOf(view, SURFACES_DRAWN);
   const varied = whole(grey);
 
   // 16 is past every map's smallest mip: the normal map is flat, so the light is too.
   view.setQuality({ ...top, textureLodBias: 16 });
-  const earth = whole(bare(base, 0x000000));
+  const earth = whole(black);
   const earthFurther = whole(bare(further, 0x000000));
   view.setQuality(top);
 
@@ -12168,9 +12233,11 @@ function distanceFadeProbe(
   // width of the buffer they were read from.
   const measured: DistanceFadeMeasurement = {
     tarmac: { metres: TARMAC_TONE_FADE_METRES, stations: compared(lane, varied, plain) },
+    tarmacDrawn: compared(lane, earth, nothing, SURFACE_GONE_BYTES),
     grass: { metres: GRASS_TONE_FADE_METRES, stations: compared(field, varied, plain) },
     grassGround: compared(field, varied, earth, GROUND_FOLLOWS_BYTES),
     verge: { metres: VERGE_BREAKUP_FADE_METRES, stations: compared(worn, earth, earthFurther) },
+    vergeDrawn: compared(worn, earth, nothing, SURFACE_GONE_BYTES),
     snow: { metres: SNOW_GRAIN_FADE_METRES, stations: compared(snowy, ownSnowed, otherSnowed) },
     snowless: compared(snowy, varied, otherGrass),
     roadEnds,
