@@ -4,15 +4,20 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { CAPTURE_SHOT_KEY } from '../../src/game/capture-film';
 import { CAPTURE_SCENES } from '../../src/game/capture-scene';
 import {
+  clippedShare,
   FILM_FPS,
   FILM_RATES,
+  FILM_RIDER,
   filmName,
   filmPixelRatio,
   filmRide,
+  filmRideOptions,
   masterArgs,
   parseFilmArgs,
+  pressesBy,
   shutterTimes,
   type FilmRequest,
 } from './film-args';
@@ -53,7 +58,7 @@ describe('a film shot’s arguments — #4937', () => {
   });
 
   it.each([
-    [['--shot', 'nowhere'], /--shot is one of park-beside, climb-ride-screen, not nowhere/u],
+    [['--shot', 'nowhere'], /--shot is one of park-beside, climb-ride-screen, .*, not nowhere/u],
     [['--shot', 'toString'], /--shot is one of/u],
     [[...PARK, '--fps', '60'], /--fps is 24 or 30/u],
     [[...PARK, '--seconds', '11'], /1 to park-beside’s own 10/u],
@@ -129,15 +134,78 @@ describe('the master — #4937', () => {
   });
 });
 
+describe('a shot of the picker — #4937', () => {
+  it('presses evenly over the middle of the shot, once each, and rests at both ends', () => {
+    const made = Array.from({ length: 120 }, (_, frame) => pressesBy(frame, 120, 4));
+    expect(made.slice(0, 30)).toEqual(Array.from({ length: 30 }, () => 0));
+    expect([made[30], made[45], made[60], made[75], made[119]]).toEqual([1, 2, 3, 4, 4]);
+    for (let at = 1; at < made.length; at += 1) {
+      expect((made[at] as number) - (made[at - 1] as number)).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe('what a frame has lost at the top — #4937', () => {
+  it('counts a pixel with any colour at the top of ten bits, and no other', () => {
+    const frame = Buffer.from(
+      Uint16Array.from([
+        ...[65_535, 100, 100],
+        ...[100, 65_510, 100],
+        // A step under the top of ten bits, which a colour can still be told by.
+        ...[65_400, 65_400, 65_400],
+        ...[0, 0, 0],
+      ]).buffer,
+    );
+    expect(clippedShare(frame)).toBe(0.5);
+  });
+});
+
 describe('the film’s shots — #4937', () => {
   it.each(Object.entries(FILM_SHOTS))('%s rides a scene there is, on whole seconds', (_, shot) => {
     expect(CAPTURE_SCENES[shot.capture]).toBeDefined();
     expect(Number.isInteger(shot.seconds) && shot.seconds > 0).toBe(true);
-    expect(shot.from).toBeGreaterThan(0);
+    if (shot.picker === true) {
+      // Before the ride, of something the scene has the rider set there.
+      expect(shot.from).toBe(0);
+      expect(shot.camera).toBeUndefined();
+      expect(CAPTURE_SCENES[shot.capture]?.setup).toBeDefined();
+    } else {
+      expect(shot.from).toBeGreaterThan(0);
+    }
     const shares = shot.camera?.keys.map((key) => key.share) ?? [0];
     expect(shares[0]).toBe(0);
     expect([...shares].sort((a, b) => a - b)).toEqual(shares);
     expect(new Set(shares).size).toBe(shares.length);
+  });
+
+  it.each(Object.entries(FILM_SHOTS))(
+    '%s is ridden by the film’s own rider, whatever its script says',
+    (name, shot) => {
+      const request = { ...asked(PARK), shot: name };
+      expect(FILM_RIDER).toEqual({ body: 'female', kit: 'green' });
+      // Even a script that says otherwise: there is no field for it to say it in.
+      const said = { ...shot, rider: { body: 'male', kit: 'house' } };
+      expect(filmRideOptions(request, said).rider).toEqual(FILM_RIDER);
+    },
+  );
+
+  it('have a sky and an exposure of their own, and the opening a low, warm sun', () => {
+    const opening = FILM_SHOTS['park-beside'] as (typeof FILM_SHOTS)[string];
+    const options = filmRideOptions(asked(PARK), opening);
+    expect(options.sky).toBe('dusk');
+    // The shot the page is handed: the whole path, with what the camera lets in.
+    const [left, handed] = (options.before ?? '').split(' = ') as [string, string];
+    expect(left).toBe(`window["${CAPTURE_SHOT_KEY}"]`);
+    expect(JSON.parse(handed.replace(/;$/u, ''))).toMatchObject({
+      from: 24,
+      seconds: 10,
+      stops: 1.5,
+    });
+    const plain = FILM_SHOTS['climb-ride-screen'] as (typeof FILM_SHOTS)[string];
+    expect(filmRideOptions(asked(PARK), plain)).toMatchObject({
+      sky: undefined,
+      before: undefined,
+    });
   });
 
   it('are the two the issue asks for: ten seconds of the park, and a feature scene', () => {

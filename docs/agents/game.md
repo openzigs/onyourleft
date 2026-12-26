@@ -4545,6 +4545,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         §`FilmGate`, which averages the draws, by `oyl-film-`.
                         `capture-film-wiring.test.tsx`, `film-gate.test.ts`,
                         `film.browser.spec.ts`; `docs/demo-video.md` §"Film shots"
+    src/game/capture-room.ts
+                        a capture scene's scripted group-ride room (#4937):
+                        the two ports `GameView` reaches a room through, over a
+                        script of where the others are, with the draft worked
+                        out by `@onyourleft/physics` §`fieldDraftFactors` and
+                        never written down. No instance, no request, no names.
+                        Capture build only; found by `oyl-capture-room:`.
+                        `capture-room.test.ts`, `capture-room-wiring.test.tsx`
     src/game/capture-free-ride.ts
                         a free-ride capture (#3154): the command's start, read
                         from `start=` in a capture build only, and the

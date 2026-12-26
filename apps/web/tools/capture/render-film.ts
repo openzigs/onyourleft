@@ -14,12 +14,14 @@
  *   {@link FilmRequest.lensDraws} places on the lens. It is read off the GPU
  *   at sixteen bits a channel, so the ride screen, which is the page's, is
  *   never in it;
- * - a **feature scene** is the page, ride screen and all, and stops if a panel is missing.
+ * - a **feature scene** is the page, ride screen and all, and stops if a panel
+ *   is missing; or the picker before the ride, with what the scene has the
+ *   rider set there being set.
  *
  * Until the shot opens the ride is stepped and drawn a frame at a time, and
  * nothing is written. It stops, as a capture does, on a frame that did not draw
- * the realistic world exactly once a moment, and on a camera that is in the
- * ground, a building, a rider or a plant.
+ * the realistic world exactly once a moment, on a rider who is not the film's
+ * own, and on a camera that is in the ground, a building, a rider or a plant.
  *
  * ⚠️ On a Mac it is drawn by the machine's GPU, where the captures are drawn by
  * Chromium's software one: a film frame is 64 draws, not one. Two renders on
@@ -32,20 +34,23 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 
 import { LAUNCH_ARGS } from '../../playwright.config';
-import { CAPTURE_SHOT_KEY, type CaptureFilmTarget } from '../../src/game/capture-film';
+import type { CaptureFilmTarget } from '../../src/game/capture-film';
 import { CAPTURE_SCENES, type CaptureSnapshot } from '../../src/game/capture-scene';
-import { encoders, startEncoder } from '../demo/render-video';
+import { encoders, startEncoder, type Encoder } from '../demo/render-video';
 import { hasEncoder } from '../demo/video';
 import {
+  clippedShare,
+  FILM_RIDER,
   filmName,
-  filmPixelRatio,
   filmRide,
+  filmRideOptions,
   masterArgs,
+  pressesBy,
   shutterTimes,
   type FilmRequest,
 } from './film-args';
 import { panelsMissing } from './panels-missing';
-import { frameProblem, withCaptureRide } from './render-capture';
+import { frameProblem, pressSetup, withCapturePicker, withCaptureRide } from './render-capture';
 import { FILM_SHOTS, type FilmScene } from './scripts/film';
 import { CALLOUT_PANELS, scenePanels } from './video-script';
 
@@ -65,6 +70,8 @@ export interface FilmResult {
   readonly secondsPerSecond: number;
   /** How far along the route the rider was as the shot opened and as it closed, metres. */
   readonly along: readonly [number, number];
+  /** The most of any film shot's frame that was as bright as the master can say. @see clippedShare */
+  readonly clipped: number;
 }
 
 /**
@@ -92,17 +99,32 @@ export function filmLaunchArgs(platform: string): readonly string[] {
 }
 
 /**
- * Why a moment may not go in the film, or `undefined`: what
- * `render-capture.ts` §`frameProblem` asks of every frame, and that a film
- * camera drew it from a place a camera can be.
+ * Why a moment of any shot may not go in the film, or `undefined`: what
+ * `render-capture.ts` §`frameProblem` asks of every frame, and that the rider
+ * is the film's own.
  */
-export function filmProblem(
+export function riderProblem(
   frame: number,
   ran: number,
   drawnBefore: number,
   snapshot: CaptureSnapshot | undefined,
 ): string | undefined {
   const problem = frameProblem(frame, ran, drawnBefore, snapshot);
+  if (problem !== undefined) return problem;
+  const rider = snapshot?.rider;
+  return rider?.body === FILM_RIDER.body && rider.kit === FILM_RIDER.kit
+    ? undefined
+    : `film: frame ${String(frame)}: the rider is not the film’s own, the woman in the green kit`;
+}
+
+/** Why a film shot's moment may not: {@link riderProblem}, and that a film camera drew it from a place one can be. */
+export function filmProblem(
+  frame: number,
+  ran: number,
+  drawnBefore: number,
+  snapshot: CaptureSnapshot | undefined,
+): string | undefined {
+  const problem = riderProblem(frame, ran, drawnBefore, snapshot);
   if (problem !== undefined) return problem;
   const film = snapshot?.film;
   const at = `film: frame ${String(frame)}: `;
@@ -163,6 +185,11 @@ async function negative(page: Page, bytes: number): Promise<Buffer> {
   return Buffer.concat(parts);
 }
 
+/** The page as it stands: what a feature scene is made of. */
+function picture(page: Page): Promise<Buffer> {
+  return page.screenshot({ type: 'png', animations: 'disabled', caret: 'hide' });
+}
+
 /** Render `request`'s shot; resolves once its master is written and closed. */
 export async function renderFilm(request: FilmRequest, options: FilmOptions): Promise<FilmResult> {
   const ffmpeg = options.ffmpeg ?? 'ffmpeg';
@@ -176,22 +203,51 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
   const master = join(options.out, filmName(request));
   // Renamed once it is whole, so a render that stops leaves the last good one.
   const partial = master.replace(/\.mov$/u, '.partial.mov');
-  // The camera's whole path, however little of it is rendered.
-  const shot = JSON.stringify({ ...camera, from, seconds: scene.seconds });
   const ride = {
+    ...filmRideOptions(request, scene),
     dist: options.dist,
     launchArgs: filmLaunchArgs(process.platform),
-    pixelRatio: filmPixelRatio(request.width),
-    before:
-      camera === undefined ? undefined : `window[${JSON.stringify(CAPTURE_SHOT_KEY)}] = ${shot};`,
   };
+  const encode = (from: 'png' | 'film'): Encoder =>
+    startEncoder(ffmpeg, masterArgs(request, from, partial));
+  const took = (startedAt: number): number => (Date.now() - startedAt) / 1000 / request.seconds;
+  if (scene.picker === true) {
+    return withCapturePicker(filmRide(request, scene), ride, async ({ page, setup }) => {
+      if (setup === undefined) throw new Error(`film: ${scene.capture} sets nothing to film`);
+      const control = page.getByLabel(setup.label, { exact: true });
+      await control.focus();
+      await control.evaluate((element) => {
+        element.scrollIntoView({ block: 'center' });
+      });
+      const encoder = encode('png');
+      const startedAt = Date.now();
+      try {
+        let pressed = 0;
+        for (let frame = 0; frame < frames; frame += 1) {
+          await page.evaluate(async (ms) => {
+            window.__oylCaptureClock?.step(ms);
+            await window.__oylCaptureClock?.settled();
+          }, 1000 / request.fps);
+          // Of the whole shot, however little of it is rendered.
+          const due = pressesBy(frame, scene.seconds * request.fps, setup.times);
+          for (; pressed < due; pressed += 1) await pressSetup(page, setup);
+          await encoder.write(await picture(page));
+          options.onFrame?.(frame + 1, frames);
+        }
+      } finally {
+        await encoder.end();
+      }
+      renameSync(partial, master);
+      return { master, frames, secondsPerSecond: took(startedAt), along: [0, 0], clipped: 0 };
+    });
+  }
   return withCaptureRide(filmRide(request, scene), ride, async ({ page, warm }) => {
     let drawn = warm.drawn;
     /** One step of the ride, checked by `check`. */
     const move = async (
       toMs: number,
       frame: number,
-      check: typeof frameProblem,
+      check: typeof riderProblem,
       exposure?: Exposure,
     ): Promise<CaptureSnapshot> => {
       const { ran, snapshot } = await moveOn(page, toMs, exposure);
@@ -203,31 +259,27 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
     // The run-up, a frame at a time, up to a frame before the shot opens.
     let last = warm;
     for (let before = 1; before < from * request.fps; before += 1) {
-      last = await move((1000 * before) / request.fps, before, frameProblem);
+      last = await move((1000 * before) / request.fps, before, riderProblem);
     }
     const opened = last.distance;
     const want = scenePanels(CAPTURE_SCENES[scene.capture] as never).map((name) => ({
       name,
       ...(CALLOUT_PANELS[name] as { readonly selector: string; readonly label?: string }),
     }));
-    const encoder = startEncoder(
-      ffmpeg,
-      masterArgs(request, camera === undefined ? 'png' : 'film', partial),
-    );
+    let clipped = 0;
+    const encoder = encode(camera === undefined ? 'png' : 'film');
     const startedAt = Date.now();
     try {
       for (let frame = 0; frame < frames; frame += 1) {
         if (camera === undefined) {
-          last = await move(1000 * (from + frame / request.fps), frame, frameProblem);
+          last = await move(1000 * (from + frame / request.fps), frame, riderProblem);
           const missing = await page.evaluate(panelsMissing, want);
           if (missing.length > 0) {
             throw new Error(
               `film: frame ${String(frame)}: the ride screen is missing ${missing.join(', ')}`,
             );
           }
-          await encoder.write(
-            await page.screenshot({ type: 'png', animations: 'disabled', caret: 'hide' }),
-          );
+          await encoder.write(await picture(page));
         } else {
           const draws = request.lensDraws;
           const of = draws * request.moments;
@@ -235,7 +287,9 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
           for (const [moment, time] of times.entries()) {
             last = await move(time, frame, filmProblem, { first: moment * draws, draws, of });
           }
-          await encoder.write(await negative(page, request.width * request.height * 6));
+          const finished = await negative(page, request.width * request.height * 6);
+          clipped = Math.max(clipped, clippedShare(finished));
+          await encoder.write(finished);
         }
         options.onFrame?.(frame + 1, frames);
       }
@@ -246,8 +300,9 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
     return {
       master,
       frames,
-      secondsPerSecond: (Date.now() - startedAt) / 1000 / request.seconds,
+      secondsPerSecond: took(startedAt),
       along: [opened, last.distance],
+      clipped,
     };
   });
 }

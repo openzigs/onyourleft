@@ -90,6 +90,12 @@ export interface FilmShot {
    */
   readonly aperture?: number | undefined;
   /**
+   * How much lighter the frame is than the ride is drawn, in stops: −1 is half
+   * the light. It is taken before the tones are pressed into the picture, so a
+   * sky it brings down has its own colours in it again. Absent, the ride's own.
+   */
+  readonly stops?: number | undefined;
+  /**
    * How far behind the rider the road and what stands by it is built, metres:
    * for a shot that looks back, which the ride camera never does. Absent, the
    * ride's own (`terrain.ts` §`VIEW_BEHIND_METRES`).
@@ -268,6 +274,7 @@ export function filmLens(shot: FilmShot, focusMetres: number, aspect: number): F
     focusMetres,
     // Half the opening's width, which is the length over the f-number.
     apertureMetres: shot.aperture === undefined ? 0 : shot.millimetres / shot.aperture / 2 / 1000,
+    light: 2 ** (shot.stops ?? 0),
   };
 }
 

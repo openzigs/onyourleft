@@ -18,7 +18,7 @@ import { filmDrawTarget, FilmGate } from './three-renderer';
 type Draw = Parameters<FilmGate['draw']>;
 type Target = ReturnType<typeof filmDrawTarget>;
 
-const LENS: FilmLens = { fieldOfViewDegrees: 30, focusMetres: 4, apertureMetres: 0.01 };
+const LENS: FilmLens = { fieldOfViewDegrees: 30, focusMetres: 4, apertureMetres: 0.01, light: 1 };
 const world = {} as Draw[1];
 
 /** A camera that writes down how it was set, looking along -Z from (1, 2, 3). */
@@ -67,10 +67,12 @@ function recorded(seen: () => number[], size: [number, number] = [640, 360]) {
   const calls: string[] = [];
   const from: number[][] = [];
   const read: number[][] = [];
+  const exposures: number[] = [];
   let bound: Target | null = null;
   const state = { failWorld: false };
   const renderer = {
     autoClear: true,
+    toneMappingExposure: 0.8,
     getDrawingBufferSize: (into: { set: (x: number, y: number) => unknown }) => into.set(...size),
     setRenderTarget: (target: Target | null) => {
       bound = target;
@@ -81,6 +83,7 @@ function recorded(seen: () => number[], size: [number, number] = [640, 360]) {
       if ((scene as unknown) === world) {
         if (state.failWorld) throw new Error('a frame that throws');
         from.push(seen());
+        exposures.push(renderer.toneMappingExposure);
         calls.push(`world ${into}${clearing}`);
       } else {
         calls.push(`${scene.children?.[0]?.material.name ?? '?'} ${into}${clearing}`);
@@ -88,7 +91,15 @@ function recorded(seen: () => number[], size: [number, number] = [640, 360]) {
     },
     readRenderTargetPixels: (_: Target, ...rest: number[]) => read.push(rest.slice(0, 4)),
   };
-  return { renderer: renderer as unknown as Draw[0], plain: renderer, calls, from, read, state };
+  return {
+    renderer: renderer as unknown as Draw[0],
+    plain: renderer,
+    calls,
+    from,
+    read,
+    exposures,
+    state,
+  };
 }
 
 function gate(size?: [number, number]) {
@@ -179,6 +190,13 @@ describe('a film frame — #4937', () => {
     expect(squares.size).toBe(64);
   });
 
+  it('lets the lens’s own light in, and leaves the ride’s exposure as it was', () => {
+    const { draw, exposures, plain } = gate();
+    draw({ first: 0, draws: 2, of: 2 }, { ...LENS, light: 2 });
+    expect(exposures).toEqual([1.6, 1.6]);
+    expect(plain.toneMappingExposure).toBe(0.8);
+  });
+
   it('draws once to the canvas where it is no draw of a film frame', () => {
     const { draw, calls } = gate();
     draw();
@@ -190,9 +208,10 @@ describe('a film frame — #4937', () => {
     plain.autoClear = false;
     state.failWorld = true;
     expect(() => {
-      draw({ first: 0, draws: 1, of: 1 });
+      draw({ first: 0, draws: 1, of: 1 }, { ...LENS, light: 2 });
     }).toThrow('a frame that throws');
     expect(plain.autoClear).toBe(false);
+    expect(plain.toneMappingExposure).toBe(0.8);
     expect(at()).toEqual([1, 2, 3]);
     expect(offsets.at(-1)).toBeUndefined();
   });

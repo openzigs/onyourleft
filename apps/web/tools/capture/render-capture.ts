@@ -47,12 +47,19 @@ import {
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { chromium, type Page } from '@playwright/test';
+import { chromium, type Locator, type Page } from '@playwright/test';
+import type { KitColour, RiderBody } from '@onyourleft/store';
 import { loadEnv } from 'vite';
 
 import { LAUNCH_ARGS } from '../../playwright.config';
 import { readBasemapConfig } from '../../src/map/basemap';
-import type { CaptureEvent, CaptureSnapshot } from '../../src/game/capture-scene';
+import {
+  CAPTURE_SCENES,
+  type CaptureEvent,
+  type CaptureSetup,
+  type CaptureSnapshot,
+} from '../../src/game/capture-scene';
+import type { RideLook } from '../../src/game/ride-sky';
 import { encoders, startEncoder, type Encoder } from '../demo/render-video';
 import { hasEncoder } from '../demo/video';
 import {
@@ -321,6 +328,37 @@ async function setRiderWeight(page: Page): Promise<void> {
   await page.getByText('Saved. The trainer game now rides you at this weight.').waitFor();
 }
 
+/** #4937: choose the rider through Settings' own forms, one press each. */
+async function setRider(page: Page, rider: { body: RiderBody; kit: KitColour }): Promise<void> {
+  for (const [id, saved] of [
+    [`oyl-rider-body-${rider.body}`, 'Saved. This is your rider from your next ride'],
+    [`oyl-kit-${rider.kit}`, 'Saved. You ride in this colour from your next ride.'],
+  ] as const) {
+    await page.locator(`#${id}`).click();
+    await page.getByText(saved).waitFor();
+  }
+}
+
+/** #4937: join the scene's scripted room from the room panel, as a rider given a code does. */
+async function joinRoom(page: Page): Promise<void> {
+  await page.getByRole('textbox', { name: 'Room code' }).fill('CAPTURE');
+  await page.getByRole('button', { name: 'Join the room' }).click();
+  await page.getByRole('button', { name: RIDE_IN_THE_ROOM }).waitFor();
+}
+
+const RIDE_IN_THE_ROOM = 'Ride in the room';
+
+/** #4937: press `setup`'s key once in its control, which must then read something else. */
+export async function pressSetup(page: Page, setup: CaptureSetup): Promise<void> {
+  const control = page.getByLabel(setup.label, { exact: true });
+  const before = await control.inputValue();
+  await control.press(setup.key);
+  await page.evaluate(() => window.__oylCaptureClock?.settled());
+  if ((await control.inputValue()) === before) {
+    throw new Error(`capture: ${setup.key} did not move “${setup.label}” from ${before}`);
+  }
+}
+
 /** #3153: the event log's file name, beside the video's. */
 export function captureEventsName(request: CaptureRequest): string {
   return captureName(request).replace(/\.mp4$/u, '.events.json');
@@ -364,6 +402,20 @@ export function captureArchiveUrl(webRoot: string): string | undefined {
     ?.archiveUrl;
 }
 
+/**
+ * #4937: why a ride whose realistic world is drawn may not be filmed, or
+ * `undefined`: it was given an archive and has read `blocks` of it, none. The
+ * app then drew it with no map, and says no word of that. It is what an app
+ * built with one basemap URL and rendered with another comes to: every block
+ * is asked for where nobody answers.
+ */
+export function archiveProblem(request: CaptureRequest, blocks: number): string | undefined {
+  return request.archive === undefined || blocks > 0
+    ? undefined
+    : 'capture: nothing was read from --archive, so the ride has no map: ' +
+        'VITE_BASEMAP_PMTILES_URL must be what the app was built with';
+}
+
 /** What {@link withCaptureRide} needs beyond the request. */
 export interface CaptureRideOptions {
   readonly dist: string;
@@ -377,6 +429,19 @@ export interface CaptureRideOptions {
   readonly pixelRatio?: number | undefined;
   /** #4937: a script the page runs before the app's own, as source text. */
   readonly before?: string | undefined;
+  /** #4937: who the rider is, chosen in Settings. Absent, whoever the app draws for one who never chose. */
+  readonly rider?: { readonly body: RiderBody; readonly kit: KitColour } | undefined;
+  /** #4937: the light and weather the ride is in. Absent, a clear day. */
+  readonly sky?: RideLook | undefined;
+}
+
+/** The picker, on what a capture is about to ride, its clocks held. */
+export interface CapturePicker {
+  readonly page: Page;
+  /** What `request`'s scene has the rider set here, still to be set. */
+  readonly setup: CaptureSetup | undefined;
+  readonly requests: CaptureRequests;
+  readonly refused: ReadonlySet<string>;
 }
 
 /** A capture's ride, its clocks held at the press and its realistic world drawn. */
@@ -390,13 +455,13 @@ export interface CaptureRide {
 }
 
 /**
- * Open the built app, choose what `request`'s scene rides, press *Ride*, and
- * hand `use` the ride with its clocks held; the browser is closed after it.
+ * Open the built app on the picker with what `request`'s scene rides chosen, and
+ * hand `use` the page with its clocks held; the browser is closed after it.
  */
-export async function withCaptureRide<T>(
+export async function withCapturePicker<T>(
   request: CaptureRequest,
   options: CaptureRideOptions,
-  use: (ride: CaptureRide) => Promise<T>,
+  use: (picker: CapturePicker) => Promise<T>,
 ): Promise<T> {
   const dist = resolve(options.dist);
   if (!existsSync(join(dist, 'index.html'))) {
@@ -417,7 +482,7 @@ export async function withCaptureRide<T>(
       serviceWorkers: 'block',
       // #3175: the device's choices, written before the app's first page:
       // the realistic world, and the whole HUD. @see captureDeviceSettings
-      storageState: captureStorageState(CAPTURE_ORIGIN),
+      storageState: captureStorageState(CAPTURE_ORIGIN, options.sky),
     });
     const refused = new Set<string>();
     const log = { app: 0, archive: 0, refused: {} as Record<string, number> };
@@ -454,15 +519,44 @@ export async function withCaptureRide<T>(
     const page = await context.newPage();
     await importRoute(page);
     await setRiderWeight(page);
+    if (options.rider !== undefined) await setRider(page, options.rider);
 
     await page.goto(`${CAPTURE_ORIGIN}/${captureHash(request.scene, request.start)}`);
-    const ride = page.getByRole('button', { name: `Ride ${captureRideName(request.scene)}` });
-    await ride.waitFor();
+    await rideButton(page, request).waitFor();
+    const scene = CAPTURE_SCENES[request.scene];
+    if (scene?.room !== undefined) await joinRoom(page);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.evaluate((dateMs) => {
       window.__oylCaptureClock?.hold(dateMs);
     }, CAPTURE_DATE_MS);
-    await ride.click();
+    return await use({ page, setup: scene?.setup, requests: log, refused });
+  } finally {
+    await browser.close();
+  }
+}
+
+/** The button that starts `request`'s ride, of the ones on the picker. */
+function rideButton(page: Page, request: CaptureRequest): Locator {
+  return page.getByRole('button', { name: `Ride ${captureRideName(request.scene)}` });
+}
+
+/**
+ * Open the built app, choose what `request`'s scene rides, set what it has the
+ * rider set, press *Ride*, and hand `use` the ride with its clocks held.
+ */
+export async function withCaptureRide<T>(
+  request: CaptureRequest,
+  options: CaptureRideOptions,
+  use: (ride: CaptureRide) => Promise<T>,
+): Promise<T> {
+  return withCapturePicker(request, options, async ({ page, setup, requests, refused }) => {
+    for (let press = 0; press < (setup?.times ?? 0); press += 1) {
+      await pressSetup(page, setup as CaptureSetup);
+    }
+    const inRoom = CAPTURE_SCENES[request.scene]?.room !== undefined;
+    await (
+      inRoom ? page.getByRole('button', { name: RIDE_IN_THE_ROOM }) : rideButton(page, request)
+    ).click();
 
     // The ride's first frames, all at the instant of the press, until one
     // has drawn the realistic world: none of them is in the video.
@@ -478,10 +572,10 @@ export async function withCaptureRide<T>(
       () => Date.now(),
     );
 
-    return await use({ page, warm, requests: log, refused });
-  } finally {
-    await browser.close();
-  }
+    const problem = archiveProblem(request, requests.archive);
+    if (problem !== undefined) throw new Error(problem);
+    return use({ page, warm, requests, refused });
+  });
 }
 
 /** Capture `request` from the built app; resolves once the video is written and closed. */

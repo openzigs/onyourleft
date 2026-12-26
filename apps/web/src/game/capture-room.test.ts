@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * #4937: the capture build's scripted room, and the two scripts it was built
+ * beside, ridden on the capture's own route by the game's own simulation. That
+ * a ride in the room is the one the screen shows is `capture-room-wiring.test.tsx`'s.
+ */
+
+import { kilograms, watts } from '@onyourleft/domain';
+import { decodeGpxRoute } from '@onyourleft/fit';
+import { draftAtStrength, fieldDraftFactors } from '@onyourleft/physics';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { CAPTURE_RIDER_KILOGRAMS, captureRouteGpx } from '../../tools/capture/capture-args';
+import type { RoomConnection } from '../net/room-port';
+import { captureRoom, roomGapAt } from './capture-room';
+import { CAPTURE_MODE, CAPTURE_SCENES, captureReadingAt, type CaptureScene } from './capture-scene';
+import { pacerChoice } from './pacer-choice';
+import { rideConditionsFor } from './rider';
+import { GameSimulation } from './simulation';
+
+const { profile } = decodeGpxRoute(captureRouteGpx());
+const GROUP = CAPTURE_SCENES['group-ride'] as CaptureScene;
+const PACER = CAPTURE_SCENES['pacer-gap'] as CaptureScene;
+
+beforeEach(() => {
+  vi.stubEnv('MODE', CAPTURE_MODE);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+/** A ride in the scene's room at `strength`, its clock moved on by {@link to}, thirty frames a second. */
+async function inTheRoom(strength: number): Promise<{
+  readonly room: RoomConnection;
+  readonly to: (second: number) => void;
+}> {
+  let now = 5_000;
+  const ports = captureRoom(
+    GROUP,
+    () => Promise.resolve([{ profile }]),
+    () => now,
+  );
+  expect((await ports?.rooms.join('ANY'))?.kind).toBe('joined');
+  const room = ports?.room.join({
+    roomId: 'any',
+    routeSha256: undefined,
+    draftStrengthPercent: strength,
+    declaredMassKilograms: CAPTURE_RIDER_KILOGRAMS,
+    sample: () => ({
+      powerWatts: watts(captureReadingAt(GROUP, (now - 5_000) / 1000).watts),
+      cadenceRpm: undefined,
+    }),
+  });
+  if (room === undefined) throw new Error('no room');
+  room.own();
+  return {
+    room,
+    to: (second) => {
+      while (now < 5_000 + second * 1000 - 1e-6) {
+        now += 1000 / 30;
+        room.own();
+      }
+    },
+  };
+}
+
+/** Where everybody else is from the rider, by seat, to the centimetre. */
+function gaps(room: RoomConnection): Record<number, number> {
+  const own = room.own()?.rider.distanceMetres ?? Number.NaN;
+  return Object.fromEntries(
+    room
+      .others(0)
+      .map((each) => [each.riderId, Math.round((each.distanceMetres - own) * 100) / 100]),
+  );
+}
+
+describe('the scripted room — #4937', () => {
+  it('is in the capture tool’s build, for a scene that has one, and nowhere else', () => {
+    const routes = (): Promise<never[]> => Promise.resolve([]);
+    expect(captureRoom(GROUP, routes, () => 0)).toBeDefined();
+    expect(captureRoom(CAPTURE_SCENES['route-hud'], routes, () => 0)).toBeUndefined();
+    expect(captureRoom(undefined, routes, () => 0)).toBeUndefined();
+    vi.stubEnv('MODE', 'production');
+    expect(captureRoom(GROUP, routes, () => 0)).toBeUndefined();
+  });
+
+  it('moves a rider from one place to the next smoothly, and has them in it from their first', () => {
+    const rider = {
+      seat: 1,
+      keys: [
+        { second: 10, metres: -20 },
+        { second: 20, metres: -4 },
+      ],
+    };
+    expect(roomGapAt(rider, 9.99)).toBeUndefined();
+    expect(roomGapAt(rider, 10)).toBe(-20);
+    expect(roomGapAt(rider, 15)).toBe(-12);
+    expect(roomGapAt(rider, 11)).toBeLessThan(-19);
+    expect(roomGapAt(rider, 90)).toBe(-4);
+  });
+
+  it('has two join, the line ride together, and the one on the front pull off to its back', async () => {
+    const { room, to } = await inTheRoom(70);
+    expect(room.status()).toMatchObject({
+      kind: 'joined',
+      config: { kind: 'ride', drafting: 'on' },
+    });
+    to(15);
+    expect(gaps(room)).toEqual({ 1: 25, 2: 22.5 });
+    to(41);
+    // Both have joined, and everybody is on a wheel.
+    expect(gaps(room)).toEqual({ 1: 5, 2: 2.5, 4: -2.5, 6: -5 });
+    to(55);
+    expect(gaps(room)).toEqual({ 1: -7.5, 2: 2.5, 4: -2.5, 6: -5 });
+  });
+
+  it('gives the rider the draft of where everybody is, at the strength they set', async () => {
+    const full = await inTheRoom(100);
+    const set = await inTheRoom(70);
+    for (const second of [15, 41, 55]) {
+      full.to(second);
+      set.to(second);
+      const behind = Object.values(gaps(full.room));
+      const [k] = fieldDraftFactors([0, ...behind]) as [number];
+      expect(full.room.draftFactor()).toBeCloseTo(k, 3);
+      expect(set.room.draftFactor()).toBeCloseTo(draftAtStrength(k, 0.7), 3);
+      expect(set.room.own()?.rider.draftPercent).toBe(
+        Math.round(100 * (1 - set.room.draftFactor())),
+      );
+    }
+    // And one who moves the strength on the ride is ridden at that.
+    set.room.setDraftStrength(0);
+    expect(set.room.draftFactor()).toBe(1);
+    expect(set.room.draftStrength()).toEqual({ percent: 0, adjustable: true });
+  });
+
+  it('has a draft that moves: little on the way up, most in the line, less with one wheel fewer', async () => {
+    const { room, to } = await inTheRoom(70);
+    const reads = [15, 24, 41, 55].map((second) => {
+      to(second);
+      return room.own()?.rider.draftPercent ?? Number.NaN;
+    });
+    const [far, near, line, second] = reads as [number, number, number, number];
+    expect(near).toBeGreaterThan(far + 10);
+    expect(line).toBeGreaterThanOrEqual(near);
+    expect(second).toBeLessThan(line - 3);
+    expect(second).toBeGreaterThan(far + 10);
+  });
+
+  it('is left, and says so', async () => {
+    const { room } = await inTheRoom(100);
+    room.leave();
+    expect(room.status()).toEqual({ kind: 'left' });
+  });
+});
+
+describe('the pacer’s script — #4937', () => {
+  it('holds the pace set on the picker, loses it by a gap the HUD can say, and is back beside it', () => {
+    // As the picker has it after its presses: the scene's own, and a tenth for each.
+    const chosen = (PACER.pacer?.wattsPerKilogram ?? 0) + (PACER.setup?.times ?? 0) / 10;
+    expect(chosen).toBeCloseTo(3.2, 9);
+    const ride = new GameSimulation({
+      profile,
+      conditions: rideConditionsFor(kilograms(CAPTURE_RIDER_KILOGRAMS)),
+      pacer: pacerChoice(true, String(chosen)).plan,
+      soloDraft: {},
+    });
+    const ahead: number[] = [];
+    for (let frame = 0; frame <= 60 * 30; frame += 1) {
+      const second = frame / 30;
+      ride.advanceTo(second * 1000, {
+        power: watts(captureReadingAt(PACER, second).watts),
+        live: true,
+      });
+      const { bot, ride: own } = ride.state;
+      if (frame % 30 === 0) ahead.push((bot?.state.distance ?? Number.NaN) - own.distance);
+    }
+    // Held, from where the shot opens until the legs go.
+    expect(Math.max(...ahead.slice(14, 23).map(Math.abs))).toBeLessThan(1.5);
+    // Lost: two seconds and more of road.
+    expect(Math.max(...ahead)).toBeGreaterThan(20);
+    expect(ahead.indexOf(Math.max(...ahead))).toBeGreaterThan(36);
+    // And back.
+    expect(Math.abs(ahead[60] as number)).toBeLessThan(3);
+  });
+});

@@ -256,6 +256,10 @@ describe('the lens — #4937', () => {
     expect(lens.fieldOfViewDegrees).toBeCloseTo(53.13, 2);
     expect(lens.apertureMetres).toBe(0);
     expect(filmLens({ ...plain, aperture: 2 }, 4, 1).apertureMetres).toBeCloseTo(0.009, 12);
+    // All of the ride's light, unless the shot asks for more or less of it.
+    expect(lens.light).toBe(1);
+    expect(filmLens({ ...plain, stops: 1 }, 4, 1).light).toBe(2);
+    expect(filmLens({ ...plain, stops: -2 }, 4, 1).light).toBe(0.25);
     expect(filmLens(plain, 4, 16 / 9).fieldOfViewDegrees).toBeLessThan(lens.fieldOfViewDegrees);
   });
 
@@ -266,7 +270,7 @@ describe('the lens — #4937', () => {
   });
 
   it('keeps what is at the focus in one place from everywhere on the lens, and nothing nearer or further', () => {
-    const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0.02 };
+    const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0.02, light: 1 };
     const high = 1_080;
     const perTangent = high / 2 / Math.tan((40 * Math.PI) / 360);
     /** How far right a point `x` across and `depth` away lands, seen from `across` the lens. */

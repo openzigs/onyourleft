@@ -35,7 +35,8 @@ import { loadBuiltInCircuits } from './circuits/circuits';
 import { DELIVERY_PROGRESS_STORAGE_KEY } from './delivery/delivery-progress';
 import { LEVEL_PROGRESS_STORAGE_KEY } from './delivery/level-progress';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
-import type { GameRenderer } from './port';
+import type { GameRenderer, SceneFrame } from './port';
+import { pacerBodyFor } from './rider-body';
 import { circuitRoute, northRoute } from './route-fixtures-testing';
 import { NO_SENSORS } from './sensors';
 import { SHIPPED_LEVELS } from './shipped-levels';
@@ -108,13 +109,18 @@ function gamePort(): GamePort {
   };
 }
 
+/** The last frame the view was handed. */
+let drawn: SceneFrame | undefined;
+
 function renderer(): GameRenderer {
   return {
     loadRealisticWorld: () => Promise.resolve({ loaded: true }),
     create: () => ({
       hasContext: true,
       prepare: () => Promise.resolve(),
-      render: () => undefined,
+      render: (frame) => {
+        drawn = frame;
+      },
       setQuality: () => undefined,
       setRiderKit: () => undefined,
       setSeason: () => undefined,
@@ -461,6 +467,28 @@ describe('a pacer scene — #3153', () => {
     expect(text()).toMatch(/best/iu);
     // The route has an attempt; a capture asks the store for none of it.
     expect(asked).toEqual([]);
+  });
+
+  it('draws the same pacer whatever id its route was imported under — #4937', async () => {
+    const pacer = async (id: string): Promise<unknown> => {
+      own = { ...OWN, id };
+      await capture('pacer', 2);
+      const body = drawn?.markers.find((marker) => marker.kind === 'bot')?.body;
+      again();
+      return body;
+    };
+    // Two ids an ordinary ride draws a different pacer on.
+    const [first, second] = ['route-0', 'route-1', 'route-2', 'route-3', 'route-4'].reduce<
+      readonly string[]
+    >(
+      (ids, id) =>
+        ids.some((each) => pacerBodyFor(each) === pacerBodyFor(id)) ? ids : [...ids, id],
+      [],
+    );
+    if (first === undefined || second === undefined) throw new Error('no two such ids');
+    const body = await pacer(first);
+    expect(body).toBeDefined();
+    expect(await pacer(second)).toBe(body);
   });
 });
 

@@ -171,7 +171,7 @@ Chromium, as the demo's render does. That run took four minutes for 1,200 frames
 
 | Option | Values | Default |
 |---|---|---|
-| `--scene` | `route-hud`, `climb`, `delivery`, `lap-race`, `workout`, `pacer`, `free-ride`, `park` | `route-hud` |
+| `--scene` | `route-hud`, `climb`, `delivery`, `lap-race`, `workout`, `pacer`, `free-ride`, `park`, `pacer-gap`, `group-ride` | `route-hud` |
 | `--seconds` | seconds of ride, positive; `seconds × fps` must be whole | `20` |
 | `--fps` | whole frames a second, 1 to 60 | `60` |
 | `--size` | `WIDTHxHEIGHT`, each even, at least 64 | `1920x1080` |
@@ -514,7 +514,15 @@ Each writes one shot of the demo film to `apps/web/capture/dist/<shot>-3840x2160
 422 HQ, ten bits a channel, BT.709, no sound, for an editor to cut and grade. The shots are data, in
 [`tools/capture/scripts/film.ts`](../apps/web/tools/capture/scripts/film.ts). One with a `camera` is a
 **film shot**, the world alone from that camera. One without is a **feature scene**, the real ride
-screen with every panel on it, and the render stops if a panel is missing.
+screen with every panel on it, and the render stops if a panel is missing. One with `picker` is of the
+setup before the ride, with one control being moved.
+
+| Shot | What it is |
+|---|---|
+| `park-beside` | the opening: from beside the rider in the park, in warm, low sun |
+| `climb-ride-screen` | the climb, on the ride screen |
+| `pacer-choose`, `pacer-gap` | the pace being set on the picker; then held, lost by about three seconds, and caught again |
+| `group-strength`, `group-ride` | the draft strength being set on the room panel; then up to a pair's wheels, two riders joining from behind, and the one on the front pulling off to the back |
 
 | Option | Values | Default |
 |---|---|---|
@@ -529,6 +537,30 @@ screen with every panel on it, and the render stops if a panel is missing.
 
 Test small: `--size 1280x720 --moments 4 --seconds 2`. A small render is laid out as a page of its
 own size; from 2560 wide the page is half the picture's size and drawn twice as fine.
+
+**The rider** in every shot, the ride screens as well, is the app's woman rider in the green kit
+(`film-args.ts` §`FILM_RIDER`). No shot has a field for it, so none can leave her out. The tool
+chooses her in Settings, and stops on a frame whose rider is anyone else.
+
+**The group ride** is a script (`src/game/capture-room.ts`), in the capture build alone. Nobody is in
+the room, no instance is asked and nothing is sent. The scene says how far up or down the road from
+the rider each of the others is, second by second. The draft is then worked out from those gaps by the
+same code a real room uses, at the strength set on the panel, so the *Draft* reading is never typed
+in. ⚠️ Two things to know when cutting it:
+
+- A group ride publishes nobody's name, so nobody is named on screen, in the film or in the app.
+- It is kinder than a real room. A real one sends its riders once a second and the app draws them a
+  second and a half ago, about 13 m behind where the room has them at 32 km/h. These are drawn where
+  the room has them now.
+
+**Light.** A shot has its own `sky`, one of the four the setup offers a rider: `clear`, `overcast`,
+`rain` or `dusk`. Its camera has `stops`, how much lighter the frame is than the ride is drawn; it is
+applied before the tone mapping, so it moves a sky without flattening it. The tool says what share of
+the worst frame is at the top of the master's range, and a graded sky needs that to be nothing.
+`dusk` is the one low sun there is: 8° up and warm. The stored light of a built-in route allows it, but
+only in part: the sky's shade and the light off the ground are the stored ones, and the sun's own
+shade, which is stored for the clear day's sun alone, is worked out as the ride is drawn and reaches
+only as far as it does in the app. There is nothing between the clear day's high sun and dusk.
 
 **A camera** is a list of keys, each saying where the eye and the target are at a share of the shot.
 A place is in metres: along the road from the rider, across it from their line (their right is more)
@@ -545,7 +577,7 @@ is of light and not of the encoded numbers, after the tone mapping, and it is re
 sixteen bits a channel. ⚠️ A feature scene is a screenshot, so its master is ten bits holding a
 picture that had eight, and it has no motion blur.
 
-**It stops** on whatever stops a capture, and on a camera in the ground, in a mapped building,
+**It stops** on whatever stops a capture, on a rider who is not the film's, and on a camera in the ground, in a mapped building,
 against a rider, or inside a tree, bush, wall or post. ⚠️ It cannot tell a good shot from a bad one.
 The plants were made to be seen from the ride camera, so look at every new shot, and move a camera
 that shows one as flat.
@@ -566,5 +598,5 @@ software drawing, which has not been timed.
 pixels. The film that uses it must show **© OpenStreetMap contributors** itself; the tool says so when
 it finishes. Never commit a rendered shot. A capture paints no street's name on a route's road.
 
-None of this is in a product build: `capture-stays-out.ts` fails one that carries the shot's key or
-the averaging programs' names, as it does for the scenes.
+None of this is in a product build: `capture-stays-out.ts` fails one that carries the shot's key,
+the averaging programs' names or the scripted room's id, as it does for the scenes.

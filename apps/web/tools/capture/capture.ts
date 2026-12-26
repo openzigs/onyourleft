@@ -59,6 +59,13 @@ if (argv.includes('--shot')) {
     `film: ${String(film.frames)} frames, ${film.secondsPerSecond.toFixed(1)} s of rendering a ` +
       `second of film; the rider went from ${film.along.map((at) => at.toFixed(0)).join(' to ')} m`,
   );
+  // Under a ten-thousandth is a lamp's bulb.
+  if (film.clipped >= 0.0001) {
+    console.log(
+      `film: up to ${(100 * film.clipped).toFixed(2)} % of a frame is at the top of the master’s ` +
+        'range; `stops` on the shot’s camera brings it down',
+    );
+  }
   if (asked.request.archive !== undefined) {
     console.log(
       'film: this shot is drawn from map data and has no ride screen to credit it: the film ' +

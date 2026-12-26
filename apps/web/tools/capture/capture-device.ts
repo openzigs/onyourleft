@@ -27,6 +27,7 @@
 import type { PreferenceStorage } from '../../src/game/hud/announce-preference';
 import { DEFAULT_HUD_LAYOUT, writeHudLayout } from '../../src/game/hud/hud-layout-preference';
 import { DEFAULT_RIDE_CHROME, writeRideChrome } from '../../src/game/hud/ride-chrome-preference';
+import { writeRideSkyChoice, type RideLook } from '../../src/game/ride-sky';
 import { writeRealisticWorldChoice } from '../../src/game/world-preference';
 
 /** One `localStorage` entry, as Playwright's `storageState` takes it. */
@@ -43,9 +44,11 @@ export interface StoredSetting {
  * - the ride controls always drawn: auto-hide off, no panel collapsed
  *   (`ride-chrome-preference.ts`);
  * - every reading on a Delivery round: `delivery: 'everything'`, every other
- *   HUD choice its default (`hud-layout-preference.ts`).
+ *   HUD choice its default (`hud-layout-preference.ts`);
+ * - #4937: `sky`, where a film shot names one, the light and weather the setup
+ *   offers (`ride-sky.ts`). Absent, nothing is written, and it is a clear day.
  */
-export function captureDeviceSettings(): readonly StoredSetting[] {
+export function captureDeviceSettings(sky?: RideLook): readonly StoredSetting[] {
   const kept: StoredSetting[] = [];
   const storage: PreferenceStorage = {
     getItem: () => null,
@@ -56,6 +59,7 @@ export function captureDeviceSettings(): readonly StoredSetting[] {
   writeRealisticWorldChoice(storage, true);
   writeRideChrome(storage, { ...DEFAULT_RIDE_CHROME, autoHide: false });
   writeHudLayout(storage, { ...DEFAULT_HUD_LAYOUT, delivery: 'everything' });
+  if (sky !== undefined) writeRideSkyChoice(storage, sky);
   return kept;
 }
 
@@ -63,9 +67,12 @@ export function captureDeviceSettings(): readonly StoredSetting[] {
  * The capture's browser profile: {@link captureDeviceSettings} in `origin`'s
  * `localStorage`, and nothing else — no cookie, no other origin.
  */
-export function captureStorageState(origin: string): {
+export function captureStorageState(
+  origin: string,
+  sky?: RideLook,
+): {
   readonly cookies: [];
   readonly origins: { readonly origin: string; readonly localStorage: StoredSetting[] }[];
 } {
-  return { cookies: [], origins: [{ origin, localStorage: [...captureDeviceSettings()] }] };
+  return { cookies: [], origins: [{ origin, localStorage: [...captureDeviceSettings(sky)] }] };
 }

@@ -32,6 +32,7 @@ import {
   watts,
   type RoutePoint,
 } from '@onyourleft/domain';
+import { decodeGpxRoute } from '@onyourleft/fit';
 import type { SimulationParameters } from '@onyourleft/sensors/protocol';
 import { createSimulator, ftmsTrainer } from '@onyourleft/sensors/simulator';
 import { activityId, lapId, levelRouteId, recordingSessionId } from '@onyourleft/store';
@@ -44,10 +45,11 @@ import { ManualClock, ScriptedRoom } from '../net/testing';
 import { createRideController } from '../ride/controller';
 import { END_RIDE_TEXT } from '../ride/EndRideQuestion';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
+import { captureRouteGpx } from '../../tools/capture/capture-args';
 import { mount, queryAll, readsSettled, settle, typeInto, type Mounted } from '../testing/mount';
 
 import type { CueOutput } from './audio-port';
-import { CAPTURE_MODE } from './capture-scene';
+import { CAPTURE_MODE, CAPTURE_VALLEY_START_METRES } from './capture-scene';
 import { CUES_STORAGE_KEY, writeCuePreference } from './cue-preference';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import { deviceStorage } from './hud/announce-preference';
@@ -1024,11 +1026,16 @@ describe('nothing from a simulated ride is kept or shared — the whole path (#1
    * The game over the bench, in the shell's room — or, with `inRoom` false
    * (#2381), in none, where the press of *Ride* is what records a ride.
    */
-  async function openTheGame(rig: Bench, hash: string, inRoom = true): Promise<void> {
+  async function openTheGame(
+    rig: Bench,
+    hash: string,
+    inRoom = true,
+    route: RidableRoute = ROUTE,
+  ): Promise<void> {
     globalThis.location.hash = hash;
     mounted = await mount(
       <GameView
-        port={gamePort(PEDALLING)}
+        port={gamePort(PEDALLING, route)}
         trainer={gameTrainerPortOver(rig.controller)}
         renderer={() => Promise.resolve(capturingRenderer([]))}
         now={() => nowMs}
@@ -1188,6 +1195,44 @@ describe('nothing from a simulated ride is kept or shared — the whole path (#1
     expect(await rig.sessions()).toEqual([]);
     expect(rig.savedIds).toEqual([]);
     expect(rig.written).toEqual([]);
+    await rig.done();
+  });
+
+  it('from a capture scene in its scripted room: the same, in the page alone — #4937', async () => {
+    vi.stubEnv('MODE', CAPTURE_MODE);
+    const rig = await onTheBench();
+    const fetched = vi.fn();
+    vi.stubGlobal('fetch', fetched);
+    const opened = vi.fn();
+    vi.stubGlobal('WebSocket', opened);
+    // The capture's own route: the scene starts further along than the bench's is long.
+    await openTheGame(rig, '#/game?capture=group-ride', true, {
+      ...ROUTE,
+      profile: decodeGpxRoute(captureRouteGpx()).profile,
+    });
+    const code = [...document.querySelectorAll('input')].find((each) =>
+      each.closest('label')?.textContent?.startsWith('Room code'),
+    );
+    await typeInto(code as HTMLInputElement, 'CAPTURE');
+    await clickThrough(buttonStarting('Join the room'));
+    await settle();
+    await clickThrough(buttonStarting('Ride in the room'));
+    await rideFor(rig, 30);
+    expect(lastOdometer() ?? 0).toBeGreaterThan(CAPTURE_VALLEY_START_METRES + 10);
+    // In its room, then: the draft is read.
+    expect(screen()?.textContent).toMatch(/Draft/u);
+    await clickThrough(buttonStarting('End ride'));
+    await clickThrough(endRideAnswer(document, 'End ride'));
+    for (let index = 0; index < 10; index += 1) await settle();
+
+    expect(rig.written).toEqual([]);
+    expect(rig.controller.getSnapshot().phase).toBe('idle');
+    expect(await rig.sessions()).toEqual([]);
+    expect(rig.savedIds).toEqual([]);
+    expect(rig.room.tickets).toEqual([]);
+    expect(rig.room.sockets).toEqual([]);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(opened).not.toHaveBeenCalled();
     await rig.done();
   });
 

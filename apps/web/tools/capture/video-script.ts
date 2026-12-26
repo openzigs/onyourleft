@@ -85,6 +85,8 @@ export const CALLOUT_PANELS = {
   workout: { selector: '.oyl-workout-strip', feature: 'workout' },
   pacer: { selector: '.oyl-hud__field', label: 'Pacer', feature: 'pacer' },
   best: { selector: '.oyl-hud__field', label: 'Your best', feature: 'pacer' },
+  // No mode's own: a rider behind the pacer has it as well as one in a room (#2425).
+  draft: { selector: '.oyl-hud__field', label: 'Draft' },
   standings: { selector: '.oyl-hud__standings', feature: 'lap-race' },
   // The Item reading, not the Use item button: the button fades with the
   // ride's controls after five seconds with no input (`controls-reveal.ts`).
@@ -116,7 +118,7 @@ export const RIDING_PANELS = [
 /**
  * Every panel a frame of `scene` must show, drawn and not faded — #3175:
  * {@link RIDING_PANELS}, and the panels of each mode the scene rides (the
- * workout's strip, the pacer's and the best ride's readings, the race's
+ * workout's strip, the pacer's and the best ride's readings, a room's draft, the race's
  * standings and item, the round's houses and throws). The render stops on a
  * captioned frame where one is missing (`render-script.ts`).
  *
@@ -132,6 +134,7 @@ export function scenePanels(scene: CaptureScene): CalloutPanelName[] {
   if (scene.workout !== undefined) panels.push('workout');
   if (scene.pacer !== undefined) panels.push('pacer');
   if (scene.ghost === true) panels.push('best');
+  if (scene.room !== undefined) panels.push('draft');
   if (captureSceneShows('lap-race', scene, 0)) panels.push('standings', 'item');
   if (captureSceneShows('delivery', scene, 0)) panels.push('houses', 'throw');
   return panels;

@@ -144,6 +144,7 @@ async function measure(): Promise<FilmMeasurement> {
     fieldOfViewDegrees: 60,
     focusMetres: 6,
     apertureMetres,
+    light: 1,
   });
   const take = (
     moments: readonly (readonly [number, FilmExposure])[],

@@ -8,10 +8,12 @@ import {
   CAPTURE_SCENES,
 } from '../../src/game/capture-scene';
 import { CAPTURE_SHOT_KEY } from '../../src/game/capture-film';
+import { CAPTURE_ROOM_ID } from '../../src/game/capture-room';
 import { FilmGate } from '../../src/game/three-renderer';
 import {
   CAPTURE_BUILD_MODE,
   CAPTURE_FILM_MARKS,
+  CAPTURE_ROOM_MARK,
   CAPTURE_SCENE_MARK,
   captureInProduct,
   captureOutDir,
@@ -69,15 +71,22 @@ describe('no build but the capture tool’s carries capture mode — PR #3160', 
     }).toThrow(/oyl-capture-stays-out: a production build [\s\S]*- assets\/ride\.js/);
   });
 
-  it('mirrors the film cameras’ marks, and fails a production build that carries either — #4937', () => {
+  it('mirrors the marks of the film cameras and of the scripted room, and fails a production build that carries one — #4937', () => {
     const [shot, gate] = CAPTURE_FILM_MARKS;
     expect(CAPTURE_SHOT_KEY.startsWith(shot)).toBe(true);
     expect(new FilmGate().programs.every((name) => name.startsWith(gate))).toBe(true);
-    for (const code of [`x["${CAPTURE_SHOT_KEY}"]`, `{name:"${gate}expose"}`]) {
+    expect(CAPTURE_ROOM_ID.startsWith(CAPTURE_ROOM_MARK)).toBe(true);
+    for (const code of [
+      `x["${CAPTURE_SHOT_KEY}"]`,
+      `{name:"${gate}expose"}`,
+      `{roomId:"${CAPTURE_ROOM_ID}"}`,
+    ]) {
       const bundle = { 'assets/three.js': { type: 'chunk', fileName: 'assets/three.js', code } };
       expect(() => {
         runPlugin('production', bundle);
-      }).toThrow(/a production build carries .*film camera[\s\S]*- assets\/three\.js/);
+      }).toThrow(
+        /a production build carries .*film camera or the scripted room[\s\S]*- assets\/three\.js/,
+      );
       expect(() => {
         runPlugin('capture', bundle);
       }).not.toThrow();
