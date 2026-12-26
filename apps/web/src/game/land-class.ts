@@ -646,6 +646,14 @@ export interface LandClassMask {
    * `undefined` wherever it is not. O(1), no allocation, as {@link classAt}.
    */
   bareSurfaceAt(x: number, z: number): BareSurface | undefined;
+  /**
+   * How big the mapped patch of `bare` ground at `(x, z)` is — #4922: the side
+   * of a square of its area, in metres, up to {@link BARE_ACROSS_MAX_METRES},
+   * which is that or more. 0 wherever the class is not `bare`. The whole
+   * patch has one answer, so a reader that asks whether it can draw it draws
+   * all of it or none. O(1), no allocation, as {@link classAt}.
+   */
+  bareAcrossAt(x: number, z: number): number;
   /** True where the corridor is covered (P-8), whatever the class. */
   covered(x: number, z: number): boolean;
   /**
@@ -715,6 +723,7 @@ export interface LandClassMask {
 export const NO_LAND_CLASS: LandClassMask = Object.freeze({
   classAt: (): LandClass => 'unknown',
   bareSurfaceAt: (): undefined => undefined,
+  bareAcrossAt: (): number => 0,
   covered: (): boolean => false,
   inferredAt: (): boolean => false,
   wetlandAt: (): boolean => false,
@@ -1251,17 +1260,19 @@ export function* landClassMaskSteps(
   const looks = new Map<number, Uint8Array>();
   parkLooks(chunks, looks, corridor, maxChunks - chunks.size, work);
   yield undefined;
+  // 2c. #4922: how big each patch of bare ground is.
+  const patches = yield* barePatches(chunks, maxChunks - chunks.size - looks.size);
   // 3. #1547: how far every cell near built-up land is from it.
   const { levels, bytes: levellingBytes } = yield* levellingField(chunks, maxLevelledChunks);
 
-  /** The code at a point: 0 (`unknown`) outside every covered chunk. */
-  const codeAt = (x: number, z: number): number => {
+  /** What `held` has for the cell at a point, or `undefined` where it has no chunk. */
+  const cellOf = (held: Map<number, Uint8Array>, x: number, z: number): number | undefined => {
     const column = Math.floor(x / CHUNK_METRES);
     const row = Math.floor(z / CHUNK_METRES);
-    // `NaN` fails both comparisons, so it is `unknown` too.
-    if (!inRange(column, row)) return 0;
-    const chunk = chunks.get(chunkKey(column, row));
-    if (chunk === undefined) return 0;
+    // `NaN` fails both comparisons, so it is in no chunk too.
+    if (!inRange(column, row)) return undefined;
+    const chunk = held.get(chunkKey(column, row));
+    if (chunk === undefined) return undefined;
     const cellX = Math.min(
       LAND_CLASS_CHUNK_CELLS - 1,
       Math.floor((x - column * CHUNK_METRES) / LAND_CLASS_CELL_METRES),
@@ -1272,6 +1283,8 @@ export function* landClassMaskSteps(
     );
     return chunk[cellZ * LAND_CLASS_CHUNK_CELLS + cellX] as number;
   };
+  /** The code at a point: 0 (`unknown`) outside every covered chunk. */
+  const codeAt = (x: number, z: number): number => cellOf(chunks, x, z) ?? 0;
   const classAt = (x: number, z: number): LandClass => CLASS_OF_CODE[codeAt(x, z)] as LandClass;
   /** The stored distance at a cell, by its index across the whole grid. */
   const levelCell = (cellX: number, cellZ: number): number => {
@@ -1339,25 +1352,13 @@ export function* landClassMaskSteps(
       into[point] = Math.max(0, near + (far - near) * (fz - cellZ) - LAND_CLASS_CELL_METRES / 2);
     }
   };
-  const parkLookAt = (x: number, z: number): ParkLook => {
-    const column = Math.floor(x / CHUNK_METRES);
-    const row = Math.floor(z / CHUNK_METRES);
-    if (!inRange(column, row)) return 'mown';
-    const look = looks.get(chunkKey(column, row));
-    if (look === undefined) return 'mown';
-    const cellX = Math.min(
-      LAND_CLASS_CHUNK_CELLS - 1,
-      Math.floor((x - column * CHUNK_METRES) / LAND_CLASS_CELL_METRES),
-    );
-    const cellZ = Math.min(
-      LAND_CLASS_CHUNK_CELLS - 1,
-      Math.floor((z - row * CHUNK_METRES) / LAND_CLASS_CELL_METRES),
-    );
-    return LOOK_OF_CODE[look[cellZ * LAND_CLASS_CHUNK_CELLS + cellX] as number] as ParkLook;
-  };
+  const parkLookAt = (x: number, z: number): ParkLook =>
+    LOOK_OF_CODE[cellOf(looks, x, z) ?? LOOK_CODE_MOWN] as ParkLook;
   return {
     classAt,
     bareSurfaceAt: (x, z) => SURFACE_OF_CODE[codeAt(x, z)],
+    bareAcrossAt: (x, z) =>
+      isBareCode(codeAt(x, z)) ? (cellOf(patches, x, z) ?? BARE_ACROSS_MAX_METRES) : 0,
     covered: (x, z) => classAt(x, z) !== 'unknown',
     inferredAt: (x, z) => codeAt(x, z) === CODE_INFERRED,
     wetlandAt: (x, z) => codeAt(x, z) === CODE_WETLAND,
@@ -1368,7 +1369,7 @@ export function* landClassMaskSteps(
     },
     parkLookAt,
     builtUpDistances,
-    bytes: (chunks.size + looks.size) * CHUNK_BYTES,
+    bytes: (chunks.size + looks.size + patches.size) * CHUNK_BYTES,
     levellingBytes,
   };
 }
@@ -1422,6 +1423,89 @@ function parkLooks(
         into[cell] = LOOK_CODE_MOWN;
     });
   }
+}
+
+/** The most {@link LandClassMask.bareAcrossAt} answers, in metres: a byte's most, **255**. */
+export const BARE_ACROSS_MAX_METRES = 255;
+
+/** The most cells a patch has and is still measured: past it, it is {@link BARE_ACROSS_MAX_METRES} across. */
+const MEASURED_PATCH_CELLS = Math.floor((BARE_ACROSS_MAX_METRES / LAND_CLASS_CELL_METRES) ** 2);
+
+/** How many cells of a patch are walked between two places the walk may be put down. */
+const PATCH_CELLS_A_STEP = 16_384;
+
+/** Whether a stored code reads `bare`. */
+function isBareCode(code: number): boolean {
+  return CLASS_OF_CODE[code] === 'bare';
+}
+
+/**
+ * How big each patch of bare ground is, by cell — #4922,
+ * {@link LandClassMask.bareAcrossAt}. A patch is the bare cells that touch by
+ * a side, whatever they are made of: a pier and the beach it starts on are one.
+ *
+ * Only a chunk with a patch smaller than {@link BARE_ACROSS_MAX_METRES} in it
+ * is kept, and at most `maxChunks` of them. A bare cell in no chunk kept reads
+ * as the most, so past the cap bare ground is drawn as it was before #4922.
+ * Each bare cell is walked once, at the press.
+ */
+function* barePatches(
+  chunks: ReadonlyMap<number, Uint8Array>,
+  maxChunks: number,
+): Steps<Map<number, Uint8Array>> {
+  const side = LAND_CLASS_CHUNK_CELLS;
+  // Every chunk with bare ground, and its cells not walked yet as 0.
+  const across = new Map<number, Uint8Array>();
+  for (const [key, chunk] of chunks) {
+    if (chunk.some(isBareCode)) across.set(key, new Uint8Array(CHUNK_BYTES));
+  }
+  const kept = new Map<number, Uint8Array>();
+  // The walk's own cells, as a chunk's key and a cell in it.
+  const keys: number[] = [];
+  const cells: number[] = [];
+  /** Takes a bare cell nobody has walked into the patch, as part of a big one until it is known. */
+  const take = (key: number, cell: number): void => {
+    const into = across.get(key);
+    if (into === undefined || into[cell] !== 0) return;
+    if (!isBareCode((chunks.get(key) as Uint8Array)[cell] as number)) return;
+    into[cell] = BARE_ACROSS_MAX_METRES;
+    keys.push(key);
+    cells.push(cell);
+  };
+  for (const key of across.keys()) {
+    yield undefined;
+    for (let first = 0; first < CHUNK_BYTES; first += 1) {
+      keys.length = 0;
+      cells.length = 0;
+      take(key, first);
+      for (let at = 0; at < cells.length; at += 1) {
+        if (at % PATCH_CELLS_A_STEP === PATCH_CELLS_A_STEP - 1) yield undefined;
+        const from = keys[at] as number;
+        const cell = cells[at] as number;
+        const x = cell % side;
+        // A cell at a chunk's edge has its neighbour in the next chunk. (2 600 km
+        // out, the keys' range ends and the next key is another row's. A patch
+        // there would be measured with that one's, and drawn or not by it.)
+        if (x > 0) take(from, cell - 1);
+        else take(from - 1, cell + side - 1);
+        if (x < side - 1) take(from, cell + 1);
+        else take(from + 1, cell - side + 1);
+        if (cell >= side) take(from, cell - side);
+        else take(from - CHUNK_STRIDE, cell + CHUNK_BYTES - side);
+        if (cell < CHUNK_BYTES - side) take(from, cell + side);
+        else take(from + CHUNK_STRIDE, cell - CHUNK_BYTES + side);
+      }
+      if (cells.length === 0 || cells.length > MEASURED_PATCH_CELLS) continue;
+      const metres = Math.round(Math.sqrt(cells.length) * LAND_CLASS_CELL_METRES);
+      cells.forEach((cell, at) => {
+        const each = keys[at] as number;
+        const into = across.get(each) as Uint8Array;
+        into[cell] = metres;
+        if (kept.size < maxChunks) kept.set(each, into);
+      });
+    }
+  }
+  return kept;
 }
 
 /** The chamfer's step to a side neighbour and to a diagonal one, in metres. */

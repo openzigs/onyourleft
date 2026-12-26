@@ -35,6 +35,7 @@ import {
 
 import { NO_PAVEMENT_DATA } from './footways';
 import {
+  BARE_ACROSS_MAX_METRES,
   LAND_CLASS_MAX_BYTES,
   LAND_CLASS_OF_KIND,
   LAND_CLASS_WORK_PER_TILE,
@@ -766,6 +767,102 @@ describe('how far built-up land is — #1547', () => {
     expect(builtUpDistance(solid, 100, 100)).toBe(0);
     expect(builtUpDistance(solid, 500, 100)).toBe(0);
     expect(solid.levellingBytes).toBe(4096);
+  });
+});
+
+describe('how big a patch of bare ground is — #4922', () => {
+  // Four chunks of 320 m meet at (0, 0).
+  const FIELD: Box = { minX: -320, maxX: 320, minZ: -320, maxZ: 320 };
+  const land = (features: readonly LandUseFeature[], maxBytes?: number): LandClassMask =>
+    landClassMask(corridorOf([FIELD], features), maxBytes);
+  const box = (minX: number, maxX: number, minZ: number, maxZ: number): Box => ({
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+  });
+
+  it('is the side of a square of the patch’s area, the same all over it, and 0 off it', () => {
+    const mask = land([
+      rectangle('landuse', 'sand', box(100, 145, 100, 145)),
+      rectangle('landuse', 'sand', box(-200, -100, -200, -175)),
+      rectangle('landuse', 'park', box(200, 300, 100, 145)),
+    ]);
+    for (const [x, z] of [
+      [102, 102],
+      [122, 122],
+      [143, 102],
+      [143, 143],
+    ] as const) {
+      expect(mask.bareAcrossAt(x, z)).toBe(45);
+    }
+    // 100 m by 25 m is the area of a square 50 m across.
+    expect(mask.bareAcrossAt(-198, -198)).toBe(50);
+    expect(mask.bareAcrossAt(-102, -177)).toBe(50);
+    for (const [x, z] of [
+      [97, 122],
+      [147, 122],
+      [250, 122],
+      [5_000, 5_000],
+      [Number.NaN, 0],
+    ] as const) {
+      expect(mask.bareAcrossAt(x, z)).toBe(0);
+    }
+    expect(NO_LAND_CLASS.bareAcrossAt(122, 122)).toBe(0);
+  });
+
+  it('is one patch across the chunks it lies in, whichever way it crosses them', () => {
+    const mask = land([rectangle('landuse', 'sand', box(-30, 10, -30, 10))]);
+    for (const [x, z] of [
+      [-28, -28],
+      [8, -28],
+      [-28, 8],
+      [8, 8],
+    ] as const) {
+      expect(mask.bareAcrossAt(x, z)).toBe(40);
+    }
+  });
+
+  it('is one patch round a corner, back towards where the walk came from', () => {
+    // Down from the chunk above, then left into the next one: 49 m of 2 400 m².
+    const hook = land([
+      rectangle('landuse', 'sand', box(0, 20, -40, 0)),
+      rectangle('landuse', 'sand', box(-60, 20, 0, 20)),
+    ]);
+    // Down, right, and up into the chunk beside the one it started in: 55 m of 3 000 m².
+    const cup = land([
+      rectangle('landuse', 'sand', box(-20, -5, -40, 0)),
+      rectangle('landuse', 'sand', box(-20, 40, 0, 20)),
+      rectangle('landuse', 'sand', box(20, 40, -60, 0)),
+    ]);
+    expect([hook.bareAcrossAt(2, -38), hook.bareAcrossAt(-58, 18)]).toEqual([49, 49]);
+    expect([cup.bareAcrossAt(-18, -38), cup.bareAcrossAt(38, -58)]).toEqual([55, 55]);
+  });
+
+  it('is one patch of two kinds that touch, and two of two that do not', () => {
+    const apart = [
+      rectangle('landuse', 'beach', box(0, 30, 0, 30)),
+      rectangle('landuse', 'pier', box(35, 65, 0, 30)),
+    ];
+    expect(land(apart).bareAcrossAt(12, 12)).toBe(30);
+    expect(land(apart).bareAcrossAt(52, 12)).toBe(30);
+    const met = land([...apart, rectangle('landuse', 'sand', box(30, 35, 0, 5))]);
+    expect(met.bareAcrossAt(12, 12)).toBe(met.bareAcrossAt(52, 12));
+    expect(met.bareAcrossAt(12, 12)).toBe(43);
+  });
+
+  it('holds nothing for a patch past what it measures, or with no room for it', () => {
+    const plain = land([]).bytes;
+    const beach = land([rectangle('landuse', 'beach', box(-300, 0, -300, 0))]);
+    expect(beach.bareAcrossAt(-150, -150)).toBe(BARE_ACROSS_MAX_METRES);
+    expect(beach.bytes).toBe(plain);
+    const infield = rectangle('landuse', 'sand', box(100, 145, 100, 145));
+    // One more chunk of the mask's own.
+    expect(land([infield]).bytes).toBe((plain * 5) / 4);
+    const full = land([infield], plain);
+    expect(full.bytes).toBe(plain);
+    expect(full.bareSurfaceAt(122, 122)).toBe('sand');
+    expect(full.bareAcrossAt(122, 122)).toBe(BARE_ACROSS_MAX_METRES);
   });
 });
 

@@ -32,7 +32,8 @@ import {
   type BareSurface,
   type LandClassMask,
 } from './land-class';
-import { northRoute, outAndBackRoute, rollingRoute } from './route-fixtures-testing';
+import { TERRAIN_COLUMN_OFFSETS } from './landform';
+import { circuitRoute, northRoute, outAndBackRoute, rollingRoute } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { landUseCorridor } from './testing/land-use-fixtures';
@@ -373,5 +374,98 @@ describe('#2700 a beach drawn as sand, through the renderer’s own ground', () 
     expect(kept.surfaces).not.toBe(frame.terrain.mesh.surfaces);
     expect(kept.surfaces).toEqual(frame.terrain.mesh.surfaces);
     expect(kept.surfaces.some((byte) => byte !== 0)).toBe(true);
+  });
+});
+
+describe('#4922 a patch of bare ground too small for the ground’s columns is not drawn over a hill', () => {
+  /** A square patch 45 m across, a ball field's infield, its middle `lateral` out on the right. */
+  const patch = (lateral: number, long = 45): Box => ({
+    minX: lateral - 22.5,
+    maxX: lateral + 22.5,
+    minZ: 3_200 - long / 2,
+    maxZ: 3_200 + long / 2,
+  });
+  /** The colours, once each, drawn on the vertices inside `box`, in the frame at 3 km. */
+  const coloursOn = (kind: string, box: Box): readonly (readonly number[])[] => {
+    const mask = landClassMask(corridorOf([rectangle(kind, box)]));
+    const on = drawn(mask).vertices.filter((v) => within(box, v.x, v.z));
+    // Non-vacuity: the ground has vertices there, and the map says bare.
+    expect(on.length).toBeGreaterThan(2);
+    for (const v of on) expect(mask.classAt(v.x, v.z)).toBe('bare');
+    return on.map((v) => v.surface);
+  };
+  const GRASS = linear(worldStyle(ROUTE).groundColour);
+  const SAND = linear(BARE_SURFACE_COLOURS.sand);
+
+  it('draws an infield as sand to 90 m out, where the columns hold it, and as grass from 135', () => {
+    for (const lateral of [40, 60, 90]) {
+      for (const each of coloursOn('sand', patch(lateral))) {
+        expectColour(each, SAND, `infield ${String(lateral)} m out`);
+      }
+    }
+    for (const lateral of [135, 200, 300]) {
+      for (const each of coloursOn('sand', patch(lateral))) {
+        expectColour(each, GRASS, `infield ${String(lateral)} m out`);
+      }
+    }
+  });
+
+  it('draws a beach no wider than the infield as sand still, for its length', () => {
+    for (const each of coloursOn('beach', patch(200, 1_600))) {
+      expectColour(each, SAND, 'a long beach 200 m out');
+    }
+  });
+
+  it('draws mapped rock as it was, however small the outcrop and wherever it is', () => {
+    const stone = linear(BARE_SURFACE_COLOURS.stone);
+    for (const lateral of [90, 135, 200, 300]) {
+      for (const each of coloursOn('bare_rock', patch(lateral))) {
+        expectColour(each, stone, `outcrop ${String(lateral)} m out`);
+      }
+    }
+  });
+
+  it('takes the columns a bend has drawn onto one point as one column', () => {
+    const everywhere: Box = { minX: -1_000, maxX: 1_000, minZ: -1_000, maxZ: 1_000 };
+    // Infields 25 m across with 10 m of grass between them, all over a circuit
+    // whose inside is folded short of its centre: 162 m in, 27 m from the
+    // column before, where they are drawn, and 189 m in, 54 m from it, where not.
+    const infields: LandUseFeature[] = [];
+    for (let minX = -490; minX < 450; minX += 35) {
+      for (let minZ = -490; minZ < 450; minZ += 35) {
+        infields.push(rectangle('sand', { minX, maxX: minX + 25, minZ, maxZ: minZ + 25 }));
+      }
+    }
+    const mask = landClassMask(corridorOf(infields, everywhere));
+    const columns = TERRAIN_COLUMN_OFFSETS.length;
+    for (const [radius, holds] of [
+      [180, true],
+      [210, false],
+    ] as const) {
+      const { mesh } = frameAt(mask, circuitRoute(radius), 300).terrain;
+      const at = (side: number, column: number): string => {
+        const vertex = (side * columns + column) * 3;
+        return `${String(mesh.vertices[vertex])},${String(mesh.vertices[vertex + 2])}`;
+      };
+      let folded = 0;
+      for (let side = 0; side < mesh.rows * 2; side += 1) {
+        const end = at(side, columns - 1);
+        const onIt = TERRAIN_COLUMN_OFFSETS.map((_, column) => column).filter(
+          (column) => at(side, column) === end,
+        );
+        const vertex = (side * columns + columns - 1) * 3;
+        const x = mesh.vertices[vertex] as number;
+        const z = mesh.vertices[vertex + 2] as number;
+        // The fold is let in and out over a few rows at the frame's ends: not those.
+        const out = Math.abs(mesh.fields[(side * columns + columns - 1) * 2 + 1] as number);
+        if (onIt.length < 2 || out < 0.88 * radius || out > 0.91 * radius) continue;
+        if (mask.bareSurfaceAt(x, z) !== 'sand') continue;
+        folded += 1;
+        for (const column of onIt) {
+          expect(mesh.surfaces[side * columns + column] !== 0, `${String(radius)} m`).toBe(holds);
+        }
+      }
+      expect(folded).toBeGreaterThan(5);
+    }
   });
 });
