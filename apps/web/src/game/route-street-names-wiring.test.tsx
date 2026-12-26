@@ -18,6 +18,7 @@ import { circuitRouteId } from '@onyourleft/store';
 import { ATHLETE_A, resetFixtureIds, routeFor } from '@onyourleft/store/testing';
 
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { CAPTURE_MODE, type CaptureTarget } from './capture-scene';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { CorridorState } from './world-data/corridor';
 import type { GameRenderer, SceneFrame } from './port';
@@ -62,6 +63,8 @@ afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  delete (globalThis as CaptureTarget).__oylCapture;
   globalThis.location.hash = '';
 });
 
@@ -218,6 +221,19 @@ describe('a saved route ride names the street it is on, through the press — #3
     const frames: SceneFrame[] = [];
     const ridden = await ride(route, undefined, frames);
     for (const input of ridden) expect(input.streetNames).toBeUndefined();
+    for (const frame of frames) expect(frame.streetNames).toBeUndefined();
+  });
+
+  it('hands no names to a capture, whose pictures are published — #4937', async () => {
+    vi.stubEnv('MODE', CAPTURE_MODE);
+    globalThis.location.hash = '#/game?capture=route-hud';
+    const route = savedRoute();
+    const frames: SceneFrame[] = [];
+    const ridden = await ride(route, corridorOf(route, quarters(route.profile, NAMES)), frames);
+    for (const input of ridden) {
+      expect(input.worldCorridor?.routeId).toBe(route.id);
+      expect(input.streetNames).toBeUndefined();
+    }
     for (const frame of frames) expect(frame.streetNames).toBeUndefined();
   });
 

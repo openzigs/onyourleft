@@ -312,7 +312,8 @@ export const NARROWEST_ASPECT = 9 / 21;
  * A landscape phone is wider than this, so for a phone on the bars it is still
  * the worst case.
  *
- * @test-facing {@link NARROWEST_ASPECT}'s reason applies unchanged.
+ * #4937: `GameView.tsx` §`worldAspect` also takes it where nothing has measured
+ * the frame yet.
  */
 export const REFERENCE_ASPECT = 16 / 9;
 

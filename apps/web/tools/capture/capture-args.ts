@@ -96,25 +96,41 @@ function readFrame(
   return { fps, width, height };
 }
 
+/** What of the map a scene's ride needs: a free ride's start and blocks, or a built-in route's blocks. */
+type MapNeeded = 'open-world' | 'blocks' | 'none';
+
+/** #4937: what `scene` needs of the map. */
+function mapNeededBy(scene: string): MapNeeded {
+  const ridden = CAPTURE_SCENES[scene];
+  if (ridden?.openWorld === true) return 'open-world';
+  return ridden?.mapped === true ? 'blocks' : 'none';
+}
+
 /**
- * #3154: a free ride's start and blocks, given exactly when `openWorld`, in
+ * #3154: a free ride's start and blocks, given exactly when `needed` says so, in
  * `what` (a scene's name, or a script's). ⚠️ A message about the start names
  * the option and the rule, never the value (ADR 0004 D): it is a place.
  */
 function readOpenWorld(
   values: ReadonlyMap<string, string>,
-  openWorld: boolean,
+  needed: MapNeeded,
   what: string,
 ): { readonly start?: string; readonly archive?: string } | Refused {
   const start = values.get('--start');
   const archive = values.get('--archive');
-  if (openWorld && (start === undefined || archive === undefined)) {
+  if (needed === 'open-world' && (start === undefined || archive === undefined)) {
     return {
       ok: false,
       message: `capture: ${what} rides the open world, so it needs --start and --archive`,
     };
   }
-  if (!openWorld && (start !== undefined || archive !== undefined)) {
+  if (needed === 'blocks' && (archive === undefined || start !== undefined)) {
+    return {
+      ok: false,
+      message: `capture: ${what} rides a built-in route, so it needs --archive and takes no --start`,
+    };
+  }
+  if (needed === 'none' && (start !== undefined || archive !== undefined)) {
     return {
       ok: false,
       message: 'capture: --start and --archive are for a scene that rides the open world',
@@ -186,11 +202,7 @@ export function parseCaptureArgs(
       message: `capture: ${String(frames)} frames is more than ${String(MAX_CAPTURE_FRAMES)}`,
     };
   }
-  const openWorld = readOpenWorld(
-    values,
-    CAPTURE_SCENES[scene]?.openWorld === true,
-    `--scene ${scene}`,
-  );
+  const openWorld = readOpenWorld(values, mapNeededBy(scene), `--scene ${scene}`);
   if (refused(openWorld)) return openWorld;
   return {
     ok: true,
@@ -336,7 +348,9 @@ export function parseScriptArgs(
   if (refused(frame)) return frame;
   const openWorld = readOpenWorld(
     values,
-    script.scenes.some((scene) => CAPTURE_SCENES[scene.capture]?.openWorld === true),
+    script.scenes.some((scene) => mapNeededBy(scene.capture) === 'open-world')
+      ? 'open-world'
+      : 'none',
     `--script ${name}`,
   );
   if (refused(openWorld)) return openWorld;

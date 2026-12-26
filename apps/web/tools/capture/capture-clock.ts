@@ -60,6 +60,14 @@ export interface CaptureClockControl {
    * every time, so the time is the step times the steps, and never drifts.
    */
   step(stepMs: number): number;
+  /**
+   * #4937: {@link step} to `elapsedMs` after the hold, for a film, whose
+   * shutter opens for a part of each frame, so that its steps are not all one
+   * size. ⚠️ Each is worked out from the frame's own number, never added to
+   * the last, so the time drifts no more than an even step's does. A capture
+   * is stepped one way or the other, never both.
+   */
+  stepTo(elapsedMs: number): number;
   /** How far the clocks have been stepped since the hold, in milliseconds. */
   readonly elapsedMs: number;
   /** Two turns of the real event loop: what a step set going is committed and laid out. */
@@ -246,6 +254,14 @@ export function installCaptureClock(target: CaptureClockTarget): CaptureClockCon
   target.clearTimeout = clearTimer;
   target.clearInterval = clearTimer;
 
+  /** Every clock moved on to `until`, and what falls due on the way run. */
+  const moveTo = (until: number): number => {
+    timersHeld = true;
+    runTimers(until);
+    elapsed = until;
+    return runFrames();
+  };
+
   const control: CaptureClockControl = {
     hold: (dateMs) => {
       if (held) return;
@@ -270,13 +286,18 @@ export function installCaptureClock(target: CaptureClockTarget): CaptureClockCon
           `a capture steps ${String(stepSize)} ms every time, not ${String(stepMs)}`,
         );
       }
+      if (steps === 0 && elapsed > 0) throw new Error('a film’s clock is stepped by stepTo alone');
       stepSize = stepMs;
-      timersHeld = true;
       steps += 1;
-      const until = steps * stepMs;
-      runTimers(until);
-      elapsed = until;
-      return runFrames();
+      return moveTo(steps * stepMs);
+    },
+    stepTo: (elapsedMs) => {
+      if (!held) throw new Error('the capture clock is not held');
+      if (steps > 0) throw new Error('a capture’s clock is stepped by step alone');
+      if (!(Number.isFinite(elapsedMs) && elapsedMs > elapsed)) {
+        throw new RangeError('a film’s clock only moves on');
+      }
+      return moveTo(elapsedMs);
     },
     get elapsedMs() {
       return elapsed;

@@ -161,6 +161,7 @@ import {
   easedGroupRideShare,
   groupRidePose,
   pivotDuringUTurn,
+  REFERENCE_ASPECT,
   turnedPose,
   type GroundHeading,
 } from './camera';
@@ -215,6 +216,7 @@ import {
   publishCaptureFrame,
   type CaptureCue,
 } from './capture-scene';
+import { captureExposure, captureFilm, publishNegative, type CaptureFilm } from './capture-film';
 import { captureOpenWorldStart, captureStreetName } from './capture-free-ride';
 import { CaptureWorkout } from './capture-workout';
 import {
@@ -1788,6 +1790,15 @@ export function GameView(props: GameViewProps): JSX.Element {
   );
 }
 
+/** How wide the world is for its height; 16 to 9 where nothing has measured it. */
+function worldAspect(
+  size: { readonly width: number; readonly height: number } | undefined,
+): number {
+  return size === undefined || !(size.width > 0 && size.height > 0)
+    ? REFERENCE_ASPECT
+    : size.width / size.height;
+}
+
 /** #3152: the capture scene's rider, when the fragment names a scene. @see captureSceneFromHash */
 function capturedRiderFromHash(hash: string): SimulatedRider | undefined {
   const scene = captureSceneFromHash(hash);
@@ -2484,6 +2495,8 @@ function GameScreen({
   const captureLogRef = useRef<CaptureLog | undefined>(undefined);
   /** #3153: a capture ride's scripted presses still to make. @see CaptureCues */
   const captureCuesRef = useRef<CaptureCues | undefined>(undefined);
+  /** #4937: the film shot this ride is filmed as, in a capture build that was handed one. */
+  const captureFilmRef = useRef<CaptureFilm | undefined>(undefined);
   /** #3154: the ride distance of the junction a capture's last turn was pressed at. */
   const captureTurnedAtRef = useRef<number | undefined>(undefined);
   /** #3153: what `WorkoutStrip` draws of a capture's workout, copied out each second. */
@@ -4353,7 +4366,8 @@ function GameScreen({
         // is its own file's (`levels.ts` §`levelCorridor`), with no street at
         // all. It is kept so ADR 0100 D-2.6's "a built-in level has no labels"
         // does not rest on what a level file happens to hold.
-        streetNames: !onCircuit && !onLevel,
+        // #4937: and none on a capture, whose built-in route's streets are real ones.
+        streetNames: !onCircuit && !onLevel && captureScene === undefined,
         composition: realisticWorld ? composition : undefined,
       });
       /**
@@ -4793,6 +4807,8 @@ function GameScreen({
         captureCuesRef.current =
           captureScene === undefined ? undefined : new CaptureCues(captureScene);
         captureTurnedAtRef.current = undefined;
+        captureFilmRef.current = captureFilm();
+        captureFilmRef.current?.start((props.now ?? performanceNow)());
         setCaptureWorkoutGraph(captureWorkout?.graphAt(0));
       }
       // #1312: the rider is on the line of this course, so a lap begins here
@@ -6991,6 +7007,8 @@ function GameScreen({
           // #2839: the rider's own body, on their marker and their ghost's.
           riderBody: riderBodyRef.current,
           botBody,
+          // #4937: a film shot that looks back needs the road behind the rider.
+          behindMetres: captureFilmRef.current?.behindMetres,
           // #245: the rung's scenery budget, so a throttling phone stops
           // *placing* the scenery it is about to stop drawing. @see
           // scatterItemsRef for why this is not read off `quality` here.
@@ -7295,7 +7313,22 @@ function GameScreen({
                 }
               : rounded;
         if (prepared) {
-          view.render(frame);
+          // #4937: a film shot is drawn by its own camera, and says why it may not be.
+          const filmed = captureFilmRef.current?.frame(
+            frame,
+            alongView(road, drawn.riderDistance),
+            at,
+            worldAspect(worldSizeRef.current),
+          );
+          view.render(
+            filmed === undefined
+              ? frame
+              : {
+                  ...frame,
+                  camera: filmed.camera,
+                  film: { lens: filmed.lens, exposure: captureExposure() },
+                },
+          );
           // #3152: told to the capture tool, which steps the next frame only
           // once this one has drawn the world.
           // #3153: counted in the ride's log, which stamps its events by it.
@@ -7309,7 +7342,11 @@ function GameScreen({
               // #3175: the world the view drew, as it says itself.
               world: view.drawnWorld ?? 'stylised',
               events: captureLog.events(),
+              ...(filmed === undefined
+                ? {}
+                : { film: { fault: filmed.fault, cut: view.filmCut ?? 0 } }),
             });
+            if (filmed !== undefined) publishNegative(() => view.negative?.());
           }
           // #783: the other riders' names over the frame just drawn — DOM,
           // so no draw call and no triangle in either world. Only a room ride
