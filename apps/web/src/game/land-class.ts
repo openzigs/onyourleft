@@ -1281,7 +1281,7 @@ export function* landClassMaskSteps(
       LAND_CLASS_CHUNK_CELLS - 1,
       Math.floor((z - row * CHUNK_METRES) / LAND_CLASS_CELL_METRES),
     );
-    return chunk[cellZ * LAND_CLASS_CHUNK_CELLS + cellX] as number;
+    return chunk[cellZ * LAND_CLASS_CHUNK_CELLS + cellX];
   };
   /** The code at a point: 0 (`unknown`) outside every covered chunk. */
   const codeAt = (x: number, z: number): number => cellOf(chunks, x, z) ?? 0;

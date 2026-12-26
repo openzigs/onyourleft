@@ -386,7 +386,7 @@ describe('#4922 a patch of bare ground too small for the ground’s columns is n
     maxZ: 3_200 + long / 2,
   });
   /** The colours, once each, drawn on the vertices inside `box`, in the frame at 3 km. */
-  const coloursOn = (kind: string, box: Box): readonly (readonly number[])[] => {
+  const coloursOn = (kind: string, box: Box): readonly (readonly [number, number, number])[] => {
     const mask = landClassMask(corridorOf([rectangle(kind, box)]));
     const on = drawn(mask).vertices.filter((v) => within(box, v.x, v.z));
     // Non-vacuity: the ground has vertices there, and the map says bare.
