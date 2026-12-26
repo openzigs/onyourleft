@@ -860,7 +860,14 @@ async function loadMapPort(): Promise<MapPort> {
  * it. `pnpm run build` shows it as its own chunk.
  */
 async function loadGameRenderer(): Promise<GameRenderer> {
-  const renderer = await import('./game/three-renderer');
+  // ⚠️ **Each named here, and never `const renderer = await import(…)` —
+  // #4783.** The renderer's module has 398 exports, most of them for tests and
+  // the browser gate. The bundler keeps every export of a module it is handed
+  // whole, and only the named ones of a module taken apart where it is awaited:
+  // 27 kB less of this chunk (9 kB compressed). `offline.browser.spec.ts`
+  // §"#4783" reads the build.
+  const { loadGameWordmark, loadSceneryModels, threeGameRenderer } =
+    await import('./game/three-renderer');
   // ⚠️ **Awaited here, and this is the only place it can be.** #341's scenery
   // models are files, and `GameRenderer.create` is synchronous because
   // `port.ts` says it is — so the shapes have to be in hand before the first
@@ -871,8 +878,8 @@ async function loadGameRenderer(): Promise<GameRenderer> {
   // #966: and the wordmark the start gate and the billboards carry, on the
   // same seam for the same reason — a view built before it arrived would draw
   // plain boards.
-  await Promise.all([renderer.loadSceneryModels(), renderer.loadGameWordmark()]);
-  return renderer.threeGameRenderer;
+  await Promise.all([loadSceneryModels(), loadGameWordmark()]);
+  return threeGameRenderer;
 }
 
 /**

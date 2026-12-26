@@ -7986,11 +7986,17 @@ const BACKGROUND_CUBE = ((): NonNullable<(typeof ShaderLib)[string]> => {
  *   which cannot stop a merge.
  * - **The sky is handed back to three.** The mesh reads the record again after
  *   three has drawn it, and with nothing there {@link draw} gives every later
- *   frame three's own background, as the control does: one black frame, and
- *   then the same picture at the cost #4750 took out. Three leaves nothing
- *   there for a photograph with no image yet, too; the view hands over a
- *   loaded one, and three's own background draws nothing of such a
- *   photograph either.
+ *   frame three's own background, as the control does: one black frame, one
+ *   warning in the console, and then the same picture at the cost #4750 took
+ *   out. Three leaves nothing there for a photograph with no image yet, too;
+ *   the view hands over a loaded one, and three's own background draws nothing
+ *   of such a photograph either.
+ *
+ * ⚠️ **That one black frame could be had away, and is left (#4783).** The
+ * mesh's first frame was tried without colour, over three's own background:
+ * no frame is black then, and it builds no program more. But it draws the
+ * whole sky twice on that frame, on every three, and the required check above
+ * would no longer see a three that leaves no cube.
  *
  * Exported for `sky-backdrop.test.ts`.
  */
@@ -8015,7 +8021,11 @@ export class SkyBackdrop {
   #renderer: WebGLRenderer | undefined;
   /** Whether a realistic sky is drawn last: always, but for the control. @see setDrawnLast */
   #last = true;
-  /** #4772: three drew the mesh and left it no cube, so the sky is three's own from then on. */
+  /**
+   * #4772: three drew the mesh and left it no cube, so the sky is three's own
+   * from then on. Never put back, not by a step to the stylised world and back
+   * either (#4783): it says which three this is, not which photograph.
+   */
   #unresolved = false;
 
   /** @param hills the ring that is drawn after this sky, and first with none. */
@@ -8053,7 +8063,13 @@ export class SkyBackdrop {
     // #4772: read once three has drawn the mesh, which is when its record
     // holds the cube if it ever will. See the class's note on that record.
     this.#mesh.onAfterRender = () => {
-      if (uniforms.envMap.value === null) this.#unresolved = true;
+      if (uniforms.envMap.value !== null || this.#unresolved) return;
+      this.#unresolved = true;
+      // #4783: once, for whoever reads a field report: the picture is right
+      // from the next frame, and nothing else says what it now costs.
+      console.warn(
+        'The realistic sky is drawn by three from now on: three left no cube for it (three-renderer.ts, SkyBackdrop, #4772).',
+      );
     };
   }
 

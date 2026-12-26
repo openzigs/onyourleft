@@ -4205,24 +4205,23 @@ const SHADE_REBAKE_TOLERANCE = 2;
 
 /**
  * #4723: the fewest pixels to read past a fade's end before "not one of them
- * moved" says anything about the fade: **15**. DISTINCT pixels: the probe
+ * moved" says anything about the fade: **19**. DISTINCT pixels: the probe
  * counts each pixel of the drawing buffer once, however many of its points
  * land on it (#4737's review: the first version asked for a point every 5 m
  * where a row of pixels is 50 m of road, and its 19 for the tarmac were 4).
  *
- * ⚠️ **And pixels of road or ground that was DRAWN — #4766.** It was 19, half
- * of a fewest of 38, while the far read ran past the end of the road: 8 of
- * the tarmac's 38 were sky, and of the grass's 60 all but 11, so the grass's
- * check would have stayed green with not one pixel of its fade read. The
- * probe now stops at the corridor's end (`game-harness.ts`
- * §`distanceFadeProbe`): the tarmac's test holds that it did, and the
- * grass's that every pixel it counts follows the ground's colour. The fewest
- * any of the four then reads is the tarmac's 30 (the verge reads 38, the
- * grass 55 and the snow 543): a lane is a few pixels wide out there. Half of
- * that, so that a change to the frame that halves what is read is seen here
- * and not as a check gone quiet.
+ * ⚠️ **And pixels of road or ground that was DRAWN — #4766.** Until then the
+ * far read ran past the end of the road: 8 of the tarmac's 38 were sky, and of
+ * the grass's 60 all but 11, so the grass's check would have stayed green with
+ * not one pixel of its fade read. The probe now stops at the corridor's end
+ * (`game-harness.ts` §`distanceFadeProbe`), and each test holds that every
+ * pixel it counts is of what it names. The fewest any of the four then reads
+ * is the tarmac's 30 (the verge reads 38, the grass 55 and the snow 514): a
+ * lane is a few pixels wide out there. ⚠️ #4766 took this to 15, half of that
+ * 30; #4783 put it back, because all four still meet it and the lower one let
+ * the tarmac lose four pixels more before anything said so.
  */
-const FADE_FAR_PIXELS = 15;
+const FADE_FAR_PIXELS = 19;
 
 /**
  * #4723: how near the camera the snow's grain is read as "still there", in
@@ -4247,6 +4246,8 @@ const fadeRead = (fade: FadeMeasurement, nearerThan: number = fade.metres[0]) =>
     changed: stations.reduce((sum, each) => sum + each.changed, 0),
     // #4766: how many strips nothing moved in, and the metres of the furthest.
     still: stations.filter((each) => each.changed === 0).length,
+    // #4783: and the most bytes any pixel moved in the strip that moved least.
+    weakest: Math.min(...stations.map((each) => each.most)),
     furthest: Math.max(0, ...stations.map((each) => each.metres)),
   });
   return {
@@ -5838,6 +5839,9 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(snow.near.changed).toBeGreaterThan(0);
     expect(snowless.far.changed).toBeGreaterThan(0);
     expect(snowless.far.still).toBe(0);
+    // #4783: and by more than one byte, which is a rounding away from still.
+    // The strip that moves least is 94 m out, by 3; one 112 m out moved by 1.
+    expect(snowless.far.weakest).toBeGreaterThan(1);
     // Past the fade's end the snow is drawn from the photograph's mean over
     // itself, which is 1 whatever the photograph: not one byte moves. A fade
     // that never begins leaves the grain there, and this is red.
@@ -5850,13 +5854,20 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
   }) => {
     const { distanceFades: fades } = await realistic(harnessRun);
     const tarmac = fadeRead(fades.tarmac);
-    console.log(fadeLine('tarmac', fades.tarmac.stations, tarmac));
+    const road = fadeRead({ metres: fades.tarmac.metres, stations: fades.tarmacDrawn });
+    console.log(
+      `${fadeLine('tarmac', fades.tarmac.stations, tarmac)}\n` +
+        fadeLine('tarmac, the road against none', fades.tarmacDrawn, road),
+    );
     expect(tarmac.inFrame).toBe(true);
     // THE CONTROL: nearer than the fade begins the tone moves the carriageway.
     expect(tarmac.near.changed).toBeGreaterThan(0);
     // #4766: every strip past the fade's end is of road that was drawn. Two
     // rows past the corridor's end were read until then, 8 pixels of sky.
     expect(tarmac.far.furthest).toBeLessThan(fades.roadEnds);
+    // #4783, THE CONTROL past the end: every pixel counted there is one the
+    // road is drawn in. Take the road away and each of them moves.
+    expect(road.far.changed).toBe(tarmac.far.pixels);
     // Past its end the tone is not run, so the road is the road without it to
     // the byte. A fade that never begins tones the road there, 10 pixels of
     // the 30 measured, each by one level, and this is red.
@@ -5893,11 +5904,18 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
   }) => {
     const { distanceFades: fades } = await realistic(harnessRun);
     const verge = fadeRead(fades.verge);
-    console.log(fadeLine('verge', fades.verge.stations, verge));
+    const worn = fadeRead({ metres: fades.verge.metres, stations: fades.vergeDrawn });
+    console.log(
+      `${fadeLine('verge', fades.verge.stations, verge)}\n` +
+        fadeLine('verge, worn against not', fades.vergeDrawn, worn),
+    );
     expect(verge.inFrame).toBe(true);
     // THE CONTROL: nearer than the fade begins, 0.6 m up the road is another
     // piece of the break-up's noise, and the verge is drawn differently.
     expect(verge.near.changed).toBeGreaterThan(0);
+    // #4783, THE CONTROL past the end: every pixel counted there is of the
+    // worn verge. Take the wear away and each of them moves.
+    expect(worn.far.changed).toBe(verge.far.pixels);
     // Past its end the break-up is its mean wherever the rider is: not one
     // byte moves. A fade that never begins leaves the noise there, 24 pixels
     // of the 38 measured, and this is red.

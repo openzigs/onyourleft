@@ -22,7 +22,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   BACKDROP_RENDER_ORDER,
@@ -136,6 +136,10 @@ function drawnBy(sky: BackdropMesh, record: object): void {
 }
 
 describe('the realistic sky is drawn last, and the hills after it — #4750', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('has a place after the opaque world and every level of the foliage, and the hills one after that', () => {
     const { backdrop, sky, ring, scene } = built();
     backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
@@ -334,9 +338,14 @@ describe('the realistic sky is drawn last, and the hills after it — #4750', ()
     ['holds no such property', {}],
     ['holds nothing in it', { envMap: null }],
   ])('hands the sky back to three when three’s record of its material %s — #4772', (_, record) => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { backdrop, sky, ring, scene } = built();
     backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+    expect(warned).not.toHaveBeenCalled();
     drawnBy(sky, record);
+    // A frame can draw the mesh more than once. #4783: and it is said once.
+    drawnBy(sky, record);
+    expect(warned.mock.calls).toEqual([[expect.stringContaining('three left no cube for it')]]);
     // That frame is drawn already, and black. Every frame after it is three's own…
     backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
     expect(scene.background).toBe(PHOTOGRAPH);
@@ -352,9 +361,16 @@ describe('the realistic sky is drawn last, and the hills after it — #4750', ()
     // The stylised world is the plain colour still.
     backdrop.draw(scene as never, undefined, PLAIN);
     expect(scene.background).toBe(PLAIN);
+    // #4783: and a ride that steps back up out of it is still three's, on its
+    // first frame, or every such step would be one more black frame.
+    backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
+    expect(scene.background).toBe(PHOTOGRAPH);
+    expect(scene.children).toEqual([]);
+    expect(warned).toHaveBeenCalledTimes(1);
   });
 
-  it('goes on drawing the sky last while three leaves the cube there — #4772', () => {
+  it('goes on drawing the sky last while three leaves the cube there, and says nothing — #4772', () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { backdrop, sky, ring, scene } = built();
     for (let frame = 0; frame < 3; frame += 1) {
       backdrop.draw(scene as never, PHOTOGRAPH, PLAIN);
@@ -366,6 +382,7 @@ describe('the realistic sky is drawn last, and the hills after it — #4750', ()
     expect(scene.children).toEqual([sky]);
     expect(sky.material.envMap).toBe(PHOTOGRAPH);
     expect(ring.renderOrder).toBe(BACKDROP_RENDER_ORDER.hills);
+    expect(warned).not.toHaveBeenCalled();
   });
 
   it('reads nothing off an object drawn with no scene, and still follows the eye', () => {
