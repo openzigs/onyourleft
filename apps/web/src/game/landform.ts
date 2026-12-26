@@ -139,7 +139,12 @@ import {
 
 import { hillsLand, type HillsLand } from './far-hills';
 import { treeLineHeight } from './ground-blend';
-import { BARE_SURFACES, type BareSurface, type LandClassMask } from './land-class';
+import {
+  BARE_ACROSS_MAX_METRES,
+  BARE_SURFACES,
+  type BareSurface,
+  type LandClassMask,
+} from './land-class';
 import { routeOf, sceneryAnchor, sceneryGrid, type SceneryAnchor } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
 import {
@@ -977,6 +982,8 @@ export function terrainCorridor(
   if (roles !== undefined) {
     retracedGround(profile, origin, seed, land, ways, centre, normals2d, roles, lent);
   }
+  // #4922: and no patch of bare ground the columns are too far apart to hold.
+  if (mapped) leaveOutSmallPatches(land, vertices, surfaces, rows);
   // #4599: and the quads that join two different sheets of it are not drawn.
   const undrawn = roles === undefined ? undefined : undrawnPairs(roles, lent.capAnchor, lent);
   const indices =
@@ -1877,6 +1884,60 @@ const SURFACE_BYTES: Readonly<Record<BareSurface, number>> = Object.freeze(
 /** A vertex's {@link TerrainMesh.surfaces} byte: 0 where nothing bare is mapped. */
 function surfaceByte(surface: BareSurface | undefined): number {
   return surface === undefined ? 0 : SURFACE_BYTES[surface];
+}
+
+/**
+ * Takes the bare ground off every vertex that stands too far from its
+ * neighbours to draw it — #4922.
+ *
+ * A vertex's colour runs out to the next column on each side, so what is drawn
+ * of the ground at one vertex is as wide as half the way to both: 5 m beside
+ * the road, 38 m at 90 m out and 110 m at 300. A ball field's sand infield is
+ * 45 m across, and one vertex 200 m out that fell on it drew a pale slope
+ * 80 m wide on the hill the relief stands there. So a patch smaller than
+ * that ({@link LandClassMask.bareAcrossAt}) is not drawn at that vertex, and the
+ * ground there is what grows round it. Nearer the road, where the columns are
+ * close enough, the same patch is drawn; a beach or an airfield is drawn at
+ * every one of them.
+ *
+ * **Mapped rock is drawn as it was**, however small the patch: an outcrop on a
+ * mountain stands among slopes that are rock too, and its edge there is no
+ * line anybody would miss. What is mapped is not changed: nothing is planted on
+ * a patch that is not drawn.
+ */
+function leaveOutSmallPatches(
+  land: LandClassMask,
+  vertices: Float32Array,
+  surfaces: Uint8Array,
+  rows: number,
+): void {
+  for (let at = 0; at < rows * 2 * COLUMNS; at += 1) {
+    if (surfaces[at] === 0 || surfaces[at] === SURFACE_BYTES.stone) continue;
+    const x = vertices[at * 3] as number;
+    const z = vertices[at * 3 + 2] as number;
+    const across = land.bareAcrossAt(x, z);
+    if (across >= BARE_ACROSS_MAX_METRES) continue;
+    if (across < (toNextColumn(vertices, at, -1) + toNextColumn(vertices, at, 1)) / 2) {
+      surfaces[at] = 0;
+    }
+  }
+}
+
+/**
+ * How far it is to the next column inward (`step` -1) or outward (1), in
+ * metres in plan. Columns a bend or a seam has drawn onto one point are one
+ * column. 0 past the last.
+ */
+function toNextColumn(vertices: Float32Array, at: number, step: number): number {
+  const first = at - (at % COLUMNS);
+  for (let next = at + step; next >= first && next < first + COLUMNS; next += step) {
+    const away = Math.hypot(
+      (vertices[next * 3] as number) - (vertices[at * 3] as number),
+      (vertices[next * 3 + 2] as number) - (vertices[at * 3 + 2] as number),
+    );
+    if (away > 0) return away;
+  }
+  return 0;
 }
 
 /**

@@ -2747,7 +2747,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         of (`BARE_SURFACE_OF_KIND`), and the ground draws
                         it in its own colour, not the grass's
                         (`three-renderer.ts` §`bareGroundTints`): no new
-                        vertex attribute. Since #2754 a beach or a pier
+                        vertex attribute. Since #4922 a patch smaller than
+                        the ground's columns are apart where it lies (a ball
+                        field's sand 135 m out and more) is not drawn, but
+                        for mapped rock (`landform.ts`
+                        §`leaveOutSmallPatches`). Since #2754 a beach or a pier
                         outranks a park or a town drawn round it
                         (`BARE_KINDS_OVER_LAND`), and a footprint on it in
                         a mapped park (not a protected area's boundary,

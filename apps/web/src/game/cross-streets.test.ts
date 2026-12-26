@@ -557,6 +557,7 @@ describe('what a side road is — #1565', () => {
     const town: LandClassMask = {
       classAt: () => 'built-up',
       bareSurfaceAt: () => undefined,
+      bareAcrossAt: () => 0,
       covered: () => true,
       inferredAt: () => false,
       wetlandAt: () => false,
