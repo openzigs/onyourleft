@@ -812,6 +812,21 @@ function pick(row: PlantRow, share: number, which: number): Look | undefined {
   return undefined;
 }
 
+/**
+ * Whether two things stand nearer each other than `metres`. Either way alone
+ * first: of the pairs a chunk asks about, one in a hundred is near enough to
+ * measure (#4932).
+ */
+export function nearerThan(
+  metres: number,
+  a: { readonly x: number; readonly z: number },
+  b: { readonly x: number; readonly z: number },
+): boolean {
+  const x = a.x - b.x;
+  const z = a.z - b.z;
+  return Math.abs(x) < metres && Math.abs(z) < metres && Math.hypot(x, z) < metres;
+}
+
 /** A chunk's plants: of two too near each other, the lower ranked, whichever chunk is built first. */
 function plantsOf(entry: Built, chunk: number): readonly Stood[] {
   const known = entry.plants.get(chunk);
@@ -822,16 +837,12 @@ function plantsOf(entry: Built, chunk: number): readonly Stood[] {
   const pieces = near.flatMap((each) => furnitureOf(entry, each));
   const kept = candidatesOf(entry, chunk).filter(
     (plant) =>
-      !pieces.some(
-        ({ item }) =>
-          Math.hypot(item.x - plant.item.x, item.z - plant.item.z) < COMPOSED_FURNITURE_METRES,
-      ) &&
+      !pieces.some(({ item }) => nearerThan(COMPOSED_FURNITURE_METRES, item, plant.item)) &&
       !others.some(
         (other) =>
           other !== plant &&
           other.rank < plant.rank &&
-          Math.hypot(other.item.x - plant.item.x, other.item.z - plant.item.z) <
-            COMPOSED_SEPARATION_SHARE * (other.tall + plant.tall),
+          nearerThan(COMPOSED_SEPARATION_SHARE * (other.tall + plant.tall), other.item, plant.item),
       ),
   );
   entry.plants.set(chunk, kept);

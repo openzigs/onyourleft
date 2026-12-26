@@ -30,6 +30,7 @@ import {
   lateScenerySteps,
   prepareLateScenery,
   rideScenerySteps,
+  sceneryAgain,
   type RideScenery,
 } from './late-scenery';
 import { composedInView } from './composed/composed-scenery';
@@ -478,5 +479,28 @@ describe('the planning, a slice at a time', () => {
     const outcome = prepare(() => 0);
     await untilSettled(outcome);
     expect(outcome.scenery).toBeDefined();
+  });
+});
+
+describe('the last ride’s scenery, for a ride that would plan the same — #4932', () => {
+  const composition = fixtureComposition();
+  const choice = { ...CHOICE, composition };
+  const scenery = { corridor: WHOLE } as RideScenery;
+  const last = { scenery, profile: PROFILE, choice };
+
+  it('is that scenery, for the same map, line and choice', () => {
+    expect(sceneryAgain(last, WHOLE, PROFILE, { ...choice })).toBe(scenery);
+  });
+
+  it.each([
+    ['nothing planned yet', undefined, WHOLE, PROFILE, choice],
+    ['another map, however alike', last, { ...WHOLE }, PROFILE, choice],
+    ['another line over it', last, WHOLE, { ...PROFILE }, choice],
+    ['another world', last, WHOLE, PROFILE, { ...choice, facadeKit: false }],
+    ['its street names left out', last, WHOLE, PROFILE, { ...choice, streetNames: false }],
+    ['another planting', last, WHOLE, PROFILE, { ...choice, composition: { ...composition } }],
+    ['no planting', last, WHOLE, PROFILE, CHOICE],
+  ] as const)('is not, for %s', (_, kept, corridor, profile, asked) => {
+    expect(sceneryAgain(kept, corridor, profile, asked)).toBeUndefined();
   });
 });

@@ -482,6 +482,10 @@ export interface BesideTheRoad {
  * none. The route distance and the side are the ones `landform.ts`
  * §`terrainHeightAt` reads the ground at, so a thing placed from them stands
  * on the ground beside the stretch of road it is nearest.
+ *
+ * @unwired the plain search the tree's is held to, ties included, by
+ * `road-grid.test.ts` and `road-tree-plans.test.ts`; the product asks
+ * {@link nearestInRoadSquare} since #4932
  */
 export function nearestOnRoadSegments(
   road: DrawnRoadPoints,
@@ -534,6 +538,17 @@ interface RoadHierarchy {
   readonly nodes: number;
   /** The search's own stack of nodes, reused between calls: deep enough for the tree. */
   readonly stack: Int32Array;
+  /** How far from the search's point each node on {@link stack} is at least, squared. */
+  readonly least: Float64Array;
+  /**
+   * How far a node's run of road strays from the straight line between its two
+   * ends, metres. A box round a run that lies aslant is as wide as the run is
+   * long, and from half a kilometre off, twenty of them were as near as the
+   * nearest; the line and this are a run to the centimetre (#4932).
+   */
+  readonly strays: Float64Array;
+  /** The segment {@link nearestWithin} last answered with, where it looks first. */
+  found: number;
 }
 
 const roadHierarchies = new WeakMap<DrawnRoadPoints, RoadHierarchy>();
@@ -587,10 +602,119 @@ function roadHierarchy(road: DrawnRoadPoints): RoadHierarchy {
     boxes[node * 4 + 2] = Math.max(boxes[left * 4 + 2] as number, boxes[right * 4 + 2] as number);
     boxes[node * 4 + 3] = Math.max(boxes[left * 4 + 3] as number, boxes[right * 4 + 3] as number);
   }
+  const strays = new Float64Array(nodes);
+  for (let node = 0; node < nodes; node += 1) {
+    const from = first[node] as number;
+    const to = last[node] as number;
+    let squared = 0;
+    // The furthest of a run from a straight line is one of its points.
+    for (let point = from + 1; point < to; point += 1) {
+      const x = points[point * 2] as number;
+      const z = points[point * 2 + 1] as number;
+      squared = Math.max(squared, squaredToRun(points, from, to, x, z));
+    }
+    // Over by far more than the sums above and below round by, so a bound is never past its run.
+    strays[node] = Math.sqrt(squared) + 1e-6;
+  }
   // A depth-first search holds at most one sibling a level, and the node it is in.
-  const hierarchy = { boxes, first, last, nodes, stack: new Int32Array(depth + 2) };
+  const stack = new Int32Array(depth + 2);
+  const least = new Float64Array(depth + 2);
+  const hierarchy = { boxes, first, last, nodes, stack, least, strays, found: 0 };
   roadHierarchies.set(road, hierarchy);
   return hierarchy;
+}
+
+/** The squared distance from `(x, z)` to the straight line between points `from` and `to`. */
+function squaredToRun(
+  points: Float64Array,
+  from: number,
+  to: number,
+  x: number,
+  z: number,
+): number {
+  const ax = points[from * 2] as number;
+  const az = points[from * 2 + 1] as number;
+  const dx = (points[to * 2] as number) - ax;
+  const dz = (points[to * 2 + 1] as number) - az;
+  return squaredToSegment(x, z, ax, az, dx, dz, dx * dx + dz * dz);
+}
+
+/** The least squared distance from `(x, z)` that any point of a node's run may be at. */
+function leastToRun(
+  { first, last, strays }: RoadHierarchy,
+  points: Float64Array,
+  node: number,
+  x: number,
+  z: number,
+): number {
+  const from = first[node] as number;
+  const to = last[node] as number;
+  if (from >= to) return Number.POSITIVE_INFINITY;
+  const off = Math.sqrt(squaredToRun(points, from, to, x, z)) - (strays[node] as number);
+  return off > 0 ? off * off : 0;
+}
+
+/**
+ * A square of the drawn road's cells: the segments {@link roadSegmentsNear}
+ * writes out for the same place and reach, named by its edges instead — #4932.
+ * A footprint half a kilometre from a park's loop had a list of a thousand of
+ * them, walked again for every half metre of its outline. @see nearestInRoadSquare
+ */
+export interface RoadSquare {
+  readonly road: DrawnRoadPoints;
+  readonly column: number;
+  readonly row: number;
+  readonly lastColumn: number;
+  readonly lastRow: number;
+}
+
+/** The {@link RoadSquare} within `reach` of `(x, z)`: the cells {@link roadSegmentsNear} reads. */
+export function roadSquareNear(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  x: number,
+  z: number,
+  reach: number,
+): RoadSquare {
+  return squareOf(roadGrid(profile, origin), x, z, reach);
+}
+
+function squareOf(road: DrawnRoadPoints, x: number, z: number, reach: number): RoadSquare {
+  return {
+    road,
+    column: Math.floor((x - reach) / ROAD_CELL_METRES),
+    row: Math.floor((z - reach) / ROAD_CELL_METRES),
+    lastColumn: Math.floor((x + reach) / ROAD_CELL_METRES),
+    lastRow: Math.floor((z + reach) / ROAD_CELL_METRES),
+  };
+}
+
+/** A stretch of road {@link nearestInRoadSquare} is to leave out: within `by` metres along the route of `along`. */
+export interface RoadStretch {
+  readonly along: number;
+  readonly by: number;
+}
+
+/** No stretch: nothing is within less than nought of anywhere. */
+const NO_STRETCH: RoadStretch = { along: 0, by: -1 };
+
+/**
+ * The nearest point to `(x, z)` on the segments of `square`, written into
+ * `into` — `false`, and `into` untouched, when it holds none: to the last bit
+ * {@link nearestOnRoadSegments}' answer from {@link roadSegmentsNear}'s list of
+ * the same square, ties included, from the tree of boxes — #4932.
+ *
+ * `(x, z)` need not be the place the square is about. `but` leaves out each
+ * segment whose middle is on that stretch.
+ */
+export function nearestInRoadSquare(
+  square: RoadSquare,
+  x: number,
+  z: number,
+  into: BesideTheRoad,
+  but: RoadStretch = NO_STRETCH,
+): boolean {
+  return nearestWithin(square, x, z, Number.POSITIVE_INFINITY, into, but);
 }
 
 /**
@@ -602,13 +726,6 @@ function roadHierarchy(road: DrawnRoadPoints): RoadHierarchy {
  * for each of four million samples on a 250 km route, and the square at its
  * 250 m reach held a few hundred segments each.
  *
- * ⚠️ **Ties included.** Where two segments are exactly as near — a loop's
- * closing segment and its first, which share a point, or a point midway
- * between two legs of a hairpin — the cells' answer is the segment their scan
- * reaches first, and so is this one's ({@link scannedFirst}); without it the
- * mirrored hairpin and every circuit fixture read a different pass at a few
- * dozen samples.
- *
  * `road` is {@link drawnRoadPoints}' answer, whose tree is built at the first call.
  */
 export function nearestOnWholeRoad(
@@ -618,67 +735,121 @@ export function nearestOnWholeRoad(
   reach: number,
   into: BesideTheRoad,
 ): boolean {
-  const { boxes, first, last, nodes, stack } = roadHierarchy(road);
+  return nearestWithin(squareOf(road, x, z, reach), x, z, reach * reach, into, NO_STRETCH);
+}
+
+/**
+ * The one search of {@link RoadHierarchy}: the nearest segment of `square` to
+ * `(x, z)` whose squared distance is below `limit`, but for those `but` leaves out.
+ *
+ * ⚠️ **Ties included.** Where two segments are exactly as near — a loop's
+ * closing segment and its first, which share a point, or a point midway
+ * between two legs of a hairpin — the cells' answer is the segment their scan
+ * reaches first, and so is this one's ({@link scannedFirst}); without it the
+ * mirrored hairpin and every circuit fixture read a different pass at a few
+ * dozen samples.
+ */
+function nearestWithin(
+  square: RoadSquare,
+  x: number,
+  z: number,
+  limit: number,
+  into: BesideTheRoad,
+  but: RoadStretch,
+): boolean {
+  const { road, column, row } = square;
+  const hierarchy = roadHierarchy(road);
+  const { boxes, first, last, nodes, stack, least } = hierarchy;
   const points = road.points;
-  let best = reach * reach;
+  // The square's edges in metres: what lies past one is in none of its cells.
+  const minX = column * ROAD_CELL_METRES;
+  const minZ = row * ROAD_CELL_METRES;
+  const maxX = (square.lastColumn + 1) * ROAD_CELL_METRES;
+  const maxZ = (square.lastRow + 1) * ROAD_CELL_METRES;
+  let best = limit;
   let bestSegment = -1;
-  // The first cell of the square `roadSegmentsNear` would scan: its column and row.
-  const column = Math.floor((x - reach) / ROAD_CELL_METRES);
-  const row = Math.floor((z - reach) / ROAD_CELL_METRES);
-  let depth = 0;
-  stack[depth++] = 0;
-  while (depth > 0) {
-    const node = stack[--depth] as number;
-    const from = first[node] as number;
-    const to = last[node] as number;
-    if (from >= to) continue;
-    const ox = Math.max((boxes[node * 4] as number) - x, 0, x - (boxes[node * 4 + 2] as number));
-    const oz = Math.max(
-      (boxes[node * 4 + 1] as number) - z,
-      0,
-      z - (boxes[node * 4 + 3] as number),
-    );
-    // Not `>=`: a box exactly as far as the best may hold a tie the scan reaches first.
-    if (ox * ox + oz * oz > best) continue;
-    const left = node * 2 + 1;
-    if (left >= nodes) {
-      for (let segment = from; segment < to; segment += 1) {
-        const ax = points[segment * 2] as number;
-        const az = points[segment * 2 + 1] as number;
-        const dx = (points[segment * 2 + 2] as number) - ax;
-        const dz = (points[segment * 2 + 3] as number) - az;
-        const span = dx * dx + dz * dz;
-        const t = span > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / span)) : 0;
-        const sx = x - (ax + dx * t);
-        const sz = z - (az + dz * t);
-        const squared = sx * sx + sz * sz;
-        if (squared > best) continue;
-        if (
-          squared === best &&
-          (bestSegment < 0 || !scannedFirst(points, segment, bestSegment, column, row))
-        ) {
-          continue;
-        }
-        best = squared;
-        bestSegment = segment;
-        const length = Math.sqrt(span);
-        into.along = Math.min(road.total, (segment + t) * road.step);
-        into.distance = Math.sqrt(squared);
-        into.lateral = length > 0 ? (sz * dx - sx * dz) / length : into.distance;
+  let depth = 1;
+  stack[0] = 0;
+  least[0] = 0;
+  // The last answer first: a caller asks along an outline, so it is nearly this one's, and
+  // `best` starts near enough to rule out most of the tree. It decides nothing by itself.
+  let from = hierarchy.found;
+  let to = Math.min(from + 1, points.length / 2 - 1);
+  for (;;) {
+    for (let segment = from; segment < to; segment += 1) {
+      const ax = points[segment * 2] as number;
+      const az = points[segment * 2 + 1] as number;
+      const bx = points[segment * 2 + 2] as number;
+      const bz = points[segment * 2 + 3] as number;
+      const dx = bx - ax;
+      const dz = bz - az;
+      const span = dx * dx + dz * dz;
+      const t = span > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / span)) : 0;
+      const sx = x - (ax + dx * t);
+      const sz = z - (az + dz * t);
+      const squared = sx * sx + sz * sz;
+      if (squared > best) continue;
+      if (
+        squared === best &&
+        (bestSegment < 0 || !scannedFirst(points, segment, bestSegment, column, row))
+      ) {
+        continue;
       }
-      continue;
+      // In a cell of the square, as a cell lists it: by the segment's own box.
+      if (
+        Math.max(ax, bx) < minX ||
+        Math.min(ax, bx) >= maxX ||
+        Math.max(az, bz) < minZ ||
+        Math.min(az, bz) >= maxZ
+      ) {
+        continue;
+      }
+      const middle = Math.min(road.total, (segment + 0.5) * road.step);
+      if (Math.abs(middle - but.along) <= but.by) continue;
+      best = squared;
+      bestSegment = segment;
+      const length = Math.sqrt(span);
+      into.along = Math.min(road.total, (segment + t) * road.step);
+      into.distance = Math.sqrt(squared);
+      into.lateral = length > 0 ? (sz * dx - sx * dz) / length : into.distance;
     }
-    // The nearer child is searched first, so that `best` tightens before the other is measured.
-    const right = left + 1;
-    if (nearerBox(boxes, left, right, x, z)) {
-      stack[depth++] = right;
-      stack[depth++] = left;
-    } else {
-      stack[depth++] = left;
-      stack[depth++] = right;
+    // Down to the next leaf that may hold a nearer one.
+    let leaf = -1;
+    while (leaf < 0 && depth > 0) {
+      depth -= 1;
+      const node = stack[depth] as number;
+      // Not `>=`: a run exactly as far as the best may hold a tie the scan reaches first.
+      if ((least[depth] as number) > best) continue;
+      if (
+        (boxes[node * 4 + 2] as number) < minX ||
+        (boxes[node * 4] as number) >= maxX ||
+        (boxes[node * 4 + 3] as number) < minZ ||
+        (boxes[node * 4 + 1] as number) >= maxZ
+      ) {
+        continue;
+      }
+      const left = node * 2 + 1;
+      if (left >= nodes) {
+        leaf = node;
+        continue;
+      }
+      // The nearer child is searched first, so that `best` tightens before the other is measured.
+      const toLeft = leastToRun(hierarchy, points, left, x, z);
+      const toRight = leastToRun(hierarchy, points, left + 1, x, z);
+      const nearer = toLeft <= toRight ? left : left + 1;
+      stack[depth] = nearer === left ? left + 1 : left;
+      least[depth] = Math.max(toLeft, toRight);
+      stack[depth + 1] = nearer;
+      least[depth + 1] = Math.min(toLeft, toRight);
+      depth += 2;
     }
+    if (leaf < 0) break;
+    from = first[leaf] as number;
+    to = last[leaf] as number;
   }
-  return bestSegment >= 0;
+  if (bestSegment < 0) return false;
+  hierarchy.found = bestSegment;
+  return true;
 }
 
 /**
@@ -773,15 +944,6 @@ export function otherRoadWithin(
     }
   }
   return false;
-}
-
-/** Whether box `a`'s centre is nearer `(x, z)` than box `b`'s. */
-function nearerBox(boxes: Float64Array, a: number, b: number, x: number, z: number): boolean {
-  const ax = ((boxes[a * 4] as number) + (boxes[a * 4 + 2] as number)) / 2 - x;
-  const az = ((boxes[a * 4 + 1] as number) + (boxes[a * 4 + 3] as number)) / 2 - z;
-  const bx = ((boxes[b * 4] as number) + (boxes[b * 4 + 2] as number)) / 2 - x;
-  const bz = ((boxes[b * 4 + 1] as number) + (boxes[b * 4 + 3] as number)) / 2 - z;
-  return ax * ax + az * az <= bx * bx + bz * bz;
 }
 
 // --- Which land is near the road at all (#3106) --------------------------------

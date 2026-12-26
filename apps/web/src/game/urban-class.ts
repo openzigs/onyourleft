@@ -77,10 +77,10 @@ import { storeysFor } from './footprint-buildings';
 import { kindAt, type LandClassMask } from './land-class';
 import {
   drawnRoadPoints,
-  nearestOnRoadSegments,
+  nearestInRoadSquare,
   nearestOnWholeRoad,
   otherRoadWithin,
-  roadSegmentsNear,
+  roadSquareNear,
   type BesideTheRoad,
 } from './road-grid';
 import { finished, type Steps } from './steps';
@@ -392,7 +392,6 @@ export function* urbanClassMapSteps(
   const midrise = new Uint32Array(windows);
   const towers = new Uint32Array(windows);
   const mapped: number[][] = Array.from({ length: windows }, () => []);
-  const near: number[] = [];
   const beside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
   for (const building of corridor.buildings) {
     const outer = building.rings[0];
@@ -409,8 +408,8 @@ export function* urbanClassMapSteps(
     cz /= vertices;
     let found = false;
     for (const within of FOOTPRINT_REACHES) {
-      const nearRoad = roadSegmentsNear(profile, origin, cx, cz, within, near);
-      if (nearestOnRoadSegments(nearRoad, near, cx, cz, beside) && beside.distance <= within) {
+      const square = roadSquareNear(profile, origin, cx, cz, within);
+      if (nearestInRoadSquare(square, cx, cz, beside) && beside.distance <= within) {
         found = true;
         break;
       }

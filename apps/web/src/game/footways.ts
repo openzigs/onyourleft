@@ -48,7 +48,7 @@
 import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
 import { FOOTWAY_KIND, FOOTWAY_KIND_DETAILS, type PathFeature } from '@onyourleft/map-features';
 
-import { distanceToDrawnRoad } from './road-grid';
+import { drawnRoadPoints, nearestOnWholeRoad, type BesideTheRoad } from './road-grid';
 import type { Steps } from './steps';
 import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import { CORRIDOR_HALF_WIDTH_METRES, type WorldCorridor } from './world-data/corridor';
@@ -302,15 +302,16 @@ interface Run {
   readonly detail: string;
 }
 
+/** Scratch: where on the road {@link standing}'s point is nearest. */
+const standingBeside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
+
 /**
  * Where a point stands against the road: `-1` on the carriageway, `+Infinity`
  * outside the corridor, its distance from the drawn centreline otherwise.
  *
  * `previous` is the distance of the point before it on the same line, at most
  * {@link FOOTWAY_STEP_METRES} away, or `+Infinity`: this point is then no
- * farther than that plus the step, so the grid is searched only that far — a
- * search to the corridor's whole half-width is 289 cells, and is paid only at
- * a line's first point and after a break.
+ * farther than that plus the step, so the road is searched only that far.
  */
 function standing(
   profile: RouteProfile,
@@ -320,7 +321,12 @@ function standing(
   previous: number,
 ): number {
   const reach = Math.min(CORRIDOR_HALF_WIDTH_METRES, previous + FOOTWAY_STEP_METRES + 1);
-  const distance = distanceToDrawnRoad(profile, origin, x, z, reach);
+  // From the road's tree of boxes (#4932): the cells within the corridor's half-width of a point
+  // beside a park's loop hold a tenth of the loop. A metre past `reach`, so a point at it is found.
+  const road = drawnRoadPoints(profile, origin);
+  const distance = nearestOnWholeRoad(road, x, z, reach + 1, standingBeside)
+    ? standingBeside.distance
+    : Number.POSITIVE_INFINITY;
   if (distance < ROAD_HALF_WIDTH_METRES) return -1;
   return distance <= CORRIDOR_HALF_WIDTH_METRES ? distance : Number.POSITIVE_INFINITY;
 }
