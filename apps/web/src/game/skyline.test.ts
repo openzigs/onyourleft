@@ -8,12 +8,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { FAR_AIR_GLSL, farAirEase } from './far-air';
+import { FarTown, skylinePlanOf } from './far-town';
 import { FOOTPRINT_VERTEX_FLOATS, footprintPlans } from './footprint-buildings';
 import { glslFunction } from './glsl-testing';
 import { landClassMask } from './land-class';
 import { mappedBuildingsOf, type MappedBuildings } from './mapped-buildings';
 import { REALISTIC_SKYLINE_TRIANGLES, REALISTIC_TRIANGLES } from './realistic-budget';
 import {
+  SKYLINE_COMING_GLSL,
   SKYLINE_COVER_GLSL,
   SKYLINE_FACTS_A_FRAME,
   SKYLINE_FADE_SHARE,
@@ -24,16 +26,18 @@ import {
   SKYLINE_REACH_PACE,
   SKYLINE_ROLES,
   SKYLINE_STRIDE_METRES,
+  SKYLINE_VERTEX_GLSL,
   SkylineShapes,
+  skylineArrived,
   skylineCover,
-  skylineLimits,
   skylineReady,
+  skylineRise,
   skylineTallness,
   skylineTriangles,
 } from './skyline';
-import { buildingsAlwaysPlanned } from './open-world/tile-buildings';
 import { drawnRoadPosition } from './terrain';
-import { skylineCovers } from './testing/skyline-covers';
+import { FreeRide } from './testing/free-ride-town';
+import { skylineCovers, skylinePlace, skylineStands } from './testing/skyline-covers';
 import { skylineFixture } from './testing/urban-fixtures';
 import { weathersRidden } from './testing/weathers';
 
@@ -153,31 +157,6 @@ describe('what stands in the distance — #4643', () => {
     const away = drawn(chosen(900), eye).map(({ x, z }) => Math.hypot(x - eye.x, z - eye.z));
     expect(away.length).toBeGreaterThan(50);
     expect(away).toEqual([...away].sort((a, b) => b - a));
-  });
-
-  it('reaches no further than a free ride is sure to have planned', () => {
-    expect(skylineLimits(buildings)).toEqual({
-      reach: SKYLINE_REACH_METRES,
-      furthest: SKYLINE_FURTHEST_METRES,
-    });
-    const plannedReach = buildingsAlwaysPlanned('full');
-    const free = { ...buildings, plannedReach };
-    // Beside the town: it is drawn there, and from the country it is not (#4643's follow-up).
-    expect(drawn(chosen(300, free), at(300)).filter(({ cover }) => cover > 0)).toHaveLength(1);
-    const eye = at(1_250);
-    const seen = drawn(chosen(1_250, free), eye).filter(({ cover }) => cover > 0);
-    expect(seen.length).toBeGreaterThan(0);
-    for (const { x, z } of seen)
-      expect(Math.hypot(x - eye.x, z - eye.z)).toBeLessThan(plannedReach);
-  });
-
-  it('draws nothing on the page’s fallback, which plans no distance round the rider for sure', () => {
-    // The nearest 120 only, which in a town end anywhere: a shape past them
-    // would come and go with every plan.
-    const free = { ...buildings, plannedReach: buildingsAlwaysPlanned('reduced') };
-    for (let along = 900; along < 1_600; along += 100) {
-      expect(chosen(along, free).buildings, String(along)).toBe(0);
-    }
   });
 
   it('sees a tower before the houses round it', () => {
@@ -316,6 +295,13 @@ describe('how much of the distance is drawn — #4643', () => {
   });
 });
 
+/**
+ * The most a cover may change over a metre ridden. The quickest is a reach
+ * drawn in by ten metres over a far edge a fifth of it wide, a smoothstep's
+ * steepest being half as steep again as a straight line: 1.5 × 11 / 100.
+ */
+const GENTLE = 0.17;
+
 describe('nothing in the distance pops — #4643', () => {
   /** The most any building's cover changes in a metre, on a ride past the city. */
   function ridden(
@@ -353,13 +339,6 @@ describe('nothing in the distance pops — #4643', () => {
     }
     return { step, most };
   }
-
-  /**
-   * The most a cover may change over a metre ridden. The quickest is a reach
-   * drawn in by ten metres over a far edge a fifth of it wide, a smoothstep's
-   * steepest being half as steep again as a straight line: 1.5 × 11 / 100.
-   */
-  const GENTLE = 0.17;
 
   it('as a rider rides up to a city and through it', () => {
     const { step, most } = ridden(
@@ -454,6 +433,28 @@ describe('nothing in the distance pops — #4643', () => {
   });
 });
 
+describe('a building that arrives, as the GPU draws it — #4829', () => {
+  it('is worked out by the same arithmetic', () => {
+    const arrived = glslFunction(SKYLINE_COMING_GLSL, 'oylSkylineArrived');
+    const rise = glslFunction(SKYLINE_COMING_GLSL, 'oylSkylineRise');
+    for (let since = 0; since <= 80; since += 7) {
+      expect(arrived(since)).toBeCloseTo(skylineArrived(since), 6);
+      expect(rise(-3.5, since)).toBeCloseTo(skylineRise(-3.5, since), 6);
+    }
+    expect([skylineArrived(0), skylineArrived(1e3)]).toEqual([0, 1]);
+    expect([skylineRise(4, 0), skylineRise(4, 1e3)]).toEqual([4, 0]);
+  });
+
+  it('is what the vertex shader draws: its cover as it arrives, at the height it has got to', () => {
+    expect(SKYLINE_VERTEX_GLSL).toContain(
+      'vOylSkyAt.z *= oylSkylineArrived( oylSkyRidden - oylSkyComing.x );',
+    );
+    expect(SKYLINE_VERTEX_GLSL).toContain(
+      'transformed.y += oylSkylineRise( oylSkyComing.y, oylSkyRidden - oylSkyComing.z );',
+    );
+  });
+});
+
 describe('what the air leaves of a building — #4643', () => {
   it('never falls as the rider comes nearer, in every weather, across both of its forms', () => {
     // The belt's own building and the shape over it breathe one air
@@ -488,6 +489,8 @@ describe('what choosing the skyline costs a frame — #4643', () => {
     );
     expect([1, 2, 3, 4].map(() => skylineReady(thousands))).toEqual([false, false, false, true]);
     expect(skylineReady({ ...buildings })).toBe(true);
+    // #4829: a free ride's distance is read as it comes, and not off its plans.
+    expect(skylineReady({ ...thousands, far: new FarTown() })).toBe(true);
   });
 
   it('looks at each building of the town a few times, and at none for the sake of another', () => {
@@ -522,5 +525,161 @@ describe('what choosing the skyline costs a frame — #4643', () => {
     };
     // What is written is bounded by its triangles, so only the looking grows.
     expect(reads(6_000) - reads(3_000)).toBeLessThan(6 * 3_000);
+  });
+});
+
+describe('a free ride’s town in the distance — #4829', () => {
+  interface Metre {
+    readonly along: number;
+    readonly covers: ReadonlyMap<number, number>;
+    /** The most any building's cover, and any building's height, changed over the metre. */
+    readonly step: number;
+    readonly rise: number;
+  }
+
+  /** What is drawn of the town every metre of a free ride whose worker answers one message a metre. */
+  function ridden(ride: FreeRide, from: number, to: number): readonly Metre[] {
+    const shapes = new SkylineShapes(paint);
+    const metres: Metre[] = [];
+    let before = new Map<number, number>();
+    let stood = new Map<number, number>();
+    let late = false;
+    for (let along = from; along <= to; along += 1) {
+      ride.rideTo(along, 1);
+      const now = ride.buildings;
+      const eye = at(along);
+      if (now === undefined) {
+        late = true;
+        continue;
+      }
+      if (shapes.due(now, eye.x, eye.z)) {
+        shapes.choose(now, NONE, eye.x, eye.z, REALISTIC_SKYLINE_TRIANGLES, late);
+      }
+      shapes.ride(eye.x, eye.z);
+      const covers = skylineCovers(shapes, eye.x, eye.z);
+      const stands = skylineStands(shapes);
+      let step = 0;
+      let rise = 0;
+      for (const [key, cover] of covers) {
+        step = Math.max(step, Math.abs(cover - (before.get(key) ?? 0)));
+        const was = stood.get(key);
+        if (was !== undefined && cover > 0 && (before.get(key) ?? 0) > 0) {
+          rise = Math.max(rise, Math.abs((stands.get(key) as number) - was));
+        }
+      }
+      for (const [key, cover] of before) if (!covers.has(key)) step = Math.max(step, cover);
+      metres.push({ along, covers, step, rise });
+      before = covers;
+      stood = stands;
+    }
+    return metres;
+  }
+
+  it('is found from the country, a kilometre off: every building the rider will come to', () => {
+    const ride = new FreeRide(city);
+    const eye = at(640);
+    const away = ({ centroid }: Plan): number => Math.hypot(centroid.x - eye.x, centroid.z - eye.z);
+    // The town begins at 1 300 m. The near plans hold the lone farm of it.
+    const { covers } = ridden(ride, 100, 640).at(-1) as Metre;
+    expect(ride.buildings?.plans.filter((plan) => away(plan) > 700)).toHaveLength(0);
+    // The road the rider was first on ends at 2 000 m, short of the town's end.
+    // What stands there is what is planned whole once the rider is among it.
+    const come = new Map<number, Plan>();
+    for (let along = 640; along <= 2_100; along += 1) {
+      ride.rideTo(along, 1);
+      for (const plan of ride.buildings?.plans ?? []) {
+        come.set(skylinePlace(plan.centroid.x, plan.centroid.z), plan);
+      }
+    }
+    let found = 0;
+    for (const [place, plan] of come) {
+      const cover = skylineCover(
+        away(plan),
+        skylineTallness(plan.eaves - plan.ground),
+        SKYLINE_REACH_METRES,
+        SKYLINE_FURTHEST_METRES,
+        false,
+      );
+      expect(covers.get(place) ?? 0, `${String(Math.round(away(plan)))} m off`).toBeCloseTo(
+        cover,
+        1,
+      );
+      if (cover > 0.05 && away(plan) > 800) found += 1;
+    }
+    expect(found).toBeGreaterThan(50);
+  });
+
+  it('steps nowhere as it is planned, ridden up to and ridden through', () => {
+    const ride = new FreeRide(city);
+    const metres = ridden(ride, 100, 2_100);
+    // It did arrive mid-ride, and a little at a time.
+    const steps = ride.replies.flatMap((reply) => (reply.kind === 'far' ? [reply.step] : []));
+    expect(steps.filter(({ buildings: found }) => found.length > 0).length).toBeGreaterThan(5);
+    expect(Math.max(...metres.map(({ covers }) => covers.size))).toBeGreaterThan(100);
+    const worst = metres.reduce((a, b) => (b.step > a.step ? b : a));
+    expect(worst.step, `at ${String(worst.along)} m`).toBeLessThan(GENTLE);
+  });
+
+  /** The fixture's town as a free ride's distance, each building by its place in `plans`. */
+  function wholeTown(only: (plan: Plan) => boolean = () => true): MappedBuildings {
+    const far = new FarTown();
+    plans.forEach((plan, place) => {
+      if (!only(plan)) return;
+      far.add({
+        place,
+        ...plan.centroid,
+        tallness: skylineTallness(plan.eaves - plan.ground),
+        triangles: skylineTriangles(plan),
+        plan: skylinePlanOf(plan),
+      });
+    });
+    return { ...mappedBuildingsOf(plans.map((plan, place) => ({ ...plan, place }))), far };
+  }
+
+  it('is given no more than the room there is, the nearest of it', () => {
+    const everything = chosen(900, wholeTown());
+    expect(everything.buildings).toBe(chosen(900).buildings);
+    for (const room of [240, 1_500]) {
+      // Come all at once to a ride whose reach is as far as it goes.
+      const shapes = chosen(900, { ...wholeTown(), far: new FarTown() }, NONE, room);
+      expect(shapes.reach).toBe(SKYLINE_REACH_METRES);
+      shapes.choose(wholeTown(), NONE, at(900).x, at(900).z, room);
+      expect(shapes.vertices).toBeGreaterThan(0);
+      expect(shapes.vertices / 3).toBeLessThanOrEqual(room);
+      const eye = at(900);
+      const far = (each: SkylineShapes): number =>
+        Math.max(...drawn(each, eye).map(({ x, z }) => Math.hypot(x - eye.x, z - eye.z)));
+      expect(far(shapes)).toBeLessThan(far(everything));
+    }
+  });
+
+  it('shows at once the shape of a building the belt has just let go, however late it came', () => {
+    const eye = at(1_000);
+    const away = ({ centroid }: Plan): number => Math.hypot(centroid.x - eye.x, centroid.z - eye.z);
+    const one = plans.findIndex((plan) => away(plan) > 310 && away(plan) < 340);
+    expect(one).toBeGreaterThanOrEqual(0);
+    const shapes = new SkylineShapes(paint);
+    const before = { ...wholeTown(), far: new FarTown() };
+    shapes.choose(before, NONE, eye.x, eye.z, REALISTIC_SKYLINE_TRIANGLES);
+    // It comes with the belt drawing it, and is let go a few metres on.
+    const after = wholeTown((plan) => plan === plans[one]);
+    shapes.choose(after, new Set([one]), eye.x, eye.z, REALISTIC_SKYLINE_TRIANGLES);
+    shapes.choose(after, NONE, eye.x, eye.z, REALISTIC_SKYLINE_TRIANGLES);
+    expect([...skylineCovers(shapes, eye.x, eye.z).values()]).toEqual([1]);
+  });
+
+  it('eases a building to the ground a later view of the road puts it on', () => {
+    // Over a hill: how high the town stands is read off the road nearest it,
+    // and the first view of the road ends before the town does.
+    const climb = (along: number): number => 10 + 40 * Math.sin(along / 400);
+    const ride = new FreeRide(city, { climb });
+    const metres = ridden(ride, 100, 1_900);
+    const moved = ride.replies.some(
+      (reply) => reply.kind === 'far' && reply.step.grounds.length > 0,
+    );
+    expect(moved).toBe(true);
+    const worst = metres.reduce((a, b) => (b.rise > a.rise ? b : a));
+    expect(worst.rise).toBeGreaterThan(0);
+    expect(worst.rise, `at ${String(worst.along)} m`).toBeLessThan(2);
   });
 });
