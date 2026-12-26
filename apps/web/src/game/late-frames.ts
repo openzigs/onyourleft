@@ -84,7 +84,7 @@
  * | Steps down and climbs in each 11-minute lap | First | Second | Third |
  * |---|--:|--:|--:|
  * | Asked for time on the clock | 4 and 2 | 4 and 4 | 4 and 4 |
- * | Asked for smooth riding | 4 and 1 | 4 and 2 | 2 and 2 |
+ * | Asked for smooth riding | 4 and 1 | 4 and 3 | 2 and 1 |
  *
  * Once a climb has held, the wait is a minute again, whether the next move is
  * down or up. So a ride that has turned smooth waits twice for what the last bad
