@@ -13,6 +13,9 @@ import {
   bareWearOf,
   cardsLast,
   crownDrawn,
+  crownFromSides,
+  crownSide,
+  CROWN_SIDES,
   LEAF_FALL_GLSL,
   leavesIn,
   lightTreesOf,
@@ -269,5 +272,57 @@ describe('the cards a bare crown is drawn from', () => {
     expect(crownDrawn(count, 1)).toBe(count * TWIG_CARDS);
     // Never part of a triangle.
     for (const bare of [0.1, 0.37, 0.9]) expect(crownDrawn(303, bare) % 3).toBe(0);
+  });
+});
+
+describe('the order a crown in leaf is drawn in — #4931', () => {
+  /** A ring of leaf triangles round a trunk, and one of wood among them. */
+  const RING = 40;
+  const positions: number[] = [0, 0, 0, 0, 1, 0, 0.1, 0, 0];
+  for (let leaf = 0; leaf < RING; leaf += 1) {
+    const turn = (leaf / RING) * 2 * Math.PI;
+    for (const up of [0, 1, 2]) positions.push(5 * Math.cos(turn), up, 5 * Math.sin(turn));
+  }
+  const indices = Uint16Array.from(
+    { length: (RING + 1) * 3 },
+    (_, at) => (at + 60) % (3 * RING + 3),
+  );
+  const isLeaf = (vertex: number): boolean => vertex > 2;
+  const triangles = (of: ArrayLike<number>): string[] =>
+    Array.from({ length: of.length / 3 }, (_, at) =>
+      [of[at * 3], of[at * 3 + 1], of[at * 3 + 2]].join(),
+    );
+
+  it('draws the same triangles from every side, the wood after the leaves', () => {
+    const sides = crownFromSides(indices, isLeaf, positions);
+    expect(sides).toHaveLength(CROWN_SIDES);
+    for (const side of sides) {
+      expect(side).toBeInstanceOf(Uint16Array);
+      expect(triangles(side).toSorted()).toEqual(triangles(indices).toSorted());
+      expect([...side.slice(-3)]).toEqual([0, 1, 2]);
+    }
+  });
+
+  it('puts first the leaves on the side a camera out there is on, the furthest out before the next', () => {
+    const sides = crownFromSides(indices, isLeaf, positions);
+    for (const [x, z] of [
+      [9, 2],
+      [-1, 8],
+      [-7, -3],
+      [2, -6],
+    ] as const) {
+      const order = sides[crownSide(x, z)] ?? new Uint16Array();
+      // The quarter turn the camera is in, as a direction.
+      const [ax, az] = Math.abs(x) > Math.abs(z) ? [Math.sign(x), 0] : [0, Math.sign(z)];
+      const out = Array.from({ length: RING }, (_, at) => {
+        const vertex = order[at * 3] ?? NaN;
+        return (positions[vertex * 3] ?? NaN) * ax + (positions[vertex * 3 + 2] ?? NaN) * az;
+      });
+      expect(out[0]).toBeCloseTo(5);
+      expect(out.at(-1)).toBeCloseTo(-5);
+      out.forEach((each, at) => {
+        expect(each).toBeLessThanOrEqual((out[at - 1] ?? Infinity) + 1e-4);
+      });
+    }
   });
 });

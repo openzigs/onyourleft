@@ -877,8 +877,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         What leaves are left keep autumn's colour until the
                         last is down (`season.ts` §`Nature.held`, #4886). The
                         world's LOAD puts each crown's index in order
-                        (`three-renderer.ts` §`readyWinter`), a mesh at a time:
+                        (`three-renderer.ts` §`readyCrown`), a mesh at a time:
                         on a ride's first winter frame it was one long stop.
+                        Since #4931 a crown in LEAF is drawn from the side the
+                        camera is on, its nearest leaves first
+                        (§`crownFromSides`, `three-renderer.ts` §`faceCrown`),
+                        and a broadleaf is compiled for the leaves it has
+                        (`three-renderer.ts` §`LEAVES_DOWN`): in leaf its program
+                        knows nothing of twigs.
                         ⚠️ Twigs are BLENDED, so while any leaf is down the
                         broadleaves leave `FOLIAGE_RENDER_ORDER` and are drawn
                         furthest first (`three-renderer.ts`

@@ -1162,6 +1162,8 @@ import {
   bareWearOf,
   cardsLast,
   crownDrawn,
+  crownFromSides,
+  crownSide,
   leavesIn,
   lightTreesOf,
   type Leaves,
@@ -10427,12 +10429,12 @@ async function loadEveryRealisticFile(
       await rest();
       if (signal?.aborted === true) throw new RealisticLoadAborted();
     };
-    // #4886: and each broadleaf's index in its winter order, a mesh a step.
+    // #4886: and each broadleaf in the orders it is drawn in, a mesh a step.
     const readyForWinter = async (shape: RealisticShape): Promise<void> => {
       if (bareWearOf(shape.name) === undefined) return;
       for (const part of [...shape.parts, ...(shape.middle?.parts ?? [])]) {
         await rested();
-        readyWinter(part);
+        readyCrown(part);
       }
     };
     const vegetation = new Map<RealisticVegetationKind, readonly RealisticShape[]>();
@@ -11922,9 +11924,16 @@ interface MaterialLayers {
  * bias)` pulls. So this is taught AFTER {@link withTextureLodBias}, and throws
  * if the program does not hold its uniform.
  *
+ * ⚠️ **Except the cards' own layer, which is read before the layer is chosen**
+ * — #4931 — where an implicit derivative is defined, and by every fragment: a
+ * tree's leaves are nearly all of what it shades, and a read that names its
+ * gradients is the dearer one. The wood pays one read it throws away. Not
+ * where a card is a twig ({@link LEAVES_DOWN}), which reads no map at all, nor
+ * where two layers are cut.
+ *
  * Every replacement throws where three's program no longer holds the text it
- * replaces, for {@link replacedOrThrown}'s reason. Keyed by the layer count,
- * which is all the program's text depends on.
+ * replaces, for {@link replacedOrThrown}'s reason. Keyed by the layer count
+ * and the cards' layer, which are all the program's text depends on.
  */
 function withMaterialLayers(material: MeshStandardMaterial, layers: MaterialLayers): void {
   const count = layers.colours.length;
@@ -11933,8 +11942,19 @@ function withMaterialLayers(material: MeshStandardMaterial, layers: MaterialLaye
   const earlierKey = material.customProgramCacheKey();
   const spliced = "#639's layers";
   const others = Array.from({ length: count - 1 }, (_, index) => index + 1);
+  // #4931: the one layer that is cut, read ahead of the branch, or none.
+  const cards = layers.cut.flatMap((each, layer) => (each ? [layer] : []));
+  const card = cards.length === 1 ? cards[0] : undefined;
+  const first = (sampler: (layer: number) => string, own: string): string => {
+    if (card === undefined) return '';
+    return `#ifndef ${LEAVES_DOWN}
+  vec4 oylOfCard = texture2D(${card === 0 ? own : sampler(card)}, uv);
+  if (oylAt == ${String(card)}) return oylOfCard;
+#endif
+`;
+  };
   const read = (sampler: (layer: number) => string, own: string): string =>
-    `${others
+    `${first(sampler, own)}${others
       .map(
         (layer) =>
           `  if (oylAt == ${String(layer)}) return textureGrad(${sampler(layer)}, uv, oylDx, oylDy);\n`,
@@ -12047,7 +12067,8 @@ if ( oylLayerCut[ oylLayerOf() ] < 0.5 ) diffuseColor.a = 1.0;
       spliced,
     );
   };
-  material.customProgramCacheKey = () => `${earlierKey}|oyl-layers-${String(count)}`;
+  material.customProgramCacheKey = () =>
+    `${earlierKey}|oyl-layers-${String(count)}-cards-${String(card)}`;
 }
 
 /**
@@ -12095,7 +12116,9 @@ const REALISTIC_ALPHA_CUTOFF = 0.5;
  * whole tree is drawn in its level's place. Shadow
  * passes do not sort by it. Within one level the instances are in the frame's
  * own order, which is not nearest first; the full level holds only the few
- * nearest trees, and re-sorting instances each frame is left unmeasured.
+ * nearest trees, and re-sorting instances each frame is left unmeasured. Since
+ * #4931 a level's broadleaf SPECIES are, by the nearest tree of each, and so is
+ * each crown's own leaves ({@link faceCrown}).
  *
  * ⚠️ **The realistic world only**: the stylised belt sets none, so no stylised
  * draw moves.
@@ -12784,69 +12807,143 @@ function twigTextureOf(): DataTexture {
 /** The materials {@link withBareWinter} has taught. */
 const BARE_TAUGHT = new WeakSet<Material>();
 
-/** Where the crown starts in a broadleaf's index, once it has been put last. @see thinCrown */
-const CROWN_STARTS = new WeakMap<BufferGeometry, number>();
-
-/** A broadleaf's index with its crown put last, and where that starts. @see readyWinter */
-interface WinterIndex {
-  readonly indices: Uint16Array | Uint32Array;
+/** The orders a broadleaf's triangles are drawn in. @see readyCrown */
+interface CrownOrders {
+  /** In leaf, from each of the tree's sides. @see bare-trees.ts §`crownFromSides` */
+  readonly leafy: readonly CrownOrder[];
+  /** With any of its leaves down: its wood, and its cards from `start`. @see bare-trees.ts §`cardsLast` */
+  readonly bare: CrownOrder;
   readonly start: number;
+  /** The one its index holds now, or neither until it is first drawn by one. */
+  held?: CrownOrder;
 }
+type CrownOrder = Uint16Array | Uint32Array;
 
-/** Each loaded broadleaf's, until the first leaf is down and it is drawn by it. */
-const WINTER_INDICES = new WeakMap<BufferGeometry, WinterIndex>();
+/** Each broadleaf's, by its geometry. @see drawBy */
+const CROWN_ORDERS = new WeakMap<BufferGeometry, CrownOrders>();
 
-/** @see bare-trees.ts §`cardsLast` */
-function winterIndexOf({ geometry, material }: RealisticPart): WinterIndex | undefined {
+function crownOrdersOf({ geometry, material }: RealisticPart): CrownOrders | undefined {
   const index = geometry.getIndex();
   if (index === null) return undefined;
   const cut = FOLIAGE_LAYERS.get(material);
   const layer = geometry.getAttribute('oylLayer') as BufferAttribute | undefined;
   const single = material.alphaTest > 0;
-  const indices = (index.array as Uint16Array | Uint32Array).slice();
-  const start = cardsLast(indices, (vertex) =>
-    layer === undefined ? single : cut?.[layer.getX(vertex)] === true,
-  );
-  return { indices, start };
+  const isLeaf = (vertex: number): boolean =>
+    layer === undefined ? single : cut?.[layer.getX(vertex)] === true;
+  const indices = index.array as Uint16Array | Uint32Array;
+  const position = geometry.getAttribute('position');
+  const places = new Float32Array(position.count * 3);
+  for (let vertex = 0; vertex < position.count; vertex += 1) {
+    places[vertex * 3] = position.getX(vertex);
+    places[vertex * 3 + 2] = position.getZ(vertex);
+  }
+  const winter = indices.slice();
+  const start = cardsLast(winter, isLeaf);
+  return {
+    leafy: crownFromSides(indices, isLeaf, places),
+    bare: winter,
+    start,
+  };
 }
 
 /**
- * Puts a loaded broadleaf's index in its winter order ahead of the first
- * winter frame — #4886: for thirty meshes that was one stop of the main
+ * Puts a loaded broadleaf in every order it is drawn in, ahead of the first
+ * frame — #4886: for thirty meshes the winter's alone was one stop of the main
  * thread as a ride began. The loader does it a mesh at a time, behind the
  * loading screen, in every season: which one it is the loader is not told, and
- * a loaded world is kept from ride to ride. In leaf the mesh is drawn by the
- * index it came with, so a summer's frame is what it was.
+ * a loaded world is kept from ride to ride.
  */
-function readyWinter(part: RealisticPart): void {
-  const winter = winterIndexOf(part);
-  if (winter !== undefined) WINTER_INDICES.set(part.geometry, winter);
+function readyCrown(part: RealisticPart): void {
+  const orders = crownOrdersOf(part);
+  if (orders !== undefined) CROWN_ORDERS.set(part.geometry, orders);
+}
+
+/**
+ * Puts a crown in one of its orders, if it is not in it already. Into the ONE
+ * index its geometry has, so that the GPU holds an order and not five, and
+ * {@link evictRealisticWorldFromGpu} frees what there is.
+ */
+function drawBy(geometry: BufferGeometry, orders: CrownOrders, order: CrownOrder): void {
+  const index = geometry.getIndex();
+  if (index === null || orders.held === order) return;
+  (index.array as CrownOrder).set(order);
+  index.needsUpdate = true;
+  orders.held = order;
 }
 
 /**
  * Draws a broadleaf's mesh with the cards its leaves down leave it — #4860.
- * From the first day any leaf is down it is drawn by its winter index: the
- * loader's ({@link readyWinter}), or one worked out here for a mesh no loader
+ * From the first day any leaf is down it is drawn by its winter order: the
+ * loader's ({@link readyCrown}), or one worked out here for a mesh no loader
  * made.
  */
 function thinCrown(mesh: InstancedMesh, bare: number): void {
   const { geometry } = mesh;
-  const index = geometry.getIndex();
-  if (index === null) return;
-  let start = CROWN_STARTS.get(geometry);
-  if (start === undefined) {
+  let orders = CROWN_ORDERS.get(geometry);
+  if (orders === undefined) {
     if (bare === 0) return;
-    const winter =
-      WINTER_INDICES.get(geometry) ??
-      winterIndexOf({ geometry, material: mesh.material as MeshStandardMaterial });
-    if (winter === undefined) return;
-    (index.array as Uint16Array | Uint32Array).set(winter.indices);
-    index.needsUpdate = true;
-    start = winter.start;
-    CROWN_STARTS.set(geometry, start);
-    WINTER_INDICES.delete(geometry);
+    orders = crownOrdersOf({ geometry, material: mesh.material as MeshStandardMaterial });
+    if (orders === undefined) return;
+    CROWN_ORDERS.set(geometry, orders);
   }
-  geometry.setDrawRange(0, start + crownDrawn(index.count - start, bare));
+  if (bare > 0) {
+    const { bare: winter, start } = orders;
+    drawBy(geometry, orders, winter);
+    geometry.setDrawRange(0, start + crownDrawn(winter.length - start, bare));
+  } else {
+    // All of it, from the side `faceCrown` says once the frame's trees are placed.
+    geometry.setDrawRange(0, Infinity);
+  }
+}
+
+/**
+ * Draws a broadleaf in leaf from the side the camera is on — #4931: its
+ * nearest leaves first, so that what they hide is not shaded. By the nearest
+ * of the few trees the mesh draws, which fills the most of the screen. It costs
+ * no draw call and no triangle, and any side is the same picture. Answers how
+ * far off that tree is.
+ */
+function faceCrown(mesh: InstancedMesh, eyeX: number, eyeZ: number): number {
+  const placed = mesh.instanceMatrix.array;
+  let near = Infinity;
+  let side = 0;
+  for (let tree = 0; tree < mesh.count; tree += 1) {
+    const of = (element: number): number => placed[tree * 16 + element] as number;
+    const x = eyeX - of(12);
+    const z = eyeZ - of(14);
+    const away = x * x + z * z;
+    if (away >= near) continue;
+    near = away;
+    // Along the tree's own axes, its matrix's columns: it is turned, and a little leant.
+    side = crownSide(x * of(0) + z * of(2), x * of(8) + z * of(10));
+  }
+  const orders = CROWN_ORDERS.get(mesh.geometry);
+  const order = orders?.leafy[side];
+  if (orders !== undefined && order !== undefined) drawBy(mesh.geometry, orders, order);
+  return Math.sqrt(near);
+}
+
+/**
+ * What a broadleaf's material is COMPILED for, as defines — #4931: neither in
+ * full leaf, the first while any leaf is down, and the second as well until
+ * the last one is. They are three programs because they are three surfaces: a
+ * leaf is lit and cut, a twig is neither, and in one program each paid for
+ * asking whether it was the other, on every fragment of every card.
+ */
+const LEAVES_DOWN = 'OYL_LEAVES_DOWN';
+const LEAVES_FALLING = 'OYL_LEAVES_FALLING';
+
+/** Compiles a broadleaf's material for the leaves it has. Asked on every frame. @see LEAVES_DOWN */
+function wearLeaves(material: Material, bare: number): void {
+  const defines: Record<string, unknown> = (material.defines ??= {});
+  const wear = (name: string, on: boolean): void => {
+    if (name in defines === on) return;
+    if (on) defines[name] = '';
+    else delete defines[name];
+    material.needsUpdate = true;
+  };
+  wear(LEAVES_DOWN, bare > 0);
+  wear(LEAVES_FALLING, bare > 0 && bare < 1);
 }
 
 /** Whether a material loses its leaves in winter — #4860. */
@@ -12858,8 +12955,8 @@ export function goesBare(material: Material): boolean {
  * Teaches a broadleaf's mesh its winter — #4860: where the leaves of a card
  * are down (`bare-trees.ts` §`LEAF_FALL_GLSL`), the card is the twigs they
  * grew on, in their own colour and as much of the pixel as they cover. In
- * full leaf the whole of it is a branch on a uniform that is not taken, and
- * the picture is what it was, to the pixel.
+ * full leaf the whole of it is compiled out ({@link LEAVES_DOWN}), and the
+ * picture is what it was, to the pixel.
  *
  * ⚠️ A twig is blended and a leaf is cut, in one material and one draw: what
  * blends it is {@link RealisticVegetationBelt.setBare}. Every plant is taught
@@ -12894,35 +12991,43 @@ function withBareWinter(material: MeshStandardMaterial, { twig, cells = [1, 1] }
       splice(
         shader.vertexShader,
         '#include <common>',
-        `#include <common>\n${BARE_COMMON_GLSL}varying vec3 vOylLeafAt;\nvarying float vOylBare;`,
+        `#include <common>
+#ifdef ${LEAVES_FALLING}
+${BARE_COMMON_GLSL}varying vec3 vOylLeafAt;
+varying float vOylBare;
+#endif`,
         'vertex',
       ),
       '#include <begin_vertex>',
       `#include <begin_vertex>
-vOylLeafAt = position;
-vOylBare = 0.0;
-#ifdef USE_INSTANCING
-  vec3 oylFoot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-  vOylBare = oylBareAt(oylFoot.x, oylFoot.z, oylBare);
+#ifdef ${LEAVES_FALLING}
+  vOylLeafAt = position;
+  vOylBare = 0.0;
+  #ifdef USE_INSTANCING
+    vec3 oylFoot = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vOylBare = oylBareAt(oylFoot.x, oylFoot.z, oylBare);
+  #endif
 #endif`,
       'vertex',
     );
     // First of all, so that a twig costs neither the leaf's maps nor three's
     // light: it is lit as the distant picture is, and leaves by a door of its own.
     const first = `float oylSeen = 1.0;
-bool oylCard = oylBare > 0.0 && ${card};
+bool oylCard = ${card};
 // Read before the way parts: a neighbour's difference is not defined past it.
-float oylTwig = 0.0;
-float oylRound = 0.0;
-if (oylBare > 0.0) {
-  oylRound = length(fwidth(vNormal));
-  oylTwig = texture2D(oylTwigs, vMapUv * oylTwigCells).r;
-  // A card turned edge-on is a streak, not a spray of twigs.
-  vec3 oylFace = cross(dFdx(vViewPosition), dFdy(vViewPosition));
-  oylFace /= max(length(oylFace), 1e-12);
-  oylTwig *= smoothstep(0.05, 0.3, abs(dot(oylFace, normalize(vViewPosition)))) * step(${glslFloat(TWIG_LEAST)}, oylTwig);
-}
-bool oylTwigOn = oylCard && (vOylBare >= 1.0 || oylLeafFalls(vOylLeafAt, ${glslFloat(LEAF_PIECE)}) < vOylBare);
+float oylRound = length(fwidth(vNormal));
+vec3 oylFace = cross(dFdx(vViewPosition), dFdy(vViewPosition));
+float oylTwig = texture2D(oylTwigs, vMapUv * oylTwigCells).r;
+// #4931: nine tenths of a card are the air between its twigs, and go for one read.
+if (oylCard && vOylBare >= 1.0 && oylTwig < ${glslFloat(TWIG_LEAST)}) discard;
+// A card turned edge-on is a streak, not a spray of twigs.
+oylFace /= max(length(oylFace), 1e-12);
+oylTwig *= smoothstep(0.05, 0.3, abs(dot(oylFace, normalize(vViewPosition)))) * step(${glslFloat(TWIG_LEAST)}, oylTwig);
+#ifdef ${LEAVES_FALLING}
+  bool oylTwigOn = oylCard && (vOylBare >= 1.0 || oylLeafFalls(vOylLeafAt, ${glslFloat(LEAF_PIECE)}) < vOylBare);
+#else
+  bool oylTwigOn = oylCard;
+#endif
 if (oylTwigOn) {
   oylSeen = oylTwig${dithered ? ' * oylShare' : ''};
   // A twig that is hardly there under the full mesh would hide the full one's: it waits.
@@ -12936,18 +13041,26 @@ if (oylTwigOn) {
     gl_FragColor.rgb *= mix(vColor.rgb, vec3(1.0), vOylBare * ${glslFloat(LEAF_SHADE)});
   #endif
 } else {
-${dithered ? 'if (oylBare > 0.0 && (oylCard ? oylOther : oylWoodOther)) discard;' : ''}`;
+${dithered ? 'if (oylCard ? oylOther : oylWoodOther) discard;' : ''}`;
     let fragment = shader.fragmentShader;
     const put = (at: string, to: string): void => {
       fragment = splice(fragment, at, to, 'fragment');
     };
-    if (dithered) put(TREE_DITHER_DISCARD, `${BARE_DITHER}${first}`);
-    else {
-      put('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${first}`);
+    if (dithered) {
+      put(
+        TREE_DITHER_DISCARD,
+        `\n#ifdef ${LEAVES_DOWN}\n${BARE_DITHER}${first}\n#else\n${TREE_DITHER_DISCARD}\n#endif\n`,
+      );
+    } else {
+      put(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>\n#ifdef ${LEAVES_DOWN}\n${first}\n#endif`,
+      );
     }
     put(
       '#include <common>',
       `#include <common>
+#ifdef ${LEAVES_DOWN}
 uniform float oylBare;
 uniform sampler2D oylTwigs;
 uniform vec3 oylTwigColour;
@@ -12956,13 +13069,18 @@ uniform vec3 oylSunToward;
 uniform float oylSunAmbient;
 uniform float oylSunDirect;
 uniform vec3 oylImpostorSun;
+#ifdef ${LEAVES_FALLING}
 varying vec3 vOylLeafAt;
 varying float vOylBare;
-${LEAF_FALL_GLSL}`,
+#else
+const float vOylBare = 1.0;
+#endif
+${LEAF_FALL_GLSL}
+#endif`,
     );
     put(
       '#include <color_fragment>',
-      `if (oylBare > 0.0) {
+      `#ifdef ${LEAVES_DOWN}
   if (!oylCard) {
     // A branch a pixel wide or less turns its whole side to the eye in it: as faint as a twig there.
     oylSeen = mix(1.0, clamp(1.0 / max(oylRound, 0.001), 0.3, 1.0), vOylBare);
@@ -12973,10 +13091,13 @@ ${LEAF_FALL_GLSL}`,
     // The baked occlusion is the leaves': most of it goes with them.
     diffuseColor.rgb *= mix(vColor.rgb, vec3(1.0), vOylBare * ${glslFloat(LEAF_SHADE)}) / max(vColor.rgb, vec3(0.004));
   #endif
-}
+#endif
 #include <color_fragment>`,
     );
-    put('#include <opaque_fragment>', '#include <opaque_fragment>\n}\ngl_FragColor.a = oylSeen;');
+    put(
+      '#include <opaque_fragment>',
+      `#include <opaque_fragment>\n#ifdef ${LEAVES_DOWN}\n}\ngl_FragColor.a = oylSeen;\n#endif`,
+    );
     shader.fragmentShader = fragment;
   };
   material.customProgramCacheKey = () => `${earlierKey}|oyl-bare|${card}`;
@@ -21801,7 +21922,10 @@ export class RealisticVegetationBelt {
       material.transparent = on;
       // A picture of nothing but twigs hides nothing behind it.
       material.depthWrite = level !== 'impostor' || bare < 1;
-      if (level !== 'impostor') thinCrown(mesh, bare);
+      if (level !== 'impostor') {
+        wearLeaves(material, bare);
+        thinCrown(mesh, bare);
+      }
       mesh.renderOrder = on
         ? -FOLIAGE_RENDER_ORDER[level]
         : this.#ordered
@@ -22085,8 +22209,17 @@ export class RealisticVegetationBelt {
         this.#ground(item, each.footprint[variant], size, strength * this.#shadeOf(shape));
       }
     }
+    // `camera.ts` §`cameraRig` puts the eye here, behind the rider.
+    const eyeX = pose.x - pose.headingX * CAMERA_BEHIND_METRES;
+    const eyeZ = pose.z - pose.headingZ * CAMERA_BEHIND_METRES;
     for (const mesh of this.meshes) {
       if (mesh.count > 0) {
+        // #4931: what hides is drawn from the nearest: each crown's own leaves,
+        // and within a level the species whose nearest tree is nearer.
+        if (this.#bare <= 0 && this.#ordered && goesBare(mesh.material as Material)) {
+          const away = faceCrown(mesh, eyeX, eyeZ);
+          mesh.renderOrder = Math.floor(mesh.renderOrder) + 0.9 - 0.9 / (1 + away);
+        }
         // #4860: what is seen through is drawn from the furthest: a mesh's own
         // trees, and within a level the species whose nearest tree is further.
         if (this.#bare > 0 && goesBare(mesh.material as Material)) {
