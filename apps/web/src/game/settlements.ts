@@ -2783,6 +2783,43 @@ export function plotOnRoad(
     : undefined;
 }
 
+/** How far the ground a frame draws may be off what a house is stood on, in metres: a triangle's width. */
+const HOUSE_GROUND_METRES = 0.1;
+
+/**
+ * Whether `ground`, a height at a point in plan and `NaN` where there is none,
+ * holds the house model `item` at `floor` — #4810's review: no corner of the
+ * model, nor of the smaller house a frame may draw there instead, over air,
+ * and neither its door nor its back further in the ground than it is cut
+ * (`house-footing.ts`). A corner over no ground is no evidence. Asked of the
+ * ground a route draws there from further back (`settled-ground.ts` §`heldOn`).
+ */
+export function houseHeldBy(
+  item: ScatterItem,
+  floor: number,
+  ground: (x: number, z: number) => number,
+): boolean {
+  const { house, ...kind } = item;
+  if (house === undefined) return true;
+  const cos = Math.cos(item.rotation);
+  const sin = Math.sin(item.rotation);
+  for (const outline of [groundedFootprintOf(item), groundedFootprintOf(kind)]) {
+    if (outline === undefined) continue;
+    const { x, back, front, depth, cut = Infinity, cutBehind = cut } = outline;
+    for (let corner = 0; corner < 4; corner += 1) {
+      const ahead = corner < 2 ? back : front;
+      const across = corner % 2 === 0 ? -x : x;
+      const under = ground(
+        item.x + across * cos + ahead * sin,
+        item.z - across * sin + ahead * cos,
+      );
+      if (floor - depth - under > HOUSE_GROUND_METRES) return false;
+      if (under - floor > (corner < 2 ? cutBehind : cut) + HOUSE_GROUND_METRES) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * How far short of its footing's reach a house model is planned, in metres —
  * #4775: **0.3**. The ground a frame draws is not to the centimetre the

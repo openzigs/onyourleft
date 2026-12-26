@@ -504,9 +504,11 @@ describe('where a frame stands a village’s house models — #4775', () => {
       expect(onFooting).toBeGreaterThan(5);
       expect(deepest).toBeGreaterThan(0.5);
       expect(cutIn).toBeGreaterThan(0);
-      // Every planned model with ground under it is drawn: none is left out for its ground.
+      // Every planned model with ground under it is drawn: none is left out for
+      // its ground, but one plot that another leg's ground lies over from
+      // further back, which is empty the whole pass (#4810, `house-steps.test.ts`).
       expect(inReach).toBeGreaterThan(40);
-      expect(leftOut).toBe(0);
+      expect(leftOut).toBe(name === 'windingRoute(2000)' ? 1 : 0);
     },
   );
 
@@ -559,7 +561,7 @@ interface Sweep {
   readonly risingBehind: number;
   /** The most footing under a door end. */
   readonly doorHighest: number;
-  /** Planned models with drawn ground and scenery round them, and how many of those were not drawn. */
+  /** Sightings of planned models with drawn ground and scenery round them, and how many plots of those were not drawn. */
   readonly inReach: number;
   readonly leftOut: number;
   /** How far each house's floor is over the end of the front path at its door, below it negative. */
@@ -598,10 +600,10 @@ function sweep(name: string, route: () => RouteProfile): Sweep {
     risingBehind: 0,
     doorHighest: 0,
     inReach: 0,
-    leftOut: 0,
   };
   const floors = new Map<string, number>();
   const pathSteps: number[] = [];
+  const leftOut = new Set<string>();
   for (let along = 0; along <= profile.totalDistance; along += 50) {
     const frame = frameAt(profile, along);
     const ground = groundHeightReader(frame.terrain.mesh);
@@ -661,10 +663,10 @@ function sweep(name: string, route: () => RouteProfile): Sweep {
         continue;
       }
       counts.inReach += 1;
-      if (!drawn.has(key(item))) counts.leftOut += 1;
+      if (!drawn.has(key(item))) leftOut.add(key(item));
     }
   }
-  const result = { planned: planned.length, ...counts, pathSteps };
+  const result = { planned: planned.length, ...counts, leftOut: leftOut.size, pathSteps };
   SWEEPS.set(name, result);
   return result;
 }

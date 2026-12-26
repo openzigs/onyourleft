@@ -1099,7 +1099,7 @@ const SCATTER_SLOPES: RunSlopes = { values: new Float32Array(512) };
  * The height an item stands at for the whole ride, whichever leg's ground this
  * frame draws over it, or `false` for one that stands on the frame's: a
  * plant's ({@link isScattered}, #4907), and since #4810 a village house
- * model's floor. @see settledHeightAt
+ * model's floor, `NaN` for one whose plot is empty. @see settledHeightAt
  */
 function settledAt(
   input: SceneInput,
@@ -1107,9 +1107,8 @@ function settledAt(
   riderDistance: number,
   item: ScatterItem,
 ): number | false {
-  const { x, z, rotation } = item;
-  const footprint = item.house === undefined ? undefined : groundedFootprintOf(item);
-  if (footprint === undefined && !isScattered(item)) return false;
+  const house = item.house !== undefined && groundedFootprintOf(item) !== undefined;
+  if (!house && !isScattered(item)) return false;
   return (
     settledHeightAt(
       input.profile,
@@ -1117,9 +1116,9 @@ function settledAt(
       seed,
       input.landClass ?? NO_LAND_CLASS,
       riderDistance,
-      x,
-      z,
-      footprint && { rotation, footprint },
+      item.x,
+      item.z,
+      house ? item : undefined,
     ) ?? false
   );
 }

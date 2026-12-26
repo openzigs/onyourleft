@@ -11,8 +11,10 @@
  */
 
 import { horizontalSpread } from './camera';
+import { groundHeightReader } from './landform';
 import type { SceneFrame } from './port';
 import type { ScatterItem } from './scatter';
+import { groundedFootprintOf } from './settlements';
 
 /** A tablet's screen, wide over high: the widest a rider sees. */
 const SCREEN = 16 / 9;
@@ -26,15 +28,60 @@ export function floorsInView({
   camera,
 }: Pick<SceneFrame, 'scatter' | 'camera'>): ReadonlyMap<string, number> {
   const floors = new Map<string, number>();
-  for (const { house, x, y, z } of scatter) {
-    if (house === undefined) continue;
+  for (const { x, y, z } of housesInView({ scatter, camera })) floors.set(placeOf({ x, z }), y);
+  return floors;
+}
+
+/** The place of a house, as {@link floorsInView} names it. */
+export function placeOf({ x, z }: { readonly x: number; readonly z: number }): string {
+  return `${x.toFixed(3)}:${z.toFixed(3)}`;
+}
+
+/** The house models in the camera's frame. @see floorsInView */
+function housesInView({
+  scatter,
+  camera,
+}: Pick<SceneFrame, 'scatter' | 'camera'>): readonly ScatterItem[] {
+  return scatter.filter(({ house, x, z }) => {
+    if (house === undefined) return false;
     const [dx, dz] = [x - camera.x, z - camera.z];
     const ahead = dx * camera.headingX + dz * camera.headingZ;
     const across = Math.abs(dx * camera.headingZ - dz * camera.headingX);
-    if (ahead < -10 || across > Math.max(0, ahead) * horizontalSpread(SCREEN) + 10) continue;
-    floors.set(`${x.toFixed(3)}:${z.toFixed(3)}`, y);
-  }
-  return floors;
+    if (ahead < -10 || across > Math.max(0, ahead) * horizontalSpread(SCREEN) + 10) return false;
+    return true;
+  });
+}
+
+/** How far a house stands off the ground one frame draws, each in metres and never negative. */
+export interface OffTheGround {
+  /** The ground over its floor at its door end, and at its back. */
+  readonly door: number;
+  readonly back: number;
+  /** The worst corner over air: of the model, or of the smaller house drawn there instead. */
+  readonly air: number;
+}
+
+/** The same of every house model in the camera's frame, on the ground that frame draws — #4810. */
+export function offTheGroundInView(
+  frame: Pick<SceneFrame, 'scatter' | 'camera' | 'terrain'>,
+): readonly OffTheGround[] {
+  const ground = groundHeightReader(frame.terrain.mesh);
+  return housesInView(frame).map((item) => {
+    const [model, smaller] = [item, smallerOf(item)].map((drawn) => {
+      const outline = groundedFootprintOf(drawn);
+      if (outline === undefined) throw new Error('no outline');
+      // A corner over no ground is no evidence.
+      const under = footingCorners(drawn, { ...outline, cut: 0 }).map(([x, z]) => ground(x, z));
+      const most = (heights: readonly number[]): number =>
+        Math.max(0, ...heights.filter((height) => !Number.isNaN(height)));
+      return {
+        back: most(under.slice(0, 2).map((height) => height - item.y)),
+        door: most(under.slice(2).map((height) => height - item.y)),
+        air: most(under.map((height) => item.y - outline.depth - height)),
+      };
+    }) as [OffTheGround, OffTheGround];
+    return { door: model.door, back: model.back, air: Math.max(model.air, smaller.air) };
+  });
 }
 
 /** A plot's item as the smaller house a frame may draw there instead of its model — #4810. */

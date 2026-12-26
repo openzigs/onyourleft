@@ -23,11 +23,14 @@
  *   procedural house, which has a foundation of its own (`settlements.ts`
  *   §`modelStands`). A plot along a way out of an open-world junction is asked
  *   again on the ground of the road being ridden, and is that house or empty
- *   where it does not hold (§`plotOnRoad`, #4810). Where a frame still draws
- *   other ground than those two saw, the floor stays within the footing's reach
- *   of the lowest ground and the uphill side is cut in deeper.
- * - **When it moves** is never in view: it has one height for a pass of the
- *   road (`settled-ground.ts`, #4810).
+ *   where it does not hold (§`plotOnRoad`, #4810). A plot along a route is
+ *   empty where the ground drawn there from further back would bury the house
+ *   or leave a corner over air (`settled-ground.ts` §`houseStandsOn`).
+ * - **When it moves**: along a route it has one height for a pass of the road
+ *   (`settled-ground.ts`, #4810), held in view on nine roads by
+ *   `house-steps.test.ts`. In the open world it stands on each frame's ground,
+ *   within its footing's reach of the lowest and its uphill side cut in deeper
+ *   where it must be, and moves a little with it (`landform.ts` §`footedOn`).
  * - **What it costs** is two triangles an edge, in the model's own mesh and
  *   material: no draw call, and priced with the model in the structure term
  *   (`three-renderer.ts` §`VillageHouseBelt`).

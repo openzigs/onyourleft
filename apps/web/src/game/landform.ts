@@ -2452,7 +2452,8 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * stands above it. It is kept or dropped as any other item is, and keeps its
  * own `y`, the same object. Where `onItsOwn` answers a height instead, the
  * item stands at that — #4907: a plant's, which is the ground's under it as it
- * is ridden up to and not this frame's (`settled-ground.ts`).
+ * is ridden up to and not this frame's (`settled-ground.ts`). Where that is
+ * `NaN` nothing stands there: a village house's plot left empty (#4810).
  *
  * ⚠️ **And a long piece along the ground under its two ends — #4740, #4774.**
  * A wall, hedge or fence is one 8 m piece ({@link GroundedRuns}, `runs`).
@@ -2508,6 +2509,8 @@ export function standingOnGround<
     if (Number.isNaN(y)) continue;
     if (slopes !== undefined) slopes.values[kept.length] = 0;
     const own = onItsOwn?.(item) ?? false;
+    // #4810: a house whose place this pass of the road does not hold it on.
+    if (Number.isNaN(own)) continue;
     if (own !== false) {
       kept.push(own === true || own === item.y ? item : { ...item, y: own });
       continue;

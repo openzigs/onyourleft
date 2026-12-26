@@ -28,7 +28,9 @@
  * ⚠️ **And a village house model's floor, since #4810**, by the same passes: the
  * ground under its corners is asked on the pass its point's is
  * ({@link settledHeightAt} §`house`). On a frame's ground a house stood 1.8 m
- * up for a few metres of riding, in view, and down again.
+ * up for a few metres of riding, in view, and down again. Where a road winds
+ * back beside itself no one floor is on all the ground a pass draws there, 19 m
+ * apart at the worst: such a plot is empty for the pass ({@link houseStandsOn}).
  *
  * Every height here is a function of the route and the place alone, so it is
  * the same on lap two, and the same whichever way the rider's odometer came
@@ -44,18 +46,16 @@
 
 import type { RouteProfile } from '@onyourleft/domain';
 
+import { CAMERA_BEHIND_METRES, horizontalSpread } from './camera';
 import { LEVELLING_REACH_METRES, type LandClassMask } from './land-class';
-import {
-  footedOn,
-  groundBuiltAside,
-  TERRAIN_COLUMN_OFFSETS,
-  type GroundedFootprint,
-} from './landform';
+import { footedOn, groundBuiltAside, TERRAIN_COLUMN_OFFSETS } from './landform';
 import { drawnPastTheFinish } from './past-the-finish';
 import { nearestOnDrawnRoad, passesOnDrawnRoad } from './road-grid';
-import { sameOrigin } from './scatter';
+import { sameOrigin, type ScatterItem } from './scatter';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
+import { groundedFootprintOf, houseHeldBy } from './settlements';
 import {
+  drawnRoadFrame,
   roadCorridor,
   VIEW_AHEAD_METRES,
   VIEW_BEHIND_METRES,
@@ -122,6 +122,12 @@ const STRETCHES_KEPT = 48;
 /** Places kept, some eight kilometres of planted road; past it the oldest is asked again if it comes back. */
 const PLACES_KEPT = 8192;
 
+/** How far round its point a house reaches, in metres: as far off the side of the frame it is still seen. */
+const HOUSE_REACH_METRES = 10;
+
+/** How far to a side a rider sees, a metre ahead: on a tablet, held on its side. */
+const HOUSE_SEEN_SPREAD = horizontalSpread(16 / 9);
+
 type Ground = (x: number, z: number) => number;
 
 /** One place: how far along the road each pass beside it is, the nearest first, and the ground's height on each. */
@@ -136,16 +142,12 @@ interface Place {
    * and all of them, asked as it came into view, were a ground built for each.
    */
   readonly heights: (number | undefined)[];
-  /** #4810: what stands there, where that is a house: its heights are its floor's. */
-  readonly house: House | undefined;
+  /** #4810: the house model that stands there, if one does: its heights are its floor's. */
+  readonly house: ScatterItem | undefined;
+  /** Whether it stands on each pass, once asked. @see houseStandsOn */
+  readonly stands: (boolean | undefined)[];
   /** The land the heights were asked on: on another only the passes hold. */
   readonly land: LandClassMask;
-}
-
-/** A house on a footing: the way it faces, and its outline. @see settledHeightAt */
-interface House {
-  readonly rotation: number;
-  readonly footprint: GroundedFootprint;
 }
 
 interface Settled {
@@ -277,14 +279,22 @@ function heightBefore(asked: Settled, along: number, x: number, z: number): numb
   return Number.NaN;
 }
 
-function placeAt(ride: Settled, x: number, z: number, house?: House): Place {
+function placeAt(ride: Settled, x: number, z: number, house?: ScatterItem): Place {
   const places = house === undefined ? ride.at : ride.houses;
   const key = placeKey(x, z);
   const known = places.get(key);
   const same = known !== undefined && known.x === x && known.z === z;
   if (same && known.land === ride.land) return known;
   const along = same ? known.along : passesBeside(ride, x, z);
-  const place = { x, z, along, heights: along.map(() => undefined), house, land: ride.land };
+  const place = {
+    x,
+    z,
+    along,
+    heights: along.map(() => undefined),
+    house,
+    stands: along.map(() => undefined),
+    land: ride.land,
+  };
   places.set(key, place);
   if (places.size > PLACES_KEPT) {
     places.delete(places.keys().next().value as number);
@@ -302,12 +312,11 @@ function heightOn(ride: Settled, place: Place, pass: number): number {
   const along = place.along[pass] as number;
   const { x, z, house } = place;
   const ground = heightBefore(ride, along, x, z);
+  const footprint = house && groundedFootprintOf(house);
   const height =
-    house === undefined || Number.isNaN(ground)
+    house === undefined || footprint === undefined || Number.isNaN(ground)
       ? ground
-      : footedOn({ x, z, rotation: house.rotation }, house.footprint, ground, (atX, atZ) =>
-          heightBefore(ride, along, atX, atZ),
-        );
+      : footedOn(house, footprint, ground, (atX, atZ) => heightBefore(ride, along, atX, atZ));
   place.heights[pass] = height;
   return height;
 }
@@ -322,6 +331,71 @@ function standsOn(ride: Settled, place: Place, pass: number): number {
     if (Math.abs(height - other) <= SAME_GROUND_METRES) return other;
   }
   return height;
+}
+
+/**
+ * Whether a house at `(x, z)` is in a tablet's frame from anywhere about where
+ * `stretch`'s ground is asked, a stretch either way. On a winding road much of
+ * a pass looks away from it, and what is drawn under it then is not seen.
+ */
+function inViewFrom({ route, origin }: Settled, stretch: number, x: number, z: number): boolean {
+  const from = stretch * SETTLED_STRETCH_METRES - SETTLED_FROM_METRES;
+  for (let step = -1; step <= 1; step += 1) {
+    const road = drawnRoadFrame(route, origin, from + step * SETTLED_STRETCH_METRES);
+    if (road === undefined) return true;
+    // The road runs along `(normalZ, -normalX)`, and the camera is behind the rider on it.
+    const [dx, dz] = [x - road.x, z - road.z];
+    const ahead = dx * road.normalZ - dz * road.normalX + CAMERA_BEHIND_METRES;
+    const across = Math.abs(dx * road.normalX + dz * road.normalZ);
+    if (ahead <= -HOUSE_REACH_METRES) continue;
+    if (across <= Math.max(0, ahead) * HOUSE_SEEN_SPREAD + HOUSE_REACH_METRES) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether the ground drawn at the house at `place` holds it at its floor on its
+ * `pass` from everywhere along that pass it is seen from — #4810's review. Its
+ * floor is the ground's from beside it, and from further back another leg's
+ * sheet may lie over the place, or its own be drawn metres lower.
+ */
+function heldOn(
+  ride: Settled,
+  { x, z, along, house }: Place,
+  pass: number,
+  floor: number,
+): boolean {
+  if (house === undefined) return true;
+  const on = rideFor(ride, x, z);
+  const own = Math.floor((along[pass] as number) / SETTLED_STRETCH_METRES);
+  // From the stretch the rider goes past it on, back to the first whose view reaches it.
+  const least = own + 1 - VIEW_AHEAD_METRES / SETTLED_STRETCH_METRES;
+  for (let stretch = own + 1; stretch >= least; stretch -= 1) {
+    if (stretch < 0 && !ride.route.loop) break;
+    if (!inViewFrom(ride, stretch, x, z)) continue;
+    if (!houseHeldBy(house, floor, groundBefore(on, stretch))) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether a house stands at `place` on its `pass`, or its plot is empty all
+ * that pass: decided once, so that nothing comes and goes with the rider. It
+ * stands where the pass holds it ({@link heldOn}), and so does every other pass
+ * one view can hold with it: the house is in view as the rider goes from the
+ * one to the other, and where only one held it, it went 20 m from them.
+ */
+function houseStandsOn(ride: Settled, place: Place, pass: number): boolean {
+  const { along, stands } = place;
+  const known = stands[pass];
+  if (known !== undefined) return known;
+  const answer = along.every((there, other) => {
+    if (between(ride.route, along[pass] as number, there) > VIEW_AHEAD_METRES) return true;
+    const floor = standsOn(ride, place, other);
+    return Number.isNaN(floor) || heldOn(ride, place, other, floor);
+  });
+  stands[pass] = answer;
+  return answer;
 }
 
 /**
@@ -408,7 +482,8 @@ export function settlePastTheFinish(
  * world, whose road is the rider's to choose and is not known ahead.
  *
  * With a `house` there, the height of its floor (`landform.ts` §`footedOn`) over
- * the ground under it on that one pass — #4810: on a frame's own ground a house
+ * the ground under it on that one pass, or `NaN` where its plot is empty on it
+ * ({@link houseStandsOn}) — #4810: on a frame's own ground a house
  * stepped as another leg's came over a corner of it, 1.8 m up and down again
  * with its trees standing still.
  */
@@ -420,7 +495,7 @@ export function settledHeightAt(
   riderDistance: number,
   x: number,
   z: number,
-  house?: House,
+  house?: ScatterItem,
 ): number | undefined {
   const route = routeOf(profile);
   if (sceneryAnchor(route) !== undefined) return undefined;
@@ -451,7 +526,8 @@ export function settledHeightAt(
     }
     if (next < 0) return undefined;
     const height = standsOn(ride, place, next);
-    if (!Number.isNaN(height)) return height;
+    if (Number.isNaN(height)) continue;
+    return house === undefined || houseStandsOn(ride, place, next) ? height : Number.NaN;
   }
   return undefined;
 }

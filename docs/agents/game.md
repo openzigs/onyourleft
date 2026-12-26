@@ -2717,7 +2717,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         route's house has ONE floor height a pass, as a plant
                         has (`settled-ground.ts` §`settledHeightAt`,
                         `house`): off each frame's ground one went 1.8 m up
-                        and down again in view. `house-footing.test.ts`,
+                        and down again in view. ⚠️ Where a road winds back
+                        beside itself that one floor was up to 19 m in or
+                        over the ground drawn from further back, so the plot
+                        is EMPTY for the pass where any of that ground does
+                        not hold the house (§`houseStandsOn`,
+                        `settlements.ts` §`houseHeldBy`): more than half the
+                        houses of a road that swings 60 m every 160 m, none
+                        of a straight one's. `house-footing.test.ts`,
                         `house-steps.test.ts`, `open-world/ways-out.test.ts`
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
