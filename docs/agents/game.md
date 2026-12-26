@@ -511,6 +511,17 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         corridor SEGMENT's heading, which steps there, it
                         turned up to 7° in 2 cm. Measure across the road
                         with the road's normal, never a marker's heading
+    src/game/late-frames.ts
+                        when a realistic ride steps down for STUTTERING (#4933)
+                        and when it is given a rung back: 15 late of the last
+                        300 drawn frames, all through the window, beside
+                        `quality.ts`' run of slow frames; a smooth minute
+                        before a climb, doubled when a climb does not hold. The
+                        header has the recorded tablet runs the figures came
+                        from. ⚠️ Realistic rungs only, and it never leaves
+                        realism. The first rung down gives up sharpness and
+                        nothing that stands beside the road, from whatever
+                        scale the device started at (`quality.ts` §`deviceRung`)
     src/game/contact-shadow.ts
                         where each rider's contact shadow lies (#426) — thrown
                         from `world.ts`'s ONE sun, never a second light
@@ -941,9 +952,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ground's, the road's and the paths' programs. Not a
                         shadow map. Its render targets are the second entry
                         on #703's reviewed list (`realistic-renderer.test.ts`).
-                        ⚠️ Baked on the realistic ladder's TOP rung only
+                        ⚠️ Baked on the realistic ladder's top TWO rungs only
                         (`quality.ts` §`QualitySettings.deviceShade`): the
-                        first step down gives it up and compiles nothing,
+                        second step down gives it up and compiles nothing,
                         its programs reading one texel that says "no shade";
                         the last rung builds its code out with the surface
                         detail.
@@ -2905,7 +2916,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         pack from #3384), one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
                         nodes in `field-life-shapes.ts`, made by
                         `tools/realistic/blender/process_field_life.py`);
-                        no shapes loaded, no belt. Shed at rung 2 with the
+                        no shapes loaded, no belt. Shed at rung 3 with the
                         parked cars (`quality.ts` §`SCENERY_STOPS_AT`). Drawn by
                         `three-renderer.ts` §`FieldLifeBelt`: ONE merged mesh,
                         one call, inside `realistic-budget.ts`
@@ -2963,7 +2974,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`process_field_life.py` step 6); no corner, normal or
                         colour moved. Held still under
                         `prefers-reduced-motion`; shed with the field life at
-                        rung 2, having no existence outside its belt. ⚠️ The
+                        rung 3, having no existence outside its belt. ⚠️ The
                         realistic page holds the clock at nought with `at=`,
                         so a held screenshot shows them as placed; name
                         `clock=` beside it for the same frame at another
@@ -3143,7 +3154,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         go changes from its own form to its shape in that
                         frame. A city's plans are read 1 500 a frame
                         (`skylineReady`), and what was drawn stays until
-                        the new set is read. Shed at rung 2
+                        the new set is read. Shed at rung 3
                         (`SCENERY_STOPS_AT.skyline`). The realistic page's
                         `town=skyline` is open country with a made-up city a
                         kilometre off. Since #4861 a building mapped in parts

@@ -700,3 +700,19 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   tint keeps its luminance exactly and takes the photograph's hue. D-9's three statements about
   light classes, D-10 and the gradient cue's contrast are unchanged. Nothing else in this ADR's
   decisions changes.
+- **2026-12-26** — **D-3's step down is on stutter as well as on a slow average, and it comes back
+  slowly.** On the maintainer's decision of that day
+  ([#4933](https://github.com/openzigs/onyourleft/issues/4933)): *"the ladder steps down when a ride
+  stutters, and comes back when it can."* The 2026-11-06 entry above has the realistic rungs step
+  down only on sustained frame time over `FRAME_MS_REDUCE_ABOVE`. They now step down on that **or**
+  on the share of late frames in a window: 15 of the last 300 drawn frames over that same 45 ms,
+  spread over more than half the window. The figures were chosen from the tablet runs recorded on
+  2026-12-26, played back frame by frame, and stand with the results in
+  `apps/web/src/game/late-frames.ts`. Three things follow. The realistic ladder has a sixth rung, in
+  front of #3282's: the first step down gives up sharpness, 0.83 of what the ride started at, and no
+  tree, building or light. A step back up, by whichever rule the ride stepped down, now waits for a
+  smooth minute, and longer each time a climb does not hold, where it took half a second. And the
+  share never takes a ride out of the realistic world: only the slow average does, as before. Frame
+  time stays the only input, 45 ms is unchanged, stepping down out of realism is still by whole
+  world and for the rest of the ride, and the stylised ladder is untouched. Nothing else in this
+  ADR's decisions changes.

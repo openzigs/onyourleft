@@ -71,6 +71,23 @@ describe('the last realistic ride’s record — #2289', () => {
     expect(readRealisticReport(store)).toEqual(bare);
   });
 
+  it('keeps which rule stepped it, reads a record made before there were two, and says the same sentence — #4933', () => {
+    const store = disk();
+    const [first] = LEFT.steps;
+    if (first === undefined) throw new Error('no step');
+    for (const rule of ['slow-run', 'late-share'] as const) {
+      const report: RealisticWorldReport = { ...LEFT, steps: [{ ...first, rule }] };
+      writeRealisticReport(store, report);
+      const read = readRealisticReport(store);
+      expect(read?.steps[0]?.rule).toBe(rule);
+      expect(realisticReportText(read ?? LEFT)).toEqual(
+        realisticReportText({ ...LEFT, steps: [first] }),
+      );
+    }
+    writeRealisticReport(store, LEFT);
+    expect(readRealisticReport(store)?.steps[0]).not.toHaveProperty('rule');
+  });
+
   it('reads nothing rather than a half-record from anything malformed, and never throws', () => {
     const store = disk();
     const malformed = [
@@ -84,6 +101,7 @@ describe('the last realistic ride’s record — #2289', () => {
       JSON.stringify({ ...LEFT, steps: [{ ...LEFT.steps[0], left: 'yes' }] }),
       JSON.stringify({ ...LEFT, steps: [{ ...LEFT.steps[0], medianMs: null }] }),
       JSON.stringify({ ...LEFT, steps: [7] }),
+      JSON.stringify({ ...LEFT, steps: [{ ...LEFT.steps[0], rule: 'heat' }] }),
     ];
     for (const text of malformed) {
       store.values.set(REALISTIC_REPORT_STORAGE_KEY, text);

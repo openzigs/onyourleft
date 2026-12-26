@@ -53,8 +53,10 @@ import {
   type QualitySample,
   type QualitySettings,
   type QualityState,
+  type StepRule,
   type WorldQualityState,
 } from './quality';
+import { FIRST_CLIMB_WAIT_MS, LATE_WINDOW_FRAMES } from './late-frames';
 import { TERRAIN_BANDS, TERRAIN_COLUMN_OFFSETS } from './landform';
 import { MAXIMUM_SCENERY_VARIANTS } from './scenery-models';
 import { REALISTIC_STRUCTURE_ITEMS } from './realistic-budget';
@@ -76,6 +78,8 @@ const LAST_REALISTIC = REALISTIC_LADDER.length - 1;
 /** How many sustained runs of hot frames take a ride from the realistic top out of realism. */
 const LEAVES_REALISM = REALISTIC_LADDER.length;
 const COOL: QualitySample = { frameMs: 20 };
+/** How many of those a realistic ride climbs one rung on: the wait, and the window it starts from — #4933. */
+const CLIMBS_A_RUNG = FIRST_CLIMB_WAIT_MS / COOL.frameMs + LATE_WINDOW_FRAMES;
 // Between the restore and reduce thresholds: argues for nothing.
 const STEADY: QualitySample = { frameMs: 33 };
 
@@ -192,22 +196,35 @@ describe('a ride at 25 frames a second — #4709', () => {
     return state;
   }
 
-  it('stays on the top rung at 25 a second, half its frames late, as the tablet did', () => {
-    // 33.3 ms and 50 ms frames in turn: 41.7 ms a frame, 24 a second.
-    const state = minuteOf(1, 2);
+  /** The rules that stepped the same minute down, in order. */
+  function rulesIn(late: number, of: number, between = AT_THIRTY): readonly StepRule[] {
+    let state: WorldQualityState = INITIAL_REALISTIC_QUALITY;
+    const rules: StepRule[] = [];
+    for (let frame = 0; frame < 25 * 60; frame += 1) {
+      state = nextWorldQuality(state, frame % of < late ? AT_TWENTY : between);
+      if (state.steppedBy !== undefined) rules.push(state.steppedBy);
+    }
+    return rules;
+  }
 
-    expect(state.realistic).toBe(true);
-    expect(state.quality.level).toBe(0);
-    // Never more than one hot frame's pressure: each frame at 30 takes it off again.
-    expect(state.quality.pressure).toBeLessThanOrEqual(1);
+  it('never steps on the slow run at 25 a second, half its frames late, and since #4933 does on their share', () => {
+    // 33.3 ms and 50 ms frames in turn: 41.7 ms a frame, 24 a second. #4709's
+    // minute: the slow run never holds more than one frame's pressure.
+    const stylised = Array.from({ length: 25 * 60 }).reduce<QualityState>(
+      (state, _, frame) => nextQuality(state, frame % 2 < 1 ? AT_TWENTY : AT_THIRTY),
+      INITIAL_QUALITY,
+    );
+    expect(stylised.level).toBe(0);
+    expect(stylised.pressure).toBeLessThanOrEqual(1);
+
+    expect(new Set(rulesIn(1, 2))).toEqual(new Set(['late-share']));
+    expect(minuteOf(1, 2).realistic).toBe(true);
+    expect(minuteOf(1, 2).quality.level).toBeGreaterThan(0);
   });
 
-  it('stays there with two frames in five late, the most the tablet read', () => {
+  it('is the same with two frames in five late, the most the tablet read', () => {
     // 43 % of the frames over 33.4 ms in the slow minute: fewer hot than not.
-    const state = minuteOf(2, 5);
-
-    expect(state.quality.level).toBe(0);
-    expect(state.quality.pressure).toBeLessThanOrEqual(2);
+    expect(new Set(rulesIn(2, 5))).toEqual(new Set(['late-share']));
   });
 
   it('steps down once more of its frames are late than not, and at a steady 20 a second', () => {
@@ -216,10 +233,10 @@ describe('a ride at 25 frames a second — #4709', () => {
     expect(minuteOf(1, 1).quality.level).toBeGreaterThan(0);
   });
 
-  it('stays there however many are late, where one frame in thirty is shown on time', () => {
-    const state = minuteOf(SUSTAINED_SAMPLES - 1, SUSTAINED_SAMPLES, ON_TIME);
-
-    expect(state.quality.level).toBe(0);
+  it('never steps on the slow run where one frame in thirty is shown on time, however many are late', () => {
+    expect(new Set(rulesIn(SUSTAINED_SAMPLES - 1, SUSTAINED_SAMPLES, ON_TIME))).toEqual(
+      new Set(['late-share']),
+    );
   });
 
   it('starts its count again at one frame shown on time', () => {
@@ -696,7 +713,7 @@ describe('the realistic world is a ladder above the stylised one — ADR 0026 D-
   it('samples its photographs one mip coarser on its floor rung only, and no stylised rung is biased — #619', () => {
     // Lever 2: a hot tablet sheds texture bandwidth before it sheds the world —
     // on the floor since #3282, its second rung before.
-    expect(REALISTIC_LADDER.map((rung) => rung.textureLodBias)).toEqual([0, 0, 0, 0, 1]);
+    expect(REALISTIC_LADDER.map((rung) => rung.textureLodBias)).toEqual([0, 0, 0, 0, 0, 1]);
     // No stylised rung carries a bias, so none can move a stylised pixel
     // through it — the browser gate also renders one with the bias forced on.
     for (const rung of [...QUALITY_LADDER, RIDER_SHADOW_MAP_RUNG]) {
@@ -704,17 +721,16 @@ describe('the realistic world is a ladder above the stylised one — ADR 0026 D-
     }
   });
 
-  it('carries fewer structures than the stylised rungs it copies, on both rungs — #506', () => {
+  it('carries fewer structures than the stylised rungs it copies, on every rung — #506', () => {
     // Since #500 a realistic building costs up to 640 triangles, and the
     // stylised top's 240 of them put the worst realistic frame about half as
     // heavy again as `REALISTIC_FRAME_TRIANGLES` allows —
     // `realistic-budget.test.ts` §"structures included" is the sum.
-    REALISTIC_LADDER.forEach((rung, level) => {
+    const fewest = Math.min(...QUALITY_LADDER.map((rung) => rung.structureItems));
+    for (const rung of REALISTIC_LADDER) {
       expect(rung.structureItems, rung.label).toBe(REALISTIC_STRUCTURE_ITEMS);
-      expect(rung.structureItems, rung.label).toBeLessThan(
-        QUALITY_LADDER[level]?.structureItems ?? 0,
-      );
-    });
+      expect(rung.structureItems, rung.label).toBeLessThan(fewest);
+    }
   });
 
   it('reduces within itself before the world is given up, and never lowers the frame cap', () => {
@@ -746,10 +762,12 @@ describe('the realistic world is a ladder above the stylised one — ADR 0026 D-
     expect(worldRung(cooled)).toBe(QUALITY_LADDER[0]);
   });
 
-  it('climbs back within the realistic ladder when a device cools, as the stylised one does', () => {
-    const floor = sustainWorld(INITIAL_REALISTIC_QUALITY, HOT, SUSTAINED_SAMPLES);
-    const cooled = sustainWorld(floor, COOL, SUSTAINED_SAMPLES);
-    expect(cooled).toEqual(INITIAL_REALISTIC_QUALITY);
+  it('climbs back within the realistic ladder once it has been smooth for a minute, and not in half a second as the stylised one does — #4933', () => {
+    const reduced = sustainWorld(INITIAL_REALISTIC_QUALITY, HOT, SUSTAINED_SAMPLES);
+    expect(sustainWorld(reduced, COOL, SUSTAINED_SAMPLES).quality.level).toBe(1);
+    expect(sustainWorld(reduced, COOL, FIRST_CLIMB_WAIT_MS / COOL.frameMs).quality.level).toBe(1);
+    const cooled = sustainWorld(reduced, COOL, CLIMBS_A_RUNG);
+    expect(cooled).toMatchObject({ realistic: true, quality: INITIAL_QUALITY });
   });
 
   it('moves on the stylised ladder exactly as `nextQuality` does once realism is left', () => {
@@ -794,8 +812,14 @@ describe('a Delivery round holds the realistic world — #2513', () => {
   });
 
   it('climbs back from the floor when the frames are comfortable again', () => {
-    const held = sustainHeld(INITIAL_REALISTIC_QUALITY, HOT, SUSTAINED_SAMPLES * 4, true);
-    const cooled = sustainHeld(held, COOL, SUSTAINED_SAMPLES * 4, true);
+    const held = sustainHeld(
+      INITIAL_REALISTIC_QUALITY,
+      HOT,
+      SUSTAINED_SAMPLES * LAST_REALISTIC,
+      true,
+    );
+    expect(worldRung(held)).toBe(REALISTIC_FLOOR);
+    const cooled = sustainHeld(held, COOL, CLIMBS_A_RUNG * LAST_REALISTIC, true);
     expect(cooled).toMatchObject({ realistic: true, quality: { level: 0 } });
   });
 
@@ -955,10 +979,11 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
     }
   });
 
-  it('works the shade out on the device on the realistic top rung alone — #4682', () => {
-    // The first thing the ladder gives up: no rung below the top bakes it, on
-    // either ladder, so a stylised ride never does (ADR 0117 D-5.5).
+  it('works the shade out on the device on the realistic top rung and the one that only softens — #4682, #4933', () => {
+    // Given up with the first of the world: no rung below those two bakes it,
+    // on either ladder, so a stylised ride never does (ADR 0117 D-5.5).
     expect(REALISTIC_LADDER.map((rung) => rung.deviceShade)).toEqual([
+      true,
       true,
       false,
       false,
@@ -974,7 +999,7 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
     // #3282: the top and the floor are the stylised rungs 0 and 1 with the
     // world swapped. The structures apart — #506 — the texture bias — #619 —
     // the people — #1541 — the shade worked out on the device — #4682 — and
-    // what rungs 1 to 3 shed — #3282 — each asserted on its own
+    // what the rungs between shed — #3282, #4933 — each asserted on its own
     // (`quality-rungs.test.ts`).
     const asStylised = (rung: QualitySettings): QualitySettings => ({
       ...rung,
@@ -1015,6 +1040,7 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
       if (rung !== walk[walk.length - 1]) walk.push(rung);
     }
     expect(walk.map((rung) => `${rung.world}:${String(rung.frameCap)}`)).toEqual([
+      'realistic:Infinity',
       'realistic:Infinity',
       'realistic:Infinity',
       'realistic:Infinity',
@@ -1115,10 +1141,11 @@ describe('the extra display-rate step — the owner’s ruling, #482', () => {
     expect(QUALITY_LADDER.slice(firstWithout).every((rung) => !rung.presence)).toBe(true);
     expect(QUALITY_LADDER[0]?.presence).toBe(true);
     expect(RIDER_SHADOW_MAP_RUNG.presence).toBe(true);
-    // The realistic ladder withdraws it on its first step down, with the first
-    // belt it sheds (#3282), and never gives it back inside realism.
+    // The realistic ladder withdraws it on its first step down, with the
+    // sharpness (#4933), and never gives it back inside realism.
     expect(REALISTIC_LADDER.map((rung) => rung.presence)).toStrictEqual([
       true,
+      false,
       false,
       false,
       false,

@@ -5597,7 +5597,7 @@ describe('the route’s winter, staged by a view on the loaded world — #1623',
 });
 
 describe('the shade worked out on the device, baked by a view from the frames it draws — #4682', () => {
-  it('bakes a window a piece a frame, hands the ground its textures, gives it up on the first rung down and its code up with the surface detail', async () => {
+  it('bakes a window a piece a frame, hands the ground its textures, gives it up on the second rung down and its code up with the surface detail', async () => {
     // `ThreeGameView.render` itself, on the loaded world, as §"#1623" above
     // has it: nothing here calls `ShadeWindow.step` or `apply`. The world is
     // the one that case loaded (`loadedForAView`), so this pays for a view
@@ -5718,12 +5718,24 @@ describe('the shade worked out on the device, baked by a view from the frames it
       expect(keys()).toHaveLength(2);
       for (const key of keys()) expect(key).toContain('|oyl-shade');
 
-      // The FIRST rung down gives the shade up, before any of the world it
+      // The first rung down softens the picture and takes no light (#4933):
+      // the window shown stays shown, and nothing is baked again for it.
+      const softer = REALISTIC_LADDER[1];
+      const second = REALISTIC_LADDER[2];
+      if (softer === undefined || second === undefined) throw new Error('too few realistic rungs');
+      expect(softer.renderScale).toBeLessThan(top.renderScale);
+      const shown = shade.schedule.shown;
+      expect(shown).toBeDefined();
+      realistic.setQuality(softer);
+      realistic.render(framed());
+      expect(shade.on).toBe(true);
+      expect(shade.schedule.shown).toBe(shown);
+      expect(shade.pieces).toBe(2 * SHADE_PIECES.length);
+
+      // The NEXT gives the shade up, before any of the world it
       // shades (`QualitySettings.deviceShade`), and builds nothing to do it:
       // no target and no bake, and the ground's own material still, the
       // shade's code in it reading one texel that says "no shade".
-      const second = REALISTIC_LADDER[1];
-      if (second === undefined) throw new Error('no second realistic rung');
       // Non-vacuity: the rung the shade goes on is not the one the detail goes on.
       expect(top.deviceShade).toBe(true);
       expect(second.deviceShade).toBe(false);
@@ -6592,7 +6604,7 @@ describe('the roadside models, loaded by the product’s own loader — #1274', 
         .flatMap((street) => street.furniture)
         .find((item) => item.look === 'street-seat');
       if (seated === undefined) throw new Error('the fixture seats no street seat');
-      const [top, noLitter] = REALISTIC_LADDER;
+      const [top, , noLitter] = REALISTIC_LADDER;
       if (top === undefined || noLitter === undefined) throw new Error('no realistic rungs');
       expect([top.scenery.litter, noLitter.scenery.litter]).toEqual([true, false]);
       drawing.setRung(top);
@@ -7135,7 +7147,7 @@ describe('the traffic lights, drawn by a view on the loaded world — #4365', ()
         worldCorridor,
       });
     const top = REALISTIC_LADDER[0];
-    const shed = REALISTIC_LADDER[2];
+    const shed = REALISTIC_LADDER[3];
     if (top === undefined || shed === undefined) throw new Error('no realistic rung');
     expect(top.scenery.signalPosts).toBe(true);
     expect(shed.scenery.signalPosts).toBe(false);
@@ -7187,7 +7199,7 @@ describe('the traffic lights, drawn by a view on the loaded world — #4365', ()
         state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
       });
     const top = REALISTIC_LADDER[0];
-    const shed = REALISTIC_LADDER[2];
+    const shed = REALISTIC_LADDER[3];
     if (top === undefined || shed === undefined) throw new Error('no realistic rung');
     expect(top.scenery.decorations).toBe(true);
     expect(shed.scenery.decorations).toBe(false);
@@ -7230,7 +7242,7 @@ describe('a belt’s first piece builds no program in its frame, on a view prepa
     // first piece, its program was built inside that frame of the ride.
     const renderer = await loadedForAView();
     const top = REALISTIC_LADDER[0];
-    const shed = REALISTIC_LADDER[2];
+    const shed = REALISTIC_LADDER[3];
     if (top === undefined || shed === undefined) throw new Error('no realistic rung');
     expect(top.scenery).toMatchObject({ parkDressing: true, parkedCars: true, signalPosts: true });
     expect(shed.scenery).toMatchObject({

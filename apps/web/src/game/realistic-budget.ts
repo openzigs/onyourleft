@@ -1049,7 +1049,7 @@ export const HARD_SWAP_TREE_LEVELS: TreeLevels = {
 
 /**
  * How many structures a realistic frame may carry: **36** — on every
- * `quality.ts` §`REALISTIC_LADDER` rung (five since #3282), where the
+ * `quality.ts` §`REALISTIC_LADDER` rung (six since #4933), where the
  * stylised rungs its top and floor are copied from carry 240 and 120. #506, option 2 of the three it names.
  *
  * ## Where 36 comes from
@@ -1742,7 +1742,7 @@ export const REALISTIC_GROUND_COVER_TRIANGLES = 920;
 /**
  * The draw calls the ground cover adds to a frame that carries any — #4642:
  * **1**, every card an instance of one quad in one program
- * (`three-renderer.ts` §`GroundCoverBelt`), on the top rung only
+ * (`three-renderer.ts` §`GroundCoverBelt`), on the top two rungs only
  * (`quality.ts` §`SCENERY_STOPS_AT`).
  *
  * ⚠️ **It IS one more call on the wooded frame**, which goes from 32 to 33 of
@@ -1846,7 +1846,7 @@ export const REALISTIC_ROAD_SIGN_TRIANGLES = 576;
  * {@link REALISTIC_FRAME_TRIANGLES} is unchanged, and
  * `realistic-budget.test.ts` adds this term to the fullest frame the caps
  * allow, every other term with it. An optional belt (`quality.ts`
- * §`SCENERY_STOPS_AT`): rung 2 sheds it with the parked cars.
+ * §`SCENERY_STOPS_AT`): rung 3 sheds it with the parked cars.
  *
  * @test-facing held by `realistic-budget.test.ts`, which prices the belt's
  * room at the geometry the renderer builds; the product builds the belt and

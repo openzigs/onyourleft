@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The realistic ladder steps down when a ride stutters, and comes back when it
+ * can — #4933.
+ *
+ * Every series here is made up: a few numbers with the shape of a stretch that
+ * was measured, never a recording. `late-frames.ts` has what the recordings
+ * themselves did, played back through the same function. The series go through
+ * `quality.ts` §`nextWorldQuality`, the one a ride's loop calls, from the state
+ * a ride starts in.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  FIRST_CLIMB_WAIT_MS,
+  LATE_BLOCKS_IN_WINDOW,
+  LATE_BLOCK_FRAMES,
+  LATE_FRAMES_IN_WINDOW,
+  LATE_FRAMES_WHEN_SMOOTH,
+  LATE_WINDOW_FRAMES,
+  LONGEST_CLIMB_WAIT_MS,
+  MEAN_MS_WHEN_SMOOTH,
+} from './late-frames';
+import {
+  ARRIVING_REALISTIC_QUALITY,
+  FRAME_MS_REDUCE_ABOVE,
+  INITIAL_QUALITY,
+  QUALITY_LADDER,
+  REALISTIC_FLOOR,
+  REALISTIC_LADDER,
+  SUSTAINED_SAMPLES,
+  nextQuality,
+  nextWorldQuality,
+  realisticWorldArrived,
+  worldRung,
+  type QualityState,
+  type StepRule,
+  type WorldQualityState,
+} from './quality';
+
+const VSYNC = 1000 / 60;
+
+/** `seconds` of frames, each asked for by its place in the series. */
+function seconds(length: number, frameAt: (at: number) => number): number[] {
+  const out: number[] = [];
+  for (let ms = 0, at = 0; ms < length * 1000; at += 1) {
+    const frame = frameAt(at);
+    out.push(frame);
+    ms += frame;
+  }
+  return out;
+}
+
+/** The heavy stretch's shape: 36 to 38 a second, one frame in ten late, some for six refreshes. */
+const heavy = (at: number): number => {
+  const place = at % 30;
+  if (place === 7) return 6 * VSYNC;
+  if (place === 16 || place === 25) return 3 * VSYNC;
+  return place % 3 === 0 ? 2 * VSYNC : VSYNC;
+};
+/** The dense town's: 52 to 55 a second, a frame in ten at 30, one in 160 late. */
+const town = (at: number): number => {
+  if (at % 160 === 80) return 3 * VSYNC;
+  return at % 10 === 0 ? 2 * VSYNC : VSYNC;
+};
+const smooth = (): number => VSYNC;
+
+interface Move {
+  readonly at: number;
+  readonly from: number;
+  readonly to: number;
+  readonly rule: StepRule | undefined;
+}
+
+/** Rides a series from a ride's own start, and says every move the ladder made. */
+function ride(
+  frames: Iterable<number>,
+  from: WorldQualityState = realisticWorldArrived(ARRIVING_REALISTIC_QUALITY),
+): { readonly moves: readonly Move[]; readonly state: WorldQualityState } {
+  let state = from;
+  let ms = 0;
+  const moves: Move[] = [];
+  for (const frameMs of frames) {
+    ms += frameMs;
+    const next = nextWorldQuality(state, { frameMs });
+    if (next.quality.level !== state.quality.level || next.realistic !== state.realistic) {
+      moves.push({
+        at: ms / 1000,
+        from: state.quality.level,
+        to: next.quality.level,
+        rule: next.steppedBy,
+      });
+    }
+    state = next;
+  }
+  return { moves, state };
+}
+
+/** The moves of a ride on a device that draws `top` on the top rung and `below` on every rung under it. */
+function rideDevice(
+  length: number,
+  top: (at: number, second: number) => number,
+  below: (at: number, second: number) => number,
+): readonly Move[] {
+  let state = realisticWorldArrived(ARRIVING_REALISTIC_QUALITY);
+  let ms = 0;
+  const moves: Move[] = [];
+  for (let at = 0; ms < length * 1000; at += 1) {
+    const frameMs = (state.quality.level === 0 ? top : below)(at, ms / 1000);
+    ms += frameMs;
+    const next = nextWorldQuality(state, { frameMs });
+    const [from, to] = [state.quality.level, next.quality.level];
+    if (from !== to) moves.push({ at: ms / 1000, from, to, rule: next.steppedBy });
+    state = next;
+  }
+  return moves;
+}
+
+describe('a ride that stutters steps down — #4933', () => {
+  it('has series with the shapes that were measured', () => {
+    const share = (frames: readonly number[]): number =>
+      frames.filter((ms) => ms > FRAME_MS_REDUCE_ABOVE).length / frames.length;
+    const mean = (frames: readonly number[]): number =>
+      frames.reduce((sum, ms) => sum + ms, 0) / frames.length;
+    const stretch = seconds(60, heavy);
+    expect(share(stretch)).toBeCloseTo(0.1, 2);
+    expect(mean(stretch)).toBeLessThan(FRAME_MS_REDUCE_ABOVE);
+    expect(1000 / mean(stretch)).toBeGreaterThan(35);
+    expect(1000 / mean(stretch)).toBeLessThan(41);
+    expect(share(seconds(60, town))).toBeCloseTo(1 / 160, 3);
+  });
+
+  it('softens the picture within a few seconds of riding into the heavy stretch, and one rung only', () => {
+    const before = seconds(100, town);
+    const { moves } = ride([...before, ...seconds(8, heavy)]);
+    const entered = before.reduce((sum, ms) => sum + ms, 0) / 1000;
+    expect(moves).toHaveLength(1);
+    expect(moves[0]).toMatchObject({ from: 0, to: 1, rule: 'late-share' });
+    expect((moves[0]?.at ?? Infinity) - entered).toBeLessThan(6);
+  });
+
+  it('never would on the slow run alone: the same minutes leave the stylised ladder, which has only that, where it was', () => {
+    let state: QualityState = INITIAL_QUALITY;
+    for (const frameMs of seconds(120, heavy)) state = nextQuality(state, { frameMs });
+    expect(state.level).toBe(0);
+    const stylised = ride(seconds(120, heavy), { realistic: false, quality: INITIAL_QUALITY });
+    expect(stylised.moves).toEqual([]);
+    expect(worldRung(stylised.state)).toBe(QUALITY_LADDER[0]);
+  });
+
+  it('gives up no tree, building or light at that step: the same rung drawn softer, and the camera’s work', () => {
+    const { state } = ride(seconds(12, heavy));
+    const top = REALISTIC_LADDER[0];
+    const drawn = worldRung(state);
+    expect(state.quality.level).toBe(1);
+    expect(drawn.renderScale).toBeLessThan(top?.renderScale ?? 0);
+    expect({
+      ...drawn,
+      renderScale: top?.renderScale,
+      capture: true,
+      presence: true,
+      label: top?.label,
+    }).toEqual(top);
+  });
+
+  it('goes on down one rung at a time while the frames stay late, a whole window apart, and holds the last realistic one', () => {
+    const { moves, state } = ride(seconds(180, heavy));
+    expect(moves.map(({ from, to, rule }) => [from, to, rule])).toEqual(
+      REALISTIC_LADDER.slice(1).map((_, at) => [at, at + 1, 'late-share']),
+    );
+    const window = seconds(60, heavy)
+      .slice(0, LATE_WINDOW_FRAMES)
+      .reduce((sum, ms) => sum + ms, 0);
+    moves.slice(1).forEach((move, at) => {
+      expect(move.at - (moves[at]?.at ?? 0)).toBeGreaterThan((window / 1000) * 0.95);
+    });
+    // The rider chose this world, and a stutter does not take them out of it.
+    expect(state.realistic).toBe(true);
+    expect(worldRung(state)).toBe(REALISTIC_FLOOR);
+  });
+
+  it('steps on the slow run as it did, thirty frames, and leaves the realistic world on that alone', () => {
+    const start = realisticWorldArrived(ARRIVING_REALISTIC_QUALITY);
+    const slow = (count: number): number[] => Array.from({ length: count }, () => 60);
+    const once = ride(slow(SUSTAINED_SAMPLES * 2), start);
+    expect(once.moves.map(({ to, rule }) => [to, rule])).toEqual([[1, 'slow-run']]);
+    const left = ride(slow(SUSTAINED_SAMPLES * (REALISTIC_LADDER.length + 1)), start);
+    expect(left.state).toEqual({ realistic: false, quality: INITIAL_QUALITY });
+  });
+
+  it('counts exactly its limit: one late frame fewer, or one block fewer, and it does not step', () => {
+    /** One window, `late` late frames dealt over `blocks` of its blocks. */
+    const window = (late: number, blocks: number): number[] => {
+      const frames = Array.from({ length: LATE_WINDOW_FRAMES }, () => VSYNC);
+      for (let at = 0; at < late; at += 1) {
+        frames[(at % blocks) * LATE_BLOCK_FRAMES + 2 * Math.floor(at / blocks)] = 50;
+      }
+      return frames;
+    };
+    const fed = (late: number, blocks: number): number =>
+      ride(window(late, blocks), { realistic: true, quality: INITIAL_QUALITY }).moves.length;
+    expect(fed(LATE_FRAMES_IN_WINDOW, LATE_BLOCKS_IN_WINDOW)).toBe(1);
+    expect(fed(LATE_FRAMES_IN_WINDOW - 1, LATE_BLOCKS_IN_WINDOW)).toBe(0);
+    expect(fed(LATE_FRAMES_IN_WINDOW, LATE_BLOCKS_IN_WINDOW - 1)).toBe(0);
+  });
+});
+
+describe('what does not step it down — #4933', () => {
+  it('not the dense town, for twenty minutes', () => {
+    const { moves } = ride(seconds(1200, town));
+    expect(moves).toEqual([]);
+  });
+
+  it('not one long frame alone, however long', () => {
+    for (const long of [120, 400, 990]) {
+      const { moves } = ride([...seconds(30, smooth), long, ...seconds(30, smooth)]);
+      expect(moves, String(long)).toEqual([]);
+    }
+  });
+
+  it('not a loading hitch: a second and a half of late frames together, in a ride that is otherwise the town', () => {
+    const hitch = Array.from({ length: SUSTAINED_SAMPLES - 1 }, () => 50);
+    // Non-vacuity: enough late frames for the share, were they spread out.
+    expect(hitch.length).toBeGreaterThan(LATE_FRAMES_IN_WINDOW);
+    const { moves } = ride([...seconds(30, town), ...hitch, ...seconds(30, town)]);
+    expect(moves).toEqual([]);
+  });
+
+  it('not the first seconds of a ride, half their frames late', () => {
+    const start = seconds(3, (at) => (at % 2 === 0 ? 3 * VSYNC : VSYNC));
+    expect(start.filter((ms) => ms > FRAME_MS_REDUCE_ABOVE).length).toBeGreaterThan(
+      LATE_FRAMES_IN_WINDOW,
+    );
+    const { moves } = ride([...start, ...seconds(60, town)]);
+    expect(moves).toEqual([]);
+  });
+
+  it('not a return from the background, nor the late frames either side of it added together', () => {
+    // Four blocks of stutter, the app put away for a while, and four more.
+    const some = Array.from({ length: LATE_BLOCK_FRAMES * 4 }, (_, at) => heavy(at));
+    const { moves } = ride([
+      ...seconds(30, smooth),
+      ...some,
+      95_000,
+      ...some,
+      ...seconds(60, smooth),
+    ]);
+    expect(moves).toEqual([]);
+    // The control: the same frames without the gap are a stutter.
+    const together = ride([...seconds(30, smooth), ...some, ...some, ...seconds(8, smooth)]);
+    expect(together.moves).toHaveLength(1);
+  });
+});
+
+describe('a ride gets its quality back, and does not swing — #4933', () => {
+  it('climbs after the heavy stretch, a rung at a time and a minute or more apart, to the top', () => {
+    const { moves, state } = ride([
+      ...seconds(30, town),
+      ...seconds(20, heavy),
+      ...seconds(300, town),
+    ]);
+    const downs = moves.filter((move) => move.to > move.from);
+    const ups = moves.filter((move) => move.to < move.from);
+    expect(downs.length).toBeGreaterThan(0);
+    expect(ups).toHaveLength(downs.length);
+    expect(ups.every((move) => move.from - move.to === 1 && move.rule === undefined)).toBe(true);
+    expect(state.quality.level).toBe(0);
+    ups.forEach((move) => {
+      const before = moves[moves.indexOf(move) - 1];
+      expect(move.at - (before?.at ?? 0)).toBeGreaterThan(FIRST_CLIMB_WAIT_MS / 1000);
+    });
+  });
+
+  it('asks for room: frames that are never late but miss every other refresh are no reason to climb', () => {
+    const down = ride(seconds(12, heavy)).state;
+    expect(down.quality.level).toBe(1);
+    // 25 ms a frame, a little under the heavy stretch's mean, and none late.
+    const held = ride(
+      seconds(300, (at) => (at % 2 === 0 ? VSYNC : 2 * VSYNC)),
+      down,
+    );
+    expect(held.moves).toEqual([]);
+    // And a 50 Hz display, whose every frame is 20 ms, does climb.
+    expect(MEAN_MS_WHEN_SMOOTH).toBeGreaterThan(20);
+    expect(
+      ride(
+        seconds(70, () => 20),
+        down,
+      ).moves.map(({ to }) => to),
+    ).toEqual([0]);
+  });
+
+  it('asks for a whole smooth minute: a burst inside it starts the minute again', () => {
+    const down = ride(seconds(12, heavy)).state;
+    const burst = Array.from({ length: LATE_FRAMES_WHEN_SMOOTH + 1 }, () => 50);
+    const { moves } = ride([...seconds(50, smooth), ...burst, ...seconds(50, smooth)], down);
+    expect(moves).toEqual([]);
+    // The control: the same length without the burst climbs.
+    expect(ride(seconds(100, smooth), down).moves).toHaveLength(1);
+  });
+
+  it('starts the minute again after a return from the background, whose length is no part of it', () => {
+    const down = ride(seconds(12, heavy)).state;
+    const { moves } = ride([...seconds(50, smooth), 90_000, ...seconds(50, smooth)], down);
+    expect(moves).toEqual([]);
+  });
+
+  it('steps down and up less and less often on a ride whose top rung never holds, and never twice in a minute', () => {
+    const moves = rideDevice(3600, heavy, smooth);
+    const ups = moves.filter((move) => move.to < move.from).map((move) => move.at);
+    // An hour: 1, 2, 4 and then 8 minutes apart, so a handful and not sixty.
+    expect(ups.length).toBeGreaterThan(5);
+    expect(ups.length).toBeLessThan(12);
+    const gaps = ups.slice(1).map((at, index) => at - (ups[index] ?? 0));
+    for (const gap of gaps) expect(gap).toBeGreaterThan(FIRST_CLIMB_WAIT_MS / 1000);
+    expect(gaps[0]).toBeGreaterThan((2 * FIRST_CLIMB_WAIT_MS) / 1000);
+    expect(Math.max(...gaps)).toBeGreaterThan(LONGEST_CLIMB_WAIT_MS / 1000);
+    expect(Math.max(...gaps)).toBeLessThan((LONGEST_CLIMB_WAIT_MS / 1000) * 1.1);
+    // It never went further than the rung that was smooth.
+    expect(Math.max(...moves.map((move) => move.to))).toBe(1);
+  });
+
+  it('waits a minute again once a climb has held: an early heavy stretch does not cost a later one its quality', () => {
+    // Heavy for the first five minutes and for ten seconds at the half hour.
+    const heavyThen = (at: number, second: number): number =>
+      second < 300 || (second > 1800 && second < 1810) ? heavy(at) : smooth();
+    const moves = rideDevice(2100, heavyThen, smooth);
+    const late = moves.filter((move) => move.at > 1800);
+    expect(late.map(({ to }) => to)).toEqual([1, 0]);
+    expect((late[1]?.at ?? 0) - (late[0]?.at ?? 0)).toBeLessThan(75);
+  });
+});

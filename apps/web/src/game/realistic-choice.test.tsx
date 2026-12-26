@@ -33,6 +33,7 @@ import {
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
 import { GameView, STANDING_NOTICE_SECONDS, type GamePort, type RidableRoute } from './GameView';
+import { LATE_WINDOW_FRAMES } from './late-frames';
 import type { GameRenderer, SceneFrame } from './port';
 import {
   FRAME_MS_REDUCE_ABOVE,
@@ -631,6 +632,31 @@ describe('which world a ride draws — #475', () => {
       worstMs: hot,
     });
     expect(left?.rideSeconds).toBeGreaterThan(0);
+  });
+
+  it('softens a ride that stutters at a fair average, keeps every tree and light, and records which rule did it — #4933', async () => {
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
+    await ride();
+    await settleLoad({ loaded: true });
+    await started();
+    await frames(1000 / 60, REALISTIC_SETTLING_SAMPLES);
+    told = [];
+    // One frame in ten held for three refreshes: 50 a second, and never two late together.
+    for (let block = 0; block < LATE_WINDOW_FRAMES / 10; block += 1) {
+      await frames(50, 1);
+      await frames(1000 / 60, 9);
+    }
+    const softer = REALISTIC_LADDER[1] as QualitySettings;
+    expect(told).toEqual([softer]);
+    const top = REALISTIC_LADDER[0] as QualitySettings;
+    expect({ ...softer, renderScale: 1, capture: true, presence: true, label: top.label }).toEqual(
+      top,
+    );
+    expect(mounted?.container.textContent).not.toContain(REALISTIC_WORLD_LEFT_NOTICE);
+    // Read back off the device, where Settings reads it.
+    expect(readRealisticReport(localStorage)?.steps).toMatchObject([
+      { rung: 0, rule: 'late-share', left: false, frames: LATE_WINDOW_FRAMES, overFrameMs: 30 },
+    ]);
   });
 
   it('builds nothing for a ride whose screen was left before the world arrived — #4362', async () => {

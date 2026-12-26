@@ -14,7 +14,7 @@
  * | parameter | what | values |
  * |---|---|---|
  * | `world` | which world the ride starts in | `realistic` (default), `stylised` |
- * | `rung` | which rung of that world's ladder it starts on — since #3282 any of the realistic ladder's five, and the stylised ladder's five | `0` (default), `1`, `2`, `3`, `4` |
+ * | `rung` | which rung of that world's ladder it starts on — any of the realistic ladder's six (#4933), and the stylised ladder's five; `5` is REFUSED with `world=stylised` | `0` (default), `1`, `2`, `3`, `4`, `5` |
  * | `ladder` | whether the ladder may move the rung | `1` (default), `0` to hold it |
  * | `seconds` | how long a measurement window is | default 30 |
  * | `soak` | minutes to keep riding, one sample a minute | default 0 |
@@ -35,7 +35,7 @@
  * | `look` | #3281: an ordinary ride's light and weather on every frame (`port.ts` §`SceneFrame.weather`, `ride-sky.ts` §`rideWeatherOf`), the rider's choice before the ride, for the owner's photographs of each look and the frame check in rain at dusk: drawn as a re-lighting, no call and no triangle, but for rain's falling streaks, one call (PR #3409). A frame carrying a round (`delivery`) draws the round's weather instead, as the product does | `overcast`, `rain`, `dusk`, `rain-dusk`; default none, clear daylight |
  * | `cityfar` | #1638: a CANDIDATE for a city centre's far-level cap (`realistic-budget.ts` §`MAPPED_BUILDING_MAX_CITY_FAR`, off in the product): a refill draws up to this many mapped buildings, every one past `MAPPED_BUILDING_MAX`'s 36 a `city-centre` building at its far level, for validation 0002 AE5's third row. A candidate to measure, never the cap: the cap is the number the tablet's rows support, which the owner rules on #1638. REFUSED unless `town=city`, the one town with a city-centre run | a whole number from 37 to 144 (`CITY_FAR_MOST`); default none, the product's cap |
  * | `smooth` | #4638: the frame's edge smoothing, in place of the rung's own (`quality.ts` §`QualitySettings.edgeSmoothing`, `none` on every rung of the ladder: the Android app's starting `fxaa` at 0.83 is `smooth=fxaa&scale=0.83` here, §`smoothedRung`), for the tablet's cost rows and the by-eye pictures: `fxaa`, one pass over the finished frame; `msaa`, two samples a pixel (`three-renderer.ts` §`EdgeSmoother`). One draw call and two triangles more than the world, either way | `none`, `fxaa`, `msaa`; default the rung's own |
- * | `scale` | #4638: a ceiling on the render scale of whichever rung is drawn (`quality.ts` §`capRenderScale`, the product's own #3358 ceiling), for the third candidate, drawing slightly below full resolution: `0.83` draws 69 % of the pixels. A ceiling and never a floor: a rung already at or under it is drawn as the ladder says. REFUSED outside (0, 1] | a number above 0 and at most 1; default none |
+ * | `scale` | #4638: a ceiling on the render scale of whichever rung is drawn (`quality.ts` §`capRenderScale`, the product's own #3358 ceiling), for the third candidate, drawing slightly below full resolution: `0.83` draws 69 % of the pixels. A ceiling and never a floor: a rung already at or under it is drawn as the ladder says. ⚠️ So the Android app's realistic rungs 1 to 4, which give up a share of what the ride started at (`quality.ts` §`deviceRung`), are `smooth=fxaa&scale=0.689` here. REFUSED outside (0, 1] | a number above 0 and at most 1; default none |
  *
  * ⚠️ **Unknown parameters and values are REFUSED**, as #457's page refused
  * them: a typo in a soak URL would otherwise measure the default under another
@@ -99,8 +99,8 @@ export type Layer = (typeof LAYERS)[number];
  * - `texture-bias` — lever 2: the realistic floor's one-mip-coarser
  *   photographs (`quality.ts` §`QualitySettings.textureLodBias`). Off samples
  *   them at the top rung's detail. It changes nothing on any rung above the
- *   floor, which carry no bias: pair it with `rung=4&ladder=0` — `rung=1`
- *   until #3282 gave the realistic ladder five rungs.
+ *   floor, which carry no bias: pair it with `rung=5&ladder=0` — `rung=4`
+ *   until #4933 gave the realistic ladder six rungs.
  * - `air` — #622: the fog leaning towards the sky in the direction looked, and
  *   the valley haze. Off flattens the direction table to its mean and turns the
  *   haze off, which is the picture before #622 — for the owner's BY-EYE
@@ -162,7 +162,7 @@ export type Layer = (typeof LAYERS)[number];
  *   its parked cars are its own obstacles.
  * - `ground-cover` — #4642: the grass, wild flowers, fallen leaves and
  *   small stones beside the road (`ground-cover.ts`), in ONE draw call of
- *   their own (`three-renderer.ts` §`GroundCoverBelt`), on the top rung only
+ *   their own (`three-renderer.ts` §`GroundCoverBelt`), on the top two rungs only
  *   (`quality.ts` §`SCENERY_STOPS_AT`). Off plans none, which is the ground
  *   before #4642 to the pixel: the owner's BY-EYE before and the COST pair.
  * - `field-life` — #3286: the cows and sheep grazing on the mapped meadows
@@ -713,7 +713,7 @@ export type Lever = (typeof LEVERS)[number];
 /** One configuration of the page. */
 export interface RealisticPageConfig {
   readonly world: 'realistic' | 'stylised';
-  readonly rung: 0 | 1 | 2 | 3 | 4;
+  readonly rung: 0 | 1 | 2 | 3 | 4 | 5;
   readonly ladder: boolean;
   readonly seconds: number;
   readonly soakMinutes: number;
@@ -1376,7 +1376,10 @@ export function parseConfig(search: string): RealisticPageConfig {
   };
   return {
     world: oneOf('world', ['realistic', 'stylised'] as const, DEFAULT_CONFIG.world),
-    rung: oneOf('rung', [0, 1, 2, 3, 4] as const, DEFAULT_CONFIG.rung),
+    rung:
+      params.get('world') === 'stylised'
+        ? oneOf('rung', [0, 1, 2, 3, 4] as const, DEFAULT_CONFIG.rung)
+        : oneOf('rung', [0, 1, 2, 3, 4, 5] as const, DEFAULT_CONFIG.rung),
     ladder: oneOf('ladder', ['1', '0'] as const, '1') === '1',
     seconds: atLeast('seconds', DEFAULT_CONFIG.seconds, 1),
     soakMinutes: atLeast('soak', 0, 0),

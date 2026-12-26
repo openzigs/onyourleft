@@ -4879,6 +4879,26 @@ rung in turn and the rider moving (no `&at=`).
 tablet is a rung a slow device spends thirty frames on for nothing: say which, and the proposal for
 the owner is to fold its belts into the next. Post the table on #3282.
 
+### #4933's rows: six rungs since 2026-12-26, and a step down for stutter
+
+⚠️ **The rung numbers above are the ones of 2026-11-27.** Since
+[#4933](https://github.com/openzigs/onyourleft/issues/4933) rung **1** gives up sharpness alone, and
+rungs 1 to 4 above are rungs 2 to 5: run AL2 to AL4 for N from 0 to 5. The realistic ladder also
+steps down when too many frames in a window are late (`apps/web/src/game/late-frames.ts`), which
+was chosen from recorded runs played back. A recording does not get cheaper when the ladder steps
+down, so how many rungs a real ride gives up, and what each buys, is this table's to say.
+
+| Step | What to do |
+|---|---|
+| AL5 | The Central Park loop in the app, trees in leaf, from 3,400 m, with the ladder free, two minutes |
+| AL6 | From the same ride's record (Settings › Game world, and `rule` in `oyl.game.realisticReport.v1`): each step, when it came, and which rule made it. Late frames over 33.4 ms in the 10 s before each step and the 10 s after it |
+| AL7 | Ride on past the stretch: when each rung comes back, and whether a rider sees the change |
+
+| Step down | After, s | Rule | Rung drawn | Late before / after, % | Seen by the rider? |
+|---|---|---|---|---|---|
+| 1 | | | | | |
+| 2 | | | | | |
+
 ## Part AM — the composed Central Park loop, on the owner's tablet ([#4645](https://github.com/openzigs/onyourleft/issues/4645))
 
 **Added 2026-12-24** by #4645. Checked with `grep '^## Part'` for a duplicate letter first: AL was the

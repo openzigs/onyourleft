@@ -44,15 +44,24 @@ export interface RealisticSettlingReading {
   readonly worstMs: number;
 }
 
+/** `slow-run`: late frames outnumbered the rest. `late-share`: too many in the window, a stutter. */
+export type StepRuleReading = 'slow-run' | 'late-share';
+
 /** One step down the realistic ladder, and the samples that decided it. */
 export interface RealisticStepReading {
-  /** The realistic rung it stepped from: 0 is the top, 4 the floor since #3282 (1 before it). */
+  /** The realistic rung it stepped from: 0 is the top, 5 the floor since #4933 (4 since #3282, 1 before it). */
   readonly rung: number;
+  /**
+   * Which of the ladder's two rules stepped it — `quality.ts` §`StepRule`,
+   * restated for this file's reason above. Absent from a record made before
+   * #4933, when there was one. The sentences do not say it.
+   */
+  readonly rule?: StepRuleReading;
   /** Whether this step left the realistic world for the rest of the ride. */
   readonly left: boolean;
   /** How far into the ride it came, in seconds of the ride's clock. */
   readonly rideSeconds: number;
-  /** The samples read — the ladder's last decision window, or fewer. */
+  /** The samples read — the last window of the rule that stepped it, or fewer. */
   readonly frames: number;
   /** Of them, how many were over the frame-time limit. */
   readonly overFrameMs: number;
@@ -186,9 +195,10 @@ function settlingOf(value: unknown): RealisticSettlingReading | undefined {
 
 function stepOf(value: unknown): RealisticStepReading | undefined {
   if (!isRecord(value)) return undefined;
-  const { rung, left, rideSeconds, frames, overFrameMs, medianMs, worstMs } = value;
+  const { rung, rule, left, rideSeconds, frames, overFrameMs, medianMs, worstMs } = value;
   if (
     !isNumber(rung) ||
+    !(rule === undefined || rule === 'slow-run' || rule === 'late-share') ||
     typeof left !== 'boolean' ||
     !isNumber(rideSeconds) ||
     !isNumber(frames) ||
@@ -200,6 +210,7 @@ function stepOf(value: unknown): RealisticStepReading | undefined {
   }
   return {
     rung,
+    ...(rule === undefined ? {} : { rule }),
     left,
     rideSeconds,
     frames,

@@ -6285,9 +6285,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     harnessRun,
   }) => {
     const measured = await realistic(harnessRun);
-    // The realistic floor carries the bias (rung 4 since #3282, the second rung
-    // before), and the shaders read it:
-    // taking it away changes the picture.
+    // The realistic floor carries the bias, and the shaders read it: taking it away changes the picture.
     expect(measured.textureBiasReducedShare).toBeGreaterThan(0.01);
     // THE CONTROL: the top rung carries none, so taking it away changes nothing.
     expect(measured.textureBiasTopShare).toBe(0);

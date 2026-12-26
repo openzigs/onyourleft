@@ -9,14 +9,18 @@
  * It is handed each sample the ride feeds the ladder with the state either
  * side of it, and decides nothing. Since the owner's 2026-11-06 ruling on
  * #2289 the ladder decides on frame time alone, so the only reason a record can
- * give is frame time, counted with `quality.ts`' own {@link frameTimeHot}.
+ * give is frame time, counted with `quality.ts`' own {@link frameTimeHot}. Since
+ * #4933 that is two rules, and each step says which, with the window that rule
+ * read.
  */
 
+import { LATE_WINDOW_FRAMES } from './late-frames';
 import {
   FRAME_MS_REDUCE_ABOVE,
   SUSTAINED_SAMPLES,
   frameTimeHot,
   type QualitySample,
+  type StepRule,
   type WorldQualityState,
 } from './quality';
 import type {
@@ -27,7 +31,7 @@ import type {
 
 /** One ride's watch. A new ride takes a new one. */
 export class RealisticWatch {
-  /** The last samples fed, at most one decision window of them. */
+  /** The last samples fed, at most the longer rule's window of them. */
   #recent: QualitySample[] = [];
   #settling: RealisticSettlingReading | undefined;
   #steps: RealisticStepReading[] = [];
@@ -59,13 +63,16 @@ export class RealisticWatch {
       return (next.settling ?? 0) === 0 ? this.#report() : undefined;
     }
     this.#recent.push(sample);
-    if (this.#recent.length > SUSTAINED_SAMPLES) this.#recent.shift();
+    if (this.#recent.length > LATE_WINDOW_FRAMES) this.#recent.shift();
     const left = !next.realistic;
     // A climb back up is not a step down; nor is staying. The window needs no
     // clearing on a change: the ladder's pressure starts again then, so the
     // next step comes a whole window of samples later.
     if (!left && next.quality.level <= previous.quality.level) return undefined;
-    this.#steps.push(stepOf(this.#recent, previous.quality.level, left, rideSeconds));
+    // Only the slow run leaves realism, and that state carries no rule.
+    const rule = next.steppedBy ?? 'slow-run';
+    const window = rule === 'slow-run' ? this.#recent.slice(-SUSTAINED_SAMPLES) : this.#recent;
+    this.#steps.push(stepOf(window, rule, previous.quality.level, left, rideSeconds));
     return this.#report();
   }
 
@@ -80,6 +87,7 @@ export class RealisticWatch {
 
 function stepOf(
   window: readonly QualitySample[],
+  rule: StepRule,
   rung: number,
   left: boolean,
   rideSeconds: number,
@@ -87,6 +95,7 @@ function stepOf(
   const times = window.map((sample) => sample.frameMs).sort((a, b) => a - b);
   return {
     rung,
+    rule,
     left,
     rideSeconds,
     frames: window.length,

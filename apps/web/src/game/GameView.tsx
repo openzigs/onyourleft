@@ -85,7 +85,7 @@ import type { PacerDoing } from './pacer-doing';
 import { DEFAULT_WIND_FROM_BEARING, windChoice } from './wind-choice';
 import {
   ARRIVING_REALISTIC_QUALITY,
-  capRenderScale,
+  deviceRung,
   INITIAL_QUALITY,
   keepsShadowMap,
   nextWorldQuality,
@@ -93,7 +93,6 @@ import {
   realisticWorldArrived,
   readShadowMapChoice,
   rungFor,
-  smoothedRung,
   startingEdgeSmoothing,
   startingRenderScaleCap,
   worldRung,
@@ -1625,7 +1624,7 @@ function drawsMovingCars(rung: QualitySettings): boolean {
  * `quality.ts` §`RENDER_SCALE_STORAGE_KEY`.
  *
  * #4638: and with the device's starting edge smoothing, under that ceiling.
- * `quality.ts` §`smoothedRung`.
+ * `quality.ts` §`deviceRung`.
  */
 function rungOf(
   world: WorldQualityState,
@@ -1633,11 +1632,9 @@ function rungOf(
   renderScaleCap: number | undefined,
   edgeSmoothing: EdgeSmoothing,
 ): QualitySettings {
-  return capRenderScale(
-    smoothedRung(
-      world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap),
-      edgeSmoothing,
-    ),
+  return deviceRung(
+    world.realistic ? worldRung(world) : rungFor(world.quality.level, shadowMap),
+    edgeSmoothing,
     renderScaleCap,
   );
 }

@@ -304,10 +304,10 @@ test.describe('the realistic page’s village frame, frozen — #1689', { tag: N
     // §`REALISTIC_GROUND_COVER_DRAW_CALLS`).
     expect(village.page.groundCover).toEqual({ pieces: 0, triangles: 0 });
     // #3282, on the same load: the decorated hold at every realistic rung,
-    // each shedding triangles the one above draws — the litter (1), the
-    // decorations and the far people (2), the trees (3) and the scenery
-    // budget (4). @see realistic-rungs.ts
-    await holdsEveryRung(page, `village at=${String(VILLAGE_HOLD_METRES)}`, [1, 2, 3, 4]);
+    // each shedding triangles the one above draws — the litter (2), the
+    // decorations and the far people (3), the trees (4) and the scenery
+    // budget (5); rung 1 gives up sharpness and none of them (#4933). @see realistic-rungs.ts
+    await holdsEveryRung(page, `village at=${String(VILLAGE_HOLD_METRES)}`, [2, 3, 4, 5]);
   });
 });
 

@@ -221,24 +221,25 @@ test.describe('the realistic page’s instruments — #616', { tag: NIGHTLY }, (
     // And read back off the canvas, which is where a rider sees it: the same
     // frame drawn without the cover, with it and without it again. The cover
     // IS pixels of the picture; and taken off, the frame is the one before
-    // it to the pixel — the control, and what the ladder's rung 1 leaves.
+    // it to the pixel — the control, and what the ladder's rung 2 leaves.
     const coverSeen = await page.evaluate(() => window.__oylRealisticCoverSeen?.());
     console.log(`#4642 wooded at=2550, the cover on the canvas: ${JSON.stringify(coverSeen)}`);
     expect(coverSeen?.seen.changed ?? 0).toBeGreaterThan(COVER_PIXELS_AT_LEAST);
     expect(coverSeen?.left.changed).toBe(0);
 
     // #3282, on the same load: the held frame at every realistic rung. A wood
-    // has no village, so of what rungs 1 and 2 shed — litter, park dressing,
+    // has no village, so of what rungs 2 and 3 shed — litter, park dressing,
     // decorations, people, parked cars — nothing stands in it but, since
-    // #4642, the ground cover, which rung 1 sheds; rung 2 draws what rung 1
-    // does; the trees (rung 3) and the scenery budget (rung 4) fall.
+    // #4642, the ground cover, which rung 2 sheds; rung 3 draws what rung 2
+    // does; the trees (rung 4) and the scenery budget (rung 5) fall. Rung 1
+    // gives up sharpness and no scenery (#4933).
     // @see realistic-rungs.ts
-    const rungs = await holdsEveryRung(page, 'wooded at=2550', [1, 3, 4]);
+    const rungs = await holdsEveryRung(page, 'wooded at=2550', [2, 4, 5]);
     // #4642: the ladder switches the cover off, and with it off the frame is
-    // the one before it, call for call and triangle for triangle: rung 1 is
-    // the top rung less the cover's one call and exactly its triangles.
-    expect((rungs[0]?.calls ?? 0) - (rungs[1]?.calls ?? 0)).toBe(REALISTIC_GROUND_COVER_DRAW_CALLS);
-    expect((rungs[0]?.triangles ?? 0) - (rungs[1]?.triangles ?? 0)).toBe(cover?.triangles);
+    // the one before it, call for call and triangle for triangle: rung 2 is
+    // the rung above it less the cover's one call and exactly its triangles.
+    expect((rungs[1]?.calls ?? 0) - (rungs[2]?.calls ?? 0)).toBe(REALISTIC_GROUND_COVER_DRAW_CALLS);
+    expect((rungs[1]?.triangles ?? 0) - (rungs[2]?.triangles ?? 0)).toBe(cover?.triangles);
 
     // The control.
     const without = await ride(page, `${HELD}&layers=-vegetation`);
