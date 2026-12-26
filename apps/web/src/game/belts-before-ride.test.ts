@@ -77,7 +77,7 @@ import { NO_SEASON, seasonOn, type Season } from './season';
 import { groundColourIn, groundNowIn, grassInSeason } from './world';
 
 /** How many crowns were put in order, and the most of them between two places the load may be put down. */
-const crowns = vi.hoisted(() => ({ ordered: 0, inAStep: 0, mostInAStep: 0 }));
+const crowns = vi.hoisted(() => ({ ordered: 0, inAStep: 0, mostInAStep: 0, fromSides: 0 }));
 
 vi.mock('./bare-trees', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./bare-trees')>();
@@ -88,6 +88,10 @@ vi.mock('./bare-trees', async (importOriginal) => {
       crowns.inAStep += 1;
       crowns.mostInAStep = Math.max(crowns.mostInAStep, crowns.inAStep);
       return actual.cardsLast(...asked);
+    },
+    crownFromSides: (...asked: Parameters<typeof actual.crownFromSides>) => {
+      crowns.fromSides += 1;
+      return actual.crownFromSides(...asked);
     },
   };
 });
@@ -664,7 +668,7 @@ describe('a view casts dusk’s firm shadow at dusk and no other time — #4877'
 
 describe('a broadleaf is ready for winter before the ride — #4886', () => {
   it('has every crown put in order by the load, one a step, and none by the first winter frame', async () => {
-    Object.assign(crowns, { ordered: 0, inAStep: 0, mostInAStep: 0 });
+    Object.assign(crowns, { ordered: 0, inAStep: 0, mostInAStep: 0, fromSides: 0 });
     await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
     const belt = realisticVegetationOfLoadedWorld();
     if (belt === undefined) throw new Error('no world');
@@ -674,6 +678,8 @@ describe('a broadleaf is ready for winter before the ride — #4886', () => {
     // Every one of them, and the thorn.
     const byTheLoad = crowns.ordered;
     expect(byTheLoad).toBeGreaterThan(trees.length);
+    // #4931: and from each of its sides for summer, in the same step.
+    expect(crowns.fromSides).toBe(byTheLoad);
     // Each behind a place of its own where the load may be put down.
     expect(crowns.mostInAStep).toBe(1);
 
@@ -700,9 +706,11 @@ describe('a broadleaf is ready for winter before the ride — #4886', () => {
     const inSummer = drawnInOrder();
     const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
     try {
+      view.render(frame);
       view.setSeason({ holiday: undefined, nature: { autumn: 0, winter: 1 } });
       view.render(frame);
       expect(crowns.ordered).toBe(byTheLoad);
+      expect(crowns.fromSides).toBe(byTheLoad);
       // Not vacuous: that frame thinned the very crowns.
       expect(inFull()).not.toContain(true);
       // And by the load's order, or what it left out was one end of each: the
