@@ -38,7 +38,7 @@ import { PLOT_METRES } from '../settlements';
 import { atStartLine } from '../simulation';
 import { finished } from '../steps';
 import { LIGHT_AGREE_METRES } from '../stored-light';
-import { drawnRoadPosition, ROAD_WIDTH_METRES } from '../terrain';
+import { corridorOrigin, drawnRoadPosition, ROAD_WIDTH_METRES } from '../terrain';
 import { walkedGroundMargin } from '../walked-ground';
 import {
   COMPOSED_BEHIND_METRES,
@@ -649,6 +649,33 @@ describe('a frame of a composed ride — #4645', () => {
     expect(Math.min(...houses.map(({ z }) => z))).toBeGreaterThan(6_000);
   });
 
+  it('makes up no hedge, no fence and no field wall beside a stretch the file covers — #4876', () => {
+    const profile = northRoute(12_000, () => 10);
+    const boundaries = ['hedge', 'fence', 'wall'];
+    const met = (composition?: Composition) =>
+      Array.from({ length: 58 }, (_, at) => at * 200).flatMap((rider) =>
+        roadside(profile, rider, composition).scatter.filter(({ kind }) =>
+          boundaries.includes(kind),
+        ),
+      );
+    const generated = met();
+    // This road's land grows no field wall; the filter names all three.
+    for (const kind of ['hedge', 'fence']) {
+      expect(generated.filter((item) => item.kind === kind).length, kind).toBeGreaterThan(50);
+    }
+    expect(met(covering(profile))).toEqual([]);
+    // Half the road covered: the other half's are where they were, and only those.
+    const half = fixtureComposition({
+      lengthMetres: 12_000,
+      covers: [[0, 6_000]],
+      plants: [],
+      furniture: [],
+    });
+    const left = met(half);
+    expect(left.length).toBeGreaterThan(100);
+    expect(Math.min(...left.map(({ z }) => z))).toBeGreaterThanOrEqual(6_000);
+  });
+
   it('makes up none on the ground a ride planned with the file, where its map ends', () => {
     const profile = northRoute(12_000, () => 10);
     const composition = covering(profile);
@@ -723,6 +750,49 @@ describe('a frame of a composed ride — #4645', () => {
       expect(railed).toBeGreaterThan(20);
       expect(before).toBeGreaterThan(5);
     }
+  });
+
+  it('stands a lamp across the road from a guard rail, and no bench there, whose view would be the rail — #4876', () => {
+    const profile = steepValleyRoute();
+    let lampsAcross = 0;
+    let benchesAcross = 0;
+    let benchesElsewhere = 0;
+    const furniture = (kind: 'lamp-post' | 'bench') =>
+      fixtureComposition({
+        lengthMetres: Math.ceil(profile.totalDistance),
+        covers: [],
+        plants: [],
+        furniture: [
+          {
+            ...fixtureLamps({ to: profile.totalDistance, every: 5, side: 'both', near: 2.2 }),
+            kind,
+          },
+        ],
+      });
+    const compositions = [furniture('lamp-post'), furniture('bench')];
+    for (let rider = 0; rider < profile.totalDistance; rider += 40) {
+      for (const composition of compositions) {
+        const frame = roadside(profile, rider, composition);
+        const origin = corridorOrigin(profile);
+        const rails = (frame.guardRails ?? []).flatMap(({ x, z }) => {
+          const near = nearestOnDrawnRoad(profile, origin, x, z, 20);
+          return near === undefined ? [] : [near];
+        });
+        for (const piece of frame.setOut ?? []) {
+          const here = nearestOnDrawnRoad(profile, origin, piece.x, piece.z, 20);
+          if (here === undefined) throw new Error('a piece off the road');
+          const beside = rails.filter(({ along }) => Math.abs(along - here.along) < 1.5);
+          // Behind a rail, nothing: the case above, in the road's own measure.
+          expect(beside.filter(({ lateral }) => lateral * here.lateral > 0)).toEqual([]);
+          if (piece.kind === 'lamp-post') lampsAcross += beside.length > 0 ? 1 : 0;
+          else if (beside.length > 0) benchesAcross += 1;
+          else benchesElsewhere += 1;
+        }
+      }
+    }
+    expect(lampsAcross).toBeGreaterThan(5);
+    expect(benchesAcross).toBe(0);
+    expect(benchesElsewhere).toBeGreaterThan(20);
   });
 
   it('stands no marker post and lays no village street where a file covers the route', () => {

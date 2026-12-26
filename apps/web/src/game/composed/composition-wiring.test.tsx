@@ -325,6 +325,42 @@ describe('a ride on a composed built-in route — #4645', () => {
     expect(said).toStrictEqual(['began']);
   });
 
+  it('begins no ride where the rider leaves while its file is still loading, with no map — #4876', async () => {
+    writeRealisticWorldChoice(localStorage, true);
+    const said: string[] = [];
+    const trainer: GameTrainerPort = {
+      readTrainer: () => NO_GAME_TRAINER,
+      askForControlOnRide: () => Promise.resolve(),
+      workoutRescue: () => undefined,
+      recordingMayStop: () => false,
+      gameRideBegan: () => {
+        said.push('began');
+      },
+      gameRideEnded: () => {
+        said.push('ended');
+      },
+      rideMovingSeconds: () => undefined,
+      watchRide: () => () => undefined,
+    };
+    let arrive: (read: Composition) => void = () => undefined;
+    const asked = await open(LOOP, () => new Promise((resolve) => (arrive = resolve)), {
+      trainer,
+    });
+    await press(/^Ride /);
+    for (let tries = 0; tries < 20; tries += 1) await settle();
+    // Waiting for the file, and for nothing else: the world's own files are in.
+    expect(asked).toStrictEqual([LOOP.id]);
+    expect(loading()).toBe(true);
+    mounted?.unmount();
+    mounted = undefined;
+    for (let tries = 0; tries < 20; tries += 1) await settle();
+    arrive(COMPOSITION);
+    for (let tries = 0; tries < 20; tries += 1) await settle();
+    expect(said).toStrictEqual([]);
+    expect(stood).toHaveLength(0);
+    expect(inputs).toHaveLength(0);
+  });
+
   describe('where a rider or a world does without it', () => {
     const never = (): Promise<undefined> => new Promise(() => undefined);
     /** The loading screen's offer, caught rather than waited twenty seconds for. */

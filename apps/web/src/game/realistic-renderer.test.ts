@@ -3276,7 +3276,7 @@ describe('the ground blob belt — #620', () => {
     expect(strengths[1]).toBe(0.25);
     // Non-vacuity: the nearest blob, 7 m out with a 3 m crown, reaches the
     // road and IS clipped; the one 30 m out is not.
-    expect(Math.hypot(first[0] as number, first[1] as number)).toBeCloseTo(1, 5);
+    expect(Math.hypot(first[0] as number, first[1] as number)).toBeCloseTo(1 / 0.05, 4);
     expect(Array.from(first.slice(6, 9))).toEqual([0, 0, -1]);
   });
 
@@ -3327,7 +3327,7 @@ describe('the ground blob belt — #620', () => {
     expect(groundUnder(terrain, corridor.centre, middleX, middleZ, { ...foot })).toBe(false);
     // And the road clip is a real one, through the blob.
     const first = belt.mesh.geometry.getAttribute('blobClipFirst').array;
-    expect(Math.hypot(first[0] as number, first[1] as number)).toBeCloseTo(1, 5);
+    expect(Math.hypot(first[0] as number, first[1] as number)).toBeCloseTo(1 / 0.05, 4);
     expect(first[2] as number).toBeGreaterThan(0);
   });
 
@@ -3360,11 +3360,14 @@ describe('the ground blob belt — #620', () => {
     expect(shader.fragmentShader).toContain(`${String(GROUND_BLOB_DARKNESS)} * vBlobStrength *`);
     expect(shader.vertexShader).toContain('vBlobStrength = blobStrength;');
     expect(shader.fragmentShader).toContain(`smoothstep(${String(GROUND_BLOB_CORE)}, 1.0`);
-    expect(shader.fragmentShader).toContain(
-      'dot(vBlobClipFirst.xy, vBlobOffset) < vBlobClipFirst.z',
+    // #4876: how far inside each plane, in fades, and nothing left at either.
+    const inside = shader.vertexShader.replace(/\s+/g, ' ');
+    expect(inside).toContain(
+      'vBlobInside = vec2(dot(blobClipFirst.xy, blobOffset) - blobClipFirst.z, ' +
+        'dot(blobClipSecond.xy, blobOffset) - blobClipSecond.z);',
     );
     expect(shader.fragmentShader).toContain(
-      'dot(vBlobClipSecond.xy, vBlobOffset) < vBlobClipSecond.z',
+      'blobAlpha *= smoothstep(0.0, 1.0, vBlobInside.x) * smoothstep(0.0, 1.0, vBlobInside.y);',
     );
     expect(shader.vertexShader).toContain('attribute vec3 blobClipFirst;');
     for (const [stage, include] of [

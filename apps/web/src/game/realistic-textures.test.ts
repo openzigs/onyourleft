@@ -102,12 +102,13 @@ import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
 import { retainedFrame } from './frame-testing';
 import { declaredTwice } from './glsl-testing';
+import { lampWithTurnedFoot } from './lamp-foot';
 import { scatterSeed } from './scatter';
 import { SHADE_PIECES } from './shade-window';
 import { DUSK_SUN_ELEVATION_DEGREES } from './weather-look';
 import { siteAt, siteSpacing, STRUCTURE_FOOTPRINTS, type Site } from './settlements';
 import { streetsAt } from './streets';
-import { corridorOrigin, drawnRoadFrame } from './terrain';
+import { corridorOrigin, drawnRoadFrame, type CorridorPoint } from './terrain';
 import { sceneFrame } from './scene';
 import { REALISTIC_HORIZON_HAZE_SHARE } from './realistic-light';
 import { seasonOn, type Season } from './season';
@@ -4949,7 +4950,7 @@ describe('the mapped buildings’ blobs, through the drawing a view builds — #
         mappedBuildings: buildings,
         structureItems: REALISTIC_STRUCTURE_ITEMS,
       });
-      const draw = (): { count: number; matrices: number[] } => {
+      const draw = (setOut?: SceneFrame['setOut']): { count: number; matrices: number[] } => {
         drawing.updateMapped(frame.mappedBuildings, frame.scatter, frame.billboards.length);
         drawing.updateScenery(frame.scatter, frame.camera);
         drawing.groundScenery(
@@ -4958,6 +4959,7 @@ describe('the mapped buildings’ blobs, through the drawing a view builds — #
           frame.corridor,
           frame.terrain.mesh,
           OVERHEAD,
+          setOut,
         );
         const mesh = drawing.grounding.mesh;
         return { count: mesh.count, matrices: Array.from(mesh.instanceMatrix.array) };
@@ -4971,6 +4973,14 @@ describe('the mapped buildings’ blobs, through the drawing a view builds — #
       drawing.mappedBlobsShown(false);
       const off = draw();
       expect(off.count).toBeGreaterThan(0);
+      // #4876: a route's own bench beside the rider has one more, after them all.
+      const here = frame.corridor.centre.find(({ along }) => along > 1_305) as CorridorPoint;
+      const bench = { kind: 'bench', x: here.x + 6, y: here.y, z: here.z, rotation: 0 } as const;
+      const seated = draw([bench]);
+      expect(seated.count).toBe(off.count + 1);
+      expect(seated.matrices.slice(0, off.count * 16)).toEqual(
+        off.matrices.slice(0, off.count * 16),
+      );
 
       // One blob a drawn mapped building on the ground the frame built, after
       // the procedural ones. That ground starts at the corridor's first row,
@@ -6577,7 +6587,8 @@ describe('the roadside models, loaded by the product’s own loader — #1274', 
     if (drawing === undefined) throw new Error('no realistic world is loaded');
     try {
       const shipped = fileURLToPath(new URL('../../public/realistic/', import.meta.url));
-      const lamp = roadsideFacts(join(shipped, REALISTIC_ROADSIDE_MODELS.lamp));
+      // #4876: on its turned foot, as the belt draws it.
+      const lamp = lampWithTurnedFoot(roadsideFacts(join(shipped, REALISTIC_ROADSIDE_MODELS.lamp)));
       const barrier = roadsideFacts(join(shipped, REALISTIC_ROADSIDE_MODELS.barrier));
       // The loaded world carries both, so the lights wind the lamp's shaft.
       expect(drawing.lampModelled).toBe(true);

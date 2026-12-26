@@ -374,7 +374,12 @@ import {
 import gameWordmarkPngUrl from '../src/game/brand/game-wordmark.png?url';
 import { FINISH_WORD } from '../src/game/gantry-wording';
 import { PATCH_CELL_METRES, patchInCell, WHEEL_TRACK_OFFSETS_METRES } from '../src/game/road-wear';
-import { groundBlobAlpha, groundUnder } from '../src/game/ground-blob';
+import {
+  GROUND_BLOB_LIFT_METRES,
+  groundBlobAlpha,
+  groundUnder,
+  roadClipFade,
+} from '../src/game/ground-blob';
 import { CROWN_MIDDLE_SHARE, SHADE_PIECES } from '../src/game/shade-window';
 import {
   encodeStoredBlock,
@@ -9773,11 +9778,19 @@ export interface GroundBlobClipPoint {
   /** How far from the middle as a share of the rim, and the blob's alpha there. */
   readonly rim: number;
   readonly expected: number;
+  /** The same with the plane forced, which fades it on the kept side (#4876). */
+  readonly expectedForced: number;
   /** The forced plane, the control's no-op planes, and the blobs hidden. */
   readonly forced: readonly number[];
   readonly control: readonly number[];
   readonly hidden: readonly number[];
 }
+
+/** What `ground-blob.ts` §`roadClip` writes for a plane that clips nothing. */
+const NO_CLIP_PLANE: readonly [number, number, number] = [0, 0, -1];
+
+/** How wide a fade the forced plane has, in metres (#4876): the point read inside it is partly through. */
+const FORCED_CLIP_FADE_METRES = 1.4;
 
 const NO_CLIP_POINT: GroundBlobClipPoint = {
   metres: 0,
@@ -9785,6 +9798,7 @@ const NO_CLIP_POINT: GroundBlobClipPoint = {
   clear: false,
   rim: 0,
   expected: 0,
+  expectedForced: 0,
   forced: [],
   control: [],
   hidden: [],
@@ -15519,11 +15533,17 @@ function groundBlobClip(
     }
     return sum.map((channel) => channel / (width * 3));
   };
+  /** Through the blob's middle, keeping the right. */
+  const forcedPlane = [
+    right.x / FORCED_CLIP_FADE_METRES,
+    right.z / FORCED_CLIP_FADE_METRES,
+    0,
+  ] as const;
   const drawWith = (plane: readonly [number, number, number]): number[][] => {
     const forcedFirst = first.clone();
     const forcedSecond = second.clone();
     forcedFirst.array.set(plane, 0);
-    forcedSecond.array.set([0, 0, -1], 0);
+    forcedSecond.array.set(NO_CLIP_PLANE, 0);
     geometry.setAttribute('blobClipFirst', forcedFirst);
     geometry.setAttribute('blobClipSecond', forcedSecond);
     drawnUnread(view, scene, 3, size);
@@ -15533,8 +15553,8 @@ function groundBlobClip(
     geometry.setAttribute('blobClipSecond', second);
     return read;
   };
-  const [keptForced, clippedForced] = drawWith([right.x, right.z, 0]);
-  const [keptControl, clippedControl] = drawWith([0, 0, -1]);
+  const [keptForced, clippedForced] = drawWith(forcedPlane);
+  const [keptControl, clippedControl] = drawWith(NO_CLIP_PLANE);
   showGroundBlobsOf(view, false);
   drawnUnread(view, scene, 3, size);
   view.render(scene);
@@ -15550,12 +15570,25 @@ function groundBlobClip(
     hidden: number[],
   ): GroundBlobClipPoint => {
     const rim = a.rim(at.x, at.z);
+    // Where the eye sees THROUGH to this ground: the blob lies a hand above it,
+    // which from a low eye is a fifth of a metre nearer, a seventh of the fade.
+    const { eye } = cameraRig(scene.camera);
+    const nearer = GROUND_BLOB_LIFT_METRES / (eye.y - at.y);
+    const seen = { x: at.x + (eye.x - at.x) * nearer, z: at.z + (eye.z - at.z) * nearer };
     return {
       metres: at.metres,
       pixels: at.pixels,
       clear: clearOfTrees(at, HALF),
       rim,
       expected: groundBlobAlpha(rim),
+      expectedForced:
+        groundBlobAlpha(rim) *
+        roadClipFade(
+          Float32Array.of(...forcedPlane, ...NO_CLIP_PLANE),
+          0,
+          seen.x - a.x,
+          seen.z - a.z,
+        ),
       forced: forced ?? [],
       control: control ?? [],
       hidden,

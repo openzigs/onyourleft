@@ -59,6 +59,14 @@
  * a TypeScript twin of the shader's test; the SHIPPED shader's clip is held by
  * `game.browser.spec.ts` §"#620" (`game-harness.ts` §`groundBlobClip`).
  *
+ * **And where a plane falls short of the kerb the blob fades out towards it,
+ * and is not cut there** (#4876, {@link CLIP_FADE_BEND}). A plane is one
+ * straight line for a whole stretch of road, so on the inside of a bend it runs
+ * metres short of the kerb: under a composed route's trees, 1.3 m to 5.3 m. Cut
+ * there at its whole darkness, a big tree's shade ended in a straight line
+ * across the verge. Beside a straight road the plane IS the kerb, and the shade
+ * goes up to it as it did.
+ *
  * ⚠️ **Conservative, stated**: a stretch's plane is the straight line tangent
  * to the furthest-in point of that stretch, so on the OUTSIDE of a bend the
  * blob stops a little short of the curving edge. A third stretch in reach (it
@@ -115,6 +123,19 @@ export const GROUND_BLOB_CAST_SHARE = 0.5;
  * counts the quad `three-renderer.ts` builds against it
  */
 export const GROUND_BLOB_TRIANGLES = 2;
+
+/**
+ * How wide a blob's fade towards a road plane is: **twice** as far as the
+ * stretch of road the plane is for bends across it ({@link stretchLeast}), and
+ * at most **0.7** of the blob's shorter half and **3 m** — #4876. A tree's is
+ * two or three metres inside a bend, and a shrub's a hand's width, so a small
+ * thing near the road keeps its contact. Beside a straight road it is **0.05**,
+ * which is an edge.
+ */
+const CLIP_FADE_BEND = 2;
+const CLIP_FADE_SHARE = 0.7;
+const CLIP_FADE_MOST_METRES = 3;
+const CLIP_FADE_LEAST_METRES = 0.05;
 
 /** Where the carriageway ends, either side of the drawn centreline. */
 export const ROAD_EDGE_METRES = ROAD_WIDTH_METRES / 2;
@@ -295,8 +316,8 @@ export function groundUnder(
 
 /**
  * What the search below is asked, every call: the point `(x, z)` it looks
- * under, the height `y` it seeks there ({@link sheetUnder}), and how far a
- * blob reaches ({@link roadClip}).
+ * under, the height `y` it seeks there ({@link sheetUnder}), how far a
+ * blob reaches and its shorter half ({@link roadClip}).
  *
  * ⚠️ **Written here rather than passed as arguments** (#1674). V8 hands a
  * number to a call it does not inline as a heap object, so every double read
@@ -304,7 +325,7 @@ export function groundUnder(
  * blob, every blob, every frame. A field written in place costs none.
  * `ground-blob-belt.test.ts` holds the belt's frame to that.
  */
-const search = { x: 0, z: 0, y: 0, reach: 0 };
+const search = { x: 0, z: 0, y: 0, reach: 0, half: 0 };
 
 /**
  * How far from the height a sheet is expected at a triangle may be and still
@@ -731,17 +752,21 @@ const MAXIMUM_STRETCHES = 8;
 const stretchNormalX = new Float64Array(MAXIMUM_STRETCHES);
 const stretchNormalZ = new Float64Array(MAXIMUM_STRETCHES);
 const stretchCut = new Float64Array(MAXIMUM_STRETCHES);
+/** The least any road point of a stretch reaches along its normal: the furthest less this is how far the road bends across it. */
+const stretchLeast = new Float64Array(MAXIMUM_STRETCHES);
 const stretchFrom = new Int32Array(MAXIMUM_STRETCHES);
 const stretchTo = new Int32Array(MAXIMUM_STRETCHES);
 
 /**
  * The two half-planes that clip one blob off the carriageway, written into
- * `into` from `offset`: `(nx, nz, c)` twice, in metres from the blob's middle
- * `(x, z)`. A point `(dx, dz)` from the middle is KEPT when
- * `nx·dx + nz·dz ≥ c` for both — {@link keptByRoadClip}. A plane that clips
- * nothing is `(0, 0, −1)`.
+ * `into` from `offset`: `(nx, nz, c)` twice, for a point `(dx, dz)` metres from
+ * the blob's middle `(x, z)`. The point is KEPT when `nx·dx + nz·dz ≥ c` for
+ * both — {@link keptByRoadClip} — and by how much more is how far inside the
+ * plane it is, in that plane's own fades ({@link CLIP_FADE_BEND}, #4876): so a
+ * plane is as long as one over its fade. One that clips nothing is `(0, 0, −1)`,
+ * a whole fade off everywhere.
  *
- * `reach` is how far from its middle the blob reaches. Only the road within
+ * `half` is the blob's shorter half, and `reach` is how far from its middle the blob reaches. Only the road within
  * `reach + ROAD_EDGE_METRES` can touch it, so only the cross-sections whose
  * chords can come that close are read, and each contiguous run of them is one
  * stretch of road.
@@ -762,10 +787,12 @@ export function roadClip(
   reach: number,
   into: Float32Array,
   offset = 0,
+  half = reach,
 ): void {
   search.x = x;
   search.z = z;
   search.reach = reach;
+  search.half = half;
   clipOffRoad(centre, into, offset);
 }
 
@@ -783,6 +810,7 @@ export function blobRoadClip(
   search.x = blob.x;
   search.z = blob.z;
   search.reach = Math.max(blob.halfAlong, blob.halfAcross);
+  search.half = Math.min(blob.halfAlong, blob.halfAcross);
   clipOffRoad(centre, into, 0);
 }
 
@@ -870,6 +898,7 @@ function clipOffRoad(centre: readonly CorridorPoint[], into: Float32Array, offse
     stretchNormalX[stretch] = nx;
     stretchNormalZ[stretch] = nz;
     stretchCut[stretch] = Number.NEGATIVE_INFINITY;
+    stretchLeast[stretch] = Number.POSITIVE_INFINITY;
     raiseCut(centre, first, last, stretch);
   }
 
@@ -903,7 +932,8 @@ function clipOffRoad(centre: readonly CorridorPoint[], into: Float32Array, offse
 
 /**
  * Raises `plane`'s cut to the furthest any road point of cross-sections
- * `[first, last]` reaches along its normal, from {@link search}'s point.
+ * `[first, last]` reaches along its normal, from {@link search}'s point, and
+ * lowers its {@link stretchLeast} to the least.
  * Written into {@link stretchCut} rather than returned, for {@link search}'s
  * reason: a returned double is a new heap number too.
  */
@@ -918,10 +948,14 @@ function raiseCut(
   const x = search.x;
   const z = search.z;
   let furthest = Number.NEGATIVE_INFINITY;
+  let least = stretchLeast[plane] as number;
   for (let index = first; index <= last; index += 1) {
     const point = centre[index] as CorridorPoint;
-    furthest = Math.max(furthest, nx * (point.x - x) + nz * (point.z - z));
+    const along = nx * (point.x - x) + nz * (point.z - z);
+    furthest = Math.max(furthest, along);
+    least = Math.min(least, along);
   }
+  stretchLeast[plane] = least;
   stretchCut[plane] = Math.max(stretchCut[plane] as number, furthest + ROAD_EDGE_METRES);
 }
 
@@ -932,9 +966,14 @@ function writePlane(into: Float32Array, at: number, stretch: number): void {
     into[at + 2] = -1;
     return;
   }
-  into[at] = stretchNormalX[stretch] as number;
-  into[at + 1] = stretchNormalZ[stretch] as number;
-  into[at + 2] = stretchCut[stretch] as number;
+  const cut = stretchCut[stretch] as number;
+  // Worked out here and not by a call it is handed to: @see search.
+  const bend = cut - ROAD_EDGE_METRES - (stretchLeast[stretch] as number);
+  const most = Math.min(CLIP_FADE_MOST_METRES, CLIP_FADE_SHARE * search.half);
+  const fade = Math.max(CLIP_FADE_LEAST_METRES, Math.min(most, CLIP_FADE_BEND * bend));
+  into[at] = (stretchNormalX[stretch] as number) / fade;
+  into[at + 1] = (stretchNormalZ[stretch] as number) / fade;
+  into[at + 2] = cut / fade;
 }
 
 /**
@@ -958,6 +997,24 @@ export function keptByRoadClip(
     if (nx * dx + nz * dz < cut) return false;
   }
   return true;
+}
+
+/**
+ * How much of a blob is drawn `(dx, dz)` metres from its middle, for the two
+ * planes {@link roadClip} wrote at `offset`: nothing past either, and all of
+ * it a whole fade inside both.
+ *
+ * @test-facing the shader's arithmetic written again, so `ground-blob.test.ts` holds what it leaves; the product runs the GLSL
+ */
+export function roadClipFade(planes: Float32Array, offset: number, dx: number, dz: number): number {
+  let left = 1;
+  for (let at = offset; at < offset + 6; at += 3) {
+    const inside =
+      (planes[at] as number) * dx + (planes[at + 1] as number) * dz - (planes[at + 2] as number);
+    const t = Math.min(1, Math.max(0, inside));
+    left *= t * t * (3 - 2 * t);
+  }
+  return left;
 }
 
 /**

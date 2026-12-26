@@ -21,7 +21,9 @@ import {
   COVER_CELL_GLSL,
   COVER_LEAN_GLSL,
   COVER_SCALE_GLSL,
+  COVER_PULL_GLSL,
   COVER_SHADE_GLSL,
+  COVER_WIDE_TILES,
   COVER_TILES,
   COVER_TILE_PIXELS,
   GROUND_COVER_CARD_TRIANGLES,
@@ -555,26 +557,42 @@ describe('the ground cover’s belt — #4642', () => {
       `vec2( mod( oylCell, ${String(COVER_ATLAS_COLUMNS)}.0 ), floor( oylCell / ${String(COVER_ATLAS_COLUMNS)}.0 ) ) ) / vec2( ${String(COVER_ATLAS_COLUMNS)}.0, ${String(COVER_ATLAS_ROWS)}.0 )`,
     );
     // How far up a standing card a fragment is; under nought on a lying one.
-    expect(shader.vertexShader).toContain('vOylCoverUp = oylCoverShape.y > 0.0 ? uv.y : -1.0;');
+    // #4876: and how far across a sward, whose ends thin out; nought on every other tile.
+    expect(shader.vertexShader).toContain(
+      'vOylCoverUp = vec2( oylCoverShape.y > 0.0 ? uv.y : -1.0, oylTile < 3.0 ? 2.0 * position.x : 0.0 );',
+    );
+    expect(COVER_WIDE_TILES).toBe(3);
+    // #4876: and a path's fringe, its width negated, as near the eye as the
+    // path is pulled: after the projection, which writes the depth.
+    expect(shader.vertexShader).toContain(COVER_PULL_GLSL);
+    const pull = shader.vertexShader.indexOf(
+      'gl_Position.z -= abs( projectionMatrix[ 3 ].z ) * oylCoverPull( oylHigh, oylCoverFocal ) * gl_Position.w;',
+    );
+    expect(pull).toBeGreaterThan(shader.vertexShader.indexOf('#include <project_vertex>'));
+    expect(shader.vertexShader.slice(0, pull)).toContain('if ( oylCoverShape.x < 0.0 ) {');
     // The fragment: dark at the foot, the foot thinned by the picture's own
     // light, and the alpha raised by the mip level, all BEFORE the cut-out
     // tests it and after the picture is read.
     expect(shader.fragmentShader).toContain(COVER_SHADE_GLSL);
     const fragment = shader.fragmentShader;
     const read = fragment.indexOf('#include <map_fragment>');
-    const root = fragment.indexOf('diffuseColor.rgb *= oylCoverRootShade( vOylCoverUp );');
+    const root = fragment.indexOf('diffuseColor.rgb *= oylCoverRootShade( vOylCoverUp.x );');
     const thin = fragment.indexOf(
-      'diffuseColor.a *= oylCoverFootAlpha( vOylCoverUp, sampledDiffuseColor.g );',
+      'diffuseColor.a *= oylCoverFootAlpha( vOylCoverUp.x, sampledDiffuseColor.g );',
     );
     const far = fragment.indexOf('diffuseColor.a = oylCoverFarAlpha( diffuseColor.a,');
     const cut = fragment.indexOf('#include <alphatest_fragment>');
     expect(read).toBeGreaterThan(-1);
     expect(root).toBeGreaterThan(read);
     expect(thin).toBeGreaterThan(root);
-    expect(far).toBeGreaterThan(thin);
+    const end = fragment.indexOf(
+      'diffuseColor.a *= oylCoverEndAlpha( vOylCoverUp.x, vOylCoverUp.y, sampledDiffuseColor.g );',
+    );
+    expect(end).toBeGreaterThan(thin);
+    expect(far).toBeGreaterThan(end);
     expect(cut).toBeGreaterThan(far);
     // Only a standing card has a foot.
-    expect(fragment).toContain('if ( vOylCoverUp >= 0.0 ) {');
+    expect(fragment).toContain('if ( vOylCoverUp.x >= 0.0 ) {');
     // Raised by the mean of the two ways across a pixel: by the wider, a card
     // turned from the eye was filled in to a slab with a straight foot.
     expect(fragment).toContain(
@@ -584,6 +602,28 @@ describe('the ground cover’s belt — #4642', () => {
     expect(fragment).toContain(
       `vMapUv * vec2( ${String(COVER_TILE_PIXELS[0] * COVER_ATLAS_COLUMNS)}.0, ${String(COVER_TILE_PIXELS[1] * COVER_ATLAS_ROWS)}.0 )`,
     );
+    belt.dispose();
+  });
+
+  it('is told the focal length of the picture being drawn, the rung’s own size — #4876', () => {
+    const belt = aBelt();
+    const focal = compiled(belt).uniforms['oylCoverFocal'] as { value: number };
+    // A camera 90 degrees tall sees half its picture's height at one metre.
+    const camera = { projectionMatrix: { elements: [0.6, 0, 0, 0, 0, 1] } };
+    for (const rows of [664, 400]) {
+      const renderer = {
+        getCurrentViewport: (into: { set(...to: number[]): void }) => into.set(0, 0, 900, rows),
+      };
+      belt.mesh.onBeforeRender(
+        renderer as never,
+        undefined as never,
+        camera as never,
+        undefined as never,
+        undefined as never,
+        undefined as never,
+      );
+      expect(focal.value).toBeCloseTo(rows / 2, 6);
+    }
     belt.dispose();
   });
 

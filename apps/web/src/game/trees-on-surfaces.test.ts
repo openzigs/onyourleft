@@ -232,7 +232,9 @@ describe('the suburb with sidewalks, with #4631’s rule left off — the contro
     // made again. A count is of the SHAPES — a street's tree and a garden's
     // maple and birch stand on clearer stems than the grown lime and field
     // maple did — and the stylised world's shapes are the ones they were.
-    const counted = { stylised: [26, 18, 2], realistic: [25, 17, 2] } as const;
+    // #4876: the stylised cycleway's were 18 until a path's line ended at the
+    // road's edge: the last tree was over the end of it that no frame drew.
+    const counted = { stylised: [26, 17, 2], realistic: [25, 17, 2] } as const;
     for (const world of ['stylised', 'realistic'] as const) {
       const low = lowBranchesOver(censusFor(SUBURB, true), world);
       expect(low.get('footway')?.trees, world).toBe(counted[world][0]);

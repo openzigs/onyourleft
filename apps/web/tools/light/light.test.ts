@@ -446,9 +446,11 @@ for (const { name, texelMetres } of planes) {
     expect(beside.length).toBeGreaterThan(8);
     expect(beside.filter((item) => !planted.has(at(item)))).toEqual([]);
     expect(scene.crowns.filter((crown) => planted.has(at(crown)))).toEqual([]);
-    // The lamps and the benches it sets out are in neither world's shade.
+    // The lamps and the benches it sets out are in neither world's shade, and since
+    // #4876 the made-up hedges, which are all the boxes the other scene has, are not in this one.
     expect(setOut?.length).toBeGreaterThan(3);
-    expect(composed.boxes).toEqual(scene.boxes);
+    expect(scene.boxes.length).toBeGreaterThan(5);
+    expect(composed.boxes).toEqual([]);
   });
 
   it('finds the shipped compositions without importing one, which the command cannot — #4645', async () => {

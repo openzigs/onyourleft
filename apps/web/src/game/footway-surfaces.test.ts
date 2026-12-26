@@ -20,7 +20,10 @@ import {
   FOOTWAY_LIFT_METRES,
   FOOTWAY_SURFACE_COLOURS,
   FOOTWAY_SURFACE_WIDTHS,
+  FOOTWAY_WEAR_METRES,
+  FOOTWAY_WORN_COLOUR,
   footwaysInView,
+  footwaySurfacesSteps,
   footwayTriangles,
   NO_FOOTWAYS,
   ROAD_HALF_WIDTH_METRES,
@@ -341,6 +344,187 @@ describe('a zebra only where a crossing crosses the road — #2972', () => {
   });
 });
 
+describe('where a ribbon ends — #4876', () => {
+  /** A line across the road's own normal at `at`, from `from` to `to` metres off the centreline, drifting `drift` along. */
+  const across = (at: number, from: number, to: number, drift = 0): Float32Array => {
+    const [a, b] = [cameraAt(at), cameraAt(at + drift)];
+    return Float32Array.from([
+      a.x + a.normalX * from,
+      a.z + a.normalZ * from,
+      b.x + b.normalX * to,
+      b.z + b.normalZ * to,
+    ]);
+  };
+  const path = (kindDetail: string, line: Float32Array): PathFeature => ({
+    kind: 'path',
+    kindDetail,
+    line,
+  });
+  /** Every ribbon vertex a frame at 800 m draws of `paths`, by where it is to the road. */
+  function drawnOf(paths: PathFeature[], streets: WorldCorridor['streets'] = []) {
+    const camera = cameraAt(800);
+    const pieces = footwaysInView(
+      { ...corridorWith(paths), streets },
+      FARMLAND,
+      ORIGIN,
+      SEED,
+      NO_LAND_CLASS,
+      camera.x,
+      camera.z,
+      [],
+      groundAround(800),
+    ).filter(({ kind }) => kind !== 'crossing');
+    const vertices = verticesOf(pieces).map(({ x, z }) => {
+      const near = nearestOnDrawnRoad(FARMLAND, ORIGIN, x, z, 80);
+      if (near === undefined) throw new Error('a vertex off the road');
+      return near;
+    });
+    return { pieces, vertices };
+  }
+  const nearest = (vertices: readonly { readonly distance: number }[]): number =>
+    Math.min(...vertices.map(({ distance }) => distance));
+  /** How wide the ribbon is `out` metres from the road, for one that runs straight out of it. */
+  const widthAt = (vertices: ReturnType<typeof drawnOf>['vertices'], out: number): number => {
+    const row = vertices.filter(({ lateral }) => Math.abs(lateral - out) < 0.02);
+    return Math.max(...row.map(({ along }) => along)) - Math.min(...row.map(({ along }) => along));
+  };
+
+  it('draws a path to the road’s edge along the crossing that carries it over, and no further', () => {
+    // As the map has it: a footway to 6.4 m, and a crossing from there to the other side.
+    const footway = path('footway', across(800, 30, 6.4));
+    const crossing = path('crossing', across(800, 6.4, -5.4));
+    const { pieces, vertices } = drawnOf([footway, crossing]);
+    expect(pieces.length).toBeGreaterThan(1);
+    const right = vertices.filter(({ lateral }) => lateral > 0);
+    const left = vertices.filter(({ lateral }) => lateral < 0);
+    for (const side of [right, left]) {
+      expect(nearest(side)).toBeGreaterThanOrEqual(ROAD_HALF_WIDTH_METRES);
+      expect(nearest(side)).toBeLessThan(ROAD_HALF_WIDTH_METRES + 0.1);
+    }
+    // Both corners are at the edge, a footway's whole width apart.
+    expect(widthAt(right, ROAD_HALF_WIDTH_METRES + 0.02)).toBeCloseTo(
+      FOOTWAY_SURFACE_WIDTHS.footway,
+      1,
+    );
+    // Where what it carries on is a worn path, the crossing is drawn as that path.
+    const worn = drawnOf([path('path', across(800, 30, 6.4)), crossing]);
+    const beyond = worn.vertices.filter(({ lateral }) => lateral > 0);
+    expect(nearest(beyond)).toBeLessThan(ROAD_HALF_WIDTH_METRES + 0.1);
+    expect(widthAt(beyond, ROAD_HALF_WIDTH_METRES + 0.02)).toBeCloseTo(
+      FOOTWAY_SURFACE_WIDTHS['park-path'],
+      1,
+    );
+    // And no part of a crossing of any other street is drawn.
+    const elsewhere = drawnOf([path('crossing', across(800, 40, 48))]);
+    expect(elsewhere.vertices).toEqual([]);
+  });
+
+  it('cuts a path that comes in at a slant along the road’s edge, both its corners on it', () => {
+    // Mapped to the road's middle, as a path that joins it is; 45 degrees to it.
+    const { vertices } = drawnOf([path('footway', across(780, 30, 0, 30))]);
+    const atEdge = vertices.filter(({ distance }) => distance < ROAD_HALF_WIDTH_METRES + 0.1);
+    expect(nearest(vertices)).toBeGreaterThanOrEqual(ROAD_HALF_WIDTH_METRES);
+    const alongs = atEdge.map(({ along }) => along);
+    expect(Math.max(...alongs) - Math.min(...alongs)).toBeCloseTo(
+      FOOTWAY_SURFACE_WIDTHS.footway * Math.SQRT2,
+      0,
+    );
+  });
+
+  it('wears a path away over its last metres where the map holds no more of it', () => {
+    const { pieces, vertices } = drawnOf([path('footway', across(800, 0, 30))]);
+    const full = FOOTWAY_SURFACE_WIDTHS.footway;
+    expect(widthAt(vertices, 30 - FOOTWAY_WEAR_METRES)).toBeGreaterThan(full * 0.85);
+    expect(widthAt(vertices, 30)).toBeLessThan(full * 0.25);
+    expect(widthAt(vertices, 30)).toBeGreaterThan(0);
+    // Trodden grass at its end, its own surface where it is whole.
+    expect(pieces.some((piece) => hasColour(piece, FOOTWAY_WORN_COLOUR))).toBe(true);
+    expect(pieces.some((piece) => hasColour(piece, FOOTWAY_SURFACE_COLOURS.footway))).toBe(true);
+  });
+
+  it('leaves whole an end another path, a street or a crossing goes on from, and every flight of steps', () => {
+    const footway = path('footway', across(800, 8, 30));
+    const street = { kind: 'street', kindDetail: 'residential', line: besideRoad(740, 860, 31) };
+    const wholeAt = (drawn: ReturnType<typeof drawnOf>): void => {
+      expect(widthAt(drawn.vertices, 30)).toBeGreaterThan(FOOTWAY_SURFACE_WIDTHS.footway - 0.05);
+      expect(drawn.pieces.some((piece) => hasColour(piece, FOOTWAY_WORN_COLOUR))).toBe(false);
+    };
+    const inner = path('footway', besideRoad(740, 860, 8));
+    const outer = path('footway', besideRoad(700, 900, 31.5));
+    // The ends of the paths it meets are out of this frame's reach of the check: only colours near 30 m count.
+    const ends = drawnOf([footway, inner, outer]);
+    expect(widthAt(ends.vertices, 30)).toBeGreaterThan(FOOTWAY_SURFACE_WIDTHS.footway - 0.05);
+    wholeAt(drawnOf([path('footway', across(800, 0, 30))], [street as never]));
+    wholeAt(drawnOf([path('footway', across(800, 0, 30)), path('crossing', across(800, 30, 40))]));
+    const steps = drawnOf([path('steps', across(800, 0, 30))]);
+    expect(widthAt(steps.vertices, 30)).toBeCloseTo(FOOTWAY_SURFACE_WIDTHS.steps, 1);
+  });
+
+  it.each([1, -1])(
+    'finds the street each of many ends runs into, over the edge of a cell too, and wears the rest away: side %i',
+    (side) => {
+      // Twenty paths ending 31 m out and a street 33 m out, which are in two cells
+      // of the ends' 16 m; the street is mapped every 2 m, beside the first ten only.
+      const paths = Array.from({ length: 20 }, (_, index) =>
+        path('footway', across(710 + index * 10, 8 * side, 31 * side)),
+      );
+      const line = besideRoad(700, 803, 33 * side);
+      const { vertices } = drawnOf(paths, [
+        { kind: 'street', kindDetail: 'residential', line } as never,
+      ]);
+      const ends = vertices.filter(({ lateral }) => Math.abs(lateral - 31 * side) < 0.02);
+      const width = (index: number): number => {
+        const alongs = ends
+          .map(({ along }) => along - 710 - index * 10)
+          .filter((off) => Math.abs(off) < 3);
+        return Math.max(...alongs) - Math.min(...alongs);
+      };
+      const full = FOOTWAY_SURFACE_WIDTHS.footway;
+      for (let index = 0; index < 10; index += 1) expect(width(index)).toBeGreaterThan(full - 0.05);
+      for (let index = 10; index < 20; index += 1) expect(width(index)).toBeLessThan(full * 0.25);
+    },
+  );
+
+  it('reads each street against the ends near it, and can be put down between lines', () => {
+    /** The steps `count` loose paths and `streets` streets are planned in, and the distances taken. */
+    const planned = (count: number, streets: number): { steps: number; distances: number } => {
+      const corridor = {
+        ...corridorWith(
+          Array.from({ length: count }, (_, index) =>
+            path('footway', across(500 + index * 20, 12, 30)),
+          ),
+        ),
+        // Each 20 m long and 10 m past the paths' ends: near a few, and met by none.
+        streets: Array.from({ length: streets }, (_, index) => ({
+          kind: 'street',
+          kindDetail: 'residential',
+          line: besideRoad(500 + index * 20, 520 + index * 20, 40),
+        })) as never,
+      };
+      const { hypot } = Math;
+      let distances = 0;
+      Math.hypot = (...of) => {
+        distances += 1;
+        return hypot(...of);
+      };
+      try {
+        const steps = [...footwaySurfacesSteps(corridor, FARMLAND, ORIGIN, SEED, NO_LAND_CLASS)];
+        return { steps: steps.length, distances };
+      } finally {
+        Math.hypot = hypot;
+      }
+    };
+    const [paths, streets] = [100, 100];
+    const both = planned(paths, streets);
+    // What the two cost together over what each costs alone: every end asked of
+    // every street's ten segments would be 200,000.
+    const together = both.distances - planned(paths, 0).distances - planned(1, streets).distances;
+    expect(together).toBeLessThan((paths * 2 * streets * 10) / 20);
+    // Between the paths as their lines are read, filed, asked and cut, and between the streets.
+    expect(both.steps).toBeGreaterThanOrEqual(paths * 4 + streets);
+  });
+});
+
 describe('kept off what is already there — #2972', () => {
   it('keeps a ribbon’s edge off the carriageway: a sidewalk mapped too near the road is not drawn', () => {
     // 4 m out: its middle is off the road, but a 2 m ribbon's inner edge would be 0.5 m onto it.
@@ -543,9 +727,10 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
     for (const distance of [BACK - 190, BACK - 100, BACK - 99, BACK - 60, BACK - 20]) {
       const frame = descentFrame(distance);
       const vertices = verticesOf(frame.footways);
-      // Both halves of the path once both its chunks are in reach: 63
-      // segments, four vertices each.
-      expect(vertices.length).toBe(distance < BACK - 100 ? 32 * 4 : 63 * 4);
+      // The first two chunks of the path, and the whole of it once its third
+      // is in reach: 63 segments, the two at either end cut in four where the
+      // path wears away (#4876), four vertices each.
+      expect(vertices.length).toBe(distance < BACK - 100 ? 2 * 32 * 4 : (63 + 4 * 3) * 4);
       const stood = standingOnGround(vertices, frame.terrain.mesh);
       // Every vertex is over the frame's ground mesh …
       expect(stood).toHaveLength(vertices.length);

@@ -232,7 +232,7 @@ function rideOn(riding: Riding, frames = Infinity): void {
         if (clear < 1) census.near.set(surface, (census.near.get(surface) ?? 0) + 1);
         if (clear < 0) census.on.set(surface, (census.on.get(surface) ?? 0) + 1);
       }
-      if (path && nearest < piece.height) census.pathFringes += 1;
+      if (piece.path === true && path && nearest < piece.height) census.pathFringes += 1;
       census.fringeOver = Math.max(census.fringeOver, fringeReach(piece) - nearest);
     }
     if ((distance - from) % STAND_STEP_METRES !== 0) continue;

@@ -575,7 +575,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         lies in the foot's plane rather than being dropped),
                         and clipped at the road's edge by two half-planes, one
                         per stretch of road in reach (`roadClip`; a third
-                        folds into one of them). ⚠️ **What gates the clip is
+                        folds into one of them), fading out TOWARDS a plane as
+                        far as the road bends away from it (`CLIP_FADE_BEND`,
+                        #4876): inside a bend a plane runs metres short of the
+                        kerb, and a blob cut there was a straight line across
+                        the verge. ⚠️ **What gates the clip is
                         two things, and the unit test alone is not one of
                         them**: `ground-blob.test.ts` holds `roadClip`'s
                         planes through `keptByRoadClip`, a TypeScript twin of
@@ -3015,7 +3019,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         blades do and its top tilted back from the eye
                         (`coverTilt`) so it is not seen edge-on from above;
                         its foot is shaded and thinned into the ground
-                        (`coverRootShade`, `coverFootAlpha`). The
+                        (`coverRootShade`, `coverFootAlpha`), and a sward's two
+                        ends thinned and lowered by the picture's own light
+                        (`coverEndAlpha`, #4876), so a patch of tall grass has
+                        no upright edge. ⚠️ A PATH's fringe is drawn as near
+                        the eye in depth as the path's `polygonOffset` pulls
+                        the path (`coverPull`): without it the path was drawn
+                        over the tuft's foot and the tuft stood on it. The
                         season picks the tiles (`coverShown`: flowers until
                         autumn, leaves in it; on snow only what stands
                         through it, narrow bent stalks for 15 % of the grass,
@@ -3738,7 +3748,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`landform.ts` §`groundHeightsUnder`), not beside
                         the nearest stretch of the route, which may be a pass
                         the frame does not draw: a path between two legs rose
-                        100 m into the sky. Chunked, planned the first time a
+                        100 m into the sky. ⚠️ **An end at the road reaches its
+                        edge** (#4876, `toTheRoad`), along the mapped `crossing`
+                        that carries it over (`crossingApproaches`): the map
+                        ends the footway metres back in the grass. An end the
+                        map holds no more of wears away over
+                        `FOOTWAY_WEAR_METRES` (`looseEnds`). Chunked, planned the first time a
                         chunk is in reach, ≤
                         `FOOTWAY_FRAME_TRIANGLES` within `FOOTWAY_DRAW_METRES`
                         of the camera, nearest first; `SceneFrame.footways`,
@@ -4430,9 +4445,10 @@ there is.
 - **Of two pieces of furniture nearer than 2.5 m, the one whose row the file names first stands**, and the
   other is left out. So the lamps are named before the benches.
 - **None stands along a guard rail**, which is placed by rule from the ground (`roadside-safety.ts`), so a
-  row may run on past one.
+  row may run on past one. No bench stands across the road from one either: its view would be the rail.
 - **`covers` takes the made-up village and farmstead out whole** on a ride with no map
-  (`land-class.ts` §`LandClassMask.keptOpen`): houses, shops, church, street and crossroads.
+  (`land-class.ts` §`LandClassMask.keptOpen`): houses, shops, church, street and crossroads. And the
+  made-up hedges, fences and field walls, with a map or without (`scene.ts` §`boundariesUncomposed`).
 - Wide trees (oak, maple) need 5 m or more to a footway; plane and hornbeam fit beside one.
 
 The steps, with what each took for Central Park (9.8 km, 104 rows of plants and 4 of furniture) when an agent did

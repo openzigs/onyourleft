@@ -326,7 +326,7 @@ function standing(
 }
 
 /** `line` resampled every {@link FOOTWAY_STEP_METRES}, its vertices kept. */
-function resampled(line: Float32Array): number[] {
+export function resampled(line: Float32Array): number[] {
   const out: number[] = [];
   for (let at = 0; at + 1 < line.length; at += 2) {
     const ax = line[at] as number;

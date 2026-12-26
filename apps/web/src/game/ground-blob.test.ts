@@ -25,6 +25,7 @@ import {
   placeGroundBlob,
   ROAD_EDGE_METRES,
   roadClip,
+  roadClipFade,
   type BlobCaster,
   type GroundBlob,
   type GroundPoint,
@@ -468,8 +469,8 @@ describe('a ground blob never lies on the carriageway — #620, on the hairpin',
     const midZ = (legA.z + legB.z) / 2;
     roadClip(centre, midX, midZ, 9, planes);
     // Two real planes, neither the one that clips nothing.
-    expect(Math.hypot(planes[0] as number, planes[1] as number)).toBeCloseTo(1, 6);
-    expect(Math.hypot(planes[3] as number, planes[4] as number)).toBeCloseTo(1, 6);
+    expect(Math.hypot(planes[0] as number, planes[1] as number)).toBeGreaterThan(0.3);
+    expect(Math.hypot(planes[3] as number, planes[4] as number)).toBeGreaterThan(0.3);
     // Each leg's own middle is on the far side of one of the two planes.
     expect(keptByRoadClip(planes, 0, legA.x - midX, legA.z - midZ)).toBe(false);
     expect(keptByRoadClip(planes, 0, legB.x - midX, legB.z - midZ)).toBe(false);
@@ -523,6 +524,76 @@ describe('a ground blob never lies on the carriageway — #620, on the hairpin',
     const planes = new Float32Array(6);
     roadClip(corridor.centre, point.x + 60, point.z, 5, planes);
     expect(Array.from(planes)).toEqual([0, 0, -1, 0, 0, -1]);
+    // #4876: and it takes nothing off a blob, at its very rim either.
+    for (const at of [0.2, 5]) expect(roadClipFade(planes, 0, at, -at)).toBe(1);
+  });
+
+  it('fades a blob out towards its road planes, and has none of it left at one — #4876', () => {
+    // One plane across the blob's middle, facing +x, and one that clips nothing.
+    for (const over of [0.2, 1.4, 3]) {
+      const planes = Float32Array.of(1 / over, 0, 0, 0, 0, -1);
+      const drawn = (dx: number): number => roadClipFade(planes, 0, dx, 0.4);
+      expect(drawn(-0.01)).toBe(0);
+      expect(drawn(0)).toBe(0);
+      expect(drawn(over / 2)).toBeCloseTo(0.5, 6);
+      expect(drawn(over * 1.001)).toBe(1);
+      // No step a rider sees as an edge: a tenth of the fade takes a sixth of it at most.
+      for (let at = 0; at < 1; at += 0.1) {
+        expect(drawn((at + 0.1) * over) - drawn(at * over)).toBeLessThan(1 / 6);
+      }
+    }
+    // Both planes count, and the fade is the whole of the clip's own side.
+    const both = Float32Array.of(0.5, 0, 0, 0, 0.5, 0);
+    expect(roadClipFade(both, 0, 1, 1)).toBeCloseTo(0.25, 6);
+    for (const [dx, dz] of [
+      [0.5, -0.1],
+      [-0.1, 0.5],
+      [0.5, 0.5],
+    ] as const) {
+      expect(roadClipFade(both, 0, dx, dz) > 0).toBe(keptByRoadClip(both, 0, dx, dz));
+    }
+  });
+
+  it('is dark up to a straight road’s kerb, and thins out inside a bend, where the plane falls short of it — #4876', () => {
+    /** A road of `radius`, its middle abreast of (0, 0) and passing it 8 m to the right, bending round it. */
+    const bend = (radius: number): CorridorPoint[] =>
+      Array.from({ length: 41 }, (_, at) => {
+        const angle = ((at - 20) * 2) / radius;
+        return {
+          x: 8 - radius + radius * Math.cos(angle),
+          z: radius * Math.sin(angle),
+        } as CorridorPoint;
+      });
+    /** How wide the fade of a blob whose shorter half is `half` is, in metres. */
+    const fadeOf = (centre: readonly CorridorPoint[], half: number): number => {
+      const planes = new Float32Array(6);
+      roadClip(centre, 0, 0, 6, planes, 0, half);
+      return 1 / Math.hypot(planes[0] as number, planes[1] as number);
+    };
+    /** How much of a blob 6 m across is drawn `short` of where its plane is, towards the road. */
+    const drawnShort = (centre: readonly CorridorPoint[], short: number): number => {
+      const planes = new Float32Array(6);
+      roadClip(centre, 0, 0, 6, planes, 0, 6);
+      const [nx, nz, cut] = planes as unknown as [number, number, number];
+      const scale = Math.hypot(nx, nz);
+      expect(nx / scale).toBeCloseTo(-1, 2);
+      return roadClipFade(planes, 0, -(cut / scale + short), 0);
+    };
+    // As good as straight: whole a hand's width from the kerb.
+    expect(drawnShort(bend(1e6), 0.1)).toBe(1);
+    // Round it at 25 m: a tenth is left there, and it is whole 3 m on.
+    expect(drawnShort(bend(25), 0.1)).toBeLessThan(0.1);
+    expect(drawnShort(bend(25), 1.5)).toBeGreaterThan(0.3);
+    expect(drawnShort(bend(25), 1.5)).toBeLessThan(0.7);
+    expect(drawnShort(bend(25), 3.1)).toBe(1);
+    // An edge beside a straight road, never more than its bend asks nor than
+    // three metres, and a small thing keeps its contact.
+    expect(fadeOf(bend(1e6), 6)).toBeCloseTo(0.05, 6);
+    expect(fadeOf(bend(400), 6)).toBeGreaterThan(0.1);
+    expect(fadeOf(bend(400), 6)).toBeLessThan(1);
+    expect(fadeOf(bend(25), 6)).toBeCloseTo(3, 6);
+    expect(fadeOf(bend(25), 2)).toBeCloseTo(1.4, 6);
+    expect(fadeOf(bend(25), 0.3)).toBeCloseTo(0.21, 6);
   });
 });
 

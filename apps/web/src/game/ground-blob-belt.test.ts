@@ -23,13 +23,13 @@ import { describe, expect, it } from 'vitest';
 
 import { metres, type RouteProfile } from '@onyourleft/domain';
 
-import { blobCasters, ROAD_EDGE_METRES, type BlobCasters } from './ground-blob';
+import { blobCasters, ROAD_EDGE_METRES, type BlobCaster, type BlobCasters } from './ground-blob';
 import { REALISTIC_GROUND_BLOBS } from './realistic-budget';
 import { hairpinRoute, hillRoute, sBendRoute } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin, type CorridorPoint } from './terrain';
-import { GroundBlobBelt } from './three-renderer';
+import { GroundBlobBelt, setOutCasters } from './three-renderer';
 import type { SunStyle } from './world';
 
 type Frame = ReturnType<typeof sceneFrame>;
@@ -266,8 +266,59 @@ describe('GroundBlobBelt.update — #1674', () => {
     // now, and 24 more blobs beside it. Each of the other eight frames' own
     // digest was taken on `main` and on the change and is the same.
     // `2622 1d9fb5d1…70c7ac` before it.
+    // Re-taken for #4876, whose planes are each as long as one over their
+    // fade: with every fade put at 1 the digest is the one before it,
+    // `2646 7cf6bd14…d950d4`.
     expect(`${drawn} ${hash.digest('hex')}`).toBe(
-      '2646 7cf6bd147706ba7e6395a071bec3a1de5ee42e5f82cd6bda11555c55dbd950d4',
+      '2646 f771b26f8dd1453876dcb017fab83b390c12322097e29105bfaa96d9136ed4ca',
     );
+  });
+});
+
+describe('a route’s own lamps and benches — #4876', () => {
+  const piece = (kind: 'lamp-post' | 'bench' | 'bin', x: number, z: number, y = 0) => ({
+    kind,
+    x,
+    y,
+    z,
+    rotation: 0.3,
+  });
+  const at = { x: 0, z: 0 } as never;
+
+  it('casts one for each lamp and bench near the rider, where it stands, and none for a bin', () => {
+    const into = blobCasters(12);
+    setOutCasters(
+      [
+        piece('lamp-post', 5, 4, 7),
+        piece('bin', 5, 5),
+        piece('bench', -6, 8),
+        piece('bench', 0, 60),
+      ],
+      at,
+      into,
+    );
+    expect(into.count).toBe(2);
+    const [lamp, bench] = into.casters as [BlobCaster, BlobCaster];
+    expect(lamp).toMatchObject({ x: 5, y: 7, z: 4, round: true, strength: 1 });
+    expect(bench).toMatchObject({ x: -6, z: 8, round: false, yaw: 0.3, strength: 1 });
+    // Along its facing a bench is as deep as it is, and across it as wide.
+    expect(bench.halfAcross).toBeGreaterThan(2 * bench.halfAlong);
+    // The foot of a lamp and not its four metres of post: nothing is thrown over the road.
+    expect(lamp.height).toBeLessThan(0.5);
+  });
+
+  it('comes in over the last of its reach, writes no more than its list holds, and clears it', () => {
+    const into = blobCasters(3);
+    setOutCasters([piece('bench', 0, 44), piece('bench', 0, 31), piece('bench', 0, 10)], at, into);
+    const strengths = into.casters.map(({ strength }) => strength);
+    expect(strengths[0]).toBeLessThan(0.1);
+    expect(strengths[0]).toBeGreaterThan(0);
+    expect(strengths[1]).toBeGreaterThan(0.9);
+    expect(strengths[2]).toBe(1);
+    const many = Array.from({ length: 9 }, (_, index) => piece('bench', 0, index));
+    setOutCasters(many, at, into);
+    expect(into.count).toBe(3);
+    setOutCasters([], at, into);
+    expect(into.count).toBe(0);
   });
 });

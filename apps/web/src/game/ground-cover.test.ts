@@ -42,6 +42,11 @@ import {
   COVER_OUTER_VERGE_METRES,
   COVER_PATH_PULL_METRES,
   COVER_ROOT_SHADE,
+  COVER_END,
+  COVER_PATH_ROWS,
+  COVER_PULL_GLSL,
+  coverEndAlpha,
+  coverPull,
   COVER_SHADE_GLSL,
   COVER_SNOW_BURIES,
   COVER_TILE_MARGIN_PIXELS,
@@ -68,6 +73,7 @@ import {
   COVER_BLOOM_HEIGHT_METRES,
   COVER_MIX,
   COVER_STRAW,
+  COVER_PATCH_THIN,
   COVER_SWARD_BAND_METRES,
   COVER_SWARD_EDGE_METRES,
   COVER_SWARD_REACH_METRES,
@@ -1602,6 +1608,18 @@ describe('a frame’s cards — #4642', () => {
     // The fringe stands: its height, and the lean that puts its tips over the line.
     expect(cards.shape[12 + 1]).toBeCloseTo(0.18, 6);
     expect(coverTileAndLeanOf(cards.shape[12 + 3] as number).lean).toBeCloseTo(0.6, 5);
+    // #4876: a path's fringe is the same card, its width negated; the road's own is not.
+    const path = coverCards();
+    writeCover(
+      list([{ ...(pieces[4] as CoverPiece), path: true }, pieces[4] as CoverPiece], 100),
+      AUTUMN,
+      0,
+      [0.1, 0.2, 0.05],
+      path,
+    );
+    expect(path.shape[0]).toBeCloseTo(-0.9, 6);
+    expect([...path.shape.subarray(1, 4)]).toEqual([...path.shape.subarray(5, 8)]);
+    expect(path.shape[4]).toBeCloseTo(0.9, 6);
     const tint = coverTint('sward-dry', 0.3, [0.1, 0.2, 0.05], dryShare(AUTUMN, 0));
     expect(cards.tint[0]).toBeCloseTo(tint[0], 6);
     expect(cards.tint[1]).toBeCloseTo(tint[1], 6);
@@ -1840,6 +1858,100 @@ describe('a card’s corners — #4642', () => {
     expect(coverFarAlpha(0.2, -3)).toBe(0.2);
     expect(coverFarAlpha(0.2, 2)).toBeCloseTo(0.2 * (1 + 2 * COVER_FAR_ALPHA), 12);
     expect(coverFarAlpha(0.9, 4)).toBe(1);
+  });
+
+  it('stands a patch’s sward lower where the patch is thin, so it comes down before it ends — #4876', () => {
+    const ground = groundOf();
+    const heights = { thin: [] as number[], thick: [] as number[] };
+    // Whole cards, near the road: a narrow one and a far one are shorter for reasons of their own.
+    const whole = swards(candidates(ground, 0, 480)).filter(
+      ({ width, lateral }) =>
+        width >= COVER_TILE_METRES.sward[0] && Math.abs(lateral) < COVER_SWARD_BAND_METRES[1] / 2,
+    );
+    for (const { along, lateral, height } of whole) {
+      const patch = coverPatch(ground.seed, along, lateral);
+      if (patch < COVER_PATCH_THIN[0]) heights.thin.push(height);
+      if (patch > COVER_PATCH_THIN[1]) heights.thick.push(height);
+    }
+    expect(Math.min(heights.thin.length, heights.thick.length)).toBeGreaterThan(10);
+    const mean = (of: readonly number[]): number =>
+      of.reduce((sum, height) => sum + height, 0) / of.length;
+    expect(mean(heights.thin)).toBeLessThan(mean(heights.thick) * 0.58);
+    // Lower, and never gone: it is still grass with height beside mown grass.
+    expect(Math.min(...heights.thin)).toBeGreaterThan(0.12);
+  });
+
+  it('thins a sward out at both its ends and leaves its middle its picture — #4876', () => {
+    const drawn = glslFunction(COVER_SHADE_GLSL, 'oylCoverEndAlpha');
+    for (const up of [0, 0.03, 0.2, 0.5, 0.8, 1]) {
+      for (const across of [-1, -0.9, -0.6, -0.3, 0, 0.2, 0.7, 0.95, 1]) {
+        for (const light of [0, 0.05, 0.2, 0.34, 0.6, 1]) {
+          expect(drawn(up, across, light) as number).toBeCloseTo(
+            coverEndAlpha(up, across, light),
+            10,
+          );
+        }
+      }
+    }
+    // The cut-out's own threshold.
+    const kept = (up: number, across: number, light: number): boolean =>
+      coverEndAlpha(up, across, light) >= 0.25;
+    const lights = Array.from({ length: 21 }, (_, at) => 0.1 + at * 0.025);
+    const ups = Array.from({ length: 21 }, (_, at) => at / 20);
+    /** The share of a texel column's picture left, over the greens a sward is painted in. */
+    const left = (across: number): number =>
+      ups.flatMap((up) => lights.filter((light) => kept(up, across, light))).length /
+      (ups.length * lights.length);
+    // All of it over its middle, none at either end, and less and less between.
+    for (const across of [0, 0.2, -0.29]) expect(left(across), String(across)).toBe(1);
+    expect(left(1)).toBe(0);
+    expect(left(-1)).toBe(0);
+    const falling = [0.45, 0.6, 0.7, 0.8, 0.9].map(left);
+    for (let at = 1; at < falling.length; at += 1) {
+      expect(falling[at] as number).toBeLessThan(falling[at - 1] as number);
+    }
+    // No upright edge: no tenth of the half card loses more than a third of its picture.
+    for (let across = 0; across < 1; across += 0.1) {
+      expect(left(across) - left(across + 0.1)).toBeLessThan(1 / 3);
+    }
+    // And no clean slope: at one place the light blades stand higher than the dark.
+    const top = (across: number, light: number): number =>
+      Math.max(0, ...ups.filter((up) => kept(up, across, light)));
+    expect(top(0.8, 0.6)).toBeGreaterThan(top(0.8, 0.3) + 0.2);
+    expect(COVER_END[1]).toBeLessThan(0.5);
+  });
+
+  it('draws a path’s fringe as near the eye as the path is pulled, so its foot is not under it — #4876', () => {
+    const drawn = glslFunction(COVER_PULL_GLSL, 'oylCoverPull');
+    for (const high of [-1, 0.1, 0.5, 2.3, 9]) {
+      for (const focal of [300, 700, 1_400]) {
+        expect(drawn(high, focal) as number).toBeCloseTo(coverPull(high, focal), 12);
+      }
+    }
+    // The depth buffer as three writes it, on a level path below the eye: a
+    // depth is `far term / distance` nearer, linear down the picture, and
+    // `polygonOffset` takes COVER_PATH_ROWS rows' change off it.
+    const near = 0.1;
+    for (const high of [1.4, 2.3, 4]) {
+      for (const focal of [350, 800]) {
+        for (const edge of [6, 15, 30]) {
+          const depthAt = (away: number): number => 1 - near / away;
+          const rowOf = (away: number): number => (high * focal) / away;
+          const offset = COVER_PATH_ROWS * (near / (high * focal));
+          // Three rows of the path, from its near edge up the picture, and the
+          // tuft in front of each, rooted 5 cm short of the edge.
+          let hidden = 0;
+          for (const row of [0.5, 1.5, 2.5]) {
+            const path = depthAt((high * focal) / (rowOf(edge) - row)) - offset;
+            const tuft = depthAt(edge - 0.05);
+            if (tuft > path) hidden += 1;
+            expect(tuft - near * coverPull(high, focal)).toBeLessThan(path);
+          }
+          // Non-vacuity: as it was drawn, the path hid the tuft's foot.
+          if (edge >= 15) expect(hidden).toBeGreaterThan(0);
+        }
+      }
+    }
   });
 
   it('is nothing at size 0: every corner is the foot, so a faded card covers no pixel', () => {

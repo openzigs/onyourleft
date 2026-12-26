@@ -5375,7 +5375,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       1 - mean(drawn) / mean(hidden);
     const clipFigures = (name: string, at: typeof clip.kept): string =>
       `${name} ${at.metres.toFixed(2)} m (${at.pixels.toFixed(0)} px) from the plane, rim ` +
-      `${at.rim.toFixed(2)}, alpha ${at.expected.toFixed(3)}: forced ` +
+      `${at.rim.toFixed(2)}, alpha ${at.expected.toFixed(3)}, forced ${at.expectedForced.toFixed(3)}: forced ` +
       `${darkened(at.forced, at.hidden).toFixed(3)}, control ${darkened(at.control, at.hidden).toFixed(3)}`;
     console.log(
       `#620 clip: ${clipFigures('kept', clip.kept)}; ${clipFigures('clipped', clip.clipped)}`,
@@ -5393,8 +5393,13 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       expect(Math.abs(darkened(at.control, at.hidden) - at.expected)).toBeLessThan(0.05);
     }
     expect(
-      Math.abs(darkened(clip.kept.forced, clip.kept.hidden) - clip.kept.expected),
+      Math.abs(darkened(clip.kept.forced, clip.kept.hidden) - clip.kept.expectedForced),
     ).toBeLessThan(0.05);
+    // #4876: and the kept point is in the plane's fade, neither whole nor gone,
+    // so what the line above holds is the fade and not a cut.
+    expect(clip.kept.expectedForced).toBeGreaterThan(0.06);
+    expect(clip.kept.expectedForced).toBeLessThan(clip.kept.expected - 0.06);
+    expect(clip.clipped.expectedForced).toBe(0);
     expect(Math.abs(darkened(clip.clipped.forced, clip.clipped.hidden))).toBeLessThan(0.02);
     // The cost: one draw call for every blob, two triangles each.
     expect(grounding.drawCalls - grounding.drawCallsHidden).toBe(1);
