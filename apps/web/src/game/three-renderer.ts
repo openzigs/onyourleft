@@ -30008,7 +30008,10 @@ const MAPPED_ROLE_SHADE: Readonly<Record<FootprintRole, number>> = {
  * Since #1590 none on a shop's front, sign or awning, which it paints too.
  * Since #1589 a porch's roof is the roof's, and the porch the trim's.
  */
-export function mappedRolePaint(plan: FootprintPlan, role: FootprintRole): Rgb {
+export function mappedRolePaint(
+  plan: Pick<FootprintPlan, 'surfaces' | 'cladding' | 'paint'>,
+  role: FootprintRole,
+): Rgb {
   const unpainted: Rgb = [1, 1, 1];
   switch (role) {
     case 'roof':
@@ -34222,6 +34225,7 @@ export class SkylineBelt {
       ['oylSkyWindows', shapes.windows, 3],
       ['oylSkySeed', shapes.seed, 2],
       ['oylSkyPlace', shapes.place, 4],
+      ['oylSkyComing', shapes.coming, 3],
     ] as const) {
       const attribute = new BufferAttribute(array, size);
       attribute.setUsage(DynamicDrawUsage);
@@ -34262,8 +34266,8 @@ export class SkylineBelt {
     const shapes = this.#shapes;
     const { geometry } = this.#mesh;
     // A city's worth of buildings is read over a few frames, and chosen from
-    // after them. A free ride through one plans it again every 150 m, so what
-    // is drawn already stays: as much as there is room for, the nearest of it.
+    // after them. What is drawn already stays meanwhile: as much as there is
+    // room for, the nearest of it.
     const ready = skylineReady(belt.buildings);
     if (!ready) {
       const vertices = Math.min(shapes.vertices, Math.floor(room) * 3);

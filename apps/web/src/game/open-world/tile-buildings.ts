@@ -36,6 +36,10 @@
  * - **With no land class and no urban class**: the scene of an open-world
  *   ride has neither, so a plan's ground is the ground the scene draws.
  *
+ * - **And past that reach**, the walls and roof alone of what stands further
+ *   off, for the skyline: `far-plans.ts` (#4829), which numbers the buildings
+ *   planned here too, so that each is known as the shape it had from afar.
+ *
  * On the page's fallback (`reduced` detail) only the
  * {@link REDUCED_BUILDINGS_MOST} nearest are planned, within the belt's own
  * reach, so a plan on the main thread stays a short task.
@@ -53,6 +57,7 @@ import { StreetLevels } from '../street-levels';
 import type { WorldCorridor } from '../world-data/corridor';
 import { withoutPartOutlines } from '../world-data/part-outlines';
 import { withoutTileCopies } from '../world-data/tile-copies';
+import type { FarPlans } from './far-plans';
 import { openWorldStreetCorridor } from './street-corridor';
 import type { TileBlockFeatures, TilePlanDetail } from './tile-plan';
 
@@ -73,19 +78,6 @@ export const REDUCED_BUILDINGS_MOST = 120;
 /** How far from the rider footprints are planned at `detail`. */
 function buildingsReach(detail: TilePlanDetail): number {
   return detail === 'full' ? OPEN_WORLD_BUILDINGS_REACH_METRES : MAPPED_BUILDING_REACH_METRES;
-}
-
-/**
- * How far round the rider every footprint is planned, however long ago the last
- * plan was made — #4643: the reach, less what is ridden before the next.
- *
- * On the page's fallback, **0**: only the {@link REDUCED_BUILDINGS_MOST}
- * nearest are planned, and how far those go is another distance in every
- * street and with every plan. In a town they can end within what is ridden
- * before the next.
- */
-export function buildingsAlwaysPlanned(detail: TilePlanDetail): number {
-  return detail === 'full' ? buildingsReach(detail) - OPEN_WORLD_BUILDINGS_REPLAN_METRES : 0;
 }
 
 /** What a tile owns, as the worker keeps it once the tile is planned. */
@@ -129,6 +121,8 @@ export function planBuildingsNear(
    * across requests; absent, found from `blocks` for this one.
    */
   levels?: StreetLevels,
+  /** #4829: the ride's distance, which numbers what is planned; absent, nothing is numbered. */
+  far?: FarPlans,
 ): readonly FootprintPlan[] {
   const reach = buildingsReach(detail);
   const near: { readonly building: BuildingFeature; readonly apart: number }[] = [];
@@ -173,29 +167,42 @@ export function planBuildingsNear(
     landUse,
     buildings: once.map((each) => each.building),
   };
-  // #3094: a copy of the view the road keyed is keyed here as the road keyed
-  // it, its ground levelled beside the same held streets, so the plans stand
-  // on the ground the scene draws. The view itself, on the page, is the
-  // road's own and keyed already.
-  const { scenery } = request;
-  if (scenery !== undefined && sceneryAnchor(request.profile) === undefined) {
-    const streets = corridor.streets;
-    anchorScenery(request.profile, {
-      seed: scenery.seed,
-      origin: scenery.origin,
-      levels: levels ?? new StreetLevels(() => streets),
-      frame: corridor.origin,
-    });
-  }
-  return footprintPlans(
+  const { streets } = corridor;
+  keyView(frame, request, levels ?? new StreetLevels(() => streets));
+  const { plans } = footprintPlans(
     corridor,
     NO_LAND_CLASS,
     request.profile,
     corridor.origin,
     FOOTPRINT_MAX_VERTICES,
     undefined,
-    { seed: frameSeed(frame) },
-  ).plans;
+    {
+      seed: frameSeed(frame),
+      placed: far !== undefined,
+      painted: far?.painted(corridor.buildings),
+    },
+  );
+  return far === undefined ? plans : far.numbered(plans, corridor.buildings);
+}
+
+/**
+ * #3094: a copy of the view the road keyed is keyed here as the road keyed it,
+ * its ground levelled beside the same held streets, so the plans stand on the
+ * ground the scene draws. The view itself, on the page, is the road's own and
+ * keyed already.
+ */
+export function keyView(
+  frame: CorridorFrame,
+  { profile, scenery }: BuildingsRequest,
+  levels: StreetLevels,
+): void {
+  if (scenery === undefined || sceneryAnchor(profile) !== undefined) return;
+  anchorScenery(profile, {
+    seed: scenery.seed,
+    origin: scenery.origin,
+    levels,
+    frame: { latitude: frame.latitude, longitude: frame.longitude, elevation: 0 },
+  });
 }
 
 /** How far `building`'s outer ring's vertices' mean stands from the rider. */

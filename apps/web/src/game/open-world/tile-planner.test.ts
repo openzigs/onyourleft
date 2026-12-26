@@ -49,6 +49,16 @@ const BOX = tileBox(FIXTURE_FRAME, TILE);
 const MID_X = (BOX.minX + BOX.maxX) / 2;
 const MID_Z = (BOX.minZ + BOX.maxZ) / 2;
 
+/** A road north from the frame, and its two ends. */
+const roadEnd = (north: number) => ({
+  position: geographicPosition(
+    degreesLatitude(FIXTURE_FRAME.latitude + north),
+    degreesLongitude(FIXTURE_FRAME.longitude),
+  ),
+  elevation: altitudeMetres(0),
+});
+const ROAD = routeProfile([roadEnd(0), roadEnd(0.003)]);
+
 function square(x: number, z: number, half: number): Float32Array {
   return Float32Array.from([
     x - half,
@@ -236,7 +246,7 @@ function recordingWorker(fails?: (message: TilePlanRequest) => 'error' | 'failed
           worker.onerror?.({});
           return;
         }
-        if (failure === 'failed' && (message.kind === 'plan' || message.kind === 'buildings')) {
+        if (failure === 'failed' && 'id' in message) {
           worker.onmessage?.({ data: { kind: 'failed', id: message.id } });
           return;
         }
@@ -358,24 +368,15 @@ describe('the tile planner — #2901', () => {
     planner.hold(blocks());
     planner.want([TILE]);
     await settle();
-    const at = (north: number) => ({
-      position: geographicPosition(
-        degreesLatitude(FIXTURE_FRAME.latitude + north),
-        degreesLongitude(FIXTURE_FRAME.longitude),
-      ),
-      elevation: altitudeMetres(0),
-    });
-    const profile = routeProfile([at(0), at(0.003)]);
     // Asked once: the ask the worker failed is the one planned on here.
-    planner.planBuildings({ profile, x: MID_X, z: MID_Z });
+    planner.planBuildings({ profile: ROAD, x: MID_X, z: MID_Z });
     await settle();
     await settle();
     expect(planner.inWorker).toBe(false);
     expect(planner.buildings).toBeDefined();
-    // #4643: and says how far round the rider none is ever missing, so that the
-    // town in the distance ends there: at reduced detail, which plans only the
-    // nearest 120, no distance at all.
-    expect(planner.buildings?.plannedReach).toBe(0);
+    // #4829: with no town in the distance: this page plans the nearest 120
+    // buildings and no more, and a shape past them would come and go with them.
+    expect(planner.buildings?.far?.count).toBe(0);
     planner.stop();
   });
 
@@ -394,15 +395,7 @@ describe('the tile planner — #2901', () => {
     planner.want([TILE]);
     await settle();
     expect(planner.plan(TILE)).toBeDefined();
-    const at = (north: number) => ({
-      position: geographicPosition(
-        degreesLatitude(FIXTURE_FRAME.latitude + north),
-        degreesLongitude(FIXTURE_FRAME.longitude),
-      ),
-      elevation: altitudeMetres(0),
-    });
-    const profile = routeProfile([at(0), at(0.003)]);
-    planner.planBuildings({ profile, x: MID_X, z: MID_Z });
+    planner.planBuildings({ profile: ROAD, x: MID_X, z: MID_Z });
     await settle();
     await settle();
     expect(terminated()).toBe(false);
@@ -411,6 +404,109 @@ describe('the tile planner — #2901', () => {
     expect(planner.buildings).toBeUndefined();
     // The failed ask is not asked again.
     expect(asked.filter((message) => message.kind === 'buildings')).toHaveLength(1);
+    planner.stop();
+  });
+
+  it('keeps the worker, its tiles and the distance it has when one ask for more fails — #4829', async () => {
+    const { worker, asked, terminated } = recordingWorker((message) =>
+      message.kind === 'far' ? 'failed' : undefined,
+    );
+    const lines: string[] = [];
+    const planner = createTilePlanner({
+      frame: FIXTURE_FRAME,
+      make: () => worker,
+      log: (line) => lines.push(line),
+    });
+    planner.hold(blocks());
+    planner.want([TILE]);
+    await settle();
+    planner.planBuildings({ profile: ROAD, x: MID_X, z: MID_Z });
+    await settle();
+    // What is planned whole round the rider is in the distance already, by the same numbers.
+    const held = planner.buildings?.plans.map(({ place }) => place);
+    expect(held?.length).toBeGreaterThan(0);
+    expect(planner.buildings?.far?.numbers).toEqual(held);
+    // Asked for once, not again and again; and nothing is said or let go for it.
+    expect(asked.filter(({ kind }) => kind === 'far')).toHaveLength(1);
+    expect(planner.inWorker).toBe(true);
+    expect(terminated()).toBe(false);
+    expect(lines).toEqual([]);
+    expect(planner.plan(TILE)).toBeDefined();
+    // And asked for again with the next buildings, and with the next block held.
+    planner.planBuildings({ profile: ROAD, x: MID_X + 150, z: MID_Z });
+    await settle();
+    expect(asked.filter(({ kind }) => kind === 'far')).toHaveLength(2);
+    planner.hold(new Map([...blocks(), ['another', { buildings: [], landUse: [], tiles: [] }]]));
+    await settle();
+    expect(asked.filter(({ kind }) => kind === 'far')).toHaveLength(3);
+    planner.stop();
+  });
+
+  it('keeps in the distance the buildings of a set the next one replaced at once — #4829', () => {
+    const core = tilePlanWorkerCore();
+    const stalled: TilePlanRequest[] = [];
+    const worker: TilePlanWorkerLike = {
+      postMessage: (message) => stalled.push(message),
+      terminate: () => undefined,
+      onmessage: null,
+      onerror: null,
+    };
+    /** Every building the worker says it planned near the rider, a set at a time. */
+    const sets: (number | undefined)[][] = [];
+    /** The worker comes back, and answers all it was asked and is asked meanwhile. */
+    const resume = (): void => {
+      for (let message = stalled.shift(); message !== undefined; message = stalled.shift()) {
+        const reply = core.handle(message)?.reply;
+        if (reply?.kind === 'buildings') sets.push(reply.plans.map(({ place }) => place));
+        if (reply !== undefined) worker.onmessage?.({ data: reply });
+      }
+    };
+    const planner = createTilePlanner({ frame: FIXTURE_FRAME, make: () => worker });
+    planner.hold(blocks());
+    planner.want([TILE]);
+    resume();
+    // The rider goes 150 m on before the first ask is answered, and leaves the
+    // houses 500 m off out of reach of the second.
+    planner.planBuildings({ profile: ROAD, x: MID_X, z: MID_Z - 500 });
+    planner.planBuildings({ profile: ROAD, x: MID_X, z: MID_Z - 650 });
+    resume();
+    expect(sets).toHaveLength(2);
+    const [first = [], second = []] = sets;
+    const left = first.filter((place) => place !== undefined && !second.includes(place));
+    expect(left.length).toBeGreaterThan(0);
+    expect(planner.buildings?.far?.numbers).toEqual(expect.arrayContaining(left));
+    planner.stop();
+  });
+
+  it('lets the distance go with the worker, and plans none on here — #4829', async () => {
+    let fails = false;
+    let tasks = 0;
+    const { worker } = recordingWorker(() => (fails ? 'error' : undefined));
+    const planner = createTilePlanner({
+      frame: FIXTURE_FRAME,
+      make: () => worker,
+      schedule: (run) => {
+        tasks += 1;
+        queueMicrotask(run);
+      },
+    });
+    planner.hold(blocks());
+    planner.want([TILE]);
+    await settle();
+    planner.planBuildings({ profile: ROAD, x: MID_X, z: MID_Z });
+    await settle();
+    expect(planner.buildings?.far?.count).toBeGreaterThan(0);
+    fails = true;
+    planner.planBuildings({ profile: ROAD, x: MID_X, z: MID_Z });
+    await settle();
+    await settle();
+    expect(planner.inWorker).toBe(false);
+    expect(planner.buildings?.plans.length).toBeGreaterThan(0);
+    // A shape of a building planned here, which has no number, would stand in it.
+    expect(planner.buildings?.far?.count).toBe(0);
+    expect(planner.buildings?.plans.some(({ place }) => place !== undefined)).toBe(false);
+    // The one tile and the buildings: no task of this thread asks for a distance.
+    expect(tasks).toBe(2);
     planner.stop();
   });
 

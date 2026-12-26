@@ -3159,12 +3159,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`skylineTallness`); where a city fills the room for
                         triangles that is drawn in, and since #4881 the taller
                         a tower the further off it keeps its place, by the
-                        root of its height. ⚠️ **A free ride has next to
-                        none**: it plans its buildings 450 m ahead
-                        (`MappedBuildings.plannedReach`), so its shapes end at
-                        about 430 m, hardly past the belt's own 400, and on
-                        the page's fallback, which plans the 120 nearest, it
-                        has none. Drawn by
+                        root of its height. **A free ride's is drawn from
+                        `far-town.ts` alone** (#4829, below), to the same
+                        reach: a building planned mid-ride comes out of the
+                        haze over 60 m of road (`skylineArrived`) and only
+                        where there is room, so a town that arrives pushes
+                        nothing out, and one a later view stands on other
+                        ground eases to it (`skylineRise`). Drawn by
                         `three-renderer.ts` §`SkylineBelt` in ONE call of at
                         most 6 000 triangles, and those only out of what the
                         frame's buildings, fences and houses leave of the
@@ -3187,6 +3188,28 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         kilometre off. Since #4861 a building mapped in parts
                         comes and goes as one, at its foot's place and its
                         top's height.
+    src/game/far-town.ts, src/game/open-world/far-plans.ts
+                        a free ride's town past the 600 m its buildings are
+                        planned whole to (#4829). The tile worker plans the
+                        walls, roof and height alone of what stands out to the
+                        skyline's reach, the nearest first, at most 32 a step,
+                        and the page asks for the next step on the last one's
+                        answer (`tile-planner.ts`, `far`), so a tile or the
+                        rider's own street waits for one at the most and the
+                        page only adds a few numbers. ⚠️ **Out of the 3 × 3
+                        blocks already held and nothing else**: it asks for no
+                        map data (`tile-plan-wiring.test.ts` "#4829" holds the
+                        archive's reads to the byte), so the distance ends
+                        where they do, 1 880 m off at 40° of latitude and
+                        1 220 at 60, less what is ridden before the next are
+                        read. Each building has one number for the ride
+                        (`FootprintPlan.place`), by which its shape is found
+                        when the belt draws it whole, and keeps its paint: each
+                        plan of it, near or far, wears the last one's. A city is held to 24 000
+                        triangles and let go past twice that. A new view of
+                        the road moves what is planned to its ground, and
+                        tries again what the last one dropped. None on the
+                        page's fallback.
     src/game/moving-cars.ts
                         the moving cars of an ordinary ride (#3283): SCENERY,
                         never a hazard, no sound and no game event. Oncoming

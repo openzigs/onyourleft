@@ -49,6 +49,7 @@
  * No coordinate is formatted into any string here.
  */
 
+import type { FarTown } from './far-town';
 import type { FootprintPlan, FootprintRole } from './footprint-buildings';
 import type { KitWrap } from './facade-kit';
 import {
@@ -124,12 +125,13 @@ export interface MappedBuildings {
    */
   readonly cityFarMax?: number;
   /**
-   * #4643: on a free ride, which plans its buildings as it goes, how far round
-   * the rider every one is planned until the next plan, in metres
-   * (`open-world/tile-buildings.ts` §`buildingsAlwaysPlanned`). Absent on a
-   * route, whose every building is planned before it is ridden.
+   * #4829: on a free ride, which plans only the buildings round the rider, the
+   * town past them, which its skyline is drawn from in place of {@link plans}:
+   * the ride's own, the same object in every set of its buildings, and empty
+   * on the page's fallback. Absent on a route, whose every building is planned
+   * before it is ridden.
    */
-  readonly plannedReach?: number;
+  readonly far?: FarTown;
 }
 
 /**
