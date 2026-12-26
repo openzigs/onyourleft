@@ -779,6 +779,12 @@ import {
   VERGE_SLUSH,
 } from './ground-blend';
 import {
+  GRASS_PIECES,
+  GROUND_PIECE_METRES,
+  GROUND_PIECES_GLSL,
+  STONE_PIECES,
+} from './ground-pieces';
+import {
   CARRIAGEWAY_HALF_METRES,
   DUST_BAND_METRES,
   DUST_LIGHTEN,
@@ -22770,7 +22776,7 @@ vec3 oylSlushedVerge(vec3 world, float slush) {
  * Unbounded — the browser gate's reference — is the twelve as #627 and #1274
  * took them. @see groundDerivatives
  */
-function groundBlendFragmentPars(bounded: boolean): string {
+function groundBlendFragmentPars(bounded: boolean, varied: boolean): string {
   return /* glsl */ `
 uniform sampler2D vergeMap;
 uniform sampler2D vergeNormalMap;
@@ -22793,13 +22799,14 @@ vec3 oylVergeTexel = vec3(1.0);
 vec3 oylRockTexel = vec3(1.0);
 vec3 oylCragTexel = vec3(1.0);
 vec3 oylGroundWorld = vec3(1.0);
+${varied ? GROUND_PIECES_PARS : ''}
 ${bounded ? GROUND_DERIVATIVE_GLOBALS : ''}
 vec2 oylVergeUv() { return vOylGround.xz / ${glslFloat(REALISTIC_SURFACES.verge.tileMetres)}; }
 vec2 oylRockUv() { return vOylGround.xz / ${glslFloat(REALISTIC_SURFACES.rock.tileMetres)}; }
 vec2 oylCragUv() { return vOylGround.xz / ${glslFloat(REALISTIC_SURFACES.crag.tileMetres)}; }
 ${VERGE_SLUSH_GLSL}
 vec3 oylGroundNormal(vec2 grassUv) {
-  vec3 grass = texture2D(normalMap, grassUv).xyz;
+  vec3 grass = texture2D(normalMap, grassUv${varied ? ' + oylGrassMoved' : ''}).xyz;
 ${groundDerivatives(bounded, false)}
   vec3 texel = grass;
   if (oylVergeShare > 0.0) {
@@ -22809,14 +22816,75 @@ ${groundDerivatives(bounded, false)}
   float oylScreeShare = oylRockShare - oylCragShare;
   vec3 stone = vec3(0.0);
   if (oylScreeShare > 0.0) {
-    stone += textureGrad(rockNormalMap, rockUv, rockDx, rockDy).xyz * oylScreeShare;
+    stone += ${stoneRead('rock', true, varied)} * oylScreeShare;
   }
   if (oylCragShare > 0.0) {
-    stone += textureGrad(cragNormalMap, cragUv, cragDx, cragDy).xyz * oylCragShare;
+    stone += ${stoneRead('crag', true, varied)} * oylCragShare;
   }
   return texel * (1.0 - oylRockShare) + stone;
 }
 `;
+}
+
+/**
+ * Which piece of the ground this fragment is on, and where the photographs lie
+ * in it — #4740, `ground-pieces.ts`, which says why. With `varied` only, so
+ * the lever that takes #4639's tone away gives the photographs back edge to
+ * edge too.
+ *
+ * One read of #4688's table for the grass and the stone. The grass is moved
+ * where it is bare and lies where it lay under snow.
+ */
+const GROUND_PIECES_PARS = `
+vec2 oylGrassMoved = vec2(0.0);
+float oylStoneAt = 0.0;
+${GROUND_PIECES_GLSL}`;
+const GROUND_PIECES_MAIN = /* glsl */ `
+  float oylContour = oylNoise(vOylGround.xz / ${glslFloat(GROUND_PIECE_METRES)});
+  if (oylSnowHere < 0.5) oylGrassMoved = oylGroundPiece(floor(oylContour * ${glslFloat(GRASS_PIECES)}));
+  oylStoneAt = oylContour * ${glslFloat(STONE_PIECES)};`;
+
+/** How far down the photograph's mips the grass is read: the rung's bias, and #4728's levels under snow. */
+const GRASS_BIAS = 'oylTextureLodBias + oylSnowGrainLevels * oylSnowHere';
+
+/**
+ * The grass's photograph, read in its piece where it is bare — #4740.
+ *
+ * ⚠️ **By the coordinate's own derivatives**, `textureGrad`: at a cut between
+ * two pieces the coordinate jumps, and a read that takes its derivatives
+ * itself would draw every cut as a line of the photograph's mean. (The normal
+ * map's read does take its own: a line two pixels wide in which the grass
+ * stands up straight was not to be found in the pictures.) But snow's
+ * near grain is a biased read, as #4728 pictured it, and a bias of three
+ * levels and derivatives eight times as long are not the same picture through
+ * an anisotropic filter. So:
+ *
+ * - with no snow, or snow that lies evenly, it is one read or the other, on a
+ *   uniform, where a read's own derivatives are defined;
+ * - where snow lies in patches (#4759) both are on one frame, so the biased
+ *   read is made everywhere and the few fragments at a cut read again. Both
+ *   reads on every bare fragment cost 5 % of such a frame and this about 2.
+ */
+const GRASS_PIECE_TEXEL = /* glsl */ `
+  float oylGrassScale = exp2(${GRASS_BIAS});
+  vec2 oylGrassDx = dFdx(vMapUv) * oylGrassScale;
+  vec2 oylGrassDy = dFdy(vMapUv) * oylGrassScale;
+#ifdef SNOW_PATCHES
+  vec3 oylNear = texture(map, vMapUv + oylGrassMoved, ${GRASS_BIAS}).rgb;
+  bool oylByOwnSlope = dot(fwidth(oylGrassMoved), vec2(1.0)) > 0.0;
+#else
+  vec3 oylNear = vec3(1.0);
+  if (oylGroundSnow > 0.0) oylNear = texture(map, vMapUv, ${GRASS_BIAS}).rgb;
+  bool oylByOwnSlope = oylSnowHere < 0.5;
+#endif
+  if (oylByOwnSlope) oylNear = textureGrad(map, vMapUv + oylGrassMoved, oylGrassDx, oylGrassDy).rgb;`;
+
+/** A read of the scree's photograph or the crag's, or of its normal map: in pieces, or edge to edge. */
+function stoneRead(stone: 'rock' | 'crag', normal: boolean, varied: boolean): string {
+  const read = `${stone}${normal ? 'NormalMap' : 'Map'}, ${stone}Uv, ${stone}Dx, ${stone}Dy`;
+  return varied
+    ? `oylStone(${read}, oylStoneAt, ${String(normal)})`
+    : `textureGrad(${read}).${normal ? 'xyz' : 'rgb'}`;
 }
 
 /** The surfaces' coordinates' names, and the functions that give them. */
@@ -22871,6 +22939,7 @@ function groundBlendShares(bounded: boolean, varied: boolean): string {
   return /* glsl */ `
 ${SNOW_PATCH_MAIN}
   oylGroundWorld = diffuseColor.rgb;
+${varied ? GROUND_PIECES_MAIN : ''}
   float oylFromEdge = abs(vFields.y) - ${glslFloat(ROAD_EDGE_METRES)};
   float oylVerge = (1.0 - smoothstep(${glslFloat(VERGE_BLEND_METRES[0])}, ${glslFloat(VERGE_BLEND_METRES[1])}, oylFromEdge)) * groundShares.x;
 ${varied ? GROUND_EDGE_WEAR : ''}
@@ -22891,11 +22960,11 @@ ${groundDerivatives(bounded, true)}
         / max(textureLod(vergeMap, vec2(0.5), 16.0).rgb, vec3(1e-3));
     }
     if (oylRockShare - oylCragShare > 0.0) {
-      oylRockTexel = textureGrad(rockMap, rockUv, rockDx, rockDy).rgb
+      oylRockTexel = ${stoneRead('rock', false, varied)}
         / max(textureLod(rockMap, vec2(0.5), 16.0).rgb, vec3(1e-3));
     }
     if (oylCragShare > 0.0) {
-      oylCragTexel = textureGrad(cragMap, cragUv, cragDx, cragDy).rgb
+      oylCragTexel = ${stoneRead('crag', false, varied)}
         / max(textureLod(cragMap, vec2(0.5), 16.0).rgb, vec3(1e-3));
     }
   }
@@ -24919,7 +24988,8 @@ const NO_PARK_PIECES: readonly ParkPiece[] = [];
  * That blend read the fragment's depth negated, so its share was nought at
  * every distance and the second read was paid for and never drawn. #4723
  * took the read out: the picture is the same to the pixel. What breaks the
- * tiling up is `GROUND_DETAIL`'s mottle and the grass's tone (#4639).
+ * tiling up is the pieces the photographs are laid in (#4740,
+ * `ground-pieces.ts`), and over them the grass's tone (#4639).
  */
 export function photographicGroundMaterial(
   colour: Texture,
@@ -25000,7 +25070,7 @@ export function photographicGroundMaterial(
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <normalmap_pars_fragment>',
-          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded)}${varied ? `\n${GRASS_TONE_GLSL}\n${SNOWED_TONE_GLSL}\n${WORN_VERGE_GLSL}\n${EDGE_WEAR_GLSL}` : ''}`,
+          `#include <normalmap_pars_fragment>\n${groundBlendFragmentPars(bounded, varied)}${varied ? `\n${GRASS_TONE_GLSL}\n${SNOWED_TONE_GLSL}\n${WORN_VERGE_GLSL}\n${EDGE_WEAR_GLSL}` : ''}`,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -25028,7 +25098,7 @@ ${blended ? groundBlendShares(bounded, varied) : ''}
   // read (@see withTextureLodBias, which this material is always given),
   // moved by the snow: with no snow the bias is the rung's, to the bit. How
   // many levels is the view's to say, for its drawing buffer and its rung.
-  vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylSnowHere).rgb;
+${blended && varied ? GRASS_PIECE_TEXEL : `  vec3 oylNear = texture(map, vMapUv, ${GRASS_BIAS}).rgb;`}
   vec3 oylTexel = oylNear;
   vec3 oylMean = max(textureLod(map, vec2(0.5), 16.0).rgb, vec3(1e-3));
   // #4710: under snow the photograph's grain, whose one patch showed as a

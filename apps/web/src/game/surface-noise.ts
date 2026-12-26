@@ -46,6 +46,8 @@ import {
  * Part snow's patches (`snow-patches.ts`) are seen out to the hills: their two
  * scales come round every 1.35 km and 5.7 km, each along a lattice of its own,
  * and together only every 114 km.
+ * The pieces the ground's photographs are laid in (#4740, `ground-pieces.ts`)
+ * come round every 3 km.
  *
  * Why not at the ground's vertices, which #4688 asked first: they stand 9 m
  * apart at 18 m from the road, 20 m at 40 m, 45 m at 90 m and 100 m at 200 m

@@ -11358,7 +11358,12 @@ export interface GroundBlendMeasurement {
   /** Pixels the rock blend changed, and how many candidate squares lay wholly inside them. */
   readonly rockPixels: number;
   readonly bankSquares: number;
-  /** The contrast of the bank, and of up to {@link LEVEL_SQUARES} level squares, as drawn. */
+  /**
+   * The contrast of the bank, and of up to {@link SQUARES_READ} level squares,
+   * as drawn. The bank's is the mean of as many squares of rock, nearest
+   * first: one square is a hand's breadth of a photograph, and says where the
+   * photograph lies there (#4740 moved it) and not that it is rock.
+   */
   readonly bank: number;
   readonly levels: readonly number[];
   /** The same squares with the rock blend off: the control. */
@@ -11366,7 +11371,7 @@ export interface GroundBlendMeasurement {
   readonly levelsControl: readonly number[];
   /**
    * #1274 — the same frame with the crag off, so the bank's rock is the
-   * scree's photograph as it was before: the bank square's contrast so drawn,
+   * scree's photograph as it was before: the bank's contrast so drawn,
    * and how many of the rock's pixels the crag changed. And the control: how
    * many pixels of the WHOLE frame the crag's switch moves, by so much as a
    * bit, when the slope's rock is off — which must be none, because the crag
@@ -13113,10 +13118,11 @@ function settlementClearingProbe(
 }
 
 /**
- * How many level squares are read, each at least three squares' width from
- * the others: their range is the grass-to-grass spread.
+ * How many squares of grass are read and how many of rock, each at least three
+ * squares' width from the others: the grass's range is the grass-to-grass
+ * spread.
  */
-const LEVEL_SQUARES = 8;
+const SQUARES_READ = 8;
 
 /** The side of a square {@link groundBlendProbe} reads, in pixels. */
 const BLEND_WINDOW = 9;
@@ -13276,9 +13282,10 @@ function groundBlendProbe(
     if (!(mean > 0)) return 0;
     return values.reduce((sum, value) => sum + (value / mean - 1) ** 2, 0) / values.length;
   };
-  // The bank square nearest the bottom of the frame (the nearest, and the
-  // largest on screen); two level squares nearest the same row.
-  const bank = [...banks].sort((a, b) => a[1] - b[1])[0];
+  // The bank's squares from the bottom of the frame up (the nearest, and the
+  // largest on screen), and the level squares nearest the first one's row.
+  const nearest = [...banks].sort((a, b) => a[1] - b[1]);
+  const bank = nearest[0];
   if (bank === undefined || levels.length < 2) {
     return {
       ...NO_GROUND_BLEND,
@@ -13292,28 +13299,38 @@ function groundBlendProbe(
   const byRow = [...levels].sort(
     (a, b) => Math.abs(a[1] - bank[1]) - Math.abs(b[1] - bank[1]) || a[0] - b[0],
   );
-  const chosen: [number, number][] = [];
-  for (const square of byRow) {
-    if (chosen.length >= LEVEL_SQUARES) break;
-    if (
-      chosen.every(
-        (other) =>
-          Math.max(Math.abs(other[0] - square[0]), Math.abs(other[1] - square[1])) >=
-          BLEND_WINDOW * 3,
-      )
-    ) {
-      chosen.push(square);
+  /** The first of `squares` that stand clear of each other. */
+  const apart = (
+    squares: readonly (readonly [number, number])[],
+  ): (readonly [number, number])[] => {
+    const chosen: (readonly [number, number])[] = [];
+    for (const square of squares) {
+      if (chosen.length >= SQUARES_READ) break;
+      if (
+        chosen.every(
+          (other) =>
+            Math.max(Math.abs(other[0] - square[0]), Math.abs(other[1] - square[1])) >=
+            BLEND_WINDOW * 3,
+        )
+      ) {
+        chosen.push(square);
+      }
     }
-  }
+    return chosen;
+  };
+  const chosen = apart(byRow);
+  const rocks = apart(nearest);
+  const bankIn = (pixels: Uint8Array): number =>
+    rocks.reduce((sum, square) => sum + contrast(pixels, square), 0) / rocks.length;
   return {
     measured: true,
     rockPixels,
     bankSquares: banks.length,
-    bank: contrast(drawn, bank),
+    bank: bankIn(drawn),
     levels: chosen.map((square) => contrast(drawn, square)),
-    bankControl: contrast(rockless, bank),
+    bankControl: bankIn(rockless),
     levelsControl: chosen.map((square) => contrast(rockless, square)),
-    bankScree: contrast(cragless, bank),
+    bankScree: bankIn(cragless),
     cragPixels,
     cragWithoutRock,
   };
