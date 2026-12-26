@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * Film frames, averaged by the real GPU code and read back — #4937.
+ *
+ * `three-renderer.ts` §`FilmGate` does its arithmetic in two shaders and a
+ * floating-point target, of which jsdom has none. So the real view draws a
+ * ride here through `SceneFrame.film`, as the capture tool's build does, and
+ * the bytes it would hand `ffmpeg` are compared with the canvas's own picture
+ * and with each other. `film.browser.spec.ts` says what each must be.
+ *
+ * ⚠️ What this does not prove: anything of the realistic world, whose shot is
+ * looked at by a person (`docs/demo-video.md`), or of `ffmpeg`.
+ */
+
+import {
+  altitudeMetres,
+  degreesLatitude,
+  degreesLongitude,
+  geographicPosition,
+  metres,
+  routeProfile,
+  type RoutePoint,
+} from '@onyourleft/domain';
+
+import { cameraRig } from '../src/game/camera';
+import type { FilmExposure, FilmLens, SceneFrame } from '../src/game/port';
+import { qualitySettings } from '../src/game/quality';
+import { sceneFrame } from '../src/game/scene';
+import { atStartLine } from '../src/game/simulation';
+import { corridorOrigin } from '../src/game/terrain';
+import { loadSceneryModels, threeGameRenderer } from '../src/game/three-renderer';
+
+export interface FilmMeasurement {
+  readonly bytes: number;
+  readonly expectedBytes: number;
+  /** Whether the frame could be read with a draw of it still to come. */
+  readonly readEarly: boolean;
+  /** The mean level, 0 to 1, of {@link BANDS} bands from the top: the canvas's, and a film frame's. */
+  readonly canvasBands: readonly number[];
+  readonly filmBands: readonly number[];
+  /** How many of the 16-bit numbers are not one of the 256 an eight-bit picture has. */
+  readonly between: number;
+  /**
+   * With `f(a, b)` a film frame of two moments, the largest and the mean of
+   * |2 f(a, b) - f(a) - (2 f(b, b) - f(b))|, as light: nothing, if and only if
+   * light is what is averaged. `encoded` is the same of the numbers as they stand.
+   */
+  readonly light: { readonly mean: number; readonly encoded: number };
+  /** The mean difference between the two moments' frames: what there was to average. */
+  readonly moved: number;
+  /**
+   * The share of the frame another rider covers, who rides between the ride
+   * camera and the rider: on a film frame, and on the ride's own, where they fade.
+   */
+  readonly riderBetween: readonly [number, number];
+  /**
+   * What the view says the near plane would cut (`port.ts` §`GameView.filmCut`):
+   * on a film frame with nothing at the camera, on one whose camera is in a
+   * tree's trunk, and on the ride's own frame with that tree, which counts none.
+   */
+  readonly cut: {
+    readonly clear: number | undefined;
+    readonly inTree: number | undefined;
+    readonly ridden: number | undefined;
+  };
+  /** How much one pixel differs from the next, on average, through a pinhole and a wide lens. */
+  readonly sharp: number;
+  readonly blurred: number;
+}
+
+declare global {
+  interface Window {
+    __oylFilm?: { readonly measurement?: FilmMeasurement; readonly errors: readonly string[] };
+  }
+}
+
+const WIDTH = 320;
+const HEIGHT = 180;
+const BANDS = 6;
+
+function levelRoute(): ReturnType<typeof routeProfile> {
+  const points: RoutePoint[] = [];
+  for (let index = 0; index <= 200; index += 1) {
+    points.push({
+      position: geographicPosition(degreesLatitude((index * 10) / 111_320), degreesLongitude(0)),
+      elevation: altitudeMetres(0),
+    });
+  }
+  return routeProfile(points);
+}
+
+const mean = (values: ArrayLike<number>): number => {
+  let sum = 0;
+  for (let at = 0; at < values.length; at += 1) sum += values[at] as number;
+  return sum / values.length;
+};
+
+const asLight = (level: number): number =>
+  level <= 0.04045 ? level / 12.92 : ((level + 0.055) / 1.055) ** 2.4;
+
+/** The bytes `ffmpeg` is handed, as it reads them: `rgb48le`, 0 to 1. */
+function levels(bytes: Uint8Array): Float64Array {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return Float64Array.from(
+    { length: bytes.length / 2 },
+    (_, at) => view.getUint16(at * 2, true) / 65_535,
+  );
+}
+
+function bandsOf(pixels: Float64Array): number[] {
+  const band = pixels.length / BANDS;
+  return Array.from({ length: BANDS }, (_, index) =>
+    mean(pixels.subarray(band * index, band * (index + 1))),
+  );
+}
+
+/** The mean difference between one pixel's number and the same channel's of the next. */
+function detail(pixels: Float64Array): number {
+  return mean(
+    Float64Array.from({ length: pixels.length - 3 }, (_, at) =>
+      Math.abs((pixels[at] as number) - (pixels[at + 3] as number)),
+    ),
+  );
+}
+
+async function measure(): Promise<FilmMeasurement> {
+  await loadSceneryModels();
+  const canvas = document.createElement('canvas');
+  const view = threeGameRenderer.create(canvas, qualitySettings(0));
+  view.resize(WIDTH, HEIGHT);
+  const profile = levelRoute();
+  const start = atStartLine(profile);
+  const at = (distance: number): SceneFrame =>
+    sceneFrame({
+      profile,
+      origin: corridorOrigin(profile),
+      state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+    });
+  // Built again for each draw, as a ride's are: a second frame takes the first's ground.
+  const a = 1_000;
+  const b = 1_004;
+  const lens = (apertureMetres: number): FilmLens => ({
+    fieldOfViewDegrees: 60,
+    focusMetres: 6,
+    apertureMetres,
+  });
+  const take = (
+    moments: readonly (readonly [number, FilmExposure])[],
+    apertureMetres = 0,
+  ): Uint8Array => {
+    for (const [distance, exposure] of moments) {
+      view.render({ ...at(distance), film: { lens: lens(apertureMetres), exposure } });
+    }
+    const bytes = view.negative?.();
+    if (bytes === undefined) throw new Error('no film frame was finished');
+    return bytes;
+  };
+  const one = (frame: number): Float64Array =>
+    levels(take([[frame, { first: 0, draws: 1, of: 1 }]]));
+  const two = (first: number, second: number): Float64Array =>
+    levels(
+      take([
+        [first, { first: 0, draws: 1, of: 2 }],
+        [second, { first: 1, draws: 1, of: 2 }],
+      ]),
+    );
+
+  // The same place through the same lens, straight to the canvas.
+  view.render({ ...at(a), film: { lens: lens(0) } });
+  const gl = canvas.getContext('webgl2');
+  if (gl === null) throw new Error('no WebGL 2');
+  const rgba = new Uint8Array(WIDTH * HEIGHT * 4);
+  gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+  const shown = new Float64Array(WIDTH * HEIGHT * 3);
+  for (let y = 0; y < HEIGHT; y += 1) {
+    for (let x = 0; x < WIDTH * 3; x += 1) {
+      const from = (HEIGHT - 1 - y) * WIDTH * 4 + Math.floor(x / 3) * 4 + (x % 3);
+      shown[y * WIDTH * 3 + x] = (rgba[from] as number) / 255;
+    }
+  }
+
+  const whole = take([[a, { first: 0, draws: 64, of: 64 }]]);
+  const film = levels(whole);
+  view.render({ ...at(a), film: { lens: lens(0), exposure: { first: 0, draws: 1, of: 2 } } });
+  const readEarly = view.negative?.() !== undefined;
+
+  const [fa, fb, fab, fbb] = [one(a), one(b), two(a, b), two(b, b)];
+  const left = (as: (level: number) => number): number =>
+    mean(
+      fa.map((_, index) => {
+        const [ofA, ofB, ofAb, ofBb] = [fa, fb, fab, fbb].map((f) => as(f[index] as number)) as [
+          number,
+          number,
+          number,
+          number,
+        ];
+        return Math.abs(2 * ofAb - ofA - (2 * ofBb - ofB));
+      }),
+    );
+  /** The canvas, as `frame` is drawn on it. */
+  const canvasOf = (frame: SceneFrame): Uint8Array => {
+    view.render(frame);
+    const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
+    gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    return pixels;
+  };
+  const covered = (film: SceneFrame['film']): number => {
+    const alone = canvasOf({ ...at(a), film });
+    const frame = at(a);
+    const rider = frame.markers.find((marker) => marker.kind === 'rider');
+    if (rider === undefined) throw new Error('no rider');
+    const near = {
+      ...rider,
+      kind: 'bot' as const,
+      x: rider.x - rider.headingX * 2.2,
+      z: rider.z - rider.headingZ * 2.2,
+    };
+    const both = canvasOf({ ...frame, film, markers: [...frame.markers, near] });
+    let changed = 0;
+    for (let pixel = 0; pixel < both.length; pixel += 4) {
+      if (Math.abs((both[pixel + 1] as number) - (alone[pixel + 1] as number)) > 8) changed += 1;
+    }
+    return changed / (WIDTH * HEIGHT);
+  };
+  const riderBetween = [covered({ lens: lens(0) }), covered(undefined)] as const;
+  /** What the view counts at the camera, with a tree `ahead` metres in front of the eye. */
+  const cutBy = (ahead: number, film: SceneFrame['film']): number | undefined => {
+    const frame = at(a);
+    const { headingX, headingZ } = frame.camera;
+    const { eye } = cameraRig(frame.camera);
+    const tree = {
+      kind: 'tree-conifer' as const,
+      x: eye.x + headingX * ahead,
+      y: frame.camera.eyeRoadY,
+      z: eye.z + headingZ * ahead,
+      rotation: 0,
+      scale: 1,
+      variant: 0,
+    };
+    view.render({ ...frame, film, scatter: [...frame.scatter, tree] });
+    return view.filmCut;
+  };
+  // The same tree each time, so the clear frame differs in nothing but where it stands.
+  const cut = {
+    clear: cutBy(30, { lens: lens(0) }),
+    inTree: cutBy(0.4, { lens: lens(0) }),
+    ridden: cutBy(0.4, undefined),
+  };
+  const measured: FilmMeasurement = {
+    riderBetween,
+    cut,
+    bytes: whole.length,
+    expectedBytes: WIDTH * HEIGHT * 6,
+    readEarly,
+    canvasBands: bandsOf(shown),
+    filmBands: bandsOf(film),
+    between: film.filter((level) => Math.abs(level * 255 - Math.round(level * 255)) > 0.01).length,
+    light: { mean: left(asLight), encoded: left((level) => level) },
+    moved: mean(fab.map((level, index) => Math.abs(level - (fbb[index] as number)))),
+    sharp: detail(film),
+    blurred: detail(levels(take([[a, { first: 0, draws: 64, of: 64 }]], 0.4))),
+  };
+  view.destroy();
+  return measured;
+}
+
+measure().then(
+  (measurement) => {
+    window.__oylFilm = { measurement, errors: [] };
+  },
+  (error: unknown) => {
+    window.__oylFilm = { errors: [String(error)] };
+  },
+);

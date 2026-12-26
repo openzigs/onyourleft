@@ -362,6 +362,19 @@ describe('the one floor over every ground a house is drawn on — #4810', () => 
     expect(floorOverAll(shop, [near, rising(10.91, 0)])).toBeUndefined();
   });
 
+  it('is over the ground of the smaller house a frame may draw there too, which is wider — #4949', () => {
+    // Level under the model, 3.7 m either side of its middle, and `to` past 4 m.
+    const beside =
+      (to: number) =>
+      (x: number, z: number): number =>
+        Math.abs((x - item.x) * Math.cos(0.7) - (z - item.z) * Math.sin(0.7)) > 4 ? to : 10;
+    // Higher there, the smaller house is a doorstep in it and no more.
+    expect(onItsBase([beside(11)])).toBeCloseTo(10.7, 9);
+    // Lower there, its base has to reach it: 3.7 m under a floor a doorstep in the rest.
+    expect(onItsBase([beside(6.01)])).toBeCloseTo(9.7, 9);
+    expect(onItsBase([beside(5.99)])).toBeUndefined();
+  });
+
   it('is asked for only where the ground is out of reach of the footing the plot was planned on', () => {
     // Level but behind the smaller house, where only the model reaches: 2 m under its floor
     // and a hand's 0.1 m, though its base goes on to 4 m.

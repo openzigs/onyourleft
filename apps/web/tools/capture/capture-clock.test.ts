@@ -191,6 +191,39 @@ describe('the hold and the steps — #3152', () => {
   });
 });
 
+describe('a film’s steps — #4937', () => {
+  it('go to the time they name, however unevenly, and run what is due once each', () => {
+    clock.hold();
+    const seen: string[] = [];
+    const loop = (time: number): void => {
+      seen.push(`frame ${String(time)}`);
+      target.requestAnimationFrame(loop);
+    };
+    target.requestAnimationFrame(loop);
+    expect(clock.stepTo(10)).toBe(1);
+    target.setTimeout(() => seen.push('timer'), 20);
+    expect(clock.stepTo(12.5)).toBe(1);
+    expect(clock.stepTo(40)).toBe(1);
+    expect(seen).toEqual(['frame 1010', 'frame 1012.5', 'timer', 'frame 1040']);
+    expect(clock.elapsedMs).toBe(40);
+  });
+
+  it('never go back or stand still, and are never mixed with even ones', () => {
+    expect(() => clock.stepTo(1)).toThrow(/not held/u);
+    clock.hold();
+    expect(() => clock.stepTo(0)).toThrow(RangeError);
+    expect(() => clock.stepTo(Number.NaN)).toThrow(RangeError);
+    clock.stepTo(10);
+    expect(() => clock.stepTo(10)).toThrow(/only moves on/u);
+    expect(() => clock.stepTo(9)).toThrow(/only moves on/u);
+    expect(() => clock.step(10)).toThrow(/stepTo alone/u);
+    const even = installCaptureClock(platform().target);
+    even.hold();
+    even.step(10);
+    expect(() => even.stepTo(20)).toThrow(/step alone/u);
+  });
+});
+
 describe('the timers — #3152', () => {
   it('keep real time after the hold until the first step, while the clocks stand still', () => {
     clock.hold();

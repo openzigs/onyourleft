@@ -167,7 +167,7 @@
 
 import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
 
-import { DOOR_FLIGHT_METRES, frontDoorOf, isBuiltKind } from './buildings';
+import { DOOR_FLIGHT_METRES, frontDoorOf, isBuiltKind, type BuiltKind } from './buildings';
 import {
   BEND_ARM_LEAST_DEGREES,
   SIDE_ROAD_WIDTHS,
@@ -596,8 +596,8 @@ export interface DoorPath {
   /** Its plot's middle, on the odometer of the lap the street was built on, and its side. */
   readonly along: number;
   readonly side: 1 | -1;
-  /** #4810: where its plot's building stands, corridor frame. @see withoutEmptyPlots */
-  readonly plot: { readonly x: number; readonly z: number };
+  /** #4810: where its plot's building stands, corridor frame, and what it is. @see withoutEmptyPlots */
+  readonly plot: { readonly x: number; readonly z: number; readonly kind: BuiltKind };
   readonly mesh: PavementMesh;
   /**
    * #1541: the path's middle, from the pavement to the door, on its top — `x,
@@ -681,7 +681,9 @@ const FLIGHT_FOOT_METRES = STRUCTURE_FOOTPRINTS.building.front + DOOR_FLIGHT_MET
  * `path` as it is walked where the house's `floor` stands over it on a base —
  * #4810: as far as the foot of the steps to its door, which are the house's own
  * and not the path's, where whoever walks it turns. Laid as it was, on under
- * them. `path` itself where the floor is no more than a doorstep up.
+ * them. A shop has no steps (`settlements.ts` §`doorRiseOf`), so its path is walked
+ * to its door, however high (#4949). `path` itself where the floor is no more than
+ * a doorstep up.
  */
 function toSteps(path: DoorPath, floor: number): DoorPath {
   const { walk, plot } = path;
@@ -689,6 +691,7 @@ function toSteps(path: DoorPath, floor: number): DoorPath {
   return entryOf(raisedPaths, path, () => {
     let end = walk.length;
     while (
+      plot.kind === 'building' &&
       end > 6 &&
       Math.hypot((walk[end - 3] as number) - plot.x, (walk[end - 1] as number) - plot.z) <
         FLIGHT_FOOT_METRES
@@ -1371,6 +1374,7 @@ function doorPathOf(
   const house = {
     x: frame.x + frame.normalX * plot.side * plot.lateral,
     z: frame.z + frame.normalZ * plot.side * plot.lateral,
+    kind: plot.kind,
   };
   // A yaw about y takes building-local +z to the face and +x to (faceZ, −faceX).
   const rightX = faceZ;

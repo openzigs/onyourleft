@@ -171,13 +171,14 @@ Chromium, as the demo's render does. That run took four minutes for 1,200 frames
 
 | Option | Values | Default |
 |---|---|---|
-| `--scene` | `route-hud`, `climb`, `delivery`, `lap-race`, `workout`, `pacer`, `free-ride` | `route-hud` |
+| `--scene` | `route-hud`, `climb`, `delivery`, `lap-race`, `workout`, `pacer`, `free-ride`, `park` | `route-hud` |
 | `--seconds` | seconds of ride, positive; `seconds × fps` must be whole | `20` |
 | `--fps` | whole frames a second, 1 to 60 | `60` |
 | `--size` | `WIDTHxHEIGHT`, each even, at least 64 | `1920x1080` |
 | `--out` | a directory | `apps/web/capture/dist` |
 | `--start` | `free-ride` only: where the ride starts, `<lat>,<lon>` in decimal degrees | none: required |
-| `--archive` | `free-ride` only: a local copy of the basemap archive (`.pmtiles`) | none: required |
+| `--archive` | `free-ride` and `park` only: a local copy of the basemap archive (`.pmtiles`) | none: required |
+| `--shot` | a shot of the demo film, in place of `--scene`: see §"Film shots" below (#4937) | none |
 | `--script` | `youtube`: the whole video from its scene script, in place of `--scene` and `--seconds` (#3156) | none |
 | `--music` | `--script` only: `aurora-ride`, the music bed mixed under the whole video (#3223) | none: silent |
 
@@ -501,3 +502,69 @@ as data, and `caption-style.test.ts` holds it to what a viewer needs:
   change, has three frames in 200 where the world is not drawn: the sky is the page's background.
   This is a capture-mode defect from #3152:
   [#3172](https://github.com/openzigs/onyourleft/issues/3172).
+
+## Film shots: a camera of its own, to a 4K master (#4937)
+
+```sh
+pnpm --filter @onyourleft/web run capture -- --shot park-beside --archive /path/to/basemap.pmtiles
+pnpm --filter @onyourleft/web run capture -- --shot climb-ride-screen
+```
+
+Each writes one shot of the demo film to `apps/web/capture/dist/<shot>-3840x2160-30fps.mov`: ProRes
+422 HQ, ten bits a channel, BT.709, no sound, for an editor to cut and grade. The shots are data, in
+[`tools/capture/scripts/film.ts`](../apps/web/tools/capture/scripts/film.ts). One with a `camera` is a
+**film shot**, the world alone from that camera. One without is a **feature scene**, the real ride
+screen with every panel on it, and the render stops if a panel is missing.
+
+| Option | Values | Default |
+|---|---|---|
+| `--shot` | a name in `scripts/film.ts` | required |
+| `--seconds` | how much of the shot, from its opening, in whole seconds | all of it |
+| `--fps` | `24` or `30` | `30`, the film's own |
+| `--size` | `WIDTHxHEIGHT`, each a multiple of four | `3840x2160` |
+| `--moments` | moments of the open shutter in each frame | `16` |
+| `--lens-draws` | places on the lens each moment is seen from | `4` |
+| `--archive` | a local copy of the basemap archive, for a shot whose scene rides a mapped route | none |
+| `--out` | a directory | `apps/web/capture/dist` |
+
+Test small: `--size 1280x720 --moments 4 --seconds 2`. A small render is laid out as a page of its
+own size; from 2560 wide the page is half the picture's size and drawn twice as fine.
+
+**A camera** is a list of keys, each saying where the eye and the target are at a share of the shot.
+A place is in metres: along the road from the rider, across it from their line (their right is more)
+and up from the road; or, `from: 'road'`, at a distance along the route, where the camera stands
+still and the rider passes. The path is a smooth line through the keys, taken `linear`, `in`, `out`
+or `in-out`. The lens is a length in millimetres on a 36 mm wide frame, and an f-number if what is
+not at the target should be out of focus. A shot that looks back sets `behindMetres`, because a ride
+builds only 60 m of road behind the rider.
+
+**A frame** is `moments × lens-draws` whole draws averaged (`three-renderer.ts` §`FilmGate`). The
+ride is really moved on between moments, spread over the first half of the frame's time, which is a
+film camera's shutter. Nothing is estimated from one picture, so there are no torn edges. The average
+is of light and not of the encoded numbers, after the tone mapping, and it is read off the GPU at
+sixteen bits a channel. ⚠️ A feature scene is a screenshot, so its master is ten bits holding a
+picture that had eight, and it has no motion blur.
+
+**It stops** on whatever stops a capture, and on a camera in the ground, in a mapped building,
+against a rider, or inside a tree, bush, wall or post. ⚠️ It cannot tell a good shot from a bad one.
+The plants were made to be seen from the ride camera, so look at every new shot, and move a camera
+that shows one as flat.
+
+**Why 30.** The park shot was rendered at 24 and at 30, and stills and frame-to-frame differences
+compared. The film cuts to ride screens whose road and numbers move, and it is watched mostly on
+screens that refresh 60 times a second: 30 shows each frame for two refreshes, where 24 shows them
+for two and three in turn, which is a judder on a steady tracking shot. The picture also moves about
+a tenth less from one frame to the next. It costs a quarter more frames.
+
+**How long it takes**: at 3840 × 2160, 30 fps and the defaults, on one Mac on 2026-12-26, about
+**34 seconds of rendering for each second of a film shot** and 24 for each second of a feature scene,
+and 90 to 100 MB of master for each second. Run it twice on one machine and the frames are the same;
+two machines' may differ in the last bits. On a Mac the GPU draws it. Anywhere else it is Chromium's
+software drawing, which has not been timed.
+
+⚠️ **The credit.** A film shot of a mapped route has no ride screen, and so no map credit in its
+pixels. The film that uses it must show **© OpenStreetMap contributors** itself; the tool says so when
+it finishes. Never commit a rendered shot. A capture paints no street's name on a route's road.
+
+None of this is in a product build: `capture-stays-out.ts` fails one that carries the shot's key or
+the averaging programs' names, as it does for the scenes.

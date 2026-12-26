@@ -102,6 +102,12 @@ function house(along: number, model = VILLAGE_HOUSE_MODELS[0] as number): Scatte
   };
 }
 
+/** An attribute that says what of it the GPU is still owed. */
+type Uploaded = Extract<
+  ReturnType<VillageHouseBelt['mesh']['geometry']['getAttribute']>,
+  { readonly updateRanges: unknown }
+>;
+
 /** The belt's position buffer at vertex `at`. */
 function vertexAt(belt: VillageHouseBelt, at: number): readonly [number, number, number] {
   const array = belt.mesh.geometry.getAttribute('position').array;
@@ -318,6 +324,55 @@ describe('the village houses as models — #1566', () => {
       REALISTIC_STRUCTURE_ITEMS,
     );
     expect(belt.stats.rewrites).toBe(2);
+  });
+
+  it('draws a house whose height alone changes at its new height, and rewrites no other — #4949', () => {
+    const belt = aBelt();
+    const [near, far] = [house(20), house(40, VILLAGE_HOUSE_MODELS[3])];
+    belt.update([near, far], POSE, REALISTIC_STRUCTURE_ITEMS);
+    const second = footedTriangles(near.house as number) * 3;
+    const position = belt.mesh.geometry.getAttribute('position') as Uploaded;
+    const every = (): number[] => Array.from(position.array).slice(0, 3 * vertices);
+    const vertices = belt.mesh.geometry.drawRange.count;
+    const before = every();
+    // As the renderer leaves it once the buffer is on the GPU.
+    position.clearUpdateRanges();
+    const version = position.version;
+    belt.update([near, { ...far, y: far.y + 0.75 }], POSE, REALISTIC_STRUCTURE_ITEMS);
+    const after = every();
+    after.forEach((value, at) => {
+      const raised = at >= 3 * second && at % 3 === 1;
+      if (Math.abs(value - (before[at] as number) - (raised ? 0.75 : 0)) > 1e-5) {
+        throw new Error(`vertex ${String(Math.floor(at / 3))} is not where it should be`);
+      }
+    });
+    // Its shade on the ground goes with it.
+    expect(belt.grounded.casters.slice(0, 2).map((caster) => caster.y)).toEqual([1, 1.75]);
+    // The GPU is handed that house's places and nothing else.
+    expect(position.version).toBeGreaterThan(version);
+    expect(position.updateRanges).toEqual([{ start: 3 * second, count: 3 * (vertices - second) }]);
+    expect(belt.stats.rewrites).toBe(1);
+    // The control: at the height it is drawn at, nothing is written.
+    const drawn = position.version;
+    belt.update([near, { ...far, y: far.y + 0.75 }], POSE, REALISTIC_STRUCTURE_ITEMS);
+    expect(position.version).toBe(drawn);
+  });
+
+  it('keeps what the GPU is still owed when a height changes before a frame is drawn — #4949', () => {
+    const belt = aBelt();
+    const position = belt.mesh.geometry.getAttribute('position') as Uploaded;
+    belt.update([house(20), house(40)], POSE, REALISTIC_STRUCTURE_ITEMS);
+    const whole = { start: 0, count: 3 * belt.mesh.geometry.drawRange.count };
+    // A world that is not shown is brought up to date and never drawn.
+    for (let step = 1; step <= 4 * REALISTIC_STRUCTURE_ITEMS; step += 1) {
+      belt.update(
+        [house(20), { ...house(40), y: 1 + step / 100 }],
+        POSE,
+        REALISTIC_STRUCTURE_ITEMS,
+      );
+      expect(position.updateRanges).toContainEqual(whole);
+    }
+    expect(position.updateRanges.length).toBeLessThanOrEqual(REALISTIC_STRUCTURE_ITEMS + 1);
   });
 
   it('models nothing with the lever off or no models loaded, and hides itself with the world', () => {

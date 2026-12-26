@@ -392,6 +392,12 @@ export interface TurnedOffRoad {
 
 /** Everything a frame needs beyond the rider's own state. */
 export interface SceneInput {
+  /**
+   * How far behind the rider the road, and what stands along it, is built —
+   * #4937: a film shot's that looks back (`capture-film.ts`), in the capture
+   * build alone. Absent on every other ride: `terrain.ts` §`VIEW_BEHIND_METRES`.
+   */
+  readonly behindMetres?: number | undefined;
   readonly profile: RouteProfile;
   /**
    * The rider's units, for the board before a line — #679. Absent is metric,
@@ -1157,10 +1163,13 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // #3133: the junctions the route turns through in view, drawn as the
   // streets meeting there, with the road's lines stopped at their mouths.
   const surfaces = junctionSurfacesInView(input, riderDistance);
+  // #4937: a film shot that looks back has more of it built behind the rider.
+  const behind = input.behindMetres === undefined ? {} : { behindMetres: input.behindMetres };
   const corridor =
     surfaces.length === 0
-      ? roadCorridor(input.profile, input.origin, riderDistance)
+      ? roadCorridor(input.profile, input.origin, riderDistance, behind)
       : roadCorridor(input.profile, input.origin, riderDistance, {
+          ...behind,
           unpainted: surfaces.map((surface) => surface.mouths),
         });
   // O(1), and recomputed per frame for the reason `worldStyle` is: a cache

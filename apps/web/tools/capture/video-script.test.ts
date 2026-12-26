@@ -59,10 +59,11 @@ describe('the demo video’s scene script — #3156', () => {
     expect(scriptProblems(script, CAPTURE_SCENES)).toEqual([]);
   });
 
-  it('rides every mode a capture scene has but the workout, and leaves the instance scenes to #3155', () => {
+  it('rides every mode a capture scene has but the workout and the film’s park, and leaves the instance scenes to #3155', () => {
     const ridden = new Set(YOUTUBE_SCRIPT.scenes.map((scene) => scene.capture));
     // #3223, the owner's ruling of 2026-11-25: the workouts scene is out.
-    const unridden = ['workout'];
+    // #4937: the park is the demo film's, whose shots are `scripts/film.ts`.
+    const unridden = ['workout', 'park'];
     expect([...ridden].sort()).toEqual(
       Object.keys(CAPTURE_SCENES)
         .filter((name) => !unridden.includes(name))

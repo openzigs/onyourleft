@@ -172,6 +172,7 @@ import {
   Euler,
   ExtrudeGeometry,
   FileLoader,
+  FloatType,
   FogExp2,
   Group,
   HalfFloatType,
@@ -418,6 +419,7 @@ import {
   BUILDING_VARIANTS,
   buildingPlan,
   DOOR_FLIGHT,
+  DOOR_WAY_FRONT_METRES,
   doorFlight,
   glassPaneCoordinates,
   PANE_STRIDE,
@@ -1048,6 +1050,7 @@ import type {
   DeliveryObstaclePiece,
   DeliveryPiece,
   DeliveryWeatherFrame,
+  FilmFrame,
   GameRenderer,
   GameView,
   LapRaceInView,
@@ -1076,6 +1079,8 @@ import {
   type CameraRig,
   verticalFieldOfViewDegrees,
 } from './camera';
+import { filmSample, focusSlide } from './capture-film';
+import { CAPTURE_MODE } from './capture-scene';
 import {
   CENTRE_LINE_LIFT_METRES,
   ROAD_COLOUR,
@@ -2322,7 +2327,7 @@ export function prepareSceneryGeometry(
   source: Object3D,
   kind: SceneryKind,
   readImage: (image: unknown) => AtlasImage | undefined = readImagePixels,
-  base?: SceneryModel['base'],
+  door?: SceneryModel['door'],
 ): BufferGeometry {
   source.updateWorldMatrix(false, true);
   const parts: BufferGeometry[] = [];
@@ -2371,10 +2376,10 @@ export function prepareSceneryGeometry(
   }
 
   const fitted = fittedToKind(merged, kind);
-  return base === undefined ? fitted : onItsBase(fitted, base === 'steps');
+  return door === undefined ? fitted : onItsBase(fitted, door);
 }
 
-/** How deep a step to a stylised house's door is, in metres: its flight ends inside `near-field.ts`' 6 m. */
+/** How deep a step to a stylised house's door is, in metres, where the flight then ends inside `near-field.ts`' 6 m. */
 const STYLISED_TREAD_METRES = 0.195;
 
 /** Half how wide the steps to a stylised house's door are, in metres: its door and its frame. */
@@ -2383,11 +2388,12 @@ const STYLISED_FLIGHT_HALF_METRES = 0.75;
 /**
  * A stylised village house on the stone base every one stands on — #4810,
  * `buildings.ts` §`HOUSE_BASE_METRES`: four walls down from the box round its
- * foot and a top a hair under it, and with `steps` the steps down from the middle
- * of its front, where the files that say so have their door. In the file's own
- * geometry, so no draw call; the one grey is the clapboard's foundation's.
+ * foot and a top a hair under it, and the steps down its front from its `door`
+ * (`scenery-models.ts` §`SceneryModel.door`), a little steeper where the house is
+ * so deep that they would end too near the road. In the file's own geometry, so
+ * no draw call; the one grey is the clapboard's foundation's.
  */
-function onItsBase(house: BufferGeometry, steps: boolean): BufferGeometry {
+function onItsBase(house: BufferGeometry, door: number): BufferGeometry {
   const at = house.getAttribute('position');
   const foot = new Box3();
   for (let vertex = 0; vertex < at.count; vertex += 1) {
@@ -2421,12 +2427,14 @@ function onItsBase(house: BufferGeometry, steps: boolean): BufferGeometry {
       facing: [0, 1, 0],
     },
   ];
-  if (steps) {
-    const [half, tread] = [STYLISED_FLIGHT_HALF_METRES, STYLISED_TREAD_METRES];
-    for (const { corners, facing } of doorFlight(-half, half, HOUSE_BASE_METRES, tread)) {
-      const turned = ([out, up, across]: Corner): Corner => [across, up, max.z + out];
-      faces.push({ corners: corners.map(turned), facing: [facing[2], facing[1], facing[0]] });
-    }
+  const tread = Math.min(
+    STYLISED_TREAD_METRES,
+    (DOOR_WAY_FRONT_METRES - max.z) / DOOR_FLIGHT.steps,
+  );
+  const [from, to] = [door - STYLISED_FLIGHT_HALF_METRES, door + STYLISED_FLIGHT_HALF_METRES];
+  for (const { corners, facing } of doorFlight(from, to, HOUSE_BASE_METRES, tread)) {
+    const turned = ([out, up, across]: Corner): Corner => [across, up, max.z + out];
+    faces.push({ corners: corners.map(turned), facing: [facing[2], facing[1], facing[0]] });
   }
   const position: number[] = [];
   const normal: number[] = [];
@@ -2784,7 +2792,7 @@ export async function loadSceneryModels(
       const read = async (model: SceneryModel): Promise<BufferGeometry> => {
         const scene = await load(model.url);
         try {
-          return prepareSceneryGeometry(scene, kind, readImage, model.base);
+          return prepareSceneryGeometry(scene, kind, readImage, model.door);
         } finally {
           // ⚠️ **What makes "no texture reaches the GPU" structural rather
           // than a claim about timing.** The loader built a
@@ -33916,7 +33924,11 @@ export interface VillageHouseStats {
  *   structure ({@link update}'s return), so a modelled plot is not drawn twice.
  *
  * Rewritten only when the modelled set changes, so a frame that keeps the
- * same houses allocates nothing and writes nothing.
+ * same houses allocates nothing and writes nothing. A house whose height alone
+ * changes — in the open world one stands on each frame's ground — has its own
+ * heights written and no other's (#4949): at one crossroads of a level test grid
+ * one moved on two frames in five, by a centimetre or so and never over 0.17 m,
+ * and the whole buffer is {@link MAPPED_BUILDING_TRIANGLES}.
  */
 export class VillageHouseBelt {
   readonly mesh: Mesh;
@@ -33940,6 +33952,9 @@ export class VillageHouseBelt {
   #distance = new Float64Array(64);
   /** What the buffer holds: x, z, model and paint a house, for {@link update}'s comparison. */
   #held = new Float64Array(4 * REALISTIC_STRUCTURE_ITEMS);
+  /** The height each is drawn at, and the first of its vertices. @see #stand */
+  readonly #heldHeight = new Float64Array(REALISTIC_STRUCTURE_ITEMS);
+  readonly #heldFrom = new Int32Array(REALISTIC_STRUCTURE_ITEMS);
   #heldCount = 0;
   readonly #grounded = blobCasters(REALISTIC_STRUCTURE_ITEMS);
   #stats: VillageHouseStats = {
@@ -34146,7 +34161,16 @@ export class VillageHouseBelt {
         held[place * 4 + 3] === (item.paint ?? 0);
       place += 1;
     }
-    if (same) return;
+    if (same) {
+      place = 0;
+      for (let at = 0; at < items.length; at += 1) {
+        if (this.#modelled[at] === 0) continue;
+        const item = items[at] as ScatterItem;
+        if (this.#heldHeight[place] !== item.y) this.#stand(place, item);
+        place += 1;
+      }
+      return;
+    }
     this.#rewrote = true;
     this.#grounded.count = 0;
     let vertex = 0;
@@ -34158,6 +34182,8 @@ export class VillageHouseBelt {
       held[place * 4 + 1] = item.z;
       held[place * 4 + 2] = item.house ?? -1;
       held[place * 4 + 3] = item.paint ?? 0;
+      this.#heldHeight[place] = item.y;
+      this.#heldFrom[place] = vertex;
       place += 1;
       vertex = this.#append(item, vertex);
     }
@@ -34171,6 +34197,33 @@ export class VillageHouseBelt {
         attribute.needsUpdate = true;
       }
     }
+  }
+
+  /**
+   * Writes the house the buffer holds at `place` at `item`'s height, where that
+   * alone has changed — #4949: the heights of its vertices, and its ground blob's.
+   */
+  #stand(place: number, item: ScatterItem): void {
+    const geometry = this.#footed[item.house ?? -1];
+    if (geometry === undefined) return;
+    this.#heldHeight[place] = item.y;
+    const from = this.#heldFrom[place] as number;
+    const position = this.#position;
+    const vertices = geometry.triangles * 3;
+    for (let vertex = 0; vertex < vertices; vertex += 1) {
+      position.array[(from + vertex) * 3 + 1] =
+        item.y + (geometry.position[vertex * 3 + 1] as number);
+    }
+    // What a frame not yet drawn still owes the GPU is kept, and is one range
+    // again where a world that is not shown has let them pile up.
+    if (position.updateRanges.length >= REALISTIC_STRUCTURE_ITEMS) {
+      position.clearUpdateRanges();
+      position.addUpdateRange(0, this.mesh.geometry.drawRange.count * 3);
+    }
+    position.addUpdateRange(from * 3, vertices * 3);
+    position.needsUpdate = true;
+    const caster = this.#grounded.casters[place];
+    if (caster !== undefined) caster.y = item.y;
   }
 
   /** Writes one plot's model from vertex `at`, and its ground blob; returns the vertex after it. */
@@ -38244,6 +38297,263 @@ export class EdgeSmoother {
   }
 }
 
+/**
+ * What a film frame's one draw is made in — #4937. {@link smoothingTarget}'s
+ * target and its mark, so that the world is toned and fogged for it exactly as
+ * for the canvas, and at 16 bits a channel rather than eight: the canvas's own
+ * steps are what a grade of the film would show as bands.
+ */
+export function filmDrawTarget(width: number, height: number): WebGLRenderTarget {
+  const target = new WebGLRenderTarget(width, height, {
+    type: HalfFloatType,
+    colorSpace: SRGBColorSpace,
+    internalFormat: 'RGBA16F',
+    depthBuffer: true,
+    stencilBuffer: false,
+    generateMipmaps: false,
+    minFilter: NearestFilter,
+    magFilter: NearestFilter,
+  });
+  (target as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+  return target;
+}
+
+/**
+ * How many pixels a film frame's draws are moved about by, whole ones, and
+ * moved back as they are added up. What fades in the world is drawn as a grid
+ * of dots that stands still on the screen ({@link TREE_DITHER_DISCARD}), so
+ * draws that all stood still would keep the dots; moved over an eight by eight
+ * square, they average to the fade itself.
+ */
+const FILM_SHIFT_PIXELS = 8;
+
+/** Adds one draw to the film frame, as light: an average of encoded values is darker than the light was. */
+const FILM_EXPOSE_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 shift;
+  void main() {
+    vec3 drawn = clamp( texelFetch( tDiffuse, ivec2( gl_FragCoord.xy + shift ), 0 ).rgb, 0.0, 1.0 );
+    vec3 light = mix( pow( ( drawn + 0.055 ) / 1.055, vec3( 2.4 ) ), drawn / 12.92, vec3( lessThanEqual( drawn, vec3( 0.04045 ) ) ) );
+    gl_FragColor = vec4( light, 1.0 );
+  }`;
+
+/**
+ * Writes the average out as the bytes `ffmpeg` reads: three 16-bit numbers a
+ * pixel, least byte first, from the top row down. Four bytes fit a texel, so a
+ * row of the picture is one and a half times as many texels wide.
+ */
+const FILM_DEVELOP_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 frame;
+  uniform float draws;
+  float word( float at ) {
+    float pixel = floor( at / 3.0 );
+    vec3 light = texelFetch( tDiffuse, ivec2( int( pixel ), int( frame.y ) - 1 - int( gl_FragCoord.y ) ), 0 ).rgb / draws;
+    vec3 shown = mix( 1.055 * pow( light, vec3( 1.0 / 2.4 ) ) - 0.055, light * 12.92, vec3( lessThanEqual( light, vec3( 0.0031308 ) ) ) );
+    int channel = int( at - pixel * 3.0 );
+    return floor( clamp( channel == 0 ? shown.r : channel == 1 ? shown.g : shown.b, 0.0, 1.0 ) * 65535.0 + 0.5 );
+  }
+  void main() {
+    float at = floor( gl_FragCoord.x ) * 2.0;
+    float first = word( at );
+    float second = word( at + 1.0 );
+    gl_FragColor = vec4( mod( first, 256.0 ), floor( first / 256.0 ), mod( second, 256.0 ), floor( second / 256.0 ) ) / 255.0;
+  }`;
+
+/**
+ * Draws film frames — #4937, ⚠️ the capture build's alone: `ThreeGameView`
+ * makes one only where the build's mode is `capture-scene.ts` §`CAPTURE_MODE`,
+ * and the bundler drops the class from every other build.
+ *
+ * A film frame is many draws averaged as light, each from its own place on the
+ * lens ({@link filmSample}) and at its own moment of the open shutter, which
+ * is the ride's to move between calls. What moves is smeared by how far it
+ * moved, what is away from the focus is blurred by how far away it is, and an
+ * edge is as smooth as the draws are many. Nothing is estimated: each draw is
+ * the world from there and then.
+ */
+export class FilmGate {
+  #drawn: WebGLRenderTarget | undefined;
+  #light: WebGLRenderTarget | undefined;
+  #bytes: WebGLRenderTarget | undefined;
+  /** How many draws of the frame being made are in. */
+  #taken = 0;
+  #finished = false;
+  readonly #scene = new Scene();
+  readonly #flat = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly #expose = new ShaderMaterial({
+    name: 'oyl-film-expose',
+    uniforms: { tDiffuse: { value: null }, shift: { value: new Vector2() } },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: FILM_EXPOSE_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    transparent: true,
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneFactor,
+  });
+  readonly #develop = new ShaderMaterial({
+    name: 'oyl-film-develop',
+    uniforms: {
+      tDiffuse: { value: null },
+      frame: { value: new Vector2(1, 1) },
+      draws: { value: 1 },
+    },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: FILM_DEVELOP_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    blending: NoBlending,
+  });
+  readonly #quad = new Mesh(new PlaneGeometry(2, 2), this.#expose);
+  readonly #size = new Vector2();
+  readonly #eye = new Vector3();
+  readonly #right = new Vector3();
+  readonly #up = new Vector3();
+
+  constructor() {
+    this.#quad.frustumCulled = false;
+    this.#scene.add(this.#quad);
+  }
+
+  /**
+   * Draws `scene` through `film`'s lens: once to the canvas where it is no
+   * draw of a film frame, else {@link FilmExposure.draws} times into the frame.
+   * `camera` is where the middle of the lens is, and is left there.
+   */
+  draw(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, film: FilmFrame): void {
+    const { lens, exposure } = film;
+    camera.fov = lens.fieldOfViewDegrees;
+    camera.updateProjectionMatrix();
+    if (exposure === undefined) {
+      renderer.render(scene, camera);
+      return;
+    }
+    if (exposure.first === 0) {
+      this.#taken = 0;
+      this.#finished = false;
+    }
+    if (exposure.first !== this.#taken) {
+      throw new Error(
+        `film: draw ${String(exposure.first)} came after ${String(this.#taken)} of a frame`,
+      );
+    }
+    renderer.getDrawingBufferSize(this.#size);
+    const { x: width, y: height } = this.#size;
+    const [drawn, light, bytes] = this.#targets(width, height);
+    this.#eye.copy(camera.position);
+    camera.updateMatrixWorld();
+    camera.matrixWorld.extractBasis(this.#right, this.#up, new Vector3());
+    const { autoClear } = renderer;
+    try {
+      for (let draw = 0; draw < exposure.draws; draw += 1) {
+        const from = filmSample(exposure.first + draw);
+        const across = from.lensX * lens.apertureMetres;
+        const over = from.lensY * lens.apertureMetres;
+        const slide = focusSlide(lens, across, over, height);
+        camera.position
+          .copy(this.#eye)
+          .addScaledVector(this.#right, across)
+          .addScaledVector(this.#up, over);
+        const place = (exposure.first + draw) % FILM_SHIFT_PIXELS ** 2;
+        const shiftX = place % FILM_SHIFT_PIXELS;
+        const shiftY = Math.floor(place / FILM_SHIFT_PIXELS);
+        camera.setViewOffset(
+          width,
+          height,
+          slide.x + from.pixelX - shiftX,
+          // Down the picture, where the shift is up the target.
+          slide.y + from.pixelY - (FILM_SHIFT_PIXELS - shiftY),
+          width + FILM_SHIFT_PIXELS,
+          height + FILM_SHIFT_PIXELS,
+        );
+        (this.#expose.uniforms.shift as { value: Vector2 }).value.set(shiftX, shiftY);
+        renderer.autoClear = true;
+        renderer.setRenderTarget(drawn);
+        renderer.render(scene, camera);
+        renderer.autoClear = exposure.first + draw === 0;
+        this.#pass(renderer, this.#expose, drawn.texture, light);
+        this.#taken += 1;
+      }
+      if (this.#taken === exposure.of) {
+        (this.#develop.uniforms.frame as { value: Vector2 }).value.set(width, height);
+        (this.#develop.uniforms.draws as { value: number }).value = exposure.of;
+        renderer.autoClear = true;
+        this.#pass(renderer, this.#develop, light.texture, bytes);
+        this.#finished = true;
+      }
+    } finally {
+      renderer.autoClear = autoClear;
+      renderer.setRenderTarget(null);
+      camera.position.copy(this.#eye);
+      camera.clearViewOffset();
+    }
+  }
+
+  /** What its programs are called: the mark no product build may carry (`capture-stays-out.ts`). */
+  get programs(): readonly string[] {
+    return [this.#expose.name, this.#develop.name];
+  }
+
+  /** The finished film frame's bytes, or `undefined` while a draw of it is still to come. */
+  read(renderer: WebGLRenderer): Uint8Array | undefined {
+    const bytes = this.#bytes;
+    if (bytes === undefined || !this.#finished) return undefined;
+    const into = new Uint8Array(bytes.width * bytes.height * 4);
+    renderer.readRenderTargetPixels(bytes, 0, 0, bytes.width, bytes.height, into);
+    return into;
+  }
+
+  dispose(): void {
+    for (const target of [this.#drawn, this.#light, this.#bytes]) target?.dispose();
+    this.#drawn = undefined;
+    this.#light = undefined;
+    this.#bytes = undefined;
+    this.#expose.dispose();
+    this.#develop.dispose();
+    this.#quad.geometry.dispose();
+  }
+
+  #pass(
+    renderer: WebGLRenderer,
+    material: ShaderMaterial,
+    from: Texture,
+    into: WebGLRenderTarget,
+  ): void {
+    (material.uniforms.tDiffuse as { value: unknown }).value = from;
+    this.#quad.material = material;
+    renderer.setRenderTarget(into);
+    renderer.render(this.#scene, this.#flat);
+  }
+
+  #targets(
+    width: number,
+    height: number,
+  ): readonly [WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget] {
+    if (this.#light?.width !== width || this.#light.height !== height) {
+      for (const target of [this.#drawn, this.#light, this.#bytes]) target?.dispose();
+      if (width % 2 !== 0) throw new Error('film: a frame is an even number of pixels wide');
+      const plain = {
+        depthBuffer: false,
+        generateMipmaps: false,
+        minFilter: NearestFilter,
+        magFilter: NearestFilter,
+      } as const;
+      this.#drawn = filmDrawTarget(width + FILM_SHIFT_PIXELS, height + FILM_SHIFT_PIXELS);
+      this.#light = new WebGLRenderTarget(width, height, { ...plain, type: FloatType });
+      this.#bytes = new WebGLRenderTarget((width * 3) / 2, height, plain);
+    }
+    return [this.#drawn, this.#light, this.#bytes] as [
+      WebGLRenderTarget,
+      WebGLRenderTarget,
+      WebGLRenderTarget,
+    ];
+  }
+}
+
 class ThreeGameView implements GameView {
   readonly hasContext: boolean;
   readonly #renderer: WebGLRenderer | undefined;
@@ -38485,6 +38795,10 @@ class ThreeGameView implements GameView {
   #quality: QualitySettings;
   /** #4638: draws the frame with the rung's edge smoothing. @see QualitySettings.edgeSmoothing */
   readonly #edges = new EdgeSmoother();
+  /** #4937: the film camera's, made on the first film frame of a capture build. */
+  #film: FilmGate | undefined;
+  /** @see GameView.filmCut */
+  #filmCut: number | undefined;
   /** This frame's world, for the sky dome, which is placed with the camera. */
   #world: WorldStyle = {
     skyColour: UNSET_COLOUR,
@@ -38677,6 +38991,13 @@ class ThreeGameView implements GameView {
       this.#realistic?.applyShade(shadow);
       this.#litRiders(frame.world, ground.drawn, light, shadow);
     }
+    // #4937: through a film camera's lens, in the capture build and no other:
+    // read inline, so that the bundler drops the gate from every other build.
+    if (import.meta.env.MODE === CAPTURE_MODE && given.film !== undefined) {
+      this.#film ??= new FilmGate();
+      this.#film.draw(this.#renderer, this.#scene, this.#camera, given.film);
+      return;
+    }
     // #4638: with the edge smoothing this device started the ride with, which
     // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
     this.#edges.render(this.#renderer, this.#scene, this.#camera, this.#quality.edgeSmoothing);
@@ -38853,6 +39174,8 @@ class ThreeGameView implements GameView {
           this.#drawing === 'realistic' ? FOLIAGE_SWAY_METRES : 0,
         )
       : placed;
+    // #4937: what a film camera is inside is what was just left out for it.
+    this.#filmCut = frame.film === undefined ? undefined : placed.length - scenery.length;
     // #4774: a wall, hedge or fence along this frame's ground, in either world.
     this.#scatter.update(scenery, frame.camera, frame);
     // #1835: the near pyramid the people and the mapped buildings are cleared
@@ -38901,10 +39224,9 @@ class ThreeGameView implements GameView {
         : undefined;
     // #2596: every rider but the rider's own faded out near the line from the
     // eye toward them, in both worlds' belts. @see riderFadeLine
-    const fade =
-      this.#riderFade === 'fade'
-        ? riderFadeLine(frame.camera, frame.markers, this.#fadeLine)
-        : undefined;
+    const fade = this.#fadesRiders(frame)
+      ? riderFadeLine(frame.camera, frame.markers, this.#fadeLine)
+      : undefined;
     // #2722: and the scenery cyclists' bicycles after them — exactly while
     // their bodies are drawn, which is while the people are.
     // #3282: and only on a rung that draws them.
@@ -39692,6 +40014,16 @@ class ThreeGameView implements GameView {
     };
   }
 
+  /** @see GameView.filmCut */
+  get filmCut(): number | undefined {
+    return this.#filmCut;
+  }
+
+  /** @see GameView.negative */
+  negative(): Uint8Array | undefined {
+    return this.#renderer === undefined ? undefined : this.#film?.read(this.#renderer);
+  }
+
   /** @see horizonColoursOf */
   get horizonColours(): {
     readonly fog: readonly [number, number, number];
@@ -40278,10 +40610,18 @@ class ThreeGameView implements GameView {
     this.#realistic?.riders.setShown(on);
   }
 
+  /**
+   * Whether `frame`'s riders fade as they come between the eye and the rider
+   * — #2596. Not on a film frame (#4937): its camera is placed to see them.
+   */
+  #fadesRiders(frame: SceneFrame): boolean {
+    return this.#riderFade === 'fade' && frame.film === undefined;
+  }
+
   /** Where this frame's shadows fall — #426. */
   #updateShadows(frame: SceneFrame): void {
     // #2596: a faded rider's shadow fades with it.
-    const fade = this.#riderFade === 'fade' ? this.#fadeLine : undefined;
+    const fade = this.#fadesRiders(frame) ? this.#fadeLine : undefined;
     this.#contactShadows.place(frame.markers, frame.world.sun, fade);
     this.#realistic?.shadows.place(frame.markers, frame.world.sun, fade);
     if (this.#riderShadows === 'map') {
@@ -40341,6 +40681,7 @@ class ThreeGameView implements GameView {
     // `WebGLRenderer` takes for granted.
     if (context !== 'kept') this.#renderer?.forceContextLoss();
     this.#edges.dispose();
+    this.#film?.dispose();
     if (context === 'kept') this.#renderer?.resetState();
     this.#renderer?.dispose();
   }

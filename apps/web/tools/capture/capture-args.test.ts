@@ -73,6 +73,14 @@ describe('capture’s arguments — #3152', () => {
     });
   });
 
+  it('takes the archive alone for a scene on a built-in route (#4937)', () => {
+    const parsed = parseCaptureArgs(['--scene', 'park', '--archive', '/maps/basemap.pmtiles']);
+    expect(parsed.ok && parsed.request).toMatchObject({
+      scene: 'park',
+      archive: '/maps/basemap.pmtiles',
+    });
+  });
+
   it('never repeats a refused start back: it is a place (ADR 0004 D)', () => {
     const parsed = parseCaptureArgs([
       '--scene',
@@ -95,7 +103,7 @@ describe('capture’s arguments — #3152', () => {
     [['--scene', 'x', '--scene', 'y'], /given twice/u],
     [
       ['--scene', 'gravel'],
-      /--scene is one of route-hud, climb, delivery, lap-race, workout, pacer, free-ride, not gravel/u,
+      /--scene is one of route-hud, climb, delivery, lap-race, workout, pacer, free-ride, park, not gravel/u,
     ],
     // #3154: a free ride's start and archive, both, and only a free ride's.
     [['--scene', 'free-ride'], /rides the open world, so it needs --start and --archive/u],
@@ -103,6 +111,10 @@ describe('capture’s arguments — #3152', () => {
     [['--start', '40.1,-75.2', '--archive', 'a.pmtiles'], /for a scene that rides the open world/u],
     [['--scene', 'free-ride', '--start', '91.0,-75.2', '--archive', 'a'], /latitude to 90/u],
     [['--scene', 'free-ride', '--start', '40.1;-75.2', '--archive', 'a'], /<lat>,<lon>/u],
+    // #4937: the park's map, and no start: where it starts is the route's own.
+    [['--scene', 'park'], /rides a built-in route, so it needs --archive/u],
+    [['--scene', 'park', '--archive', 'a', '--start', '40.1,-75.2'], /takes no --start/u],
+    [['--scene', 'climb', '--archive', 'a'], /for a scene that rides the open world/u],
     [['--seconds', '0'], /positive/u],
     [['--fps', '61'], /1 to 60/u],
     [['--fps', '2.5'], /1 to 60/u],

@@ -151,11 +151,12 @@ export interface SceneryModel {
   readonly name: string;
   readonly url: string;
   /**
-   * #4810: a village house, which stands on a stone base where its plot falls
-   * away, with `steps` down it from the door in the middle of its front or
-   * `plain` for one whose door is not there (`three-renderer.ts` §`onItsBase`).
+   * A village house's door: how far along its front from the middle, toward +X,
+   * in metres of the shape as it is drawn. Such a house stands on a stone base
+   * where its plot falls away, with steps down it from there (#4810, #4949;
+   * `three-renderer.ts` §`onItsBase`).
    */
-  readonly base?: 'steps' | 'plain';
+  readonly door?: number;
 }
 
 /**
@@ -219,9 +220,9 @@ export const SCENERY_MODELS: Partial<Record<SceneryKind, readonly SceneryModel[]
     { name: 'stone_largeC', url: stoneCUrl },
   ],
   building: [
-    { name: 'building-type-h', url: buildingHUrl, base: 'steps' },
-    { name: 'building-type-i', url: buildingIUrl, base: 'steps' },
-    { name: 'building-type-k', url: buildingKUrl, base: 'plain' },
+    { name: 'building-type-h', url: buildingHUrl, door: 0 },
+    { name: 'building-type-i', url: buildingIUrl, door: -0.05 },
+    { name: 'building-type-k', url: buildingKUrl, door: 1.59 },
   ],
 };
 
