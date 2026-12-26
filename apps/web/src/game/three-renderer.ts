@@ -172,6 +172,7 @@ import {
   Euler,
   ExtrudeGeometry,
   FileLoader,
+  FloatType,
   FogExp2,
   Group,
   HalfFloatType,
@@ -1037,6 +1038,7 @@ import type {
   DeliveryObstaclePiece,
   DeliveryPiece,
   DeliveryWeatherFrame,
+  FilmFrame,
   GameRenderer,
   GameView,
   LapRaceInView,
@@ -1065,6 +1067,8 @@ import {
   type CameraRig,
   verticalFieldOfViewDegrees,
 } from './camera';
+import { filmSample, focusSlide } from './capture-film';
+import { CAPTURE_MODE } from './capture-scene';
 import {
   CENTRE_LINE_LIFT_METRES,
   ROAD_COLOUR,
@@ -37862,6 +37866,263 @@ export class EdgeSmoother {
   }
 }
 
+/**
+ * What a film frame's one draw is made in — #4937. {@link smoothingTarget}'s
+ * target and its mark, so that the world is toned and fogged for it exactly as
+ * for the canvas, and at 16 bits a channel rather than eight: the canvas's own
+ * steps are what a grade of the film would show as bands.
+ */
+export function filmDrawTarget(width: number, height: number): WebGLRenderTarget {
+  const target = new WebGLRenderTarget(width, height, {
+    type: HalfFloatType,
+    colorSpace: SRGBColorSpace,
+    internalFormat: 'RGBA16F',
+    depthBuffer: true,
+    stencilBuffer: false,
+    generateMipmaps: false,
+    minFilter: NearestFilter,
+    magFilter: NearestFilter,
+  });
+  (target as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+  return target;
+}
+
+/**
+ * How many pixels a film frame's draws are moved about by, whole ones, and
+ * moved back as they are added up. What fades in the world is drawn as a grid
+ * of dots that stands still on the screen ({@link TREE_DITHER_DISCARD}), so
+ * draws that all stood still would keep the dots; moved over an eight by eight
+ * square, they average to the fade itself.
+ */
+const FILM_SHIFT_PIXELS = 8;
+
+/** Adds one draw to the film frame, as light: an average of encoded values is darker than the light was. */
+const FILM_EXPOSE_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 shift;
+  void main() {
+    vec3 drawn = clamp( texelFetch( tDiffuse, ivec2( gl_FragCoord.xy + shift ), 0 ).rgb, 0.0, 1.0 );
+    vec3 light = mix( pow( ( drawn + 0.055 ) / 1.055, vec3( 2.4 ) ), drawn / 12.92, vec3( lessThanEqual( drawn, vec3( 0.04045 ) ) ) );
+    gl_FragColor = vec4( light, 1.0 );
+  }`;
+
+/**
+ * Writes the average out as the bytes `ffmpeg` reads: three 16-bit numbers a
+ * pixel, least byte first, from the top row down. Four bytes fit a texel, so a
+ * row of the picture is one and a half times as many texels wide.
+ */
+const FILM_DEVELOP_FRAGMENT = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 frame;
+  uniform float draws;
+  float word( float at ) {
+    float pixel = floor( at / 3.0 );
+    vec3 light = texelFetch( tDiffuse, ivec2( int( pixel ), int( frame.y ) - 1 - int( gl_FragCoord.y ) ), 0 ).rgb / draws;
+    vec3 shown = mix( 1.055 * pow( light, vec3( 1.0 / 2.4 ) ) - 0.055, light * 12.92, vec3( lessThanEqual( light, vec3( 0.0031308 ) ) ) );
+    int channel = int( at - pixel * 3.0 );
+    return floor( clamp( channel == 0 ? shown.r : channel == 1 ? shown.g : shown.b, 0.0, 1.0 ) * 65535.0 + 0.5 );
+  }
+  void main() {
+    float at = floor( gl_FragCoord.x ) * 2.0;
+    float first = word( at );
+    float second = word( at + 1.0 );
+    gl_FragColor = vec4( mod( first, 256.0 ), floor( first / 256.0 ), mod( second, 256.0 ), floor( second / 256.0 ) ) / 255.0;
+  }`;
+
+/**
+ * Draws film frames — #4937, ⚠️ the capture build's alone: `ThreeGameView`
+ * makes one only where the build's mode is `capture-scene.ts` §`CAPTURE_MODE`,
+ * and the bundler drops the class from every other build.
+ *
+ * A film frame is many draws averaged as light, each from its own place on the
+ * lens ({@link filmSample}) and at its own moment of the open shutter, which
+ * is the ride's to move between calls. What moves is smeared by how far it
+ * moved, what is away from the focus is blurred by how far away it is, and an
+ * edge is as smooth as the draws are many. Nothing is estimated: each draw is
+ * the world from there and then.
+ */
+export class FilmGate {
+  #drawn: WebGLRenderTarget | undefined;
+  #light: WebGLRenderTarget | undefined;
+  #bytes: WebGLRenderTarget | undefined;
+  /** How many draws of the frame being made are in. */
+  #taken = 0;
+  #finished = false;
+  readonly #scene = new Scene();
+  readonly #flat = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly #expose = new ShaderMaterial({
+    name: 'oyl-film-expose',
+    uniforms: { tDiffuse: { value: null }, shift: { value: new Vector2() } },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: FILM_EXPOSE_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    transparent: true,
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneFactor,
+  });
+  readonly #develop = new ShaderMaterial({
+    name: 'oyl-film-develop',
+    uniforms: {
+      tDiffuse: { value: null },
+      frame: { value: new Vector2(1, 1) },
+      draws: { value: 1 },
+    },
+    vertexShader: FXAAShader.vertexShader,
+    fragmentShader: FILM_DEVELOP_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    blending: NoBlending,
+  });
+  readonly #quad = new Mesh(new PlaneGeometry(2, 2), this.#expose);
+  readonly #size = new Vector2();
+  readonly #eye = new Vector3();
+  readonly #right = new Vector3();
+  readonly #up = new Vector3();
+
+  constructor() {
+    this.#quad.frustumCulled = false;
+    this.#scene.add(this.#quad);
+  }
+
+  /**
+   * Draws `scene` through `film`'s lens: once to the canvas where it is no
+   * draw of a film frame, else {@link FilmExposure.draws} times into the frame.
+   * `camera` is where the middle of the lens is, and is left there.
+   */
+  draw(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, film: FilmFrame): void {
+    const { lens, exposure } = film;
+    camera.fov = lens.fieldOfViewDegrees;
+    camera.updateProjectionMatrix();
+    if (exposure === undefined) {
+      renderer.render(scene, camera);
+      return;
+    }
+    if (exposure.first === 0) {
+      this.#taken = 0;
+      this.#finished = false;
+    }
+    if (exposure.first !== this.#taken) {
+      throw new Error(
+        `film: draw ${String(exposure.first)} came after ${String(this.#taken)} of a frame`,
+      );
+    }
+    renderer.getDrawingBufferSize(this.#size);
+    const { x: width, y: height } = this.#size;
+    const [drawn, light, bytes] = this.#targets(width, height);
+    this.#eye.copy(camera.position);
+    camera.updateMatrixWorld();
+    camera.matrixWorld.extractBasis(this.#right, this.#up, new Vector3());
+    const { autoClear } = renderer;
+    try {
+      for (let draw = 0; draw < exposure.draws; draw += 1) {
+        const from = filmSample(exposure.first + draw);
+        const across = from.lensX * lens.apertureMetres;
+        const over = from.lensY * lens.apertureMetres;
+        const slide = focusSlide(lens, across, over, height);
+        camera.position
+          .copy(this.#eye)
+          .addScaledVector(this.#right, across)
+          .addScaledVector(this.#up, over);
+        const place = (exposure.first + draw) % FILM_SHIFT_PIXELS ** 2;
+        const shiftX = place % FILM_SHIFT_PIXELS;
+        const shiftY = Math.floor(place / FILM_SHIFT_PIXELS);
+        camera.setViewOffset(
+          width,
+          height,
+          slide.x + from.pixelX - shiftX,
+          // Down the picture, where the shift is up the target.
+          slide.y + from.pixelY - (FILM_SHIFT_PIXELS - shiftY),
+          width + FILM_SHIFT_PIXELS,
+          height + FILM_SHIFT_PIXELS,
+        );
+        (this.#expose.uniforms.shift as { value: Vector2 }).value.set(shiftX, shiftY);
+        renderer.autoClear = true;
+        renderer.setRenderTarget(drawn);
+        renderer.render(scene, camera);
+        renderer.autoClear = exposure.first + draw === 0;
+        this.#pass(renderer, this.#expose, drawn.texture, light);
+        this.#taken += 1;
+      }
+      if (this.#taken === exposure.of) {
+        (this.#develop.uniforms.frame as { value: Vector2 }).value.set(width, height);
+        (this.#develop.uniforms.draws as { value: number }).value = exposure.of;
+        renderer.autoClear = true;
+        this.#pass(renderer, this.#develop, light.texture, bytes);
+        this.#finished = true;
+      }
+    } finally {
+      renderer.autoClear = autoClear;
+      renderer.setRenderTarget(null);
+      camera.position.copy(this.#eye);
+      camera.clearViewOffset();
+    }
+  }
+
+  /** What its programs are called: the mark no product build may carry (`capture-stays-out.ts`). */
+  get programs(): readonly string[] {
+    return [this.#expose.name, this.#develop.name];
+  }
+
+  /** The finished film frame's bytes, or `undefined` while a draw of it is still to come. */
+  read(renderer: WebGLRenderer): Uint8Array | undefined {
+    const bytes = this.#bytes;
+    if (bytes === undefined || !this.#finished) return undefined;
+    const into = new Uint8Array(bytes.width * bytes.height * 4);
+    renderer.readRenderTargetPixels(bytes, 0, 0, bytes.width, bytes.height, into);
+    return into;
+  }
+
+  dispose(): void {
+    for (const target of [this.#drawn, this.#light, this.#bytes]) target?.dispose();
+    this.#drawn = undefined;
+    this.#light = undefined;
+    this.#bytes = undefined;
+    this.#expose.dispose();
+    this.#develop.dispose();
+    this.#quad.geometry.dispose();
+  }
+
+  #pass(
+    renderer: WebGLRenderer,
+    material: ShaderMaterial,
+    from: Texture,
+    into: WebGLRenderTarget,
+  ): void {
+    (material.uniforms.tDiffuse as { value: unknown }).value = from;
+    this.#quad.material = material;
+    renderer.setRenderTarget(into);
+    renderer.render(this.#scene, this.#flat);
+  }
+
+  #targets(
+    width: number,
+    height: number,
+  ): readonly [WebGLRenderTarget, WebGLRenderTarget, WebGLRenderTarget] {
+    if (this.#light?.width !== width || this.#light.height !== height) {
+      for (const target of [this.#drawn, this.#light, this.#bytes]) target?.dispose();
+      if (width % 2 !== 0) throw new Error('film: a frame is an even number of pixels wide');
+      const plain = {
+        depthBuffer: false,
+        generateMipmaps: false,
+        minFilter: NearestFilter,
+        magFilter: NearestFilter,
+      } as const;
+      this.#drawn = filmDrawTarget(width + FILM_SHIFT_PIXELS, height + FILM_SHIFT_PIXELS);
+      this.#light = new WebGLRenderTarget(width, height, { ...plain, type: FloatType });
+      this.#bytes = new WebGLRenderTarget((width * 3) / 2, height, plain);
+    }
+    return [this.#drawn, this.#light, this.#bytes] as [
+      WebGLRenderTarget,
+      WebGLRenderTarget,
+      WebGLRenderTarget,
+    ];
+  }
+}
+
 class ThreeGameView implements GameView {
   readonly hasContext: boolean;
   readonly #renderer: WebGLRenderer | undefined;
@@ -38103,6 +38364,10 @@ class ThreeGameView implements GameView {
   #quality: QualitySettings;
   /** #4638: draws the frame with the rung's edge smoothing. @see QualitySettings.edgeSmoothing */
   readonly #edges = new EdgeSmoother();
+  /** #4937: the film camera's, made on the first film frame of a capture build. */
+  #film: FilmGate | undefined;
+  /** @see GameView.filmCut */
+  #filmCut: number | undefined;
   /** This frame's world, for the sky dome, which is placed with the camera. */
   #world: WorldStyle = {
     skyColour: UNSET_COLOUR,
@@ -38295,6 +38560,13 @@ class ThreeGameView implements GameView {
       this.#realistic?.applyShade(shadow);
       this.#litRiders(frame.world, ground.drawn, light, shadow);
     }
+    // #4937: through a film camera's lens, in the capture build and no other:
+    // read inline, so that the bundler drops the gate from every other build.
+    if (import.meta.env.MODE === CAPTURE_MODE && given.film !== undefined) {
+      this.#film ??= new FilmGate();
+      this.#film.draw(this.#renderer, this.#scene, this.#camera, given.film);
+      return;
+    }
     // #4638: with the edge smoothing this device started the ride with, which
     // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
     this.#edges.render(this.#renderer, this.#scene, this.#camera, this.#quality.edgeSmoothing);
@@ -38471,6 +38743,8 @@ class ThreeGameView implements GameView {
           this.#drawing === 'realistic' ? FOLIAGE_SWAY_METRES : 0,
         )
       : placed;
+    // #4937: what a film camera is inside is what was just left out for it.
+    this.#filmCut = frame.film === undefined ? undefined : placed.length - scenery.length;
     // #4774: a wall, hedge or fence along this frame's ground, in either world.
     this.#scatter.update(scenery, frame.camera, frame);
     // #1835: the near pyramid the people and the mapped buildings are cleared
@@ -38519,8 +38793,9 @@ class ThreeGameView implements GameView {
         : undefined;
     // #2596: every rider but the rider's own faded out near the line from the
     // eye toward them, in both worlds' belts. @see riderFadeLine
+    // #4937: a film camera is placed to see them, so none is faded for it.
     const fade =
-      this.#riderFade === 'fade'
+      this.#riderFade === 'fade' && frame.film === undefined
         ? riderFadeLine(frame.camera, frame.markers, this.#fadeLine)
         : undefined;
     // #2722: and the scenery cyclists' bicycles after them — exactly while
@@ -39310,6 +39585,16 @@ class ThreeGameView implements GameView {
     };
   }
 
+  /** @see GameView.filmCut */
+  get filmCut(): number | undefined {
+    return this.#filmCut;
+  }
+
+  /** @see GameView.negative */
+  negative(): Uint8Array | undefined {
+    return this.#renderer === undefined ? undefined : this.#film?.read(this.#renderer);
+  }
+
   /** @see horizonColoursOf */
   get horizonColours(): {
     readonly fog: readonly [number, number, number];
@@ -39959,6 +40244,7 @@ class ThreeGameView implements GameView {
     // `WebGLRenderer` takes for granted.
     if (context !== 'kept') this.#renderer?.forceContextLoss();
     this.#edges.dispose();
+    this.#film?.dispose();
     if (context === 'kept') this.#renderer?.resetState();
     this.#renderer?.dispose();
   }

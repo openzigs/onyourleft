@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * A film frame is the canvas's own picture, averaged as light — #4937, in the
+ * pinned Chromium. `film-harness.ts`'s header says what is drawn, and what
+ * this does not prove.
+ */
+
+import { expect, test } from '@playwright/test';
+
+test('a film frame is the canvas’s picture, sixteen bits deep, averaged as light — #4937', async ({
+  page,
+}) => {
+  const response = await page.goto('/film.html');
+  expect(response?.status(), 'film.html did not load').toBe(200);
+  await page.waitForFunction(() => window.__oylFilm !== undefined);
+  const published = await page.evaluate(() => window.__oylFilm);
+  expect(published?.errors, 'the film harness reported an error').toEqual([]);
+  const film = published?.measurement;
+  if (film === undefined) throw new Error('the film harness published no measurement');
+  console.log(`#4937: ${JSON.stringify(film)}`);
+
+  expect(film.bytes).toBe(film.expectedBytes);
+  expect(film.readEarly, 'a frame was read with a draw of it still to come').toBe(false);
+
+  // The right way up and the same brightness, band by band from the sky down.
+  const bands = film.canvasBands;
+  for (const [index, level] of film.filmBands.entries()) {
+    expect(Math.abs(level - (bands[index] as number)), `band ${String(index)}`).toBeLessThan(0.02);
+  }
+  // Non-vacuity: upside down, the bands would be told apart.
+  expect(Math.abs((bands[0] as number) - (bands.at(-1) as number))).toBeGreaterThan(0.06);
+
+  // More than the canvas's 256 levels.
+  expect(film.between).toBeGreaterThan(film.bytes / 2 / 10);
+
+  // Averaged as light; and there was movement to average, so the encoded
+  // numbers, which would be nothing had they been averaged instead, are not.
+  expect(film.moved).toBeGreaterThan(0.001);
+  expect(film.light.mean).toBeLessThan(0.0002);
+  expect(film.light.encoded).toBeGreaterThan(film.light.mean * 5);
+
+  // A wide lens blurs what is not at its focus.
+  expect(film.blurred).toBeLessThan(film.sharp * 0.8);
+});

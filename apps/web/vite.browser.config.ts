@@ -168,6 +168,10 @@ export default defineConfig({
   // (ADR 0010 D-1), which 404s what it does not have. This makes the harness
   // server behave like the thing it stands in for.
   appType: 'mpa',
+  // #4937: which build the page stands for, asked of the page: `film.html` says
+  // it is the capture tool's, the one build with film cameras in it, and every
+  // other page says nothing and so is not. The app asks this in no other way.
+  define: { 'import.meta.env.MODE': 'globalThis.__oylHarnessMode' },
   build: {
     // Inside `browser/`, and named `dist`. Both halves matter: `.gitignore`
     // already ignores any `dist/`, and `scripts/check-repo-rules.sh` already
@@ -217,6 +221,8 @@ export default defineConfig({
         loop: 'browser/loop.html',
         // #543: a bend, drawn by the real renderer and read back from straight above.
         bend: 'browser/bend.html',
+        // #4937: film frames averaged by the real GPU code, read back.
+        film: 'browser/film.html',
         // #428: the home screen, laid out at a tablet's width and at 320 px.
         home: 'browser/home.html',
         // #528: the tripod phone's filming sign, at a phone's size — whether

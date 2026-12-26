@@ -18,6 +18,9 @@
  * the chapter list for the description. #3223: `--music aurora-ride` mixes
  * the app's own CC0 menu loop under it, and a description draft credits it.
  *
+ * #4937: `-- --shot park-beside --archive <map>` renders one shot of the demo
+ * film (`scripts/film.ts`) to a ProRes 422 HQ master at 3840×2160.
+ *
  * Needs `ffmpeg` with `libx264` on the PATH and the pinned Chromium
  * (`playwright install chromium`). Neither is shipped.
  */
@@ -25,7 +28,9 @@
 import { fileURLToPath } from 'node:url';
 
 import { captureName, parseCaptureArgs, parseScriptArgs } from './capture-args';
+import { parseFilmArgs } from './film-args';
 import { renderCapture } from './render-capture';
+import { renderFilm } from './render-film';
 import { renderScript } from './render-script';
 
 // #3153: the capture build's own directory (`vite.config.ts`), never `dist`.
@@ -33,6 +38,29 @@ const DIST = fileURLToPath(new URL('../../capture/dist/app', import.meta.url));
 const OUT = fileURLToPath(new URL('../../capture/dist', import.meta.url));
 
 const argv = process.argv.slice(2);
+// #4937: a shot of the demo film, to a master for the editor.
+if (argv.includes('--shot')) {
+  const asked = parseFilmArgs(argv);
+  if (!asked.ok) {
+    console.error(asked.message);
+    process.exit(2);
+  }
+  const film = await renderFilm(asked.request, {
+    dist: DIST,
+    out: asked.request.out ?? OUT,
+    onFrame: (frame, of) => {
+      if (frame % asked.request.fps === 0 || frame === of) {
+        console.log(`film: ${asked.request.shot} ${String(frame)}/${String(of)} frames`);
+      }
+    },
+  });
+  console.log(`film: ${film.master}`);
+  console.log(
+    `film: ${String(film.frames)} frames, ${film.secondsPerSecond.toFixed(1)} s of rendering a ` +
+      `second of film; the rider went from ${film.along.map((at) => at.toFixed(0)).join(' to ')} m`,
+  );
+  process.exit(0);
+}
 if (argv.includes('--script')) {
   const asked = parseScriptArgs(argv);
   if (!asked.ok) {

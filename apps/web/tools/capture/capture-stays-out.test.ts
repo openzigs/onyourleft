@@ -7,8 +7,11 @@ import {
   CAPTURE_SCENE_MARK as SCENE_MARK,
   CAPTURE_SCENES,
 } from '../../src/game/capture-scene';
+import { CAPTURE_SHOT_KEY } from '../../src/game/capture-film';
+import { FilmGate } from '../../src/game/three-renderer';
 import {
   CAPTURE_BUILD_MODE,
+  CAPTURE_FILM_MARKS,
   CAPTURE_SCENE_MARK,
   captureInProduct,
   captureOutDir,
@@ -64,6 +67,21 @@ describe('no build but the capture tool’s carries capture mode — PR #3160', 
     expect(() => {
       runPlugin('production', WITH_SCENE);
     }).toThrow(/oyl-capture-stays-out: a production build [\s\S]*- assets\/ride\.js/);
+  });
+
+  it('mirrors the film cameras’ marks, and fails a production build that carries either — #4937', () => {
+    const [shot, gate] = CAPTURE_FILM_MARKS;
+    expect(CAPTURE_SHOT_KEY.startsWith(shot)).toBe(true);
+    expect(new FilmGate().programs.every((name) => name.startsWith(gate))).toBe(true);
+    for (const code of [`x["${CAPTURE_SHOT_KEY}"]`, `{name:"${gate}expose"}`]) {
+      const bundle = { 'assets/three.js': { type: 'chunk', fileName: 'assets/three.js', code } };
+      expect(() => {
+        runPlugin('production', bundle);
+      }).toThrow(/a production build carries .*film camera[\s\S]*- assets\/three\.js/);
+      expect(() => {
+        runPlugin('capture', bundle);
+      }).not.toThrow();
+    }
   });
 
   it('lets the capture tool’s build carry it — the control', () => {

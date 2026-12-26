@@ -128,6 +128,11 @@ export interface CaptureScene {
    */
   readonly openWorld?: boolean | undefined;
   /**
+   * #4937: the scene rides a built-in route whose map is read from the
+   * basemap, which the capture command must have a local copy of.
+   */
+  readonly mapped?: boolean | undefined;
+  /**
    * #3153: how far along the road the ride starts, metres — a simulated
    * ride's own start (`simulated-rider.ts` §`startMetres`), so a scene is
    * not a minute of riding to its first house. Absent, the start line.
@@ -182,6 +187,9 @@ export const CAPTURE_CLIMB_START_METRES = 1_000;
  * - `pacer` (#3153): beside the pacer, racing a bundled synthetic best.
  * - `free-ride` (#3154): the open world from the command's start, taking the
  *   left at the first junction and the right at the next.
+ * - `park` (#4937): the built-in Central Park loop, at a pace a film camera
+ *   can keep up with. It needs a local copy of the map, as `free-ride` does,
+ *   and no street's name is painted on its road.
  */
 export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
   'route-hud': {
@@ -287,6 +295,17 @@ export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
       { kind: 'turn', second: 2, press: 'left' },
       { kind: 'turn', second: 2, press: 'right' },
     ],
+  },
+  park: {
+    id: 'oyl-capture-scene:park',
+    keys: [
+      { second: 0, watts: 260, cadence: 88, heartRate: 132 },
+      { second: 15, watts: 235, cadence: 90, heartRate: 142 },
+      { second: 60, watts: 225, cadence: 89, heartRate: 146 },
+    ],
+    route: { id: 'preset:central-park', name: 'Central Park loop' },
+    startMetres: 1_500,
+    mapped: true,
   },
 };
 
@@ -430,6 +449,12 @@ export interface CaptureSnapshot {
    * these are equal. Absent on a frame published before the log existed.
    */
   readonly events?: readonly CaptureEvent[] | undefined;
+  /**
+   * #4937: on a frame a film camera drew (`capture-film.ts`), why it may not
+   * stand where it is, if it may not, and how many trees, bushes, walls and
+   * posts it is inside. The capture tool stops on either.
+   */
+  readonly film?: { readonly fault: string | undefined; readonly cut: number } | undefined;
 }
 
 /**

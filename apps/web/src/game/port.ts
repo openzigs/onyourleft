@@ -754,6 +754,40 @@ export interface SceneFrame {
    * `ground-cover-belt.test.ts` off the belt it fills.
    */
   readonly groundCover?: GroundCoverInView | undefined;
+  /**
+   * The film camera's lens, and which draws of a film frame this is — #4937
+   * (`capture-film.ts`). {@link camera} is then the film camera. In the
+   * capture build alone: no other reads it, and none sets it.
+   */
+  readonly film?: FilmFrame | undefined;
+}
+
+/** A film camera's lens — #4937. @see SceneFrame.film */
+export interface FilmLens {
+  /** From the top of the frame to the bottom, as three's camera takes it. */
+  readonly fieldOfViewDegrees: number;
+  /** How far away it is sharp, metres. */
+  readonly focusMetres: number;
+  /** Half the width of its opening, metres: 0 is sharp at every distance. */
+  readonly apertureMetres: number;
+}
+
+/**
+ * Which draws of one film frame a {@link SceneFrame} is — #4937: a film frame
+ * is {@link of} draws averaged, taken across the time the shutter is open and
+ * across the lens, and this is {@link draws} of them from {@link first}.
+ */
+export interface FilmExposure {
+  readonly first: number;
+  readonly draws: number;
+  readonly of: number;
+}
+
+/** @see SceneFrame.film */
+export interface FilmFrame {
+  readonly lens: FilmLens;
+  /** Absent, the frame is drawn once to the canvas through the lens's middle, and is no film frame. */
+  readonly exposure?: FilmExposure | undefined;
 }
 
 /**
@@ -999,6 +1033,19 @@ export interface GameView {
    * such a view, so the member nobody supplies fails rather than passes.
    */
   readonly drawnWorld?: QualitySettings['world'] | undefined;
+  /**
+   * #4937, the capture build's alone, and optional for {@link drawnWorld}'s
+   * reason. How many trees, bushes, walls and posts the near plane would have
+   * cut on the last film frame, which are left out of it: a film camera with
+   * any is inside one. `undefined` where no film camera drew.
+   */
+  readonly filmCut?: number | undefined;
+  /**
+   * #4937: the film frame the last {@link FilmExposure} finished, as rows of
+   * red, green and blue from the top left, 16 bits each, least first (what
+   * `ffmpeg` calls `rgb48le`); `undefined` until every draw of one is in.
+   */
+  readonly negative?: (() => Uint8Array | undefined) | undefined;
 }
 
 /** Creates views. The one thing `three-renderer.ts` exports. */

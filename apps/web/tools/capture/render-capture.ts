@@ -364,28 +364,50 @@ export function captureArchiveUrl(webRoot: string): string | undefined {
     ?.archiveUrl;
 }
 
-/** Capture `request` from the built app; resolves once the video is written and closed. */
-export async function renderCapture(
+/** What {@link withCaptureRide} needs beyond the request. */
+export interface CaptureRideOptions {
+  readonly dist: string;
+  /** Chromium's arguments; the gate's own ({@link LAUNCH_ARGS}) where absent. */
+  readonly launchArgs?: readonly string[] | undefined;
+  /**
+   * #4937: how many of the video's pixels are one of the page's, 1 where
+   * absent: at 2 a 3840 × 2160 video has the ride screen of a 1920 × 1080 one,
+   * with twice the detail each way.
+   */
+  readonly pixelRatio?: number | undefined;
+  /** #4937: a script the page runs before the app's own, as source text. */
+  readonly before?: string | undefined;
+}
+
+/** A capture's ride, its clocks held at the press and its realistic world drawn. */
+export interface CaptureRide {
+  readonly page: Page;
+  /** What the ride's last uncounted frame said. */
+  readonly warm: CaptureSnapshot;
+  readonly requests: CaptureRequests;
+  /** Origins the page asked for and was refused. */
+  readonly refused: ReadonlySet<string>;
+}
+
+/**
+ * Open the built app, choose what `request`'s scene rides, press *Ride*, and
+ * hand `use` the ride with its clocks held; the browser is closed after it.
+ */
+export async function withCaptureRide<T>(
   request: CaptureRequest,
-  options: CaptureOptions,
-): Promise<CaptureResult> {
+  options: CaptureRideOptions,
+  use: (ride: CaptureRide) => Promise<T>,
+): Promise<T> {
   const dist = resolve(options.dist);
   if (!existsSync(join(dist, 'index.html'))) {
     throw new Error(`no built app at ${dist}: run vite build --mode capture first`);
   }
-  const ffmpeg = options.ffmpeg ?? 'ffmpeg';
-  if (!hasEncoder(encoders(ffmpeg), 'libx264')) {
-    throw new Error('capture: this ffmpeg has no libx264, which the H.264 output needs');
-  }
-  mkdirSync(options.out, { recursive: true });
-  const mp4 = options.encoder?.mp4 ?? join(options.out, captureName(request));
-  const skip = options.skipFrames ?? 0;
-
-  const browser = await chromium.launch({ args: LAUNCH_ARGS });
+  const pixelRatio = options.pixelRatio ?? 1;
+  const browser = await chromium.launch({ args: [...(options.launchArgs ?? LAUNCH_ARGS)] });
   try {
     const context = await browser.newContext({
-      viewport: { width: request.width, height: request.height },
-      deviceScaleFactor: 1,
+      viewport: { width: request.width / pixelRatio, height: request.height / pixelRatio },
+      deviceScaleFactor: pixelRatio,
       colorScheme: 'dark',
       reducedMotion: 'no-preference',
       // The HUD's clock and the ride's season, read in this zone at {@link CAPTURE_DATE_MS}.
@@ -428,6 +450,7 @@ export async function renderCapture(
     await context.addInitScript({
       content: `(${installCaptureClock.toString()})(window);`,
     });
+    if (options.before !== undefined) await context.addInitScript({ content: options.before });
     const page = await context.newPage();
     await importRoute(page);
     await setRiderWeight(page);
@@ -455,6 +478,25 @@ export async function renderCapture(
       () => Date.now(),
     );
 
+    return await use({ page, warm, requests: log, refused });
+  } finally {
+    await browser.close();
+  }
+}
+
+/** Capture `request` from the built app; resolves once the video is written and closed. */
+export async function renderCapture(
+  request: CaptureRequest,
+  options: CaptureOptions,
+): Promise<CaptureResult> {
+  const ffmpeg = options.ffmpeg ?? 'ffmpeg';
+  if (!hasEncoder(encoders(ffmpeg), 'libx264')) {
+    throw new Error('capture: this ffmpeg has no libx264, which the H.264 output needs');
+  }
+  mkdirSync(options.out, { recursive: true });
+  const mp4 = options.encoder?.mp4 ?? join(options.out, captureName(request));
+  const skip = options.skipFrames ?? 0;
+  return withCaptureRide(request, options, async ({ page, warm, requests: log, refused }) => {
     const encoder = options.encoder?.into ?? startEncoder(ffmpeg, captureMp4Args(request.fps, mp4));
     const stepMs = 1000 / request.fps;
     const frames = captureFrames(request);
@@ -486,10 +528,7 @@ export async function renderCapture(
     const events = join(options.out, captureEventsName(request));
     writeFileSync(events, `${JSON.stringify(captureEventsFile(request, last), null, 2)}\n`);
     const requests = join(options.out, captureRequestsName(request));
-    const logged: CaptureRequests = log;
-    writeFileSync(requests, `${JSON.stringify(logged, null, 2)}\n`);
+    writeFileSync(requests, `${JSON.stringify(log, null, 2)}\n`);
     return { mp4, events, requests, frames: frames - skip, last, refused: [...refused] };
-  } finally {
-    await browser.close();
-  }
+  });
 }
