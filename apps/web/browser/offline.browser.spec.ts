@@ -156,6 +156,9 @@ const EXPECTED_PRECACHE = distFiles()
   // `dist` and deliberately NOT precached: ten megabytes a rider who never
   // draws a route has no use for, fetched on the first routed leg instead.
   .filter((file) => !file.startsWith('routing/'))
+  // ⚠️ #4641: a built-in route's stored light is in `dist` and deliberately
+  // NOT precached: a ride of that route reads it a stretch at a time.
+  .filter((file) => !file.startsWith('light/'))
   .sort();
 
 /** The realistic world's files in `dist`: there, and not to be cached. ADR 0026 D-7. */
@@ -164,6 +167,8 @@ const REALISTIC_IN_DIST = distFiles().filter((file) => file.startsWith('realisti
 const POSE_IN_DIST = distFiles().filter((file) => file.startsWith('pose/'));
 
 const ROUTING_IN_DIST = distFiles().filter((file) => file.startsWith('routing/'));
+
+const LIGHT_IN_DIST = distFiles().filter((file) => file.startsWith('light/'));
 
 /**
  * What the worker actually cached, read out of the browser.
@@ -363,6 +368,14 @@ test.describe('what the worker actually cached', () => {
     expect(ROUTING_IN_DIST.some((file) => file.endsWith('.wasm'))).toBe(true);
     expect(ROUTING_IN_DIST.some((file) => file.endsWith('.js'))).toBe(true);
     expect(precached.filter((entry) => entry.startsWith('routing/'))).toEqual([]);
+  });
+
+  test('holds none of a built-in route’s stored light, which IS in the build — #4641', () => {
+    // Both halves, as above: the blocks and the licence that goes with them are
+    // really in `dist`, and none of them reached the cache a real browser filled.
+    expect(LIGHT_IN_DIST.some((file) => file.endsWith('.light'))).toBe(true);
+    expect(LIGHT_IN_DIST.some((file) => file.endsWith('/LICENCE.txt'))).toBe(true);
+    expect(precached.filter((entry) => entry.startsWith('light/'))).toEqual([]);
   });
 
   test('leaves the control outside the cache, and outside dist entirely', () => {
