@@ -28,7 +28,7 @@ import {
   withHouseFooting,
   type FootedGeometry,
 } from './house-footing';
-import { footedOver, footingCorners } from './house-footing-testing';
+import { footedOver, footingCorners, smallerOf } from './house-footing-testing';
 import { HOUSE_MODELS, MAIN_STREET_MODEL, VILLAGE_HOUSE_MODELS } from './house-models';
 import { groundHeightReader, standingOnGround } from './landform';
 import { readGlb } from './model-bytes-testing';
@@ -635,7 +635,7 @@ function sweep(name: string, route: () => RouteProfile): Sweep {
       );
       // #4810: and the smaller house, which a frame may draw there instead,
       // stands at the same floor with no corner of its own over air.
-      const { house: _model, ...kind } = item;
+      const kind = smallerOf(item);
       const smaller = groundedFootprintOf(kind);
       if (smaller === undefined) throw new Error('no outline');
       const itsOwn = footingCorners(kind, { ...smaller, cut: 0 }).map(([x, z]) => ground(x, z));

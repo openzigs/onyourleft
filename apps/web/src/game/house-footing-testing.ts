@@ -12,6 +12,7 @@
 
 import { horizontalSpread } from './camera';
 import type { SceneFrame } from './port';
+import type { ScatterItem } from './scatter';
 
 /** A tablet's screen, wide over high: the widest a rider sees. */
 const SCREEN = 16 / 9;
@@ -34,6 +35,12 @@ export function floorsInView({
     floors.set(`${x.toFixed(3)}:${z.toFixed(3)}`, y);
   }
   return floors;
+}
+
+/** A plot's item as the smaller house a frame may draw there instead of its model — #4810. */
+export function smallerOf(item: ScatterItem): ScatterItem {
+  const { house, ...kind } = item;
+  return house === undefined ? item : kind;
 }
 
 /** A plot's item, as far as standing it goes. */

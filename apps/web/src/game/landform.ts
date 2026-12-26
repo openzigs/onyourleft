@@ -2791,8 +2791,8 @@ export function footedFloor(
  * ⚠️ **Continuous in each height it reads, but the heights are not in the
  * ride** — #4810. On a FRAME's ground a corner gains or loses its ground, or
  * another leg's sheet comes over it, from one metre to the next, and the whole
- * house steps with it: 1.8 m up and down again fourteen times in view on
- * `windingRoute(2_000)`. So a route's houses are stood on the ground of their
+ * house steps with it: on `windingRoute(2_000)` 1.8 m up, and a metre of riding
+ * on down again, in view. So a route's houses are stood on the ground of their
  * place, which is one for the ride (`settled-ground.ts` §`settledHeightAt`), and
  * only the open world's, whose road is not known ahead, on the frame's.
  * There a house still steps, 0.46 m at most on the lowland test grid, but not
