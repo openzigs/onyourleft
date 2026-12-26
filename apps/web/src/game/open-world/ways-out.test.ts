@@ -31,19 +31,23 @@ import {
 } from '@onyourleft/domain';
 import { gridGraph, roughGround, type SyntheticGround } from '@onyourleft/domain/rolling-testing';
 
+import { HOUSE_CUT_METRES } from '../house-footing';
+import { floorsInView, footingCorners } from '../house-footing-testing';
 import {
   JUNCTION_HEADING_METRES,
   TURNED_JUNCTION_DEGREES,
   junctionWayWidth,
 } from '../junction-surface';
 import { NO_LAND_CLASS, countrysideWithout } from '../land-class';
-import { ROAD_CLEARANCE_METRES, standingOnGround } from '../landform';
+import { ROAD_CLEARANCE_METRES, groundHeightReader, standingOnGround } from '../landform';
 import { distanceToDrawnRoad } from '../road-grid';
 import {
   BOUNDARY_KINDS,
   STRUCTURE_FOOTPRINTS,
   footprintClearance,
+  groundedFootprintOf,
   onSettlementGround,
+  plotOnRoad,
   structuresOnWay,
   structuresWithin,
 } from '../settlements';
@@ -653,10 +657,121 @@ describe('the scenery along a way out — #3051', () => {
     expect(built.length).toBeGreaterThan(30);
     // Every one a building: the budget keeps a house before a field's wall.
     expect(built.every((item) => !BOUNDARY_KINDS.has(item.kind as StructureKind))).toBe(true);
+    // #4810: but the few the ground of the road now taken holds no house on.
+    const taken = road.view.profile;
+    const holds = built.filter((item) =>
+      plotOnRoad(item, taken, corridorOrigin(taken), scatterSeed(taken), NO_LAND_CLASS),
+    );
+    expect(holds.length / built.length).toBeGreaterThan(0.7);
     // MEASURED-STRUCTURES
-    expect(kept(built, after.scatter) / built.length).toBeGreaterThan(0.85);
+    expect(kept(holds, after.scatter) / holds.length).toBeGreaterThan(0.85);
     const grown = before.scatter.filter((item) => !isStructureKind(item.kind));
     expect(kept(grown, after.scatter) / grown.length).toBeGreaterThan(0.85);
+  });
+
+  /** `item`, a model on its plot, as the smaller house a frame may draw there instead. */
+  function smallerOf({ house: _model, ...kind }: ScatterItem): ScatterItem {
+    return kind;
+  }
+
+  /**
+   * How far each house stands off `ground`, the highest first: the ground over
+   * the foot of its door, and the smaller house's worst corner over air.
+   */
+  function standing(
+    items: readonly ScatterItem[],
+    ground: (x: number, z: number) => number,
+  ): { readonly doors: readonly number[]; readonly air: readonly number[] } {
+    const heightsUnder = (item: ScatterItem): readonly number[] => {
+      const outline = groundedFootprintOf(item);
+      if (outline === undefined) throw new Error('no outline');
+      return footingCorners(item, { ...outline, cut: 0 }).map(([x, z]) => ground(x, z));
+    };
+    const known = (heights: readonly number[]): number[] =>
+      heights.filter((height) => !Number.isNaN(height));
+    const models = items.filter((item) => item.house !== undefined);
+    return {
+      doors: models.map((item) => Math.max(...known(heightsUnder(item).slice(2))) - item.y),
+      air: models.map(
+        (item) =>
+          item.y -
+          (groundedFootprintOf(smallerOf(item))?.depth ?? 0) -
+          Math.min(...known(heightsUnder(smallerOf(item)))),
+      ),
+    };
+  }
+
+  it('buries no house’s door in the hillside of the road being ridden, and hangs none over it — #4810', () => {
+    const { road, rider } = approach(3, LOWLAND);
+    const all = { scatterItems: 0, structureItems: 100_000 };
+    const frame = frameAt(road, rider, all);
+    const ground = groundHeightReader(frame.terrain.mesh);
+    const worst = (metresOff: readonly number[]): number => Math.max(...metresOff);
+    // A doorstep's height, and a hand's for the ground being drawn in triangles.
+    const least = HOUSE_CUT_METRES + 0.05;
+    const drawn = standing(frame.scatter, ground);
+    expect(drawn.doors.length).toBeGreaterThan(10);
+    expect(worst(drawn.doors)).toBeLessThanOrEqual(least);
+    expect(worst(drawn.air)).toBeLessThanOrEqual(least);
+    // The control: every plot along the ways as the way planned it, stood on
+    // that same ground, as a frame stood them until now. 11 doors and 19
+    // smaller houses, the worst 3.76 m and 1.58 m, when it was measured.
+    const { profile } = road.view;
+    const planned = road
+      .waysOut(rider)
+      .flatMap((way) => structuresOnWay(way, corridorOrigin(profile), scatterSeed(profile)).items);
+    const before = standing(
+      standingOnGround(planned, frame.terrain.mesh, groundedFootprintOf),
+      ground,
+    );
+    expect(before.doors.filter((over) => over > least).length).toBeGreaterThan(5);
+    expect(worst(before.doors)).toBeGreaterThan(2);
+    expect(before.air.filter((over) => over > least).length).toBeGreaterThan(5);
+    // Such a plot is empty, or the smaller house on its own ground: both are here.
+    const inFrame = new Set(frame.scatter.map(({ x, z }) => `${String(x)}:${String(z)}`));
+    const plots = planned.filter((item) => item.house !== undefined);
+    const asIts = plots.map((item) =>
+      plotOnRoad(item, profile, corridorOrigin(profile), scatterSeed(profile), NO_LAND_CLASS),
+    );
+    const smaller = asIts.filter((item) => item !== undefined && item.house === undefined);
+    expect(smaller.length).toBeGreaterThan(0);
+    const empty = plots.filter((_item, at) => asIts[at] === undefined);
+    expect(empty.length).toBeGreaterThan(5);
+    for (const { x, z } of empty) expect(inFrame.has(`${String(x)}:${String(z)}`)).toBe(false);
+    // The smaller house stands there with its own door and corners on the ground.
+    const houses = smaller.map((item) =>
+      frame.scatter.find((each) => each.x === item?.x && each.z === item.z),
+    );
+    const stood = houses.filter((item) => item !== undefined);
+    expect(stood.length).toBeGreaterThan(0);
+    for (const item of stood) {
+      expect(item.house).toBeUndefined();
+      const outline = groundedFootprintOf(item);
+      if (outline === undefined) throw new Error('no outline');
+      const under = footingCorners(item, { ...outline, cut: 0 }).map(([x, z]) => ground(x, z));
+      expect(Math.max(...under.slice(2)) - item.y).toBeLessThanOrEqual(least);
+      expect(item.y - outline.depth - Math.min(...under)).toBeLessThanOrEqual(0.05);
+    }
+  });
+
+  it('steps no house up or down in the camera’s frame, riding up to a crossroads and through it — #4810', () => {
+    const { road, junction } = approach(3, LOWLAND);
+    let before = new Map<string, number>();
+    let held = 0;
+    for (let past = -120; past <= 60; past += 3) {
+      const rider = junction.distance + past;
+      road.follow(rider);
+      const frame = frameAt(road, rider, { scatterItems: 0, structureItems: 100_000 });
+      const now = floorsInView(frame);
+      for (const [place, floor] of now) {
+        const was = before.get(place);
+        if (was === undefined) continue;
+        held += 1;
+        expect(Math.abs(floor - was), `${String(past)} m past it`).toBeLessThan(0.3);
+      }
+      before = new Map(now);
+    }
+    expect(held).toBeGreaterThan(200);
   });
 
   it('stands off the road the route takes', () => {

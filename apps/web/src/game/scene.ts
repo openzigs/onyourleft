@@ -177,6 +177,7 @@ import {
   clearOfBuildings,
   clearOfSettlements,
   groundedFootprintOf,
+  plotOnRoad,
   structureClearance,
   structuresAt,
   structuresOnWay,
@@ -184,6 +185,7 @@ import {
   urbanOfTown,
   type MappedTown,
   type SettlementFootprint,
+  type StructuresOnWay,
 } from './settlements';
 import {
   armsOnTheDrawnRoad,
@@ -1093,6 +1095,35 @@ function drawnOnPastTheEnd(input: SceneInput): SceneInput {
  */
 const SCATTER_SLOPES: RunSlopes = { values: new Float32Array(512) };
 
+/**
+ * The height an item stands at for the whole ride, whichever leg's ground this
+ * frame draws over it, or `false` for one that stands on the frame's: a
+ * plant's ({@link isScattered}, #4907), and since #4810 a village house
+ * model's floor. @see settledHeightAt
+ */
+function settledAt(
+  input: SceneInput,
+  seed: number,
+  riderDistance: number,
+  item: ScatterItem,
+): number | false {
+  const { x, z, rotation } = item;
+  const footprint = item.house === undefined ? undefined : groundedFootprintOf(item);
+  if (footprint === undefined && !isScattered(item)) return false;
+  return (
+    settledHeightAt(
+      input.profile,
+      input.origin,
+      seed,
+      input.landClass ?? NO_LAND_CLASS,
+      riderDistance,
+      x,
+      z,
+      footprint && { rotation, footprint },
+    ) ?? false
+  );
+}
+
 /** Builds one frame. */
 export function sceneFrame(given: SceneInput): SceneFrame {
   // #3336: past a route's end, the road and the world go on.
@@ -1631,21 +1662,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     items,
     ground,
     groundedFootprintOf,
-    // #4907: and a plant at its place's own height, whichever leg's ground
-    // this frame draws over it.
-    (item) =>
-      onItsPavement(item) ||
-      (isScattered(item) &&
-        (settledHeightAt(
-          input.profile,
-          input.origin,
-          seed,
-          input.landClass ?? NO_LAND_CLASS,
-          riderDistance,
-          item.x,
-          item.z,
-        ) ??
-          false)),
+    (item) => onItsPavement(item) || settledAt(input, seed, riderDistance, item),
     BOUNDARY_RUNS,
     SCATTER_SLOPES,
   );
@@ -3441,6 +3458,7 @@ function scenery(
   // #3051: and those along every way out the route does not take, under the
   // one budget: the road's and the ways' together, so what a frame carries
   // does not turn on which of them the route takes.
+  const emptied: ScatterItem[] = [];
   const structures = boundariesUncomposed(
     input,
     withStructuresOnWays(
@@ -3451,6 +3469,7 @@ function scenery(
       last.along,
       structureBudget - billboards.length,
       footprints,
+      emptied,
       land,
       countryside,
     ),
@@ -3463,6 +3482,9 @@ function scenery(
     clearOfSideRoads(structures, sideRoads, SCENERY_CLEARANCE, sideRoadNaturalMargin),
     input.mappedBuildings,
   );
+  // #4810: nothing grows where a plot was left empty either, so no tree comes
+  // up at a junction choice beside a plot the road then taken empties.
+  const plots = emptied.length === 0 ? built : [...built, ...emptied];
   // #3319: the street trees, on built-up land by design, so never through
   // #1534's rule — but off every side road's mouth, mapped building and
   // driveway by their drawn reach, as the natural scenery is, and off every
@@ -3493,7 +3515,7 @@ function scenery(
       sideRoadNaturalMargin,
     );
   const offBuilt = (trees: readonly ScatterItem[]): readonly ScatterItem[] =>
-    clearOfBillboards(clearOfBuildings(trees, built), billboards);
+    clearOfBillboards(clearOfBuildings(trees, plots), billboards);
   const plantedClear = (
     trees: readonly ScatterItem[],
     roads: readonly SideRoad[],
@@ -3594,7 +3616,7 @@ function scenery(
     SCENERY_CLEARANCE,
     sideRoadNaturalMargin,
   );
-  const standing = clearOfBillboards(clearOfBuildings(cleared, built), billboards);
+  const standing = clearOfBillboards(clearOfBuildings(cleared, plots), billboards);
   let feet: readonly BoundaryFoot[] | undefined;
   return {
     scatter: [...built, ...planted, ...standing],
@@ -3623,7 +3645,7 @@ function scenery(
               SCENERY_CLEARANCE,
               margin,
             ),
-            built,
+            plots,
           ),
           billboards,
         ).length === 1
@@ -4350,7 +4372,9 @@ function withCyclistsOnWays(
  * ways out (#3051, {@link SceneInput.waysOut}) that a frame carries: the
  * ways' as far along each as the view reaches through its junction, which is
  * `toMetres` on the road, and off the road. Each way's ground is appended to
- * `footprints`, after the road's own, so the natural scenery keeps off both.
+ * `footprints`, after the road's own, so the natural scenery keeps off both,
+ * and each plot the road's ground holds no house on (#4810) to `emptied`, for
+ * the same reason.
  *
  * **One budget, and no say in it for which is the road.** Where the road's
  * and the ways' together pass `most`, the buildings are kept before the field
@@ -4369,6 +4393,7 @@ function withStructuresOnWays(
   toMetres: number,
   most: number,
   footprints: SettlementFootprint[],
+  emptied: ScatterItem[],
   land: LandClassMask,
   countryside: Countryside,
 ): readonly ScatterItem[] {
@@ -4384,8 +4409,15 @@ function withStructuresOnWays(
     // As far along the way as this frame's view reaches through its junction.
     const reach = toMetres - ((sceneryAnchor(way.profile)?.origin ?? 0) - rides);
     const within = structuresWithin(built, reach);
+    const onRoad = builtOnTheRoad(built, input, seed, land);
     for (let index = 0; index < within.items; index += 1) {
-      onWays.push(built.items[index] as ScatterItem);
+      const item = onRoad[index];
+      // #4810: a plot the road's ground holds no house on is left empty.
+      if (item === undefined) {
+        emptied.push(built.items[index] as ScatterItem);
+        continue;
+      }
+      onWays.push(item);
       boundaries.push(built.boundaries[index] as boolean);
     }
     for (let index = 0; index < within.footprints; index += 1) {
@@ -4419,6 +4451,33 @@ function withStructuresOnWays(
     if (index < placed.length || clear(item)) kept.push(item);
   }
   return kept;
+}
+
+/** {@link builtOnTheRoad}'s, by what was built along the way. */
+const builtOnRoads = new WeakMap<
+  StructuresOnWay,
+  { readonly road: RouteProfile; readonly items: readonly (ScatterItem | undefined)[] }
+>();
+
+/**
+ * What stands along a way, each plot as the ground of the road being ridden
+ * lets it stand (`settlements.ts` §`plotOnRoad`) — #4810: asked once for a way
+ * and a road, and again only when the road is another, at a choice, a U-turn
+ * or a trim.
+ */
+function builtOnTheRoad(
+  built: StructuresOnWay,
+  input: SceneInput,
+  seed: number,
+  land: LandClassMask,
+): readonly (ScatterItem | undefined)[] {
+  const held = builtOnRoads.get(built);
+  if (held?.road === input.profile) return held.items;
+  const items = built.items.map((item) =>
+    plotOnRoad(item, input.profile, input.origin, seed, land),
+  );
+  builtOnRoads.set(built, { road: input.profile, items });
+  return items;
 }
 
 /**

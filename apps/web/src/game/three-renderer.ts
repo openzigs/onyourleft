@@ -3539,9 +3539,16 @@ function slopeAt(scatter: readonly ScatterItem[], item: ScatterItem, after: numb
  * metre of the shape's `z` goes, and a yaw leaves that column's `y` nought.
  *
  * ⚠️ three turns an instance's normals by the matrix's own three columns,
- * which is exact for a turn and a scale and not for a shear: a sheared
- * piece's top is lit as if it were level. On a 25 % slope that is 14° on a
- * coping; its sides, which face across the piece, are lit exactly.
+ * which is exact for a turn and a scale and not for a shear. On a 25 % slope
+ * each of these is 14° out:
+ *
+ * - a piece's top — a coping, a hedge's crown, a rail — which slopes and is lit
+ *   as if it were level;
+ * - every face that looks along the piece — its two ends, and the front and the
+ *   back of each post — which is still upright and is lit as if it leaned by the
+ *   slope (#4810).
+ *
+ * Its sides, which face across the piece, are lit exactly.
  */
 function shearAlong(matrix: Matrix4, slope: number, scale: number): void {
   if (slope !== 0) (matrix.elements as number[])[9] = slope * scale;

@@ -2658,8 +2658,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         belt allocates a number a height read. ⚠️ Lent: a
                         frame's slopes are the next frame's once it is
                         built, as its ground is. A sheared piece's top is
-                        lit as if level (three turns an instance's normals
-                        by its matrix's columns). `boundary-ends.test.ts`;
+                        lit as if level, and its end faces and the front and
+                        back of its posts as if they leaned (three turns an
+                        instance's normals by its matrix's columns).
+                        ⚠️ Since #4810 the ground half way to each end is read
+                        too, and a dip there lowers that end as one under the
+                        middle does (§`overDip`): beside a tight bend a hedge
+                        whose ends and middle were on the bank had a point 2 m
+                        over the grass, 21 m from the rider.
+                        `boundary-ends.test.ts`;
                         the view's own hand-off is the browser gate's
                         (`game.browser.spec.ts`, §`slopedSceneryOf`): the
                         stylised world's in the required run
@@ -2695,7 +2702,23 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         open-world junction), the floor stays within the
                         footing's reach of the lowest ground and the uphill
                         side is cut in deeper; left out, 17 of one frame's
-                        57 models went and came back. `house-footing.test.ts`
+                        57 models went and came back. ⚠️ **Since #4810 a
+                        plot along a way out is asked again on the ground of
+                        the road being RIDDEN** (§`plotOnRoad`, once a road):
+                        it keeps its model where that ground holds both the
+                        model and the 9 m house on the one floor (either may
+                        be drawn on it, which is why
+                        §`HOUSE_DOOR_FOOTING_METRES` is `buildings.ts`
+                        §`FOUNDATION_METRES`), else is that house by itself,
+                        else is EMPTY. A door was 3.8 m under a hillside at
+                        one crossroads. The price is at a junction choice: the
+                        plots of the street left that the new road's ground
+                        does not hold go, 150 m off at the nearest. ⚠️ And a
+                        route's house has ONE floor height a pass, as a plant
+                        has (`settled-ground.ts` §`settledHeightAt`,
+                        `house`): off each frame's ground one went 1.8 m up
+                        and down again in view. `house-footing.test.ts`,
+                        `house-steps.test.ts`, `open-world/ways-out.test.ts`
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
                         (#4408, ADR 0116): planned in idle time, four

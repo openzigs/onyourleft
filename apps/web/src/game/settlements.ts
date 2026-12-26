@@ -141,7 +141,12 @@ import {
 import type { ChainLinkPiece } from './chain-link';
 import { sceneryGrid, wrappedCell, type SceneryGrid } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
-import { leastSquaredNearRoad, nearestOnDrawnRoad, squaredToSegment } from './road-grid';
+import {
+  leastSquaredNearRoad,
+  nearestOnDrawnRoad,
+  squaredToSegment,
+  type NearestOnRoad,
+} from './road-grid';
 import { buildingSettingOf } from './stylised-shapes';
 import { drawnRoadFrame, type CorridorOrigin } from './terrain';
 import type { UrbanClassMap } from './urban-class';
@@ -2656,34 +2661,126 @@ function modelStands(
   // back ends from the road.
   const footing = plot.house === undefined ? undefined : modelFootingOf(item.kind, plot.house);
   if (footing?.cut === undefined) return true;
-  let lowest = Number.POSITIVE_INFINITY;
-  let doorEnd = Number.POSITIVE_INFINITY;
-  let front = Number.NEGATIVE_INFINITY;
-  let behind = Number.NEGATIVE_INFINITY;
   for (let corner = 0; corner < 4; corner += 1) {
     const along = plot.along + (corner % 2 === 0 ? -model.x : model.x);
     const lateral = plot.lateral - (corner < 2 ? model.back : model.front);
-    const ground = terrainHeightAt(profile, origin, seed, along, lateral * plot.side, land);
-    if (ground < lowest) lowest = ground;
-    if (corner < 2) {
-      if (ground > behind) behind = ground;
-    } else {
-      if (ground > front) front = ground;
-      if (ground < doorEnd) doorEnd = ground;
-    }
+    PLOT_CORNERS[corner] = terrainHeightAt(profile, origin, seed, along, lateral * plot.side, land);
   }
-  const floor = footedFloor(
-    lowest,
-    front,
-    behind,
-    footing.depth,
-    footing.cut,
-    footing.cutBehind ?? footing.cut,
-  );
+  return footingHolds(footing, PLOT_CORNERS);
+}
+
+/** The ground under a plot's outline, its two back corners and then its two front ones, reused. */
+const PLOT_CORNERS = new Float64Array(4);
+
+/**
+ * Whether a model on `footing` stands as {@link modelStands} says on ground
+ * whose heights under its two back corners and its two front ones are
+ * `corners` — #4775, and since #4810 {@link plotOnRoad}'s question too.
+ */
+function footingHolds(footing: GroundedFootprint, corners: Float64Array): boolean {
+  const doorEnd = Math.min(corners[2] as number, corners[3] as number);
+  const floor = plotFloor(footing, corners);
   return (
-    floor - lowest <= footing.depth - MODEL_PLOT_MARGIN_METRES &&
+    floor - Math.min(...corners) <= footing.depth - MODEL_PLOT_MARGIN_METRES &&
     floor - doorEnd <= HOUSE_DOOR_FOOTING_METRES
   );
+}
+
+/** Where `landform.ts` §`footedFloor` puts the floor of a model over `corners`. @see footingHolds */
+function plotFloor(footing: GroundedFootprint, corners: Float64Array): number {
+  const cut = footing.cut ?? 0;
+  return footedFloor(
+    Math.min(...corners),
+    Math.max(corners[2] as number, corners[3] as number),
+    Math.max(corners[0] as number, corners[1] as number),
+    footing.depth,
+    cut,
+    footing.cutBehind ?? cut,
+  );
+}
+
+/** How far from the road {@link plotOnRoad} looks for it: a little nearer first, as most are. */
+const PLOT_ROAD_REACHES = [64, 256, 480] as const;
+
+/**
+ * A village plot that stands along a way out of an open-world junction, as
+ * the road being ridden lets it stand — #4810: the plot itself; the plot as
+ * its kind, the smaller house; or `undefined`, an empty plot.
+ *
+ * The way planned it on ground levelled beside the way ({@link modelStands}).
+ * Until the rider takes that way the frame draws the ground of the road they
+ * are on, a hillside there: at one crossroads of the lowland test grid 11 of
+ * 48 models had more than 0.3 m of ground over the foot of their door, 3.76 m
+ * the most, and 22 of its 51 plots had a corner of the smaller house as far
+ * over air. So `profile`'s ground is asked the same question
+ * ({@link footingHolds}), and of that house's own outline too, since either may
+ * be drawn on the one floor. A plot it will not hold both on is drawn as its
+ * kind, standing by itself, where that keeps every corner over its
+ * foundation's foot and its door no more than a doorstep
+ * (`house-footing.ts` §`HOUSE_CUT_METRES`) in the ground, and is left empty
+ * where it does not.
+ *
+ * ⚠️ **Asked of the road and not of the frame** ({@link terrainHeightAt}): a
+ * frame's rows move under a house with the rider, and one decided by them
+ * came and went. This changes only when the road does, and it does change
+ * then: at a junction choice the plots along the street left are asked about
+ * the ground of the one taken, and those it does not hold go. A plot planned as
+ * its kind, and every other structure along a way, is handed back as it is.
+ */
+export function plotOnRoad(
+  item: ScatterItem,
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  land: LandClassMask,
+): ScatterItem | undefined {
+  const { house, ...kind } = item;
+  const footing = groundedFootprintOf(item);
+  if (house === undefined || footing === undefined) return item;
+  let near: NearestOnRoad | undefined;
+  for (const reach of PLOT_ROAD_REACHES) {
+    near ??= nearestOnDrawnRoad(profile, origin, item.x, item.z, reach);
+  }
+  const road = near && drawnRoadFrame(profile, origin, near.along);
+  // Past the ground of the road, where no frame draws anything.
+  if (near === undefined || road === undefined) return item;
+  const { along, lateral } = near;
+  const cos = Math.cos(item.rotation);
+  const sin = Math.sin(item.rotation);
+  const under = ({ x, back, front }: GroundedFootprint): void => {
+    for (let corner = 0; corner < 4; corner += 1) {
+      const ahead = corner < 2 ? back : front;
+      const across = corner % 2 === 0 ? -x : x;
+      const dx = across * cos + ahead * sin;
+      const dz = ahead * cos - across * sin;
+      PLOT_CORNERS[corner] = terrainHeightAt(
+        profile,
+        origin,
+        seed,
+        along + dx * road.normalZ - dz * road.normalX,
+        lateral + dx * road.normalX + dz * road.normalZ,
+        land,
+      );
+    }
+  };
+  // The house drawn as its kind stands at the model's floor: its own corners too.
+  const outline = groundedFootprintOf(kind);
+  if (outline === undefined) return item;
+  under(footing);
+  const floor = plotFloor(footing, PLOT_CORNERS);
+  const holds = footingHolds(footing, PLOT_CORNERS);
+  under(outline);
+  const lowest = Math.min(...PLOT_CORNERS);
+  if (holds && floor - outline.depth - lowest <= MODEL_PLOT_MARGIN_METRES) return item;
+  // As `landform.ts` §`standingOnGround` stands that house by itself: at the
+  // ground under its middle, or lowered until its foundation meets the lowest.
+  const middle = terrainHeightAt(profile, origin, seed, along, lateral, land);
+  const air = Math.max(0, middle - outline.depth - lowest);
+  const doorEnd = Math.max(PLOT_CORNERS[2] as number, PLOT_CORNERS[3] as number);
+  return air <= outline.depth - MODEL_PLOT_MARGIN_METRES &&
+    doorEnd - (middle - air) <= HOUSE_CUT_METRES
+    ? kind
+    : undefined;
 }
 
 /**

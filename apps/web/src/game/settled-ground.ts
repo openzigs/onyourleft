@@ -25,6 +25,11 @@
  * one height is on both. The plant has each pass's, and goes from one to the
  * next in the frame that no longer draws the first: as its ground does.
  *
+ * ⚠️ **And a village house model's floor, since #4810**, by the same passes: the
+ * ground under its corners is asked on the pass its point's is
+ * ({@link settledHeightAt} §`house`). On a frame's ground a house stood 1.8 m
+ * up for a few metres of riding, in view, and down again.
+ *
  * Every height here is a function of the route and the place alone, so it is
  * the same on lap two, and the same whichever way the rider's odometer came
  * to it. What is kept is kept to save asking again, never to remember.
@@ -40,7 +45,12 @@
 import type { RouteProfile } from '@onyourleft/domain';
 
 import { LEVELLING_REACH_METRES, type LandClassMask } from './land-class';
-import { groundBuiltAside, TERRAIN_COLUMN_OFFSETS } from './landform';
+import {
+  footedOn,
+  groundBuiltAside,
+  TERRAIN_COLUMN_OFFSETS,
+  type GroundedFootprint,
+} from './landform';
 import { drawnPastTheFinish } from './past-the-finish';
 import { nearestOnDrawnRoad, passesOnDrawnRoad } from './road-grid';
 import { sameOrigin } from './scatter';
@@ -126,8 +136,16 @@ interface Place {
    * and all of them, asked as it came into view, were a ground built for each.
    */
   readonly heights: (number | undefined)[];
+  /** #4810: what stands there, where that is a house: its heights are its floor's. */
+  readonly house: House | undefined;
   /** The land the heights were asked on: on another only the passes hold. */
   readonly land: LandClassMask;
+}
+
+/** A house on a footing: the way it faces, and its outline. @see settledHeightAt */
+interface House {
+  readonly rotation: number;
+  readonly footprint: GroundedFootprint;
 }
 
 interface Settled {
@@ -142,6 +160,8 @@ interface Settled {
   readonly unmapped: Unmapped | undefined;
   /** By {@link placeKey}. */
   readonly at: Map<number, Place>;
+  /** The same of the houses. */
+  readonly houses: Map<number, Place>;
 }
 
 /**
@@ -257,25 +277,37 @@ function heightBefore(asked: Settled, along: number, x: number, z: number): numb
   return Number.NaN;
 }
 
-function placeAt(ride: Settled, x: number, z: number): Place {
+function placeAt(ride: Settled, x: number, z: number, house?: House): Place {
+  const places = house === undefined ? ride.at : ride.houses;
   const key = placeKey(x, z);
-  const known = ride.at.get(key);
+  const known = places.get(key);
   const same = known !== undefined && known.x === x && known.z === z;
   if (same && known.land === ride.land) return known;
   const along = same ? known.along : passesBeside(ride, x, z);
-  const place = { x, z, along, heights: along.map(() => undefined), land: ride.land };
-  ride.at.set(key, place);
-  if (ride.at.size > PLACES_KEPT) {
-    ride.at.delete(ride.at.keys().next().value as number);
+  const place = { x, z, along, heights: along.map(() => undefined), house, land: ride.land };
+  places.set(key, place);
+  if (places.size > PLACES_KEPT) {
+    places.delete(places.keys().next().value as number);
   }
   return place;
 }
 
-/** The ground's own height at `place` on its `pass`, kept once it is asked. */
+/**
+ * The ground's own height at `place` on its `pass`, kept once it is asked —
+ * and a house's floor over it, its corners' ground asked on the same pass.
+ */
 function heightOn(ride: Settled, place: Place, pass: number): number {
   const known = place.heights[pass];
   if (known !== undefined) return known;
-  const height = heightBefore(ride, place.along[pass] as number, place.x, place.z);
+  const along = place.along[pass] as number;
+  const { x, z, house } = place;
+  const ground = heightBefore(ride, along, x, z);
+  const height =
+    house === undefined || Number.isNaN(ground)
+      ? ground
+      : footedOn({ x, z, rotation: house.rotation }, house.footprint, ground, (atX, atZ) =>
+          heightBefore(ride, along, atX, atZ),
+        );
   place.heights[pass] = height;
   return height;
 }
@@ -332,6 +364,7 @@ function rideOn(
     stretches: same ? held.stretches : new Map<number, Ground>(),
     unmapped: same ? held.unmapped : held && unmappedOn(held, land),
     at: held?.profile === profile ? held.at : new Map<number, Place>(),
+    houses: held?.profile === profile ? held.houses : new Map<number, Place>(),
   };
   return settled;
 }
@@ -373,6 +406,11 @@ export function settlePastTheFinish(
  * `riderDistance`, or `undefined` where the ride has none to give: no ground
  * is drawn there from the road beside it, or the ride is through the open
  * world, whose road is the rider's to choose and is not known ahead.
+ *
+ * With a `house` there, the height of its floor (`landform.ts` §`footedOn`) over
+ * the ground under it on that one pass — #4810: on a frame's own ground a house
+ * stepped as another leg's came over a corner of it, 1.8 m up and down again
+ * with its trees standing still.
  */
 export function settledHeightAt(
   profile: RouteProfile,
@@ -382,11 +420,12 @@ export function settledHeightAt(
   riderDistance: number,
   x: number,
   z: number,
+  house?: House,
 ): number | undefined {
   const route = routeOf(profile);
   if (sceneryAnchor(route) !== undefined) return undefined;
   const ride = rideOn(profile, origin, seed, land);
-  const place = placeAt(ride, x, z);
+  const place = placeAt(ride, x, z, house);
   // Of the passes that have ground there, the first still drawn: the one being
   // ridden up to or just past.
   const from = riderDistance - VIEW_BEHIND_METRES;

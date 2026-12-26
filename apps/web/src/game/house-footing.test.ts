@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { metres, type RouteProfile } from '@onyourleft/domain';
 
+import { FOUNDATION_METRES } from './buildings';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import {
   HOUSE_CUT_BEHIND_METRES,
@@ -52,6 +53,7 @@ import {
   structuresAt,
 } from './settlements';
 import { atStartLine } from './simulation';
+import { DOOR_PATH_LIFT_METRES } from './streets';
 import { corridorOrigin } from './terrain';
 import { VillageHouseBelt, type RealisticHouses } from './three-renderer';
 
@@ -486,8 +488,13 @@ describe('where a frame stands a village’s house models — #4775', () => {
     expect(stoodGentle.y - Math.min(...flat)).toBeLessThan(HOUSE_FOOTING_METRES);
   });
 
+  it('reaches no further down at the door than the smaller house’s own foundation — #4810', () => {
+    // Either may be drawn on the same floor (`settlements.ts` §`footingHolds`).
+    expect(HOUSE_DOOR_FOOTING_METRES).toBeLessThanOrEqual(FOUNDATION_METRES);
+  });
+
   it.each(ROUTES)(
-    'on %s: every model’s floor is where the rule puts it on the ground that frame draws, no corner over air',
+    'on %s: every model’s floor is where the rule puts it on the drawn ground, at one height all ride, no corner over air',
     (name, route) => {
       const { planned, stood, onFooting, deepest, cutIn, inReach, leftOut } = sweep(name, route);
       expect(planned).toBeGreaterThan(4);
@@ -503,6 +510,20 @@ describe('where a frame stands a village’s house models — #4775', () => {
     },
   );
 
+  it('meets the front path of every plot that has one, within a doorstep down and the door’s footing up — #4810', () => {
+    // A village draws no drive: a path from the pavement is all that leads to
+    // a door (`streets.ts` §`doorPathOf`), laid on the ground and not the floor.
+    const all = ROUTES.flatMap(([name, route]) => sweep(name, route).pathSteps);
+    expect(all.length).toBeGreaterThan(200);
+    // Down: the door's end is no more than its cut in the ground, and the path lies on that.
+    expect(Math.min(...all)).toBeGreaterThanOrEqual(
+      -(HOUSE_CUT_METRES + DOOR_PATH_LIFT_METRES + SETTLED_WITHIN_METRES),
+    );
+    // Up: 0.49 m at most, and not one sighting in ten over a doorstep.
+    expect(Math.max(...all)).toBeLessThan(HOUSE_DOOR_FOOTING_METRES);
+    expect(all.filter((step) => step > HOUSE_CUT_METRES).length / all.length).toBeLessThan(0.1);
+  });
+
   it('on valleyRoute(), whose plots rise behind them: a house is cut in behind past a doorstep, and its door stays near the ground', () => {
     const { stood, cutBehind, doorHighest, risingBehind } = sweep('valleyRoute()', valleyRoute);
     // The control: most of what stands here has the ground over its floor
@@ -514,6 +535,14 @@ describe('where a frame stands a village’s house models — #4775', () => {
     expect(doorHighest).toBeLessThan(HOUSE_DOOR_FOOTING_METRES + MODEL_PLOT_MARGIN_METRES);
   });
 });
+
+/**
+ * How far from where the rule puts it on ONE frame's ground a floor may be —
+ * #4810: **0.1**, metres. It has one height a pass, off the road's ground
+ * (`settled-ground.ts`), and each frame's triangles lie a little over or under
+ * that: 0.07 m was the most over these five routes (2026-12-26).
+ */
+const SETTLED_WITHIN_METRES = 0.1;
 
 /** What {@link sweep} counted on a route, over a frame every 50 m. */
 interface Sweep {
@@ -533,6 +562,8 @@ interface Sweep {
   /** Planned models with drawn ground and scenery round them, and how many of those were not drawn. */
   readonly inReach: number;
   readonly leftOut: number;
+  /** How far each house's floor is over the end of the front path at its door, below it negative. */
+  readonly pathSteps: readonly number[];
 }
 
 const SWEEPS = new Map<string, Sweep>();
@@ -569,6 +600,8 @@ function sweep(name: string, route: () => RouteProfile): Sweep {
     inReach: 0,
     leftOut: 0,
   };
+  const floors = new Map<string, number>();
+  const pathSteps: number[] = [];
   for (let along = 0; along <= profile.totalDistance; along += 50) {
     const frame = frameAt(profile, along);
     const ground = groundHeightReader(frame.terrain.mesh);
@@ -578,8 +611,13 @@ function sweep(name: string, route: () => RouteProfile): Sweep {
     for (const item of drawn.values()) {
       const where = `${item.kind} at ${String(along)}`;
       const outline = outlineOf(item);
-      // Where the rule puts it…
-      expect(item.y, where).toBeCloseTo(footedOver(ground, item, outline)?.floor ?? NaN, 9);
+      // Where the rule puts it, to a triangle's width…
+      const off = Math.abs(item.y - (footedOver(ground, item, outline)?.floor ?? NaN));
+      expect(off, where).toBeLessThanOrEqual(SETTLED_WITHIN_METRES);
+      // …and at the height the frame before had it at (#4810)…
+      const had = floors.get(key(item)) ?? item.y;
+      floors.set(key(item), item.y);
+      expect(item.y, where).toBe(had);
       // …which is: no corner's ground further under its floor than its
       // footing reaches, and, on these routes, where no frame draws a plot
       // steeper than it was planned, none further over it than its end's cut.
@@ -589,9 +627,25 @@ function sweep(name: string, route: () => RouteProfile): Sweep {
       const under = (corners: readonly number[]): number =>
         Math.max(0, ...corners.filter((height) => !Number.isNaN(height)).map((h) => item.y - h));
       expect(under(heights), where).toBeLessThanOrEqual(HOUSE_FOOTING_METRES);
-      expect(over(heights.slice(2)), where).toBeLessThanOrEqual(outline.cut + 1e-9);
-      expect(over(heights.slice(0, 2)), where).toBeLessThanOrEqual(outline.cutBehind + 1e-9);
+      expect(over(heights.slice(2)), where).toBeLessThanOrEqual(
+        outline.cut + SETTLED_WITHIN_METRES,
+      );
+      expect(over(heights.slice(0, 2)), where).toBeLessThanOrEqual(
+        outline.cutBehind + SETTLED_WITHIN_METRES,
+      );
+      // #4810: and the smaller house, which a frame may draw there instead,
+      // stands at the same floor with no corner of its own over air.
+      const { house: _model, ...kind } = item;
+      const smaller = groundedFootprintOf(kind);
+      if (smaller === undefined) throw new Error('no outline');
+      const itsOwn = footingCorners(kind, { ...smaller, cut: 0 }).map(([x, z]) => ground(x, z));
+      expect(under(itsOwn), where).toBeLessThanOrEqual(smaller.depth + 0.01);
       counts.stood += 1;
+      for (const { walk } of frame.streets.flatMap((street) => street.doorPaths)) {
+        const [x, y, z] = walk.slice(-3) as unknown as [number, number, number];
+        // The path's end is at the door of the plot's kind, 3 to 5 m before its point.
+        if (Math.hypot(x - item.x, z - item.z) < 6) pathSteps.push(item.y - y);
+      }
       if (under(heights) > 0.3) counts.onFooting += 1;
       if (over(heights) > 0.05) counts.cutIn += 1;
       if (over(heights.slice(0, 2)) > outline.cut + 0.05) counts.cutBehind += 1;
@@ -610,7 +664,7 @@ function sweep(name: string, route: () => RouteProfile): Sweep {
       if (!drawn.has(key(item))) counts.leftOut += 1;
     }
   }
-  const result = { planned: planned.length, ...counts };
+  const result = { planned: planned.length, ...counts, pathSteps };
   SWEEPS.set(name, result);
   return result;
 }

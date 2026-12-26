@@ -21,9 +21,13 @@
  *   so far behind it that its door end would stand more than
  *   {@link HOUSE_DOOR_FOOTING_METRES} up, is planned as its kind — the 9 m
  *   procedural house, which has a foundation of its own (`settlements.ts`
- *   §`modelStands`) — and where a frame draws other ground than a plot was
- *   planned on, the floor stays within the footing's reach of the lowest
- *   ground and the uphill side is cut in deeper.
+ *   §`modelStands`). A plot along a way out of an open-world junction is asked
+ *   again on the ground of the road being ridden, and is that house or empty
+ *   where it does not hold (§`plotOnRoad`, #4810). Where a frame still draws
+ *   other ground than those two saw, the floor stays within the footing's reach
+ *   of the lowest ground and the uphill side is cut in deeper.
+ * - **When it moves** is never in view: it has one height for a pass of the
+ *   road (`settled-ground.ts`, #4810).
  * - **What it costs** is two triangles an edge, in the model's own mesh and
  *   material: no draw call, and priced with the model in the structure term
  *   (`three-renderer.ts` §`VillageHouseBelt`).
@@ -31,6 +35,8 @@
  * Pure, and names no rendering library. No coordinate is formatted into any
  * string here.
  */
+
+import { FOUNDATION_METRES } from './buildings';
 
 /**
  * How far below its floor a house model's footing reaches, in metres: **2**.
@@ -66,8 +72,15 @@ export const HOUSE_CUT_BEHIND_METRES = 0.9;
  * the air against a blank wall, at the end of the house a rider sees first:
  * a plot that would need more is planned as its kind (`settlements.ts`
  * §`modelStands`). *This repository's choice.*
+ *
+ * ⚠️ **It is the smaller house's foundation, and may be no more — #4810.** A
+ * plot planned with a model is stood by the model's rule whichever of the two
+ * is drawn, and the smaller one is what is drawn in the stylised world and
+ * wherever the structure term has no room. Its front is the model's front, so
+ * a model's door end further up than that foundation would stand the smaller
+ * house's own front corners over air.
  */
-export const HOUSE_DOOR_FOOTING_METRES = 0.6;
+export const HOUSE_DOOR_FOOTING_METRES = FOUNDATION_METRES;
 
 /** How near `y = 0` a vertex is on the ground the model stands on, in metres. */
 const ON_THE_GROUND_METRES = 0.02;

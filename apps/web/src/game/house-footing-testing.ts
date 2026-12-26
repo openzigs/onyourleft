@@ -10,6 +10,32 @@
  * the suffix as test support.
  */
 
+import { horizontalSpread } from './camera';
+import type { SceneFrame } from './port';
+
+/** A tablet's screen, wide over high: the widest a rider sees. */
+const SCREEN = 16 / 9;
+
+/**
+ * The floor of every house model in the camera's frame, by where it stands —
+ * #4810. In the frame is a house any of whose 10 m round its point is.
+ */
+export function floorsInView({
+  scatter,
+  camera,
+}: Pick<SceneFrame, 'scatter' | 'camera'>): ReadonlyMap<string, number> {
+  const floors = new Map<string, number>();
+  for (const { house, x, y, z } of scatter) {
+    if (house === undefined) continue;
+    const [dx, dz] = [x - camera.x, z - camera.z];
+    const ahead = dx * camera.headingX + dz * camera.headingZ;
+    const across = Math.abs(dx * camera.headingZ - dz * camera.headingX);
+    if (ahead < -10 || across > Math.max(0, ahead) * horizontalSpread(SCREEN) + 10) continue;
+    floors.set(`${x.toFixed(3)}:${z.toFixed(3)}`, y);
+  }
+  return floors;
+}
+
 /** A plot's item, as far as standing it goes. */
 export interface FootedPiece {
   readonly x: number;
