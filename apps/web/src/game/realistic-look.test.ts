@@ -620,9 +620,22 @@ describe('the ground’s program — #4639', () => {
   });
 
   it('reads the ground’s photograph once a fragment and its mean once: the far sample that was never drawn is not read — #4723', () => {
-    for (const { fragment } of [ground(ALL_SURFACES), ground({ treeLine: { value: 123 } })]) {
-      // Every read of `map`, however it is spelt: the near one and the mean.
-      expect(fragment.match(/\btexture(?:2D|Lod)?\(\s*map\s*,/g)).toHaveLength(2);
+    const plain = ground({ treeLine: { value: 123 } }).fragment;
+    // #4740: a grass laid in pieces reads it by its own slopes as well, on a
+    // fragment that did not read it already or is at a cut.
+    const pieces = ground(ALL_SURFACES).fragment;
+    // Every read of `map`, however it is spelt: the near one and the mean.
+    expect(plain.match(/\btexture(?:2D|Lod|Grad)?\(\s*map\s*,/g)).toHaveLength(2);
+    expect(pieces.match(/\btexture(?:2D|Lod|Grad)?\(\s*map\s*,/g)).toEqual([
+      'texture(map,',
+      'texture(map,',
+      'textureGrad(map,',
+      'textureLod(map,',
+    ]);
+    // The first two are the two arms of one `#ifdef`.
+    const arms = pieces.split('texture(map,')[1] ?? '';
+    expect(arms).toContain('#else');
+    for (const fragment of [plain, pieces]) {
       expect(fragment).toContain('vec3 oylTexel = oylNear;');
       expect(fragment).not.toContain('oylFar');
     }
@@ -926,16 +939,13 @@ describe('the ground under snow — #4710', () => {
       expect(fade).toBeGreaterThan(branch);
       expect(cut).toBeGreaterThan(fade);
       expect(multiplied).toBeGreaterThan(cut);
-      // No texture is read for it: the ground's own two reads of its map.
+      // No texture is read for it: the ground's own reads of its map.
       // #4728: the near one is the rung's biased read, moved down by the snow
       // and by nothing with none; the mean is as it was.
-      expect(
-        fragment.split(
-          'vec3 oylNear = texture(map, vMapUv, oylTextureLodBias + oylSnowGrainLevels * oylSnowHere).rgb;',
-        ),
-      ).toHaveLength(2);
+      expect(fragment).toMatch(
+        /oylNear = texture\(map, vMapUv, oylTextureLodBias \+ oylSnowGrainLevels \* oylSnowHere\)\.rgb;/,
+      );
       expect(fragment.split('uniform float oylSnowGrainLevels;')).toHaveLength(2);
-      expect(fragment.split('texture(map,')).toHaveLength(2);
       // #4723: the far sample's read is gone, and the near one is `texture(` now.
       expect(fragment.split('texture2D(map,')).toHaveLength(1);
       expect(fragment.split('textureLod(map,')).toHaveLength(2);

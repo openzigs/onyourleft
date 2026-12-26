@@ -204,9 +204,10 @@ describe('the bare rock a steep bank wears — #1274', () => {
     expect(fragment).toContain('oylCragShare = oylRock * groundShares.w;');
     // Sampled only where it is, colour and normal alike, over its own mean.
     expect(fragment.match(/if \(oylCragShare > 0\.0\)/g)).toHaveLength(2);
-    expect(fragment).toContain('textureGrad(cragMap, cragUv, cragDx, cragDy).rgb');
+    // In pieces since #4740, by the same coordinate and slopes.
+    expect(fragment).toContain('oylStone(cragMap, cragUv, cragDx, cragDy, oylStoneAt, false)');
     expect(fragment).toContain('/ max(textureLod(cragMap, vec2(0.5), 16.0).rgb');
-    expect(fragment).toContain('textureGrad(cragNormalMap, cragUv, cragDx, cragDy).xyz');
+    expect(fragment).toContain('oylStone(cragNormalMap, cragUv, cragDx, cragDy, oylStoneAt, true)');
     // The loose stone keeps only what the crag leaves, in both places.
     expect(fragment).toContain('(oylRockTexel * (oylRockShare - oylCragShare)');
     expect(fragment).toContain('+ oylCragTexel * oylCragShare));');

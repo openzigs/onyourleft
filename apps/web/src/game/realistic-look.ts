@@ -623,6 +623,8 @@ const vec3 oylEdgeSoilColour = vec3( ${EDGE_SOIL.map(glsl).join(', ')} );`;
  * ⚠️ **It was found by taking parts out, not by reading.** The far sample was
  * the first suspect and the normal map the second; a picture with each removed
  * still showed the quilt, and one with the texel replaced by the mean did not.
+ * What was left of it, on banks steep enough to be rock, was the crag's
+ * photograph and is `ground-pieces.ts`' (#4740).
  *
  * At no snow it is `texel`, exactly: the grass as it was.
  *
