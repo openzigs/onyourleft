@@ -12838,12 +12838,70 @@ const NO_FIR_PREPASS: FirPrepassMeasurement = {
   pixels: 0,
 };
 
+/** Has `view` hold no window of shade: the surfaces built again, which leaves one with nothing baked — #4758. */
+function shadeForgotten(view: GameView): void {
+  realisticSurfacesOf(view, { ...SURFACES_DRAWN, shade: false });
+  realisticSurfacesOf(view, SURFACES_DRAWN);
+}
+
+/** Draws `frame` until the window of shade is baked for it — #4758: one frame where this page bakes it whole. */
+function shadeBakedFor(
+  view: GameView,
+  frame: SceneFrame,
+  size: { readonly width: number; readonly height: number },
+): void {
+  const ready = (): boolean =>
+    shadeWindowOf(view)?.schedule.ready(frame.camera, frame.world.sun) ?? false;
+  atASixteenth(view, size, () => {
+    for (let piece = 0; piece < SHADE_PIECES.length && !ready(); piece += 1) view.render(frame);
+  });
+}
+
+/**
+ * Leaves `view` with nothing in it but `frame` — #4758. A probe that compares
+ * reads of one frame begins with this, whatever the probe before drew.
+ *
+ * Two things in a picture come from the frames before it, and either makes
+ * two reads of one frame differ: the window of shade, and the trees' levels.
+ * ⚠️ **On this page it was the trees.** Every bake here is whole on its frame
+ * (`shadeBakedWhole`), but a tree drawn after a frame that held OTHER trees
+ * starts as its impostor and walks in over ten frames; after a frame with none
+ * it starts where it belongs (`tree-levels.ts` §`TreeHandOver`). So a probe
+ * that ended on a wooded frame moved the firs' check by 185 levels, and one
+ * that ended on a bare frame did not. Hence the bare frame, then the bake,
+ * which `frame`'s own plants are the casters of.
+ */
+function settledOn(
+  view: GameView,
+  frame: SceneFrame,
+  size: { readonly width: number; readonly height: number },
+): void {
+  drawnUnread(view, { ...frame, scatter: [] }, 1, size);
+  shadeForgotten(view);
+  shadeBakedFor(view, frame, size);
+}
+
+/**
+ * Leaves `view` as the worst a probe can — #4758: another scene's trees drawn
+ * last, and the surfaces built again since, so that no window of shade is
+ * baked. For the probe after it to be read in spite of.
+ */
+function leftUnsettled(
+  view: GameView,
+  other: SceneFrame,
+  size: { readonly width: number; readonly height: number },
+): void {
+  drawnUnread(view, other, 1, size);
+  shadeForgotten(view);
+}
+
 /** @see FirPrepassMeasurement */
 function firPrepassProbe(
   view: GameView,
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
   frame: SceneFrame,
+  size: { readonly width: number; readonly height: number },
 ): FirPrepassMeasurement {
   const whole = (mode: DepthPrepassMode): Uint8Array => {
     firDepthPrepassOf(view, mode);
@@ -12861,6 +12919,7 @@ function firPrepassProbe(
     });
     return calls;
   };
+  settledOn(view, frame, size);
   const reference = whole('off');
   const callsWithout = callsOf('off');
   const control = whole('unprepared');
@@ -15077,6 +15136,13 @@ function groundBlobProbe(
     drawnUnread(view, scene, 3, size);
     view.render(scene);
   };
+  // #4758: the window of shade is baked where nothing stands, and the camera
+  // does not move from there, so it is not baked again under the trees below:
+  // this reads the blobs, and that shade darkens the same ground (the verge's
+  // drawn over hidden read 0.920 in it and 0.896 out of it, bounded at 0.9).
+  // Before, a window some probe before had left baked near here kept it off.
+  const bare: SceneFrame = { ...scene, scatter: [] };
+  settledOn(view, bare, size);
   showGroundBlobsOf(view, true);
   settle();
   const drawn = groundBlobsOf(view);
@@ -15118,7 +15184,6 @@ function groundBlobProbe(
   showGroundBlobsOf(view, false);
   settle();
   const withTrees = readRegion(gl, 0, 0, canvas.width, canvas.height);
-  const bare: SceneFrame = { ...scene, scatter: [] };
   drawnUnread(view, bare, 3, size);
   view.render(bare);
   const withoutTrees = readRegion(gl, 0, 0, canvas.width, canvas.height);
@@ -15833,8 +15898,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   phaseEnds('realistic: surface look — #4639');
 
   // #4723: each distance fade of the road and the ground, at known distances.
-  // Before the shade's probe, which bakes a window of its own: this one
-  // builds the surfaces again, and that leaves a window with nothing baked.
+  // Before the shade's probe, as #4723 left it: the probes after no longer go
+  // by which was called last (#4758, `settledOn`).
   const distanceFades = distanceFadeProbe(
     view,
     gl,
@@ -15851,7 +15916,11 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   phaseEnds('realistic: shade — #4682');
 
   // #1523: the firs' depth pre-pass draws the picture the firs drew without it.
-  const firPrepass = firPrepassProbe(view, gl, canvas, wooded);
+  // #4758: read in spite of any probe called before it, so the worst one could
+  // leave is left first.
+  const size = { width: WIDTH, height: HEIGHT };
+  leftUnsettled(view, riding(level, 400), size);
+  const firPrepass = firPrepassProbe(view, gl, canvas, wooded, size);
   phaseEnds('realistic: fir depth pre-pass — #1523');
 
   // #1534: no tree, shrub or rock drawn on a village's ground.
@@ -15872,6 +15941,9 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   phaseEnds('realistic: water reflection — #629');
 
   // #4638: the wooded frame through each smoothing — toned, and fogged from #703's table.
+  // #4758: each is compared with the first of them, so the trees settle before it.
+  leftUnsettled(view, riding(level, 400), size);
+  settledOn(view, wooded, size);
   const edgeSmoothing = smoothingsAgainstPlain(view, gl, wooded, top, WIDTH, HEIGHT);
   phaseEnds('realistic: edge smoothing — #4638');
 
@@ -16306,10 +16378,8 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
 
   // #620, on the same view and the same road; then what a whole wooded frame
   // spends on its blobs.
-  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top, {
-    width: WIDTH,
-    height: HEIGHT,
-  });
+  leftUnsettled(view, riding(valleyRoute(), 500), size);
+  const groundingProbe = groundBlobProbe(view, gl, canvas, riding(level, 400), top, size);
   view.render(wooded);
   view.render(wooded);
   const woodedBlobs = groundBlobsOf(view);
