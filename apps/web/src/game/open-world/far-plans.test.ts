@@ -177,8 +177,8 @@ function terraces(): Town {
 
 describe('a building is the same from afar and beside the rider — #4829', () => {
   it('is painted as it was, in a dense city whose every neighbour moves a paint', () => {
-    // Its edge's thickest streets are near by then, and riding on only repeats them.
-    const pairs = farAndNear(cityCentreFixture(), 1_000);
+    // Past where the map's blocks change, 973 m on, and buildings are planned near again after it.
+    const pairs = farAndNear(cityCentreFixture(), 1_050);
     expect(pairs.length).toBeGreaterThan(1_000);
     for (const { far, near } of pairs) expect(near.paint).toEqual(far.paint);
   });
