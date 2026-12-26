@@ -560,10 +560,13 @@ describe('a frame’s town trees — PR #3578, through `sceneFrame`', () => {
     }
   });
 
-  it('stands each one on the frame’s drawn ground', () => {
+  it('stands each one on the frame’s drawn ground, within 5 cm', () => {
+    // To the millimetre until #4907: a tree has one height for the ride now,
+    // the drawn ground's as the rider comes up to it (`settled-ground.ts`), and
+    // this frame's differs from it by up to 0.02 m, measured.
     expect(frame.ground).toHaveLength(frame.trees.length);
     frame.trees.forEach((tree, at) => {
-      expect(tree.y).toBeCloseTo(frame.ground[at] as number, 3);
+      expect(Math.abs(tree.y - (frame.ground[at] as number))).toBeLessThan(0.05);
     });
   });
 

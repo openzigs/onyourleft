@@ -2283,6 +2283,52 @@ function terrainScratchFor(rows: number): NonNullable<typeof terrainScratch> {
   return terrainScratch;
 }
 
+/** What {@link groundBuiltAside} builds and reads in, in the place of a frame's own. */
+let aside = {
+  terrainScratch: undefined as typeof terrainScratch,
+  lastIndices: undefined as typeof lastIndices,
+  crossings: new Float64Array(0),
+  fannedRows: new Uint8Array(0),
+  blocks: new Float64Array(0),
+  limitsLent: new Float64Array(0),
+};
+
+/**
+ * The ground a frame of `corridor` would draw, read a point at a time as
+ * {@link groundHeightReader} reads one, and good for as long as the reader is
+ * kept — #4907, for `settled-ground.ts`.
+ *
+ * ⚠️ **It is asked for in the middle of a frame**, from inside
+ * {@link standingOnGround}'s own walk, so all that a build and a reading lend
+ * is changed for storage of its own meanwhile and put back: the mesh, its
+ * index list, its lease, and the four tables the walk is reading.
+ */
+export function groundBuiltAside(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  corridor: RoadCorridor,
+  seed: number,
+  land: LandClassMask,
+): (x: number, z: number) => number {
+  const frames = { terrainScratch, lastIndices, crossings, fannedRows, blocks, limitsLent };
+  const [lease, table] = [terrainLease, tabled];
+  ({ terrainScratch, lastIndices, crossings, fannedRows, blocks, limitsLent } = aside);
+  try {
+    const mesh = terrainCorridor(profile, origin, corridor, seed, land);
+    return groundHeightReader({
+      ...mesh,
+      vertices: mesh.vertices.slice(),
+      undrawn: mesh.undrawn?.slice(),
+      lease: undefined,
+    });
+  } finally {
+    aside = { terrainScratch, lastIndices, crossings, fannedRows, blocks, limitsLent };
+    ({ terrainScratch, lastIndices, crossings, fannedRows, blocks, limitsLent } = frames);
+    terrainLease = lease;
+    tabled = table;
+  }
+}
+
 /** Whether a mesh's buffers are still the ones its build wrote. @see TerrainMesh.lease */
 export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
   return mesh.lease === undefined || mesh.lease === terrainLease;
@@ -2338,7 +2384,9 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * ⚠️ **But not an item `onItsOwn` says stands on a surface of its own — #3319**:
  * a city's street tree on a pavement's top, which is laid over this ground and
  * stands above it. It is kept or dropped as any other item is, and keeps its
- * own `y`, the same object.
+ * own `y`, the same object. Where `onItsOwn` answers a height instead, the
+ * item stands at that — #4907: a plant's, which is the ground's under it as it
+ * is ridden up to and not this frame's (`settled-ground.ts`).
  *
  * ⚠️ **And a long piece along the ground under its two ends — #4740, #4774.**
  * A wall, hedge or fence is one 8 m piece ({@link GroundedRuns}, `runs`).
@@ -2376,7 +2424,7 @@ export function standingOnGround<
   items: readonly T[],
   mesh: TerrainMesh,
   footprintOf?: (item: T) => GroundedFootprint | undefined,
-  onItsOwn?: (item: T) => boolean,
+  onItsOwn?: (item: T) => boolean | number,
   runs?: GroundedRuns<T>,
   slopes?: RunSlopes,
 ): readonly T[] {
@@ -2393,8 +2441,9 @@ export function standingOnGround<
     const y = groundTop(mesh, across, fanned, bounds, limits, item.x, item.z);
     if (Number.isNaN(y)) continue;
     if (slopes !== undefined) slopes.values[kept.length] = 0;
-    if (onItsOwn?.(item) === true) {
-      kept.push(item);
+    const own = onItsOwn?.(item) ?? false;
+    if (own !== false) {
+      kept.push(own === true || own === item.y ? item : { ...item, y: own });
       continue;
     }
     let stands = y;
@@ -2413,7 +2462,7 @@ export function standingOnGround<
     if (runs !== undefined && half !== undefined) {
       // #4774: along the ground under its two ends. @see runAlong
       // #4882: its own ground, where another leg's lies over it. @see ownGround
-      const own = ownGround(
+      const ownTop = ownGround(
         mesh,
         across,
         fanned,
@@ -2426,7 +2475,7 @@ export function standingOnGround<
         OWN_GROUND_METRES,
         runs.steepest * half,
       );
-      if (!runAlong(mesh, across, fanned, bounds, limits, item, half, own, runs)) continue;
+      if (!runAlong(mesh, across, fanned, bounds, limits, item, half, ownTop, runs)) continue;
       stands = RUN[0] as number;
       if (slopes !== undefined) slopes.values[kept.length] = RUN[1] as number;
     }

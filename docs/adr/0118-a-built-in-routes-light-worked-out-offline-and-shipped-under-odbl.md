@@ -182,3 +182,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   the light was made again once every plant stood on the ground the light is laid on. Of the 49.7 MB
   left under the build ceiling it takes 1.9. One set for each of the ten routes would be 32.9 MB, and
   two for each 62.9, which would still not fit.
+- **2026-12-26** — **The light files are left out of what the app keeps for offline**
+  ([#4907](https://github.com/openzigs/onyourleft/issues/4907)), which this ADR did not say. The service
+  worker's precache holds everything a build ships but a short list, and `light/` has been on that list
+  since [#4641](https://github.com/openzigs/onyourleft/issues/4641)
+  (`apps/web/tools/precache/precache.ts`). So the web app does not download a route's light when it is
+  installed, D-5's bytes are no part of that download, and a ride with no network draws the light the
+  device works out, as on every route that has none. The indexes are in the app's own code and are kept.
+  An installed app from a store carries the files in its package. Nothing in the decision changes.

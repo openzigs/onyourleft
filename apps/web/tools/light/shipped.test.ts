@@ -28,6 +28,7 @@ import type { LightScene } from './scene';
 import {
   blockPath,
   indexPath,
+  inputDigest,
   licenceText,
   litRoutes,
   madeFromNow,
@@ -155,6 +156,38 @@ describe('the stored light in this build', () => {
   });
 });
 
+/** What each row of `ASSETS.toml` under the light's two places says. */
+const lightRows = () =>
+  parseAssetManifest(readFileSync(join(WEB, '../../ASSETS.toml'), 'utf8')).entries.filter(
+    ({ path }) =>
+      path.startsWith('apps/web/public/light/') || path.startsWith('apps/web/src/game/light-data/'),
+  );
+
+describe('the rows of ASSETS.toml for it — #4907', () => {
+  it('name the command that made each file, what it was made from, and with what', () => {
+    const rows = lightRows();
+    expect(rows.length).toBeGreaterThan(0);
+    for (const route of litRoutes()) {
+      const index = JSON.parse(readFileSync(join(WEB, indexPath(route, 'leaf')), 'utf8')) as {
+        readonly tool: string;
+      } & Parameters<typeof inputDigest>[0];
+      const own = rows.filter(
+        ({ path }) => path.includes(`/light/${route}/`) || path.includes(`/light-data/${route}.`),
+      );
+      expect(own.length).toBeGreaterThan(3);
+      for (const row of own) {
+        expect(row).toMatchObject({
+          script: 'apps/web/tools/light/main.ts',
+          input: index.from.map,
+          inputsha256: inputDigest(index),
+          tool: index.tool,
+        });
+        expect(row.modified).toBeTruthy();
+      }
+    }
+  });
+});
+
 describe('the check of it', () => {
   it('finds nothing wrong with two sets of one scene, and counts the bytes of each on disk', async () => {
     const { sets, wrong: found } = await shippedLight(web);
@@ -244,6 +277,17 @@ describe('the check of it', () => {
     rmSync(join(web, indexPath(ROUTE, 'leaf')));
     for (const entry of written.leaf.blocks) rmSync(join(web, blockPath(ROUTE, entry)));
     expect(await wrong()).toEqual([`${indexPath(ROUTE, 'bare')}: no leaf set beside it`]);
+  });
+
+  it('names an index that does not say how big its plants were — #4907', async () => {
+    const path = join(web, indexPath(ROUTE, 'leaf'));
+    const said = JSON.parse(readFileSync(path, 'utf8')) as object;
+    for (const crowns of [undefined, '', 'x'.repeat(64)]) {
+      writeFileSync(path, JSON.stringify({ ...said, crowns }));
+      expect(await wrong()).toEqual([
+        `${ROUTE}.leaf.json: does not say how big its plants were, or how high they stood`,
+      ]);
+    }
   });
 
   it('takes a leaf set alone: a route may have no light for its winter', async () => {
@@ -405,6 +449,34 @@ describe('light:bake -- --stands, whose exit code is all the nightly step goes b
     lit(changed(ROUTE), trees);
     expect(await run([SCENE], ROUTE)).toBe(1);
     expect(asked).toEqual([ROUTE]);
+  });
+
+  it.each([
+    ['is twice as wide', { across: 4 }],
+    ['is taller by a metre', { height: 9 }],
+    ['stands twenty centimetres east', { x: 310.2 }],
+    ['stands twenty centimetres south', { z: 330.2 }],
+    ['stands half a metre lower', { y: -0.5 }],
+    ['keeps its leaves in winter', { bare: 1 }],
+  ])('is 1 where a plant in the same two metres %s — #4907', async (_, change) => {
+    const [first, second] = SCENE.crowns as ReturnType<typeof plant>[];
+    if (first === undefined || second === undefined) throw new Error('nothing is planted');
+    const now = sceneOf([first, { ...second, ...change }], [standingPlan(340, 300)]);
+    // The marks alone do not tell.
+    expect(await squaresApart(now, written.leaf, web)).toBe(0);
+    expect(await run([now], ROUTE)).toBe(1);
+    expect(await run([SCENE], ROUTE)).toBe(0);
+  });
+
+  it('is 0 for a plant moved by the last bit of its arithmetic, and 1 for an index with no digest', async () => {
+    const [first, second] = SCENE.crowns as ReturnType<typeof plant>[];
+    if (first === undefined || second === undefined) throw new Error('nothing is planted');
+    const now = sceneOf([{ ...first, y: -1e-12 }, second], [standingPlan(340, 300)]);
+    expect(await run([now], ROUTE)).toBe(0);
+    const path = join(web, indexPath(ROUTE, 'bare'));
+    const said = JSON.parse(readFileSync(path, 'utf8')) as object;
+    writeFileSync(path, JSON.stringify({ ...said, crowns: undefined }));
+    expect(await run([SCENE], ROUTE)).toBe(1);
   });
 
   it('is 0 with no light at all, and 1 for a route named that has none', async () => {

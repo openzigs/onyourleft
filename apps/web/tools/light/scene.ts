@@ -308,11 +308,13 @@ class Gathered<T extends { readonly x: number; readonly z: number }> {
 
 /**
  * A caster on the ground the light is laid on, whatever height a frame gave it.
- * A frame that draws a tree from two hundred metres off may stand it on another
- * ground than the one beside it does, and two stretches of road disagree about
- * the land between them: on the Central Park loop 69 plants of 7 092 came out
- * more than a metre off this ground, one of them 33 metres under it, with their
- * shade under nothing (#4846).
+ * Two stretches of road disagree about the land between them: on the Central
+ * Park loop 69 plants of 7 092 came out more than a metre off this ground, one
+ * of them 33 metres under it, with their shade under nothing (#4846). Since
+ * #4907 a plant has one height for the whole ride, that of the ground drawn
+ * under it, and some forty are still more than a metre off this one: where another leg
+ * runs near, the ground drawn gives way to it (`landform.ts` §`seamReach`), and
+ * the light is laid on the land as it is planned.
  */
 const stoodOn =
   (land: Land) =>

@@ -135,6 +135,21 @@ export interface Marks {
   readonly witness: Uint8Array;
 }
 
+/**
+ * Every crown of `scene` in one number: where each stands, how high, how far
+ * across and how tall, and what it stops of the light bare — #4907. The marks
+ * of {@link marksOf} say THAT a plant stands in a cell, so a tree grown to
+ * twice its size, or stood three metres lower, is the same mark and throws
+ * another shade. To the centimetre and the hundredth, which no arithmetic of
+ * another machine moves.
+ */
+export function crownsDigest({ crowns }: Pick<LightScene, 'crowns'>): string {
+  const said = crowns.map(({ x, y, z, across, height, bare }) =>
+    [x, y, z, across, height, bare].map((value) => Math.round(value * 100)),
+  );
+  return createHash('sha256').update(JSON.stringify(said)).digest('hex');
+}
+
 /** What stands in each square of `scene`, as a file of its light says it: the same whatever its trees wear. */
 export function marksOf(scene: LightScene): (ix: number, iz: number) => Marks {
   const witness = witnessOf(scene);

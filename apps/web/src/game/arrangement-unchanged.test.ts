@@ -176,6 +176,15 @@ function serialisePlan(item: ScatterItem): string {
 }
 
 /**
+ * {@link serialise}, with a plant's, a rock's or a post's height left out and
+ * everything built's kept — #4907, which moves those heights and nothing else.
+ */
+function serialiseBuilt(item: ScatterItem): string {
+  const grows = (SCATTER_KINDS as readonly string[]).includes(item.kind);
+  return serialise(grows ? { ...item, y: 0 } : item);
+}
+
+/**
  * One billboard as a string — #976, at {@link serialise}'s precision: where
  * it stands in plan, which way it faces, the side of the road and the
  * odometer it was sited at. Not its height, for {@link serialisePlan}'s
@@ -398,14 +407,24 @@ describe('the arrangement a route produces — #341', () => {
     // twelfth less. "takes none of it away", below, is the evidence that
     // nothing stands anywhere else: with no budget to spend, the sweep is the
     // one `main` had before it, to the digit.
-    expect(digest(placed.map(serialise))).toBe('29b31a6c');
+    //
+    // ⚠️ **And for #4907, and ONLY plants', rocks' and posts' heights moved** —
+    // `29b31a6c` before it. Each has one height for the ride
+    // (`settled-ground.ts`) where it had each frame's ground's: 2 966 of the
+    // sweep's 6 114 are others by over half a millimetre, 347 by over 10 mm,
+    // the most by 83 mm. With those kinds' heights left out it is `c483d426`
+    // before and after, measured on both, and it is held next.
+    expect(digest(placed.map(serialise))).toBe('0d542c68');
+    expect(digest(placed.map(serialiseBuilt))).toBe('c483d426');
   });
 
   it('places the same scenery with a budget that takes none of it away — #4833', () => {
     // Taken on `main` at a219a215c, before a line of #4833 was written.
     const every = sweep(false, 1_000_000);
     expect(every).toHaveLength(10_245);
-    expect(digest(every.map(serialise))).toBe('381ea420');
+    // ⚠️ `381ea420` until #4907, for the reason above: heights alone.
+    expect(digest(every.map(serialise))).toBe('729b67df');
+    expect(digest(every.map(serialiseBuilt))).toBe('0e7d6e2a');
     expect(digest(every.map(serialisePlan))).toBe('c4b65dc1');
   });
 
@@ -506,7 +525,9 @@ describe('the arrangement a route produces — #341', () => {
     // ⚠️ **And `dcebd2d6` until #4789**, for the sweep's reason: heights only.
     // ⚠️ **#4833 moved this control, for the sweep's reason, and it was
     // `6e9f3d1c` / `39211790`, 6 961 natural items in 1 025 places until then.**
-    expect(digest(wooded.map(serialise))).toBe('47b452f5');
+    // ⚠️ `47b452f5` until #4907, for the sweep's reason: plants' heights alone.
+    expect(digest(wooded.map(serialise))).toBe('2cf00186');
+    expect(digest(wooded.map(serialiseBuilt))).toBe('91c89cdc');
     // ⚠️ And `ab1429af` until #3319's review, for the same reason.
     expect(digest(wooded.map(serialisePlan))).toBe('b3dc49b1');
     expect(natural.length).toBe(6340);
@@ -689,15 +710,18 @@ describe('the arrangement a route produces — #341', () => {
     // 0.240 1.178` until then): the budget leaves out more, and what it leaves
     // is in the road's order, where it was in the order it was wanted in.
     expect(middle === undefined ? '' : serialise(middle)).toBe(
-      'tree-conifer 752.680 21.384 210.989 5.205 0.857',
+      'tree-conifer 752.680 21.388 210.989 5.205 0.857',
     );
     expect(last === undefined ? '' : serialise(last)).toBe(
-      'shrub 429.785 45.958 -415.741 1.634 1.212',
+      'shrub 429.785 45.964 -415.741 1.634 1.212',
     );
     // ⚠️ #2101 moved all three heights and nothing else: `-0.280`, `23.185`
     // and `42.982` until then. Each item stands at the height of the drawn
     // ground's highest triangle under it (`landform.ts` §`standingOnGround`)
     // rather than at `terrainHeightAt`'s, which the rows the mesh is built
     // from cut a few millimetres under or over.
+    // ⚠️ #4907 moved the middle's and the last's (`21.384` and `45.958`): a
+    // plant's ground is asked with the rider just short of it, whatever frame
+    // asks.
   });
 });
