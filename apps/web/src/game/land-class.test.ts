@@ -856,6 +856,10 @@ describe('how big a patch of bare ground is — #4922', () => {
     const beach = land([rectangle('landuse', 'beach', box(-300, 0, -300, 0))]);
     expect(beach.bareAcrossAt(-150, -150)).toBe(BARE_ACROSS_MAX_METRES);
     expect(beach.bytes).toBe(plain);
+    // Few cells, but as long as the most: nothing to hold for it either.
+    const strip = land([rectangle('landuse', 'beach', box(-300, 0, -20, -5))]);
+    expect(strip.bareAcrossAt(-150, -12)).toBe(BARE_ACROSS_MAX_METRES);
+    expect(strip.bytes).toBe(plain);
     const infield = rectangle('landuse', 'sand', box(100, 145, 100, 145));
     // One more chunk of the mask's own.
     expect(land([infield]).bytes).toBe((plain * 5) / 4);
@@ -863,6 +867,83 @@ describe('how big a patch of bare ground is — #4922', () => {
     expect(full.bytes).toBe(plain);
     expect(full.bareSurfaceAt(122, 122)).toBe('sand');
     expect(full.bareAcrossAt(122, 122)).toBe(BARE_ACROSS_MAX_METRES);
+  });
+
+  it('gives a patch across two chunks one answer where only one more chunk fits — #4925', () => {
+    const plain = land([]).bytes;
+    const chunk = plain / 4;
+    // Across x = 0, 20 m on one side and 25 m on the other.
+    const crossing = rectangle('landuse', 'sand', box(-20, 25, 100, 145));
+    // Whole in the chunk on the right, and after the first in the walk or before it.
+    for (const alone of [box(200, 245, 200, 245), box(200, 245, 20, 65)]) {
+      const features = [crossing, rectangle('landuse', 'sand', alone)];
+      const answers = (maxBytes: number): readonly number[] => {
+        const mask = land(features, maxBytes);
+        expect(mask.bytes).toBe(maxBytes);
+        return [
+          mask.bareAcrossAt(-12, 122),
+          mask.bareAcrossAt(12, 122),
+          mask.bareAcrossAt(alone.minX + 22, alone.minZ + 22),
+        ];
+      };
+      expect(answers(plain + 2 * chunk)).toEqual([45, 45, 45]);
+      const most = BARE_ACROSS_MAX_METRES;
+      // The one chunk left over holds the patch that is whole in it, and no half of the other.
+      expect(answers(plain + chunk)).toEqual([most, most, 45]);
+      expect(answers(plain)).toEqual([most, most, most]);
+    }
+  });
+
+  it('is the length of a patch far longer than it is wide, whichever way it lies — #4925', () => {
+    /** `long` by `wide` metres about `(x, z)`, turned by `degrees`. */
+    const turned = (
+      long: number,
+      wide: number,
+      degrees: number,
+      x: number,
+      z: number,
+    ): LandUseFeature => {
+      const [c, s] = [Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)];
+      const ring = [
+        [-long, -wide],
+        [long, -wide],
+        [long, wide],
+        [-long, wide],
+      ].flatMap(([a, b]) => [
+        x + ((a as number) * c - (b as number) * s) / 2,
+        z + ((a as number) * s + (b as number) * c) / 2,
+      ]);
+      return { layer: 'landuse', kind: 'beach', rings: [Float32Array.from(ring)] };
+    };
+    for (const degrees of [0, 20, 45, 70, 90, 135]) {
+      // Off the chunks' corner, and across it.
+      for (const [x, z] of [
+        [0, 0],
+        [-160, 150],
+      ] as const) {
+        const label = `${String(degrees)} degrees about ${String(x)}, ${String(z)}`;
+        const answer = (long: number, wide: number): number =>
+          land([turned(long, wide, degrees, x, z)]).bareAcrossAt(x, z);
+        expect(Math.abs(answer(200, 15) - 200), label).toBeLessThanOrEqual(5);
+        expect(answer(300, 15), label).toBe(BARE_ACROSS_MAX_METRES);
+        // As round as an infield, or twice as long as wide: the side of a square of its area.
+        expect(Math.abs(answer(45, 45) - 45), label).toBeLessThanOrEqual(3);
+        expect(Math.abs(answer(100, 50) - 71), label).toBeLessThanOrEqual(3);
+      }
+    }
+  });
+
+  it('measures every small patch beside one that covers whole chunks', () => {
+    // The big one is walked through all four chunks before the last small one is come to.
+    const mask = land([
+      rectangle('landuse', 'beach', box(-320, 200, -320, 200)),
+      rectangle('landuse', 'sand', box(250, 295, 250, 295)),
+      rectangle('landuse', 'sand', box(250, 280, -300, -270)),
+    ]);
+    expect(mask.bareAcrossAt(-318, 198)).toBe(BARE_ACROSS_MAX_METRES);
+    expect(mask.bareAcrossAt(198, -318)).toBe(BARE_ACROSS_MAX_METRES);
+    expect(mask.bareAcrossAt(272, 272)).toBe(45);
+    expect(mask.bareAcrossAt(265, -285)).toBe(30);
   });
 });
 

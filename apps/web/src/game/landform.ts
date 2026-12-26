@@ -1897,8 +1897,13 @@ function surfaceByte(surface: BareSurface | undefined): number {
  * 80 m wide on the hill the relief stands there. So a patch smaller than
  * that ({@link LandClassMask.bareAcrossAt}) is not drawn at that vertex, and the
  * ground there is what grows round it. Nearer the road, where the columns are
- * close enough, the same patch is drawn; a beach or an airfield is drawn at
- * every one of them.
+ * close enough, the same patch is drawn, so one lying across two columns can be
+ * drawn at the nearer and not at the farther.
+ *
+ * **A long thin patch is held to its length** (#4925), so a beach 15 m wide and
+ * 400 m long is drawn at every vertex it is under, as it was before #4922: too
+ * wide far from the road, but a shoreline is missed where it is not drawn at
+ * all. One shorter than the columns are apart is left out as a small sand pit is.
  *
  * **Mapped rock is drawn as it was**, however small the patch: an outcrop on a
  * mountain stands among slopes that are rock too, and its edge there is no
