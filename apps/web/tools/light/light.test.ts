@@ -10,10 +10,10 @@
 
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import process from 'node:process';
 
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { presetRouteId } from '@onyourleft/store';
 
@@ -318,8 +318,8 @@ for (const { name, texelMetres } of planes) {
       ]);
     });
 
-    it('writes two sets that are right, and nothing at all of a pair it refuses', async () => {
-      const web = join(work, 'web');
+    describe('and run as the command', () => {
+      let web = '';
       const files = (): Readonly<Record<string, string>> =>
         Object.fromEntries(
           readdirSync(web, { recursive: true, withFileTypes: true })
@@ -330,23 +330,36 @@ for (const { name, texelMetres } of planes) {
         );
       const bake = (stops: string): Promise<number> =>
         main(['made-up'], { web, gather: () => Promise.resolve(scene), blender: standIn(stops) });
-      const quiet = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')];
-      for (const each of quiet) each.mockImplementation(() => undefined);
-      try {
-        mkdirSync(web);
-        expect(await bake('1')).toBe(1);
-        expect(files()).toEqual({});
+
+      beforeEach(() => {
+        web = mkdtempSync(join(work, 'web-'));
+        const quiet = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error')];
+        for (const each of quiet) each.mockImplementation(() => undefined);
+        return () => {
+          for (const each of quiet) each.mockRestore();
+        };
+      });
+
+      it('writes two sets that are right', async () => {
         expect(await bake(MEAN)).toBe(0);
         const right = files();
         for (const trees of ['leaf', 'bare'] as const) {
           expect(right[join(web, indexPath('made-up', trees))]).toBeDefined();
         }
-        // Nor does it take away or change what was there.
+      });
+
+      it('writes nothing of a pair it refuses, and leaves what was there as it was', async () => {
+        const block = join(web, 'public/light/made-up/0_0.0123456789ab.light');
+        const index = join(web, indexPath('made-up', 'leaf'));
+        for (const path of [block, index]) {
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, 'as it was');
+        }
+        const before = files();
+        expect(Object.keys(before)).toHaveLength(2);
         expect(await bake('1')).toBe(1);
-        expect(files()).toEqual(right);
-      } finally {
-        for (const each of quiet) each.mockRestore();
-      }
+        expect(files()).toEqual(before);
+      });
     });
   });
 
