@@ -190,10 +190,11 @@ bash apps/instance/deploy/vps/runbooks.test.sh
 # line is labelled with its command as it arrives, each process is waited on by
 # itself, and a failing command's whole output is printed again at the end.
 # No commands at all is exit 2, not a pass. Bash only, so it runs on a bare
-# clone, and any §4a command can be handed to it as a string:
+# clone, and any §4a command can be handed to it as a string. With `WARN_PAST_S`
+# set it says the step's seconds, and past that many files a warning (#4800):
 bash scripts/run-concurrently.sh 'lint' 'pnpm run lint' 'typecheck' 'pnpm run typecheck'
 
-# Its own suite. Fixture-driven; 29 cases, most of them a failure the runner
+# Its own suite. Fixture-driven; 43 cases, most of them a failure the runner
 # must NOT swallow — in every position, ending before and after a success —
 # plus a rendezvous that fails if the commands were quietly run one at a time.
 bash scripts/run-concurrently.test.sh

@@ -147,6 +147,35 @@ wait_for='for _ in $(seq 100); do [[ -e %s ]] && exit 0; sleep 0.05; done; exit 
 run one "touch one; $(printf "$wait_for" two)" two "touch two; $(printf "$wait_for" one)"
 expect_status 0 'the commands run concurrently — the first sees what the second does while it waits'
 
+# --- a step near its stop says so (#4800) ----------------------------------------
+
+export CI=true
+WARN_PAST_S=1 run quick 'true' slow 'sleep 2.5'
+expect_status 0 'a step past WARN_PAST_S is still green'
+if grep -qE "^::warning title=A concurrent step took [0-9]+ s and warns past 1 s::The step took [2-9] s, its longest command 'slow'; it warns past 1 s — #4800\. Make it room" <<<"$out"; then
+  ok 'and it files a warning annotation, with its seconds and its longest command'
+else
+  not_ok 'and it files a warning annotation, with its seconds and its longest command'
+fi
+WARN_PAST_S=1 run slow 'sleep 2.5; exit 3'
+expect_status 1 'a step past WARN_PAST_S that failed still fails'
+
+WARN_PAST_S=600 run quick 'true'
+expect_output "its longest command 'quick'; it warns past 600 s" 'a step inside WARN_PAST_S says its time'
+expect_no_output '::warning' 'and files no warning'
+
+run slow 'sleep 1.5'
+expect_no_output 'The step took' 'a step that sets no WARN_PAST_S says nothing of it'
+
+CI='' WARN_PAST_S=1 run slow 'sleep 2.5'
+expect_output 'Make it room' 'outside CI a step past WARN_PAST_S says so'
+expect_no_output '::warning' 'with no annotation, which only GitHub reads'
+
+for bad in 7m 0 -5 1.5; do
+  WARN_PAST_S="$bad" run named 'true'
+  expect_status 2 "a WARN_PAST_S of ${bad} is a usage error"
+done
+
 # --- usage errors are refused, not passed ----------------------------------------
 
 run

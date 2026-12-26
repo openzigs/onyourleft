@@ -3548,25 +3548,26 @@ job's. Columns as in §"Three browser shards — #1720". **This is the table `ni
 reads**: a row added here moves every bound, a cell that is not a whole number fails the test, and a
 shard with no column fails it too. ⚠️ Since #4797 the browser parts are read from a table of their
 own, in §"Six browser shards — #4797", as `ios` is from its own: the `browser-*` columns and `Gate
-starts` here are the record of the five lists that section replaced.
+starts` here are the record of the five lists that section replaced. Since #4800 `vps` has no column
+here either: nothing read it once `vps` had the table of its own in §"The VPS shard's time — #4786".
 
 <!-- shard-measurements:start -->
-| Run | Wall | `checks` on | checks | `lint` on | lint | `bare-clone` on | bare-clone | `vps` on | vps | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `tests-4` on | tests-4 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
-|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
-| 47750447675 attempt 1 | 668 | Xeon 6973P-C | 238 | EPYC 9V45 | 326 | **EPYC 7763** | 282 | **EPYC 7763** | 404 | EPYC 9V74 | 363 | EPYC 9V74 | 495 | **EPYC 7763** | 639 | Xeon 8573C | 494 | **EPYC 7763** | 554 | EPYC 9V74 | 476 | **EPYC 7763** | 572 | **EPYC 7763** | 532 | Xeon 6975P-C | 434 | 27 | 534 | 450 | 552 | 510 | 403 |
-| attempt 2 | 850 | Xeon 8573C | 310 | EPYC 9V74 | 336 | **EPYC 7763** | 270 | EPYC 9V74 | 363 | EPYC 9V74 | 384 | EPYC 9V74 | 472 | **EPYC 7763** | 630 | EPYC 9V74 | 420 | Xeon 8573C | 553 | Xeon 6975P-C | 415 | Xeon 8573C | 560 | **EPYC 7763** | 519 | EPYC 9V74 | 498 | 28 | 530 | 383 | 534 | 499 | 480 |
-| attempt 3 | 692 | Xeon 6975P-C | 228 | Xeon 8573C | 332 | EPYC 9V74 | 241 | Xeon 6975P-C | 266 | EPYC 9V45 | 279 | **EPYC 7763** | 622 | Xeon 6975P-C | 407 | **EPYC 7763** | 531 | EPYC 9V45 | 420 | EPYC 9V74 | 446 | EPYC 9V45 | 408 | EPYC 9V74 | 412 | **EPYC 7763** | 623 | 21 | 402 | 426 | 387 | 389 | 599 |
+| Run | Wall | `checks` on | checks | `lint` on | lint | `bare-clone` on | bare-clone | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `tests-4` on | tests-4 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
+|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
+| 47750447675 attempt 1 | 668 | Xeon 6973P-C | 238 | EPYC 9V45 | 326 | **EPYC 7763** | 282 | EPYC 9V74 | 363 | EPYC 9V74 | 495 | **EPYC 7763** | 639 | Xeon 8573C | 494 | **EPYC 7763** | 554 | EPYC 9V74 | 476 | **EPYC 7763** | 572 | **EPYC 7763** | 532 | Xeon 6975P-C | 434 | 27 | 534 | 450 | 552 | 510 | 403 |
+| attempt 2 | 850 | Xeon 8573C | 310 | EPYC 9V74 | 336 | **EPYC 7763** | 270 | EPYC 9V74 | 384 | EPYC 9V74 | 472 | **EPYC 7763** | 630 | EPYC 9V74 | 420 | Xeon 8573C | 553 | Xeon 6975P-C | 415 | Xeon 8573C | 560 | **EPYC 7763** | 519 | EPYC 9V74 | 498 | 28 | 530 | 383 | 534 | 499 | 480 |
+| attempt 3 | 692 | Xeon 6975P-C | 228 | Xeon 8573C | 332 | EPYC 9V74 | 241 | EPYC 9V45 | 279 | **EPYC 7763** | 622 | Xeon 6975P-C | 407 | **EPYC 7763** | 531 | EPYC 9V45 | 420 | EPYC 9V74 | 446 | EPYC 9V45 | 408 | EPYC 9V74 | 412 | **EPYC 7763** | 623 | 21 | 402 | 426 | 387 | 389 | 599 |
 <!-- shard-measurements:end -->
 
 - **`checks` took 228 to 310 s, 410 s inside its 720 s stop at the slowest**, against 613 to 676 s
   before; its long poles are now `format:check` (177 to 251 s) and `typecheck` (164 to 229 s).
-- **`vps` took 266 to 404 s, the slowest 316 s inside its stop, on the EPYC 7763**, and the
-  checklist suite was 250 to 397 s of it every time: it is the column to watch. #3863 divides
-  that suite in three (`--part`) and adds two suites of its own, all `vps` entries;
+- **`vps` took 404 s on the EPYC 7763 (attempt 1), 363 s on an EPYC 9V74 and 266 s on a Xeon
+  6975P-C, the slowest 316 s inside its stop**, and the checklist suite was 250 to 397 s of it every
+  time. #3863 divides that suite in three (`--part`) and adds two suites of its own, all `vps` entries;
   `nightly-split.test.ts` fails a suite of `apps/instance/deploy/vps/` that runs anywhere else,
   and requires the checklist suite as exactly its parts (three then; five, read from the suite, since
   #4786: §"The VPS shard's time — #4786"). Its `host` part keeps nearly all of today's inside cases, which took 416 of the
-  suite's 448 s on run 47748193988, so dividing it does not by itself shorten this column.
+  suite's 448 s on run 47748193988, so dividing it does not by itself shorten the job.
 - **`bare-clone` took 241 to 282 s**, check-repo-rules' fixture suite 230 to 272 s of it.
 - **Two more runners per required run**: fourteen shard jobs with `ios`, and `rules`, each Linux job
   a standard `ubuntu-latest` runner, free on this public repository (CLAUDE.md §8). Neither new job
@@ -3576,10 +3577,10 @@ starts` here are the record of the five lists that section replaced.
 - `Wall` reached 850 s in attempt 2 because `iOS simulator build` took 816 s; `ios` is not in this
   table (§"The iOS shard — #1756") and the bound on `Wall` is 900 s.
 
-⚠️ **When a row of this table brings `vps` or `bare-clone` within five minutes of its stop**, divide
-its long suite or move an entry to the other no-install shard. Not a longer stop. **Since #4786 the
-`vps` column here is history**: the bounds read `vps` from the table of its own in §"The VPS shard's
-time — #4786", because this one still said 404 s on the day the job took 713.
+⚠️ **When a row of this table brings `bare-clone` within five minutes of its stop**, divide its long
+suite or move an entry to the other no-install shard. Not a longer stop. **`vps` is read from the
+table of its own** in §"The VPS shard's time — #4786" since #4786: the column it had here still said
+404 s on the day the job took 713, and #4800 took it out.
 
 #### The VPS shard's time — #4786
 
@@ -3631,7 +3632,7 @@ command's start to its output closing, eleven commands on two cores of two threa
    stack's and alerting's, 76) and `cap` (the connection cap's, 32). Five entries, where there were
    three; a part starts from what the one before it leaves in the shell, so the whole suite and the
    five parts run each case alike. `nightly-split.test.ts` reads the parts from the suite's own
-   `if part <name>; then` lines, so a part added there and run by no job is a red case.
+   calls of `part`, so a part added there and run by no job is a red case.
 
 **1 248 cases before, 1 252 after**, by `passed` line of the stopped run and of this change's first
 run: every case of the stopped run is in the new one by name, with four new ones (two for each
@@ -3670,9 +3671,18 @@ fewer than five rows.
   it read the shared table's `vps` column, last measured at 404 s; it reads this table now. Add a row
   when the job is measured again; do not replace one.
 - **Not measured: the EPYC 7763**, the machine of the stopped run. No attempt drew one. The nearest
-  is the EPYC 9V74 of attempts 4 and 5: on #3874's rows above the 7763 took 404 s where the 9V74 took
+  is the EPYC 9V74 of attempts 4 and 5: on #3874's runs above the 7763 took 404 s where the 9V74 took
   363, a ninth longer, which would put it near 340 s here. That is a projection, not a reading: add
   the row when a run draws one.
+
+**A run says how near its stop it came** (#4800), as a browser part's does (§"Six browser shards —
+#4797") and by the same way: a line in the log, and past the bound one `::warning` annotation, which
+the run's summary page shows while the run is still green. The step sets `WARN_PAST_S: 420`, the
+five-minute bound above read on the step's own time (the job runs some 11 to 19 s longer), and
+`scripts/run-concurrently.sh` ends with `The step took 296 s, its longest command 'vps deploy
+tests'; it warns past 420 s — #4800.` It is in bash because this shard installs nothing, and it
+never fails a run: the stop does. `nightly-split.test.ts` holds the figure to the job's stop, and
+`run-concurrently.test.sh` the line and the annotation.
 
 **`vps` still runs on every pull request, whatever it changes.** #4786 asked whether it should run
 only for a change that can reach what it tests, by the `changes` filter. It does not, for three
@@ -3685,7 +3695,7 @@ and the runner is free. And a filter is one more way for the required check to p
 run. If it is ever wanted, that list has to be derived by a test rather than typed, and the verdict
 has to tell "skipped on purpose" from "did not run" as it does for `ios` (`SKIP_ALLOWED`).
 
-⚠️ **When a row of this table brings `vps` within five minutes of its stop**, the next step is a second no-install job on
+⚠️ **When a run warns, or a row of this table brings `vps` within five minutes of its stop**, the next step is a second no-install job on
 a runner of its own, not a longer stop and not a narrower case: the checklist suite's five parts in
 one job and every other suite in the other, about half the work each, both needed by `Repository
 rules`. Dividing an entry further will not help by then: the entries already fill the runner.
