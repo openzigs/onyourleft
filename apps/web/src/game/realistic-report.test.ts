@@ -127,7 +127,7 @@ describe('the last realistic ride’s record — #2289', () => {
         'Your last ride in the realistic world switched to the standard world after 47 s because its frames were too slow.',
       details: [
         'While the world loaded, its first 30 frames were not counted: 4 took longer than 45 ms, the longest 312 ms.',
-        'After 42 s it stepped down to fewer details: 30 of the last 30 frames took longer than 45 ms (median 61 ms, longest 89 ms).',
+        'After 42 s it stepped down to a softer picture or fewer details: 30 of the last 30 frames took longer than 45 ms (median 61 ms, longest 89 ms).',
         'After 47 s it switched to the standard world: 12 of the last 30 frames took longer than 45 ms (median 41 ms, longest 52 ms).',
       ],
     });
@@ -140,9 +140,9 @@ describe('the last realistic ride’s record — #2289', () => {
     };
     expect(realisticReportText(stepped)).toEqual({
       summary:
-        'Your last ride in the realistic world stepped down to fewer details after 1 min 32 s because its frames were too slow.',
+        'Your last ride in the realistic world stepped down to a softer picture or fewer details after 1 min 32 s because its frames were too slow.',
       details: [
-        'After 1 min 32 s it stepped down to fewer details: 30 of the last 30 frames took longer than 45 ms (median 61 ms, longest 89 ms).',
+        'After 1 min 32 s it stepped down to a softer picture or fewer details: 30 of the last 30 frames took longer than 45 ms (median 61 ms, longest 89 ms).',
       ],
     });
     const onTheMinute = { ...stepped, steps: [{ ...stepped.steps[0], rideSeconds: 120 }] };

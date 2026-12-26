@@ -161,7 +161,9 @@ export function realisticReportText(report: RealisticWorldReport): RealisticRepo
 }
 
 function stepAction(step: RealisticStepReading): string {
-  return step.left ? 'switched to the standard world' : 'stepped down to fewer details';
+  return step.left
+    ? 'switched to the standard world'
+    : 'stepped down to a softer picture or fewer details';
 }
 
 /** "1 min 32 s"; under a minute, "42 s"; on the minute, "2 min". */
