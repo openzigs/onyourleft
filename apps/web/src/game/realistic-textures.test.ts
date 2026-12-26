@@ -913,6 +913,65 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
     riders.dispose();
   });
 
+  it('turns each bicycle’s wheels by its own marker’s angle, a scenery cyclist’s too, and uploads nothing while they stand — #4944', async () => {
+    const { riders } = await belt();
+    const at = (kind: string, z: number, wheelAngle?: number): never =>
+      ({
+        ...(marker(kind, z) as object),
+        ...(wheelAngle === undefined ? {} : { wheelAngle }),
+      }) as never;
+    const cyclist = (wheelAngle: number): never =>
+      ({
+        ...(marker('bot', 9) as object),
+        wheelAngle,
+        look: { frame: 0x1a1a1a, helmet: 0x111111 },
+      }) as never;
+    const channels = (index: number) =>
+      (
+        riders.group.children[index] as unknown as {
+          geometry: {
+            getAttribute: (name: string) => {
+              readonly itemSize: number;
+              readonly version: number;
+              getZ: (at: number) => number;
+            };
+          };
+        }
+      ).geometry.getAttribute('oylRiderInstance');
+    // The belt adds the frame, the rubber, the metal and the cranks, in that order.
+    const [frame, rubber, metal] = [channels(0), channels(1), channels(2)];
+    const drawnMeshes = (): number => drawn(riders).length;
+    const wheels = [0.5, 1.25, 2, 3.75, 5.5];
+    const field = (): void => {
+      riders.place(
+        [at('rider', 0, 0.5), at('bot', 3, 1.25), at('ghost', -3, 2), at('remote', 6, 3.75)],
+        undefined,
+        [cyclist(5.5)],
+      );
+    };
+    field();
+    const meshes = drawnMeshes();
+    for (const channel of [rubber, metal]) {
+      expect(wheels.map((_, slot) => channel.getZ(slot))).toEqual(wheels);
+    }
+    // The paint has no wheel, and carries no third number to upload.
+    expect(frame.itemSize).toBe(2);
+    const uploaded = [rubber.version, metal.version];
+    field();
+    expect([rubber.version, metal.version]).toEqual(uploaded);
+    // A marker that says nothing draws them as built; so does a slot it takes over.
+    riders.place([at('rider', 0), at('bot', 3), at('ghost', -3), at('remote', 6)], undefined, [
+      cyclist(0),
+    ]);
+    for (const channel of [rubber, metal]) {
+      expect(wheels.map((_, slot) => channel.getZ(slot))).toEqual([0, 0, 0, 0, 0]);
+      expect(channel.version).toBeGreaterThan(uploaded[0] ?? Number.NaN);
+    }
+    // No mesh more or fewer, turned or not: no draw call of their own.
+    expect(drawnMeshes()).toBe(meshes);
+    riders.dispose();
+  });
+
   it('turns no hip, knee or shoulder with a jump, round a whole stroke and as the stroke starts and stops, in either body — #4644', async () => {
     const { riders, female } = await belt();
     riders.addBody('female', female);

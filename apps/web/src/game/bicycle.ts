@@ -184,6 +184,9 @@
  *   the state that bullet said this file did not have: it is the scene's,
  *   from the drawn path, and the parts here only say which of them turn
  *   ({@link RiderPart.steers}).
+ * - **The realistic bicycle's wheels turn, and the stylised one's do not** —
+ *   #4944, by {@link wheelAngle}. A stylised wheel is a plain ring with no
+ *   spoke, which looks the same however far it has turned.
  *
  * ⚠️ **This list used to end with a fourth bullet and it is gone — #368.** It
  * read: *"Nothing for the bot or the ghost. They keep their cone and their
@@ -881,8 +884,11 @@ const GRIP_Z = handPosition(DEFAULT_RIDING_POSITION).z;
  * and the hub can sit at exactly this height. Building it at the outer radius
  * would sink every tyre 28 mm into the carriageway, which is `bicycle.test.ts`
  * §"stands on the road" and is not otherwise visible from anywhere in jsdom.
+ *
+ * #4944: and what both wheels turn by ({@link wheelAngle}), about hubs at this
+ * height.
  */
-const WHEEL_RADIUS = 0.34;
+export const WHEEL_RADIUS = 0.34;
 const TYRE_RADIUS = 0.028;
 const REAR_HUB_Z = -0.5;
 const FRONT_HUB_Z = 0.52;
@@ -2038,6 +2044,20 @@ export function simulatedCrankAngle(distanceMetres: number): number {
     return 0;
   }
   return wrapped((distanceMetres / SIMULATED_DEVELOPMENT_METRES) * TAU);
+}
+
+/**
+ * How far a bicycle's wheels have turned after rolling `distanceMetres`, in
+ * radians about its `+X`, positive forward — #4944: the distance over
+ * {@link WHEEL_RADIUS}, which is both wheels'.
+ *
+ * A function of distance and no integrator, for {@link simulatedCrankAngle}'s
+ * reasons: a bicycle that is not moving has still wheels, whatever the clock
+ * says. Wrapped into `[0, 2π)`, so a long ride keeps its precision in the
+ * 32-bit number the shader reads. Nought for a distance that is not finite.
+ */
+export function wheelAngle(distanceMetres: number): number {
+  return wrapped(distanceMetres / WHEEL_RADIUS);
 }
 
 // ---------------------------------------------------------------------------

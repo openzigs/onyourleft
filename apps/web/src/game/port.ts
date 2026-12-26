@@ -401,6 +401,19 @@ export interface RiderMarker {
    */
   readonly steer?: number | undefined;
   /**
+   * How far this rider's wheels have turned, in radians, positive forward —
+   * #4944: `bicycle.ts` §`wheelAngle` of how far the bicycle has been DRAWN
+   * going, so they roll on the road that passes under them. Drawn by the
+   * realistic bicycle alone; the stylised one's wheels have no spokes.
+   *
+   * ⚠️ **Optional, and absent draws the wheels as they were built**, the UNSAFE
+   * way round `check-wiring.mjs` §Limits names: `scene.test.ts` §"#4944" reads
+   * it back off every kind of marker `sceneFrame` builds, and
+   * `realistic-textures.test.ts` §"#4944" off the belt. Absent only on a
+   * marker built by hand.
+   */
+  readonly wheelAngle?: number | undefined;
+  /**
    * A lap race's bot — #1971: a `bot` marker that `scene.ts` §`raceBots`
    * placed, rather than the one pacer (#92), which is a `bot` too. Read by
    * `three-renderer.ts` §`realisticRemoteSplit` alone, which draws a race's

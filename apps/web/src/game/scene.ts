@@ -62,6 +62,7 @@ import {
   pedallingShare,
   simulatedCrankAngle,
   steerAngle,
+  wheelAngle,
   type RiderRoll,
 } from './bicycle';
 import { STANDARD_GRAVITY_METRES_PER_SECOND_SQUARED } from '@onyourleft/physics';
@@ -681,6 +682,21 @@ export interface SceneInput {
    * frames the renderer is handed.
    */
   readonly drawnPath?: DrawnLine | undefined;
+  /**
+   * How far the ride had gone at {@link profile}'s distance zero, in metres —
+   * #4944: an open-world ride's road view starts further along the ride each
+   * time it is laid again (`open-world/road.ts` §`OpenWorldRoadView.origin`),
+   * and {@link riderDistance} and {@link botDistance} are read from there. The
+   * rider's and the pacer's wheels turn by the ride's own distance, which this
+   * gives back, so a view laid again does not jump them. Nought on every
+   * other ride.
+   *
+   * ⚠️ **Optional the UNSAFE way round**: a `GameView` that stopped supplying
+   * it would jump the wheels at every new view, and green.
+   * `open-world/ride-loop-wiring.test.tsx` reads it back off the frames the
+   * renderer is handed.
+   */
+  readonly profileStartsAt?: number | undefined;
   /**
    * Leaves the trees, shrubs and rocks standing on a settlement's ground, as
    * every frame did before #1534 — the browser gate's control, and nothing
@@ -2575,6 +2591,7 @@ function cyclistOn(
     // Into the bend on the road, which is the other way by an oncoming one's own right.
     lean: oncoming ? -bend : bend,
     crankAngle: simulatedCrankAngle(each.ridden),
+    wheelAngle: wheelAngle(each.ridden),
     lateral,
     along: each.along,
     look: cyclistLook(encounter.key),
@@ -5288,6 +5305,14 @@ interface Rider {
    * (§`inOdometerOrder`).
    */
   readonly odometer: number;
+  /**
+   * How far it has ridden, in metres — #4944: {@link odometer} before it was
+   * moved by whole laps onto the corridor or read from an open-world view's
+   * own start, so that neither jumps the wheels. What they turn by is this
+   * less the lag it is drawn by, `odometer − distance`: the road that has
+   * passed under the bicycle as it is drawn.
+   */
+  readonly ridden: number;
   /** How fast it is DRAWN — eased for a bend, and above its own speed while it gives the lag back (#1998). */
   readonly speed: number;
   /**
@@ -5359,11 +5384,14 @@ function ridersOnTheRoad(
   // a clock and the sensors, and `GameView` is where both are. The other two
   // are derived from their own odometers, which this file already has, because
   // a simulated rider has no cadence to read.
+  // #4944: what an open-world view's own distances leave off the ride's.
+  const startsAt = input.profileStartsAt ?? 0;
   const riders: Rider[] = [
     {
       kind: 'rider',
       distance: drawn.distance,
       odometer: input.riderDistance ?? input.state.ride.distance,
+      ridden: startsAt + (input.riderDistance ?? input.state.ride.distance),
       speed: drawn.speed,
       ownSpeed: input.state.ride.speed,
       crankAngle: input.crankAngle,
@@ -5387,6 +5415,7 @@ function ridersOnTheRoad(
       kind: 'bot',
       distance: place.distance,
       odometer: input.botDistance,
+      ridden: startsAt + input.botDistance,
       speed: place.speed,
       ownSpeed: bot?.state.speed ?? 0,
       crankAngle: pedalling(input.botDistance),
@@ -5418,6 +5447,7 @@ function ridersOnTheRoad(
       kind: 'ghost',
       distance: place.distance,
       odometer: at,
+      ridden: at,
       speed: place.speed,
       ownSpeed: speed,
       crankAngle: pedalling(at),
@@ -5450,6 +5480,7 @@ function ridersOnTheRoad(
       kind: 'remote',
       distance: place.distance,
       odometer,
+      ridden: remote.distanceMetres,
       speed: place.speed,
       ownSpeed: remote.speedMetresPerSecond,
       // ⚠️ From their own odometer at a fixed gear, never an invented rate: a
@@ -5476,6 +5507,7 @@ function ridersOnTheRoad(
       // #2427 orders the drawn riders by odometer: the one on the corridor's
       // lap (#2516), so a lapped bot is ordered where it is drawn, not a lap off.
       odometer: distance,
+      ridden: bot.distanceMetres,
       speed: bot.speedMetresPerSecond,
       ownSpeed: bot.speedMetresPerSecond,
       crankAngle: pedalling(bot.distanceMetres),
@@ -5581,7 +5613,12 @@ function ridersOnTheRoad(
             crash.side,
             held > crash.share ? held : 0,
           );
-    const turned = crankAngle === undefined ? marker : { ...marker, crankAngle };
+    const rolled = {
+      ...marker,
+      // #4944: the wheels, by how far the bicycle has been drawn going.
+      wheelAngle: wheelAngle(rider.ridden + (rider.distance - rider.odometer)),
+    };
+    const turned = crankAngle === undefined ? rolled : { ...rolled, crankAngle };
     // #1902: a lap-race hit effect rides on the marker, so it is drawn where the rider is.
     const hit = rider.hit === undefined ? turned : { ...turned, hit: rider.hit };
     // #1971: a lap race's bot says so, apart from the one pacer, for the
