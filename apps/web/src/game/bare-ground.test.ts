@@ -102,8 +102,10 @@ function frameAt(land: LandClassMask, profile: RouteProfile = ROUTE, at = 3_000)
 }
 
 /** Well inside `box`, a cell clear of its edges, so no 5 m cell there is half another's. */
-function within(box: Box, x: number, z: number): boolean {
-  return x > box.minX + 6 && x < box.maxX - 6 && z > box.minZ + 6 && z < box.maxZ - 6;
+function within(box: Box, x: number, z: number, margin = 6): boolean {
+  return (
+    x > box.minX + margin && x < box.maxX - margin && z > box.minZ + margin && z < box.maxZ - margin
+  );
 }
 
 /**
@@ -386,9 +388,13 @@ describe('#4922 a patch of bare ground too small for the ground’s columns is n
     maxZ: 3_200 + long / 2,
   });
   /** The colours, once each, drawn on the vertices inside `box`, in the frame at 3 km. */
-  const coloursOn = (kind: string, box: Box): readonly (readonly [number, number, number])[] => {
+  const coloursOn = (
+    kind: string,
+    box: Box,
+    margin = 6,
+  ): readonly (readonly [number, number, number])[] => {
     const mask = landClassMask(corridorOf([rectangle(kind, box)]));
-    const on = drawn(mask).vertices.filter((v) => within(box, v.x, v.z));
+    const on = drawn(mask).vertices.filter((v) => within(box, v.x, v.z, margin));
     // Non-vacuity: the ground has vertices there, and the map says bare.
     expect(on.length).toBeGreaterThan(2);
     for (const v of on) expect(mask.classAt(v.x, v.z)).toBe('bare');
@@ -414,6 +420,45 @@ describe('#4922 a patch of bare ground too small for the ground’s columns is n
     for (const each of coloursOn('beach', patch(200, 1_600))) {
       expectColour(each, SAND, 'a long beach 200 m out');
     }
+  });
+
+  it('draws a long thin beach, a dam and a pier as sand, earth and paving still, however far out — #4925', () => {
+    for (const [kind, surface, wide, long] of [
+      ['beach', 'sand', 15, 400],
+      ['dam', 'earth', 12, 400],
+      ['pier', 'paved', 15, 200],
+    ] as const) {
+      for (const lateral of [135, 200, 300]) {
+        const strip = {
+          ...patch(lateral, long),
+          minX: lateral - wide / 2,
+          maxX: lateral + wide / 2,
+        };
+        for (const each of coloursOn(kind, strip, 1)) {
+          expectColour(
+            each,
+            linear(BARE_SURFACE_COLOURS[surface]),
+            `${kind} ${String(lateral)} m out`,
+          );
+        }
+      }
+    }
+    // One as thin and no longer than the columns are apart is no shoreline.
+    const short = { ...patch(200, 60), minX: 195, maxX: 205 };
+    for (const each of coloursOn('beach', short, 1)) expectColour(each, GRASS, 'a short strip');
+  });
+
+  it('draws a patch lying across two columns at the nearer, and not at the farther', () => {
+    const across = { ...patch(0, 35), minX: 83, maxX: 142 };
+    const on = drawn(landClassMask(corridorOf([rectangle('sand', across)]))).vertices.filter((v) =>
+      within(across, v.x, v.z),
+    );
+    const near = on.filter((v) => v.x < 112);
+    const far = on.filter((v) => v.x > 112);
+    expect(near.length).toBeGreaterThan(0);
+    expect(far.length).toBeGreaterThan(0);
+    for (const v of near) expectColour(v.surface, SAND, 'at 90 m');
+    for (const v of far) expectColour(v.surface, GRASS, 'at 135 m');
   });
 
   it('draws mapped rock as it was, however small the outcrop and wherever it is', () => {

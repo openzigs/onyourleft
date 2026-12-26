@@ -648,10 +648,13 @@ export interface LandClassMask {
   bareSurfaceAt(x: number, z: number): BareSurface | undefined;
   /**
    * How big the mapped patch of `bare` ground at `(x, z)` is — #4922: the side
-   * of a square of its area, in metres, up to {@link BARE_ACROSS_MAX_METRES},
-   * which is that or more. 0 wherever the class is not `bare`. The whole
-   * patch has one answer, so a reader that asks whether it can draw it draws
-   * all of it or none. O(1), no allocation, as {@link classAt}.
+   * of a square of its area, in metres, or its length where it is more than
+   * {@link LONG_PATCH_RATIO} times as long as it is wide (#4925), up to
+   * {@link BARE_ACROSS_MAX_METRES}, which is that or more. 0 wherever the class
+   * is not `bare`. The whole patch has one answer; a reader that holds it to
+   * something that differs from place to place, as `landform.ts`
+   * §`leaveOutSmallPatches` does, can still draw one part of it and not
+   * another. O(1), no allocation, as {@link classAt}.
    */
   bareAcrossAt(x: number, z: number): number;
   /** True where the corridor is covered (P-8), whatever the class. */
@@ -1436,8 +1439,15 @@ function parkLooks(
 /** The most {@link LandClassMask.bareAcrossAt} answers, in metres: a byte's most, **255**. */
 export const BARE_ACROSS_MAX_METRES = 255;
 
-/** The most cells a patch has and is still measured: past it, it is {@link BARE_ACROSS_MAX_METRES} across. */
+/** How many cells of a patch are held to measure it: with that many it is {@link BARE_ACROSS_MAX_METRES} across. */
 const MEASURED_PATCH_CELLS = Math.floor((BARE_ACROSS_MAX_METRES / LAND_CLASS_CELL_METRES) ** 2);
+
+/**
+ * How many times as long as it is wide a patch is to be measured by its length
+ * — #4925: **5**. A ball field's infield, a sand pit and a car park are not; a
+ * strip of beach, a pier, a dam and a runway are.
+ */
+const LONG_PATCH_RATIO = 5;
 
 /** How many cells of a patch are walked between two places the walk may be put down. */
 const PATCH_CELLS_A_STEP = 16_384;
@@ -1447,69 +1457,142 @@ function isBareCode(code: number): boolean {
   return CLASS_OF_CODE[code] === 'bare';
 }
 
+/** Cells of the mask, each as its chunk's key and its place in that chunk. */
+interface MaskCells {
+  readonly keys: number[];
+  readonly cells: number[];
+}
+
+/**
+ * How big a patch of `cells` is, in whole metres, up to
+ * {@link BARE_ACROSS_MAX_METRES}: the side of a square of its area, or its
+ * length where it is long and thin ({@link LONG_PATCH_RATIO}).
+ *
+ * The length is that of the bar whose cells are spread along it as the patch's
+ * are along the way they are spread most, so it is the same whichever way the
+ * patch lies across the grid, and a square's is its side.
+ */
+function patchAcross({ keys, cells }: MaskCells): number {
+  const count = cells.length;
+  let [sumX, sumZ, sumXX, sumZZ, sumXZ] = [0, 0, 0, 0, 0];
+  const first = keys[0] as number;
+  for (let at = 0; at < count; at += 1) {
+    const key = keys[at] as number;
+    const cell = cells[at] as number;
+    // From the first cell's chunk, so the sums are small and exact.
+    const rows = Math.floor(key / CHUNK_STRIDE) - Math.floor(first / CHUNK_STRIDE);
+    const columns = (key % CHUNK_STRIDE) - (first % CHUNK_STRIDE);
+    const x = columns * LAND_CLASS_CHUNK_CELLS + (cell % LAND_CLASS_CHUNK_CELLS);
+    const z = rows * LAND_CLASS_CHUNK_CELLS + Math.floor(cell / LAND_CLASS_CHUNK_CELLS);
+    sumX += x;
+    sumZ += z;
+    sumXX += x * x;
+    sumZZ += z * z;
+    sumXZ += x * z;
+  }
+  const xx = sumXX / count - (sumX / count) ** 2;
+  const zz = sumZZ / count - (sumZ / count) ** 2;
+  const xz = sumXZ / count - (sumX / count) * (sumZ / count);
+  const most = (xx + zz) / 2 + Math.hypot((xx - zz) / 2, xz);
+  // A bar of n cells has them spread by (n * n - 1) / 12.
+  const length = Math.sqrt(12 * most + 1);
+  const across = length * length > LONG_PATCH_RATIO * count ? length : Math.sqrt(count);
+  return Math.min(BARE_ACROSS_MAX_METRES, Math.round(across * LAND_CLASS_CELL_METRES));
+}
+
 /**
  * How big each patch of bare ground is, by cell — #4922,
  * {@link LandClassMask.bareAcrossAt}. A patch is the bare cells that touch by
  * a side, whatever they are made of: a pier and the beach it starts on are one.
  *
  * Only a chunk with a patch smaller than {@link BARE_ACROSS_MAX_METRES} in it
- * is kept, and at most `maxChunks` of them. A bare cell in no chunk kept reads
- * as the most, so past the cap bare ground is drawn as it was before #4922.
- * Each bare cell is walked once, at the press.
+ * is kept, and at most `maxChunks` of them. A patch with no room for every
+ * chunk it lies in is written in none of them (#4925), and reads as the most
+ * all over, so past the cap bare ground is drawn as it was before #4922.
+ *
+ * Each bare cell is walked once, at the press, outward from the first a ring
+ * at a time. Only the ring, the next one and the cells a measure needs are
+ * held (#4925), so an airfield the length of the route holds no more than a
+ * small one.
  */
 function* barePatches(
   chunks: ReadonlyMap<number, Uint8Array>,
   maxChunks: number,
 ): Steps<Map<number, Uint8Array>> {
   const side = LAND_CLASS_CHUNK_CELLS;
-  // Every chunk with bare ground, and its cells not walked yet as 0.
+  // Every chunk with bare ground: 0 in a bare cell not walked yet, and in no other.
   const across = new Map<number, Uint8Array>();
   for (const [key, chunk] of chunks) {
-    if (chunk.some(isBareCode)) across.set(key, new Uint8Array(CHUNK_BYTES));
+    if (!chunk.some(isBareCode)) continue;
+    across.set(
+      key,
+      chunk.map((code) => (isBareCode(code) ? 0 : BARE_ACROSS_MAX_METRES)),
+    );
   }
   const kept = new Map<number, Uint8Array>();
-  // The walk's own cells, as a chunk's key and a cell in it.
-  const keys: number[] = [];
-  const cells: number[] = [];
+  let ring: MaskCells = { keys: [], cells: [] };
+  let next: MaskCells = { keys: [], cells: [] };
+  // The patch's cells, but no more of them than already make it the most across.
+  const patch: MaskCells = { keys: [], cells: [] };
   /** Takes a bare cell nobody has walked into the patch, as part of a big one until it is known. */
   const take = (key: number, cell: number): void => {
     const into = across.get(key);
-    if (into === undefined || into[cell] !== 0) return;
-    if (!isBareCode((chunks.get(key) as Uint8Array)[cell] as number)) return;
+    if (into?.[cell] !== 0) return;
     into[cell] = BARE_ACROSS_MAX_METRES;
-    keys.push(key);
-    cells.push(cell);
+    next.keys.push(key);
+    next.cells.push(cell);
+    if (patch.cells.length === MEASURED_PATCH_CELLS) return;
+    patch.keys.push(key);
+    patch.cells.push(cell);
   };
-  for (const key of across.keys()) {
+  /** Takes every neighbour of the ring's cells, and answers how many cells the ring had. */
+  const spread = (): number => {
+    [ring, next] = [next, ring];
+    next.keys.length = 0;
+    next.cells.length = 0;
+    const { keys, cells } = ring;
+    for (let at = 0; at < cells.length; at += 1) {
+      const from = keys[at] as number;
+      const cell = cells[at] as number;
+      const x = cell % side;
+      // A cell at a chunk's edge has its neighbour in the next chunk. (2 600 km
+      // out, the keys' range ends and the next key is another row's. A patch
+      // there would be measured with that one's, and drawn or not by it.)
+      if (x > 0) take(from, cell - 1);
+      else take(from - 1, cell + side - 1);
+      if (x < side - 1) take(from, cell + 1);
+      else take(from + 1, cell - side + 1);
+      if (cell >= side) take(from, cell - side);
+      else take(from - CHUNK_STRIDE, cell + CHUNK_BYTES - side);
+      if (cell < CHUNK_BYTES - side) take(from, cell + side);
+      else take(from + CHUNK_STRIDE, cell - CHUNK_BYTES + side);
+    }
+    return cells.length;
+  };
+  let walked = 0;
+  for (const [key, into] of across) {
     yield undefined;
     for (let first = 0; first < CHUNK_BYTES; first += 1) {
-      keys.length = 0;
-      cells.length = 0;
+      // Asked before the lists are emptied: doing that for every cell was most of the walk's time.
+      if (into[first] !== 0) continue;
+      patch.keys.length = 0;
+      patch.cells.length = 0;
       take(key, first);
-      for (let at = 0; at < cells.length; at += 1) {
-        if (at % PATCH_CELLS_A_STEP === PATCH_CELLS_A_STEP - 1) yield undefined;
-        const from = keys[at] as number;
-        const cell = cells[at] as number;
-        const x = cell % side;
-        // A cell at a chunk's edge has its neighbour in the next chunk. (2 600 km
-        // out, the keys' range ends and the next key is another row's. A patch
-        // there would be measured with that one's, and drawn or not by it.)
-        if (x > 0) take(from, cell - 1);
-        else take(from - 1, cell + side - 1);
-        if (x < side - 1) take(from, cell + 1);
-        else take(from + 1, cell - side + 1);
-        if (cell >= side) take(from, cell - side);
-        else take(from - CHUNK_STRIDE, cell + CHUNK_BYTES - side);
-        if (cell < CHUNK_BYTES - side) take(from, cell + side);
-        else take(from + CHUNK_STRIDE, cell - CHUNK_BYTES + side);
+      while (next.cells.length > 0) {
+        walked += spread();
+        if (walked < PATCH_CELLS_A_STEP) continue;
+        walked = 0;
+        yield undefined;
       }
-      if (cells.length === 0 || cells.length > MEASURED_PATCH_CELLS) continue;
-      const metres = Math.round(Math.sqrt(cells.length) * LAND_CLASS_CELL_METRES);
-      cells.forEach((cell, at) => {
-        const each = keys[at] as number;
-        const into = across.get(each) as Uint8Array;
-        into[cell] = metres;
-        if (kept.size < maxChunks) kept.set(each, into);
+      const metres = patchAcross(patch);
+      if (metres === BARE_ACROSS_MAX_METRES) continue;
+      const lain = new Set(patch.keys);
+      let more = 0;
+      for (const each of lain) if (!kept.has(each)) more += 1;
+      if (kept.size + more > maxChunks) continue;
+      for (const each of lain) kept.set(each, across.get(each) as Uint8Array);
+      patch.cells.forEach((cell, at) => {
+        (kept.get(patch.keys[at] as number) as Uint8Array)[cell] = metres;
       });
     }
   }

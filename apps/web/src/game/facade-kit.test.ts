@@ -791,10 +791,11 @@ describe('a footprint wrapped — #3334', () => {
   });
 
   it('leaves a party wall plain, and draws the plain piece where a bay is squeezed out of shape', () => {
-    // Edge 1 (x = 20) wholly shared, edge 3 (x = 0) shared for a third.
+    // Edge 1 (x = 20) shared for two thirds, so a party wall with two open bays (#4925), and
+    // edge 3 (x = 0) for a third.
     const wrap = wrapped({
       shared: new Map([
-        [1, [[0, 12]]],
+        [1, [[0, 8]]],
         [3, [[0, 4]]],
       ]),
     });
@@ -853,6 +854,8 @@ describe('a footprint wrapped — #3334', () => {
       [BLOCK, 'shop', 'stone', 3, 3, 2_943, 2_943],
       // The row the saving would have paid for: 2 881 triangles, were it spent.
       [BLOCK, 'retail', 'stone', 1, 11, 2_309, 2_309],
+      // #4925: a later row it would have paid for: 2 764, were it left over for the rows after it.
+      [[0, 0, 6, 0, 6, 6, 0, 6], 'retail', 'stone', 1, 8, 2_152, 1_774],
       // A metal office.
       [BLOCK, 'office', 'stone', 5, 2, 2_629, 2_629],
       [NARROW, 'shop', 'brick', 3, 0, 2_871, 2_871],

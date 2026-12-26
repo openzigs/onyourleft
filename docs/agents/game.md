@@ -2751,7 +2751,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the ground's columns are apart where it lies (a ball
                         field's sand 135 m out and more) is not drawn, but
                         for mapped rock (`landform.ts`
-                        §`leaveOutSmallPatches`). Since #2754 a beach or a pier
+                        §`leaveOutSmallPatches`); since #4925 a long
+                        thin one, as a strip of beach, is held to its length. Since #2754 a beach or a pier
                         outranks a park or a town drawn round it
                         (`BARE_KINDS_OVER_LAND`), and a footprint on it in
                         a mapped park (not a protected area's boundary,
