@@ -22,6 +22,7 @@ import {
   streetsAt,
   WALK_FROM_KERB_METRES,
   type VillageStreet,
+  withoutEmptyPlots,
 } from './streets';
 import { distanceToDrawnRoad } from './road-grid';
 import { corridorOrigin } from './terrain';
@@ -139,6 +140,10 @@ describe('a village’s litter — #1274', () => {
     expect(
       Math.hypot((moved?.x ?? tyre.x) - tyre.x, (moved?.z ?? tyre.z) - tyre.z),
     ).toBeGreaterThanOrEqual(LITTER_DOOR_CLEARANCE_METRES);
+    // #4810: and it stays there as that path's plot empties.
+    const [less] = withoutEmptyPlots([crossed], [path.plot]) as [VillageStreet];
+    expect(less.doorPaths.length).toBeLessThan(crossed.doorPaths.length);
+    expect(litterOf(less)).toEqual(litterOf(crossed));
   });
 
   it('lies on the pavement, behind the line people walk', () => {

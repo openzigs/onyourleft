@@ -182,7 +182,8 @@ function nearest(items: readonly FurnitureItem[], to: FurnitureItem): FurnitureI
  * path's vertices — its walk's points, not the segments between them.
  */
 function nearAPath(street: VillageStreet, x: number, z: number): boolean {
-  for (const path of street.doorPaths) {
+  // #4810: an empty plot's among them, so that no tyre moves as a plot empties.
+  for (const path of (street.whole ?? street).doorPaths) {
     const walk = path.walk;
     for (let at = 0; at + 2 < walk.length; at += 3) {
       const px = walk[at] as number;

@@ -21,14 +21,19 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { metres, type RouteProfile } from '@onyourleft/domain';
+import { metres, seconds, type RouteProfile } from '@onyourleft/domain';
 
 import { floorsInView, offTheGroundInView, placeOf } from './house-footing-testing';
 import { longRollingRoute, windingRoute } from './route-fixtures-testing';
+import { NO_LAND_CLASS } from './land-class';
+import { peopleAt, streetWalks } from './people';
+import { distanceToDrawnRoad } from './road-grid';
 import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
-import { structuresAt } from './settlements';
-import { atStartLine } from './simulation';
+import { settledHeightAt } from './settled-ground';
+import { structuresAt, villageHousesAt } from './settlements';
+import { atStartLine, ghostClock } from './simulation';
+import { streetsAt, type DoorPath, type VillageStreet } from './streets';
 import { corridorOrigin, VIEW_AHEAD_METRES } from './terrain';
 
 /** One frame of a ride along `profile`, every structure of it and no plant. */
@@ -72,6 +77,79 @@ describe('a village house stands still in view — #4810', () => {
       expect(held).toBeGreaterThan(300);
     },
   );
+
+  it('and an empty plot has no front path, and nobody walking one', () => {
+    const profile = windingRoute(2_000, 60, 160);
+    const origin = corridorOrigin(profile);
+    const seed = scatterSeed(profile);
+    const start = atStartLine(profile);
+    const road = (x: number, z: number, reach: number): number =>
+      distanceToDrawnRoad(profile, origin, x, z, reach);
+    const near = 1_000;
+    let empty = 0;
+    let walked = 0;
+    let last: readonly VillageStreet[] = [];
+    let changes = 0;
+    // Up to the first village and into it.
+    for (let along = 900; along <= 1_300; along += 10) {
+      const state = {
+        ...start,
+        ridden: seconds(along),
+        ride: { ...start.ride, distance: metres(along) },
+      };
+      const frame = sceneFrame({
+        profile,
+        origin,
+        scatterItems: 0,
+        structureItems: 100_000,
+        people: near,
+        state,
+      });
+      if (last.some((street, at) => street !== frame.streets[at])) changes += 1;
+      last = frame.streets;
+      const paths = frame.streets.flatMap(({ doorPaths }) => doorPaths);
+      const whole = streetsAt(profile, origin, seed, along - 60, along + 400);
+      const planned = villageHousesAt(
+        profile,
+        origin,
+        seed,
+        along - 60,
+        along + 400,
+        NO_LAND_CLASS,
+      );
+      for (const { item } of planned) {
+        const mine = ({ plot }: DoorPath): boolean => plot.x === item.x && plot.z === item.z;
+        if (frame.scatter.some(({ x, z }) => x === item.x && z === item.z)) {
+          expect(frame.streets.length === 0 || paths.some(mine), `${String(along)} m`).toBe(true);
+          continue;
+        }
+        const { x: atX, z: atZ } = item;
+        const ground = [profile, origin, seed, NO_LAND_CLASS, along, atX, atZ, item] as const;
+        // One a side road or another leg takes away is not empty for its ground.
+        if (!Number.isNaN(settledHeightAt(...ground)) || frame.streets.length === 0) continue;
+        expect(paths.some(mine), `${String(along)} m`).toBe(false);
+        const path = whole.flatMap(({ doorPaths }) => doorPaths).find(mine);
+        // The control: the street was laid with a path there, and people on it.
+        if (path === undefined) throw new Error('no path was laid');
+        empty += 1;
+        const [doorX, doorZ] = [path.walk.at(-3) as number, path.walk.at(-1) as number];
+        const onIt = (people: readonly { x: number; z: number }[]): number =>
+          people.filter(({ x, z }) => Math.hypot(x - doorX, z - doorZ) < 3).length;
+        const lines = whole.flatMap((street) => streetWalks(street, road));
+        const at = { near, x: frame.camera.x, z: frame.camera.z, seconds: ghostClock(state) };
+        const all = peopleAt(lines, { ...at, rule: true, road, ground: () => 0 });
+        walked += onIt([...all.near, ...all.far]);
+        expect(
+          onIt([...(frame.people?.near ?? []), ...(frame.people?.far ?? [])]),
+          `${String(along)} m`,
+        ).toBe(0);
+      }
+    }
+    expect(empty).toBeGreaterThan(50);
+    expect(walked).toBeGreaterThan(0);
+    // The street is one object from frame to frame: its mesh is built again only as one is.
+    expect(changes).toBeLessThan(3);
+  });
 
   it.each([
     // The worst before a plot was emptied: a door 10.5 m under, a corner 7.0 m over air.

@@ -63,6 +63,7 @@ import {
 } from '../scatter';
 import { sceneryAnchor } from '../scenery-anchor';
 import { atStartLine } from '../simulation';
+import type { DoorPath } from '../streets';
 import {
   ROAD_WIDTH_METRES,
   VIEW_AHEAD_METRES,
@@ -747,6 +748,33 @@ describe('the scenery along a way out — #3051', () => {
       expect(Math.max(...under.slice(2)) - item.y).toBeLessThanOrEqual(least);
       expect(item.y - outline.depth - Math.min(...under)).toBeLessThanOrEqual(0.05);
     }
+  });
+
+  it('lays no front path to a plot it leaves empty, and leaves the rest — #4810', () => {
+    const { road, rider } = approach(3, LOWLAND);
+    const { profile } = road.view;
+    const [origin, seed] = [corridorOrigin(profile), scatterSeed(profile)];
+    const frame = frameAt(road, rider, { scatterItems: 0, structureItems: 100_000 });
+    const paths = frame.streets.flatMap(({ doorPaths }) => doorPaths);
+    // The streets as they were laid: one whose paths went keeps the one it was.
+    const laid = frame.streets.flatMap(
+      ({ whole, doorPaths }) => (whole ?? { doorPaths }).doorPaths,
+    );
+    const leads = (to: readonly DoorPath[], { x, z }: ScatterItem): boolean =>
+      to.some(({ plot }) => Math.hypot(plot.x - x, plot.z - z) < 0.01);
+    const plots = road
+      .waysOut(rider)
+      .flatMap((way) => structuresOnWay(way, origin, seed).items)
+      .filter((item) => item.house !== undefined && leads(laid, item));
+    const empty = plots.filter(
+      (item) => plotOnRoad(item, profile, origin, seed, NO_LAND_CLASS) === undefined,
+    );
+    expect(empty.length).toBeGreaterThan(10);
+    expect(empty.filter((item) => leads(paths, item))).toEqual([]);
+    // And every other path that was laid is still there.
+    const others = laid.filter((path) => !empty.some((item) => leads([path], item)));
+    expect(others.length).toBeGreaterThan(20);
+    expect(paths).toEqual(others);
   });
 
   it('asks a way’s plots again when the road ridden is another, and not of the last road — #4810', () => {

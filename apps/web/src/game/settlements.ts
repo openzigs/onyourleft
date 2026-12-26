@@ -341,6 +341,35 @@ export function structuresAt(
   return kept;
 }
 
+/** A village's house model, and how far along the road its plot is. */
+export interface HouseAlong {
+  readonly item: ScatterItem;
+  readonly along: number;
+}
+
+/**
+ * The house models {@link structuresAt} stands between two odometer readings,
+ * the first along the road first, before any budget and with one too near
+ * another stretch of the road among them: what a frame further on may ask the
+ * ground of (`settled-ground.ts` §`settleHousesAhead`).
+ */
+export function villageHousesAt(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  fromMetres: number,
+  toMetres: number,
+  land: LandClassMask,
+): readonly HouseAlong[] {
+  const found: ScatterItem[] = [];
+  const alongs: number[] = [];
+  settlementsAt(profile, origin, seed, fromMetres, toMetres, found, [], undefined, land, alongs);
+  return found
+    .map((item, at) => ({ item, along: alongs[at] as number }))
+    .filter(({ item }) => item.house !== undefined)
+    .sort((one, other) => one.along - other.along);
+}
+
 /** What is built along a way out, in order along it. @see structuresOnWay */
 export interface StructuresOnWay {
   /** Each structure, as the way's own view stands it, the nearest its junction first. */
@@ -1235,6 +1264,8 @@ function settlementsAt(
   villages: (readonly [number, number])[],
   footprints: SettlementFootprint[] | undefined,
   land: LandClassMask,
+  /** How far along the road each of `found` is, where that is asked. */
+  alongs?: number[],
 ): void {
   const { sites, span, shift } = siteSpacing(profile);
   const reach = VILLAGE_METRES / 2 + PLOT_METRES;
@@ -1251,7 +1282,9 @@ function settlementsAt(
     if (site === undefined || siteOnMappedLand(profile, origin, site, land)) continue;
     const { centre, half, side } = site;
     const admit = (item: ScatterItem | undefined, along: number): void => {
-      if (item !== undefined && along >= fromMetres && along < toMetres) found.push(item);
+      if (item === undefined || along < fromMetres || along >= toMetres) return;
+      found.push(item);
+      alongs?.push(along);
     };
     if (site.kind === 'village') {
       villages.push([centre - half - PLOT_METRES, centre + half + PLOT_METRES]);
@@ -2678,11 +2711,11 @@ const PLOT_CORNERS = new Float64Array(4);
  * `corners` — #4775, and since #4810 {@link plotOnRoad}'s question too.
  */
 function footingHolds(footing: GroundedFootprint, corners: Float64Array): boolean {
-  const doorEnd = Math.min(corners[2] as number, corners[3] as number);
+  const lowestFront = Math.min(corners[2] as number, corners[3] as number);
   const floor = plotFloor(footing, corners);
   return (
     floor - Math.min(...corners) <= footing.depth - MODEL_PLOT_MARGIN_METRES &&
-    floor - doorEnd <= HOUSE_DOOR_FOOTING_METRES
+    floor - lowestFront <= HOUSE_DOOR_FOOTING_METRES
   );
 }
 
@@ -2776,9 +2809,9 @@ export function plotOnRoad(
   // ground under its middle, or lowered until its foundation meets the lowest.
   const middle = terrainHeightAt(profile, origin, seed, along, lateral, land);
   const air = Math.max(0, middle - outline.depth - lowest);
-  const doorEnd = Math.max(PLOT_CORNERS[2] as number, PLOT_CORNERS[3] as number);
+  const front = Math.max(PLOT_CORNERS[2] as number, PLOT_CORNERS[3] as number);
   return air <= outline.depth - MODEL_PLOT_MARGIN_METRES &&
-    doorEnd - (middle - air) <= HOUSE_CUT_METRES
+    front - (middle - air) <= HOUSE_CUT_METRES
     ? kind
     : undefined;
 }

@@ -15199,7 +15199,7 @@ export function signalPostBeltFor(scene: Scene, realistic: boolean): SignalPostB
  * back off the drawn mesh ({@link doorPathsDrawnOf}).
  *
  * ⚠️ **Rebuilt only when the SET of streets changes**, which is when a village
- * comes into view or leaves it: `streets.ts` hands every frame the same
+ * comes into view or leaves it, or since #4810 a plot of one is found empty: `streets.ts` hands every frame the same
  * objects for the same villages, so a frame whose streets are the last
  * frame's, in the same order, uploads nothing. A street is fixed in the
  * corridor's frame, so nothing moves in between.

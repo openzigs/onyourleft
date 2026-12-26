@@ -38,10 +38,13 @@
  *
  * ⚠️ **No frame after a ride's first asks for a whole view's ground at once**
  * — #4919. Each is about half a millisecond on a desktop, and a view asks for
- * some twenty. Two moments of a ride did: the frame its map came late in,
+ * some twenty. Three moments of a ride did: the frame its map came late in,
  * where a plant the map says nothing of keeps the ground it had
- * ({@link Unmapped}), and the first one past a finish, whose ground is built
- * a stretch a frame on the way to it ({@link settlePastTheFinish}).
+ * ({@link Unmapped}); the first one past a finish, whose ground is built
+ * a stretch a frame on the way to it ({@link settlePastTheFinish}); and, since
+ * #4810, the one a village comes into view in, whose houses are asked of all
+ * the road they are seen from, and are decided a step a frame before it does
+ * ({@link settleHousesAhead}).
  */
 
 import type { RouteProfile } from '@onyourleft/domain';
@@ -53,7 +56,7 @@ import { drawnPastTheFinish } from './past-the-finish';
 import { nearestOnDrawnRoad, passesOnDrawnRoad } from './road-grid';
 import { sameOrigin, type ScatterItem } from './scatter';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
-import { groundedFootprintOf, houseHeldBy } from './settlements';
+import { groundedFootprintOf, houseHeldBy, villageHousesAt, type HouseAlong } from './settlements';
 import {
   drawnRoadFrame,
   roadCorridor,
@@ -102,8 +105,8 @@ const FAR_REACHES = [120, 240, 480] as const;
 const STRETCHES_SHORT = [2, 4, 8, 14] as const;
 
 /**
- * How far short of a finish the ground past it is begun, in metres: some twenty
- * stretches, one a frame, are a third of a second of riding.
+ * How far short of a finish the ground past it is begun, in metres: at most some
+ * thirty-five stretches, one a frame, and fifty frames at 2 m a frame.
  */
 const FINISH_LEAD_METRES = 100;
 
@@ -115,6 +118,17 @@ const FINISH_LEAD_METRES = 100;
  */
 const LAND_REACHES_METRES =
   (TERRAIN_COLUMN_OFFSETS[TERRAIN_COLUMN_OFFSETS.length - 1] as number) + LEVELLING_REACH_METRES;
+
+/**
+ * How far out of view a house is when its grounds are begun, in metres. A stretch a
+ * frame is some seventeen frames for the first house of a village, and as many
+ * again where a second leg is in the view: at 2 m a frame, a fast descent on a
+ * slow screen, fifty frames.
+ */
+const HOUSE_LEAD_METRES = 100;
+
+/** How far past a pass the rider is as the next one is asked, in metres. */
+const PASSED_METRES = 0.001;
 
 /** Stretches of ground kept: a view of {@link SETTLED_STRETCH_METRES} stretches, and a few of another leg's. */
 const STRETCHES_KEPT = 48;
@@ -160,6 +174,10 @@ interface Settled {
   readonly land: LandClassMask;
   readonly stretches: Map<number, Ground>;
   readonly unmapped: Unmapped | undefined;
+  /** Nothing of it was kept from another ride: its next frame is its first. */
+  readonly begins: boolean;
+  /** The houses about to come into view, once asked. @see settleHousesAhead */
+  coming: Coming | undefined;
   /** By {@link placeKey}. */
   readonly at: Map<number, Place>;
   /** The same of the houses. */
@@ -181,6 +199,27 @@ interface Unmapped {
   readonly ride: Settled;
   readonly box: NonNullable<LandClassMask['keptOut']>;
 }
+
+/** The village houses about to come into view. @see settleHousesAhead */
+interface Coming {
+  /** How far along the road they have been looked for. */
+  readonly to: number;
+  /** Those still to be settled, the first to come into view first. */
+  readonly houses: ComingHouse[];
+}
+
+interface ComingHouse extends HouseAlong {
+  /** Where the rider is as it first comes into view. */
+  readonly rider: number;
+  /** What is still to be built for the pass it is asked of next; `undefined` before that is worked out. */
+  stretches: number[] | undefined;
+}
+
+/** How many grounds have been built, of any ride: what one frame built is what it adds. */
+let grounds = 0;
+
+/** What {@link grounds} was at the end of the last frame. @see settleHousesAhead */
+let groundsBefore = 0;
 
 /** The ride's own, last asked: another route, land or seed replaces it. */
 let settled: Settled | undefined;
@@ -214,6 +253,7 @@ function groundBefore(ride: Settled, asked: number): Ground {
   const profile = past ? drawnPastTheFinish(route, short) : route;
   const corridor = roadCorridor(profile, origin, rider);
   const ground = groundBuiltAside(profile, origin, corridor, seed, land);
+  grounds += 1;
   stretches.set(stretch, ground);
   if (stretches.size > STRETCHES_KEPT) {
     stretches.delete(stretches.keys().next().value as number);
@@ -367,15 +407,22 @@ function heldOn(
 ): boolean {
   if (house === undefined) return true;
   const on = rideFor(ride, x, z);
-  const own = Math.floor((along[pass] as number) / SETTLED_STRETCH_METRES);
+  return seenFrom(ride, x, z, along[pass] as number).every((stretch) =>
+    houseHeldBy(house, floor, groundBefore(on, stretch)),
+  );
+}
+
+/** The stretches of the pass at `along` that a house at `(x, z)` is seen from, the nearest first. */
+function seenFrom(ride: Settled, x: number, z: number, along: number): readonly number[] {
+  const own = Math.floor(along / SETTLED_STRETCH_METRES);
+  const seen: number[] = [];
   // From the stretch the rider goes past it on, back to the first whose view reaches it.
   const least = own + 1 - VIEW_AHEAD_METRES / SETTLED_STRETCH_METRES;
   for (let stretch = own + 1; stretch >= least; stretch -= 1) {
     if (stretch < 0 && !ride.route.loop) break;
-    if (!inViewFrom(ride, stretch, x, z)) continue;
-    if (!houseHeldBy(house, floor, groundBefore(on, stretch))) return false;
+    if (inViewFrom(ride, stretch, x, z)) seen.push(stretch);
   }
-  return true;
+  return seen;
 }
 
 /**
@@ -437,6 +484,8 @@ function rideOn(
     // The ground up to a finish is the same whether or not the road is drawn on past it.
     stretches: same ? held.stretches : new Map<number, Ground>(),
     unmapped: same ? held.unmapped : held && unmappedOn(held, land),
+    begins: held === undefined,
+    coming: undefined,
     at: held?.profile === profile ? held.at : new Map<number, Place>(),
     houses: held?.profile === profile ? held.houses : new Map<number, Place>(),
   };
@@ -465,9 +514,16 @@ export function settlePastTheFinish(
   // From the first stretch asked past the finish to the one after the last in view.
   const first = Math.floor(total / SETTLED_STRETCH_METRES) + 2;
   const last = Math.floor((total + VIEW_AHEAD_METRES) / SETTLED_STRETCH_METRES) + 1;
+  // And then a view back from there: a village standing past the finish comes into
+  // view whole, and is asked of all the road it is seen from (`heldOn`).
+  const back = Math.max(0, first - VIEW_AHEAD_METRES / SETTLED_STRETCH_METRES);
+  const asked = Array.from({ length: last - back + 1 }, (_, at) =>
+    first + at <= last ? first + at : back + first + at - last - 1,
+  );
   // Some plants there may be asked of the ride before its map, and some of this one.
   for (const on of [ride.unmapped?.ride, ride]) {
-    for (let stretch = first; on !== undefined && stretch <= last; stretch += 1) {
+    if (on === undefined) continue;
+    for (const stretch of asked) {
       if (on.stretches.has(stretch)) continue;
       groundBefore(on, stretch);
       return;
@@ -475,6 +531,164 @@ export function settlePastTheFinish(
   }
 }
 
+/** The pass of `place` a rider at `riderDistance` sees it from, of those with ground there; −1 for none. */
+function passAt({ route }: Settled, { along, heights }: Place, riderDistance: number): number {
+  // The first still drawn: the one being ridden up to or just past.
+  const from = riderDistance - VIEW_BEHIND_METRES;
+  const total = route.totalDistance;
+  let next = -1;
+  let least = Infinity;
+  for (let pass = 0; pass < along.length; pass += 1) {
+    if (Number.isNaN(heights[pass])) continue;
+    const ahead = (along[pass] as number) - from;
+    // A lap comes round to a pass again. A road with none does not: once
+    // every pass is behind, the last one ridden is the one still standing.
+    const until = route.loop
+      ? ((ahead % total) + total) % total
+      : ahead >= 0
+        ? ahead
+        : total - ahead;
+    if (until < least) {
+      least = until;
+      next = pass;
+    }
+  }
+  return next;
+}
+
+/** What {@link settledHeightAt} says of `place` with the rider at `riderDistance`. */
+function answerAt(ride: Settled, place: Place, riderDistance: number): number | undefined {
+  for (let tried = 0; tried < place.along.length; tried += 1) {
+    const next = passAt(ride, place, riderDistance);
+    if (next < 0) return undefined;
+    const height = standsOn(ride, place, next);
+    if (Number.isNaN(height)) continue;
+    return place.house === undefined || houseStandsOn(ride, place, next) ? height : Number.NaN;
+  }
+  return undefined;
+}
+
+/**
+ * Readies the village houses about to come into view, one step a frame, after
+ * what the frame draws — #4810: builds one stretch of the ground a house is
+ * decided on, or decides one whose ground is all there. A house is asked of
+ * every stretch it is seen from ({@link heldOn}), so the first of a village
+ * asked for a whole view's in the frame it came in. A frame that has built a
+ * ground for something else builds none here.
+ *
+ * Nothing here says what stands where: a house a frame asks for before its
+ * turn is answered then and there, and the same ({@link answerAt}). A ride's
+ * first frame takes every step there is.
+ */
+export function settleHousesAhead(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  land: LandClassMask,
+  riderDistance: number,
+): void {
+  const spent = grounds !== groundsBefore;
+  groundsBefore = grounds;
+  if (sceneryAnchor(routeOf(profile)) !== undefined) return;
+  const ride = rideOn(profile, origin, seed, land);
+  const first = ride.begins && ride.coming === undefined;
+  const coming = comingTo(ride, riderDistance);
+  if (spent && !first) return;
+  while (coming.length > 0) {
+    if (!settleStep(ride, coming[0] as ComingHouse)) coming.shift();
+    else if (!first) break;
+  }
+  groundsBefore = grounds;
+}
+
+/**
+ * Where every plot of a village stands that is empty on the pass a rider at
+ * `riderDistance` sees it on — #4810, for the front path that led to it
+ * (`streets.ts` §`withoutEmptyPlots`). Of the plots settled so far: all in
+ * view, and those {@link settleHousesAhead} has come to.
+ */
+export function emptyPlots(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  seed: number,
+  land: LandClassMask,
+  riderDistance: number,
+): readonly { readonly x: number; readonly z: number }[] {
+  if (sceneryAnchor(routeOf(profile)) !== undefined) return [];
+  const ride = rideOn(profile, origin, seed, land);
+  const empty: Place[] = [];
+  for (const place of ride.houses.values()) {
+    // Most stand on every pass there is, and are asked no more.
+    if (!place.stands.includes(false) || place.land !== land) continue;
+    if (place.stands[passAt(ride, place, riderDistance)] === false) empty.push(place);
+  }
+  return empty;
+}
+
+/** The houses still to be settled out to {@link HOUSE_LEAD_METRES} past the view, looked for a stretch at a time. */
+function comingTo(ride: Settled, riderDistance: number): ComingHouse[] {
+  const view = riderDistance + VIEW_AHEAD_METRES;
+  const lead = view + HOUSE_LEAD_METRES;
+  const held = ride.coming;
+  // Where the rider has jumped, on or back, it is begun again, from what is in view.
+  const follows = held !== undefined && held.to >= view && held.to <= lead + HOUSE_LEAD_METRES;
+  if (follows && held.to >= lead) return held.houses;
+  const from = follows ? held.to : riderDistance - VIEW_BEHIND_METRES;
+  const to = lead + SETTLED_STRETCH_METRES;
+  const houses = follows ? held.houses : [];
+  for (const house of villageHousesAt(ride.profile, ride.origin, ride.seed, from, to, ride.land)) {
+    const rider = Math.max(riderDistance, house.along - VIEW_AHEAD_METRES);
+    houses.push({ ...house, rider, stretches: undefined });
+  }
+  ride.coming = { to, houses };
+  return houses;
+}
+
+/**
+ * One step of settling `house` on each pass it will be asked of while it is in
+ * view: a ground built, or its answer on a pass. `false` once none is left.
+ */
+function settleStep(ride: Settled, house: ComingHouse): boolean {
+  const { item, along } = house;
+  const place = placeAt(ride, item.x, item.z, item);
+  const total = ride.route.totalDistance;
+  let { rider } = house;
+  while (rider <= along + VIEW_BEHIND_METRES) {
+    const pass = passAt(ride, place, rider);
+    if (pass < 0) return false;
+    if (place.stands[pass] === undefined) {
+      house.stretches ??= stretchesAsked(ride, place, pass);
+      const on = rideFor(ride, place.x, place.z);
+      const before = grounds;
+      for (let next = house.stretches.pop(); next !== undefined; next = house.stretches.pop()) {
+        groundBefore(on, next);
+        if (grounds !== before) return true;
+      }
+      house.stretches = undefined;
+      answerAt(ride, place, rider);
+      return true;
+    }
+    // On to where that pass is no longer drawn, and the next one is asked.
+    const left = (place.along[pass] as number) - (rider - VIEW_BEHIND_METRES);
+    const until = ride.route.loop ? ((left % total) + total) % total : left;
+    if (until < 0) return false;
+    rider += until + PASSED_METRES;
+  }
+  return false;
+}
+
+/** Every stretch whose ground decides a house at `place` on its `pass`. @see houseStandsOn */
+function stretchesAsked(ride: Settled, { x, z, along }: Place, pass: number): number[] {
+  const asked = new Set<number>();
+  for (const there of along) {
+    if (between(ride.route, along[pass] as number, there) > VIEW_AHEAD_METRES) continue;
+    const own = Math.floor(there / SETTLED_STRETCH_METRES);
+    for (const stretch of [own - 1, own, own + 1, ...seenFrom(ride, x, z, there)]) {
+      asked.add(stretch);
+    }
+  }
+  return [...asked];
+}
 /**
  * The height of the ground a plant at `(x, z)` stands on with the rider at
  * `riderDistance`, or `undefined` where the ride has none to give: no ground
@@ -501,33 +715,5 @@ export function settledHeightAt(
   if (sceneryAnchor(route) !== undefined) return undefined;
   const ride = rideOn(profile, origin, seed, land);
   const place = placeAt(ride, x, z, house);
-  // Of the passes that have ground there, the first still drawn: the one being
-  // ridden up to or just past.
-  const from = riderDistance - VIEW_BEHIND_METRES;
-  const total = route.totalDistance;
-  const { along, heights } = place;
-  for (let tried = 0; tried < along.length; tried += 1) {
-    let next = -1;
-    let least = Infinity;
-    for (let pass = 0; pass < along.length; pass += 1) {
-      if (Number.isNaN(heights[pass])) continue;
-      const ahead = (along[pass] as number) - from;
-      // A lap comes round to a pass again. A road with none does not: once
-      // every pass is behind, the last one ridden is the one still standing.
-      const until = route.loop
-        ? ((ahead % total) + total) % total
-        : ahead >= 0
-          ? ahead
-          : total - ahead;
-      if (until < least) {
-        least = until;
-        next = pass;
-      }
-    }
-    if (next < 0) return undefined;
-    const height = standsOn(ride, place, next);
-    if (Number.isNaN(height)) continue;
-    return house === undefined || houseStandsOn(ride, place, next) ? height : Number.NaN;
-  }
-  return undefined;
+  return answerAt(ride, place, riderDistance);
 }

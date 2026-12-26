@@ -92,7 +92,9 @@
  * door, or where any section of the path would be on ANY stretch of the
  * carriageway or in water. "Built" is #1535's: a plot `villagePlots` marks
  * built, whose house `structuresAt` may still drop for clearance or the
- * budget, leaving its path as it leaves its pavement. The paths are part of
+ * budget, leaving its path as it leaves its pavement. ⚠️ Not a plot left empty
+ * for its ground, since #4810: its path is taken off the street the frame
+ * draws ({@link withoutEmptyPlots}). The paths are part of
  * the street, so they are drawn in the pavements' ONE call, in their paving;
  * and they lie inside the
  * plot's cleared ground (`settlements.ts` §`SettlementFootprint` reaches from
@@ -592,6 +594,8 @@ export interface DoorPath {
   /** Its plot's middle, on the odometer of the lap the street was built on, and its side. */
   readonly along: number;
   readonly side: 1 | -1;
+  /** #4810: where its plot's building stands, corridor frame. @see withoutEmptyPlots */
+  readonly plot: { readonly x: number; readonly z: number };
   readonly mesh: PavementMesh;
   /**
    * #1541: the path's middle, from the pavement to the door, on its top — `x,
@@ -648,6 +652,57 @@ export interface VillageStreet {
    * plot (`decorations.ts` §`villageAnchors`). Built with the street, once.
    */
   readonly anchors: readonly DecorationAnchor[];
+  /**
+   * #4810: the street as it was laid, where this is that street with the front
+   * paths of its empty plots taken off ({@link withoutEmptyPlots}): what is
+   * placed by all of its paths is placed by these, and stays where it was.
+   */
+  readonly whole?: VillageStreet;
+}
+
+/** How near a plot's building an empty plot is the same one, in metres: a lap apart they differ by a rounding. */
+const SAME_PLOT_METRES = 1;
+
+/** Each street less some of its front paths, by which. @see withoutEmptyPlots */
+const lessPaths = new WeakMap<VillageStreet, Map<string, VillageStreet>>();
+
+/**
+ * `streets` with no front path to a plot of `empty`, nor what a holiday stands
+ * at its door — #4810: a plot whose house the ground does not hold is a gap in
+ * the row, and a path led to nothing, with people walking it. The same object
+ * for the same street and plots, so a renderer still tells "the same streets"
+ * by identity; `streets` itself where nothing is taken off.
+ */
+export function withoutEmptyPlots(
+  streets: readonly VillageStreet[],
+  empty: readonly { readonly x: number; readonly z: number }[],
+): readonly VillageStreet[] {
+  if (empty.length === 0) return streets;
+  let changed = false;
+  const kept = streets.map((street) => {
+    const gone = street.doorPaths.filter(({ plot }) =>
+      empty.some(({ x, z }) => Math.hypot(x - plot.x, z - plot.z) < SAME_PLOT_METRES),
+    );
+    if (gone.length === 0) return street;
+    changed = true;
+    const key = gone.map((path) => street.doorPaths.indexOf(path)).join();
+    const known = entryOf(lessPaths, street, () => new Map<string, VillageStreet>());
+    let less = known.get(key);
+    if (less === undefined) {
+      less = {
+        ...street,
+        doorPaths: street.doorPaths.filter((path) => !gone.includes(path)),
+        // Its doorstep and its eave stand at its path's end (`decorations.ts` §`villageAnchors`).
+        anchors: street.anchors.filter(
+          ({ x, z }) => !gone.some(({ walk }) => walk.at(-3) === x && walk.at(-1) === z),
+        ),
+        whole: street,
+      };
+      known.set(key, less);
+    }
+    return less;
+  });
+  return changed ? kept : streets;
 }
 
 /** One village's street, or `null` where its site has no village or no pavement. */
@@ -1337,6 +1392,7 @@ function doorPathOf(
   return {
     along: plot.along - lap,
     side: plot.side,
+    plot: house,
     mesh: mesh.done(),
     walk: Float32Array.from(walk),
   };

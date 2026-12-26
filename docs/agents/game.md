@@ -2631,7 +2631,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (§`Unmapped`: by the plant and not by the stretch,
                         whose ground runs on out of the box), and the grounds
                         past a finish are built one a frame from 100 m short
-                        of it (§`settlePastTheFinish`). `settled-ground.test.ts`.
+                        of it (§`settlePastTheFinish`), and since #4810 those a
+                        village's houses are decided on from 100 m before it is
+                        in view (§`settleHousesAhead`), in frames that built
+                        none for a plant. `settled-ground.test.ts`.
                         ⚠️ Since #4882 it stands on its OWN leg's ground, the
                         sheet by the height it was planned at, where another
                         leg's comes over that, or failing one the lowest over
@@ -2724,7 +2727,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         not hold the house (§`houseStandsOn`,
                         `settlements.ts` §`houseHeldBy`): more than half the
                         houses of a road that swings 60 m every 160 m, none
-                        of a straight one's. `house-footing.test.ts`,
+                        of a straight one's. An empty plot has no front path
+                        in `SceneFrame.streets`, nobody on it and no holiday
+                        piece at its door (`streets.ts` §`withoutEmptyPlots`);
+                        what is planted, and what litter lies, still reads the
+                        street with every path, so neither moves as a plot
+                        empties. `house-footing.test.ts`,
                         `house-steps.test.ts`, `open-world/ways-out.test.ts`
     src/game/late-scenery.ts
                         a corridor that arrives after the ride has started
