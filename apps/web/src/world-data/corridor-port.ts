@@ -57,9 +57,8 @@ import {
   unpackCorridorFeatures,
   worldCorridorOf,
   type CorridorArchive,
-  type CorridorFeatures,
   type CorridorState,
-  type CorridorTile,
+  type WorldCorridor,
 } from '../game/world-data/corridor';
 import { corridorOrigin } from '../game/terrain';
 import type { BasemapConfig } from '../map/basemap';
@@ -148,17 +147,31 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
   const log = options.log ?? ((): void => undefined);
   /** The identity each archive URL last answered with on this device, since it started. */
   const seen = new Map<string, string>();
+  /**
+   * The corridor last made, and the record it was made of — #4932. While the
+   * game still holds it, a route chosen again whose record is the same one is
+   * answered with the same object, which is how a second ride of it knows its
+   * scenery is planned already (`late-scenery.ts` §`sceneryAgain`). Held
+   * weakly: this keeps no map in memory that nothing else does.
+   */
+  let last: { readonly record: string; readonly corridor: WeakRef<WorldCorridor> } | undefined;
 
-  const fromRecord = (
+  const fromRecord = async (
     route: CorridorRoute,
-    tiles: readonly CorridorTile[],
-    features: CorridorFeatures,
-  ): CorridorState => {
+    record: Pick<
+      WorldCorridorRecord,
+      'routeDigest' | 'archive' | 'readerVersion' | 'readAt' | 'tiles' | 'features'
+    >,
+  ): Promise<CorridorState> => {
+    const { routeDigest, archive, readerVersion, readAt, tiles } = record;
     if (!tiles.some((tile) => tile.state === 'covered')) return NOTHING_FOR_THIS_ROUTE;
-    return {
-      kind: 'ready',
-      corridor: worldCorridorOf(route.id, corridorOrigin(route.profile), tiles, features),
-    };
+    const named = JSON.stringify([route.id, routeDigest, archive, readerVersion, readAt]);
+    const kept = last?.record === named ? last.corridor.deref() : undefined;
+    if (kept !== undefined) return { kind: 'ready', corridor: kept };
+    const features = await unpackCorridorFeatures(record.features);
+    const corridor = worldCorridorOf(route.id, corridorOrigin(route.profile), tiles, features);
+    last = { record: named, corridor: new WeakRef(corridor) };
+    return { kind: 'ready', corridor };
   };
 
   const kept = async (route: CorridorRoute): Promise<WorldCorridorRecord | undefined> => {
@@ -175,7 +188,7 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
     record: WorldCorridorRecord,
   ): Promise<CorridorState | undefined> => {
     try {
-      return fromRecord(route, record.tiles, await unpackCorridorFeatures(record.features));
+      return await fromRecord(route, record);
     } catch (error) {
       log(describeCorridorFailure({ kind: 'store', name: nameOf(error) }));
       return undefined;
@@ -263,26 +276,26 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
     seen.set(config.archiveUrl, read.identity);
     // Packed and read back before it is used, so the corridor this ride gets
     // is exactly the one the next ride will get from the store.
-    const features = await packCorridorFeatures(read.features);
+    const made: WorldCorridorRecord = {
+      owner: options.owner,
+      routeId: corridorKey(route.id),
+      routeDigest: digest,
+      archive: { url: config.archiveUrl, identity: read.identity },
+      readerVersion: CORRIDOR_READER_VERSION,
+      halfWidthMetres: CORRIDOR_HALF_WIDTH_METRES,
+      readAt: options.now().toISOString(),
+      tiles: read.tiles,
+      features: await packCorridorFeatures(read.features),
+      licence: 'ODbL-1.0',
+    };
     try {
-      await options.store.putWorldCorridor({
-        owner: options.owner,
-        routeId: corridorKey(route.id),
-        routeDigest: digest,
-        archive: { url: config.archiveUrl, identity: read.identity },
-        readerVersion: CORRIDOR_READER_VERSION,
-        halfWidthMetres: CORRIDOR_HALF_WIDTH_METRES,
-        readAt: options.now().toISOString(),
-        tiles: read.tiles,
-        features,
-        licence: 'ODbL-1.0',
-      });
+      await options.store.putWorldCorridor(made);
     } catch (error) {
       // A route deleted mid-read, or a corridor over the store's bound: this
       // ride may still use what was read; the next one reads again.
       log(describeCorridorFailure({ kind: 'store', name: nameOf(error) }));
     }
-    return fromRecord(route, read.tiles, await unpackCorridorFeatures(features));
+    return fromRecord(route, made);
   };
 
   return {

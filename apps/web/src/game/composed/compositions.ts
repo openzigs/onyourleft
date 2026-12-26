@@ -16,15 +16,43 @@ export type CompositionLoaders = Readonly<Record<string, () => Promise<unknown>>
 
 const SHIPPED: CompositionLoaders = import.meta.glob('./data/*.json', { import: 'default' });
 
+/** Each route's composition, once it is read: a visit's rides of it are given the one object. */
+const READ = new WeakMap<CompositionLoaders, Map<string, Promise<Composition | undefined>>>();
+
 /**
  * The composition of the ride's route, or `undefined` for a route with none:
  * a rider's own, and a built-in route nobody has composed. A trainer
  * segment's is its whole route's, over its own stretch.
+ *
+ * Read once a visit, so that a route ridden again is planned from the same
+ * object and need not be planned again (`late-scenery.ts` §`sceneryAgain`,
+ * #4932). Only a composition is kept: after a read that fails, or a stretch
+ * whose route could not be read, the next ride asks again.
  */
-export async function compositionFor(
+export function compositionFor(
   routeId: string,
   loaders: CompositionLoaders = SHIPPED,
   stretchOf: typeof presetStretch = presetStretch,
+): Promise<Composition | undefined> {
+  const read = READ.get(loaders) ?? new Map<string, Promise<Composition | undefined>>();
+  READ.set(loaders, read);
+  const kept = read.get(routeId);
+  if (kept !== undefined) return kept;
+  const reading = readComposition(routeId, loaders, stretchOf);
+  read.set(routeId, reading);
+  const forget = (): void => {
+    read.delete(routeId);
+  };
+  reading.then((composition) => {
+    if (composition === undefined) forget();
+  }, forget);
+  return reading;
+}
+
+async function readComposition(
+  routeId: string,
+  loaders: CompositionLoaders,
+  stretchOf: typeof presetStretch,
 ): Promise<Composition | undefined> {
   if (!isPresetRouteId(routeId)) return undefined;
   for (const [path, load] of Object.entries(loaders)) {

@@ -49,6 +49,7 @@ import {
 
 import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
+import { endRideAnswer } from './end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer, GameView as RendererView } from './port';
 import type { QualitySettings } from './quality';
@@ -155,6 +156,8 @@ const CORRIDOR: WorldCorridor = {
 
 /** Whether the port has a corridor for the route: ready before the press, or none. */
 let mapped = true;
+/** What each read of the route's map data answers with. */
+let read = CORRIDOR;
 
 /** Tells the game what the route's map data read has now: the port's own progress call. */
 let tellCorridor: ((state: { kind: 'ready'; corridor: WorldCorridor }) => void) | undefined;
@@ -172,7 +175,7 @@ function port(): GamePort {
       ? {
           loadWorldCorridor: (_route, _signal, progress) => {
             tellCorridor = progress;
-            return Promise.resolve({ kind: 'ready' as const, corridor: CORRIDOR });
+            return Promise.resolve({ kind: 'ready' as const, corridor: read });
           },
         }
       : {}),
@@ -278,6 +281,7 @@ beforeEach(() => {
   inputs.length = 0;
   onFrame = undefined;
   mapped = true;
+  read = CORRIDOR;
   tellCorridor = undefined;
   performance.clearMeasures();
   world = undefined;
@@ -366,6 +370,11 @@ async function pressRide(parts = false): Promise<void> {
   const offered = renderer(parts);
   given = { port: port(), renderer: () => Promise.resolve(offered) };
   mounted = await mount(<GameView port={given.port} renderer={given.renderer} now={() => nowMs} />);
+  await pressRideAgain();
+}
+
+/** From the picker, once the route's map data has been read: presses Ride. */
+async function pressRideAgain(): Promise<void> {
   if (mapped) {
     for (let turn = 0; turn < 200 && !text().includes('Towns from map data: ready'); turn += 1) {
       await settle();
@@ -374,8 +383,8 @@ async function pressRide(parts = false): Promise<void> {
   } else {
     await settle();
   }
-  const ride = queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
-    (button.textContent ?? '').startsWith('Ride '),
+  const ride = queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
+    (button) => (button.textContent ?? '').startsWith('Ride '),
   );
   expect(ride).toBeDefined();
   await actAndSettle(() => ride?.click());
@@ -580,6 +589,75 @@ describe('the town is planned on the loading screen, a slice a task — #4709', 
     expect(loadingShown()).toBe(false);
     expect(planSteps).toBe(PLAN_STEPS);
     expect(plans).toBe(1);
+  });
+});
+
+describe('a second ride of the same route is not planned again — #4932', () => {
+  /** A whole ride from the picker and back to it, and what its frames were handed. */
+  async function ride(press: () => Promise<void>): Promise<SceneInput> {
+    inputs.length = 0;
+    await press();
+    await worldLoaded();
+    await pump(10);
+    expect(loadingShown()).toBe(false);
+    const first = inputs[0];
+    if (first === undefined) throw new Error('no frame was built');
+    for (const each of inputs) expect(each.mappedBuildings).toBe(first.mappedBuildings);
+    await actAndSettle(() => buttonNamed('End ride')?.click());
+    await actAndSettle(() => endRideAnswer(document, 'End ride').click());
+    pending = [];
+    return first;
+  }
+
+  it('draws what the first ride planned, and times no plan', async () => {
+    const first = await ride(pressRide);
+    expect(partsTimed()).toContain('plan');
+    const second = await ride(pressRideAgain);
+    expect(plans).toBe(1);
+    expect(partsTimed()).toContain('whole');
+    expect(partsTimed()).not.toContain('plan');
+    expect(first.mappedBuildings).toBeDefined();
+    expect(second.worldCorridor).toBe(CORRIDOR);
+    expect(second.mappedBuildings).toBe(first.mappedBuildings);
+    expect(second.landClass).toBe(first.landClass);
+    expect(second.mappedTown).toBe(first.mappedTown);
+    // And a third, which the second must not have let go.
+    await ride(pressRideAgain);
+    expect(plans).toBe(1);
+  });
+
+  it('plans again from map data that was read afresh, and draws that', async () => {
+    const first = await ride(async () => {
+      await pressRide();
+      // The picker's next read, which begins as this ride ends.
+      read = { ...CORRIDOR };
+    });
+    const second = await ride(pressRideAgain);
+    expect(plans).toBe(2);
+    expect(second.worldCorridor).toBe(read);
+    expect(second.mappedBuildings).toBeDefined();
+    expect(second.mappedBuildings).not.toBe(first.mappedBuildings);
+  });
+
+  it('plans again on the loading screen where the map data changed while the files loaded', async () => {
+    await ride(pressRide);
+    const newer: WorldCorridor = { ...CORRIDOR };
+    const second = await ride(async () => {
+      await pressRideAgain();
+      // Read again while the files load, as #4761's case has it.
+      await actAndSettle(() => tellCorridor?.({ kind: 'ready', corridor: newer }));
+    });
+    expect(second.worldCorridor).toBe(newer);
+    expect(plans).toBe(2);
+    // Timed, so made a slice a task: the plan of the task a ride starts in is not.
+    expect(partsTimed()).toContain('plan');
+  });
+
+  it('plans again for a ride in the simple world, which asks for other buildings', async () => {
+    await ride(pressRide);
+    writeRealisticWorldChoice(localStorage, false);
+    await pressRideAgain();
+    expect(plans).toBe(2);
   });
 });
 

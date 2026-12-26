@@ -545,11 +545,14 @@ import type { StructureSurface } from './realistic-assets';
 import {
   drawnRoadPoints,
   nearestOnDrawnRoad,
-  nearestOnRoadSegments,
+  nearestInRoadSquare,
+  nearestOnWholeRoad,
   roadSegmentsNear,
+  roadSquareNear,
   squaredToSegment,
   type BesideTheRoad,
   type DrawnRoadPoints,
+  type RoadSquare,
 } from './road-grid';
 import { scatterSeed } from './scatter';
 import { wrappedCell } from './scenery-anchor';
@@ -2693,8 +2696,44 @@ class Untagged {
   }
 }
 
+/** An array of no floats, for every role a plan has nothing of. */
+const NO_FLOATS = new Float32Array(0);
+
+/**
+ * One role's triangles as they are written, {@link FOOTPRINT_VERTEX_FLOATS} a
+ * vertex: the floats a plan keeps, from the first one. A list of numbers held
+ * each at twice the size and was copied out one at a time at the end, which
+ * was a seventh of a city's whole plan (#4932).
+ */
+class TriangleFloats {
+  #values = NO_FLOATS;
+  length = 0;
+
+  /** The array to write the next `count` at `length` on into, which counts them as written. */
+  room(count: number): Float32Array {
+    const length = this.length + count;
+    if (length > this.#values.length) {
+      const larger = new Float32Array(Math.max(length, this.#values.length * 4, 768));
+      larger.set(this.#values);
+      this.#values = larger;
+    }
+    this.length = length;
+    return this.#values;
+  }
+
+  append(other: TriangleFloats): void {
+    const from = this.length;
+    this.room(other.length).set(other.taken(), from);
+  }
+
+  /** What is written, in an array of its own. */
+  taken(): Float32Array {
+    return this.#values.slice(0, this.length);
+  }
+}
+
 /** A role's triangles while a plan is built: {@link FOOTPRINT_VERTEX_FLOATS} numbers a vertex. */
-type Writing = Record<FootprintRole, number[]>;
+type Writing = Record<FootprintRole, TriangleFloats>;
 
 type Vec = readonly [number, number, number];
 type Pair = readonly [number, number];
@@ -2738,7 +2777,7 @@ const NO_FACADE: Four<Pair> = [AT_NOUGHT, AT_NOUGHT, AT_NOUGHT, AT_NOUGHT];
  * each corner with its photograph's `uv` and, since #1581, its facade's.
  */
 function triangle(
-  into: number[],
+  into: TriangleFloats,
   corners: Three<Vec>,
   normal: Vec,
   uvs: Three<Pair>,
@@ -2756,20 +2795,51 @@ function triangle(
     (uy * vz - uz * vy) * normal[0] +
     (uz * vx - ux * vz) * normal[1] +
     (ux * vy - uy * vx) * normal[2];
-  const order = facing >= 0 ? [0, 1, 2] : [0, 2, 1];
-  for (const corner of order) {
-    const p = corners[corner] as Vec;
-    const uv = uvs[corner] as Pair;
-    const f = facade[corner] as Pair;
-    into.push(p[0], p[1], p[2], normal[0], normal[1], normal[2], uv[0], uv[1]);
-    into.push(f[0], f[1], face.top, face.skip);
-    into.push(face.style[0], face.style[1], face.style[2], face.style[3]);
-  }
+  const second = facing >= 0 ? 1 : 2;
+  vertex(into, a, normal, uvs[0], face, facade[0]);
+  vertex(into, corners[second], normal, uvs[second], face, facade[second]);
+  vertex(
+    into,
+    corners[3 - second] as Vec,
+    normal,
+    uvs[3 - second] as Pair,
+    face,
+    facade[3 - second] as Pair,
+  );
+}
+
+/** One corner of {@link triangle}: its {@link FOOTPRINT_VERTEX_FLOATS} floats, in their order. */
+function vertex(
+  into: TriangleFloats,
+  at: Vec,
+  normal: Vec,
+  uv: Pair,
+  { top, skip, style }: Face,
+  facade: Pair,
+): void {
+  const from = into.length;
+  const values = into.room(FOOTPRINT_VERTEX_FLOATS);
+  values[from] = at[0];
+  values[from + 1] = at[1];
+  values[from + 2] = at[2];
+  values[from + 3] = normal[0];
+  values[from + 4] = normal[1];
+  values[from + 5] = normal[2];
+  values[from + 6] = uv[0];
+  values[from + 7] = uv[1];
+  values[from + 8] = facade[0];
+  values[from + 9] = facade[1];
+  values[from + 10] = top;
+  values[from + 11] = skip;
+  values[from + 12] = style[0];
+  values[from + 13] = style[1];
+  values[from + 14] = style[2];
+  values[from + 15] = style[3];
 }
 
 /** A quad `a b c d` (in order round it) as two triangles facing `normal`. */
 function quad(
-  into: number[],
+  into: TriangleFloats,
   corners: Four<Vec>,
   normal: Vec,
   uv: Four<Pair>,
@@ -2797,7 +2867,7 @@ interface BoxEnds {
  * nought: a steeple's tower is grimed at its foot, not all the way up.
  */
 function box(
-  into: number[],
+  into: TriangleFloats,
   centre: Pair,
   axis: Pair,
   half: Pair,
@@ -3021,7 +3091,7 @@ interface WallOptions {
  * as any wall, and on them only above a lower neighbour, plain.
  */
 function ringWalls(
-  into: number[],
+  into: TriangleFloats,
   rings: readonly Ring[],
   heights: readonly [bottom: number, top: number, from: number],
   options: WallOptions = {},
@@ -3105,7 +3175,7 @@ function ringWalls(
  * in pieces, a function of its own.
  */
 function wallPiece(
-  into: number[],
+  into: TriangleFloats,
   ends: Four<number>,
   normal: Vec,
   along: Pair,
@@ -3221,7 +3291,7 @@ function wallPiece(
  * its underside, painted.
  */
 function flatRoof(
-  into: number[],
+  into: TriangleFloats,
   rings: readonly Ring[],
   height: number,
   up: Vec = [0, 1, 0],
@@ -3284,7 +3354,7 @@ const UNMAPPED: Four<Pair> = [AT_NOUGHT, AT_NOUGHT, AT_NOUGHT, AT_NOUGHT];
  * downpipe and its neck.
  */
 function boxFaces(
-  into: number[],
+  into: TriangleFloats,
   rectangle: Rectangle,
   side: number,
   extent: readonly [a: Pair, c: Pair, y: Pair],
@@ -4394,8 +4464,7 @@ interface DoorEdge {
  */
 function doorEdgeOf(
   ring: Ring,
-  road: DrawnRoadPoints,
-  segments: readonly number[],
+  road: RoadSquare,
   party: readonly PartyWall[] = NO_PARTY_WALLS,
 ): DoorEdge | undefined {
   const n = ring.length / 2;
@@ -4413,7 +4482,7 @@ function doorEdgeOf(
     if (length < DOOR_FACE.width + 0.4) continue;
     // #1635: never on a party wall.
     if (party.some((wall) => wall.edge === i)) continue;
-    if (!nearestOnRoadSegments(road, segments, (ax + bx) / 2, (az + bz) / 2, beside)) continue;
+    if (!nearestInRoadSquare(road, (ax + bx) / 2, (az + bz) / 2, beside)) continue;
     if (beside.distance < nearest) {
       nearest = beside.distance;
       best = i;
@@ -4458,7 +4527,7 @@ function edgeFrameOf(ring: Ring, edge: number): EdgeFrame {
  * ({@link FACADE_DOOR}) wears #1626's wreath, none in the winter lights.
  */
 function door(
-  into: number[],
+  into: TriangleFloats,
   at: EdgeFrame,
   floor: number,
   style: Style = NO_STYLE,
@@ -4509,7 +4578,7 @@ interface ShopPlan {
  * underside, its valance either side, and a cheek at either end. Every face's
  * `u, v` are metres; the shader paints all of it.
  */
-function shopFront(into: number[], at: EdgeFrame, floor: number, shop: ShopPlan): void {
+function shopFront(into: TriangleFloats, at: EdgeFrame, floor: number, shop: ShopPlan): void {
   const { ex, ez, nx, nz } = at;
   const point = (a: number, n: number, y: number): Vec => [
     at.mx + ex * a + nx * n,
@@ -4636,7 +4705,7 @@ function shopFront(into: number[], at: EdgeFrame, floor: number, shop: ShopPlan)
  * ({@link partyFaceFrom}): there the row's cornice runs on.
  */
 function cornice(
-  into: number[],
+  into: TriangleFloats,
   ring: Ring,
   top: number,
   party: { readonly walls: readonly PartyWall[]; readonly eaves: number } = {
@@ -4707,7 +4776,7 @@ function cornice(
  * `b1`, facing `normal`, from `bottom` to `cap`.
  */
 function cornicePiece(
-  into: number[],
+  into: TriangleFloats,
   points: Four<Pair>,
   normal: Pair,
   heights: readonly [bottom: number, cap: number],
@@ -4740,7 +4809,7 @@ const PORCH_ABOVE_DOOR_METRES = 0.1;
  * A canopy over the front door, {@link PORCH}'s size, and with `posts` the two
  * posts it stands on — #1581, painted (`trim`).
  */
-function porch(into: number[], at: EdgeFrame, floor: number, posts: boolean): void {
+function porch(into: TriangleFloats, at: EdgeFrame, floor: number, posts: boolean): void {
   const bottom = floor + DOOR_FACE.height + PORCH_ABOVE_DOOR_METRES;
   const top = bottom + PORCH.thickness;
   const axis: Pair = [at.ex, at.ez];
@@ -4926,7 +4995,7 @@ function frontPorch(
   const direction = (p: PorchPoint): Vec => [ex * p[0] + nx * p[1], p[2], ez * p[0] + nz * p[1]];
   const sinPitch = Math.sin((spec.pitchDegrees * Math.PI) / 180);
   const draw = (
-    into: number[],
+    into: TriangleFloats,
     piece: PorchPiece,
     face: Face,
     facade: readonly Pair[],
@@ -5000,7 +5069,7 @@ function frontPorch(
  * and its surround ({@link FACADE_GARAGE}); its `u, v` are metres.
  */
 function garageDoor(
-  into: number[],
+  into: TriangleFloats,
   at: EdgeFrame,
   along: number,
   width: number,
@@ -5071,7 +5140,7 @@ function drivewayRing(plan: DrivewayPlan): Ring {
  * it ({@link CLAD_PAVING}); its `u, v` are metres across and along.
  */
 function drivewayPaving(
-  into: number[],
+  into: TriangleFloats,
   plan: DrivewayPlan,
   groundAt: (x: number, z: number) => number,
 ): void {
@@ -5208,7 +5277,7 @@ const CHIMNEY_ALONG_RIDGE = 0.7;
 
 /** A chimney astride the ridge, toward its `end` — #1581, {@link CHIMNEY}'s size, wearing the walls. */
 function chimney(
-  into: number[],
+  into: TriangleFloats,
   rectangle: Rectangle,
   ridge: Ridge,
   heights: readonly [eaves: number, floor: number],
@@ -5291,7 +5360,7 @@ function steepleSiteOf(ring: Ring, rectangle: Rectangle, end: number): SteepleSi
 function steeple(
   writing: Pick<Writing, 'wall' | 'trim'>,
   /** Where the spire's faces go: `roof`, or {@link Writing}'s `spire` where a tagged roof is the nave's only — #2206. */
-  spire: number[],
+  spire: TriangleFloats,
   site: SteepleSite,
   heights: readonly [bottom: number, top: number, floor: number],
   styles: { readonly wall: Style; readonly roof: Style },
@@ -5366,7 +5435,6 @@ function steeple(
 }
 
 /** Scratch for {@link groundBesideRoad}. */
-const groundSegments: number[] = [];
 const groundBeside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
 
 /**
@@ -5383,8 +5451,8 @@ export function groundBesideRoad(
   land: LandClassMask,
 ): number | undefined {
   for (const reach of GROUND_REACHES) {
-    const road = roadSegmentsNear(profile, origin, x, z, reach, groundSegments);
-    if (!nearestOnRoadSegments(road, groundSegments, x, z, groundBeside)) continue;
+    const square = roadSquareNear(profile, origin, x, z, reach);
+    if (!nearestInRoadSquare(square, x, z, groundBeside)) continue;
     if (groundBeside.distance > reach) continue;
     const { along, lateral } = groundBeside;
     return terrainHeightAt(profile, origin, scatterSeed(profile), along, lateral, land);
@@ -5393,7 +5461,7 @@ export function groundBesideRoad(
 }
 
 /** How many triangles a role's floats are. */
-function trianglesOf(floats: readonly number[]): number {
+function trianglesOf(floats: TriangleFloats): number {
   return floats.length / (3 * FOOTPRINT_VERTEX_FLOATS);
 }
 
@@ -5407,14 +5475,13 @@ const GROUND_REACHES = [32, 64, 128, 256, 512, 1_024, 2_560] as const;
 /** Scratch: the road segments near the footprint being planned. */
 const nearSegments: number[] = [];
 
-/** Scratch: {@link groundOfAnotherPass}'s segments, and where it found one. */
-const otherSegments: number[] = [];
+/** Scratch: where {@link groundOfAnotherPass} found one. */
 const otherPass: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
 const otherFound: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
 
 /**
  * Where `(x, z)` is beside another pass of the road than `own`'s, into
- * `into` — #3140: the nearest point of `segments` more than
+ * `into` — #3140: the nearest point of `road` more than
  * `terrain.ts` §`RETRACE_RATIO` times its reach along the route from `own`,
  * and no more than `terrain.ts` §`RETRACE_OVERLAP_METRES` further off than
  * `own`. `false`, and `into` untouched, where there is none.
@@ -5440,22 +5507,15 @@ const otherFound: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
  * 0.29 m over). So each pass keeps its own heights.
  */
 function groundOfAnotherPass(
-  road: DrawnRoadPoints,
-  segments: readonly number[],
+  road: RoadSquare,
   x: number,
   z: number,
   own: BesideTheRoad,
   into: BesideTheRoad,
 ): boolean {
   const reach = own.distance + RETRACE_OVERLAP_METRES;
-  otherSegments.length = 0;
-  for (const segment of segments) {
-    const along = Math.min(road.total, (segment + 0.5) * road.step);
-    if (Math.abs(along - own.along) > RETRACE_RATIO * reach + road.step) {
-      otherSegments.push(segment);
-    }
-  }
-  if (!nearestOnRoadSegments(road, otherSegments, x, z, otherFound)) return false;
+  const nearby = { along: own.along, by: RETRACE_RATIO * reach + road.road.step };
+  if (!nearestInRoadSquare(road, x, z, otherFound, nearby)) return false;
   if (otherFound.distance > reach) return false;
   into.along = otherFound.along;
   into.lateral = otherFound.lateral;
@@ -6077,7 +6137,7 @@ function takesApron(each: Measured): boolean {
  * it, so the slabs' joints run from the wall to the kerb.
  */
 function apronPaving(
-  into: number[],
+  into: TriangleFloats,
   apron: ShopApron,
   width: number,
   groundAt: (x: number, z: number) => number,
@@ -6158,20 +6218,20 @@ function* layAprons(
   const beside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
   for (const { at, each, own, party } of fronts) {
     yield undefined;
-    const { drawn, road, segments } = each;
-    const front = doorEdgeOf(drawn, road, segments, party);
+    const { drawn, road } = each;
+    const front = doorEdgeOf(drawn, road, party);
     if (front === undefined) continue;
-    const points = road.points;
+    const { points, step } = road.road;
     const lastSegment = points.length / 2 - 2;
     const site: ApronSite = {
       beside(x, z) {
-        if (lastSegment < 0 || !nearestOnRoadSegments(road, segments, x, z, beside)) {
+        if (lastSegment < 0 || !nearestInRoadSquare(road, x, z, beside)) {
           return undefined;
         }
         const { along, lateral, distance } = beside;
         if (!(distance > 0)) return undefined;
         // The nearest point of the centreline, from where along the road it is.
-        const station = along / road.step;
+        const station = along / step;
         const segment = Math.max(0, Math.min(lastSegment, Math.floor(station)));
         const share = Math.max(0, Math.min(1, station - segment));
         const ax = points[segment * 2] as number;
@@ -6196,7 +6256,7 @@ function* layAprons(
         if ((here === 'water' || here === 'wood' || here === 'park') && !land.protectedArea(x, z)) {
           return false;
         }
-        if (!nearestOnRoadSegments(road, segments, x, z, beside)) return false;
+        if (!nearestInRoadSquare(road, x, z, beside)) return false;
         // The water the scene draws, and its banks, as a front path keeps off them.
         if (inWater(ways, profile, beside.along, beside.lateral)) return false;
         return !obstacles.onStreet(x, z);
@@ -6215,17 +6275,17 @@ function* layAprons(
     const plan = plans[at] as FootprintPlan;
     if (plan.triangleCount + apron.triangleCount > FOOTPRINT_MAX_TRIANGLES) continue;
     const groundAt = (x: number, z: number): number => {
-      nearestOnRoadSegments(road, segments, x, z, beside);
+      nearestInRoadSquare(road, x, z, beside);
       return terrainHeightAt(profile, origin, seed, beside.along, beside.lateral, land);
     };
-    const paving: number[] = [];
+    const paving = new TriangleFloats();
     apronPaving(paving, apron, front.length, groundAt);
     // The roles as they are: a porch's are written when first read (#1589), and stay so.
     const triangles = Object.defineProperties(
       {},
       Object.getOwnPropertyDescriptors(plan.triangles),
     ) as Record<FootprintRole, Float32Array>;
-    triangles.apron = Float32Array.from(paving);
+    triangles.apron = paving.taken();
     plans[at] = {
       ...plan,
       apron: apron.ring,
@@ -6867,8 +6927,7 @@ const DRIVEWAY_CHECK_METRES = 0.05;
 export function garageOf(
   front: { readonly length: number; readonly bays: number; readonly bay: number },
   frame: EdgeFrame,
-  road: DrawnRoadPoints,
-  segments: readonly number[],
+  road: RoadSquare,
   own: {
     readonly ring: Ring;
     readonly others: {
@@ -6893,7 +6952,7 @@ export function garageOf(
     for (const side of [-1, 1]) {
       const px = x + frame.nx * t + frame.ex * half * side;
       const pz = z + frame.nz * t + frame.ez * half * side;
-      if (nearestOnRoadSegments(road, segments, px, pz, beside)) {
+      if (nearestInRoadSquare(road, px, pz, beside)) {
         least = Math.min(least, beside.distance);
       }
     }
@@ -7013,16 +7072,16 @@ export function shopOf(
  */
 function porchOnRead(
   triangles: Record<FootprintRole, Float32Array>,
-  write: () => Record<'porch' | 'porch-roof' | 'porch-trim', number[]>,
+  write: () => Record<'porch' | 'porch-roof' | 'porch-trim', TriangleFloats>,
 ): void {
   let written: Record<'porch' | 'porch-roof' | 'porch-trim', Float32Array> | undefined;
   const read = (): typeof written & object => {
     if (written === undefined) {
       const floats = write();
       written = {
-        porch: Float32Array.from(floats.porch),
-        'porch-roof': Float32Array.from(floats['porch-roof']),
-        'porch-trim': Float32Array.from(floats['porch-trim']),
+        porch: floats.porch.taken(),
+        'porch-roof': floats['porch-roof'].taken(),
+        'porch-trim': floats['porch-trim'].taken(),
       };
     }
     return written;
@@ -7090,9 +7149,8 @@ interface Measured {
   readonly centroid: { readonly x: number; readonly z: number };
   /** The outer ring as drawn: rule 6's simplification. */
   readonly drawn: Ring;
-  /** The road near it, and its segments — a copy, since the scratch is reused. */
-  readonly road: DrawnRoadPoints;
-  readonly segments: readonly number[];
+  /** The road near it. */
+  readonly road: RoadSquare;
   readonly urbanClass: UrbanClass;
   readonly lowest: number;
   readonly area: number;
@@ -7200,6 +7258,23 @@ function alongOutline(ring: Ring, metres: number, at: (x: number, z: number) => 
   return false;
 }
 
+/**
+ * The road a footprint within `radius` of `centroid` is beside, and where on
+ * it `centroid` is nearest, into `beside`; none past {@link GROUND_REACHES}.
+ */
+function roadBeside(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  { x, z }: { readonly x: number; readonly z: number },
+  radius: number,
+  beside: BesideTheRoad,
+): RoadSquare | undefined {
+  const road = drawnRoadPoints(profile, origin);
+  return GROUND_REACHES.some((reach) => nearestOnWholeRoad(road, x, z, reach, beside))
+    ? roadSquareNear(profile, origin, x, z, beside.distance + 2 * radius + 1)
+    : undefined;
+}
+
 /** One footprint, measured, or the verdict that dropped it: rules 1 to 6 and its height. */
 function measureFootprint(
   building: BuildingFeature,
@@ -7254,44 +7329,26 @@ function measureFootprint(
   if (ringMeetsWater(land, drawn)) return 'on-excluded-land';
   const radius = radiusAbout(drawn, centroid.x, centroid.z);
 
-  // 3. The road: every stretch of it near enough to matter.
-  let road = roadSegmentsNear(
-    profile,
-    origin,
-    centroid.x,
-    centroid.z,
-    radius + ROAD_CLEARANCE_METRES,
-    nearSegments,
-  );
-  if (nearSegments.length > 0 && ringToRoad(drawn, road, nearSegments) < ROAD_CLEARANCE_METRES) {
-    return 'on-road';
+  // 3. The road: every stretch of it near enough to matter, which is none where the nearest is
+  // further from the centroid than the ring's furthest vertex and the clearance.
+  const beside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
+  const near = roadBeside(profile, origin, centroid, radius, beside);
+  const clear = radius + ROAD_CLEARANCE_METRES;
+  if (near !== undefined && beside.distance <= clear) {
+    const { x, z } = centroid;
+    const road = roadSegmentsNear(profile, origin, x, z, clear, nearSegments);
+    if (nearSegments.length > 0 && ringToRoad(drawn, road, nearSegments) < ROAD_CLEARANCE_METRES) {
+      return 'on-road';
+    }
   }
   // 3b. #2973: and every mapped street drawn beside it.
   if (onNearbyStreet(streets, drawn, NEARBY_STREET_STRUCTURE_MARGIN_METRES)) return 'on-street';
 
   // 4. The ground, beside the stretch of road each point is nearest. The
   // nearest stretch to any vertex is within the centroid's distance and twice
-  // the radius of the centroid, so one list serves them all.
-  const beside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
-  let found = false;
-  for (const reach of GROUND_REACHES) {
-    road = roadSegmentsNear(profile, origin, centroid.x, centroid.z, reach, nearSegments);
-    // Every segment within `reach` was searched, so a nearest within it is the nearest.
-    if (!nearestOnRoadSegments(road, nearSegments, centroid.x, centroid.z, beside)) continue;
-    if (beside.distance > reach) continue;
-    road = roadSegmentsNear(
-      profile,
-      origin,
-      centroid.x,
-      centroid.z,
-      beside.distance + 2 * radius + 1,
-      nearSegments,
-    );
-    found = true;
-    break;
-  }
+  // the radius of the centroid, so one square of cells serves them all.
   // Farther from the road than any tile of a corridor can be: no ground to stand on.
-  if (!found) return 'too-steep';
+  if (near === undefined) return 'too-steep';
   // #1633: the stretch of route the centroid is beside, before `beside` is reused.
   const urbanClass = urban?.classAt(beside.along) ?? 'unknown';
   // #3140: and, on a route that rides a road twice, the ground of the other
@@ -7304,11 +7361,11 @@ function measureFootprint(
   let passes = 0;
   /** The ground at a place, and the higher of two passes'. */
   const groundAt = (x: number, z: number): number => {
-    nearestOnRoadSegments(road, nearSegments, x, z, beside);
+    nearestInRoadSquare(near, x, z, beside);
     const own = terrainHeightAt(profile, origin, seed, beside.along, beside.lateral, land);
     lowest = Math.min(lowest, own);
     highest = Math.max(highest, own);
-    if (!twice || !groundOfAnotherPass(road, nearSegments, x, z, beside, otherPass)) return own;
+    if (!twice || !groundOfAnotherPass(near, x, z, beside, otherPass)) return own;
     const theirs = terrainHeightAt(profile, origin, seed, otherPass.along, otherPass.lateral, land);
     lowest = Math.min(lowest, theirs);
     highest = Math.max(highest, theirs);
@@ -7339,7 +7396,7 @@ function measureFootprint(
     // #3140: and no more of it than a house's may be between two passes of the road, each of
     // which draws the ground under it at its own height.
     if (passes > FOOTPRINT_MAX_GROUND_RANGE_METRES) return 'too-steep';
-    const front = doorEdgeOf(drawn, road, nearSegments);
+    const front = doorEdgeOf(drawn, near);
     const at = front === undefined ? undefined : edgeFrameOf(drawn, front.edge);
     level = groundAt(at?.mx ?? centroid.x, at?.mz ?? centroid.z);
   }
@@ -7348,7 +7405,7 @@ function measureFootprint(
   // water, and a house there stood in it on the lake bed.
   const ways = waterways(profile, seed, land);
   const wet = (x: number, z: number): boolean => {
-    nearestOnRoadSegments(road, nearSegments, x, z, beside);
+    nearestInRoadSquare(near, x, z, beside);
     return onOpenWater(ways, profile, beside.along, beside.lateral);
   };
   if (ways.lakes.length + ways.crossings.length > 0) {
@@ -7377,9 +7434,6 @@ function measureFootprint(
   const span =
     building.heightMetres === null ? null : Math.max(0, building.heightMetres - minHeight);
   const landClass = land.classAt(centroid.x, centroid.z);
-  // #2023: taken before the type, because inferring it may measure whether a neighbour is
-  // kept, and that measure reuses `nearSegments`.
-  const segments = nearSegments.slice();
   // #1791: what its mapped type draws it as, which overrides the land's guess. #2023: or,
   // untagged, what it is inferred to be — never over a mapped type.
   const mappedFamily = typed
@@ -7442,8 +7496,7 @@ function measureFootprint(
     building,
     centroid,
     drawn,
-    road,
-    segments,
+    road: near,
     urbanClass,
     lowest,
     area,
@@ -7817,13 +7870,12 @@ function canopyPlanOf(
   seed: number,
   driveways: RingGrid,
 ): FootprintPlan {
-  const { building, centroid, drawn, road, segments, urbanClass, lowest, floor, base, ground } =
-    measured;
+  const { building, centroid, drawn, road, urbanClass, lowest, floor, base, ground } = measured;
   const share = (stream: number): number =>
     footprintShare(measured.draws, centroid.x, centroid.z, stream);
   const beside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
   const groundAt = (x: number, z: number): number => {
-    nearestOnRoadSegments(road, segments, x, z, beside);
+    nearestInRoadSquare(road, x, z, beside);
     return terrainHeightAt(profile, origin, seed, beside.along, beside.lateral, land);
   };
   const { clearance, thickness, top: bounds, post, band } = FUEL_CANOPY;
@@ -7836,7 +7888,7 @@ function canopyPlanOf(
         );
   const bottom = top - thickness;
   const writing = Object.fromEntries(
-    FOOTPRINT_ROLES.map((role) => [role, [] as number[]]),
+    FOOTPRINT_ROLES.map((role) => [role, new TriangleFloats()]),
   ) as Writing;
   const count = (): number =>
     FOOTPRINT_ROLES.reduce((sum, role) => sum + trianglesOf(writing[role]), 0);
@@ -7864,7 +7916,7 @@ function canopyPlanOf(
   const outward = signedArea(drawn) > 0 ? 1 : -1;
   const n = drawn.length / 2;
   /** Each edge's fascia from `low` to `high`, `proud` of the outline, into `into`. */
-  const fascia = (into: number[], low: number, high: number, proud: number): void => {
+  const fascia = (into: TriangleFloats, low: number, high: number, proud: number): void => {
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       const ax = drawn[i * 2] as number;
@@ -7911,13 +7963,13 @@ function canopyPlanOf(
     );
   });
   // The underside: the far level's too, where its walls and roof have the room.
-  const underside: number[] = [];
+  const underside = new TriangleFloats();
   flatRoof(underside, [drawn], bottom, [0, -1, 0], PAINTED);
   const far =
     trianglesOf(writing.wall) + trianglesOf(writing.roof) + trianglesOf(underside) <=
     FOOTPRINT_MAX_FAR_TRIANGLES;
   const under = far ? writing.wall : writing.trim;
-  for (const each of underside) under.push(each);
+  under.append(underside);
 
   // 3. The islands: a kerb, and a pump either side of the column.
   const { pump } = FUEL_ISLAND;
@@ -7968,7 +8020,7 @@ function canopyPlanOf(
   // in the triangles the rest has left.
   const { a0, a1, b0, b1, across, along } = forecourtOf(
     { at, halfLong, halfShort },
-    (x, z) => (nearestOnRoadSegments(road, segments, x, z, beside) ? beside.distance : undefined),
+    (x, z) => (nearestInRoadSquare(road, x, z, beside) ? beside.distance : undefined),
     FOOTPRINT_MAX_TRIANGLES - count(),
   );
   const metres = (i: number, j: number): Pair => [
@@ -7998,7 +8050,7 @@ function canopyPlanOf(
   driveways.add(driveway);
 
   const triangles = Object.fromEntries(
-    FOOTPRINT_ROLES.map((role) => [role, Float32Array.from(writing[role])]),
+    FOOTPRINT_ROLES.map((role) => [role, writing[role].taken()]),
   ) as Record<FootprintRole, Float32Array>;
   const roofSurface = roofSurfaceOf('flat', share(STREAM_ROOF));
   return {
@@ -8186,8 +8238,7 @@ function planFootprint(
   if (measured.canopy) {
     return canopyPlanOf(measured, land, profile, origin, seed, others.driveways);
   }
-  const { building, centroid, drawn, road, segments, urbanClass, lowest, area, part, use } =
-    measured;
+  const { building, centroid, drawn, road, urbanClass, lowest, area, part, use } = measured;
   const { base, ground, floor, family, inferred, steep } = measured;
   // #1791: a mapped garage or shed stands on a home's land and is no home — no window, no
   // house feature; a civic block is no house and no shop.
@@ -8202,7 +8253,7 @@ function planFootprint(
     footprintShare(measured.draws, centroid.x, centroid.z, stream);
   const beside: BesideTheRoad = { along: 0, lateral: 0, distance: 0 };
   const groundAt = (x: number, z: number): number => {
-    nearestOnRoadSegments(road, segments, x, z, beside);
+    nearestInRoadSquare(road, x, z, beside);
     return terrainHeightAt(profile, origin, seed, beside.along, beside.lateral, land);
   };
   const rectangle = minimumAreaRectangle(drawn);
@@ -8223,7 +8274,7 @@ function planFootprint(
   const terraced = party.some((wall) => wall.terrace);
   // #1660: an L, T, U or Z as 2 or 3 rectangles, each pitched; a rectangle as its snapped self.
   const split = roofing.split && !roofing.flat ? rectanglesOf(drawn) : undefined;
-  const front = part ? undefined : doorEdgeOf(drawn, road, segments, party);
+  const front = part ? undefined : doorEdgeOf(drawn, road, party);
   const frontFrame = front === undefined ? undefined : edgeFrameOf(drawn, front.edge);
   // #2021: a mapped place of worship's steeple, at the end of its long axis away from its
   // front door (the owner's ruling of 2026-11-03), and seeded where the door is within `tell`
@@ -8635,7 +8686,6 @@ function planFootprint(
           },
           frontFrame,
           road,
-          segments,
           { ring: drawn, others },
           groundAt,
         )
@@ -8646,7 +8696,6 @@ function planFootprint(
             { length: front.length, bays: garageBays, bay: (garageBays - 1) / 2 },
             frontFrame,
             road,
-            segments,
             { ring: drawn, others },
             groundAt,
           )
@@ -8819,7 +8868,8 @@ function planFootprint(
   // slate. The roof role is one surface, so a spire on a plan whose roof tag is read is a
   // role of its own ({@link SPIRE_SURFACE}), plain; every other plan keeps it in `roof`.
   const spireApart = roofMaterial !== null;
-  const spireInto = (writing: Writing): number[] => (spireApart ? writing.spire : writing.roof);
+  const spireInto = (writing: Writing): TriangleFloats =>
+    spireApart ? writing.spire : writing.roof;
   const spireStyle: Style = spireApart ? NO_STYLE : roofStyle;
   const build = (
     withHoles: boolean,
@@ -8828,23 +8878,23 @@ function planFootprint(
   ): { writing: Writing; drew: Extras } => {
     const rings = withHoles ? [drawn, ...holes] : [drawn];
     const writing: Writing = {
-      wall: [],
-      plinth: [],
-      roof: [],
-      parapet: [],
-      door: [],
-      chimney: [],
-      trim: [],
-      dormer: [],
-      'dormer-roof': [],
-      driveway: [],
-      shopfront: [],
-      porch: [],
-      'porch-roof': [],
-      'porch-trim': [],
-      spire: [],
+      wall: new TriangleFloats(),
+      plinth: new TriangleFloats(),
+      roof: new TriangleFloats(),
+      parapet: new TriangleFloats(),
+      door: new TriangleFloats(),
+      chimney: new TriangleFloats(),
+      trim: new TriangleFloats(),
+      dormer: new TriangleFloats(),
+      'dormer-roof': new TriangleFloats(),
+      driveway: new TriangleFloats(),
+      shopfront: new TriangleFloats(),
+      porch: new TriangleFloats(),
+      'porch-roof': new TriangleFloats(),
+      'porch-trim': new TriangleFloats(),
+      spire: new TriangleFloats(),
       // #2848: laid by `layAprons`, once every plan's porch and driveway is placed.
-      apron: [],
+      apron: new TriangleFloats(),
     };
     const drew: Extras = {
       garage: false,
@@ -9163,11 +9213,15 @@ function planFootprint(
   const { writing, drew } = built;
 
   const triangles = Object.fromEntries(
-    FOOTPRINT_ROLES.map((role) => [role, Float32Array.from(writing[role])]),
+    FOOTPRINT_ROLES.map((role) => [role, writing[role].taken()]),
   ) as Record<FootprintRole, Float32Array>;
   if (frontPorchSpec !== undefined && frontFrame !== undefined) {
     porchOnRead(triangles, () => {
-      const porchWriting = { porch: [], 'porch-roof': [], 'porch-trim': [] };
+      const porchWriting = {
+        porch: new TriangleFloats(),
+        'porch-roof': new TriangleFloats(),
+        'porch-trim': new TriangleFloats(),
+      };
       frontPorch(porchWriting, frontFrame, frontPorchSpec, roofStyle);
       return porchWriting;
     });

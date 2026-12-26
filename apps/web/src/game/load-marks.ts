@@ -45,7 +45,8 @@ export const LOAD_MARK_PREFIX = 'oyl-load:';
  *
  * - `files`: the renderer and the realistic world's files, and the wait for
  *   the route's map data (`realistic-start.ts`, stage 1).
- * - `plan`: the town planned from the route's map data, a slice a task.
+ * - `plan`: the town planned from the route's map data, a slice a task. None
+ *   on a ride drawn from the plan of the ride before it (#4932).
  * - `view`: the view built a part a task (`port.ts` §`createInParts`).
  * - `first-frame`: the ride's first frame built: its scene.
  * - `staging`: that frame staged in the view, with the shade's first window.

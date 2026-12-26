@@ -115,7 +115,34 @@ describe('compositionFor — #4645', () => {
     expect(cut?.plants[0]).toMatchObject({ from: 0, to: 800 });
     // 600 m is 15 lamps on: the next is still 40 m after it.
     expect(cut?.furniture[0]).toMatchObject({ from: 0, to: 800, every: 40 });
+    // The same files again, but not the loaders the stretch above was kept for.
+    expect(await compositionFor('preset:fixture/ramp', { ...loaders }, none)).toBeUndefined();
+  });
+
+  it('reads a route’s file once a visit, and hands every ride of it the one object — #4932', async () => {
+    let reads = 0;
+    let fails = true;
+    const loaders = {
+      './data/fixture.json': () => {
+        reads += 1;
+        return fails
+          ? Promise.reject(new Error('no file'))
+          : Promise.resolve(fixtureCompositionFile());
+      },
+    };
+    // A file that did not arrive is asked for again.
+    await expect(compositionFor('preset:fixture', loaders, none)).rejects.toThrow('no file');
+    fails = false;
+    const first = await compositionFor('preset:fixture', loaders, none);
+    expect(first?.route).toBe('fixture');
+    expect(await compositionFor('preset:fixture', loaders, none)).toBe(first);
+    expect(reads).toBe(2);
+    // A stretch whose route could not be read is not taken for one with no composition.
     expect(await compositionFor('preset:fixture/ramp', loaders, none)).toBeUndefined();
+    const ramp = await compositionFor('preset:fixture/ramp', loaders, () =>
+      Promise.resolve({ id: 'ramp', name: 'Ramp', startMetres: 600, endMetres: 1_400 }),
+    );
+    expect(ramp?.length).toBe(800);
   });
 
   it('keeps a row’s spacing where a stretch begins between two slots, and a row that runs past a loop’s end', () => {

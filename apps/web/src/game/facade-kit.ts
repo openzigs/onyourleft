@@ -582,8 +582,13 @@ export type KitPieceId = (typeof KIT_PIECES)[number]['id'];
 
 /** A piece's place in {@link KIT_PIECES}, by its id. */
 export function kitPieceIndex(id: KitPieceId): number {
-  return KIT_PIECES.findIndex((piece) => piece.id === id);
+  return PLACES.get(id) ?? -1;
 }
+
+/** Each piece's place, by its id: a city's plan asks some hundred thousand times. */
+const PLACES: ReadonlyMap<string, number> = new Map(
+  KIT_PIECES.map((piece, index) => [piece.id, index]),
+);
 
 /** The place in {@link KIT_PIECES} of the piece whose geometry piece `index` wears: its own, or its {@link KitPiece.mesh}'s. */
 export function kitMeshIndex(index: number): number {

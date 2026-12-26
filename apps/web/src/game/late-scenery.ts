@@ -26,6 +26,11 @@
  * - **It happens once.** A ride takes up one corridor, or none.
  *
  * Scenery only: no simulation, gradient, room or race reads any of it.
+ *
+ * Since #4932 the last ride's plan is drawn again by a ride of the same route
+ * and map ({@link sceneryAgain}): a city route's is a quarter of a gigabyte,
+ * which the game screen has always held until the next ride's was planned
+ * beside it, so one kept plan is no more memory than before, and two would be.
  */
 
 import type { RouteProfile } from '@onyourleft/domain';
@@ -78,6 +83,34 @@ export interface RideSceneryChoice {
   readonly streetNames: boolean;
   /** #4645: what is planted by eye beside a built-in route, stood here so no frame does it. */
   readonly composition?: Composition | undefined;
+}
+
+/** A ride's scenery from its start, and what it was planned from. @see sceneryAgain */
+export interface PlannedRide {
+  readonly scenery: RideScenery;
+  readonly profile: RouteProfile;
+  readonly choice: RideSceneryChoice;
+}
+
+/**
+ * The scenery `last` was planned with, for a ride that would plan the very
+ * same: from the same corridor, over the same line, with the same choice —
+ * #4932. Else `undefined`. The same OBJECTS, never merely alike: comparing two
+ * maps is itself work, and a map read afresh may differ anywhere.
+ */
+export function sceneryAgain(
+  last: PlannedRide | undefined,
+  corridor: WorldCorridor,
+  profile: RouteProfile,
+  choice: RideSceneryChoice,
+): RideScenery | undefined {
+  return last?.scenery.corridor === corridor &&
+    last.profile === profile &&
+    last.choice.facadeKit === choice.facadeKit &&
+    last.choice.streetNames === choice.streetNames &&
+    last.choice.composition === choice.composition
+    ? last.scenery
+    : undefined;
 }
 
 /**
