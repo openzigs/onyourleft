@@ -4361,8 +4361,12 @@ function GameScreen({
       });
       /**
        * #4932: the last ride's scenery, where this ride's would be planned
-       * the same. Where it would not, that one is let go here, before this
-       * ride's is planned: a city's two at once are half a gigabyte.
+       * the same. Where it would not, this screen lets that one go here, before
+       * this ride's is planned: a city's two at once are half a gigabyte.
+       * ⚠️ That frees it only once nothing else holds it, and what a module
+       * keeps by the route's profile (`composed-scenery.ts`, `town-trees.ts`,
+       * `parapet-mouths.ts`) does for as long as the profile lives: a built-in
+       * route's, as long as this screen.
        */
       const plannedBefore = (
         corridor: WorldCorridor | undefined,

@@ -603,10 +603,15 @@ describe('a second ride of the same route is not planned again — #4932', () =>
     const first = inputs[0];
     if (first === undefined) throw new Error('no frame was built');
     for (const each of inputs) expect(each.mappedBuildings).toBe(first.mappedBuildings);
+    await endRide();
+    return first;
+  }
+
+  /** Ends the ride and goes back to the picker. */
+  async function endRide(): Promise<void> {
     await actAndSettle(() => buttonNamed('End ride')?.click());
     await actAndSettle(() => endRideAnswer(document, 'End ride').click());
     pending = [];
-    return first;
   }
 
   it('draws what the first ride planned, and times no plan', async () => {
@@ -657,6 +662,24 @@ describe('a second ride of the same route is not planned again — #4932', () =>
     await ride(pressRide);
     writeRealisticWorldChoice(localStorage, false);
     await pressRideAgain();
+    expect(plans).toBe(2);
+  });
+
+  it('plans a ride in the simple world once, and again for the realistic world, which draws more', async () => {
+    writeRealisticWorldChoice(localStorage, false);
+    await pressRide();
+    expect(plans).toBe(1);
+    await endRide();
+    // Planned at the press, with no loading screen: the last plan serves here too.
+    await pressRideAgain();
+    expect(plans).toBe(1);
+    await endRide();
+    // Remembered as the simple world's, so not handed to a ride that has a facade kit to draw.
+    writeRealisticWorldChoice(localStorage, true);
+    await pressRideAgain();
+    await worldLoaded();
+    await pump(10);
+    expect(loadingShown()).toBe(false);
     expect(plans).toBe(2);
   });
 });

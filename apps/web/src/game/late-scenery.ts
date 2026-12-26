@@ -30,7 +30,11 @@
  * Since #4932 the last ride's plan is drawn again by a ride of the same route
  * and map ({@link sceneryAgain}): a city route's is a quarter of a gigabyte,
  * which the game screen has always held until the next ride's was planned
- * beside it, so one kept plan is no more memory than before, and two would be.
+ * beside it, so keeping it is no more memory than before. The screen lets go
+ * of it before another is planned, but two can still be held: modules that
+ * keep what they build by the route's profile (`composed-scenery.ts`,
+ * `town-trees.ts`, `parapet-mouths.ts`) hold the buildings with it, for as
+ * long as the profile lives.
  */
 
 import type { RouteProfile } from '@onyourleft/domain';
