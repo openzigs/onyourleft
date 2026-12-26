@@ -2725,7 +2725,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the mesh the house already is. Twelve steps carry
                         the model's own on down (`buildings.ts`
                         §`DOOR_FLIGHT`); the 9 m house has a wedge there,
-                        all its triangle budget leaves. The 2 m and 0.6 m
+                        all its triangle budget leaves, and each stylised
+                        house has them from the door its file has
+                        (`scenery-models.ts` §`SceneryModel.door`). The 2 m
+                        and 0.6 m
                         above are what a plot is PLANNED on and did not
                         move. ⚠️ **A plot along a way out is asked again on
                         the ground of the road being RIDDEN**
@@ -2751,7 +2754,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         154 plots on ten such roads, none of a straight
                         one's. The front path of a house raised past a
                         doorstep is walked only as far as the foot of its
-                        steps, and has no holiday piece at its end. An empty
+                        steps, and has no holiday piece at its end; a raised
+                        shop's, which has no steps, is walked to its door
+                        (#4949). An empty
                         plot has no front path in `SceneFrame.streets`,
                         nobody on it and no holiday piece at its door
                         (`streets.ts` §`withoutEmptyPlots`); what is

@@ -27,6 +27,8 @@ import {
   SILL_PROJECTION_METRES,
   WINDOW,
   buildingPlan,
+  doorFlight,
+  DOOR_FLIGHT,
   planTriangles,
   type BuildingPlan,
   type BuildingRole,
@@ -748,4 +750,135 @@ describe('the way up to a raised house’s door — #4810', () => {
       }
     },
   );
+
+  /**
+   * Whether a ray from outside meets a face of the plan that faces it, before it
+   * has gone `within` metres: what a back-face-culling material stops it at.
+   */
+  const stopped = (plan: BuildingPlan, from: Point, along: Point, within: number): boolean =>
+    BUILDING_ROLES.flatMap((role) => trianglesOf(plan, role)).some((triangle) => {
+      const [a, b, c] = triangle;
+      const normal = normalOf(triangle);
+      const towards = dot(normal, along);
+      if (towards > -1e-9) return false;
+      const far = dot(normal, [a[0] - from[0], a[1] - from[1], a[2] - from[2]]) / towards;
+      if (far < 0 || far > within) return false;
+      const at = [0, 1, 2].map(
+        (axis) => (from[axis] as number) + far * (along[axis] as number),
+      ) as unknown as Point;
+      return [
+        [a, b],
+        [b, c],
+        [c, a],
+      ].every(([p, q]) => {
+        const [edge, to] = [p, at].map((end, which) =>
+          [0, 1, 2].map((axis) =>
+            which === 0
+              ? ((q as Point)[axis] as number) - ((p as Point)[axis] as number)
+              : (end as Point)[axis]! - ((p as Point)[axis] as number),
+          ),
+        ) as [number[], number[]];
+        const turned: Point = [
+          edge[1]! * to[2]! - edge[2]! * to[1]!,
+          edge[2]! * to[0]! - edge[0]! * to[2]!,
+          edge[0]! * to[1]! - edge[1]! * to[0]!,
+        ];
+        return dot(turned, normal) >= -1e-9;
+      });
+    });
+
+  it.each([0, 1])(
+    'is closed from the house’s base out, on each side and under its step, variant %d — #4949',
+    (variant) => {
+      const plan = buildingPlan('building', variant);
+      const door = plan.openings.find((each) => each.kind === 'door' && facesFront(each));
+      if (door === undefined) throw new Error('no door');
+      const { u0, u1 } = boundsOf(door);
+      const middle = (u0 + u1) / 2;
+      const wall = door.face.origin[2];
+      const [half, edge] = [0.65, wall + 0.35];
+      const [foot, slope] = [-HOUSE_DOOR_RISE_METRES, 2.4 / (5.95 - edge)];
+      let asked = 0;
+      for (let z = wall + 0.045; z < 5.9; z += 0.03) {
+        const top = z < edge ? 0.29 : -0.05 - (z - edge) * slope;
+        for (let y = foot + 0.01; y < top - 0.01; y += 0.04) {
+          asked += 1;
+          for (const side of [-1, 1]) {
+            // From 1 m off that side, and stopped at that side and not the far one's back.
+            const from: Point = [middle + side * (half + 1), y, z];
+            expect(stopped(plan, from, [-side, 0, 0], 1.02), `${String(z)} ${String(y)}`).toBe(
+              true,
+            );
+          }
+        }
+      }
+      expect(asked).toBeGreaterThan(1_000);
+      // And from before it: nothing open between the foot of the step and the slope.
+      for (let y = foot + 0.01; y < 0.3; y += 0.01) {
+        const on = y < -0.05 ? edge + (-0.05 - y) / slope : edge;
+        expect(stopped(plan, [middle, y, 7], [0, 0, -1], 7 - on + 1e-6), String(y)).toBe(true);
+      }
+      // The control: beside it is open as far as the base, over the slope as far as the step.
+      expect(stopped(plan, [middle + half + 0.5, -1, 7], [0, 0, -1], 7 - edge)).toBe(false);
+      expect(stopped(plan, [middle + half + 1, -0.5, 5], [-1, 0, 0], 2)).toBe(false);
+    },
+  );
+});
+
+describe('the base under a house, a shop and their steps — #4949', () => {
+  it.each([
+    ['building', 0],
+    ['building', 1],
+    ['shop-row', 0],
+    ['shop-row', 1],
+  ] as const)('goes 4 m down on every side of a %s, variant %d', (kind, variant) => {
+    const plan = buildingPlan(kind, variant);
+    const plinth = trianglesOf(plan, 'plinth');
+    for (const side of [
+      [1, 0, 0],
+      [-1, 0, 0],
+      [0, 0, 1],
+      [0, 0, -1],
+    ] as const satisfies readonly Point[]) {
+      const wall = plinth.filter((triangle) => dot(normalOf(triangle), side) > 0.999).flat();
+      expect(Math.min(...wall.map(([, y]) => y))).toBe(-4);
+      expect(Math.max(...wall.map(([, y]) => y))).toBe(PLINTH_TOP_METRES);
+    }
+  });
+
+  it('closes a flight of steps under every step’s edge, on each side', () => {
+    const [from, to, depth] = [-0.7, 0.7, 4];
+    const { steps, rise, tread, first } = DOOR_FLIGHT;
+    const faces = doorFlight(from, to, depth);
+    for (const across of [from, to]) {
+      const side = faces.filter(({ facing }) => facing[2] === Math.sign(across));
+      expect(side.length).toBeGreaterThan(0);
+      for (const { corners } of side) {
+        for (const corner of corners) {
+          expect(corner[2]).toBe(across);
+          // No higher than the first step: nothing stands over the flight at its head.
+          expect(corner[1]).toBeLessThanOrEqual(-first);
+        }
+      }
+      /** Whether some face of the side holds the point `(out, up)`. */
+      const closedAt = (out: number, up: number): boolean =>
+        side.some(({ corners }) => {
+          const turns = corners.map(([o, u], at) => {
+            const [nextOut, nextUp] = corners[(at + 1) % corners.length] as readonly number[];
+            return ((nextOut as number) - o) * (up - u) - ((nextUp as number) - u) * (out - o);
+          });
+          return turns.every((turn) => turn >= -1e-9) || turns.every((turn) => turn <= 1e-9);
+        });
+      for (let step = 0; step < steps; step += 1) {
+        const top = -first - step * rise;
+        for (let place = 0.01; place < 1; place += 0.07) {
+          for (let up = top - 0.001; up > -depth; up -= 0.03) {
+            expect(closedAt((step + place) * tread, up), `step ${String(step)}`).toBe(true);
+          }
+        }
+      }
+      // The control: past the last step there is nothing.
+      expect(closedAt(steps * tread + 0.01, -3)).toBe(false);
+    }
+  });
 });

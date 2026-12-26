@@ -236,9 +236,9 @@ describe('the footing under a house model — #4775', () => {
       const added = Array.from({ length: stepped.triangles - plain.triangles }, (_, at) =>
         triangleAt(stepped, plain.triangles + at),
       );
-      // 12 treads, 11 risers and the last to the foot of the base, and two sides: a
-      // flight, or a duplex's two.
-      const flights = added.length / (2 * (12 + 12 + 2));
+      // 12 treads, 11 risers and the last to the foot of the base, and two faces a
+      // side: a flight, or a duplex's two.
+      const flights = added.length / (2 * (12 + 12 + 4));
       expect([1, 2], model.id).toContain(flights);
       // From the foot of the steps the model has, the furthest out it stands on the ground.
       let own = -Infinity;

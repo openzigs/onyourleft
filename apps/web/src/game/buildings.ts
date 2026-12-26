@@ -187,8 +187,10 @@ export interface FlightFace {
 
 /**
  * {@link DOOR_FLIGHT} from `(0, 0)` out, between `from` and `to` across it and
- * `depth` down: a riser and a tread a step, the last riser, and one wall a side
- * up to the steps' edges. The first riser is the foot's it goes down from.
+ * `depth` down: a riser and a tread a step, the last riser, and a wall a side,
+ * level as far as the first step's edge and then along the edges of the rest, so
+ * that no step is open under it (#4949). The first riser is the foot's it goes
+ * down from.
  */
 export function doorFlight(
   from: number,
@@ -226,15 +228,20 @@ export function doorFlight(
   const last = -first - (steps - 1) * rise;
   riser(steps * tread, last, -depth);
   for (const across of [from, to]) {
-    faces.push({
-      corners: [
-        [0, -depth, across],
-        [steps * tread, -depth, across],
-        [steps * tread, last, across],
-        [0, -first, across],
-      ],
-      facing: [0, 0, across === from ? Math.sign(from - to) : Math.sign(to - from)],
-    });
+    for (const [near, far, foot] of [
+      [0, tread, -first],
+      [tread, steps * tread, last],
+    ] as const) {
+      faces.push({
+        corners: [
+          [near, -depth, across],
+          [far, -depth, across],
+          [far, foot, across],
+          [near, -first, across],
+        ],
+        facing: [0, 0, across === from ? Math.sign(from - to) : Math.sign(to - from)],
+      });
+    }
   }
   return faces;
 }
@@ -773,11 +780,12 @@ function buildOpening(
     const step = {
       u0: hole.u0 - DOOR_STEP_OVERRUN_METRES,
       u1: hole.u1 + DOOR_STEP_OVERRUN_METRES,
-      v0: 0,
+      // Into the ground as far as the way up to a raised door starts under it (#4949).
+      v0: -DOOR_FLIGHT.first,
       v1: hole.v0,
       w: DOOR_STEP_DEPTH_METRES,
     };
-    // Its underside is on the ground, or on the base.
+    // Its underside is in the ground, or on the wedge before a raised house's door.
     sillOrStep(soup, face, step, 'joinery', false);
   }
 }
@@ -1122,36 +1130,47 @@ function window(u: number, storey: 0 | 1): OpeningSpec {
   return { kind: 'window', u, v: SILL_HEIGHTS[storey], ...WINDOW };
 }
 
-/** How far out from its wall the wedge before a house's door may reach: `near-field.ts` holds a building to 6 m. */
-const DOOR_WEDGE_FRONT_METRES = 5.95;
+/**
+ * How far out from its middle the way up to a raised house's door may reach, in
+ * metres, in either world: `near-field.ts` holds a building to 6 m.
+ */
+export const DOOR_WAY_FRONT_METRES = 5.95;
+
+/** How far in from the edges of a door's step the sides of the wedge under it stand, so that no two faces share a plane. */
+const DOOR_WEDGE_INSET_METRES = 0.01;
 
 /**
  * The way up to a door the base has raised, from the step at `u` of a front wall
  * `wallZ` out: {@link DOOR_FLIGHT} as one slope and its two sides, four triangles.
  * They are all a house has left of the 640 a structure may be
  * (`realistic-budget.ts` §`REALISTIC_TRIANGLES`), and it is seen where a house
- * model is not drawn.
+ * model is not drawn. So each side is one triangle from the house's plinth out,
+ * its long edge the slope's carried on back into the step, whose own sides cover
+ * what of it is over the ground: ended at the step's front, it left a slot 0.31 m
+ * wide between the wedge and the base (#4949).
  */
 function buildDoorWedge(soup: Soup, u: number, wallZ: number): void {
   const { first, steps, rise } = DOOR_FLIGHT;
   const from = wallZ + DOOR_STEP_DEPTH_METRES;
-  const half = DOOR.width / 2 + DOOR_STEP_OVERRUN_METRES;
+  const half = DOOR.width / 2 + DOOR_STEP_OVERRUN_METRES - DOOR_WEDGE_INSET_METRES;
   const foot = -first - steps * rise;
+  const back = wallZ + PLINTH_PROUD_METRES;
+  const slope = (steps * rise) / (DOOR_WAY_FRONT_METRES - from);
   const at = (side: number, z: number, y: number): Point => [u + side * half, y, z];
   soup.quad(
     'plinth',
     at(-1, from, -first),
     at(1, from, -first),
-    at(1, DOOR_WEDGE_FRONT_METRES, foot),
-    at(-1, DOOR_WEDGE_FRONT_METRES, foot),
+    at(1, DOOR_WAY_FRONT_METRES, foot),
+    at(-1, DOOR_WAY_FRONT_METRES, foot),
     [0, 1, 1],
   );
   for (const side of [-1, 1]) {
     soup.tri(
       'plinth',
-      at(side, from, -first),
-      at(side, from, foot),
-      at(side, DOOR_WEDGE_FRONT_METRES, foot),
+      at(side, back, -first + (from - back) * slope),
+      at(side, back, foot),
+      at(side, DOOR_WAY_FRONT_METRES, foot),
       [side, 0, 0],
     );
   }
