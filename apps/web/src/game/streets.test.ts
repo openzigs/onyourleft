@@ -1034,6 +1034,43 @@ describe('a street less the front paths of its empty plots — #4810', () => {
     expect(raisedTo(end + 0.2)).toBe(streets);
   });
 
+  it('walks the path of a raised shop to its door, which has no steps — #4949', () => {
+    // Each shop with a front path, of every village of this route.
+    const shops = sitesOf(route).flatMap((site) =>
+      villagePlots(scatterSeed(route), site)
+        .filter(({ kind }) => kind === 'shop-row')
+        .flatMap((plot) =>
+          streets.flatMap((each, at) =>
+            each.doorPaths
+              .filter((path) => Math.abs(path.along - plot.along) < 1e-6 && path.side === plot.side)
+              .map((path) => ({ each, at, path })),
+          ),
+        ),
+    );
+    expect(shops.length).toBeGreaterThan(0);
+    for (const { each, at, path } of shops) {
+      const end = path.walk.at(-2) as number;
+      const raisedTo = (up: number): VillageStreet =>
+        withoutEmptyPlots(streets, [{ x: path.plot.x, z: path.plot.z, floor: end + up }])[
+          at
+        ] as VillageStreet;
+      const raised = raisedTo(0.5);
+      const which = each.doorPaths.indexOf(path);
+      expect(raised.doorPaths).toHaveLength(each.doorPaths.length);
+      expect(raised.doorPaths[which]?.walk).toEqual(path.walk);
+      expect(raised.doorPaths[which]?.mesh).toBe(path.mesh);
+      // What a holiday stands at its door stood on the ground there, as a house's.
+      const atDoor = each.anchors.filter(
+        ({ x, z }) => x === path.walk.at(-3) && z === path.walk.at(-1),
+      );
+      expect(atDoor.length).toBeGreaterThan(0);
+      expect(raised.anchors).toEqual(each.anchors.filter((anchor) => !atDoor.includes(anchor)));
+      // One object every frame, and the street itself where the floor is a doorstep up.
+      expect(raisedTo(0.4)).toBe(raised);
+      expect(raisedTo(0.2)).toBe(each);
+    }
+  });
+
   it('keeps everybody else walking where they were', () => {
     const road = (x: number, z: number, reach: number): number =>
       distanceToDrawnRoad(route, origin, x, z, reach);

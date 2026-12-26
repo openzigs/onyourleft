@@ -419,6 +419,7 @@ import {
   BUILDING_VARIANTS,
   buildingPlan,
   DOOR_FLIGHT,
+  DOOR_WAY_FRONT_METRES,
   doorFlight,
   glassPaneCoordinates,
   PANE_STRIDE,
@@ -2325,7 +2326,7 @@ export function prepareSceneryGeometry(
   source: Object3D,
   kind: SceneryKind,
   readImage: (image: unknown) => AtlasImage | undefined = readImagePixels,
-  base?: SceneryModel['base'],
+  door?: SceneryModel['door'],
 ): BufferGeometry {
   source.updateWorldMatrix(false, true);
   const parts: BufferGeometry[] = [];
@@ -2374,10 +2375,10 @@ export function prepareSceneryGeometry(
   }
 
   const fitted = fittedToKind(merged, kind);
-  return base === undefined ? fitted : onItsBase(fitted, base === 'steps');
+  return door === undefined ? fitted : onItsBase(fitted, door);
 }
 
-/** How deep a step to a stylised house's door is, in metres: its flight ends inside `near-field.ts`' 6 m. */
+/** How deep a step to a stylised house's door is, in metres, where the flight then ends inside `near-field.ts`' 6 m. */
 const STYLISED_TREAD_METRES = 0.195;
 
 /** Half how wide the steps to a stylised house's door are, in metres: its door and its frame. */
@@ -2386,11 +2387,12 @@ const STYLISED_FLIGHT_HALF_METRES = 0.75;
 /**
  * A stylised village house on the stone base every one stands on — #4810,
  * `buildings.ts` §`HOUSE_BASE_METRES`: four walls down from the box round its
- * foot and a top a hair under it, and with `steps` the steps down from the middle
- * of its front, where the files that say so have their door. In the file's own
- * geometry, so no draw call; the one grey is the clapboard's foundation's.
+ * foot and a top a hair under it, and the steps down its front from its `door`
+ * (`scenery-models.ts` §`SceneryModel.door`), a little steeper where the house is
+ * so deep that they would end too near the road. In the file's own geometry, so
+ * no draw call; the one grey is the clapboard's foundation's.
  */
-function onItsBase(house: BufferGeometry, steps: boolean): BufferGeometry {
+function onItsBase(house: BufferGeometry, door: number): BufferGeometry {
   const at = house.getAttribute('position');
   const foot = new Box3();
   for (let vertex = 0; vertex < at.count; vertex += 1) {
@@ -2424,12 +2426,14 @@ function onItsBase(house: BufferGeometry, steps: boolean): BufferGeometry {
       facing: [0, 1, 0],
     },
   ];
-  if (steps) {
-    const [half, tread] = [STYLISED_FLIGHT_HALF_METRES, STYLISED_TREAD_METRES];
-    for (const { corners, facing } of doorFlight(-half, half, HOUSE_BASE_METRES, tread)) {
-      const turned = ([out, up, across]: Corner): Corner => [across, up, max.z + out];
-      faces.push({ corners: corners.map(turned), facing: [facing[2], facing[1], facing[0]] });
-    }
+  const tread = Math.min(
+    STYLISED_TREAD_METRES,
+    (DOOR_WAY_FRONT_METRES - max.z) / DOOR_FLIGHT.steps,
+  );
+  const [from, to] = [door - STYLISED_FLIGHT_HALF_METRES, door + STYLISED_FLIGHT_HALF_METRES];
+  for (const { corners, facing } of doorFlight(from, to, HOUSE_BASE_METRES, tread)) {
+    const turned = ([out, up, across]: Corner): Corner => [across, up, max.z + out];
+    faces.push({ corners: corners.map(turned), facing: [facing[2], facing[1], facing[0]] });
   }
   const position: number[] = [];
   const normal: number[] = [];
@@ -2787,7 +2791,7 @@ export async function loadSceneryModels(
       const read = async (model: SceneryModel): Promise<BufferGeometry> => {
         const scene = await load(model.url);
         try {
-          return prepareSceneryGeometry(scene, kind, readImage, model.base);
+          return prepareSceneryGeometry(scene, kind, readImage, model.door);
         } finally {
           // ⚠️ **What makes "no texture reaches the GPU" structural rather
           // than a claim about timing.** The loader built a
@@ -33836,7 +33840,11 @@ export interface VillageHouseStats {
  *   structure ({@link update}'s return), so a modelled plot is not drawn twice.
  *
  * Rewritten only when the modelled set changes, so a frame that keeps the
- * same houses allocates nothing and writes nothing.
+ * same houses allocates nothing and writes nothing. A house whose height alone
+ * changes — in the open world one stands on each frame's ground — has its own
+ * heights written and no other's (#4949): at one crossroads of a level test grid
+ * one moved on two frames in five, by a centimetre or so and never over 0.17 m,
+ * and the whole buffer is {@link MAPPED_BUILDING_TRIANGLES}.
  */
 export class VillageHouseBelt {
   readonly mesh: Mesh;
@@ -33860,6 +33868,9 @@ export class VillageHouseBelt {
   #distance = new Float64Array(64);
   /** What the buffer holds: x, z, model and paint a house, for {@link update}'s comparison. */
   #held = new Float64Array(4 * REALISTIC_STRUCTURE_ITEMS);
+  /** The height each is drawn at, and the first of its vertices. @see #stand */
+  readonly #heldHeight = new Float64Array(REALISTIC_STRUCTURE_ITEMS);
+  readonly #heldFrom = new Int32Array(REALISTIC_STRUCTURE_ITEMS);
   #heldCount = 0;
   readonly #grounded = blobCasters(REALISTIC_STRUCTURE_ITEMS);
   #stats: VillageHouseStats = {
@@ -34066,7 +34077,16 @@ export class VillageHouseBelt {
         held[place * 4 + 3] === (item.paint ?? 0);
       place += 1;
     }
-    if (same) return;
+    if (same) {
+      place = 0;
+      for (let at = 0; at < items.length; at += 1) {
+        if (this.#modelled[at] === 0) continue;
+        const item = items[at] as ScatterItem;
+        if (this.#heldHeight[place] !== item.y) this.#stand(place, item);
+        place += 1;
+      }
+      return;
+    }
     this.#rewrote = true;
     this.#grounded.count = 0;
     let vertex = 0;
@@ -34078,6 +34098,8 @@ export class VillageHouseBelt {
       held[place * 4 + 1] = item.z;
       held[place * 4 + 2] = item.house ?? -1;
       held[place * 4 + 3] = item.paint ?? 0;
+      this.#heldHeight[place] = item.y;
+      this.#heldFrom[place] = vertex;
       place += 1;
       vertex = this.#append(item, vertex);
     }
@@ -34091,6 +34113,33 @@ export class VillageHouseBelt {
         attribute.needsUpdate = true;
       }
     }
+  }
+
+  /**
+   * Writes the house the buffer holds at `place` at `item`'s height, where that
+   * alone has changed — #4949: the heights of its vertices, and its ground blob's.
+   */
+  #stand(place: number, item: ScatterItem): void {
+    const geometry = this.#footed[item.house ?? -1];
+    if (geometry === undefined) return;
+    this.#heldHeight[place] = item.y;
+    const from = this.#heldFrom[place] as number;
+    const position = this.#position;
+    const vertices = geometry.triangles * 3;
+    for (let vertex = 0; vertex < vertices; vertex += 1) {
+      position.array[(from + vertex) * 3 + 1] =
+        item.y + (geometry.position[vertex * 3 + 1] as number);
+    }
+    // What a frame not yet drawn still owes the GPU is kept, and is one range
+    // again where a world that is not shown has let them pile up.
+    if (position.updateRanges.length >= REALISTIC_STRUCTURE_ITEMS) {
+      position.clearUpdateRanges();
+      position.addUpdateRange(0, this.mesh.geometry.drawRange.count * 3);
+    }
+    position.addUpdateRange(from * 3, vertices * 3);
+    position.needsUpdate = true;
+    const caster = this.#grounded.casters[place];
+    if (caster !== undefined) caster.y = item.y;
   }
 
   /** Writes one plot's model from vertex `at`, and its ground blob; returns the vertex after it. */

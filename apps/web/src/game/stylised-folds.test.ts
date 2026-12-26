@@ -12,11 +12,14 @@
  * the triangles and the calls, and reads the pixels.
  */
 
+import { fileURLToPath } from 'node:url';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { BUILDING_VARIANTS, isBuiltKind } from './buildings';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import { GlslProgram } from './glsl-program-testing';
+import { fittedStylised, modelTriangles } from './near-field-testing';
 import type { CameraPose } from './port';
 import { SCENERY_KINDS, type ScatterItem, type SceneryKind } from './scatter';
 import { SCENERY_MODELS, STYLISED_FOLD_MODELS, type SceneryModel } from './scenery-models';
@@ -28,6 +31,7 @@ import {
   readsStylisedInstances,
   loadSceneryModels,
   prepareSceneryGeometry,
+  sceneryFitMetres,
   setStylisedFolds,
 } from './three-renderer';
 
@@ -172,15 +176,16 @@ const SHAPE_TRIANGLES = DONORS.map(donorTriangles);
 
 /**
  * What a village house's stone base adds to its file — #4810: a wall a side and
- * a top, and for one with steps twelve treads, twelve risers and two sides, less
- * the first riser, which is the base's own wall.
+ * a top, and its door's steps: twelve treads, twelve risers less the first, which
+ * is the base's own wall, a last riser and two faces a side (#4949).
  */
-const BASE_TRIANGLES = { plain: 2 * 5, steps: 2 * (5 + 12 + 12 + 2) } as const;
+const BASE_WALLS = 2 * 5;
+const BASE_TRIANGLES = BASE_WALLS + 2 * (12 + 12 + 4);
 
 /** The triangles of a mesh's own model, its base with it. */
 function ownTriangles(kind: SceneryKind, mesh: number): number {
-  const base = SCENERY_MODELS[kind]?.[mesh]?.base;
-  return (SHAPE_TRIANGLES[0] as number) + (base === undefined ? 0 : BASE_TRIANGLES[base]);
+  const based = SCENERY_MODELS[kind]?.[mesh]?.door !== undefined;
+  return (SHAPE_TRIANGLES[0] as number) + (based ? BASE_TRIANGLES : 0);
 }
 
 /** Which of its mesh's shapes the file at `url` is: 0 for a mesh's own model. */
@@ -376,15 +381,21 @@ describe('#3287 the belt a view builds where the driver has multi-draw', () => {
       const base = every.slice(own);
       expect(least(base, 1)).toBe(-4);
       // Under all of what stands on the ground, and past it only by the steps before it.
-      const walls = base.slice(0, 3 * BASE_TRIANGLES.plain);
+      const walls = base.slice(0, 3 * BASE_WALLS);
       for (const axis of [0, 2]) {
         expect([least(walls, axis), most(walls, axis)]).toEqual([
           least(foot, axis),
           most(foot, axis),
         ]);
       }
-      const steps = SCENERY_MODELS.building?.[at]?.base === 'steps';
-      expect(most(base, 2) - most(foot, 2)).toBeCloseTo(steps ? 12 * 0.195 : 0, 5);
+      expect(most(base, 2) - most(foot, 2)).toBeCloseTo(12 * 0.195, 5);
+      // #4949: as wide as a door and its frame, before the door.
+      const door = SCENERY_MODELS.building?.[at]?.door as number;
+      const steps = base.slice(3 * BASE_WALLS);
+      expect([least(steps, 0), most(steps, 0)].map((x) => x - door)).toEqual([
+        expect.closeTo(-0.75, 5),
+        expect.closeTo(0.75, 5),
+      ]);
       // Drawn facing out: every triangle is wound the way its normal says.
       for (let vertex = own; vertex < position.count; vertex += 3) {
         const [a, b, c] = [place(vertex), place(vertex + 1), place(vertex + 2)];
@@ -399,6 +410,69 @@ describe('#3287 the belt a view builds where the driver has multi-draw', () => {
       }
     });
     belt.dispose();
+  });
+
+  it('brings every village house’s steps down from the door its file has, inside what the near plane is told — #4949', async () => {
+    await loadByShape();
+    const donor = new ScatterBelt(undefined, { batched: false });
+    const houses = SCENERY_MODELS.building ?? [];
+    expect(houses).toHaveLength(3);
+    for (const { name, door } of houses) {
+      const file = fileURLToPath(new URL(`./models/${name}.glb`, import.meta.url));
+      const fitted = fittedStylised(modelTriangles(file).triangles, sceneryFitMetres('building'));
+      const corners = Array.from(
+        { length: fitted.length / 3 },
+        (_, at): [number, number, number] => [
+          fitted[at * 3] as number,
+          fitted[at * 3 + 1] as number,
+          fitted[at * 3 + 2] as number,
+        ],
+      );
+      const foot = corners.filter(([, y]) => y < 0.01);
+      const front = Math.max(...foot.map(([, , z]) => z));
+      const reach = Math.max(...foot.map(([x]) => x));
+      // The door's leaf stands on the ground a hand behind the front, and nothing
+      // else of that wall does but the corners of the house.
+      const leaf = foot
+        .filter(([x, , z]) => front - z > 0.1 && front - z < 0.2 && reach - Math.abs(x) > 0.2)
+        .map(([x]) => x);
+      const [left, right] = [Math.min(...leaf), Math.max(...leaf)];
+      expect(right - left, name).toBeGreaterThan(0.9);
+      expect(right - left, name).toBeLessThan(1.2);
+      expect(door, name).toBeCloseTo((left + right) / 2, 1);
+
+      // Its own shape, through the load a ride does.
+      const mesh = meshFor(donor, 'rock');
+      const geometry = mesh.geometry.clone();
+      for (const attribute of Object.keys(geometry.attributes)) geometry.deleteAttribute(attribute);
+      geometry.setIndex(null);
+      const Places = mesh.geometry.getAttribute('position').constructor as new (
+        array: Float32Array,
+        size: number,
+      ) => ReturnType<Geometry['getAttribute']>;
+      geometry.setAttribute('position', new Places(fitted, 3));
+      const drawn = prepareSceneryGeometry(
+        sceneOf(geometry, mesh.matrixWorld),
+        'building',
+        undefined,
+        door,
+      ).getAttribute('position');
+      const outs: number[] = [];
+      let [least, most] = [Infinity, -Infinity];
+      for (let vertex = fitted.length / 3; vertex < drawn.count; vertex += 1) {
+        if (drawn.getZ(vertex) < front + 0.01) continue;
+        outs.push(drawn.getZ(vertex));
+        least = Math.min(least, drawn.getX(vertex));
+        most = Math.max(most, drawn.getX(vertex));
+      }
+      expect(Math.max(...outs) - front, name).toBeGreaterThan(2);
+      expect(Math.max(...outs), name).toBeLessThanOrEqual(5.95 + 1e-5);
+      // Before the whole of the leaf.
+      expect(least, name).toBeLessThan(left);
+      expect(most, name).toBeGreaterThan(right);
+      expect(most - least, name).toBeCloseTo(1.5, 5);
+    }
+    donor.dispose();
   });
 
   it('writes each building the shape its setting names, and no tint', async () => {
