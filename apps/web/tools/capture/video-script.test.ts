@@ -59,11 +59,11 @@ describe('the demo video’s scene script — #3156', () => {
     expect(scriptProblems(script, CAPTURE_SCENES)).toEqual([]);
   });
 
-  it('rides every mode a capture scene has but the workout and the film’s park, and leaves the instance scenes to #3155', () => {
+  it('rides every mode a capture scene has but the workout and the film’s own, and leaves the instance scenes to #3155', () => {
     const ridden = new Set(YOUTUBE_SCRIPT.scenes.map((scene) => scene.capture));
     // #3223, the owner's ruling of 2026-11-25: the workouts scene is out.
-    // #4937: the park is the demo film's, whose shots are `scripts/film.ts`.
-    const unridden = ['workout', 'park'];
+    // #4937: these three are the demo film's, whose shots are `scripts/film.ts`.
+    const unridden = ['workout', 'park', 'pacer-gap', 'group-ride'];
     expect([...ridden].sort()).toEqual(
       Object.keys(CAPTURE_SCENES)
         .filter((name) => !unridden.includes(name))
@@ -334,6 +334,8 @@ describe('the demo video’s scene script — #3156', () => {
     // A workout's strip is drawn in the map's place (#1307).
     expect(of('workout')).toEqual(['readings', 'totals', 'elevation', 'controls', 'workout']);
     expect(of('pacer')).toEqual([...RIDING_PANELS, 'pacer', 'best']);
+    expect(of('pacer-gap')).toEqual([...RIDING_PANELS, 'pacer']);
+    expect(of('group-ride')).toEqual([...RIDING_PANELS, 'draft']);
     expect(of('lap-race')).toEqual([...RIDING_PANELS, 'standings', 'item']);
     expect(of('delivery')).toEqual([...RIDING_PANELS, 'houses', 'throw']);
     // Every one is a panel the page can find, the controls by the HUD's own class.

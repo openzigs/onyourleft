@@ -217,6 +217,7 @@ import {
   type CaptureCue,
 } from './capture-scene';
 import { captureExposure, captureFilm, publishNegative, type CaptureFilm } from './capture-film';
+import { captureRoom } from './capture-room';
 import { captureOpenWorldStart, captureStreetName } from './capture-free-ride';
 import { CaptureWorkout } from './capture-workout';
 import {
@@ -1852,6 +1853,8 @@ function performanceNow(): number {
  * without it nothing is written to a machine and nothing reaches the store,
  * an export or sync; without the room ports nothing is posted to a room; and
  * a round would keep the week's counts on this device (`delivery-progress.ts`).
+ * #4937: a capture scene's own room is a script in the page that posts nothing
+ * and is held nowhere (`capture-room.ts`), and only the capture build has one.
  * The sensors are the simulated rider's — #3210: its power and its invented
  * cadence and heart rate, which by the same absence reach no recording — or a
  * capture's script, and the clock runs at its speed-up.
@@ -1879,6 +1882,15 @@ function useSimulatedRide(
     const read = now ?? performanceNow;
     return { ...givenPort, readSensors: () => sensors.read(read()) };
   }, [givenPort, simulated, sensors, now]);
+  const scripted = useMemo(
+    () =>
+      captureRoom(
+        simulated?.capture,
+        () => givenPort?.listRoutes() ?? Promise.resolve([]),
+        now ?? performanceNow,
+      ),
+    [givenPort, simulated, now],
+  );
   if (simulated === undefined) return given;
   return {
     ...given,
@@ -1890,10 +1902,10 @@ function useSimulatedRide(
     // model again) cancelled before its view was made, so no frame was drawn.
     frameNow: givenNow ?? performanceNow,
     trainer: undefined,
-    room: undefined,
+    room: scripted?.room,
     roomId: undefined,
     madeTheRoom: undefined,
-    rooms: undefined,
+    rooms: scripted?.rooms,
     delivery: false,
     // #3153: a capture scene's race, on the built-in circuit it opens on.
     ...(simulated.capture?.lapRace === undefined ? {} : { lapRace: simulated.capture.lapRace }),
@@ -6553,7 +6565,9 @@ function GameScreen({
       const origin = corridorOrigin(road.profile);
       // #2839: the pacer's body, seeded by the route so the same route draws
       // the same pacer on every ride. @see pacerBodyFor
-      const botBody = pacerBodyFor(chosen.id);
+      // #4937: a capture's by its scene: its route is imported afresh for each
+      // render, under an id of chance, and the pacer was then a man or a woman by it.
+      const botBody = pacerBodyFor(captureScene?.id ?? chosen.id);
       // ⚠️ **Where to DRAW them, which is not where the newest step left them**
       // — #323. The simulation ticks twenty times a second and this loop runs
       // sixty, so reading the state's own distances here drew each position
@@ -7345,6 +7359,7 @@ function GameScreen({
               // #3175: the world the view drew, as it says itself.
               world: view.drawnWorld ?? 'stylised',
               events: captureLog.events(),
+              rider: { body: riderBodyRef.current, kit: kitColourRef.current },
               ...(filmed === undefined
                 ? {}
                 : { film: { fault: filmed.fault, cut: view.filmCut ?? 0 } }),

@@ -103,7 +103,7 @@ describe('capture’s arguments — #3152', () => {
     [['--scene', 'x', '--scene', 'y'], /given twice/u],
     [
       ['--scene', 'gravel'],
-      /--scene is one of route-hud, climb, delivery, lap-race, workout, pacer, free-ride, park, not gravel/u,
+      /--scene is one of route-hud, climb, delivery, lap-race, workout, pacer, free-ride, park, pacer-gap, group-ride, not gravel/u,
     ],
     // #3154: a free ride's start and archive, both, and only a free ride's.
     [['--scene', 'free-ride'], /rides the open world, so it needs --start and --archive/u],

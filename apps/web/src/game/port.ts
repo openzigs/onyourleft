@@ -783,6 +783,8 @@ export interface FilmLens {
   readonly focusMetres: number;
   /** Half the width of its opening, metres: 0 is sharp at every distance. */
   readonly apertureMetres: number;
+  /** How much of the light the ride is drawn with it lets through: 1 is all of it. */
+  readonly light: number;
 }
 
 /**

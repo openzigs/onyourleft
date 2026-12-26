@@ -15,8 +15,10 @@
  * #3153, the review of PR #3160: a chunk is found to carry the scene table
  * by {@link CAPTURE_SCENE_MARK}, which begins every scene's id, never by a
  * scene's name — `delivery` and `lap-race` are words the product carries
- * anyway. #4937: and the film cameras, by {@link CAPTURE_FILM_MARKS}. The capture build is written to a directory of its own
- * ({@link captureOutDir}), so `dist`, Capacitor's `webDir`, is never one.
+ * anyway. #4937: and the film cameras, by {@link CAPTURE_FILM_MARKS}, and the
+ * scripted room, by {@link CAPTURE_ROOM_MARK}. The capture build is written to a
+ * directory of its own ({@link captureOutDir}), so `dist`, Capacitor's `webDir`,
+ * is never one.
  *
  * ⚠️ The mode and the mark are mirrored rather than imported, as the demo's
  * names are: `vite.config.ts` loads this file in Node, and `capture-scene.ts`
@@ -39,9 +41,12 @@ export const CAPTURE_SCENE_MARK = 'oyl-capture-scene:';
  */
 export const CAPTURE_FILM_MARKS = ['oyl-capture-film:', 'oyl-film-'] as const;
 
-const MARKS = [CAPTURE_SCENE_MARK, ...CAPTURE_FILM_MARKS];
+/** What `capture-room.ts` §`CAPTURE_ROOM_ID`, the scripted room's id, begins with — #4937. */
+export const CAPTURE_ROOM_MARK = 'oyl-capture-room:';
 
-/** The chunks whose code carries a capture scene or a film camera; empty when none does. */
+const MARKS = [CAPTURE_SCENE_MARK, ...CAPTURE_FILM_MARKS, CAPTURE_ROOM_MARK];
+
+/** The chunks whose code carries a capture scene, a film camera or the scripted room; empty when none does. */
 export function captureInProduct(
   chunks: readonly { readonly fileName: string; readonly code: string }[],
 ): string[] {
@@ -84,8 +89,8 @@ export function captureStaysOut(): Plugin {
       );
       if (found.length > 0) {
         this.error(
-          `oyl-capture-stays-out: a ${mode} build carries a capture scene or a film camera, which ` +
-            `would let a link ride a script with no Simulated ride notice (PR #3160).\n  - ` +
+          `oyl-capture-stays-out: a ${mode} build carries a capture scene, a film camera or the ` +
+            `scripted room, which would let a link ride a script with no Simulated ride notice (PR #3160).\n  - ` +
             `${found.join('\n  - ')}\nOnly \`vite build --mode ${CAPTURE_BUILD_MODE}\` ` +
             `(pnpm run capture) may read ?capture=.`,
         );

@@ -14,6 +14,7 @@ import {
   readHudLayout,
 } from '../../src/game/hud/hud-layout-preference';
 import { readRideChrome } from '../../src/game/hud/ride-chrome-preference';
+import { readRideSkyChoice } from '../../src/game/ride-sky';
 import {
   readRealisticWorldChoice,
   REALISTIC_WORLD_STORAGE_KEY,
@@ -48,6 +49,14 @@ describe('the capture’s device settings — #3175', () => {
     // The control: a fresh profile fades the controls and draws a round's game strip.
     expect(readRideChrome(storageOf([])).autoHide).toBe(true);
     expect(deliveryGame(readHudLayout(storageOf([])), {})).toBe(true);
+  });
+
+  it('rides in the sky a film shot names, as the setup reads the rider’s own choice — #4937', () => {
+    const [device] = captureStorageState(CAPTURE_ORIGIN, 'dusk').origins;
+    expect(readRideSkyChoice(storageOf(device?.localStorage ?? []))).toBe('dusk');
+    // And writes none where none is named, so every other capture is as it was.
+    expect(readRideSkyChoice(storageOf(captureDeviceSettings()))).toBe('clear');
+    expect(captureDeviceSettings('dusk')).toHaveLength(captureDeviceSettings().length + 1);
   });
 
   it('puts them in the app’s own origin’s localStorage, and nothing else in the profile', () => {

@@ -13,6 +13,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import {
   archiveRange,
+  archiveProblem,
   captureArchiveUrl,
   captureEventsFile,
   captureEventsName,
@@ -118,6 +119,16 @@ describe('a free ride’s blocks, from the local archive — #3154', () => {
 });
 
 describe('the archive URL a capture answers — PR #3169', () => {
+  it('stops a ride that was given an archive and read none of it: it has no map — #4937', () => {
+    const request = {
+      ...{ scene: 'park', seconds: 1, fps: 30, width: 1280, height: 720, out: undefined },
+      archive: '/maps/a.pmtiles',
+    };
+    expect(archiveProblem(request, 0)).toMatch(/so the ride has no map/u);
+    expect(archiveProblem(request, 1)).toBeUndefined();
+    expect(archiveProblem({ ...request, archive: undefined }, 0)).toBeUndefined();
+  });
+
   it('reads it from the .env files the capture build reads, not the environment alone', () => {
     // The environment wins over a file, as in the build: clear it for this case.
     vi.stubEnv('VITE_BASEMAP_PMTILES_URL', undefined);

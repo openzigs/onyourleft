@@ -9,7 +9,8 @@ import { describe, expect, it } from 'vitest';
 
 import { LAUNCH_ARGS } from '../../playwright.config';
 import type { CaptureSnapshot } from '../../src/game/capture-scene';
-import { filmLaunchArgs, filmProblem } from './render-film';
+import { FILM_RIDER } from './film-args';
+import { filmLaunchArgs, filmProblem, riderProblem } from './render-film';
 
 const drawn = (film?: CaptureSnapshot['film']): CaptureSnapshot => ({
   drawn: 8,
@@ -17,6 +18,7 @@ const drawn = (film?: CaptureSnapshot['film']): CaptureSnapshot => ({
   elapsed: 1,
   world: 'realistic',
   film,
+  rider: FILM_RIDER,
 });
 
 describe('a film render stops — #4937', () => {
@@ -35,6 +37,22 @@ describe('a film render stops — #4937', () => {
     expect(filmProblem(3, 0, 7, drawn(film))).toBeDefined();
     expect(filmProblem(3, 1, 7, { ...drawn(film), world: 'stylised' })).toBeDefined();
     expect(filmProblem(3, 1, 7, undefined)).toBeDefined();
+  });
+
+  it('on a rider who is not the film’s own: the woman, in the green kit', () => {
+    const film = { fault: undefined, cut: 0 };
+    expect(riderProblem(3, 1, 7, drawn())).toBeUndefined();
+    for (const rider of [
+      { body: 'male', kit: 'green' },
+      { body: 'female', kit: 'house' },
+      // A rider who never chose, who is not drawn as her.
+      { body: undefined, kit: 'green' },
+      undefined,
+    ] as const) {
+      const wrong = { ...drawn(film), rider };
+      expect(riderProblem(3, 1, 7, wrong)).toMatch(/frame 3: the rider is not the film’s own/u);
+      expect(filmProblem(3, 1, 7, wrong)).toBe(riderProblem(3, 1, 7, wrong));
+    }
   });
 
   it('is drawn by a Mac’s GPU, and elsewhere as every capture is', () => {

@@ -38447,7 +38447,8 @@ export class FilmGate {
     this.#eye.copy(camera.position);
     camera.updateMatrixWorld();
     camera.matrixWorld.extractBasis(this.#right, this.#up, new Vector3());
-    const { autoClear } = renderer;
+    const { autoClear, toneMappingExposure } = renderer;
+    renderer.toneMappingExposure = toneMappingExposure * lens.light;
     try {
       for (let draw = 0; draw < exposure.draws; draw += 1) {
         const from = filmSample(exposure.first + draw);
@@ -38487,6 +38488,7 @@ export class FilmGate {
       }
     } finally {
       renderer.autoClear = autoClear;
+      renderer.toneMappingExposure = toneMappingExposure;
       renderer.setRenderTarget(null);
       camera.position.copy(this.#eye);
       camera.clearViewOffset();

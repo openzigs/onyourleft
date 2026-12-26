@@ -6,14 +6,16 @@
  * `render-film.ts` does the rest.
  */
 
+import { CAPTURE_SHOT_KEY } from '../../src/game/capture-film';
 import { CAPTURE_SCENES } from '../../src/game/capture-scene';
 import type { CaptureRequest } from './capture-args';
+import type { CaptureRideOptions } from './render-capture';
 import { FILM_SHOTS, type FilmScene } from './scripts/film';
 
 /** The frame rates a film may be: a cinema's, and the web's. */
 export const FILM_RATES = [24, 30] as const;
 
-/** The film's frame rate, every shot's. */
+/** The film's frame rate, every shot's: decided on #4937. */
 export const FILM_FPS = 30;
 
 /** How much of a frame's time the shutter is open: half of it, as a film camera's is. */
@@ -22,6 +24,14 @@ export const FILM_SHUTTER = 0.5;
 /** How many moments of the open shutter a frame is made of, and how many places on the lens each is seen from. */
 export const FILM_MOMENTS = 16;
 export const FILM_LENS_DRAWS = 4;
+
+/**
+ * Who the rider is in every shot of the film, the ride screens as well: the
+ * app's woman rider, in the green kit. Not a field of a shot, so none can leave
+ * her out ({@link filmRideOptions}), and a frame she is not in stops the render
+ * (`render-film.ts` §`riderProblem`).
+ */
+export const FILM_RIDER = { body: 'female', kit: 'green' } as const;
 
 /** What a film shot was asked for. */
 export interface FilmRequest {
@@ -140,6 +150,52 @@ export function filmRide(request: FilmRequest, scene: FilmScene): CaptureRequest
     archive,
   };
 }
+
+/** How {@link filmRide} is ridden: who by, under what sky, and by which camera. */
+export function filmRideOptions(
+  request: FilmRequest,
+  scene: FilmScene,
+): Pick<CaptureRideOptions, 'rider' | 'sky' | 'before' | 'pixelRatio'> {
+  const { camera, from, seconds, sky } = scene;
+  return {
+    rider: FILM_RIDER,
+    sky,
+    pixelRatio: filmPixelRatio(request.width),
+    // The camera's whole path, however little of it is rendered.
+    before:
+      camera === undefined
+        ? undefined
+        : `window[${JSON.stringify(CAPTURE_SHOT_KEY)}] = ${JSON.stringify({ ...camera, from, seconds })};`,
+  };
+}
+
+/**
+ * How many of a picker shot's `times` presses have been made by its frame
+ * `frame` of `frames`: evenly over the middle half of the shot, so it opens and
+ * closes on a control that stands still.
+ */
+export function pressesBy(frame: number, frames: number, times: number): number {
+  const through = (frame / frames - 0.25) / 0.5;
+  return through < 0 ? 0 : Math.min(times, Math.floor(through * times) + 1);
+}
+
+/**
+ * The share of a film frame, as `rgb48le`, where a colour is as bright as a
+ * master can say, so an editor has nothing there to bring back.
+ */
+export function clippedShare(frame: Buffer): number {
+  const levels = new Uint16Array(frame.buffer, frame.byteOffset, frame.length / 2);
+  let clipped = 0;
+  for (let at = 0; at < levels.length; at += 3) {
+    if (Math.max(levels[at] ?? 0, levels[at + 1] ?? 0, levels[at + 2] ?? 0) >= CLIPPED_LEVEL) {
+      clipped += 1;
+    }
+  }
+  return clipped / (levels.length / 3);
+}
+
+/** The top step of the master's ten bits, in sixteen. */
+const CLIPPED_LEVEL = Math.ceil((65_535 * 1022.5) / 1023);
 
 /**
  * How many of the video's pixels are one of the page's, each way: two from

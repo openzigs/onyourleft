@@ -28,7 +28,9 @@
  * A capture ride IS a simulated ride: `GameView.tsx` §`useSimulatedRide`
  * builds it with no trainer port, no room, no rooms and no Delivery round,
  * so nothing is written to a machine, recorded, saved or posted, by the
- * ports' absence. `capture-wiring.test.tsx` holds that, after
+ * ports' absence. #4937: a scene with a {@link CaptureScene.room} rides in one
+ * that is a script inside the page and reaches no instance (`capture-room.ts`).
+ * `capture-wiring.test.tsx` holds that, after
  * `simulated-rider-wiring.test.tsx`. What it adds is that the readings move
  * as a ride's do and that the HUD is the one a rider sees: no simulated mark
  * on the stage, and the recorder's figures (Moving, the ride so far,
@@ -42,6 +44,7 @@
  */
 
 import { buildGhostTrack, watts, type GhostTrack } from '@onyourleft/domain';
+import type { KitColour, RiderBody } from '@onyourleft/store';
 
 import type { PreferenceStorage } from './hud/announce-preference';
 import type { LapRaceChoice } from './lap-race/choice';
@@ -104,6 +107,38 @@ export interface CaptureWorkoutScene {
   readonly thresholdWatts: number;
 }
 
+/** Where a scripted rider of a {@link CaptureRoomScene} is, at {@link second} of the ride. */
+export interface CaptureRoomKey {
+  readonly second: number;
+  /** Along the road from the capture's rider: ahead is more. */
+  readonly metres: number;
+}
+
+/** One of the other riders in a scene's room — #4937, `capture-room.ts`. */
+export interface CaptureRoomRider {
+  /** Their seat, from 1: the HUD calls seat 1 *Rider 2*. */
+  readonly seat: number;
+  /** Where they are, in rising seconds. They come into the room at the first. */
+  readonly keys: readonly CaptureRoomKey[];
+}
+
+/** #4937: the scripted group-ride room a scene is ridden in. @see CaptureRoomRider */
+export interface CaptureRoomScene {
+  readonly riders: readonly CaptureRoomRider[];
+}
+
+/**
+ * What the rider sets on the picker before the ride — #4937: a control by its
+ * label, and a key pressed in it so many times, as a rider at a keyboard does.
+ * The capture tool presses them all before *Ride*; a shot of the picker films
+ * them (`tools/capture/scripts/film.ts` §`FilmScene.picker`).
+ */
+export interface CaptureSetup {
+  readonly label: string;
+  readonly key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
+  readonly times: number;
+}
+
 /** A scene the capture tool can ask for by name. */
 export interface CaptureScene {
   /** {@link CAPTURE_SCENE_MARK} and the scene's name, written out in full. */
@@ -156,6 +191,10 @@ export interface CaptureScene {
   readonly pacer?: { readonly wattsPerKilogram: number } | undefined;
   /** #3153: whether the scene races the rider's own best — {@link captureGhostTrack}, never a recording. */
   readonly ghost?: boolean | undefined;
+  /** #4937: the group ride's room the scene is ridden in, joined from the room panel. */
+  readonly room?: CaptureRoomScene | undefined;
+  /** #4937: what the rider sets before *Ride*. */
+  readonly setup?: CaptureSetup | undefined;
 }
 
 /**
@@ -165,6 +204,13 @@ export interface CaptureScene {
  * `video-script.test.ts` holds the script's trainer scene to it).
  */
 export const CAPTURE_CLIMB_START_METRES = 1_000;
+
+/**
+ * Where the scenes that need a level road start on the synthetic route, metres
+ * — #4937: on the way down into the valley between its two rises, the only
+ * road on it that is not a hill for long enough to hold a pace on.
+ */
+export const CAPTURE_VALLEY_START_METRES = 4_500;
 
 /**
  * The scenes, by the name the capture tool asks for. The numbers are a fit
@@ -190,6 +236,11 @@ export const CAPTURE_CLIMB_START_METRES = 1_000;
  * - `park` (#4937): the built-in Central Park loop, at a pace a film camera
  *   can keep up with. It needs a local copy of the map, as `free-ride` does,
  *   and no street's name is painted on its road.
+ * - `pacer-gap` (#4937): with the pacer at the pace set on the picker, held,
+ *   then lost and caught again, so the gap opens and closes.
+ * - `group-ride` (#4937): a group ride in a scripted room, at the draft
+ *   strength set on the room panel: up to a pair's wheels, two more joining
+ *   from behind, and the one on the front pulling off to the back.
  */
 export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
   'route-hud': {
@@ -306,6 +357,76 @@ export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
     route: { id: 'preset:central-park', name: 'Central Park loop' },
     startMetres: 1_500,
     mapped: true,
+  },
+  'pacer-gap': {
+    id: 'oyl-capture-scene:pacer-gap',
+    keys: [
+      { second: 0, watts: 250, cadence: 86, heartRate: 126 },
+      { second: 8, watts: 232, cadence: 90, heartRate: 138 },
+      { second: 20, watts: 226, cadence: 90, heartRate: 143 },
+      // Dropped: the legs go, and the pacer rides away.
+      { second: 23, watts: 90, cadence: 74, heartRate: 146 },
+      { second: 36, watts: 95, cadence: 76, heartRate: 137 },
+      // And back.
+      { second: 40, watts: 400, cadence: 100, heartRate: 148 },
+      { second: 55, watts: 390, cadence: 99, heartRate: 166 },
+      { second: 60, watts: 240, cadence: 90, heartRate: 164 },
+    ],
+    pacer: { wattsPerKilogram: 2.8 },
+    setup: { label: 'Pacer intensity, watts per kilogram', key: 'ArrowUp', times: 4 },
+  },
+  'group-ride': {
+    id: 'oyl-capture-scene:group-ride',
+    keys: [
+      { second: 0, watts: 240, cadence: 87, heartRate: 128 },
+      { second: 15, watts: 225, cadence: 90, heartRate: 138 },
+      { second: 40, watts: 215, cadence: 89, heartRate: 142 },
+      { second: 55, watts: 245, cadence: 92, heartRate: 147 },
+    ],
+    startMetres: CAPTURE_VALLEY_START_METRES,
+    room: {
+      // An odd seat is drawn to the right of a rider it is level with and an
+      // even one to the left (`scene.ts` §`Rider.lane`), so the one who pulls
+      // off is the only odd one: they go back past the others and not through them.
+      riders: [
+        // On the front, until they pull off, drop past the line and join its back.
+        {
+          seat: 1,
+          keys: [
+            { second: 0, metres: 25 },
+            { second: 16, metres: 25 },
+            { second: 26, metres: 5 },
+            { second: 42, metres: 5 },
+            { second: 54, metres: -7.5 },
+          ],
+        },
+        // Whose wheel the rider comes up to, and who is then on the front.
+        {
+          seat: 2,
+          keys: [
+            { second: 0, metres: 22.5 },
+            { second: 16, metres: 22.5 },
+            { second: 26, metres: 2.5 },
+          ],
+        },
+        // Two who join the room on the road, from behind.
+        {
+          seat: 4,
+          keys: [
+            { second: 20, metres: -26 },
+            { second: 32, metres: -2.5 },
+          ],
+        },
+        {
+          seat: 6,
+          keys: [
+            { second: 24, metres: -28 },
+            { second: 37, metres: -5 },
+          ],
+        },
+      ],
+    },
+    setup: { label: 'Draft strength', key: 'ArrowLeft', times: 6 },
   },
 };
 
@@ -455,6 +576,18 @@ export interface CaptureSnapshot {
    * posts it is inside. The capture tool stops on either.
    */
   readonly film?: { readonly fault: string | undefined; readonly cut: number } | undefined;
+  /**
+   * #4937: who the rider is drawn as, as the view was told when the ride
+   * began. A film stops on any rider but its own
+   * (`tools/capture/film-args.ts` §`FILM_RIDER`).
+   */
+  readonly rider?: CaptureDrawnRider | undefined;
+}
+
+/** A rider as Settings has them: which body, and which kit. @see CaptureSnapshot.rider */
+export interface CaptureDrawnRider {
+  readonly body: RiderBody | undefined;
+  readonly kit: KitColour | undefined;
 }
 
 /**
