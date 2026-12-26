@@ -624,12 +624,23 @@ interface StylisedFoldMeasurement {
   readonly drawnAs: readonly { readonly shape: string; readonly model: string }[];
 }
 
-/** A committed stylised model's triangles, read off its bytes — #3287. */
+/**
+ * What the stone base under a village house adds to its file — #4810: five faces,
+ * and with steps to its door twelve treads, twelve risers and two sides more
+ * (`stylised-folds.test.ts` §`BASE_TRIANGLES`).
+ */
+const STYLISED_BASE_TRIANGLES: Readonly<Record<string, number>> = {
+  'building-type-h': 62,
+  'building-type-i': 62,
+  'building-type-k': 10,
+};
+
+/** A committed stylised model's triangles, read off its bytes, and its base's — #3287. */
 function stylisedModelTriangles(name: string): number {
   const { json } = readGlb(
     fileURLToPath(new URL(`../src/game/models/${name}.glb`, import.meta.url)),
   );
-  let triangles = 0;
+  let triangles = STYLISED_BASE_TRIANGLES[name] ?? 0;
   for (const mesh of json.meshes ?? []) {
     for (const primitive of mesh.primitives) {
       const accessor = primitive.indices ?? primitive.attributes['POSITION'];
