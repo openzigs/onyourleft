@@ -209,12 +209,15 @@ test.describe('an open-world ride in the realistic world — #3107', { tag: NIGH
  * it then draws is the simple world (2.4 s and 3.4 s a case on the pinned
  * Chromium on a Mac, 2026-12-24, where the realistic ride above takes 10 s to
  * start). ⚠️ **In the merge queue on an AMD EPYC 7763 they took 29.0 s and
- * 20.6 s of their 60 s** (run 51562317351), and 27.7 s to 31.3 s and 18.4 s to
- * 21.9 s over the eight runs that drew one by 2026-12-25. So since #4791 the
- * first fails before the sky is prefiltered and not after
+ * 20.6 s of their 60 s** (run 51562317351), and 27.7 s to 32.4 s and 18.4 s to
+ * 21.9 s over the seventeen runs that drew one on 2026-12-24 and 25. So since
+ * #4791 the first fails before the sky is prefiltered and not after
  * (`open-world-harness.tsx` §`FAILS_AT_ASK`), which took it from 3.4 s to 4.7 s
- * to 2.3 s to 2.5 s on a Mac. Not read on the 7763 since: each case's report
- * line has the page's age at every stage, for whoever reads it next.
+ * to 2.3 s to 2.5 s on a Mac. In the first four queue runs since (#4910) it
+ * took 8.7 s to 13.5 s, on processors that had taken 15.4 s to 28.2 s for it,
+ * and the second case, 11.9 s to 14.4 s, is now the slower. None of the four
+ * drew a 7763: each case's report line has the page's age at every stage, for
+ * whoever reads it next.
  */
 test.describe('a realistic ride whose view cannot be built — #4736', () => {
   /** The page's text, read off the document: the page keeps `requestAnimationFrame`. */

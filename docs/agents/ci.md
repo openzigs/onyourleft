@@ -2382,12 +2382,22 @@ growing: 157 s on December 24 and 170 s a day later (run 51867994704), 6 s of it
 (`open-world.html?world=realistic&build=parts` and `&build=dress`): the real `GameView` on the real
 renderer with the build of a held ride's view made to fail, and the stage's pixels read back. What is
 drawn is the simple world, and only `dress` builds a realistic view whole. On a Mac they took 2.4 s
-and 3.4 s a case; **in the merge queue on the EPYC 7763, 27.7 to 31.3 s and 18.4 to 21.9 s** of their
-60 s, over the eight runs that drew one from 2026-12-24 to 25 (29.0 s and 20.6 s in the first). The
+and 3.4 s a case; **in the merge queue on the EPYC 7763, 27.7 to 32.4 s and 18.4 to 21.9 s** of their
+60 s, over the seventeen runs that drew one on 2026-12-24 and 25 (29.0 s and 20.6 s in the first). The
 first stood at half its limit, so since #4791 it fails before the sky is prefiltered and not after
-(`open-world-harness.tsx` §`FAILS_AT_ASK`): 3.4 to 4.7 s became 2.3 to 2.5 s on a Mac. **Not read on
-the 7763 since**: the case's own report line says how old the page was at each stage (`pageMs`), so
-the queue's log has the reading. That page gives up at 45 s and reports what it has, so a ride that
+(`open-world-harness.tsx` §`FAILS_AT_ASK`): 3.4 to 4.7 s became 2.3 to 2.5 s on a Mac. **The first
+four queue runs since** ([#4910](https://github.com/openzigs/onyourleft/issues/4910)), `parts` and
+then `dress`, with the range of the runs before on the same processor:
+
+| Processor | Run | `parts` | before | `dress` | before |
+| --- | --- | --- | --- | --- | --- |
+| Xeon 6975P-C | 51882417019, 51893757203 | 9.0 s, 8.7 s | 15.4 to 16.9 s | 12.2 s, 11.9 s | 10.8 to 11.8 s |
+| Xeon 8573C | 51890250094 | 11.6 s | 22.4 to 28.2 s | 13.9 s | 14.7 to 16.7 s |
+| EPYC 9V74 | 51882419212 | 13.5 s | 18.9 to 27.4 s | 14.4 s | 11.3 to 18.2 s |
+
+So `dress`, which was not changed, is now the slower of the two. **None of them drew a 7763**: the
+case's own report line says how old the page was at each stage (`pageMs`), so the queue's log has the
+reading when one does. That page gives up at 45 s and reports what it has, so a ride that
 draws nothing fails on its own message and not on the limit.
 ⚠️ **Since [#651](https://github.com/openzigs/onyourleft/issues/651) every load has a budget of
 its own, every describe pays for the load it reads, the game spec runs LAST, and the whole gate

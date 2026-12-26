@@ -24422,8 +24422,11 @@ function fieldLifeGeometry(corners: number, boned: boolean): BufferGeometry {
  * parked cars' view, whose first car is a moving one
  * (`browser/game-harness.ts` §`streetArrivalProbe` counted the one program),
  * a ride prepared before it had a corridor, and a rung that draws no car
- * stepped up from. An empty belt is one hidden mesh: it is drawn nothing and
- * written nothing until a frame hands it a car.
+ * stepped up from. An empty belt is one hidden mesh, which is not drawn. Its
+ * first empty list is written once, as a list of none: the mesh is rebuilt as
+ * a geometry of no corner, with a car's attributes still, and nothing of it is
+ * uploaded while it is hidden. Every empty frame after that writes nothing,
+ * until one hands it a car.
  *
  * Exported for `parked-car-belt.test.ts`, which holds this condition: no
  * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
@@ -24452,8 +24455,11 @@ export function parkedCarBeltFor(
  * frame the first herd came into reach, mid-ride; built on the first frame
  * of a rung that draws field life, it was still compiled mid-ride where the
  * quality ladder stepped UP to such a rung, and where the ride was prepared
- * before it had a corridor. An empty belt is one hidden mesh: it is drawn
- * nothing and written nothing until a frame hands it a piece.
+ * before it had a corridor. An empty belt is one hidden mesh, which is not
+ * drawn. Its first empty list is written once, as a list of none: the mesh is
+ * rebuilt as a geometry of no corner, with a piece's attributes still, and
+ * nothing of it is uploaded while it is hidden. Every empty frame after that
+ * writes nothing, until one hands it a piece or the bales' season turns.
  *
  * Exported for `field-life-belt.test.ts`, which holds this condition: no
  * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
