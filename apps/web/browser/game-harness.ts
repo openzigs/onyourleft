@@ -11843,7 +11843,7 @@ const SURFACE_GONE_BYTES = 3;
  * **86** metres, whose row of pixels is 94 m from the camera. It was 120, and
  * the control's swap moved the strip 112 m out by ONE byte in 7 of its 9
  * pixels: the photograph out there is a few texels of its smallest mips, near
- * its mean whichever it is (six other photographs were put in its place, and
+ * its mean whichever it is (three other photographs were put in its place, and
  * none moved that strip by more than 2). Here the weakest strip moves by 3, in
  * every pixel. The grain is gone from 30 m, so nothing is lost by it.
  */
