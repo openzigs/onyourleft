@@ -92,9 +92,17 @@ const GAPS_KEPT = 32;
  * A gap is one refresh, or more where a drawn frame held the next one off. So
  * it is read low in the sorted gaps, a quarter of the way up: under every gap a
  * heavy frame stretched, and over an odd short one.
+ *
+ * ⚠️ **Then averaged with the gaps near it**, because WebKit's timestamps are
+ * whole milliseconds: 60 Hz is gaps of 16 and 17, and 16 alone is 4 % out,
+ * past {@link WHOLE_REFRESHES_WITHIN}. Near is a quarter of a refresh, which
+ * takes in the rounding and leaves out a gap of two refreshes.
  */
 function refreshOf(gaps: readonly number[]): number | undefined {
-  return [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 4)];
+  const low = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 4)];
+  if (low === undefined) return undefined;
+  const near = gaps.filter((gap) => Math.abs(gap - low) <= low / 4);
+  return near.reduce((sum, gap) => sum + gap, 0) / near.length;
 }
 
 /**

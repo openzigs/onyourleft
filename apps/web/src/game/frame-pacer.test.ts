@@ -94,20 +94,22 @@ describe('the frame cap, applied — #476', () => {
  *
  * `start` is where between two refreshes the pacer's first frame falls, as a
  * share of one, and `wobble` how far each timestamp may be from its refresh:
- * 0.1 ms, which is what an animation frame's own was measured at.
+ * 0.1 ms, which is what an animation frame's own was measured at. `whole`
+ * rounds each timestamp down to a millisecond, which is what WebKit hands out.
  */
 function spacing(
   cap: number,
   refresh: number,
-  { seconds = 20, start = 0, wobble = 0.1 } = {},
+  { seconds = 20, start = 0, wobble = 0.1, whole = false } = {},
 ): number[] {
   const pacer = new FramePacer();
-  pacer.frame(1_000 - (1 - start) * refresh, cap);
+  const stamp = (at: number): number => (whole ? Math.floor(at) : at);
+  pacer.frame(stamp(1_000 - (1 - start) * refresh), cap);
   const gaps: number[] = [];
   let last: number | undefined;
   for (let index = 0; index * refresh < seconds * 1_000; index += 1) {
     const off = (((index * 7919) % 9) / 4 - 1) * wobble;
-    if (!pacer.frame(1_000 + index * refresh + off, cap).draw) continue;
+    if (!pacer.frame(stamp(1_000 + index * refresh + off), cap).draw) continue;
     if (last !== undefined) gaps.push(index - last);
     last = index;
   }
@@ -160,6 +162,25 @@ describe('the spacing of the frames drawn, not only their number — #4955', () 
       expect(even(20, hertz * 2), String(hertz * 2)).toEqual(new Set([6]));
       const uneven = spacing(24, 1_000 / hertz, { seconds: 60, start: 0.5 });
       expect(unevenness(uneven), String(hertz)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('is as even where timestamps are whole milliseconds, as WebKit’s are', () => {
+    // A 60 Hz refresh is then gaps of 16 and 17 ms, and only their mean is it.
+    for (const hertz of [59.94, 60, 60.05]) {
+      for (const [cap, rate, apart] of [
+        [30, hertz, 2],
+        [20, hertz, 3],
+        [30, hertz * 2, 4],
+        [24, hertz * 2, 5],
+        [20, hertz * 2, 6],
+      ] as const) {
+        for (const start of [0, 0.25, 0.5, 0.75]) {
+          const gaps = spacing(cap, 1_000 / rate, { start, whole: true });
+          const named = `${String(cap)} on ${String(rate)} Hz from ${String(start)}`;
+          expect(new Set(gaps), named).toEqual(new Set([apart]));
+        }
+      }
     }
   });
 
