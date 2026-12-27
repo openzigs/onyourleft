@@ -1843,7 +1843,7 @@ describe('#3211 — the realistic world’s stand-in rider', () => {
   /** A part's two ends along its own length, placed: a tube's, or a trunk's first and last ring. */
   const endsOf = (
     each: RiderPart,
-  ): readonly [{ y: number; z: number }, { y: number; z: number }] => {
+  ): readonly [{ x: number; y: number; z: number }, { x: number; y: number; z: number }] => {
     const solid = each.solid;
     const [low, high] =
       solid.shape === 'lathe'
@@ -1851,8 +1851,10 @@ describe('#3211 — the realistic world’s stand-in rider', () => {
         : solid.shape === 'tube'
           ? [-solid.length / 2, solid.length / 2]
           : [NaN, NaN];
-    const at = (along: number): { y: number; z: number } => ({
-      y: each.y + along * Math.cos(each.pitch),
+    // As the renderer turns a part: pitched, and then rolled.
+    const at = (along: number): { x: number; y: number; z: number } => ({
+      x: each.x - along * Math.cos(each.pitch) * Math.sin(each.roll),
+      y: each.y + along * Math.cos(each.pitch) * Math.cos(each.roll),
       z: each.z + along * Math.sin(each.pitch),
     });
     return [at(low), at(high)];
@@ -1883,7 +1885,9 @@ describe('#3211 — the realistic world’s stand-in rider', () => {
     const solid = each.solid;
     if (solid.shape === 'lathe') return Math.max(...solid.rings.map(([halfWidth]) => halfWidth));
     if (solid.shape === 'ellipsoid') return solid.width / 2;
-    if (solid.shape === 'tube') return Math.abs(each.x) + solid.radius;
+    if (solid.shape === 'tube') {
+      return Math.max(...endsOf(each).map(({ x }) => Math.abs(x))) + solid.radius;
+    }
     return Math.abs(each.x) + reachOf(solid);
   };
 
@@ -1904,15 +1908,21 @@ describe('#3211 — the realistic world’s stand-in rider', () => {
     }
   });
 
-  it('is no taller and no wider than the stylised rider, so nothing sized from a rider changes', () => {
+  it('is the realistic body’s height and width, and the stylised rider is not made taller by it — #5003', () => {
+    // What the realistic body measures on the hoods, off its own mesh: its
+    // helmet's top, and its elbows' outsides. `belts-before-ride.test.ts`
+    // §"#5003" holds the joints to its skeleton.
+    const [tall, wide] = [1.733, 0.29];
     for (const parts of [male, female]) {
-      for (const each of parts) {
-        expect(topOf(each), each.name).toBeLessThanOrEqual(RIDER_HEIGHT_METRES);
-        expect(widthOf(each), each.name).toBeLessThanOrEqual(RIDER_HALF_WIDTH_METRES);
-      }
-      // Not vacuous: the helmet is within three centimetres of that height.
-      expect(topOf(named(parts, 'helmet'))).toBeGreaterThan(RIDER_HEIGHT_METRES - 0.03);
+      const top = Math.max(...parts.map(topOf));
+      expect(top).toBeLessThanOrEqual(tall + 0.01);
+      expect(top).toBeGreaterThan(tall - 0.03);
+      expect(Math.max(...parts.map(widthOf))).toBeLessThanOrEqual(wide);
     }
+    expect(Math.max(...male.map(widthOf))).toBeGreaterThan(wide - 0.03);
+    // Everything sized from the rider's own avatar is as it was.
+    expect(RIDER_HEIGHT_METRES).toBeCloseTo(1.515, 9);
+    expect(Math.max(...RIDER_BODY_PARTS.map(topOf))).toBeLessThanOrEqual(RIDER_HEIGHT_METRES);
   });
 
   it('has a trunk in one piece from the saddle to the helmet: hips, back and neck', () => {
@@ -1949,7 +1959,7 @@ describe('#3211 — the realistic world’s stand-in rider', () => {
       for (const arm of parts.filter((each) => each.name.startsWith('upper arm '))) {
         if (arm.solid.shape !== 'tube') throw new Error('an arm is not a tube');
         expect(arm.solid.open).toBe(true);
-        expect(Math.abs(arm.x) + arm.solid.radius).toBeLessThan(widest);
+        expect(Math.abs(endsOf(arm)[0].x) + arm.solid.radius).toBeLessThan(widest);
       }
     }
     const shoulders = (parts: readonly RiderPart[]): number =>
@@ -1964,10 +1974,16 @@ describe('#3211 — the realistic world’s stand-in rider', () => {
         const forearm = named(parts, `forearm ${String(side)}`);
         const [, elbow] = endsOf(upper);
         const [joint, hand] = endsOf(forearm);
-        expect(joint.y).toBeCloseTo(elbow.y, 9);
-        expect(joint.z).toBeCloseTo(elbow.z, 9);
-        // Bent: the two pieces are not one line.
-        expect(Math.abs(upper.pitch - forearm.pitch)).toBeGreaterThan(0.1);
+        for (const axis of ['x', 'y', 'z'] as const) {
+          expect(joint[axis], axis).toBeCloseTo(elbow[axis], 9);
+        }
+        // Bent, back and out: the elbow is off the line from the shoulder to the hand.
+        const [shoulder] = endsOf(upper);
+        const share = (shoulder.y - elbow.y) / (shoulder.y - hand.y);
+        expect(elbow.z).toBeLessThan(shoulder.z + share * (hand.z - shoulder.z) - 0.05);
+        expect(side * elbow.x).toBeGreaterThan(
+          side * (shoulder.x + share * (hand.x - shoulder.x)) + 0.03,
+        );
         expect(distanceToBar(hand, side)).toBeLessThan(0.05);
         // #2494: the hand turns with the bar and the elbow does not.
         expect(forearm.steers).toBe('toward-end');
@@ -2035,10 +2051,10 @@ describe('#3211 — the realistic world’s stand-in rider', () => {
       const leg = STAND_IN_LEGS[index];
       if (leg === undefined) throw new Error('no leg');
       const thigh = bone.name.startsWith('thigh');
-      // #2849: a foot in a dark shoe, at the stylised foot's own girth, so the
-      // ball of the foot is still on the pedal.
+      // #2849: a foot at the stylised foot's own girth, so the ball of the foot
+      // is still on the pedal. #5003: as pale as the realistic body's shoe.
       if (bone.name.startsWith('foot')) {
-        expect(leg, bone.name).toEqual({ colour: STAND_IN_PALETTE.shorts, girth: 1 });
+        expect(leg, bone.name).toEqual({ colour: STAND_IN_PALETTE.helmet, girth: 1 });
         return;
       }
       expect(leg.colour, bone.name).toBe(thigh ? STAND_IN_PALETTE.shorts : STAND_IN_PALETTE.skin);

@@ -837,7 +837,6 @@ import {
   REALISTIC_GROUND_BLOBS,
   REALISTIC_NEAR_MESHES,
   REALISTIC_REMOTE_RIDERS,
-  REALISTIC_REMOTE_STYLISED_RIDERS,
   REALISTIC_GUARD_RAIL_BOXES,
   REALISTIC_STRUCTURE_ITEMS,
   REALISTIC_TREE_LEVELS,
@@ -917,6 +916,7 @@ import {
   type RiderFade,
   type RiderFadeLine,
 } from './rider-fade';
+import { RiderDetail, realisticFade, standInFade, type Dissolving } from './rider-detail';
 import { riderBodyFor, riderSkinFor } from './rider-body';
 import {
   GRASS_TONE_FADE_METRES,
@@ -1105,6 +1105,7 @@ import {
   FRUSTUM_SPREAD,
   NEAR_PLANE_METRES,
   cameraRig,
+  horizontalSpread,
   type CameraRig,
   type RigPoint,
   verticalFieldOfViewDegrees,
@@ -1307,61 +1308,6 @@ const RIDER_TINTS: Record<RiderMarker['kind'], number> = {
  * full and holds them at `SCENE_DRAW_CALLS`.
  */
 export const STYLISED_RIDER_SLOTS = 3 + MAXIMUM_DRAWN_SET;
-
-/**
- * Which remote riders a realistic frame draws, and how — #783, the rule the
- * issue asks to be stated. The rider, the pacer and the ghost are the
- * realistic world's own; of the remote riders, the
- * `realistic-budget.ts` §`REALISTIC_REMOTE_RIDERS` nearest to the rider wear
- * the realistic body too, the next §`REALISTIC_REMOTE_STYLISED_RIDERS` are
- * drawn by the STYLISED belt, and the rest are not drawn in this world at all
- * — which is what keeps the frame inside §`REALISTIC_FRAME_TRIANGLES` (the
- * arithmetic is there). Nearest by straight-line distance from the rider's
- * own marker; internal to the renderer, and never shown as an order.
- *
- * ⚠️ **A realistic frame mixes the two worlds' riders here, and only here**,
- * which ADR 0026 D-3 otherwise forbids: #783 names exactly this ("drawn with
- * the stylised rider or an impostor, per a stated rule") so that #681's pack
- * of realistic riders stays blocked on the tablet's measurement.
- * `three-renderer.test.ts` §"#783" holds the split; the browser gate's
- * realistic load counts the triangles it leaves a frame.
- *
- * #1971: **a lap race's bots** ({@link RiderMarker.racer}) are split by the
- * same rule, so a race in the realistic world draws at most the realistic
- * bodies a room does, and none of its seven bots goes undrawn; the pacer, a
- * `bot` too, keeps its own realistic place.
- *
- * #3176: the stylised belt draws its share in the realistic world's light
- * (`RiderBelt.setWorld`), not under a Lambert material that world leaves black.
- *
- * #3211: and as STAND-INS there — shaped and dressed as the realistic body
- * beside them is (`bicycle.ts` §`RIDER_STAND_IN_PARTS_BY_BODY`), in the same
- * meshes and at no more triangles, so the split's arithmetic is unchanged.
- */
-export function realisticRemoteSplit(markers: readonly RiderMarker[]): {
-  readonly realistic: readonly RiderMarker[];
-  readonly stylised: readonly RiderMarker[];
-} {
-  const own = markers.find((marker) => marker.kind === 'rider');
-  // #1971: a lap race's bots are split as a room's riders are. A race runs in
-  // no room (ADR 0060 D-7.3, D-8), so the two never share the split.
-  const other = (marker: RiderMarker): boolean => marker.kind === 'remote' || marker.racer === true;
-  const local = markers.filter((marker) => !other(marker));
-  const far = (marker: RiderMarker): number =>
-    own === undefined ? 0 : Math.hypot(marker.x - own.x, marker.y - own.y, marker.z - own.z);
-  const remote = markers
-    .filter(other)
-    .map((marker) => ({ marker, far: far(marker) }))
-    .sort((a, b) => a.far - b.far)
-    .map((each) => each.marker);
-  return {
-    realistic: [...local, ...remote.slice(0, REALISTIC_REMOTE_RIDERS)],
-    stylised: remote.slice(
-      REALISTIC_REMOTE_RIDERS,
-      REALISTIC_REMOTE_RIDERS + REALISTIC_REMOTE_STYLISED_RIDERS,
-    ),
-  };
-}
 
 /**
  * The kit each kind wears UNDER its tint — #623. The rider wears the house kit
@@ -4786,9 +4732,14 @@ export class RiderBelt {
    *
    * #2596: each rider but the rider's own is faded by how near it is drawn to
    * `fade`, the frame's line from the camera toward the rider
-   * (`rider-fade.ts`); with none, every rider is drawn whole.
+   * (`rider-fade.ts`); with none, every rider is drawn whole. #5003: and
+   * whoever is `dissolving` keeps only the pixels the realistic body leaves.
    */
-  place(markers: readonly RiderMarker[], fade?: RiderFadeLine): void {
+  place(
+    markers: readonly RiderMarker[],
+    fade?: RiderFadeLine,
+    dissolving?: Readonly<Dissolving>,
+  ): void {
     if (!this.#shown) {
       return;
     }
@@ -4822,7 +4773,7 @@ export class RiderBelt {
       }
       if (riderBodyFor(marker.body) === 'female') female += 1;
       posed = this.#placeOne(slot, marker) || posed;
-      this.#fadeOne(slot, riderFaded(marker, fade));
+      this.#fadeOne(slot, standInFade(riderFaded(marker, fade), marker, dissolving));
       slot += 1;
       if (CASTS_CONTACT_SHADOW[marker.kind]) {
         casters = slot;
@@ -6118,12 +6069,19 @@ const WHEEL_HUB_ATTRIBUTE = 'oylWheelHub';
  * is at or over `fade` — so 0 keeps every pixel, 1 none, and between them
  * that share of pixels is discarded, evenly. No blending and no sorting, so a
  * fading rider stays in the opaque pass in the meshes the rider is drawn by.
+ *
+ * #5003: **under nought it is the other half**: the fragments whose hash is
+ * under `−fade` are kept and the rest discarded, which are exactly the ones a
+ * `fade` of the same size leaves out. So a rider dissolving between the
+ * realistic body and the stand-in is drawn once in every pixel, in one or the
+ * other (`rider-detail.ts` §`standInFade`).
  */
 function riderFadeDiscard(fade: string): string {
   return /* glsl */ `
-  if (${fade} > 0.0) {
+  if (${fade} != 0.0) {
     float oylRiderDither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     if (oylRiderDither < ${fade}) discard;
+    if (${fade} < 0.0 && oylRiderDither >= -(${fade})) discard;
   }
 `;
 }
@@ -25706,7 +25664,7 @@ const REALISTIC_BODY_ORDER: readonly RiderBody[] = [
   ),
 ];
 
-/** The rider, the pacer, the ghost, and #783's nearest remote riders. @see realisticRemoteSplit */
+/** The rider, the pacer, the ghost, and #783's nearest remote riders. @see RiderDetail */
 const REALISTIC_RIDER_SLOTS = 3 + REALISTIC_REMOTE_RIDERS;
 
 /** And #2722's scenery cyclists' bicycles and helmets, instances of the same meshes. */
@@ -25974,7 +25932,7 @@ export class RealisticRiderBelt {
     const dressed = this.#dressed;
     const helmetMaterial = this.#helmetMaterial;
     const helmetSource = helmetOf(body);
-    // The rider, the pacer, the ghost, and #783's nearest remote riders. @see realisticRemoteSplit
+    // The rider, the pacer, the ghost, and #783's nearest remote riders. @see RiderDetail
     const riders = REALISTIC_RIDER_SLOTS;
     // #2722: and the scenery cyclists' bicycles and helmets, instances of the
     // same meshes — no draw call of their own. Their bodies are the people's.
@@ -26080,6 +26038,7 @@ export class RealisticRiderBelt {
         restQuaternions: ordered.map((bone) => bone.quaternion.clone()),
         restPositions: ordered.map((bone) => bone.position.clone()),
         angle: 0,
+        who: undefined,
         posture: emptyPostureTracker(),
         stroke: emptyStrokeTracker(),
       });
@@ -26346,12 +26305,14 @@ export class RealisticRiderBelt {
    * This frame's riders, posed from their own crank angles, each but the
    * rider's own faded by how near it is drawn to `fade` (#2596), and since
    * #2722 the scenery cyclists' bicycles and helmets after them, in the same
-   * instanced meshes. @see RiderBelt.place
+   * instanced meshes. #5003: whoever is `dissolving` leaves the stand-in the
+   * share it is drawn in. @see RiderBelt.place
    */
   place(
     markers: readonly RiderMarker[],
     fade?: RiderFadeLine,
     cyclists: readonly SceneryCyclist[] = [],
+    dissolving?: Readonly<Dissolving>,
   ): void {
     if (!this.#shown) return;
     const pools = this.#everyPool();
@@ -26367,7 +26328,7 @@ export class RealisticRiderBelt {
       // The slot in the marker's own body's pool, and nothing in any other's.
       const pool = this.#pools[this.#use(chosen)] as RealisticRiderPool;
       this.#placeOne(slot, marker);
-      this.#fadeOne(slot, riderFaded(marker, fade));
+      this.#fadeOne(slot, realisticFade(riderFaded(marker, fade), marker, dissolving));
       worn.set(pool, (worn.get(pool) ?? 0) + 1);
       for (const other of pools) {
         if (other === pool) continue;
@@ -26520,6 +26481,12 @@ export class RealisticRiderBelt {
   #placeOne(slot: number, marker: RiderMarker): void {
     const rider = this.#riders[slot] as RealisticRiderSlot;
     rider.root.visible = true;
+    if (rider.who !== marker.who) {
+      // #5003: somebody else's posture and stroke are not eased out of into theirs.
+      rider.who = marker.who;
+      rider.posture.started = false;
+      rider.stroke.lastSeconds = undefined;
+    }
     rider.root.position.set(marker.x, marker.y, marker.z);
     rider.root.quaternion.setFromAxisAngle(this.#up, Math.atan2(marker.headingX, marker.headingZ));
     // ⚠️ A frame that carries no angle HOLDS the one this rider had: no
@@ -27017,6 +26984,8 @@ interface RealisticRiderSlot {
   readonly restPositions: readonly Vector3[];
   readonly ordered: readonly Bone[];
   angle: number;
+  /** Whose body it is, where the frame says — #5003. @see RiderMarker.who */
+  who: RiderMarker['who'];
   /** Which position this body is drawn in, over time — #1999. @see trackPosture */
   readonly posture: PostureTracker;
   /** #4644: how much of the stroke's motion it is drawn with. */
@@ -39106,6 +39075,8 @@ class ThreeGameView implements GameView {
   #riderFade: RiderFade = 'fade';
   /** #2596: the frame's line from the eye toward the rider, written each frame. */
   readonly #fadeLine = emptyRiderFadeLine();
+  /** Which of the other riders wears the realistic body, held between frames — #5003. */
+  readonly #detail = new RiderDetail();
   /**
    * #783's browser-gate controls, and nothing the product sets: every remote
    * rider in a mesh of its own, or the realistic world's rule for them off.
@@ -39769,18 +39740,26 @@ class ThreeGameView implements GameView {
     // The plants are `placed`, not `scenery`: a tree the near plane cut from
     // this frame still stands, and its shade lies ahead of the camera.
     this.#bakeShade(placed, frame);
-    // #783: a realistic frame draws the nearest remote riders realistically,
-    // the next few stylised, and no more. @see realisticRemoteSplit
-    const realisticFrame = this.#drawing === 'realistic';
-    const split =
-      realisticFrame && this.#remoteControl !== 'no-realistic-rule'
-        ? realisticRemoteSplit(frame.markers)
-        : undefined;
     // #2596: every rider but the rider's own faded out near the line from the
     // eye toward them, in both worlds' belts. @see riderFadeLine
     const fade = this.#fadesRiders(frame)
       ? riderFadeLine(frame.camera, frame.markers, this.#fadeLine)
       : undefined;
+    // #783: a realistic frame draws a few of the other riders in the realistic
+    // body, the next ones as stand-ins, and no more. #5003: and each keeps its
+    // body from frame to frame. @see RiderDetail
+    const realisticFrame = this.#drawing === 'realistic';
+    const split =
+      realisticFrame && this.#remoteControl !== 'no-realistic-rule'
+        ? this.#detail.split(
+            frame.markers,
+            rig,
+            halfTangent === undefined
+              ? horizontalSpread(this.#camera.aspect)
+              : halfTangent * this.#camera.aspect,
+            fade,
+          )
+        : undefined;
     // #2722: and the scenery cyclists' bicycles after them — exactly while
     // their bodies are drawn, which is while the people are.
     // #3282: and only on a rung that draws them.
@@ -39788,7 +39767,12 @@ class ThreeGameView implements GameView {
       this.#realistic?.people.drawing === true && this.#quality.scenery.sceneryCyclists
         ? (frame.cyclists ?? [])
         : [];
-    this.#realistic?.riders.place(split?.realistic ?? frame.markers, fade, cyclists);
+    this.#realistic?.riders.place(
+      split?.realistic ?? frame.markers,
+      fade,
+      cyclists,
+      split?.dissolving,
+    );
     // #679: the gantries at the lines in reach, and none anywhere else —
     // and since #966 in both worlds, each drawing its own, with the wordmark
     // on every gate (the finish's since #978) and the billboards. The hidden
@@ -39842,6 +39826,7 @@ class ThreeGameView implements GameView {
           ? frame.markers.filter((marker) => marker.kind === 'remote')
           : frame.markers),
       fade,
+      split?.dissolving,
     );
     this.#updateShadows(frame);
     this.#placeCamera(rig);
@@ -40447,7 +40432,7 @@ class ThreeGameView implements GameView {
     this.#furniture.setShown(!realistic);
     this.#decorations.setShown(!realistic);
     // #783: shown in both worlds — in the realistic one it draws only the
-    // remote riders `realisticRemoteSplit` hands it, and nothing on a frame
+    // remote riders `RiderDetail` hands it, and nothing on a frame
     // with none. @see #updateMarkers
     this.#riders.setShown(true);
     // #3176: and lit by the realistic world's light there, which has no ambient lamp.
@@ -41473,7 +41458,11 @@ class ThreeGameView implements GameView {
     this.#roadGeometry.setDrawRange(0, indices.length);
   }
 
-  #updateMarkers(markers: readonly RiderMarker[], fade: RiderFadeLine | undefined): void {
+  #updateMarkers(
+    markers: readonly RiderMarker[],
+    fade: RiderFadeLine | undefined,
+    dissolving: Readonly<Dissolving> | undefined,
+  ): void {
     if (this.#remoteControl === 'each-own-mesh') {
       // #783's control: the shape a room would cost if each rider were a mesh.
       const remote = markers.filter((marker) => marker.kind === 'remote');
@@ -41497,7 +41486,7 @@ class ThreeGameView implements GameView {
     // `RiderBelt.place` sets every mesh's count from what it was handed, so
     // there is no "hide the ones that went" pass left to forget. #783: and for
     // a room's riders, as more instances of the same four meshes.
-    this.#riders.place(markers, fade);
+    this.#riders.place(markers, fade, dissolving);
   }
 
   /** @see remoteRiderControlOf */

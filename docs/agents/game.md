@@ -248,10 +248,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         world. Only `RiderMarker.label` — a race room's public
                         name, or the followed rider's seat — and no figure.
                         ⚠️ Only over riders the realistic world draws too
-                        (`realisticRemoteSplit`'s rule), within 60 m, at most
+                        (`rider-detail.ts`'s rule), within 60 m, at most
                         8, the followed rider's first and a name that would
                         cover another left out. `game.browser.spec.ts` §"#783"
                         holds a name over the rider the renderer drew
+    src/game/rider-detail.ts
+                        which two other riders wear the realistic body in the
+                        realistic world, held from frame to frame (#5003): kept
+                        until another in view has been clearly nearer for 4 s,
+                        and dissolved from one body to the other, never in one
+                        frame. ⚠️ By `RiderMarker.who`: a new kind of other
+                        rider must say who it is or it flicks.
+                        `rider-detail-rides.test.ts` rides a group and a race
     src/game/bicycle.ts the rider, as a bicycle and somebody on it (#349) — the
                         parts as numbers rather than an asset, the two-bone knee
                         that puts each foot on its own pedal, and the one rule

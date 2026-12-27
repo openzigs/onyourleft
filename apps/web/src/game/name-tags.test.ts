@@ -33,7 +33,7 @@ import type { RemoteRiderInput } from './scene';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
-import { realisticRemoteSplit } from './three-renderer';
+import { RiderDetail } from './rider-detail';
 
 const PROFILE = northRoute(3_000, () => 40);
 const AT = 1_000;
@@ -209,7 +209,7 @@ describe('other riders’ names on the road — #783', () => {
       rider(100 + index, -1 - index * 0.2),
     );
     const frame = frameWith([...behind, rider(1, 30, 'Not drawn')]);
-    const split = realisticRemoteSplit(frame.markers);
+    const split = new RiderDetail().split(frame.markers);
     const drawnInRealistic = new Set([...split.realistic, ...split.stylised]);
     const ahead = frame.markers.find((marker) => marker.label === 'Not drawn');
     expect(ahead).toBeDefined();

@@ -26,7 +26,7 @@
  *
  * 1. **Only riders the frame draws in either world.** The realistic world
  *    draws the nearest {@link NAMED_RIDERS_DRAWN} remote riders and no more
- *    (`three-renderer.ts` §`realisticRemoteSplit`), by straight-line
+ *    (`rider-detail.ts` §`RiderDetail`), by straight-line
  *    distance from the rider's own marker; this ranks by the same measure and
  *    names none past it, so a name never floats over a rider who is not there.
  * 2. **In front of the eye, inside the frame, and within**
@@ -152,7 +152,7 @@ export function nameTags(frame: SceneFrame, size: FrameSize): readonly NameTag[]
   const own = frame.markers.find((marker) => marker.kind === 'rider');
   const far = (marker: RiderMarker): number =>
     own === undefined ? 0 : Math.hypot(marker.x - own.x, marker.y - own.y, marker.z - own.z);
-  // The rule `realisticRemoteSplit` draws by, so a name is over a drawn rider.
+  // The rule `RiderDetail` draws by, so a name is over a drawn rider.
   const drawn = remote
     .map((marker) => ({ marker, far: far(marker) }))
     .sort((a, b) => a.far - b.far)

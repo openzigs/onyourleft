@@ -716,7 +716,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     const stylised = stylisedRiderTriangles();
     const remote =
       REALISTIC_REMOTE_RIDERS * (riderTriangles + realisticBicycleTriangles()) +
-      REALISTIC_REMOTE_STYLISED_RIDERS * stylised;
+      // #5003: and one more while a rider dissolves, drawn as both.
+      (REALISTIC_REMOTE_STYLISED_RIDERS + 1) * stylised;
     // At every structure's CEILING, the frame the #506 case above allows.
     expect(
       vegetation +
@@ -749,7 +750,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // #2688: and the pitches and playgrounds after them in the same belt, in their own term.
     expect(PARK_FIELD_TRIANGLES).toBe(REALISTIC_PARK_FIELD_TRIANGLES);
     // Non-vacuity: the stylised term is real, and the room's whole K drawn
-    // stylised would NOT fit — which is why the rule stops at 24.
+    // stylised would NOT fit — which is why the rule stops at 24, one of them
+    // held for whoever dissolves (#5003).
     expect(stylised).toBeGreaterThan(1_000);
     expect(
       vegetation +

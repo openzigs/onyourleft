@@ -25,7 +25,7 @@
  *
  * The realistic world's own bodies need the model files, which the browser
  * gate's nightly realistic race loads; here the split is read back as the
- * renderer makes it (`realisticRemoteSplit`), and the stylised half through
+ * renderer makes it (`rider-detail.ts` §`RiderDetail`), and the stylised half through
  * the real `RiderBelt`'s instance matrices.
  */
 
@@ -60,7 +60,8 @@ import {
   type RoadCorridor,
 } from './terrain';
 import { REALISTIC_REMOTE_RIDERS } from './realistic-budget';
-import { RiderBelt, realisticRemoteSplit } from './three-renderer';
+import { RiderDetail } from './rider-detail';
+import { RiderBelt } from './three-renderer';
 
 /** A loop of about 502 m: longer than the corridor's 460 m, so a bot stands on it once at most. */
 const LOOP = circuitRoute(80);
@@ -219,6 +220,7 @@ describe('a lap race’s bots are drawn on every frame they are in view, laps in
   it('draws every bot within the view on every frame while the rider rides up through the field and laps it', () => {
     let ride = started();
     const belt = new RiderBelt();
+    const detail = new RiderDetail();
     const start = atStartLine(LOOP);
     let along = 0;
     let pending = 0;
@@ -315,12 +317,14 @@ describe('a lap race’s bots are drawn on every frame they are in view, laps in
 
       // The renderer: the nearest racers wear the realistic bodies, the rest
       // ride in the stylised belt's instances, and none is left out of both.
-      const split = realisticRemoteSplit(markers);
+      const split = detail.split(markers);
       belt.place(split.stylised);
       const realistic = split.realistic.filter((marker: RiderMarker) => marker.racer === true);
       expect(realistic.length, label).toBeLessThanOrEqual(REALISTIC_REMOTE_RIDERS);
       const stylised = drawnBy(belt);
-      expect(realistic.length + stylised.length, label).toBe(racers.length);
+      // #5003: whoever is dissolving between the two bodies is in both.
+      const twice = split.dissolving.marker === undefined ? 0 : 1;
+      expect(realistic.length + stylised.length - twice, label).toBe(racers.length);
       for (const marker of split.stylised) {
         const instance = stylised.some(
           (place) => Math.hypot(place.x - marker.x, place.z - marker.z) < 1e-3,

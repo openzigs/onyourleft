@@ -1027,6 +1027,8 @@ export interface SceneInput {
  * drawn on the lap of the road the frame built (#2516, `onTheCorridorsLap`).
  */
 export interface RaceBotInput {
+  /** The bot's own id, the same all ride (#5003). @see RiderMarker.who */
+  readonly id?: string | undefined;
   readonly distanceMetres: number;
   readonly speedMetresPerSecond: number;
   /**
@@ -5432,6 +5434,8 @@ export interface PlacedRider {
 /** One rider before it is placed: who, how far, and how fast. */
 interface Rider {
   readonly kind: RiderMarker['kind'];
+  /** @see RiderMarker.who */
+  readonly who?: RiderMarker['who'];
   readonly distance: number;
   /**
    * Its own odometer — #2427: where the room and the solo draft hold it, which
@@ -5613,6 +5617,7 @@ function ridersOnTheRoad(
     // ORDER, below, which may be a little further back or on than `place`.
     riders.push({
       kind: 'remote',
+      who: remote.riderId,
       distance: place.distance,
       odometer,
       ridden: remote.distanceMetres,
@@ -5638,6 +5643,7 @@ function ridersOnTheRoad(
     if (distance < first.along || distance > last.along) continue;
     riders.push({
       kind: 'bot',
+      who: bot.id,
       distance,
       // #2427 orders the drawn riders by odometer: the one on the corridor's
       // lap (#2516), so a lapped bot is ordered where it is drawn, not a lap off.
@@ -5752,6 +5758,8 @@ function ridersOnTheRoad(
       ...marker,
       // #4944: the wheels, by how far the bicycle has been drawn going.
       wheelAngle: wheelAngle(rider.ridden + (rider.distance - rider.odometer)),
+      // #5003: which of the other riders this is, so each keeps the body it is drawn in.
+      who: rider.who,
     };
     const turned = crankAngle === undefined ? rolled : { ...rolled, crankAngle };
     // #1902: a lap-race hit effect rides on the marker, so it is drawn where the rider is.

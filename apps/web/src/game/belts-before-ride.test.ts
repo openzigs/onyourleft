@@ -17,6 +17,9 @@
  * pictures their shadow is cast from (both #4877), and the far hills' colours
  * (#4886).
  *
+ * And that it keeps each of the other riders in the body they are drawn in,
+ * both of its riders' belts told the one answer (#5003).
+ *
  * And that a frame's own lamps and benches reach the blobs under its scenery
  * (#4876).
  *
@@ -44,6 +47,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { metres } from '@onyourleft/domain';
 
 import { leavesIn } from './bare-trees';
+import { RIDER_STAND_IN_PARTS_BY_BODY } from './bicycle';
 import { losableCanvas, programCountingCanvas } from './blind-webgl-testing';
 import { cameraRig } from './camera';
 import { CAPTURE_SHOT_KEY, type CaptureFilmTarget, type FilmShot } from './capture-film';
@@ -65,7 +69,7 @@ import {
   REALISTIC_VEGETATION,
   realisticUrl,
 } from './realistic-assets';
-import type { SceneFrame } from './port';
+import type { RiderMarker, SceneFrame } from './port';
 import { northRoute } from './route-fixtures-testing';
 import { SCATTER_MAX_ITEMS } from './scatter';
 import { sceneFrame } from './scene';
@@ -87,8 +91,10 @@ import {
   realisticDrawingOfLoadedWorld,
   realisticRidersOfLoadedWorld,
   realisticSilhouetteOf,
+  RealisticRiderBelt,
   RealisticVegetationBelt,
   realisticVegetationOfLoadedWorld,
+  RiderBelt,
   ScatterBelt,
   sceneryDrawnOf,
   SideRoadBelt,
@@ -502,6 +508,196 @@ describe('a view writes the far air’s ease on every frame — #4643', () => {
       expect(eased[2]).toBe(eased[0]);
     } finally {
       view.destroy();
+    }
+  });
+});
+
+describe('a view keeps the other riders in the bodies they are drawn in — #5003', () => {
+  /** Another rider, `ahead` of the rider at the origin of a road running north. */
+  const at = (kind: RiderMarker['kind'], ahead: number, rideSeconds: number): RiderMarker => ({
+    kind,
+    x: 0,
+    y: 0,
+    z: ahead,
+    headingX: 0,
+    headingZ: 1,
+    lean: 0.1,
+    bodyLean: 0.05,
+    pedalling: 1,
+    crankAngle: ahead,
+    rideSeconds,
+  });
+
+  it('through a ride’s frames: a rider passed is dissolved out and the next in, both belts told the same, and the one on the wheel behind never given a place', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 0);
+    const bare = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: atStartLine(route),
+        riderDistance: 500,
+      }),
+    );
+    const own = bare.markers.find((marker) => marker.kind === 'rider');
+    if (own === undefined) throw new Error('no rider');
+    const names = (markers: readonly RiderMarker[]): readonly RiderMarker['who'][] =>
+      markers.filter((marker) => marker.kind === 'remote').map((marker) => marker.who);
+    const drawn: {
+      readonly realistic: readonly RiderMarker['who'][];
+      readonly plain: readonly RiderMarker['who'][];
+      readonly dissolving: RiderMarker['who'];
+      readonly standIn: number;
+    }[] = [];
+    let realistic: Parameters<RealisticRiderBelt['place']> | undefined;
+    vi.spyOn(RealisticRiderBelt.prototype, 'place').mockImplementation((...told) => {
+      realistic = told;
+    });
+    vi.spyOn(RiderBelt.prototype, 'place').mockImplementation((markers, fade, dissolving) => {
+      if (realistic === undefined) return;
+      // The one frame's own answers, to both belts.
+      expect(dissolving).toBe(realistic[3]);
+      expect(fade).toBe(realistic[1]);
+      expect(fade).toBeDefined();
+      drawn.push({
+        realistic: names(realistic[0]),
+        plain: names(markers),
+        dissolving: dissolving?.marker?.who,
+        standIn: dissolving?.standIn ?? 0,
+      });
+    });
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    try {
+      drawn.length = 0;
+      const FRAMES = 10;
+      for (let frame = 0; frame <= 7 * FRAMES; frame += 1) {
+        const rideSeconds = frame / FRAMES;
+        // Rider 2 rides away up the road; 9 is on the wheel behind all along.
+        const places = { 9: -2.2, 1: 4, 2: frame === 0 ? 7 : 25, 3: 10 };
+        view.render({
+          ...bare,
+          markers: [
+            { ...own, rideSeconds },
+            ...Object.entries(places).map(([who, ahead]) => {
+              const marker = at('remote', ahead, rideSeconds);
+              return {
+                ...marker,
+                who: Number(who),
+                x: own.x + own.headingX * ahead,
+                y: own.y,
+                z: own.z + own.headingZ * ahead,
+              };
+            }),
+          ],
+        });
+      }
+    } finally {
+      view.destroy();
+      vi.restoreAllMocks();
+    }
+    expect(drawn).toHaveLength(71);
+    expect(drawn[0]).toMatchObject({ realistic: [1, 2], dissolving: undefined });
+    expect(drawn.at(-1)).toMatchObject({ realistic: [1, 3], dissolving: undefined });
+    // Out and then in, each over several frames.
+    const dissolved = drawn.map((frame) => frame.dissolving);
+    expect(dissolved.filter((who) => who === 2).length).toBeGreaterThan(3);
+    expect(dissolved.filter((who) => who === 3).length).toBeGreaterThan(3);
+    expect(dissolved.lastIndexOf(2)).toBeLessThan(dissolved.indexOf(3));
+    for (const frame of drawn) {
+      expect(frame.realistic).not.toContain(9);
+      expect(frame.realistic.length).toBeLessThanOrEqual(2);
+      // Everybody is drawn, the one dissolving in both belts and nobody else in two.
+      expect([...frame.plain, ...frame.realistic].sort()).toEqual(
+        [1, 2, 3, 9, ...(frame.dissolving === undefined ? [] : [Number(frame.dissolving)])].sort(),
+      );
+    }
+  });
+
+  it('draws the realistic body in the share the stand-in leaves, where the stand-in is and as large, and eases no posture from one rider into the next', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const riders = realisticRidersOfLoadedWorld();
+    if (riders === undefined) throw new Error('no realistic world is loaded');
+    const plain = new RiderBelt();
+    plain.setWorld('realistic');
+    const remote = { ...at('remote', 6, 100), who: 3 };
+    const dissolving = { marker: remote, standIn: 0.25 };
+    const fadeOf = (mesh: { geometry: { getAttribute(name: string): unknown } }, slot: number) =>
+      (mesh.geometry.getAttribute('oylRiderInstance') as { getY(at: number): number }).getY(slot);
+    const placeOf = (mesh: { instanceMatrix: { array: ArrayLike<number> } }, slot: number) =>
+      Array.from(mesh.instanceMatrix.array).slice(slot * 16, slot * 16 + 16);
+    try {
+      riders.place([at('rider', 0, 100), remote], undefined, [], dissolving);
+      plain.place([remote], undefined, dissolving);
+      expect(fadeOf(riders.frames, 0)).toBe(0);
+      expect(fadeOf(riders.frames, 1)).toBe(0.25);
+      expect(fadeOf(riders.helmets, 1)).toBe(0.25);
+      expect(fadeOf(plain.meshes.bodies, 0)).toBe(-0.25);
+      // One bicycle's place and lean, twice: the wheels do not move as the body changes.
+      const [detailed, standIn] = [placeOf(riders.frames, 1), placeOf(plain.meshes.bodies, 0)];
+      detailed.forEach((value, index) => {
+        expect(value, String(index)).toBeCloseTo(standIn[index] ?? Number.NaN, 6);
+      });
+
+      // And one body's size, by the realistic one's own skeleton: the head and
+      // the shoulders do not drop, nor the elbows come in, as it changes.
+      riders.place([at('rider', 0, 100), { ...at('remote', 0, 100), lean: 0, bodyLean: 0 }]);
+      const body = riders.bodiesOf('male')[1];
+      if (body === undefined) throw new Error('no second rider');
+      body.updateWorldMatrix(true, true);
+      const boneAt = (name: string): { x: number; y: number; z: number } => {
+        const bone = body.skeleton.bones.find((each) => each.name === name);
+        if (bone === undefined) throw new Error(`no bone ${name}`);
+        const { x, y, z } = bone.getWorldPosition(body.position.clone());
+        return { x: Math.abs(x), y, z };
+      };
+      const parts = RIDER_STAND_IN_PARTS_BY_BODY.male;
+      const endsOf = (name: string): readonly { x: number; y: number; z: number }[] => {
+        const part = parts.find((each) => each.name === name);
+        if (part?.solid.shape !== 'tube') throw new Error(`no tube ${name}`);
+        const { length } = part.solid;
+        return [-length / 2, length / 2].map((along) => ({
+          x: Math.abs(part.x - along * Math.cos(part.pitch) * Math.sin(part.roll)),
+          y: part.y + along * Math.cos(part.pitch) * Math.cos(part.roll),
+          z: part.z + along * Math.sin(part.pitch),
+        }));
+      };
+      const helmet = parts.find((each) => each.name === 'helmet');
+      const off = (one: { x: number; y: number; z: number } | undefined, bone: string): number => {
+        const other = boneAt(bone);
+        if (one === undefined) return Number.NaN;
+        return Math.hypot(one.x - other.x, one.y - other.y, one.z - other.z);
+      };
+      // Within the few centimetres a stroke and a breath move them by.
+      expect(off(endsOf('upper arm 1')[0], 'upperarm01L')).toBeLessThan(0.05);
+      expect(off(endsOf('upper arm 1')[1], 'lowerarm01L')).toBeLessThan(0.05);
+      expect(off(helmet, 'head')).toBeLessThan(0.1);
+
+      // Somebody standing on a climb takes the slot of somebody who sat in it:
+      // posed as they are, at once, and not risen into it from the other's seat.
+      const riding = { power: 380, cadence: 58, grade: 9, speed: 4 };
+      const climbing = (who: number, rideSeconds: number): RiderMarker => ({
+        ...at('remote', 6, rideSeconds),
+        who,
+        riding,
+      });
+      const headOf = (): readonly number[] => placeOf(riders.helmets, 1);
+      riders.place([at('rider', 0, 200), climbing(4, 200)]);
+      const alone = headOf();
+      riders.place([at('rider', 0, 200.1), { ...at('remote', 6, 200.1), who: 5 }]);
+      const seated = headOf();
+      riders.place([at('rider', 0, 200.1), climbing(4, 200.1)]);
+      const taken = headOf();
+      const apart = (one: readonly number[], other: readonly number[]): number =>
+        Math.hypot(...[12, 13, 14].map((each) => (one[each] ?? 0) - (other[each] ?? 0)));
+      expect(apart(alone, seated)).toBeGreaterThan(0.05);
+      expect(apart(taken, alone)).toBeLessThan(apart(alone, seated) / 5);
+    } finally {
+      riders.dispose();
+      plain.dispose();
     }
   });
 });

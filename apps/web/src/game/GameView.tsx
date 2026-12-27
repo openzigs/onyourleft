@@ -4717,7 +4717,7 @@ function GameScreen({
         // field, and `LAP_RACE_VILLAGE_DRAW_CALLS` was measured on a frame
         // without one: a pacer kept beside them would be a non-racer `bot`
         // marker the realistic world draws as a body of its own (`scene.ts`,
-        // `three-renderer.ts` §`realisticRemoteSplit`), one call over the ceiling.
+        // `rider-detail.ts` §`RiderDetail`), one call over the ceiling.
         ...(pacer === undefined || raceChoice !== undefined ? {} : { pacer }),
         // ⚠️ #326: the line that makes `packages/physics`'s entire wind model
         // reachable from a ride. `RideConditions.headwindMetresPerSecond` was

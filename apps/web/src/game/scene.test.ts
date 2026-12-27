@@ -1211,6 +1211,51 @@ describe('a lap race’s bots on the road — #1902', () => {
     ]);
   });
 
+  it('says who each of the other riders is, a room’s and a race’s, and names nobody else — #5003', () => {
+    // What `rider-detail.ts` holds a body by: a marker that said nothing would
+    // flick between two bodies as it did before, and nothing else would show it.
+    const drawn = (...order: readonly number[]) =>
+      sceneFrame(
+        input({
+          botDistance: 420,
+          ghost: GHOST,
+          remoteRiders: order.map((riderId) => ({
+            riderId,
+            distanceMetres: RIDER + riderId,
+            speedMetresPerSecond: 9,
+          })),
+          raceBots: order.map((each) => ({
+            id: `bot-${String(each)}`,
+            distanceMetres: RIDER + each,
+            speedMetresPerSecond: 9,
+            lateralMetres: 1.75,
+          })),
+        }),
+      ).markers;
+    for (const order of [
+      [10, 20, 30],
+      [30, 10, 20],
+    ]) {
+      const markers = drawn(...order);
+      const named = (kind: RiderMarker['kind'], racer?: true) =>
+        markers
+          .filter((marker) => marker.kind === kind && marker.racer === racer)
+          .map((marker) => [marker.who, Math.round(marker.z - (markers[0]?.z ?? 0))]);
+      // By who they are, wherever they come in the frame's list: each at their own place.
+      expect(new Map(named('remote') as [number, number][])).toEqual(
+        new Map([10, 20, 30].map((each) => [each, each])),
+      );
+      expect(new Map(named('bot', true) as [string, number][])).toEqual(
+        new Map([10, 20, 30].map((each) => [`bot-${String(each)}`, each])),
+      );
+      expect([...named('rider'), ...named('bot'), ...named('ghost')].map(([who]) => who)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+
   it('draws a bot in its lane away from the rider, its cranks turned from its own odometer', () => {
     const lanes = [-1.75, 0, 1.75];
     const placed = (bots: SceneInput['raceBots']) => {

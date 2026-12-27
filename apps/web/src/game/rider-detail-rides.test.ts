@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * #5003, ridden: a group ride and a lap race as the game rides and draws
+ * them, and how often another rider changes body over each. The rule itself is
+ * held by `rider-detail.test.ts`; this holds what it does with a pack that
+ * moves as the packs of the two rides do, seen through the camera each has.
+ *
+ * Both controls are the rule before, over the very same frames
+ * (`rider-detail-testing.ts` §`nearestTwo`).
+ *
+ * ⚠️ **Twenty frames a second of ride time**, a third of a screen's: a frame
+ * here is a step of the ride, and what a dissolve moves in one is three times
+ * what a rider is shown.
+ */
+
+import { kilograms, metres, metresPerSecond, seconds } from '@onyourleft/domain';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { rideOn, startRide } from '../../tools/group-ride-harness/ride';
+
+import { riddenFrame } from './chase-camera-testing';
+import { groupRideDrawing } from './group-ride/ride-group';
+import {
+  lapRaceBotConditions,
+  lapRaceDrawing,
+  LAP_RACE_TICK_SECONDS,
+  startLapRaceRide,
+  stepLapRaceRide,
+} from './lap-race/ride-race';
+import type { RiderMarker } from './port';
+import { REALISTIC_REMOTE_RIDERS } from './realistic-budget';
+import { DISSOLVE_SECONDS } from './rider-detail';
+import { BodyWatch, nearestTwo, windingRoute } from './rider-detail-testing';
+import { DEFAULT_RIDING_POSITION, rideConditionsFor } from './rider';
+import { circuitRoute } from './route-fixtures-testing';
+import { atStartLine, SIMULATION_STEP_SECONDS } from './simulation';
+import { corridorOrigin } from './terrain';
+
+const MINUTES = 4;
+
+/** How many changes of body a minute, how many of those in view, and how many of those in one frame. */
+const aMinute = (
+  watch: BodyWatch,
+): { readonly changes: number; readonly seen: number; readonly pops: number } => ({
+  changes: watch.changes.length / MINUTES,
+  seen: watch.changes.filter((change) => change.seen).length / MINUTES,
+  pops: watch.changes.filter((change) => change.inOneFrame > 0.5).length / MINUTES,
+});
+
+/** Every rider but the rider, the pacer and the ghost says who they are, and no two the same. */
+function expectNamed(markers: readonly RiderMarker[], others: number): void {
+  const named = markers.filter((marker) => marker.racer === true).map((marker) => marker.who);
+  expect(named).toHaveLength(others);
+  expect(named).not.toContain(undefined);
+  expect(new Set(named).size).toBe(others);
+}
+
+function report(ride: string, before: BodyWatch, after: BodyWatch): void {
+  const line = (watch: BodyWatch): string => {
+    const { changes, seen, pops } = aMinute(watch);
+    const far = watch.changes.map((change) => change.metres).sort((a, b) => a - b);
+    const middle = far[Math.floor(far.length / 2)]?.toFixed(1) ?? 'none';
+    return `${changes.toFixed(1)} changes a minute, ${seen.toFixed(1)} in view and ${pops.toFixed(1)} in one frame, half within ${middle} m`;
+  };
+  console.log(`#5003 ${ride}: ${line(before)}; now ${line(after)}`);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('another rider keeps their body on a real ride — #5003', () => {
+  it('in a group of five, through its changes of the front', () => {
+    const profile = windingRoute(4_000);
+    const origin = corridorOrigin(profile);
+    const start = atStartLine(profile);
+    const ride = startRide({ rider: 'steady', course: { name: 'flat', profile }, bots: 4 });
+    const [before, after] = [new BodyWatch(nearestTwo), new BodyWatch()];
+    const fronts = new Set<string>();
+    for (let at = SIMULATION_STEP_SECONDS; at < MINUTES * 60; at += SIMULATION_STEP_SECONDS) {
+      expect(rideOn(ride, at - 1e-9)).toBe(false);
+      const along = ride.rider.distanceM;
+      const drawing = groupRideDrawing(ride.session, along, 0);
+      const { markers, camera } = riddenFrame({
+        profile,
+        origin,
+        groupRide: true,
+        state: {
+          ...start,
+          ridden: seconds(at),
+          ride: { distance: metres(along), speed: metresPerSecond(ride.rider.speedMps) },
+        },
+        riderDistance: along,
+        steeredLateral: drawing.steeredLateral,
+        steeredSway: drawing.steeringSpeed,
+        raceBots: drawing.raceBots,
+      });
+      expectNamed(markers, 4);
+      const furthest = [...drawing.raceBots].sort((a, b) => b.distanceMetres - a.distanceMetres)[0];
+      fronts.add(furthest?.id ?? '');
+      before.see(markers, camera, true);
+      after.see(markers, camera, true);
+    }
+    report('group of five', before, after);
+    // The group really changed its order.
+    expect(fronts.size).toBeGreaterThan(2);
+    expect(aMinute(before).pops).toBeGreaterThan(5);
+    expect(aMinute(after).changes).toBeLessThan(2.5);
+    expect(aMinute(after).pops).toBe(0);
+    expect(after.mostInOneFrame).toBeLessThanOrEqual(
+      SIMULATION_STEP_SECONDS / DISSOLVE_SECONDS + 1e-6,
+    );
+    expect(after.mostRealistic).toBe(REALISTIC_REMOTE_RIDERS);
+    // And a detailed body is spent on a rider nobody can see less often.
+    expect(after.wasted).toBeLessThan(before.wasted);
+  });
+
+  it('in a lap race of eight, though the bots pass and are passed', () => {
+    vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((into) => {
+      (into as Uint32Array)[0] = 2;
+      return into;
+    });
+    const profile = circuitRoute(160);
+    const origin = corridorOrigin(profile);
+    const start = atStartLine(profile);
+    let ride = startLapRaceRide({
+      choice: { laps: 10, bots: 7, tier: 'steady', itemsOn: true },
+      profile,
+      conditions: lapRaceBotConditions(
+        profile,
+        rideConditionsFor(kilograms(70), DEFAULT_RIDING_POSITION),
+      ),
+      riderDistance: 0,
+      lineOffset: 0,
+      storage: undefined,
+    });
+    if (ride === undefined) throw new Error('no race');
+    const [before, after] = [new BodyWatch(nearestTwo), new BodyWatch()];
+    let along = 0;
+    let speed = 0;
+    for (let at = LAP_RACE_TICK_SECONDS; at < MINUTES * 60; at += LAP_RACE_TICK_SECONDS) {
+      // The rider rides with the pack: at the middle bot's speed, now ahead of it and now behind.
+      const pack = lapRaceDrawing(ride, along, 0, false);
+      const places = pack.raceBots.map((bot) => bot.distanceMetres).sort((a, b) => a - b);
+      const speeds = pack.raceBots.map((bot) => bot.speedMetresPerSecond).sort((a, b) => a - b);
+      const off = (places[3] ?? along) - pack.riderDistance + 6 * Math.sin(at / 20);
+      speed += (Math.max(0, (speeds[3] ?? 0) + off * 0.15) - speed) * 0.1;
+      along += speed * LAP_RACE_TICK_SECONDS;
+      ride = stepLapRaceRide(ride, { ticks: 1, along });
+      const drawing = lapRaceDrawing(ride, along, 0, false);
+      const { markers, camera } = riddenFrame({
+        profile,
+        origin,
+        state: {
+          ...start,
+          ridden: seconds(at),
+          ride: { distance: metres(along), speed: metresPerSecond(speed) },
+        },
+        riderDistance: drawing.riderDistance,
+        steeredLateral: drawing.steeredLateral,
+        steeredSway: drawing.steeringSpeed,
+        raceBots: drawing.raceBots,
+      });
+      const others = markers.filter((marker) => marker.racer === true).length;
+      expect(others).toBeGreaterThan(3);
+      expectNamed(markers, others);
+      before.see(markers, camera, false);
+      after.see(markers, camera, false);
+    }
+    report('lap race of eight', before, after);
+    expect(aMinute(before).pops).toBeGreaterThan(3);
+    // A race's riders do pass out of the frame, and what is left is that.
+    expect(aMinute(after).changes).toBeLessThan(aMinute(before).changes);
+    expect(aMinute(after).pops).toBe(0);
+    expect(after.mostInOneFrame).toBeLessThanOrEqual(
+      LAP_RACE_TICK_SECONDS / DISSOLVE_SECONDS + 1e-6,
+    );
+    expect(after.mostRealistic).toBe(REALISTIC_REMOTE_RIDERS);
+    expect(after.wasted).toBeLessThan(before.wasted / 2);
+  });
+});
