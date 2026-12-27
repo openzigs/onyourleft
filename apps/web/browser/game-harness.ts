@@ -11377,9 +11377,12 @@ export interface GroundBlendMeasurement {
   readonly bankSquares: number;
   /**
    * The contrast of the bank, and of up to {@link SQUARES_READ} level squares,
-   * as drawn. The bank's is the mean of as many squares of rock, nearest
-   * first: one square is a hand's breadth of a photograph, and says where the
-   * photograph lies there (#4740 moved it) and not that it is rock.
+   * as drawn. The bank's is the median of EVERY square of rock, 7 600 of them:
+   * one square is a hand's breadth of a photograph, and says where the
+   * photograph lies there (#4740 moved it) and not that it is rock. Eight of
+   * them, as were read until #4976, still did: a clear day's new sky moved the
+   * rock's edge by three pixels, eight others were picked, and their mean went
+   * from 0.120 to 0.054 on a bank that looked the same.
    */
   readonly bank: number;
   readonly levels: readonly number[];
@@ -11883,20 +11886,23 @@ const GROUND_FOLLOWS_BYTES = 40;
 /**
  * #4783: how many bytes a pixel must move by, when the road and the worn
  * verge are taken off black ground, to be counted as the verge's: more than
- * **3**. Measured in the pinned Chromium on 2026-12-26, past each fade's end:
- * 39 and 40 on the road, 6 to 13 on the verge, whose wear thins towards the
+ * **3**. Measured in the pinned Chromium on 2026-12-27, past each fade's end:
+ * 26 and 27 on the road, 10 to 13 on the verge, whose wear thins towards the
  * grass, and 0 on the sky, which stands over the same black in both frames.
+ * ⚠️ The road was 39 and 40 until #4976, and is drawn as it was: it is the bare
+ * black that gives back more of a sky that is clear on this side too, 57 where
+ * it gave 44.
  */
 const SURFACE_GONE_BYTES = 3;
 
 /**
  * #4915: and what tells the road from the verge there: a pixel that moves by
- * more than **25** bytes is the road's, and one that moves by no more is not.
+ * more than **20** bytes is the road's, and one that moves by no more is not.
  * About midway between the two ranges above. Until then both controls asked
  * for more than {@link SURFACE_GONE_BYTES} alone, and the verge's stayed green
  * with every far strip of it laid on the road, which has no break-up to read.
  */
-const ROAD_GONE_BYTES = 25;
+const ROAD_GONE_BYTES = 20;
 
 /**
  * #4783: how far up the road from the rider the snow's strips are asked for:
@@ -13154,9 +13160,8 @@ function settlementClearingProbe(
 }
 
 /**
- * How many squares of grass are read and how many of rock, each at least three
- * squares' width from the others: the grass's range is the grass-to-grass
- * spread.
+ * How many squares of level grass are read, each at least three squares' width
+ * from the others: their range is the grass-to-grass spread.
  */
 const SQUARES_READ = 8;
 
@@ -13318,10 +13323,9 @@ function groundBlendProbe(
     if (!(mean > 0)) return 0;
     return values.reduce((sum, value) => sum + (value / mean - 1) ** 2, 0) / values.length;
   };
-  // The bank's squares from the bottom of the frame up (the nearest, and the
-  // largest on screen), and the level squares nearest the first one's row.
-  const nearest = [...banks].sort((a, b) => a[1] - b[1]);
-  const bank = nearest[0];
+  // The level squares are those nearest the row of the bank's nearest square,
+  // the lowest in the frame, which is the first found.
+  const bank = banks[0];
   if (bank === undefined || levels.length < 2) {
     return {
       ...NO_GROUND_BLEND,
@@ -13355,9 +13359,10 @@ function groundBlendProbe(
     return chosen;
   };
   const chosen = apart(byRow);
-  const rocks = apart(nearest);
-  const bankIn = (pixels: Uint8Array): number =>
-    rocks.reduce((sum, square) => sum + contrast(pixels, square), 0) / rocks.length;
+  const bankIn = (pixels: Uint8Array): number => {
+    const read = banks.map((square) => contrast(pixels, square)).sort((a, b) => a - b);
+    return read[Math.floor(read.length / 2)] ?? Number.NaN;
+  };
   return {
     measured: true,
     rockPixels,
@@ -14375,10 +14380,12 @@ const NO_AIR: AirMeasurement = {
   fogToward: [0, 0, 0],
   fogAway: [0, 0, 0],
   fogFactor: 0,
+  valleyFogFactor: 0,
   fogFactorWithoutValley: 0,
   valleyFactor: 0,
   density: 0,
   farAirEase: 0,
+  valleyOn: [0, 0, 0],
   valleyOff: [0, 0, 0],
   valleyPredicted: [0, 0, 0],
   skyToward: 0,
@@ -14704,15 +14711,18 @@ export interface AirMeasurement {
   /** The directional fog's own colour at each probe, from the table — the HDR's band, as the fog carries it. */
   readonly fogToward: OutputRgb;
   readonly fogAway: OutputRgb;
-  /** The fog factor at the probe, with the valley haze, and without it. */
+  /** The fog factor at the probe, with the valley haze. */
   readonly fogFactor: number;
+  /** The same on the clear day the valley's haze is read on, and without that haze. */
+  readonly valleyFogFactor: number;
   readonly fogFactorWithoutValley: number;
   /** The valley haze's factor on the fog's density at the probe. */
   readonly valleyFactor: number;
   /** The frame's fog density, and what the land's air was eased by under it (#4643). */
   readonly density: number;
   readonly farAirEase: number;
-  /** The probe with the valley haze off (flattened table), and what the haze should make of it. */
+  /** On a clear day (flattened table): the probe with the valley haze, without it, and what the haze should make of that. */
+  readonly valleyOn: OutputRgb;
   readonly valleyOff: OutputRgb;
   readonly valleyPredicted: OutputRgb;
   /** The drawn SKY 30° up, with the sun turned towards the camera's heading and away: luminance. */
@@ -14801,6 +14811,13 @@ function tableOf(flat: readonly number[]): LinearColour[] {
  * the sky's horizon the fog leans towards — the flattened table is the
  * control that shows it.
  *
+ * ⚠️ **Under an overcast, since #4976.** A clear day's sky is as bright one way
+ * as another, on purpose (`clear-sky.ts`), and leans its fog by under four
+ * bytes: too little to hold a shader to. An overcast's is the photograph's,
+ * clouds and all. Of the turns AWAY from the sun the one read is a quarter, not
+ * a half: that has the photograph's storm behind the point, its darkest sky.
+ * The valley's haze and the drawn sky are a clear day's still.
+ *
  * ⚠️ **Predicted, not only compared.** three mixes its fog in the output space
  * after everything else (`fog_fragment` is the last chunk), so on any surface
  * `directional − flattened = f · (F_directional − F_flattened)` exactly, with
@@ -14823,21 +14840,22 @@ function airProbe(
   const { eye, target } = cameraRig(base.camera);
   const toPoint = { x: point.x - eye.x, z: point.z - eye.z };
   const azimuth = Math.atan2(toPoint.z, toPoint.x);
-  const withSun = (frame: SceneFrame, bearing: number): SceneFrame => {
+  const withSun = (frame: SceneFrame, bearing: number, overcast: boolean): SceneFrame => {
     const sun = frame.world.sun;
     const across = Math.hypot(sun.x, sun.z);
     return {
       ...frame,
       markers: [],
       scatter: [],
+      ...(overcast ? { weather: { rain: false, dusk: false, overcast } } : {}),
       world: {
         ...frame.world,
         sun: { ...sun, x: Math.cos(bearing) * across, z: Math.sin(bearing) * across },
       },
     };
   };
-  const toward = withSun(base, azimuth);
-  const away = withSun(base, azimuth + Math.PI);
+  const toward = withSun(base, azimuth, true);
+  const away = withSun(base, azimuth + Math.PI / 2, true);
   const at = pixelFor(base, canvas, point);
   const read = (frame: SceneFrame): OutputRgb => {
     view.render(frame);
@@ -14857,7 +14875,9 @@ function airProbe(
   const towardFlattened = reading(toward, 'flattened');
   const awayDirectional = reading(away, 'directional');
   const awayFlattened = reading(away, 'flattened');
-  const valleyOff = reading(toward, 'flattened', false);
+  const clear = withSun(base, azimuth, false);
+  const valleyOn = reading(clear, 'flattened');
+  const valleyOff = reading(clear, 'flattened', false);
   atmosphereOf(view, { table: 'directional', valley: true });
   const air = towardDirectional.air;
   if (air === undefined) return NO_AIR;
@@ -14870,7 +14890,9 @@ function airProbe(
   const valleyFactor = valleyHazeFactor(point.y, air.valleyMiddle, air.valleyHaze);
   const factor = (density: number): number => 1 - Math.exp(-density * density * depth * depth);
   const fogFactor = factor(air.density * valleyFactor);
-  const fogFactorWithoutValley = factor(air.density);
+  const clearDensity = valleyOn.air?.density ?? Number.NaN;
+  const valleyFogFactor = factor(clearDensity * valleyFactor);
+  const fogFactorWithoutValley = factor(clearDensity);
 
   const fogAt = (
     reading: AirReading | undefined,
@@ -14902,14 +14924,13 @@ function airProbe(
     const fog = flatFog[channel] ?? 0;
     const seen = valleyOff.rgb[channel] ?? 0;
     const surface = (seen - fogFactorWithoutValley * fog) / (1 - fogFactorWithoutValley);
-    return surface + fogFactor * (fog - surface);
+    return surface + valleyFogFactor * (fog - surface);
   }) as unknown as OutputRgb;
 
   // #622's first consumer of `skyRotation` from the world's side: the sky DRAWN
   // 30° up, straight ahead, with the sun turned to the camera's heading and
-  // away from it. The committed photograph is twice as bright 30° up on its
-  // sun's side (1.44 against 0.67, read off the file on 2026-09-27), so a sky
-  // turned the wrong way round reads darker towards the sun.
+  // away from it. A clear day's sky has its sun's glow there (`clear-sky.ts`),
+  // so a sky turned the wrong way round reads darker towards the sun.
   const level = riding(
     northRoute(2_000, () => 10),
     400,
@@ -14927,8 +14948,8 @@ function airProbe(
     view.render(frame);
     return meanLuminanceAround(gl, skyPixel, 2);
   };
-  const skyToward = skyLuminance(withSun(level, heading));
-  const skyAway = skyLuminance(withSun(level, heading + Math.PI));
+  const skyToward = skyLuminance(withSun(level, heading, false));
+  const skyAway = skyLuminance(withSun(level, heading + Math.PI, false));
 
   return {
     measured: true,
@@ -14939,10 +14960,12 @@ function airProbe(
     fogToward: fogAt(towardDirectional.air, azimuth),
     fogAway: fogAt(awayDirectional.air, azimuth),
     fogFactor,
+    valleyFogFactor,
     fogFactorWithoutValley,
     valleyFactor,
     density: air.density,
     farAirEase: air.farAirEase,
+    valleyOn: valleyOn.rgb,
     valleyOff: valleyOff.rgb,
     valleyPredicted,
     skyToward,

@@ -1088,11 +1088,10 @@ const BLEND_MINIMUM_ROCK_PIXELS = 200;
 /**
  * How many times the grass's highest contrast the bank must read — **4** — and
  * how far the control may stray outside the grass's range, as a factor —
- * **1.5**. On a Mac on 2026-12-26, the bank being the mean of eight squares
- * since #4740, it read 0.120 against grass of 0.0022 to 0.0099, and 0.010 with
- * the rock off: 1.03 times the grass's highest. The single square read before
- * was 1.4 times it, which is the raking light on grass the level squares do
- * not have.
+ * **1.5**. On a Mac on 2026-12-27, the bank being the median of all its
+ * squares since #4976, it read 0.058 against grass of 0.0022 to 0.0098, and
+ * 0.013 with the rock off: 1.29 times the grass's highest, which is the raking
+ * light on grass the level squares do not have.
  */
 const BLEND_FACTOR = 4;
 const BLEND_LIGHT_FACTOR = 1.5;
@@ -6696,13 +6695,14 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
         (channel) => (probe.directional[channel] ?? 0) - (probe.flattened[channel] ?? 0),
       );
     console.log(
-      `#622 air: fog factor ${air.fogFactor.toFixed(3)} (${air.fogFactorWithoutValley.toFixed(3)} ` +
+      `#622 air: fog factor ${air.fogFactor.toFixed(3)} under an overcast, ` +
+        `${air.valleyFogFactor.toFixed(3)} on a clear day (${air.fogFactorWithoutValley.toFixed(3)} ` +
         `without the valley's ×${air.valleyFactor.toFixed(3)}); towards the sun ${bytes(air.toward.directional)} ` +
         `(flattened ${bytes(air.toward.flattened)}, shift ${bytes(shifted(air.toward))} against ` +
         `${bytes(air.predictedToward)} predicted, fog ${bytes(air.fogToward)}); away ` +
         `${bytes(air.away.directional)} (flattened ${bytes(air.away.flattened)}, shift ` +
         `${bytes(shifted(air.away))} against ${bytes(air.predictedAway)} predicted, fog ${bytes(air.fogAway)}); ` +
-        `valley off ${bytes(air.valleyOff)}, on ${bytes(air.toward.flattened)} against ` +
+        `valley off ${bytes(air.valleyOff)}, on ${bytes(air.valleyOn)} against ` +
         `${bytes(air.valleyPredicted)} predicted; sky 30° up ${air.skyToward.toFixed(4)} towards the sun, ` +
         `${air.skyAway.toFixed(4)} away | materials: realistic ${String(atmosphere.realisticTaught)} taught, ` +
         `${String(atmosphere.realisticUntaught)} not, ${String(atmosphere.realisticShared)} shared; stylised ` +
@@ -6796,7 +6796,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       const want = air.valleyPredicted[channel] ?? 0;
       const moved = want - (air.valleyOff[channel] ?? 0);
       expect(
-        Math.abs((air.toward.flattened[channel] ?? 0) - want),
+        Math.abs((air.valleyOn[channel] ?? 0) - want),
         `valley, channel ${String(channel)}`,
       ).toBeLessThanOrEqual(
         AIR_SHIFT_TOLERANCE.bytes / 255 + AIR_SHIFT_TOLERANCE.share * Math.abs(moved),
@@ -6810,9 +6810,9 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       ),
     ).toBeGreaterThan(AIR_SHIFT_FLOOR / 255);
 
-    // The sky the fog leans towards is the sky drawn: 30° up, the committed
-    // photograph is about twice as bright on its sun's side, so the drawn sky
-    // turned towards the world's sun must be brighter there than turned away.
+    // The sky the fog leans towards is the sky drawn: 30° up, a clear day's is
+    // brighter on its sun's side, so the drawn sky turned towards the world's
+    // sun must be brighter there than turned away.
     expect(air.skyToward).toBeGreaterThan(air.skyAway * SKY_SUN_SIDE_RATIO);
   });
 
@@ -7311,10 +7311,10 @@ const AIR_SHIFT_FLOOR = Math.ceil(
 
 /**
  * How much brighter the drawn sky 30° up must be with the world's sun behind
- * it than with the sun turned away: **1.3 ×**. The committed photograph reads
- * 1.44 against 0.67 there (off the file, 2026-09-27); after the tone map the
- * ratio shrinks, and 1.3 is under what AgX leaves of it but far over what a
- * sky turned the wrong way round would give — darker towards the sun.
+ * it than with the sun turned away: **1.3 ×**. A clear day's sky was drawn at
+ * 0.356 against 0.237 there, 1.5 times, on 2026-12-27 (#4976); the photograph
+ * at 0.335 against 0.185. A sky turned the wrong way round would be darker
+ * towards the sun.
  */
 const SKY_SUN_SIDE_RATIO = 1.3;
 

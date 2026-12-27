@@ -15,11 +15,15 @@ import { kilograms, metres, watts, type RouteProfile } from '@onyourleft/domain'
 
 import { cameraRig, type RigPoint } from '../../src/game/camera';
 import { leavesIn } from '../../src/game/bare-trees';
+import type { Composition } from '../../src/game/composed/composition-file';
+import { compositionFor } from '../../src/game/composed/compositions';
 import { CaptureFilm, FILM_STANDS_SECONDS } from '../../src/game/capture-film';
 import { CAPTURE_SCENES, captureReadingAt, type CaptureScene } from '../../src/game/capture-scene';
-import { filmSunToward } from '../../src/game/film-light';
+import { FILM_PLANTS, filmSunToward } from '../../src/game/film-light';
 import type { FilmLens } from '../../src/game/port';
 import { loadBuiltInPresets } from '../../src/game/presets/presets';
+import { REALISTIC_LADDER } from '../../src/game/quality';
+import { isRealisticVegetation } from '../../src/game/realistic-assets';
 import { rideConditionsFor } from '../../src/game/rider';
 import { sceneFrame } from '../../src/game/scene';
 import { calendarDayAt, seasonOn } from '../../src/game/season';
@@ -31,6 +35,9 @@ import { filmRideOptions, type FilmRequest } from './film-args';
 import { FILM_SHOTS, type FilmScene } from './scripts/film';
 
 const ASPECT = 16 / 9;
+const [TOP] = REALISTIC_LADDER;
+/** What the rung a film is drawn on gives a ride's frame. */
+const REALISTIC_TOP_ITEMS = (TOP?.scatterItems ?? 0) + (TOP?.structureItems ?? 0);
 let park: RouteProfile;
 
 beforeAll(async () => {
@@ -38,7 +45,13 @@ beforeAll(async () => {
   const found = cards.find((card) => card.route.id === CAPTURE_SCENES['park']?.route?.id);
   if (found === undefined) throw new Error('the park is not a route the app has');
   park = found.route.profile;
+  const composed = await compositionFor(found.route.id);
+  if (composed === undefined) throw new Error('the park has no planting of its own');
+  planting = composed;
 });
+
+// The ride's own planting: a shot's frames hold it as far back as the shot asks.
+let planting: Composition;
 
 const shotOf = (name: string): FilmScene => {
   const shot = FILM_SHOTS[name];
@@ -51,6 +64,8 @@ interface Stood {
   readonly target: RigPoint;
   readonly rider: RigPoint & { readonly headingX: number; readonly headingZ: number };
   readonly lens: FilmLens;
+  /** The trees, bushes and stones in the frame, by what they are and where. */
+  readonly plants: ReadonlyMap<string, { readonly x: number; readonly z: number }>;
 }
 
 /** Where everything is at each of `seconds` of the shot, the ride before it ridden by the scene's script. */
@@ -84,12 +99,18 @@ function stood(shot: FilmScene, seconds: readonly number[]): Stood[] {
       origin: corridorOrigin(park),
       state: { ...ride.state, ride: { ...ride.state.ride, distance: metres(along) } },
       behindMetres: camera.behindMetres,
+      composition: planting,
     });
     const filmed = film.frame(frame, along, now, ASPECT);
     const rider = frame.markers.find((marker) => marker.kind === 'rider');
     if (filmed === undefined || rider === undefined) throw new Error('nothing was filmed');
     expect(filmed.fault).toBeUndefined();
-    return { ...cameraRig(filmed.camera), rider, lens: filmed.lens };
+    const plants = new Map(
+      frame.scatter
+        .filter(({ kind }) => isRealisticVegetation(kind))
+        .map(({ kind, x, z }) => [`${kind} ${String(x)},${String(z)}`, { x, z }]),
+    );
+    return { ...cameraRig(filmed.camera), rider, lens: filmed.lens, plants };
   });
 }
 
@@ -105,7 +126,10 @@ function between(a: { x: number; z: number }, b: { x: number; z: number }): numb
   return degrees(Math.acos(Math.min(1, Math.max(-1, cosine))));
 }
 
-const to = (from: RigPoint, at: RigPoint): { x: number; z: number } => ({
+const to = (
+  from: RigPoint,
+  at: { readonly x: number; readonly z: number },
+): { x: number; z: number } => ({
   x: at.x - from.x,
   z: at.z - from.z,
 });
@@ -157,6 +181,30 @@ describe('the film’s shots, on their own road — #4962', () => {
         // A sun within an eighth of a turn of the camera is the flat light this is instead of.
         expect(between(filmSunToward(golden), to(rider, eye))).toBeGreaterThan(45);
       }
+    },
+  );
+
+  it.each(FILMED)(
+    '%s loses no plant from the picture, and has room to draw them all — #4974',
+    (_, shot) => {
+      const all = stood(
+        shot,
+        Array.from({ length: 5 * shot.seconds }, (_none, at) => at / 5),
+      );
+      const lost = all.slice(1).flatMap((now, at) => {
+        const before = all[at] as Stood;
+        return [...before.plants].filter(
+          ([place, plant]) =>
+            !now.plants.has(place) &&
+            between(to(now.eye, now.target), to(now.eye, plant)) < across(now),
+        );
+      });
+      expect(lost).toEqual([]);
+      const most = Math.max(...all.map(({ plants }) => plants.size));
+      // More than the top rung draws of a ride's frame.
+      expect(most).toBeGreaterThan(REALISTIC_TOP_ITEMS);
+      // With some to spare: no map is read here, and one takes plants off its paths and houses.
+      expect(most).toBeLessThan(0.8 * FILM_PLANTS);
     },
   );
 
@@ -326,7 +374,11 @@ describe('the film’s shots, on their own road — #4962', () => {
 });
 
 /** Whether the rider is in the picture, or within `spare` degrees of its side. */
-function inFrame({ eye, target, rider, lens }: Stood, spare = 0): boolean {
-  const half = degrees(Math.atan(Math.tan((lens.fieldOfViewDegrees * Math.PI) / 360) * ASPECT));
-  return between(to(eye, target), to(eye, rider)) < half + spare;
+function inFrame(at: Stood, spare = 0): boolean {
+  return between(to(at.eye, at.target), to(at.eye, at.rider)) < across(at) + spare;
+}
+
+/** Half of how much the lens sees from side to side, in degrees. */
+function across({ lens }: Stood): number {
+  return degrees(Math.atan(Math.tan((lens.fieldOfViewDegrees * Math.PI) / 360) * ASPECT));
 }

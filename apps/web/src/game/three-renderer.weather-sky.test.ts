@@ -34,6 +34,8 @@ function skyOf(): RealisticSky {
   const flat = [1, 1, 1] as unknown as RealisticSky['zenith'];
   return {
     texture,
+    // #4976: nothing painted over it, so the texture is the photograph.
+    photograph: [],
     upward: 3,
     sunU: 0.25,
     zenith: flat,

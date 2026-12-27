@@ -337,6 +337,7 @@ import {
   WINDOW_SILL_METRES,
 } from './facade';
 import { settlingBasisWorker } from './basis-worker';
+import { clearSkyOf } from './clear-sky';
 import { FRONT_PORCH } from './porch';
 import { BASE_UV_FROM, withHouseFooting } from './house-footing';
 import {
@@ -887,6 +888,7 @@ import {
   type TreeLevels,
 } from './tree-levels';
 import {
+  FILM_PLANTS,
   FILM_SHADE,
   FILM_SHADOW_PARS,
   FILM_SUN_MARK,
@@ -4263,6 +4265,7 @@ export class ScatterBelt {
     for (const key of this.#batches.keys()) {
       this.#counts.set(key, 0);
     }
+    const budget = roomIn(this.#budget);
     let admitted = 0;
     for (const item of items) {
       const key = this.#keyFor(item);
@@ -4270,7 +4273,7 @@ export class ScatterBelt {
       if ((mesh === undefined && !this.#skip.has(item.kind)) || !inView(item, pose)) {
         continue;
       }
-      if (admitted >= this.#budget) {
+      if (admitted >= budget) {
         break;
       }
       admitted += 1;
@@ -4316,7 +4319,7 @@ export class ScatterBelt {
       ) {
         continue;
       }
-      if (admitted >= this.#budget) {
+      if (admitted >= budget) {
         break;
       }
       admitted += 1;
@@ -9526,7 +9529,14 @@ export interface RealisticShape {
 
 /** The sky: the HDR itself, and what was read off it. @see realistic-light.ts */
 export interface RealisticSky {
+  /** A clear day's sky as it is drawn, clear all the way round. @see clearSkyOf */
   readonly texture: DataTexture;
+  /**
+   * The photograph's own texels, in the texture's own format, from the top row
+   * down to the horizon, under which the two are the same — #4976. Every
+   * weather is graded from it. @see regradedSky
+   */
+  readonly photograph: ArrayLike<number>;
   /** The cosine-weighted mean radiance of its upper hemisphere. */
   readonly upward: number;
   /** Where its sun is in the picture, as a horizontal texture coordinate. */
@@ -10790,6 +10800,11 @@ async function loadEveryRealisticFile(
     // it: every band below, the environment a view prefilters from it and each
     // weather graded from it are the cut sky's.
     cutSkylineOf(skyTexture);
+    // #4976: and then a clear day's made clear all the way round. The weathers
+    // keep the photograph's own clouds.
+    const photograph = photographedSkyOf(skyTexture);
+    const clearing = clearSkySteps(skyTexture, photograph);
+    while (clearing.next().done !== true) await rested();
     const pixels = skyPixelsOf(skyTexture);
     const directions = skyHorizonTable(
       pixels,
@@ -10798,6 +10813,7 @@ async function loadEveryRealisticFile(
     );
     const skyRead = {
       texture: skyTexture,
+      photograph,
       upward: upwardRadiance(pixels),
       sunU: skySunU(pixels),
       // #475. @see WaterBelt.update
@@ -11371,6 +11387,59 @@ function cutSkylineOf(texture: DataTexture): void {
   });
 }
 
+/** The texels of a loaded sky above its horizon, kept before {@link clearSkySteps} paints over them. */
+function photographedSkyOf(texture: DataTexture): ArrayLike<number> {
+  const { width, height, data } = texture.image as unknown as {
+    width: number;
+    height: number;
+    data: Uint16Array | Float32Array;
+  };
+  return data.slice(0, width * 4 * Math.floor(height / 2));
+}
+
+/** How many rows of the sky are cleared between two places the load may be put down. */
+const CLEAR_SKY_ROWS = 16;
+
+/**
+ * Paints a loaded sky clear all the way round, in place — #4976, `clear-sky.ts`
+ * §`clearSkyOf` — from `photograph`, its own texels as they were. As
+ * {@link cutSkylineOf}, once a load and before the sky is first drawn; but it
+ * is a million texels and not a few thousand, so it is done
+ * {@link CLEAR_SKY_ROWS} rows at a time.
+ */
+function* clearSkySteps(
+  texture: DataTexture,
+  photograph: ArrayLike<number>,
+): Generator<undefined, void> {
+  const { width, height, data } = texture.image as unknown as {
+    width: number;
+    height: number;
+    data: { [index: number]: number };
+  };
+  const half = texture.type === HalfFloatType;
+  const texel = skyPixelsOf(texture).channel;
+  const clear = clearSkyOf({
+    width,
+    height,
+    channel: (index) => {
+      const value = photograph[index];
+      if (value === undefined) return texel(index);
+      return half ? DataUtils.fromHalfFloat(value) : value;
+    },
+  });
+  yield undefined;
+  for (let row = 0; row < Math.floor(height / 2); row += 1) {
+    for (let column = 0; column < width; column += 1) {
+      const at = (row * width + column) * 4;
+      for (let channel = at; channel < at + 3; channel += 1) {
+        const value = clear.channel(channel);
+        data[channel] = half ? DataUtils.toHalfFloat(value) : value;
+      }
+    }
+    if (row % CLEAR_SKY_ROWS === CLEAR_SKY_ROWS - 1) yield undefined;
+  }
+}
+
 /**
  * The loaded world's sky, as a view draws it and grades it, or `undefined`
  * when no world is loaded.
@@ -11398,7 +11467,9 @@ function weatherKey(weather: DeliveryWeatherFrame): string {
  * `sky` with every texel of its photograph put through `texel`, which is told
  * how high it is and how far round from the picture's sun, in radians: a
  * texture of its own, and every band the view reads off a sky read again off
- * it. Its `upward` is the photograph's.
+ * it. ⚠️ The photograph's texels, clouds and all, and not the clear sky's that
+ * are drawn on a clear day (#4976). Its `upward` is the photograph's, which is
+ * the clear sky's too.
  */
 function regradedSky(
   sky: RealisticSky,
@@ -11410,7 +11481,7 @@ function regradedSky(
   const half = source.type === HalfFloatType;
   const graded = half ? new Uint16Array(data.length) : new Float32Array(data.length);
   const read = (index: number): number => {
-    const value = data[index] ?? 0;
+    const value = sky.photograph[index] ?? data[index] ?? 0;
     return half ? DataUtils.fromHalfFloat(value) : value;
   };
   for (let row = 0; row < height; row += 1) {
@@ -11442,6 +11513,7 @@ function regradedSky(
   const directions = skyHorizonTable(pixels, REALISTIC_HORIZON_BAND[0], REALISTIC_HORIZON_BAND[1]);
   return {
     texture,
+    photograph: sky.photograph,
     upward: sky.upward,
     sunU: sky.sunU,
     zenith: skyBandRadiance(pixels, WATER_ZENITH_BAND[0], WATER_ZENITH_BAND[1]),
@@ -16842,10 +16914,15 @@ export class FurnitureBelt {
     for (const look of FURNITURE_LOOKS) this.#lookDrawn.set(look, 0);
     for (const reach of this.#inReach.values()) reach.length = 0;
     this.#anchors.clear();
+    // #4974: a film shot keeps every piece its frame does. @see inView
+    const reach =
+      filming && import.meta.env.MODE === CAPTURE_MODE
+        ? Number.POSITIVE_INFINITY
+        : FURNITURE_DRAW_METRES;
     if (this.#shown && this.#switchedOn) {
       for (const { furniture } of [...streets, { furniture: setOut }]) {
         for (const item of furniture) {
-          if (Math.hypot(item.x - camera.x, item.z - camera.z) > FURNITURE_DRAW_METRES) continue;
+          if (Math.hypot(item.x - camera.x, item.z - camera.z) > reach) continue;
           const drawn = this.#drawn.get(item.kind) ?? 0;
           if (drawn >= FURNITURE_CAPACITY) continue;
           this.#drawn.set(item.kind, drawn + 1);
@@ -21687,6 +21764,16 @@ function impostorMaterial(
 let filming = false;
 
 /**
+ * How many items a belt may draw of a frame it is allowed `budget` of: all of
+ * them in a film shot (#4974), whose frame holds more than any rung's and is
+ * drawn at whatever pace it takes. What a rung would leave out of it is what
+ * stands furthest behind the rider, in the picture.
+ */
+function roomIn(budget: number): number {
+  return filming && import.meta.env.MODE === CAPTURE_MODE ? Number.POSITIVE_INFINITY : budget;
+}
+
+/**
  * Whether a scatter item is inside what the rider can see — one test for both
  * worlds' belts, so the realistic world culls exactly what the stylised one
  * does. It was `ScatterBelt`'s private method until ADR 0026 gave it a second
@@ -22327,11 +22414,12 @@ export class RealisticVegetationBelt {
     // Pass 0: where the budget runs out — the first item in the frame's order,
     // of ANY kind, that the budget has no room for. @see setBudget
     let end = items.length;
-    if (Number.isFinite(this.#budget)) {
+    const budget = roomIn(this.#budget);
+    if (Number.isFinite(budget)) {
       let admitted = 0;
       for (let index = 0; index < items.length; index += 1) {
         if (!inView(items[index] as ScatterItem, pose)) continue;
-        if (admitted >= this.#budget) {
+        if (admitted >= budget) {
           end = index;
           break;
         }
@@ -22346,6 +22434,7 @@ export class RealisticVegetationBelt {
       this.#keep = new Float32Array(end);
     }
     const visibleOnly = this.#levels.rankOnly === 'visible';
+    const film = filming && import.meta.env.MODE === CAPTURE_MODE;
     for (let index = 0; index < end; index += 1) {
       const item = items[index] as ScatterItem;
       const each = this.#slotFor(item);
@@ -22356,7 +22445,9 @@ export class RealisticVegetationBelt {
       // neither drawn nor ranked — it no more shows than one out of view.
       if (each.tree) {
         // #4645: and a composed one fades in at the end of its own distance.
-        const keep = nearTreeKeep(item.x, item.z, pose, this.#nearFade) * farTreeKeep(item, pose);
+        // #4974: but for a film shot, which looks back at trees long after they came in.
+        const keep =
+          nearTreeKeep(item.x, item.z, pose, this.#nearFade) * (film ? 1 : farTreeKeep(item, pose));
         this.#keep[index] = keep;
         if (keep <= 0) continue;
       }
@@ -22551,10 +22642,11 @@ export class RealisticVegetationBelt {
   castShade(items: readonly ScatterItem[], pose: CameraPose, into: BlobCasters): void {
     into.count = 0;
     if (!this.#shown) return;
+    const budget = roomIn(this.#budget);
     let admitted = 0;
     for (const item of items) {
       if (!inView(item, pose)) continue;
-      if (admitted >= this.#budget) break;
+      if (admitted >= budget) break;
       admitted += 1;
       const each = this.#slotFor(item);
       if (each === undefined || each.kind === 'rock' || each.shapes.length === 0) continue;
@@ -35249,7 +35341,7 @@ export function shadeBakedWhole(on: boolean): void {
 export class ShadeWindow {
   readonly schedule = new ShadeSchedule();
   /** The plants that cast, written by the vegetation belt on a `gather` frame. */
-  readonly crowns: BlobCasters = blobCasters(SCATTER_MAX_ITEMS);
+  readonly crowns: BlobCasters;
   #on = true;
   #sun: ShadeTargets | undefined;
   #above: ShadeTargets | undefined;
@@ -35262,11 +35354,7 @@ export class ShadeWindow {
   readonly #boxInk = { value: new Vector4(1, 0, 0, 1) };
   readonly #crownMaterial = this.#castMaterial(this.#crownInk);
   readonly #boxMaterial = this.#castMaterial(this.#boxInk);
-  readonly #crownMesh = new InstancedMesh(
-    shadeCrownGeometry(),
-    this.#crownMaterial,
-    SCATTER_MAX_ITEMS,
-  );
+  readonly #crownMesh: InstancedMesh;
   readonly #boxMesh = new InstancedMesh(
     new BoxGeometry(1, 1, 1),
     this.#boxMaterial,
@@ -35304,7 +35392,10 @@ export class ShadeWindow {
   readonly #up = new Vector3(0, 1, 0);
   #pieces = 0;
 
-  constructor() {
+  /** @param plants how many plants may cast: a frame's, unless this is a film shot's (#4974). */
+  constructor(plants: number = SCATTER_MAX_ITEMS) {
+    this.crowns = blobCasters(plants);
+    this.#crownMesh = new InstancedMesh(shadeCrownGeometry(), this.#crownMaterial, plants);
     const wipe = new Mesh(this.#quad, this.#wipeMaterial);
     // Before the casters, whatever three would sort them by.
     wipe.renderOrder = -1;
@@ -35851,12 +35942,12 @@ function* realisticDrawingSteps(
   /** Which of the surfaces' shaders the road and the ground are built with — #1523. */
   surfaces: RealisticSurfaces,
 ): Steps<RealisticDrawing> {
-  const shade = new ShadeWindow();
+  const filmed = import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined;
+  const shade = new ShadeWindow(filmed ? FILM_PLANTS : SCATTER_MAX_ITEMS);
   const footways = new FootwayBelt();
   const anisotropy = Math.min(REALISTIC_ANISOTROPY, maxAnisotropy);
   for (const texture of surfaceMapsOf(world)) texture.anisotropy = anisotropy;
   // #4962: and in a film shot, every one of them at its finest.
-  const filmed = import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined;
   const vegetation = new RealisticVegetationBelt(
     world.vegetation,
     filmed ? FILM_TREE_LEVELS : treeLevels,
@@ -38710,7 +38801,7 @@ const FILM_TREE_LEVELS: TreeLevels = {
   handOverFrames: 1,
   rankOnly: 'in-view',
 };
-const FILM_NEAR_MESHES = { shrub: 200, rock: 60 } as const;
+const FILM_NEAR_MESHES = { shrub: FILM_PLANTS, rock: FILM_PLANTS } as const;
 
 /** #4962: how much finer a film shot reads its textures than one draw could: four times. */
 const FILM_TEXTURE_LOD_BIAS = -2;

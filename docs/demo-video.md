@@ -629,7 +629,11 @@ and up from the road; or, `from: 'road'`, at a distance along the route, where t
 still and the rider passes. The path is a smooth line through the keys, taken `linear`, `in`, `out`
 or `in-out`. The lens is a length in millimetres on a 36 mm wide frame, and an f-number if what is
 not at the target should be out of focus. A shot that looks back sets `behindMetres`, because a ride
-builds only 60 m of road behind the rider. The camera already stands at its opening for the three
+builds only 60 m of road behind the rider. The park's own trees, bushes, lamps and benches stay as far
+back as that too, and so do the paths (#4974): a ride lets go of them 50 m behind the rider, or sooner.
+The guard rails and marker posts (40 m), the start and finish (30 m) and a sports pitch's lines
+(150 m) go where a ride's do. ⚠️ Set it past where the road goes out of the picture: at the end of it
+trees leave one by one, and `film-shots.test.ts` fails a shot that sees that. The camera already stands at its opening for the three
 seconds before the shot, so that the soft shade the app works out around it is finished when the shot
 opens (#4971): put there on the first frame, it had that shade coming in over the first second or two.
 

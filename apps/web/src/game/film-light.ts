@@ -401,5 +401,12 @@ export function filmLeafGlsl(card: string): string {
 #endif`;
 }
 
+/**
+ * How many plants a film shot has room for — #4974: more than any frame of one
+ * holds, or those furthest behind the rider would go, or turn into their
+ * pictures, in view. `film-shots.test.ts` counts every shot's.
+ */
+export const FILM_PLANTS = 800;
+
 /** Every tree and bush of a film shot at its finest, near and far, ranked whether the camera sees it or not. */
-export const FILM_TREES = { near: 240, middle: 0 } as const;
+export const FILM_TREES = { near: FILM_PLANTS, middle: 0 } as const;

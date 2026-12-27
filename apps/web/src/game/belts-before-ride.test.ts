@@ -50,8 +50,8 @@ import { CAPTURE_MODE } from './capture-scene';
 import { farAirEase } from './far-air';
 import { hillColours } from './far-hills';
 import {
+  FILM_PLANTS,
   FILM_SUN_MARK,
-  FILM_TREES,
   filmSunToward,
   GOLDEN_AIR_SHARE,
   GOLDEN_BUSHES,
@@ -64,7 +64,9 @@ import {
   REALISTIC_VEGETATION,
   realisticUrl,
 } from './realistic-assets';
+import type { SceneFrame } from './port';
 import { northRoute } from './route-fixtures-testing';
+import { SCATTER_MAX_ITEMS } from './scatter';
 import { sceneFrame } from './scene';
 import { turnsInAutumnShape } from './scenery-plan';
 import { atStartLine } from './simulation';
@@ -75,6 +77,7 @@ import {
   drawnWorldOf,
   groundBlobsOf,
   FilmSun,
+  furnitureCountsOf,
   GROWN_HOST_MATERIALS,
   HorizonRing,
   loadRealisticWorld,
@@ -83,6 +86,7 @@ import {
   realisticDrawingOfLoadedWorld,
   realisticRidersOfLoadedWorld,
   realisticSilhouetteOf,
+  RealisticVegetationBelt,
   realisticVegetationOfLoadedWorld,
   ScatterBelt,
   sceneryDrawnOf,
@@ -971,7 +975,7 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     expect(await built()).toEqual(ridden);
     asked(CAPTURE_MODE);
     const filmed = await built();
-    expect(filmed.full).toBe(FILM_TREES.near);
+    expect(filmed.full).toBe(FILM_PLANTS);
     // Enough for every tree a shot sees at once, near and far.
     expect(filmed.full).toBeGreaterThanOrEqual(200);
     expect(ridden.full).toBeLessThan(50);
@@ -1134,6 +1138,134 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     expect(moment).toBe(1);
     // Its air is the sky's own colour each way, and no bare hill stands up into that sky.
     expect(last).toEqual({ share: GOLDEN_AIR_SHARE, hills: false });
+  });
+
+  it('draws a tree and a lamp a film frame kept, however far the camera has left them, and no ride’s frame does — #4974', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    vi.spyOn(FilmSun.prototype, 'cast').mockImplementation(() => undefined);
+    const route = northRoute(3_000, () => 10);
+    const start = atStartLine(route);
+    const plain = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+      }),
+    );
+    const { camera } = plain;
+    // In front of the camera, so that a ride's frame too would draw them if they were near enough.
+    const away = {
+      x: camera.x + 200 * camera.headingX,
+      y: camera.eyeRoadY,
+      z: camera.z + 200 * camera.headingZ,
+      rotation: 0,
+    };
+    const tree = { ...away, kind: 'tree-broadleaf' as const, scale: 1, variant: 0 };
+    const lamp = { ...away, kind: 'lamp-post' as const };
+    const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 };
+    const film = { lens, exposure: { first: 0, draws: 1, of: 1 } };
+    /** How many trees and lamps a frame draws of a tree carried `carried` metres, and one lamp. */
+    const drawn = (mode: string, carried: number) => {
+      asked(mode);
+      const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+      view.resize(64, 36);
+      try {
+        const count = (scatter: SceneFrame['scatter'], setOut: SceneFrame['setOut']) => {
+          view.render({
+            ...plain,
+            film: mode === CAPTURE_MODE ? film : undefined,
+            streets: [],
+            scatter,
+            setOut,
+          });
+          return [sceneryDrawnOf(view), furnitureCountsOf(view)['lamp-post']] as const;
+        };
+        const [none] = count([], []);
+        const [trees, lamps] = count([{ ...tree, carried }], [lamp]);
+        return { trees: trees - none, lamps };
+      } finally {
+        view.destroy();
+      }
+    };
+    expect(drawn('production', 300)).toEqual({ trees: 1, lamps: 0 });
+    expect(drawn('production', 100)).toEqual({ trees: 0, lamps: 0 });
+    expect(drawn(CAPTURE_MODE, 100)).toEqual({ trees: 1, lamps: 1 });
+  });
+
+  it('draws and shades every plant of a film frame, and of the same frame on a ride no more than its rung allows — #4974', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    vi.spyOn(FilmSun.prototype, 'cast').mockImplementation(() => undefined);
+    const cast = vi.spyOn(RealisticVegetationBelt.prototype, 'castShade');
+    const route = northRoute(3_000, () => 10);
+    const start = atStartLine(route);
+    const plain = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+      }),
+    );
+    const { camera } = plain;
+    /** All of them where a ride's camera sees them too, so that nothing but the budget tells them apart. */
+    const ahead = (kind: 'tree-broadleaf' | 'tree-conifer' | 'shrub' | 'post', count: number) =>
+      Array.from({ length: count }, (_, at) => {
+        const [along, across] = [40 + 0.25 * at, (at % 9) - 4];
+        return {
+          kind,
+          x: camera.x + along * camera.headingX + across * camera.headingZ,
+          y: camera.eyeRoadY,
+          z: camera.z + along * camera.headingZ - across * camera.headingX,
+          rotation: 0,
+          scale: 1,
+          variant: 0,
+        };
+      });
+    // Of two kinds, or a ride's trees would stop at one kind's meshes and not at the budget.
+    const trees = [...ahead('tree-broadleaf', 190), ...ahead('tree-conifer', 190)];
+    const plants = [...trees, ...ahead('shrub', 240)];
+    // Last in the list, as the generated scenery is after the planting.
+    const scatter = [...plants, ...ahead('post', 5)];
+    const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 };
+    const film = { lens, exposure: { first: 0, draws: 1, of: 1 } };
+    const drawn = (mode: string) => {
+      asked(mode);
+      const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+      view.resize(64, 36);
+      cast.mockClear();
+      try {
+        const count = (given: SceneFrame['scatter']) => {
+          view.render({
+            ...plain,
+            film: mode === CAPTURE_MODE ? film : undefined,
+            streets: [],
+            scatter: given,
+          });
+          return sceneryDrawnOf(view);
+        };
+        // The window of shade is gathered on a view's first frame.
+        const items = count(scatter);
+        const shaded = cast.mock.lastCall?.[2].count;
+        return { items, shaded, road: count([]) };
+      } finally {
+        view.destroy();
+      }
+    };
+    const budget = top.scatterItems + top.structureItems;
+    expect(plants.length).toBeGreaterThan(2 * budget);
+    expect(plants.length).toBeLessThan(FILM_PLANTS);
+    const { road, ...filmed } = drawn(CAPTURE_MODE);
+    // The road's own marker posts, drawn after everything else that is counted.
+    expect(road).toBeGreaterThan(0);
+    expect(filmed).toEqual({ items: scatter.length + road, shaded: plants.length });
+    expect(drawn('production')).toEqual({ items: budget, shaded: SCATTER_MAX_ITEMS, road });
   });
 
   it('lights a film frame by the golden sky, with sharper textures, and none of the ride’s soft shade under the real one', async () => {
