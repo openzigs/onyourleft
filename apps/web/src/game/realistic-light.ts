@@ -721,22 +721,31 @@ export function drawnHorizonColour(band: LinearColour, backgroundIntensity: numb
 
 /**
  * Where in the picture the sky's sun is: the brightest texel of its upper
- * hemisphere, as a horizontal texture coordinate in [0, 1).
+ * hemisphere, as a horizontal texture coordinate in [0, 1) and an elevation in
+ * radians.
  */
-export function skySunU(sky: SkyPixels, step = 2): number {
+export function skySun(
+  sky: SkyPixels,
+  step = 2,
+): { readonly u: number; readonly elevation: number } {
   let brightest = -Infinity;
-  let found = 0;
+  let found = { column: 0, row: 0 };
   for (let row = 0; row < sky.height / 2; row += step) {
     for (let column = 0; column < sky.width; column += step) {
       const at = (row * sky.width + column) * 4;
       const value = luminance(sky.channel(at), sky.channel(at + 1), sky.channel(at + 2));
       if (value > brightest) {
         brightest = value;
-        found = column;
+        found = { column, row };
       }
     }
   }
-  return (found + 0.5) / sky.width;
+  return { u: (found.column + 0.5) / sky.width, elevation: elevationOf(found.row, sky.height) };
+}
+
+/** Where in the picture the sky's sun is, round it alone. @see skySun */
+export function skySunU(sky: SkyPixels, step = 2): number {
+  return skySun(sky, step).u;
 }
 
 /**
@@ -814,6 +823,10 @@ export const PHOTOGRAPHIC_ROAD_GRAIN = ROAD_SURFACE_GRAIN;
  * 16 `vec3` uniforms, 192 bytes, rather than a texture. Read on 2026-09-27
  * off the committed file, bin by bin: luminance 0.46 to 1.82 against a mean of
  * 0.97, blue over red 0.98 on the sun's side against 1.05 opposite it.
+ *
+ * ⚠️ **That is the photograph, which the weathers are still graded from.** A
+ * clear day's sky is made clear all the way round before it is read (#4976,
+ * `clear-sky.ts`), and its table runs from 1.33 to 1.56 against a mean of 1.42.
  */
 export const HORIZON_AZIMUTH_BINS = 16;
 
@@ -916,7 +929,9 @@ export function tableColourAt(
  * of its columns, @see REALISTIC_SKYLINE_DEGREES) a bin carries trees, and the
  * darkest bins, 0.46 against a mean of 0.97, are exactly those. Half keeps the
  * sun's side warmer and brighter than the far side, as the band says, without
- * painting a treeline into the air. 0 is the realistic fog before #622.
+ * painting a treeline into the air. 0 is the realistic fog before #622. Since
+ * #4976 a clear day's own bins are within a sixth of each other, so there it
+ * changes little; under a weather it is as it was.
  */
 export const REALISTIC_FOG_DIRECTION_SHARE = 0.5;
 

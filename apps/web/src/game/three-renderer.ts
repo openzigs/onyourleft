@@ -337,6 +337,7 @@ import {
   WINDOW_SILL_METRES,
 } from './facade';
 import { settlingBasisWorker } from './basis-worker';
+import { clearSkyOf } from './clear-sky';
 import { FRONT_PORCH } from './porch';
 import { BASE_UV_FROM, withHouseFooting } from './house-footing';
 import {
@@ -9524,7 +9525,14 @@ export interface RealisticShape {
 
 /** The sky: the HDR itself, and what was read off it. @see realistic-light.ts */
 export interface RealisticSky {
+  /** A clear day's sky as it is drawn, clear all the way round. @see clearSkyOf */
   readonly texture: DataTexture;
+  /**
+   * The photograph's own texels, in the texture's own format, from the top row
+   * down to the horizon, under which the two are the same — #4976. Every
+   * weather is graded from it. @see regradedSky
+   */
+  readonly photograph: ArrayLike<number>;
   /** The cosine-weighted mean radiance of its upper hemisphere. */
   readonly upward: number;
   /** Where its sun is in the picture, as a horizontal texture coordinate. */
@@ -10788,6 +10796,11 @@ async function loadEveryRealisticFile(
     // it: every band below, the environment a view prefilters from it and each
     // weather graded from it are the cut sky's.
     cutSkylineOf(skyTexture);
+    // #4976: and then a clear day's made clear all the way round. The weathers
+    // keep the photograph's own clouds.
+    const photograph = photographedSkyOf(skyTexture);
+    const clearing = clearSkySteps(skyTexture, photograph);
+    while (clearing.next().done !== true) await rested();
     const pixels = skyPixelsOf(skyTexture);
     const directions = skyHorizonTable(
       pixels,
@@ -10796,6 +10809,7 @@ async function loadEveryRealisticFile(
     );
     const skyRead = {
       texture: skyTexture,
+      photograph,
       upward: upwardRadiance(pixels),
       sunU: skySunU(pixels),
       // #475. @see WaterBelt.update
@@ -11369,6 +11383,59 @@ function cutSkylineOf(texture: DataTexture): void {
   });
 }
 
+/** The texels of a loaded sky above its horizon, kept before {@link clearSkySteps} paints over them. */
+function photographedSkyOf(texture: DataTexture): ArrayLike<number> {
+  const { width, height, data } = texture.image as unknown as {
+    width: number;
+    height: number;
+    data: Uint16Array | Float32Array;
+  };
+  return data.slice(0, width * 4 * Math.floor(height / 2));
+}
+
+/** How many rows of the sky are cleared between two places the load may be put down. */
+const CLEAR_SKY_ROWS = 16;
+
+/**
+ * Paints a loaded sky clear all the way round, in place — #4976, `clear-sky.ts`
+ * §`clearSkyOf` — from `photograph`, its own texels as they were. As
+ * {@link cutSkylineOf}, once a load and before the sky is first drawn; but it
+ * is a million texels and not a few thousand, so it is done
+ * {@link CLEAR_SKY_ROWS} rows at a time.
+ */
+function* clearSkySteps(
+  texture: DataTexture,
+  photograph: ArrayLike<number>,
+): Generator<undefined, void> {
+  const { width, height, data } = texture.image as unknown as {
+    width: number;
+    height: number;
+    data: { [index: number]: number };
+  };
+  const half = texture.type === HalfFloatType;
+  const texel = skyPixelsOf(texture).channel;
+  const clear = clearSkyOf({
+    width,
+    height,
+    channel: (index) => {
+      const value = photograph[index];
+      if (value === undefined) return texel(index);
+      return half ? DataUtils.fromHalfFloat(value) : value;
+    },
+  });
+  yield undefined;
+  for (let row = 0; row < Math.floor(height / 2); row += 1) {
+    for (let column = 0; column < width; column += 1) {
+      const at = (row * width + column) * 4;
+      for (let channel = at; channel < at + 3; channel += 1) {
+        const value = clear.channel(channel);
+        data[channel] = half ? DataUtils.toHalfFloat(value) : value;
+      }
+    }
+    if (row % CLEAR_SKY_ROWS === CLEAR_SKY_ROWS - 1) yield undefined;
+  }
+}
+
 /**
  * The loaded world's sky, as a view draws it and grades it, or `undefined`
  * when no world is loaded.
@@ -11396,7 +11463,9 @@ function weatherKey(weather: DeliveryWeatherFrame): string {
  * `sky` with every texel of its photograph put through `texel`, which is told
  * how high it is and how far round from the picture's sun, in radians: a
  * texture of its own, and every band the view reads off a sky read again off
- * it. Its `upward` is the photograph's.
+ * it. ⚠️ The photograph's texels, clouds and all, and not the clear sky's that
+ * are drawn on a clear day (#4976). Its `upward` is the photograph's, which is
+ * the clear sky's too.
  */
 function regradedSky(
   sky: RealisticSky,
@@ -11408,7 +11477,7 @@ function regradedSky(
   const half = source.type === HalfFloatType;
   const graded = half ? new Uint16Array(data.length) : new Float32Array(data.length);
   const read = (index: number): number => {
-    const value = data[index] ?? 0;
+    const value = sky.photograph[index] ?? data[index] ?? 0;
     return half ? DataUtils.fromHalfFloat(value) : value;
   };
   for (let row = 0; row < height; row += 1) {
@@ -11440,6 +11509,7 @@ function regradedSky(
   const directions = skyHorizonTable(pixels, REALISTIC_HORIZON_BAND[0], REALISTIC_HORIZON_BAND[1]);
   return {
     texture,
+    photograph: sky.photograph,
     upward: sky.upward,
     sunU: sky.sunU,
     zenith: skyBandRadiance(pixels, WATER_ZENITH_BAND[0], WATER_ZENITH_BAND[1]),
