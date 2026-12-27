@@ -89,6 +89,21 @@ describe('loadBuiltInPresets — #4335', () => {
     expect(cards[0]?.segmentOf).toBeUndefined();
   });
 
+  it('marks the shipped Central Park loop, and no other route, as one drawn at a steady 30 — #5006', async () => {
+    const cards = await loadBuiltInPresets();
+    expect(cards.length).toBeGreaterThan(9);
+    expect(cards.filter((card) => card.steady).map((card) => card.route.id)).toStrictEqual([
+      'preset:central-park',
+    ]);
+  });
+
+  it('marks a steady route’s trainer segments with it: the same road — #5006', () => {
+    const steady = presetCards(parsePresetFile(fixtureClimbFile('central-park', 'A Climb')));
+    expect(steady.map((card) => card.steady)).toStrictEqual([true, true]);
+    const other = presetCards(parsePresetFile(fixtureClimbFile()));
+    expect(other.map((card) => card.steady)).toStrictEqual([false, false]);
+  });
+
   it('keys every card in the preset namespace, with no attempts: never one of the rider’s routes', async () => {
     const cards = await loadBuiltInPresets(loaders({ 'fixture-climb': fixtureClimbFile() }));
     for (const card of cards) {

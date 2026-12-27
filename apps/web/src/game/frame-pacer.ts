@@ -60,9 +60,24 @@
  * that frame kept the next animation frame from arriving, which is the same
  * quantity the ladder was always fed on an uncapped rung, and the same
  * quantity whatever the cap. A frame after a skipped one reports nothing.
+ *
+ * ## A ride held below its rung — #5006
+ *
+ * A built-in route may be drawn at a steady 30 on a rung that asks for more
+ * (`presets/presets.ts` §`STEADY_PRESETS`): `heldTo`, and the lower of the two
+ * is the cap. That ride is still on a rung the ladder may take up or down, and
+ * the gap after a drawn frame alone would mislead it. Where the GPU is what is
+ * behind, the animation frame after a drawn one can come on time and the NEXT
+ * one late: every picture stands for 50 ms, every sample reads 16.7, and a
+ * ride that stutters is given a rung back. So a held ride's sample is taken
+ * when the next picture is drawn, once for each: how long the picture stood
+ * where that is late by the ladder's own word (`FRAME_MS_REDUCE_ABOVE`, which
+ * is over the 33 ms of a picture on time), and the gap after it where it is
+ * not. {@link PacedFrame.stoodMs} is the first of those whichever it was, for
+ * a wait that counts time ridden.
  */
 
-import { DISPLAY_RATE, QUALITY_LADDER } from './quality';
+import { DISPLAY_RATE, FRAME_MS_REDUCE_ABOVE, QUALITY_LADDER } from './quality';
 
 /**
  * How much of a refresh before it is due a frame is drawn: three eighths.
@@ -174,8 +189,11 @@ export interface PacedFrame {
   /**
    * The sample for the quality ladder, if this animation frame produced one:
    * the gap since the previous animation frame, only when that one was drawn.
+   * Where the ride is held below its rung, "A ride held below its rung" above.
    */
   readonly frameMs: number | undefined;
+  /** How long the picture {@link frameMs} is about was shown, on a held ride alone — #5006. */
+  readonly stoodMs?: number | undefined;
 }
 
 export class FramePacer {
@@ -184,6 +202,8 @@ export class FramePacer {
   #drawnAt = 0;
   #previousAt: number | undefined;
   #previousDrawn = false;
+  /** The gap that followed the last drawn frame, once there has been one. */
+  #afterDrawn: number | undefined;
   #cap: number | undefined;
   readonly #gaps: number[] = [];
 
@@ -193,10 +213,13 @@ export class FramePacer {
    *
    * ⚠️ `at` is the timestamp the animation frame's callback was HANDED, not a
    * clock read inside it — #4955.
+   *
+   * `heldTo` is the rate this ride is held to, {@link DISPLAY_RATE} for none:
+   * the lower of the two caps is drawn at — #5006.
    */
-  frame(at: number, rungCap: number): PacedFrame {
+  frame(at: number, rungCap: number, heldTo: number = DISPLAY_RATE): PacedFrame {
     const gap = this.#previousAt === undefined ? undefined : Math.max(0, at - this.#previousAt);
-    const frameMs = this.#previousDrawn ? gap : undefined;
+    if (this.#previousDrawn) this.#afterDrawn = gap;
     if (gap !== undefined) {
       this.#gaps.push(gap);
       if (this.#gaps.length > GAPS_KEPT) this.#gaps.shift();
@@ -204,13 +227,21 @@ export class FramePacer {
     // ⚠️ Normalised BEFORE it is compared with the last one: `NaN !== NaN`, so
     // a NaN cap compared raw would read as a new cap on every frame, restart
     // the schedule every frame and draw every frame — failing open again.
-    const cap = honouredCap(rungCap);
+    const rung = honouredCap(rungCap);
+    const held = heldTo < rung;
+    const cap = held ? heldTo : rung;
     const draw = this.#draws(at, cap);
+    const stoodMs = held && draw && this.#afterDrawn !== undefined ? at - this.#drawnAt : undefined;
+    let frameMs: number | undefined;
+    if (!held) frameMs = this.#previousDrawn ? gap : undefined;
+    else if (stoodMs !== undefined) {
+      frameMs = stoodMs > FRAME_MS_REDUCE_ABOVE ? stoodMs : this.#afterDrawn;
+    }
     this.#cap = cap;
     this.#previousAt = at;
     this.#previousDrawn = draw;
     if (draw) this.#drawnAt = at;
-    return { draw, frameMs };
+    return { draw, frameMs, stoodMs };
   }
 
   /** Whether the frame at `at` is drawn, and when the next one is due. */

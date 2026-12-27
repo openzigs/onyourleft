@@ -58,6 +58,20 @@ const SHIPPED: PresetLoaders = import.meta.glob('./data/*.json', { import: 'defa
  */
 export const SUGGESTED_FIRST_PRESET = 'central-park';
 
+/**
+ * The presets the realistic world is drawn at a steady 30 frames a second on,
+ * by file id: a route is one entry here — #5006. Its trainer segments with it,
+ * which are the same road and the same scenery.
+ *
+ * The Central Park loop by the maintainer's decision of 2026-12-27, after
+ * riding one stretch of it on a tablet both ways: in leaf, at full speed, it
+ * drew about 52 a second with 192 gaps over 67 ms and the spacing between
+ * frames changing 26 % of the time; at a steady 30, 10 gaps and 1.1 % (#4933).
+ *
+ * `GameView.tsx` §`heldRate` says which rides of one are held.
+ */
+const STEADY_PRESETS: ReadonlySet<string> = new Set(['central-park']);
+
 function routePoint(point: PresetPoint): RoutePoint {
   return {
     position: { latitude: point[0], longitude: point[1] } as GeographicPosition,
@@ -112,6 +126,7 @@ export function segmentPoints(file: PresetFile, segment: PresetSegment): readonl
  */
 export function presetCards(file: PresetFile): readonly PresetCard[] {
   const whole = presetRouteId(file.id);
+  const steady = STEADY_PRESETS.has(file.id);
   return [
     {
       route: {
@@ -122,6 +137,7 @@ export function presetCards(file: PresetFile): readonly PresetCard[] {
       },
       group: file.group,
       suggested: file.id === SUGGESTED_FIRST_PRESET,
+      steady,
     },
     ...file.segments.map((segment): PresetCard => ({
       route: {
@@ -133,6 +149,7 @@ export function presetCards(file: PresetFile): readonly PresetCard[] {
       group: file.group,
       segmentOf: whole,
       suggested: false,
+      steady,
     })),
   ];
 }

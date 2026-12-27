@@ -322,3 +322,65 @@ describe('how long the ladder takes to react, rung by rung — #482', () => {
     });
   });
 });
+
+describe('a ride held below its rung — #5006', () => {
+  /** What each refresh of a held 60 Hz ride is told, over the gaps between its animation frames. */
+  const told = (gaps: readonly number[], cap = DISPLAY_RATE, heldTo = 30): PacedFrame[] => {
+    const pacer = new FramePacer();
+    let at = 1_000;
+    // Its first second, all on time, so the refresh is known.
+    for (let index = 0; index < 60; index += 1) pacer.frame((at += VSYNC_MS), cap, heldTo);
+    return gaps.map((refreshes) => pacer.frame((at += refreshes * VSYNC_MS), cap, heldTo));
+  };
+  const samples = (frames: readonly PacedFrame[]): (number | undefined)[] =>
+    frames.map(({ frameMs }) =>
+      frameMs === undefined ? undefined : Math.round(frameMs / VSYNC_MS),
+    );
+
+  it('is drawn at the lower of the two rates: 30 on a rung that asks for more, and the rung’s own 24 or 20', () => {
+    const drawnAt = (cap: number, heldTo?: number): number => {
+      const pacer = new FramePacer();
+      let count = 0;
+      for (let refresh = 0; refresh < 600; refresh += 1) {
+        if (pacer.frame(1_000 + refresh * VSYNC_MS, cap, heldTo).draw) count += 1;
+      }
+      return count;
+    };
+    expect(drawnAt(DISPLAY_RATE, 30)).toBe(300);
+    expect(drawnAt(60, 30)).toBe(300);
+    for (const cap of [30, 24, 20]) expect(drawnAt(cap, 30), String(cap)).toBe(drawnAt(cap));
+    expect(drawnAt(DISPLAY_RATE, DISPLAY_RATE)).toBe(600);
+    // A cap that is not a frame rate is still the floor's, held or not.
+    expect(drawnAt(Number.NaN, 30)).toBe(drawnAt(INVALID_CAP_READ_AS));
+  });
+
+  it('is told once a picture, when the next is drawn: how long the frame took, never the 33 ms it was held for', () => {
+    const frames = told([1, 1, 1, 1]);
+    expect(frames.map((each) => each.draw)).toEqual([true, false, true, false]);
+    expect(samples(frames)).toEqual([1, undefined, 1, undefined]);
+    // A frame that took both refreshes leaves none to skip, and says two.
+    expect(samples(told([1, 2, 2]))).toEqual([1, 2, 2]);
+    expect(frames[0]?.stoodMs).toBeCloseTo(2 * VSYNC_MS, 6);
+  });
+
+  it('is told a picture stood too long where the skipped refresh after it is the one that came late', () => {
+    // Drawn, skipped on time, and the next picture a refresh late: three for the picture.
+    const frames = told([1, 1, 2, 1, 1]);
+    expect(frames.map((each) => each.draw)).toEqual([true, false, true, false, true]);
+    expect(samples(frames)).toEqual([1, undefined, 3, undefined, 1]);
+    expect(frames[2]?.frameMs).toBeGreaterThan(FRAME_MS_REDUCE_ABOVE);
+  });
+
+  it('is told what it always was on a rung that is already as slow, and after a hold that has ended', () => {
+    const gaps = [1, 1, 2, 1, 1, 3, 1];
+    expect(told(gaps, 24, 30)).toEqual(told(gaps, 24, DISPLAY_RATE));
+    expect(told(gaps, 30, 30)).toEqual(told(gaps, 30, DISPLAY_RATE));
+    const pacer = new FramePacer();
+    for (let index = 0; index < 60; index += 1) pacer.frame(index * VSYNC_MS, DISPLAY_RATE, 30);
+    expect(pacer.frame(60 * VSYNC_MS, DISPLAY_RATE).draw).toBe(true);
+    const next = pacer.frame(61 * VSYNC_MS, DISPLAY_RATE);
+    expect(next.draw).toBe(true);
+    expect(next.frameMs).toBeCloseTo(VSYNC_MS, 6);
+    expect(next.stoodMs).toBeUndefined();
+  });
+});

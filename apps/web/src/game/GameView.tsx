@@ -86,6 +86,7 @@ import { DEFAULT_WIND_FROM_BEARING, windChoice } from './wind-choice';
 import {
   ARRIVING_REALISTIC_QUALITY,
   deviceRung,
+  DISPLAY_RATE,
   INITIAL_QUALITY,
   keepsShadowMap,
   nextWorldQuality,
@@ -95,6 +96,7 @@ import {
   rungFor,
   startingEdgeSmoothing,
   startingRenderScaleCap,
+  TARGET_FRAMES_PER_SECOND,
   worldRung,
   type EdgeSmoothing,
   type QualityLevel,
@@ -3170,6 +3172,12 @@ function GameScreen({
    */
   const frameCapRef = useRef<number>(qualitySettings(INITIAL_QUALITY.level).frameCap);
   /**
+   * #5006: whether this ride's road is a built-in route the realistic world is
+   * drawn at a steady 30 on (`presets/presets.ts` §`STEADY_PRESETS`), a room's
+   * course included. Settled as the ride begins. @see heldRate
+   */
+  const steadyRouteRef = useRef(false);
+  /**
    * How the race against the ghost ended, once it has — #259.
    *
    * ⚠️ **A ref rather than state, and one frame of memory rather than none.**
@@ -4375,6 +4383,8 @@ function GameScreen({
         : roomId === undefined
           ? undefined
           : entered?.builtInCourse;
+      steadyRouteRef.current =
+        presetsListed.find((card) => card.route.id === builtIn)?.steady === true;
       let composition: Composition | undefined;
       const composed = Promise.resolve(
         realisticAsked && builtIn !== undefined ? port?.composition?.(builtIn) : undefined,
@@ -5369,6 +5379,7 @@ function GameScreen({
       level,
       levelWeather,
       preview,
+      presetsListed,
       rideSky,
     ],
   );
@@ -5768,6 +5779,29 @@ function GameScreen({
       observer?.observe(canvas);
     }
 
+    /** Whether the room this ride is in is a lap race, as its last frame read it — #5006. */
+    let roomIsLapRace = false;
+    /**
+     * The rate this frame's ride is held to, whatever its rung asks for —
+     * #5006: 30 on a built-in route that is steady, while the realistic world
+     * is the one drawn; and none on a ride that is STEERED — a lap race, alone
+     * or in a room, or a Delivery round — which nobody has tried at 30 (#4670),
+     * nor on a capture, which draws every frame of its stepped clock. No
+     * built-in route offers a round today (#4335): the day one does, it is here.
+     *
+     * Read on every frame and from the refs, so a ride that falls back to the
+     * stylised world, or whose race ends on a fault, is on its new rate at once.
+     */
+    const heldRate = (): number =>
+      steadyRouteRef.current &&
+      qualityRef.current.realistic &&
+      lapRaceRef.current === undefined &&
+      !roomIsLapRace &&
+      deliveryRef.current === undefined &&
+      captureRecordingRef.current === undefined
+        ? TARGET_FRAMES_PER_SECOND
+        : DISPLAY_RATE;
+
     /**
      * One animation frame of the ride, at the timestamp its callback was
      * handed. Returns whether the loop goes on: it stops when the ride has
@@ -5787,7 +5821,8 @@ function GameScreen({
       // settled, the announcer listens and the gradient is sampled — so what is
       // written to a trainer, and when, does not depend on the rung. What a cap
       // skips is the picture: the HUD's re-render and the world's draw.
-      const paced = pacer.frame(frameTime(frameAt), frameCapRef.current);
+      // #5006: which on a route held at a steady 30 may be lower than the rung's.
+      const paced = pacer.frame(frameTime(frameAt), frameCapRef.current, heldRate());
       // ⚠️ **Read once**, and both halves used: the rider's power drives the
       // simulation and the cadence drives the cranks. Two calls would be two
       // samples of a live sensor on one frame, which is a HUD and a pair of
@@ -5952,6 +5987,7 @@ function GameScreen({
       // #1911: a room that is a lap race, from its first frame — the rider
       // was held on the line until then, so where they stand is the line.
       const roomLap = room?.lapRace();
+      roomIsLapRace = roomLap !== undefined;
       if (
         roomLap !== undefined &&
         roomLapRaceRef.current === undefined &&
@@ -7509,7 +7545,8 @@ function GameScreen({
         const previous = qualityRef.current;
         // #2289: frame time alone. The thermal forecast is not read — the
         // owner's ruling; Android throttles a hot device itself.
-        const sample = { frameMs };
+        // #5006: with how long its picture stood, where the ride is held at 30.
+        const sample = { frameMs, stoodMs: paced.stoodMs };
         // #2513: a Delivery round's houses are mapped buildings, which only the
         // realistic world draws, so while one runs the ladder holds realism's
         // floor rather than leaving it (`quality.ts` §`nextWorldQuality`).

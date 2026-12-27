@@ -664,6 +664,8 @@ export interface PresetCard {
   readonly segmentOf?: string | undefined;
   /** The suggested first ride, offered first to a rider with no route of their own (D-10.3). */
   readonly suggested: boolean;
+  /** Whether the realistic world is drawn at a steady 30 on it — #5006, `presets/presets.ts` §`STEADY_PRESETS`. */
+  readonly steady: boolean;
 }
 
 /**
