@@ -3148,8 +3148,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the eye in depth as the path's `polygonOffset` pulls
                         the path (`coverPull`): without it the path was drawn
                         over the tuft's foot and the tuft stood on it. The
-                        season picks the tiles (`coverShown`: flowers until
-                        autumn, leaves in it; on snow only what stands
+                        season picks the tiles (`coverShown`: flowers from
+                        spring until autumn, by the calendar (`season.ts`
+                        §`Nature.flowersOver`, #4965), leaves in it; on snow only what stands
                         through it, narrow bent stalks for 15 % of the grass,
                         white at their foot in the atlas: `snowBuried`) and grass takes the ground's own
                         colour, turning to straw as the season dries it

@@ -25129,6 +25129,7 @@ export class GroundCoverBelt {
   #list: CoverList | undefined;
   #autumn = Number.NaN;
   #winter = Number.NaN;
+  #flowersOver = Number.NaN;
   #snow = Number.NaN;
   #patchy = false;
   #ground = Number.NaN;
@@ -25210,11 +25211,12 @@ export class GroundCoverBelt {
       this.#stats = NO_GROUND_COVER;
       return;
     }
-    const { autumn, winter } = season.nature;
+    const { autumn, winter, flowersOver = 0 } = season.nature;
     if (
       view.list !== this.#list ||
       autumn !== this.#autumn ||
       winter !== this.#winter ||
+      flowersOver !== this.#flowersOver ||
       snow !== this.#snow ||
       patchy !== this.#patchy ||
       colour !== this.#ground
@@ -25222,6 +25224,7 @@ export class GroundCoverBelt {
       this.#list = view.list;
       this.#autumn = autumn;
       this.#winter = winter;
+      this.#flowersOver = flowersOver;
       this.#snow = snow;
       this.#patchy = patchy;
       this.#ground = colour;
