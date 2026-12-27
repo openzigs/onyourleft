@@ -120,6 +120,24 @@ describe('the two legs of a sharp corner on a climb are drawn level — #4986', 
     expect(Math.max(...steps)).toBeGreaterThan(0.15);
   });
 
+  // The sharpest whose legs are drawn level all the way until they are clear.
+  it.each([157, 164])('and all the way until they are clear, on a turn of %i°', (degrees) => {
+    const profile = plannerCornerRoute(degrees, 'left', 0.1);
+    const clear = LEGS_CLEAR_METRES / 2 / Math.sin(((180 - degrees) * Math.PI) / 360);
+    expect(clear).toBeGreaterThan(20);
+    let steepest = 0;
+    for (let past = 0.5; past <= 80; past += 0.5) {
+      const [before, after] = [CORNER - past, CORNER + past].map((at) =>
+        drawnElevationAt(profile, at),
+      ) as [number, number];
+      if (past < clear) expect(after - before, `${String(past)} m`).toBeCloseTo(0, 1);
+      steepest = Math.max(steepest, (after - drawnElevationAt(profile, CORNER + past - 0.5)) / 0.5);
+    }
+    expect(steepest).toBeLessThan(0.27);
+    // Back at the route's own before a junction's choice is made, 100 m out.
+    expect(drawnElevationAt(profile, CORNER + 75)).toBe(elevationAt(profile, CORNER + 75));
+  });
+
   it('and every frame draws a place at one height, wherever the rider is', () => {
     const profile = plannerCornerRoute(147, 'left', 0.1);
     const origin = corridorOrigin(profile);
@@ -132,6 +150,21 @@ describe('the two legs of a sharp corner on a climb are drawn level — #4986', 
       }
     }
     expect(read).toBeGreaterThan(1_000);
+  });
+
+  it('and the later leg a hair under the other where they cross, with no step at the tip', () => {
+    for (const grade of [0, 0.1]) {
+      const profile = plannerCornerRoute(157, 'left', grade);
+      for (let past = 2; past <= 19; past += 1) {
+        const [before, after] = [CORNER - past, CORNER + past].map((at) =>
+          drawnElevationAt(profile, at),
+        ) as [number, number];
+        expect(before - after, `${String(past)} m`).toBeGreaterThan(0.003);
+        expect(before - after, `${String(past)} m`).toBeLessThan(0.007);
+      }
+      const [up, down] = [CORNER - 0.01, CORNER + 0.01].map((at) => drawnElevationAt(profile, at));
+      expect(Math.abs((up as number) - (down as number))).toBeLessThan(0.002);
+    }
   });
 
   it('and round the start of a lap', () => {
@@ -164,7 +197,8 @@ describe('the two legs of a sharp corner on a climb are drawn level — #4986', 
 
 describe('and every other road is drawn at the route’s own height — #4986', () => {
   it.each([
-    ['a sharp corner on the level', () => plannerCornerRoute(147), 0],
+    // Its later leg a hair under the other, so that neither flickers through.
+    ['a sharp corner on the level', () => plannerCornerRoute(147), 0.005],
     ['a sharp corner on a crest', () => plannerCornerRoute(147, 'left', 0.06, -0.06), 0.03],
     ['a right angle', () => plannerCornerRoute(90, 'left', 0.1), 0],
     ['a climbing hairpin of 10 m', () => hairpinRoute(10), 0],

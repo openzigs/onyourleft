@@ -699,7 +699,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         of a corner of 115° or more are drawn level with each
                         other until they are clear, then go back to the route's
                         heights over 40 m, because the later one lay over the
-                        road being ridden. It is a function of the route, never
+                        road being ridden. Where they are clear within 30 m
+                        (up to about 164°) both legs are drawn whole from 150 m
+                        before the turn, so the road is always under the rider,
+                        the later one 5 mm lower so that the two do not flicker.
+                        The height is a function of the route, never
                         of the rider. The grade, the trainer and the figures
                         read `elevationAt`. A turnaround's hidden leg stays
                         hidden until its verge is clear of the other's road.

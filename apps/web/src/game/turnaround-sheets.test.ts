@@ -71,7 +71,12 @@ import {
 } from './ground-blob';
 import { landClassMask, type LandClassMask } from './land-class';
 import { ROAD_CLEARANCE_METRES, groundHeightsUnder, type TerrainMesh } from './landform';
-import { FIXTURE_LATITUDE, outAndBackRoute, reversalRoute } from './route-fixtures-testing';
+import {
+  FIXTURE_LATITUDE,
+  outAndBackRoute,
+  reversalRoute,
+  turnThenCornerRoute,
+} from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
@@ -88,6 +93,12 @@ type Frame = ReturnType<typeof sceneFrame>;
 interface Fixture {
   readonly profile: RouteProfile;
   readonly land?: LandClassMask;
+  /** Where its turn is, metres along it, where that is not half way. */
+  readonly turn?: number;
+}
+
+function turnOf({ profile, turn }: Fixture): number {
+  return turn ?? profile.totalDistance / 2;
 }
 
 function frameAt(fixture: Fixture, odometer: number): Frame {
@@ -772,12 +783,17 @@ function throughTheGround(frame: Frame): { readonly met: number; readonly throug
 /**
  * Turns back at one point. At 172° the turned rows end against a drawn row
  * of the way back that is not their anchor; at 160°, coming up to the turn,
- * they start against a drawn row of the way out that is not.
+ * they start against a drawn row of the way out that is not. ⚠️ Since #4986 a
+ * turn of 160° alone has no turned rows, both its legs being drawn: one with a
+ * second corner 50 m past it has them still.
  */
 const REVERSALS: readonly (readonly [string, Fixture])[] = [
   ['a 172° turn to the right at one point', { profile: reversalRoute(172, 'right') }],
   ['a 172° turn to the left at one point', { profile: reversalRoute(172, 'left') }],
-  ['a 160° turn to the right at one point', { profile: reversalRoute(160, 'right') }],
+  [
+    'a 160° turn to the right with a corner past it',
+    { profile: turnThenCornerRoute(160, 130, 50), turn: 1_000 },
+  ],
 ];
 
 /**
@@ -800,7 +816,7 @@ describe('no quad is drawn between two sheets of the ground — #4599', () => {
   ])(
     'draws no triangle on a sunk row, and none between two rows that are not one sheet: %s',
     (_name, fixture) => {
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       let apart = 0;
       let joining = 0;
       for (const from of RIDER) {
@@ -837,7 +853,7 @@ describe('the ground coming up to a turnaround, from the chase camera — #4599'
       // of the corridor, and 45 m ahead with the rider 50 m before the turn
       // — and 3 to the left. On the out-and-backs none was in view, and they
       // are held so that none comes to be.
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       let seen = 0;
       let sunk = 0;
       let worst = Number.NaN;
@@ -858,7 +874,7 @@ describe('the ground coming up to a turnaround, from the chase camera — #4599'
       // Before the fix: 4 points of the view over the 73 frames with the
       // return on the way out, and 5 with it 3 m over, each on a quad of a
       // sunk row.
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       let fights = 0;
       for (const from of RIDER) {
         const frame = frameAt(fixture, turn + from);
@@ -882,7 +898,7 @@ describe('the ground coming up to a turnaround, from the chase camera — #4599'
       // ⚠️ Not every pair: two passes that are each drawn whole still fight
       // along the line between them (73 points to the right and 55 to the
       // left, with the fix), which is this file's header's first exclusion.
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       let joining = 0;
       let turnedFrames = 0;
       for (const from of RIDER) {
@@ -932,7 +948,7 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
       // ⚠️ 200 m before the turn and not 300: from further back the far end
       // of the corridor is in view, 220 m ahead and more, which a sunk row's
       // skirt used to stand beside. #4703's cases below hold those frames.
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       const more: string[] = [];
       for (let from = -200; from <= 100; from += 10) {
         const frame = throughTheGround(frameAt(fixture, turn + from));
@@ -949,8 +965,16 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
 
   // `true` where the cap goes on past where its anchor’s ground stops.
   it.each([
-    ['a 156° turn to the left at one point', { profile: reversalRoute(156, 'left') }, true],
-    ['a 160° turn to the left at one point', { profile: reversalRoute(160, 'left') }, true],
+    [
+      'a 156° turn with a corner the other way past it',
+      { profile: turnThenCornerRoute(156, -130, 50), turn: 1_000 },
+      true,
+    ],
+    [
+      'a 160° turn with a corner the other way past it',
+      { profile: turnThenCornerRoute(160, -130, 50), turn: 1_000 },
+      true,
+    ],
     ['a 172° turn to the right at one point', { profile: reversalRoute(172, 'right') }, false],
     ['an out-and-back, the return 1 m over', { profile: outAndBackRoute({ offset: 1 }) }, false],
   ] as const)(
@@ -959,7 +983,7 @@ describe('the step at each end of the turned ground is filled — #4599', () => 
       // Filled and nothing else, the step was a striped cliff across the
       // fields, up to 38 m tall and 4 % of the view at 156° to the left, where
       // main drew an ordinary hill.
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       let asked = 0;
       let tallest = 0;
       let past = 0;
@@ -1137,7 +1161,7 @@ describe('the ground beside the far pass’s road, from the chase camera — #47
       // the road 5 m from the camera. On `origin/main`, by metres from the
       // turn: 1, 1, 2, 4, 4, 10 and 29 rays at 163° to the right from −58 to
       // −34; 2, 1 and 1 from −40 to −36 to the left; and 1 at −30 at 156°.
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       const through: string[] = [];
       for (let from = -60; from <= -30; from += 2) {
         const frame = throughTheGround(frameAt(fixture, turn + from));
@@ -1173,7 +1197,7 @@ describe('the ground beside the far pass’s road, from the chase camera — #47
       // ⚠️ Every 2 m and not every 10: the edge the far end is laid along
       // moves from one of the rider's rows to the next as the rider comes up,
       // and nothing may come and go with it.
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       let all = 0;
       let most = 0;
       for (let from = -300; from <= -200; from += 2) {
@@ -1277,7 +1301,7 @@ describe('the ground beside the far pass’s road, from the chase camera — #47
     // and the next, a few millimetres from it: 12 and 22 points within
     // depth-fight distance on these two frames. The bound is `origin/main`'s.
     const fixture = { profile: reversalRoute(168, 'right') };
-    const turn = fixture.profile.totalDistance / 2;
+    const turn = turnOf(fixture);
     const [first, second] = [-300, -290].map(
       (from) => depthFights(frameAt(fixture, turn + from), () => true).any,
     ) as [number, number];
@@ -1299,7 +1323,7 @@ describe('the ground where the far pass’s road begins — #4599', () => {
       // far pass's road (`landform.ts` §`clearReach`). With the sheet gone
       // and the clearance as it was, 1 point of the view had nothing under
       // it over these frames at 168°, and 23 and 22 on the 172° turns.
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       let bare = 0;
       const seen: string[] = [];
       let frames = 0;
@@ -1371,7 +1395,7 @@ describe('what stands on the ground stands on ground that is drawn — #4599', (
 
   it('stands scenery on the highest drawn ground, and on none where none is drawn', () => {
     const fixture = { profile: reversalRoute(172, 'right') };
-    const turn = fixture.profile.totalDistance / 2;
+    const turn = turnOf(fixture);
     let asked = 0;
     let bare = 0;
     for (const from of FROM_THE_TURN) {
@@ -1411,7 +1435,7 @@ describe('what stands on the ground stands on ground that is drawn — #4599', (
       // cross-sections: streets, footways, parked cars and buildings there
       // stood on nothing, over ground that was drawn. Every triangle that
       // pair draws face up is asked at its middle.
-      const turn = fixture.profile.totalDistance / 2;
+      const turn = turnOf(fixture);
       let square = 0;
       const unread: string[] = [];
       for (let from = -300; from <= -200; from += 10) {
@@ -1450,7 +1474,7 @@ describe('what stands on the ground stands on ground that is drawn — #4599', (
 
   it('lays a blob shadow on drawn ground, and on none where none is drawn', () => {
     const fixture = { profile: reversalRoute(172, 'right') };
-    const turn = fixture.profile.totalDistance / 2;
+    const turn = turnOf(fixture);
     let bare = 0;
     let risers = 0;
     for (const from of FROM_THE_TURN) {

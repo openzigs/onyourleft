@@ -32,6 +32,7 @@ import {
   hairpinRoute,
   plannerCornerRoute,
   reversalRoute,
+  turnThenCornerRoute,
   windingRoute,
 } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
@@ -172,6 +173,30 @@ function standsOverRoad(
   return most;
 }
 
+/**
+ * Whether the rider `frame` draws is on its drawn road: a triangle of the
+ * road's own surface under their marker. {@link standsOverRoad} asks only about
+ * road that is drawn, so a road that is not has nothing over it.
+ */
+function riderOnRoad({ corridor, markers }: Frame): boolean {
+  const { vertices, indices, centre } = corridor;
+  const { x, z } = markers[0] as Frame['markers'][number];
+  const placed = centre.length * ROAD_COLUMNS;
+  for (let at = 0; at < indices.length; at += 3) {
+    if ((indices[at] as number) >= placed) continue;
+    const corner = (index: number): readonly [number, number] => {
+      const from = (indices[index] as number) * 3;
+      return [(vertices[from] as number) - x, (vertices[from + 2] as number) - z];
+    };
+    const [a, b, c] = [corner(at), corner(at + 1), corner(at + 2)] as const;
+    const sides = [a[0] * b[1] - b[0] * a[1], b[0] * c[1] - c[0] * b[1], c[0] * a[1] - a[0] * c[1]];
+    if (sides.every((side) => side === 0)) continue;
+    // A millimetre off a joint is on it.
+    if (sides.every((side) => side >= -1e-3) || sides.every((side) => side <= 1e-3)) return true;
+  }
+  return false;
+}
+
 /** The road and the ground beside it, as one frame's builder has them, `along` a route. */
 function groundAt(profile: RouteProfile, along: number) {
   const origin = corridorOrigin(profile);
@@ -287,6 +312,20 @@ const LEGS = [
   // On a gentle climb it is the taper towards the ridden road that brought it over.
   ['a turn back at 165° climbing at 3 %', () => climbing(reversalRoute(165), 0.03), 860, 1_005],
   ['a turn back at 160° climbing at 3 %', () => climbing(reversalRoute(160), 0.03), 870, 1_005],
+  // Where it is the leg behind the rider that is hidden until its verge is clear.
+  ['a turn back at 167° falling at 10 %', () => climbing(reversalRoute(167), -0.1), 950, 1_030],
+  // Where the legs part before the camera's look ahead, 25 m, is ridden.
+  ...[155, 156, 157, 158, 159].flatMap((degrees) =>
+    [0.05, 0.1].map(
+      (grade) =>
+        [
+          `a corner of ${String(degrees)}° climbing at ${String(grade * 100)} %`,
+          () => plannerCornerRoute(degrees, 'left', grade),
+          1_382,
+          1_505,
+        ] as const,
+    ),
+  ),
 ] as const satisfies readonly (readonly [string, () => RouteProfile, number, number])[];
 
 describe('no later leg of the road stands over the ridden one — #4986', () => {
@@ -304,6 +343,44 @@ describe('no later leg of the road stands over the ridden one — #4986', () => 
     expect(most.road).toBeLessThan(0.01);
     // Non-vacuity: the two legs do meet in what is read.
     expect(most.road).toBeGreaterThan(-1);
+  });
+
+  // The camera looks past the turn 25 m before the rider is at it, and the
+  // frame then hid the leg they were on: on turns of 156° to 159° for the last
+  // 26 m, the road drawn up to 9 m to one side.
+  it.each([
+    ...LEGS.map(([name, road]): readonly [string, () => RouteProfile] => [name, road]),
+    ['a level corner of 157°', () => plannerCornerRoute(157, 'left')] as const,
+    ['a corner of 164° falling at 10 %', () => plannerCornerRoute(164, 'left', -0.1)] as const,
+  ])(
+    'and the rider is on the drawn road all the way to the turn and past it, on %s',
+    (_n, road) => {
+      const profile = road();
+      const turn = profile.totalDistance / 2;
+      const off: number[] = [];
+      for (let from = -35; from <= 20; from += 1) {
+        if (!riderOnRoad(frameAt(profile, turn + from))) off.push(from);
+      }
+      expect(off).toEqual([]);
+    },
+  );
+
+  it('and with a second corner too near to level either, on it until the legs lie on each other', () => {
+    const profile = turnThenCornerRoute(157, -130, 50, 0.1);
+    for (let from = -35; from <= -18; from += 0.5) {
+      expect(riderOnRoad(frameAt(profile, 1_000 + from)), `${String(from)} m`).toBe(true);
+    }
+    // And this reader sees a rider off it: on that road, as before, for some metres more.
+    expect(riderOnRoad(frameAt(profile, 990))).toBe(false);
+  });
+
+  it('and neither leg comes or goes within 140 m of a turn whose legs part', () => {
+    const profile = plannerCornerRoute(157, 'left', 0.1);
+    for (let from = -140; from <= 60; from += 5) {
+      const { retraced, unmoved } = frameAt(profile, 1_500 + from).corridor;
+      expect(retraced.includes(1), `${String(from)} m`).toBe(false);
+      expect(unmoved, `${String(from)} m`).toBeUndefined();
+    }
   });
 
   // The bed of a road that is not drawn is ground like the rest: open, the
