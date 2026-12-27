@@ -90,7 +90,8 @@ const IN_FRONT_LENS = {
   ease: 'linear',
   millimetres: 85,
   aperture: 2,
-  behindMetres: 400,
+  // #4974: past the bend the road goes out of the picture at. At 400 m its end was in it, and trees left there.
+  behindMetres: 500,
 } as const;
 
 export const FILM_SHOTS: Readonly<Record<string, FilmScene>> = {

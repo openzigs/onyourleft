@@ -885,6 +885,7 @@ import {
   type TreeLevels,
 } from './tree-levels';
 import {
+  FILM_PLANTS,
   FILM_SHADE,
   FILM_SHADOW_PARS,
   FILM_SUN_MARK,
@@ -4261,6 +4262,7 @@ export class ScatterBelt {
     for (const key of this.#batches.keys()) {
       this.#counts.set(key, 0);
     }
+    const budget = roomIn(this.#budget);
     let admitted = 0;
     for (const item of items) {
       const key = this.#keyFor(item);
@@ -4268,7 +4270,7 @@ export class ScatterBelt {
       if ((mesh === undefined && !this.#skip.has(item.kind)) || !inView(item, pose)) {
         continue;
       }
-      if (admitted >= this.#budget) {
+      if (admitted >= budget) {
         break;
       }
       admitted += 1;
@@ -4314,7 +4316,7 @@ export class ScatterBelt {
       ) {
         continue;
       }
-      if (admitted >= this.#budget) {
+      if (admitted >= budget) {
         break;
       }
       admitted += 1;
@@ -21647,6 +21649,16 @@ function impostorMaterial(
 let filming = false;
 
 /**
+ * How many items a belt may draw of a frame it is allowed `budget` of: all of
+ * them in a film shot (#4974), whose frame holds more than any rung's and is
+ * drawn at whatever pace it takes. What a rung would leave out of it is what
+ * stands furthest behind the rider, in the picture.
+ */
+function roomIn(budget: number): number {
+  return filming && import.meta.env.MODE === CAPTURE_MODE ? Number.POSITIVE_INFINITY : budget;
+}
+
+/**
  * Whether a scatter item is inside what the rider can see — one test for both
  * worlds' belts, so the realistic world culls exactly what the stylised one
  * does. It was `ScatterBelt`'s private method until ADR 0026 gave it a second
@@ -22287,11 +22299,12 @@ export class RealisticVegetationBelt {
     // Pass 0: where the budget runs out — the first item in the frame's order,
     // of ANY kind, that the budget has no room for. @see setBudget
     let end = items.length;
-    if (Number.isFinite(this.#budget)) {
+    const budget = roomIn(this.#budget);
+    if (Number.isFinite(budget)) {
       let admitted = 0;
       for (let index = 0; index < items.length; index += 1) {
         if (!inView(items[index] as ScatterItem, pose)) continue;
-        if (admitted >= this.#budget) {
+        if (admitted >= budget) {
           end = index;
           break;
         }
@@ -22514,10 +22527,11 @@ export class RealisticVegetationBelt {
   castShade(items: readonly ScatterItem[], pose: CameraPose, into: BlobCasters): void {
     into.count = 0;
     if (!this.#shown) return;
+    const budget = roomIn(this.#budget);
     let admitted = 0;
     for (const item of items) {
       if (!inView(item, pose)) continue;
-      if (admitted >= this.#budget) break;
+      if (admitted >= budget) break;
       admitted += 1;
       const each = this.#slotFor(item);
       if (each === undefined || each.kind === 'rock' || each.shapes.length === 0) continue;
@@ -35207,7 +35221,7 @@ export function shadeBakedWhole(on: boolean): void {
 export class ShadeWindow {
   readonly schedule = new ShadeSchedule();
   /** The plants that cast, written by the vegetation belt on a `gather` frame. */
-  readonly crowns: BlobCasters = blobCasters(SCATTER_MAX_ITEMS);
+  readonly crowns: BlobCasters;
   #on = true;
   #sun: ShadeTargets | undefined;
   #above: ShadeTargets | undefined;
@@ -35220,11 +35234,7 @@ export class ShadeWindow {
   readonly #boxInk = { value: new Vector4(1, 0, 0, 1) };
   readonly #crownMaterial = this.#castMaterial(this.#crownInk);
   readonly #boxMaterial = this.#castMaterial(this.#boxInk);
-  readonly #crownMesh = new InstancedMesh(
-    shadeCrownGeometry(),
-    this.#crownMaterial,
-    SCATTER_MAX_ITEMS,
-  );
+  readonly #crownMesh: InstancedMesh;
   readonly #boxMesh = new InstancedMesh(
     new BoxGeometry(1, 1, 1),
     this.#boxMaterial,
@@ -35262,7 +35272,10 @@ export class ShadeWindow {
   readonly #up = new Vector3(0, 1, 0);
   #pieces = 0;
 
-  constructor() {
+  /** @param plants how many plants may cast: a frame's, unless this is a film shot's (#4974). */
+  constructor(plants: number = SCATTER_MAX_ITEMS) {
+    this.crowns = blobCasters(plants);
+    this.#crownMesh = new InstancedMesh(shadeCrownGeometry(), this.#crownMaterial, plants);
     const wipe = new Mesh(this.#quad, this.#wipeMaterial);
     // Before the casters, whatever three would sort them by.
     wipe.renderOrder = -1;
@@ -35809,12 +35822,12 @@ function* realisticDrawingSteps(
   /** Which of the surfaces' shaders the road and the ground are built with — #1523. */
   surfaces: RealisticSurfaces,
 ): Steps<RealisticDrawing> {
-  const shade = new ShadeWindow();
+  const filmed = import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined;
+  const shade = new ShadeWindow(filmed ? FILM_PLANTS : SCATTER_MAX_ITEMS);
   const footways = new FootwayBelt();
   const anisotropy = Math.min(REALISTIC_ANISOTROPY, maxAnisotropy);
   for (const texture of surfaceMapsOf(world)) texture.anisotropy = anisotropy;
   // #4962: and in a film shot, every one of them at its finest.
-  const filmed = import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined;
   const vegetation = new RealisticVegetationBelt(
     world.vegetation,
     filmed ? FILM_TREE_LEVELS : treeLevels,
@@ -38668,7 +38681,7 @@ const FILM_TREE_LEVELS: TreeLevels = {
   handOverFrames: 1,
   rankOnly: 'in-view',
 };
-const FILM_NEAR_MESHES = { shrub: 200, rock: 60 } as const;
+const FILM_NEAR_MESHES = { shrub: FILM_PLANTS, rock: FILM_PLANTS } as const;
 
 /** #4962: how much finer a film shot reads its textures than one draw could: four times. */
 const FILM_TEXTURE_LOD_BIAS = -2;
