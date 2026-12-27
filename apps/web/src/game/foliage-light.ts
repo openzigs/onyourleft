@@ -32,6 +32,21 @@
  * function of the frame; and each tree's phase is a hash of where it stands,
  * so no two move in lockstep.
  *
+ * ## The sun behind the leaves
+ *
+ * A leaf card was lit on the side the sun is on and on no other, so a crown
+ * between the rider and the sun kept only the sky's light from the darker half
+ * of the sky: under half as bright as with the sun on it, and nearly black
+ * (#4981, measured there against the shade between trees and the stored light,
+ * which are a tenth of it at most). A real leaf is thin. So where the sun is
+ * beyond a crown some of it comes through the cards turned away from it, and
+ * more of the sky with it ({@link LEAF_THROUGH_GLSL}).
+ *
+ * ⚠️ **The meshes alone.** The far band is a picture relit within
+ * {@link IMPOSTOR_RELIGHT_RANGE}, which never let it go so dark; the shares
+ * below bring a near crown up to where its far picture already was, so the
+ * hand-over between them is nearer to even than it had been.
+ *
  * Pure: names no rendering library.
  */
 
@@ -154,4 +169,55 @@ export function swayAt(seconds: number, phase: number): number {
     (sum, [rate, weight, phases]) => sum + weight * Math.sin(seconds * rate + phase * phases),
     0,
   );
+}
+
+/**
+ * How much of the sun comes through a leaf turned away from it: **0.2** of what
+ * a face square-on to it is lit by, where the leaf is square-on from behind.
+ * Set by eye on the pictures of #4981: with this and {@link LEAF_THROUGH_SKY}
+ * the trees read there are 0.70 to 0.80 as bright as with the sun on them, and
+ * at 0.4 of both some came out brighter than the sunlit ones, and flat.
+ */
+export const LEAF_THROUGH_SUN = 0.2;
+
+/** And how much more of the sky's light it has there: **0.3** — the far side of the leaf faces the bright half. */
+export const LEAF_THROUGH_SKY = 0.3;
+
+/**
+ * The colour of what comes through, a share of the leaf's own a channel: light
+ * that has been through a leaf has lost most of its blue and is yellower.
+ */
+export const LEAF_THROUGH_COLOUR = [1.2, 1.05, 0.5] as const;
+
+/**
+ * How much of that a leaf has, 0 to 1, by where the sun is, all three
+ * directions in the camera's own frame: `normal` the leaf's own toward the eye.
+ *
+ * - `against`: whether the sun is BEYOND the leaf as the rider looks, read on
+ *   the level (the camera does not roll, so its x and z are) because this
+ *   world's sun is always high. Nought with the sun behind the rider, a half
+ *   to the side: so the sunlit side of a tree is lit as it was, exactly.
+ * - `turned`: whether the leaf faces away from it. A quarter for a leaf
+ *   edge-on, so that a crown does not break into bright cards and dark ones.
+ */
+export const LEAF_THROUGH_GLSL = `float oylLeafThroughOf( vec3 normal, vec3 toEye, vec3 toSun ) {
+	float against = clamp( 0.5 - 1.5 * dot( toEye.xz, toSun.xz ), 0.0, 1.0 );
+	float turned = clamp( 0.25 - 0.75 * dot( normal, toSun ), 0.0, 1.0 );
+	return against * turned;
+}`;
+
+/**
+ * What a leaf's program does with it, once three has summed its light and
+ * before the shade of its place is taken from it (`stored-light.ts`), so that a
+ * crown standing in shade glows the less. `card` is a GLSL condition: whether
+ * this fragment is a leaf. `oylLeafThrough` is the weather's share, nought but
+ * on a clear day (`realistic-look.ts` §`RealisticShares.leafThrough`).
+ */
+export function leafThroughGlsl(card: string): string {
+  const colour = LEAF_THROUGH_COLOUR.map((each) => (each * LEAF_THROUGH_SUN).toFixed(4)).join(', ');
+  return `if ( ${card} ) {
+	float oylThrough = oylLeafThrough * oylLeafThroughOf( normal, geometryViewDir, directionalLights[ 0 ].direction );
+	reflectedLight.directDiffuse += directionalLights[ 0 ].color * BRDF_Lambert( material.diffuseContribution ) * vec3( ${colour} ) * oylThrough;
+	reflectedLight.indirectDiffuse *= 1.0 + ${LEAF_THROUGH_SKY.toFixed(4)} * oylThrough;
+}`;
 }

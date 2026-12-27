@@ -160,7 +160,7 @@ function compiled(material: unknown): {
     vertexShader:
       '#include <common>\n#include <begin_vertex>\n#include <color_vertex>\n#include <fog_pars_vertex>\n#include <fog_vertex>',
     fragmentShader:
-      '#include <common>\n#include <map_pars_fragment>\n#include <normalmap_pars_fragment>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <color_fragment>\n#include <opaque_fragment>\n#include <fog_pars_fragment>\n#include <fog_fragment>',
+      '#include <common>\n#include <map_pars_fragment>\n#include <normalmap_pars_fragment>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <color_fragment>\n#include <lights_fragment_end>\n#include <opaque_fragment>\n#include <fog_pars_fragment>\n#include <fog_fragment>',
   };
   (material as { onBeforeCompile: (shader: unknown, renderer: unknown) => void }).onBeforeCompile(
     shader,
@@ -1084,6 +1084,28 @@ describe('the realistic plants, hedges and houses go down at dusk with the groun
     ]) {
       shading.update(GREEN_WORLD, weather);
       for (const channel of shading.shade) expect(channel).toBeLessThan(0.7);
+    }
+  });
+});
+
+describe('the sun comes through a near plant’s leaves from behind them — #4981', () => {
+  const THROUGH = 'reflectedLight.directDiffuse += directionalLights[ 0 ].color';
+
+  it('is taught to the leaves at every mesh level, and to no bark, no stone and nothing uncut', () => {
+    const wood = aWood();
+    const bound = new Set<unknown>();
+    for (const shape of [wood.broadleaf, wood.conifer]) {
+      const [bark, leaves] = ['bark', 'leaves'].map((name) =>
+        compiledProgram(shape.parts.find(({ material }) => material.name === name)?.material),
+      );
+      expect(leaves?.fragment.split(THROUGH)).toHaveLength(2);
+      bound.add(leaves?.uniforms['oylLeafThrough']);
+      expect(bark?.fragment).not.toContain('oylLeafThrough');
+    }
+    // One uniform, which the view writes once a frame.
+    expect([...bound]).toEqual([{ value: expect.any(Number) as number }]);
+    for (const shape of [wood.shrub, wood.rock]) {
+      expect(compiledProgram(shape.parts[0]?.material).fragment).not.toContain('oylLeafThrough');
     }
   });
 });

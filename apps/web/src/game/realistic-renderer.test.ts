@@ -2471,7 +2471,7 @@ function compiledBoth(material: unknown): { vertex: string; fragment: string } {
     vertexShader:
       '#include <common>\n#include <begin_vertex>\n#include <color_vertex>\n#include <fog_pars_vertex>\n#include <fog_vertex>',
     fragmentShader:
-      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <fog_pars_fragment>\n#include <fog_fragment>',
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <lights_fragment_end>\n#include <fog_pars_fragment>\n#include <fog_fragment>',
   };
   (material as { onBeforeCompile: (shader: unknown, renderer: unknown) => void }).onBeforeCompile(
     shader,
@@ -2721,7 +2721,7 @@ describe('every realistic tree, shrub, rock and building wears a seeded tint —
     const key = (
       shrub.parts[0]?.material as unknown as { customProgramCacheKey: () => string }
     ).customProgramCacheKey();
-    expect(key).toMatch(/\|oyl-instance-tint\|oyl-weather-shade$/);
+    expect(key).toMatch(/\|oyl-instance-tint\|oyl-weather-shade\|oyl-leaf-through\|true$/);
     const tree = aTreeWithMiddle();
     new RealisticVegetationBelt(new Map([['tree-broadleaf', [tree]]]));
     const treeKey = (

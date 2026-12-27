@@ -35,7 +35,8 @@
  *
  * Dusk, rain and an overcast keep the sun, the sky, the haze and the
  * brightness the owner ruled on (`realistic-light.ts`, `weather-look.ts`).
- * {@link realisticSharesIn} hands them {@link WEATHER_LIGHT}: every share 1, and
+ * {@link realisticSharesIn} hands them {@link WEATHER_LIGHT}: every share 1, no
+ * sun through the leaves (#4981: there is none to come through), and
  * the one exposure that puts a mid-grey back where it was before the grade
  * ({@link GRADE_NEUTRAL_EXPOSURE}), solved and not chosen.
  *
@@ -68,6 +69,8 @@ export interface RealisticShares {
   /** The same two for the foliage, which the lamps do not reach. */
   readonly leafSun: number;
   readonly leafSky: number;
+  /** How much of the sun comes through a near tree's leaves from behind them — #4981, `foliage-light.ts` §`leafThroughGlsl`. */
+  readonly leafThrough: number;
   /** The haze, as a share of `world.ts`'s fog density, over its floor. @see thinnedFogDensity */
   readonly fog: number;
   /** The exposure, as a share of `realistic-light.ts` §`REALISTIC_EXPOSURE`. */
@@ -96,17 +99,19 @@ export const CLEAR_DAY_LIGHT: RealisticShares = {
   sky: 0.78,
   leafSun: 1.35,
   leafSky: 0.8,
+  leafThrough: 1,
   fog: CLEAREST_FOG_SHARE,
   exposure: 1.06,
   sunColour: 0xfffcf6,
 };
 
-/** The light as ADR 0026 D-9 solved it: every share 1, the weather's own sun. */
+/** The light as ADR 0026 D-9 solved it: every share 1, the weather's own sun, and none of it through a leaf. */
 export const SOLVED_LIGHT: RealisticShares = {
   sun: 1,
   sky: 1,
   leafSun: 1,
   leafSky: 1,
+  leafThrough: 0,
   fog: 1,
   exposure: 1,
   sunColour: undefined,

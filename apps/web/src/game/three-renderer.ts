@@ -787,6 +787,8 @@ import {
   foliageWindDirection,
   IMPOSTOR_CROWN_SHARE,
   IMPOSTOR_RELIGHT_RANGE,
+  LEAF_THROUGH_GLSL,
+  leafThroughGlsl,
   SCRIPT_SKY_SHARE,
   scriptSunToward,
   WOOD_SWAY_SHARE,
@@ -13939,6 +13941,8 @@ const FOLIAGE = {
   oylSunToward: { value: new Vector3(0, 1, 0) },
   oylSunAmbient: { value: 0.5 },
   oylSunDirect: { value: 0.5 },
+  /** #4981: how much of the sun comes through a leaf from behind it. @see withLeafThrough */
+  oylLeafThrough: { value: 0 },
   /** 1 in the product; 0 is the browser gate's control, today's unlit strip. @see impostorsLitOf */
   oylImpostorLit: { value: 1 },
   /** 1 in the product; 0 holds every plant still. @see foliageStillOf */
@@ -14048,6 +14052,47 @@ function withFoliageSwayOf(shape: RealisticShape): void {
     material.customProgramCacheKey = () => `${earlierKey}|oyl-breeze-${String(layers.length)}`;
     material.needsUpdate = true;
   }
+}
+
+/** The materials {@link withLeafThrough} has taught. */
+const LEAF_THROUGH_TAUGHT = new WeakSet<Material>();
+
+/** Which fragments of a plant's material are leaves, as a GLSL condition, or none of them. @see FOLIAGE_LAYERS */
+function leafCondition(material: MeshStandardMaterial): string | undefined {
+  if ((FOLIAGE_LAYERS.get(material)?.length ?? 1) > 1) return 'oylLayerCut[ oylLayerOf() ] > 0.5';
+  return material.alphaTest > 0 ? 'true' : undefined;
+}
+
+/**
+ * Teaches a plant's leaves to let the sun through from behind them — #4981,
+ * `foliage-light.ts` §`leafThroughGlsl`. Its bark, and a plant or a stone that
+ * is cut out of nothing, are left as they were. Idempotent.
+ */
+function withLeafThrough(material: MeshStandardMaterial): void {
+  const card = leafCondition(material);
+  if (card === undefined || LEAF_THROUGH_TAUGHT.has(material)) return;
+  LEAF_THROUGH_TAUGHT.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#4981's leaves";
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.uniforms['oylLeafThrough'] = FOLIAGE.oylLeafThrough;
+    shader.fragmentShader = replacedOrThrown(
+      replacedOrThrown(
+        shader.fragmentShader,
+        '#include <common>',
+        `#include <common>\nuniform float oylLeafThrough;\n${LEAF_THROUGH_GLSL}`,
+        'fragment',
+        spliced,
+      ),
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>\n${leafThroughGlsl(card)}`,
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}|oyl-leaf-through|${card}`;
 }
 
 /**
@@ -22027,7 +22072,7 @@ export class RealisticVegetationBelt {
           if (kind === 'tree-conifer') withDepthPrepass(part.material);
           // PR #2522: and every plant goes down at dusk with the ground it stands on.
           withWeatherShade(part.material);
-          // #4962: and a film shot's sun comes through its leaves.
+          // #4962: and a film shot's sun comes through its leaves; #4981: as a ride's does, by its own rule.
           if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) {
             withFilmLeaves(part.material);
             // #4971: and a bush that keeps its leaves is greyer than the trees that have turned.
@@ -22038,7 +22083,7 @@ export class RealisticVegetationBelt {
             ) {
               withGoldenBushes(part.material);
             }
-          }
+          } else withLeafThrough(part.material);
         }
       }
       if (kind === 'tree-broadleaf') {
@@ -38821,11 +38866,11 @@ const FILM_SMILING = new WeakSet<BufferGeometry>();
 function withFilmLeaves(material: MeshStandardMaterial): void {
   if (FILM_LEAVES.has(material)) return;
   FILM_LEAVES.add(material);
-  const layered = (FOLIAGE_LAYERS.get(material)?.length ?? 1) > 1;
-  if (!layered && !(material.alphaTest > 0)) return;
+  const card = leafCondition(material);
+  if (card === undefined) return;
   const earlier = material.onBeforeCompile.bind(material);
   const earlierKey = material.customProgramCacheKey.bind(material);
-  const leaf = filmLeafGlsl(layered ? 'oylLayerCut[ oylLayerOf() ] > 0.5' : 'true');
+  const leaf = filmLeafGlsl(card);
   material.onBeforeCompile = (shader, renderer) => {
     earlier(shader, renderer);
     shader.fragmentShader = replacedOrThrown(
@@ -39434,6 +39479,7 @@ class ThreeGameView implements GameView {
       const light = this.#shares();
       FOLIAGE.oylSunAmbient.value = frame.world.sun.ambient * light.leafSky;
       FOLIAGE.oylSunDirect.value = frame.world.sun.direct * light.leafSun;
+      FOLIAGE.oylLeafThrough.value = light.leafThrough;
       // PR #2522: and the weather's shade and light, for the plants and the hedges.
       FOLIAGE.oylWeatherShade.value.set(shade[0], shade[1], shade[2]);
       FOLIAGE.oylImpostorSun.value.set(share[0], share[1], share[2]);

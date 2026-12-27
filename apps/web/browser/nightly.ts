@@ -117,7 +117,8 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
       'since #870, #630’s far-band light and foliage breeze, which are appearance. Since #1283 ' +
       'the trees it measures are the GENERATED ones a ride draws — since #1294 the firs with ' +
       'the broadleaves. Until #1293 the same wooded frame was counted again with every tree ' +
-      'a scan; the scanned broadleaves are deleted, and so is that control.',
+      'a scan; the scanned broadleaves are deleted, and so is that control. Since #4981 also a ' +
+      'near tree with the sun behind it against one with the sun on it, on the same load.',
   },
   {
     spec: 'realistic.browser.spec.ts',

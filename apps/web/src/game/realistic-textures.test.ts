@@ -4574,6 +4574,7 @@ describe('the generated trees, loaded and drawn through the product’s own path
         '#include <normal_fragment_begin>',
         '#include <normal_fragment_maps>',
         '#include <lights_physical_fragment>',
+        '#include <lights_fragment_end>',
         '#include <opaque_fragment>',
         '#include <fog_fragment>',
       ].join('\n'),
@@ -6114,7 +6115,7 @@ describe('the committed broadleaves with their leaves down, on the loaded world 
       ...['common', 'map_pars_fragment', 'normalmap_pars_fragment', 'clipping_planes_fragment'],
       ...['map_fragment', 'color_fragment', 'alphamap_fragment', 'alphatest_fragment'],
       ...['roughnessmap_fragment', 'normal_fragment_begin', 'normal_fragment_maps'],
-      ...['lights_physical_fragment', 'opaque_fragment'],
+      ...['lights_physical_fragment', 'lights_fragment_end', 'opaque_fragment'],
     ],
   };
   const included = (chunks: readonly string[], fog: readonly string[]): string =>

@@ -14,10 +14,11 @@
  *
  * The clear stretch ({@link CLEAR_STRETCH_FROM}) is laid round the horizon
  * {@link CLEAR_STRETCH_COPIES} times, a third of a turn apart, each fading into
- * the next over {@link CLEAR_STRETCH_FADE}. A third of a turn is wider than
- * any screen shows at once, so no picture holds the same cloud twice. It is
- * moved and never mirrored: a cloud against its own mirror image is a shape a
- * person sees at once.
+ * the next over {@link CLEAR_STRETCH_FADE}. A third of a turn is wider than a
+ * screen up to 20:9 shows at once, so no picture on one holds the same cloud
+ * twice. ⚠️ Past about 2.47:1 a frame is wider than that, and one cloud can stand
+ * at both of its edges (#4981). It is moved and never mirrored: a cloud
+ * against its own mirror image is a shape a person sees at once.
  *
  * The photograph's sun stands among the clouds this takes away, so a sun is
  * put back in its place ({@link SUN_CORE}, {@link SUN_GLOW}): the sky is still

@@ -665,6 +665,70 @@ describe('a view lights a rider with the ground it draws — #4877', () => {
   });
 });
 
+describe('a view lets the sun through the leaves on a clear day alone — #4981', () => {
+  it('into the uniform a crown’s own program reads, and none at dusk, in rain or under an overcast', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10);
+    const frame = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+    );
+    const vegetation = realisticDrawingOfLoadedWorld()?.vegetation;
+    const crowns = (['tree-broadleaf', 'tree-conifer'] as const).flatMap((kind) => {
+      const levels = vegetation?.levelsOf(kind);
+      return [...(levels?.full ?? []), ...(levels?.middle ?? [])].flat();
+    });
+    expect(crowns.length).toBeGreaterThan(10);
+    const uniforms = crowns.map((mesh) => {
+      const chunks = (names: readonly string[]): string =>
+        names.map((name) => `#include <${name}>`).join('\n');
+      const shader = {
+        vertexShader: chunks([
+          ...['common', 'fog_pars_vertex', 'uv_vertex', 'color_vertex', 'defaultnormal_vertex'],
+          ...['begin_vertex', 'project_vertex', 'fog_vertex'],
+        ]),
+        fragmentShader: chunks([
+          ...['common', 'map_pars_fragment', 'normalmap_pars_fragment', 'fog_pars_fragment'],
+          ...['clipping_planes_fragment', 'map_fragment', 'color_fragment', 'alphatest_fragment'],
+          ...['normal_fragment_maps', 'lights_fragment_end', 'opaque_fragment', 'fog_fragment'],
+        ]),
+        uniforms: {} as Record<string, { value: unknown } | undefined>,
+      };
+      const material = [mesh?.material].flat()[0] as unknown as {
+        onBeforeCompile(shader: unknown, renderer: unknown): void;
+      };
+      material.onBeforeCompile(shader, undefined);
+      // Its leaves' layer alone, and before the shade of its place is taken off the light (#4641).
+      const { fragmentShader } = shader;
+      const added = fragmentShader.indexOf(
+        'reflectedLight.directDiffuse += directionalLights[ 0 ]',
+      );
+      expect(
+        fragmentShader.slice(fragmentShader.indexOf('#include <lights_fragment_end>'), added),
+      ).toContain('if ( oylLayerCut[ oylLayerOf() ] > 0.5 ) {');
+      expect(added).toBeLessThan(
+        fragmentShader.indexOf('reflectedLight.directDiffuse *= vOylPlace.x;'),
+      );
+      return shader.uniforms['oylLeafThrough'];
+    });
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const through = (weather: typeof frame.weather): readonly unknown[] => {
+      view.render(weather === undefined ? frame : { ...frame, weather });
+      return [...new Set(uniforms.map((uniform) => uniform?.value))];
+    };
+    try {
+      expect(through(undefined)).toEqual([1]);
+      expect(through({ rain: false, dusk: true })).toEqual([0]);
+      expect(through(undefined)).toEqual([1]);
+      expect(through({ rain: true, dusk: false })).toEqual([0]);
+      expect(through({ rain: false, dusk: false, overcast: true })).toEqual([0]);
+    } finally {
+      view.destroy();
+    }
+  });
+});
+
 describe('a view casts dusk’s firm shadow at dusk and no other time — #4877', () => {
   it('under an open sky at dusk, and the day’s by day, in cloud and in rain', async () => {
     await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
@@ -898,6 +962,12 @@ describe('a film shot’s own world, in the capture build and no other — #4962
             .flat()
             .some((each) => each.customProgramCacheKey().includes(FILM_SUN_MARK)),
         ),
+        // #4981: and by one rule of the two, never both.
+        through: crown.some((mesh) =>
+          [mesh.material]
+            .flat()
+            .some((each) => each.customProgramCacheKey().includes('oyl-leaf-through')),
+        ),
       };
     };
     const ridden = await built();
@@ -911,6 +981,7 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     expect(ridden.full).toBeLessThan(50);
     expect(filmed.shrubs).toBeGreaterThan(ridden.shrubs);
     expect([ridden.lit, filmed.lit]).toEqual([false, true]);
+    expect([ridden.through, filmed.through]).toEqual([true, false]);
   });
 
   it('takes the bushes that keep their leaves down in golden light alone, and once — #4971', async () => {
