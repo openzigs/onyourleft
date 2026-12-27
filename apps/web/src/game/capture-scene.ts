@@ -214,13 +214,17 @@ export const CAPTURE_CLIMB_START_METRES = 1_000;
 export const CAPTURE_PARK_START_METRES = 800;
 
 /**
- * Where the group ride starts, metres round the same loop — #4971: a steady
- * climb on an easy curve. The line a group rides (`racing-line.ts`) goes out to
- * the edge of the road in a tight bend, and from {@link CAPTURE_PARK_START_METRES}
- * it took them all onto the edge's paint at 45 to 50 s. From here nobody comes
- * within a metre of it.
+ * Where the group ride starts, metres round the same loop — #4977: an easy
+ * curve and then the long straight before the lap line, ridden towards the
+ * blue half of the clear sky from first to last. From where #4971 had it the
+ * riders went towards the dark half, and a clear day looked overcast.
+ *
+ * ⚠️ Two things hold it here, and `capture-room.test.ts` has both. Further back
+ * the line a group rides (`racing-line.ts`) goes out to the edge's paint in a
+ * bend. Further on, the shot crosses the lap line, and a lap begun part of the
+ * way round is told on screen as one ridden at hundreds of kilometres an hour.
  */
-export const CAPTURE_GROUP_START_METRES = 2_880;
+export const CAPTURE_GROUP_START_METRES = 9_120;
 
 /** #4962: what every scene in the park rides. Its map is read from the basemap. */
 const PARK_RIDE = {
