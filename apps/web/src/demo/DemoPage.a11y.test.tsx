@@ -80,7 +80,7 @@ describe('the demo page is accessible — #1647', () => {
       (element) => element.getAttribute('href')?.includes('youtube') === true,
     );
     expect(link).toBeDefined();
-    expect(accessibleName(link as Element)).toBe('Watch the two-minute demo on YouTube');
+    expect(accessibleName(link as Element)).toBe('Watch the three-minute demo on YouTube');
     const violations = auditAccessibility(document);
     expect(violations, formatViolations(violations)).toEqual([]);
   });
