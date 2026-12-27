@@ -106,7 +106,8 @@ export function sheetsOver(
 /**
  * The ground `piece` stands on, as #4882 says it, for {@link runOver} and
  * {@link clearanceOf} to ask: the highest drawn at each point, but for a sheet
- * of another leg's more than a metre over its middle, or further over a point
+ * of another leg's more than a metre over its middle (half of one in a frame
+ * that sank ground under a road, #4970), or further over a point
  * of it than it follows ground to there, under which its own is looked for, or failing one the
  * lowest over it; and none behind the line the frame's ground starts on.
  * `piece.y` is the height it was planned at, or stands at.
@@ -125,7 +126,13 @@ export function groundOf(
     // With none by that height, the lowest of those over it.
     return Math.min(top, ...sheets.filter((each) => each - height > above));
   };
-  const middle = by(piece.x, piece.z, piece.y, 1, BOUNDARY_STEEPEST * runHalf(piece));
+  const middle = by(
+    piece.x,
+    piece.z,
+    piece.y,
+    mesh.sunken ? 0.5 : 1,
+    BOUNDARY_STEEPEST * runHalf(piece),
+  );
   const [first] = corridor.centre;
   const next = corridor.centre.find(({ x, z }) => x !== first?.x || z !== first.z);
   if (first === undefined || next === undefined) throw new Error('no road');

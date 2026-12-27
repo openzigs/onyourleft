@@ -75,7 +75,8 @@
  * ⚠️ **What it does not cover, stated rather than hidden:** two stretches of
  * the same corridor that pass within the ground's reach of each other other
  * than through a bend — a road that doubles back across itself without
- * turning. The ground of one could then stand over the other. Nothing in a
+ * turning. The ground of one could then stand over the other's, though since
+ * #4970 not over its road ({@link sinkUnderRoads}). Nothing in a
  * `RouteProfile` can say which of two crossing roads is on top, which is the
  * same reason a tunnel is impossible here (`waterways.ts`).
  *
@@ -422,6 +423,11 @@ export interface TerrainMesh {
    * @see fannedPairs
    */
   readonly joined?: true | undefined;
+  /**
+   * #4970: `true` where some of this ground was sunk under another stretch of
+   * the road ({@link sinkUnderRoads}); absent in every other frame.
+   */
+  readonly sunken?: true | undefined;
   /**
    * How many cross-sections there are: the corridor's own centreline points.
    * Vertex `(row, side, column)` is at `row · 2 · columns + side · columns +
@@ -965,6 +971,11 @@ export function terrainCorridor(
   // short of the bend's centre. @see closeFans
   closeFans(centre, normals2d, reach, lent.folds, vertices, fields);
 
+  // #4970: and no ground over another stretch of the road. @see sinkUnderRoads
+  const sunken = sinkUnderRoads(centre, normals2d, retraced, corridor.retraced, lent)
+    ? true
+    : undefined;
+
   // #4703: and the far pass's ground brought round to the nearer pass's
   // where the corridor ends on it. @see joinFarEnd
   const joined =
@@ -1001,6 +1012,7 @@ export function terrainCorridor(
     indices,
     undrawn,
     joined,
+    sunken,
     rows,
     indicesPerBand: Math.max(0, rows - 1) * 2 * 6,
     fieldSpan: fieldSpanMetres(profile),
@@ -2019,6 +2031,371 @@ function doublesBack(
   return true;
 }
 
+/**
+ * The least a corridor turns, in radians, for any of its ground to be asked
+ * whether it lies over its road: **60°** — #4970. A row's ground runs square
+ * to its road, so it can meet another stretch of that road only where the
+ * two have turned a right angle apart. The 30° under that is for the road's
+ * width, 3.5 m either side of the line that is true of: enough from 6 m out.
+ */
+const ROAD_OVER_TURN_RADIANS = Math.PI / 3;
+
+/**
+ * How far under a road the ground that lay over it is sunk, in metres:
+ * **0.5** — #4970, twice {@link VERGE_DROP_METRES}. That road's own ground
+ * starts one verge's drop under it and runs on level, so a sheet sunk by one
+ * would lie IN that ground beside the road, and stood 0.35 m over a house's
+ * doorstep there.
+ */
+const SUNK_UNDER_ROAD_METRES = 0.5;
+
+/**
+ * Sinks the ground that lies over another stretch of this corridor's road
+ * until it is {@link SUNK_UNDER_ROAD_METRES} under it, in place — #4970.
+ *
+ * ⚠️ **What left a hill over the road on a tight winding road.**
+ * {@link clearReach} keeps every COLUMN of a cross-section off the road, and
+ * asks nothing of what is drawn between two of them: 45 m from the ninth to
+ * the tenth, and as much again between a row it stopped and the next, which
+ * it did not. Another stretch of the road can run through either. On
+ * `windingRoute(1_500, 60, 160)` ground lay up to 15 m over the road within
+ * 100 m ahead in 1 605 of 2 775 frames a metre apart, and over the rider in
+ * 677; and on a built-in mountain road up to 12 m, over the rider for 40 m.
+ *
+ * So the triangles are asked, and not the columns: each that lies over one of
+ * the road's two edges is lowered whole, by as much as the edge needs. What is
+ * lowered is let back up along the road and towards its own no faster than
+ * {@link SEAM_SINK_PER_METRE}, so no wall stands where it stops ({@link easeSinks}),
+ * and past the road it went over it stays down: that is the other stretch's
+ * land, and it stands on its own ground.
+ *
+ * ⚠️ **Only heights change, and only downwards.** Cutting the reach back
+ * instead, as {@link clearReach} does, takes away ground that nothing else
+ * may cover. The road's own edge and the foot of its verge never move, so no
+ * gap opens beside it. A row with no ground of its own (#1996) is left as it
+ * is, and so is every corridor that turns less than
+ * {@link ROAD_OVER_TURN_RADIANS}.
+ *
+ * ⚠️ Asked each frame, so the road far off a cross-section is passed over a run
+ * at a time, and nothing is allocated.
+ *
+ * @returns Whether any was sunk: {@link TerrainMesh.sunken}.
+ */
+function sinkUnderRoads(
+  centre: readonly CorridorPoint[],
+  normals: Float64Array,
+  roles: Uint8Array,
+  /** {@link RoadCorridor.retraced}: a stretch with an end that is 1 is not drawn. */
+  pass: Uint8Array,
+  lent: NonNullable<typeof terrainScratch>,
+): boolean {
+  const rows = centre.length;
+  const { vertices, sinks, edges, tops, runs, turns } = lent;
+  turns[0] = 0;
+  if (!(turnOf(normals, rows, turns) > ROAD_OVER_TURN_RADIANS)) return false;
+  for (let row = 0; row < rows; row += 1) {
+    const point = centre[row] as CorridorPoint;
+    for (let edge = 0; edge < 2; edge += 1) {
+      const out = edge === 0 ? ROAD_HALF_WIDTH_METRES : -ROAD_HALF_WIDTH_METRES;
+      const at = (row * 2 + edge) * 3;
+      edges[at] = point.x + (normals[row * 2] as number) * out;
+      edges[at + 1] = point.y;
+      edges[at + 2] = point.z + (normals[row * 2 + 1] as number) * out;
+    }
+    let top = Number.NEGATIVE_INFINITY;
+    const right = row * COLUMNS * 2;
+    for (let at = right + 1; at < right + COLUMNS; at += 1) {
+      const left = at + COLUMNS;
+      top = Math.max(top, vertices[at * 3 + 1] as number, vertices[left * 3 + 1] as number);
+    }
+    tops[row] = top;
+  }
+  roadRuns(centre, turns, runs);
+  const count = Math.ceil((rows - 1) / RUN_STRETCHES);
+  let any = false;
+  for (let row = 0; row + 1 < rows; row += 1) {
+    if (roles[row] !== KEPT || roles[row + 1] !== KEPT) continue;
+    const top = Math.max(tops[row] as number, tops[row + 1] as number);
+    // The road from here to its first run that has turned enough, either way.
+    const turned = turns[row] as number;
+    const own = Math.floor(row / RUN_STRETCHES);
+    let [before, after] = [own, own];
+    while (before >= 0 && facesAs(runs, before, turned)) before -= 1;
+    while (after < count && facesAs(runs, after, turned)) after += 1;
+    for (let each = 0; each < count; each += 1) {
+      if (each > before && each < after) each = after;
+      if (each >= count) break;
+      // None of a run whose road is all over this ground, or all to one side
+      // of the two cross-sections.
+      const run = each * RUN_NUMBERS;
+      if ((runs[run + 3] as number) >= top) continue;
+      const [x, z, round] = [runs[run] as number, runs[run + 1] as number, runs[run + 2] as number];
+      if (alongFrom(centre, normals, row, x, z) < -round) continue;
+      if (alongFrom(centre, normals, row + 1, x, z) > round) continue;
+      const first = each * RUN_STRETCHES;
+      const last = Math.min(rows - 1, first + RUN_STRETCHES);
+      for (let stretch = first; stretch < last; stretch += 1) {
+        if (pass[stretch] === 1 || pass[stretch + 1] === 1) continue;
+        for (let edge = 0; edge < 2; edge += 1) {
+          if (sinkUnderEdge(centre, normals, lent, row, stretch * 2 + edge)) any = true;
+        }
+      }
+    }
+  }
+  if (!any) return false;
+  easeSinks(vertices, sinks, rows);
+  for (let index = 0; index < sinks.length; index += 1) {
+    const sink = sinks[index] as number;
+    if (sink === 0) continue;
+    // Lent, and all nought again for the next build.
+    sinks[index] = 0;
+    // The road's own edge and the foot of its verge are where they are, and
+    // the ground just past them falls from them no steeper than a bank. Further
+    // out it may: between two legs of a steep climb it has further to go down.
+    const column = index % COLUMNS;
+    if (column < 2) continue;
+    const foot = (index - column + 1) * 3;
+    const dx = (vertices[index * 3] as number) - (vertices[foot] as number);
+    const dz = (vertices[index * 3 + 2] as number) - (vertices[foot + 2] as number);
+    const away = Math.sqrt(dx * dx + dz * dz);
+    const most = SEAM_SINK_PER_METRE * away * Math.max(1, away / RELIEF_CLEAR_METRES);
+    vertices[index * 3 + 1] = (vertices[index * 3 + 1] as number) - Math.min(sink, most);
+  }
+  return true;
+}
+
+/** How many stretches of road {@link roadRuns} takes together. */
+const RUN_STRETCHES = 8;
+
+/** How many numbers it says of each. */
+const RUN_NUMBERS = 6;
+
+/**
+ * Each {@link RUN_STRETCHES} stretches of the road, {@link RUN_NUMBERS} a run,
+ * into `out`: the middle of a circle in plan, how far from it any of the
+ * road's width is at most, the road's lowest height, and the least and the
+ * most of its `turns`.
+ */
+function roadRuns(centre: readonly CorridorPoint[], turns: Float64Array, out: Float64Array): void {
+  for (let first = 0; first + 1 < centre.length; first += RUN_STRETCHES) {
+    const last = Math.min(centre.length - 1, first + RUN_STRETCHES);
+    const { x, z } = centre[(first + last) >> 1] as CorridorPoint;
+    let [far, lowest] = [0, Number.POSITIVE_INFINITY];
+    let [least, most] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+    for (let row = first; row <= last; row += 1) {
+      const point = centre[row] as CorridorPoint;
+      const [dx, dz] = [point.x - x, point.z - z];
+      far = Math.max(far, dx * dx + dz * dz);
+      lowest = Math.min(lowest, point.y);
+      least = Math.min(least, turns[row] as number);
+      most = Math.max(most, turns[row] as number);
+    }
+    const run = (first / RUN_STRETCHES) * RUN_NUMBERS;
+    out[run] = x;
+    out[run + 1] = z;
+    out[run + 2] = Math.sqrt(far) + ROAD_HALF_WIDTH_METRES;
+    out[run + 3] = lowest;
+    out[run + 4] = least;
+    out[run + 5] = most;
+  }
+}
+
+/** Whether all of a run of road faces within {@link ROAD_OVER_TURN_RADIANS} of `turned`. @see roadRuns */
+function facesAs(runs: Float64Array, run: number, turned: number): boolean {
+  const at = run * RUN_NUMBERS;
+  return (
+    turned - (runs[at + 4] as number) < ROAD_OVER_TURN_RADIANS &&
+    (runs[at + 5] as number) - turned < ROAD_OVER_TURN_RADIANS
+  );
+}
+
+/**
+ * Sinks what of the ground between `row` and the next lies over the road's
+ * edge from its point `from` to the one after it on that side, two on
+ * ({@link sinkTriangle}).
+ *
+ * @returns Whether any must sink.
+ */
+function sinkUnderEdge(
+  centre: readonly CorridorPoint[],
+  normals: Float64Array,
+  { vertices, sinks, edges }: NonNullable<typeof terrainScratch>,
+  row: number,
+  from: number,
+): boolean {
+  const a = from * 3;
+  const b = a + 6;
+  const ax = edges[a] as number;
+  const az = edges[a + 2] as number;
+  const bx = edges[b] as number;
+  const bz = edges[b + 2] as number;
+  // Between the two cross-sections, or neither triangle there is over it.
+  if (alongFrom(centre, normals, row, ax, az) < 0 && alongFrom(centre, normals, row, bx, bz) < 0) {
+    return false;
+  }
+  if (
+    alongFrom(centre, normals, row + 1, ax, az) > 0 &&
+    alongFrom(centre, normals, row + 1, bx, bz) > 0
+  ) {
+    return false;
+  }
+  const { x, z } = centre[row] as CorridorPoint;
+  const nx = normals[row * 2] as number;
+  const nz = normals[row * 2 + 1] as number;
+  const outA = (ax - x) * nx + (az - z) * nz;
+  const outB = (bx - x) * nx + (bz - z) * nz;
+  let any = false;
+  for (let side = 0; side < 2; side += 1) {
+    // Within its own verge's foot is the row's own road.
+    if ((side === 0 ? Math.max(outA, outB) : -Math.min(outA, outB)) < ROAD_CLEARANCE_METRES) {
+      continue;
+    }
+    for (let column = 1; column + 1 < COLUMNS; column += 1) {
+      // The two triangles of {@link terrainIndices}, whichever way wound.
+      const near = (row * 2 + side) * COLUMNS + column;
+      const far = near + COLUMNS * 2;
+      if (sinkTriangle(vertices, sinks, edges, a, b, near, near + 1, far)) any = true;
+      if (sinkTriangle(vertices, sinks, edges, a, b, near + 1, far + 1, far)) any = true;
+    }
+  }
+  return any;
+}
+
+/** How far along the road from `row`'s cross-section `(x, z)` lies, in metres: under nought before it. */
+function alongFrom(
+  centre: readonly CorridorPoint[],
+  normals: Float64Array,
+  row: number,
+  x: number,
+  z: number,
+): number {
+  const from = centre[row] as CorridorPoint;
+  // The row's heading is `(z, −x)` of its normal.
+  return (
+    (x - from.x) * (normals[row * 2 + 1] as number) - (z - from.z) * (normals[row * 2] as number)
+  );
+}
+
+/** The part of a line inside a triangle, as shares along it. @see sinkTriangle */
+const INSIDE = new Float64Array(2);
+
+/**
+ * How far the triangle of vertices `i`, `j` and `k` must sink to lie
+ * {@link SUNK_UNDER_ROAD_METRES} under the road's edge from `edges[a]` to
+ * `edges[b]`, into those three of `sinks`, where it lies above it and they
+ * hold less. Both are straight, so it is most over it at one end of the part
+ * inside the triangle.
+ *
+ * @returns Whether it must sink at all.
+ */
+function sinkTriangle(
+  vertices: Float32Array,
+  sinks: Float64Array,
+  edges: Float64Array,
+  a: number,
+  b: number,
+  i: number,
+  j: number,
+  k: number,
+): boolean {
+  const iy = vertices[i * 3 + 1] as number;
+  const jy = vertices[j * 3 + 1] as number;
+  const ky = vertices[k * 3 + 1] as number;
+  if (Math.max(iy, jy, ky) <= Math.min(edges[a + 1] as number, edges[b + 1] as number))
+    return false;
+  const ax = edges[a] as number;
+  const az = edges[a + 2] as number;
+  const bx = edges[b] as number;
+  const bz = edges[b + 2] as number;
+  const ix = vertices[i * 3] as number;
+  const iz = vertices[i * 3 + 2] as number;
+  const jx = vertices[j * 3] as number;
+  const jz = vertices[j * 3 + 2] as number;
+  const kx = vertices[k * 3] as number;
+  const kz = vertices[k * 3 + 2] as number;
+  if (Math.max(ax, bx) < Math.min(ix, jx, kx) || Math.min(ax, bx) > Math.max(ix, jx, kx)) {
+    return false;
+  }
+  if (Math.max(az, bz) < Math.min(iz, jz, kz) || Math.min(az, bz) > Math.max(iz, jz, kz)) {
+    return false;
+  }
+  const area = (jx - ix) * (kz - iz) - (kx - ix) * (jz - iz);
+  if (Math.abs(area) < SEAM_EPSILON) return false;
+  // Each corner's share of the triangle at the line's two ends.
+  const iA = ((jx - ax) * (kz - az) - (kx - ax) * (jz - az)) / area;
+  const iB = ((jx - bx) * (kz - bz) - (kx - bx) * (jz - bz)) / area;
+  const jA = ((kx - ax) * (iz - az) - (ix - ax) * (kz - az)) / area;
+  const jB = ((kx - bx) * (iz - bz) - (ix - bx) * (kz - bz)) / area;
+  INSIDE[0] = 0;
+  INSIDE[1] = 1;
+  if (!keepsInside(iA, iB) || !keepsInside(jA, jB) || !keepsInside(1 - iA - jA, 1 - iB - jB)) {
+    return false;
+  }
+  const overA = iA * iy + jA * jy + (1 - iA - jA) * ky - (edges[a + 1] as number);
+  const overB = iB * iy + jB * jy + (1 - iB - jB) * ky - (edges[b + 1] as number);
+  const first = overA + (overB - overA) * INSIDE[0];
+  const last = overA + (overB - overA) * INSIDE[1];
+  const over = Math.max(first, last);
+  if (!(over > 0)) return false;
+  const sink = over + SUNK_UNDER_ROAD_METRES;
+  sinks[i] = Math.max(sinks[i] as number, sink);
+  sinks[j] = Math.max(sinks[j] as number, sink);
+  sinks[k] = Math.max(sinks[k] as number, sink);
+  return true;
+}
+
+/** Cuts {@link INSIDE} to where a share that is `from` at a line's start and `to` at its end is no less than nought, and says whether any is left. */
+function keepsInside(from: number, to: number): boolean {
+  if (from < 0 && to < 0) return false;
+  if (from < 0) INSIDE[0] = Math.max(INSIDE[0] as number, from / (from - to));
+  else if (to < 0) INSIDE[1] = Math.min(INSIDE[1] as number, from / (from - to));
+  return (INSIDE[0] as number) <= (INSIDE[1] as number);
+}
+
+/**
+ * Lets the ground {@link sinkUnderRoads} sinks back up, in place, over as many
+ * vertices as it takes: along the road and towards its own by
+ * {@link SEAM_SINK_PER_METRE}, and not at all outwards.
+ */
+function easeSinks(vertices: Float32Array, sinks: Float64Array, rows: number): void {
+  const perRow = COLUMNS * 2;
+  easeAlong(vertices, sinks, rows);
+  for (let first = 0; first < rows * perRow; first += COLUMNS) {
+    for (let at = first + 1; at < first + COLUMNS; at += 1) {
+      sinks[at] = Math.max(sinks[at] as number, sinks[at - 1] as number);
+    }
+    for (let at = first + COLUMNS - 2; at >= first; at -= 1) {
+      easeSink(vertices, sinks, at, at + 1);
+    }
+  }
+  easeAlong(vertices, sinks, rows);
+}
+
+/** {@link easeSinks} along the road: one pass forward and one back, as {@link tapered}'s. */
+function easeAlong(vertices: Float32Array, sinks: Float64Array, rows: number): void {
+  const perRow = COLUMNS * 2;
+  for (let row = 1; row < rows; row += 1) {
+    for (let at = row * perRow; at < (row + 1) * perRow; at += 1) {
+      easeSink(vertices, sinks, at, at - perRow);
+    }
+  }
+  for (let row = rows - 2; row >= 0; row -= 1) {
+    for (let at = row * perRow; at < (row + 1) * perRow; at += 1) {
+      easeSink(vertices, sinks, at, at + perRow);
+    }
+  }
+}
+
+/** Sinks vertex `at` to within {@link SEAM_SINK_PER_METRE} a metre of its neighbour `by`. */
+function easeSink(vertices: Float32Array, sinks: Float64Array, at: number, by: number): void {
+  const deep = sinks[by] as number;
+  const own = sinks[at] as number;
+  if (!(deep > own)) return;
+  const dx = (vertices[at * 3] as number) - (vertices[by * 3] as number);
+  const dz = (vertices[at * 3 + 2] as number) - (vertices[by * 3 + 2] as number);
+  sinks[at] = Math.max(own, deep - SEAM_SINK_PER_METRE * Math.sqrt(dx * dx + dz * dz));
+}
+
 /** Each column's lateral offset for the side {@link columnLaterals} was last asked about. */
 const LATERALS = new Float64Array(COLUMNS);
 
@@ -2307,6 +2684,16 @@ let terrainScratch:
       readonly capWay: Int8Array;
       /** The fold's own reach, steadied, before the taper: {@link closeFans}'. */
       readonly folds: Float64Array;
+      /** How far each vertex is sunk under a road, metres. @see sinkUnderRoads */
+      readonly sinks: Float64Array;
+      /** The road's two edges, two points a row and three numbers a point. @see sinkUnderRoads */
+      readonly edges: Float64Array;
+      /** The highest each row's ground stands past the road's edge. @see sinkUnderRoads */
+      readonly tops: Float64Array;
+      /** {@link roadRuns}' answer. */
+      readonly runs: Float64Array;
+      /** How far the road has turned by each row. @see turnOf */
+      readonly turns: Float64Array;
       /** {@link undrawnPairs}' answer. */
       readonly undrawn: Uint8Array;
       /** {@link withoutPairs}' answer: this frame's own index list. */
@@ -2343,6 +2730,11 @@ function terrainScratchFor(rows: number): NonNullable<typeof terrainScratch> {
     capAngle: new Float64Array(rows),
     capWay: new Int8Array(rows),
     folds: new Float64Array(rows * 2),
+    sinks: new Float64Array(vertexCount),
+    edges: new Float64Array(rows * 6),
+    tops: new Float64Array(rows),
+    runs: new Float64Array(Math.ceil(rows / RUN_STRETCHES) * RUN_NUMBERS),
+    turns: new Float64Array(rows),
     undrawn: new Uint8Array(rows),
     indices: new Uint32Array(Math.max(0, rows - 1) * 2 * TERRAIN_BANDS * 6),
   };
@@ -2558,7 +2950,7 @@ export function standingOnGround<
         item.z,
         y,
         item.y,
-        OWN_GROUND_METRES,
+        mesh.sunken === true ? OWN_BY_SUNKEN_METRES : OWN_GROUND_METRES,
         runs.steepest * half,
       );
       if (!runAlong(mesh, across, fanned, bounds, limits, item, half, ownTop, runs)) continue;
@@ -3004,6 +3396,14 @@ function runAlong<T extends { readonly x: number; readonly z: number; readonly r
  * and 224 at 0.5.
  */
 const OWN_GROUND_METRES = 1;
+
+/**
+ * And in a frame that sank ground under a road ({@link TerrainMesh.sunken}):
+ * **0.5** — #4970. A sheet of another leg's that stood metres over a piece is
+ * by it once sunk, and goes up and down there with the rider: a fence 90 m
+ * ahead on `windingRoute(1_500, 60, 160)` stepped 0.77 m on to it and off.
+ */
+const OWN_BY_SUNKEN_METRES = 0.5;
 
 /**
  * The ground a long piece's point is on — #4882: `top`, the highest over it;
@@ -5690,19 +6090,7 @@ function seamReach(
   // is most frames of most rides: no two rows can face further apart than the
   // whole corridor turns, and that is a sum along it. Without this a build on
   // a straight road took 40 % longer, measured.
-  let turned = 0;
-  let least = 0;
-  let most = 0;
-  for (let row = 1; row <= last; row += 1) {
-    const ax = normals[(row - 1) * 2] as number;
-    const az = normals[(row - 1) * 2 + 1] as number;
-    const bx = normals[row * 2] as number;
-    const bz = normals[row * 2 + 1] as number;
-    turned += Math.atan2(ax * bz - az * bx, ax * bx + az * bz);
-    least = Math.min(least, turned);
-    most = Math.max(most, turned);
-  }
-  if (!(most - least > SEAM_TURN_RADIANS)) return out;
+  if (!(turnOf(normals, centre.length) > SEAM_TURN_RADIANS)) return out;
   if (lentFacing.length < centre.length) lentFacing = new Float64Array(centre.length);
   const facing = lentFacing;
   for (let row = 0; row <= last; row += 1) {
@@ -5769,6 +6157,27 @@ function seamReach(
     }
   }
   return out;
+}
+
+/**
+ * How far apart, in radians, the two most different ways a corridor's rows
+ * face are: a sum along it, each row's into `sums` where it is asked for.
+ */
+function turnOf(normals: Float64Array, rows: number, sums?: Float64Array): number {
+  let turned = 0;
+  let least = 0;
+  let most = 0;
+  for (let row = 1; row < rows; row += 1) {
+    const ax = normals[(row - 1) * 2] as number;
+    const az = normals[(row - 1) * 2 + 1] as number;
+    const bx = normals[row * 2] as number;
+    const bz = normals[row * 2 + 1] as number;
+    turned += Math.atan2(ax * bz - az * bx, ax * bx + az * bz);
+    least = Math.min(least, turned);
+    most = Math.max(most, turned);
+    if (sums !== undefined) sums[row] = turned;
+  }
+  return most - least;
 }
 
 /**

@@ -225,7 +225,7 @@ describe('a plant beside an open-world road keeps the ground it stands on — #4
   );
 
   it('and so does a tree on a mapped town’s verge', () => {
-    const profile = asView(windingRoute(1_500, 65, 170));
+    const profile = asView(windingRoute(1_500, 60, 170));
     const origin = corridorOrigin(profile);
     const landUse: LandUseFeature[] = [];
     const buildings: BuildingFeature[] = [];
@@ -262,10 +262,16 @@ describe('a plant beside an open-world road keeps the ground it stands on — #4
         profile.totalDistance,
       ).map(placeOf),
     );
-    const { hops, groundHops, seen } = ridden(profile, 90, 200, (item) => town.has(placeOf(item)), {
-      within: Number.POSITIVE_INFINITY,
-      scenery,
-    });
+    const { hops, groundHops, seen } = ridden(
+      profile,
+      2_200,
+      2_300,
+      (item) => town.has(placeOf(item)),
+      {
+        within: Number.POSITIVE_INFINITY,
+        scenery,
+      },
+    );
     expect(hops).toStrictEqual([]);
     expect(seen).toBeGreaterThan(1_000);
     expect(groundHops).toBeGreaterThan(5);
@@ -273,9 +279,9 @@ describe('a plant beside an open-world road keeps the ground it stands on — #4
 
   it('and a tree along a village street', () => {
     const { hops, groundHops, seen } = ridden(
-      asView(windingRoute(1_500, 65, 170)),
-      2_160,
-      2_260,
+      asView(windingRoute(1_500, 60, 170)),
+      800,
+      900,
       (item) => item.setting === 'street',
       { within: Number.POSITIVE_INFINITY },
     );

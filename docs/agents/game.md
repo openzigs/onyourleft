@@ -2346,6 +2346,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         point closed round the road's end (§`retracedRoles`),
                         or drawn 1.5 m under where it only lies alongside
                         (#2469).
+                        ⚠️ Since #4970 no ground lies over another stretch of
+                        the drawn road: `clearReach` keeps only the COLUMNS off
+                        it, so §`sinkUnderRoads` lowers each triangle that lies
+                        over a road's edge to 0.5 m under it, and lets the
+                        ground back up from there at a slope. Only heights
+                        move, never the road's edge or its verge's foot.
+                        `TerrainMesh.sunken` says a frame did, and there a wall
+                        or fence takes a sheet as its own only within 0.5 m of
+                        its planned height. `road-uncovered.test.ts`.
                         ⚠️ Since #4599 no quad is drawn between two sheets of
                         that ground — a sunk row and a drawn one, or turned
                         rows and a row that is not their anchor.
