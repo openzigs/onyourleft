@@ -188,6 +188,8 @@ async function measure(): Promise<FilmMeasurement> {
   // Built again for each draw, as a ride's are: a second frame takes the first's ground.
   const a = 1_000;
   const b = 1_004;
+  const { x, z } = at(a).camera;
+  const rider = { x, z };
   const lens = (apertureMetres: number, fieldOfViewDegrees = 60): FilmLens => ({
     fieldOfViewDegrees,
     focusMetres: 6,
@@ -199,7 +201,7 @@ async function measure(): Promise<FilmMeasurement> {
     apertureMetres = 0,
   ): Uint8Array => {
     for (const [distance, exposure] of moments) {
-      view.render({ ...at(distance), film: { lens: lens(apertureMetres), exposure } });
+      view.render({ ...at(distance), film: { lens: lens(apertureMetres), rider, exposure } });
     }
     const bytes = view.negative?.();
     if (bytes === undefined) throw new Error('no film frame was finished');
@@ -216,7 +218,7 @@ async function measure(): Promise<FilmMeasurement> {
     );
 
   // The same place through the same lens, straight to the canvas.
-  view.render({ ...at(a), film: { lens: lens(0) } });
+  view.render({ ...at(a), film: { lens: lens(0), rider } });
   const gl = canvas.getContext('webgl2');
   if (gl === null) throw new Error('no WebGL 2');
   const rgba = new Uint8Array(WIDTH * HEIGHT * 4);
@@ -231,7 +233,10 @@ async function measure(): Promise<FilmMeasurement> {
 
   const whole = take([[a, { first: 0, draws: 64, of: 64 }]]);
   const film = levels(whole);
-  view.render({ ...at(a), film: { lens: lens(0), exposure: { first: 0, draws: 1, of: 2 } } });
+  view.render({
+    ...at(a),
+    film: { lens: lens(0), rider, exposure: { first: 0, draws: 1, of: 2 } },
+  });
   const readEarly = view.negative?.() !== undefined;
 
   const [fa, fb, fab, fbb] = [one(a), one(b), two(a, b), two(b, b)];
@@ -257,13 +262,13 @@ async function measure(): Promise<FilmMeasurement> {
   /** The ride at `a` with another rider between the ride camera and the rider. */
   const withOneBetween = (film: SceneFrame['film']): SceneFrame => {
     const frame = at(a);
-    const rider = frame.markers.find((marker) => marker.kind === 'rider');
-    if (rider === undefined) throw new Error('no rider');
+    const own = frame.markers.find((marker) => marker.kind === 'rider');
+    if (own === undefined) throw new Error('no rider');
     const near = {
-      ...rider,
+      ...own,
       kind: 'bot' as const,
-      x: rider.x - rider.headingX * 2.2,
-      z: rider.z - rider.headingZ * 2.2,
+      x: own.x - own.headingX * 2.2,
+      z: own.z - own.headingZ * 2.2,
     };
     return { ...frame, film, markers: [...frame.markers, near] };
   };
@@ -276,7 +281,7 @@ async function measure(): Promise<FilmMeasurement> {
     }
     return changed / (WIDTH * HEIGHT);
   };
-  const riderBetween = [covered({ lens: lens(0) }), covered(undefined)] as const;
+  const riderBetween = [covered({ lens: lens(0), rider }), covered(undefined)] as const;
   /** Every pixel's change in green, 0 to 255, when riders are told to fade. */
   const fades = (film: SceneFrame['film']): number[] => {
     const told = (['off', 'fade'] as const).map((fade) => {
@@ -290,7 +295,7 @@ async function measure(): Promise<FilmMeasurement> {
     );
   };
   const faded = {
-    film: Math.max(...fades({ lens: lens(0) })),
+    film: Math.max(...fades({ lens: lens(0), rider })),
     ridden: mean(fades(undefined).map((change) => (change > 8 ? 1 : 0))),
   };
   /** What the view counts at the camera, with a post 0.45 m on and 0.3 m to one side. */
@@ -307,7 +312,7 @@ async function measure(): Promise<FilmMeasurement> {
       scale: 1,
       variant: 0,
     };
-    const film = { lens: lens(0, fieldOfViewDegrees) };
+    const film = { lens: lens(0, fieldOfViewDegrees), rider };
     view.render({ ...frame, film, scatter: [...frame.scatter, post] });
     return view.filmCut;
   };
@@ -330,8 +335,8 @@ async function measure(): Promise<FilmMeasurement> {
   };
   // The same tree each time, so the clear frame differs in nothing but where it stands.
   const cut = {
-    clear: cutBy(30, { lens: lens(0) }),
-    inTree: cutBy(0.4, { lens: lens(0) }),
+    clear: cutBy(30, { lens: lens(0), rider }),
+    inTree: cutBy(0.4, { lens: lens(0), rider }),
     ridden: cutBy(0.4, undefined),
     besideWide: besideBy(60),
     besideLong: besideBy(10),
@@ -438,7 +443,12 @@ async function measureSun(): Promise<FilmSunMeasurement> {
     const filmed = film.frame(frame, 1_000, 0, WIDTH / HEIGHT);
     if (filmed === undefined) throw new Error('the shot is not open');
     // The road and the rider alone in the picture: nothing else is there to shade it.
-    view.render({ ...frame, scatter: [tree], camera: filmed.camera, film: { lens: filmed.lens } });
+    view.render({
+      ...frame,
+      scatter: [tree],
+      camera: filmed.camera,
+      film: { lens: filmed.lens, rider: frame.camera },
+    });
     const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
     gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     if (gl.getError() !== gl.NO_ERROR) glErrors += 1;

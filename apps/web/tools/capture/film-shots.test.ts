@@ -13,6 +13,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { kilograms, metres, watts, type RouteProfile } from '@onyourleft/domain';
 
+import { BICYCLE_REAR_CONTACT_METRES, WHEELBASE_METRES } from '../../src/game/bicycle';
 import { cameraRig, type RigPoint } from '../../src/game/camera';
 import { leavesIn } from '../../src/game/bare-trees';
 import type { Composition } from '../../src/game/composed/composition-file';
@@ -35,6 +36,8 @@ import { filmRideOptions, type FilmRequest } from './film-args';
 import { FILM_SHOTS, type FilmScene } from './scripts/film';
 
 const ASPECT = 16 / 9;
+/** How far up the top of the film's rider's helmet is. */
+const HELMET_METRES = 1.76;
 const [TOP] = REALISTIC_LADDER;
 /** What the rung a film is drawn on gives a ride's frame. */
 const REALISTIC_TOP_ITEMS = (TOP?.scatterItems ?? 0) + (TOP?.structureItems ?? 0);
@@ -241,6 +244,21 @@ describe('the film’s shots, on their own road — #4962', () => {
     },
   );
 
+  it('keeps her helmet and tyres in a 2.39 : 1 cut, in every shot that shows her whole — #4983', () => {
+    const whole = FILMED.filter(([, shot]) =>
+      ends(shot).every((at) => inFrame(at) && spans(at) < 1),
+    );
+    expect(whole.map(([name]) => name)).toEqual(['park-wide', 'park-side', 'park-bare']);
+    for (const [name, shot] of whole) {
+      const all = stood(
+        shot,
+        Array.from({ length: 5 * shot.seconds }, (_, at) => at / 5),
+      );
+      // The cut keeps the middle 74.4 % of a 16 : 9 picture's height.
+      expect(Math.max(...all.map(spans)), name).toBeLessThan(0.74);
+    }
+  });
+
   it('sees her chest and face from in front and to one side, through 85 mm, the rest soft', () => {
     const shot = shotOf('park-front');
     expect(shot.camera).toMatchObject({ millimetres: 85 });
@@ -278,8 +296,8 @@ describe('the film’s shots, on their own road — #4962', () => {
         const top = Math.atan2(rider.y + helmet - eye.y, flat);
         return Math.tan(top - aim) / Math.tan((through.fieldOfViewDegrees * Math.PI) / 360);
       };
-      expect(up(theirs, 1.76)).toBeGreaterThan(0.7);
-      expect(Math.abs(up(at, 1.52) - up(theirs, 1.76))).toBeLessThan(0.04);
+      expect(up(theirs, HELMET_METRES)).toBeGreaterThan(0.7);
+      expect(Math.abs(up(at, 1.52) - up(theirs, HELMET_METRES))).toBeLessThan(0.04);
     });
   });
 
@@ -372,6 +390,29 @@ describe('the film’s shots, on their own road — #4962', () => {
     expect([set.capture, set.on]).toEqual([ridden.capture, ridden.on]);
   });
 });
+
+/** How far from the picture's middle her helmet and tyres come, up or down: 1 is its edge. */
+function spans({ eye, target, rider, lens }: Stood): number {
+  const flat = Math.hypot(target.x - eye.x, target.z - eye.z);
+  const [x, z] = [(target.x - eye.x) / flat, (target.z - eye.z) / flat];
+  const aim = Math.atan2(target.y - eye.y, flat);
+  /** A place `along` the bicycle and `up` it. */
+  const from = (along: number, up: number): number => {
+    const ahead =
+      (rider.x + along * rider.headingX - eye.x) * x +
+      (rider.z + along * rider.headingZ - eye.z) * z;
+    const above = rider.y + up - eye.y;
+    return Math.abs(
+      (above * Math.cos(aim) - ahead * Math.sin(aim)) /
+        (ahead * Math.cos(aim) + above * Math.sin(aim)),
+    );
+  };
+  const wheels = [BICYCLE_REAR_CONTACT_METRES, BICYCLE_REAR_CONTACT_METRES + WHEELBASE_METRES];
+  return (
+    Math.max(from(0, HELMET_METRES), ...wheels.map((along) => from(along, 0))) /
+    Math.tan((lens.fieldOfViewDegrees * Math.PI) / 360)
+  );
+}
 
 /** Whether the rider is in the picture, or within `spare` degrees of its side. */
 function inFrame(at: Stood, spare = 0): boolean {

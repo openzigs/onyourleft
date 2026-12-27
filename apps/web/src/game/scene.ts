@@ -1641,6 +1641,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     land: input.landClass ?? NO_LAND_CLASS,
     corridor,
     riderDistance,
+    behindMetres: input.behindMetres,
     // #4451: and the mapped spans' parapets: a guard rail ran through them.
     // #4821: each side's own, where a side street's mouth opens one.
     bridges: walls,
@@ -3670,6 +3671,7 @@ function scenery(
         {
           maxItems: scatterBudget,
           riderMetres: riderDistance,
+          wholeBehind: input.behindMetres !== undefined,
           offView: corridor.offView,
           planted: plantedAhead,
           room,

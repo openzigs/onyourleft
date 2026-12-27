@@ -73,7 +73,7 @@ const BESIDE: NonNullable<FilmScene['camera']> = {
     },
   ],
   ease: 'linear',
-  millimetres: 28,
+  millimetres: 23,
   aperture: 2.8,
   behindMetres: 400,
 };

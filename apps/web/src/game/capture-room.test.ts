@@ -157,8 +157,8 @@ describe('the scripted room — #4937', () => {
       expect(markers).toHaveLength(others.length + 1);
       for (const marker of markers) {
         const { across } = alongRoad(corridor, marker, along);
-        // On a straight the app draws one who comes back past the others 2.41 m
-        // out, 0.94 m short of the paint: the nearest anybody comes to it.
+        // On a straight the app draws one who comes back past the others 2.42 m
+        // out, 0.93 m short of the paint: the nearest anybody comes to it.
         expect(
           Math.abs(across),
           `${marker.kind} across the road at ${String(second)} s`,

@@ -107,7 +107,7 @@ function gate(size?: [number, number]) {
   const on = recorded(lens.at, size);
   const film = new FilmGate();
   const draw = (exposure?: FilmExposure, through = LENS): void => {
-    film.draw(on.renderer, world, lens.camera, { lens: through, exposure });
+    film.draw(on.renderer, world, lens.camera, { lens: through, rider: { x: 0, z: 0 }, exposure });
   };
   return { ...lens, ...on, film, draw };
 }
