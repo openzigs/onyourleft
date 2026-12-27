@@ -261,6 +261,22 @@ export function clippedShare(frame: Buffer): number {
   return clipped / (levels.length / 3);
 }
 
+/**
+ * What the tool says of the most of any frame that {@link clippedShare} counted.
+ * Said of every film shot, however little it is and when it is nothing, so that
+ * a clean sky and a share that was never measured do not look the same — #4961.
+ * Of a feature scene nothing is measured (`undefined`), and nothing is said.
+ */
+export function clippedLine(share: number | undefined): string | undefined {
+  if (share === undefined) return undefined;
+  const top = 'at the top of the master’s range';
+  if (share === 0) return `nothing in any frame is ${top}`;
+  // Two figures of it, or 0.00 % would be said of what is there.
+  const line = `up to ${String(Number((100 * share).toPrecision(2)))} % of a frame is ${top}`;
+  // Under a ten-thousandth is a lamp's bulb.
+  return share < 0.0001 ? line : `${line}; \`stops\` on the shot’s camera brings it down`;
+}
+
 /** The top step of the master's ten bits, in sixteen. */
 const CLIPPED_LEVEL = Math.ceil((65_535 * 1022.5) / 1023);
 

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { CAPTURE_SHOT_KEY } from '../../src/game/capture-film';
 import { CAPTURE_SCENES } from '../../src/game/capture-scene';
 import {
+  clippedLine,
   clippedShare,
   filmCredit,
   FILM_FPS,
@@ -218,6 +219,18 @@ describe('what a frame has lost at the top — #4937', () => {
       ]).buffer,
     );
     expect(clippedShare(frame)).toBe(0.5);
+  });
+
+  it('is said of every film shot, a clean one and one with next to nothing lost, and not of what was not measured — #4961', () => {
+    expect(clippedLine(0)).toBe('nothing in any frame is at the top of the master’s range');
+    // One pixel of a 3840 × 2160 frame.
+    expect(clippedLine(1 / (3840 * 2160))).toBe(
+      'up to 0.000012 % of a frame is at the top of the master’s range',
+    );
+    expect(clippedLine(0.00004)).toMatch(/^up to 0\.004 %/u);
+    expect(clippedLine(0.00004)).not.toMatch(/stops/u);
+    expect(clippedLine(0.0123)).toMatch(/^up to 1\.2 % .*; `stops` on the shot’s camera/u);
+    expect(clippedLine(undefined)).toBeUndefined();
   });
 });
 

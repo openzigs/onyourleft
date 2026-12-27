@@ -72,8 +72,11 @@ export interface FilmResult {
   readonly along: readonly [number, number];
   /** How a film shot was taken, as it opened and as it closed — #4971. Of a feature scene, nothing. */
   readonly taken: readonly NonNullable<CaptureSnapshot['film']>[];
-  /** The most of any film shot's frame that was as bright as the master can say. @see clippedShare */
-  readonly clipped: number;
+  /**
+   * The most of any film shot's frame that was as bright as the master can say.
+   * Of a feature scene, which nobody grades, `undefined`: not measured. @see clippedShare
+   */
+  readonly clipped: number | undefined;
 }
 
 /**
@@ -245,7 +248,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
         secondsPerSecond: took(startedAt),
         along: [0, 0],
         taken: [],
-        clipped: 0,
+        clipped: undefined,
       };
     });
   }
@@ -274,7 +277,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
       name,
       ...(CALLOUT_PANELS[name] as { readonly selector: string; readonly label?: string }),
     }));
-    let clipped = 0;
+    let clipped: number | undefined;
     let opening: CaptureSnapshot['film'];
     const encoder = encode(camera === undefined ? 'png' : 'film');
     const startedAt = Date.now();
@@ -298,7 +301,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
             opening ??= last.film;
           }
           const finished = await negative(page, request.width * request.height * 6);
-          clipped = Math.max(clipped, clippedShare(finished));
+          clipped = Math.max(clipped ?? 0, clippedShare(finished));
           await encoder.write(finished);
         }
         options.onFrame?.(frame + 1, frames);
