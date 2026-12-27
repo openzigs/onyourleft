@@ -60,6 +60,31 @@
  * that frame kept the next animation frame from arriving, which is the same
  * quantity the ladder was always fed on an uncapped rung, and the same
  * quantity whatever the cap. A frame after a skipped one reports nothing.
+ *
+ * ## A ride held below its rung — #5006
+ *
+ * A built-in route may be drawn at a steady 30 on a rung that asks for more
+ * (`presets/presets.ts` §`STEADY_PRESETS`): `heldTo`, and the lower of the two
+ * is the cap. That ride is still on a rung the ladder may take up or down, and
+ * the gap after a drawn frame alone would mislead it. Where the GPU is what is
+ * behind, the animation frame after a drawn one can come on time and the NEXT
+ * one late: every picture stands for 50 ms, every sample reads 16.7, and a
+ * ride that stutters is given a rung back. So a held ride's sample is taken
+ * when the next picture is drawn, once for each: how long the picture stood
+ * where the next came late, and the gap after it where it did not.
+ * {@link PacedFrame.stoodMs} is the first of those whichever it was, for a wait
+ * that counts time ridden.
+ *
+ * ⚠️ **Late is against when the picture was DUE** ({@link LATE_SHARE}), and not
+ * the ladder's 45 ms. A picture one refresh late stands 50 ms on a 60 Hz
+ * display but 44.4 at 90 and 41.7 at 120, and one on time can stand 50 at 40.
+ * {@link PacedFrame.late} says it, because the ladder cannot read it from the
+ * time. It counts towards the ladder's share of late frames, which gives up
+ * detail; its run of slow frames, which can leave realism, is still 45 ms.
+ *
+ * One late picture is not seen: at 90 Hz and over, where nearly every frame
+ * takes all its refreshes, no gap says what a refresh is. Such a ride is never
+ * given a rung back, because its frames are over the mean a climb asks for.
  */
 
 import { DISPLAY_RATE, QUALITY_LADDER } from './quality';
@@ -84,6 +109,13 @@ const EARLY_SHARE = 3 / 8;
  * further below the cap than this.
  */
 const WHOLE_REFRESHES_WITHIN = 0.02;
+
+/**
+ * How much of a refresh over the cap's interval a held picture stands before it
+ * is late: three quarters — #5006. One on time stands up to two thirds over, at
+ * 40 Hz, and one a refresh late a whole one, at 60, 90 and 120.
+ */
+const LATE_SHARE = 3 / 4;
 
 /** How many of the last gaps between animation frames the refresh is read from. */
 const GAPS_KEPT = 32;
@@ -177,8 +209,13 @@ export interface PacedFrame {
   /**
    * The sample for the quality ladder, if this animation frame produced one:
    * the gap since the previous animation frame, only when that one was drawn.
+   * Where the ride is held below its rung, "A ride held below its rung" above.
    */
   readonly frameMs: number | undefined;
+  /** How long the picture {@link frameMs} is about was shown, on a held ride alone — #5006. */
+  readonly stoodMs?: number | undefined;
+  /** Whether that picture stood past when the next was due, on a held ride alone — #5006. */
+  readonly late?: boolean | undefined;
 }
 
 export class FramePacer {
@@ -187,7 +224,11 @@ export class FramePacer {
   #drawnAt = 0;
   #previousAt: number | undefined;
   #previousDrawn = false;
+  /** The gap that followed the last drawn frame, once there has been one. */
+  #afterDrawn: number | undefined;
   #cap: number | undefined;
+  /** The display's refresh, as the last frame judged against a due time read it. */
+  #refresh: number | undefined;
   readonly #gaps: number[] = [];
 
   /**
@@ -196,10 +237,13 @@ export class FramePacer {
    *
    * ⚠️ `at` is the timestamp the animation frame's callback was HANDED, not a
    * clock read inside it — #4955.
+   *
+   * `heldTo` is the rate this ride is held to, {@link DISPLAY_RATE} for none:
+   * the lower of the two caps is drawn at — #5006.
    */
-  frame(at: number, rungCap: number): PacedFrame {
+  frame(at: number, rungCap: number, heldTo: number = DISPLAY_RATE): PacedFrame {
     const gap = this.#previousAt === undefined ? undefined : Math.max(0, at - this.#previousAt);
-    const frameMs = this.#previousDrawn ? gap : undefined;
+    if (this.#previousDrawn) this.#afterDrawn = gap;
     if (gap !== undefined) {
       this.#gaps.push(gap);
       if (this.#gaps.length > GAPS_KEPT) this.#gaps.shift();
@@ -207,13 +251,31 @@ export class FramePacer {
     // ⚠️ Normalised BEFORE it is compared with the last one: `NaN !== NaN`, so
     // a NaN cap compared raw would read as a new cap on every frame, restart
     // the schedule every frame and draw every frame — failing open again.
-    const cap = honouredCap(rungCap);
+    const rung = honouredCap(rungCap);
+    const held = heldTo < rung;
+    const cap = held ? heldTo : rung;
     const draw = this.#draws(at, cap);
+    const stoodMs = held && draw && this.#afterDrawn !== undefined ? at - this.#drawnAt : undefined;
+    const late = stoodMs === undefined ? undefined : this.#isLate(stoodMs, cap);
+    let frameMs: number | undefined;
+    if (!held) frameMs = this.#previousDrawn ? gap : undefined;
+    else if (stoodMs !== undefined) frameMs = late === true ? stoodMs : this.#afterDrawn;
     this.#cap = cap;
     this.#previousAt = at;
     this.#previousDrawn = draw;
     if (draw) this.#drawnAt = at;
-    return { draw, frameMs };
+    return { draw, frameMs, stoodMs, late };
+  }
+
+  /**
+   * Whether a picture that stood `stoodMs` was still up when the next was due.
+   *
+   * ⚠️ The gap after it bounds the refresh: where most frames take two
+   * refreshes the refresh is read as two, and a gap of one says otherwise.
+   */
+  #isLate(stoodMs: number, cap: number): boolean {
+    const refresh = Math.min(this.#refresh ?? Infinity, this.#afterDrawn ?? Infinity);
+    return stoodMs > 1000 / cap + LATE_SHARE * refresh;
   }
 
   /** Whether the frame at `at` is drawn, and when the next one is due. */
@@ -226,6 +288,7 @@ export class FramePacer {
       return true;
     }
     const refresh = refreshOf(this.#gaps) ?? 0;
+    this.#refresh = refresh;
     const whole = wholeRefreshes(interval, refresh);
     const due = whole === undefined ? this.#due : this.#drawnAt + whole * refresh;
     // Never more than a share of the cap itself, so a refresh read too long

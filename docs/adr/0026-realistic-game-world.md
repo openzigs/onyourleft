@@ -716,3 +716,17 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   of the realistic world: only the slow average does, as before. Frame time stays the only input, 45 ms is unchanged, stepping down out of realism is still by whole
   world and for the rest of the ride, and the stylised ladder is untouched. Nothing else in this
   ADR's decisions changes.
+- **2026-12-27** — **On one built-in route the realistic world is drawn at a steady 30.** On the
+  maintainer's decision of that day ([#5006](https://github.com/openzigs/onyourleft/issues/5006)),
+  after riding the same stretch of the Central Park loop on a tablet at full speed and at 30: the
+  steady 30 is the smoother. The realistic rungs draw at the display's rate, and still do. A
+  built-in route may now hold a ride on any of them to the lower of 30 and the rung's own cap, and
+  the Central Park loop does; another takes it with one entry (`apps/web/src/game/presets/presets.ts`
+  §`STEADY_PRESETS`). It is not a step of the ladder, so D-3's order stands: under pressure the world
+  still gives up detail, and then itself, before a rung gives up frame rate. A ride that falls back to
+  the stylised world is at that world's own rate and quality at once. A lap race, a Delivery round and
+  a capture are not held. The two rules a realistic ride steps down on are unchanged; on a held ride
+  a picture that stood a refresh longer than it should counts in the share of late frames, whichever of
+  its refreshes came late and also where that is under the same 45 ms, as on a 90 or 120 Hz display;
+  and the minute of smooth riding a climb waits for is a minute ridden. Nothing else in this ADR's
+  decisions changes.

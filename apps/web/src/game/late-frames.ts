@@ -97,9 +97,18 @@
  * if the rung below stuttered as much as the top one. How far down a real ride
  * goes, and how soon it comes back, is the tablet's to say.
  *
- * Pure throughout: the state is the caller's, and no clock is read. Every
- * realistic rung draws at the display's rate, so every frame is a drawn one and
- * the frame times add up to the time ridden.
+ * ## A ride held at 30 — #5006
+ *
+ * Every realistic rung draws at the display's rate, so on most rides every frame
+ * is a drawn one and the frame times add up to the time ridden. A built-in route
+ * held at a steady 30 skips every other refresh, so there they add up to half of
+ * it. The count is of pictures all the same, and a window of 300 is ten seconds.
+ * The minute a climb waits for is a minute ridden, so {@link countFrame} is
+ * handed how long each picture stood beside how long its frame took. "Late" is
+ * over the same 45 ms, or a picture that stood a refresh longer than it should:
+ * 50 ms on a 60 Hz display, and 44 at 90 (`frame-pacer.ts` §`PacedFrame.late`).
+ *
+ * Pure throughout: the state is the caller's, and no clock is read.
  */
 
 /** How many drawn frames make one block, the step the window moves by. */
@@ -193,6 +202,8 @@ export interface LateFrames {
   readonly frames: number;
   readonly late: number;
   readonly ms: number;
+  /** How long the block's pictures stood: {@link ms}, but on a held ride. */
+  readonly stoodMs: number;
   /** The smooth windows' time less the others', never under nought. */
   readonly smoothMs: number;
   /** How long a climb waits for. */
@@ -213,29 +224,39 @@ export const NO_LATE_FRAMES: LateFrames = {
   frames: 0,
   late: 0,
   ms: 0,
+  stoodMs: 0,
   smoothMs: 0,
   waitMs: FIRST_CLIMB_WAIT_MS,
   climbed: false,
   held: false,
 };
 
-/** The count after one more drawn frame. */
-export function countFrame(state: LateFrames, frameMs: number, isLate: boolean): LateFrames {
+/** The count after one more drawn frame, which took `frameMs` and was shown for `stood`. */
+export function countFrame(
+  state: LateFrames,
+  frameMs: number,
+  isLate: boolean,
+  stood = frameMs,
+): LateFrames {
   if (frameMs > SUSPENDED_GAP_MS) {
-    return { ...state, blocks: [], frames: 0, late: 0, ms: 0, smoothMs: 0 };
+    return { ...state, blocks: [], frames: 0, late: 0, ms: 0, stoodMs: 0, smoothMs: 0 };
   }
   const frames = state.frames + 1;
   const late = state.late + (isLate ? 1 : 0);
   const ms = state.ms + frameMs;
-  if (frames < LATE_BLOCK_FRAMES) return { ...state, frames, late, ms };
+  const stoodMs = state.stoodMs + stood;
+  if (frames < LATE_BLOCK_FRAMES) return { ...state, frames, late, ms, stoodMs };
   const blocks = [...state.blocks, { late, ms }].slice(-LATE_WINDOW_BLOCKS);
-  const smoothMs = isSmooth(blocks) ? state.smoothMs + ms : Math.max(0, state.smoothMs - ms);
+  const smoothMs = isSmooth(blocks)
+    ? state.smoothMs + stoodMs
+    : Math.max(0, state.smoothMs - stoodMs);
   return {
     ...state,
     blocks,
     frames: 0,
     late: 0,
     ms: 0,
+    stoodMs: 0,
     smoothMs,
     held: state.held || smoothMs >= state.waitMs,
   };

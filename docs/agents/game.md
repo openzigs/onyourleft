@@ -525,7 +525,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         from. ⚠️ Realistic rungs only, and it never leaves
                         realism. The first rung down gives up sharpness and
                         nothing that stands beside the road, from whatever
-                        scale the device started at (`quality.ts` §`deviceRung`)
+                        scale the device started at (`quality.ts` §`deviceRung`).
+                        ⚠️ **On the Central Park loop the realistic world is
+                        drawn at a steady 30** (#5006), or its rung's own cap
+                        where that is lower: a property of the built-in route,
+                        one entry in `presets/presets.ts` §`STEADY_PRESETS`.
+                        Not in the stylised world, a lap race, a round or a
+                        capture (`GameView.tsx` §`heldRate`); what the ladder
+                        is then told is `frame-pacer.ts` "A ride held below its
+                        rung"
     src/game/contact-shadow.ts
                         where each rider's contact shadow lies (#426) — thrown
                         from `world.ts`'s ONE sun, never a second light

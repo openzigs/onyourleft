@@ -1020,6 +1020,18 @@ export const INITIAL_QUALITY: QualityState = { level: 0, pressure: 0 };
 export interface QualitySample {
   /** A recent frame time in milliseconds. */
   readonly frameMs: number;
+  /**
+   * How long that frame's picture was shown, where the ride is held at a rate
+   * below its rung's — #5006. Absent, it is {@link frameMs}. Read by the
+   * realistic ladder's minute of smooth riding and by nothing else.
+   */
+  readonly stoodMs?: number | undefined;
+  /**
+   * Whether that picture came late for the rate the ride is held to, which on a
+   * 90 or 120 Hz display can be under {@link FRAME_MS_REDUCE_ABOVE} — #5006.
+   * Read by the realistic ladder's count of late frames and by nothing else.
+   */
+  readonly late?: boolean | undefined;
 }
 
 /**
@@ -1510,7 +1522,9 @@ export function deviceRung(
  * | 5 | realistic, reduced resolution and scenery | the rest of the stylised ladder's first step down: scenery, variety, far ground, water shader, surface detail, the near people; one mip coarser (#619); the edge smoothing, where the device has it |
  *
  * and then the stylised top. **No rung lowers the frame cap**, so a hot
- * device still gives up realism before it gives up frame rate (D-3).
+ * device still gives up realism before it gives up frame rate (D-3). A
+ * built-in route may hold a ride on any of them at a steady 30 (#5006,
+ * `presets/presets.ts` §`STEADY_PRESETS`): that is the route's, not a rung's.
  * {@link nextWorldQuality} says what moves a ride down them and back up;
  * only a step past the last leaves realism, for good. `quality-rungs.test.ts`
  * holds that each rung differs from the one above in exactly the fields named
@@ -1810,7 +1824,12 @@ export function nextWorldQuality(
   }
   const last = REALISTIC_LADDER.length - 1;
   const { level } = state.quality;
-  const late = countFrame(state.late ?? NO_LATE_FRAMES, sample.frameMs, isHot(sample));
+  const late = countFrame(
+    state.late ?? NO_LATE_FRAMES,
+    sample.frameMs,
+    isHot(sample) || sample.late === true,
+    sample.stoodMs,
+  );
   // A comfortable frame ends a run of slow ones and starts none towards a
   // climb: a realistic ride climbs on `hasRoom` alone. @see late-frames.ts
   const moved = isCool(sample)
