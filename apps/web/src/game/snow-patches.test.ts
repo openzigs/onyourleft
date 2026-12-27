@@ -90,7 +90,7 @@ describe('how much of level ground is white', () => {
       const square = [...places(corner, corner, 3_000, 17)];
       for (const cover of [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95]) {
         const share = mean(square.map(([x, z]) => snowLyingAt(x, z, cover)));
-        expect(Math.abs(share - cover), `${String(cover)} at ${String(corner)}`).toBeLessThan(0.04);
+        expect(Math.abs(share - cover), `${String(cover)} at ${String(corner)}`).toBeLessThan(0.02);
       }
     }
   });
