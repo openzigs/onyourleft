@@ -2453,7 +2453,10 @@ export function terrainMeshIsCurrent(mesh: TerrainMesh): boolean {
  * own `y`, the same object. Where `onItsOwn` answers a height instead, the
  * item stands at that — #4907: a plant's, which is the ground's under it as it
  * is ridden up to and not this frame's (`settled-ground.ts`). Where that is
- * `NaN` nothing stands there: a village house's plot left empty (#4810).
+ * `NaN` nothing stands there: a village house's plot left empty (#4810). Where
+ * it answers `'planned'`, the item stands on whichever of this frame's sheets
+ * there is nearest its own `y` — #4894: an open-world view's plant, whose ride
+ * has no road known ahead to ask the ground of ({@link sheetNearest}).
  *
  * ⚠️ **And a long piece along the ground under its two ends — #4740, #4774.**
  * A wall, hedge or fence is one 8 m piece ({@link GroundedRuns}, `runs`).
@@ -2491,7 +2494,7 @@ export function standingOnGround<
   items: readonly T[],
   mesh: TerrainMesh,
   footprintOf?: (item: T) => GroundedFootprint | undefined,
-  onItsOwn?: (item: T) => boolean | number,
+  onItsOwn?: (item: T) => boolean | number | 'planned',
   runs?: GroundedRuns<T>,
   slopes?: RunSlopes,
 ): readonly T[] {
@@ -2508,7 +2511,12 @@ export function standingOnGround<
     const y = groundTop(mesh, across, fanned, bounds, limits, item.x, item.z);
     if (Number.isNaN(y)) continue;
     if (slopes !== undefined) slopes.values[kept.length] = 0;
-    const own = onItsOwn?.(item) ?? false;
+    const said = onItsOwn?.(item) ?? false;
+    // #4894: on the sheet by the height it was planned at.
+    const own =
+      said === 'planned'
+        ? sheetNearest(mesh, across, fanned, bounds, limits, item.x, item.z, y, item.y)
+        : said;
     // #4810: a house whose place this pass of the road does not hold it on.
     if (Number.isNaN(own)) continue;
     if (own !== false) {
@@ -3014,10 +3022,11 @@ const OWN_GROUND_METRES = 1;
  * of more than a metre between two frames: that fence 23, of 2.1 m at most, 11
  * of them in the camera's frame; the hedge at x −14.3, z 210 of
  * `windingRoute(1_500, 70, 160)` 37, of 4.4 m at most, 4 in the frame; and the
- * fence at x 1.3, z 64 of the first road 81, of 1.1 m, none in it. On `top`
- * they made 0, 1 and 0. Held in it, a metre over the planned height, the first
- * made none and the hedge 18, but on a 40 m hairpin a hedge was then 2.1 m deep
- * in the ground, and by a 143° corner a fence stood 1.7 m off it.
+ * fence at x 1.3, z 64 of the first road 81, of 1.1 m, none in it. Before #4882,
+ * when every piece stood on `top`, they made 0, 1 and 0. Held in its own ground,
+ * a metre over the planned height, the first made none and the hedge 18, but on
+ * a 40 m hairpin a hedge was then 2.1 m deep in the ground, and by a 143° corner
+ * a fence stood 1.7 m off it.
  */
 function ownGround(
   mesh: TerrainMesh,
@@ -3043,6 +3052,53 @@ function ownGround(
     if (!(next - near > above)) return sheet;
     sheet = next;
   }
+}
+
+/**
+ * The sheet of this frame's ground over a point that is nearest the height
+ * `near` a plant was planned at — #4894. `top` is the highest there, and the
+ * answer wherever one sheet is all there is.
+ *
+ * ⚠️ **What an open-world view's plants stand on**, where a route's have one
+ * height for the ride (`settled-ground.ts`). On the highest, a frame that drew
+ * another leg's ground over a plant for a moment threw it up there and down
+ * again: over the whole of `windingRoute(1_500, 60, 160)` as such a view, a
+ * frame a metre, trees, shrubs, posts and rocks moved by more than a metre
+ * 3 329 times, 985 of them in the camera's frame and within 100 m. Now 134, and
+ * none. What is left is mostly a plant some 210 m ahead whose own ground the
+ * frame did not draw until then.
+ *
+ * ⚠️ **What that costs**: under the other leg's ground a low plant is hidden, as
+ * the walls beside it are ({@link ownGround}) and as a route's plants are. Of
+ * those in the camera's frame within 100 m there, 2.2 in a hundred are hidden
+ * where 0.7 were.
+ *
+ * ⚠️ **The nearest, and not {@link ownGround}'s limits**: a plant has no ends
+ * that may hang, so it needs no rule for ground too far down. By those limits
+ * the hops over four winding roads and a hairpin were 1 177, and are 619.
+ */
+function sheetNearest(
+  mesh: TerrainMesh,
+  across: Float64Array,
+  fanned: Uint8Array,
+  bounds: Float64Array,
+  limits: Float64Array,
+  x: number,
+  z: number,
+  top: number,
+  near: number,
+): number {
+  let nearest = top;
+  let sheet = top;
+  // Down through the sheets until one is under that height, or none is left.
+  while (sheet > near) {
+    const under = sheet - END_SHEET_METRES;
+    const next = groundTop(mesh, across, fanned, bounds, limits, x, z, false, under);
+    if (!(next < sheet)) break;
+    sheet = next;
+    if (Math.abs(sheet - near) < Math.abs(nearest - near)) nearest = sheet;
+  }
+  return nearest;
 }
 
 /**

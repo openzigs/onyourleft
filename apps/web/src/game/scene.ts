@@ -1127,16 +1127,19 @@ const SCATTER_SLOPES: RunSlopes = { values: new Float32Array(512) };
  * The height an item stands at for the whole ride, whichever leg's ground this
  * frame draws over it, or `false` for one that stands on the frame's: a
  * plant's ({@link isScattered}, #4907), and since #4810 a village house
- * model's floor, `NaN` for one whose plot is empty. @see settledHeightAt
+ * model's floor, `NaN` for one whose plot is empty. @see settledHeightAt. On an
+ * open-world view a plant's is `'planned'` (`landform.ts` §`sheetNearest`).
  */
 function settledAt(
   input: SceneInput,
   seed: number,
   riderDistance: number,
   item: ScatterItem,
-): number | false {
+): number | false | 'planned' {
   const house = item.house !== undefined && groundedFootprintOf(item) !== undefined;
   if (!house && !isScattered(item)) return false;
+  // #4894: an open-world ride has no road known ahead to ask.
+  if (!house && sceneryAnchor(input.profile) !== undefined) return 'planned';
   return (
     settledHeightAt(
       input.profile,
@@ -1150,6 +1153,9 @@ function settledAt(
     ) ?? false
   );
 }
+
+/** For what is only kept or left out by this frame's ground, and is stood on it later. */
+const asPlanned = (): boolean => true;
 
 /** Builds one frame. */
 export function sceneFrame(given: SceneInput): SceneFrame {
@@ -1539,7 +1545,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       ground,
       undefined,
       // #3319's review: a city's on its pavement's top, not the ground under it.
-      onItsPavement,
+      // #4894: and the rest as planned until they are stood with the scatter below.
+      asPlanned,
     ),
     streetRoads,
     // The owner's ruling of 2026-12-02 on PR #3578: and a mapped town's
@@ -1558,6 +1565,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
         (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
       ),
       ground,
+      undefined,
+      asPlanned,
     ),
     planted,
     composed?.plants,

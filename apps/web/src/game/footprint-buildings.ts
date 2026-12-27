@@ -66,8 +66,10 @@
  *    ⚠️ Since #4870 a tower may stand on ground that falls by a tenth of its
  *    mapped height ({@link groundRangeOf}). As a house's 2.5 m, that is held
  *    at its corners and its middle only: a deeper dip between two corners
- *    lowers its foot and does not drop it (#4881). It has no plinth, which
- *    would be a cliff: its ground floor is level with the ground before its
+ *    lowers its foot and does not drop it (#4881). ⚠️ But on a road ridden
+ *    twice, a place along its outline where the ground beside the one pass is
+ *    more than 2.5 m from the ground beside the other does drop it. It has no
+ *    plinth, which would be a cliff: its ground floor is level with the ground before its
  *    door, its walls run on down to its foot, with windows on every whole
  *    storey that stands over the lowest ground, and the ground rises over them
  *    uphill. ⚠️ The door's own wall has none down there. On the densest
