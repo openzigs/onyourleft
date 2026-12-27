@@ -222,11 +222,12 @@ describe('a village house stands still in view — #4810', () => {
   );
 
   it.each([
-    ['windingRoute(2_000, 70, 200)', windingRoute(2_000, 70, 200), 610, 1_020],
-    ['windingRoute(2_000, 60, 200)', windingRoute(2_000, 60, 200), 580, 990],
-  ] as const satisfies readonly (readonly [string, RouteProfile, number, number])[])(
+    // One, and not three, since #4970: the ground over the other two is sunk, and they stand on their own.
+    ['windingRoute(2_000, 70, 200)', windingRoute(2_000, 70, 200), 610, 1_020, 1],
+    ['windingRoute(2_000, 60, 200)', windingRoute(2_000, 60, 200), 580, 990, 3],
+  ] as const satisfies readonly (readonly [string, RouteProfile, number, number, number])[])(
     'and has no slope come out from under its base, nor up through its floor, along %s',
-    (_name, profile, from, to) => {
+    (_name, profile, from, to, least) => {
       const raised = new Set<string>();
       for (let along = from; along <= to; along += 10) {
         const frame = frameAt(profile, along);
@@ -246,7 +247,7 @@ describe('a village house stands still in view — #4810', () => {
         }
       }
       // The control: some of them stand on more than they were ever planned on.
-      expect(raised.size).toBeGreaterThan(1);
+      expect(raised.size).toBeGreaterThanOrEqual(least);
     },
   );
 
