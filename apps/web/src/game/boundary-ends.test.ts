@@ -825,7 +825,8 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
     // A frame does not say the height a piece was planned at, only where it
     // stands, which with a dip under it can be nearer another leg's sheet than
     // its own. So where the sheet by that is not the one it stands on, it is
-    // asked for by a height that is only each one's, a hair under a metre below.
+    // asked for by a height that is only each one's: a hair under a metre below,
+    // or under half a one where ground was sunk (`landform.ts` §`OWN_BY_SUNKEN_METRES`).
     const groundUnder = (item: ScatterItem, frame: Frame) => {
       const drawn = { corridor: frame.corridor, mesh: frame.terrain.mesh };
       const off = (ground: ReturnType<typeof groundOf>): number =>
@@ -833,7 +834,9 @@ describe('nothing comes and goes, and nothing moves that its ground did not — 
       const nearest = groundOf(drawn, item);
       if (off(nearest) < 1e-5) return nearest;
       return sheetsOver(drawn.mesh, item.x, item.z)
-        .map((height) => groundOf(drawn, { ...item, y: height - 0.999 }))
+        .map((height) =>
+          groundOf(drawn, { ...item, y: height - (drawn.mesh.sunken ? 0.499 : 0.999) }),
+        )
         .reduce((best, next) => (off(next) < off(best) ? next : best), nearest);
     };
     const underOf = (item: ScatterItem, ground: ReturnType<typeof groundOf>): Seen['under'] => {

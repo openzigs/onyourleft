@@ -2348,10 +2348,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (#2469).
                         ⚠️ Since #4970 no ground lies over another stretch of
                         the drawn road: `clearReach` keeps only the COLUMNS off
-                        it, so §`sinkUnderRoads` lowers each triangle that lies
-                        over a road's edge to 0.5 m under it, and lets the
-                        ground back up from there at a slope. Only heights
-                        move, never the road's edge or its verge's foot.
+                        it, so §`sinkUnderRoads` lowers every corner of a
+                        triangle that lies over a road's edge to 0.5 m under
+                        it, each by its own height, lets the ground back up
+                        from there at a slope, and lowers what is a wall even
+                        so. Only heights move, never the road's edge or its
+                        verge's foot: beside a turning point that climbs, on
+                        `reversalRoute(165)` at 10 %, ground still stands over
+                        the road, as it did before.
                         `TerrainMesh.sunken` says a frame did, and there a wall
                         or fence takes a sheet as its own only within 0.5 m of
                         its planned height. `road-uncovered.test.ts`.

@@ -23,7 +23,12 @@ import {
 
 import { NO_LAND_CLASS } from './land-class';
 import { terrainCorridor, VERGE_DROP_METRES, type TerrainMesh } from './landform';
-import { hairpinRoute, reversalRoute, windingRoute } from './route-fixtures-testing';
+import {
+  hairpinRoute,
+  plannerCornerRoute,
+  reversalRoute,
+  windingRoute,
+} from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { anchorScenery } from './scenery-anchor';
 import { sceneFrame } from './scene';
@@ -142,13 +147,17 @@ function groundAt(profile: RouteProfile, along: number) {
   return { corridor, road, mesh };
 }
 
-/** How upright the least level triangle of the ground within `reach` of `rider` stands: 1 is level, 0 a wall. */
-function steepest(
+/**
+ * How tall the tallest wall of the ground within `reach` of `rider` is, in
+ * metres, 0 with none: a triangle steeper than 60° (`landform.test.ts`
+ * §`GENTLE_STEEPEST`), of more than the quarter of a square metre a rider sees.
+ */
+function tallestWall(
   { vertices, indices }: TerrainMesh,
   rider: { readonly x: number; readonly z: number },
   reach: number,
 ): number {
-  let least = 1;
+  let tallest = 0;
   const corner = (at: number): Vector => {
     const from = (indices[at] as number) * 3;
     return [0, 1, 2].map((k) => vertices[from + k] as number) as Vector;
@@ -166,11 +175,11 @@ function steepest(
       p[2] * q[0] - p[0] * q[2],
       p[0] * q[1] - p[1] * q[0],
     ];
-    // Under a quarter of a square metre is nothing a rider sees.
-    if (Math.hypot(nx, ny, nz) > 0.5)
-      least = Math.min(least, Math.abs(ny) / Math.hypot(nx, ny, nz));
+    const twice = Math.hypot(nx, ny, nz);
+    if (twice <= 0.5 || Math.abs(ny) / twice >= 0.5) continue;
+    tallest = Math.max(tallest, Math.max(a[1], b[1], c[1]) - Math.min(a[1], b[1], c[1]));
   }
-  return least;
+  return tallest;
 }
 
 /** Where the rider is on each road: where ground lay over it, on the two where it did. */
@@ -195,6 +204,11 @@ const ROADS = [
     [30, 405, 960, 1_400],
   ],
   ['bends of 14 m, down at 10 %', () => climbing(windingRoute(1_500, 60, 160), -0.1), [480, 510]],
+  [
+    'bends of 11 m, climbing at 10 %',
+    () => climbing(windingRoute(1_500, 70, 160), 0.1),
+    [255, 970, 1_600],
+  ],
 ] as const satisfies readonly (readonly [string, () => RouteProfile, readonly number[]])[];
 
 describe('no ground is drawn over the ridden road — #4970', () => {
@@ -225,7 +239,12 @@ describe('no ground is drawn over the ridden road — #4970', () => {
 describe('and the ground beside the road is as it was — #4970', () => {
   const winding = ROADS.filter((_, at) => at !== 4);
 
-  it.each(winding)(
+  // The last is the corner where, sunk as deep as the road beside it asked, the
+  // foot of the verge went 3.9 m down.
+  it.each([
+    ...winding,
+    ['a corner of 147°, climbing at 10 %', () => plannerCornerRoute(147, 'left', 0.1), [1_310]],
+  ] as const)(
     'its edge on the road’s and the foot of its verge below it, on %s',
     (_name, road, places) => {
       const profile = road();
@@ -243,20 +262,87 @@ describe('and the ground beside the road is as it was — #4970', () => {
     },
   );
 
-  it('and no wall stands near the rider where it was sunk', () => {
-    const profile = ROADS[0][1]();
-    let sunk = 0;
-    for (let along = 40; along < 2_700; along += 60) {
-      const { corridor, mesh } = groundAt(profile, along);
-      if (mesh.sunken === true) sunk += 1;
-      const rider = corridor.centre.find((point) => point.along >= along);
-      if (rider === undefined) throw new Error('no road');
-      // 60° is 0.5 (`landform.test.ts` §`GENTLE_STEEPEST`). The steepest here is
-      // 0.498, a sliver 2 m tall on the bank a hill over the road became.
-      expect(steepest(mesh, rider, AHEAD_METRES), `${String(along)} m`).toBeGreaterThan(0.49);
+  // Each held to the tallest that stood on that road before any ground was sunk,
+  // a frame every other metre. Sunk three corners by one amount, one stood 3.9 m
+  // tall 8 m ahead at 123 m at 4 %, and 11.9 m tall at 43 m at 10 %.
+  it.each([
+    ['level', () => windingRoute(1_500, 60, 160), 0, [929, 1_273]],
+    ['level, as a view', () => asView(windingRoute(1_500, 60, 160)), 0, [1_609]],
+    ['climbing at 4 %', () => climbing(windingRoute(1_500, 60, 160), 0.04), 1.97, [123, 125]],
+    ['climbing at 10 %', () => climbing(windingRoute(1_500, 60, 160), 0.1), 5, [43, 53, 121, 191]],
+    [
+      'climbing at 10 %, as a view',
+      () => asView(climbing(windingRoute(1_500, 60, 160), 0.1)),
+      0,
+      [1_747, 1_810, 1_906],
+    ],
+    ['climbing at 15 %', () => climbing(windingRoute(1_500, 60, 160), 0.15), 8.12, [115, 176]],
+    ['down at 10 %', () => climbing(windingRoute(1_500, 60, 160), -0.1), 6.91, [281, 476, 726]],
+    [
+      'down at 10 %, as a view',
+      () => asView(climbing(windingRoute(1_500, 60, 160), -0.1)),
+      0,
+      [34],
+    ],
+  ] as const)(
+    'and no wall taller than stood there before is near the rider, %s',
+    (_name, road, before, places) => {
+      const profile = road();
+      let sunk = 0;
+      const swept = Array.from({ length: 67 }, (_, at) => 41 + at * 40);
+      for (const along of [...places, ...swept]) {
+        const { corridor, mesh } = groundAt(profile, along);
+        if (mesh.sunken === true) sunk += 1;
+        const rider = corridor.centre.find((point) => point.along >= along);
+        if (rider === undefined) throw new Error('no road');
+        const tallest = tallestWall(mesh, rider, AHEAD_METRES);
+        expect(tallest, `${String(along)} m`).toBeLessThanOrEqual(before);
+      }
+      expect(sunk).toBeGreaterThan(40);
+    },
+  );
+
+  it('and this reader sees a wall where one stands', () => {
+    const { corridor, mesh } = groundAt(windingRoute(1_500, 60, 160), 970);
+    const rider = corridor.centre.find((point) => point.along >= 970);
+    if (rider === undefined) throw new Error('no road');
+    expect(tallestWall(mesh, rider, AHEAD_METRES)).toBe(0);
+    for (let at = 1; at < mesh.vertices.length; at += 3) {
+      mesh.vertices[at] = (mesh.vertices[at] as number) * 20;
     }
-    expect(sunk).toBeGreaterThan(20);
+    expect(tallestWall(mesh, rider, AHEAD_METRES)).toBeGreaterThan(5);
   });
+
+  // The cost of a build, as a count, which no machine's load moves: how often it
+  // reads the road's points. Before any ground was sunk it was 55 147 on the
+  // first and 174 639 on the second; asking the ground of every stretch made it
+  // 83 806 and 195 847, and the build half as slow again.
+  it.each([
+    ['bends of 14 m', windingRoute(1_500, 60, 160), 55_147],
+    ['bends that come back nearer', windingRoute(1_500, 80, 200), 174_639],
+  ] as const)(
+    'and a build reads the road no more often than before, on %s',
+    (_name, road, before) => {
+      let [reads, builds] = [0, 0];
+      for (let along = 100; along < road.totalDistance - 100; along += 100) {
+        const origin = corridorOrigin(road);
+        const corridor = roadCorridor(road, origin, along);
+        const centre = corridor.centre.map(
+          (point) =>
+            new Proxy(point, {
+              get: (of, name) => {
+                reads += 1;
+                return Reflect.get(of, name) as unknown;
+              },
+            }),
+        );
+        terrainCorridor(road, origin, { ...corridor, centre }, scatterSeed(road), NO_LAND_CLASS);
+        builds += 1;
+      }
+      expect(reads / builds).toBeGreaterThan(1_000);
+      expect(reads / builds).toBeLessThan(before);
+    },
+  );
 
   it.each([
     // A row that draws no ground is over nothing, whatever its points are over.

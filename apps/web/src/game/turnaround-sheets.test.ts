@@ -1152,9 +1152,11 @@ describe('the ground beside the far pass’s road, from the chase camera — #47
   // `[rays in all, most in one frame]` over the 51 frames, on `origin/main`
   // and now. What is left is the cut END of the far pass's road, which has no
   // ground under it and is no one's yet: seen from in front, a slot the
-  // verge's 0.25 m high.
+  // verge's 0.25 m high. Since #4970 the slot of the first is seen whole 242 m
+  // before its turn, and not from 240 m on: ground lay over the road there and
+  // hid three of its four rays (148 in all until then).
   it.each([
-    ['177° to the right', { profile: reversalRoute(177, 'right') }, [1309, 219], [148, 49]],
+    ['177° to the right', { profile: reversalRoute(177, 'right') }, [1309, 219], [151, 49]],
     ['172° to the right', { profile: reversalRoute(172, 'right') }, [1984, 139], [174, 28]],
     ['172° to the left', { profile: reversalRoute(172, 'left') }, [2366, 194], [100, 16]],
     ['167° to the right', { profile: reversalRoute(167, 'right') }, [1601, 89], [151, 26]],
