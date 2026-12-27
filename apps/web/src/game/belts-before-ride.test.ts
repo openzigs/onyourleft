@@ -895,6 +895,16 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     expect([ridden.lit, filmed.lit]).toEqual([false, true]);
   });
 
+  it('leaves the far hills out of the scene when told to', () => {
+    const ring = new HorizonRing();
+    const added: { readonly visible: boolean }[] = [];
+    ring.addTo({ add: (mesh: { readonly visible: boolean }) => added.push(mesh) } as never);
+    expect(added.map(({ visible }) => visible)).toEqual([true]);
+    ring.leaveOut();
+    expect(added.map(({ visible }) => visible)).toEqual([false]);
+    ring.dispose();
+  });
+
   it('casts the shot’s own sun over a film frame, with what stands behind the camera in it, and over no other', async () => {
     await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
     vi.stubGlobal('requestAnimationFrame', () => 0);
@@ -922,20 +932,7 @@ describe('a film shot’s own world, in the capture build and no other — #4962
       variant: 0,
     };
     const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 };
-    // The far hills are one object, and this is it.
-    const hills: { visible: boolean }[] = [];
-    const add = HorizonRing.prototype.addTo;
-    vi.spyOn(HorizonRing.prototype, 'addTo').mockImplementation(function (
-      this: HorizonRing,
-      scene,
-    ) {
-      add.call(this, {
-        add: (mesh: { visible: boolean }) => {
-          hills.push(mesh);
-          scene.add(mesh as never);
-        },
-      } as never);
-    });
+    const leftOut = vi.spyOn(HorizonRing.prototype, 'leaveOut');
     /** What the last view hazed with, and whether it drew the hills. */
     let last: { readonly share?: number | undefined; readonly hills?: boolean | undefined } = {};
     /** How many of the tree a hundred metres behind the camera are drawn. */
@@ -951,7 +948,7 @@ describe('a film shot’s own world, in the capture build and no other — #4962
           view.render({ ...plain, film, scatter });
           return sceneryDrawnOf(view);
         }) as [number, number];
-        last = { share: airOf(view)?.share, hills: hills.at(-1)?.visible };
+        last = { share: airOf(view)?.share, hills: leftOut.mock.calls.length === 0 };
         return withIt - without;
       } finally {
         view.destroy();
