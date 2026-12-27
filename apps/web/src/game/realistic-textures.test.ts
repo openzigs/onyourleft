@@ -932,18 +932,20 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
         const jerseys = [riders.kitColoursOf('female')[0], riders.kitColoursOf('male')[1]].map(
           (kit) => kit?.getHex(),
         );
-        const helmet = riders.helmetsOf('female')?.geometry;
-        const [places, colours] = (['position', 'color'] as const).map((name) => {
-          // The colours have an alpha in the file: read by the vertex, not by three.
-          const from = helmet?.getAttribute(name);
-          return Array.from({ length: from?.count ?? 0 }, (_, at) => [
-            from?.getX(at),
-            from?.getY(at),
-            from?.getZ(at),
+        // The colours have an alpha in the file: read by the vertex, not by three.
+        const helmet = (body: 'female' | 'male', name: 'position' | 'color'): number[] => {
+          const from = riders.helmetsOf(body)?.geometry.getAttribute(name);
+          if (from === undefined) throw new Error(`no helmet for ${body}`);
+          return Array.from({ length: from.count }, (_, at) => [
+            from.getX(at),
+            from.getY(at),
+            from.getZ(at),
           ]).flat();
-        }) as [number[], number[]];
+        };
+        const [places, colours] = [helmet('female', 'position'), helmet('female', 'color')];
+        const others = helmet('male', 'color');
         riders.dispose();
-        return { bicycles, jerseys, places, colours };
+        return { bicycles, jerseys, places, colours, others };
       } finally {
         vi.unstubAllEnvs();
         delete target[CAPTURE_SHOT_KEY];
@@ -968,6 +970,8 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
     ]);
     // Hers alone, and not everybody's.
     expect([film.jerseys[1], film.bicycles[1]]).toEqual([ridden.jerseys[1], ridden.bicycles[1]]);
+    // #4977: the band too, which is on the geometry a body's helmets share.
+    expect(film.others).toEqual(ridden.others);
 
     const painted = Array.from({ length: film.colours.length / 3 }, (_, at) => at).filter(
       (at) => triple(film.colours, at).join() !== triple(ridden.colours, at).join(),

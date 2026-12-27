@@ -1058,7 +1058,9 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
           // line between the ground under its two ends (`boundary-ends.test.ts`).
           // #4882: on whichever leg's ground is its own, where two lie there: a
           // frame does not say the height it was planned at, so each is asked
-          // for by one that is only its, a hair under a metre below it.
+          // for by one that is only its, a hair under a metre below it, or under
+          // half a metre in a frame that sank ground under a road (#4970).
+          const ownLimit = ground.sunken === true ? 0.499 : 0.999;
           const long = BOUNDARY_KINDS.has(each.kind as StructureKind);
           const asked = (y: number) => {
             const under = long
@@ -1066,7 +1068,7 @@ describe('one leg’s ground does not rise through another’s at a very sharp b
               : (x: number, z: number): number => topHeightAt(ground, x, z) ?? Number.NaN;
             return { under, stands: long ? (runOver(under, each)?.y ?? top) : top };
           };
-          const { under, stands } = (long ? hits.map(({ height }) => height - 0.999) : [top])
+          const { under, stands } = (long ? hits.map(({ height }) => height - ownLimit) : [top])
             .map(asked)
             .reduce((best, next) =>
               Math.abs(each.y - next.stands) < Math.abs(each.y - best.stands) ? next : best,

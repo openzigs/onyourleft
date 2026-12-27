@@ -222,7 +222,8 @@ describe('the scripted group ride — #4937', () => {
     expect(others(await rideTo(15))).toBe(3);
     const far = Number.parseInt(field('Draft') ?? '', 10);
     // #4962: on the scene's own road, not the rider's first, and it says whose map that is of.
-    expect(field('To go')).toMatch(/^6\./u);
+    // #4977: from where the scene starts on it, which is near the end of the lap.
+    expect(field('To go')).toMatch(/^0\.5\d km/u);
     expect(root().textContent).toContain('© OpenStreetMap contributors');
     // On their wheels, and two more behind.
     expect(others(await rideTo(41))).toBe(5);
