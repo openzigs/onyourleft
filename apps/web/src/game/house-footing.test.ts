@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { metres, type RouteProfile } from '@onyourleft/domain';
 
-import { DOOR_FLIGHT_METRES, FOUNDATION_METRES, HOUSE_BASE_METRES } from './buildings';
+import { BUILT_KINDS, DOOR_FLIGHT_METRES, FOUNDATION_METRES, HOUSE_BASE_METRES } from './buildings';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import {
   HOUSE_CUT_BEHIND_METRES,
@@ -49,6 +49,7 @@ import {
 import { scatterSeed, type ScatterItem } from './scatter';
 import { sceneFrame } from './scene';
 import {
+  footingOnWay,
   groundedFootprintOf,
   MODEL_PLOT_MARGIN_METRES,
   STRUCTURE_FOOTPRINTS,
@@ -385,6 +386,34 @@ describe('where a frame stands a village’s house models — #4775', () => {
     expect(groundedFootprintOf(kind)?.x).toBe(STRUCTURE_FOOTPRINTS.building.x);
     // A model that is not one of the set stands on the ground under its point, as before.
     expect(groundedFootprintOf({ ...item, house: 999 })).toBeUndefined();
+  });
+
+  it('and gives every building along a way out with no model one on its own outline, the church’s and a farm’s too — #4928', () => {
+    const item = { kind: 'church', x: 0, y: 0, z: 0, rotation: 0, scale: 1, variant: 0 } as const;
+    for (const kind of BUILT_KINDS) {
+      expect(footingOnWay({ ...item, kind }), kind).toEqual({
+        ...STRUCTURE_FOOTPRINTS[kind],
+        depth: HOUSE_BASE_METRES,
+        cut: HOUSE_CUT_METRES,
+        // The 9 m house has windows low in its back wall, and a barn a door.
+        cutBehind:
+          kind === 'building' || kind === 'barn' ? HOUSE_CUT_METRES : HOUSE_CUT_BEHIND_METRES,
+      });
+      // The control: along the road ridden it is stood as it was planned.
+      expect(groundedFootprintOf({ ...item, kind }), kind).toEqual({
+        ...STRUCTURE_FOOTPRINTS[kind],
+        depth: FOUNDATION_METRES,
+      });
+    }
+    // In another building's place it is left out where it was as planned.
+    expect(footingOnWay(item, true)).toEqual({
+      ...footingOnWay(item),
+      fall: 2 * FOUNDATION_METRES,
+    });
+    // A model has the footing it has anywhere, and a field's hedge none.
+    const house = { ...item, kind: 'building', house: 0 } as const;
+    expect(footingOnWay(house)).toBe(groundedFootprintOf(house));
+    expect(footingOnWay({ ...item, kind: 'hedge' })).toBeUndefined();
   });
 
   it('holds 2 m of planned footing on a base of 4 m, a doorstep of cut at the door end, 0.9 m behind a house, and a plan to 0.6 m under a door and 0.3 m short of the footing', () => {

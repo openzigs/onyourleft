@@ -2526,6 +2526,13 @@ export function standingOnGround<
     let stands = y;
     const footprint = footprintOf?.(item);
     if (footprint?.cut !== undefined) {
+      // #4928: and left out where the ground falls further than it may, if anything says so.
+      if (
+        footprint.fall !== undefined &&
+        y - lowestUnder(mesh, across, fanned, bounds, limits, item, footprint) > footprint.fall
+      ) {
+        continue;
+      }
       // #4775: a level floor on a footing. @see footedOn
       stands = footedOn(item, footprint, y, (x, z) =>
         groundTop(mesh, across, fanned, bounds, limits, x, z),
@@ -2758,6 +2765,12 @@ export interface GroundedFootprint {
    * its steps. `cut` where it is not given.
    */
   readonly cutBehind?: number;
+  /**
+   * #4928: how far the ground at a corner may fall below the ground under its
+   * middle, with a `cut`, before the building is left out as one without a
+   * `cut` is. Where it is not given none is.
+   */
+  readonly fall?: number;
 }
 
 /**
@@ -2797,7 +2810,10 @@ export function footedFloor(
  * the road being ridden. What is past that here is on ground those two did not
  * see, another leg's sheet or a corner's fan. Left out for it, 17 of a frame's
  * 57 models went, and came back as the rider moved; set deeper into its uphill
- * ground than `cut`, a house stays.
+ * ground than `cut`, a house stays. Since #4928 a building with no model along
+ * such a way is stood here too (`settlements.ts` §`footingOnWay`), for the same
+ * reason: none of those is left out but where another building stands in its
+ * place (`footprint.fall`).
  *
  * ⚠️ **Continuous in each height it reads, but the heights are not in the
  * ride** — #4810. On a FRAME's ground a corner gains or loses its ground, or

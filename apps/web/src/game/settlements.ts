@@ -92,6 +92,7 @@ import {
 import { lotPaint } from './building-paint';
 import {
   BUILDING_VARIANTS,
+  BUILT_KINDS,
   DOOR_FLIGHT_METRES,
   FOUNDATION_METRES,
   HOUSE_BASE_METRES,
@@ -661,13 +662,65 @@ export const STRUCTURE_FOOTPRINTS: Readonly<
  * ({@link BOUNDARY_RUNS}, #4774). Since #4775 a village plot drawn as a house
  * model (#1566) has its model's outline and a level floor on a footing
  * ({@link modelFootingOf}); before, it was left out, and a model 20 m long
- * stood with its far corner over air wherever its plot sloped.
+ * stood with its far corner over air wherever its plot sloped. A building
+ * along a way out of an open-world junction has {@link footingOnWay}'s.
  */
 export function groundedFootprintOf(item: ScatterItem): GroundedFootprint | undefined {
   if (item.house !== undefined) return modelFootingOf(item.kind, item.house);
   if (!isBuiltKind(item.kind)) return undefined;
   const { x, back, front } = STRUCTURE_FOOTPRINTS[item.kind];
   return { x, back, front, depth: FOUNDATION_METRES };
+}
+
+/** {@link footingOnWay}'s, by kind, made once. */
+const WAY_FOOTINGS: ReadonlyMap<ScatterItem['kind'], GroundedFootprint> = new Map(
+  BUILT_KINDS.map((kind) => [
+    kind,
+    {
+      ...STRUCTURE_FOOTPRINTS[kind],
+      depth: HOUSE_BASE_METRES,
+      cut: HOUSE_CUT_METRES,
+      // The house has windows low in its back wall, and a barn a door in it.
+      cutBehind:
+        kind === 'building' || kind === 'barn' ? HOUSE_CUT_METRES : HOUSE_CUT_BEHIND_METRES,
+    },
+  ]),
+);
+
+/**
+ * And where another building stands in the same place: left out where the
+ * ground falls further than twice the foundation it was planned with, as every
+ * one was before #4928.
+ */
+const CROWDED_FOOTINGS: typeof WAY_FOOTINGS = new Map(
+  [...WAY_FOOTINGS].map(([kind, footing]) => [kind, { ...footing, fall: 2 * FOUNDATION_METRES }]),
+);
+
+/**
+ * The outline a building along a way out of an open-world junction is stood on
+ * — #4928. One planned with no house model is planned on the way's own ground,
+ * its walls {@link groundedFootprintOf}'s 0.6 m into it, and a frame draws the
+ * ridden road's under it: lowered onto the lowest corner of that, it had its
+ * door as much as 8 m in the hillside, or was left out for a frame. So it has
+ * what a house model has there since #4810, a level floor over the highest
+ * ground and `buildings.ts` §`HOUSE_BASE_METRES` of base down to the lowest
+ * (`landform.ts` §`footedOn`): the 9 m house, the row of shops, the church, the
+ * barn and the shed.
+ *
+ * ⚠️ **Never an empty plot, unlike a model's** ({@link plotOnRoad}): where the
+ * ground falls further than the base reaches, which is another leg's sheet more
+ * than 200 m off, it is cut in deeper instead. Emptied, a building ahead of the
+ * rider would go. ⚠️ **But `crowded`, one another building of the frame stands
+ * in the way of, is left out where it always was**: two streets that meet each
+ * plan a village at one corner, a base would stand the one through the other,
+ * and the fall of the ground had hidden nearly half of those pairs. One of two
+ * that would both go for each other stays (`scene.ts` §`crowdedOnWays`). ⚠️ And only
+ * the 9 m house has a way up to a raised door: a shop's, a barn's or a church's
+ * can stand over the ground before it.
+ */
+export function footingOnWay(item: ScatterItem, crowded = false): GroundedFootprint | undefined {
+  if (item.house !== undefined) return groundedFootprintOf(item);
+  return (crowded ? CROWDED_FOOTINGS : WAY_FOOTINGS).get(item.kind);
 }
 
 /** Each model's outline on a plot of each kind, made once. @see modelFootingOf */
@@ -2751,8 +2804,9 @@ const PLOT_ROAD_REACHES = [64, 256, 480] as const;
  *
  * A way's ground and the road's are one function each, so what this answers is
  * too: the plot is one thing on every frame of a ride along one road, and
- * changes only where the road does. Anything but a house model is itself, and so
- * is one past the ground of the road, where no frame draws anything.
+ * changes only where the road does. Anything but a house model is itself (a
+ * building with none is held there by {@link footingOnWay}), and so is one past
+ * the ground of the road, where no frame draws anything.
  */
 export function plotOnRoad(
   item: ScatterItem,

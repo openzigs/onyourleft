@@ -139,13 +139,13 @@ import { NO_LAND_CLASS, type LandClass, type LandClassMask } from './land-class'
 import { REALISTIC_GROUND_COVER_BYTES } from './realistic-budget';
 import { distanceToDrawnRoad } from './road-grid';
 import { circuitRoute, hairpinRoute, northRoute } from './route-fixtures-testing';
-import type { Nature } from './season';
+import { natureOn, type CalendarDay, type Nature } from './season';
 import { snowLyingAt } from './snow-patches';
 import { corridorOrigin, drawnRoadFrame, ROAD_WIDTH_METRES } from './terrain';
 
 const SUMMER: Nature = { autumn: 0, winter: 0 };
-const AUTUMN: Nature = { autumn: 1, winter: 0 };
-const WINTER: Nature = { autumn: 0, winter: 1 };
+const AUTUMN: Nature = { autumn: 1, winter: 0, flowersOver: 1 };
+const WINTER: Nature = { autumn: 0, winter: 1, flowersOver: 1 };
 const ROAD_EDGE = ROAD_WIDTH_METRES / 2;
 
 /** A land of one class everywhere. */
@@ -1329,22 +1329,98 @@ describe('what the season shows — #4642', () => {
   const shown = (family: CoverPiece['family'], nature: Nature, snow: number): string[] =>
     rolls.flatMap((roll) => coverShown({ family, form: 'meadow', roll }, nature, snow) ?? []);
 
-  it('flowers in spring and summer, and not in autumn, in winter or under snow', () => {
+  it('flowers in spring and summer, and not once they are over or under snow', () => {
+    const over = (flowersOver: number): Nature => ({ autumn: 0, winter: 0, flowersOver });
     expect(flowerShare(SUMMER, 0)).toBe(1);
-    expect(flowerShare(AUTUMN, 0)).toBe(0);
-    expect(flowerShare(WINTER, 0)).toBe(0);
+    expect(flowerShare(over(1), 0)).toBe(0);
     expect(flowerShare(SUMMER, 1)).toBe(0);
     expect(shown('flower', SUMMER, 0)).toHaveLength(rolls.length);
     expect(new Set(shown('flower', SUMMER, 0))).toEqual(
       new Set(['flowers-white', 'flowers-yellow', 'flowers-violet']),
     );
-    expect(shown('flower', AUTUMN, 0)).toEqual([]);
-    expect(shown('flower', WINTER, 0)).toEqual([]);
-    const fading = shown('flower', { autumn: 0.3, winter: 0 }, 0).length / rolls.length;
+    expect(shown('flower', over(1), 0)).toEqual([]);
+    const fading = shown('flower', over(0.5), 0).length / rolls.length;
     expect(fading).toBeGreaterThan(0.4);
     expect(fading).toBeLessThan(0.6);
-    // #4865: the last is over while the leaves are still turning, not one clump at their height.
-    expect(shown('flower', { autumn: 0.65, winter: 0 }, 0)).toEqual([]);
+  });
+
+  describe('the wild flowers, every day of the year — #4965', () => {
+    /** `count` days, from the first of `month`. */
+    const daysFrom = (month: number, count: number): CalendarDay[] =>
+      Array.from({ length: count }, (_, at) => {
+        const date = new Date(Date.UTC(2026, month - 1, 1 + at));
+        return {
+          year: date.getUTCFullYear(),
+          month: date.getUTCMonth() + 1,
+          day: date.getUTCDate(),
+        };
+      });
+    // Named by where they are and never by the number (ADR 0004 D).
+    const places = [
+      ['where the seasons are weak', 30],
+      ['where they are first at their full', 40],
+      ['in the issue’s own place', 51.5],
+      ['far from the equator', 61],
+    ] as const;
+    const halves = [
+      ['north', 7, [3]],
+      ['south', 1, [9]],
+    ] as const;
+
+    for (const [where, latitude] of places) {
+      for (const [half, midsummer, spring] of halves) {
+        it(`${where}, ${half}: go once in autumn, stay gone until spring, and come and go gradually`, () => {
+          const days = daysFrom(midsummer, 365);
+          const shares = days.map((day) => flowerShare(natureOn(day, half, latitude), 0));
+          const gone = shares.indexOf(0);
+          const back = shares.findIndex((share, at) => at > gone && share > 0);
+          expect(shares[0]).toBe(1);
+          expect(shares.at(-1)).toBe(1);
+          expect(gone).toBeGreaterThan(0);
+          expect(back).toBeGreaterThan(gone);
+          // Down to nought, nought, and up again: never up in autumn or down in spring.
+          for (let at = 1; at < shares.length; at += 1) {
+            const step = (shares[at] as number) - (shares[at - 1] as number);
+            if (at <= gone) expect(step).toBeLessThanOrEqual(0);
+            else if (at < back) expect(shares[at]).toBe(0);
+            else expect(step).toBeGreaterThanOrEqual(0);
+            expect(Math.abs(step)).toBeLessThan(0.05);
+          }
+          // The first of them is a spring's, by the calendar.
+          expect(spring).toContain(days[back]?.month);
+          // And what is drawn is that: not one card between the two days.
+          const drawn = days.map((day) => shown('flower', natureOn(day, half, latitude), 0).length);
+          expect(drawn[0]).toBe(rolls.length);
+          expect(drawn.slice(gone, back).every((count) => count === 0)).toBe(true);
+        });
+      }
+
+      it(`${where}: the south’s year is the north’s, half a year on`, () => {
+        const share = (day: CalendarDay, half: 'north' | 'south'): number =>
+          flowerShare(natureOn(day, half, latitude), 0);
+        const north = daysFrom(1, 365);
+        // 182 days on and 183: half a year of 365 days is between the two.
+        for (const [at, day] of north.entries()) {
+          const [before, after] = [182, 183].map((on) =>
+            share(north[(at + on) % 365] as CalendarDay, 'south'),
+          ) as [number, number];
+          expect(Math.abs((before + after) / 2 - share(day, 'north'))).toBeLessThan(0.03);
+        }
+      });
+    }
+
+    it('are over while the leaves are still turning, before their height (#4865)', () => {
+      const early = natureOn({ year: 2026, month: 10, day: 4 }, 'north', 51.5);
+      expect(early.autumn).toBeLessThan(0.65);
+      expect(flowerShare(early, 0)).toBe(0);
+    });
+
+    it('are out all year where there are no seasons', () => {
+      for (const day of daysFrom(1, 365)) {
+        expect(flowerShare(natureOn(day, 'north', 10), 0)).toBe(1);
+        expect(flowerShare(natureOn(day, 'unknown', 50), 0)).toBe(1);
+      }
+    });
   });
 
   it('lays the fallen leaves in autumn, a few through winter, and none in summer or under snow', () => {
