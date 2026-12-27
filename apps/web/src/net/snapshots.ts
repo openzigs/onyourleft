@@ -1,16 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * **Other riders, drawn a little in the past** — #782's snapshot interpolation.
+ * **Where the room has every rider now** — #782, and since #4957 one instant
+ * for all of them.
  *
- * A room sends the whole field once a second (ADR 0037 D-4: fan-out at 1 Hz).
- * Drawing each rider where the newest frame put them would make every other
- * rider on the road jump once a second; extrapolating past it would draw them
- * where the room has not put them — through a corner they did not take, or on
- * past the moment they stopped. So this is #323's `drawnAt` idea applied to the
- * network: **render a fixed delay behind the room's clock and draw each rider
- * between the two frames that bracket that instant** (Fiedler, *Snapshot
- * Interpolation*; Gambetta, *Entity Interpolation* — both read 2026-09-28).
+ * A room sends the whole field once a second (ADR 0037 D-4: fan-out at 1 Hz),
+ * so between two frames nobody is told where anybody is. Every rider in the
+ * newest frame, **this device's own included**, is carried forward along the
+ * route from where that frame put them, at the speed it gave them, to the
+ * instant asked for. `game/room-ride.ts` then draws each of the others as far
+ * from this rider as the room has them, and smooths what a new frame corrects.
+ *
+ * ## ⚠️ What this replaced, and why — #4957
+ *
+ * Until then the others were drawn between the two frames either side of an
+ * instant **a second and a half ago**, so that nobody was ever drawn where the
+ * room had not put them. The rider themselves is drawn now, and the draft is
+ * worked out from the newest frame. Looked at in a real room on 2026-12-26
+ * (two browsers on one instance, 32 km/h, one 2 m behind the other): the rider
+ * behind read *In the draft* on every frame, and the wheel they were on was
+ * drawn 6 m BEHIND them on every frame. A gap between one rider drawn now and
+ * another drawn a second and a half ago is a gap nobody has.
+ *
+ * ⚠️ **So a rider can be drawn, for up to a frame, where the room then says
+ * they were not**: one who brakes is carried on at the speed they had. The next
+ * frame says so, and the correction is eased and never backwards
+ * (`game/room-ride.ts` §`EASE_MS`). They are carried along the ROUTE, so a
+ * bend, a turnaround or the end of a loop is ridden and never cut.
  *
  * ## The room's clock, on this device
  *
@@ -20,40 +36,37 @@
  * between the two clocks plus the network's delay. The smallest such
  * difference over the recent frames ({@link OFFSET_WINDOW_FRAMES}) is the
  * least-delayed frame's, and it is the offset used — so a frame that arrives
- * late never pulls the whole picture later with it.
+ * late is read as an OLDER frame, its riders carried that much further, and
+ * never pulls the whole picture later with it.
  *
- * ## The two rules the tests hold
+ * ## Nobody rides on alone
  *
- * - **Linear in the render clock between two frames**, rider by rider.
- * - **Never past the newest frame**: an instant after it draws the newest
- *   frame's position and stays there until another arrives. A frame late by a
- *   whole period is a rider held still for up to a second, which is honest; a
- *   rider drawn where the room never put them is not.
- *
- * ⚠️ **What was not established, stated rather than guessed**: spike 0007 §9
- * says of a 1–2 s render delay that *"nobody watched a screen for this
- * spike"*. {@link INTERPOLATION_DELAY_FRAMES} is chosen, not measured on a
- * person; #733 carries the owner's look at it.
+ * Nobody is carried further than {@link CARRY_LIMIT_FRAMES} past the newest
+ * frame: when the room goes quiet they stop, until it speaks again. A rider
+ * whose own link drops is not that case: the room coasts them, and its frames
+ * say so. Nor is a rider across a race's line, whom the room leaves where they
+ * crossed with the speed they had: {@link SnapshotBuffer.stand}.
  */
 
 import type { Frame } from '@onyourleft/protocol';
 
 /**
- * How far behind the room's clock other riders are drawn, in frame intervals:
- * **1.5** — 1 500 ms at the default 1 Hz fan-out.
+ * How far past the newest frame a rider is carried, in frame intervals:
+ * **2.5** — 2 500 ms at the default 1 Hz fan-out.
  *
- * One interval is the least that ever has a frame on each side of the drawn
- * instant; the half beyond it is room for the delay to vary by half a second
- * (spike 0007 §9 measured a fan-out wait of 274 ms median at 2 Hz ingest)
- * before a rider is held. Chosen, not measured on a screen — see the header.
+ * One interval is the wait for the next frame; the second is for one frame that
+ * never came; the half is room for the one after it to be late (spike 0007 §9
+ * measured a fan-out wait of 274 ms median at 2 Hz ingest).
+ *
+ * ⚠️ Longer on purpose than the 1.5 the old delay was. At 1.5, one lost frame
+ * stops everybody for half a second while this rider rides on, which at
+ * 32 km/h puts a wheel 2 m ahead behind them: the very fault of #4957, and
+ * `game/room-drawn-gap.test.ts` §"a lost frame" goes red on it.
  */
-export const INTERPOLATION_DELAY_FRAMES = 1.5;
+export const CARRY_LIMIT_FRAMES = 2.5;
 
 /** How many recent frames the clock offset is the minimum of. */
 export const OFFSET_WINDOW_FRAMES = 10;
-
-/** How many frames are kept to interpolate between. Two are needed; four ride out a late one. */
-const KEPT_FRAMES = 4;
 
 /** One other rider, where to draw them. */
 export interface DrawnRemoteRider {
@@ -76,27 +89,27 @@ interface HeldFrame {
   readonly riders: ReadonlyMap<number, DrawnRemoteRider>;
 }
 
-/** The frames a room sent, and where to draw its riders at any instant on this device. */
+/** The newest frame a room sent, and where its riders are at any instant on this device. */
 export class SnapshotBuffer {
   readonly #frameIntervalMs: number;
-  readonly #frames: HeldFrame[] = [];
+  #newest: HeldFrame | undefined;
   readonly #offsets: number[] = [];
+  #standing: ReadonlySet<number> = new Set();
 
   constructor(frameIntervalMs: number) {
     this.#frameIntervalMs = frameIntervalMs;
   }
 
-  /** The render delay, in milliseconds. @see INTERPOLATION_DELAY_FRAMES */
-  get delayMs(): number {
-    return this.#frameIntervalMs * INTERPOLATION_DELAY_FRAMES;
+  /** How far past the newest frame anybody is carried, in milliseconds. @see CARRY_LIMIT_FRAMES */
+  get carryLimitMs(): number {
+    return this.#frameIntervalMs * CARRY_LIMIT_FRAMES;
   }
 
   /** A frame that arrived at `receivedAtMs` on this device's clock. */
   push(frame: Frame, receivedAtMs: number): void {
     const roomMs = frame.tick * this.#frameIntervalMs;
-    const newest = this.#frames.at(-1);
     // A frame that is not newer than the newest is a duplicate or a straggler.
-    if (newest !== undefined && roomMs <= newest.roomMs) return;
+    if (this.#newest !== undefined && roomMs <= this.#newest.roomMs) return;
     const riders = new Map<number, DrawnRemoteRider>();
     for (const rider of frame.riders) {
       riders.set(rider.riderId, {
@@ -107,16 +120,18 @@ export class SnapshotBuffer {
         draftPercent: rider.draftPercent,
       });
     }
-    this.#frames.push({ roomMs, riders });
-    if (this.#frames.length > KEPT_FRAMES) this.#frames.shift();
+    this.#newest = { roomMs, riders };
     this.#offsets.push(receivedAtMs - roomMs);
     if (this.#offsets.length > OFFSET_WINDOW_FRAMES) this.#offsets.shift();
   }
 
-  /** Forget every frame — a new room, not a rejoin (a rejoin keeps the room's clock). */
-  clear(): void {
-    this.#frames.length = 0;
-    this.#offsets.length = 0;
+  /**
+   * The riders the room has stopped riding: across a race's line, where a
+   * frame goes on saying the distance and the speed they crossed at. They are
+   * carried nowhere. The whole set each time, from the race's standings.
+   */
+  stand(riderIds: ReadonlySet<number>): void {
+    this.#standing = riderIds;
   }
 
   /** The room's instant a local instant corresponds to, or `undefined` before the first frame. */
@@ -136,55 +151,56 @@ export class SnapshotBuffer {
    * one instant for all of them (#787: what a draft is predicted from).
    */
   newestRiders(): readonly DrawnRemoteRider[] {
-    const frame = this.#frames.at(-1);
-    return frame === undefined ? [] : [...frame.riders.values()];
+    return this.#newest === undefined ? [] : [...this.#newest.riders.values()];
   }
 
   /** The newest frame's entry for one rider, and the room's instant it describes. */
   newest(
     riderId: number,
   ): { readonly rider: DrawnRemoteRider; readonly roomMs: number } | undefined {
-    const frame = this.#frames.at(-1);
+    const frame = this.#newest;
     const rider = frame?.riders.get(riderId);
     return frame === undefined || rider === undefined ? undefined : { rider, roomMs: frame.roomMs };
   }
 
   /**
-   * Every rider the frames carry, drawn at `localMs` less the render delay:
-   * between the two frames bracketing that instant, and never past the newest.
+   * Every rider in the newest frame, carried to `localMs`: no further than
+   * {@link carryLimitMs}, and a rider who {@link stand}s nowhere.
    */
   at(localMs: number): readonly DrawnRemoteRider[] {
+    const age = this.#ageAt(localMs);
+    if (age === undefined) return [];
+    return this.newestRiders().map((rider) => ({
+      ...rider,
+      distanceMetres: this.#carried(rider, age),
+    }));
+  }
+
+  /**
+   * Where {@link at} has `riderId` at `localMs`, in metres, while the room is
+   * riding them as far as this device can tell: in the newest frame, not
+   * {@link stand}ing, and that frame no older than anybody is carried.
+   * `undefined` otherwise.
+   */
+  riddenTo(riderId: number, localMs: number): number | undefined {
+    const age = this.#ageAt(localMs);
+    const rider = this.#newest?.riders.get(riderId);
+    if (age === undefined || rider === undefined) return undefined;
+    if (age > this.carryLimitMs || this.#standing.has(riderId)) return undefined;
+    return this.#carried(rider, age);
+  }
+
+  #carried(rider: DrawnRemoteRider, ageMs: number): number {
+    if (this.#standing.has(rider.riderId)) return rider.distanceMetres;
+    const seconds = Math.min(ageMs, this.carryLimitMs) / 1000;
+    return rider.distanceMetres + rider.speedMetresPerSecond * seconds;
+  }
+
+  /** How long before `localMs` the newest frame's instant was; below nought for one still to come. */
+  #ageAt(localMs: number): number | undefined {
     const room = this.roomTimeAt(localMs);
-    if (room === undefined) return [];
-    const drawnAt = room - this.delayMs;
-    const frames = this.#frames;
-    const newest = frames.at(-1) as HeldFrame;
-    const oldest = frames[0] as HeldFrame;
-    if (drawnAt >= newest.roomMs) return [...newest.riders.values()];
-    if (drawnAt <= oldest.roomMs) return [...oldest.riders.values()];
-    let after = 1;
-    while ((frames[after] as HeldFrame).roomMs < drawnAt) after += 1;
-    const from = frames[after - 1] as HeldFrame;
-    const to = frames[after] as HeldFrame;
-    const share = (drawnAt - from.roomMs) / (to.roomMs - from.roomMs);
-    const drawn: DrawnRemoteRider[] = [];
-    for (const [riderId, end] of to.riders) {
-      const start = from.riders.get(riderId);
-      if (start === undefined) {
-        // Arrived in the later frame: drawn there, not slid in from nowhere.
-        drawn.push(end);
-        continue;
-      }
-      drawn.push({
-        riderId,
-        distanceMetres: start.distanceMetres + (end.distanceMetres - start.distanceMetres) * share,
-        speedMetresPerSecond:
-          start.speedMetresPerSecond +
-          (end.speedMetresPerSecond - start.speedMetresPerSecond) * share,
-        flags: end.flags,
-        draftPercent: end.draftPercent,
-      });
-    }
-    return drawn;
+    return room === undefined || this.#newest === undefined
+      ? undefined
+      : room - this.#newest.roomMs;
   }
 }

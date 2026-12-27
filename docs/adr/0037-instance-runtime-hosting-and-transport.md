@@ -456,3 +456,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   budget in the database. `check:licences` and `check:notices` passed on the install, and
   `apps/instance/third-party.txt` carries its licence text. **D-2 is kept**: nothing in the room core
   or the Durable Object adapter imports it. The body above is not edited.
+
+- **2026-12-26** — **D-4 item 4, *"Clients interpolate between the last two frames"*, is superseded by
+  [ADR 0119](0119-other-riders-in-a-room-are-drawn-now-at-the-gap-the-room-has.md)**
+  ([#4957](https://github.com/openzigs/onyourleft/issues/4957)), Proposed that day: a client carries the
+  newest frame forward and draws the others at the gap the room has. Items 1 to 3 of D-4 are kept. The
+  body above is not edited.

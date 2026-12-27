@@ -180,6 +180,7 @@ import {
   ACCEPTED_PROTOCOL_VERSIONS,
   decodeRoomMessage,
   encodeMessage,
+  FLAG_FINISHED,
   MAXIMUM_DRAFT_STRENGTH_PERCENT,
   PROTOCOL_VERSION,
   type ClientMessage,
@@ -783,7 +784,7 @@ export class RoomSession {
     return sent ? sequence : undefined;
   }
 
-  /** Every OTHER rider, drawn at `localMs` less the render delay. @see SnapshotBuffer.at */
+  /** Every OTHER rider, where the room has them at `localMs`. @see SnapshotBuffer.at */
   others(localMs: number): readonly DrawnRemoteRider[] {
     const own = this.#riderId;
     return (this.#snapshots?.at(localMs) ?? []).filter((rider) => rider.riderId !== own);
@@ -801,6 +802,18 @@ export class RoomSession {
     if (newest === undefined) return undefined;
     const atLocalMs = snapshots.localTimeOf(newest.roomMs);
     return atLocalMs === undefined ? undefined : { rider: newest.rider, atLocalMs };
+  }
+
+  /**
+   * Where the room has THIS rider at `localMs`, in metres, carried exactly as
+   * {@link others} are — #4957: what the gap to each of them is measured from.
+   * `undefined` while the room is not riding them (no frame yet, none for
+   * longer than anybody is carried, or across a race's line): then nothing
+   * new is known of any gap.
+   */
+  ownAt(localMs: number): number | undefined {
+    const own = this.#riderId;
+    return own === undefined ? undefined : this.#snapshots?.riddenTo(own, localMs);
   }
 
   /** Leave the room: close the socket and stop reconnecting. */
@@ -989,6 +1002,14 @@ export class RoomSession {
             // The browser gate's control turns these off with the frames.
             if (this.#options.acceptFrame?.() === false) return;
             this.#standings = message;
+            // #4957: the room leaves a finisher where they crossed.
+            this.#snapshots?.stand(
+              new Set(
+                message.riders
+                  .filter((rider) => (rider.flags & FLAG_FINISHED) !== 0)
+                  .map((rider) => rider.riderId),
+              ),
+            );
             return;
           case 'finish':
             this.#finish = message;

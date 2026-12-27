@@ -759,6 +759,35 @@ describe('frames — #782', () => {
     expect(s.own()?.rider.distanceMetres).toBe(20);
     expect(s.own()?.atLocalMs).toBe(1_000);
   });
+
+  it('has this rider at the same instant as the others, while the room is riding them — #4957', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = await joined(room, clock);
+    expect(s.ownAt(clock.now())).toBeUndefined();
+    room.frame(1, [frameRider(3, 10, 8), frameRider(4, 12, 9)]);
+    expect(s.ownAt(clock.now())).toBe(10);
+    expect(s.ownAt(clock.now() + 500)).toBeCloseTo(14, 9);
+    expect(s.others(clock.now() + 500)[0]?.distanceMetres).toBeCloseTo(16.5, 9);
+    // Nothing for longer than anybody is carried: where they are is not known.
+    expect(s.ownAt(clock.now() + 10_000)).toBeUndefined();
+  });
+
+  it('leaves whoever a race’s standings have across the line where they crossed — #4957', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = await joined(room, clock);
+    room.frame(1, [frameRider(3, 90), frameRider(4, 100)]);
+    room.standings(1, [standingsRider(4, -1, 3, FLAG_FINISHED), standingsRider(3, 0, 3)]);
+    expect(s.others(clock.now() + 500)[0]?.distanceMetres).toBe(100);
+    expect(s.ownAt(clock.now() + 500)).toBeCloseTo(95, 9);
+    // Then this rider: the room is not riding them either.
+    room.standings(1, [
+      standingsRider(4, -1, 3, FLAG_FINISHED),
+      standingsRider(3, 0, 3, FLAG_FINISHED),
+    ]);
+    expect(s.ownAt(clock.now() + 500)).toBeUndefined();
+  });
 });
 
 describe('a race, as the room says it — #785', () => {

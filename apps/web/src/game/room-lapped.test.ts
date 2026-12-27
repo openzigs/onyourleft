@@ -78,6 +78,7 @@ function scriptedRoom(): RoomConnection {
     }),
     others,
     race: () => ({ kind: 'not-a-race' }),
+    ownAt: () => undefined,
     own: () => undefined,
     standings: () => undefined,
     draftFactor: () => 1,

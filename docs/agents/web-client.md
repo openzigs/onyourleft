@@ -562,9 +562,11 @@ apps/                 AGPL-3.0-or-later, without exception
                         rejoin window; since #3750 also after four silent
                         frame intervals, and at once when the app comes
                         back to the front, through `foreground-port.ts`),
-                        `snapshots.ts` (other riders drawn
-                        1.5 frames behind the room's clock, between the two
-                        frames that bracket it, never past the newest),
+                        `snapshots.ts` (where the room has every
+                        rider now, carried on from its newest frame for at
+                        most 2.5 frames; since #4957 the others are drawn at
+                        the gap the room has, `game/room-ride.ts`
+                        §`drawnOthers`, ADR 0119),
                         `correction.ts` (the rider moved toward the room's
                         position over 2 s and NEVER backwards —
                         `game/simulation.ts` §`correctToward` — with the

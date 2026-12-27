@@ -112,8 +112,14 @@ export interface RoomJoin {
 export interface RoomConnection {
   /** Where the connection is — joined, lost and rejoining, refused … */
   status(): RoomSessionStatus;
-  /** Every other rider, where to draw them at `localMs` (`snapshots.ts`). */
+  /** Every other rider, where the room has them at `localMs` (`snapshots.ts`). */
   others(localMs: number): readonly DrawnRemoteRider[];
+  /**
+   * Where the room has THIS rider at `localMs`, in metres, carried as
+   * {@link others} are — #4957: `room-ride.ts` measures every drawn gap from
+   * it. `undefined` while the room is not riding them. @see RoomSession.ownAt
+   */
+  ownAt(localMs: number): number | undefined;
   /**
    * Where a race is — waiting, counting down, running, finished with its
    * order — or `not-a-race` for a group ride (#785). @see RoomRace
@@ -357,6 +363,7 @@ export function roomPortOver(
         status: () => session.status,
         others: (localMs) => session.others(localMs),
         race: () => session.race(),
+        ownAt: (localMs) => session.ownAt(localMs),
         own: () => session.own(),
         standings: () => session.standings(),
         draftFactor: () => session.draftFactor(),

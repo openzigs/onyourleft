@@ -64,6 +64,7 @@ function connection(
     }),
     others: () => others,
     race: () => ({ kind: 'not-a-race' }),
+    ownAt: () => undefined,
     own: () => own,
     standings: () => undefined,
     draftFactor: () => 1,

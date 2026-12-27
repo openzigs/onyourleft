@@ -7,7 +7,8 @@
  *
  * Kept out of `GameView.tsx` so that the rule is one function a test can call
  * with numbers: which riders are drawn (`net/interest.ts`), where
- * (`net/snapshots.ts`, through the connection), whether the rider is corrected
+ * (`net/snapshots.ts`, through the connection, as far from this rider as the
+ * room has them: {@link drawnOthers}), whether the rider is corrected
  * (`net/correction.ts`), and what the HUD says — a count and one chosen gap
  * (#783) and, in a race, the room's standings ({@link raceStandings}, #1347,
  * [ADR 0051](../../../../docs/adr/0051-live-race-standings.md), which
@@ -21,6 +22,7 @@ import type { RoomRaceFact } from '@onyourleft/store';
 
 import type { AnnouncementEvent } from './hud/announce';
 import type { RoomConnection } from '../net/room-port';
+import type { DrawnRemoteRider } from '../net/snapshots';
 import type {
   RoomRace,
   RoomSessionStatus,
@@ -321,10 +323,115 @@ export interface RoomRideState {
   correctedFrom: number | undefined;
   /** The rider followed on the HUD, by room rider id. */
   following: number | undefined;
+  /** What {@link drawnOthers} drew last (#4957). `undefined` before the first frame. */
+  drawn: DrawnField | undefined;
+}
+
+/** Where everybody was drawn on one frame — #4957, {@link drawnOthers}' memory. */
+interface DrawnField {
+  readonly atMs: number;
+  /** Where this rider was drawn, on their own odometer. */
+  readonly ownMetres: number;
+  /** How far further on than the room this device had them. @see offsetFrom */
+  readonly offsetMetres: number;
+  /** Every other rider, by room rider id. */
+  readonly riders: ReadonlyMap<number, number>;
 }
 
 export function roomRideState(k?: number): RoomRideState {
-  return { interest: new InterestSet(k), correctedFrom: undefined, following: undefined };
+  return {
+    interest: new InterestSet(k),
+    correctedFrom: undefined,
+    following: undefined,
+    drawn: undefined,
+  };
+}
+
+/**
+ * How long what a new frame corrects takes to ease away, in milliseconds:
+ * **500**, the time constant of an exponential, so a frame's correction is
+ * seven eighths gone when the next one comes at the default 1 Hz. Chosen.
+ */
+export const EASE_MS = 500;
+
+/**
+ * The most a rider is eased, in metres: **30**. Further than that they are not
+ * the rider who was drawn a moment ago but one the room has put elsewhere, and
+ * they are drawn there at once: easing them over would ride them up the road at
+ * the speed of a car. More than a rider at 15 m/s is out by after a second and
+ * a half with no frame past `CARRY_LIMIT_FRAMES`, which is when the room is
+ * called lost (`net/room-session.ts` §`FRAME_SILENCE_INTERVALS`). Chosen.
+ */
+export const EASED_METRES = 30;
+
+/** How far on from the room this rider is at `atMs`, or `last` while the room is not riding them. */
+function offsetFrom(room: RoomConnection, ownMetres: number, atMs: number, last: number): number {
+  const roomOwn = room.ownAt(atMs);
+  return roomOwn === undefined ? last : ownMetres - roomOwn;
+}
+
+/**
+ * Every other rider, where to draw them now — #4957: **as far from this rider
+ * as the room has them**, both of them at one instant.
+ *
+ * ## Why the gap, and not the room's distance
+ *
+ * This rider is drawn at their own odometer, which the room's word is let
+ * differ from by up to `CORRECTION_THRESHOLD_METRES`, 8 m, and does: in the
+ * room #4957 was looked at in, each of the two devices was about 4 m behind the
+ * room at 32 km/h, for as long as it was watched. Drawn at the room's distance,
+ * a wheel 2 m ahead is then 6 m ahead, and a rider 2 m behind is drawn in
+ * FRONT. The draft is worked out from the gap the room has, so the gap the room
+ * has is what is drawn. Nothing here moves this rider, or is read by anything
+ * that does: `correctToward` is still the only way the room moves them.
+ *
+ * ## Smoothly
+ *
+ * Between two frames everybody moves at the speed the newest gave them. A new
+ * frame changes where they should be at once, and what it changes is eased
+ * away over {@link EASE_MS}: the difference is measured by asking the NEW frame
+ * where it would have had them on the frame drawn before this one, so only what
+ * the room corrected is eased and never the riding in between. **Nobody is
+ * drawn moving backwards**: a rider the room places behind where they are drawn
+ * waits there for it to catch up.
+ *
+ * When the room is not riding this rider (it has gone quiet, or they are across
+ * a race's line) there is no newer gap to draw, and the others go on from the
+ * last offset rather than being towed along by a rider who rides on.
+ */
+function drawnOthers(
+  room: RoomConnection,
+  memory: RoomRideState,
+  ownMetres: number,
+  nowMs: number,
+): readonly DrawnRemoteRider[] {
+  const before = memory.drawn;
+  const last = before?.offsetMetres ?? 0;
+  const offsetMetres = offsetFrom(room, ownMetres, nowMs, last);
+  // Where the newest word would have had each of them on the frame drawn before.
+  const wouldHaveBeen = new Map<number, number>();
+  let kept = 0;
+  if (before !== undefined) {
+    const offsetThen = offsetFrom(room, before.ownMetres, before.atMs, last);
+    for (const rider of room.others(before.atMs)) {
+      wouldHaveBeen.set(rider.riderId, rider.distanceMetres + offsetThen);
+    }
+    kept = Math.exp(-Math.max(0, nowMs - before.atMs) / EASE_MS);
+  }
+  const riders = new Map<number, number>();
+  const drawn = room.others(nowMs).map((rider) => {
+    const has = rider.distanceMetres + offsetMetres;
+    const was = before?.riders.get(rider.riderId);
+    const then = wouldHaveBeen.get(rider.riderId);
+    const distanceMetres =
+      was === undefined || then === undefined || Math.abs(was - then) > EASED_METRES
+        ? has
+        : Math.max(was, has + (was - then) * kept);
+    riders.set(rider.riderId, distanceMetres);
+    return { ...rider, distanceMetres };
+  });
+  memory.drawn = { atMs: nowMs, ownMetres, offsetMetres, riders };
+  return drawn;
 }
 
 /**
@@ -362,11 +469,14 @@ export function roomFrame(
     );
     if (error !== undefined) simulation.correctToward(error);
   }
-  const others = room.others(nowMs);
+  // #4957: where the scene draws this rider on this frame, between two steps
+  // of the simulation, so that a gap to them does not step with it.
+  const ownDrawn = simulation.drawnAt(nowMs).riderDistance;
+  const others = drawnOthers(room, memory, ownDrawn, nowMs);
   const drawn = new Set(
     memory.interest.update(
       others.map((rider) => ({ riderId: rider.riderId, distanceMetres: rider.distanceMetres })),
-      local,
+      ownDrawn,
       nowMs,
     ),
   );
@@ -399,13 +509,14 @@ export function roomFrame(
       ? undefined
       : {
           label: followed.label ?? seatLabel(followed.riderId),
-          gap: pacerGap(gapAgainst(simulation.state, followed.distanceMetres)),
+          // The drawn gap, from the odometer the state holds.
+          gap: pacerGap(gapAgainst(simulation.state, local + (followed.distanceMetres - ownDrawn))),
         };
   return {
     remoteRiders,
     hud: {
       nearby: remoteRiders.filter(
-        (rider) => Math.abs(rider.distanceMetres - local) <= NEARBY_METRES,
+        (rider) => Math.abs(rider.distanceMetres - ownDrawn) <= NEARBY_METRES,
       ).length,
       ...(chosen === undefined ? {} : { chosen }),
       draft: draftReading(room),
