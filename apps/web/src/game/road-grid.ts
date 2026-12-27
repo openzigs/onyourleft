@@ -547,7 +547,7 @@ interface RoadHierarchy {
    * nearest; the line and this are a run to the centimetre (#4932).
    */
   readonly strays: Float64Array;
-  /** The segment {@link nearestWithin} last answered with, where it looks first. */
+  /** The leaf {@link nearestWithin} last answered from, where it looks first. */
   found: number;
 }
 
@@ -619,7 +619,7 @@ function roadHierarchy(road: DrawnRoadPoints): RoadHierarchy {
   // A depth-first search holds at most one sibling a level, and the node it is in.
   const stack = new Int32Array(depth + 2);
   const least = new Float64Array(depth + 2);
-  const hierarchy = { boxes, first, last, nodes, stack, least, strays, found: 0 };
+  const hierarchy = { boxes, first, last, nodes, stack, least, strays, found: firstLeaf };
   roadHierarchies.set(road, hierarchy);
   return hierarchy;
 }
@@ -637,6 +637,13 @@ function squaredToRun(
   const dx = (points[to * 2] as number) - ax;
   const dz = (points[to * 2 + 1] as number) - az;
   return squaredToSegment(x, z, ax, az, dx, dz, dx * dx + dz * dz);
+}
+
+/** The squared distance from `(x, z)` to a node's box: nothing in the box is nearer. */
+function squaredToBox(boxes: Float64Array, node: number, x: number, z: number): number {
+  const ox = Math.max((boxes[node * 4] as number) - x, 0, x - (boxes[node * 4 + 2] as number));
+  const oz = Math.max((boxes[node * 4 + 1] as number) - z, 0, z - (boxes[node * 4 + 3] as number));
+  return ox * ox + oz * oz;
 }
 
 /** The least squared distance from `(x, z)` that any point of a node's run may be at. */
@@ -768,14 +775,17 @@ function nearestWithin(
   const maxZ = (square.lastRow + 1) * ROAD_CELL_METRES;
   let best = limit;
   let bestSegment = -1;
-  let depth = 1;
-  stack[0] = 0;
-  least[0] = 0;
-  // The last answer first: a caller asks along an outline, so it is nearly this one's, and
-  // `best` starts near enough to rule out most of the tree. It decides nothing by itself.
-  let from = hierarchy.found;
-  let to = Math.min(from + 1, points.length / 2 - 1);
+  let depth = 0;
+  // The last answer's leaf first: a caller asks along an outline or a normal, so it is nearly
+  // this one's. Then up from it, and at each step the half of the tree it did not come from:
+  // beside the road each of those is one box, where down from the top two were measured at
+  // every step (#4942). The order decides nothing: a tie is settled by {@link scannedFirst}.
+  let leaf = hierarchy.found;
+  let climbed = leaf;
+  let bestLeaf = leaf;
   for (;;) {
+    const from = first[leaf] as number;
+    const to = last[leaf] as number;
     for (let segment = from; segment < to; segment += 1) {
       const ax = points[segment * 2] as number;
       const az = points[segment * 2 + 1] as number;
@@ -808,14 +818,27 @@ function nearestWithin(
       if (Math.abs(middle - but.along) <= but.by) continue;
       best = squared;
       bestSegment = segment;
+      bestLeaf = leaf;
       const length = Math.sqrt(span);
       into.along = Math.min(road.total, (segment + t) * road.step);
       into.distance = Math.sqrt(squared);
       into.lateral = length > 0 ? (sz * dx - sx * dz) / length : into.distance;
     }
-    // Down to the next leaf that may hold a nearer one.
-    let leaf = -1;
-    while (leaf < 0 && depth > 0) {
+    // On to the next leaf that may hold a nearer one.
+    leaf = -1;
+    while (leaf < 0) {
+      if (depth === 0) {
+        if (climbed === 0) break;
+        // Its parent's other child. Not by asking whether it is the left or the right one: that
+        // is a coin toss at every step, and a processor that guesses it wrong lost more time
+        // than the rest of the search took.
+        const other = ((climbed - 1) ^ 1) + 1;
+        climbed = (climbed - 1) >> 1;
+        if (squaredToBox(boxes, other, x, z) > best) continue;
+        stack[0] = other;
+        least[0] = leastToRun(hierarchy, points, other, x, z);
+        depth = 1;
+      }
       depth -= 1;
       const node = stack[depth] as number;
       // Not `>=`: a run exactly as far as the best may hold a tie the scan reaches first.
@@ -834,8 +857,10 @@ function nearestWithin(
         continue;
       }
       // The nearer child is searched first, so that `best` tightens before the other is measured.
-      const toLeft = leastToRun(hierarchy, points, left, x, z);
-      const toRight = leastToRun(hierarchy, points, left + 1, x, z);
+      let toLeft = squaredToBox(boxes, left, x, z);
+      if (toLeft <= best) toLeft = leastToRun(hierarchy, points, left, x, z);
+      let toRight = squaredToBox(boxes, left + 1, x, z);
+      if (toRight <= best) toRight = leastToRun(hierarchy, points, left + 1, x, z);
       const nearer = toLeft <= toRight ? left : left + 1;
       stack[depth] = nearer === left ? left + 1 : left;
       least[depth] = Math.max(toLeft, toRight);
@@ -844,11 +869,9 @@ function nearestWithin(
       depth += 2;
     }
     if (leaf < 0) break;
-    from = first[leaf] as number;
-    to = last[leaf] as number;
   }
   if (bestSegment < 0) return false;
-  hierarchy.found = bestSegment;
+  hierarchy.found = bestLeaf;
   return true;
 }
 

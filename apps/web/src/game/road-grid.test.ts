@@ -237,6 +237,29 @@ describe('the whole road from its tree of boxes — #1696', () => {
     },
   );
 
+  it.each([
+    ['a hairpin of radius 100 m, to the left', hairpinRoute(100, 'left')],
+    ['a circuit of radius 100 m', circuitRoute(100)],
+    ['a road of a few pieces', northRoute(100, () => 0)],
+  ])('answers the same of %s wherever on it it last looked — #4942', (_, profile) => {
+    const origin = corridorOrigin(profile);
+    const road = drawnRoadPoints(profile, origin);
+    const samples = sweepSamples(profile);
+    const segments: number[] = [];
+    let differ = 0;
+    // A stride that shares no factor with the samples', so each call is far along the road from the last.
+    for (let at = 0, asked = 0; asked < 4_000; asked += 1, at = (at + 7_919) % samples.length) {
+      const { x, z, reach } = samples[at] as (typeof samples)[number];
+      const cells: BesideTheRoad = { along: -1, lateral: -1, distance: -1 };
+      const tree: BesideTheRoad = { along: -1, lateral: -1, distance: -1 };
+      const near = roadSegmentsNear(profile, origin, x, z, reach, segments);
+      const listed = nearestOnRoadSegments(near, segments, x, z, cells);
+      if (nearestOnWholeRoad(road, x, z, reach, tree) !== listed) differ += 1;
+      else if (!Object.keys(cells).every((key) => sameAt(cells, tree, key))) differ += 1;
+    }
+    expect(differ).toBe(0);
+  });
+
   it('finds nothing nearer than its reach, and leaves its answer alone', () => {
     const profile = northRoute(1_000, () => 0);
     const road = drawnRoadPoints(profile, corridorOrigin(profile));

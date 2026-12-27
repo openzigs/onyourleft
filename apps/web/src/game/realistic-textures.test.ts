@@ -6222,8 +6222,9 @@ describe('the committed broadleaves with their leaves down, on the loaded world 
     const held = new Map<TreeMesh, { readonly order: string; readonly version: number }>();
     for (let turn = 0; turn < 8; turn += 1) {
       belt.setBare(0);
-      // The further one first, and turned the other way about.
-      belt.update([tree(30, turn * 0.785 + Math.PI), tree(12, turn * 0.785)], POSE);
+      // The further one turned the other way about, and drawn first or last.
+      const trees = [tree(30, turn * 0.785 + Math.PI), tree(12, turn * 0.785)];
+      belt.update(turn % 2 === 0 ? trees : trees.toReversed(), POSE);
       const seen = meshes.filter(({ count }) => count > 0);
       expect(seen.length).toBeGreaterThan(0);
       for (const mesh of seen) {
