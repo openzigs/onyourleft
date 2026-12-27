@@ -244,6 +244,8 @@ interface Built {
   /** The plants the last budget asked for leaves. */
   within: WithinBudget | undefined;
   step: number;
+  /** How far behind the rider `last` keeps what was drawn, in steps. */
+  kept: number;
   last: ComposedInView;
 }
 
@@ -311,6 +313,7 @@ function builtFor(composition: Composition, ground: ComposedGround): Built {
     furniture: new Map(),
     within: undefined,
     step: Number.NaN,
+    kept: 0,
     last: NOTHING,
   };
   built.set(ground.profile, [made, ...kept].slice(0, GROUNDS_KEPT));
@@ -330,6 +333,11 @@ export function* composedSteps(composition: Composition, ground: ComposedGround)
  * What `composition` stands about a rider at the odometer reading
  * `riderMetres`, over the span a frame draws, `[fromMetres, toMetres]`: of its
  * plants, no more than `most`, each there from one place on until it is behind.
+ *
+ * `keptMetres` is a film shot's alone (#4974, `scene.ts`
+ * §`SceneInput.behindMetres`): its camera may look back down the road, so what
+ * the rider was shown at any place over that many metres stays, after what they
+ * are shown here, and none of it counts against `most`.
  */
 export function composedInView(
   composition: Composition,
@@ -338,15 +346,42 @@ export function composedInView(
   fromMetres: number,
   toMetres: number,
   most: number = Number.POSITIVE_INFINITY,
+  keptMetres = 0,
 ): ComposedInView {
-  const { profile } = ground;
   const entry = builtFor(composition, ground);
   const step = Math.floor(riderMetres / COMPOSED_STEP_METRES);
-  if (step === entry.step && entry.within?.most === most) return entry.last;
+  const kept = Math.ceil(keptMetres / COMPOSED_STEP_METRES);
+  if (step === entry.step && kept === entry.kept && entry.within?.most === most) return entry.last;
   if (entry.within?.most !== most) {
     entry.within = { most, reach: new Map(), rider: new Map(), plants: new Map() };
   }
-  const { within } = entry;
+  let shown = shownAt(entry, entry.within, step, fromMetres, toMetres);
+  if (kept > 0) {
+    const plants = new Set(shown.plants);
+    const furniture = new Set(shown.furniture);
+    for (let before = step - 1; before >= step - kept; before -= 1) {
+      const then = shownAt(entry, entry.within, before, fromMetres, toMetres);
+      for (const plant of then.plants) plants.add(plant);
+      for (const piece of then.furniture) furniture.add(piece);
+    }
+    shown = { plants: [...plants], furniture: [...furniture] };
+  }
+  entry.step = step;
+  entry.kept = kept;
+  entry.last = shown;
+  return shown;
+}
+
+/** What stands about a rider `step` steps along. @see composedInView */
+function shownAt(
+  entry: Built,
+  within: WithinBudget,
+  step: number,
+  fromMetres: number,
+  toMetres: number,
+): ComposedInView {
+  const { ground } = entry;
+  const { profile } = ground;
   const at = step * COMPOSED_STEP_METRES;
   const plants: ScatterItem[] = [];
   const furniture: ComposedPiece[] = [];
@@ -375,9 +410,7 @@ export function composedInView(
       if (ahead(item.along) >= -COMPOSED_BEHIND_METRES) furniture.push(item);
     }
   }
-  entry.step = step;
-  entry.last = { plants, furniture };
-  return entry.last;
+  return { plants, furniture };
 }
 
 /** Which step of the first lap an odometer reading is in. */

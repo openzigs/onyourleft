@@ -214,6 +214,7 @@ import {
 } from './cross-streets';
 import {
   footwayGround,
+  FOOTWAY_DRAW_METRES,
   footwaysInView,
   NO_FOOTWAY_GROUND,
   NO_FOOTWAYS,
@@ -402,7 +403,7 @@ export interface TurnedOffRoad {
 /** Everything a frame needs beyond the rider's own state. */
 export interface SceneInput {
   /**
-   * How far behind the rider the road, and what stands along it, is built —
+   * How far behind the rider the road, and what stands along it, is built and kept —
    * #4937: a film shot's that looks back (`capture-film.ts`), in the capture
    * build alone. Absent on every other ride: `terrain.ts` §`VIEW_BEHIND_METRES`.
    */
@@ -1513,6 +1514,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
           // Beside generated scenery the two share it below, frame by frame.
           coversAll(composition, input.profile) ? scatterBudgetOf(input) : undefined,
+          input.behindMetres,
         );
   const {
     scatter: items,
@@ -1624,6 +1626,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           streets,
           // #4333: laid on this frame's ground, not the nearest stretch's.
           ground,
+          // #4974: as far as a film shot's road is built behind it.
+          Math.max(FOOTWAY_DRAW_METRES, input.behindMetres ?? 0),
         );
   const roadside = roadsideInView({
     profile: input.profile,
@@ -3671,18 +3675,18 @@ function scenery(
   // already, by the same rule and for every place still to come.
   const wanted = naturalAt();
   const reserve = Math.min(wanted.length, Math.floor(scatterBudget * NATURAL_SCATTER_SHARE));
+  // #4974: a film shot that looks back keeps all of a composed route's, whose
+  // own budget has cut what is ahead and lets go of nothing behind.
   const planted =
-    candidates.length === 0 || plantedAhead !== undefined
+    candidates.length === 0 || plantedAhead !== undefined || input.behindMetres !== undefined
       ? candidates
       : nearestWithin(
           candidates,
           placeOnCorridor(corridor, riderDistance),
           scatterBudget - reserve,
         );
-  const natural =
-    wanted.length <= scatterBudget - planted.length
-      ? wanted
-      : naturalAt(scatterBudget - planted.length);
+  const left = Math.max(0, scatterBudget - planted.length);
+  const natural = wanted.length <= left ? wanted : naturalAt(left);
   // #1549: and off every mapped building's ground, by #1534's rule — whose
   // control (`settlementsWooded`) leaves both standing.
   // #4631: off the walked ground first, as the planted trees are.
