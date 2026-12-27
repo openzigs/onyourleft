@@ -65,9 +65,9 @@
  * odometer, the trainer's grade (`gradient.ts`), recording, the HUD, segments,
  * the ghost's replay and the pacer's gap never read this file;
  * `draft-cannot-reach-trainer.test.tsx` holds the grade to the odometer
- * whatever the drawn place. Not in a Delivery round or a lap race, where the
- * drawn place is where the game meets the rider (`scene.ts` §`easingLine`):
- * there the riders are drawn on `racingLine` as before.
+ * whatever the drawn place. Not in a group ride, a Delivery round or a lap
+ * race, where the drawn place is where the game meets the rider (`scene.ts`
+ * §`easingLine`): there the riders are drawn on `racingLine` as before.
  *
  * Pure: no clock, no `three`, no DOM, no platform API. Computed once per route
  * and cached against the profile object, as the line is.

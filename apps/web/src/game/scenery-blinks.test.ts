@@ -48,7 +48,7 @@
  * Every scene is arithmetic: no OpenStreetMap data, and nothing is a real place.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { metres, type RouteProfile } from '@onyourleft/domain';
 
@@ -74,9 +74,25 @@ import {
   VIEW_BEHIND_METRES,
 } from './terrain';
 
+/**
+ * The rows of ground slide with the rider wherever the road runs, as they did
+ * before #4982 (`terrain.ts` §`roadCorridor`'s `slides`): no ride's do since
+ * #4989, so the frames that need ground that moves ask for it here.
+ */
+const rows = vi.hoisted(() => ({ slide: false }));
+
+vi.mock('./terrain', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./terrain')>();
+  return {
+    ...actual,
+    roadCorridor: (...[profile, origin, at, options]: Parameters<typeof actual.roadCorridor>) =>
+      actual.roadCorridor(profile, origin, at, rows.slide ? { ...options, slides: true } : options),
+  };
+});
+
 type Frame = ReturnType<typeof sceneFrame>;
 
-/** With `slides`, in a Delivery round, whose rows slide with the rider wherever the road runs (#4982). */
+/** With `slides`, on rows that slide with the rider wherever the road runs. @see rows */
 function frameAt(
   profile: RouteProfile,
   along: number,
@@ -84,12 +100,12 @@ function frameAt(
   slides = false,
 ): Frame {
   const start = atStartLine(profile);
+  rows.slide = slides;
   return sceneFrame({
     profile,
     origin: corridorOrigin(profile),
     state: { ...start, ride: { ...start.ride, distance: metres(along) } },
     ...(scatterItems === undefined ? {} : { scatterItems }),
-    ...(slides ? { steeredLateral: 0 } : {}),
   });
 }
 
@@ -331,7 +347,7 @@ describe('nor does one hop onto a low sheet of another leg’s and off again —
 
 describe('nor onto the highest sheet where its own has risen — #4882', () => {
   it.each([
-    ['in a round, where it goes up and down with the coarse rows', true],
+    ['under rows that slide, where it goes up and down with the coarse ones', true],
     ['on a ride, where the rows stand still — #4982', false],
   ] as const)('so a fence moves no further than its own ground, %s', (_name, slides) => {
     const profile = windingRoute(1_500, 80, 200);
@@ -349,7 +365,7 @@ describe('nor onto the highest sheet where its own has risen — #4882', () => {
     }
     const steps = heights.slice(1).map((y, index) => Math.abs(y - (heights[index] as number)));
     expect(Math.max(...steps)).toBeLessThan(slides ? 2.25 : 0.2);
-    // The controls: the other leg lies over it throughout, and in a round its own ground does move.
+    // The controls: the other leg lies over it throughout, and under rows that slide its own ground does move.
     expect(covered).toBe(heights.length);
     if (slides) expect(Math.max(...steps)).toBeGreaterThan(1);
   });

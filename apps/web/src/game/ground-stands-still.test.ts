@@ -11,16 +11,18 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
   altitudeMetres,
+  degreesLatitude,
+  geographicPosition,
   metres,
+  metresPerSecond,
   routeProfile,
   type RoutePoint,
   type RouteProfile,
 } from '@onyourleft/domain';
 
 import { NO_LAND_CLASS } from './land-class';
-import { groundHeightReader, terrainCorridor } from './landform';
+import { groundHeightReader, terrainCorridor, type TerrainMesh } from './landform';
 import {
-  circuitRoute,
   hairpinRoute,
   outAndBackRoute,
   plannerCornerRoute,
@@ -28,7 +30,17 @@ import {
   windingRoute,
 } from './route-fixtures-testing';
 import { scatterAt, scatterSeed } from './scatter';
-import { sceneFrame, type SceneInput } from './scene';
+import {
+  cameraPose,
+  drawnRiderDistance,
+  placedCyclists,
+  placedMovingCars,
+  placedRiders,
+  roundTheGroupTurn,
+  sceneFrame,
+  type RaceBotInput,
+  type SceneInput,
+} from './scene';
 import { anchorScenery } from './scenery-anchor';
 import { atStartLine } from './simulation';
 import {
@@ -37,7 +49,10 @@ import {
   roadCorridor,
   VIEW_AHEAD_METRES,
   VIEW_BEHIND_METRES,
+  type CorridorPoint,
+  type RoadCorridor,
 } from './terrain';
+import type { WorldCorridor } from './world-data/corridor';
 
 /** `profile` climbing `grade` metres a metre all the way, so that its passes by each other are at many heights. */
 function climbing(profile: RouteProfile, grade: number): RouteProfile {
@@ -262,27 +277,256 @@ describe('and nothing else is built otherwise — #4982', () => {
     const short = roadCorridor(profile, origin, 1_003, { aheadMetres: 20 });
     expect(short.centre[0]?.along).toBe(1_003 - VIEW_BEHIND_METRES);
   });
+});
 
-  const LAID: readonly (readonly [string, Partial<SceneInput>, boolean])[] = [
-    ['a ride', {}, false],
-    ['a Delivery round', { steeredLateral: 0 }, true],
-    ['a lap race', { raceBots: [] }, true],
+/** A map with nothing on it: a ride with one may have cars on its road. */
+const NO_MAP: WorldCorridor = {
+  routeId: 'nothing-mapped',
+  origin: corridorOrigin(windingRoute(100)),
+  covered: () => true,
+  coveredBoxes: [],
+  landUse: [],
+  buildings: [],
+  streets: [],
+  paths: [],
+};
+
+/** Bots of a race or a group at `along`: on the wheel ahead and behind, level, further up, and one no rider is near. */
+function botsAt(along: number): readonly RaceBotInput[] {
+  return [2.4, -2.7, 0.6, 33.1, 61.9, 230].map((gap, index) => ({
+    distanceMetres: Math.max(0, along + gap),
+    speedMetresPerSecond: 8,
+    lateralMetres: index % 2 === 0 ? 1.6 : -1.6,
+    body: index % 2 === 0 ? 'male' : 'female',
+    skin: 0,
+  }));
+}
+
+/** The rides whose riders are laid across the road's points and not on the drawn path (`scene.ts` §`easingLine`). */
+const LAID_ACROSS: readonly (readonly [string, (along: number) => Partial<SceneInput>])[] = [
+  [
+    'a group ride',
+    (along) => ({
+      groupRide: true,
+      steeredLateral: 1.4,
+      raceBots: botsAt(along),
+      sceneryCyclists: true,
+      people: 20,
+    }),
+  ],
+  [
+    'a Delivery round',
+    (along) => ({
+      steeredLateral: -1.75,
+      cameraLateral: -0.5,
+      worldCorridor: NO_MAP,
+      movingCars: true,
+      people: 20,
+      // Two near, and one at the far end of the road, whose drawn end is up to half a step off.
+      roundTraffic: [31.2, 44.9, 397].map((gap, index) => ({
+        car: { meeting: index, pace: 1, key: index },
+        along: along + gap,
+        travelled: 0,
+        curvature: 0,
+      })),
+    }),
+  ],
+  ['a lap race', (along) => ({ steeredLateral: 0.3, raceBots: botsAt(along) })],
+];
+
+function inputAt(
+  profile: RouteProfile,
+  along: number,
+  given: (along: number) => Partial<SceneInput>,
+): SceneInput {
+  const start = atStartLine(profile);
+  return {
+    profile,
+    origin: corridorOrigin(profile),
+    state: {
+      ...start,
+      ride: { speed: metresPerSecond(8), distance: metres(along) },
+    },
+    scatterItems: 0,
+    ...given(along),
+  };
+}
+
+/** Everything a frame of `input` puts on `corridor` that goes along the road, and its camera. */
+function onTheRoad(input: SceneInput, corridor: RoadCorridor) {
+  const riders = placedRiders(input, corridor);
+  const rider = riders[0] as (typeof riders)[number];
+  const ground = { vertices: new Float32Array(0) } as unknown as TerrainMesh;
+  return {
+    riders,
+    cyclists: placedCyclists(input, corridor, riders),
+    cars: placedMovingCars(input, corridor, riders, ground),
+    camera: roundTheGroupTurn(
+      cameraPose(corridor, rider.along, rider.lateral, input.cameraLateral),
+      rider,
+    ),
+  };
+}
+
+/** A road that winds and goes back the way it came, recorded two metres over: its far pass is moved (#3061). */
+function windingThereAndBack(): RouteProfile {
+  const out = climbing(windingRoute(600, 60, 160), 0.05);
+  const points = out.positions.map((position, index) => ({
+    position,
+    elevation: out.elevations[index] ?? altitudeMetres(10),
+  }));
+  const back = points.map(({ position, elevation }) => ({
+    position: geographicPosition(
+      degreesLatitude(position.latitude + 2 / 111_320),
+      position.longitude,
+    ),
+    elevation,
+  }));
+  return routeProfile([...points, ...back.slice(0, -1).reverse()]);
+}
+
+describe('nor does it move under a rider laid across the road and not on the drawn path — #4989', () => {
+  const profile = climbing(windingRoute(1_500, 60, 160), 0.1);
+  const step = profile.resolution;
+  const from = (Math.round((1_050 - VIEW_BEHIND_METRES) / step) - 0.5) * step + VIEW_BEHIND_METRES;
+
+  it.each([['a ride', () => ({})] as const, ...LAID_ACROSS])('in %s', (_name, given) => {
+    for (const share of [0.3, 0.7]) {
+      const input = inputAt(profile, from + share * step, given);
+      const frame = sceneFrame(input);
+      const [road, ground] = [frame.corridor.vertices.slice(), frame.terrain.mesh.vertices.slice()];
+      // The ground the first case above rides over, where the rider is drawn (#1998).
+      const at = drawnRiderDistance(input);
+      const still = builtAt(profile, at);
+      expect(road).toStrictEqual(still.road);
+      expect(ground).toStrictEqual(still.ground);
+      // The control: ground that slides with the rider is another.
+      expect(ground).not.toStrictEqual(builtAt(profile, at, true).ground);
+    }
+  });
+});
+
+describe('and no rider is turned at once by a point standing still under them — #4989', () => {
+  const ROADS: readonly (readonly [string, RouteProfile])[] = [
+    ['a climb with bends of 14 m', climbing(windingRoute(1_500, 60, 160), 0.1)],
+    ['a road that winds there and back', windingThereAndBack()],
   ];
 
-  it.each(LAID)(
-    'nor under a rider laid across the piece of road they are on: %s',
-    (_name, given, slides) => {
-      const profile = circuitRoute(60);
-      const start = atStartLine(profile);
-      const { corridor } = sceneFrame({
-        profile,
-        origin: corridorOrigin(profile),
-        state: { ...start, ride: { ...start.ride, distance: metres(103) } },
-        scatterItems: 0,
-        ...given,
-      });
-      const slid = corridor.centre[0]?.along === 103 - VIEW_BEHIND_METRES;
-      expect(slid).toBe(slides);
+  it.each(
+    LAID_ACROSS.flatMap(([ride, given]) =>
+      ROADS.map(([road, on]) => [ride, road, given, on] as const),
+    ),
+  )(
+    'in %s, everything on the road and the camera are where points that slide put them, on %s',
+    (_ride, _road, given, profile) => {
+      const origin = corridorOrigin(profile);
+      let [still, sliding, moved, others, cyclists] = [0, 0, 0, 0, 0];
+      const turn = profile.totalDistance / 2;
+      // Finer round the middle, where the second road turns back on itself.
+      for (
+        let along = 3;
+        along < profile.totalDistance;
+        along += Math.abs(along - turn) < 40 ? 0.7 : 2.3
+      ) {
+        const input = inputAt(profile, along, given);
+        const corridor = roadCorridor(profile, origin, along, { ridden: true });
+        if (corridor.ridden === undefined) sliding += 1;
+        else still += 1;
+        if (corridor.ridden?.unmoved !== undefined) moved += 1;
+        const placed = onTheRoad(input, corridor);
+        others += placed.riders.length - 1 + placed.cars.length;
+        cyclists += placed.cyclists.length;
+        const slid = roadCorridor(profile, origin, along, { slides: true });
+        expect(placed, `at ${String(along)} m`).toStrictEqual(onTheRoad(input, slid));
+      }
+      // On both kinds of road, so nobody jumps where one gives way to the other.
+      expect(still).toBeGreaterThan(100);
+      expect(sliding).toBeGreaterThan(0);
+      expect(others).toBeGreaterThan(100);
+      if (profile === ROADS[1]?.[1]) expect(moved).toBeGreaterThan(20);
+      else if (given(0).groupRide === true) expect(cyclists).toBeGreaterThan(10);
     },
   );
+
+  it.each(LAID_ACROSS)('and in %s that is where a frame draws them', (_ride, given) => {
+    const profile = ROADS[0]?.[1] as RouteProfile;
+    const origin = corridorOrigin(profile);
+    for (let along = 1_050; along < 1_130; along += 7.3) {
+      const input = inputAt(profile, along, given);
+      const frame = sceneFrame(input);
+      const slid = onTheRoad(input, roadCorridor(profile, origin, along, { slides: true }));
+      expect(frame.corridor.ridden).toBeDefined();
+      expect(frame.markers).toStrictEqual(slid.riders.map(({ marker }) => marker));
+      expect(frame.camera).toStrictEqual(slid.camera);
+      expect(frame.movingCars ?? []).toStrictEqual(slid.cars);
+      expect(frame.cyclists ?? []).toStrictEqual(slid.cyclists);
+    }
+  });
+
+  /** The most any rider or the camera turns from one frame to the next at 60 a second, in degrees. */
+  function mostTurned(input: (along: number) => SceneInput, ridden: boolean): number {
+    let last: readonly number[] = [];
+    let most = 0;
+    for (let frame = 0; frame < 600; frame += 1) {
+      const at = input(1_050 + (frame * 8) / 60);
+      const { ridden: under, ...drawn } = roadCorridor(
+        at.profile,
+        at.origin,
+        drawnRiderDistance(at),
+        {
+          ridden: true,
+        },
+      );
+      const { riders, camera } = onTheRoad(
+        at,
+        ridden && under !== undefined ? { ...drawn, ridden: under } : drawn,
+      );
+      const facing = [camera, ...riders.map(({ marker }) => marker)].map(({ headingX, headingZ }) =>
+        Math.atan2(headingX, headingZ),
+      );
+      facing.forEach((heading, index) => {
+        const turned = heading - (last[index] ?? heading);
+        most = Math.max(most, Math.abs(Math.atan2(Math.sin(turned), Math.cos(turned))));
+      });
+      last = facing;
+    }
+    return (most * 180) / Math.PI;
+  }
+
+  it.each(LAID_ACROSS)('nor turns by more than the bend does in a frame, in %s', (_ride, given) => {
+    const profile = ROADS[0]?.[1] as RouteProfile;
+    const input = (along: number): SceneInput => inputAt(profile, along, given);
+    // 0.64 degrees at most: the rider's own way across the bend.
+    expect(mostTurned(input, true)).toBeLessThan(1);
+    // The control: laid across the points that stand still, 7.6 at once.
+    expect(mostTurned(input, false)).toBeGreaterThan(6);
+  });
+
+  it('and stands on the road as it is drawn', () => {
+    const profile = ROADS[0]?.[1] as RouteProfile;
+    let [off, over] = [0, 0];
+    const on = (centre: readonly CorridorPoint[], along: number): CorridorPoint => {
+      const next = centre.findIndex((point) => point.along > along);
+      const [a, b] = [centre[next - 1], centre[next]] as [CorridorPoint, CorridorPoint];
+      const t = (along - a.along) / (b.along - a.along);
+      return { ...a, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
+    };
+    for (let along = 700; along < 900; along += 1.3) {
+      const { centre, ridden } = roadCorridor(profile, corridorOrigin(profile), along, {
+        ridden: true,
+      });
+      for (let gap = -50; gap < 140; gap += 2.9) {
+        const [drawn, laid] = [centre, ridden?.centre ?? []].map((points) =>
+          on(points, along + gap),
+        ) as [CorridorPoint, CorridorPoint];
+        off = Math.max(off, Math.hypot(drawn.x - laid.x, drawn.z - laid.z));
+        over = Math.max(over, Math.abs(drawn.y - laid.y));
+      }
+    }
+    // 2.7 cm and 2.4 mm: a chord of two metres cuts a bend of 14 m by no more.
+    expect(off).toBeLessThan(0.05);
+    expect(over).toBeLessThan(0.01);
+    // The control: the two are not one list.
+    expect(off).toBeGreaterThan(0.01);
+  });
 });

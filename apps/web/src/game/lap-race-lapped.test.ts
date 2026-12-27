@@ -54,6 +54,7 @@ import {
   VIEW_AHEAD_METRES,
   VIEW_BEHIND_METRES,
   corridorOrigin,
+  riddenRoad,
   roadCorridor,
   type CorridorPoint,
   type RoadCorridor,
@@ -108,8 +109,9 @@ function onTheRoad(
   corridor: RoadCorridor,
 ): OnTheRoad[] {
   const eye = drawing.riderDistance - CAMERA_BEHIND_METRES;
-  const first = (corridor.centre[0] as CorridorPoint).along;
-  const last = (corridor.centre.at(-1) as CorridorPoint).along;
+  const { centre } = riddenRoad(corridor);
+  const first = (centre[0] as CorridorPoint).along;
+  const last = (centre.at(-1) as CorridorPoint).along;
   return [
     { at: drawing.riderDistance, lateral: drawing.steeredLateral, lapApart: false },
     ...drawing.raceBots
@@ -180,7 +182,7 @@ function started(): LapRaceRide {
  * bot a marker is.
  */
 function placeAt(corridor: RoadCorridor, along: number, lateral: number): { x: number; z: number } {
-  const points = corridor.centre;
+  const points = riddenRoad(corridor).centre;
   for (let index = 1; index < points.length; index += 1) {
     const to = points[index] as CorridorPoint;
     if (to.along < along) continue;
@@ -210,8 +212,8 @@ function drawnBy(belt: RiderBelt): readonly { x: number; z: number }[] {
   }));
 }
 
-/** As a lap race's road is built, its points with the rider (#4982). */
-const SLIDES = { slides: true } as const;
+/** As a lap race's road is built, with the points its riders are laid across (#4989). */
+const RIDDEN = { ridden: true } as const;
 
 describe('a lap race’s bots are drawn on every frame they are in view, laps included — #2516', () => {
   it('draws every bot within the view on every frame while the rider rides up through the field and laps it', () => {
@@ -238,7 +240,7 @@ describe('a lap race’s bots are drawn on every frame they are in view, laps in
       if (ticks > 0) {
         const onTheTick = lapRaceDrawing(ride, along, 0, false);
         const inside = insideALapApart(
-          onTheRoad(onTheTick, roadCorridor(LOOP, ORIGIN, onTheTick.riderDistance, SLIDES)),
+          onTheRoad(onTheTick, roadCorridor(LOOP, ORIGIN, onTheTick.riderDistance, RIDDEN)),
         );
         if (inside.length > 0) ghosted.push(`tick at frame ${String(frame)}: ${inside.join(', ')}`);
       }
@@ -256,7 +258,7 @@ describe('a lap race’s bots are drawn on every frame they are in view, laps in
         steeredLateral: drawing.steeredLateral,
         raceBots: drawing.raceBots,
       };
-      const corridor = roadCorridor(LOOP, ORIGIN, drawing.riderDistance, SLIDES);
+      const corridor = roadCorridor(LOOP, ORIGIN, drawing.riderDistance, RIDDEN);
       const markers = placedRiders(input, corridor).map((placed) => placed.marker);
       const racers = markers.filter((marker) => marker.racer === true);
 
@@ -264,8 +266,9 @@ describe('a lap race’s bots are drawn on every frame they are in view, laps in
       // camera's eye and on the road the frame draws, whichever lap it is on.
       // A lap apart is a bot whose own odometer is off that road.
       const eye = drawing.riderDistance - CAMERA_BEHIND_METRES;
-      const first = (corridor.centre[0] as CorridorPoint).along;
-      const last = (corridor.centre.at(-1) as CorridorPoint).along;
+      const { centre } = riddenRoad(corridor);
+      const first = (centre[0] as CorridorPoint).along;
+      const last = (centre.at(-1) as CorridorPoint).along;
       const inView = drawing.raceBots
         .map((bot) => ({
           ahead: (((bot.distanceMetres - eye) % LAP) + LAP) % LAP,
