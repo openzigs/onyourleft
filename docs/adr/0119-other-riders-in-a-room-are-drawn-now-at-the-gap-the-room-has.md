@@ -1,11 +1,13 @@
 # ADR 0119: Other riders in a room are drawn now, at the gap the room has
 
-- **Status**: **Proposed**. The cure is the maintainer's decision of 2026-12-26 on
+- **Status**: Accepted. The cure is the maintainer's decision of 2026-12-26 on
   [#4957](https://github.com/openzigs/onyourleft/issues/4957#issuecomment-8110029085): *"the gap that
   is drawn should be the gap the room has"*. What was measured afterwards adds D-1's second half and
-  changes one number in it, and D-5 asks about both
+  changes one number in it, and the maintainer
+  [said yes to both](https://github.com/openzigs/onyourleft/issues/4957#issuecomment-8111513317)
+  the same day (D-5)
 - **Date**: 2026-12-26
-- **Deciders**: **the owner**, for D-5. **The author** wrote D-1 to D-4
+- **Deciders**: **the maintainer**, for D-5. **The author** wrote D-1 to D-4
 - **Issue**: [#4957](https://github.com/openzigs/onyourleft/issues/4957)
 - **Number**: **0119**, the next free number in the three numbering records on 2026-12-26; no open
   pull request added a higher one
@@ -31,7 +33,7 @@ other at 32 km/h, for 20 s.
 |---|--:|--:|--:|
 | The rider behind sees the one in front | 2.2 m ahead | **6.4 m behind** | 2.2 m ahead |
 | The rider in front sees the one behind | 2.2 m behind | 11.8 m behind | 2.2 m behind |
-| Frames the rider behind saw in the wrong order | | **1 210 of 1 210** | 0 of 1 209 |
+| Frames the rider behind saw in the wrong order | | **1 210 of 1 210** | 0 of 1 211 |
 
 The rider behind read *In the draft*, 32 %, all the while.
 
@@ -67,19 +69,35 @@ frame. Nor is a rider across a race's line, whom the room leaves where they cros
 ### D-3 — What a new frame corrects
 
 Eased away over half a second. Nobody is drawn going backwards: a rider the room has behind where they
-are drawn waits there. More than 30 m out, they are drawn where the room has them at once.
+are drawn waits there until it catches up. More than 30 m out, they are drawn where the room has them
+at once.
+
+⚠️ **For a rider who has stopped, the room never catches up, and they are left where they are drawn**
+rather than rolled backwards. They stand on from the room's place for them by what they were carried
+too far. Measured in the scripted room of `room-drawn-gap.test.ts`, from 39 km/h:
+
+| How they stopped | Left standing on from the room's place |
+|---|--:|
+| Braking at 5 m/s² | 3.6 m |
+| Coasting at 0.4 m/s² | 1.0 m |
+
+A room coasts its riders and has no brakes, so what is left is about the second or less. It
+goes when they ride on.
 
 ### D-4 — What this does not change
 
 The draft's own sums; what is sent to a trainer; what a room sends, stores or how often; how this
 rider is corrected toward the room.
 
-### D-5 — Questions for the owner
+### D-5 — The two questions, answered
+
+The maintainer answered **yes to both** on 2026-12-26
+([decision](https://github.com/openzigs/onyourleft/issues/4957#issuecomment-8111513317)).
 
 1. **Draw the others now rather than a second and a half ago?** They can then be wrong for up to a
    frame when somebody brakes or sprints: in the live room, by up to 0.8 m as the front rider stopped
-   pedalling and 1.5 m in a sprint. **Recommended: yes.** It is the decision on #4957.
-2. **Carry them for up to 2.5 s rather than 1.5 s?** **Recommended: yes**, for D-2's reason. At 1.5 s a
+   pedalling and 1.5 m in a sprint. **Yes.**
+2. **Carry them for up to 2.5 s rather than 1.5 s?** **Yes**, for D-2's reason. At 1.5 s a
    lost or late frame puts the wheel behind the rider again for as long as it lasts.
 
 ## Consequences

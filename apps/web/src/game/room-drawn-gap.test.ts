@@ -52,6 +52,8 @@ const STEP_MS = 1000 / 60;
 const INTERVAL_MS = 1_000;
 /** Ridden before the room is joined, so that both are at about 32 km/h. */
 const WARM_UP_MS = 30_000;
+/** What this rider pedals at once warmed up: as steadily. */
+const STEADY_WATTS = 200;
 
 interface Script {
   readonly profile?: RouteProfile;
@@ -62,6 +64,8 @@ interface Script {
   readonly seconds: number;
   /** The other's speed at `second`, from the one they had and this rider's. Riding as this rider does, unless it says. */
   readonly speed?: (second: number, had: number, own: number) => number;
+  /** The power this rider holds at `second`, in watts. {@link STEADY_WATTS}, unless it says. */
+  readonly power?: (second: number) => number;
   /** How late a tick's frame is, in milliseconds, or `undefined` for one that never comes. */
   readonly lateMs?: (tick: number) => number | undefined;
   /** Whether the other is in the tick's frame, and the flags they have in it. */
@@ -103,14 +107,15 @@ async function ride(script: Script): Promise<readonly Drawn[]> {
   for (let at = -WARM_UP_MS; at <= 0; at += 100) {
     simulation.advanceTo(at, { power: watts(300), live: true });
   }
-  const pedalled = { power: watts(200), live: true };
+  const powerAt = script.power ?? (() => STEADY_WATTS);
+  let pedalled = powerAt(0);
 
   const clock = new ManualClock();
   const room = new ScriptedRoom();
   const connection = roomPortOver(() => room.link(), { timers: clock, now: clock.now }).join({
     roomId: 'room-1',
     declaredMassKilograms: 72,
-    sample: () => ({ powerWatts: 200, cadenceRpm: 90 }),
+    sample: () => ({ powerWatts: pedalled, cadenceRpm: 90 }),
   });
   await flush();
   room.accept();
@@ -128,8 +133,9 @@ async function ride(script: Script): Promise<readonly Drawn[]> {
   const steps = Math.round((script.seconds * 1000) / STEP_MS);
   for (let step = 0; step <= steps; step += 1) {
     const at = step * STEP_MS;
-    simulation.advanceTo(at, pedalled);
     const second = at / 1000;
+    pedalled = powerAt(second);
+    simulation.advanceTo(at, { power: watts(pedalled), live: true });
     const ownSpeed = simulation.state.ride.speed as number;
     if (step > 0) {
       speed = Math.max(0, script.speed?.(second, speed, ownSpeed) ?? ownSpeed);
@@ -247,6 +253,8 @@ function expectTheDraftAgrees(frames: readonly Drawn[]): void {
 
 /** Hard on the brakes, in metres a second a second: about what a road bicycle can do in the dry. */
 const HARD_BRAKING = 5;
+/** One who coasts, in the same: more than this rider loses at 0 W, so the harder case. */
+const COASTING = 0.4;
 
 describe('two riders in a line are drawn in the order the draft has them — #4957', () => {
   it('draws the wheel the rider is on 2 m ahead of them, while the HUD says they are in its draft', async () => {
@@ -300,12 +308,65 @@ describe('a rider whose speed changes — #4957', () => {
       expect(each.gap).toBeLessThan(0);
       expect(each.draft).toBeLessThan(DRAFT_IN_PERCENT);
       expect(each.otherSpeed).toBe(0);
+      // They are left where they were carried to, on past the room's word, for
+      // drawing them back to it would be riding them backwards: ADR 0119 D-3.
+      expect(each.gap - each.truth).toBeGreaterThan(0);
+      expect(each.gap - each.truth).toBeLessThan(3.7);
     }
     // Wherever the room's newest word is not a pass being made, the road agrees with it.
     for (const each of frames) {
       if (Math.abs(each.said) < 2.5 || Number.isNaN(each.said)) continue;
       expect(Math.sign(each.gap), `at ${each.second.toFixed(2)} s`).toBe(Math.sign(each.said));
     }
+  });
+
+  it('leaves one who coasts to a stop about a metre on from where the room has them', async () => {
+    const eased = 5;
+    const frames = await ride({
+      startGap: 2,
+      seconds: 40,
+      speed: (second, had, own) =>
+        second < eased ? own : Math.max(0, had - (COASTING * STEP_MS) / 1000),
+    });
+    expect(furthestBack(frames)).toBeLessThanOrEqual(0);
+    const stopped = frames.findIndex((each) => each.otherSpeed === 0);
+    // From two frames after they stopped, there is nothing more to correct.
+    const settled = frames.slice(stopped).filter((each, _index, [first]) => {
+      return each.second > (first as Drawn).second + 2;
+    });
+    expect(settled.length).toBeGreaterThan(200);
+    for (const each of settled) {
+      expect(each.gap - each.truth).toBeGreaterThan(0);
+      expect(each.gap - each.truth).toBeLessThan(1.1);
+    }
+  });
+
+  it('keeps the gap when this rider sprints up to one riding steadily', async () => {
+    const frames = await ride({
+      startGap: 20,
+      seconds: 14,
+      power: (second) => (second < 5 ? STEADY_WATTS : 800),
+      speed: (second, had, own) => (second < 5 ? own : had),
+    });
+    expect(outBy(frames)).toBeLessThan(0.6);
+    expect(furthestBack(frames)).toBeLessThanOrEqual(0);
+    // Closed on to within a few metres, and in front of them all the way.
+    for (const each of frames) expect(each.gap).toBeGreaterThan(0);
+    expect((frames.at(-1) as Drawn).gap).toBeLessThan(5);
+  });
+
+  it('keeps the gap when this rider stops pedalling behind one riding steadily', async () => {
+    const frames = await ride({
+      startGap: 2,
+      seconds: 14,
+      power: (second) => (second < 5 ? STEADY_WATTS : 0),
+      speed: (second, had, own) => (second < 5 ? own : had),
+    });
+    expect(outBy(frames)).toBeLessThan(0.3);
+    expect(furthestBack(frames)).toBeLessThanOrEqual(0);
+    // Dropped by them, and never drawn level with them on the way.
+    for (const each of frames) expect(each.gap).toBeGreaterThan(1.5);
+    expect((frames.at(-1) as Drawn).gap).toBeGreaterThan(7);
   });
 
   it('draws one who sprints away ahead all the way, no faster than a frame’s correction', async () => {

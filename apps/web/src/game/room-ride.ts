@@ -355,12 +355,16 @@ export function roomRideState(k?: number): RoomRideState {
 export const EASE_MS = 500;
 
 /**
- * The most a rider is eased, in metres: **30**. Further than that they are not
- * the rider who was drawn a moment ago but one the room has put elsewhere, and
- * they are drawn there at once: easing them over would ride them up the road at
- * the speed of a car. More than a rider at 15 m/s is out by after a second and
- * a half with no frame past `CARRY_LIMIT_FRAMES`, which is when the room is
- * called lost (`net/room-session.ts` §`FRAME_SILENCE_INTERVALS`). Chosen.
+ * The most a rider is eased, in metres: **30**. It tells a late frame from a
+ * jump. A rider at 15 m/s is out by 22.5 m after a second and a half with no
+ * frame past `CARRY_LIMIT_FRAMES`, which is when the room is called lost
+ * (`net/room-session.ts` §`FRAME_SILENCE_INTERVALS`), so a correction no larger
+ * than this can be one rider's own riding and is eased. A larger one is the room
+ * putting them elsewhere, and they are drawn there at once.
+ *
+ * ⚠️ It is not a limit on how fast an eased rider is drawn. A correction starts
+ * at its size over {@link EASE_MS}, on top of their riding: 13 m after a quiet
+ * room is about 26 m/s more at first, and up to 60 m/s more is let through. Chosen.
  */
 export const EASED_METRES = 30;
 
@@ -394,6 +398,14 @@ function offsetFrom(room: RoomConnection, ownMetres: number, atMs: number, last:
  * the room corrected is eased and never the riding in between. **Nobody is
  * drawn moving backwards**: a rider the room places behind where they are drawn
  * waits there for it to catch up.
+ *
+ * ⚠️ **For a rider who has stopped it never does**, and they are left standing
+ * where they were carried to, on purpose: the only way back is to roll them
+ * backwards (ADR 0119 D-3). From 39 km/h that leaves them 3.6 m on from the
+ * room's place for them after braking at 5 m/s², and 1.0 m after coasting to a
+ * stop at 0.4 m/s² (`room-drawn-gap.test.ts`). A room coasts its riders and has
+ * no brakes, so what is left is about the second or less. It goes when they
+ * ride on.
  *
  * When the room is not riding this rider (it has gone quiet, or they are across
  * a race's line) there is no newer gap to draw, and the others go on from the

@@ -14,8 +14,9 @@ It has the same authority as the root file. Where the text below says "this file
 
   ⚠️ **0119 is [ADR 0119](../adr/0119-other-riders-in-a-room-are-drawn-now-at-the-gap-the-room-has.md)**,
   taken by [#4957](https://github.com/openzigs/onyourleft/issues/4957) on 2026-12-26 for drawing a
-  room's other riders now, at the gap the room has, and not a second and a half ago. **Proposed**
-  until the owner answers its D-5. It supersedes ADR 0037 D-4 item 4; ADR 0037 gained one dated
+  room's other riders now, at the gap the room has, and not a second and a half ago. **Accepted**
+  the same day, by the maintainer's yes to both questions of its D-5
+  ([decision](https://github.com/openzigs/onyourleft/issues/4957#issuecomment-8111513317)). It supersedes ADR 0037 D-4 item 4; ADR 0037 gained one dated
   `## Amendments` pointer. The next free number is **0120**.
   ⚠️ **0118 is [ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md)**,
   taken by [#4641](https://github.com/openzigs/onyourleft/issues/4641) on 2026-12-24 for whether a

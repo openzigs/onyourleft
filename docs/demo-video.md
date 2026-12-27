@@ -549,9 +549,9 @@ same code a real room uses, at the strength set on the panel, so the *Draft* rea
 in. ⚠️ Two things to know when cutting it:
 
 - A group ride publishes nobody's name, so nobody is named on screen, in the film or in the app.
-- It is kinder than a real room. A real one sends its riders once a second and the app draws them a
-  second and a half ago, about 13 m behind where the room has them at 32 km/h. These are drawn where
-  the room has them now.
+- It is kinder than a real room. A real one sends its riders once a second, and the app carries them on
+  between two frames and eases what the next one corrects, so one who brakes or sprints can be a metre
+  or so out for up to a second. These are placed at every instant, so there is nothing to correct.
 
 **Light.** A shot has its own `sky`, one of the four the setup offers a rider: `clear`, `overcast`,
 `rain` or `dusk`. Its camera has `stops`, how much lighter the frame is than the ride is drawn; it is
