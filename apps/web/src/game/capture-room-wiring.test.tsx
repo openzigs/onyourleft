@@ -32,8 +32,8 @@ import { loadBuiltInPresets } from './presets/presets';
 import { NO_SENSORS } from './sensors';
 
 const { profile } = decodeGpxRoute(captureRouteGpx());
-/** Far fewer than a film's: the ride's own step is a twentieth of a second. */
-const FPS = 5;
+/** Far fewer than a film's: the ride's own step is a twentieth of a second, and each frame is a whole one of the page's. */
+const FPS = 2;
 
 function gamePort(id = 'route-own'): GamePort {
   return {
