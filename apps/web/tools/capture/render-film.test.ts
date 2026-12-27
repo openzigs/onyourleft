@@ -9,15 +9,28 @@ import { describe, expect, it } from 'vitest';
 
 import { LAUNCH_ARGS } from '../../playwright.config';
 import type { CaptureSnapshot } from '../../src/game/capture-scene';
-import { FILM_RIDER } from './film-args';
+import { FILM_RIDER, type FilmTaken } from './film-args';
 import { filmLaunchArgs, filmProblem, riderProblem } from './render-film';
 
-const drawn = (film?: CaptureSnapshot['film']): CaptureSnapshot => ({
+const MEASURES: FilmTaken['measures'] = {
+  heightMetres: 1.2,
+  distanceMetres: 5,
+  aimHeightMetres: 1.28,
+  tiltDegrees: 0,
+  rides: undefined,
+  millimetres: 85,
+  aperture: 2,
+  acrossDegrees: 24,
+  downDegrees: 14,
+  sun: undefined,
+};
+
+const drawn = (film?: Pick<FilmTaken, 'fault' | 'cut'>): CaptureSnapshot => ({
   drawn: 8,
   distance: 5,
   elapsed: 1,
   world: 'realistic',
-  film,
+  film: film === undefined ? undefined : { ...film, measures: MEASURES, speed: 8 },
   rider: FILM_RIDER,
 });
 

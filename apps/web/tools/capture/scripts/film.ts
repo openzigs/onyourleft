@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * The demo film's shots — #4937, epic #4717: the opening in the park, a plate
- * for somebody to stand in front of, the bare trees of winter (#4962), a
+ * The demo film's shots — #4937, epic #4717: the opening in the park, plates
+ * for somebody to be laid over (#4971), the bare trees of winter (#4962), a
  * feature scene on the real ride screen, and the group ride and the pacer. The
  * film's own list is #4940's.
  *
@@ -54,17 +54,21 @@ const AUTUMN = { month: 10, day: 21 } as const;
 /** The last of winter: nothing on the trees, and hardly any snow under them. */
 const BARE = { month: 3, day: 1 } as const;
 
-/** From the rider's left at the height of the wheels, going a little ahead of them. */
+/**
+ * From the rider's right at the height of the wheels, going a little ahead of
+ * them, the park behind and not the city: across the road from it, blocks
+ * stood pale on the skyline (#4971).
+ */
 const BESIDE: NonNullable<FilmScene['camera']> = {
   keys: [
     {
       share: 0,
-      eye: { from: 'rider', along: -0.2, across: -2.9, up: 0.5 },
+      eye: { from: 'rider', along: -0.2, across: 2.9, up: 0.5 },
       target: { from: 'rider', along: 0.05, across: 0, up: 0.88 },
     },
     {
       share: 1,
-      eye: { from: 'rider', along: 0.4, across: -2.9, up: 0.5 },
+      eye: { from: 'rider', along: 0.4, across: 2.9, up: 0.5 },
       target: { from: 'rider', along: 0.1, across: 0, up: 0.88 },
     },
   ],
@@ -73,6 +77,21 @@ const BESIDE: NonNullable<FilmScene['camera']> = {
   aperture: 2.8,
   behindMetres: 400,
 };
+
+/** When `park-front` is, and its light: its plate's as well, or the two could not be one picture. */
+const IN_FRONT = {
+  capture: 'park',
+  from: 18,
+  seconds: 5,
+  on: AUTUMN,
+  sky: { golden: { elevationDegrees: 20, bearingDegrees: 94 } },
+} as const satisfies FilmScene;
+const IN_FRONT_LENS = {
+  ease: 'linear',
+  millimetres: 85,
+  aperture: 2,
+  behindMetres: 400,
+} as const;
 
 export const FILM_SHOTS: Readonly<Record<string, FilmScene>> = {
   // #4962: the opening, three shots. Far down the road through a long lens,
@@ -102,39 +121,54 @@ export const FILM_SHOTS: Readonly<Record<string, FilmScene>> = {
       behindMetres: 400,
     },
   },
-  // Close beside the wheels, the park going by behind them, the sun behind the rider.
+  // Close beside the wheels, the park going by behind them, the sun behind the camera's shoulder.
   'park-side': {
     capture: 'park',
-    from: 13.5,
+    from: 18.4,
     seconds: 4,
     on: AUTUMN,
-    sky: { golden: { elevationDegrees: 16, bearingDegrees: 210 } },
+    sky: { golden: { elevationDegrees: 16, bearingDegrees: 30 } },
     camera: BESIDE,
   },
-  // From in front, chest and face, as she rides out of a tree's shade into the sun.
+  // From in front, chest and face, in the sun as it opens, through a tree's shade and out of it.
   'park-front': {
-    capture: 'park',
-    from: 18,
-    seconds: 5,
-    on: AUTUMN,
-    sky: { golden: { elevationDegrees: 20, bearingDegrees: 295 } },
+    ...IN_FRONT,
     camera: {
+      ...IN_FRONT_LENS,
       keys: [
         {
           share: 0,
-          eye: { from: 'rider', along: 4.4, across: -2.2, up: 1.2 },
+          eye: { from: 'rider', along: 4.1, across: 2.85, up: 1.2 },
           target: { from: 'rider', along: 0, across: 0, up: 1.28 },
         },
         {
           share: 1,
-          eye: { from: 'rider', along: 4.7, across: -1.3, up: 1.25 },
+          eye: { from: 'rider', along: 4.4, across: 3.2, up: 1.25 },
           target: { from: 'rider', along: 0, across: 0, up: 1.28 },
         },
       ],
-      ease: 'linear',
-      millimetres: 85,
-      aperture: 2,
-      behindMetres: 400,
+    },
+  },
+  // #4971: the same with nobody in it, for a figure drawn elsewhere whose
+  // helmet is 1.52 m up and not 1.76 m: a tenth nearer and 0.2 m lower, which
+  // puts the top of that helmet where the app's own rider's is in the picture.
+  'park-front-plate': {
+    ...IN_FRONT,
+    camera: {
+      ...IN_FRONT_LENS,
+      riderLeftOut: true,
+      keys: [
+        {
+          share: 0,
+          eye: { from: 'rider', along: 3.69, across: 2.57, up: 1 },
+          target: { from: 'rider', along: 0, across: 0, up: 1.08 },
+        },
+        {
+          share: 1,
+          eye: { from: 'rider', along: 3.96, across: 2.88, up: 1.05 },
+          target: { from: 'rider', along: 0, across: 0, up: 1.08 },
+        },
+      ],
     },
   },
   // A background for a presenter: nobody rides through it, and it is focused
@@ -142,7 +176,7 @@ export const FILM_SHOTS: Readonly<Record<string, FilmScene>> = {
   'park-plate': {
     capture: 'park',
     from: 3,
-    seconds: 8,
+    seconds: 14,
     on: AUTUMN,
     sky: { golden: { elevationDegrees: 18, bearingDegrees: 100 } },
     camera: {
@@ -150,7 +184,7 @@ export const FILM_SHOTS: Readonly<Record<string, FilmScene>> = {
         {
           share: 0,
           eye: { from: 'road', along: 945, across: -5.2, up: 1.6 },
-          target: { from: 'road', along: 943.586, across: -6.614, up: 1.6 },
+          target: { from: 'road', along: 943.662, across: -6.686, up: 1.6 },
         },
       ],
       ease: 'linear',
@@ -159,13 +193,35 @@ export const FILM_SHOTS: Readonly<Record<string, FilmScene>> = {
       behindMetres: 400,
     },
   },
+  // #4971: and one for a close-up, in the same place and light: the road, its
+  // edge and the grass from the height of a wheel's hub, looking a little down.
+  'park-plate-low': {
+    capture: 'park',
+    from: 3,
+    seconds: 2,
+    on: AUTUMN,
+    sky: { golden: { elevationDegrees: 18, bearingDegrees: 100 } },
+    camera: {
+      keys: [
+        {
+          share: 0,
+          eye: { from: 'road', along: 946, across: -0.6, up: 0.47 },
+          target: { from: 'road', along: 944.6, across: -3.2, up: 0.1 },
+        },
+      ],
+      ease: 'linear',
+      millimetres: 35,
+      aperture: 4,
+      behindMetres: 400,
+    },
+  },
   // The same road with the trees bare.
   'park-bare': {
     capture: 'park',
-    from: 13.5,
+    from: 18.4,
     seconds: 4,
     on: BARE,
-    sky: { golden: { elevationDegrees: 14, bearingDegrees: 210 } },
+    sky: { golden: { elevationDegrees: 14, bearingDegrees: 30 } },
     camera: BESIDE,
   },
   // The feature scene: the climb, with everything a rider sees over it.

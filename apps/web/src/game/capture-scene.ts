@@ -46,6 +46,7 @@
 import { buildGhostTrack, watts, type GhostTrack } from '@onyourleft/domain';
 import type { KitColour, RiderBody } from '@onyourleft/store';
 
+import type { FilmMeasures } from './capture-film';
 import type { PreferenceStorage } from './hud/announce-preference';
 import type { LapRaceChoice } from './lap-race/choice';
 import type { WayPress } from './open-world/junction-choice';
@@ -212,6 +213,15 @@ export const CAPTURE_CLIMB_START_METRES = 1_000;
  */
 export const CAPTURE_PARK_START_METRES = 800;
 
+/**
+ * Where the group ride starts, metres round the same loop — #4971: a steady
+ * climb on an easy curve. The line a group rides (`racing-line.ts`) goes out to
+ * the edge of the road in a tight bend, and from {@link CAPTURE_PARK_START_METRES}
+ * it took them all onto the edge's paint at 45 to 50 s. From here nobody comes
+ * within a metre of it.
+ */
+export const CAPTURE_GROUP_START_METRES = 2_880;
+
 /** #4962: what every scene in the park rides. Its map is read from the basemap. */
 const PARK_RIDE = {
   route: { id: 'preset:central-park', name: 'Central Park loop' },
@@ -246,9 +256,10 @@ const PARK_RIDE = {
  *   then lost and caught again, so the gap opens and closes. In the park
  *   since #4962.
  * - `group-ride` (#4937): a group ride in a scripted room, at the draft
- *   strength set on the room panel: up to a pair's wheels, two more joining
- *   from behind, and the one on the front pulling off to the back. In the
- *   park since #4962.
+ *   strength set on the room panel: up to three riders' wheels, two more
+ *   joining from behind, and the one on the front pulling off to the back, so
+ *   that the rider is in the middle of the group from first to last (#4971).
+ *   In the park since #4962.
  */
 export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
   'route-hud': {
@@ -394,7 +405,7 @@ export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
       { second: 55, watts: 245, cadence: 92, heartRate: 147 },
     ],
     ...PARK_RIDE,
-    startMetres: CAPTURE_PARK_START_METRES,
+    startMetres: CAPTURE_GROUP_START_METRES,
     room: {
       // An odd seat is drawn to the right of a rider it is level with and an
       // even one to the left (`scene.ts` §`Rider.lane`), so the one who pulls
@@ -404,16 +415,25 @@ export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
         {
           seat: 1,
           keys: [
-            { second: 0, metres: 25 },
-            { second: 16, metres: 25 },
-            { second: 26, metres: 5 },
-            { second: 42, metres: 5 },
+            { second: 0, metres: 27.5 },
+            { second: 16, metres: 27.5 },
+            { second: 26, metres: 7.5 },
+            { second: 42, metres: 7.5 },
             { second: 54, metres: -7.5 },
           ],
         },
-        // Whose wheel the rider comes up to, and who is then on the front.
+        // Who is then on the front.
         {
           seat: 2,
+          keys: [
+            { second: 0, metres: 25 },
+            { second: 16, metres: 25 },
+            { second: 26, metres: 5 },
+          ],
+        },
+        // Whose wheel the rider comes up to, and keeps: never nearer the front than third.
+        {
+          seat: 4,
           keys: [
             { second: 0, metres: 22.5 },
             { second: 16, metres: 22.5 },
@@ -422,14 +442,14 @@ export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
         },
         // Two who join the room on the road, from behind.
         {
-          seat: 4,
+          seat: 6,
           keys: [
             { second: 20, metres: -26 },
             { second: 32, metres: -2.5 },
           ],
         },
         {
-          seat: 6,
+          seat: 8,
           keys: [
             { second: 24, metres: -28 },
             { second: 37, metres: -5 },
@@ -584,10 +604,17 @@ export interface CaptureSnapshot {
   /**
    * #4937: on a frame a film camera drew (`capture-film.ts`), why it may not
    * stand where it is, if it may not, and how many trees, bushes, walls and
-   * posts it is inside. The capture tool stops on either.
+   * posts it is inside. The capture tool stops on either. #4971: and how it
+   * was taken, with the rider's speed in metres a second, which the tool prints.
    */
   readonly film?:
-    { readonly fault: string | undefined; readonly cut: number | undefined } | undefined;
+    | {
+        readonly fault: string | undefined;
+        readonly cut: number | undefined;
+        readonly measures: FilmMeasures;
+        readonly speed: number;
+      }
+    | undefined;
   /**
    * #4937: who the rider is drawn as, as the view was told when the ride
    * began. A film stops on any rider but its own

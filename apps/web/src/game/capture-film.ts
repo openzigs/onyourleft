@@ -44,6 +44,7 @@ import { insideRing, plansNear } from './mapped-buildings';
 import { sceneryReach } from './near-field';
 import type { CameraPose, FilmExposure, FilmLens, SceneFrame } from './port';
 import { CAPTURE_MODE } from './capture-scene';
+// ⚠️ A type alone: a value shared with the renderer's chunk would keep the film's light in a product build.
 import type { FilmSunPlace } from './film-light';
 import type { ScatterItem } from './scatter';
 import { groundedFootprintOf, STRUCTURE_FOOTPRINTS } from './settlements';
@@ -118,10 +119,25 @@ export interface FilmShot {
    * (`film-light.ts`) — #4962. Absent, the ride's own sky.
    */
   readonly golden?: FilmSunPlace | undefined;
+  /**
+   * The rider is left out of the picture, and so is their shadow — #4971: for a
+   * figure drawn elsewhere to be laid where they are. The ride is ridden and
+   * the camera placed as if they were there. Absent, they are in it.
+   */
+  readonly riderLeftOut?: true | undefined;
 }
 
 /** The width of the frame {@link FilmShot.millimetres} is of: a full-frame camera's. */
 export const FILM_GATE_MILLIMETRES = 36;
+
+/**
+ * How long before its shot opens the camera already stands where it will open,
+ * seconds — #4971. The ride's soft shade is worked out round the camera, a
+ * piece a frame, and turned to over `stored-light.ts` §`LIGHT_TURN_SECONDS`. A
+ * camera put there as the shot opened had that in the shot: `park-plate`'s
+ * first second grew 2.6 % brighter.
+ */
+export const FILM_STANDS_SECONDS = 3;
 
 /** The nearest a camera may come to the ground, metres. */
 export const FILM_GROUND_CLEAR_METRES = 0.12;
@@ -451,21 +467,56 @@ export function focusSlide(
   return { x: -rightMetres * pixelsPerMetre, y: upMetres * pixelsPerMetre };
 }
 
+/**
+ * What a figure drawn elsewhere has to be drawn by, to be laid over the shot —
+ * #4971. ⚠️ Every one of them is a length or an angle within the shot. None
+ * says where on the road it is: a place on a built-in road is a real one, and
+ * the tool prints these.
+ */
+export interface FilmMeasures {
+  /** The camera's height over the road there, or, standing beside the road, over the ground. */
+  readonly heightMetres: number;
+  /** From the camera to what it looks at, and that place's own height. */
+  readonly distanceMetres: number;
+  readonly aimHeightMetres: number;
+  /** How far up from level it looks, degrees: less than nought is down. */
+  readonly tiltDegrees: number;
+  /** For a camera that rides along, how far ahead of the rider it is, and to their right. */
+  readonly rides: { readonly aheadMetres: number; readonly rightMetres: number } | undefined;
+  readonly millimetres: number;
+  readonly aperture: number | undefined;
+  /** How much the lens takes in from side to side, and from top to bottom. */
+  readonly acrossDegrees: number;
+  readonly downDegrees: number;
+  /** The shot's own sun, and how far to the right it is of where the camera looks: 180 is behind it. */
+  readonly sun: { readonly heightDegrees: number; readonly rightDegrees: number } | undefined;
+}
+
+/** The same turn, taken the shorter way round, degrees. */
+function halfTurn(degrees: number): number {
+  return degrees - 360 * Math.round(degrees / 360);
+}
+
 /** What a frame of a shot is drawn with, and why it may not be, if it may not. */
 export interface FilmedFrame {
   readonly camera: CameraPose;
   readonly lens: FilmLens;
+  /** The riders in the picture. @see FilmShot.riderLeftOut */
+  readonly markers: SceneFrame['markers'];
+  readonly measures: FilmMeasures;
   readonly fault: string | undefined;
 }
 
 /** One shot, being filmed. */
 export class CaptureFilm {
   readonly #shot: FilmShot;
-  /** Where each `road` place of the shot was found, by key and part, once it opened. */
+  /** Where each `road` place of the shot was found, by key and part: kept from its first frame on. */
   readonly #stood = new Map<string, RigPoint>();
   /** Whether one of them is on road that is not built. @see FilmPlace */
   #offTheRoad = false;
   #startedAtMs: number | undefined;
+  /** Whether it has opened, and is not only standing ready. @see FILM_STANDS_SECONDS */
+  #open = false;
 
   constructor(shot: FilmShot) {
     this.#shot = shot;
@@ -479,13 +530,13 @@ export class CaptureFilm {
   /** The ride started at `nowMs`, on the clock {@link frame} is asked by. */
   start(nowMs: number): void {
     this.#startedAtMs = nowMs;
-    this.#stood.clear();
-    this.#offTheRoad = false;
+    this.#open = false;
   }
 
   /**
-   * The camera on `frame`, `nowMs` on the ride's clock, or `undefined` before
-   * the shot opens, when the ride is drawn by its own camera.
+   * The camera on `frame`, `nowMs` on the ride's clock, or `undefined` until
+   * {@link FILM_STANDS_SECONDS} before the shot opens, when the ride is drawn
+   * by its own camera. From then until it opens it stands as at its opening.
    */
   frame(
     frame: SceneFrame,
@@ -496,9 +547,15 @@ export class CaptureFilm {
     if (this.#startedAtMs === undefined) return undefined;
     // A hair early, so the shot's first moment is not lost to a rounding.
     const into = (nowMs - this.#startedAtMs) / 1000 - this.#shot.from;
-    if (into < -1e-6) return undefined;
+    if (into < -FILM_STANDS_SECONDS - 1e-6) return undefined;
     const rider = frame.markers.find((marker) => marker.kind === 'rider');
     if (rider === undefined) return undefined;
+    // Found again on every frame until it opens: the road there may not be built yet.
+    if (!this.#open) {
+      this.#stood.clear();
+      this.#offTheRoad = false;
+      this.#open = into >= -1e-6;
+    }
     const on = alongRoad(frame.corridor, rider, riderAlong);
     const share = eased(this.#shot.ease, into / this.#shot.seconds);
     const eye = this.#place('eye', frame, on, share);
@@ -508,9 +565,58 @@ export class CaptureFilm {
     return {
       camera: poseFor(eye, target),
       lens,
+      markers:
+        this.#shot.riderLeftOut === true
+          ? frame.markers.filter((marker) => marker !== rider)
+          : frame.markers,
+      measures: this.#measures(eye, target, range, share, lens, aspect),
       fault: this.#offTheRoad
         ? 'a place of the shot is on road that is not built'
         : filmFault(frame, eye, nearReach(lens, aspect)),
+    };
+  }
+
+  #measures(
+    eye: RigPoint,
+    target: RigPoint,
+    range: number,
+    share: number,
+    lens: FilmLens,
+    aspect: number,
+  ): FilmMeasures {
+    const { keys, golden, millimetres, aperture } = this.#shot;
+    const on = (of: (key: FilmKey) => number): number =>
+      through(
+        keys.map((key) => key.share),
+        keys.map(of),
+        share,
+      );
+    const [x, z] = [target.x - eye.x, target.z - eye.z];
+    const degrees = 180 / Math.PI;
+    const up = Math.tan(lens.fieldOfViewDegrees / degrees / 2);
+    return {
+      heightMetres: on(({ eye: place }) => place.up),
+      distanceMetres: range,
+      aimHeightMetres: on(({ target: place }) => place.up),
+      tiltDegrees: Math.atan2(target.y - eye.y, Math.hypot(x, z)) * degrees,
+      rides: keys.every((key) => key.eye.from === 'rider')
+        ? {
+            aheadMetres: on(({ eye: place }) => place.along),
+            rightMetres: on(({ eye: place }) => place.across),
+          }
+        : undefined,
+      millimetres,
+      aperture,
+      acrossDegrees: 2 * Math.atan(up * aspect) * degrees,
+      downDegrees: lens.fieldOfViewDegrees,
+      sun:
+        golden === undefined
+          ? undefined
+          : {
+              heightDegrees: golden.elevationDegrees,
+              // Where the camera looks by the compass: the world's x runs west and its z north.
+              rightDegrees: halfTurn(golden.bearingDegrees - Math.atan2(-x, z) * degrees),
+            },
     };
   }
 

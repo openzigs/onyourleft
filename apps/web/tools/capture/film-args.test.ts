@@ -16,6 +16,8 @@ import {
   filmPixelRatio,
   filmRide,
   filmRideOptions,
+  filmSheet,
+  type FilmTaken,
   masterArgs,
   parseFilmArgs,
   pressesBy,
@@ -97,6 +99,61 @@ describe('a film shot’s arguments — #4937', () => {
   it('lays a 3840-wide ride screen out as a 1920-wide one, and a small one as itself', () => {
     expect(filmPixelRatio(3840)).toBe(2);
     expect(filmPixelRatio(1280)).toBe(1);
+  });
+});
+
+describe('what a figure is drawn by, to be laid over a shot — #4971', () => {
+  const taken = (measures: Partial<FilmTaken['measures']> = {}, speed = 8): FilmTaken => ({
+    fault: undefined,
+    cut: 0,
+    speed,
+    measures: {
+      heightMetres: 1,
+      distanceMetres: 4.52,
+      aimHeightMetres: 1.08,
+      tiltDegrees: -0.42,
+      rides: { aheadMetres: 3.69, rightMetres: 2.61 },
+      millimetres: 85,
+      aperture: 2,
+      acrossDegrees: 23.91,
+      downDegrees: 13.59,
+      sun: { heightDegrees: 20, rightDegrees: -128.4 },
+      ...measures,
+    },
+  });
+
+  it('is a line for its first frame and one for its last, each with everything in it', () => {
+    const [first, last, ...more] = filmSheet([
+      taken(),
+      taken({ rides: { aheadMetres: -0.2, rightMetres: -2.9 }, tiltDegrees: 7 }, 8.2),
+    ]);
+    expect(more).toEqual([]);
+    expect(first).toBe(
+      'at first, the camera is 1.00 m up; it looks at a place 4.52 m away and 1.08 m up, ' +
+        '0.4° down from level; the lens is 85 mm at f/2, 23.9° across and 13.6° from top to bottom; ' +
+        'it rides along 3.69 m ahead of the rider and 2.61 m to the right; ' +
+        'the sun is 20° up and 128° to the left of where the camera looks; ' +
+        'the rider does 8.00 m/s, 28.8 km/h',
+    );
+    expect(last).toMatch(/^at last, .*7\.0° up from level.*0\.20 m behind the rider/u);
+    expect(last).toMatch(/2\.90 m to the left; .*8\.20 m\/s, 29\.5 km\/h$/u);
+  });
+
+  it('is one line for a camera that never moves, says it does not ride along, and says nothing it does not know', () => {
+    const still = { rides: undefined, aperture: undefined, sun: undefined };
+    const lines = filmSheet([taken(still, 4), taken(still, 6)]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/the lens is 85 mm, 23\.9°/u);
+    expect(lines[0]).toMatch(/it does not ride along; the light is the ride’s own;/u);
+    expect(lines[0]).toMatch(
+      /4\.00 m\/s, 14\.4 km\/h at first and 6\.00 m\/s, 21\.6 km\/h at last$/u,
+    );
+    const other = taken({ sun: { heightDegrees: 18, rightDegrees: 40 } });
+    expect(filmSheet([other, other])[0]).toMatch(/18° up and 40° to the right/u);
+  });
+
+  it('is nothing of a picture of the ride screen', () => {
+    expect(filmSheet([])).toEqual([]);
   });
 });
 
