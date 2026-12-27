@@ -25827,7 +25827,12 @@ export class RealisticRiderBelt {
     this.#footBall = [new Vector3(), new Vector3()];
     const shell = curvedShell(markBareHelmet(helmetSource.geometry.clone()));
     // #4971: ⚠️ the capture build's alone, for a shot with a camera of its own.
-    if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) withFilmBand(shell);
+    if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) {
+      // #4977: her body's helmets, which are one geometry. Nobody else in a film
+      // shot has that body: no scene with a camera has a room or a pacer, and
+      // the scenery's cyclists have the default one.
+      if (which === 'female') withFilmBand(shell);
+    }
     this.#helmets = riderInstanceChannels(tintable(shell, helmetMaterial, instances), instances);
     this.#helmets.count = 0;
     this.#group.add(this.#helmets);
