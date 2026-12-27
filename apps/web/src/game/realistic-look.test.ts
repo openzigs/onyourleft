@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { verticalHalfTangent } from './camera';
+import { GOLDEN_LIGHT } from './film-light';
 import { glslFunction } from './glsl-testing';
 import { AGX_WHITE_INPUT, type LinearColour } from './realistic-light';
 import {
@@ -114,12 +115,19 @@ describe('the light a realistic frame is drawn with — #4639', () => {
     expect(WEATHER_LIGHT.sunColour).toBeUndefined();
   });
 
+  it('comes through the leaves from behind them on a clear day, and in no weather — #4981', () => {
+    expect(CLEAR_DAY_LIGHT.leafThrough).toBe(1);
+    for (const light of [WEATHER_LIGHT, SOLVED_LIGHT, GOLDEN_LIGHT]) {
+      expect(light.leafThrough).toBe(0);
+    }
+  });
+
   it('is the solved light, every share 1, when the look is switched off', () => {
     expect(realisticSharesIn(undefined, false)).toBe(SOLVED_LIGHT);
     expect(realisticSharesIn({ rain: false, dusk: true }, false)).toBe(SOLVED_LIGHT);
-    expect(Object.values(SOLVED_LIGHT).filter((share) => share !== undefined)).toEqual([
-      1, 1, 1, 1, 1, 1,
-    ]);
+    const { leafThrough, sunColour, ...shares } = SOLVED_LIGHT;
+    expect([leafThrough, sunColour]).toEqual([0, undefined]);
+    expect(Object.values(shares)).toEqual([1, 1, 1, 1, 1, 1]);
   });
 
   it('has a stronger sun against a weaker sky on a clear day, and thinner haze', () => {

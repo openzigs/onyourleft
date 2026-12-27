@@ -13388,6 +13388,10 @@ function groundBlendProbe(
  *    water in the frame (whose ripples run on the same clock): the pixels
  *    that differ between the ride at two times, and — the control — between
  *    two draws at the same time.
+ * 3. **The sun behind a near tree** — #4981. The same tree 14 m ahead of a view
+ *    turned straight toward the sun, and of one turned straight away from it:
+ *    the mean byte brightness of its crown where it stands above the middle
+ *    row, clear of the ground, its blob and most of its trunk.
  */
 export interface FoliageMeasurement {
   readonly measured: boolean;
@@ -13400,6 +13404,11 @@ export interface FoliageMeasurement {
   readonly treePixels: number;
   readonly swayChanged: number;
   readonly heldChanged: number;
+  /** #4981: the crown's mean brightness, 0 to 255, with the sun behind it and with the sun on it. */
+  readonly crownAgainstSun: number;
+  readonly crownInSun: number;
+  /** The fewer of the crown pixels the two were read off. */
+  readonly crownPixels: number;
 }
 
 const NO_FOLIAGE: FoliageMeasurement = {
@@ -13412,6 +13421,9 @@ const NO_FOLIAGE: FoliageMeasurement = {
   treePixels: 0,
   swayChanged: 0,
   heldChanged: 0,
+  crownAgainstSun: 0,
+  crownInSun: 0,
+  crownPixels: 0,
 };
 
 /**
@@ -13615,8 +13627,48 @@ function foliageProbe(
   const first = settled(view, gl, at(10));
   const later = settled(view, gl, at(11.3), 2);
   const again = settled(view, gl, at(10), 2);
+
+  // 3. The sun behind the same tree, and on it.
+  /** The crown's mean brightness, the view turned toward the sun (1) or away from it (−1). */
+  const crownToward = (toward: 1 | -1): { readonly mean: number; readonly pixels: number } => {
+    const [x, z] = [(toward * sun.x) / flat, (toward * sun.z) / flat];
+    const bare = noWater({
+      ...base,
+      camera: { ...base.camera, headingX: x, headingZ: z },
+      scatter: [],
+    });
+    const tree: ScatterItem = {
+      kind: 'tree-broadleaf',
+      x: bare.camera.x + x * 14,
+      y: bare.camera.y,
+      z: bare.camera.z + z * 14,
+      rotation: 0.3,
+      scale: 1,
+      variant: 0,
+    };
+    const without = settled(view, gl, bare, 2);
+    const drawn = settled(view, gl, { ...bare, scatter: [tree] });
+    let sum = 0;
+    let pixels = 0;
+    // `readPixels` counts its rows from the bottom: the upper half of the frame.
+    for (let at = width * Math.ceil(canvas.height / 2) * 4; at < drawn.length; at += 4) {
+      const [red, green, blue] = [drawn[at] ?? 0, drawn[at + 1] ?? 0, drawn[at + 2] ?? 0];
+      const moved =
+        Math.abs(red - (without[at] ?? 0)) +
+        Math.abs(green - (without[at + 1] ?? 0)) +
+        Math.abs(blue - (without[at + 2] ?? 0));
+      if (moved <= 6) continue;
+      sum += 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      pixels += 1;
+    }
+    return { mean: pixels === 0 ? 0 : sum / pixels, pixels };
+  };
+  const [against, inSun] = [crownToward(1), crownToward(-1)];
   return {
     measured: true,
+    crownAgainstSun: against.mean,
+    crownInSun: inSun.mean,
+    crownPixels: Math.min(against.pixels, inSun.pixels),
     sunSide: lit.sun,
     shadeSide: lit.shade,
     sunSideUnlit: unlit.sun,

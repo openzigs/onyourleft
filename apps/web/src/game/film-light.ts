@@ -128,6 +128,8 @@ export const GOLDEN_LIGHT: RealisticShares = {
   sky: 0.92,
   leafSun: 2.9,
   leafSky: 0.92,
+  // #4981: a film shot's leaves let its own sun through, by its own shadows. @see filmLeafGlsl
+  leafThrough: 0,
   fog: 1,
   exposure: 1.45,
   sunColour: 0xffcf98,

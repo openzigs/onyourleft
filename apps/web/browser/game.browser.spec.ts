@@ -6895,6 +6895,23 @@ test.describe('the trees’ levels of detail in the realistic world — #617', {
     expect(foliage.heldChanged).toBe(0);
   });
 
+  test('keeps a near tree at least 0.6 as bright with the sun behind it as with the sun on it — #4981', async ({
+    harnessRun,
+  }) => {
+    const { foliage } = await trees(harnessRun);
+    const share = foliage.crownAgainstSun / foliage.crownInSun;
+    console.log(
+      `#4981: a crown ${foliage.crownAgainstSun.toFixed(1)} bright with the sun behind it and ` +
+        `${foliage.crownInSun.toFixed(1)} with the sun on it (${share.toFixed(2)}; at least ` +
+        `${String(foliage.crownPixels)} px)`,
+    );
+    // Non-vacuity: a crown was read, both ways round.
+    expect(foliage.crownPixels).toBeGreaterThan(400);
+    expect(share).toBeGreaterThanOrEqual(0.6);
+    // And the sunlit side is the brighter still.
+    expect(share).toBeLessThan(1);
+  });
+
   test('submits fewer triangles with the trees’ middle level than with the hard swap — #617', async ({
     harnessRun,
   }) => {
