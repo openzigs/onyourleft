@@ -104,6 +104,7 @@ import {
   type RealisticLoaders,
 } from './three-renderer';
 import { REALISTIC_FOG_DIRECTION_SHARE } from './realistic-light';
+import { riderFaded } from './rider-fade';
 import { DAY_RIM, DUSK_RIM } from './rider-silhouette';
 import { SHADE_PIECES } from './shade-window';
 import { NO_SEASON, seasonOn, type Season } from './season';
@@ -615,6 +616,73 @@ describe('a view keeps the other riders in the bodies they are drawn in — #500
         [1, 2, 3, 9, ...(frame.dissolving === undefined ? [] : [Number(frame.dissolving)])].sort(),
       );
     }
+  });
+
+  it('gives no place to a nearer rider its own camera does not show, behind the eye or past either side of the frame, though none is faded', async () => {
+    // The case above has its unseen rider faded, so the fade alone keeps them
+    // out. Here only the camera and the width of its frame can.
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 0);
+    const bare = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: atStartLine(route),
+        riderDistance: 500,
+      }),
+    );
+    const own = bare.markers.find((marker) => marker.kind === 'rider');
+    if (own === undefined) throw new Error('no rider');
+    // How far ahead of the eye somebody `ahead` metres up the road is.
+    const { eye } = cameraRig(bare.camera);
+    const depth = (ahead: number): number =>
+      (own.x - eye.x) * own.headingX + (own.z - eye.z) * own.headingZ + ahead;
+    const [BEHIND, RIGHT, LEFT] = [9, 8, 7];
+    // Metres ahead of the rider, and to the side of them.
+    const places: readonly (readonly [who: number, ahead: number, aside: number])[] = [
+      [1, 14, 0],
+      [2, 18, 0],
+      [BEHIND, -8, 2],
+      [RIGHT, -3.5, 2],
+      [LEFT, 0, -6],
+    ];
+    expect(depth(-8)).toBeLessThan(0);
+    expect(depth(-3.5)).toBeGreaterThan(0);
+    const drawn: (readonly RiderMarker['who'][])[] = [];
+    let all: readonly RiderMarker[] = [];
+    vi.spyOn(RealisticRiderBelt.prototype, 'place').mockImplementation((markers, fade) => {
+      const others = markers.filter((marker) => marker.kind === 'remote');
+      if (others.length === 0) return;
+      drawn.push(others.map((marker) => marker.who));
+      // Not vacuous: there is a fade, and it leaves all five alone.
+      expect(fade).toBeDefined();
+      expect(all).toHaveLength(places.length);
+      for (const other of all) expect(riderFaded(other, fade)).toBe(0);
+    });
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    try {
+      // Longer than anybody must be better placed for to take a place.
+      for (let frame = 0; frame <= 70; frame += 1) {
+        const rideSeconds = frame / 10;
+        all = places.map(([who, ahead, aside]) => ({
+          ...at('remote', ahead, rideSeconds),
+          who,
+          x: own.x + own.headingX * ahead + own.headingZ * aside,
+          y: own.y,
+          z: own.z + own.headingZ * ahead - own.headingX * aside,
+        }));
+        view.render({ ...bare, markers: [{ ...own, rideSeconds }, ...all] });
+      }
+    } finally {
+      view.destroy();
+      vi.restoreAllMocks();
+    }
+    expect(drawn).toHaveLength(71);
+    for (const realistic of drawn) expect(realistic).toEqual([1, 2]);
   });
 
   it('draws the realistic body in the share the stand-in leaves, where the stand-in is and as large, and eases no posture from one rider into the next', async () => {
