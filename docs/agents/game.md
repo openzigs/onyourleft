@@ -2744,7 +2744,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         base reaches 4 m under the floor (`buildings.ts`
                         §`HOUSE_BASE_METRES`), always whole and mostly in
                         the ground, under a house model
-                        (§`withHouseFooting`), the 9 m house and shops
+                        (§`withHouseFooting`), a building with none
                         (`buildings.ts`) and the stylised world's house
                         files (`three-renderer.ts` §`onItsBase`). On a model
                         it is coursed stone from numbers, no texture
@@ -2768,7 +2768,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         buildings stand, where 45 did with no base. The
                         price is at a junction choice: the plots of the
                         street left that the new road's ground does not hold
-                        go, 150 m off at the nearest. ⚠️ And a route's house
+                        go, 150 m off at the nearest. ⚠️ **Since #4928 a
+                        building there with NO model stands on that footing
+                        too** (`settlements.ts` §`footingOnWay`: the 9 m
+                        house, the shops, the church, the barn, the shed;
+                        the 4 m of base is under all five), read off each
+                        frame's ground and never planned EMPTY: only one in
+                        another building's place, where two streets meet,
+                        is left out where the ground falls more than 1.2 m,
+                        as every one was. Along the road ridden they stand
+                        as they did. ⚠️ And a route's house
                         has ONE floor height a pass, as a plant has
                         (`settled-ground.ts` §`settledHeightAt`, `house`):
                         off each frame's ground one went 1.8 m up and down

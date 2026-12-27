@@ -31,7 +31,14 @@
 
 import type { RiderBody, UnitSystem } from '@onyourleft/store';
 
-import { billboardsAt, clearOfBillboards, nearestBillboards, type Billboard } from './billboards';
+import {
+  billboardsAt,
+  clearOfBillboards,
+  footprintsMeet,
+  nearestBillboards,
+  type Billboard,
+} from './billboards';
+import { isBuiltKind } from './buildings';
 import {
   clearOfDressing,
   courseDressingAt,
@@ -177,6 +184,7 @@ import {
   STRUCTURE_MAX_ITEMS,
   clearOfBuildings,
   clearOfSettlements,
+  footingOnWay,
   groundedFootprintOf,
   plotOnRoad,
   structureClearance,
@@ -1689,10 +1697,13 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // Worked out here for #4369's review: the lights stand clear of what is drawn.
   // #4740, #4774: and a wall, hedge or fence along the ground under its two
   // ends, the slope it is drawn sheared by written beside it.
+  const crowded = crowdedOnWays(items);
   const scatter = standingOnGround(
     items,
     ground,
-    groundedFootprintOf,
+    // #4928: along a way out, on the footing the ridden road's ground asks for.
+    (item) =>
+      alongWays.has(item) ? footingOnWay(item, crowded.has(item)) : groundedFootprintOf(item),
     (item) => onItsPavement(item) || settledAt(input, seed, riderDistance, item),
     BOUNDARY_RUNS,
     SCATTER_SLOPES,
@@ -4505,6 +4516,40 @@ function withStructuresOnWays(
   return kept;
 }
 
+/**
+ * Every structure {@link builtOnTheRoad} has stood along a way — #4928: the ones
+ * whose plots were planned on another road's ground than the frame draws. By the
+ * item, which is one for as long as its way's view is, and never a field on it
+ * (`landform.ts` §`standingOnGround`: one more shape of item allocates).
+ */
+const alongWays = new WeakSet<ScatterItem>();
+
+/** How far apart two buildings' places are, in metres, before their outlines need no asking. */
+const CROWDED_WITHIN_METRES = 50;
+
+/**
+ * The buildings of `items` along a way out, with no house model, that another
+ * building of `items` stands in the place of — #4928: by their outlines in
+ * plan, so whichever of their streets is the road ridden. @see footingOnWay
+ */
+function crowdedOnWays(items: readonly ScatterItem[]): ReadonlySet<ScatterItem> {
+  const crowded = new Set<ScatterItem>();
+  const buildings = items.filter(({ kind }) => isBuiltKind(kind));
+  for (const item of buildings) {
+    if (item.house !== undefined || !alongWays.has(item)) continue;
+    const own = STRUCTURE_FOOTPRINTS[item.kind as StructureKind];
+    for (const other of buildings) {
+      if (other === item) continue;
+      if (Math.hypot(other.x - item.x, other.z - item.z) > CROWDED_WITHIN_METRES) continue;
+      const outline = groundedFootprintOf(other);
+      if (outline === undefined || !footprintsMeet(item, own, other, outline, 0)) continue;
+      crowded.add(item);
+      break;
+    }
+  }
+  return crowded;
+}
+
 /** {@link builtOnTheRoad}'s, by what was built along the way. */
 const builtOnRoads = new WeakMap<StructuresOnWay, BuiltOnRoad>();
 
@@ -4534,6 +4579,7 @@ function builtOnTheRoad(
   const items = built.items.map((item) =>
     plotOnRoad(item, input.profile, input.origin, seed, land),
   );
+  for (const item of built.items) alongWays.add(item);
   const empty = built.items.filter((_, index) => items[index] === undefined);
   const on = { road: input.profile, items, empty };
   builtOnRoads.set(built, on);

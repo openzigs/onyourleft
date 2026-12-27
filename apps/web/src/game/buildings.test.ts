@@ -825,12 +825,18 @@ describe('the way up to a raised house’s door — #4810', () => {
   );
 });
 
-describe('the base under a house, a shop and their steps — #4949', () => {
+describe('the base under a building and a house’s steps — #4949, #4928', () => {
   it.each([
     ['building', 0],
     ['building', 1],
     ['shop-row', 0],
     ['shop-row', 1],
+    ['barn', 0],
+    ['barn', 1],
+    ['church', 0],
+    ['church', 1],
+    ['shed', 0],
+    ['shed', 1],
   ] as const)('goes 4 m down on every side of a %s, variant %d', (kind, variant) => {
     const plan = buildingPlan(kind, variant);
     const plinth = trianglesOf(plan, 'plinth');

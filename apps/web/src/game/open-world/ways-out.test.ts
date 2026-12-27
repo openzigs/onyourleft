@@ -31,9 +31,17 @@ import {
 } from '@onyourleft/domain';
 import { gridGraph, roughGround, type SyntheticGround } from '@onyourleft/domain/rolling-testing';
 
-import { HOUSE_BASE_METRES } from '../buildings';
+import { footprintsMeet } from '../billboards';
+import { HOUSE_BASE_METRES, isBuiltKind } from '../buildings';
+import { clearOfSideRoads, onSideRoad, sideRoadClearance } from '../cross-streets';
 import { HOUSE_CUT_METRES } from '../house-footing';
-import { floorsInView, footingCorners, overGround, smallerOf } from '../house-footing-testing';
+import {
+  floorsInView,
+  footingCorners,
+  overGround,
+  placeOf,
+  smallerOf,
+} from '../house-footing-testing';
 import {
   JUNCTION_HEADING_METRES,
   TURNED_JUNCTION_DEGREES,
@@ -49,6 +57,7 @@ import {
   groundedFootprintOf,
   onSettlementGround,
   plotOnRoad,
+  structureClearance,
   structuresOnWay,
   structuresWithin,
 } from '../settlements';
@@ -837,10 +846,174 @@ describe('the scenery along a way out — #3051', () => {
     expect(newly.filter((plot) => after.has(plot))).toEqual([]);
   });
 
-  it('steps no house up or down in the camera’s frame, riding up to a crossroads and through it — #4810', () => {
+  /**
+   * The buildings planned without a house model along the ways out of `road`
+   * that a frame for a rider at `rider` reaches, off the road it takes and every
+   * side road and over ground the frame draws, as they were planned.
+   */
+  function plainOnWays(
+    road: OpenWorldRoad,
+    rider: number,
+    frame: ReturnType<typeof sceneFrame>,
+    ground: (x: number, z: number) => number,
+  ): readonly ScatterItem[] {
+    const { profile, origin: from } = road.view;
+    const [origin, seed] = [corridorOrigin(profile), scatterSeed(profile)];
+    const planned = road.waysOut(rider).flatMap((way) => {
+      const built = structuresOnWay(way, origin, seed);
+      const reach = structuresWithin(built, rider - from + VIEW_AHEAD_METRES - 10);
+      return built.items
+        .slice(0, reach.items)
+        .filter(
+          (item) =>
+            item.house === undefined &&
+            isBuiltKind(item.kind) &&
+            structureClearance(profile, origin, item) >= ROAD_CLEARANCE_METRES &&
+            !Number.isNaN(ground(item.x, item.z)),
+        );
+    });
+    return clearOfSideRoads(planned, frame.sideRoads, sideRoadClearance(onSideRoad));
+  }
+
+  /** How far the ground at the front corners of a building with no model is over its floor, and its floor over the lowest. */
+  function offTheGround(
+    item: ScatterItem,
+    ground: (x: number, z: number) => number,
+  ): { readonly door: number; readonly up: number } {
+    const outline = { ...STRUCTURE_FOOTPRINTS[item.kind as StructureKind], depth: 0, cut: 0 };
+    const under = footingCorners(item, outline).map(([x, z]) => ground(x, z));
+    const known = (heights: readonly number[]): number[] =>
+      heights.filter((height) => !Number.isNaN(height));
+    return {
+      door: Math.max(...known(under.slice(2))) - item.y,
+      up: item.y - Math.min(...known(under)),
+    };
+  }
+
+  /** Whether another building of `others` stands in the place of `item`, by their outlines in plan. */
+  function meetsAnother(item: ScatterItem, others: readonly ScatterItem[]): boolean {
+    const own = STRUCTURE_FOOTPRINTS[item.kind as StructureKind];
+    return others.some((other) => {
+      const outline = groundedFootprintOf(other);
+      const itself = other.kind === item.kind && other.x === item.x && other.z === item.z;
+      return !itself && outline !== undefined && footprintsMeet(item, own, other, outline, 0);
+    });
+  }
+
+  /** From how far off the rider no door is in the ground, in metres: past it another leg's sheet may be. */
+  const NEAR_METRES = 200;
+
+  it('buries no door of a building planned without a house model either, hangs none over the ground, and leaves out only one in another’s place — #4928', () => {
+    const all = { scatterItems: 0, structureItems: 100_000 };
+    const kinds = new Set<string>();
+    let [near, held, raised] = [0, 0, 0];
+    let [buried, dropped, crowded] = [0, 0, 0];
+    // The crossroads of the nine with such a building beside a way out.
+    for (const after of [3, 4, 6, 7]) {
+      const { road, junction } = approach(after, LOWLAND);
+      for (const short of [110, 10]) {
+        const rider = junction.distance - short;
+        road.follow(rider);
+        const frame = frameAt(road, rider, all);
+        const ground = groundHeightReader(frame.terrain.mesh);
+        const planned = plainOnWays(road, rider, frame, ground);
+        const label = `crossroads ${String(after)}, ${String(short)} m short of it`;
+        // The control: the same buildings stood as they are along the road ridden, as they were here.
+        const before = standingOnGround(planned, frame.terrain.mesh, groundedFootprintOf);
+        dropped += planned.length - before.length;
+        buried += before.filter((item) => offTheGround(item, ground).door > 0.6).length;
+        for (const plot of planned) {
+          const item = frame.scatter.find((other) => samePlace(other, plot));
+          if (item === undefined) {
+            // One that was left out before, whose base would stand through another building.
+            expect(
+              before.some((other) => samePlace(other, plot)),
+              `${label}, a ${plot.kind}`,
+            ).toBe(false);
+            expect(
+              meetsAnother(plot, [...planned, ...frame.scatter]),
+              `${label}, a ${plot.kind}`,
+            ).toBe(true);
+            crowded += 1;
+            continue;
+          }
+          kinds.add(item.kind);
+          const { door, up } = offTheGround(item, ground);
+          expect(up, label).toBeLessThanOrEqual(HOUSE_BASE_METRES + 1e-6);
+          if (up > 2) raised += 1;
+          held += 1;
+          if (Math.hypot(item.x - frame.camera.x, item.z - frame.camera.z) > NEAR_METRES) continue;
+          near += 1;
+          expect(door, `${label}, a ${item.kind}`).toBeLessThanOrEqual(HOUSE_CUT_METRES + 1e-6);
+        }
+      }
+    }
+    // No crossroads ridden straight up to has a church near it: `house-footing.test.ts` asks for its footing.
+    expect([...kinds].sort()).toEqual(['barn', 'building', 'shed', 'shop-row']);
+    expect(near).toBeGreaterThan(30);
+    expect(held).toBeGreaterThan(70);
+    // Not vacuous: some stand on more of their base than the 0.6 m they were planned with.
+    expect(raised).toBeGreaterThan(10);
+    // 26 doors in the ground and 20 left out, of 95, as it was measured.
+    expect(buried).toBeGreaterThan(15);
+    expect(dropped).toBeGreaterThan(10);
+    // And 4 of those 20 still are, each in another building’s place.
+    expect(crowded).toBeGreaterThan(0);
+    expect(crowded).toBeLessThan(dropped / 2);
+  });
+
+  it('takes no building without a house model from ahead of the rider at a junction choice but one in another’s place — #4928', () => {
+    let choices = 0;
+    let [stayed, wouldGo, crowded] = [0, 0, 0];
+    for (const after of [3, 4, 7]) {
+      const { rider, junction } = approach(after, LOWLAND);
+      for (const way of junction.ways) {
+        if (way.edge.id === junction.taken) continue;
+        const { road } = approach(after, LOWLAND);
+        const all = { scatterItems: 0, structureItems: 100_000 };
+        const before = frameAt(road, rider, all).scatter.filter(
+          ({ kind, house }) => house === undefined && isBuiltKind(kind),
+        );
+        expect(road.route.choose(junction.distance, way.edge.id, rider)).toBe('swapped');
+        road.follow(rider);
+        choices += 1;
+        const frame = frameAt(road, rider, all);
+        const ground = groundHeightReader(frame.terrain.mesh);
+        const { profile } = road.view;
+        const still = before.filter(
+          (item) =>
+            !Number.isNaN(ground(item.x, item.z)) &&
+            structureClearance(profile, corridorOrigin(profile), item) >= ROAD_CLEARANCE_METRES,
+        );
+        const gone = still.filter(
+          (item) =>
+            !frame.scatter.some(
+              ({ kind, x, z }) => kind === item.kind && Math.hypot(x - item.x, z - item.z) < 1,
+            ),
+        );
+        const asPlanned = standingOnGround(still, frame.terrain.mesh, groundedFootprintOf);
+        // Only one that went before too, and whose base would stand through another building.
+        for (const item of gone) {
+          expect(asPlanned.some((other) => samePlace(other, item))).toBe(false);
+          expect(meetsAnother(item, [...before, ...frame.scatter])).toBe(true);
+        }
+        crowded += gone.length;
+        stayed += still.length;
+        wouldGo += still.length - asPlanned.length;
+      }
+    }
+    expect(choices).toBe(6);
+    expect(stayed).toBeGreaterThan(70);
+    // The control: 15 of the 92 would have gone, stood as they were planned, and 5 do.
+    expect(wouldGo).toBeGreaterThan(8);
+    expect(crowded).toBeLessThan(wouldGo / 2);
+  });
+
+  it('steps no house up or down in the camera’s frame, riding up to a crossroads and through it — #4810, #4928', () => {
     const { road, junction } = approach(3, LOWLAND);
     let before = new Map<string, number>();
     let held = 0;
+    let [plainBefore, plainHeld] = [new Map<string, number>(), 0];
     for (let past = -120; past <= 60; past += 3) {
       const rider = junction.distance + past;
       road.follow(rider);
@@ -853,8 +1026,23 @@ describe('the scenery along a way out — #3051', () => {
         expect(Math.abs(floor - was), `${String(past)} m past it`).toBeLessThan(0.3);
       }
       before = new Map(now);
+      // #4928: and none of the buildings with no model, as near as a rider sees one step.
+      const plain = new Map(
+        frame.scatter
+          .filter(({ house, kind }) => house === undefined && isBuiltKind(kind))
+          .filter(({ x, z }) => Math.hypot(x - frame.camera.x, z - frame.camera.z) < 150)
+          .map((item) => [placeOf(item), item.y]),
+      );
+      for (const [place, floor] of plain) {
+        const was = plainBefore.get(place);
+        if (was === undefined) continue;
+        plainHeld += 1;
+        expect(Math.abs(floor - was), `${String(past)} m past it`).toBeLessThan(0.3);
+      }
+      plainBefore = plain;
     }
     expect(held).toBeGreaterThan(200);
+    expect(plainHeld).toBeGreaterThan(60);
   });
 
   it('stands off the road the route takes', () => {
