@@ -733,8 +733,8 @@ describe('the demo page’s captions — #3074', { timeout: RIDE_TIMEOUT_MS }, (
   });
 });
 
-describe('the demo page links the two-minute video — #3225', () => {
-  const VIDEO = 'https://www.youtube.com/watch?v=lgpE-VbyFa0';
+describe('the demo page links the three-minute video — #3225', () => {
+  const VIDEO = 'https://www.youtube.com/watch?v=EaewA53xX7c';
   const links = (): HTMLAnchorElement[] =>
     [...(mounted?.container.querySelectorAll<HTMLAnchorElement>('a[href]') ?? [])].filter((each) =>
       each.href.includes('youtube'),
@@ -745,7 +745,7 @@ describe('the demo page links the two-minute video — #3225', () => {
     expect(links()).toHaveLength(1);
     const [link] = links();
     expect(link?.getAttribute('href')).toBe(VIDEO);
-    expect(link?.textContent).toBe('Watch the two-minute demo on YouTube');
+    expect(link?.textContent).toBe('Watch the three-minute demo on YouTube');
     // A navigation, never an embed: the page's own policy would refuse a frame.
     expect(link?.getAttribute('target')).toBe('_blank');
     expect(link?.getAttribute('rel')).toContain('noreferrer');
