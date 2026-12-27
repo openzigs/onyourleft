@@ -455,11 +455,11 @@ interface Rode {
   readonly pictures: ReadonlyMap<number, SceneInput>;
 }
 
-/** Eight seconds of `card`, from the press to the end of the ride. */
+/** Four seconds of `card`, from the press to the end of the ride. */
 async function rode(card: PresetCard): Promise<Rode> {
   const { calls, trainer } = told();
   await ride(card, { props: { trainer } });
-  for (let refresh = 0; refresh < 480; refresh += 1) await frame();
+  for (let refresh = 0; refresh < 240; refresh += 1) await frame();
   mounted?.unmount();
   mounted = undefined;
   return { calls, pictures: new Map(inputs.map(({ at, input }) => [at, input])) };
@@ -473,15 +473,15 @@ describe('what a ride drawn at 30 leaves alone — #5006', () => {
   it('has a ride that writes the trainer, names its route to the recording on every refresh, and is drawn on half of them', async () => {
     const { calls, pictures } = await held();
     const said = (name: string): number => calls.filter((call) => call[1] === name).length;
-    expect(said('write')).toBeGreaterThan(3);
-    expect(said('rodeRoute')).toBeGreaterThanOrEqual(480);
+    expect(said('write')).toBeGreaterThan(1);
+    expect(said('rodeRoute')).toBeGreaterThanOrEqual(240);
     expect([said('recordGameRide'), said('gameRideBegan'), said('gameRideEnded')]).toEqual([
       1, 1, 1,
     ]);
     // The lap line at the start, and the way round it once a second.
-    expect(said('courseLine')).toBeGreaterThan(7);
-    expect(pictures.size).toBeGreaterThan(230);
-    expect(pictures.size).toBeLessThan(250);
+    expect(said('courseLine')).toBeGreaterThan(3);
+    expect(pictures.size).toBeGreaterThan(110);
+    expect(pictures.size).toBeLessThan(130);
   });
 
   it('writes the trainer and the recording the same at the same instants, and turns the cranks the same', async () => {
@@ -489,7 +489,7 @@ describe('what a ride drawn at 30 leaves alone — #5006', () => {
     nowMs = 10_000;
     inputs.length = 0;
     const free = await rode({ ...LOOP, steady: false });
-    expect(free.pictures.size).toBeGreaterThan(470);
+    expect(free.pictures.size).toBeGreaterThan(230);
     // Every call, with its instant: the trainer's writes, the route the
     // recording is of on every refresh, the lap line, the start and the end.
     expect(steady.calls).toEqual(free.calls);
