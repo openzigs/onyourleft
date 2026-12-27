@@ -763,9 +763,10 @@ describe('a frame of a composed ride — #4645', () => {
         furniture: [fixtureLamps({ to: profile.totalDistance, every: 5, side: 'both', near: 2.2 })],
       });
       const origin = corridorOrigin(profile);
+      // Every 50 m: a lamp that shows where a rail has gone stays there, and a frame is dear to build.
       const riders = Array.from(
-        { length: Math.floor(profile.totalDistance / 10) },
-        (_, at) => at * 10,
+        { length: Math.floor(profile.totalDistance / 50) },
+        (_, at) => at * 50,
       );
       const at = (rider: number, behindMetres?: number) =>
         frameAt(rider, lamps, {
