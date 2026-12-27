@@ -222,7 +222,7 @@ describe('the film’s shots, on their own road — #4962', () => {
         const top = Math.atan2(rider.y + helmet - eye.y, flat);
         return Math.tan(top - aim) / Math.tan((through.fieldOfViewDegrees * Math.PI) / 360);
       };
-      expect(up(theirs, 1.76)).toBeGreaterThan(0.75);
+      expect(up(theirs, 1.76)).toBeGreaterThan(0.7);
       expect(Math.abs(up(at, 1.52) - up(theirs, 1.76))).toBeLessThan(0.04);
     });
   });

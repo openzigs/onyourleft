@@ -84,7 +84,7 @@ const IN_FRONT = {
   from: 18,
   seconds: 5,
   on: AUTUMN,
-  sky: { golden: { elevationDegrees: 20, bearingDegrees: 92 } },
+  sky: { golden: { elevationDegrees: 20, bearingDegrees: 94 } },
 } as const satisfies FilmScene;
 const IN_FRONT_LENS = {
   ease: 'linear',

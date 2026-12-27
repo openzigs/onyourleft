@@ -45,6 +45,7 @@ import {
   through,
 } from './capture-film';
 import { CAPTURE_MODE } from './capture-scene';
+import { filmSunToward } from './film-light';
 import type { FootprintPlan } from './footprint-buildings';
 import { HOUSE_MODELS, plotModelFootprint } from './house-models';
 import { mappedBuildingsOf } from './mapped-buildings';
@@ -311,10 +312,6 @@ describe('the lens — #4937', () => {
 });
 
 describe('what a figure is laid over a shot by — #4971', () => {
-  /** Which way `from` sees `to`, degrees clockwise from north, in a world whose x runs west. */
-  const bearing = (from: RigPoint, to: RigPoint): number =>
-    (Math.atan2(from.x - to.x, to.z - from.z) * 180) / Math.PI;
-
   it('is the camera as it stands: its height, how far off its aim is, and what its lens takes in', () => {
     const of = shot(rider(4, 2, 1.2), rider(0, 0, 1.3), { aperture: 2.8, millimetres: 50 });
     const { camera, measures, lens } = filmed(of) ?? {};
@@ -363,8 +360,12 @@ describe('what a figure is laid over a shot by — #4971', () => {
       expect(measures?.sun?.heightDegrees).toBe(17);
       const right = measures?.sun?.rightDegrees ?? Number.NaN;
       expect(Math.abs(right)).toBeLessThanOrEqual(180);
-      const apartBy = (right - (bearingDegrees - bearing(eye, target))) / 360;
-      expect(apartBy).toBeCloseTo(Math.round(apartBy), 9);
+      // Against the sun the shot is drawn under: the right of a heading (x, z) is (-z, x).
+      const sun = filmSunToward(golden);
+      const [x, z] = [target.x - eye.x, target.z - eye.z];
+      const flat = Math.hypot(x, z) * Math.hypot(sun.x, sun.z);
+      expect(Math.sin((right * Math.PI) / 180)).toBeCloseTo((sun.z * x - sun.x * z) / flat, 9);
+      expect(Math.cos((right * Math.PI) / 180)).toBeCloseTo((sun.x * x + sun.z * z) / flat, 9);
     },
   );
 

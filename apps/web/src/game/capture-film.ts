@@ -44,7 +44,8 @@ import { insideRing, plansNear } from './mapped-buildings';
 import { sceneryReach } from './near-field';
 import type { CameraPose, FilmExposure, FilmLens, SceneFrame } from './port';
 import { CAPTURE_MODE } from './capture-scene';
-import { filmSunToward, type FilmSunPlace } from './film-light';
+// ⚠️ A type alone: a value shared with the renderer's chunk would keep the film's light in a product build.
+import type { FilmSunPlace } from './film-light';
 import type { ScatterItem } from './scatter';
 import { groundedFootprintOf, STRUCTURE_FOOTPRINTS } from './settlements';
 import type { CorridorPoint, RoadCorridor } from './terrain';
@@ -482,6 +483,11 @@ export interface FilmMeasures {
   readonly sun: { readonly heightDegrees: number; readonly rightDegrees: number } | undefined;
 }
 
+/** The same turn, taken the shorter way round, degrees. */
+function halfTurn(degrees: number): number {
+  return degrees - 360 * Math.round(degrees / 360);
+}
+
 /** What a frame of a shot is drawn with, and why it may not be, if it may not. */
 export interface FilmedFrame {
   readonly camera: CameraPose;
@@ -569,7 +575,6 @@ export class CaptureFilm {
         share,
       );
     const [x, z] = [target.x - eye.x, target.z - eye.z];
-    const sun = golden === undefined ? undefined : filmSunToward(golden);
     const degrees = 180 / Math.PI;
     const up = Math.tan(lens.fieldOfViewDegrees / degrees / 2);
     return {
@@ -588,12 +593,12 @@ export class CaptureFilm {
       acrossDegrees: 2 * Math.atan(up * aspect) * degrees,
       downDegrees: lens.fieldOfViewDegrees,
       sun:
-        golden === undefined || sun === undefined
+        golden === undefined
           ? undefined
           : {
               heightDegrees: golden.elevationDegrees,
-              // The right of a heading (x, z) is (-z, x), as `rightAt` has it.
-              rightDegrees: Math.atan2(sun.z * x - sun.x * z, sun.x * x + sun.z * z) * degrees,
+              // Where the camera looks by the compass: the world's x runs west and its z north.
+              rightDegrees: halfTurn(golden.bearingDegrees - Math.atan2(-x, z) * degrees),
             },
     };
   }
