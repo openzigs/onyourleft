@@ -130,8 +130,8 @@ test.describe('two riders in one room on a real instance — #782', () => {
         },
       )
       .toEqual(['joined', 'joined', 'joined']);
-    // The room runs its 1 Hz frames and the render delay fills: each page then
-    // has the others in view.
+    // The room runs its 1 Hz frames: from the first, each page has the others
+    // in view.
     await expect.poll(async () => (await sample(anna)).others.length, { timeout: 15_000 }).toBe(2);
     await expect.poll(async () => (await sample(ben)).others.length, { timeout: 15_000 }).toBe(2);
 

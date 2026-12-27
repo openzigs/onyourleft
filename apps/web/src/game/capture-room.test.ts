@@ -68,10 +68,11 @@ async function inTheRoom(strength: number): Promise<{
 
 /** Where everybody else is from the rider, by seat, to the centimetre. */
 function gaps(room: RoomConnection): Record<number, number> {
-  const own = room.own()?.rider.distanceMetres ?? Number.NaN;
+  const { rider, atLocalMs } = room.own() ?? {};
+  const own = rider?.distanceMetres ?? Number.NaN;
   return Object.fromEntries(
     room
-      .others(0)
+      .others(atLocalMs ?? Number.NaN)
       .map((each) => [each.riderId, Math.round((each.distanceMetres - own) * 100) / 100]),
   );
 }
@@ -114,6 +115,22 @@ describe('the scripted room — #4937', () => {
     expect(gaps(room)).toEqual({ 1: 5, 2: 2.5, 4: -2.5, 6: -5 });
     to(55);
     expect(gaps(room)).toEqual({ 1: -7.5, 2: 2.5, 4: -2.5, 6: -5 });
+  });
+
+  it('has everybody where they were a moment ago, asked for that moment — #4957', async () => {
+    const { room, to } = await inTheRoom(70);
+    to(41);
+    const now = room.own()?.atLocalMs ?? Number.NaN;
+    const speed = room.own()?.rider.speedMetresPerSecond ?? Number.NaN;
+    const [before, after] = [now - 100, now].map((at) => [
+      room.ownAt(at) ?? Number.NaN,
+      ...room.others(at).map((each) => each.distanceMetres),
+    ]) as [number[], number[]];
+    expect(after).toHaveLength(5);
+    expect(speed).toBeGreaterThan(5);
+    after.forEach((metres, index) => {
+      expect(metres - (before[index] as number)).toBeCloseTo(speed / 10, 3);
+    });
   });
 
   it('gives the rider the draft of where everybody is, at the strength they set', async () => {

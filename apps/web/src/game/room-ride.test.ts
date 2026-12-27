@@ -64,6 +64,7 @@ function connection(
     }),
     others: () => others,
     race: () => ({ kind: 'not-a-race' }),
+    ownAt: () => undefined,
     own: () => own,
     standings: () => undefined,
     draftFactor: () => 1,
@@ -101,6 +102,25 @@ describe('one frame of a room ride — #782, #783', () => {
     expect(frame.remoteRiders.map((r) => r.riderId)).toEqual([1, 2, 3]);
     expect(frame.hud.nearby).toBe(2);
     expect(frame.hud.chosen).toBeUndefined();
+  });
+
+  it('measures who is near, and who to draw, from where the rider is DRAWN — #4957', () => {
+    // On the instant of a step the rider is drawn a whole step behind the
+    // state's odometer, so the two answers differ by nearly half a metre.
+    const sim = simulation();
+    for (let at = 0; at <= 30_000; at += 100) sim.advanceTo(at, { power: watts(200), live: true });
+    const own = sim.drawnAt(30_000).riderDistance;
+    expect((sim.state.ride.distance as number) - own).toBeGreaterThan(0.3);
+
+    const justTooFar = connection([rider(1, own + NEARBY_METRES + 0.1)]);
+    expect(roomFrame(justTooFar, roomRideState(), sim, 30_000).hud.nearby).toBe(0);
+    const justNear = connection([rider(1, own - NEARBY_METRES + 0.1)]);
+    expect(roomFrame(justNear, roomRideState(), sim, 30_000).hud.nearby).toBe(1);
+
+    // One rider is drawn, and rider 2, behind, is the nearer of the two.
+    const oneOfTwo = connection([rider(1, own + 10.1), rider(2, own - 10)]);
+    const { remoteRiders } = roomFrame(oneOfTwo, roomRideState(1), sim, 30_000);
+    expect(remoteRiders.map((each) => each.riderId)).toEqual([2]);
   });
 
   it('corrects the rider toward the room once per frame, and not inside the threshold', () => {

@@ -12,11 +12,17 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0119 is [ADR 0119](../adr/0119-other-riders-in-a-room-are-drawn-now-at-the-gap-the-room-has.md)**,
+  taken by [#4957](https://github.com/openzigs/onyourleft/issues/4957) on 2026-12-26 for drawing a
+  room's other riders now, at the gap the room has, and not a second and a half ago. **Accepted**
+  the same day, by the maintainer's yes to both questions of its D-5
+  ([decision](https://github.com/openzigs/onyourleft/issues/4957#issuecomment-8111513317)). It supersedes ADR 0037 D-4 item 4; ADR 0037 gained one dated
+  `## Amendments` pointer. The next free number is **0120**.
   ⚠️ **0118 is [ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md)**,
   taken by [#4641](https://github.com/openzigs/onyourleft/issues/4641) on 2026-12-24 for whether a
   built-in route's light, worked out offline from map data, may be shipped, and what the ODbL then
   asks. **Accepted** by the owner the same day, and the Central Park loop's light is committed since
-  [#4846](https://github.com/openzigs/onyourleft/issues/4846). The next free number is **0119**.
+  [#4846](https://github.com/openzigs/onyourleft/issues/4846). The next free number was then 0119.
   ⚠️ **0117 is [ADR 0117](../adr/0117-the-realistic-worlds-clear-day-light-its-grade-and-shade-made-on-the-device.md)**,
   taken by [#4639](https://github.com/openzigs/onyourleft/issues/4639) on 2026-12-22 for the
   realistic world's clear-day light, a colour grade inside AgX, the road drawn in its photograph's

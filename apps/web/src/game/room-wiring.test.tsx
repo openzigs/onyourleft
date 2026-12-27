@@ -400,8 +400,9 @@ describe('a ride in a room — #782, #783', () => {
       expect(namesOnTheRoad()).toEqual(['Rider 2']);
       // The followed rider (seat "Rider 2") is last placed well ahead, where
       // their name is still on the road when the room stops sending them ...
+      // (100 m ahead: since #4957 the gap drawn is the one between the two.)
       const room = lastRoom;
-      room?.frame(5, [frameRider(0, 40), frameRider(1, 175)]);
+      room?.frame(5, [frameRider(0, 40), frameRider(1, 140)]);
       await pump(46);
       expect(namesOnTheRoad()).toEqual(['Rider 2']);
       // ... then they leave the drawn set, the follow is let go and no marker

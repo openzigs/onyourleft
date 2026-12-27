@@ -17,8 +17,9 @@
  * one those gaps give, and never a number somebody typed.
  *
  * ⚠️ **One thing is kinder than a real room.** A real one sends its riders once
- * a second and the app draws them a second and a half ago
- * (`net/snapshots.ts`); these are drawn where the room has them now.
+ * a second, and the app carries them on between two frames and eases what the
+ * next one corrects (`net/snapshots.ts`); this one has them at every instant,
+ * so there is nothing to correct.
  *
  * ## ⚠️ In the capture build and no other
  *
@@ -180,13 +181,14 @@ class CaptureRoomRide implements RoomConnection {
     return draftAtStrength(this.#drafts[0] ?? 1, this.#strength / 100);
   }
 
-  #drawn(index: number): ReturnType<RoomConnection['others']>[number] {
+  /** One of them at `localMs`: from where they are now, at the speed they have. */
+  #drawn(index: number, localMs: number): ReturnType<RoomConnection['others']>[number] {
     const each = this.#field[index] as OnTheRoad;
     const own = index === 0;
     const factor = own ? this.#factor() : (this.#drafts[index] ?? 1);
     return {
       riderId: each.seat,
-      distanceMetres: each.metres,
+      distanceMetres: each.metres + (each.speed * (localMs - this.#atMs)) / 1000,
       speedMetresPerSecond: each.speed,
       flags: 0,
       draftPercent: Math.round((1 - factor) * 100),
@@ -197,14 +199,19 @@ class CaptureRoomRide implements RoomConnection {
     return this.#left ? { kind: 'left' } : JOINED;
   }
 
-  others(): ReturnType<RoomConnection['others']> {
+  others(localMs: number): ReturnType<RoomConnection['others']> {
     this.#catchUp();
-    return this.#field.slice(1).map((_, index) => this.#drawn(index + 1));
+    return this.#field.slice(1).map((_, index) => this.#drawn(index + 1, localMs));
+  }
+
+  ownAt(localMs: number): number {
+    this.#catchUp();
+    return this.#drawn(0, localMs).distanceMetres;
   }
 
   own(): ReturnType<RoomConnection['own']> {
     this.#catchUp();
-    return { rider: this.#drawn(0), atLocalMs: this.#atMs };
+    return { rider: this.#drawn(0, this.#atMs), atLocalMs: this.#atMs };
   }
 
   draftFactor(): number {

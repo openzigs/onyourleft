@@ -595,8 +595,8 @@ export interface SceneInput {
   readonly mappedTown?: MappedTown | undefined;
   /**
    * Other real riders in a room, where to draw them — #783: the interest set's
-   * riders (`net/interest.ts`), each at the distance `net/snapshots.ts`
-   * interpolated. Absent, or empty, on every ride with no room.
+   * riders (`net/interest.ts`), each as far from this rider as the
+   * room has them (`room-ride.ts` §`drawnOthers`, #4957). Absent, or empty, on every ride with no room.
    *
    * ⚠️ **A distance and a speed, and nothing else**, on purpose: no name, no
    * power, no mass. What a renderer is handed about another rider is where they
