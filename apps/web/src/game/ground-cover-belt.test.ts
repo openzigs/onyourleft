@@ -44,7 +44,7 @@ import {
   REALISTIC_GROUND_COVER_TRIANGLES,
 } from './realistic-budget';
 import { rollingRoute } from './route-fixtures-testing';
-import { NO_SEASON, type Season } from './season';
+import { natureOn, NO_SEASON, seasonOn, type Season } from './season';
 import { corridorOrigin } from './terrain';
 import {
   GROUND_COVER_RENDER_ORDER,
@@ -56,8 +56,8 @@ import {
 } from './three-renderer';
 import { censusFrame } from './trees-on-surfaces-testing';
 
-const AUTUMN: Season = { holiday: undefined, nature: { autumn: 1, winter: 0 } };
-const WINTER: Season = { holiday: undefined, nature: { autumn: 0, winter: 1 } };
+const AUTUMN: Season = { holiday: undefined, nature: { autumn: 1, winter: 0, flowersOver: 1 } };
+const WINTER: Season = { holiday: undefined, nature: { autumn: 0, winter: 1, flowersOver: 1 } };
 /** A ground colour, packed sRGB as `world.ts` hands it. */
 const GROUND = 0x5c7a3a;
 
@@ -407,6 +407,32 @@ describe('the ground cover’s belt — #4642', () => {
       804.5 - (next.cover.list.pieces[0]?.along ?? 0),
       6,
     );
+    belt.dispose();
+  });
+
+  it('draws the flowers of the day it is told, though autumn weighs the same on both — #4965', () => {
+    const belt = aBelt();
+    const { frame, cover } = frameAt(1_700);
+    const flowersOn = (month: number, day: number): number => {
+      const season = seasonOn({ year: 2026, month, day }, 'north', 30, false);
+      belt.update(cover, frame.terrain.mesh, season, 0, GROUND);
+      let flowers = 0;
+      for (let at = 0; at < belt.mesh.count; at += 1) {
+        if (cardOf(belt, at).tile?.startsWith('flowers')) flowers += 1;
+      }
+      return flowers;
+    };
+    // A fortnight either side of autumn's height, before winter has begun.
+    const before = natureOn({ year: 2026, month: 10, day: 10 }, 'north', 30);
+    const after = natureOn({ year: 2026, month: 11, day: 9 }, 'north', 30);
+    expect(after.autumn).toBe(before.autumn);
+    expect(after.winter).toBe(before.winter);
+    const early = flowersOn(10, 10);
+    expect(early).toBeGreaterThan(5);
+    expect(flowersOn(11, 9)).toBeLessThan(early / 2);
+    // The issue's own two days.
+    expect(flowersOn(12, 27)).toBe(0);
+    expect(flowersOn(6, 1)).toBeGreaterThan(early);
     belt.dispose();
   });
 

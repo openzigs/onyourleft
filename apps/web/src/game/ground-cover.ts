@@ -104,8 +104,9 @@
  *
  * ## By season
  *
- * {@link coverShown}: flowers until autumn, fallen leaves only in it, more dry
- * grass as the year goes on, and out of snow only a few bent stalks.
+ * {@link coverShown}: flowers from spring until autumn, fallen leaves only in
+ * autumn, more dry grass as the year goes on, and out of snow only a few bent
+ * stalks.
  *
  * Pure: no three, no DOM, no clock.
  */
@@ -1942,18 +1943,13 @@ export function snowBuried(snow: number): number {
   return Math.min(1, Math.max(0, snow) / COVER_SNOW_BURIES);
 }
 
-/** How far into autumn the last of the flowers is over: **0.6**. */
-export const COVER_BLOOM_OVER = 0.6;
-
 /**
- * The share of the flowers that are out: all of them until autumn or winter
- * begins, and none past {@link COVER_BLOOM_OVER} of the one, at the height of
- * the other or under snow ({@link snowBuried}).
+ * The share of the flowers that are out: all but what the route's season says
+ * is over (`season.ts` §`Nature.flowersOver`), and none under snow
+ * ({@link snowBuried}).
  */
 export function flowerShare(nature: Nature, snow: number): number {
-  return (
-    Math.max(0, 1 - nature.autumn / COVER_BLOOM_OVER) * (1 - nature.winter) * (1 - snowBuried(snow))
-  );
+  return (1 - (nature.flowersOver ?? 0)) * (1 - snowBuried(snow));
 }
 
 /**
