@@ -635,6 +635,81 @@ describe('a frame of a composed ride — #4645', () => {
       furniture: [],
     });
 
+  describe('in a film shot that looks back — #4974', () => {
+    // More than a rung has room for, and a row let go of by its own distance long before it is behind.
+    const planted = rows(
+      [fixtureRow({ every: 4 }), fixtureRow({ name: 'low', near: 8, far: 14, every: 8, seen: 60 })],
+      [fixtureLamps()],
+    );
+    const BUILT_BEHIND = 400;
+    const BUDGET = 120;
+    const film = { behindMetres: BUILT_BEHIND, scatterItems: BUDGET };
+    const places = (items: readonly { readonly x: number; readonly z: number }[] = []) =>
+      new Map(items.map((item) => [`${String(item.x)},${String(item.z)}`, item]));
+
+    it('keeps every plant and every piece it has drawn, as far as its road is built behind the rider', () => {
+      const lost: string[] = [];
+      let before: ReturnType<typeof places>[] = [];
+      let most = 0;
+      let furthest = 0;
+      for (let rider = 1_000; rider <= 1_300; rider += 3) {
+        const { scatter, setOut } = frameAt(rider, planted, film);
+        const now = [places(scatter), places(setOut)];
+        before.forEach((held, list) => {
+          for (const [place, { z }] of held) {
+            // A row's far end is where the road's own is.
+            if (z < rider - BUILT_BEHIND + 20) continue;
+            if (now[list]?.has(place) !== true)
+              lost.push(`list ${String(list)} at ${String(rider)} m`);
+          }
+        });
+        before = now;
+        most = Math.max(most, scatter.length);
+        furthest = Math.max(furthest, ...scatter.map(({ z }) => rider - z));
+      }
+      expect(lost).toEqual([]);
+      // More than the ride's budget, and from where the shot asks for it.
+      expect(most).toBeGreaterThan(1.5 * BUDGET);
+      expect(furthest).toBeGreaterThan(BUILT_BEHIND - 30);
+    });
+
+    it('draws what is about the rider as the ride does, and the ride as if there were no film', () => {
+      const span = [planted, GROUND, 1_000, 600, 1_400, 60] as const;
+      const ride = composedInView(...span);
+      const kept = composedInView(...span, BUILT_BEHIND);
+      expect(ride.plants.length).toBeGreaterThan(50);
+      expect(kept.plants.slice(0, ride.plants.length)).toEqual(ride.plants);
+      expect(new Set(kept.plants).size).toBe(kept.plants.length);
+      expect(kept.plants.length).toBeGreaterThan(100);
+      // The ride's again, at the same place: not what was kept for the film.
+      expect(composedInView(...span)).toEqual(ride);
+    });
+
+    it('has what stands behind the start line of a loop from its first frame', () => {
+      const loop = circuitRoute(300);
+      const total = loop.totalDistance;
+      const ground = unmappedGround(loop);
+      const planting = fixtureComposition({
+        lengthMetres: Math.floor(total),
+        covers: [],
+        plants: [fixtureRow({ to: Math.floor(total), every: 6, seen: 60 })],
+        furniture: [],
+      });
+      const { plants } = composedInView(planting, ground, 0, -200, 400, undefined, 200);
+      const earlier = composedInView(planting, ground, total - 100, total - 160, total + 300);
+      expect(earlier.plants.length).toBeGreaterThan(10);
+      expect(earlier.plants.filter((plant) => !plants.includes(plant))).toEqual([]);
+    });
+
+    it('draws a footway as far off as its road is built, and a ride’s no further than it did', () => {
+      // The footway is from 1 700 m to 2 000 m.
+      expect(frameAt(2_290, planted).footways).toHaveLength(0);
+      expect(frameAt(1_450, planted).footways).toHaveLength(0);
+      expect(frameAt(1_550, planted).footways.length).toBeGreaterThan(0);
+      expect(frameAt(2_290, planted, film).footways.length).toBeGreaterThan(0);
+    });
+  });
+
   it('makes up no village and no farmstead where a file covers the route, houses, shops, church and all', () => {
     const profile = northRoute(12_000, () => 10);
     const riders = Array.from({ length: 58 }, (_, at) => at * 200);
