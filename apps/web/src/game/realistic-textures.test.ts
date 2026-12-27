@@ -54,6 +54,7 @@ import {
   type RiderKit,
   type RiderPart,
 } from './bicycle';
+import { FILM_KIT } from './film-kit';
 import { FILM_GAZE_RADIANS, FILM_MOUTH_CORNER } from './film-pose';
 import { CAPTURE_SHOT_KEY, type CaptureFilmTarget } from './capture-film';
 import { CAPTURE_MODE } from './capture-scene';
@@ -895,6 +896,99 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
 
     // A second belt of the same model does not make it a wider one.
     expect((await drawnIn(CAPTURE_MODE)).face).toEqual(filmed.face);
+  });
+
+  it('has her in the film’s own colours in a film shot, and in no other build — #4971', async () => {
+    const target = globalThis as CaptureFilmTarget;
+    type Triple = readonly [number, number, number];
+    const triple = (from: ArrayLike<number>, at: number): Triple => [
+      from[at * 3] as number,
+      from[at * 3 + 1] as number,
+      from[at * 3 + 2] as number,
+    ];
+    /** What she and one other are drawn in, by a page in `mode`, with a shot asked for or none. */
+    const drawnIn = async (mode: string, filmed = true) => {
+      vi.stubEnv('MODE', mode);
+      if (filmed) {
+        target[CAPTURE_SHOT_KEY] = {
+          from: 0,
+          seconds: 1,
+          keys: [],
+          ease: 'linear',
+          millimetres: 85,
+        };
+      }
+      try {
+        const { riders, female } = await belt();
+        riders.addBody('female', female);
+        riders.place([marker('rider', 0, 'female'), marker('bot', 10)]);
+        const paint = (
+          riders.frames.material as unknown as { color: Record<'r' | 'g' | 'b', number> }
+        ).color;
+        const bicycles = [0, 1].map((slot) => {
+          const [r, g, b] = triple(riders.frames.instanceColor?.array ?? [], slot);
+          return [r * paint.r, g * paint.g, b * paint.b] as Triple;
+        });
+        const jerseys = [riders.kitColoursOf('female')[0], riders.kitColoursOf('male')[1]].map(
+          (kit) => kit?.getHex(),
+        );
+        const helmet = riders.helmetsOf('female')?.geometry;
+        const [places, colours] = (['position', 'color'] as const).map((name) => {
+          // The colours have an alpha in the file: read by the vertex, not by three.
+          const from = helmet?.getAttribute(name);
+          return Array.from({ length: from?.count ?? 0 }, (_, at) => [
+            from?.getX(at),
+            from?.getY(at),
+            from?.getZ(at),
+          ]).flat();
+        }) as [number[], number[]];
+        riders.dispose();
+        return { bicycles, jerseys, places, colours };
+      } finally {
+        vi.unstubAllEnvs();
+        delete target[CAPTURE_SHOT_KEY];
+      }
+    };
+    /** The packed sRGB of a linear colour. */
+    const packed = (linear: Triple): number =>
+      linear
+        .map((channel) =>
+          Math.round(
+            255 * (channel <= 0.0031308 ? channel * 12.92 : 1.055 * channel ** (1 / 2.4) - 0.055),
+          ),
+        )
+        .reduce((all, each) => all * 256 + each, 0);
+
+    const ridden = await drawnIn('production');
+    expect(await drawnIn(CAPTURE_MODE, false)).toEqual(ridden);
+    const film = await drawnIn(CAPTURE_MODE);
+    expect([film.jerseys[0], packed(film.bicycles[0] as Triple)]).toEqual([
+      FILM_KIT.jersey,
+      FILM_KIT.bicycle,
+    ]);
+    // Hers alone, and not everybody's.
+    expect([film.jerseys[1], film.bicycles[1]]).toEqual([ridden.jerseys[1], ridden.bicycles[1]]);
+
+    const painted = Array.from({ length: film.colours.length / 3 }, (_, at) => at).filter(
+      (at) => triple(film.colours, at).join() !== triple(ridden.colours, at).join(),
+    );
+    // Four corners to each of the twenty-two facets round the rim of her own helmet.
+    expect(painted).toHaveLength(88);
+    for (const at of painted) {
+      expect(packed(triple(film.colours, at))).toBe(FILM_KIT.helmetBand);
+      // What it was is the shell's white.
+      expect(Math.min(...triple(ridden.colours, at))).toBeGreaterThan(0.8);
+    }
+    const heights = (which: (at: number) => boolean): number[] =>
+      Array.from({ length: film.places.length / 3 }, (_, at) => at)
+        .filter((at) => which(at) && Math.min(...triple(ridden.colours, at)) > 0.8)
+        .map((at) => film.places[at * 3 + 1] as number);
+    const [band, rest] = [
+      heights((at) => painted.includes(at)),
+      heights((at) => !painted.includes(at)),
+    ];
+    expect(Math.min(...band)).toBeLessThan(Math.min(...rest));
+    expect(Math.max(...band)).toBeLessThan(Math.max(...rest) - 0.05);
   });
 
   it('teaches every part of a rider, in either body, the light of where they are — #4644', async () => {

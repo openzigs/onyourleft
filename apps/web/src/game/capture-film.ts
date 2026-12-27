@@ -44,7 +44,7 @@ import { insideRing, plansNear } from './mapped-buildings';
 import { sceneryReach } from './near-field';
 import type { CameraPose, FilmExposure, FilmLens, SceneFrame } from './port';
 import { CAPTURE_MODE } from './capture-scene';
-import type { FilmSunPlace } from './film-light';
+import { filmSunToward, type FilmSunPlace } from './film-light';
 import type { ScatterItem } from './scatter';
 import { groundedFootprintOf, STRUCTURE_FOOTPRINTS } from './settlements';
 import type { CorridorPoint, RoadCorridor } from './terrain';
@@ -118,6 +118,12 @@ export interface FilmShot {
    * (`film-light.ts`) — #4962. Absent, the ride's own sky.
    */
   readonly golden?: FilmSunPlace | undefined;
+  /**
+   * The rider is left out of the picture, and so is their shadow — #4971: for a
+   * figure drawn elsewhere to be laid where they are. The ride is ridden and
+   * the camera placed as if they were there. Absent, they are in it.
+   */
+  readonly riderLeftOut?: true | undefined;
 }
 
 /** The width of the frame {@link FilmShot.millimetres} is of: a full-frame camera's. */
@@ -451,10 +457,38 @@ export function focusSlide(
   return { x: -rightMetres * pixelsPerMetre, y: upMetres * pixelsPerMetre };
 }
 
+/**
+ * What a figure drawn elsewhere has to be drawn by, to be laid over the shot —
+ * #4971. ⚠️ Every one of them is a length or an angle within the shot. None
+ * says where on the road it is: a place on a built-in road is a real one, and
+ * the tool prints these.
+ */
+export interface FilmMeasures {
+  /** The camera's height over the road there, or, standing beside the road, over the ground. */
+  readonly heightMetres: number;
+  /** From the camera to what it looks at, and that place's own height. */
+  readonly distanceMetres: number;
+  readonly aimHeightMetres: number;
+  /** How far up from level it looks, degrees: less than nought is down. */
+  readonly tiltDegrees: number;
+  /** For a camera that rides along, how far ahead of the rider it is, and to their right. */
+  readonly rides: { readonly aheadMetres: number; readonly rightMetres: number } | undefined;
+  readonly millimetres: number;
+  readonly aperture: number | undefined;
+  /** How much the lens takes in from side to side, and from top to bottom. */
+  readonly acrossDegrees: number;
+  readonly downDegrees: number;
+  /** The shot's own sun, and how far to the right it is of where the camera looks: 180 is behind it. */
+  readonly sun: { readonly heightDegrees: number; readonly rightDegrees: number } | undefined;
+}
+
 /** What a frame of a shot is drawn with, and why it may not be, if it may not. */
 export interface FilmedFrame {
   readonly camera: CameraPose;
   readonly lens: FilmLens;
+  /** The riders in the picture. @see FilmShot.riderLeftOut */
+  readonly markers: SceneFrame['markers'];
+  readonly measures: FilmMeasures;
   readonly fault: string | undefined;
 }
 
@@ -508,9 +542,59 @@ export class CaptureFilm {
     return {
       camera: poseFor(eye, target),
       lens,
+      markers:
+        this.#shot.riderLeftOut === true
+          ? frame.markers.filter((marker) => marker !== rider)
+          : frame.markers,
+      measures: this.#measures(eye, target, range, share, lens, aspect),
       fault: this.#offTheRoad
         ? 'a place of the shot is on road that is not built'
         : filmFault(frame, eye, nearReach(lens, aspect)),
+    };
+  }
+
+  #measures(
+    eye: RigPoint,
+    target: RigPoint,
+    range: number,
+    share: number,
+    lens: FilmLens,
+    aspect: number,
+  ): FilmMeasures {
+    const { keys, golden, millimetres, aperture } = this.#shot;
+    const on = (of: (key: FilmKey) => number): number =>
+      through(
+        keys.map((key) => key.share),
+        keys.map(of),
+        share,
+      );
+    const [x, z] = [target.x - eye.x, target.z - eye.z];
+    const sun = golden === undefined ? undefined : filmSunToward(golden);
+    const degrees = 180 / Math.PI;
+    const up = Math.tan(lens.fieldOfViewDegrees / degrees / 2);
+    return {
+      heightMetres: on(({ eye: place }) => place.up),
+      distanceMetres: range,
+      aimHeightMetres: on(({ target: place }) => place.up),
+      tiltDegrees: Math.atan2(target.y - eye.y, Math.hypot(x, z)) * degrees,
+      rides: keys.every((key) => key.eye.from === 'rider')
+        ? {
+            aheadMetres: on(({ eye: place }) => place.along),
+            rightMetres: on(({ eye: place }) => place.across),
+          }
+        : undefined,
+      millimetres,
+      aperture,
+      acrossDegrees: 2 * Math.atan(up * aspect) * degrees,
+      downDegrees: lens.fieldOfViewDegrees,
+      sun:
+        golden === undefined || sun === undefined
+          ? undefined
+          : {
+              heightDegrees: golden.elevationDegrees,
+              // The right of a heading (x, z) is (-z, x), as `rightAt` has it.
+              rightDegrees: Math.atan2(sun.z * x - sun.x * z, sun.x * x + sun.z * z) * degrees,
+            },
     };
   }
 

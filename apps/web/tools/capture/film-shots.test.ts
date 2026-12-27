@@ -24,7 +24,7 @@ import { rideConditionsFor } from '../../src/game/rider';
 import { sceneFrame } from '../../src/game/scene';
 import { calendarDayAt, seasonOn } from '../../src/game/season';
 import { GameSimulation } from '../../src/game/simulation';
-import { corridorOrigin } from '../../src/game/terrain';
+import { corridorOrigin, ROAD_WIDTH_METRES } from '../../src/game/terrain';
 import { routeHemisphere, routeLatitudeMagnitude } from '../../src/game/world';
 import { CAPTURE_RIDER_KILOGRAMS } from './capture-args';
 import { filmRideOptions, type FilmRequest } from './film-args';
@@ -117,12 +117,14 @@ const roundFrom = ({ eye, rider }: Stood): number =>
 const FILMED = Object.entries(FILM_SHOTS).filter(([, shot]) => shot.camera !== undefined);
 
 describe('the film’s shots, on their own road — #4962', () => {
-  it('has the opening’s three, the plate and the bare trees, and no other camera', () => {
+  it('has the opening’s three, the plates and the bare trees, and no other camera', () => {
     expect(FILMED.map(([name, shot]) => [name, shot.seconds])).toEqual([
       ['park-wide', 6],
       ['park-side', 4],
       ['park-front', 5],
+      ['park-front-plate', 5],
       ['park-plate', 8],
+      ['park-plate-low', 2],
       ['park-bare', 4],
     ]);
   });
@@ -142,7 +144,7 @@ describe('the film’s shots, on their own road — #4962', () => {
       const { golden } = shot.sky;
       expect(golden.elevationDegrees).toBeGreaterThanOrEqual(12);
       expect(golden.elevationDegrees).toBeLessThanOrEqual(20);
-      if (name === 'park-plate') return;
+      if (name === 'park-plate' || name === 'park-plate-low') return;
       for (const { eye, rider } of ends(shot)) {
         // A sun within an eighth of a turn of the camera is the flat light this is instead of.
         expect(between(filmSunToward(golden), to(rider, eye))).toBeGreaterThan(45);
@@ -175,6 +177,10 @@ describe('the film’s shots, on their own road — #4962', () => {
         expect(at.eye.y - at.rider.y).toBeLessThan(0.7);
         expect(Math.hypot(...Object.values(to(at.eye, at.rider)))).toBeLessThan(3.2);
         expect(Math.abs(roundFrom(at) - 90)).toBeLessThan(15);
+        // #4971: from her right, so that the park is behind her and not the city.
+        const { eye, rider } = at;
+        const [x, z] = [eye.x - rider.x, eye.z - rider.z];
+        expect(x * -rider.headingZ + z * rider.headingX).toBeGreaterThan(2);
       }
     },
   );
@@ -189,6 +195,61 @@ describe('the film’s shots, on their own road — #4962', () => {
       expect(roundFrom(at)).toBeLessThan(45);
       expect(at.eye.y - at.rider.y).toBeLessThan(1.5);
     }
+  });
+
+  it('has the same again with her left out, placed for a figure whose helmet is 1.52 m up — #4971', () => {
+    const [front, plate] = [shotOf('park-front'), shotOf('park-front-plate')];
+    expect(plate.camera?.riderLeftOut).toBe(true);
+    for (const [name, shot] of FILMED) {
+      if (name !== 'park-front-plate') expect(shot.camera?.riderLeftOut, name).toBeUndefined();
+    }
+    // One place, light, length and exposure: nothing but where the camera is, and who is there.
+    const lens = { keys: undefined, riderLeftOut: undefined };
+    expect({ ...plate.camera, ...lens }).toEqual({ ...front.camera, ...lens });
+    expect({ ...plate, camera: undefined }).toEqual({ ...front, camera: undefined });
+    ends(plate).forEach((at, index) => {
+      const theirs = ends(front)[index] as Stood;
+      const away = ({ eye, target }: Stood): number =>
+        Math.hypot(eye.x - target.x, eye.y - target.y, eye.z - target.z);
+      expect(away(at) / away(theirs)).toBeCloseTo(0.9, 2);
+      expect(theirs.eye.y - at.eye.y).toBeCloseTo(0.2, 1);
+      // From the same side of her: what is behind is behind both.
+      expect(between(to(at.rider, at.eye), to(theirs.rider, theirs.eye))).toBeLessThan(1);
+      // How far up the picture the top of the helmet is, 0 its middle and 1 its top edge.
+      const up = ({ eye, target, rider, lens: through }: Stood, helmet: number): number => {
+        const flat = Math.hypot(rider.x - eye.x, rider.z - eye.z);
+        const aim = Math.atan2(target.y - eye.y, Math.hypot(target.x - eye.x, target.z - eye.z));
+        const top = Math.atan2(rider.y + helmet - eye.y, flat);
+        return Math.tan(top - aim) / Math.tan((through.fieldOfViewDegrees * Math.PI) / 360);
+      };
+      expect(up(theirs, 1.76)).toBeGreaterThan(0.75);
+      expect(Math.abs(up(at, 1.52) - up(theirs, 1.76))).toBeLessThan(0.04);
+    });
+  });
+
+  it('has a low plate for a close-up: 0.47 m up, a little down across the road to its edge and the grass — #4971', () => {
+    const [shot, high] = [shotOf('park-plate-low'), shotOf('park-plate')];
+    expect([shot.from, shot.on, shot.sky]).toEqual([high.from, high.on, high.sky]);
+    const [first, last] = ends(shot);
+    expect([last.eye, last.target]).toEqual([first.eye, first.target]);
+    const { eye, target } = shot.camera?.keys[0] ?? {};
+    if (eye === undefined || target === undefined) throw new Error('no camera');
+    expect(eye.up).toBe(0.47);
+    // Within a step of where the other stands, and on the road itself.
+    expect(Math.abs(eye.along - (high.camera?.keys[0]?.eye.along ?? 0))).toBeLessThan(2);
+    expect(Math.abs(eye.across)).toBeLessThan(ROAD_WIDTH_METRES / 2);
+    const down = degrees(
+      Math.atan2(
+        first.eye.y - first.target.y,
+        Math.hypot(first.eye.x - first.target.x, first.eye.z - first.target.z),
+      ),
+    );
+    expect(down).toBeGreaterThan(4);
+    expect(down).toBeLessThan(12);
+    // It looks to the road's left edge, and over it: the horizon is in the picture.
+    expect(target.across).toBeLessThan(eye.across - 2);
+    expect(down).toBeLessThan(first.lens.fieldOfViewDegrees / 2);
+    for (const at of [first, last]) expect(inFrame(at, 5)).toBe(false);
   });
 
   it('has a plate for a presenter: still, at eye height, focused two metres off, and nobody riding through it', () => {

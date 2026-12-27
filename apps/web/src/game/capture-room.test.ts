@@ -6,18 +6,21 @@
  * a ride in the room is the one the screen shows is `capture-room-wiring.test.tsx`'s.
  */
 
-import { kilograms, watts, type RouteProfile } from '@onyourleft/domain';
+import { kilograms, metres, watts, type RouteProfile } from '@onyourleft/domain';
 import { draftAtStrength, fieldDraftFactors } from '@onyourleft/physics';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CAPTURE_RIDER_KILOGRAMS } from '../../tools/capture/capture-args';
 import type { RoomConnection } from '../net/room-port';
+import { alongRoad } from './capture-film';
 import { captureRoom, roomGapAt } from './capture-room';
 import { CAPTURE_MODE, CAPTURE_SCENES, captureReadingAt, type CaptureScene } from './capture-scene';
 import { pacerChoice } from './pacer-choice';
 import { loadBuiltInPresets } from './presets/presets';
 import { rideConditionsFor } from './rider';
-import { GameSimulation } from './simulation';
+import { sceneFrame } from './scene';
+import { atStartLine, GameSimulation } from './simulation';
+import { corridorOrigin, ROAD_WIDTH_METRES } from './terrain';
 
 const GROUP = CAPTURE_SCENES['group-ride'] as CaptureScene;
 const PACER = CAPTURE_SCENES['pacer-gap'] as CaptureScene;
@@ -122,12 +125,44 @@ describe('the scripted room — #4937', () => {
       config: { kind: 'ride', drafting: 'on' },
     });
     to(15);
-    expect(gaps(room)).toEqual({ 1: 25, 2: 22.5 });
+    expect(gaps(room)).toEqual({ 1: 27.5, 2: 25, 4: 22.5 });
     to(41);
     // Both have joined, and everybody is on a wheel.
-    expect(gaps(room)).toEqual({ 1: 5, 2: 2.5, 4: -2.5, 6: -5 });
+    expect(gaps(room)).toEqual({ 1: 7.5, 2: 5, 4: 2.5, 6: -2.5, 8: -5 });
     to(55);
-    expect(gaps(room)).toEqual({ 1: -7.5, 2: 2.5, 4: -2.5, 6: -5 });
+    expect(gaps(room)).toEqual({ 1: -7.5, 2: 5, 4: 2.5, 6: -2.5, 8: -5 });
+  });
+
+  it('keeps the rider in the middle of the group, once there is one, and everybody on the tarmac — #4971', async () => {
+    const { room, to } = await inTheRoom(70);
+    const start = atStartLine(profile);
+    /** The film's own shot of it, `scripts/film.ts` §`group-ride`: every half second. */
+    for (let second = 15; second <= 57; second += 0.5) {
+      to(second);
+      const others = Object.values(gaps(room));
+      if (second >= 37) {
+        const ahead = others.filter((gap) => gap > 0).length;
+        expect([2, 3], `ahead at ${String(second)} s`).toContain(ahead);
+        expect(others.length - ahead).toBeGreaterThanOrEqual(2);
+      }
+      const { rider, atLocalMs = 0 } = room.own() ?? {};
+      const along = rider?.distanceMetres ?? Number.NaN;
+      const { corridor, markers } = sceneFrame({
+        profile,
+        origin: corridorOrigin(profile),
+        state: { ...start, ride: { ...start.ride, distance: metres(along) } },
+        remoteRiders: room.others(atLocalMs),
+      });
+      expect(markers).toHaveLength(others.length + 1);
+      for (const marker of markers) {
+        const { across } = alongRoad(corridor, marker, along);
+        // A wheel's width inside the edge's paint would do; this is a metre and more.
+        expect(
+          Math.abs(across),
+          `${marker.kind} across the road at ${String(second)} s`,
+        ).toBeLessThan(ROAD_WIDTH_METRES / 2 - 1.25);
+      }
+    }
   });
 
   it('has everybody where they were a moment ago, asked for that moment — #4957', async () => {
@@ -139,7 +174,7 @@ describe('the scripted room — #4937', () => {
       room.ownAt(at) ?? Number.NaN,
       ...room.others(at).map((each) => each.distanceMetres),
     ]) as [number[], number[]];
-    expect(after).toHaveLength(5);
+    expect(after).toHaveLength(6);
     expect(speed).toBeGreaterThan(5);
     after.forEach((metres, index) => {
       expect(metres - (before[index] as number)).toBeCloseTo(speed / 10, 3);
@@ -175,7 +210,7 @@ describe('the scripted room — #4937', () => {
     const [far, near, line, second] = reads as [number, number, number, number];
     expect(near).toBeGreaterThan(far + 10);
     expect(line).toBeGreaterThanOrEqual(near);
-    expect(second).toBeLessThan(line - 3);
+    expect(second).toBeLessThan(line - 2);
     expect(second).toBeGreaterThan(far + 10);
   });
 

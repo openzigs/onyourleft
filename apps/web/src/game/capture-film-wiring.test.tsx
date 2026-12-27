@@ -243,7 +243,13 @@ describe('a ride filmed by a camera of its own — #4937', () => {
     page[CAPTURE_SHOT_KEY] = SHOT;
     await startCapture('#/game?capture=route-hud');
     await stepTo(1_000);
-    expect(published()?.film).toEqual({ fault: undefined, cut: 2 });
+    expect(published()?.film).toMatchObject({ fault: undefined, cut: 2 });
+    // #4971: and how it was taken, with the rider's speed as the ride has it.
+    expect(published()?.film?.measures).toMatchObject({ heightMetres: 1.2, millimetres: 35 });
+    const [was, speed] = [published()?.distance ?? 0, published()?.film?.speed ?? 0];
+    await stepTo(1_500);
+    expect(speed).toBeGreaterThan(1);
+    expect(((published()?.distance ?? 0) - was) / 0.5 / speed).toBeCloseTo(1, 0);
     expect(page.__oylCaptureNegative?.()).toBe(NEGATIVE);
   });
 
@@ -256,7 +262,21 @@ describe('a ride filmed by a camera of its own — #4937', () => {
     };
     await startCapture('#/game?capture=route-hud', view);
     await stepTo(1_000);
-    expect(published()?.film).toEqual({ fault: undefined, cut: undefined });
+    expect(published()?.film).toMatchObject({ fault: undefined, cut: undefined });
+  });
+
+  it('hands the view nobody to draw where a shot leaves its rider out, and rides on — #4971', async () => {
+    page[CAPTURE_SHOT_KEY] = { ...SHOT, riderLeftOut: true };
+    await startCapture('#/game?capture=route-hud');
+    const riders = (frame: SceneFrame): number =>
+      frame.markers.filter((marker) => marker.kind === 'rider').length;
+    expect(riders(await stepTo(1_000 - STEP_MS))).toBe(1);
+    const opened = await stepTo(1_000);
+    expect(opened.film).toBeDefined();
+    expect(riders(opened)).toBe(0);
+    const at = published()?.distance ?? Number.NaN;
+    await stepTo(1_500);
+    expect(published()?.distance).toBeGreaterThan(at);
   });
 
   it('has the road built as far behind the rider as the shot asks, once there is that much', async () => {

@@ -49,12 +49,24 @@ import { CAPTURE_SHOT_KEY, type CaptureFilmTarget, type FilmShot } from './captu
 import { CAPTURE_MODE } from './capture-scene';
 import { farAirEase } from './far-air';
 import { hillColours } from './far-hills';
-import { FILM_SUN_MARK, FILM_TREES, filmSunToward, GOLDEN_AIR_SHARE } from './film-light';
+import {
+  FILM_SUN_MARK,
+  FILM_TREES,
+  filmSunToward,
+  GOLDEN_AIR_SHARE,
+  GOLDEN_BUSHES,
+} from './film-light';
 import { retainedFrame } from './frame-testing';
 import { QUALITY_LADDER, REALISTIC_LADDER } from './quality';
-import { REALISTIC_DELIVERY_CAR, REALISTIC_RIDER, realisticUrl } from './realistic-assets';
+import {
+  REALISTIC_DELIVERY_CAR,
+  REALISTIC_RIDER,
+  REALISTIC_VEGETATION,
+  realisticUrl,
+} from './realistic-assets';
 import { northRoute } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
+import { turnsInAutumnShape } from './scenery-plan';
 import { atStartLine } from './simulation';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
 import {
@@ -74,6 +86,7 @@ import {
   realisticVegetationOfLoadedWorld,
   ScatterBelt,
   sceneryDrawnOf,
+  SideRoadBelt,
   signalPostMeshOf,
   takesRiderShade,
   threeGameRenderer,
@@ -894,6 +907,86 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     expect(ridden.full).toBeLessThan(50);
     expect(filmed.shrubs).toBeGreaterThan(ridden.shrubs);
     expect([ridden.lit, filmed.lit]).toEqual([false, true]);
+  });
+
+  it('takes the bushes that keep their leaves down in golden light alone, and once — #4971', async () => {
+    /** Each bush's own colour, as the drawn world has it. */
+    const bushes = async (): Promise<Readonly<Record<string, readonly number[]>>> => {
+      await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+      const shapes = realisticDrawingOfLoadedWorld()?.vegetation.levelsOf('shrub').full ?? [];
+      const colours: Record<string, readonly number[]> = {};
+      shapes.forEach((meshes, shape) => {
+        const { color } = [meshes[0]?.material].flat()[0] as unknown as {
+          readonly color: { readonly r: number; readonly g: number; readonly b: number };
+        };
+        colours[REALISTIC_VEGETATION.shrub[shape]?.name ?? ''] = [color.r, color.g, color.b];
+      });
+      return colours;
+    };
+    const ridden = await bushes();
+    asked('production');
+    expect(await bushes()).toEqual(ridden);
+    asked(CAPTURE_MODE);
+    page[CAPTURE_SHOT_KEY] = { ...SHOT, golden: undefined };
+    expect(await bushes()).toEqual(ridden);
+    asked(CAPTURE_MODE);
+    const golden = await bushes();
+    const kept = Object.keys(ridden).filter((name) => !turnsInAutumnShape(name));
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(Object.keys(ridden).length);
+    for (const [name, was] of Object.entries(ridden)) {
+      const share = kept.includes(name) ? GOLDEN_BUSHES : [1, 1, 1];
+      golden[name]?.forEach((is, at) => {
+        expect(is, name).toBeCloseTo((was[at] as number) * (share[at] as number), 9);
+      });
+    }
+    // A second view of the same world does not take them down again.
+    const { color } = [
+      realisticDrawingOfLoadedWorld()?.vegetation.levelsOf('shrub').full[0]?.[0]?.material,
+    ].flat()[0] as unknown as { readonly color: { readonly r: number } };
+    expect(color.r).toBeCloseTo(Object.values(golden)[0]?.[0] ?? Number.NaN, 9);
+  });
+
+  it('draws no far side road in golden light, and every one on a ride — #4971', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const update = vi.spyOn(SideRoadBelt.prototype, 'update').mockImplementation(() => undefined);
+    const route = northRoute(3_000, () => 10);
+    const plain = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: atStartLine(route),
+      }),
+    );
+    const { eye } = cameraRig(plain.camera);
+    const roadAt = (away: number) =>
+      ({ segments: Float32Array.of(eye.x + away, eye.z, eye.x + away, eye.z + 10) }) as never;
+    const sideRoads = [roadAt(20), roadAt(300)];
+    const film = {
+      lens: { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 },
+      exposure: { first: 0, draws: 4, of: 64 },
+    };
+    vi.spyOn(FilmSun.prototype, 'cast').mockImplementation(() => undefined);
+    /** The roads a view in a page of `mode` was last given. */
+    const given = (mode: string, golden: FilmShot['golden'] = SHOT.golden) => {
+      asked(mode);
+      page[CAPTURE_SHOT_KEY] = { ...SHOT, golden };
+      const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+      view.resize(64, 36);
+      try {
+        view.render({ ...plain, sideRoads, film });
+        return update.mock.lastCall?.[0];
+      } finally {
+        view.destroy();
+      }
+    };
+    expect(given('production')).toEqual(sideRoads);
+    vi.stubEnv('MODE', CAPTURE_MODE);
+    expect(given(CAPTURE_MODE)).toEqual([sideRoads[0]]);
   });
 
   it('leaves the far hills out of the scene when told to', () => {

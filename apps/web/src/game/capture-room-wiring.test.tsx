@@ -218,22 +218,22 @@ describe('the scripted group ride — #4937', () => {
       });
       await settle();
     }
-    // Two up the road, whose wheels are out of reach.
-    expect(others(await rideTo(15))).toBe(2);
+    // Three up the road, whose wheels are out of reach.
+    expect(others(await rideTo(15))).toBe(3);
     const far = Number.parseInt(field('Draft') ?? '', 10);
     // #4962: on the scene's own road, not the rider's first, and it says whose map that is of.
-    expect(field('To go')).toMatch(/^8\.8/u);
+    expect(field('To go')).toMatch(/^6\./u);
     expect(root().textContent).toContain('© OpenStreetMap contributors');
     // On their wheels, and two more behind.
-    expect(others(await rideTo(41))).toBe(4);
+    expect(others(await rideTo(41))).toBe(5);
     const line = Number.parseInt(field('Draft') ?? '', 10);
     expect(line).toBeGreaterThan(far + 10);
-    expect(field('Nearby')).toBe('4 riders');
+    expect(field('Nearby')).toBe('5 riders');
     // Seven tenths of what the line gives, which is what was set before the ride.
-    expect(field('Draft')).toMatch(/^29/u);
+    expect(field('Draft')).toMatch(/^32/u);
     // The one on the front goes to the back.
     await rideTo(55);
-    expect(Number.parseInt(field('Draft') ?? '', 10)).toBeLessThan(line - 3);
+    expect(Number.parseInt(field('Draft') ?? '', 10)).toBeLessThan(line - 2);
     // And who is riding is said to the tool, which films nobody else.
     expect(published()?.rider).toEqual({ body: 'female', kit: 'green' });
   });

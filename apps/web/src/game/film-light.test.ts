@@ -12,12 +12,15 @@ import {
   FILM_SHADE,
   FILM_SHADE_TEXELS,
   FILM_SHADOW_PARS,
+  GOLDEN_BUSHES,
+  GOLDEN_SIDE_ROAD_METRES,
   filmLeafGlsl,
   filmShadeShare,
   filmShadowed,
   filmSunSpread,
   filmSunToward,
   goldenCloud,
+  goldenSideRoads,
   goldenSkyTexel,
   goldenWorld,
 } from './film-light';
@@ -56,6 +59,28 @@ describe('where a shot’s sun is — #4962', () => {
     expect(golden.fogDensity).toBeGreaterThan(world.fogDensity);
     expect(golden.fogDensity).toBeLessThan(1.5 * world.fogDensity);
     expect(world.sun.y).toBe(1);
+  });
+});
+
+describe('what golden light would show up — #4971', () => {
+  it('takes a bush that keeps its leaves down by its green more than its red, and leaves it a colour', () => {
+    const [red, green, blue] = GOLDEN_BUSHES;
+    expect(green).toBeLessThan(0.75 * red);
+    expect(blue).toBeLessThanOrEqual(green);
+    expect(red).toBeLessThanOrEqual(1);
+    expect(blue).toBeGreaterThan(0.2);
+  });
+
+  it('draws a side road that comes near the camera, whole, and none that is all of it far off', () => {
+    const eye = { x: 1_000, z: -500 };
+    const road = (...ends: number[]) => ({ segments: Float32Array.from(ends) });
+    const far = GOLDEN_SIDE_ROAD_METRES + 1;
+    const near = road(1_000 + far + 200, -500, 1_010, -500);
+    // As far to one side as the last is up the road, and only its middle near.
+    const past = road(1_000, -500 - far, 1_000, -510, 1_000, -510, 1_000, -500 + far);
+    const off = road(1_000 + far, -500, 1_000 + far, -400);
+    const behind = road(1_000, -500 - far, 1_100, -500 - far);
+    expect(goldenSideRoads([near, off, past, behind], eye)).toEqual([near, past]);
   });
 });
 

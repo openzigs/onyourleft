@@ -84,6 +84,29 @@ export const GOLDEN_SKY_SHARE = 1.75;
 export const GOLDEN_SKY_COLOUR = 0x86a9cf;
 export const GOLDEN_HORIZON_COLOUR = 0xf0d2a8;
 
+/** How far off a golden shot still draws a side road, metres. @see goldenSideRoads */
+export const GOLDEN_SIDE_ROAD_METRES = 150;
+
+/**
+ * The side roads a golden shot draws — #4971: those that come within
+ * {@link GOLDEN_SIDE_ROAD_METRES} of the camera. The haze is the blue of the
+ * sky across from the sun. Over lit grass it is a soft grey; over tarmac, which
+ * gives next to no light of its own, it is all there is, and a road on a far
+ * bank was a bright blue streak in the grass. Left out, there is grass there.
+ */
+export function goldenSideRoads<R extends { readonly segments: ArrayLike<number> }>(
+  roads: readonly R[],
+  eye: { readonly x: number; readonly z: number },
+): readonly R[] {
+  return roads.filter(({ segments }) => {
+    for (let at = 0; at + 1 < segments.length; at += 2) {
+      const [x, z] = [segments[at] as number, segments[at + 1] as number];
+      if (Math.hypot(x - eye.x, z - eye.z) < GOLDEN_SIDE_ROAD_METRES) return true;
+    }
+    return false;
+  });
+}
+
 /** The world a golden shot is drawn in: `world` with the shot's own sun and a light haze. */
 export function goldenWorld(world: WorldStyle, place: FilmSunPlace): WorldStyle {
   return {
@@ -109,6 +132,14 @@ export const GOLDEN_LIGHT: RealisticShares = {
   exposure: 1.45,
   sunColour: 0xffcf98,
 };
+
+/**
+ * What a bush that keeps its leaves is drawn at in this light, a share of its
+ * own colour a channel — #4971: among trees that have turned, a green the
+ * midsummer ride is balanced for is the brightest thing on the bank. Less of
+ * the green and the blue, so it is a tired olive and not a dark green.
+ */
+export const GOLDEN_BUSHES: LinearColour = [0.95, 0.6, 0.4];
 
 /**
  * The golden sky's own colours, linear, as shares of the photographed sky's
@@ -266,8 +297,8 @@ export function filmShadeShare(largest: number): number {
 
 /**
  * How far from its middle the sun is taken to be on moment `index` of a film
- * frame's, in radians right and up: spread over a disc a little wider than the
- * real one, so a shadow is sharp at the foot of what casts it and soft at the
+ * frame's, in radians right and up: spread over a disc two and a half times as
+ * wide as the real one, so a shadow is sharp at the foot of what casts it and soft at the
  * top of a tree. No chance in it, as `capture-film.ts` §`filmSample` has none.
  */
 export function filmSunSpread(index: number): { readonly right: number; readonly up: number } {

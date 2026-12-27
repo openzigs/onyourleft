@@ -310,6 +310,78 @@ describe('the lens — #4937', () => {
   });
 });
 
+describe('what a figure is laid over a shot by — #4971', () => {
+  /** Which way `from` sees `to`, degrees clockwise from north, in a world whose x runs west. */
+  const bearing = (from: RigPoint, to: RigPoint): number =>
+    (Math.atan2(from.x - to.x, to.z - from.z) * 180) / Math.PI;
+
+  it('is the camera as it stands: its height, how far off its aim is, and what its lens takes in', () => {
+    const of = shot(rider(4, 2, 1.2), rider(0, 0, 1.3), { aperture: 2.8, millimetres: 50 });
+    const { camera, measures, lens } = filmed(of) ?? {};
+    if (camera === undefined || measures === undefined) throw new Error('nothing was filmed');
+    const { eye, target } = cameraRig(camera);
+    expect(measures.heightMetres).toBeCloseTo(1.2, 9);
+    expect(measures.aimHeightMetres).toBeCloseTo(1.3, 9);
+    expect(measures.distanceMetres).toBeCloseTo(apart(eye, target), 9);
+    expect(measures.tiltDegrees).toBeCloseTo(
+      (Math.asin((target.y - eye.y) / apart(eye, target)) * 180) / Math.PI,
+      9,
+    );
+    expect(measures.tiltDegrees).toBeGreaterThan(0.5);
+    expect(measures.rides).toEqual({ aheadMetres: 4, rightMetres: 2 });
+    expect(measures).toMatchObject({ millimetres: 50, aperture: 2.8 });
+    // A 50 mm lens on a frame 36 mm wide, and 20.25 mm high at 16:9.
+    expect(measures.acrossDegrees).toBeCloseTo(39.6, 1);
+    expect(measures.downDegrees).toBeCloseTo(22.9, 1);
+    expect(measures.downDegrees).toBe(lens?.fieldOfViewDegrees);
+    expect(measures.sun).toBeUndefined();
+  });
+
+  it('is where the camera has got to, on a shot that moves, and says of one at the roadside that it stands', () => {
+    const [near, far] = [rider(2, 1, 1), rider(4, 3, 2)];
+    const keys = [
+      { share: 0, eye: near, target: rider(0, 0, 1) },
+      { share: 1, eye: far, target: rider(0, 0, 1) },
+    ];
+    const half = filmed(shot(near, near, { keys }), 10)?.measures;
+    expect(half?.heightMetres).toBeCloseTo(1.5, 9);
+    expect(half?.rides?.aheadMetres).toBeCloseTo(3, 9);
+    expect(half?.rides?.rightMetres).toBeCloseTo(2, 9);
+    const standing: FilmPlace = { from: 'road', along: 520, across: 1, up: 0.47 };
+    const still = filmed(shot(standing, rider(0, 0, 1)))?.measures;
+    expect(still?.rides).toBeUndefined();
+    expect(still?.heightMetres).toBeCloseTo(0.47, 9);
+  });
+
+  it.each([10, 100, 190, 280])(
+    'says how far round from where it looks a sun at %d° is, more to the right',
+    (bearingDegrees) => {
+      const golden = { elevationDegrees: 17, bearingDegrees };
+      const { camera, measures } = filmed(shot(rider(4, 2, 1), rider(0, 0, 1), { golden })) ?? {};
+      if (camera === undefined) throw new Error('nothing was filmed');
+      const { eye, target } = cameraRig(camera);
+      expect(measures?.sun?.heightDegrees).toBe(17);
+      const right = measures?.sun?.rightDegrees ?? Number.NaN;
+      expect(Math.abs(right)).toBeLessThanOrEqual(180);
+      const apartBy = (right - (bearingDegrees - bearing(eye, target))) / 360;
+      expect(apartBy).toBeCloseTo(Math.round(apartBy), 9);
+    },
+  );
+
+  it('has everybody in it but the rider, where the shot leaves them out, and is the same camera', () => {
+    const frame = frameAt(500);
+    const own = markerOf(frame);
+    const group = { ...frame, markers: [{ ...own, kind: 'bot' as const, x: own.x + 9 }, own] };
+    const place = [rider(4, 2, 1), rider(0, 0, 1)] as const;
+    const whole = filmed(shot(...place), 5, group);
+    const without = filmed(shot(...place, { riderLeftOut: true }), 5, group);
+    expect(whole?.markers).toBe(group.markers);
+    expect(without?.markers).toEqual([group.markers[0]]);
+    expect(without?.camera).toEqual(whole?.camera);
+    expect(group.markers).toHaveLength(2);
+  });
+});
+
 describe('where a camera may not be — #4937', () => {
   const frame = frameAt(500);
   /** A near plane as far off at its corners as at its middle: the narrowest lens there could be. */

@@ -521,10 +521,12 @@ setup before the ride, with one control being moved.
 |---|---|
 | `park-wide`, `park-side`, `park-front` | the opening (#4962), in the park in autumn: 6 s through a long lens as the rider comes up the bend; 4 s beside the wheels; 5 s of chest and face at 85 mm |
 | `park-plate` | 8 s of the park with nobody riding and the camera still, out of focus, to stand a presenter in front of |
+| `park-front-plate` | `park-front` with the rider and her shadow left out, for a figure drawn elsewhere (#4971) |
+| `park-plate-low` | 2 s with the camera still 0.47 m up, looking a little down across the road to its edge and the grass, for a close-up (#4971) |
 | `park-bare` | the side shot again on 1 March, with the trees bare |
 | `climb-ride-screen` | the climb, on the ride screen |
 | `pacer-choose`, `pacer-gap` | the pace being set on the picker; then held, lost by about two seconds, and caught again, in the park |
-| `group-strength`, `group-ride` | in the park: the draft strength being set on the room panel; then up to a pair's wheels, two riders joining from behind, and the one on the front pulling off to the back |
+| `group-strength`, `group-ride` | in the park: the draft strength being set on the room panel; then up to three riders' wheels, two more joining from behind, and the one on the front pulling off to the back |
 
 | Option | Values | Default |
 |---|---|---|
@@ -544,6 +546,26 @@ own size; from 2560 wide the page is half the picture's size and drawn twice as 
 (`film-args.ts` §`FILM_RIDER`). No shot has a field for it, so none can leave her out. The tool
 chooses her in Settings, and stops on a frame whose rider is anyone else. In a shot with a camera of
 its own she looks up the road and smiles (`src/game/film-pose.ts`); a ride keeps the pose it has.
+
+**Her colours in a film shot** (#4971, `src/game/film-kit.ts`) are the film's own: a darker green
+jersey with white cuffs, a white helmet with a green band round its lower edge, and a green bicycle.
+They are painted over the app's own models and maps. A shot of the ride screen is a picture of the
+app, so she is as the app draws her in it.
+
+**A plate to lay a figure over.** `riderLeftOut` on a camera leaves the rider, and so her shadow, out
+of the picture, and the ride goes on under it. `park-front-plate` is `park-front` for a figure whose
+helmet is 1.52 m from the road and not 1.76 m: a tenth nearer, and 0.2 m lower with its aim, which
+puts the top of that helmet where hers is in the picture. The figure is lit by what the tool prints
+of every film shot, once where nothing changes and otherwise for the first frame and the last:
+
+- the camera's height; how far off the place it looks at is and how high; how far it tilts;
+- the lens, in millimetres and by the f-number, and how many degrees it takes in, across and down;
+- where it is from the rider if it rides along, ahead or behind and to one side, or that it does not;
+- how high the sun is, and how far round it is from where the camera looks, to the right or the left
+  (180° is behind the camera);
+- the rider's speed.
+
+Nothing it prints says where on the map the shot is.
 
 **The group ride** is a script (`src/game/capture-room.ts`), in the capture build alone. Nobody is
 in the room, no instance is asked and nothing is sent. The scene says how far up or down the road
@@ -578,12 +600,27 @@ day's high sun and dusk there is only `golden`.
 the autumn, which is before the park's Halloween decorations go up on the 24th, and 1 March for bare
 trees with almost no snow. A shot without one is on the capture's own day in June.
 
-**Film quality** is `golden` light's too, and takes nothing from a rider: it is in the capture build
-alone. Every tree is its finest model at any distance, and is drawn even where the camera does not
-see it, because its shade may be. The sun's shade is a map of the whole scene, drawn again for each
-moment of the shutter from another place on the sun: 4 cm a texel for 165 m around what the shot is
-of, and 4 mm for 8 m around it. Software drawing takes no texture so large, and has a map of half
-the size.
+**Film quality** takes nothing from a rider: it is in the capture build alone.
+
+- **With any film camera**, whatever the light: every tree and bush is its finest model at any
+  distance, and is drawn even where the camera does not see it, because its shade may be; the sun's
+  own shade, as below, in place of the ride's softer one; light through the leaves; textures sharp
+  into the distance; the rider looking up the road and smiling, in the film's colours; and a frame
+  that is many draws averaged, which is the motion blur, the lens and the smooth edges.
+- **With `golden` light only**: the sky, the haze, and the sun where the shot puts it; no far hills;
+  no side road that is all further than 150 m from the camera, because the haze made a bright blue
+  streak of one; and the bushes that keep their leaves taken down towards olive, beside trees that
+  have turned.
+- **As a ride draws them, in either:** buildings and people. A mapped building has its doors, frames
+  and ledges within 150 m of the rider and is plain walls and a roof past that, and the six nearest
+  downtown fronts are modelled; a film shot does not reach further, though the finer drawing exists.
+  The rider and her bicycle are already the app's finest, and there is no finer one to use. In a
+  group the two nearest others are drawn as finely, and the rest are the simple ones: that is a limit
+  on how many and not a missing model.
+
+The sun's shade is a map of the whole scene, drawn again for each moment of the shutter from another
+place on the sun: 4 cm a texel for 165 m around what the shot is of, and 4 mm for 8 m around it.
+Software drawing takes no texture so large, and has a map of half the size.
 
 **A camera** is a list of keys, each saying where the eye and the target are at a share of the shot.
 A place is in metres: along the road from the rider, across it from their line (their right is more)
@@ -613,11 +650,11 @@ shows them for two and three in turn, which is a judder on a steady tracking sho
 moves about a tenth less from one frame to the next. It costs a quarter more frames.
 
 **How long it takes**, in seconds of rendering for each second of film at 30 fps and the defaults,
-on one Mac on 2026-12-26:
+on one Mac on 2026-12-26 and 27:
 
 | | 1280 × 720 | 3840 × 2160 |
 |---|---|---|
-| a shot in `golden` light | 22 to 40 | 147 |
+| a shot in `golden` light | 22 to 40; 52 to 92 with another program drawing on the same GPU | 147 |
 | a shot of the ride screen | 1 to 4 | 24 |
 
 Switched off one at a time, on a framing of the opening that took 38 at 1280 × 720: the shade is 28

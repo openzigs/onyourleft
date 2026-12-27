@@ -7,7 +7,7 @@
  */
 
 import { CAPTURE_SHOT_KEY } from '../../src/game/capture-film';
-import { CAPTURE_SCENES } from '../../src/game/capture-scene';
+import { CAPTURE_SCENES, type CaptureSnapshot } from '../../src/game/capture-scene';
 import { CAPTURE_DATE_MS, type CaptureRequest } from './capture-args';
 import type { CaptureRideOptions } from './render-capture';
 import { FILM_SHOTS, type FilmScene } from './scripts/film';
@@ -145,6 +145,54 @@ export function filmCredit(request: FilmRequest): string | undefined {
         'in the picture, or show it in the film'
     : 'this shot is drawn from map data and has no ride screen to credit it: the film ' +
         'must show © OpenStreetMap contributors';
+}
+
+/** How a frame of a film shot was taken. @see CaptureSnapshot */
+export type FilmTaken = NonNullable<CaptureSnapshot['film']>;
+
+/**
+ * What a figure drawn elsewhere is drawn by, to be laid over the shot — #4971:
+ * a line for its first frame and one for its last, or one for both where
+ * nothing moved between them but the rider.
+ *
+ * ⚠️ Lengths and angles within the shot, and never where on the road it is.
+ */
+export function filmSheet(taken: readonly FilmTaken[]): string[] {
+  const lines = taken.map(({ measures, speed }) => {
+    const { heightMetres, distanceMetres, aimHeightMetres, tiltDegrees, rides, sun } = measures;
+    const lens = `${String(measures.millimetres)} mm`;
+    return {
+      camera: [
+        `the camera is ${heightMetres.toFixed(2)} m up`,
+        `it looks at a place ${distanceMetres.toFixed(2)} m away and ${aimHeightMetres.toFixed(2)} m up, ` +
+          `${Math.abs(tiltDegrees).toFixed(1)}° ${tiltDegrees < 0 ? 'down' : 'up'} from level`,
+        `the lens is ${measures.aperture === undefined ? lens : `${lens} at f/${String(measures.aperture)}`}, ` +
+          `${measures.acrossDegrees.toFixed(1)}° across and ${measures.downDegrees.toFixed(1)}° from top to bottom`,
+        rides === undefined
+          ? 'it does not ride along'
+          : `it rides along ${sided(rides.aheadMetres, ['ahead of', 'behind'])} the rider and ` +
+            `${sided(rides.rightMetres, ['to the right', 'to the left'])}`,
+        sun === undefined
+          ? 'the light is the ride’s own'
+          : `the sun is ${sun.heightDegrees.toFixed(0)}° up and ${Math.abs(sun.rightDegrees).toFixed(0)}° to the ` +
+            `${sun.rightDegrees < 0 ? 'left' : 'right'} of where the camera looks`,
+      ].join('; '),
+      speed: `${speed.toFixed(2)} m/s, ${(speed * 3.6).toFixed(1)} km/h`,
+    };
+  });
+  const [first, last] = lines;
+  if (first === undefined || last === undefined) return [];
+  return first.camera === last.camera
+    ? [`${first.camera}; the rider does ${first.speed} at first and ${last.speed} at last`]
+    : [
+        `at first, ${first.camera}; the rider does ${first.speed}`,
+        `at last, ${last.camera}; the rider does ${last.speed}`,
+      ];
+}
+
+/** A length and which way it goes: `ways` for more than nought and for less. */
+function sided(metres: number, ways: readonly [string, string]): string {
+  return `${Math.abs(metres).toFixed(2)} m ${ways[metres < 0 ? 1 : 0]}`;
 }
 
 /** The ride a film shot is made on: what `render-capture.ts` §`withCaptureRide` opens. */
