@@ -28,7 +28,7 @@
 import { fileURLToPath } from 'node:url';
 
 import { captureName, parseCaptureArgs, parseScriptArgs } from './capture-args';
-import { filmCredit, filmSheet, parseFilmArgs } from './film-args';
+import { clippedLine, filmCredit, filmSheet, parseFilmArgs } from './film-args';
 import { renderCapture } from './render-capture';
 import { renderFilm } from './render-film';
 import { renderScript } from './render-script';
@@ -60,13 +60,8 @@ if (argv.includes('--shot')) {
       `second of film; the rider went from ${film.along.map((at) => at.toFixed(0)).join(' to ')} m`,
   );
   for (const line of filmSheet(film.taken)) console.log(`film: ${line}`);
-  // Under a ten-thousandth is a lamp's bulb.
-  if (film.clipped >= 0.0001) {
-    console.log(
-      `film: up to ${(100 * film.clipped).toFixed(2)} % of a frame is at the top of the master’s ` +
-        'range; `stops` on the shot’s camera brings it down',
-    );
-  }
+  const clipped = clippedLine(film.clipped);
+  if (clipped !== undefined) console.log(`film: ${clipped}`);
   const credit = filmCredit(asked.request);
   if (credit !== undefined) console.log(`film: ${credit}`);
   process.exit(0);

@@ -36,11 +36,11 @@ import {
   NEAR_PLANE_METRES,
   type RigPoint,
 } from './camera';
-import { RIDER_HALF_WIDTH_METRES, RIDER_HEIGHT_METRES } from './bicycle';
+import { RIDER_HALF_WIDTH_METRES, RIDER_HEIGHT_METRES, UPPER_BODY_PIVOT } from './bicycle';
 import { isBuiltKind } from './buildings';
 import { HOUSE_MODELS } from './house-models';
 import { groundHeightReader } from './landform';
-import { insideRing, plansNear } from './mapped-buildings';
+import { insideRing, plansNear, squaredToRing } from './mapped-buildings';
 import { sceneryReach } from './near-field';
 import type { CameraPose, FilmExposure, FilmLens, SceneFrame } from './port';
 import { CAPTURE_MODE } from './capture-scene';
@@ -329,9 +329,10 @@ export function nearReach(lens: FilmLens, aspect: number): number {
 /**
  * Why no camera whose near plane reaches `reach` ({@link nearReach}) may be at
  * `eye` in `frame`, in words, or `undefined`: under the ground, inside a
- * building, from map data or placed by us, or where it would cut a rider open. What the near
- * plane would cut of the scenery the view says itself, from the shapes it
- * draws (`port.ts` §`GameView.filmCut`).
+ * building, from map data or placed by us, or where it would cut one or a
+ * rider open. What the near plane would cut of the scenery the view says
+ * itself, from the shapes it draws (`port.ts` §`GameView.filmCut`); it hides a
+ * mapped building that is cut and does not say so, so those are asked here.
  *
  * ⚠️ No message says where: a place on a built-in road is a real one, and the
  * tool prints these.
@@ -342,18 +343,22 @@ export function filmFault(frame: SceneFrame, eye: RigPoint, reach: number): stri
   const under = Math.max(Number.isNaN(ground) ? -Infinity : ground, road ?? -Infinity);
   if (eye.y < under + FILM_GROUND_CLEAR_METRES) return 'the camera is in the ground';
   const mapped = frame.mappedBuildings?.buildings;
+  let building = Number.POSITIVE_INFINITY;
   if (mapped !== undefined) {
-    let inside = false;
-    plansNear(mapped, eye.x, eye.z, 1, (index) => {
+    plansNear(mapped, eye.x, eye.z, reach, (index) => {
       const plan = mapped.plans[index];
-      const top = (plan?.ground ?? 0) + (mapped.height[mapped.foot[index] ?? index] ?? 0);
-      if (plan !== undefined && eye.y < top && insideRing(plan.footprint, eye.x, eye.z)) {
-        inside = true;
-      }
+      if (plan === undefined) return;
+      const top = plan.ground + (mapped.height[mapped.foot[index] ?? index] ?? 0);
+      const { footprint } = plan;
+      const beside = insideRing(footprint, eye.x, eye.z)
+        ? 0
+        : Math.sqrt(squaredToRing(footprint, eye.x, eye.z));
+      building = Math.min(building, Math.hypot(beside, Math.max(0, eye.y - top)));
     });
-    if (inside) return INSIDE_A_BUILDING;
   }
-  if (frame.scatter.some((item) => insidePlaced(item, eye))) return INSIDE_A_BUILDING;
+  for (const item of frame.scatter) building = Math.min(building, fromPlaced(item, eye));
+  if (building <= 0) return 'the camera is inside a building';
+  if (building < reach) return 'the camera is against a building';
   for (const marker of frame.markers) {
     if (fromRider(marker, eye) < reach + FILM_RIDER_CLEAR_METRES) {
       return `the camera is against a rider (${marker.kind})`;
@@ -362,15 +367,14 @@ export function filmFault(frame: SceneFrame, eye: RigPoint, reach: number): stri
   return undefined;
 }
 
-const INSIDE_A_BUILDING = 'the camera is inside a building';
-
 /**
- * Whether `eye` is inside the box of a building we placed (`settlements.ts`):
- * its kind's outline, or its house model's (#1566), which the realistic world
- * may draw instead and which is longer.
+ * How far `eye` is from the box of a building we placed (`settlements.ts`),
+ * metres, nought inside it: its kind's outline, or its house model's (#1566),
+ * which the realistic world may draw instead and which is longer. Of anything
+ * else, no distance at all.
  */
-function insidePlaced(item: ScatterItem, eye: RigPoint): boolean {
-  if (!isBuiltKind(item.kind)) return false;
+function fromPlaced(item: ScatterItem, eye: RigPoint): number {
+  if (!isBuiltKind(item.kind)) return Number.POSITIVE_INFINITY;
   const cos = Math.cos(item.rotation);
   const sin = Math.sin(item.rotation);
   const dx = (eye.x - item.x) / item.scale;
@@ -380,27 +384,58 @@ function insidePlaced(item: ScatterItem, eye: RigPoint): boolean {
   const z = dx * sin + dz * cos;
   const { top } = sceneryReach(item.kind, 'realistic');
   const model = item.house === undefined ? undefined : HOUSE_MODELS[item.house];
-  if (eye.y > item.y + Math.max(top, model?.height ?? 0) * item.scale) return false;
-  return [STRUCTURE_FOOTPRINTS[item.kind], groundedFootprintOf(item)].some(
-    (outline) =>
-      outline !== undefined && Math.abs(x) < outline.x && z > outline.back && z < outline.front,
-  );
+  const over = Math.max(0, (eye.y - item.y) / item.scale - Math.max(top, model?.height ?? 0));
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const outline of [STRUCTURE_FOOTPRINTS[item.kind], groundedFootprintOf(item)]) {
+    if (outline === undefined) continue;
+    const beside = Math.max(0, Math.abs(x) - outline.x);
+    const along = Math.max(0, outline.back - z, z - outline.front);
+    nearest = Math.min(nearest, Math.hypot(beside, along, over));
+  }
+  return nearest * item.scale;
 }
 
 /** Half a bicycle's length, near enough: a rider is longer than they are wide. */
 const BICYCLE_HALF_LENGTH_METRES = 0.85;
 
-/** How far `eye` is from the box a rider and their bicycle fill, metres. */
+/**
+ * How far `eye` is from a rider and their bicycle, metres: from the box they
+ * fill, leaning as they do in a bend (`port.ts` §`RiderMarker.lean`), and from
+ * the upper body's part of it, which is held more upright from the hips up.
+ */
 function fromRider(marker: SceneFrame['markers'][number], eye: RigPoint): number {
   const dx = eye.x - marker.x;
   const dz = eye.z - marker.z;
-  const along = Math.abs(dx * marker.headingX + dz * marker.headingZ);
-  const across = Math.abs(dz * marker.headingX - dx * marker.headingZ);
-  return Math.hypot(
-    Math.max(0, along - BICYCLE_HALF_LENGTH_METRES),
-    Math.max(0, across - RIDER_HALF_WIDTH_METRES),
-    Math.max(0, marker.y - eye.y, eye.y - marker.y - RIDER_HEIGHT_METRES),
+  const along = Math.max(
+    0,
+    Math.abs(dx * marker.headingX + dz * marker.headingZ) - BICYCLE_HALF_LENGTH_METRES,
   );
+  const inBox = (at: Leaning, top: number): number =>
+    Math.hypot(
+      along,
+      Math.max(0, Math.abs(at.across) - RIDER_HALF_WIDTH_METRES),
+      Math.max(0, -at.up, at.up - top),
+    );
+  const bicycle = leaning(
+    { across: dz * marker.headingX - dx * marker.headingZ, up: eye.y - marker.y },
+    marker.lean,
+  );
+  const hips = UPPER_BODY_PIVOT.y;
+  const body = leaning({ ...bicycle, up: bicycle.up - hips }, marker.bodyLean);
+  return Math.min(inBox(bicycle, RIDER_HEIGHT_METRES), inBox(body, RIDER_HEIGHT_METRES - hips));
+}
+
+/** A place beside a rider: to their right, and up, metres. */
+interface Leaning {
+  readonly across: number;
+  readonly up: number;
+}
+
+/** `at` as something that leans `radians` to the right has it, about the line they are measured from. */
+function leaning({ across, up }: Leaning, radians: number): Leaning {
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  return { across: across * cos - up * sin, up: across * sin + up * cos };
 }
 
 /** The road's height under `eye`, if it is over the carriageway. */
