@@ -32,6 +32,7 @@ import {
   captureShot,
   type CaptureFilmTarget,
   eased,
+  FILM_STANDS_SECONDS,
   filmFault,
   filmLens,
   filmSample,
@@ -45,6 +46,7 @@ import {
   through,
 } from './capture-film';
 import { CAPTURE_MODE } from './capture-scene';
+import { filmSunToward } from './film-light';
 import type { FootprintPlan } from './footprint-buildings';
 import { HOUSE_MODELS, plotModelFootprint } from './house-models';
 import { mappedBuildingsOf } from './mapped-buildings';
@@ -54,6 +56,7 @@ import type { ScatterItem } from './scatter';
 import { sceneFrame } from './scene';
 import { STRUCTURE_FOOTPRINTS } from './settlements';
 import { atStartLine } from './simulation';
+import { LIGHT_TURN_SECONDS } from './stored-light';
 import { corridorOrigin, ROAD_WIDTH_METRES, VIEW_BEHIND_METRES } from './terrain';
 
 /** Two kilometres on the level, turning steadily east. */
@@ -225,12 +228,40 @@ describe('where a camera is — #4937', () => {
     expect(filmed(moving, 7.3, frame)).toEqual(filmed(moving, 7.3, frame));
   });
 
-  it('leaves the ride its own camera until the shot opens', () => {
+  it('leaves the ride its own camera until it stands ready for the shot', () => {
     const of = shot(rider(-6, 0, 2), rider(0, 0, 1));
-    expect(filmed(of, 4.99)).toBeUndefined();
+    expect(filmed(of, 5 - FILM_STANDS_SECONDS - 0.01)).toBeUndefined();
     // A rounding of the clock is not a moment lost.
-    expect(filmed(of, 5 - 1e-10)).toBeDefined();
+    expect(filmed(of, 5 - FILM_STANDS_SECONDS - 1e-10)).toBeDefined();
     expect(new CaptureFilm(of).frame(frameAt(500), 500, 9_000, 1)).toBeUndefined();
+  });
+
+  it('stands where the shot opens for longer than the light takes to turn, and then opens — #4971', () => {
+    // The shade is baked round the camera first, a piece a frame, and then turned to.
+    expect(FILM_STANDS_SECONDS).toBeGreaterThanOrEqual(LIGHT_TURN_SECONDS + 1);
+    const moving = shot(rider(-6, 2, 1), rider(0, 0, 1), {
+      keys: [
+        { share: 0, eye: rider(-6, 2, 1), target: rider(0, 0, 1) },
+        { share: 1, eye: rider(6, 2, 1), target: rider(0, 0, 1) },
+      ],
+    });
+    const frame = frameAt(500);
+    const opening = filmed(moving, 5, frame)?.camera;
+    expect(filmed(moving, 5 - FILM_STANDS_SECONDS, frame)?.camera).toEqual(opening);
+    expect(filmed(moving, 4.9, frame)?.camera).toEqual(opening);
+    expect(filmed(moving, 6, frame)?.camera).not.toEqual(opening);
+  });
+
+  it('finds a place on the road again until the shot opens, the road there being built the while — #4971', () => {
+    const early = frameAt(500);
+    const past = (early.corridor.centre.at(-1)?.along ?? 0) + 5;
+    const of = shot({ from: 'road', along: past, across: 0, up: 3 }, rider(0, 0, 1));
+    const film = new CaptureFilm(of);
+    film.start(0);
+    expect(film.frame(early, 500, 4_000, 1)?.fault).toMatch(/not built/u);
+    const opened = film.frame(frameAt(530), 530, 5_000, 1);
+    expect(opened?.fault).toBeUndefined();
+    expect(opened?.camera).toEqual(filmed(of, 5, frameAt(530), 530)?.camera);
   });
 
   it('does not jump sideways as it passes the corridor’s points on a bend', () => {
@@ -307,6 +338,78 @@ describe('the lens — #4937', () => {
       mean(({ lensX, lensY }) => (Math.hypot(lensX, lensY) > Math.SQRT1_2 ? 1 : 0)),
     ).toBeCloseTo(0.5, 1);
     expect(filmSample(9)).toEqual(filmSample(9));
+  });
+});
+
+describe('what a figure is laid over a shot by — #4971', () => {
+  it('is the camera as it stands: its height, how far off its aim is, and what its lens takes in', () => {
+    const of = shot(rider(4, 2, 1.2), rider(0, 0, 1.3), { aperture: 2.8, millimetres: 50 });
+    const { camera, measures, lens } = filmed(of) ?? {};
+    if (camera === undefined || measures === undefined) throw new Error('nothing was filmed');
+    const { eye, target } = cameraRig(camera);
+    expect(measures.heightMetres).toBeCloseTo(1.2, 9);
+    expect(measures.aimHeightMetres).toBeCloseTo(1.3, 9);
+    expect(measures.distanceMetres).toBeCloseTo(apart(eye, target), 9);
+    expect(measures.tiltDegrees).toBeCloseTo(
+      (Math.asin((target.y - eye.y) / apart(eye, target)) * 180) / Math.PI,
+      9,
+    );
+    expect(measures.tiltDegrees).toBeGreaterThan(0.5);
+    expect(measures.rides).toEqual({ aheadMetres: 4, rightMetres: 2 });
+    expect(measures).toMatchObject({ millimetres: 50, aperture: 2.8 });
+    // A 50 mm lens on a frame 36 mm wide, and 20.25 mm high at 16:9.
+    expect(measures.acrossDegrees).toBeCloseTo(39.6, 1);
+    expect(measures.downDegrees).toBeCloseTo(22.9, 1);
+    expect(measures.downDegrees).toBe(lens?.fieldOfViewDegrees);
+    expect(measures.sun).toBeUndefined();
+  });
+
+  it('is where the camera has got to, on a shot that moves, and says of one at the roadside that it stands', () => {
+    const [near, far] = [rider(2, 1, 1), rider(4, 3, 2)];
+    const keys = [
+      { share: 0, eye: near, target: rider(0, 0, 1) },
+      { share: 1, eye: far, target: rider(0, 0, 1) },
+    ];
+    const half = filmed(shot(near, near, { keys }), 10)?.measures;
+    expect(half?.heightMetres).toBeCloseTo(1.5, 9);
+    expect(half?.rides?.aheadMetres).toBeCloseTo(3, 9);
+    expect(half?.rides?.rightMetres).toBeCloseTo(2, 9);
+    const standing: FilmPlace = { from: 'road', along: 520, across: 1, up: 0.47 };
+    const still = filmed(shot(standing, rider(0, 0, 1)))?.measures;
+    expect(still?.rides).toBeUndefined();
+    expect(still?.heightMetres).toBeCloseTo(0.47, 9);
+  });
+
+  it.each([10, 100, 190, 280])(
+    'says how far round from where it looks a sun at %d° is, more to the right',
+    (bearingDegrees) => {
+      const golden = { elevationDegrees: 17, bearingDegrees };
+      const { camera, measures } = filmed(shot(rider(4, 2, 1), rider(0, 0, 1), { golden })) ?? {};
+      if (camera === undefined) throw new Error('nothing was filmed');
+      const { eye, target } = cameraRig(camera);
+      expect(measures?.sun?.heightDegrees).toBe(17);
+      const right = measures?.sun?.rightDegrees ?? Number.NaN;
+      expect(Math.abs(right)).toBeLessThanOrEqual(180);
+      // Against the sun the shot is drawn under: the right of a heading (x, z) is (-z, x).
+      const sun = filmSunToward(golden);
+      const [x, z] = [target.x - eye.x, target.z - eye.z];
+      const flat = Math.hypot(x, z) * Math.hypot(sun.x, sun.z);
+      expect(Math.sin((right * Math.PI) / 180)).toBeCloseTo((sun.z * x - sun.x * z) / flat, 9);
+      expect(Math.cos((right * Math.PI) / 180)).toBeCloseTo((sun.x * x + sun.z * z) / flat, 9);
+    },
+  );
+
+  it('has everybody in it but the rider, where the shot leaves them out, and is the same camera', () => {
+    const frame = frameAt(500);
+    const own = markerOf(frame);
+    const group = { ...frame, markers: [{ ...own, kind: 'bot' as const, x: own.x + 9 }, own] };
+    const place = [rider(4, 2, 1), rider(0, 0, 1)] as const;
+    const whole = filmed(shot(...place), 5, group);
+    const without = filmed(shot(...place, { riderLeftOut: true }), 5, group);
+    expect(whole?.markers).toBe(group.markers);
+    expect(without?.markers).toEqual([group.markers[0]]);
+    expect(without?.camera).toEqual(whole?.camera);
+    expect(group.markers).toHaveLength(2);
   });
 });
 

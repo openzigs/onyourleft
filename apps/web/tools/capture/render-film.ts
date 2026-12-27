@@ -70,6 +70,8 @@ export interface FilmResult {
   readonly secondsPerSecond: number;
   /** How far along the route the rider was as the shot opened and as it closed, metres. */
   readonly along: readonly [number, number];
+  /** How a film shot was taken, as it opened and as it closed — #4971. Of a feature scene, nothing. */
+  readonly taken: readonly NonNullable<CaptureSnapshot['film']>[];
   /** The most of any film shot's frame that was as bright as the master can say. @see clippedShare */
   readonly clipped: number;
 }
@@ -237,7 +239,14 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
         }
       });
       renameSync(partial, master);
-      return { master, frames, secondsPerSecond: took(startedAt), along: [0, 0], clipped: 0 };
+      return {
+        master,
+        frames,
+        secondsPerSecond: took(startedAt),
+        along: [0, 0],
+        taken: [],
+        clipped: 0,
+      };
     });
   }
   return withCaptureRide(filmRide(request, scene), ride, async ({ page, warm }) => {
@@ -266,6 +275,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
       ...(CALLOUT_PANELS[name] as { readonly selector: string; readonly label?: string }),
     }));
     let clipped = 0;
+    let opening: CaptureSnapshot['film'];
     const encoder = encode(camera === undefined ? 'png' : 'film');
     const startedAt = Date.now();
     await encodeInto(encoder, async () => {
@@ -285,6 +295,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
           const times = shutterTimes(from, frame, request.fps, request.moments);
           for (const [moment, time] of times.entries()) {
             last = await move(time, frame, filmProblem, { first: moment * draws, draws, of });
+            opening ??= last.film;
           }
           const finished = await negative(page, request.width * request.height * 6);
           clipped = Math.max(clipped, clippedShare(finished));
@@ -299,6 +310,7 @@ export async function renderFilm(request: FilmRequest, options: FilmOptions): Pr
       frames,
       secondsPerSecond: took(startedAt),
       along: [opened, last.distance],
+      taken: opening === undefined || last.film === undefined ? [] : [opening, last.film],
       clipped,
     };
   });

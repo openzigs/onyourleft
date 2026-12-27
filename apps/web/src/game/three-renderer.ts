@@ -896,11 +896,14 @@ import {
   type FilmSunPlace,
   filmSunSpread,
   GOLDEN_AIR_SHARE,
+  GOLDEN_BUSHES,
   GOLDEN_LIGHT,
   GOLDEN_SKY_SHARE,
   goldenSkyTexel,
+  goldenSideRoads,
   goldenWorld,
 } from './film-light';
+import { FILM_KIT, helmetBand } from './film-kit';
 import { FILM_GAZE_RADIANS, filmSmile } from './film-pose';
 import { farTreeKeep, nearTreeKeep, type NearTreeFade } from './near-tree-fade';
 import {
@@ -21940,6 +21943,14 @@ export class RealisticVegetationBelt {
           // #4962: and a film shot's sun comes through its leaves.
           if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) {
             withFilmLeaves(part.material);
+            // #4971: and a bush that keeps its leaves is greyer than the trees that have turned.
+            if (
+              captureShot()?.golden !== undefined &&
+              kind === 'shrub' &&
+              !turnsInAutumnShape(shape.name)
+            ) {
+              withGoldenBushes(part.material);
+            }
           }
         }
       }
@@ -25814,14 +25825,10 @@ export class RealisticRiderBelt {
     this.#handReach = [0, 0];
     this.#handAlong = [new Vector3(), new Vector3()];
     this.#footBall = [new Vector3(), new Vector3()];
-    this.#helmets = riderInstanceChannels(
-      tintable(
-        curvedShell(markBareHelmet(helmetSource.geometry.clone())),
-        helmetMaterial,
-        instances,
-      ),
-      instances,
-    );
+    const shell = curvedShell(markBareHelmet(helmetSource.geometry.clone()));
+    // #4971: ⚠️ the capture build's alone, for a shot with a camera of its own.
+    if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) withFilmBand(shell);
+    this.#helmets = riderInstanceChannels(tintable(shell, helmetMaterial, instances), instances);
     this.#helmets.count = 0;
     this.#group.add(this.#helmets);
 
@@ -26401,6 +26408,16 @@ export class RealisticRiderBelt {
       mesh.setColorAt(slot, tint);
       // #2494: the fork, the front wheel and the bar turned by this steer.
       steerInstance(mesh, slot, marker.steer ?? 0);
+    }
+    // #4971: ⚠️ the capture build's alone, for a shot with a camera of its own.
+    if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) {
+      if (marker.kind === 'rider') {
+        rider.kit.value.setHex(FILM_KIT.jersey);
+        // Over the paint's own colour, which an instance's multiplies.
+        const paint = (this.#frame.material as MeshStandardMaterial).color;
+        const { r, g, b } = new Color(FILM_KIT.bicycle);
+        this.#frame.setColorAt(slot, new Color(r / paint.r, g / paint.g, b / paint.b));
+      }
     }
     this.#rollWheels(slot, marker.wheelAngle ?? 0);
     this.#a.set(0, CRANK_AXIS_Y, CRANK_AXIS_Z);
@@ -38673,6 +38690,34 @@ function withFilmSmile(geometry: BufferGeometry): void {
   }
 }
 
+/** Paints the band of `film-kit.ts` round a helmet's rim — #4971. On a belt's own copy of one. */
+function withFilmBand(geometry: BufferGeometry): void {
+  const colour = geometry.getAttribute('color');
+  const triple = (name: 'position' | 'color'): number[] => {
+    const from = geometry.getAttribute(name);
+    return Array.from({ length: from.count }, (_, at) => [
+      from.getX(at),
+      from.getY(at),
+      from.getZ(at),
+    ]).flat();
+  };
+  const { r, g, b } = new Color(FILM_KIT.helmetBand);
+  for (const at of helmetBand(triple('position'), triple('color'), geometry.index?.array ?? [])) {
+    colour.setXYZ(at, r, g, b);
+  }
+}
+
+/** Takes a bush that keeps its leaves down for golden light — #4971, `film-light.ts` §`GOLDEN_BUSHES`. Once a material. */
+function withGoldenBushes(material: MeshStandardMaterial): void {
+  if (FILM_BUSHES.has(material)) return;
+  FILM_BUSHES.add(material);
+  const { color } = material;
+  color.setRGB(color.r * GOLDEN_BUSHES[0], color.g * GOLDEN_BUSHES[1], color.b * GOLDEN_BUSHES[2]);
+}
+
+/** The materials {@link withGoldenBushes} has taken down. */
+const FILM_BUSHES = new WeakSet<Material>();
+
 /** The faces {@link withFilmSmile} has been given to. */
 const FILM_SMILING = new WeakSet<BufferGeometry>();
 
@@ -39484,7 +39529,12 @@ class ThreeGameView implements GameView {
     this.#updateRoad(frame);
     // #1565: the cross streets, in whatever the road wears this frame.
     this.#sideRoads.setMaterial(this.#road.material as Material);
-    this.#sideRoads.update(frame.sideRoads);
+    this.#sideRoads.update(
+      // #4971: a film shot's golden haze makes a far one a streak of blue.
+      import.meta.env.MODE === CAPTURE_MODE && this.#shot?.golden !== undefined
+        ? goldenSideRoads(frame.sideRoads, rig.eye)
+        : frame.sideRoads,
+    );
     // #3052: an open-world ride's street names, painted on those roads.
     this.#updateStreetNames(frame.streetNames);
     // ⚠️ Both worlds' belts are handed the frame, and the hidden world's

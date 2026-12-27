@@ -28,7 +28,7 @@
 import { fileURLToPath } from 'node:url';
 
 import { captureName, parseCaptureArgs, parseScriptArgs } from './capture-args';
-import { filmCredit, parseFilmArgs } from './film-args';
+import { filmCredit, filmSheet, parseFilmArgs } from './film-args';
 import { renderCapture } from './render-capture';
 import { renderFilm } from './render-film';
 import { renderScript } from './render-script';
@@ -59,6 +59,7 @@ if (argv.includes('--shot')) {
     `film: ${String(film.frames)} frames, ${film.secondsPerSecond.toFixed(1)} s of rendering a ` +
       `second of film; the rider went from ${film.along.map((at) => at.toFixed(0)).join(' to ')} m`,
   );
+  for (const line of filmSheet(film.taken)) console.log(`film: ${line}`);
   // Under a ten-thousandth is a lamp's bulb.
   if (film.clipped >= 0.0001) {
     console.log(

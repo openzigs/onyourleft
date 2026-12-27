@@ -7360,6 +7360,7 @@ function GameScreen({
               : {
                   ...frame,
                   camera: filmed.camera,
+                  markers: filmed.markers,
                   film: { lens: filmed.lens, exposure: captureExposure() },
                 },
           );
@@ -7377,7 +7378,16 @@ function GameScreen({
               world: view.drawnWorld ?? 'stylised',
               events: captureLog.events(),
               rider: { body: riderBodyRef.current, kit: kitColourRef.current },
-              ...(filmed === undefined ? {} : { film: { fault: filmed.fault, cut: view.filmCut } }),
+              ...(filmed === undefined
+                ? {}
+                : {
+                    film: {
+                      fault: filmed.fault,
+                      cut: view.filmCut,
+                      measures: filmed.measures,
+                      speed: simulation.state.ride.speed,
+                    },
+                  }),
             });
             if (filmed !== undefined) publishNegative(() => view.negative?.());
           }
