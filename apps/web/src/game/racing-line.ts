@@ -143,7 +143,7 @@
  * reading the old file: `bend-easing.ts` eases each rider's drawn place and
  * speed off for a bend so this lean stays at or under 25°, and the speed it is
  * handed here is that drawn speed. The cap still binds where nothing is eased
- * — a Delivery round and a lap race (`scene.ts` §`easingLine`).
+ * — a group ride, a Delivery round and a lap race (`scene.ts` §`easingLine`).
  *
  * Pure: no clock, no `three`, no DOM, no platform API.
  */
@@ -479,9 +479,9 @@ const computedOnDrawnRoad = new WeakMap<RouteProfile, DrawnRoadLine>();
  * the drawn road, the line's points are ON the tarmac the rider is drawn on
  * and its curvature is theirs. `drawn-line.ts` draws the rider through them.
  *
- * {@link racingLine} is unchanged, for a Delivery round and a lap race, where
- * the drawn place is where the game meets the rider (`scene.ts` §`easingLine`),
- * and for every digest held against it.
+ * {@link racingLine} is unchanged, for a group ride, a Delivery round and a lap
+ * race, where the drawn place is where the game meets the rider (`scene.ts`
+ * §`easingLine`), and for every digest held against it.
  */
 export function drawnRoadLine(profile: RouteProfile): DrawnRoadLine {
   const known = computedOnDrawnRoad.get(profile);

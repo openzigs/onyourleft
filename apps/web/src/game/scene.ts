@@ -6429,8 +6429,9 @@ const HEIGHT_REACH_METRES = 4;
 
 /** An odometer reading held inside the corridor's first and last points, as {@link placeOnCorridor} holds a place. */
 function clampedTo(corridor: RoadCorridor, atDistance: number): number {
-  const first = corridor.centre[0];
-  const last = corridor.centre[corridor.centre.length - 1];
+  const { centre } = riddenRoad(corridor);
+  const first = centre[0];
+  const last = centre[centre.length - 1];
   if (first === undefined || last === undefined) return atDistance;
   return Math.min(last.along, Math.max(first.along, atDistance));
 }
