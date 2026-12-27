@@ -21659,7 +21659,8 @@ function inView(item: ScatterItem, pose: CameraPose): boolean {
   const dx = item.x - pose.x;
   const dz = item.z - pose.z;
   // #4962: a film shot keeps what stands beside and behind it: a low sun lays its shade across the picture.
-  if (import.meta.env.MODE === CAPTURE_MODE && filming) return true;
+  // The flag first: this runs once an item, and in the test runner the mode is a read that allocates.
+  if (filming && import.meta.env.MODE === CAPTURE_MODE) return true;
   const along = dx * pose.headingX + dz * pose.headingZ;
   if (along > VIEW_AHEAD_METRES || along < -VIEW_BEHIND_METRES) {
     return false;

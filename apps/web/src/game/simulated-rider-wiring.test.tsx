@@ -1204,7 +1204,8 @@ describe('nothing from a simulated ride is kept or shared — the whole path (#1
     vi.stubGlobal('fetch', fetched);
     const opened = vi.fn();
     vi.stubGlobal('WebSocket', opened);
-    // On a built-in route since #4962.
+    // On a built-in route since #4962, read before the page asks, so no wait here is for a file.
+    await loadBuiltInPresets();
     await openTheGame(rig, '#/game?capture=group-ride', true, {
       listPresets: () => loadBuiltInPresets(),
     });

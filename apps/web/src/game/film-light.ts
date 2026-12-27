@@ -101,7 +101,7 @@ export function goldenWorld(world: WorldStyle, place: FilmSunPlace): WorldStyle 
  * is over twice as strong, and the sky fills in what it does not reach.
  */
 export const GOLDEN_LIGHT: RealisticShares = {
-  sun: 3.6,
+  sun: 3.5,
   sky: 0.92,
   leafSun: 2.9,
   leafSky: 0.92,
