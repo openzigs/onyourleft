@@ -3003,7 +3003,7 @@ function sharpCorners(profile: RouteProfile): readonly SharpCorner[] {
  * rider when they turn round**, and the road is drawn at the new one's height
  * from that frame: a U-turn 30 m before a corner of 147° on a climb of 10 %
  * takes the corner off the route, and the drawn road 3.05 m down at once, where
- * the route's own height moves 1.00 m (4.26 m, 40 m past one of 164°). Not
+ * the route's own height moves 1.00 m (4.26 m, 40 m before one of 164°). Not
  * eased: that needs the route before the turn, which nothing here has (#4997).
  * A junction's choice moves nothing: it is made 100 m out, and this reaches 70 m.
  * ⚠️ **And only where the road is drawn.** The grade, the
