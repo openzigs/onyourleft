@@ -1707,7 +1707,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // Worked out here for #4369's review: the lights stand clear of what is drawn.
   // #4740, #4774: and a wall, hedge or fence along the ground under its two
   // ends, the slope it is drawn sheared by written beside it.
-  const onItsOwn = (item: ScatterItem): boolean | number =>
+  const onItsOwn = (item: ScatterItem): boolean | number | 'planned' =>
     onItsPavement(item) || settledAt(input, seed, riderDistance, item);
   // #4928: along a way out, on the footing the ridden road's ground asks for.
   const footingWith =
