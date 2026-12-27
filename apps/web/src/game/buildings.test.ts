@@ -21,6 +21,7 @@ import {
   FIRST_FLOOR_METRES,
   FRAME_PROJECTION_METRES,
   FRAME_WIDTH_METRES,
+  LOT_PORCH,
   OPENING_RECESS_METRES,
   PLINTH_TOP_METRES,
   SILL_HEIGHTS,
@@ -37,9 +38,16 @@ import {
   type Point,
 } from './buildings';
 import { HOUSE_DOOR_RISE_METRES } from './house-footing';
+import { FRONT_PORCH, porchTriangleCount } from './porch';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from './scatter';
-import { LOT_PORCH_FOOTPRINT, STRUCTURE_FOOTPRINTS, structuresAt } from './settlements';
+import {
+  LOT_PORCH_FOOTPRINT,
+  LOT_PORCH_VARIANT,
+  STRUCTURE_FOOTPRINTS,
+  footingOnWay,
+  structuresAt,
+} from './settlements';
 import { corridorOrigin } from './terrain';
 
 const VARIANTS = Array.from({ length: BUILDING_VARIANTS }, (_, variant) => variant);
@@ -790,7 +798,9 @@ describe('the way up to a raised house’s door — #4810', () => {
   it.each([0, 1])(
     'is closed from the house’s base out, on each side and under its step, variant %d — #4949',
     (variant) => {
-      const plan = buildingPlan('building', variant);
+      const built = buildingPlan('building', variant);
+      // Without a lot's front porch, which stands round the way up and hides it where one is drawn.
+      const plan = { ...built, triangles: { ...built.triangles, porch: [], 'porch-roof': [] } };
       const door = plan.openings.find((each) => each.kind === 'door' && facesFront(each));
       if (door === undefined) throw new Error('no door');
       const { u0, u1 } = boundsOf(door);
@@ -850,6 +860,49 @@ describe('the base under a building and a house’s steps — #4949, #4928', () 
       expect(Math.min(...wall.map(([, y]) => y))).toBe(-4);
       expect(Math.max(...wall.map(([, y]) => y))).toBe(PLINTH_TOP_METRES);
     }
+  });
+
+  it('carries a lot’s front porch down as far as the house’s base, on every side of its deck and its steps', () => {
+    const porch = trianglesOf(buildingPlan('building', LOT_PORCH_VARIANT), 'porch');
+    const facing = (side: Point): Point[][] =>
+      porch
+        .filter((triangle) => dot(normalOf(triangle), side) > 0.999)
+        .map((triangle) => [...triangle]);
+    const lowest = (points: readonly Point[]): number => Math.min(...points.map(([, y]) => y));
+    /** Whether a face down to the base stands across `at` along `axis`, facing `side`. */
+    const reaches = (side: Point, axis: 0 | 2, at: number): boolean =>
+      facing(side).some(
+        (face) => Math.abs((face[0] as Point)[axis] - at) < 1e-9 && lowest(face) === -4,
+      );
+    const wall = 3.3;
+    const { from, to, depth, steps, stepsAt } = LOT_PORCH;
+    // The deck's front and its two ends, and the front and the sides of the last step.
+    expect(reaches([0, 0, 1], 2, wall + depth)).toBe(true);
+    expect(reaches([-1, 0, 0], 0, from)).toBe(true);
+    expect(reaches([1, 0, 0], 0, to)).toBe(true);
+    const { tread, width } = FRONT_PORCH.step;
+    expect(reaches([0, 0, 1], 2, wall + depth + steps * tread)).toBe(true);
+    expect(reaches([-1, 0, 0], 0, stepsAt - width / 2)).toBe(true);
+    expect(reaches([1, 0, 0], 0, stepsAt + width / 2)).toBe(true);
+    // Nothing of it ends between the ground and the base, which would show under a raised floor.
+    const ends = porch.flat().map(([, y]) => y);
+    expect(ends.filter((y) => y < 0 && y !== -4)).toEqual([]);
+    // The same faces as when it ended 0.3 m down: longer ones, and no more of them.
+    const roof = trianglesOf(buildingPlan('building', LOT_PORCH_VARIANT), 'porch-roof');
+    expect(porch.length + roof.length).toBe(92);
+    expect(porchTriangleCount(LOT_PORCH)).toBe(92);
+  });
+
+  it('gives a barn the doorstep behind that a door in its back wall needs', () => {
+    // Its joinery and its door stand on the plinth in the back wall of the one variant.
+    const back = trianglesOf(buildingPlan('barn', 0), 'door')
+      .flat()
+      .filter(([, , z]) => z < 0);
+    expect(Math.min(...back.map(([, y]) => y))).toBeCloseTo(PLINTH_TOP_METRES, 9);
+    const barn = { kind: 'barn', x: 0, y: 0, z: 0, rotation: 0, scale: 1, variant: 0 } as const;
+    expect(footingOnWay(barn)?.cutBehind).toBeLessThanOrEqual(PLINTH_TOP_METRES);
+    // The control: a shed, with no such door, may stand further in.
+    expect(footingOnWay({ ...barn, kind: 'shed' })?.cutBehind).toBeGreaterThan(PLINTH_TOP_METRES);
   });
 
   it('closes a flight of steps under every step’s edge, on each side', () => {

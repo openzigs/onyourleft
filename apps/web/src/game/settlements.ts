@@ -680,8 +680,9 @@ const WAY_FOOTINGS: ReadonlyMap<ScatterItem['kind'], GroundedFootprint> = new Ma
       ...STRUCTURE_FOOTPRINTS[kind],
       depth: HOUSE_BASE_METRES,
       cut: HOUSE_CUT_METRES,
-      // The house has windows low in its back wall, and a way up to its door.
-      cutBehind: kind === 'building' ? HOUSE_CUT_METRES : HOUSE_CUT_BEHIND_METRES,
+      // The house has windows low in its back wall, and a barn a door in it.
+      cutBehind:
+        kind === 'building' || kind === 'barn' ? HOUSE_CUT_METRES : HOUSE_CUT_BEHIND_METRES,
     },
   ]),
 );
@@ -712,7 +713,8 @@ const CROWDED_FOOTINGS: typeof WAY_FOOTINGS = new Map(
  * rider would go. ⚠️ **But `crowded`, one another building of the frame stands
  * in the way of, is left out where it always was**: two streets that meet each
  * plan a village at one corner, a base would stand the one through the other,
- * and the fall of the ground had hidden nearly half of those pairs. ⚠️ And only
+ * and the fall of the ground had hidden nearly half of those pairs. One of two
+ * that would both go for each other stays (`scene.ts` §`crowdedOnWays`). ⚠️ And only
  * the 9 m house has a way up to a raised door: a shop's, a barn's or a church's
  * can stand over the ground before it.
  */

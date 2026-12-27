@@ -2776,8 +2776,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         frame's ground and never planned EMPTY: only one in
                         another building's place, where two streets meet,
                         is left out where the ground falls more than 1.2 m,
-                        as every one was. Along the road ridden they stand
-                        as they did. ⚠️ And a route's house
+                        as every one was, and one of two that would both go
+                        stays (`scene.ts` §`crowdedOnWays`). Along the road
+                        ridden they stand as they did. A lot's front porch
+                        goes down the same 4 m (`buildings.ts` §`LOT_PORCH`). ⚠️ And a route's house
                         has ONE floor height a pass, as a plant has
                         (`settled-ground.ts` §`settledHeightAt`, `house`):
                         off each frame's ground one went 1.8 m up and down

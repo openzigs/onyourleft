@@ -1083,6 +1083,13 @@ function buildCanopy(soup: Soup, u: number, wallZ: number, springY: number): voi
  * posts, a hip roof tied under the first floor's windows, a railing and two
  * steps, `porch.ts` §`porchPieces`' layout with these numbers. The house's
  * floor is its threshold, {@link PLINTH_TOP_METRES} up, on ground at 0.
+ *
+ * ⚠️ **Its skirt and its steps' sides go down {@link HOUSE_BASE_METRES}, as the
+ * house's own base does** — #4928: along a way out of an open-world junction the
+ * floor may stand that far over its lowest corner (`settlements.ts`
+ * §`footingOnWay`), and a deck that ended 0.3 m down hung in the air before a
+ * house that did not. The same faces, only longer, and in the ground on a lot
+ * whose ground is level.
  */
 export const LOT_PORCH: PorchSpec = (() => {
   const floor = PLINTH_TOP_METRES;
@@ -1095,7 +1102,7 @@ export const LOT_PORCH: PorchSpec = (() => {
     depth,
     floor,
     ground: 0,
-    footing: -FOUNDATION_METRES / 2,
+    footing: -HOUSE_BASE_METRES,
     wallY,
     roof: 'hip',
     pitchDegrees: porchPitchOf(floor, wallY, depth, FRONT_PORCH.pitchDegrees.hip) ?? 0,

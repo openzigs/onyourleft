@@ -395,8 +395,9 @@ describe('where a frame stands a village’s house models — #4775', () => {
         ...STRUCTURE_FOOTPRINTS[kind],
         depth: HOUSE_BASE_METRES,
         cut: HOUSE_CUT_METRES,
-        // The 9 m house has windows low in its back wall.
-        cutBehind: kind === 'building' ? HOUSE_CUT_METRES : HOUSE_CUT_BEHIND_METRES,
+        // The 9 m house has windows low in its back wall, and a barn a door.
+        cutBehind:
+          kind === 'building' || kind === 'barn' ? HOUSE_CUT_METRES : HOUSE_CUT_BEHIND_METRES,
       });
       // The control: along the road ridden it is stood as it was planned.
       expect(groundedFootprintOf({ ...item, kind }), kind).toEqual({
