@@ -243,8 +243,11 @@ export function* heldParts(
   };
   /**
    * Which drawn piece holds `index`: of those it stands on, the one most of it
-   * is over; and of those it is fixed to, the one whose building is nearest, so
-   * that how far a chain reaches is not the map's order (#4882).
+   * is over; and of those it is fixed to, the one whose building is nearest,
+   * and not the first in the map's order (#4882). ⚠️ Of those that are held by
+   * then: a piece is asked about as soon as one beside it is held, and never
+   * again once it is, so where several chains meet, how far one of them reaches
+   * can still be the map's order.
    */
   const holderOf = (index: number): number | undefined => {
     let under = 0;
@@ -501,7 +504,6 @@ function sharedWall(piece: Piece, other: Piece): number {
 const standsAt = (piece: Piece, x: number, z: number): boolean =>
   insideRing(piece.outline, x, z) && !piece.holes.some((hole) => insideRing(hole, x, z));
 
-/** Whether two boxes are within `metres` of each other. */
 /** How far apart two boxes are, along whichever axis that is most; under nought where they overlap. */
 const apart = (a: Box, b: Box): number =>
   Math.max(a[0] - b[1], b[0] - a[1], a[2] - b[3], b[2] - a[3]);

@@ -1637,6 +1637,13 @@ function fillCell(standing: Standing, wrapped: number): readonly PlacedInCell[] 
   // have to follow three functions into `packages/domain` to satisfy themselves
   // that lap two reads the same hill. The hash below is a different matter — it
   // goes through nothing, and `wrapped` there is the whole seam.
+  //
+  // ⚠️ #4894: an open-world view may end part way through a cell, whose middle is
+  // then past its road and reads as a bend, so its last ten metres are planted a
+  // little thinner: 807 plants for 869 over 200 ends of a straight road. Read
+  // half a cell in they were all there, but where a road ends in a tight bend a
+  // post or two stood where its ground comes and goes, and blinked 23 times each
+  // on `windingRoute(1_500, 60, 160)` and `(1_500, 45, 160)`: left so.
   const centreOfCell = (wrapped + 0.5) * span - shift;
   const place = placeAt(profile, origin, centreOfCell);
   // ⚠️ **Two independent reasons a cell can be empty, and they multiply.** The

@@ -728,7 +728,8 @@ function stretchesAsked(ride: Settled, { x, z, along }: Place, pass: number): nu
  * The height of the ground a plant at `(x, z)` stands on with the rider at
  * `riderDistance`, or `undefined` where the ride has none to give: no ground
  * is drawn there from the road beside it, or the ride is through the open
- * world, whose road is the rider's to choose and is not known ahead.
+ * world, whose road is the rider's to choose and is not known ahead: a plant
+ * there stands by the height it was planned at (`landform.ts` §`sheetNearest`).
  *
  * With a `house` there, the height of its floor (`landform.ts` §`footedOn`) over
  * the ground under it on that one pass, or `NaN` where its plot is empty on it

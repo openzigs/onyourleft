@@ -244,7 +244,8 @@ describe('how much of the distance is drawn — #4643', () => {
       const plan = plans.find(
         ({ centroid }) => Math.fround(centroid.x) === x && Math.fround(centroid.z) === z,
       );
-      const tallness = skylineTallness((plan?.eaves ?? 0) - ground);
+      if (plan === undefined) throw new Error('the skyline drew a building of no plan');
+      const tallness = skylineTallness(plan.eaves - ground);
       const away = Math.hypot(x - eye.x, z - eye.z);
       expect((away - SKYLINE_STRIDE_METRES) / tallness).toBeLessThan(shapes.reach);
     }
@@ -417,8 +418,10 @@ describe('nothing in the distance pops — #4643', () => {
   it('is worked out on the GPU by the same arithmetic', () => {
     const shader = glslFunction(SKYLINE_COVER_GLSL, 'oylSkylineCover');
     for (let away = 100; away <= 2_000; away += 37) {
-      for (const tallness of [1, 1.7, 2.5]) {
-        for (const reach of [400, 1_300]) {
+      // A tower of 90 m counts 5 times nearer, and one of 360 m ten (#4881).
+      for (const tallness of [1, 1.7, 2.5, 5, 10]) {
+        // The shortest is a dense city's, where alone the tallest fade by it.
+        for (const reach of [140, 400, 1_300]) {
           for (const whole of [true, false]) {
             for (const since of [0, 9, 28, 1e3]) {
               expect(shader(away, tallness, reach, 1_800, whole ? 1 : 0, since)).toBeCloseTo(
