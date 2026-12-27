@@ -1350,6 +1350,8 @@ export function footwaysInView(
    * nearest stretch's ground instead.
    */
   ground: TerrainMesh,
+  /** #4974: how far off they are drawn, further where a film shot looks back (`SceneInput.behindMetres`). */
+  reachMetres: number = FOOTWAY_DRAW_METRES,
 ): readonly FootwayPiece[] {
   // #3107: a corridor with no mapped footway — an open-world ride's, which
   // carries streets alone — has no surface and no zebra, and is not read for
@@ -1359,13 +1361,12 @@ export function footwaysInView(
   const candidates: { order: number; distance: number; triangles: number }[] = [];
   surfaces.zebras.forEach((zebra, order) => {
     const distance = Math.hypot(zebra.x - cameraX, zebra.z - cameraZ);
-    if (distance <= FOOTWAY_DRAW_METRES)
-      candidates.push({ order, distance, triangles: zebra.triangles });
+    if (distance <= reachMetres) candidates.push({ order, distance, triangles: zebra.triangles });
   });
   const zebraCount = surfaces.zebras.length;
   surfaces.chunks.forEach((chunk, index) => {
     const distance = boxDistance(chunk, cameraX, cameraZ);
-    if (distance <= FOOTWAY_DRAW_METRES) {
+    if (distance <= reachMetres) {
       candidates.push({ order: zebraCount + index, distance, triangles: chunk.triangles });
     }
   });

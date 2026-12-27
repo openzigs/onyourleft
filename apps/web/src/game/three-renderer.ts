@@ -16797,10 +16797,15 @@ export class FurnitureBelt {
     for (const look of FURNITURE_LOOKS) this.#lookDrawn.set(look, 0);
     for (const reach of this.#inReach.values()) reach.length = 0;
     this.#anchors.clear();
+    // #4974: a film shot keeps every piece its frame does. @see inView
+    const reach =
+      filming && import.meta.env.MODE === CAPTURE_MODE
+        ? Number.POSITIVE_INFINITY
+        : FURNITURE_DRAW_METRES;
     if (this.#shown && this.#switchedOn) {
       for (const { furniture } of [...streets, { furniture: setOut }]) {
         for (const item of furniture) {
-          if (Math.hypot(item.x - camera.x, item.z - camera.z) > FURNITURE_DRAW_METRES) continue;
+          if (Math.hypot(item.x - camera.x, item.z - camera.z) > reach) continue;
           const drawn = this.#drawn.get(item.kind) ?? 0;
           if (drawn >= FURNITURE_CAPACITY) continue;
           this.#drawn.set(item.kind, drawn + 1);
@@ -22301,6 +22306,7 @@ export class RealisticVegetationBelt {
       this.#keep = new Float32Array(end);
     }
     const visibleOnly = this.#levels.rankOnly === 'visible';
+    const film = filming && import.meta.env.MODE === CAPTURE_MODE;
     for (let index = 0; index < end; index += 1) {
       const item = items[index] as ScatterItem;
       const each = this.#slotFor(item);
@@ -22311,7 +22317,9 @@ export class RealisticVegetationBelt {
       // neither drawn nor ranked — it no more shows than one out of view.
       if (each.tree) {
         // #4645: and a composed one fades in at the end of its own distance.
-        const keep = nearTreeKeep(item.x, item.z, pose, this.#nearFade) * farTreeKeep(item, pose);
+        // #4974: but for a film shot, which looks back at trees long after they came in.
+        const keep =
+          nearTreeKeep(item.x, item.z, pose, this.#nearFade) * (film ? 1 : farTreeKeep(item, pose));
         this.#keep[index] = keep;
         if (keep <= 0) continue;
       }
