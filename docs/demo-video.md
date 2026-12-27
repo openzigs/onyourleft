@@ -565,7 +565,8 @@ of every film shot, once where nothing changes and otherwise for the first frame
   (180° is behind the camera);
 - the rider's speed.
 
-Nothing it prints says where on the map the shot is.
+Nothing in this list says where on the map the shot is. The line the tool prints above the list does say
+how far along the route the rider went.
 
 **The group ride** is a script (`src/game/capture-room.ts`), in the capture build alone. Nobody is
 in the room, no instance is asked and nothing is sent. The scene says how far up or down the road

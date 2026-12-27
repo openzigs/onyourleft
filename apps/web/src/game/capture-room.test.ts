@@ -18,9 +18,10 @@ import { CAPTURE_MODE, CAPTURE_SCENES, captureReadingAt, type CaptureScene } fro
 import { pacerChoice } from './pacer-choice';
 import { loadBuiltInPresets } from './presets/presets';
 import { rideConditionsFor } from './rider';
+import { CARRIAGEWAY_HALF_METRES } from './road-wear';
 import { sceneFrame } from './scene';
 import { atStartLine, GameSimulation } from './simulation';
-import { corridorOrigin, ROAD_WIDTH_METRES } from './terrain';
+import { corridorOrigin } from './terrain';
 
 const GROUP = CAPTURE_SCENES['group-ride'] as CaptureScene;
 const PACER = CAPTURE_SCENES['pacer-gap'] as CaptureScene;
@@ -156,12 +157,36 @@ describe('the scripted room — #4937', () => {
       expect(markers).toHaveLength(others.length + 1);
       for (const marker of markers) {
         const { across } = alongRoad(corridor, marker, along);
-        // A wheel's width inside the edge's paint would do; this is a metre and more.
+        // On a straight the app draws one who comes back past the others 2.41 m
+        // out, 0.94 m short of the paint: the nearest anybody comes to it.
         expect(
           Math.abs(across),
           `${marker.kind} across the road at ${String(second)} s`,
-        ).toBeLessThan(ROAD_WIDTH_METRES / 2 - 1.25);
+        ).toBeLessThan(CARRIAGEWAY_HALF_METRES - 0.9);
       }
+    }
+  });
+
+  it('rides towards the blue half of the clear sky, and over no lap line — #4977', async () => {
+    const { room, to } = await inTheRoom(70);
+    const start = atStartLine(profile);
+    for (let second = 15; second <= 57; second += 1) {
+      to(second);
+      const along = room.own()?.rider.distanceMetres ?? Number.NaN;
+      // A lap begun part of the way round is a false one on the screen.
+      expect(along, `along the lap at ${String(second)} s`).toBeLessThan(profile.totalDistance);
+      const { markers } = sceneFrame({
+        profile,
+        origin: corridorOrigin(profile),
+        state: { ...start, ride: { ...start.ride, distance: metres(along) } },
+      });
+      const rider = markers.find((marker) => marker.kind === 'rider');
+      // By the compass: the world's x runs west and its z north.
+      const { headingX = Number.NaN, headingZ = Number.NaN } = rider ?? {};
+      const bearing = (Math.atan2(-headingX, headingZ) * 180) / Math.PI;
+      // The sky's photograph is blue from about 30° west of north to 45° east of it.
+      expect(bearing, `heading at ${String(second)} s`).toBeGreaterThan(-30);
+      expect(bearing, `heading at ${String(second)} s`).toBeLessThan(45);
     }
   });
 

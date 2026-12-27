@@ -17,7 +17,7 @@ import { cameraRig, type RigPoint } from '../../src/game/camera';
 import { leavesIn } from '../../src/game/bare-trees';
 import type { Composition } from '../../src/game/composed/composition-file';
 import { compositionFor } from '../../src/game/composed/compositions';
-import { CaptureFilm } from '../../src/game/capture-film';
+import { CaptureFilm, FILM_STANDS_SECONDS } from '../../src/game/capture-film';
 import { CAPTURE_SCENES, captureReadingAt, type CaptureScene } from '../../src/game/capture-scene';
 import { FILM_PLANTS, filmSunToward } from '../../src/game/film-light';
 import type { FilmLens } from '../../src/game/port';
@@ -151,6 +151,14 @@ describe('the film’s shots, on their own road — #4962', () => {
       ['park-plate-low', 2],
       ['park-bare', 4],
     ]);
+  });
+
+  it.each(FILMED)('%s has time to stand ready, and nobody in it but her — #4977', (_, shot) => {
+    // The camera is in its place that long before it opens (`capture-film.ts`).
+    expect(shot.from).toBeGreaterThanOrEqual(FILM_STANDS_SECONDS);
+    // Another rider of her body would have the film's band on their helmet too.
+    const { room, pacer, ghost, lapRace } = CAPTURE_SCENES[shot.capture] as CaptureScene;
+    expect([room, pacer, ghost, lapRace]).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   it.each(FILMED)('%s neither begins nor rests on a rider from low behind', (_, shot) => {
@@ -359,6 +367,9 @@ describe('the film’s shots, on their own road — #4962', () => {
       // No light of the film's own over a picture of the app.
       expect(shot.sky).toBeUndefined();
     }
+    // #4977: the strength is set where the group is then ridden, so the two cut together.
+    const [set, ridden] = [shotOf('group-strength'), shotOf('group-ride')];
+    expect([set.capture, set.on]).toEqual([ridden.capture, ridden.on]);
   });
 });
 
