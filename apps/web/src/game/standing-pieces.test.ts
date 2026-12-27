@@ -3,7 +3,9 @@
 /**
  * What stands on the road in a Delivery round and a lap race stays where it is
  * as the rider comes up to it, and is where the rider meets it — #4990:
- * `terrain.ts` §`roadPlaceAt`, read through what draws each.
+ * `terrain.ts` §`roadPlaceAt`, read through what draws each. And a bot gaining
+ * on the rider or losing ground goes by without a jump — #4992: `scene.ts`
+ * §`markerAt`, laid across the road by the same heading.
  *
  * Every road is arithmetic, and no real place.
  */
@@ -24,12 +26,13 @@ import {
   reversalRoute,
   windingRoute,
 } from './route-fixtures-testing';
-import { placedRiders, type SceneInput } from './scene';
+import { chaseRider, placedRiders, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
 import {
   corridorOrigin,
   riddenRoad,
   roadCorridor,
+  roadHeadingAt,
   type CorridorPoint,
   type RoadCorridor,
 } from './terrain';
@@ -41,14 +44,29 @@ const ROADS: readonly (readonly [string, RouteProfile, number, number])[] = [
   ['bends of 14 m', windingRoute(1_500, 60, 160), 1_100, 1_180],
 ];
 
-/** A frame at 60 a second and 8 m/s, metres. */
-const FRAME_METRES = 8 / 60;
+/**
+ * The sharpest corner a heading is still eased round (`terrain.ts`
+ * §`TIGHTEST_EASED_METRES`): drawn at 3.4 m, so a piece on it is not as still.
+ */
+const SHARPEST = [
+  'a planner’s corner of 147°',
+  plannerCornerRoute(147, 'left', 0),
+  1_485,
+  1_515,
+] as const;
+
+/** The rider's speed, metres a second. */
+const RIDER_SPEED = 8;
+/** A frame at 60 a second at that speed, metres. */
+const FRAME_METRES = RIDER_SPEED / 60;
 /** How far off the rider starts: within the two-metre points (`terrain.ts` §`CORRIDOR_DENSE_AHEAD_METRES`). */
 const FROM_METRES = 130;
 /** How far past each it goes, metres: the camera has long gone by. */
 const TO_METRES = 20;
 /** The issue's bound, metres. */
 const STILL_METRES = 0.05;
+/** The same on {@link SHARPEST}, where a cone was measured to move 7.6 cm. */
+const STILL_ON_THE_SHARPEST_METRES = 0.08;
 
 interface Drawn {
   readonly x: number;
@@ -143,15 +161,18 @@ function turn(radians: number): number {
   return Math.abs(Math.atan2(Math.sin(radians), Math.cos(radians)));
 }
 
-describe.each(ROADS)(
+describe.each([
+  ...ROADS.map((road) => [...road, STILL_METRES] as const),
+  [...SHARPEST, STILL_ON_THE_SHARPEST_METRES] as const,
+])(
   'on %s, what stands still stays where it is — #4990',
-  (_name, profile, from, to) => {
+  (_name, profile, from, to, stillMetres) => {
     const alongs = through(from, to);
 
     it.each([1.75, -1.75])('a cone in a Delivery round, %d m across', (stands) => {
       expect(
         furthestMoved(profile, alongs, (road, near) => cones(road, near, stands)),
-      ).toBeLessThan(STILL_METRES);
+      ).toBeLessThan(stillMetres);
       // The control: laid across the piece of road under it, it goes this far.
       expect(
         furthestMoved(profile, alongs, (road, near) => acrossThePiece(road, near, stands)),
@@ -161,7 +182,7 @@ describe.each(ROADS)(
     it.each([0, 2])('a puddle in a lap race, in lane %d', (lane) => {
       expect(
         furthestMoved(profile, alongs, (road, near) => puddles(road, near, lane)),
-      ).toBeLessThan(STILL_METRES);
+      ).toBeLessThan(stillMetres);
     });
 
     it('and each is where the rider meets it', () => {
@@ -277,6 +298,13 @@ describe('where the road has no way on from one piece to the next — #4990', ()
     }
   });
 
+  it('and a corridor of one point runs north, as the camera has it', () => {
+    const corridor = roadAt(plannerCornerRoute(30, 'left', 0), 2_000);
+    const one = { ...corridor, ridden: undefined, centre: corridor.centre.slice(0, 1) };
+    expect(roadHeadingAt(one, 2_000)).toStrictEqual({ headingX: 0, headingZ: 1 });
+    expect(chaseRider(one, 2_000, 0).tangent).toStrictEqual({ headingX: 0, headingZ: 1 });
+  });
+
   it('and one just short of a finish faces along the road to it', () => {
     // Left at the corner, so west of north: `+x`, a yaw of 30 degrees.
     const profile = plannerCornerRoute(30, 'left', 0);
@@ -285,6 +313,142 @@ describe('where the road has no way on from one piece to the next — #4990', ()
       const [short, at] = cones(roadAt(profile, finish - toGo), [finish - 0.3, finish], 1.75);
       expect(short?.yaw).toBeCloseTo(Math.PI / 6, 3);
       expect(at?.yaw).toBeCloseTo(Math.PI / 6, 3);
+    }
+  });
+});
+
+/** How far ahead of the rider a bot starts, metres: the issue's. */
+const BOT_AHEAD_METRES = 20;
+/** Ten seconds, which is the issue's. */
+const BOT_FRAMES = 600;
+/**
+ * The most a bot's step may change by from one frame to the next, metres. The
+ * step itself is longer round the outside of a bend than what it rode and
+ * shorter round the inside, so a jump is a step unlike the one before it.
+ */
+const JUMP_METRES = 0.02;
+
+/** A frame of a race with the rider at `along` and a bot at `bot`, each `lateral` metres right of the middle. */
+function raceFrame(
+  profile: RouteProfile,
+  along: number,
+  bot: { readonly along: number; readonly speed: number },
+  lateral: number,
+) {
+  const corridor = roadAt(profile, along);
+  const input: SceneInput = {
+    profile,
+    origin: corridorOrigin(profile),
+    state: {
+      ...atStartLine(profile),
+      ride: { speed: metresPerSecond(RIDER_SPEED), distance: metres(along) },
+    },
+    scatterItems: 0,
+    steeredLateral: lateral,
+    raceBots: [
+      { distanceMetres: bot.along, speedMetresPerSecond: bot.speed, lateralMetres: lateral },
+    ],
+  };
+  const riders = placedRiders(input, corridor);
+  const place = (kind: 'rider' | 'bot'): { readonly x: number; readonly z: number } => {
+    const marker = riders.find((each) => each.marker.kind === kind)?.marker;
+    if (marker === undefined) throw new Error(`no ${kind} was drawn`);
+    return marker;
+  };
+  return { corridor, rider: place('rider'), bot: place('bot') };
+}
+
+describe.each([...ROADS, SHARPEST])(
+  'on %s, a bot whose distance to the rider changes does not jump — #4992',
+  (_name, profile, from, to) => {
+    it.each([-4, -2, -0.5, 0.5, 2, 4])('gaining %d m/s on them', (gains) => {
+      for (const lateral of [1.75, -1.75]) {
+        let last: { readonly x: number; readonly z: number } | undefined;
+        let step: number | undefined;
+        let jump = 0;
+        let bent = 0;
+        for (let frame = 0; frame < BOT_FRAMES; frame += 1) {
+          const seconds = frame / 60;
+          const along = from - 40 + RIDER_SPEED * seconds;
+          const bot = along + BOT_AHEAD_METRES + gains * seconds;
+          const drawn = raceFrame(
+            profile,
+            along,
+            { along: bot, speed: RIDER_SPEED + gains },
+            lateral,
+          );
+          if (bot > from && bot < to) bent += 1;
+          if (last !== undefined) {
+            const stepped = Math.hypot(drawn.bot.x - last.x, drawn.bot.z - last.z);
+            if (step !== undefined) jump = Math.max(jump, Math.abs(stepped - step));
+            step = stepped;
+          }
+          last = drawn.bot;
+        }
+        // It went through the bend, and was not beside it.
+        expect(bent).toBeGreaterThan(100);
+        expect(jump, `${String(lateral)} m across`).toBeLessThan(JUMP_METRES);
+      }
+    });
+
+    it('and the rider and the camera are across the piece of road under them, as they were', () => {
+      for (let along = from; along < to; along += 0.37) {
+        for (const lateral of [1.75, -1.75]) {
+          const { corridor, rider } = raceFrame(
+            profile,
+            along,
+            { along: along + BOT_AHEAD_METRES, speed: RIDER_SPEED },
+            lateral,
+          );
+          // A point stands under the rider, so a micrometre on is on the piece from it.
+          const [was] = acrossThePiece(corridor, [along + 1e-6], lateral);
+          const camera = chaseRider(corridor, along, lateral);
+          for (const drawn of [rider, camera]) {
+            expect(drawn.x).toBeCloseTo(was?.x ?? Number.NaN, 5);
+            expect(drawn.z).toBeCloseTo(was?.z ?? Number.NaN, 5);
+          }
+        }
+      }
+    });
+
+    it('and a cone and a puddle are drawn where the bot meets them', () => {
+      for (let along = from; along < to; along += 0.37) {
+        for (const lane of [0, 2]) {
+          const lateral = laneLateral(lane);
+          const { corridor, bot } = raceFrame(
+            profile,
+            along - 7.3,
+            { along, speed: RIDER_SPEED },
+            lateral,
+          );
+          for (const [piece] of [
+            cones(corridor, [along], lateral),
+            puddles(corridor, [along], lane),
+          ]) {
+            expect(piece?.x).toBeCloseTo(bot.x, 6);
+            expect(piece?.z).toBeCloseTo(bot.z, 6);
+          }
+        }
+      }
+    });
+  },
+);
+
+describe('and the rider is where the camera has them where the road turns back — #4992', () => {
+  it.each([
+    ['a corner of 160°', plannerCornerRoute(160, 'left', 0), 1_500],
+    ['a turnaround of 165°', reversalRoute(165), undefined],
+    ['one after 321 m', headedReversalRoute({ bearing: 0, out: 321 }), undefined],
+  ])('at the tip of %s', (_name, profile, corner) => {
+    const tip = corner ?? profile.totalDistance / 2;
+    for (let along = tip - 12; along < tip + 12; along += 0.07) {
+      for (const lateral of [1.75, -1.75]) {
+        const bot = { along: along + BOT_AHEAD_METRES, speed: RIDER_SPEED };
+        const { corridor, rider } = raceFrame(profile, along, bot, lateral);
+        const camera = chaseRider(corridor, along, lateral);
+        expect(rider.x).toBeCloseTo(camera.x, 6);
+        expect(rider.z).toBeCloseTo(camera.z, 6);
+      }
     }
   });
 });
