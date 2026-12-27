@@ -6096,11 +6096,12 @@ function markSteering(geometry: BufferGeometry, part: RiderPart): BufferGeometry
 /** The vertex attribute that says how much a vertex turns with the bars — #2494. */
 const STEER_ATTRIBUTE = 'oylSteer';
 /**
- * The instance attribute every rider mesh carries — one `vec2`, so one vertex
- * attribute slot: `.x` how far the rider's bars are turned, in radians
- * (#2494), and `.y` how much of the rider is faded out (#2596,
- * `rider-fade.ts` §`riderFaded`). A mesh without it reads `(0, 0)`: bars
- * straight, drawn whole.
+ * The instance attribute every rider mesh carries — one vertex attribute slot:
+ * `.x` how far the rider's bars are turned, in radians (#2494), and `.y` how
+ * much of the rider is faded out (#2596, `rider-fade.ts` §`riderFaded`). A
+ * `vec2`, but on the realistic bicycle's rubber and metal a `vec3`, with `.z`
+ * how far the wheels have turned (#4944). A mesh without it reads noughts:
+ * bars straight, drawn whole, wheels as they were built.
  */
 const RIDER_INSTANCE_ATTRIBUTE = 'oylRiderInstance';
 /**

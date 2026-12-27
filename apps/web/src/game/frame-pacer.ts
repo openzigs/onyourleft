@@ -77,8 +77,11 @@ const EARLY_SHARE = 3 / 8;
 /**
  * How near a whole number of refreshes a cap must be to be drawn as one: 2 %.
  *
- * Wide enough for a display that is not quite at the rate it names. It is also
- * the most the rate drawn can differ from the cap: 30.6 a second for 30.
+ * Wide enough for a display that is not quite at the rate it names. While no
+ * frame is held up it is also the most the rate drawn can differ from the cap:
+ * 30.6 a second for 30. The next frame is counted from the last one DRAWN, so
+ * one that is held up moves every later one back with it, and the rate can fall
+ * further below the cap than this.
  */
 const WHOLE_REFRESHES_WITHIN = 0.02;
 

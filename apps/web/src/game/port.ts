@@ -407,7 +407,7 @@ export interface RiderMarker {
    * realistic bicycle alone; the stylised one's wheels have no spokes.
    *
    * ⚠️ **Optional, and absent draws the wheels as they were built**, the UNSAFE
-   * way round `check-wiring.mjs` §Limits names: `scene.test.ts` §"#4944" reads
+   * way round `check-wiring.mjs` §Limits names: `wheels-turn.test.ts` reads
    * it back off every kind of marker `sceneFrame` builds, and
    * `realistic-textures.test.ts` §"#4944" off the belt. Absent only on a
    * marker built by hand.
