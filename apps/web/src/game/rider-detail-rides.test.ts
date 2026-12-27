@@ -37,28 +37,36 @@ import { circuitRoute } from './route-fixtures-testing';
 import { atStartLine, SIMULATION_STEP_SECONDS } from './simulation';
 import { corridorOrigin } from './terrain';
 
-const MINUTES = 4;
+/**
+ * How long each is ridden, in minutes. A runner has five seconds for each. The
+ * group needs the four: in two, no rider in view changes body, and a change in
+ * one frame would pass.
+ */
+const GROUP_MINUTES = 4;
+const RACE_MINUTES = 2;
 
 /** How many changes of body a minute, how many of those in view, and how many of those in one frame. */
 const aMinute = (
   watch: BodyWatch,
+  minutes: number,
 ): { readonly changes: number; readonly seen: number; readonly pops: number } => ({
-  changes: watch.changes.length / MINUTES,
-  seen: watch.changes.filter((change) => change.seen).length / MINUTES,
-  pops: watch.changes.filter((change) => change.inOneFrame > 0.5).length / MINUTES,
+  changes: watch.changes.length / minutes,
+  seen: watch.changes.filter((change) => change.seen).length / minutes,
+  pops: watch.changes.filter((change) => change.inOneFrame > 0.5).length / minutes,
 });
 
-/** Every rider but the rider, the pacer and the ghost says who they are, and no two the same. */
-function expectNamed(markers: readonly RiderMarker[], others: number): void {
-  const named = markers.filter((marker) => marker.racer === true).map((marker) => marker.who);
-  expect(named).toHaveLength(others);
-  expect(named).not.toContain(undefined);
-  expect(new Set(named).size).toBe(others);
+/**
+ * Every rider but the rider, the pacer and the ghost says who they are, and no
+ * two the same. Asked on every frame, so it is counted here and expected once.
+ */
+function named(markers: readonly RiderMarker[], others: number): boolean {
+  const names = markers.filter((marker) => marker.racer === true).map((marker) => marker.who);
+  return names.length === others && !names.includes(undefined) && new Set(names).size === others;
 }
 
-function report(ride: string, before: BodyWatch, after: BodyWatch): void {
+function report(ride: string, minutes: number, before: BodyWatch, after: BodyWatch): void {
   const line = (watch: BodyWatch): string => {
-    const { changes, seen, pops } = aMinute(watch);
+    const { changes, seen, pops } = aMinute(watch, minutes);
     const far = watch.changes.map((change) => change.metres).sort((a, b) => a - b);
     const middle = far[Math.floor(far.length / 2)]?.toFixed(1) ?? 'none';
     return `${changes.toFixed(1)} changes a minute, ${seen.toFixed(1)} in view and ${pops.toFixed(1)} in one frame, half within ${middle} m`;
@@ -78,8 +86,9 @@ describe('another rider keeps their body on a real ride — #5003', () => {
     const ride = startRide({ rider: 'steady', course: { name: 'flat', profile }, bots: 4 });
     const [before, after] = [new BodyWatch(nearestTwo), new BodyWatch()];
     const fronts = new Set<string>();
-    for (let at = SIMULATION_STEP_SECONDS; at < MINUTES * 60; at += SIMULATION_STEP_SECONDS) {
-      expect(rideOn(ride, at - 1e-9)).toBe(false);
+    let unnamed = 0;
+    for (let at = SIMULATION_STEP_SECONDS; at < GROUP_MINUTES * 60; at += SIMULATION_STEP_SECONDS) {
+      if (rideOn(ride, at - 1e-9)) throw new Error('the ride ended early');
       const along = ride.rider.distanceM;
       const drawing = groupRideDrawing(ride.session, along, 0);
       const { markers, camera } = riddenFrame({
@@ -96,18 +105,21 @@ describe('another rider keeps their body on a real ride — #5003', () => {
         steeredSway: drawing.steeringSpeed,
         raceBots: drawing.raceBots,
       });
-      expectNamed(markers, 4);
+      if (!named(markers, 4)) unnamed += 1;
       const furthest = [...drawing.raceBots].sort((a, b) => b.distanceMetres - a.distanceMetres)[0];
       fronts.add(furthest?.id ?? '');
       before.see(markers, camera, true);
       after.see(markers, camera, true);
     }
-    report('group of five', before, after);
+    report('group of five', GROUP_MINUTES, before, after);
+    expect(unnamed).toBe(0);
     // The group really changed its order.
     expect(fronts.size).toBeGreaterThan(2);
-    expect(aMinute(before).pops).toBeGreaterThan(5);
-    expect(aMinute(after).changes).toBeLessThan(2.5);
-    expect(aMinute(after).pops).toBe(0);
+    expect(aMinute(before, GROUP_MINUTES).pops).toBeGreaterThan(5);
+    expect(aMinute(after, GROUP_MINUTES).changes).toBeLessThan(2.5);
+    // A rider in view did change, so the next line has something to hold.
+    expect(aMinute(after, GROUP_MINUTES).seen).toBeGreaterThan(0);
+    expect(aMinute(after, GROUP_MINUTES).pops).toBe(0);
     expect(after.mostInOneFrame).toBeLessThanOrEqual(
       SIMULATION_STEP_SECONDS / DISSOLVE_SECONDS + 1e-6,
     );
@@ -137,9 +149,11 @@ describe('another rider keeps their body on a real ride — #5003', () => {
     });
     if (ride === undefined) throw new Error('no race');
     const [before, after] = [new BodyWatch(nearestTwo), new BodyWatch()];
+    let unnamed = 0;
+    let fewest = Infinity;
     let along = 0;
     let speed = 0;
-    for (let at = LAP_RACE_TICK_SECONDS; at < MINUTES * 60; at += LAP_RACE_TICK_SECONDS) {
+    for (let at = LAP_RACE_TICK_SECONDS; at < RACE_MINUTES * 60; at += LAP_RACE_TICK_SECONDS) {
       // The rider rides with the pack: at the middle bot's speed, now ahead of it and now behind.
       const pack = lapRaceDrawing(ride, along, 0, false);
       const places = pack.raceBots.map((bot) => bot.distanceMetres).sort((a, b) => a - b);
@@ -163,16 +177,20 @@ describe('another rider keeps their body on a real ride — #5003', () => {
         raceBots: drawing.raceBots,
       });
       const others = markers.filter((marker) => marker.racer === true).length;
-      expect(others).toBeGreaterThan(3);
-      expectNamed(markers, others);
+      fewest = Math.min(fewest, others);
+      if (!named(markers, others)) unnamed += 1;
       before.see(markers, camera, false);
       after.see(markers, camera, false);
     }
-    report('lap race of eight', before, after);
-    expect(aMinute(before).pops).toBeGreaterThan(3);
+    report('lap race of eight', RACE_MINUTES, before, after);
+    expect(fewest).toBeGreaterThan(3);
+    expect(unnamed).toBe(0);
+    expect(aMinute(before, RACE_MINUTES).pops).toBeGreaterThan(3);
     // A race's riders do pass out of the frame, and what is left is that.
-    expect(aMinute(after).changes).toBeLessThan(aMinute(before).changes);
-    expect(aMinute(after).pops).toBe(0);
+    expect(aMinute(after, RACE_MINUTES).changes).toBeLessThan(
+      aMinute(before, RACE_MINUTES).changes,
+    );
+    expect(aMinute(after, RACE_MINUTES).pops).toBe(0);
     expect(after.mostInOneFrame).toBeLessThanOrEqual(
       LAP_RACE_TICK_SECONDS / DISSOLVE_SECONDS + 1e-6,
     );
