@@ -678,7 +678,9 @@ describe('a frame of a composed ride — #4645', () => {
       const ride = composedInView(...span);
       const kept = composedInView(...span, BUILT_BEHIND);
       expect(ride.plants.length).toBeGreaterThan(50);
-      expect(kept.plants.slice(0, ride.plants.length)).toEqual(ride.plants);
+      const placed = (plants: readonly ScatterItem[]) =>
+        plants.map((plant) => ({ ...plant, carried: undefined }));
+      expect(placed(kept.plants.slice(0, ride.plants.length))).toEqual(placed(ride.plants));
       expect(new Set(kept.plants).size).toBe(kept.plants.length);
       expect(kept.plants.length).toBeGreaterThan(100);
       // The ride's again, at the same place: not what was kept for the film.
@@ -698,7 +700,101 @@ describe('a frame of a composed ride — #4645', () => {
       const { plants } = composedInView(planting, ground, 0, -200, 400, undefined, 200);
       const earlier = composedInView(planting, ground, total - 100, total - 160, total + 300);
       expect(earlier.plants.length).toBeGreaterThan(10);
-      expect(earlier.plants.filter((plant) => !plants.includes(plant))).toEqual([]);
+      const stands = places(plants);
+      expect([...places(earlier.plants).keys()].filter((place) => !stands.has(place))).toEqual([]);
+      // #4983: whole, those before the start line, and those after it still coming in.
+      const behind = plants.filter(({ x, z }) => {
+        const near = nearestOnDrawnRoad(loop, ground.origin, x, z, 20);
+        return near !== undefined && near.along > total / 2;
+      });
+      expect(behind.length).toBeGreaterThan(20);
+      expect(behind.filter(({ carried }) => carried !== undefined)).toEqual([]);
+      expect(plants.some(({ carried }) => carried !== undefined)).toBe(true);
+    });
+
+    it('fades a tree in ahead of the rider as the ride does, and holds each one behind them whole — #4983', () => {
+      const generated = northRoute(6_000, () => 10);
+      // A file's own rows, and a road with none, whose trees the budget lets in late.
+      const frames = [
+        [
+          (change: Partial<SceneInput>) =>
+            frameAt(1_200, planted, { scatterItems: BUDGET, ...change }),
+          1_200,
+        ],
+        [
+          (change: Partial<SceneInput>) =>
+            frameAt(3_000, undefined, {
+              profile: generated,
+              origin: unmappedGround(generated).origin,
+              worldCorridor: undefined,
+              landClass: undefined,
+              mappedBuildings: undefined,
+              scatterItems: 60,
+              ...change,
+            }),
+          3_000,
+        ],
+      ] as const;
+      for (const [frame, rider] of frames) {
+        const ridden = frame({}).scatter;
+        const filmed = frame({ behindMetres: BUILT_BEHIND }).scatter;
+        // Clear of the step a planting is asked by.
+        const fading = (items: readonly ScatterItem[], side: 1 | -1) =>
+          items
+            .filter(({ carried, z }) => carried !== undefined && side * (z - rider) > 5)
+            .map(({ x, z, carried }) => [x, z, carried]);
+        expect(fading(ridden, 1).length).toBeGreaterThan(5);
+        // Generated trees share a budget over all that is in view, and a film's view is longer.
+        if (rider === 1_200) {
+          expect(fading(filmed, 1)).toEqual(expect.arrayContaining(fading(ridden, 1)));
+        }
+        expect(fading(filmed, 1).length).toBeGreaterThan(5);
+        expect(fading(ridden, -1).length).toBeGreaterThan(0);
+        expect(fading(filmed, -1)).toEqual([]);
+      }
+    });
+
+    it('stands no lamp along a guard rail the rider has passed, drawn or gone — #4983', () => {
+      const profile = steepValleyRoute();
+      const lamps = fixtureComposition({
+        lengthMetres: Math.ceil(profile.totalDistance),
+        covers: [],
+        plants: [],
+        furniture: [fixtureLamps({ to: profile.totalDistance, every: 5, side: 'both', near: 2.2 })],
+      });
+      const origin = corridorOrigin(profile);
+      // Every 50 m: a lamp that shows where a rail has gone stays there, and a frame is dear to build.
+      const riders = Array.from(
+        { length: Math.floor(profile.totalDistance / 50) },
+        (_, at) => at * 50,
+      );
+      const at = (rider: number, behindMetres?: number) =>
+        frameAt(rider, lamps, {
+          profile,
+          origin,
+          worldCorridor: undefined,
+          landClass: undefined,
+          mappedBuildings: undefined,
+          behindMetres,
+        });
+      // Every rail of the road, as a ride along it draws them.
+      const rails = riders.flatMap((rider) => at(rider).guardRails ?? []);
+      expect(rails.length).toBeGreaterThan(20);
+      let behind = 0;
+      for (const rider of riders) {
+        for (const piece of at(rider, BUILT_BEHIND).setOut ?? []) {
+          const near = nearestOnDrawnRoad(profile, origin, piece.x, piece.z, 20);
+          if (near === undefined || near.along > rider - 40) continue;
+          // Where the road is built: a shot shows none of what stands past its end.
+          if (near.along < rider - BUILT_BEHIND + 3) continue;
+          behind += 1;
+          expect(
+            rails.some(({ x, z }) => Math.hypot(x - piece.x, z - piece.z) < 2.5),
+            `a lamp ${(rider - near.along).toFixed(0)} m behind`,
+          ).toBe(false);
+        }
+      }
+      expect(behind).toBeGreaterThan(100);
     });
 
     it('draws a footway as far off as its road is built, and a ride’s no further than it did', () => {

@@ -39,7 +39,7 @@ In active development and used on real rides. The first release, **0.9.0**, is o
   [App Store](https://apps.apple.com/app/on-your-left-cycling/id6840628303).
 
 The web app runs [from source](#getting-started). Watch the
-[two-minute demo](https://www.youtube.com/watch?v=lgpE-VbyFa0). What is being worked on is in the
+[three-minute demo](https://www.youtube.com/watch?v=EaewA53xX7c). What is being worked on is in the
 [open epics and issues](https://github.com/openzigs/onyourleft/issues).
 
 Sensors and trainers connect over **Bluetooth Low Energy only**. ANT+ is out of scope permanently —

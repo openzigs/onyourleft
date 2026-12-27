@@ -590,12 +590,13 @@ sky is blue from about 75° either side of the sun, and cream at it. Any other `
 four the setup offers: `clear`, `overcast`, `rain` or `dusk`. A shot of the ride screen has one of
 those, because it is a picture of the app. Its camera has `stops`, how much lighter the frame is
 than the ride is drawn; it is applied before the tone mapping, so it moves a sky without flattening
-it. The tool says what share of the worst frame is at the top of the master's range, and a graded
-sky needs that to be nothing. `dusk` is the one low sun a rider has: 8° up and warm. The stored
-light of a built-in route allows it, but only in part: the sky's shade and the light off the ground
-are the stored ones, and the sun's own shade, which is stored for the clear day's sun alone, is
-worked out as the ride is drawn and reaches only as far as it does in the app. Between the clear
-day's high sun and dusk there is only `golden`.
+it. The tool says of every film shot what share of the worst frame is at the top of the master's
+range, nothing or however little: a graded sky needs it to be nothing, and under 0.01 % is a lamp's
+bulb. A shot of the ride screen is not measured, and nothing is said of it. `dusk` is the one low
+sun a rider has: 8° up and warm. The stored light of a built-in route allows it, but only in part:
+the sky's shade and the light off the ground are the stored ones, and the sun's own shade, which is
+stored for the clear day's sun alone, is worked out as the ride is drawn and reaches only as far as
+it does in the app. Between the clear day's high sun and dusk there is only `golden`.
 
 **The day.** `on: { month, day }` is the day the shot is ridden, and so its trees: 21 October for
 the autumn, which is before the park's Halloween decorations go up on the 24th, and 1 March for bare
@@ -628,11 +629,15 @@ A place is in metres: along the road from the rider, across it from their line (
 and up from the road; or, `from: 'road'`, at a distance along the route, where the camera stands
 still and the rider passes. The path is a smooth line through the keys, taken `linear`, `in`, `out`
 or `in-out`. The lens is a length in millimetres on a 36 mm wide frame, and an f-number if what is
-not at the target should be out of focus. A shot that looks back sets `behindMetres`, because a ride
+not at the target should be out of focus. In a shot that shows the rider whole, her helmet and tyres
+stay inside the middle 74 % of the picture's height, so that it can be cut to 2.39 : 1 (#4983,
+`film-shots.test.ts`). A shot that looks back sets `behindMetres`, because a ride
 builds only 60 m of road behind the rider. The park's own trees, bushes, lamps and benches stay as far
 back as that too, and so do the paths (#4974): a ride lets go of them 50 m behind the rider, or sooner.
 The guard rails and marker posts (40 m), the start and finish (30 m) and a sports pitch's lines
-(150 m) go where a ride's do. ⚠️ Set it past where the road goes out of the picture: at the end of it
+(150 m) go where a ride's do, and no lamp or bench is put in a rail's place (#4983). Ahead of the rider
+a tree that starts nearer than the end of the view fades in as on a ride, by how far it is from the
+rider and not from the camera; behind the rider every tree is whole. ⚠️ Set it past where the road goes out of the picture: at the end of it
 trees leave one by one, and `film-shots.test.ts` fails a shot that sees that. The camera already stands at its opening for the three
 seconds before the shot, so that the soft shade the app works out around it is finished when the shot
 opens (#4971): put there on the first frame, it had that shade coming in over the first second or two.
@@ -645,10 +650,10 @@ sixteen bits a channel. ⚠️ A feature scene is a screenshot, so its master is
 picture that had eight, and it has no motion blur.
 
 **It stops** on whatever stops a capture, on a rider who is not the film's, and on a camera in the ground, in a building,
-close enough to a rider to cut them open, or inside a tree, bush, wall or post. So does a `road` place
-on road that is not built as the shot opens. ⚠️ It cannot tell a good shot from a bad one.
-The plants were made to be seen from the ride camera, so look at every new shot, and move a camera
-that shows one as flat.
+close enough to one or to a rider to cut it open, or inside a tree, bush, wall or post. So does a
+`road` place on road that is not built as the shot opens. ⚠️ It cannot tell a good shot from a bad
+one. The plants were made to be seen from the ride camera, so look at every new shot, and move a
+camera that shows one as flat.
 
 **Why 30.** The park shot of #4937 was rendered at 24 and at 30, and stills and frame-to-frame
 differences compared. The film cuts to ride screens whose road and numbers move, and it is watched

@@ -1123,6 +1123,7 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     const sideRoads = [roadAt(20), roadAt(300)];
     const film = {
       lens: { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 },
+      rider: plain.camera,
       exposure: { first: 0, draws: 4, of: 64 },
     };
     vi.spyOn(FilmSun.prototype, 'cast').mockImplementation(() => undefined);
@@ -1192,7 +1193,7 @@ describe('a film shot’s own world, in the capture build and no other — #4962
       try {
         const [without, withIt] = [[], [behind]].map((scatter, moment) => {
           const film = filmed
-            ? { lens, exposure: { first: 4 * moment, draws: 4, of: 64 } }
+            ? { lens, rider: camera, exposure: { first: 4 * moment, draws: 4, of: 64 } }
             : undefined;
           view.render({ ...plain, film, scatter });
           return sceneryDrawnOf(view);
@@ -1220,7 +1221,7 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     expect(last).toEqual({ share: GOLDEN_AIR_SHARE, hills: false });
   });
 
-  it('draws a tree and a lamp a film frame kept, however far the camera has left them, and no ride’s frame does — #4974', async () => {
+  it('draws a tree and a lamp a film frame kept, however far the camera has left them, and lets one in by how far it is from the rider — #4974, #4983', async () => {
     await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
     vi.stubGlobal('requestAnimationFrame', () => 0);
     vi.stubGlobal('cancelAnimationFrame', () => undefined);
@@ -1247,9 +1248,16 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     const tree = { ...away, kind: 'tree-broadleaf' as const, scale: 1, variant: 0 };
     const lamp = { ...away, kind: 'lamp-post' as const };
     const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 };
-    const film = { lens, exposure: { first: 0, draws: 1, of: 1 } };
-    /** How many trees and lamps a frame draws of a tree carried `carried` metres, and one lamp. */
-    const drawn = (mode: string, carried: number) => {
+    const film = { lens, rider: camera, exposure: { first: 0, draws: 1, of: 1 } };
+    /**
+     * How many trees and lamps a frame draws of a tree carried `carried` metres
+     * and one lamp, with the rider `riderAhead` metres on from the camera.
+     */
+    const drawn = (mode: string, carried: number | undefined, riderAhead = 0) => {
+      const rider = {
+        x: camera.x + riderAhead * camera.headingX,
+        z: camera.z + riderAhead * camera.headingZ,
+      };
       asked(mode);
       const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
       view.resize(64, 36);
@@ -1257,7 +1265,7 @@ describe('a film shot’s own world, in the capture build and no other — #4962
         const count = (scatter: SceneFrame['scatter'], setOut: SceneFrame['setOut']) => {
           view.render({
             ...plain,
-            film: mode === CAPTURE_MODE ? film : undefined,
+            film: mode === CAPTURE_MODE ? { ...film, rider } : undefined,
             streets: [],
             scatter,
             setOut,
@@ -1273,7 +1281,12 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     };
     expect(drawn('production', 300)).toEqual({ trees: 1, lamps: 0 });
     expect(drawn('production', 100)).toEqual({ trees: 0, lamps: 0 });
-    expect(drawn(CAPTURE_MODE, 100)).toEqual({ trees: 1, lamps: 1 });
+    // Behind the rider a film frame's trees are carried to no distance at all.
+    expect(drawn(CAPTURE_MODE, undefined)).toEqual({ trees: 1, lamps: 1 });
+    // Ahead of them one comes in as on a ride: 200 m from the camera each time.
+    expect(drawn(CAPTURE_MODE, 100)).toEqual({ trees: 0, lamps: 1 });
+    expect(drawn(CAPTURE_MODE, 100, 150)).toEqual({ trees: 1, lamps: 1 });
+    expect(drawn(CAPTURE_MODE, 300, -150)).toEqual({ trees: 0, lamps: 1 });
   });
 
   it('draws and shades every plant of a film frame, and of the same frame on a ride no more than its rung allows — #4974', async () => {
@@ -1314,7 +1327,7 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     // Last in the list, as the generated scenery is after the planting.
     const scatter = [...plants, ...ahead('post', 5)];
     const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 };
-    const film = { lens, exposure: { first: 0, draws: 1, of: 1 } };
+    const film = { lens, rider: camera, exposure: { first: 0, draws: 1, of: 1 } };
     const drawn = (mode: string) => {
       asked(mode);
       const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
@@ -1410,7 +1423,10 @@ describe('a film shot’s own world, in the capture build and no other — #4962
 
       vi.stubEnv('MODE', CAPTURE_MODE);
       const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 };
-      view.render({ ...plain, film: { lens, exposure: { first: 0, draws: 1, of: 1 } } });
+      view.render({
+        ...plain,
+        film: { lens, rider: plain.camera, exposure: { first: 0, draws: 1, of: 1 } },
+      });
       expect(filmed).toMatchObject({ bias: -2, shade: 0, silhouettes: false });
       expect(filmed?.sky).toBeTruthy();
       // Not the photograph's noon.

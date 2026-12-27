@@ -245,6 +245,9 @@ describe('a ride filmed by a camera of its own — #4937', () => {
     const rider = opened.markers.find((marker) => marker.kind === 'rider');
     const { eye } = cameraRig(opened.camera);
     expect(Math.hypot(eye.x - (rider?.x ?? 0), eye.z - (rider?.z ?? 0))).toBeCloseTo(3, 1);
+    // #4983: and what is still coming in does by the rider's place, not by the camera's.
+    const follows = { x: opened.film?.rider.x ?? 0, z: opened.film?.rider.z ?? 0 };
+    expect(Math.hypot(follows.x - (rider?.x ?? 0), follows.z - (rider?.z ?? 0))).toBeLessThan(1);
     // A moment later, within the same frame of film, the ride has moved on.
     // The ride's own ticks are 50 ms: what is drawn is between two (`drawnAt`).
     const next = (await stepTo(OPENS_MS + 1)).markers.find((marker) => marker.kind === 'rider');

@@ -801,6 +801,12 @@ export interface FilmExposure {
 /** @see SceneFrame.film */
 export interface FilmFrame {
   readonly lens: FilmLens;
+  /**
+   * Where the ride's own camera follows the rider: a tree still coming in ahead
+   * of them does so by how far it is from there, and not from the film's camera
+   * — #4983. Required: without it a tree would come in whole, or never.
+   */
+  readonly rider: { readonly x: number; readonly z: number };
   /** Absent, the frame is drawn once to the canvas through the lens's middle, and is no film frame. */
   readonly exposure?: FilmExposure | undefined;
 }

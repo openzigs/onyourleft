@@ -21785,6 +21785,8 @@ function impostorMaterial(
 
 /** #4962: whether the frame being drawn is a film camera's. Written by the view about to draw, in the capture build alone. */
 let filming = false;
+/** #4983: and where its rider is. @see FilmFrame.rider */
+let filmedRider: FilmFrame['rider'] | undefined;
 
 /**
  * How many items a belt may draw of a frame it is allowed `budget` of: all of
@@ -22457,7 +22459,7 @@ export class RealisticVegetationBelt {
       this.#keep = new Float32Array(end);
     }
     const visibleOnly = this.#levels.rankOnly === 'visible';
-    const film = filming && import.meta.env.MODE === CAPTURE_MODE;
+    const rider = filming && import.meta.env.MODE === CAPTURE_MODE ? (filmedRider ?? pose) : pose;
     for (let index = 0; index < end; index += 1) {
       const item = items[index] as ScatterItem;
       const each = this.#slotFor(item);
@@ -22468,9 +22470,8 @@ export class RealisticVegetationBelt {
       // neither drawn nor ranked — it no more shows than one out of view.
       if (each.tree) {
         // #4645: and a composed one fades in at the end of its own distance.
-        // #4974: but for a film shot, which looks back at trees long after they came in.
-        const keep =
-          nearTreeKeep(item.x, item.z, pose, this.#nearFade) * (film ? 1 : farTreeKeep(item, pose));
+        // #4983: by how far it is from the rider, wherever a film shot's camera is.
+        const keep = nearTreeKeep(item.x, item.z, pose, this.#nearFade) * farTreeKeep(item, rider);
         this.#keep[index] = keep;
         if (keep <= 0) continue;
       }
@@ -39452,6 +39453,7 @@ class ThreeGameView implements GameView {
     // #4962: and a film shot's own light and sun, in the capture build and no other.
     if (import.meta.env.MODE === CAPTURE_MODE) {
       filming = given.film !== undefined;
+      filmedRider = given.film?.rider;
       const golden = this.#shot?.golden;
       if (golden !== undefined) frame = { ...frame, world: goldenWorld(given.world, golden) };
       if (filming) this.#realistic?.vegetation.setNearTreeFade('off');

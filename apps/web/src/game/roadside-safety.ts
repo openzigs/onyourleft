@@ -730,6 +730,13 @@ export interface RoadsideScene {
   readonly land: LandClassMask;
   readonly corridor: RoadCorridor;
   readonly riderDistance: number;
+  /**
+   * #4983: how far behind the rider {@link RoadsideInView.railedAt} is still
+   * asked, for a film shot that keeps its lamps and benches that far back
+   * (`scene.ts` §`SceneInput.behindMetres`): one a rail had kept out would
+   * stand there as the rail went. What is drawn goes where it always does.
+   */
+  readonly behindMetres?: number | undefined;
   readonly bridges: readonly ParapetSpan[];
   readonly sideRoads: readonly SideRoad[];
   readonly footways: readonly FootwayPiece[];
@@ -859,7 +866,7 @@ export function roadsideInView(scene: RoadsideScene): RoadsideInView {
   const placement = roadsidePlacement({
     from: Math.max(
       (rows[0] as CorridorPoint).along,
-      scene.riderDistance - ROADSIDE_DRAW_BEHIND_METRES,
+      scene.riderDistance - Math.max(ROADSIDE_DRAW_BEHIND_METRES, scene.behindMetres ?? 0),
     ),
     to: Math.min(
       (rows[rows.length - 1] as CorridorPoint).along,

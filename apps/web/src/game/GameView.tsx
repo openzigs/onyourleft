@@ -7361,7 +7361,7 @@ function GameScreen({
                   ...frame,
                   camera: filmed.camera,
                   markers: filmed.markers,
-                  film: { lens: filmed.lens, exposure: captureExposure() },
+                  film: { lens: filmed.lens, rider: frame.camera, exposure: captureExposure() },
                 },
           );
           // #3152: told to the capture tool, which steps the next frame only

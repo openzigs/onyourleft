@@ -157,8 +157,8 @@ describe('the scripted room — #4937', () => {
       expect(markers).toHaveLength(others.length + 1);
       for (const marker of markers) {
         const { across } = alongRoad(corridor, marker, along);
-        // On a straight the app draws one who comes back past the others 2.41 m
-        // out, 0.94 m short of the paint: the nearest anybody comes to it.
+        // On a straight the app draws one who comes back past the others 2.42 m
+        // out, 0.93 m short of the paint: the nearest anybody comes to it.
         expect(
           Math.abs(across),
           `${marker.kind} across the road at ${String(second)} s`,
@@ -204,6 +204,56 @@ describe('the scripted room — #4937', () => {
     after.forEach((metres, index) => {
       expect(metres - (before[index] as number)).toBeCloseTo(speed / 10, 3);
     });
+  });
+
+  it('rides its rider at the power the ride reports, and on no draft as the app’s own ride does — #4961', async () => {
+    const { room, to } = await inTheRoom(0);
+    const alone = new GameSimulation({
+      profile,
+      conditions: rideConditionsFor(kilograms(CAPTURE_RIDER_KILOGRAMS), 'hoods'),
+      startMetres: GROUP.startMetres,
+    });
+    const started = room.own()?.atLocalMs ?? Number.NaN;
+    alone.advanceTo(started, { power: watts(0), live: true });
+    for (let frame = 1; frame <= 57 * 30; frame += 1) {
+      to(frame / 30);
+      const now = room.own()?.atLocalMs ?? Number.NaN;
+      const { watts: power } = captureReadingAt(GROUP, (now - started) / 1000);
+      alone.advanceTo(now, { power: watts(power), live: true });
+    }
+    const own = room.own()?.rider;
+    expect(own?.distanceMetres).toBeCloseTo(alone.state.ride.distance, 0);
+    expect(own?.speedMetresPerSecond).toBeCloseTo(alone.state.ride.speed, 3);
+    // And in the draft of the others, on the same power, further.
+    const drafted = await inTheRoom(100);
+    drafted.to(57);
+    expect(drafted.room.own()?.rider.distanceMetres).toBeGreaterThan(
+      (own?.distanceMetres ?? Number.NaN) + 10,
+    );
+  });
+
+  it('gives each of the others the speed they are seen to move at, coming up and dropping back too — #4961', async () => {
+    const { room, to } = await inTheRoom(70);
+    const now = (): number => room.own()?.atLocalMs ?? Number.NaN;
+    /** The most any of them has been faster or slower than the rider. */
+    let most = 0;
+    for (let second = 1; second <= 57; second += 1) {
+      to(second);
+      const [at, own] = [now(), room.own()?.rider.speedMetresPerSecond ?? Number.NaN];
+      const before = room.others(at);
+      to(second + 0.1);
+      const after = new Map(room.others(now()).map((each) => [each.riderId, each.distanceMetres]));
+      for (const { riderId, distanceMetres, speedMetresPerSecond } of before) {
+        const moved = (after.get(riderId) ?? Number.NaN) - distanceMetres;
+        expect(
+          Math.abs(speedMetresPerSecond - (1000 * moved) / (now() - at)),
+          `seat ${String(riderId)} at ${String(second)} s`,
+        ).toBeLessThan(0.2);
+        most = Math.max(most, Math.abs(speedMetresPerSecond - own));
+      }
+    }
+    // Not that of the rider: somebody was a good deal faster or slower.
+    expect(most).toBeGreaterThan(1);
   });
 
   it('gives the rider the draft of where everybody is, at the strength they set', async () => {

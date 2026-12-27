@@ -53,6 +53,7 @@ import {
   scatterSeed,
   type ScatterItem,
   type ScatterKind,
+  wholeOf,
 } from '../scatter';
 import {
   ageScale,
@@ -337,7 +338,8 @@ export function* composedSteps(composition: Composition, ground: ComposedGround)
  * `keptMetres` is a film shot's alone (#4974, `scene.ts`
  * §`SceneInput.behindMetres`): its camera may look back down the road, so what
  * the rider was shown at any place over that many metres stays, after what they
- * are shown here, and none of it counts against `most`.
+ * are shown here, and none of it counts against `most`. What of it is behind
+ * them is whole, and what is ahead still fades in, as a ride's does (#4983).
  */
 export function composedInView(
   composition: Composition,
@@ -355,21 +357,38 @@ export function composedInView(
   if (entry.within?.most !== most) {
     entry.within = { most, reach: new Map(), rider: new Map(), plants: new Map() };
   }
-  let shown = shownAt(entry, entry.within, step, fromMetres, toMetres);
-  if (kept > 0) {
-    const plants = new Set(shown.plants);
-    const furniture = new Set(shown.furniture);
+  const now = shownAt(entry, entry.within, step, fromMetres, toMetres);
+  let shown: ComposedInView;
+  if (kept === 0) {
+    shown = { plants: now.plants.map(({ item }) => item), furniture: now.furniture };
+  } else {
+    const plants = new Set(now.plants);
+    const furniture = new Set(now.furniture);
     for (let before = step - 1; before >= step - kept; before -= 1) {
       const then = shownAt(entry, entry.within, before, fromMetres, toMetres);
       for (const plant of then.plants) plants.add(plant);
       for (const piece of then.furniture) furniture.add(piece);
     }
-    shown = { plants: [...plants], furniture: [...furniture] };
+    const at = step * COMPOSED_STEP_METRES;
+    shown = {
+      plants: [...plants].map(({ item, along }) =>
+        isBehind(ground.profile, at, along) ? wholeOf(item) : item,
+      ),
+      furniture: [...furniture],
+    };
   }
   entry.step = step;
   entry.kept = kept;
   entry.last = shown;
   return shown;
+}
+
+/** Whether `along` is behind a rider at `at`, the shorter way round a loop. */
+function isBehind(profile: RouteProfile, at: number, along: number): boolean {
+  const away = along - distanceOnRoute(profile, at);
+  if (!profile.loop) return away < 0;
+  const total = profile.totalDistance;
+  return ((away % total) + total) % total > total / 2;
 }
 
 /** What stands about a rider `step` steps along. @see composedInView */
@@ -379,11 +398,11 @@ function shownAt(
   step: number,
   fromMetres: number,
   toMetres: number,
-): ComposedInView {
+): { readonly plants: readonly Drawn[]; readonly furniture: readonly ComposedPiece[] } {
   const { ground } = entry;
   const { profile } = ground;
   const at = step * COMPOSED_STEP_METRES;
-  const plants: ScatterItem[] = [];
+  const plants: Drawn[] = [];
   const furniture: ComposedPiece[] = [];
   const total = profile.totalDistance;
   const from = Math.max(fromMetres, at - COMPOSED_BEHIND_METRES);
@@ -399,12 +418,13 @@ function shownAt(
   const rider = drawnRoadPosition(profile, ground.origin, at);
   const place = placeOf(profile, at);
   for (const chunk of chunksOver(profile, from, toMetres)) {
-    for (const { item, along, seen, over } of drawnOf(entry, within, chunk)) {
+    for (const plant of drawnOf(entry, within, chunk)) {
+      const { item, along, seen, over } = plant;
       // As the crow flies: across a bend, what is far along the road is near.
       if (Math.hypot(item.x - rider.x, item.z - rider.z) > seen) continue;
       const steps = stepsFrom(profile, place, along);
       if (steps > over.ahead || steps < over.behind) continue;
-      if (ahead(along) >= -COMPOSED_BEHIND_METRES) plants.push(item);
+      if (ahead(along) >= -COMPOSED_BEHIND_METRES) plants.push(plant);
     }
     for (const { item } of furnitureOf(entry, chunk)) {
       if (ahead(item.along) >= -COMPOSED_BEHIND_METRES) furniture.push(item);
