@@ -18,7 +18,7 @@
  * the chapter list for the description. #3223: `--music aurora-ride` mixes
  * the app's own CC0 menu loop under it, and a description draft credits it.
  *
- * #4937: `-- --shot park-beside --archive <map>` renders one shot of the demo
+ * #4937: `-- --shot park-wide --archive <map>` renders one shot of the demo
  * film (`scripts/film.ts`) to a ProRes 422 HQ master at 3840×2160.
  *
  * Needs `ffmpeg` with `libx264` on the PATH and the pinned Chromium
@@ -28,7 +28,7 @@
 import { fileURLToPath } from 'node:url';
 
 import { captureName, parseCaptureArgs, parseScriptArgs } from './capture-args';
-import { parseFilmArgs } from './film-args';
+import { filmCredit, parseFilmArgs } from './film-args';
 import { renderCapture } from './render-capture';
 import { renderFilm } from './render-film';
 import { renderScript } from './render-script';
@@ -66,12 +66,8 @@ if (argv.includes('--shot')) {
         'range; `stops` on the shot’s camera brings it down',
     );
   }
-  if (asked.request.archive !== undefined) {
-    console.log(
-      'film: this shot is drawn from map data and has no ride screen to credit it: the film ' +
-        'must show © OpenStreetMap contributors',
-    );
-  }
+  const credit = filmCredit(asked.request);
+  if (credit !== undefined) console.log(`film: ${credit}`);
   process.exit(0);
 }
 if (argv.includes('--script')) {

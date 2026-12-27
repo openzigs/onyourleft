@@ -2,26 +2,35 @@
 
 /**
  * #4937: the capture build's scripted room, and the two scripts it was built
- * beside, ridden on the capture's own route by the game's own simulation. That
+ * beside, ridden on the road each has by the game's own simulation. That
  * a ride in the room is the one the screen shows is `capture-room-wiring.test.tsx`'s.
  */
 
-import { kilograms, watts } from '@onyourleft/domain';
-import { decodeGpxRoute } from '@onyourleft/fit';
+import { kilograms, watts, type RouteProfile } from '@onyourleft/domain';
 import { draftAtStrength, fieldDraftFactors } from '@onyourleft/physics';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CAPTURE_RIDER_KILOGRAMS, captureRouteGpx } from '../../tools/capture/capture-args';
+import { CAPTURE_RIDER_KILOGRAMS } from '../../tools/capture/capture-args';
 import type { RoomConnection } from '../net/room-port';
 import { captureRoom, roomGapAt } from './capture-room';
 import { CAPTURE_MODE, CAPTURE_SCENES, captureReadingAt, type CaptureScene } from './capture-scene';
 import { pacerChoice } from './pacer-choice';
+import { loadBuiltInPresets } from './presets/presets';
 import { rideConditionsFor } from './rider';
 import { GameSimulation } from './simulation';
 
-const { profile } = decodeGpxRoute(captureRouteGpx());
 const GROUP = CAPTURE_SCENES['group-ride'] as CaptureScene;
 const PACER = CAPTURE_SCENES['pacer-gap'] as CaptureScene;
+
+/** The road both scripts are ridden on since #4962. */
+let profile: RouteProfile;
+
+beforeAll(async () => {
+  expect(PACER.route?.id).toBe(GROUP.route?.id);
+  const found = (await loadBuiltInPresets()).find((card) => card.route.id === GROUP.route?.id);
+  if (found === undefined) throw new Error('the scenes’ route is not one the app has');
+  profile = found.route.profile;
+});
 
 beforeEach(() => {
   vi.stubEnv('MODE', CAPTURE_MODE);
@@ -42,7 +51,11 @@ async function inTheRoom(strength: number): Promise<{
     () => Promise.resolve([{ profile }]),
     () => now,
   );
-  expect((await ports?.rooms.join('ANY'))?.kind).toBe('joined');
+  // #4962: named for the course it is on, as a real room is, for its scenery and its credit.
+  expect(await ports?.rooms.join('ANY')).toMatchObject({
+    kind: 'joined',
+    room: { builtInCourse: 'preset:central-park' },
+  });
   const room = ports?.room.join({
     roomId: 'any',
     routeSha256: undefined,
@@ -195,7 +208,7 @@ describe('the pacer’s script — #4937', () => {
       if (frame % 30 === 0) ahead.push((bot?.state.distance ?? Number.NaN) - own.distance);
     }
     // Held, from where the shot opens until the legs go.
-    expect(Math.max(...ahead.slice(14, 23).map(Math.abs))).toBeLessThan(1.5);
+    expect(Math.max(...ahead.slice(14, 21).map(Math.abs))).toBeLessThan(1.5);
     // Lost: two seconds and more of road.
     expect(Math.max(...ahead)).toBeGreaterThan(20);
     expect(ahead.indexOf(Math.max(...ahead))).toBeGreaterThan(36);

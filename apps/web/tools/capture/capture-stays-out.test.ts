@@ -9,6 +9,7 @@ import {
 } from '../../src/game/capture-scene';
 import { CAPTURE_SHOT_KEY } from '../../src/game/capture-film';
 import { CAPTURE_ROOM_ID } from '../../src/game/capture-room';
+import { FILM_SUN_MARK } from '../../src/game/film-light';
 import { FilmGate } from '../../src/game/three-renderer';
 import {
   CAPTURE_BUILD_MODE,
@@ -75,6 +76,8 @@ describe('no build but the capture tool’s carries capture mode — PR #3160', 
     const [shot, gate] = CAPTURE_FILM_MARKS;
     expect(CAPTURE_SHOT_KEY.startsWith(shot)).toBe(true);
     expect(new FilmGate().programs.every((name) => name.startsWith(gate))).toBe(true);
+    // #4962: and the shadow map only a film shot has.
+    expect(FILM_SUN_MARK.startsWith(gate)).toBe(true);
     expect(CAPTURE_ROOM_ID.startsWith(CAPTURE_ROOM_MARK)).toBe(true);
     for (const code of [
       `x["${CAPTURE_SHOT_KEY}"]`,

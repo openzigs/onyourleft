@@ -323,6 +323,10 @@ describe('the realistic sky is drawn last, and the hills after it — #4750', ()
     expect(source.match(/\bscene\.background = [^;]+;/g)).toEqual([
       // `SkyBackdrop.draw`, and the colour a new view starts with.
       'scene.background = sky === undefined || last ? plain : sky;',
+      // `FilmSun`'s, the capture build's alone (#4962): none while the sun's own
+      // map is drawn, and then the one it found (`film-sun.test.ts`).
+      'scene.background = null;',
+      'scene.background = background;',
       'scene.background = this.#sky;',
     ]);
     // The view's two frames that know the sky: the world applied, and each frame after.

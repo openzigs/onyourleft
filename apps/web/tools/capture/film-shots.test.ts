@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * #4962: the film's shots, each stood on the road it is filmed on, with the
+ * rider where the scene's own script has her. What a shot must be to be worth
+ * opening with, as far as that can be measured; whether it is any good is for
+ * a person to look at (`docs/demo-video.md`).
+ *
+ * ⚠️ No map is read, so what a tree or a building hides is not seen here.
+ */
+
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import { kilograms, metres, watts, type RouteProfile } from '@onyourleft/domain';
+
+import { cameraRig, type RigPoint } from '../../src/game/camera';
+import { leavesIn } from '../../src/game/bare-trees';
+import { CaptureFilm } from '../../src/game/capture-film';
+import { CAPTURE_SCENES, captureReadingAt, type CaptureScene } from '../../src/game/capture-scene';
+import { filmSunToward } from '../../src/game/film-light';
+import type { FilmLens } from '../../src/game/port';
+import { loadBuiltInPresets } from '../../src/game/presets/presets';
+import { rideConditionsFor } from '../../src/game/rider';
+import { sceneFrame } from '../../src/game/scene';
+import { calendarDayAt, seasonOn } from '../../src/game/season';
+import { GameSimulation } from '../../src/game/simulation';
+import { corridorOrigin } from '../../src/game/terrain';
+import { routeHemisphere, routeLatitudeMagnitude } from '../../src/game/world';
+import { CAPTURE_RIDER_KILOGRAMS } from './capture-args';
+import { filmRideOptions, type FilmRequest } from './film-args';
+import { FILM_SHOTS, type FilmScene } from './scripts/film';
+
+const ASPECT = 16 / 9;
+let park: RouteProfile;
+
+beforeAll(async () => {
+  const cards = await loadBuiltInPresets();
+  const found = cards.find((card) => card.route.id === CAPTURE_SCENES['park']?.route?.id);
+  if (found === undefined) throw new Error('the park is not a route the app has');
+  park = found.route.profile;
+});
+
+const shotOf = (name: string): FilmScene => {
+  const shot = FILM_SHOTS[name];
+  if (shot === undefined) throw new Error(`no shot ${name}`);
+  return shot;
+};
+
+interface Stood {
+  readonly eye: RigPoint;
+  readonly target: RigPoint;
+  readonly rider: RigPoint & { readonly headingX: number; readonly headingZ: number };
+  readonly lens: FilmLens;
+}
+
+/** Where everything is at each of `seconds` of the shot, the ride before it ridden by the scene's script. */
+function stood(shot: FilmScene, seconds: readonly number[]): Stood[] {
+  const { camera, sky, from } = shot;
+  if (camera === undefined) throw new Error('a shot with no camera');
+  const scene = CAPTURE_SCENES[shot.capture] as CaptureScene;
+  const ride = new GameSimulation({
+    profile: park,
+    conditions: rideConditionsFor(kilograms(CAPTURE_RIDER_KILOGRAMS)),
+    startMetres: scene.startMetres,
+  });
+  const film = new CaptureFilm({
+    ...camera,
+    from,
+    seconds: shot.seconds,
+    golden: typeof sky === 'object' ? sky.golden : undefined,
+  });
+  film.start(0);
+  let now = 0;
+  return seconds.map((second) => {
+    const until = (from + second) * 1000;
+    while (now < until) {
+      now = Math.min(until, now + 50);
+      const { watts: power } = captureReadingAt(scene, now / 1000);
+      ride.advanceTo(now, { power: watts(power), live: true });
+    }
+    const along = ride.state.ride.distance;
+    const frame = sceneFrame({
+      profile: park,
+      origin: corridorOrigin(park),
+      state: { ...ride.state, ride: { ...ride.state.ride, distance: metres(along) } },
+      behindMetres: camera.behindMetres,
+    });
+    const filmed = film.frame(frame, along, now, ASPECT);
+    const rider = frame.markers.find((marker) => marker.kind === 'rider');
+    if (filmed === undefined || rider === undefined) throw new Error('nothing was filmed');
+    expect(filmed.fault).toBeUndefined();
+    return { ...cameraRig(filmed.camera), rider, lens: filmed.lens };
+  });
+}
+
+/** A shot's opening and its end, as near as a frame. */
+const ends = (shot: FilmScene): [Stood, Stood] =>
+  stood(shot, [0, shot.seconds - 0.05]) as [Stood, Stood];
+
+const degrees = (radians: number): number => (radians * 180) / Math.PI;
+
+/** The angle between two directions over the ground, degrees. */
+function between(a: { x: number; z: number }, b: { x: number; z: number }): number {
+  const cosine = (a.x * b.x + a.z * b.z) / (Math.hypot(a.x, a.z) * Math.hypot(b.x, b.z));
+  return degrees(Math.acos(Math.min(1, Math.max(-1, cosine))));
+}
+
+const to = (from: RigPoint, at: RigPoint): { x: number; z: number } => ({
+  x: at.x - from.x,
+  z: at.z - from.z,
+});
+
+/** How far round from straight ahead of the rider the camera stands: 180 is dead behind. */
+const roundFrom = ({ eye, rider }: Stood): number =>
+  between(to(rider, eye), { x: rider.headingX, z: rider.headingZ });
+
+const FILMED = Object.entries(FILM_SHOTS).filter(([, shot]) => shot.camera !== undefined);
+
+describe('the film’s shots, on their own road — #4962', () => {
+  it('has the opening’s three, the plate and the bare trees, and no other camera', () => {
+    expect(FILMED.map(([name, shot]) => [name, shot.seconds])).toEqual([
+      ['park-wide', 6],
+      ['park-side', 4],
+      ['park-front', 5],
+      ['park-plate', 8],
+      ['park-bare', 4],
+    ]);
+  });
+
+  it.each(FILMED)('%s neither begins nor rests on a rider from low behind', (_, shot) => {
+    for (const at of ends(shot)) {
+      // Behind the line of her shoulders, and no higher than they are.
+      const low = roundFrom(at) > 100 && at.eye.y - at.rider.y < 1.4;
+      expect(low && inFrame(at)).toBe(false);
+    }
+  });
+
+  it.each(FILMED)(
+    '%s has its own golden sun, 12° to 20° up, behind the rider or beside her',
+    (name, shot) => {
+      if (typeof shot.sky !== 'object') throw new Error('not in golden light');
+      const { golden } = shot.sky;
+      expect(golden.elevationDegrees).toBeGreaterThanOrEqual(12);
+      expect(golden.elevationDegrees).toBeLessThanOrEqual(20);
+      if (name === 'park-plate') return;
+      for (const { eye, rider } of ends(shot)) {
+        // A sun within an eighth of a turn of the camera is the flat light this is instead of.
+        expect(between(filmSunToward(golden), to(rider, eye))).toBeGreaterThan(45);
+      }
+    },
+  );
+
+  it('opens wide through a long lens, on a rider who is small and comes closer', () => {
+    const shot = shotOf('park-wide');
+    expect(shot.camera?.millimetres).toBeGreaterThanOrEqual(85);
+    const [first, last] = ends(shot);
+    for (const at of [first, last]) {
+      expect(inFrame(at)).toBe(true);
+      expect(roundFrom(at)).toBeLessThan(30);
+    }
+    const height = ({ eye, rider, lens }: Stood): number =>
+      1.7 /
+      (2 *
+        Math.hypot(eye.x - rider.x, eye.z - rider.z) *
+        Math.tan((lens.fieldOfViewDegrees * Math.PI) / 360));
+    expect(height(first)).toBeLessThan(0.12);
+    expect(height(last)).toBeGreaterThan(1.8 * height(first));
+  });
+
+  it.each(['park-side', 'park-bare'])(
+    '%s is close beside her, at the height of the wheels',
+    (name) => {
+      for (const at of ends(shotOf(name))) {
+        expect(inFrame(at)).toBe(true);
+        expect(at.eye.y - at.rider.y).toBeLessThan(0.7);
+        expect(Math.hypot(...Object.values(to(at.eye, at.rider)))).toBeLessThan(3.2);
+        expect(Math.abs(roundFrom(at) - 90)).toBeLessThan(15);
+      }
+    },
+  );
+
+  it('sees her chest and face from in front and to one side, through 85 mm, the rest soft', () => {
+    const shot = shotOf('park-front');
+    expect(shot.camera).toMatchObject({ millimetres: 85 });
+    expect(shot.camera?.aperture).toBeLessThanOrEqual(2.8);
+    for (const at of ends(shot)) {
+      expect(inFrame(at)).toBe(true);
+      expect(roundFrom(at)).toBeGreaterThan(15);
+      expect(roundFrom(at)).toBeLessThan(45);
+      expect(at.eye.y - at.rider.y).toBeLessThan(1.5);
+    }
+  });
+
+  it('has a plate for a presenter: still, at eye height, focused two metres off, and nobody riding through it', () => {
+    const shot = shotOf('park-plate');
+    const seconds = Array.from({ length: shot.seconds + 1 }, (_, second) => Math.min(second, 7.95));
+    const all = stood(shot, seconds);
+    for (const at of all) {
+      expect(inFrame(at, 5)).toBe(false);
+      expect(at.eye).toEqual(all[0]?.eye);
+      expect(at.target).toEqual(all[0]?.target);
+      expect(at.lens.focusMetres).toBeCloseTo(2, 1);
+    }
+    expect(shot.camera?.keys[0]?.eye.up).toBeCloseTo(1.6, 1);
+    // A point far off is a disc over a fiftieth of the picture wide.
+    const { focusMetres, apertureMetres, fieldOfViewDegrees } = (all[0] as Stood).lens;
+    const wide = 2 * focusMetres * Math.tan((fieldOfViewDegrees * Math.PI) / 360) * ASPECT;
+    expect((2 * apertureMetres) / wide).toBeGreaterThan(0.02);
+  });
+
+  it('is in the park’s own autumn, before its decorations, and once in the winter with the trees bare', () => {
+    const season = (name: string) => {
+      const { dateMs } = filmRideOptions({ width: 1280 } as FilmRequest, shotOf(name));
+      if (dateMs === undefined) throw new Error(`${name} is on no day of its own`);
+      return seasonOn(
+        calendarDayAt(dateMs, 'UTC'),
+        routeHemisphere(park),
+        routeLatitudeMagnitude(park),
+        true,
+      );
+    };
+    for (const name of [
+      'park-wide',
+      'park-side',
+      'park-front',
+      'park-plate',
+      'pacer-gap',
+      'group-ride',
+    ]) {
+      expect(season(name).holiday, name).toBeUndefined();
+      expect(season(name).nature.autumn, name).toBeGreaterThan(0.9);
+      expect(season(name).nature.winter, name).toBe(0);
+    }
+    expect(season('park-bare').holiday).toBeUndefined();
+    expect(leavesIn(season('park-bare').nature).bare).toBeGreaterThan(0.99);
+  });
+
+  it('has the group ride and the pacer in the park too, on the ride screen as the app has it', () => {
+    for (const name of ['pacer-choose', 'pacer-gap', 'group-strength', 'group-ride']) {
+      const shot = shotOf(name);
+      expect(CAPTURE_SCENES[shot.capture]?.route).toEqual(CAPTURE_SCENES['park']?.route);
+      expect(CAPTURE_SCENES[shot.capture]?.mapped).toBe(true);
+      expect(shot.camera).toBeUndefined();
+      // No light of the film's own over a picture of the app.
+      expect(shot.sky).toBeUndefined();
+    }
+  });
+});
+
+/** Whether the rider is in the picture, or within `spare` degrees of its side. */
+function inFrame({ eye, target, rider, lens }: Stood, spare = 0): boolean {
+  const half = degrees(Math.atan(Math.tan((lens.fieldOfViewDegrees * Math.PI) / 360) * ASPECT));
+  return between(to(eye, target), to(eye, rider)) < half + spare;
+}

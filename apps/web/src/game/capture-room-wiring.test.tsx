@@ -12,7 +12,7 @@
  */
 
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { kilograms } from '@onyourleft/domain';
 import { decodeGpxRoute } from '@onyourleft/fit';
@@ -28,15 +28,18 @@ import { mount, queryAll, settle, typeInto, type Mounted } from '../testing/moun
 import { CAPTURE_MODE, CAPTURE_SCENES, type CaptureTarget } from './capture-scene';
 import { GameView, type GamePort } from './GameView';
 import type { GameRenderer, SceneFrame } from './port';
+import { loadBuiltInPresets } from './presets/presets';
 import { NO_SENSORS } from './sensors';
 
 const { profile } = decodeGpxRoute(captureRouteGpx());
-/** Far fewer than a film's: the ride's own step is a twentieth of a second. */
-const FPS = 5;
+/** Far fewer than a film's: the ride's own step is a twentieth of a second, and each frame is a whole one of the page's. */
+const FPS = 2;
 
 function gamePort(id = 'route-own'): GamePort {
   return {
     listRoutes: () => Promise.resolve([{ id, name: CAPTURE_ROUTE_NAME, profile, attempts: 0 }]),
+    // Where the scene's own route is since #4962.
+    listPresets: () => loadBuiltInPresets(),
     loadGhost: () => Promise.resolve(undefined),
     readSensors: () => NO_SENSORS,
   };
@@ -104,6 +107,9 @@ function published(): CaptureTarget['__oylCapture'] {
 
 let mounted: Mounted | undefined;
 let on: ReturnType<typeof stage>;
+
+// Read once and kept, so that nothing below waits on ten files.
+beforeAll(() => loadBuiltInPresets());
 
 beforeEach(() => {
   on = stage();
@@ -215,6 +221,9 @@ describe('the scripted group ride — #4937', () => {
     // Two up the road, whose wheels are out of reach.
     expect(others(await rideTo(15))).toBe(2);
     const far = Number.parseInt(field('Draft') ?? '', 10);
+    // #4962: on the scene's own road, not the rider's first, and it says whose map that is of.
+    expect(field('To go')).toMatch(/^8\.8/u);
+    expect(root().textContent).toContain('© OpenStreetMap contributors');
     // On their wheels, and two more behind.
     expect(others(await rideTo(41))).toBe(4);
     const line = Number.parseInt(field('Draft') ?? '', 10);

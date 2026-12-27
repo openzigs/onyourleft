@@ -506,7 +506,7 @@ as data, and `caption-style.test.ts` holds it to what a viewer needs:
 ## Film shots: a camera of its own, to a 4K master (#4937)
 
 ```sh
-pnpm --filter @onyourleft/web run capture -- --shot park-beside --archive /path/to/basemap.pmtiles
+pnpm --filter @onyourleft/web run capture -- --shot park-wide --archive /path/to/basemap.pmtiles
 pnpm --filter @onyourleft/web run capture -- --shot climb-ride-screen
 ```
 
@@ -519,10 +519,12 @@ setup before the ride, with one control being moved.
 
 | Shot | What it is |
 |---|---|
-| `park-beside` | the opening: from beside the rider in the park, in warm, low sun |
+| `park-wide`, `park-side`, `park-front` | the opening (#4962), in the park in autumn: 6 s through a long lens as the rider comes up the bend; 4 s beside the wheels; 5 s of chest and face at 85 mm |
+| `park-plate` | 8 s of the park with nobody riding and the camera still, out of focus, to stand a presenter in front of |
+| `park-bare` | the side shot again on 1 March, with the trees bare |
 | `climb-ride-screen` | the climb, on the ride screen |
-| `pacer-choose`, `pacer-gap` | the pace being set on the picker; then held, lost by about three seconds, and caught again |
-| `group-strength`, `group-ride` | the draft strength being set on the room panel; then up to a pair's wheels, two riders joining from behind, and the one on the front pulling off to the back |
+| `pacer-choose`, `pacer-gap` | the pace being set on the picker; then held, lost by about two seconds, and caught again, in the park |
+| `group-strength`, `group-ride` | in the park: the draft strength being set on the room panel; then up to a pair's wheels, two riders joining from behind, and the one on the front pulling off to the back |
 
 | Option | Values | Default |
 |---|---|---|
@@ -532,7 +534,7 @@ setup before the ride, with one control being moved.
 | `--size` | `WIDTHxHEIGHT`, each a multiple of four | `3840x2160` |
 | `--moments` | moments of the open shutter in each frame | `16` |
 | `--lens-draws` | places on the lens each moment is seen from | `4` |
-| `--archive` | a local copy of the basemap archive, for a shot whose scene rides a mapped route | none |
+| `--archive` | a local copy of the basemap archive, for a shot whose scene rides a mapped route: all of them but `climb-ride-screen` | none |
 | `--out` | a directory | `apps/web/capture/dist` |
 
 Test small: `--size 1280x720 --moments 4 --seconds 2`. A small render is laid out as a page of its
@@ -540,27 +542,48 @@ own size; from 2560 wide the page is half the picture's size and drawn twice as 
 
 **The rider** in every shot, the ride screens as well, is the app's woman rider in the green kit
 (`film-args.ts` §`FILM_RIDER`). No shot has a field for it, so none can leave her out. The tool
-chooses her in Settings, and stops on a frame whose rider is anyone else.
+chooses her in Settings, and stops on a frame whose rider is anyone else. In a shot with a camera of
+its own she looks up the road and smiles (`src/game/film-pose.ts`); a ride keeps the pose it has.
 
-**The group ride** is a script (`src/game/capture-room.ts`), in the capture build alone. Nobody is in
-the room, no instance is asked and nothing is sent. The scene says how far up or down the road from
-the rider each of the others is, second by second. The draft is then worked out from those gaps by the
-same code a real room uses, at the strength set on the panel, so the *Draft* reading is never typed
-in. ⚠️ Two things to know when cutting it:
+**The group ride** is a script (`src/game/capture-room.ts`), in the capture build alone. Nobody is
+in the room, no instance is asked and nothing is sent. The scene says how far up or down the road
+from the rider each of the others is, second by second. The draft is then worked out from those gaps
+by the same code a real room uses, at the strength set on the panel, so the *Draft* reading is never
+typed in. ⚠️ Three things to know when cutting it:
 
+- A room has no map (ADR 0116), so the park around it is the app's own planting of that route and the
+  small map shows only the line. The film shots of the park are drawn from the map.
 - A group ride publishes nobody's name, so nobody is named on screen, in the film or in the app.
 - It is kinder than a real room. A real one sends its riders once a second, and the app carries them on
   between two frames and eases what the next one corrects, so one who brakes or sprints can be a metre
   or so out for up to a second. These are placed at every instant, so there is nothing to correct.
 
-**Light.** A shot has its own `sky`, one of the four the setup offers a rider: `clear`, `overcast`,
-`rain` or `dusk`. Its camera has `stops`, how much lighter the frame is than the ride is drawn; it is
-applied before the tone mapping, so it moves a sky without flattening it. The tool says what share of
-the worst frame is at the top of the master's range, and a graded sky needs that to be nothing.
-`dusk` is the one low sun there is: 8° up and warm. The stored light of a built-in route allows it, but
-only in part: the sky's shade and the light off the ground are the stored ones, and the sun's own
-shade, which is stored for the clear day's sun alone, is worked out as the ride is drawn and reaches
-only as far as it does in the app. There is nothing between the clear day's high sun and dusk.
+**Light.** The shots of the park are in `golden` light (#4962, `src/game/film-light.ts`), which no
+rider is offered: a warm sun 12° to 20° up, a blue sky away from it with low, lit clouds of the
+film's own, light haze, and leaves the sun comes through. The far hills are left out of it. A shot
+gives the sun's height and its bearing by the compass, `sky: { golden: { elevationDegrees,
+bearingDegrees } }`. Put it behind the rider or to one side: from behind the camera it is flat. The
+sky is blue from about 75° either side of the sun, and cream at it. Any other `sky` is one of the
+four the setup offers: `clear`, `overcast`, `rain` or `dusk`. A shot of the ride screen has one of
+those, because it is a picture of the app. Its camera has `stops`, how much lighter the frame is
+than the ride is drawn; it is applied before the tone mapping, so it moves a sky without flattening
+it. The tool says what share of the worst frame is at the top of the master's range, and a graded
+sky needs that to be nothing. `dusk` is the one low sun a rider has: 8° up and warm. The stored
+light of a built-in route allows it, but only in part: the sky's shade and the light off the ground
+are the stored ones, and the sun's own shade, which is stored for the clear day's sun alone, is
+worked out as the ride is drawn and reaches only as far as it does in the app. Between the clear
+day's high sun and dusk there is only `golden`.
+
+**The day.** `on: { month, day }` is the day the shot is ridden, and so its trees: 21 October for
+the autumn, which is before the park's Halloween decorations go up on the 24th, and 1 March for bare
+trees with almost no snow. A shot without one is on the capture's own day in June.
+
+**Film quality** is `golden` light's too, and takes nothing from a rider: it is in the capture build
+alone. Every tree is its finest model at any distance, and is drawn even where the camera does not
+see it, because its shade may be. The sun's shade is a map of the whole scene, drawn again for each
+moment of the shutter from another place on the sun: 4 cm a texel for 165 m around what the shot is
+of, and 4 mm for 8 m around it. Software drawing takes no texture so large, and has a map of half
+the size.
 
 **A camera** is a list of keys, each saying where the eye and the target are at a share of the shot.
 A place is in metres: along the road from the rider, across it from their line (their right is more)
@@ -583,21 +606,33 @@ on road that is not built as the shot opens. ⚠️ It cannot tell a good shot f
 The plants were made to be seen from the ride camera, so look at every new shot, and move a camera
 that shows one as flat.
 
-**Why 30.** The park shot was rendered at 24 and at 30, and stills and frame-to-frame differences
-compared. The film cuts to ride screens whose road and numbers move, and it is watched mostly on
-screens that refresh 60 times a second: 30 shows each frame for two refreshes, where 24 shows them
-for two and three in turn, which is a judder on a steady tracking shot. The picture also moves about
-a tenth less from one frame to the next. It costs a quarter more frames.
+**Why 30.** The park shot of #4937 was rendered at 24 and at 30, and stills and frame-to-frame
+differences compared. The film cuts to ride screens whose road and numbers move, and it is watched
+mostly on screens that refresh 60 times a second: 30 shows each frame for two refreshes, where 24
+shows them for two and three in turn, which is a judder on a steady tracking shot. The picture also
+moves about a tenth less from one frame to the next. It costs a quarter more frames.
 
-**How long it takes**: at 3840 × 2160, 30 fps and the defaults, on one Mac on 2026-12-26, about
-**34 seconds of rendering for each second of a film shot** and 24 for each second of a feature scene,
-and 90 to 100 MB of master for each second. Run it twice on one machine and the frames are the same;
-two machines' may differ in the last bits. On a Mac the GPU draws it. Anywhere else it is Chromium's
-software drawing, which has not been timed.
+**How long it takes**, in seconds of rendering for each second of film at 30 fps and the defaults,
+on one Mac on 2026-12-26:
+
+| | 1280 × 720 | 3840 × 2160 |
+|---|---|---|
+| a shot in `golden` light | 22 to 40 | 147 |
+| a shot of the ride screen | 1 to 4 | 24 |
+
+Switched off one at a time, on a framing of the opening that took 38 at 1280 × 720: the shade is 28
+of them, every tree at its finest 12 (most of it in the shade), sharper distant textures 4, and
+light through the leaves too little to measure. The shares overlap, so they do not add up.
+
+A master is 90 to 100 MB a second at 3840 × 2160. Run it
+twice on one machine and the frames are the same; two machines' may differ in the last bits. On a
+Mac the GPU draws it. Anywhere else it is Chromium's software drawing, which has not been timed.
 
 ⚠️ **The credit.** A film shot of a mapped route has no ride screen, and so no map credit in its
-pixels. The film that uses it must show **© OpenStreetMap contributors** itself; the tool says so when
-it finishes. Never commit a rendered shot. A capture paints no street's name on a route's road.
+pixels. The film that uses it must show **© OpenStreetMap contributors** itself. The pacer and the
+group ride have the ride screen's own credit: keep it in the picture, or show it in the film. The
+tool says which when it finishes. Never commit a rendered shot. A capture paints no street's name on
+a route's road.
 
 None of this is in a product build: `capture-stays-out.ts` fails one that carries the shot's key,
-the averaging programs' names or the scripted room's id, as it does for the scenes.
+the averaging programs' names, the film sun's or the scripted room's id, as it does for the scenes.

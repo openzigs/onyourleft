@@ -29,6 +29,7 @@ import {
   captureExposure,
   CaptureFilm,
   captureFilm,
+  captureShot,
   type CaptureFilmTarget,
   eased,
   filmFault,
@@ -457,6 +458,7 @@ describe('no build but the capture tool’s has a film — #4937', () => {
     const target = asked();
     expect(captureFilm(target)).toBeInstanceOf(CaptureFilm);
     expect(captureFilm({})).toBeUndefined();
+    expect(captureShot(target)).toBe(target[CAPTURE_SHOT_KEY]);
     expect(captureExposure(target)).toEqual({ first: 0, draws: 1, of: 2 });
     publishNegative(() => undefined, target);
     expect(target.__oylCaptureNegative).toBeTypeOf('function');
@@ -467,6 +469,8 @@ describe('no build but the capture tool’s has a film — #4937', () => {
       vi.stubEnv('MODE', mode);
       const target = asked();
       expect(captureFilm(target)).toBeUndefined();
+      // #4962: what the renderer asks before it draws a world in the film's light.
+      expect(captureShot(target)).toBeUndefined();
       expect(captureExposure(target)).toBeUndefined();
       publishNegative(() => undefined, target);
       expect(target.__oylCaptureNegative).toBeUndefined();

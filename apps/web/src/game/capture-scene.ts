@@ -206,11 +206,17 @@ export interface CaptureScene {
 export const CAPTURE_CLIMB_START_METRES = 1_000;
 
 /**
- * Where the scenes that need a level road start on the synthetic route, metres
- * — #4937: on the way down into the valley between its two rises, the only
- * road on it that is not a hill for long enough to hold a pace on.
+ * Where the scenes in the park start, metres round its loop — #4962: before a
+ * stretch, nearly level and with trees close on both sides, that is longer
+ * than any of their shots is.
  */
-export const CAPTURE_VALLEY_START_METRES = 4_500;
+export const CAPTURE_PARK_START_METRES = 800;
+
+/** #4962: what every scene in the park rides. Its map is read from the basemap. */
+const PARK_RIDE = {
+  route: { id: 'preset:central-park', name: 'Central Park loop' },
+  mapped: true,
+} as const;
 
 /**
  * The scenes, by the name the capture tool asks for. The numbers are a fit
@@ -237,10 +243,12 @@ export const CAPTURE_VALLEY_START_METRES = 4_500;
  *   can keep up with. It needs a local copy of the map, as `free-ride` does,
  *   and no street's name is painted on its road.
  * - `pacer-gap` (#4937): with the pacer at the pace set on the picker, held,
- *   then lost and caught again, so the gap opens and closes.
+ *   then lost and caught again, so the gap opens and closes. In the park
+ *   since #4962.
  * - `group-ride` (#4937): a group ride in a scripted room, at the draft
  *   strength set on the room panel: up to a pair's wheels, two more joining
- *   from behind, and the one on the front pulling off to the back.
+ *   from behind, and the one on the front pulling off to the back. In the
+ *   park since #4962.
  */
 export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
   'route-hud': {
@@ -354,26 +362,28 @@ export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
       { second: 15, watts: 235, cadence: 90, heartRate: 142 },
       { second: 60, watts: 225, cadence: 89, heartRate: 146 },
     ],
-    route: { id: 'preset:central-park', name: 'Central Park loop' },
-    startMetres: 1_500,
-    mapped: true,
+    ...PARK_RIDE,
+    startMetres: CAPTURE_PARK_START_METRES,
   },
   'pacer-gap': {
     id: 'oyl-capture-scene:pacer-gap',
     keys: [
       { second: 0, watts: 250, cadence: 86, heartRate: 126 },
       { second: 8, watts: 232, cadence: 90, heartRate: 138 },
-      { second: 20, watts: 226, cadence: 90, heartRate: 143 },
+      { second: 18, watts: 226, cadence: 90, heartRate: 143 },
       // Dropped: the legs go, and the pacer rides away.
-      { second: 23, watts: 90, cadence: 74, heartRate: 146 },
-      { second: 36, watts: 95, cadence: 76, heartRate: 137 },
-      // And back.
-      { second: 40, watts: 400, cadence: 100, heartRate: 148 },
-      { second: 55, watts: 390, cadence: 99, heartRate: 166 },
-      { second: 60, watts: 240, cadence: 90, heartRate: 164 },
+      { second: 20, watts: 20, cadence: 62, heartRate: 146 },
+      { second: 35, watts: 20, cadence: 64, heartRate: 134 },
+      // And back, easing off onto its wheel.
+      { second: 38, watts: 420, cadence: 101, heartRate: 146 },
+      { second: 52, watts: 420, cadence: 100, heartRate: 166 },
+      { second: 56, watts: 60, cadence: 84, heartRate: 165 },
+      { second: 60, watts: 150, cadence: 88, heartRate: 160 },
     ],
     pacer: { wattsPerKilogram: 2.8 },
     setup: { label: 'Pacer intensity, watts per kilogram', key: 'ArrowUp', times: 4 },
+    // From the start line: a pacer starts there, whoever starts further on.
+    ...PARK_RIDE,
   },
   'group-ride': {
     id: 'oyl-capture-scene:group-ride',
@@ -383,7 +393,8 @@ export const CAPTURE_SCENES: Readonly<Record<string, CaptureScene>> = {
       { second: 40, watts: 215, cadence: 89, heartRate: 142 },
       { second: 55, watts: 245, cadence: 92, heartRate: 147 },
     ],
-    startMetres: CAPTURE_VALLEY_START_METRES,
+    ...PARK_RIDE,
+    startMetres: CAPTURE_PARK_START_METRES,
     room: {
       // An odd seat is drawn to the right of a rider it is level with and an
       // even one to the left (`scene.ts` §`Rider.lane`), so the one who pulls

@@ -44,6 +44,7 @@ import { insideRing, plansNear } from './mapped-buildings';
 import { sceneryReach } from './near-field';
 import type { CameraPose, FilmExposure, FilmLens, SceneFrame } from './port';
 import { CAPTURE_MODE } from './capture-scene';
+import type { FilmSunPlace } from './film-light';
 import type { ScatterItem } from './scatter';
 import { groundedFootprintOf, STRUCTURE_FOOTPRINTS } from './settlements';
 import type { CorridorPoint, RoadCorridor } from './terrain';
@@ -112,6 +113,11 @@ export interface FilmShot {
    * ride's own (`terrain.ts` §`VIEW_BEHIND_METRES`).
    */
   readonly behindMetres?: number | undefined;
+  /**
+   * The film's own light, and where its sun stands in this shot
+   * (`film-light.ts`) — #4962. Absent, the ride's own sky.
+   */
+  readonly golden?: FilmSunPlace | undefined;
 }
 
 /** The width of the frame {@link FilmShot.millimetres} is of: a full-frame camera's. */
@@ -580,8 +586,16 @@ export function captureFilm(
   target: CaptureFilmTarget = globalThis as CaptureFilmTarget,
 ): CaptureFilm | undefined {
   if (import.meta.env.MODE !== CAPTURE_MODE) return undefined;
-  const shot = target[CAPTURE_SHOT_KEY];
+  const shot = captureShot(target);
   return shot === undefined ? undefined : new CaptureFilm(shot);
+}
+
+/** The shot this page was asked to film, as the tool left it. @see captureFilm for the mode */
+export function captureShot(
+  target: CaptureFilmTarget = globalThis as CaptureFilmTarget,
+): FilmShot | undefined {
+  if (import.meta.env.MODE !== CAPTURE_MODE) return undefined;
+  return target[CAPTURE_SHOT_KEY];
 }
 
 /** Which draws of a film frame the next animation frame is. @see captureFilm for the mode */

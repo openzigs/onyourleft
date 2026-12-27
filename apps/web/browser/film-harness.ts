@@ -9,8 +9,11 @@
  * the bytes it would hand `ffmpeg` are compared with the canvas's own picture
  * and with each other. `film.browser.spec.ts` says what each must be.
  *
- * ⚠️ What this does not prove: anything of the realistic world, whose shot is
- * looked at by a person (`docs/demo-video.md`), or of `ffmpeg`.
+ * `film.html?sun` is #4962's: the realistic world in a film shot's golden
+ * light, whose shadows, leaves and sky are programs jsdom cannot link either.
+ *
+ * ⚠️ What this does not prove: that a shot is any good, which a person looks
+ * at (`docs/demo-video.md`), or anything of `ffmpeg`.
  */
 
 import {
@@ -24,12 +27,24 @@ import {
 } from '@onyourleft/domain';
 
 import { cameraRig } from '../src/game/camera';
-import type { FilmExposure, FilmLens, SceneFrame } from '../src/game/port';
-import { qualitySettings } from '../src/game/quality';
+import {
+  CAPTURE_SHOT_KEY,
+  CaptureFilm,
+  type CaptureFilmTarget,
+  type FilmShot,
+} from '../src/game/capture-film';
+import type { FilmExposure, FilmLens, GameView, SceneFrame } from '../src/game/port';
+import { qualitySettings, REALISTIC_LADDER, type QualitySettings } from '../src/game/quality';
 import { sceneFrame } from '../src/game/scene';
 import { atStartLine } from '../src/game/simulation';
 import { corridorOrigin } from '../src/game/terrain';
-import { loadSceneryModels, riderFadeOf, threeGameRenderer } from '../src/game/three-renderer';
+import {
+  drawnWorldOf,
+  loadSceneryModels,
+  riderFadeOf,
+  sceneryDrawnOf,
+  threeGameRenderer,
+} from '../src/game/three-renderer';
 
 export interface FilmMeasurement {
   readonly bytes: number;
@@ -82,9 +97,29 @@ export interface FilmMeasurement {
   readonly blurred: number;
 }
 
+/** #4962: the same place on the same road, under a golden sun on each side of the rider. */
+export interface FilmSunMeasurement {
+  readonly world: string;
+  /** The mean green, 0 to 255, of the road to the rider's left and right, by which side the sun is on. */
+  readonly sunOnLeft: { readonly left: number; readonly right: number };
+  readonly sunOnRight: { readonly left: number; readonly right: number };
+  /** The graphics errors raised in drawing it: a program that did not link is one each time it is used. */
+  readonly glErrors: number;
+  /** How many trees were in it. */
+  readonly trees: number;
+  /** The share of either picture at the very top of a channel. */
+  readonly clipped: number;
+  /** The mean red over the mean blue of the sky, looking at the sun and away from it. */
+  readonly skyWarmth: { readonly toward: number; readonly away: number };
+}
+
 declare global {
   interface Window {
-    __oylFilm?: { readonly measurement?: FilmMeasurement; readonly errors: readonly string[] };
+    __oylFilm?: {
+      readonly measurement?: FilmMeasurement;
+      readonly sun?: FilmSunMeasurement;
+      readonly errors: readonly string[];
+    };
   }
 }
 
@@ -320,11 +355,143 @@ async function measure(): Promise<FilmMeasurement> {
   return measured;
 }
 
-measure().then(
-  (measurement) => {
+/**
+ * `threeGameRenderer.create`, told that the graphics card takes no texture over
+ * {@link SMALL_TEXTURE}: a film shot's shadow map is then an eighth of its size
+ * each way (`film-light.ts` §`filmShadeShare`). Drawn by the runner's software
+ * at the size it would else have, the two of them alone outlast the case.
+ */
+function createWithSmallTextures(canvas: HTMLCanvasElement): GameView {
+  const context = WebGL2RenderingContext.prototype;
+  const own = Object.getOwnPropertyDescriptor(context, 'getParameter') as PropertyDescriptor;
+  Object.defineProperty(context, 'getParameter', {
+    ...own,
+    value(this: WebGL2RenderingContext, name: number): unknown {
+      const said: unknown = (own.value as (name: number) => unknown).call(this, name);
+      return name === this.MAX_TEXTURE_SIZE ? SMALL_TEXTURE : said;
+    },
+  });
+  try {
+    return threeGameRenderer.create(canvas, REALISTIC_LADDER[0] as QualitySettings);
+  } finally {
+    Object.defineProperty(context, 'getParameter', own);
+  }
+}
+
+const SMALL_TEXTURE = 1536;
+
+/** The rider on a level road, from over their back wheel, and the sky, from beside them. */
+async function measureSun(): Promise<FilmSunMeasurement> {
+  const outcome = await threeGameRenderer.loadRealisticWorld();
+  if (!outcome.loaded) throw new Error('the realistic world did not load');
+  const profile = levelRoute();
+  const start = atStartLine(profile);
+  const frame = sceneFrame({
+    profile,
+    origin: corridorOrigin(profile),
+    state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+  });
+  // One view for both suns: nearly all it costs is the linking of its programs.
+  const golden = { elevationDegrees: 16, bearingDegrees: 270 };
+  type At = readonly [along: number, across: number, up: number];
+  const shotOf = (eye: At, target: At): FilmShot => ({
+    from: 0,
+    seconds: 1,
+    keys: [
+      {
+        share: 0,
+        eye: { from: 'rider', along: eye[0], across: eye[1], up: eye[2] },
+        target: { from: 'rider', along: target[0], across: target[1], up: target[2] },
+      },
+    ],
+    ease: 'linear',
+    millimetres: 35,
+    golden,
+  });
+  const above = shotOf([-1.5, 0, 6], [0.2, 0, 0]);
+  (globalThis as CaptureFilmTarget)[CAPTURE_SHOT_KEY] = above;
+  const canvas = document.createElement('canvas');
+  const view = createWithSmallTextures(canvas);
+  view.resize(WIDTH, HEIGHT);
+  const gl = canvas.getContext('webgl2');
+  if (gl === null) throw new Error('no WebGL 2');
+  let clipped = 0;
+  let glErrors = 0;
+  // Out of every picture and shading nothing in one, and drawn all the same: a
+  // film shot draws what it does not see, for its shade. Its leaves are #4962's program.
+  const rider = frame.markers.find(
+    (marker) => marker.kind === 'rider',
+  ) as SceneFrame['markers'][number];
+  const tree: SceneFrame['scatter'][number] = {
+    kind: 'tree-broadleaf',
+    x: rider.x,
+    y: rider.y,
+    z: rider.z + 40,
+    rotation: 0,
+    scale: 1,
+    variant: 0,
+  };
+  /** `shot`'s picture: the mean of `channel` over its columns from `from` to `to`, as shares of its width. */
+  const pictured = (shot: FilmShot): ((channel: number, from: number, to: number) => number) => {
+    const film = new CaptureFilm(shot);
+    film.start(0);
+    const filmed = film.frame(frame, 1_000, 0, WIDTH / HEIGHT);
+    if (filmed === undefined) throw new Error('the shot is not open');
+    // The road and the rider alone in the picture: nothing else is there to shade it.
+    view.render({ ...frame, scatter: [tree], camera: filmed.camera, film: { lens: filmed.lens } });
+    const pixels = new Uint8Array(WIDTH * HEIGHT * 4);
+    gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    if (gl.getError() !== gl.NO_ERROR) glErrors += 1;
+    const top = pixels.filter((level, at) => at % 4 !== 3 && level === 255).length;
+    clipped = Math.max(clipped, top / (pixels.length * 0.75));
+    return (channel, from, to) =>
+      mean(
+        pixels.filter((_, at) => {
+          const across = (Math.floor(at / 4) % WIDTH) / WIDTH;
+          return at % 4 === channel && across >= from && across < to;
+        }),
+      );
+  };
+  // The road runs north, so a sun in the west is on the rider's left.
+  const [west, east] = [270, 90].map((bearingDegrees) => {
+    golden.bearingDegrees = bearingDegrees;
+    const road = pictured(above);
+    const sky = pictured(shotOf([0, -3, 1.6], [0, -30, 30]));
+    return {
+      left: road(1, 0.28, 0.46),
+      right: road(1, 0.54, 0.72),
+      warmth: sky(0, 0, 1) / sky(2, 0, 1),
+    };
+  }) as [Side, Side];
+  const world = drawnWorldOf(view);
+  const trees = sceneryDrawnOf(view);
+  view.destroy();
+  return {
+    world,
+    glErrors,
+    trees,
+    clipped,
+    sunOnLeft: { left: west.left, right: west.right },
+    sunOnRight: { left: east.left, right: east.right },
+    skyWarmth: { toward: west.warmth, away: east.warmth },
+  };
+}
+
+interface Side {
+  readonly left: number;
+  readonly right: number;
+  readonly warmth: number;
+}
+
+const failed = (error: unknown): void => {
+  window.__oylFilm = { errors: [String(error)] };
+};
+if (location.search === '?sun') {
+  measureSun().then((sun) => {
+    window.__oylFilm = { sun, errors: [] };
+  }, failed);
+} else {
+  measure().then((measurement) => {
     window.__oylFilm = { measurement, errors: [] };
-  },
-  (error: unknown) => {
-    window.__oylFilm = { errors: [String(error)] };
-  },
-);
+  }, failed);
+}
