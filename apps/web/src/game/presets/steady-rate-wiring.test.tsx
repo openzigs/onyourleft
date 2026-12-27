@@ -232,10 +232,14 @@ describe('a ride drawn at a steady 30 — #5006', () => {
     fed.length = 0;
     await drawnApart(20);
     expect(fed).toHaveLength(10);
-    for (const { frameMs, stoodMs } of fed) {
+    for (const { frameMs, stoodMs, late } of fed) {
       expect(frameMs).toBeCloseTo(REFRESH_MS, 6);
       expect(stoodMs).toBeCloseTo(2 * REFRESH_MS, 6);
+      expect(late).toBe(false);
     }
+    // And that one was late, where it stood for three.
+    for (const refreshes of [1, 2, 1, 2]) await frame(refreshes * REFRESH_MS);
+    expect(fed.some(({ late }) => late === true)).toBe(true);
   });
 
   it('is not one on another built-in route', async () => {

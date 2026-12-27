@@ -1026,6 +1026,12 @@ export interface QualitySample {
    * realistic ladder's minute of smooth riding and by nothing else.
    */
   readonly stoodMs?: number | undefined;
+  /**
+   * Whether that picture came late for the rate the ride is held to, which on a
+   * 90 or 120 Hz display can be under {@link FRAME_MS_REDUCE_ABOVE} — #5006.
+   * Read by the realistic ladder's count of late frames and by nothing else.
+   */
+  readonly late?: boolean | undefined;
 }
 
 /**
@@ -1821,7 +1827,7 @@ export function nextWorldQuality(
   const late = countFrame(
     state.late ?? NO_LATE_FRAMES,
     sample.frameMs,
-    isHot(sample),
+    isHot(sample) || sample.late === true,
     sample.stoodMs,
   );
   // A comfortable frame ends a run of slow ones and starts none towards a

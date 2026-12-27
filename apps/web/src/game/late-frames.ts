@@ -105,8 +105,8 @@
  * it. The count is of pictures all the same, and a window of 300 is ten seconds.
  * The minute a climb waits for is a minute ridden, so {@link countFrame} is
  * handed how long each picture stood beside how long its frame took. "Late" is
- * the same 45 ms: a picture on time at 30 stands for 33, and one that missed a
- * refresh for 50.
+ * over the same 45 ms, or a picture that stood a refresh longer than it should:
+ * 50 ms on a 60 Hz display, and 44 at 90 (`frame-pacer.ts` §`PacedFrame.late`).
  *
  * Pure throughout: the state is the caller's, and no clock is read.
  */

@@ -726,6 +726,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   still gives up detail, and then itself, before a rung gives up frame rate. A ride that falls back to
   the stylised world is at that world's own rate and quality at once. A lap race, a Delivery round and
   a capture are not held. The two rules a realistic ride steps down on are unchanged; on a held ride
-  a picture that stood for more than the same 45 ms is late whichever of its refreshes came late, and
-  the minute of smooth riding a climb waits for is a minute ridden. Nothing else in this ADR's
+  a picture that stood a refresh longer than it should counts in the share of late frames, whichever of
+  its refreshes came late and also where that is under the same 45 ms, as on a 90 or 120 Hz display;
+  and the minute of smooth riding a climb waits for is a minute ridden. Nothing else in this ADR's
   decisions changes.

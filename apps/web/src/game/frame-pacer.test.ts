@@ -371,6 +371,28 @@ describe('a ride held below its rung — #5006', () => {
     expect(frames[2]?.frameMs).toBeGreaterThan(FRAME_MS_REDUCE_ABOVE);
   });
 
+  it('is told a picture was late on a 90 Hz display, though it stood under 45 ms', () => {
+    const refresh = 1_000 / 90;
+    const pacer = new FramePacer();
+    let at = 1_000;
+    const next = (refreshes: number): PacedFrame =>
+      pacer.frame((at += refreshes * refresh), DISPLAY_RATE, 30);
+    for (let index = 0; index < 90; index += 1) next(1);
+    // The 91st is drawn, every third being so from the first.
+    expect(next(1).draw).toBe(true);
+    // On time: three refreshes. Then four, the drawn frame's own gap two of them.
+    expect([next(1), next(1), next(1)].map((each) => each.late)).toEqual([
+      undefined,
+      undefined,
+      false,
+    ]);
+    expect(next(2).draw).toBe(false);
+    const late = next(2);
+    expect(late).toMatchObject({ draw: true, late: true });
+    expect(late.frameMs).toBeCloseTo(4 * refresh, 6);
+    expect(late.frameMs).toBeLessThan(FRAME_MS_REDUCE_ABOVE);
+  });
+
   it('is told what it always was on a rung that is already as slow, and after a hold that has ended', () => {
     const gaps = [1, 1, 2, 1, 1, 3, 1];
     expect(told(gaps, 24, 30)).toEqual(told(gaps, 24, DISPLAY_RATE));

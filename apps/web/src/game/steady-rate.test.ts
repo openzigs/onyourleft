@@ -3,8 +3,8 @@
 /**
  * The realistic ladder on a ride held at a steady 30 — #5006.
  *
- * A 60 Hz display played through the pacer and `quality.ts` §`nextWorldQuality`,
- * as `GameView`'s loop feeds one from the other. The maintainer's figures for a
+ * A display, 60 Hz unless a test says, played through the pacer and `quality.ts`
+ * §`nextWorldQuality`, as `GameView`'s loop feeds one from the other. The maintainer's figures for a
  * smooth ride (#4637) are measured here on the pictures, as the rider sees them,
  * and not on what the ladder was told: 99 of 100 no more than 33.4 ms after the
  * one before, and none over 67.
@@ -26,9 +26,10 @@ import {
   type WorldQualityState,
 } from './quality';
 
-const VSYNC = 1000 / 60;
-
-/** What a picture costs, in refreshes: to its next animation frame, and to the one after it. */
+/**
+ * What a picture costs, in refreshes: to its next animation frame, and from the
+ * last refresh it skips to the one after it. Those it skips before that are one each.
+ */
 type Cost = readonly [drawn: number, skipped: number];
 const LIGHT: Cost = [1, 1];
 
@@ -49,22 +50,25 @@ function play(
   seconds: number,
   cost: (picture: number) => Cost,
   from: WorldQualityState = INITIAL_REALISTIC_QUALITY,
+  hertz = 60,
 ): Played {
+  const lastSkipped = Math.round(hertz / TARGET_FRAMES_PER_SECOND) - 1;
   const pacer = new FramePacer();
   const moves: { at: number; level: number; rule: StepRule | undefined }[] = [];
   const stood: number[] = [];
   let state = from;
   let at = 0;
   let pictures = 0;
+  let skipped = 0;
   let last: number | undefined;
   while (at < seconds * 1_000) {
-    const { draw, frameMs, stoodMs } = pacer.frame(
+    const { draw, frameMs, stoodMs, late } = pacer.frame(
       1_000 + at,
       worldRung(state).frameCap,
       TARGET_FRAMES_PER_SECOND,
     );
     if (frameMs !== undefined) {
-      const next = nextWorldQuality(state, { frameMs, stoodMs });
+      const next = nextWorldQuality(state, { frameMs, stoodMs, late });
       if (next.quality.level !== state.quality.level) {
         moves.push({ at, level: next.quality.level, rule: next.steppedBy });
       }
@@ -75,7 +79,9 @@ function play(
       last = at;
       pictures += 1;
     }
-    at += cost(pictures)[draw ? 0 : 1] * VSYNC;
+    skipped = draw ? 0 : skipped + 1;
+    const [drawn, held] = cost(pictures);
+    at += ((draw ? drawn : skipped === lastSkipped ? held : 1) * 1_000) / hertz;
   }
   return { state, moves, stood };
 }
@@ -127,6 +133,49 @@ describe('the ladder on a ride held at 30 — #5006', () => {
     expect(ride.moves.every((move) => move.rule !== undefined)).toBe(true);
     // Every animation frame after a drawn one was on time: that gap alone says smooth.
     expect(longest(ride)).toBeGreaterThan(FRAME_MS_REDUCE_ABOVE);
+  });
+
+  it('never climbs on it at 90, 120 or 144 Hz either, where a picture a refresh late stands under 45 ms', () => {
+    const TWO_DOWN: WorldQualityState = {
+      ...INITIAL_REALISTIC_QUALITY,
+      quality: { level: 2, pressure: 0 },
+    };
+    for (const hertz of [90, 120, 144]) {
+      for (const every of [1, 6, 12]) {
+        const cost = (picture: number): Cost => (picture % every === 0 ? [1, 2] : LIGHT);
+        const ride = play(200, cost, TWO_DOWN, hertz);
+        const named = `one in ${String(every)} late at ${String(hertz)} Hz`;
+        expect(within(ride), named).toBeLessThan(0.99);
+        expect(ride.moves.length, named).toBeGreaterThan(0);
+        expect(
+          ride.moves.every((move) => move.rule !== undefined),
+          named,
+        ).toBe(true);
+        // It is a stutter, which costs detail and never the realistic world.
+        expect(ride.state.realistic, named).toBe(true);
+      }
+    }
+  });
+
+  it('does not read a picture on time as late on a display 30 does not divide', () => {
+    // At 40 Hz a picture on time stands for one refresh or two, and two are 50 ms.
+    const slow = play(200, () => LIGHT, STEPPED_DOWN, 40);
+    expect(longest(slow)).toBeGreaterThan(FRAME_MS_REDUCE_ABOVE);
+    expect(slow.moves).toEqual([]);
+    // And an easy ride is still given its rung back on any other.
+    for (const hertz of [50, 60, 75, 90, 100, 120, 144]) {
+      const ride = play(100, () => LIGHT, STEPPED_DOWN, hertz);
+      expect(
+        ride.moves.map(({ level, rule }) => ({ level, rule })),
+        String(hertz),
+      ).toEqual([{ level: 0, rule: undefined }]);
+    }
+  });
+
+  it('steps down one that stutters among frames that need both their refreshes', () => {
+    // So few gaps are one refresh that the refresh is read as two.
+    const ride = play(20, (picture) => (picture % 10 === 6 ? [1, 2] : [2, 1]));
+    expect(ride.moves[0]).toMatchObject({ level: 1, rule: 'late-share' });
   });
 
   it('does not climb where each frame needs both its refreshes: there is no room in them', () => {

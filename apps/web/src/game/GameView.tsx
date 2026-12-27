@@ -7545,8 +7545,9 @@ function GameScreen({
         const previous = qualityRef.current;
         // #2289: frame time alone. The thermal forecast is not read — the
         // owner's ruling; Android throttles a hot device itself.
-        // #5006: with how long its picture stood, where the ride is held at 30.
-        const sample = { frameMs, stoodMs: paced.stoodMs };
+        // #5006: with how long its picture stood and whether that was late,
+        // where the ride is held at 30.
+        const sample = { frameMs, stoodMs: paced.stoodMs, late: paced.late };
         // #2513: a Delivery round's houses are mapped buildings, which only the
         // realistic world draws, so while one runs the ladder holds realism's
         // floor rather than leaving it (`quality.ts` §`nextWorldQuality`).
