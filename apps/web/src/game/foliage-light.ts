@@ -6,7 +6,11 @@
  *
  * ## The impostor's light
  *
- * An impostor strip is eight pictures of the full scan, rendered by
+ * ⚠️ **Two kinds of strip since #5002.** A generated tree's holds its own
+ * colour and no light, and is lit by {@link PICTURE_LIT_GLSL} as the tree's
+ * meshes are; the rest of this section is the scanned firs'.
+ *
+ * Their strip is eight pictures of the full scan, rendered by
  * `tools/realistic/blender/process_tree.py` under the SCRIPT's own sun — so a
  * far tree was lit from wherever that sun happened to be relative to the
  * instance's random turn, and did not answer `world.ts`'s sun at all. Since
@@ -42,10 +46,9 @@
  * beyond a crown some of it comes through the cards turned away from it, and
  * more of the sky with it ({@link LEAF_THROUGH_GLSL}).
  *
- * ⚠️ **The meshes alone.** The far band is a picture relit within
- * {@link IMPOSTOR_RELIGHT_RANGE}, which never let it go so dark; the shares
- * below bring a near crown up to where its far picture already was, so the
- * hand-over between them is nearer to even than it had been.
+ * The meshes, and since #5002 a generated tree's far picture with the same
+ * lines. A scanned fir's picture is relit within
+ * {@link IMPOSTOR_RELIGHT_RANGE}, which never let it go so dark.
  *
  * Pure: names no rendering library.
  */
@@ -189,6 +192,11 @@ export const LEAF_THROUGH_SKY = 0.3;
  */
 export const LEAF_THROUGH_COLOUR = [1.2, 1.05, 0.5] as const;
 
+/** The sun that comes through, a share of the leaf's own colour a channel, as GLSL writes it. */
+const THROUGH_COLOUR = LEAF_THROUGH_COLOUR.map((each) => (each * LEAF_THROUGH_SUN).toFixed(4)).join(
+  ', ',
+);
+
 /**
  * How much of that a leaf has, 0 to 1, by where the sun is, all three
  * directions in the camera's own frame: `normal` the leaf's own toward the eye.
@@ -214,10 +222,55 @@ export const LEAF_THROUGH_GLSL = `float oylLeafThroughOf( vec3 normal, vec3 toEy
  * on a clear day (`realistic-look.ts` §`RealisticShares.leafThrough`).
  */
 export function leafThroughGlsl(card: string): string {
-  const colour = LEAF_THROUGH_COLOUR.map((each) => (each * LEAF_THROUGH_SUN).toFixed(4)).join(', ');
   return `if ( ${card} ) {
 	float oylThrough = oylLeafThrough * oylLeafThroughOf( normal, geometryViewDir, directionalLights[ 0 ].direction );
-	reflectedLight.directDiffuse += directionalLights[ 0 ].color * BRDF_Lambert( material.diffuseContribution ) * vec3( ${colour} ) * oylThrough;
+	reflectedLight.directDiffuse += directionalLights[ 0 ].color * BRDF_Lambert( material.diffuseContribution ) * vec3( ${THROUGH_COLOUR} ) * oylThrough;
 	reflectedLight.indirectDiffuse *= 1.0 + ${LEAF_THROUGH_SKY.toFixed(4)} * oylThrough;
 }`;
 }
+
+/**
+ * What a leaf or a bark gives back off its face, of the light it is lit by,
+ * besides its own colour: **0.04** of it, three's own dielectric, which is as
+ * much as the leaves' colour is in the dark half of a crown.
+ */
+export const PICTURE_SHEEN = 0.04;
+
+/**
+ * How much of the sun leaves that differ have beyond what their mean way has,
+ * by how far short of one that mean is: **0.05**. With the sun square to a
+ * crown half its leaves face it and their mean does not. Leaves turned every
+ * way alike would make it 2 / 3π, and a texel's all face the camera. Set on
+ * the seven kinds of tree 28 m off with the sun at 45°, 90°, 135° and 180°:
+ * a picture is within a tenth of its middle mesh's brightness on average,
+ * which is as near as the full mesh is, and at 90° was 0.68 of it without.
+ */
+export const PICTURE_SPREAD = 0.05;
+
+/**
+ * A distant picture that holds its surface's own colour and no light, lit as
+ * the tree's meshes are — #5002: by the sky the way the texel faces, by the
+ * sun, and by the sun through the leaves from behind ({@link LEAF_THROUGH_GLSL},
+ * which this needs above it), each in the shade of the tree's place.
+ *
+ * `leafy` is the texel as the strip holds it, before a tint or a season turns it.
+ * `normal` is a texel of the strip's normals in the world's frame and NOT made
+ * a unit vector again: it is the mean of the leaves in it, and what a mean of
+ * leaves is lit by is the mean of their light.
+ */
+export const PICTURE_LIT_GLSL = `uniform vec3 oylPictureSky[4];
+uniform vec3 oylPictureSun;
+uniform float oylLeafThrough;
+vec3 oylPictureLit( vec3 surface, vec3 leafy, vec3 normal, vec3 toEye, vec3 toSun, vec2 place ) {
+	vec3 sky = max( oylPictureSky[0] + oylPictureSky[1] * normal.x + oylPictureSky[2] * normal.y + oylPictureSky[3] * normal.z, 0.0 ) * place.y;
+	vec3 sun = oylPictureSun * place.x;
+	// The mean of what the leaves in the texel have of the sun, not what their mean way has: with
+	// the sun square to them, half the leaves face it.
+	float facing = dot( normal, toSun );
+	float face = 0.5 * ( facing + sqrt( facing * facing + ${PICTURE_SPREAD.toFixed(4)} * max( 1.0 - dot( normal, normal ), 0.0 ) ) );
+	// A leaf is green before it is anything else and a bark is not: the sun comes through the one alone.
+	float leaf = smoothstep( 0.05, 0.3, ( leafy.g - max( leafy.r, leafy.b ) ) / max( leafy.g, 0.0001 ) );
+	float through = leaf * oylLeafThrough * oylLeafThroughOf( normal, toEye, toSun );
+	return surface * ( sky * ( 1.0 + ${LEAF_THROUGH_SKY.toFixed(4)} * through ) + sun * ( face + vec3( ${THROUGH_COLOUR} ) * through ) )
+		+ ${PICTURE_SHEEN.toFixed(4)} * ( sky + sun * face );
+}`;

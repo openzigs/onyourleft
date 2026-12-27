@@ -10,6 +10,8 @@ import {
   foliageWindDirection,
   IMPOSTOR_RELIGHT_RANGE,
   LEAF_THROUGH_GLSL,
+  PICTURE_LIT_GLSL,
+  PICTURE_SHEEN,
   leafThroughGlsl,
   normalisedShade,
   relight,
@@ -71,11 +73,9 @@ describe('the far band’s light and the breeze — #630', () => {
         }
       }
     }
-    // Non-vacuity: two sets — the seven generated species' one strip each
-    // (#4640: a strip a species, where each of six trees had its own), and
-    // the five broadleaf species' beside two scanned firs. (Three, with four
-    // scans, until #1293 deleted the scanned broadleaves.)
-    expect(strips).toBe(7 + 7);
+    // Non-vacuity: two sets — the twenty-one generated trees' one each (#5002),
+    // and the fifteen broadleaves' beside two scanned firs'.
+    expect(strips).toBe(21 + 17);
   });
 
   it('sways with the ride’s clock, is still when the clock is, and no two phases move alike', () => {
@@ -264,5 +264,120 @@ return ${out};
         lit(leaf, sun, sun, 63, { ...CLEAR_DAY_LIGHT, leafThrough: 0 }),
       );
     }
+  });
+
+  /** What a distant picture's texel is drawn, by {@link PICTURE_LIT_GLSL}'s own text. */
+  const pictured = (
+    leaf: Triple,
+    normal: Triple,
+    toSun: Triple,
+    sun: number,
+    sky: readonly [Triple, Triple, Triple, Triple],
+    place: readonly [number, number] = [1, 1],
+  ): Triple => {
+    const vec3 = (v: Triple): string => `vec3(${v.map((each) => each.toFixed(12)).join(', ')})`;
+    const picture = new GlslProgram(
+      [
+        `const vec3 oylPictureSky[4] = vec3[4](${sky.map(vec3).join(', ')});`,
+        `const vec3 oylPictureSun = ${vec3([sun, sun, sun])};`,
+        `const float oylLeafThrough = ${CLEAR_DAY_LIGHT.leafThrough.toFixed(12)};`,
+        LEAF_THROUGH_GLSL,
+        PICTURE_LIT_GLSL.replace(/uniform [^;]+;\n/g, ''),
+      ].join('\n'),
+    );
+    return picture.call(
+      'oylPictureLit',
+      leaf,
+      leaf,
+      normal,
+      TO_EYE,
+      toSun,
+      place,
+    ) as unknown as Triple;
+  };
+  const NONE: Triple = [0, 0, 0];
+
+  it('lights a far picture’s leaf as the mesh’s own, whichever way it faces and wherever the sun is — #5002', () => {
+    const leaf: Triple = [0.08, 0.16, 0.04];
+    const elevation = 40;
+    const sun =
+      ((1 - SUN_AMBIENT_SHARE) / Math.sin((elevation * Math.PI) / 180)) * CLEAR_DAY_LIGHT.sun;
+    const sky = SUN_AMBIENT_SHARE * CLEAR_DAY_LIGHT.sky;
+    let behind = 0;
+    for (const degrees of [0, 45, 90, 135, 180]) {
+      const toSun = sunAt(degrees, elevation);
+      for (const normal of CROWN) {
+        const mesh = lit(leaf, normal, toSun, elevation, CLEAR_DAY_LIGHT);
+        const picture = pictured(leaf, normal, toSun, sun, [[sky, sky, sky], NONE, NONE, NONE]);
+        const sheen = PICTURE_SHEEN * (sky + sun * Math.max(dot(normal, toSun), 0));
+        for (const at of [0, 1, 2] as const) {
+          expect(picture[at] - sheen, `${String(degrees)}° ${String(normal)}`).toBeCloseTo(
+            mesh.direct[at] + mesh.sky[at],
+            9,
+          );
+        }
+        if (dot(normal, toSun) < 0 && degrees === 0) behind += 1;
+      }
+    }
+    // Non-vacuity: some of them have the sun behind them.
+    expect(behind).toBeGreaterThan(5);
+  });
+
+  it('lights a texel of many leaves more than their mean way would be, and no more than those leaves are together — #5002', () => {
+    const leaf: Triple = [0.08, 0.16, 0.04];
+    const sky: readonly [Triple, Triple, Triple, Triple] = [[0.4, 0.4, 0.4], NONE, NONE, NONE];
+    // The leaves a texel holds, each turned to the eye: from one side of it to the other.
+    const texel = [-75, -50, -25, 0, 25, 50, 75].map((round): Triple => {
+      const at = (round * Math.PI) / 180;
+      return [Math.sin(at), 0, Math.cos(at)];
+    });
+    const mean = [0, 1, 2].map(
+      (at) => texel.reduce((sum, each) => sum + (each[at] as number), 0) / texel.length,
+    ) as unknown as Triple;
+    // Square to the sun, where the mean way has none of it and half the leaves have.
+    const toSun = sunAt(90, 40);
+    expect(dot(mean, toSun)).toBeCloseTo(0, 9);
+    const together =
+      texel.reduce((sum, each) => sum + pictured(leaf, each, toSun, 2, sky)[1], 0) / texel.length;
+    const picture = pictured(leaf, mean, toSun, 2, sky)[1];
+    // The control: the mean way made a leaf of its own, which is lit by the sky alone.
+    const one = pictured(leaf, unit(mean), toSun, 2, sky)[1];
+    expect(picture).toBeGreaterThan(1.3 * one);
+    expect(picture).toBeLessThan(together);
+  });
+
+  it('lets no sun through a far picture’s bark, and takes the shade of its place off each light — #5002', () => {
+    const bark: Triple = [0.2, 0.17, 0.13];
+    const away = unit([0, -0.2, 1]);
+    const toSun = sunAt(0, 40);
+    // Turned from the sun: the sky's light alone, and its sheen.
+    const dark = pictured(bark, away, toSun, 2, [[0.5, 0.5, 0.5], NONE, NONE, NONE]);
+    for (const at of [0, 1, 2] as const) {
+      expect(dark[at]).toBeCloseTo((bark[at] + PICTURE_SHEEN) * 0.5, 9);
+    }
+    // A leaf there is lit through, where its place is in the sun, and not where it is in shade.
+    const leaf: Triple = [0.08, 0.16, 0.04];
+    const sky: readonly [Triple, Triple, Triple, Triple] = [[0.5, 0.5, 0.5], NONE, NONE, NONE];
+    const shine = (place: readonly [number, number]): number =>
+      pictured(leaf, away, toSun, 2, sky, place)[1];
+    expect(shine([1, 1])).toBeGreaterThan(shine([0, 1]) * 1.3);
+    expect(shine([1, 0])).toBeLessThan(shine([1, 1]));
+    expect(shine([0, 0])).toBe(0);
+  });
+
+  it('gives a far picture the light of the half of the sky it faces — #5002', () => {
+    const leaf: Triple = [0.08, 0.16, 0.04];
+    const sky: readonly [Triple, Triple, Triple, Triple] = [
+      [0.5, 0.5, 0.5],
+      [0.1, 0.1, 0.1],
+      [0.2, 0.2, 0.2],
+      [-0.1, -0.1, -0.1],
+    ];
+    const lightOn = (normal: Triple): number =>
+      // The sun behind the rider, so that none of it is through the leaf.
+      pictured(leaf, normal, [0, 0, 1], 0, sky)[1] / (leaf[1] + PICTURE_SHEEN);
+    expect(lightOn([1, 0, 0])).toBeCloseTo(0.6, 9);
+    expect(lightOn([0, 1, 0])).toBeCloseTo(0.7, 9);
+    expect(lightOn([0, 0, 1])).toBeCloseTo(0.4, 9);
   });
 });

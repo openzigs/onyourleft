@@ -80,7 +80,7 @@ function tree(): RealisticShape {
     parts: [{ geometry: rock.geometry, material: rock.material as never }],
     extent: 1,
     triangles: 12,
-    impostor: { material: water.material as never, texture: {} as never },
+    impostor: { material: water.material as never, layer: 0, texture: {} as never },
   };
 }
 

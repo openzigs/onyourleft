@@ -111,55 +111,26 @@ describe('the kinds layer 2 replaces — ADR 0026 D-12, #474', () => {
     }
   });
 
-  it('gives every tree an impostor — its own, or the first seed of its species’ — and nothing else one', () => {
+  it('gives every tree an impostor of its own, with its normals, and nothing else one — #5002', () => {
     for (const trees of REALISTIC_TREE_SETS) {
       for (const kind of REALISTIC_VEGETATION_KINDS) {
-        const models = realisticVegetation(trees)[kind];
-        for (const model of models) {
-          // #4640: a strip of its own, or the name of the tree whose it is drawn as.
-          expect(model.impostor !== undefined || model.distantAs !== undefined, model.name).toBe(
-            kind.startsWith('tree-'),
-          );
-          expect(model.impostor !== undefined && model.distantAs !== undefined).toBe(false);
+        for (const model of realisticVegetation(trees)[kind]) {
+          expect(model.impostor !== undefined, model.name).toBe(kind.startsWith('tree-'));
           // #630: and its normals, exactly when it has a strip.
           expect(model.impostorNormals !== undefined, model.name).toBe(
             model.impostor !== undefined,
           );
-          if (model.distantAs === undefined) continue;
-          // The picture is a tree of the same kind and the same species (its
-          // name but for the seed's letter), listed BEFORE it — the loader
-          // reads them in order — and with a strip of its own.
-          const at = models.findIndex((each) => each.name === model.distantAs);
-          expect(at, model.name).toBeGreaterThanOrEqual(0);
-          expect(at, model.name).toBeLessThan(models.indexOf(model));
-          expect(models[at]?.impostor, model.name).toBeDefined();
-          expect(model.distantAs.slice(0, -1), model.name).toBe(model.name.slice(0, -1));
         }
       }
     }
-  });
-
-  it('keeps one distant picture a species: seven strips for twenty-one generated trees — #4640', () => {
     const generated = [...REALISTIC_BROADLEAVES.generated, ...REALISTIC_CONIFERS.generated];
     expect(generated).toHaveLength(21);
-    const pictures = generated.filter((model) => model.impostor !== undefined);
-    expect(pictures.map((model) => model.name).sort()).toEqual([
-      'generated_birch_a',
-      'generated_fir_a',
-      'generated_hornbeam_a',
-      'generated_maple_a',
-      'generated_oak_a',
-      'generated_pine_a',
-      'generated_plane_a',
-    ]);
-    // No strip is committed for a tree that is drawn as another's.
+    // No two of them name one picture, and each names the one it was rendered to.
     for (const model of generated) {
-      expect(COMMITTED.includes(`${model.name}-impostor.ktx2`), model.name).toBe(
-        model.distantAs === undefined,
-      );
-      expect(COMMITTED.includes(`${model.name}-impostor-normals.ktx2`), model.name).toBe(
-        model.distantAs === undefined,
-      );
+      expect(model.impostor, model.name).toBe(`${model.name}-impostor.ktx2`);
+      expect(model.impostorNormals, model.name).toBe(`${model.name}-impostor-normals.ktx2`);
+      expect(COMMITTED, model.name).toContain(model.impostor);
+      expect(COMMITTED, model.name).toContain(model.impostorNormals);
     }
   });
 
@@ -206,8 +177,7 @@ describe('the sets of trees — #1283, #1294, ADR 0049 D-1', () => {
       ...REALISTIC_CONIFERS.generated,
     ]) {
       for (const file of [model.file, model.impostor, model.impostorNormals, model.middle]) {
-        // A tree drawn far off as another's has no strip to name (#4640).
-        if (file === undefined) continue;
+        if (file === undefined) throw new Error(`${model.name}: a file it does not name`);
         expect(realisticFiles(), model.name).toContain(file);
         expect(COMMITTED, model.name).toContain(file);
       }

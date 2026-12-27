@@ -410,13 +410,6 @@ export interface RealisticModel {
    * or a rock, which have no far band to hand over to.
    */
   readonly middle?: string;
-  /**
-   * The tree of the same species whose impostor draws this one far off —
-   * #4640 (`tools/realistic/generated-trees.ts` §`GeneratedTree.distantAs`).
-   * Present exactly when {@link impostor} is absent on a tree: a species has
-   * one distant picture, its first seed's, because a picture is a draw call.
-   */
-  readonly distantAs?: string;
 }
 
 /** How a tree was made: generated to its size (ADR 0049 D-1), or a photoscan cut down to it. */
@@ -494,13 +487,12 @@ export const REALISTIC_TREE_MAKING: Readonly<
  */
 export const REALISTIC_TREES_DEFAULT: RealisticTrees = 'generated';
 
-/** A tree's files: both levels and, unless it is drawn far off as `distantAs`, its two strips. */
-const tree = (name: string, distantAs?: string): RealisticModel => ({
+/** A tree's files: both levels and its own two strips. */
+const tree = (name: string): RealisticModel => ({
   name,
   file: `${name}.glb`,
-  ...(distantAs === undefined
-    ? { impostor: `${name}-impostor.ktx2`, impostorNormals: `${name}-impostor-normals.ktx2` }
-    : { distantAs }),
+  impostor: `${name}-impostor.ktx2`,
+  impostorNormals: `${name}-impostor-normals.ktx2`,
   middle: `${name}-middle.glb`,
 });
 
@@ -523,19 +515,19 @@ export const REALISTIC_BROADLEAVES: Readonly<Record<'generated', readonly Realis
   generated: [
     tree('generated_oak_a'),
     tree('generated_hornbeam_a'),
-    tree('generated_oak_c', 'generated_oak_a'),
-    tree('generated_hornbeam_c', 'generated_hornbeam_a'),
-    tree('generated_oak_b', 'generated_oak_a'),
-    tree('generated_hornbeam_b', 'generated_hornbeam_a'),
+    tree('generated_oak_c'),
+    tree('generated_hornbeam_c'),
+    tree('generated_oak_b'),
+    tree('generated_hornbeam_b'),
     tree('generated_maple_a'),
-    tree('generated_maple_b', 'generated_maple_a'),
-    tree('generated_maple_c', 'generated_maple_a'),
+    tree('generated_maple_b'),
+    tree('generated_maple_c'),
     tree('generated_birch_a'),
-    tree('generated_birch_b', 'generated_birch_a'),
-    tree('generated_birch_c', 'generated_birch_a'),
+    tree('generated_birch_b'),
+    tree('generated_birch_c'),
     tree('generated_plane_a'),
-    tree('generated_plane_b', 'generated_plane_a'),
-    tree('generated_plane_c', 'generated_plane_a'),
+    tree('generated_plane_b'),
+    tree('generated_plane_c'),
   ],
 };
 
@@ -577,11 +569,11 @@ export const REALISTIC_BROADLEAVES: Readonly<Record<'generated', readonly Realis
 export const REALISTIC_CONIFERS: Readonly<Record<TreeMaking, readonly RealisticModel[]>> = {
   generated: [
     tree('generated_fir_a'),
-    tree('generated_fir_b', 'generated_fir_a'),
-    tree('generated_fir_c', 'generated_fir_a'),
+    tree('generated_fir_b'),
+    tree('generated_fir_c'),
     tree('generated_pine_a'),
-    tree('generated_pine_b', 'generated_pine_a'),
-    tree('generated_pine_c', 'generated_pine_a'),
+    tree('generated_pine_b'),
+    tree('generated_pine_c'),
   ],
   scanned: [tree('fir_sapling_medium_a'), tree('fir_sapling_medium_b')],
 };

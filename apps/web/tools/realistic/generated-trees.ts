@@ -269,12 +269,19 @@ export interface GeneratedSpecies {
   /**
    * The impostor strip's frames, texels: each of the eight views of the colour
    * strip, and of the normal strip, which is rendered smaller — light varies
-   * slowly across a crown, and the runtime reads both by one coordinate. The
-   * frame's shape is the species': a spreading crown is as wide as it is tall.
+   * slowly across a crown, and the runtime reads both by one coordinate.
+   * #5002: the same for every species of a kind, whose strips are the layers
+   * of one texture: square for the broadleaves, half as wide for the conifers.
    */
   readonly impostor: {
     readonly frame: readonly [number, number];
     readonly normalFrame: readonly [number, number];
+    /**
+     * How much of a texel the tree must cover to be drawn in it: a half, and
+     * more for a tree of thin sprigs with air between them, whose leaf cards
+     * thin in their own mipmaps where a picture of the whole tree fills in.
+     */
+    readonly cut: number;
   };
 }
 
@@ -286,19 +293,6 @@ export interface GeneratedTree {
   readonly seed: number;
   /** {@link geometryDigest} of each level, as committed. */
   readonly geometry: { readonly full: string; readonly middle: string };
-  /**
-   * The tree of the same species whose impostor draws this one far off —
-   * #4640. A tree that names one has no impostor strip of its own: its run
-   * renders none ({@link runNumbers}) and no file of one is committed.
-   *
-   * ⚠️ **One picture a species, and not one a tree, because a picture is a
-   * draw call**: the far band draws one instanced mesh a strip, and with a
-   * strip a tree the village frame that is frozen at 46 calls
-   * (`src/game/realistic-budget.ts` §`REALISTIC_VILLAGE_DRAW_CALLS`) drew 48.
-   * So the first seed of each species is the picture of all three, each
-   * drawn at its own height; `GENERATED_TREES`' header says what that costs.
-   */
-  readonly distantAs?: string;
 }
 
 /** The two levels this file makes; the impostor is Blender's picture of `full`. */
@@ -412,8 +406,8 @@ const OAK: GeneratedSpecies = {
     pixels: 256,
     normalPixels: 128,
   },
-  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
-  impostor: { frame: [256, 256], normalFrame: [96, 96] },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.5 },
+  impostor: { frame: [256, 256], normalFrame: [96, 96], cut: 0.5 },
 };
 
 const HORNBEAM: GeneratedSpecies = {
@@ -460,8 +454,8 @@ const HORNBEAM: GeneratedSpecies = {
     pixels: 256,
     normalPixels: 128,
   },
-  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
-  impostor: { frame: [160, 256], normalFrame: [80, 128] },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.5 },
+  impostor: { frame: [256, 256], normalFrame: [96, 96], cut: 0.5 },
 };
 
 /**
@@ -516,8 +510,8 @@ const MAPLE: GeneratedSpecies = {
     pixels: 256,
     normalPixels: 128,
   },
-  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
-  impostor: { frame: [256, 256], normalFrame: [96, 96] },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.5 },
+  impostor: { frame: [256, 256], normalFrame: [96, 96], cut: 0.5 },
 };
 
 /**
@@ -571,8 +565,8 @@ const BIRCH: GeneratedSpecies = {
     pixels: 256,
     normalPixels: 128,
   },
-  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
-  impostor: { frame: [208, 256], normalFrame: [104, 128] },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.5 },
+  impostor: { frame: [256, 256], normalFrame: [96, 96], cut: 0.5 },
 };
 
 /**
@@ -625,8 +619,8 @@ const PLANE: GeneratedSpecies = {
     pixels: 256,
     normalPixels: 128,
   },
-  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.7 },
-  impostor: { frame: [160, 256], normalFrame: [80, 128] },
+  middle: { segments: [5, 3, 3, 3], deepestWood: 2, leafEvery: 3, leafGrowth: 1.5 },
+  impostor: { frame: [256, 256], normalFrame: [96, 96], cut: 0.5 },
 };
 
 /**
@@ -708,7 +702,7 @@ const FIR: GeneratedSpecies = {
     normalPixels: 128,
   },
   middle: { segments: [6, 3, 3, 3], deepestWood: 0, leafEvery: 4, leafGrowth: 1.6 },
-  impostor: { frame: [128, 256], normalFrame: [64, 128] },
+  impostor: { frame: [128, 256], normalFrame: [64, 128], cut: 0.75 },
 };
 
 /**
@@ -762,8 +756,8 @@ const PINE: GeneratedSpecies = {
     pixels: 256,
     normalPixels: 128,
   },
-  middle: { segments: [6, 3, 3, 3], deepestWood: 1, leafEvery: 3, leafGrowth: 1.6 },
-  impostor: { frame: [128, 256], normalFrame: [64, 128] },
+  middle: { segments: [6, 3, 3, 3], deepestWood: 1, leafEvery: 3, leafGrowth: 1.4 },
+  impostor: { frame: [128, 256], normalFrame: [64, 128], cut: 0.5 },
 };
 
 /** Every species, in a fixed order. */
@@ -801,19 +795,16 @@ export function speciesOf(tree: GeneratedTree): GeneratedSpecies {
  * third seed of each — 2566 and 621, which #1289 generated and did not keep —
  * comes after them.
  *
- * ## One distant picture a species — #4640
+ * ## A distant picture a tree — #5002
  *
- * ⚠️ **Only the first tree of each species has an impostor strip**; the
- * other two name it ({@link GeneratedTree.distantAs}) and are drawn far off
- * as its eight views, each at its own height. Until #4640 every tree had its
- * own, and `generated_oak_c`, `generated_hornbeam_c` and `generated_fir_b`
- * did. With a strip a tree a mapped frame drew eight to ten more calls than
- * it does on `main` and the frozen village frame two more than its 46; with
- * a strip a species the world with no map draws three FEWER than it did.
- * What is given up is the limbs' own outline beyond the middle level: a
- * tree hands over to a picture of its species' crown, in its own bark and
- * leaves, and not of its own seed's. One far draw call for every tree would
- * make a strip a tree free again; that is not this change.
+ * Every tree has an impostor strip of its own. From #4640 to #5002 only the
+ * first of each species had one and the other two were drawn far off as it,
+ * scaled to their own heights, because a strip was a draw call: so two trees
+ * in three changed the outline of their whole crown where they handed over
+ * to their meshes. The strips of one KIND are now the layers of one texture,
+ * drawn in one call (`src/game/three-renderer.ts` §`withImpostors`), and for
+ * that every species of a kind is rendered in the same frames: what a narrow
+ * crown leaves of its frame is not drawn (`oyl_impostor_span`).
  *
  * ⚠️ **Every tree was made again by #4640**, the first six included: the
  * species' numbers changed (smaller leaves in denser sprigs, a crown lit as
@@ -850,17 +841,16 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 1283,
     geometry: {
       full: '2713e7040d3511052c035b0d88575c8939d7bcf8c52de6f49549e02dbcf0d90f',
-      middle: '04cea33e55991f2b1f49ecfb258ce5d2fc9dfac08781f0242e0a9db318652b61',
+      middle: '8c39a1a90a0fcea95f952abf7d42e5d01a4f659845a8f91ff7d0b782ec7eecad',
     },
   },
   {
     name: 'generated_oak_c',
     species: 'oak',
     seed: 3849,
-    distantAs: 'generated_oak_a',
     geometry: {
       full: '90e790fc4dd2002d839bbbc0d8cdbdbcb0447e202a35e6cd1cdadbec9c33fd4d',
-      middle: '201ba57e619078337ec620fee7e7e8c4002904a614225e428d61810a6966151b',
+      middle: '34cbded64627480f25724a553135a52f3bf8807322352b61b433c3aaf11ea9ac',
     },
   },
   {
@@ -869,17 +859,16 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 617,
     geometry: {
       full: 'f23c946b46a54a3360c4e1fabc8576e6d01bef18caa6d87681a89ce1de9c94fa',
-      middle: '25bbe2524da86ae9f553bf494fe981f2309caeb54e1d03d6f29bd9712720d770',
+      middle: '4bcf2ce91cbc57936bf1d13449593982c8f40cb8ac5a4328892709bc97ff9ddb',
     },
   },
   {
     name: 'generated_hornbeam_c',
     species: 'hornbeam',
     seed: 639,
-    distantAs: 'generated_hornbeam_a',
     geometry: {
       full: 'e5dc0125c6ea3057ac510091d2ef22d61fc9600638c229d0ac0fd42c076ce460',
-      middle: 'a81c445a1488290e110560a86778d51f72d58e49aa9fcbc688a7bf8b964e3032',
+      middle: 'f5f7b8ab9c371b4746c64bf9ea7db6c34921147301729b53be7c56fd7de1f305',
     },
   },
   {
@@ -895,7 +884,6 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     name: 'generated_fir_b',
     species: 'fir',
     seed: 1324,
-    distantAs: 'generated_fir_a',
     geometry: {
       full: '5f617d9a7eba5edf88269eafd249e679add6a0b0ba0f1c03c43fc94614c0767c',
       middle: 'd9b006573d4ec7c8d3ae5dc665dd9762c76d7a2af22d99c98fd44d42fe68491b',
@@ -905,27 +893,24 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     name: 'generated_oak_b',
     species: 'oak',
     seed: 2566,
-    distantAs: 'generated_oak_a',
     geometry: {
       full: 'b935881465ba4e2490b75d7b9d28fe9e3d8f1da7b119ab3a65a407e35ccbff08',
-      middle: '8cc6c098abdf33bc4d73528bd45c43d729a93575380f7ad2a9ccb8afb33e5f26',
+      middle: '2459aa14e8d51269596027fc5d0f1d87ab651969254c586d450b5647584e2ca7',
     },
   },
   {
     name: 'generated_hornbeam_b',
     species: 'hornbeam',
     seed: 621,
-    distantAs: 'generated_hornbeam_a',
     geometry: {
       full: 'baf7906f122bf3d8563b34003cd93dc3c4829990f0dfd5fc4156ccad5402fc9c',
-      middle: '03b1768c9c882635b61f080bd45e6da2677cdf911bdab77b5acdb327b6793e4c',
+      middle: '64723878c53ddf05330577ac3472ad2994f5ed63b6063e51d820192ba112c660',
     },
   },
   {
     name: 'generated_fir_c',
     species: 'fir',
     seed: 1330,
-    distantAs: 'generated_fir_a',
     geometry: {
       full: 'ebadb45e182cbf974ff861b71bdfd3578a64760d6d7befac8311c352f78ab8b5',
       middle: 'd5bf75339da91ee37d5a2674fa8944e78502b572c4277c73f5fa6cb7a57957db',
@@ -937,27 +922,25 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4640,
     geometry: {
       full: '1b66b2a2cea438cc38b81c6d7882b0fddd764debae5bc0a5cd8eb79b155b2290',
-      middle: '18ae44b1f119c83af34fe11b937d144bdccb806482bcd027760c491fbd87468a',
+      middle: '12f57af78def0a3a5eeef5f3d78629a39240428d6e313605f35085278974dde4',
     },
   },
   {
     name: 'generated_maple_b',
     species: 'maple',
     seed: 4641,
-    distantAs: 'generated_maple_a',
     geometry: {
       full: '47d6ca805045f5c0979cea8606750fe4753a7005fa461dd69aec15d74b82fb83',
-      middle: '2a04365ee017b269b57d3b3b23055d4c1defcd9d3ba3f17ce4f73f91a4cb6dab',
+      middle: '595357a06c949fcb125dff91d92da285321b8588706518a17653d27346876c05',
     },
   },
   {
     name: 'generated_maple_c',
     species: 'maple',
     seed: 4642,
-    distantAs: 'generated_maple_a',
     geometry: {
       full: 'b1e64794bc400f20693d156b00b7d5e27f70eae541f2dea833cbbdcfc0c001a0',
-      middle: 'b431c9631251b479e40a09ce4b8701776659360a62dab25428a0ced47da2a01e',
+      middle: '7676a28ee6d5dd821add214cfa608829d010d9008b6f55f4bfe60d73f1fd4ec5',
     },
   },
   {
@@ -966,27 +949,25 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4643,
     geometry: {
       full: '8d77bd84adde98b5694986b31c28b073a888642d7d031feaef9e31d816faf1c4',
-      middle: '40fffe52ef2e74dbc09aee1eb2201d18060cf01821183424e159267f0db40e2f',
+      middle: 'e0dffb383b90ca34c7fa8bda1b1cde5c40c44aff69cc2d7f4e0c176ec432e321',
     },
   },
   {
     name: 'generated_birch_b',
     species: 'birch',
     seed: 4644,
-    distantAs: 'generated_birch_a',
     geometry: {
       full: 'bb0494a06027ca9a999476fc12e099bb545245ae198c53ab228584498a7eaf4a',
-      middle: '7a3f4b22a3544307ef8c134d11920d3a9188160dcc182706b67c299aca431279',
+      middle: '9d7d987ffc4c1243964e4e068f116afb09ec013b46b01faf4951f8fdc35d876e',
     },
   },
   {
     name: 'generated_birch_c',
     species: 'birch',
     seed: 4645,
-    distantAs: 'generated_birch_a',
     geometry: {
       full: '0ba8c94c306c00e694a2369a59c08d829d77032a78ecff852af06b5c8ff15616',
-      middle: '7e816e0038dc46764d5cebf6122fd4938cc8a033b19842c5dae1ec1c7467319f',
+      middle: '1cfb377af66f68618d24ba28ae7104f9a3e242ce88bee3a034872c39178bcd65',
     },
   },
   {
@@ -995,27 +976,25 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4646,
     geometry: {
       full: 'd18e68621f453263e2d928edc4720e5757221e00ffc7b56fc1efc94714c4ffa7',
-      middle: '7f41577770d6ac570b8b4ce45f65360c0c6a64cc11bee7317199051d26206d69',
+      middle: '12637ba5eab15bb011054a99faa4bde38381220a9619b4ac0581804b8baa3446',
     },
   },
   {
     name: 'generated_plane_b',
     species: 'plane',
     seed: 4647,
-    distantAs: 'generated_plane_a',
     geometry: {
       full: '5e967d83dff332ce5975c987e750d89922c6a7dff0712706bc9df15b24b3ea7b',
-      middle: '1a53a55b52ae9529eb67eda900f2b69a51eb344b16575fbe5d8d17deff3dc855',
+      middle: '1828e3eb45130a4648371e61fbd7512530107aa5782516a0cc430c8615e4de1c',
     },
   },
   {
     name: 'generated_plane_c',
     species: 'plane',
     seed: 4648,
-    distantAs: 'generated_plane_a',
     geometry: {
       full: 'd5e12bb957fb24853b5646bb727adf93dbbf818459f4b8b8baf06c6595a5d253',
-      middle: '5f3d540621de5fd785d6469abfbb65b4f4e69e41e19a23233830912294fe8014',
+      middle: 'b6a11f4181cc5977d3130c826047cd46c1d9a86e83d7e20503ac6a7f96eba523',
     },
   },
   {
@@ -1024,27 +1003,25 @@ export const GENERATED_TREES: readonly GeneratedTree[] = [
     seed: 4656,
     geometry: {
       full: 'bd6b51ae4931a05e71ad647134d260f674b9837f96c958b3ac522aeb032701b4',
-      middle: 'e660f5f3f99a841e4040bffd75a2d0f280efb98d77384d8eae5f4446ea9acf5d',
+      middle: '43828be503f5bd6cb00ff16e3dc11ac15f4d58d2a38d66e97a2e101095086244',
     },
   },
   {
     name: 'generated_pine_b',
     species: 'pine',
     seed: 4659,
-    distantAs: 'generated_pine_a',
     geometry: {
       full: 'f8d720704167ff841a3afc28a710191a36195cbfb09d1f727452a8b6d2156557',
-      middle: 'fee5fda79b15e74835a8ea5efbb35eb7694d651e885dde0ea791be0ea2379189',
+      middle: 'c553a234cd4c5dd67ca2e228e15b6437c8e4be1407abafddb8fdfb31e4ad5807',
     },
   },
   {
     name: 'generated_pine_c',
     species: 'pine',
     seed: 4663,
-    distantAs: 'generated_pine_a',
     geometry: {
       full: 'eb88b4a3de26ef794f13075f43a5971b382d647403720ce9b8241fe9dd5c23bc',
-      middle: '5bfaf484501d4f06a2289f638e10f266fa80a763e8d1420182a8f3fe3986aa1c',
+      middle: 'c611f20702ec24c9b5f8498da4e1a66ae708e4b8122a950c3a502a76eb535c6e',
     },
   },
 ];
@@ -1513,8 +1490,7 @@ export function runNumbers(
     name: tree.name,
     level,
     maps: level === 'full',
-    // #4640: and only of a tree that is its species' distant picture.
-    impostor: level === 'full' && tree.distantAs === undefined ? species.impostor : null,
+    impostor: level === 'full' ? species.impostor : null,
     bark: { pixels: species.bark.pixels },
     sprig: {
       // The cells first, and a grid's two numbers in the order #1283 wrote

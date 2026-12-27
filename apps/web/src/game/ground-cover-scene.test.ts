@@ -28,7 +28,7 @@ import {
   GROUND_COVER_MAX,
   coverCandidates,
   coverRadius,
-  coverScale,
+  coverShare,
   coverStandingCorner,
   fringeLines,
   fringeReach,
@@ -240,7 +240,7 @@ function rideOn(riding: Riding, frames = Infinity): void {
     const ground = groundHeightReader(frame.terrain.mesh);
     cover.list.pieces.forEach((piece, at) => {
       const size =
-        coverScale(piece.along - distance, piece.reach) * (stand[at * COVER_STAND_FLOATS + 3] ?? 0);
+        coverShare(piece.along - distance, piece.reach) * (stand[at * COVER_STAND_FLOATS + 3] ?? 0);
       if (!(size > 0)) return;
       census.drawn += 1;
       // The drawn ground under the piece, by the reader everything else that
@@ -658,7 +658,7 @@ describe('what a frame carries — #4642', () => {
       for (const piece of pieces) {
         if (before.has(piece)) continue;
         joined += 1;
-        expect(coverScale(piece.along - distance, piece.reach)).toBe(0);
+        expect(coverShare(piece.along - distance, piece.reach)).toBe(0);
       }
       before = new Set(pieces);
     }
@@ -676,7 +676,7 @@ describe('what a frame carries — #4642', () => {
         if (now.has(piece)) continue;
         left += 1;
         // At the last moment of the length it was last listed in.
-        expect(coverScale(piece.along - distance, piece.reach)).toBe(0);
+        expect(coverShare(piece.along - distance, piece.reach)).toBe(0);
       }
       before = [...now];
     }

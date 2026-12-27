@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { GlslProgram } from './glsl-program-testing';
 import { glslFunction } from './glsl-testing';
 import {
   BARE_WITHOUT_STONES,
@@ -54,6 +55,7 @@ import {
   COVER_TILT,
   GRASS_TILES,
   COVER_BEHIND_STRETCH,
+  COVER_BLADES,
   COVER_CARD_GLSL,
   COVER_CHUNK_CANDIDATES,
   COVER_CHUNK_METRES,
@@ -81,7 +83,7 @@ import {
   COVER_FADE_FROM,
   COVER_LIFT_METRES,
   COVER_REACH_METRES,
-  COVER_SCALE_GLSL,
+  COVER_SHARE_GLSL,
   COVER_SINK_METRES,
   COVER_TILES,
   COVER_TILE_PIXELS,
@@ -98,6 +100,7 @@ import {
   coverChunk,
   coverChunkAt,
   coverChunksAbout,
+  coverDissolve,
   coverDistance,
   coverFarAlpha,
   coverFootAlpha,
@@ -110,7 +113,7 @@ import {
   coverRadius,
   coverReach,
   coverRootShade,
-  coverScale,
+  coverShare,
   coverShown,
   coverStandingCorner,
   coverTileAndLean,
@@ -210,14 +213,14 @@ const swards = (pieces: readonly CoverPiece[]): CoverPiece[] =>
 
 describe('how a piece fades — #4642', () => {
   it('is whole to a share of its reach, nothing at its reach, and smooth between', () => {
-    expect(coverScale(0, 20)).toBe(1);
-    expect(coverScale(20 * COVER_FADE_FROM, 20)).toBe(1);
-    expect(coverScale(20, 20)).toBe(0);
-    expect(coverScale(35, 20)).toBe(0);
+    expect(coverShare(0, 20)).toBe(1);
+    expect(coverShare(20 * COVER_FADE_FROM, 20)).toBe(1);
+    expect(coverShare(20, 20)).toBe(0);
+    expect(coverShare(35, 20)).toBe(0);
     // Strictly smaller with every metre between the two, and never a step.
     let last = 1;
     for (let ahead = 20 * COVER_FADE_FROM + 0.25; ahead < 20; ahead += 0.25) {
-      const scale = coverScale(ahead, 20);
+      const scale = coverShare(ahead, 20);
       expect(scale).toBeLessThan(last);
       expect(last - scale).toBeLessThan(0.12);
       last = scale;
@@ -229,20 +232,63 @@ describe('how a piece fades — #4642', () => {
     expect(coverDistance(-3)).toBe((3 - COVER_BEHIND_FREE_METRES) * COVER_BEHIND_STRETCH);
     // The bottom corners of the picture: the ground nearest the eye.
     for (const reach of [COVER_REACH_METRES[0], COVER_SWARD_REACH_METRES[0]]) {
-      expect(coverScale(-COVER_BEHIND_FREE_METRES, reach)).toBe(1);
-      expect(coverScale(-COVER_BEHIND_FREE_METRES / 2, reach)).toBe(1);
+      expect(coverShare(-COVER_BEHIND_FREE_METRES, reach)).toBe(1);
+      expect(coverShare(-COVER_BEHIND_FREE_METRES / 2, reach)).toBe(1);
     }
     // And nothing is spent behind the camera, whatever its reach.
     const furthest = Math.max(COVER_REACH_METRES[1], COVER_SWARD_REACH_METRES[1]);
-    expect(coverScale(-CAMERA_BEHIND_METRES, furthest)).toBe(0);
-    expect(coverScale(-CAMERA_BEHIND_METRES + 1, furthest)).toBeGreaterThan(0);
+    expect(coverShare(-CAMERA_BEHIND_METRES, furthest)).toBe(0);
+    expect(coverShare(-CAMERA_BEHIND_METRES + 1, furthest)).toBeGreaterThan(0);
   });
 
   it('is the GLSL three is handed', () => {
-    const drawn = glslFunction(COVER_SCALE_GLSL, 'oylCoverScale');
+    const drawn = glslFunction(COVER_SHARE_GLSL, 'oylCoverShare');
     for (const reach of [COVER_REACH_METRES[0], 17.5, COVER_REACH_METRES[1]]) {
       for (const ahead of [-12, -5, -3.1, -2.2, -1.5, 0, 3, 7.9, 11, 16.4, 22, 29.9, 31]) {
-        expect(drawn(ahead, reach)).toBeCloseTo(coverScale(ahead, reach), 12);
+        expect(drawn(ahead, reach)).toBeCloseTo(coverShare(ahead, reach), 12);
+      }
+    }
+  });
+
+  it('comes a blade at a time: each at a share of its own, none of it at nought and all of it at one — #5002', () => {
+    const [across, up] = COVER_BLADES;
+    const blades = Array.from(
+      { length: 400 },
+      (_, at) => [((at % 20) / 20) * across, (Math.floor(at / 20) / 20) * up] as const,
+    );
+    const drawn = (share: number): number =>
+      blades.reduce((sum, blade) => sum + coverDissolve(blade, share), 0) / blades.length;
+    expect(drawn(0)).toBe(0);
+    expect(drawn(1)).toBe(1);
+    for (const blade of blades) {
+      let last = 0;
+      for (let share = 0; share <= 1; share += 0.02) {
+        const now = coverDissolve(blade, share);
+        // Once a blade is there it stays, and it comes over a third of the card's coming.
+        expect(now).toBeGreaterThanOrEqual(last);
+        expect(now - last).toBeLessThan(0.06);
+        last = now;
+      }
+    }
+    // Some of the card is there while some is not: it thickens, and is not a card fading whole.
+    const half = blades.map((blade) => coverDissolve(blade, 0.45));
+    expect(half.filter((each) => each > 0.9).length).toBeGreaterThan(20);
+    expect(half.filter((each) => each < 0.1).length).toBeGreaterThan(10);
+  });
+
+  it('comes as the GLSL three is handed has it, on any card — #5002', () => {
+    const program = new GlslProgram(COVER_SHADE_GLSL);
+    for (const share of [0, 0.1, 0.35, 0.5, 0.8, 1]) {
+      for (const blade of [
+        [0, 0],
+        [0.4, 1.7],
+        [6.9, 0.3],
+        [61.25, 30.5],
+      ] as const) {
+        expect(program.call('oylCoverDissolve', blade, share), String(blade)).toBeCloseTo(
+          coverDissolve(blade, share),
+          9,
+        );
       }
     }
   });
@@ -296,7 +342,7 @@ describe('when a piece joins the frame’s list — #4642', () => {
         for (let rider = 0; rider <= COVER_CHUNK_METRES; rider += 0.5) {
           for (let within = 0; within <= COVER_CHUNK_METRES; within += 0.5) {
             const ahead = chunk * COVER_CHUNK_METRES + within - rider;
-            expect(coverScale(ahead, reach)).toBe(0);
+            expect(coverShare(ahead, reach)).toBe(0);
           }
         }
       }
@@ -1214,7 +1260,7 @@ describe('the road’s edge, a path’s, and the foot of a fence — #4642', () 
         for (const each of new Set([...before, ...after])) {
           if (before.has(each) && after.has(each)) continue;
           changed += 1;
-          expect(coverScale(each.along - crossing, each.reach), name).toBeLessThan(1e-9);
+          expect(coverShare(each.along - crossing, each.reach), name).toBeLessThan(1e-9);
         }
       }
       expect(changed).toBeGreaterThan(100);

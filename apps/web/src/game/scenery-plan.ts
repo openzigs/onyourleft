@@ -62,12 +62,9 @@
  * maple, a birch, a pine and a tall narrow street tree beside them, three
  * seeds of each.
  *
- * ⚠️ **A distant picture is a draw call, and there is one a SPECIES**: the
- * first seed's, which the other two are drawn far off as, each at its own
- * height (`realistic-assets.ts` §`RealisticModel.distantAs`). So the far
- * band draws at most seven meshes however many settings a frame crosses —
- * it drew six, one a tree, when the grown trees borrowed a committed tree's
- * picture — and the world with no map draws three fewer than it did. A
+ * Every tree has a distant picture of its own and a KIND of tree is one far
+ * draw call (#5002, `three-renderer.ts` §`withImpostors`), so how many shapes a
+ * frame crosses costs the far band nothing. A
  * setting still names no more shapes than `wild` does, four broadleaves and
  * two conifers, so the three shapes of a kind are shared out over the
  * settings rather than all planted in each.

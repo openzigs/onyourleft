@@ -232,7 +232,10 @@ export const REALISTIC_TEXTURE_PIXELS = {
  * in fill, on the one or two trees at full detail and the four to six at
  * the middle level (`tree-levels.ts`). ⚠️ **What that costs the tablet's GPU
  * is not measured by anything in this repository**; the lever, if its
- * reading says so, is a middle level's `leafGrowth`.
+ * reading says so, is a middle level's `leafGrowth`. Since #5002 that growth
+ * is 1.5 for a broadleaf (1.7 in the table above) and 1.4 for a pine (1.6),
+ * which is a fifth off a middle level's card area and brings its outline to
+ * its full mesh's; no level's triangles moved.
  *
  * The owner's page, same positions and camera, pinned Chromium on a Mac,
  * `main` with #4669 first:
@@ -250,9 +253,10 @@ export const REALISTIC_TEXTURE_PIXELS = {
  *
  * A mapped view draws one or two calls more because it plants more species,
  * and a species is one distant picture, one instanced call
- * (`realistic-assets.ts` §`RealisticModel.distantAs`). ⚠️ **With a distant
- * picture a TREE those rows read 36, 55, 56, 48, 38 and 36, and the village
- * frame 48**, which is why a species has one. The load holds 36 497 600
+ * (one a TREE read 36, 55, 56, 48, 38 and 36, and the village frame 48).
+ * ⚠️ **#5002 gave every tree its own and drew a KIND of tree in one call**,
+ * the pictures being layers of one texture (`three-renderer.ts`
+ * §`withImpostors`). The load holds 36 497 600
  * bytes of texture where it held 32 771 512, and the committed tree files
  * are 13 669 654 bytes in 56 files where they were 4 119 354 in 24: the
  * realistic set is 54 193 141 bytes of {@link REALISTIC_BUILD_BYTES}, in 161
@@ -582,13 +586,17 @@ export const REALISTIC_NEAR_MESHES: Readonly<
 };
 
 /**
- * How many realistic trees are drawn at each level of detail — #617:
- * **one** full mesh, **four** middle ones, and a band of one tree at each
- * hand-over drawn at both levels and dithered between them (`tree-levels.ts`
- * says how). Every tree beyond is its impostor.
+ * How many realistic trees are drawn at each level of detail — #617, #5002:
+ * **two** full meshes and **six** middle ones, whatever the road. Every tree
+ * beyond is its impostor. They are SLOTS: a tree on its way from one level to
+ * the next is drawn at both and holds one of each until it is through
+ * (`tree-levels.ts` says who gets one), so a hand-over adds nothing to them.
  *
- * So at most **two** trees are ever submitted as the full mesh and **six** as
- * the middle one: `tree-levels.ts` §`treeSlots`.
+ * ⚠️ **Until #5002 this read one full and four middle**, and a tree's level
+ * was its RANK: a fifth of the way from its rank's edge to the next and it was
+ * drawn at two levels, so two full meshes and six middle ones were the most a
+ * frame drew, as now. But a tree beyond a bend, or a rider passing between
+ * two, swapped ranks and back, and each swap was a tree changing its shape.
  *
  * ## The worst frame, before and after
  *
@@ -606,14 +614,11 @@ export const REALISTIC_NEAR_MESHES: Readonly<
  *
  * ## ⚠️ Both kinds ranked together, and why not a count per kind
  *
- * #617 asked for "a near count and a middle count per tree kind". With a
- * dithered hand-over that cannot fall by 60 000: a band tree is SUBMITTED at
- * both levels, so a kind with one full tree has two full slots, and two kinds
- * are four — 103 992 triangles before a single middle tree, where the whole
- * tree budget after a 60 000 cut is 95 988. One ranking over both kinds has
- * one band, and fits. What it changes is which kind the nearest tree is: the
- * nearest tree of EITHER kind is full, where before the nearest three of
- * EACH were — so a conifer at 15 m behind a broadleaf at 10 m is middle now.
+ * #617 asked for "a near count and a middle count per tree kind", which would
+ * double every slot: four full trees are 103 992 triangles before a single
+ * middle one, where the whole tree budget after its 60 000 cut is 95 988. So
+ * the nearest tree of EITHER kind is full, where before #617 the nearest three
+ * of EACH were.
  *
  * ## ⚠️ The triangles freed are NOT spent, and that is a decision
  *
@@ -625,13 +630,14 @@ export const REALISTIC_NEAR_MESHES: Readonly<
  * {@link REALISTIC_FRAME_TRIANGLES}; spending them is the change after the row.
  */
 export const REALISTIC_TREE_LEVELS: TreeLevels = {
-  near: 1,
-  middle: 4,
+  near: 2,
+  middle: 6,
   dithered: true,
-  // Ten frames a level: a sixth of a second at 60 frames a second, a third at
-  // 30. Long enough that a rank jump is a fade rather than a pop, short enough
-  // that a tree the rider closes on at 12 m/s is at its level within 2 to 4 m.
-  handOverFrames: 10,
+  // Forty frames a level (#5002; ten until then): two thirds of a second at 60
+  // frames a second, one and a third at 30, in which a rider at 9 m/s closes 6
+  // to 12 m on a tree 20 to 35 m off. A fortieth of a crown's pixels change a
+  // frame, where a tenth did.
+  handOverFrames: 40,
   rankOnly: 'visible',
 };
 
@@ -760,10 +766,13 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * and 165 006 triangles on the hold, 46 and 162 834 before. The trees
  * nearest the rider are other shapes, so other meshes hold the vegetation
  * belt's near and middle slots; which call went was not broken down.
- * ⚠️ **With a distant picture a tree instead of one a species the same
- * frame drew 48**, which is why a species has one (`realistic-assets.ts`
- * §`RealisticModel.distantAs`). The ruling has the number follow a saving
- * down in the same pull request.
+ * The ruling has the number follow a saving down in the same pull request.
+ *
+ * ⚠️ **45 → 43 with #5002**, which draws a KIND of tree's distant pictures in
+ * one call where each species was one (`three-renderer.ts` §`withImpostors`),
+ * and has a tree keep the mesh it has (`tree-levels.ts`). Measured 2026-12-27
+ * in the pinned Chromium: 43 calls and 161 164 triangles on the hold. The
+ * ruling has the number follow a saving down in the same pull request.
  *
  * ⚠️ **Not the village's real ceiling.** The tablet pair (#733 / #1537)
  * decides that when the device checks resume; the call count does not depend
@@ -772,7 +781,7 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * @test-facing held by `realistic-town.browser.spec.ts` §"#1689", which counts the
  * frame at the WebGL entry points
  */
-export const REALISTIC_VILLAGE_DRAW_CALLS = 45;
+export const REALISTIC_VILLAGE_DRAW_CALLS = 43;
 
 /**
  * The most draw calls the owner's page may make on its village frame **while
@@ -785,7 +794,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 45;
  * ⚠️ **It applies only while Delivery runs** — owner ruling DL6b of
  * 2026-10-27 on the epic #1803, recorded as ADR 0059 D-3. A frame carrying no
  * round (`port.ts` §`SceneFrame.delivery` absent, every ordinary ride) is held
- * to the frozen 45, which this does not raise and does not replace:
+ * to the frozen 43, which this does not raise and does not replace:
  * {@link villageDrawCallCeiling} is the one place the choice is made. The
  * owner accepts the cost in dropped frames on the tablet for Delivery only,
  * while #1523 holds its GPU at its ceiling; that is why this is a second
@@ -815,6 +824,10 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 45;
  * three on top, unmoved. Measured 2026-12-22 in the pinned Chromium: 48
  * calls and 202 626 triangles with 20 of each piece.
  *
+ * ⚠️ **48 → 46 with #5002**: the frozen frame's own 45 → 43, and the belt's
+ * three on top, unmoved. Measured 2026-12-27 in the pinned Chromium: 46
+ * calls and 198 784 triangles with 20 of each piece.
+ *
  * ⚠️ **The call count is the desktop half.** It does not depend on the GPU,
  * so the pinned Chromium counts what the tablet would; what the three calls
  * COST there — frames over 20 ms, the GPU's frequency — is #1815's tablet
@@ -825,7 +838,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 45;
  * `realistic-budget-village.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const DELIVERY_VILLAGE_DRAW_CALLS = 48;
+export const DELIVERY_VILLAGE_DRAW_CALLS = 46;
 
 /**
  * The most triangles a Delivery village frame may submit — #2362, round 6 of
@@ -903,8 +916,12 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * eight on top, unmoved. Measured 2026-12-22 in the pinned Chromium: 53
  * calls and 187 408 triangles.
  *
+ * ⚠️ **53 → 51 with #5002**: the frozen frame's own 45 → 43, and the race's
+ * eight on top, unmoved. Measured 2026-12-27 in the pinned Chromium: 51
+ * calls and 183 566 triangles.
+ *
  * ⚠️ **A third village ceiling, not a reuse.** {@link REALISTIC_VILLAGE_DRAW_CALLS}
- * stays frozen at 45 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 48;
+ * stays frozen at 43 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 46;
  * this neither reuses nor changes either, and it is never the stylised
  * world's {@link LAP_RACE_SCENE_DRAW_CALLS}. It applies only while a
  * realistic frame carries a lap race (`port.ts` §`SceneFrame.lapRace`);
@@ -939,7 +956,7 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * `realistic-budget-lap-race.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const LAP_RACE_VILLAGE_DRAW_CALLS = 53;
+export const LAP_RACE_VILLAGE_DRAW_CALLS = 51;
 
 /**
  * Which village ceiling a frame is held to — #1815, DL6b: the Delivery
@@ -981,8 +998,8 @@ export const STYLISED_SCENE_DRAW_CALLS = 11;
  * ⚠️ **The stylised world's, not the village's.** ADR 0060 D-14 Q5 chose the
  * stylised world first, so the ceiling sits beside that world's own budget,
  * {@link STYLISED_SCENE_DRAW_CALLS}, as Delivery's sits beside the village's.
- * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 45 and
- * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 48: this neither reuses nor
+ * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 43 and
+ * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 46: this neither reuses nor
  * changes either, and {@link villageDrawCallCeiling} never returns it.
  *
  * ⚠️ **It applies only while a frame carries a lap race**
@@ -1269,21 +1286,29 @@ export const MAPPED_BUILDING_MAX = 36;
 export const MAPPED_BUILDING_MAX_CITY_FAR: number | undefined = undefined;
 
 /**
+ * How many of the {@link REALISTIC_NEAR_MESHES} rocks have no ground blob —
+ * #5002: the **two** furthest, of twelve. Eight trees may be drawn as meshes
+ * where six were ({@link REALISTIC_TREE_LEVELS}), each with a blob, and
+ * {@link REALISTIC_GROUND_BLOBS} is the owner's number and does not move: what
+ * the trees took is taken off the smallest things that had one.
+ */
+export const REALISTIC_ROCKS_UNGROUNDED = 2;
+
+/**
  * How many ground blobs a realistic frame may draw — #620: **98**, one under
- * every item the realistic world draws as a MESH, every structure it may
- * carry and, since #1657, every mapped building it draws. `three-renderer.ts`
+ * every item the realistic world draws as a MESH but the furthest rocks, every
+ * structure it may carry and, since #1657, every mapped building it draws. `three-renderer.ts`
  * §`GroundBlobBelt` is built with exactly this capacity.
  *
  * | Casters | Blobs |
  * |---|--:|
- * | Trees at the full or middle level ({@link REALISTIC_TREE_LEVELS}: 1 full, 4 middle, the full-to-middle band) | 6 |
- * | Shrubs and rocks drawn as meshes ({@link REALISTIC_NEAR_MESHES}) | 8 + 12 |
+ * | Trees at the full or middle level ({@link REALISTIC_TREE_LEVELS}: 2 full, 6 middle) | 8 |
+ * | Shrubs and rocks drawn as meshes ({@link REALISTIC_NEAR_MESHES}, less {@link REALISTIC_ROCKS_UNGROUNDED}) | 8 + 10 |
  * | Structures ({@link REALISTIC_STRUCTURE_ITEMS}) | 36 |
  * | Mapped buildings ({@link MAPPED_BUILDING_MAX}) — #1657 | 36 |
  *
- * ⚠️ **A tree in the middle-to-impostor band, or drawn as its impostor, has
- * none**: an impostor is 40 m and more away, where a blob is a few pixels the
- * fog is already taking. #620's ceiling was 124 triangles, the first 62 at two
+ * ⚠️ **A tree drawn as its impostor has none**, and one on its way to a mesh
+ * has as much of a blob as of a mesh (#5002). #620's ceiling was 124 triangles, the first 62 at two
  * each; the owner's ruling (d) of 2026-10-24 on #1657 let it rise by up to 36
  * blobs for the mapped buildings, so it is 196.
  *
@@ -1305,9 +1330,9 @@ export const MAPPED_BUILDING_MAX_CITY_FAR: number | undefined = undefined;
 export const REALISTIC_GROUND_BLOBS =
   REALISTIC_TREE_LEVELS.near +
   REALISTIC_TREE_LEVELS.middle +
-  (REALISTIC_TREE_LEVELS.dithered ? 1 : 0) +
   REALISTIC_NEAR_MESHES.shrub +
-  REALISTIC_NEAR_MESHES.rock +
+  REALISTIC_NEAR_MESHES.rock -
+  REALISTIC_ROCKS_UNGROUNDED +
   REALISTIC_STRUCTURE_ITEMS +
   MAPPED_BUILDING_MAX;
 
@@ -1748,11 +1773,11 @@ export const REALISTIC_GROUND_COVER_TRIANGLES = 920;
  * ⚠️ **It IS one more call on the wooded frame**, which goes from 32 to 33 of
  * {@link REALISTIC_WOODED_DRAW_CALLS}' 35, and on the open stretches of every
  * other ride. **It is none on the frozen village frame**
- * ({@link REALISTIC_VILLAGE_DRAW_CALLS}, at its ceiling of 45): a village's
+ * ({@link REALISTIC_VILLAGE_DRAW_CALLS}, at its ceiling): a village's
  * own ground is cleared of scenery (`settlements.ts` §`clearOfSettlements`)
  * and of the cover with it, so a frame inside one carries no piece and the
  * belt is hidden. `browser/realistic-town.browser.spec.ts` holds that frame
- * at 45 with the cover on.
+ * at the freeze with the cover on.
  *
  * @test-facing held by `ground-cover-belt.test.ts`, which counts the meshes
  * the belt adds to a scene; nothing in the product applies a draw-call

@@ -34,12 +34,12 @@ import { expect, type Page } from '@playwright/test';
 import type { RungCost } from './realistic-harness';
 
 /**
- * How many times each rung's frame is drawn before it is counted: three times
- * `REALISTIC_TREE_LEVELS.handOverFrames`, so a tree moved down a level by
+ * How many times each rung's frame is drawn before it is counted: over
+ * `REALISTIC_TREE_LEVELS.handOverFrames` (40), so a tree moved down a level by
  * rung 4 has finished its hand-over, and the mapped buildings' refill a reach
  * change asks for has run.
  */
-const FRAMES_A_RUNG = 30;
+const FRAMES_A_RUNG = 50;
 
 /**
  * How many rungs the realistic ladder has — `quality.ts` §`REALISTIC_LADDER`,

@@ -3601,18 +3601,12 @@ function middle(name: string, from: string, object: string, triangles: string): 
 
 /**
  * A generated tree's full level, with the impostor strips its run renders —
- * #1283. #4640: a tree drawn far off as another's
- * (`generated-trees.ts` §`GeneratedTree.distantAs`) renders none, and its
- * record says whose it is drawn as.
+ * #1283, and since #5002 of every tree.
  */
 function generatedFull(tree: GeneratedTree): OutputSpec {
   const species = speciesOf(tree);
   const [frameW, frameH] = species.impostor.frame;
   const [normalW, normalH] = species.impostor.normalFrame;
-  const distant =
-    tree.distantAs === undefined
-      ? ''
-      : `; it has no impostor strip of its own and is drawn far off as ${tree.distantAs}'s`;
   return {
     file: `${tree.name}.glb`,
     from: GENERATED_FROM,
@@ -3621,25 +3615,22 @@ function generatedFull(tree: GeneratedTree): OutputSpec {
       tree: tree.name,
       level: 'full',
       images: 'ktx2',
-      alsoWrites:
-        tree.distantAs !== undefined
-          ? []
-          : [
-              {
-                file: `${tree.name}-impostor.ktx2`,
-                made: `${tree.name}-impostor.png`,
-                ktx2: IMPOSTOR_KTX2,
-                modified: `an eight-view impostor strip of the generated tree's full level, each view ${String(frameW)} by ${String(frameH)} px, rendered by Cycles on one thread before its maps are downsized`,
-              },
-              {
-                file: `${tree.name}-impostor-normals.ktx2`,
-                made: `${tree.name}-impostor-normals.png`,
-                ktx2: IMPOSTOR_NORMALS_KTX2,
-                modified: `the eight views of the generated tree's full level the impostor strip is rendered from, as NORMALS, each view ${String(normalW)} by ${String(normalH)} px: Cycles' normal pass on one thread, in the tree's own frame in three's axes (x across, y up, z the model's front), encoded n * 0.5 + 0.5 with the background the zero vector`,
-              },
-            ],
+      alsoWrites: [
+        {
+          file: `${tree.name}-impostor.ktx2`,
+          made: `${tree.name}-impostor.png`,
+          ktx2: IMPOSTOR_KTX2,
+          modified: `an eight-view impostor strip of the generated tree's full level, each view ${String(frameW)} by ${String(frameH)} px, rendered by Cycles on one thread before its maps are downsized`,
+        },
+        {
+          file: `${tree.name}-impostor-normals.ktx2`,
+          made: `${tree.name}-impostor-normals.png`,
+          ktx2: IMPOSTOR_NORMALS_KTX2,
+          modified: `the eight views of the generated tree's full level the impostor strip is rendered from, as NORMALS, each view ${String(normalW)} by ${String(normalH)} px: Cycles' normal pass on one thread, in the tree's own frame in three's axes (x across, y up, z the model's front), encoded n * 0.5 + 0.5 with the background the zero vector`,
+        },
+      ],
     },
-    modified: `${species.words}, generated at the size wanted and neither decimated nor thinned: its wood and leaf cards are what ${PINNED_EZ_TREE} made from the seed ${String(tree.seed)} and the ${species.id} parameters in ${GENERATED_TREES_PATH}, scaled to metres; each leaf card ${'rects' in species.sprig ? `drawn from ${String(new Set(species.sprig.leaves.map((leaf) => leaf.cell)).size)} of ${species.sprig.source}'s photographed sprigs, each taken from its own rectangle of the twig atlas` : `a sprig drawn from ${species.sprig.source}'s scanned leaves`}, cut out by that atlas's own opacity map and toned by ${species.sprig.tone.join(', ')}, at ${String(species.sprig.pixels)} px with its normals at ${String(species.sprig.normalPixels)} px; ${species.bark.source}'s colour and normal maps downsized to ${String(species.bark.pixels)} px and its other maps dropped; ambient occlusion baked into a vertex colour; then ${GLB_IMAGES_WORDS}${distant}`,
+    modified: `${species.words}, generated at the size wanted and neither decimated nor thinned: its wood and leaf cards are what ${PINNED_EZ_TREE} made from the seed ${String(tree.seed)} and the ${species.id} parameters in ${GENERATED_TREES_PATH}, scaled to metres; each leaf card ${'rects' in species.sprig ? `drawn from ${String(new Set(species.sprig.leaves.map((leaf) => leaf.cell)).size)} of ${species.sprig.source}'s photographed sprigs, each taken from its own rectangle of the twig atlas` : `a sprig drawn from ${species.sprig.source}'s scanned leaves`}, cut out by that atlas's own opacity map and toned by ${species.sprig.tone.join(', ')}, at ${String(species.sprig.pixels)} px with its normals at ${String(species.sprig.normalPixels)} px; ${species.bark.source}'s colour and normal maps downsized to ${String(species.bark.pixels)} px and its other maps dropped; ambient occlusion baked into a vertex colour; then ${GLB_IMAGES_WORDS}`,
   };
 }
 

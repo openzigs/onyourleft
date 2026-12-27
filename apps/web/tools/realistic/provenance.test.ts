@@ -30,6 +30,7 @@ import {
   REALISTIC_SIGN_ATLAS,
   REALISTIC_WORDMARK,
   grownMapFiles,
+  REALISTIC_BROADLEAVES,
 } from '../../src/game/realistic-assets';
 import { GROWN_BARK_NAMES, GROWN_BARK_PIXELS, GROWN_LEAF_ATLAS } from '../../src/game/grown-maps';
 import { BARE_ATLAS } from '../../src/game/bare-trees';
@@ -409,36 +410,13 @@ describe('the generated trees — #1283, ADR 0049 D-1', () => {
   const rowOf = (file: string): Readonly<Record<string, string | undefined>> =>
     (manifest.entries.find((each) => each.path === `${OUTPUT_DIRECTORY}/${file}`) ??
       {}) as Readonly<Record<string, string | undefined>>;
-  /** A tree's rows: its two levels and, where it is its species' distant picture (#4640), its two strips. */
+  /** A tree's rows: its two levels and, since #5002 of every one, its two strips. */
   const filesOf = (name: string): readonly string[] => [
     `${name}.glb`,
     `${name}-middle.glb`,
-    ...(GENERATED_TREES.find((tree) => tree.name === name)?.distantAs === undefined
-      ? [`${name}-impostor.ktx2`, `${name}-impostor-normals.ktx2`]
-      : []),
+    `${name}-impostor.ktx2`,
+    `${name}-impostor-normals.ktx2`,
   ];
-
-  it('records no strip of a tree that is drawn far off as another, and says whose it is drawn as — #4640', () => {
-    let hosted = 0;
-    for (const tree of GENERATED_TREES) {
-      const strips = [`${tree.name}-impostor.ktx2`, `${tree.name}-impostor-normals.ktx2`];
-      const full = rowOf(`${tree.name}.glb`);
-      if (tree.distantAs === undefined) {
-        for (const strip of strips) expect(rowOf(strip)['path'], strip).toBeDefined();
-        expect(full['modified'], tree.name).not.toContain('drawn far off as');
-        continue;
-      }
-      hosted += 1;
-      for (const strip of strips) {
-        expect(rowOf(strip)['path'], strip).toBeUndefined();
-        expect(committed, strip).not.toContain(strip);
-      }
-      expect(full['modified'], tree.name).toContain(
-        `it has no impostor strip of its own and is drawn far off as ${tree.distantAs}'s`,
-      );
-    }
-    expect(hosted).toBe(14);
-  });
 
   it('records each as this repository’s own work, CC0-1.0, naming the generator and its version', () => {
     expect(GENERATED_TREES.length).toBeGreaterThan(0);
@@ -500,10 +478,9 @@ describe('the generated trees — #1283, ADR 0049 D-1', () => {
         }
       }
     }
-    // Non-vacuity: the three firs' and the three pines' sixteen rows — four
-    // of the first of each and two of the others (eight, for two firs, until
-    // #4640) — its bark and its sprigs in each.
-    expect(fromPolyHaven).toBe(2 * (4 + 2 + 2) * 2);
+    // Non-vacuity: the three firs' and the three pines' four rows each, its
+    // bark and its sprigs in each.
+    expect(fromPolyHaven).toBe(6 * 4 * 2);
   });
 
   it('records, as each row’s input, the digest of its committed numbers and its locked downloads', () => {
@@ -516,9 +493,8 @@ describe('the generated trees — #1283, ADR 0049 D-1', () => {
 
   it('names the encoder in exactly the rows that passed through it', () => {
     for (const tree of GENERATED_TREES) {
-      // A tree drawn far off as another's has no strip rows (#4640).
       const [full, middle, ...strips] = filesOf(tree.name).map(rowOf);
-      expect(strips).toHaveLength(tree.distantAs === undefined ? 2 : 0);
+      expect(strips).toHaveLength(2);
       for (const row of [full, ...strips]) {
         expect(row?.['tool']).toBe(`${GENERATED_TOOL}, then ${PINNED_KTX}`);
         expect(row?.['modified']).toContain(KTX2_SCRIPT_PATH);
@@ -535,10 +511,8 @@ describe('the generated trees — #1283, ADR 0049 D-1', () => {
   });
 
   it('commits each strip at the frames its species asks for, the normals smaller, each with its mipmaps', () => {
-    // #4640: the one tree of each species that is its distant picture.
-    const pictures = GENERATED_TREES.filter((tree) => tree.distantAs === undefined);
-    expect(pictures).toHaveLength(7);
-    for (const tree of pictures) {
+    expect(GENERATED_TREES).toHaveLength(21);
+    for (const tree of GENERATED_TREES) {
       const { frame, normalFrame } = speciesOf(tree).impostor;
       const colour = fileKtx2Facts(
         join(REPOSITORY, OUTPUT_DIRECTORY, `${tree.name}-impostor.ktx2`),
@@ -634,10 +608,11 @@ describe('the bare broadleaves’ picture — #4860', () => {
     expect(row['source']).toContain('nothing was downloaded');
   });
 
-  it('commits it at a row a species and a cell a view, ETC1S with alpha, with its whole mipmap chain', () => {
-    const { views, rows, cellPixels } = BARE_ATLAS;
+  it('commits it at a cell a view, every tree in a cell row of its own, ETC1S with alpha, with its whole mipmap chain', () => {
+    const { views, columns, rows, cellPixels } = BARE_ATLAS;
+    expect(columns * rows).toBeGreaterThanOrEqual(REALISTIC_BROADLEAVES.generated.length);
     expect(fileKtx2Facts(join(REPOSITORY, OUTPUT_DIRECTORY, REALISTIC_BARE_TREES))).toMatchObject({
-      width: views * cellPixels,
+      width: columns * views * cellPixels,
       height: rows * cellPixels,
       scheme: 'etc1s',
       alpha: true,

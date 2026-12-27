@@ -157,6 +157,7 @@ import {
   CanvasTexture,
   CircleGeometry,
   Color,
+  CompressedArrayTexture,
   type CompressedTexture,
   ConeGeometry,
   CustomBlending,
@@ -788,6 +789,7 @@ import {
   IMPOSTOR_CROWN_SHARE,
   IMPOSTOR_RELIGHT_RANGE,
   LEAF_THROUGH_GLSL,
+  PICTURE_LIT_GLSL,
   leafThroughGlsl,
   SCRIPT_SKY_SHARE,
   scriptSunToward,
@@ -835,6 +837,7 @@ import {
   DELIVERY_OBSTACLE_INSTANCES_MAX,
   REALISTIC_DECORATION_TRIANGLES,
   REALISTIC_GROUND_BLOBS,
+  REALISTIC_ROCKS_UNGROUNDED,
   REALISTIC_NEAR_MESHES,
   REALISTIC_REMOTE_RIDERS,
   REALISTIC_REMOTE_STYLISED_RIDERS,
@@ -876,17 +879,7 @@ import {
   slotTable,
   type ScenerySetting,
 } from './scenery-plan';
-import {
-  bandFade,
-  highBound,
-  lowBound,
-  treeLevelAt,
-  treeLevelShift,
-  treeSlots,
-  TreeHandOver,
-  writeInterval,
-  type TreeLevels,
-} from './tree-levels';
+import { treeSlots, TreeHandOver, writeInterval, type TreeLevels } from './tree-levels';
 import {
   FILM_PLANTS,
   FILM_SHADE,
@@ -1055,6 +1048,8 @@ import {
   WATER_HORIZON_BAND,
   WATER_ZENITH_BAND,
   skySunU,
+  skyIrradiance,
+  type SkyIrradiance,
   upwardRadiance,
   type LinearColour,
   type SkyPixels,
@@ -1180,7 +1175,8 @@ import {
   COVER_LEAN_GLSL,
   COVER_CELL_GLSL,
   COVER_PULL_GLSL,
-  COVER_SCALE_GLSL,
+  COVER_BLADES,
+  COVER_SHARE_GLSL,
   COVER_SHADE_GLSL,
   COVER_WIDE_TILES,
   COVER_STAND_FLOATS,
@@ -1199,12 +1195,11 @@ import {
   BARE_ATLAS,
   BARE_COMMON_GLSL,
   BARE_SKY,
-  BARE_SPECIES,
   LEAF_FALL_GLSL,
   LEAF_PIECE,
   LEAF_SHADE,
   TWIG_LEAST,
-  bareSpeciesOf,
+  bareStripOf,
   bareWearOf,
   cardsLast,
   crownDrawn,
@@ -1215,7 +1210,6 @@ import {
   type Leaves,
   shadeOfBare,
   twigLevels,
-  type BareSpecies,
   type BareWear,
 } from './bare-trees';
 import { finished, inTasks, LOADING_SLICE_MS, nextTask, taskBreaks, type Steps } from './steps';
@@ -9493,15 +9487,22 @@ export interface RealisticShape {
    */
   readonly extent: number;
   readonly triangles: number;
-  /** The far band's billboard, for a tree. */
+  /**
+   * The far band's billboard, for a tree. #5002: the material and its
+   * textures are shared by every tree of the kind whose picture is in them,
+   * and `layer` is this one's. @see withImpostors
+   */
   readonly impostor?: {
     readonly material: ShaderMaterial;
+    readonly layer: number;
     readonly texture: Texture;
     /** The same views' normals — #630. Absent in a world a test built without them. */
     readonly normals?: Texture;
     /** The broadleaves' one picture with their leaves down — #4860. Absent on a conifer. */
     readonly bare?: Texture;
   };
+  /** What its file records of its distant picture, for a tree. @see withImpostors */
+  readonly pictured?: ImpostorFrame;
   /**
    * The middle level of detail, for a tree — #617. Its parts wear the near
    * parts' OWN materials, paired by material name, so it adds no material, no
@@ -9521,9 +9522,6 @@ export interface RealisticShape {
    * instanced mesh, `scale` times the size its own levels are drawn at, which
    * makes the host's picture as tall as this tree. So it adds no far draw
    * call, no texture and no instance buffer. @see grownShapeOf
-   *
-   * #4640: and so has a committed tree that is not its species' first seed —
-   * its host is that seed. @see drawnFarAs
    */
   readonly far?: { readonly host: string; readonly scale: number };
 }
@@ -9540,6 +9538,8 @@ export interface RealisticSky {
   readonly photograph: ArrayLike<number>;
   /** The cosine-weighted mean radiance of its upper hemisphere. */
   readonly upward: number;
+  /** What it lights a surface with, by the way that faces — #5002. */
+  readonly irradiance: SkyIrradiance;
   /** Where its sun is in the picture, as a horizontal texture coordinate. */
   readonly sunU: number;
   /**
@@ -10243,6 +10243,8 @@ interface RealisticTextureReport {
   readonly compressed: boolean;
   readonly width: number;
   readonly height: number;
+  /** How many pictures it holds: the trees whose strips are its layers, else one — #5002. */
+  readonly layers: number;
   /**
    * The bytes three hands the GPU for it, every mip level: the transcoded
    * blocks for a KTX2 texture, the texels for the sky. `NaN` for a decoded
@@ -10311,12 +10313,13 @@ export function realisticTextureReport(): readonly RealisticTextureReport[] {
   ): void => {
     if (texture === null || texture === undefined || seen.has(texture.source)) return;
     seen.add(texture.source);
-    const image = texture.image as { width?: number; height?: number } | undefined;
+    const image = texture.image as { width?: number; height?: number; depth?: number } | undefined;
     out.push({
       role,
       ...realisticTextureFormat(texture),
       width: image?.width ?? 0,
       height: image?.height ?? 0,
+      layers: image?.depth ?? 1,
       ...(surface === undefined ? {} : { surface }),
     });
   };
@@ -10576,9 +10579,8 @@ async function loadEveryRealisticFile(
       // page — the generated broadleaves beside the scanned firs.
       // @see setRealisticTrees
       models: realisticVegetation(realisticTrees)[kind].map(
-        ({ name, file, impostor, impostorNormals, middle, distantAs }) => ({
+        ({ name, file, impostor, impostorNormals, middle }) => ({
           name,
-          distantAs,
           scene: model(() => loaders.model(realisticUrl(file))),
           // #617: the tree's middle level, loaded and settled with everything else.
           middle:
@@ -10672,23 +10674,19 @@ async function loadEveryRealisticFile(
     const hosts = new Map<string, RealisticShape>();
     for (const each of shapes) {
       const prepared: RealisticShape[] = [];
+      const pictures = new Map<string, DistantPicture>();
       for (const one of each.models) {
         await rested();
-        const near = prepareRealisticShape(
-          await one.scene,
-          one.name,
-          await one.strip,
-          await one.normals,
-          await bareTrees,
-        );
+        const near = prepareRealisticShape(await one.scene, one.name);
+        const strip = await one.strip;
+        const normals = await one.normals;
+        if (strip !== undefined) {
+          pictures.set(one.name, { strip, ...(normals === undefined ? {} : { normals }) });
+        }
         loaded.shapes.push(near);
         const middleScene = await one.middle;
-        // #4640: a seed with no strip of its own is drawn far off as the
-        // first seed of its species, which is loaded before it.
-        const levelled = drawnFarAs(
-          middleScene === undefined ? near : prepareMiddleLevel(near, middleScene, one.name),
-          one.distantAs === undefined ? undefined : hosts.get(one.distantAs),
-        );
+        const levelled =
+          middleScene === undefined ? near : prepareMiddleLevel(near, middleScene, one.name);
         loaded.shapes[loaded.shapes.length - 1] = levelled;
         hosts.set(one.name, levelled);
         // #639: one material a level, so one draw call a level — unless this
@@ -10700,7 +10698,15 @@ async function loadEveryRealisticFile(
         await readyForWinter(shape);
         prepared.push(shape);
       }
-      vegetation.set(each.kind, prepared);
+      // #5002: every tree's own picture, a kind's in one texture.
+      await rested();
+      const pictured = withImpostors(prepared, pictures, await bareTrees);
+      loaded.shapes.splice(-pictured.length, pictured.length, ...pictured);
+      for (const { name, impostor } of pictured) {
+        const host = hosts.get(name);
+        if (host !== undefined && impostor !== undefined) hosts.set(name, { ...host, impostor });
+      }
+      vegetation.set(each.kind, pictured);
     }
     // #3252: the species grown in code, each dressed as the committed tree
     // that hosts it and added to its kind's shapes, after the committed ones.
@@ -10816,6 +10822,7 @@ async function loadEveryRealisticFile(
       texture: skyTexture,
       photograph,
       upward: upwardRadiance(pixels),
+      irradiance: skyIrradiance(pixels),
       sunU: skySunU(pixels),
       // #475. @see WaterBelt.update
       zenith: skyBandRadiance(pixels, WATER_ZENITH_BAND[0], WATER_ZENITH_BAND[1]),
@@ -11516,6 +11523,7 @@ function regradedSky(
     texture,
     photograph: sky.photograph,
     upward: sky.upward,
+    irradiance: sky.irradiance,
     sunU: sky.sunU,
     zenith: skyBandRadiance(pixels, WATER_ZENITH_BAND[0], WATER_ZENITH_BAND[1]),
     horizon: skyBandRadiance(pixels, WATER_HORIZON_BAND[0], WATER_HORIZON_BAND[1]),
@@ -11578,13 +11586,7 @@ export function releaseWeatheredSkies(sky: RealisticSky): void {
  * The loader's material is disposed here, and its textures survive only
  * because the new material holds them.
  */
-export function prepareRealisticShape(
-  source: Object3D,
-  name: string,
-  impostorStrip?: Texture,
-  impostorNormals?: Texture,
-  bareTrees?: Texture,
-): RealisticShape {
+export function prepareRealisticShape(source: Object3D, name: string): RealisticShape {
   source.updateWorldMatrix(false, true);
   const parts: RealisticPart[] = [];
   let triangles = 0;
@@ -11631,26 +11633,14 @@ export function prepareRealisticShape(
   const width = Number(extras['oyl_scan_width']);
   const extent = Math.max(height, width);
   if (!(extent > 0)) throw new Error(`${name}: the file records no scan size`);
-  const species = bareSpeciesOf(name);
-  // #4860: a broadleaf's picture with its leaves down, and its row of the atlas.
-  const bare =
-    bareTrees === undefined || species === undefined ? undefined : { atlas: bareTrees, species };
-  const impostor =
-    impostorStrip === undefined
-      ? undefined
-      : {
-          texture: impostorStrip,
-          material: impostorMaterial(impostorStrip, extras, impostorNormals, bare),
-          ...(impostorNormals === undefined ? {} : { normals: impostorNormals }),
-          ...(bare === undefined ? {} : { bare: bare.atlas }),
-        };
+  const pictured = impostorFrameOf(extras);
   return {
     name,
     parts,
     extent,
     triangles,
     ...(height > 0 ? { height } : {}),
-    ...(impostor === undefined ? {} : { impostor }),
+    ...(pictured === undefined ? {} : { pictured }),
   };
 }
 
@@ -11731,26 +11721,6 @@ function materialWearing(host: MeshStandardMaterial, own?: GrownMapPair): MeshSt
   withTextureLodBias(material);
   withAtmosphere(material);
   return material;
-}
-
-/**
- * `shape` drawn far off as `host`'s impostor — #4640: a committed tree that
- * has no strip of its own (`realistic-assets.ts` §`RealisticModel.distantAs`)
- * beside the first seed of its species, which has. The host's picture is
- * scaled to stand as tall as this tree ({@link RealisticShape.far}).
- *
- * `shape` itself where there is no host, where the host has no impostor, or
- * where either file records no height: such a tree has no far band, and is
- * drawn as far as its middle level reaches.
- */
-export function drawnFarAs(
-  shape: RealisticShape,
-  host: RealisticShape | undefined,
-): RealisticShape {
-  if (host?.impostor === undefined || host.height === undefined || shape.height === undefined) {
-    return shape;
-  }
-  return { ...shape, far: { host: host.name, scale: shape.height / host.height } };
 }
 
 /**
@@ -13967,6 +13937,13 @@ const FOLIAGE = {
   oylSunDirect: { value: 0.5 },
   /** #4981: how much of the sun comes through a leaf from behind it. @see withLeafThrough */
   oylLeafThrough: { value: 0 },
+  /**
+   * #5002: the light a distant picture of no light is lit by, linear and in the
+   * world's frame: the sky's, by the way a texel faces ({@link SkyIrradiance}:
+   * the mean, then x, up and z), and the sun's on a face square-on to it.
+   */
+  oylPictureSky: { value: [new Vector3(), new Vector3(), new Vector3(), new Vector3()] },
+  oylPictureSun: { value: new Vector3() },
   /** 1 in the product; 0 is the browser gate's control, today's unlit strip. @see impostorsLitOf */
   oylImpostorLit: { value: 1 },
   /** 1 in the product; 0 holds every plant still. @see foliageStillOf */
@@ -13990,6 +13967,9 @@ const FOLIAGE = {
    */
   oylImpostorSun: { value: new Vector3(1, 1, 1) },
 };
+
+/** @see ThreeGameView.#lightPictures */
+const SKY_SCRATCH = new Vector3();
 
 /** Which layers of a merged tree material are leaves — #630. @see mergeShapeMaterials */
 const FOLIAGE_LAYERS = new WeakMap<Material, readonly boolean[]>();
@@ -20382,7 +20362,7 @@ const DELIVERY_SCALE = new Vector3();
  * ⚠️ **Built by the view only on the first frame that carries a Delivery
  * round** (`SceneFrame.delivery`), so an ordinary ride has no mesh, no
  * program and no buffer of it, and `realistic-town.browser.spec.ts` reads
- * the village frame's 45 calls unchanged.
+ * the village frame's calls unchanged.
  *
  * What it adds to a frame: no shadow caster (`castShadow` is three's default
  * `false`), no shadow lookup, nothing transparent, no new pass. It wears the
@@ -21482,8 +21462,15 @@ export async function loadGameWordmark(
   }
 }
 
-function impostorQuad(): BufferGeometry {
-  return new PlaneGeometry(1, 1).translate(0, 0.5, 0);
+/** The attribute that says which layer of its impostor's strips an instance is drawn from — #5002. */
+export const IMPOSTOR_LAYER = 'oylTreeLayer';
+
+/** A far mesh's quad: one instance's picture, up to `capacity` of them, each of a layer of its own. */
+function impostorQuad(capacity: number): BufferGeometry {
+  const quad = new PlaneGeometry(1, 1).translate(0, 0.5, 0);
+  const layers = new InstancedBufferAttribute(new Float32Array(capacity), 1);
+  layers.setUsage(DynamicDrawUsage);
+  return quad.setAttribute(IMPOSTOR_LAYER, layers);
 }
 
 /**
@@ -21502,79 +21489,272 @@ function impostorQuad(): BufferGeometry {
  * there. An instance that is upright and as tall as it is wide has `up` at
  * `(0, size, 0)`, and this is the sum it was.
  *
- * `QUAD_W`, `QUAD_H` and `QUAD_BOTTOM` are the material's defines. Exported
- * so that `scenery-shapes.test.ts` §"#4669" can run it on the matrices a belt
+ * `quad` is the tree's own quad, in the scan's units: how wide it is, how tall,
+ * and how far above the foot its bottom edge is. Exported so that `scenery-shapes.test.ts` §"#4669" can run it on the matrices a belt
  * writes; {@link impostorMaterial} splices it into the vertex program.
  */
 export const IMPOSTOR_CORNER_GLSL = /* glsl */ `
-  vec3 oylImpostorCorner(vec3 centre, vec3 right, vec3 up, float size, float x, float y) {
-    return centre + right * x * QUAD_W * size + up * (QUAD_BOTTOM + y * QUAD_H);
+  vec3 oylImpostorCorner(vec3 centre, vec3 right, vec3 up, float size, float x, float y, vec3 quad) {
+    return centre + right * x * quad.x * size + up * (quad.z + y * quad.y);
+  }
+`;
+
+/** What a tree's file records of the eight views its distant picture is. */
+export interface ImpostorFrame {
+  /** How many views. */
+  readonly frames: number;
+  /** A view's height, in the model's own units. */
+  readonly ortho: number;
+  /** The share of a view's width the tree covers in any of them, about its trunk: 1 where unrecorded. */
+  readonly span: number;
+  /** Whether the strip holds the tree's own colour and no light, or the script's sun and sky (a scanned tree's). */
+  readonly unlit: boolean;
+  /** The tree's own height and width, in the same units. */
+  readonly height: number;
+  readonly width: number;
+}
+
+/** What a loaded model's extras say of its distant picture, or `undefined`: it has none. */
+function impostorFrameOf(extras: Readonly<Record<string, unknown>>): ImpostorFrame | undefined {
+  const frames = Number(extras['oyl_impostor_frames']);
+  const ortho = Number(extras['oyl_impostor_scale']);
+  const height = Number(extras['oyl_scan_height']);
+  if (!(frames > 0) || !(ortho > 0) || !(height > 0)) return undefined;
+  const width = Number(extras['oyl_scan_width']);
+  const span = Number(extras['oyl_impostor_span']);
+  return {
+    frames,
+    ortho,
+    span: span > 0 && span < 1 ? span : 1,
+    unlit: extras['oyl_impostor_unlit'] === 1,
+    height,
+    width: width > 0 ? width : height,
+  };
+}
+
+/** A tree's own two strips, as they were loaded. */
+export interface DistantPicture {
+  readonly strip: Texture;
+  /** The same views' normals — #630. Absent in a world a test built without them. */
+  readonly normals?: Texture;
+}
+
+/**
+ * Several trees' strips as one texture of a layer each, in their order —
+ * #5002. A layer and not a place in one large picture: no two trees ever
+ * share a texel at any mip level, and no side is longer than one strip's.
+ * The strips are the loader's, of one size and one format
+ * ({@link withImpostors} groups them so); their bytes are copied, so the
+ * loader's own are released here.
+ */
+function layersOf(strips: readonly Texture[]): CompressedArrayTexture {
+  const from = strips as readonly CompressedTexture[];
+  const first = from[0] as CompressedTexture;
+  const image = first.image as { readonly width: number; readonly height: number };
+  const levels = (first.mipmaps ?? []).map((level, at) => {
+    const pieces = from.map((strip) => strip.mipmaps?.[at]?.data as unknown as Uint8Array);
+    const bytes = level.data as unknown as Uint8Array;
+    const data = new Uint8Array(bytes.byteLength * pieces.length);
+    pieces.forEach((piece, layer) => {
+      data.set(
+        new Uint8Array(piece.buffer, piece.byteOffset, piece.byteLength),
+        layer * bytes.byteLength,
+      );
+    });
+    return { data, width: level.width, height: level.height };
+  });
+  const joined = new CompressedArrayTexture(
+    levels,
+    image.width,
+    image.height,
+    strips.length,
+    first.format,
+    first.type,
+  );
+  joined.minFilter = levels.length > 1 ? LinearMipmapLinearFilter : LinearFilter;
+  joined.magFilter = LinearFilter;
+  joined.generateMipmaps = false;
+  joined.needsUpdate = true;
+  for (const strip of strips) strip.dispose();
+  return joined;
+}
+
+/**
+ * `shapes`, each tree of them with its own distant picture — #5002: the strips
+ * of one size are the layers of ONE texture under one material
+ * ({@link impostorMaterial}), so a kind of tree is one far draw call however
+ * many trees it has. Until #5002 a strip was a draw call, so one tree in
+ * three had one and the others were drawn far off as it (#4640): a crown
+ * changed its whole outline as it handed over to its own mesh.
+ *
+ * A shape with no strip in `pictures`, or whose file records no picture's
+ * size, is returned as it is. Throws where one has a strip and no size.
+ */
+export function withImpostors(
+  shapes: readonly RealisticShape[],
+  pictures: ReadonlyMap<string, DistantPicture>,
+  bareTrees?: Texture,
+): readonly RealisticShape[] {
+  const groups = new Map<string, PicturedTree[]>();
+  for (const shape of shapes) {
+    const picture = pictures.get(shape.name);
+    if (picture === undefined) continue;
+    if (shape.pictured === undefined) {
+      throw new Error(`${shape.name}: a strip whose file records no frame count, scale or height`);
+    }
+    const strip = bareTrees === undefined ? undefined : bareStripOf(shape.name);
+    const sizes = [picture.strip, picture.normals].map((texture) => {
+      const image = texture?.image as { width?: number; height?: number } | undefined;
+      return [texture?.format, image?.width, image?.height].map(String).join('x');
+    });
+    const { frames, unlit } = shape.pictured;
+    const key = [...sizes, frames, unlit, strip !== undefined].map(String).join(' ');
+    const group = groups.get(key) ?? [];
+    group.push({
+      name: shape.name,
+      frame: shape.pictured,
+      ...picture,
+      ...(strip && { bare: strip }),
+    });
+    groups.set(key, group);
+  }
+  const drawn = new Map<string, NonNullable<RealisticShape['impostor']>>();
+  for (const group of groups.values()) {
+    const texture = layersOf(group.map(({ strip }) => strip));
+    texture.colorSpace = SRGBColorSpace;
+    const normals = group.flatMap((tree) => (tree.normals === undefined ? [] : [tree.normals]));
+    const lit = normals.length === group.length ? layersOf(normals) : undefined;
+    const bare = group[0]?.bare === undefined ? undefined : bareTrees;
+    const material = impostorMaterial(texture, group, lit, bare);
+    group.forEach(({ name }, layer) => {
+      drawn.set(name, {
+        material,
+        layer,
+        texture,
+        ...(lit === undefined ? {} : { normals: lit }),
+        ...(bare === undefined ? {} : { bare }),
+      });
+    });
+  }
+  return shapes.map((shape) => {
+    const impostor = drawn.get(shape.name);
+    return impostor === undefined ? shape : { ...shape, impostor };
+  });
+}
+
+/** One tree of an impostor's material: a layer of its strips. */
+interface PicturedTree extends DistantPicture {
+  readonly name: string;
+  readonly frame: ImpostorFrame;
+  /** Where its strip with its leaves down is in the bare trees' one picture. */
+  readonly bare?: { readonly column: number; readonly row: number };
+}
+
+/**
+ * How far either side of the bearing where one of a strip's views gives way
+ * to the next the two are drawn together, as a share of the bearing between
+ * two views: **0.2**, nine degrees. @see IMPOSTOR_VIEWS_GLSL
+ */
+const IMPOSTOR_VIEW_BLEND = 0.2;
+
+/**
+ * Which of an impostor's views faces the camera, in GLSL — #5002: `turn` is
+ * the camera's bearing about the tree, in views. The nearest view, its
+ * neighbour across the nearer edge, and how much of the neighbour is drawn:
+ * a half at the edge itself, where the two change places, and none
+ * {@link IMPOSTOR_VIEW_BLEND} from it.
+ *
+ * Until #5002 a tree was drawn as the nearest view alone, so its whole crown
+ * became another picture in one frame at every eighth of a turn: on a wooded
+ * road, once a second within 60 m of the rider, and more often than any tree
+ * changed its level of detail.
+ *
+ * Exported so that `impostor-pictures.test.ts` can turn a tree under it.
+ */
+export const IMPOSTOR_VIEWS_GLSL = /* glsl */ `
+  vec3 oylImpostorViews(float turn, float frames) {
+    float nearest = floor(turn + 0.5);
+    float past = turn - nearest;
+    float other = past < 0.0 ? nearest - 1.0 : nearest + 1.0;
+    float share = 0.5 * (1.0 - smoothstep(0.0, ${glslFloat(IMPOSTOR_VIEW_BLEND)}, 0.5 - abs(past)));
+    return vec3(mod(nearest, frames), mod(other, frames), share);
   }
 `;
 
 /**
  * The far band's material: a billboard that turns about the vertical to face
- * the camera, drawn with whichever of the strip's eight views faces it, sized
- * from the scan the strip was rendered from. Constructed here — D-11 — and
+ * the camera, drawn with whichever of the strip's eight views faces it — and,
+ * near the bearing where two change places, with both
+ * ({@link IMPOSTOR_VIEWS_GLSL}) — sized from the scan the strip was rendered
+ * from. #5002: one material draws many trees, each instance's own layer of
+ * the strips ({@link IMPOSTOR_LAYER}). Constructed here — D-11 — and
  * alpha-tested so it depth-sorts with the near meshes.
  *
- * ⚠️ **Lit by the world's sun since #630**, where it was unlit: the strip was
- * rendered lit, by the pipeline's own sun, so each texel is relit from the
- * normal strip the pipeline bakes beside it — the world's shade over the
- * script's (`foliage-light.ts`). It is fogged, tone mapped and colour-managed
+ * ⚠️ **Lit by the world's sun since #630.** A generated tree's strip holds its
+ * own colour and no light (#5002), and is lit here from the normal strip
+ * beside it as the tree's meshes are (`foliage-light.ts` §`PICTURE_LIT_GLSL`).
+ * A scanned fir's was rendered in the pipeline's own sun, so each texel of it
+ * is relit: the world's shade over the script's. It is fogged, tone mapped and colour-managed
  * exactly as a lit material is, so it fades into the horizon with everything
  * else. And it sways with the meshes, as a shear of the quad.
  */
 function impostorMaterial(
-  strip: Texture,
-  extras: Readonly<Record<string, unknown>>,
+  strips: CompressedArrayTexture,
+  trees: readonly PicturedTree[],
   normals?: Texture,
-  bare?: { readonly atlas: Texture; readonly species: BareSpecies },
+  bare?: Texture,
 ): ShaderMaterial {
-  const frames = Number(extras['oyl_impostor_frames']);
-  const ortho = Number(extras['oyl_impostor_scale']);
-  const height = Number(extras['oyl_scan_height']);
-  if (!(frames > 0) || !(ortho > 0) || !(height > 0)) {
-    throw new Error('an impostor strip whose file records no frame count, scale or height');
-  }
-  strip.colorSpace = SRGBColorSpace;
-  const image = strip.image as { width?: number; height?: number } | undefined;
-  const frameAspect =
-    image?.width !== undefined && image.height !== undefined && image.height > 0
-      ? image.width / frames / image.height
-      : 0.5;
+  const [first] = trees;
+  if (first === undefined) throw new Error('an impostor of no tree');
+  const image = strips.image as { width: number; height: number };
+  const frameAspect = image.width / first.frame.frames / image.height;
   const scriptSun = scriptSunToward();
   const material = new ShaderMaterial({
     uniforms: UniformsUtils.merge([
       UniformsLib.fog,
-      { strip: { value: null }, stripNormals: { value: null } },
+      {
+        strip: { value: null },
+        stripNormals: { value: null },
+        // Per layer: the quad's width, height and bottom edge, and the tree's height.
+        oylTreeQuads: {
+          value: trees.map(({ frame: { ortho, span, height } }) => {
+            // The strip is centred on half the scan's height, so the quad's
+            // bottom edge is below the ground by the difference.
+            return new Vector4(ortho * frameAspect * span, ortho, (height - ortho) / 2, height);
+          }),
+        },
+        // Per layer: the share of a view the quad shows, the tree's width, and its bare strip.
+        oylTreePictures: {
+          value: trees.map(
+            ({ frame, bare: cell }) =>
+              new Vector4(frame.span, frame.width, cell?.column ?? 0, cell?.row ?? 0),
+          ),
+        },
+      },
     ]),
     fog: true,
     side: DoubleSide,
     defines: {
       ...(normals === undefined ? {} : { OYL_LIT_IMPOSTOR: '' }),
+      ...(normals === undefined || !first.frame.unlit ? {} : { OYL_UNLIT_STRIP: '' }),
       ...(bare === undefined
         ? {}
         : {
-            BARE_ROW: BARE_SPECIES.indexOf(bare.species).toFixed(1),
+            BARE_ROW: '',
             BARE_SKY: `vec3(${BARE_SKY.map((each) => each.toFixed(3)).join(', ')})`,
           }),
-      TREE_HEIGHT: height.toFixed(5),
-      TREE_WIDTH: (Number(extras['oyl_scan_width']) > 0
-        ? Number(extras['oyl_scan_width'])
-        : height
-      ).toFixed(5),
-      FRAMES: frames.toFixed(1),
-      QUAD_W: (ortho * frameAspect).toFixed(5),
-      QUAD_H: ortho.toFixed(5),
-      // The strip is centred on half the scan's height, so the quad's bottom
-      // edge is below the ground by the difference.
-      QUAD_BOTTOM: (height / 2 - ortho / 2).toFixed(5),
+      TREES: String(trees.length),
+      FRAMES: first.frame.frames.toFixed(1),
     },
     vertexShader: /* glsl */ `
       #include <common>
       #include <fog_pars_vertex>
-      varying vec2 vStripUv;
+      attribute float ${IMPOSTOR_LAYER};
+      uniform vec4 oylTreeQuads[TREES];
+      uniform vec4 oylTreePictures[TREES];
+      varying vec4 vStripUv;
+      varying vec3 vOylViews;
+      varying vec4 vOylPiece;
       varying vec2 vOylKeep;
       varying vec3 vOylTint;
       varying vec2 vOylAcross;
@@ -21582,10 +21762,20 @@ function impostorMaterial(
       varying vec2 vOylFacing;
       varying vec2 vOylCrown;
       varying float vOylPlaceTone;
+      varying vec2 vOylPlace;
       #ifdef BARE_ROW
-        varying vec2 vOylBareUv;
+        varying vec4 vOylBareUv;
         varying float vOylBare;
         ${BARE_COMMON_GLSL}
+        vec2 oylBareView(float frame, float across, vec2 cell, float up) {
+          // #4860: the same view of the bare tree; the far four are the near four's mirror.
+          float behind = step(${glslFloat(BARE_ATLAS.views)}, frame);
+          float column = frame - behind * ${glslFloat(BARE_ATLAS.views)} + 0.5 + across * (1.0 - 2.0 * behind);
+          return vec2(
+            cell.x + column / ${glslFloat(BARE_ATLAS.views)},
+            cell.y + 1.0 - up
+          ) / vec2(${glslFloat(BARE_ATLAS.columns)}, ${glslFloat(BARE_ATLAS.rows)});
+        }
       #endif
       uniform float oylSunAmbient;
       uniform float oylSunDirect;
@@ -21596,7 +21786,11 @@ function impostorMaterial(
       ${TINT_DECODE_GLSL}
       ${FOLIAGE_SWAY_COMMON}
       ${IMPOSTOR_CORNER_GLSL}
+      ${IMPOSTOR_VIEWS_GLSL}
       void main() {
+        int oylTree = int(${IMPOSTOR_LAYER} + 0.5);
+        vec4 oylQuad = oylTreeQuads[oylTree];
+        vec4 oylPicture = oylTreePictures[oylTree];
         #ifdef USE_INSTANCING_COLOR
           vOylKeep = instanceColor.xy;
           vOylTint = oylTintOf(instanceColor.z);
@@ -21612,13 +21806,14 @@ function impostorMaterial(
         vec2 facing = normalize(toCamera.xz + vec2(1e-5));
         float localX = dot(toCamera.xz, across.xz / size);
         float localZ = dot(toCamera.xz, along.xz / size);
-        float frame = mod(floor(atan(localX, localZ) / (2.0 * PI) * FRAMES + 0.5), FRAMES);
+        vec3 oylViews = oylImpostorViews(atan(localX, localZ) / (2.0 * PI) * FRAMES, FRAMES);
         vec3 right = vec3(facing.y, 0.0, -facing.x);
         // #4669: up the instance's OWN up. @see IMPOSTOR_CORNER_GLSL
         vec3 up = (instanceMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
-        vec3 world = oylImpostorCorner(centre, right, up, size, position.x, position.y);
+        vec3 world = oylImpostorCorner(centre, right, up, size, position.x, position.y, oylQuad.xyz);
         // #630: the breeze, as a shear of the quad matching the meshes' push.
-        float oylRise = clamp((QUAD_BOTTOM + position.y * QUAD_H) / TREE_HEIGHT, 0.0, 1.0);
+        float oylUpTree = (oylQuad.z + position.y * oylQuad.y) / oylQuad.w;
+        float oylRise = clamp(oylUpTree, 0.0, 1.0);
         world.xz += oylWindDirection
           * (${glslFloat(FOLIAGE_SWAY_METRES)} * oylSwayWave(oylSwayPhase(centre.xz)) * oylRise * oylRise);
         vOylAcross = normalize(across.xz + vec2(1e-6, 0.0));
@@ -21626,23 +21821,25 @@ function impostorMaterial(
         // Where on the crown this corner is: across the quad, and up it from
         // the crown's middle (half the scan's height), each in [-1, 1].
         vOylCrown = vec2(
-          position.x * 2.0 * QUAD_W / TREE_WIDTH,
-          ((QUAD_BOTTOM + position.y * QUAD_H) / TREE_HEIGHT) * 2.0 - 1.0
+          position.x * 2.0 * oylQuad.x / oylPicture.y,
+          oylUpTree * 2.0 - 1.0
         );
         vOylAlong = normalize(along.xz + vec2(0.0, 1e-6));
         // #4641: the shade its place is in, as the tree's meshes have it, by
         // the shares of sun and sky the strip was lit with.
         vec2 oylPlace = oylStoredAt(vec3(centre.x, world.y, centre.z), 0.0);
+        vOylPlace = oylPlace;
         vOylPlaceTone = (oylSunAmbient * oylPlace.y + oylSunDirect * 0.5 * oylPlace.x)
           / max(oylSunAmbient + oylSunDirect * 0.5, 1e-4);
-        vStripUv = vec2((frame + uv.x) / FRAMES, uv.y);
+        float oylAcross = position.x * oylPicture.x;
+        vStripUv = vec4((oylViews.xy + 0.5 + oylAcross) / FRAMES, uv.y, ${IMPOSTOR_LAYER});
+        vOylViews = oylViews;
+        // Where on each view's picture this is, in the tree's own units: what a leaf's piece is cut by.
+        vOylPiece = vec4((oylViews.xy + 0.5) * oylQuad.x / oylPicture.x + position.x * oylQuad.x, uv.y * oylQuad.y, 0.0);
         #ifdef BARE_ROW
-          // #4860: the same view of the bare tree; the far four are the near four's mirror.
-          float oylBehind = step(${glslFloat(BARE_ATLAS.views)}, frame);
-          vOylBareUv = vec2(
-            (frame - oylBehind * ${glslFloat(BARE_ATLAS.views)} + mix(uv.x, 1.0 - uv.x, oylBehind))
-              / ${glslFloat(BARE_ATLAS.views)},
-            (BARE_ROW + 1.0 - uv.y) / ${glslFloat(BARE_ATLAS.rows)}
+          vOylBareUv = vec4(
+            oylBareView(oylViews.x, oylAcross, oylPicture.zw, uv.y),
+            oylBareView(oylViews.y, oylAcross, oylPicture.zw, uv.y)
           );
           vOylBare = oylBareAt(centre.x, centre.z, oylBare);
         #endif
@@ -21654,15 +21851,17 @@ function impostorMaterial(
     fragmentShader: /* glsl */ `
       #include <common>
       #include <fog_pars_fragment>
-      uniform sampler2D strip;
-      uniform sampler2D stripNormals;
+      uniform sampler2DArray strip;
+      uniform sampler2DArray stripNormals;
       uniform vec3 oylSunToward;
       uniform float oylSunAmbient;
       uniform float oylSunDirect;
       uniform float oylImpostorLit;
       uniform vec3 oylWeatherShade;
       uniform vec3 oylImpostorSun;
-      varying vec2 vStripUv;
+      varying vec4 vStripUv;
+      varying vec3 vOylViews;
+      varying vec4 vOylPiece;
       varying vec2 vOylKeep;
       varying vec3 vOylTint;
       varying vec2 vOylAcross;
@@ -21670,11 +21869,16 @@ function impostorMaterial(
       varying vec2 vOylFacing;
       varying vec2 vOylCrown;
       varying float vOylPlaceTone;
+      varying vec2 vOylPlace;
       ${TINT_APPLY_GLSL}
+      #ifdef OYL_UNLIT_STRIP
+        ${LEAF_THROUGH_GLSL}
+        ${PICTURE_LIT_GLSL}
+      #endif
       #ifdef BARE_ROW
         uniform float oylBare;
         uniform sampler2D oylBareTrees;
-        varying vec2 vOylBareUv;
+        varying vec4 vOylBareUv;
         varying float vOylBare;
         ${LEAF_FALL_GLSL}
       #endif
@@ -21686,13 +21890,40 @@ function impostorMaterial(
         #endif
         float oylSeen = 1.0;
         bool oylLeafy = true;
+        // #5002: how much of this pixel is the second view. @see IMPOSTOR_VIEWS_GLSL
+        float oylOf = 0.0;
+        vec4 texel = vec4(0.0);
         #ifdef BARE_ROW
-          // #4860: a bare tree reads nothing of its leafy strip.
-          vec4 texel = vOylBare < 1.0 ? texture2D(strip, vStripUv) : vec4(0.0);
+        // #4860: a bare tree reads nothing of its leafy strip.
+        if (vOylBare < 1.0)
+        #endif
+        {
+          texel = texture2D(strip, vec3(vStripUv.xz, vStripUv.w));
+          if (vOylViews.z > 0.0) {
+            // Where both views have the crown the one fades into the other;
+            // where one has it, that view's share of the pixels do.
+            vec4 oylNext = texture2D(strip, vec3(vStripUv.yz, vStripUv.w));
+            bool oylIn = texel.a >= ${REALISTIC_ALPHA_CUTOFF.toFixed(2)};
+            bool oylNextIn = oylNext.a >= ${REALISTIC_ALPHA_CUTOFF.toFixed(2)};
+            // Another hash than the levels' own, or the two would cut the same pixels.
+            float oylEdge = fract(52.9829189 * fract(dot(gl_FragCoord.yx + 47.0, vec2(0.06711056, 0.00583715))));
+            oylOf = oylIn && oylNextIn ? vOylViews.z : step(oylEdge, vOylViews.z);
+            texel = mix(texel, oylNext, oylOf);
+          }
+        }
+        #ifdef BARE_ROW
           // Where the leaves are down, the wood, as much of it as there is.
           if (oylBare > 0.0) {
-            vec4 oylWood = texture(oylBareTrees, vOylBareUv, oylTextureLodBias - 0.7);
-            vec3 oylPiece = vec3(vStripUv * vec2(FRAMES * QUAD_W, QUAD_H), 0.0);
+            vec4 oylWood = texture(oylBareTrees, vOylBareUv.xy, oylTextureLodBias - 0.7);
+            if (vOylViews.z > 0.0) {
+              vec4 oylNext = texture(oylBareTrees, vOylBareUv.zw, oylTextureLodBias - 0.7);
+              float oylBoth = mix(oylWood.a, oylNext.a, vOylViews.z);
+              oylWood = vec4(
+                mix(oylWood.rgb * oylWood.a, oylNext.rgb * oylNext.a, vOylViews.z) / max(oylBoth, 1e-4),
+                oylBoth
+              );
+            }
+            vec3 oylPiece = vec3(oylOf > 0.5 ? vOylPiece.y : vOylPiece.x, vOylPiece.z, 0.0);
             if (texel.a < ${REALISTIC_ALPHA_CUTOFF.toFixed(2)}
               || oylLeafFalls(oylPiece, ${glslFloat(LEAF_PIECE)}) < vOylBare) {
               // A tree that has shed nothing yet has no wood to show past its leaves.
@@ -21702,20 +21933,28 @@ function impostorMaterial(
               oylLeafy = false;
             } else if (oylOther) discard;
           }
-        #else
-          vec4 texel = texture2D(strip, vStripUv);
         #endif
         if (texel.a < ${REALISTIC_ALPHA_CUTOFF.toFixed(2)}) discard;
+        bool oylPictured = false;
+        vec3 oylPictureNormal = vec3(0.0);
         #ifdef OYL_LIT_IMPOSTOR
         {
           // #630: relit by the world's sun, from the strip's own normals.
-          vec3 oylLocal = texture2D(stripNormals, vStripUv).xyz * 2.0 - 1.0;
+          vec3 oylLocal = texture2D(stripNormals, vec3(vStripUv.xz, vStripUv.w)).xyz * 2.0 - 1.0;
+          if (oylOf > 0.0) {
+            oylLocal = mix(oylLocal, texture2D(stripNormals, vec3(vStripUv.yz, vStripUv.w)).xyz * 2.0 - 1.0, oylOf);
+          }
           if (!oylLeafy) oylLocal = vec3(0.0);
           if (!oylLeafy || dot(oylLocal, oylLocal) > 0.0025) {
             vec3 oylAcrossW = vec3(vOylAcross.x, 0.0, vOylAcross.y);
             vec3 oylAlongW = vec3(vOylAlong.x, 0.0, vOylAlong.y);
             // The baked normal, turned into the world with the instance.
             vec3 oylBakedW = oylAcrossW * oylLocal.x + vec3(0.0, oylLocal.y, 0.0) + oylAlongW * oylLocal.z;
+            #ifdef OYL_UNLIT_STRIP
+            // #5002: a strip in no light is lit here, as the meshes are.
+            oylPictured = oylLeafy;
+            oylPictureNormal = oylBakedW;
+            #endif
             // ⚠️ **And the crown's own**, measured: a leaf card's normal in
             // Cycles' pass faces the camera that rendered it whichever way
             // the card is turned, so the strip's normals over a canopy
@@ -21740,12 +21979,23 @@ function impostorMaterial(
             // #4860: the bare picture was drawn in no light at all.
             if (!oylLeafy) oylBaked = 1.0;
             float oylRelit = clamp(oylUnder / oylBaked, ${glslFloat(IMPOSTOR_RELIGHT_RANGE[0])}, ${glslFloat(IMPOSTOR_RELIGHT_RANGE[1])});
-            texel.rgb *= mix(1.0, oylRelit, oylImpostorLit);
+            if (!oylPictured) texel.rgb *= mix(1.0, oylRelit, oylImpostorLit);
           }
         }
         #endif
         // #621: the same tint the tree's meshes wear, on the light it was baked with.
         ${IMPOSTOR_TINT_LINE}
+        #ifdef OYL_UNLIT_STRIP
+        if (oylPictured) {
+          vec3 oylEven = gl_FragColor.rgb * (oylPictureSky[0] * vOylPlace.y + 0.5 * oylPictureSun * vOylPlace.x);
+          vec3 oylToEye = vec3(vOylFacing.x, 0.0, vOylFacing.y);
+          gl_FragColor.rgb = oylWeatherShade * mix(
+            oylEven,
+            oylPictureLit(gl_FragColor.rgb, texel.rgb, oylPictureNormal, oylToEye, oylSunToward, vOylPlace),
+            oylImpostorLit
+          );
+        } else
+        #endif
         // PR #2522: the weather's shade, as the tree's meshes wear it, and the
         // sun's dimming, which the ratio above takes out and the meshes keep.
         gl_FragColor.rgb *= oylWeatherShade * oylImpostorSun * vOylPlaceTone;
@@ -21756,22 +22006,25 @@ function impostorMaterial(
       }
     `,
   });
-  (material.uniforms['strip'] as { value: Texture | null }).value = strip;
+  (material.uniforms['strip'] as { value: Texture | null }).value = strips;
   // #630: the normals, and the world's sun as this frame's view wrote it.
   (material.uniforms['stripNormals'] as { value: Texture | null }).value = normals ?? null;
   if (bare !== undefined) {
     BARE_TAUGHT.add(material);
     material.forceSinglePass = true;
-    bare.atlas.colorSpace = SRGBColorSpace;
+    bare.colorSpace = SRGBColorSpace;
     Object.assign(material.uniforms, {
       oylBare: SEASON.oylBare,
-      oylBareTrees: { value: bare.atlas },
+      oylBareTrees: { value: bare },
     });
   }
   material.uniforms['oylSunToward'] = FOLIAGE.oylSunToward;
   material.uniforms['oylSunAmbient'] = FOLIAGE.oylSunAmbient;
   material.uniforms['oylSunDirect'] = FOLIAGE.oylSunDirect;
   material.uniforms['oylImpostorLit'] = FOLIAGE.oylImpostorLit;
+  material.uniforms['oylPictureSky'] = FOLIAGE.oylPictureSky;
+  material.uniforms['oylPictureSun'] = FOLIAGE.oylPictureSun;
+  material.uniforms['oylLeafThrough'] = FOLIAGE.oylLeafThrough;
   material.uniforms['oylWeatherShade'] = FOLIAGE.oylWeatherShade;
   material.uniforms['oylImpostorSun'] = FOLIAGE.oylImpostorSun;
   material.uniforms['oylWindTime'] = FOLIAGE.oylWindTime;
@@ -21940,15 +22193,6 @@ function groundFootprint(parts: readonly RealisticPart[]): {
 }
 
 /**
- * How many of the nearest trees a ground blob goes under — #620: every rank
- * `tree-levels.ts` §`treeLevelAt` draws at the full or the middle level, and
- * none in the middle-to-impostor band or beyond. @see REALISTIC_GROUND_BLOBS
- */
-function groundedTrees(levels: TreeLevels): number {
-  return levels.near + levels.middle + (levels.dithered ? 1 : 0);
-}
-
-/**
  * The realistic world's trees, shrubs and rocks — ADR 0026 D-12 layer 2, #474.
  *
  * ## Where they stand is `scatter.ts`'s, unchanged
@@ -21972,10 +22216,10 @@ function groundedTrees(levels: TreeLevels): number {
  * ## Trees: three levels, and a dithered hand-over — #617
  *
  * The trees of both kinds are ranked together, and `tree-levels.ts` says what
- * each rank is drawn as: the full mesh, the middle one, or the impostor, a
+ * each is drawn as (#5002: by what it held the frame before, and not its rank): the full mesh, the middle one, or the impostor, a
  * quad drawn from the eight views the pipeline rendered of the full scan
- * (`realistic-budget.ts` §`REALISTIC_TREE_LEVELS` counts them). At each
- * hand-over ONE tree is submitted at both levels, and each keeps its half of a
+ * (`realistic-budget.ts` §`REALISTIC_TREE_LEVELS` counts them). A tree
+ * between two levels is submitted at both, and each keeps its share of a
  * screen-space dither ({@link withTreeDither}): no alpha blending and no
  * sorting. The three levels of one item are drawn with ONE matrix.
  *
@@ -21994,7 +22238,6 @@ function groundedTrees(levels: TreeLevels): number {
  */
 export class RealisticVegetationBelt {
   readonly #kinds: VegetationSlot[] = [];
-  readonly #quad = impostorQuad();
   readonly #matrix = new Matrix4();
   readonly #position = new Vector3();
   readonly #quaternion = new Quaternion();
@@ -22013,8 +22256,8 @@ export class RealisticVegetationBelt {
   #keep = new Float32Array(SCATTER_INSTANCE_CAPACITY);
   /** #545: how a tree near the camera is drawn. @see setNearTreeFade */
   #nearFade: NearTreeFade = 'fade';
-  /** #3282: how many ranks further out every tree is drawn at this rung. @see setNearestTrees */
-  #treeShift = 0;
+  /** #3282: the finest level a tree is drawn at on this rung. @see setNearestTrees */
+  #nearestTrees: QualitySettings['nearestTrees'] = 'full';
   #shown = true;
   /** #619: whether the foliage has its own draw order. @see setFoliageOrdered */
   #ordered = true;
@@ -22051,8 +22294,8 @@ export class RealisticVegetationBelt {
    * Written in {@link update}'s last pass; `GroundBlobBelt` reads it.
    */
   readonly grounded: BlobCasters;
-  /** How many of the nearest trees a blob goes under: the full and middle ranks. */
-  readonly #groundedTrees: number;
+  /** How many of the nearest rocks have a blob. @see REALISTIC_ROCKS_UNGROUNDED */
+  readonly #groundedRocks: number;
 
   /**
    * @param levels how the trees are drawn: the product's, unless a caller is
@@ -22068,10 +22311,10 @@ export class RealisticVegetationBelt {
     this.#levels = levels;
     const slots = treeSlots(levels);
     this.#trees = ranking(slots.ranked);
-    this.#handOver = new TreeHandOver(slots, 2 * slots.ranked, levels.handOverFrames);
+    this.#handOver = new TreeHandOver(levels);
     this.#rankEntry = new Int32Array(slots.ranked);
-    this.#groundedTrees = groundedTrees(levels);
-    this.grounded = blobCasters(this.#groundedTrees + nearMeshes.shrub + nearMeshes.rock);
+    this.#groundedRocks = nearMeshes.rock - REALISTIC_ROCKS_UNGROUNDED;
+    this.grounded = blobCasters(slots.full + slots.middle + nearMeshes.shrub + this.#groundedRocks);
     for (const kind of REALISTIC_VEGETATION_KINDS) {
       const shapes = vegetation.get(kind) ?? [];
       const tree = kind === 'tree-broadleaf' || kind === 'tree-conifer';
@@ -22117,17 +22360,25 @@ export class RealisticVegetationBelt {
           if (shape.impostor !== undefined) withAutumn(shape.impostor.material);
         }
       }
-      const far = shapes.map((shape) =>
-        shape.impostor === undefined
-          ? undefined
-          : drawnInOrder(
-              keeps(
-                instanced(this.#quad, shape.impostor.material, SCATTER_INSTANCE_CAPACITY),
-                SCATTER_INSTANCE_CAPACITY,
-              ),
-              'impostor',
+      // #5002: one mesh a material, whatever trees it draws.
+      const farMeshes = new Map<Material, InstancedMesh>();
+      const far = shapes.map(({ impostor }) => {
+        if (impostor === undefined) return undefined;
+        let mesh = farMeshes.get(impostor.material);
+        if (mesh === undefined) {
+          const quad = impostorQuad(SCATTER_INSTANCE_CAPACITY);
+          mesh = drawnInOrder(
+            keeps(
+              instanced(quad, impostor.material, SCATTER_INSTANCE_CAPACITY),
+              SCATTER_INSTANCE_CAPACITY,
             ),
-      );
+            'impostor',
+          );
+          farMeshes.set(impostor.material, mesh);
+        }
+        return mesh;
+      });
+      const farLayer = shapes.map(({ impostor }) => impostor?.layer ?? 0);
       // #3252: a tree grown in code is drawn, far off, as its host's impostor
       // in the host's own mesh. @see RealisticShape.far
       const farScale = shapes.map((shape, index) => {
@@ -22135,6 +22386,7 @@ export class RealisticVegetationBelt {
           shape.far === undefined ? -1 : shapes.findIndex((each) => each.name === shape.far?.host);
         if (shape.far === undefined || host < 0) return 1;
         far[index] = far[host];
+        farLayer[index] = farLayer[host] ?? 0;
         return shape.far.scale;
       });
       // #3252: which shape each variant slot is, in each setting.
@@ -22164,6 +22416,7 @@ export class RealisticVegetationBelt {
             : undefined,
         ),
         far,
+        farLayer,
         farScale,
         tables,
         ranking: tree ? this.#trees : ranking(nearCap),
@@ -22179,7 +22432,7 @@ export class RealisticVegetationBelt {
         level: keyof typeof FOLIAGE_RENDER_ORDER,
         meshes: readonly (InstancedMesh | undefined)[],
       ) =>
-        // Once each: a tree with no picture of its own is drawn in its host's.
+        // Once each: a kind's trees share one far mesh.
         [...new Set(meshes)].flatMap((mesh) =>
           mesh !== undefined && goesBare(mesh.material as Material) ? [{ mesh, level }] : [],
         );
@@ -22243,7 +22496,7 @@ export class RealisticVegetationBelt {
    * or every tree one level of detail down. @see QualitySettings.nearestTrees
    */
   setNearestTrees(nearest: QualitySettings['nearestTrees']): void {
-    this.#treeShift = treeLevelShift(this.#levels, nearest);
+    this.#nearestTrees = nearest;
   }
 
   /**
@@ -22262,7 +22515,7 @@ export class RealisticVegetationBelt {
     return this.#kinds.flatMap((each) => [
       ...each.near.flat(),
       ...each.middle.flatMap((meshes) => meshes ?? []),
-      // Each once: a grown tree's far mesh is its host's. @see RealisticShape.far
+      // Each once: a kind's trees share one. @see withImpostors
       ...new Set(each.far.filter((mesh): mesh is InstancedMesh => mesh !== undefined)),
     ]);
   }
@@ -22498,26 +22751,16 @@ export class RealisticVegetationBelt {
     // Where each tree is going, and where it is drawn this frame. @see TreeHandOver
     const order = this.#trees;
     const handOver = this.#handOver;
-    handOver.begin();
+    handOver.begin(this.#nearestTrees);
     for (let rank = 0; rank < order.count; rank += 1) {
       const item = items[order.chosen[rank] ?? 0] as ScatterItem;
-      // #3282: one level of detail down on a rung that asks. @see setNearestTrees
-      const level = treeLevelAt(rank + this.#treeShift, this.#levels);
-      const fade =
-        level === 'full-middle' || level === 'middle-impostor'
-          ? bandFade(rank, order.distances, order.count)
-          : 0;
-      this.#rankEntry[rank] = handOver.aim(
-        item.x,
-        item.z,
-        lowBound(level, fade),
-        highBound(level, fade),
-      );
+      this.#rankEntry[rank] = handOver.aim(item.x, item.z, order.distances[rank] ?? 0);
     }
     for (let index = 0; index < end; index += 1) {
       if (this.#seen[index] !== 1 || rankOf(order, index) < order.count) continue;
       const item = items[index] as ScatterItem;
-      if (this.#slotFor(item)?.tree === true) handOver.carry(item.x, item.z);
+      if (this.#slotFor(item)?.tree !== true) continue;
+      handOver.carry(item.x, item.z, Math.hypot(item.x - pose.x, item.z - pose.z));
     }
     handOver.settle();
     // Pass 2: every item into the meshes of the levels it is drawn at.
@@ -22569,6 +22812,7 @@ export class RealisticVegetationBelt {
       let drawn = false;
       // #620: whether any of it was drawn as a MESH, rather than as its impostor.
       let asMesh: boolean;
+      let meshShare = 1;
       if (!each.tree) {
         if (rank < each.ranking.count) drawn = this.#put(each.near[variant], 0, 1);
         asMesh = drawn;
@@ -22583,8 +22827,10 @@ export class RealisticVegetationBelt {
               : -1;
         const low = entry < 0 ? 1 : handOver.low(entry);
         const high = entry < 0 ? 1 : handOver.high(entry);
+        meshShare = 1 - low;
         const middle = each.middle[variant];
         const impostor = each.far[variant];
+        const layer = each.farLayer[variant] ?? 0;
         // The impostor keeps [0, low), the middle level [low, high) and the
         // full mesh [high, 1). A tree with no middle level — a fixture, or a
         // pack that shipped none — is drawn at its impostor where the middle
@@ -22594,7 +22840,7 @@ export class RealisticVegetationBelt {
         if (high < 1) drawn = this.#put(each.near[variant], high * keep, keep);
         asMesh = drawn;
         if (middle === undefined) {
-          if (high > 0) drawn = this.#putOne(impostor, 0, high * keep, this.#farMatrix) || drawn;
+          if (high > 0) drawn = this.#putFar(impostor, layer, high * keep) || drawn;
         } else {
           if (high > low) {
             // #4860: under the full mesh a bare tree's own is marked so. @see BARE_DITHER
@@ -22603,26 +22849,17 @@ export class RealisticVegetationBelt {
             asMesh = asMesh || middleDrawn;
             drawn = middleDrawn || drawn;
           }
-          if (low > 0) drawn = this.#putOne(impostor, 0, low * keep, this.#farMatrix) || drawn;
+          if (low > 0) drawn = this.#putFar(impostor, layer, low * keep) || drawn;
         }
       }
       if (drawn) this.#drawn += 1;
-      // #620: a blob under what was drawn as a mesh — every shrub and rock
-      // that was, and a tree ranked full or middle that was. Never under a
-      // tree drawn only as its impostor, nor one in the middle-to-impostor
-      // band. @see REALISTIC_GROUND_BLOBS
-      const grounded = !each.tree || (rank < order.count && rank < this.#groundedTrees);
-      // The furthest tree with a blob fades it as it nears the next tree back,
-      // and is at nothing when the two stand level — which is where they swap
-      // ranks, so no blob appears or vanishes in one frame. #617's hand-over
-      // measured it: the blob popping on at that rank was a one-frame change
-      // half as large again as the tree's own dithered one.
+      // #620: a blob under what was drawn as a mesh — every shrub, all but
+      // the furthest rocks, and a tree by as much of it as is one, so that a blob comes
+      // with the mesh it is under and not in one frame. Never under a tree
+      // drawn only as its impostor. @see REALISTIC_GROUND_BLOBS
       // #545: and a tree fading near the camera fades its blob with it.
-      const strength =
-        (each.tree && rank === this.#groundedTrees - 1
-          ? 1 - bandFade(rank, order.distances, order.count)
-          : 1) * keep;
-      if (asMesh && grounded && strength > 0) {
+      const strength = meshShare * keep;
+      if (asMesh && strength > 0 && (each.kind !== 'rock' || rank < this.#groundedRocks)) {
         this.#ground(item, each.footprint[variant], size, strength * this.#shadeOf(shape));
       }
     }
@@ -22740,6 +22977,15 @@ export class RealisticVegetationBelt {
     return true;
   }
 
+  /** This frame's far matrix into an impostor's mesh, drawn from `layer` of its strips, keeping `[0, to)`. */
+  #putFar(mesh: InstancedMesh | undefined, layer: number, to: number): boolean {
+    if (mesh === undefined || !this.#putOne(mesh, 0, to, this.#farMatrix)) return false;
+    const layers = mesh.geometry.getAttribute(IMPOSTOR_LAYER) as InstancedBufferAttribute;
+    (layers.array as Float32Array)[mesh.count - 1] = layer;
+    layers.needsUpdate = true;
+    return true;
+  }
+
   /** This frame's matrix into one mesh, keeping `[from, to)`, if it has room. */
   #putOne(
     mesh: InstancedMesh | undefined,
@@ -22766,7 +23012,7 @@ export class RealisticVegetationBelt {
     for (const mesh of this.meshes) mesh.dispose();
     for (const { prepass } of this.#prepasses) prepass.dispose();
     for (const material of this.#prepassMaterials) material.dispose();
-    this.#quad.dispose();
+    for (const mesh of new Set(this.#kinds.flatMap((each) => each.far))) mesh?.geometry.dispose();
   }
 
   #slotFor(item: ScatterItem): VegetationSlot | undefined {
@@ -22776,9 +23022,10 @@ export class RealisticVegetationBelt {
 }
 
 /** The order a mesh's instances are drawn in, turned about: a frame's items come nearest first. */
-function reverseInstances({ count, instanceMatrix, instanceColor }: InstancedMesh): void {
-  for (const attribute of [instanceMatrix, instanceColor]) {
-    if (attribute === null) continue;
+function reverseInstances({ count, geometry, instanceMatrix, instanceColor }: InstancedMesh): void {
+  const layers = geometry.getAttribute(IMPOSTOR_LAYER) as InstancedBufferAttribute | undefined;
+  for (const attribute of [instanceMatrix, instanceColor, layers]) {
+    if (attribute === null || attribute === undefined) continue;
     const { array, itemSize } = attribute;
     for (let low = 0, high = count - 1; low < high; low += 1, high -= 1) {
       for (let at = 0; at < itemSize; at += 1) {
@@ -22840,8 +23087,10 @@ interface VegetationSlot {
   readonly near: readonly (readonly InstancedMesh[])[];
   /** Per shape, one instanced mesh per middle part, for a tree with a middle level. */
   readonly middle: readonly (readonly InstancedMesh[] | undefined)[];
-  /** Per shape, its impostor, for a tree — its host's, for a tree grown in code (#3252). */
+  /** Per shape, the mesh its impostor is drawn in, for a tree: one mesh a texture of strips (#5002). */
   readonly far: readonly (InstancedMesh | undefined)[];
+  /** Per shape, which layer of its far mesh's strips it is — its host's, for a grown tree. @see withImpostors */
+  readonly farLayer: readonly number[];
   /** Per shape, what its far band is drawn at, of its own size. @see RealisticShape.far */
   readonly farScale: readonly number[];
   /** #3252: per setting, the shape each variant slot is drawn as. @see slotTable */
@@ -25162,7 +25411,8 @@ attribute vec4 oylCoverStand;
 uniform float oylCoverRider;
 uniform float oylCoverFocal;
 varying vec2 vOylCoverUp;
-${COVER_SCALE_GLSL}
+varying vec3 vOylCoverBlade;
+${COVER_SHARE_GLSL}
 ${COVER_PULL_GLSL}
 ${COVER_LEAN_GLSL}
 ${COVER_CELL_GLSL}
@@ -25177,7 +25427,9 @@ ${COVER_CARD_GLSL}`;
  * (`shade-window.ts`), and a tuft is in the shade its foot is in.
  */
 const COVER_VERTEX = `{
-	float oylSize = oylCoverScale( oylCoverPlace.z - oylCoverRider, oylCoverPlace.w ) * oylCoverStand.w;
+	// #5002: a card comes a blade at a time, at its own size, and at none it is no card.
+	vOylCoverBlade.z = oylCoverShare( oylCoverPlace.z - oylCoverRider, oylCoverPlace.w ) * oylCoverStand.w;
+	float oylSize = vOylCoverBlade.z > 0.0 ? 1.0 : 0.0;
 	vec3 oylFoot = vec3( oylCoverPlace.x, oylCoverStand.x, oylCoverPlace.y );
 	vec3 oylGround = vec3( oylCoverStand.y, oylCoverStand.z, oylSize );
 	transformed = oylCoverShape.y > 0.0
@@ -25196,6 +25448,8 @@ const COVER_UV_VERTEX = `{
 	// and how far across a sward from its middle, nought on the rest.
 	vOylCoverUp = vec2( oylCoverShape.y > 0.0 ? uv.y : -1.0, oylTile < ${glslFloat(COVER_WIDE_TILES)} ? 2.0 * position.x : 0.0 );
 	float oylCell = oylCoverCell( oylTile );
+	// Which blade of the card this is, no two cards' the same: its turn is its own.
+	vOylCoverBlade.xy = uv * vec2( oylCoverCells( oylTile ) * ${glslFloat(COVER_BLADES[0])}, ${glslFloat(COVER_BLADES[1])} ) + floor( vec2( 64.0, 32.0 ) * fract( oylCoverShape.z * 7.31 ) );
 	vMapUv = ( uv * vec2( oylCoverCells( oylTile ), 1.0 ) + vec2( mod( oylCell, ${glslFloat(COVER_ATLAS_COLUMNS)} ), floor( oylCell / ${glslFloat(COVER_ATLAS_COLUMNS)} ) ) ) / vec2( ${glslFloat(COVER_ATLAS_COLUMNS)}, ${glslFloat(COVER_ATLAS_ROWS)} );
 }`;
 
@@ -25221,6 +25475,7 @@ const COVER_FRAGMENT = `{
 	// The mean of the two ways across a pixel: raised by the wider of them, a
 	// card turned from the eye was filled in to a slab with a straight foot.
 	diffuseColor.a = oylCoverFarAlpha( diffuseColor.a, 0.25 * log2( dot( oylAcross, oylAcross ) * dot( oylDown, oylDown ) ) );
+	diffuseColor.a *= oylCoverDissolve( vOylCoverBlade.xy, vOylCoverBlade.z );
 }`;
 
 /**
@@ -25296,7 +25551,7 @@ function groundCoverMaterial(
     let fragment = replacedOrThrown(
       shader.fragmentShader,
       '#include <common>',
-      `#include <common>\nvarying vec2 vOylCoverUp;\n${COVER_SHADE_GLSL}`,
+      `#include <common>\nvarying vec2 vOylCoverUp;\nvarying vec3 vOylCoverBlade;\n${COVER_SHADE_GLSL}`,
       'fragment',
       spliced,
     );
@@ -25346,8 +25601,8 @@ const COVER_GROUND_SCRATCH = new Color();
  *   is one comparison on every other frame.
  * - **Every frame**: each card's height on this frame's ground and the
  *   ground's slope there (`standCover`), four floats a card, and the rider's
- *   distance along the road, one uniform. A card grows out of its own foot
- *   and shrinks back into it in the shader, by that uniform.
+ *   distance along the road, one uniform. A card comes and goes a blade
+ *   at a time in the shader, by that uniform.
  *
  * Its program is its own, and is compiled with the scene's others by
  * `ThreeGameView.prepare` (@see groundCoverBeltFor).
@@ -38837,7 +39092,8 @@ function goldenSkyOf(sky: RealisticSky, { elevationDegrees }: FilmSunPlace): Rea
   const golden = regradedSky(sky, (_r, _g, _b, elevation, round) =>
     goldenSkyTexel(elevation, round, sky.upward, sun),
   );
-  return { ...golden, upward: upwardRadiance(skyPixelsOf(golden.texture)) };
+  const pixels = skyPixelsOf(golden.texture);
+  return { ...golden, upward: upwardRadiance(pixels), irradiance: skyIrradiance(pixels) };
 }
 
 /** Gives the woman rider's face `film-pose.ts` §`filmSmile` — #4962. Once a geometry. */
@@ -39544,6 +39800,33 @@ class ThreeGameView implements GameView {
     // #4638: with the edge smoothing this device started the ride with, which
     // is none on the ladder's own rungs. @see EdgeSmoother, quality.ts smoothedRung
     this.#edges.render(this.#renderer, this.#scene, this.#camera, this.#quality.edgeSmoothing);
+  }
+
+  /**
+   * The light the far trees' pictures are lit by, which is the lamps' own and
+   * the environment's — #5002. `intensity` and `turn` are the environment's:
+   * the way a texel faces is turned by `turn` into the picture of the sky.
+   */
+  #lightPictures(
+    sun: SunStyle,
+    sky: SkyIrradiance,
+    intensity: number,
+    turn: number,
+    sunShare: number,
+  ): void {
+    const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+    const [mean, x, up, z] = FOLIAGE.oylPictureSky.value;
+    mean?.set(...sky.mean).multiplyScalar(intensity);
+    up?.set(...sky.up).multiplyScalar(intensity);
+    // The picture's (x, z) of a world azimuth is that azimuth's, `turn` further round.
+    x?.set(...sky.x)
+      .multiplyScalar(intensity * cos)
+      .addScaledVector(SKY_SCRATCH.set(...sky.z), intensity * sin);
+    z?.set(...sky.z)
+      .multiplyScalar(intensity * cos)
+      .addScaledVector(SKY_SCRATCH.set(...sky.x), -intensity * sin);
+    const { r, g, b } = this.#lighting.lamps[1].color;
+    FOLIAGE.oylPictureSun.value.set(r, g, b).multiplyScalar(sun.direct * sunShare);
   }
 
   /**
@@ -41342,17 +41625,17 @@ class ThreeGameView implements GameView {
         light?.sunColour ?? sunColourIn(this.#weather),
         light?.sun ?? 1,
       );
-      let lightSky = loaded.sky.upward;
+      let lightSky: Pick<RealisticSky, 'upward' | 'irradiance'> = loaded.sky;
       // #4962: a film shot's surfaces are lit by the sky it is drawn under, not by the photograph's noon.
       if (import.meta.env.MODE === CAPTURE_MODE && this.#shot?.golden !== undefined) {
         const golden = this.#drawnSky() ?? loaded.sky;
-        lightSky = golden.upward;
+        lightSky = golden;
         if (this.#renderer !== undefined) {
           this.#goldenAir ??= prefilteredSky(this.#renderer, golden.texture);
           this.#scene.environment = this.#goldenAir;
         }
       }
-      const intensity = environmentIntensity(world.sun.ambient, lightSky);
+      const intensity = environmentIntensity(world.sun.ambient, lightSky.upward);
       // The fill is the sky's share; the sky DRAWN behind the world, and the
       // haze that converges on it, stay as bright as the photograph was.
       this.#scene.environmentIntensity = intensity * (light?.sky ?? 1);
@@ -41369,6 +41652,13 @@ class ThreeGameView implements GameView {
       const turn = skyRotation(loaded.sky.sunU, world.sun.x, world.sun.z);
       this.#scene.backgroundRotation.set(0, turn, 0);
       this.#scene.environmentRotation.set(0, turn, 0);
+      this.#lightPictures(
+        world.sun,
+        lightSky.irradiance,
+        intensity * (light?.sky ?? 1),
+        turn,
+        light?.sun ?? 1,
+      );
       // #544: the far end converges on the sky DRAWN behind it. The stylised
       // horizon is a pale haze the stylised sky dome is painted to meet; the
       // photographed sky is darker than it, and every fogged surface and the

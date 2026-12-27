@@ -66,6 +66,7 @@ const IDENTITY = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 function loadersFor(renderer: RendererModule): Renderer.RealisticLoaders & {
   asked: string[];
   released: number;
+  joined: number;
   offline: boolean;
   hold: boolean;
   held: (() => void)[];
@@ -74,6 +75,7 @@ function loadersFor(renderer: RendererModule): Renderer.RealisticLoaders & {
   const state = {
     asked: [] as string[],
     released: 0,
+    joined: 0,
     offline: false,
     hold: false,
     held: [] as (() => void)[],
@@ -90,10 +92,13 @@ function loadersFor(renderer: RendererModule): Renderer.RealisticLoaders & {
     };
     return one;
   };
-  const texture = (): unknown => ({
+  const texture = (url: string): unknown => ({
     image: { width: 64, height: 64 },
     dispose: () => {
-      state.released += 1;
+      // #5002: a tree's strip is a layer of its kind's texture, and is let go
+      // of as soon as it has been put there: `joined`, and not the world's.
+      if (/-impostor(-normals)?\.ktx2$/.test(url)) state.joined += 1;
+      else state.released += 1;
     },
   });
   const extras = {
@@ -153,7 +158,7 @@ function loadersFor(renderer: RendererModule): Renderer.RealisticLoaders & {
   };
   return Object.assign(state, {
     sky: (url: string) => answer(url, sky) as never,
-    texture: (url: string) => answer(url, texture) as never,
+    texture: (url: string) => answer(url, () => texture(url)) as never,
     model: (url: string) => answer(url, scene) as never,
     abort: () => {
       state.aborted += 1;
@@ -175,6 +180,11 @@ describe('the realistic world is loaded once per visit — #475’s review', () 
     await expect(renderer.loadRealisticWorldOnce(loaders)).resolves.toEqual({ loaded: true });
     expect(loaders.asked.length).toBe(asked);
     expect(loaders.released).toBe(0);
+    // Each tree's strip and its normals, once: joined, not held twice.
+    expect(loaders.joined).toBe(
+      loaders.asked.filter((url) => /-impostor(-normals)?\.ktx2$/.test(url)).length,
+    );
+    expect(loaders.joined).toBeGreaterThan(0);
     expect(renderer.realisticWorldLoaded()).toBe(true);
   });
 

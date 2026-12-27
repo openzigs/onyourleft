@@ -32,6 +32,7 @@ import {
   type RouteProfile,
 } from '@onyourleft/domain';
 
+import { picturedTree } from './impostor-testing';
 import { BARE_SHADE, TWIG_CARDS } from './bare-trees';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import { glslFunction, type GlslValue } from './glsl-testing';
@@ -57,7 +58,7 @@ import {
 } from './three-renderer';
 import { mappedBuildingsOf } from './mapped-buildings';
 import type { StructureSurface } from './realistic-assets';
-import { highBound, lowBound, writeInterval, type TreeLevel } from './tree-levels';
+import { writeInterval } from './tree-levels';
 import { WeatherShading } from './weather-look';
 import { routeHemisphere, routeLatitudeMagnitude, type WorldStyle } from './world';
 
@@ -84,7 +85,7 @@ function loaderMaterial(name: string, transparent = false): Record<string, unkno
 const IDENTITY = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 
 /** A loaded tree, bark and leaves, with its impostor's strip. */
-function aTree(name = 'tree', bare?: Parameters<typeof prepareRealisticShape>[4]): RealisticShape {
+function aTree(name = 'tree', bare?: Parameters<typeof picturedTree>[1]): RealisticShape {
   const extras = {
     oyl_scan_height: 8,
     oyl_scan_width: 4,
@@ -106,15 +107,7 @@ function aTree(name = 'tree', bare?: Parameters<typeof prepareRealisticShape>[4]
       }
     },
   } as unknown as Parameters<typeof prepareRealisticShape>[0];
-  return prepareRealisticShape(
-    scene,
-    name,
-    { image: { width: 2048, height: 512 } } as unknown as Parameters<
-      typeof prepareRealisticShape
-    >[2],
-    undefined,
-    bare,
-  );
+  return picturedTree(prepareRealisticShape(scene, name), bare);
 }
 
 /** A shrub or a rock: one part, no impostor. */
@@ -431,9 +424,7 @@ describe('a broadleaf with its leaves down — #4860', () => {
 
   const MESH_TINT = 'diffuseColor.rgb = oylTinted(diffuseColor.rgb, vOylTint);';
 
-  const atlas = { dispose: () => undefined } as unknown as Parameters<
-    typeof prepareRealisticShape
-  >[4];
+  const atlas = { dispose: () => undefined } as unknown as Parameters<typeof picturedTree>[1];
 
   /** An oak, a fir, a thorn and a laurel, the trees with a middle level, and their belt. */
   function aWinterWood() {
@@ -683,8 +674,8 @@ describe('a broadleaf with its leaves down — #4860', () => {
       expect(picture).toContain('oylSeen = oylWood.a * oylShare;');
       const [ofMesh, ofPicture] = [handOverOf(mesh), handOverOf(picture)];
       /** The full mesh's part, the middle level's and the picture's, as the belt places them. */
-      const parts = (level: TreeLevel, fade: number, keep: number): readonly number[] => {
-        const [low, high] = [lowBound(level, fade) * keep, highBound(level, fade) * keep];
+      const parts = (split: readonly [number, number], keep: number): readonly number[] => {
+        const [low, high] = [split[0] * keep, split[1] * keep];
         const under = high < keep && keep === 1;
         return [
           high < keep ? ofMesh(high, keep).oylShare : 0,
@@ -696,22 +687,37 @@ describe('a broadleaf with its leaves down — #4860', () => {
         for (const fade of FADES) {
           const nearer = keep * (1 - fade);
           const further = keep * fade;
-          const wanted = {
-            'full-middle': [nearer, further, 0],
-            'middle-impostor': [0, nearer, further],
-          };
-          for (const level of ['full-middle', 'middle-impostor'] as const) {
-            const found = parts(level, fade, keep);
-            for (const [at, part] of wanted[level].entries()) {
-              expect(found[at], `${level} ${String(fade)} of ${String(keep)}`).toBeCloseTo(part, 5);
+          // Between two levels, the nearer with `1 - fade` of it: the full mesh and
+          // the middle one, the middle one and the picture, and #5002's way
+          // straight from the picture to the full mesh.
+          for (const [split, wanted] of [
+            [
+              [0, fade],
+              [nearer, further, 0],
+            ],
+            [
+              [fade, 1],
+              [0, nearer, further],
+            ],
+            [
+              [fade, fade],
+              [nearer, 0, further],
+            ],
+          ] as const) {
+            const found = parts(split, keep);
+            for (const [at, part] of wanted.entries()) {
+              expect(found[at], `${String(split)} of ${String(keep)}`).toBeCloseTo(part, 5);
             }
             expect(found.reduce((sum, part) => sum + part)).toBeCloseTo(keep, 5);
           }
         }
         // And a tree at one level is all of what is kept of it.
-        for (const level of ['full', 'middle', 'impostor'] as const) {
-          const found = parts(level, 0, keep);
-          expect(found.reduce((sum, part) => sum + part)).toBeCloseTo(keep, 5);
+        for (const split of [
+          [0, 0],
+          [0, 1],
+          [1, 1],
+        ] as const) {
+          expect(parts(split, keep).reduce((sum, part) => sum + part)).toBeCloseTo(keep, 5);
         }
       }
     });

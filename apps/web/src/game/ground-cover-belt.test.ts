@@ -20,7 +20,7 @@ import {
   COVER_CARD_GLSL,
   COVER_CELL_GLSL,
   COVER_LEAN_GLSL,
-  COVER_SCALE_GLSL,
+  COVER_SHARE_GLSL,
   COVER_PULL_GLSL,
   COVER_SHADE_GLSL,
   COVER_WIDE_TILES,
@@ -30,12 +30,13 @@ import {
   GROUND_COVER_MAX,
   LYING_TILES,
   coverLyingCorner,
-  coverScale,
+  coverShare,
   coverShown,
   coverStandingCorner,
   coverTileAndLeanOf,
   coverTint,
   dryShare,
+  type CoverPiece,
   type GroundCoverInView,
 } from './ground-cover';
 import { groundHeightReader } from './landform';
@@ -331,7 +332,7 @@ describe('the ground cover’s belt — #4642', () => {
     let standing = 0;
     for (let at = 0; at < belt.mesh.count; at += 1) {
       const card = cardOf(belt, at);
-      const size = coverScale(card.along - rider, card.reach) * card.show;
+      const size = coverShare(card.along - rider, card.reach) * card.show;
       if (!(size > 0)) continue;
       drawn += 1;
       const foot = [card.x, card.y, card.z] as const;
@@ -406,6 +407,88 @@ describe('the ground cover’s belt — #4642', () => {
     expect(uniforms['oylCoverRider']?.value).toBeCloseTo(
       804.5 - (next.cover.list.pieces[0]?.along ?? 0),
       6,
+    );
+    belt.dispose();
+  });
+
+  it('draws a card its own size, place, facing and colour from its first blade to its last, ridden up to — #5002', () => {
+    const belt = aBelt();
+    // Every 0.3 m: 9 m/s at 30 frames a second.
+    const step = 0.3;
+    interface Seen {
+      readonly as: string;
+      share: number;
+      most: number;
+    }
+    const seen = new Map<CoverPiece, Seen>();
+    let frames = 0;
+    let whole = 0;
+    let steepest = 0;
+    for (let rider = 800; rider < 860; rider += step) {
+      const frame = censusFrame(input, rider);
+      const cover = frame.groundCover;
+      if (cover === undefined) throw new Error('a frame with no cover');
+      belt.update(cover, frame.terrain.mesh, NO_SEASON, 0, GROUND);
+      const [place, shape, stand] = ['oylCoverPlace', 'oylCoverShape', 'oylCoverStand'].map(
+        (name) => attribute(belt, name),
+      ) as [
+        ReturnType<typeof attribute>,
+        ReturnType<typeof attribute>,
+        ReturnType<typeof attribute>,
+      ];
+      const colour = belt.mesh.instanceColor?.array ?? [];
+      // A card is written for each piece the season shows, in the list's order.
+      const listed = cover.list.pieces.filter(
+        (piece) => coverShown(piece, NO_SEASON.nature, 0) !== undefined,
+      );
+      expect(listed).toHaveLength(belt.mesh.count);
+      frames += 1;
+      listed.forEach((piece, slot) => {
+        const key = `${piece.along.toFixed(2)} m along at ${rider.toFixed(1)} m`;
+        const share = coverShare(piece.along - rider, place.getW(slot)) * stand.getW(slot);
+        const as = [
+          place.getX(slot),
+          place.getY(slot),
+          shape.getX(slot),
+          shape.getY(slot),
+          shape.getZ(slot),
+          shape.getW(slot),
+          ...[0, 1, 2].map((channel) => colour[slot * 3 + channel] ?? Number.NaN),
+        ]
+          .map((each) => each.toFixed(3))
+          .join(' ');
+        const before = seen.get(piece);
+        if (before === undefined) {
+          // The first frame lists what is beside the rider already; after it, none comes in drawn.
+          if (frames > 1) expect(share, key).toBeLessThan(0.02);
+          seen.set(piece, { as, share, most: share });
+          return;
+        }
+        expect(as, key).toBe(before.as);
+        if (piece.along > rider) {
+          // Ridden up to, it only comes, and never by more than a few blades a frame.
+          expect(share - before.share, key).toBeGreaterThanOrEqual(-1e-6);
+          steepest = Math.max(steepest, share - before.share);
+        }
+        before.share = share;
+        before.most = Math.max(before.most, share);
+      });
+      // What is gone from the list was nothing already.
+      const still = new Set(listed);
+      for (const [piece, each] of seen) {
+        if (still.has(piece)) continue;
+        expect(each.share, piece.along.toFixed(2)).toBeLessThan(0.02);
+        if (each.most === 1) whole += 1;
+        seen.delete(piece);
+      }
+    }
+    expect(steepest).toBeLessThan(0.1);
+    expect(steepest).toBeGreaterThan(0.02);
+    // Non-vacuity: hundreds of cards came, were whole and went.
+    expect(whole).toBeGreaterThan(200);
+    // And the size the shader draws is the card's own, or none.
+    expect(compiled(belt).vertexShader).toContain(
+      'float oylSize = vOylCoverBlade.z > 0.0 ? 1.0 : 0.0;',
     );
     belt.dispose();
   });
@@ -544,7 +627,7 @@ describe('the ground cover’s belt — #4642', () => {
     const belt = aBelt();
     const shader = compiled(belt);
     expect(shader.uniforms['oylCoverRider']).toBeDefined();
-    expect(shader.vertexShader).toContain(COVER_SCALE_GLSL);
+    expect(shader.vertexShader).toContain(COVER_SHARE_GLSL);
     expect(shader.vertexShader).toContain(COVER_CARD_GLSL);
     for (const declared of ['oylCoverPlace', 'oylCoverShape', 'oylCoverStand']) {
       expect(shader.vertexShader).toContain(`attribute vec4 ${declared};`);
@@ -601,6 +684,12 @@ describe('the ground cover’s belt — #4642', () => {
     // tests it and after the picture is read.
     expect(shader.fragmentShader).toContain(COVER_SHADE_GLSL);
     const fragment = shader.fragmentShader;
+    // #5002: and the blades that have not come yet cut out by the same test.
+    const blades = fragment.indexOf(
+      'diffuseColor.a *= oylCoverDissolve( vOylCoverBlade.xy, vOylCoverBlade.z );',
+    );
+    expect(blades).toBeGreaterThan(fragment.indexOf('diffuseColor.a = oylCoverFarAlpha('));
+    expect(blades).toBeLessThan(fragment.indexOf('#include <alphatest_fragment>'));
     const read = fragment.indexOf('#include <map_fragment>');
     const root = fragment.indexOf('diffuseColor.rgb *= oylCoverRootShade( vOylCoverUp.x );');
     const thin = fragment.indexOf(

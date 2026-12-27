@@ -39,7 +39,7 @@
 
 import { GROWN_LEAF_ATLAS } from './grown-maps';
 import type { LightTrees } from './light-file';
-import { speciesOfShape } from './scenery-plan';
+import { SCENERY_SPECIES, speciesOfShape } from './scenery-plan';
 import type { Nature } from './season';
 
 /** What a route's season leaves on its broadleaves. @see leavesIn */
@@ -87,7 +87,7 @@ export interface BareLook extends BareWear {
   readonly bark: Linear;
 }
 
-/** The broadleaves that go bare, by `scenery-plan.ts` §`SCENERY_SPECIES`' ids, in the atlas's order. */
+/** The broadleaves that go bare, by `scenery-plan.ts` §`SCENERY_SPECIES`' ids. */
 export const BARE_SPECIES = ['oak', 'hornbeam', 'maple', 'birch', 'plane'] as const;
 
 export type BareSpecies = (typeof BARE_SPECIES)[number];
@@ -121,13 +121,32 @@ export function bareSpeciesOf(shape: string): BareSpecies | undefined {
 }
 
 /**
- * The bare trees' distant picture: a row a species, in {@link BARE_SPECIES}'
- * order from the top, and across it **4** of the eight views a tree's leafy
+ * Every tree the distant picture holds, in the order of its cells — #5002:
+ * each committed seed of each {@link BARE_SPECIES}, so a tree hands over from
+ * its own limbs to its own limbs. Until #5002 it held each species' first.
+ */
+export const BARE_TREES: readonly string[] = BARE_SPECIES.flatMap(
+  (id) => SCENERY_SPECIES.find((species) => species.id === id)?.shapes ?? [],
+);
+
+/**
+ * The bare trees' distant picture: a strip a tree, in {@link BARE_TREES}'
+ * order along a row and then down, two strips to a row so that it is no wider
+ * or taller than 2 048 texels. A strip is **4** of the eight views a tree's leafy
  * strip has. The other four are these seen from behind, which with no
  * perspective is the mirror image. Every cell is square whatever its tree's
  * shape, and holds what that tree's own strip's frame does.
  */
-export const BARE_ATLAS = { views: 4, rows: BARE_SPECIES.length, cellPixels: 256 } as const;
+export const BARE_ATLAS = { views: 4, columns: 2, rows: 8, cellPixels: 256 } as const;
+
+/** Where a tree's strip is in {@link BARE_ATLAS}, or `undefined`: a tree it does not hold. */
+export function bareStripOf(
+  shape: string,
+): { readonly column: number; readonly row: number } | undefined {
+  const at = BARE_TREES.indexOf(shape);
+  if (at < 0) return undefined;
+  return { column: at % BARE_ATLAS.columns, row: Math.floor(at / BARE_ATLAS.columns) };
+}
 
 /** The twig card's side, texels: a leaf card's own. */
 export const TWIG_CARD_PIXELS = 256;

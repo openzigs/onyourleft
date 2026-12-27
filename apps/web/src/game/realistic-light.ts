@@ -294,6 +294,54 @@ export function upwardRadiance(sky: SkyPixels, step = 4): number {
 export type LinearColour = readonly [number, number, number];
 
 /**
+ * What a sky lights a surface with, by the way the surface faces — #5002: the
+ * mean radiance a Lambertian surface turned to the unit vector `n` of the
+ * PICTURE's own frame sees is `mean + x · n.x + up · n.y + z · n.z`.
+ *
+ * The sky's first two bands of spherical harmonics, which is all a far tree
+ * needs of it: what three prefilters from the same picture for the meshes is a
+ * texture its own materials alone can read.
+ */
+export interface SkyIrradiance {
+  readonly mean: LinearColour;
+  readonly x: LinearColour;
+  readonly up: LinearColour;
+  readonly z: LinearColour;
+}
+
+/** The {@link SkyIrradiance} of a sky, every `step`-th texel of it read. */
+export function skyIrradiance(sky: SkyPixels, step = 8): SkyIrradiance {
+  const sums = Array.from({ length: 4 }, (): [number, number, number] => [0, 0, 0]);
+  let weights = 0;
+  for (let row = 0; row < sky.height; row += step) {
+    const elevation = elevationOf(row, sky.height);
+    const level = Math.cos(elevation);
+    for (let column = 0; column < sky.width; column += step) {
+      const at = (row * sky.width + column) * 4;
+      const texel = [sky.channel(at), sky.channel(at + 1), sky.channel(at + 2)];
+      if (!texel.every(Number.isFinite)) continue;
+      // Azimuth as `skySunU` has it: the picture's middle column is +X.
+      const round = ((column + 0.5) / sky.width - 0.5) * 2 * Math.PI;
+      const way = [1, level * Math.cos(round), Math.sin(elevation), level * Math.sin(round)];
+      weights += level;
+      sums.forEach((sum, term) => {
+        texel.forEach((value, channel) => {
+          sum[channel] = (sum[channel] ?? 0) + level * value * (way[term] ?? 0);
+        });
+      });
+    }
+  }
+  if (!(weights > 0)) throw new Error('a sky of no texels lights nothing');
+  // The cosine lobe keeps two thirds of the first band, which itself is three
+  // times the mean of the radiance times its direction.
+  const [mean, x, up, z] = sums.map((sum, term): LinearColour => {
+    const share = (term === 0 ? 1 : 2) / weights;
+    return [sum[0] * share, sum[1] * share, sum[2] * share];
+  }) as [LinearColour, LinearColour, LinearColour, LinearColour];
+  return { mean, x, up, z };
+}
+
+/**
  * The elevations, in degrees, whose sky the realistic water reflects as its
  * "sky" and its "horizon" colour — #475. #459's water shader mixes two colours
  * along the reflected ray, reaching the sky's at 0.4 of the way up (about 24°);
