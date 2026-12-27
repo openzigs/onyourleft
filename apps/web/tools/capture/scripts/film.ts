@@ -176,7 +176,7 @@ export const FILM_SHOTS: Readonly<Record<string, FilmScene>> = {
   'park-plate': {
     capture: 'park',
     from: 3,
-    seconds: 8,
+    seconds: 14,
     on: AUTUMN,
     sky: { golden: { elevationDegrees: 18, bearingDegrees: 100 } },
     camera: {
@@ -184,7 +184,7 @@ export const FILM_SHOTS: Readonly<Record<string, FilmScene>> = {
         {
           share: 0,
           eye: { from: 'road', along: 945, across: -5.2, up: 1.6 },
-          target: { from: 'road', along: 943.586, across: -6.614, up: 1.6 },
+          target: { from: 'road', along: 943.662, across: -6.686, up: 1.6 },
         },
       ],
       ease: 'linear',

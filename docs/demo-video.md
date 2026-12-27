@@ -520,7 +520,7 @@ setup before the ride, with one control being moved.
 | Shot | What it is |
 |---|---|
 | `park-wide`, `park-side`, `park-front` | the opening (#4962), in the park in autumn: 6 s through a long lens as the rider comes up the bend; 4 s beside the wheels; 5 s of chest and face at 85 mm |
-| `park-plate` | 8 s of the park with nobody riding and the camera still, out of focus, to stand a presenter in front of |
+| `park-plate` | 14 s of the park with nobody riding and the camera still, out of focus, to stand a presenter in front of |
 | `park-front-plate` | `park-front` with the rider and her shadow left out, for a figure drawn elsewhere (#4971) |
 | `park-plate-low` | 2 s with the camera still 0.47 m up, looking a little down across the road to its edge and the grass, for a close-up (#4971) |
 | `park-bare` | the side shot again on 1 March, with the trees bare |
@@ -628,7 +628,9 @@ and up from the road; or, `from: 'road'`, at a distance along the route, where t
 still and the rider passes. The path is a smooth line through the keys, taken `linear`, `in`, `out`
 or `in-out`. The lens is a length in millimetres on a 36 mm wide frame, and an f-number if what is
 not at the target should be out of focus. A shot that looks back sets `behindMetres`, because a ride
-builds only 60 m of road behind the rider.
+builds only 60 m of road behind the rider. The camera already stands at its opening for the three
+seconds before the shot, so that the soft shade the app works out around it is finished when the shot
+opens (#4971): put there on the first frame, it had that shade coming in over the first second or two.
 
 **A frame** is `moments × lens-draws` whole draws averaged (`three-renderer.ts` §`FilmGate`). The
 ride is really moved on between moments, spread over the first half of the frame's time, which is a

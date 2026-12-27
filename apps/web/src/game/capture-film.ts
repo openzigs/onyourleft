@@ -130,6 +130,15 @@ export interface FilmShot {
 /** The width of the frame {@link FilmShot.millimetres} is of: a full-frame camera's. */
 export const FILM_GATE_MILLIMETRES = 36;
 
+/**
+ * How long before its shot opens the camera already stands where it will open,
+ * seconds — #4971. The ride's soft shade is worked out round the camera, a
+ * piece a frame, and turned to over `stored-light.ts` §`LIGHT_TURN_SECONDS`. A
+ * camera put there as the shot opened had that in the shot: `park-plate`'s
+ * first second grew 2.6 % brighter.
+ */
+export const FILM_STANDS_SECONDS = 3;
+
 /** The nearest a camera may come to the ground, metres. */
 export const FILM_GROUND_CLEAR_METRES = 0.12;
 
@@ -501,11 +510,13 @@ export interface FilmedFrame {
 /** One shot, being filmed. */
 export class CaptureFilm {
   readonly #shot: FilmShot;
-  /** Where each `road` place of the shot was found, by key and part, once it opened. */
+  /** Where each `road` place of the shot was found, by key and part: kept from its first frame on. */
   readonly #stood = new Map<string, RigPoint>();
   /** Whether one of them is on road that is not built. @see FilmPlace */
   #offTheRoad = false;
   #startedAtMs: number | undefined;
+  /** Whether it has opened, and is not only standing ready. @see FILM_STANDS_SECONDS */
+  #open = false;
 
   constructor(shot: FilmShot) {
     this.#shot = shot;
@@ -519,13 +530,13 @@ export class CaptureFilm {
   /** The ride started at `nowMs`, on the clock {@link frame} is asked by. */
   start(nowMs: number): void {
     this.#startedAtMs = nowMs;
-    this.#stood.clear();
-    this.#offTheRoad = false;
+    this.#open = false;
   }
 
   /**
-   * The camera on `frame`, `nowMs` on the ride's clock, or `undefined` before
-   * the shot opens, when the ride is drawn by its own camera.
+   * The camera on `frame`, `nowMs` on the ride's clock, or `undefined` until
+   * {@link FILM_STANDS_SECONDS} before the shot opens, when the ride is drawn
+   * by its own camera. From then until it opens it stands as at its opening.
    */
   frame(
     frame: SceneFrame,
@@ -536,9 +547,15 @@ export class CaptureFilm {
     if (this.#startedAtMs === undefined) return undefined;
     // A hair early, so the shot's first moment is not lost to a rounding.
     const into = (nowMs - this.#startedAtMs) / 1000 - this.#shot.from;
-    if (into < -1e-6) return undefined;
+    if (into < -FILM_STANDS_SECONDS - 1e-6) return undefined;
     const rider = frame.markers.find((marker) => marker.kind === 'rider');
     if (rider === undefined) return undefined;
+    // Found again on every frame until it opens: the road there may not be built yet.
+    if (!this.#open) {
+      this.#stood.clear();
+      this.#offTheRoad = false;
+      this.#open = into >= -1e-6;
+    }
     const on = alongRoad(frame.corridor, rider, riderAlong);
     const share = eased(this.#shot.ease, into / this.#shot.seconds);
     const eye = this.#place('eye', frame, on, share);

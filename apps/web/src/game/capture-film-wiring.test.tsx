@@ -28,7 +28,12 @@ import { installCaptureClock, type CaptureClockControl } from '../../tools/captu
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
 import { cameraRig } from './camera';
-import { CAPTURE_SHOT_KEY, type CaptureFilmTarget, type FilmShot } from './capture-film';
+import {
+  CAPTURE_SHOT_KEY,
+  FILM_STANDS_SECONDS,
+  type CaptureFilmTarget,
+  type FilmShot,
+} from './capture-film';
 import { CAPTURE_MODE, type CaptureTarget } from './capture-scene';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer, SceneFrame } from './port';
@@ -51,9 +56,12 @@ const RIDER_KG = 72;
 const FPS = 30;
 const STEP_MS = 1000 / FPS;
 
-/** A camera three metres to the rider's right, from the ride's first second, looking back a long way. */
+/** When {@link SHOT} opens: its camera stands ready from the ride's first second. */
+const OPENS_MS = (FILM_STANDS_SECONDS + 1) * 1000;
+
+/** A camera three metres to the rider's right, looking back a long way. */
 const SHOT: FilmShot = {
-  from: 1,
+  from: OPENS_MS / 1000,
   seconds: 1,
   keys: [
     {
@@ -217,15 +225,19 @@ const behind = (frame: SceneFrame): number =>
   (published()?.distance ?? Number.NaN) - (frame.corridor.centre[0]?.along ?? Number.NaN);
 
 describe('a ride filmed by a camera of its own — #4937', () => {
-  it('is the ride’s own picture until the shot opens, then the shot’s, through its lens', async () => {
+  it('is the ride’s own picture until the camera stands ready, then the shot’s, through its lens', async () => {
     page[CAPTURE_SHOT_KEY] = SHOT;
     await startCapture('#/game?capture=route-hud');
     const before = await stepTo(1_000 - STEP_MS);
     expect(before.film).toBeUndefined();
     expect(published()?.film).toBeUndefined();
+    // #4971: ready, and so drawn from there, but no draw of a film frame yet.
+    const ready = await stepTo(1_000);
+    expect(ready.film).toBeDefined();
+    expect(ready.film?.exposure).toBeUndefined();
 
     page.__oylCaptureExposure = { first: 0, draws: 4, of: 64 };
-    const opened = await stepTo(1_000);
+    const opened = await stepTo(OPENS_MS);
     expect(opened.film?.exposure).toEqual({ first: 0, draws: 4, of: 64 });
     // On what it looks at, three metres off, through a 35 mm lens at f/2.
     expect(opened.film?.lens.focusMetres).toBeCloseTo(3, 0);
@@ -235,19 +247,19 @@ describe('a ride filmed by a camera of its own — #4937', () => {
     expect(Math.hypot(eye.x - (rider?.x ?? 0), eye.z - (rider?.z ?? 0))).toBeCloseTo(3, 1);
     // A moment later, within the same frame of film, the ride has moved on.
     // The ride's own ticks are 50 ms: what is drawn is between two (`drawnAt`).
-    const next = (await stepTo(1_001)).markers.find((marker) => marker.kind === 'rider');
+    const next = (await stepTo(OPENS_MS + 1)).markers.find((marker) => marker.kind === 'rider');
     expect(next?.z).not.toBe(rider?.z);
   });
 
   it('tells the tool where the camera may not be, and hands it the finished frame', async () => {
     page[CAPTURE_SHOT_KEY] = SHOT;
     await startCapture('#/game?capture=route-hud');
-    await stepTo(1_000);
+    await stepTo(OPENS_MS);
     expect(published()?.film).toMatchObject({ fault: undefined, cut: 2 });
     // #4971: and how it was taken, with the rider's speed as the ride has it.
     expect(published()?.film?.measures).toMatchObject({ heightMetres: 1.2, millimetres: 35 });
     const [was, speed] = [published()?.distance ?? 0, published()?.film?.speed ?? 0];
-    await stepTo(1_500);
+    await stepTo(OPENS_MS + 500);
     expect(speed).toBeGreaterThan(1);
     expect(((published()?.distance ?? 0) - was) / 0.5 / speed).toBeCloseTo(1, 0);
     expect(page.__oylCaptureNegative?.()).toBe(NEGATIVE);
@@ -261,7 +273,7 @@ describe('a ride filmed by a camera of its own — #4937', () => {
       create: (...given) => ({ ...silent.create(...given), filmCut: undefined }),
     };
     await startCapture('#/game?capture=route-hud', view);
-    await stepTo(1_000);
+    await stepTo(OPENS_MS);
     expect(published()?.film).toMatchObject({ fault: undefined, cut: undefined });
   });
 
@@ -271,11 +283,11 @@ describe('a ride filmed by a camera of its own — #4937', () => {
     const riders = (frame: SceneFrame): number =>
       frame.markers.filter((marker) => marker.kind === 'rider').length;
     expect(riders(await stepTo(1_000 - STEP_MS))).toBe(1);
-    const opened = await stepTo(1_000);
+    const opened = await stepTo(OPENS_MS);
     expect(opened.film).toBeDefined();
     expect(riders(opened)).toBe(0);
     const at = published()?.distance ?? Number.NaN;
-    await stepTo(1_500);
+    await stepTo(OPENS_MS + 500);
     expect(published()?.distance).toBeGreaterThan(at);
   });
 
@@ -287,7 +299,7 @@ describe('a ride filmed by a camera of its own — #4937', () => {
 
   it('is the ride camera’s, on an ordinary capture — the control', async () => {
     await startCapture('#/game?capture=climb');
-    const frame = await stepTo(1_000);
+    const frame = await stepTo(OPENS_MS);
     expect(frame.film).toBeUndefined();
     expect(published()?.film).toBeUndefined();
     expect(page.__oylCaptureNegative).toBeUndefined();
@@ -299,7 +311,7 @@ describe('a ride filmed by a camera of its own — #4937', () => {
     page[CAPTURE_SHOT_KEY] = SHOT;
     page.__oylCaptureExposure = { first: 0, draws: 4, of: 64 };
     await startCapture('#/game?capture=route-hud');
-    const frame = await stepTo(1_500);
+    const frame = await stepTo(OPENS_MS + 500);
     expect(frame.film).toBeUndefined();
     expect(page.__oylCaptureNegative).toBeUndefined();
   });

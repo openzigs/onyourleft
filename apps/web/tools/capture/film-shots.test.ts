@@ -123,7 +123,7 @@ describe('the film’s shots, on their own road — #4962', () => {
       ['park-side', 4],
       ['park-front', 5],
       ['park-front-plate', 5],
-      ['park-plate', 8],
+      ['park-plate', 14],
       ['park-plate-low', 2],
       ['park-bare', 4],
     ]);
@@ -254,7 +254,13 @@ describe('the film’s shots, on their own road — #4962', () => {
 
   it('has a plate for a presenter: still, at eye height, focused two metres off, and nobody riding through it', () => {
     const shot = shotOf('park-plate');
-    const seconds = Array.from({ length: shot.seconds + 1 }, (_, second) => Math.min(second, 7.95));
+    // #4971: turned to the right, so that the near trunk is clear of a head in the middle.
+    const { eye: from, target: at } = shot.camera?.keys[0] ?? {};
+    expect(from).toMatchObject({ along: 945, across: -5.2 });
+    expect(at).toMatchObject({ along: 943.662, across: -6.686 });
+    const seconds = Array.from({ length: shot.seconds + 1 }, (_, second) =>
+      Math.min(second, shot.seconds - 0.05),
+    );
     const all = stood(shot, seconds);
     for (const at of all) {
       expect(inFrame(at, 5)).toBe(false);

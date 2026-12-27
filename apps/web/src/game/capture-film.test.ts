@@ -32,6 +32,7 @@ import {
   captureShot,
   type CaptureFilmTarget,
   eased,
+  FILM_STANDS_SECONDS,
   filmFault,
   filmLens,
   filmSample,
@@ -55,6 +56,7 @@ import type { ScatterItem } from './scatter';
 import { sceneFrame } from './scene';
 import { STRUCTURE_FOOTPRINTS } from './settlements';
 import { atStartLine } from './simulation';
+import { LIGHT_TURN_SECONDS } from './stored-light';
 import { corridorOrigin, ROAD_WIDTH_METRES, VIEW_BEHIND_METRES } from './terrain';
 
 /** Two kilometres on the level, turning steadily east. */
@@ -226,12 +228,40 @@ describe('where a camera is — #4937', () => {
     expect(filmed(moving, 7.3, frame)).toEqual(filmed(moving, 7.3, frame));
   });
 
-  it('leaves the ride its own camera until the shot opens', () => {
+  it('leaves the ride its own camera until it stands ready for the shot', () => {
     const of = shot(rider(-6, 0, 2), rider(0, 0, 1));
-    expect(filmed(of, 4.99)).toBeUndefined();
+    expect(filmed(of, 5 - FILM_STANDS_SECONDS - 0.01)).toBeUndefined();
     // A rounding of the clock is not a moment lost.
-    expect(filmed(of, 5 - 1e-10)).toBeDefined();
+    expect(filmed(of, 5 - FILM_STANDS_SECONDS - 1e-10)).toBeDefined();
     expect(new CaptureFilm(of).frame(frameAt(500), 500, 9_000, 1)).toBeUndefined();
+  });
+
+  it('stands where the shot opens for longer than the light takes to turn, and then opens — #4971', () => {
+    // The shade is baked round the camera first, a piece a frame, and then turned to.
+    expect(FILM_STANDS_SECONDS).toBeGreaterThanOrEqual(LIGHT_TURN_SECONDS + 1);
+    const moving = shot(rider(-6, 2, 1), rider(0, 0, 1), {
+      keys: [
+        { share: 0, eye: rider(-6, 2, 1), target: rider(0, 0, 1) },
+        { share: 1, eye: rider(6, 2, 1), target: rider(0, 0, 1) },
+      ],
+    });
+    const frame = frameAt(500);
+    const opening = filmed(moving, 5, frame)?.camera;
+    expect(filmed(moving, 5 - FILM_STANDS_SECONDS, frame)?.camera).toEqual(opening);
+    expect(filmed(moving, 4.9, frame)?.camera).toEqual(opening);
+    expect(filmed(moving, 6, frame)?.camera).not.toEqual(opening);
+  });
+
+  it('finds a place on the road again until the shot opens, the road there being built the while — #4971', () => {
+    const early = frameAt(500);
+    const past = (early.corridor.centre.at(-1)?.along ?? 0) + 5;
+    const of = shot({ from: 'road', along: past, across: 0, up: 3 }, rider(0, 0, 1));
+    const film = new CaptureFilm(of);
+    film.start(0);
+    expect(film.frame(early, 500, 4_000, 1)?.fault).toMatch(/not built/u);
+    const opened = film.frame(frameAt(530), 530, 5_000, 1);
+    expect(opened?.fault).toBeUndefined();
+    expect(opened?.camera).toEqual(filmed(of, 5, frameAt(530), 530)?.camera);
   });
 
   it('does not jump sideways as it passes the corridor’s points on a bend', () => {
