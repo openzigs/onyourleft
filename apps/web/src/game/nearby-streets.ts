@@ -107,7 +107,7 @@
  * Pure, cached per corridor, and names no rendering library.
  */
 
-import { elevationAt, type RouteProfile } from '@onyourleft/domain';
+import { type RouteProfile } from '@onyourleft/domain';
 import type { StreetFeature } from '@onyourleft/map-features';
 
 import {
@@ -154,7 +154,12 @@ import {
 } from './overpasses';
 import { finished, type Steps } from './steps';
 import { clearRunsUnderRiddenBridge } from './street-grades';
-import { drawnRoadFrame, drawnRoadPosition, type CorridorOrigin } from './terrain';
+import {
+  drawnElevationAt,
+  drawnRoadFrame,
+  drawnRoadPosition,
+  type CorridorOrigin,
+} from './terrain';
 import { TURNING_PLACE_STREET_FROM_METRES } from './turning-place';
 import {
   distanceToRoadBeyond,
@@ -1247,7 +1252,7 @@ export function deckGround(profile: RouteProfile, origin: CorridorOrigin): Stree
       }
       if (near === undefined || near.distance > GROUND_LATERAL_METRES) return undefined;
       const level =
-        elevationAt(profile, near.along) - origin.elevation + nearbyStreetLift(near.distance);
+        drawnElevationAt(profile, near.along) - origin.elevation + nearbyStreetLift(near.distance);
       return () => level;
     },
   };

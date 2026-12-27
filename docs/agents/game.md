@@ -632,7 +632,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the rider to 150 m ahead the corridor steps every ~2 m
                         rather than every grid point, because a planner's GPX
                         turns 25° to 45° a sample and drew as straights meeting
-                        at corners. A point's route distance, height and
+                        at corners. A point's route distance, height (but
+                        see #4986, below) and
                         gradient are still the centreline's; how far the
                         corridor reaches is still the grid's, which is why the
                         arrangement digest did not move; and the ground beside
@@ -692,6 +693,23 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (§`ribbonNormals`). `out-and-back.test.ts` holds it on
                         `route-fixtures-testing.ts` §`outAndBackRoute`, which
                         the realistic page rides as `route=out-and-back`
+                        ⚠️ **Since #4986 the road's height is
+                        §`drawnElevationAt`, not `elevationAt`**, for anything
+                        that stands on it or beside it: on a climb the two legs
+                        of a corner of 115° or more are drawn level with each
+                        other until they are clear, then go back to the route's
+                        heights over 40 m, because the later one lay over the
+                        road being ridden. Where they are clear within 30 m
+                        (up to about 164°) both legs are drawn whole from 150 m
+                        before the turn, so the road is always under the rider,
+                        the later one 5 mm lower so that the two do not flicker.
+                        The height is a function of the route, never
+                        of the rider. The grade, the trainer and the figures
+                        read `elevationAt`. A turnaround's hidden leg stays
+                        hidden until its verge is clear of the other's road.
+                        `drawn-elevation.test.ts` names every reader of the
+                        route's own height, and `road-uncovered.test.ts` holds
+                        that neither leg covers the other.
                         ⚠️ Since #4703 the page also rides a turnaround AT ONE
                         POINT, §`reversalRoute`, as `route=reversal`, with
                         `turn=` for the whole degrees (90 to 179, 172 if left
@@ -2381,13 +2399,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         it, each by its own height, lets the ground back up
                         from there at a slope, and lowers what is a wall even
                         so. Only heights move, never the road's edge or its
-                        verge's foot. ⚠️ On two roads ground still stands over
-                        the road ahead, as it did before: `reversalRoute(165)`
-                        climbing at 10 % (up to 5.31 m) and
-                        `plannerCornerRoute(147, 'left', 0.1)` (up to 2.31 m).
-                        On both a later leg's own carriageway lies over the
-                        ridden one and the ground is its verge, so no ground
-                        lowered would uncover it (#4982).
+                        verge's foot. Where the road over it is the road's own
+                        later leg, no ground lowered would uncover it (#4982):
+                        that is `terrain.ts`'s to draw clear (#4986), and
+                        §`bedEdge` closes the bed of a leg it does not draw,
+                        which was a hole in the ground beside the road. ⚠️ A
+                        turn back of about 168° or more at 10 % still has its
+                        later leg over the ridden road on some frames, as
+                        before.
                         `TerrainMesh.sunken` says a frame did, and there a wall
                         or fence takes a sheet as its own only within 0.5 m of
                         its planned height. `road-uncovered.test.ts`.

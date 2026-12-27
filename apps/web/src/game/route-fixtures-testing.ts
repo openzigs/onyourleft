@@ -605,6 +605,45 @@ export function reversalRoute(degrees = 172, hand: 'right' | 'left' = 'right'): 
 }
 
 /**
+ * {@link reversalRoute} with a second corner `apart` metres past the turn —
+ * #4986: 1 000 m north, `degrees` to the right at one point, `second` more
+ * degrees (to the left under nought) at another, and 1 000 m on, climbing at
+ * `grade` all the way. Two corners this near have no road between them to go
+ * back to their own heights over, so neither is drawn level.
+ */
+export function turnThenCornerRoute(
+  degrees: number,
+  second: number,
+  apart: number,
+  grade = 0,
+): RouteProfile {
+  const metresPerDegreeLongitude =
+    METRES_PER_DEGREE_LATITUDE * Math.cos((FIXTURE_LATITUDE * Math.PI) / 180);
+  const points: RoutePoint[] = [];
+  let [east, north, heading, along] = [0, 0, 0, 0];
+  for (const [length, turn] of [
+    [REVERSAL_AT_METRES, degrees],
+    [apart, second],
+    [REVERSAL_AT_METRES, 0],
+  ] as const) {
+    for (let at = 0; at < length; at += 5) {
+      points.push({
+        position: geographicPosition(
+          degreesLatitude(FIXTURE_LATITUDE + north / METRES_PER_DEGREE_LATITUDE),
+          degreesLongitude(-0.12 + east / metresPerDegreeLongitude),
+        ),
+        elevation: altitudeMetres(200 + grade * along),
+      });
+      east += 5 * Math.sin(heading);
+      north += 5 * Math.cos(heading);
+      along += 5;
+    }
+    heading += (turn * Math.PI) / 180;
+  }
+  return routeProfile(points, { loop: false });
+}
+
+/**
  * {@link reversalRoute} on any heading and at any distance — #4796: `out`
  * metres on the compass `bearing` (degrees clockwise from north), a point
  * every 10 m and one at the turn, then turned through `degrees` (172 by

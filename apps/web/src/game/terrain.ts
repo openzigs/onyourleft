@@ -1031,7 +1031,9 @@ function laidPoints(
   };
   const reference = atDistance + RETRACE_LOOK_AHEAD_METRES;
   const turning: number[] = [];
-  let retraced = retracedRows(centre, normals, reference, partners, turning);
+  // The control's heights are the route's own, so its legs are not level.
+  const route = smoothing > 0 ? profile : undefined;
+  let retraced = retracedRows(centre, normals, reference, partners, turning, route);
   // #3254: where the road turns back, its points at whole steps from the tip.
   // Not on the unsmoothed control, the one road drawn with no smoothing.
   const steadied =
@@ -1041,11 +1043,11 @@ function laidPoints(
   if (steadied !== undefined) {
     centre = steadied;
     normals = ribbonNormals(centre, gridStep / pieces);
-    retraced = retracedRows(centre, normals, reference, partners);
+    retraced = retracedRows(centre, normals, reference, partners, undefined, route);
   }
   // #3061: the points the road and the ground are drawn on. #4594: laid
   // across the route's own normals, not the moved points'. @see corridorNormals
-  const drawn = towardTheRidersPass(centre, retraced, partners, atDistance);
+  const drawn = towardTheRidersPass(centre, retraced, partners, atDistance, route);
   return { centre, drawn, normals, retraced, steadied: steadied !== undefined };
 }
 
@@ -1484,6 +1486,37 @@ export const RETRACE_RATIO = 2;
  */
 export const RETRACE_HEADING_COSINE = Math.cos(Math.PI / 6);
 
+/**
+ * How far apart in plan the middles of two legs of one road are when neither
+ * is over the other, in metres: **8** — #4986. A road's width, the verge
+ * beside one of them (`landform.ts` §`VERGE_METRES`, 0.6 m) and a little.
+ */
+export const LEGS_CLEAR_METRES = 8;
+
+/**
+ * How far apart in height a leg of the road and the one it turned back from
+ * are when one stands over the other, in metres: **0.05** — #4986. Under that
+ * a turnaround's way back leaves its way out as it did, tapered off it (@see
+ * towardTheRidersPass). At 0.25 the way back of a turn of 160°
+ * climbing at 3 % lay 0.19 m over the ridden road.
+ */
+const STANDS_OVER_METRES = 0.05;
+
+/**
+ * How much road two legs more than {@link RETRACE_HEIGHT_METRES} apart in
+ * height may take to be clear of each other, in metres: **20** — #4986. Longer
+ * than that they run beside each other, as a tight switchback's do, and are
+ * two roads (#3140).
+ */
+const LEGS_PART_METRES = 20;
+
+/**
+ * How much further than {@link LEGS_CLEAR_METRES} such a leg is not drawn, in
+ * metres along it: **10** — #4986, over which `landform.ts` lets its ground in
+ * (§`UNDER_RAMP_METRES`).
+ */
+export const LEG_GROUND_METRES = 10;
+
 /** Below this much road between them two points are never two passes, in metres: 5 cm. */
 const RETRACE_SLACK_METRES = 0.05;
 
@@ -1556,6 +1589,9 @@ function retraceKey(cellX: number, cellZ: number): number {
  * pairs at the usual 135 points, was most of the nightly coverage run's time
  * in every hairpin test.
  *
+ * `profile`, when given, is the route, whose sharp corners' legs are both drawn
+ * (#4986, @see legsBothDrawn).
+ *
  * Exported for `terrain.test.ts` §"the stretches a corridor point is tested
  * against", which holds that a point at infinity ends it; the product's one
  * caller is {@link roadCorridor}, in this module.
@@ -1566,6 +1602,7 @@ export function retracedRows(
   reference: number,
   partners?: TurnPartners,
   turning?: number[],
+  profile?: RouteProfile,
 ): Uint8Array {
   const rows = centre.length;
   const retraced = new Uint8Array(rows);
@@ -1608,6 +1645,13 @@ export function retracedRows(
   // face back, as the smoothed road rounds a turn made at one recorded
   // point (@see tipBetween), found as they are needed — #3061.
   const tips: number[] = [];
+  // #4986: the points not drawn of a leg at another height than the one it
+  // turned back from, each with which way along the road is away from the turn,
+  // and where the turn is if the rider is on that leg still, or not a number.
+  const legs: number[] = [];
+  // And how near another pass of any height each point is, up to where the two are clear.
+  const beside = new Float64Array(rows).fill(Number.POSITIVE_INFINITY);
+  const rider = reference - RETRACE_LOOK_AHEAD_METRES;
   const reach = RETRACE_OVERLAP_METRES;
   // #3061: as far as a point's other pass is looked for, which is further
   // than one is ON it, where that pass is wanted (@see TurnPartners).
@@ -1700,6 +1744,7 @@ export function retracedRows(
       ) {
         continue;
       }
+      beside[row] = Math.min(beside[row] as number, across);
       // #3140: beyond half a road, another road unless at one height with it.
       if (
         across >= ROAD_WIDTH_METRES / 2 &&
@@ -1729,7 +1774,10 @@ export function retracedRows(
       partners.y[row] = nearestY;
       partners.z[row] = nearestZ;
     }
-    if (!(nearest < reach)) continue;
+    // #4986: a leg that stands over or under the one it turned back from is not
+    // drawn past a road's width either, until its verge is clear of it too.
+    const apart = nearestOpposite && Math.abs(point.y - nearestY) > STANDS_OVER_METRES;
+    if (!(nearest < (apart ? LEGS_CLEAR_METRES : reach))) continue;
     // ⚠️ **Across a turning point, one pass or the other, as a whole.** Two
     // passes that meet at a turn are as far from `reference` as each other,
     // point for point, but for twice its distance from the turn — the same
@@ -1744,15 +1792,43 @@ export function retracedRows(
       turns.find((at) => at >= low && at < high) ??
       (nearestOpposite ? tipBetween(centre, tips, low, high) : undefined);
     if (turn !== undefined) {
-      const beyond = reference > (centre[turn] as CorridorPoint).along;
-      if (row > turn !== beyond) retraced[row] = 1;
+      const turnAlong = (centre[turn] as CorridorPoint).along;
+      if (profile !== undefined && legsBothDrawn(profile, turnAlong, reference)) continue;
+      const beyond = reference > turnAlong;
+      if (row > turn !== beyond) {
+        // The leg the rider is still on: no further than the other lies along it.
+        const ridden = beyond && turnAlong > rider;
+        if (ridden && !(nearest < reach)) continue;
+        retraced[row] = 1;
+        if (apart) legs.push(row, row > turn ? 1 : -1, ridden ? turnAlong : Number.NaN);
+      }
       continue;
     }
+    if (!(nearest < reach)) continue;
     // Elsewhere — a later pass that joins or leaves the road rather than
     // turning back along it — the nearer `reference` is drawn; a tie, the
     // earlier along the road.
     const theirs = Math.abs(nearestAlong - reference);
     if (theirs < own || (theirs === own && nearestAlong < point.along)) retraced[row] = 1;
+  }
+  // #4986: and on until it is clear, whatever the two heights, and then for
+  // {@link LEG_GROUND_METRES} more, so that its ground, let in over those before
+  // its road is drawn, is clear of the other leg as well. One not clear in
+  // {@link LEGS_PART_METRES} is another road beside this one, and is drawn.
+  for (let leg = 0; leg < legs.length; leg += 3) {
+    const away = legs[leg + 1] as number;
+    const next = (legs[leg] as number) + away;
+    const alongAt = (row: number): number => centre[row]?.along ?? Number.NaN;
+    let clear = next;
+    while ((beside[clear] ?? Number.NaN) < LEGS_CLEAR_METRES) clear += away;
+    if (!(Math.abs(alongAt(clear) - alongAt(next)) <= LEGS_PART_METRES)) continue;
+    // ⚠️ Nor a leg the rider is still on, where the two part this soon: they are
+    // on it for longer than the other lies along it, and would cross bare ground.
+    if ((legs[leg + 2] as number) - alongAt(clear) <= CORNER_PARTS_WHOLE_METRES) continue;
+    for (let row = next; row >= 0 && row < rows; row += away) {
+      retraced[row] = 1;
+      if ((alongAt(row) - alongAt(clear)) * away >= LEG_GROUND_METRES) break;
+    }
   }
   // ⚠️ **At a turning point a pass is not drawn right up to the turn, or
   // drawn right up to it.** The last few metres either side of the turn are
@@ -2001,9 +2077,7 @@ function turnsBack(
   smoothing: number,
 ): boolean {
   const reach = TURN_TIP_SEARCH_METRES;
-  const before = pointAt(profile, origin, tip - reach, smoothing);
-  const after = pointAt(profile, origin, tip + reach, smoothing);
-  return Math.hypot(after.x - before.x, after.z - before.z) < reach;
+  return chordAcross(profile, origin, tip, reach, smoothing) < reach;
 }
 
 /**
@@ -2022,12 +2096,14 @@ function tipFrom(
   smoothing: number,
 ): number {
   const reach = TURN_TIP_SEARCH_METRES;
-  const from = pointAt(profile, origin, along - 2 * reach, smoothing);
-  const towards = pointAt(profile, origin, along - reach, smoothing);
+  const placeAt = (at: number): { readonly x: number; readonly z: number } =>
+    drawnGroundPosition(profile, origin, distanceOnRoute(profile, at), smoothing);
+  const from = placeAt(along - 2 * reach);
+  const towards = placeAt(along - reach);
   const headingX = towards.x - from.x;
   const headingZ = towards.z - from.z;
   const come = (at: number): number => {
-    const point = pointAt(profile, origin, at, smoothing);
+    const point = placeAt(at);
     return (point.x - from.x) * headingX + (point.z - from.z) * headingZ;
   };
   const ratio = (Math.sqrt(5) - 1) / 2;
@@ -2053,6 +2129,29 @@ function tipFrom(
     }
   }
   return (low + high) / 2;
+}
+
+/** How far apart in plan the drawn road is `reach` metres before `tip` and as far after it. */
+function chordAcross(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  tip: number,
+  reach: number,
+  smoothing: number,
+): number {
+  const before = drawnGroundPosition(
+    profile,
+    origin,
+    distanceOnRoute(profile, tip - reach),
+    smoothing,
+  );
+  const after = drawnGroundPosition(
+    profile,
+    origin,
+    distanceOnRoute(profile, tip + reach),
+    smoothing,
+  );
+  return Math.hypot(after.x - before.x, after.z - before.z);
 }
 
 /** How closely {@link turnTip} finds the tip, in metres: a tenth of a millimetre. */
@@ -2249,6 +2348,7 @@ function towardTheRidersPass(
   retraced: Uint8Array,
   partners: TurnPartners,
   rider: number,
+  route: RouteProfile | undefined,
 ): readonly CorridorPoint[] {
   let shares: Float64Array | undefined;
   for (let row = 0; row < centre.length; row += 1) {
@@ -2260,6 +2360,9 @@ function towardTheRidersPass(
     if (retraced[row] === 1 || !(partner < point.along)) continue;
     const turnAlong = (point.along + partner) / 2;
     if (!(turnAlong > rider)) continue;
+    if (route !== undefined && legsBothDrawn(route, turnAlong, rider + RETRACE_LOOK_AHEAD_METRES)) {
+      continue;
+    }
     // How far before the turn the other pass's point is, along the rider's.
     const before = turnAlong - partner;
     const toGo = Math.min(
@@ -2672,6 +2775,271 @@ function clamp(value: number, low: number, high: number): number {
 }
 
 /**
+ * How far from its tip a corner's legs may be clear of each other for them to
+ * be level all the way there, and both drawn whole (@see legsBothDrawn), in
+ * metres: **30** — #4986, a turn of about 164°. The legs of a corner of 147° are
+ * clear 14 m from it.
+ */
+const CORNER_PARTS_WHOLE_METRES = 30;
+
+/**
+ * How far either side of the tip a sharper turn's two legs are drawn at one
+ * height, in metres: **15** — #4986. Past this its later leg is not drawn until
+ * it is clear (@see retracedRows).
+ */
+const TURNAROUND_LEVEL_METRES = 15;
+
+/**
+ * How far ahead of where the camera looks a turn may be for both its legs to be
+ * drawn whole, in metres: **125** — #4986, 150 m from the rider. The later leg
+ * is let in that far off, where it does not show. Not further: while the
+ * corridor's end is in view beyond the turn, the ground there is joined to a
+ * drawn road that is not doubled (`landform.ts` §`joinFarEnd`), and 200 m off
+ * at 156° it opened.
+ */
+const LEGS_BOTH_DRAWN_METRES = 125;
+
+/**
+ * Over how much road past that each leg goes back to its own height, in
+ * metres: **40** — #4986. Round a corner of 147° on a climb of 10 % the
+ * drawn road is then nowhere steeper than 22 %, and round one of 164° than 27 %.
+ */
+const CORNER_FADE_METRES = 40;
+
+/**
+ * The least road two corners must leave each other to go back over, in metres:
+ * **10** — #4986. Two nearer than that are drawn at the route's own heights: in
+ * less, the road would be a step.
+ */
+const CORNER_FADE_LEAST_METRES = 10;
+
+/**
+ * How far apart the road {@link TURN_TIP_SEARCH_METRES} before a corner's tip
+ * and as far after it is, at most, for the corner to be sharp, in metres:
+ * **13** — #4986, a turn of about 115°. The legs of a corner of 110° were
+ * measured nowhere over each other, and those of one of 120° were.
+ */
+const SHARP_CORNER_METRES = 13;
+
+/**
+ * How far from its tip a corner's legs are clear of each other at the latest,
+ * for them to be drawn at one height, in metres: **60** — #4986, a turn of
+ * about 172°. Legs that run on side by side are never clear, so no height
+ * they were given would do: the way back of a turnaround is not drawn (@see
+ * retracedRows), and is drawn at its own grade where the rider is on it.
+ */
+const CORNER_PARTS_METRES = 60;
+
+/**
+ * How far under the leg before it a sharp corner's later leg is drawn, in
+ * metres: **0.005** — #4986. At one height to the millimetre, which of the two
+ * was in front was decided by rounding: where they cross, one leg's edge line
+ * came and went in pieces over the other's tarmac as the rider moved. Too
+ * little to see, and at the angle a rider sees a road from it is centimetres.
+ */
+const LATER_LEG_UNDER_METRES = 0.005;
+
+/** A corner whose two legs are drawn at one height. @see drawnElevationAt */
+interface SharpCorner {
+  /** Its tip, as a route distance. */
+  readonly tip: number;
+  /** How far either side of it the legs are at one height. */
+  readonly level: number;
+  /** Whether its legs are level until they are clear, so that both can be drawn. @see legsBothDrawn */
+  readonly parts: boolean;
+  /** Over how much road each goes back to its own height, before it and after it. */
+  before: number;
+  after: number;
+}
+
+/**
+ * Whether both legs of the turn at `turnAlong` on the odometer are drawn whole
+ * for a camera looking at `reference`, neither hidden under the other
+ * ({@link retracedRows}) nor laid along it ({@link towardTheRidersPass}) — #4986.
+ *
+ * ⚠️ **What keeps the road drawn under the rider.** The frame hides the leg
+ * they are on 25 m before the turn, and draws the other in its place. Where
+ * the legs part sooner than that, on a turn of 152° to 164°, the other is up to
+ * 9 m to one side, and the rider crossed bare ground. Such a corner's legs are
+ * level until they are clear, so nothing needs hiding.
+ */
+function legsBothDrawn(profile: RouteProfile, turnAlong: number, reference: number): boolean {
+  if (turnAlong - reference > LEGS_BOTH_DRAWN_METRES) return false;
+  const corners = sharpCorners(profile);
+  if (corners.length === 0) return false;
+  const at = distanceOnRoute(profile, turnAlong);
+  const next = cornerFrom(corners, at);
+  // The corner before and the one after, round the lap on a loop.
+  for (let index = next - 1; index <= next; index += 1) {
+    const { tip, parts } = corners[(index + corners.length) % corners.length] as SharpCorner;
+    if (parts && Math.abs(pastTip(profile, at, tip)) < TURN_TIP_SEARCH_METRES) return true;
+  }
+  return false;
+}
+
+/** The index of the first of `corners` at or past `at`, or how many there are. */
+function cornerFrom(corners: readonly SharpCorner[], at: number): number {
+  let low = 0;
+  let high = corners.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((corners[middle] as SharpCorner).tip < at) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** How far past a corner's tip a route distance is, under nought before it: the short way round a lap. */
+function pastTip(profile: RouteProfile, at: number, tip: number): number {
+  const total: number = profile.totalDistance;
+  return profile.loop ? at - tip - Math.round((at - tip) / total) * total : at - tip;
+}
+
+/**
+ * Where the road at a corner near `along` is folded the tightest: where the
+ * drawn road {@link TURN_TIP_SEARCH_METRES} before it and as far after it are
+ * nearest to each other — #4986. The corner is alike either side of it, where
+ * {@link turnTip}'s place, furthest the way the road came, is 3 m past it on a
+ * corner of 120°.
+ */
+function foldTip(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  along: number,
+  smoothing: number,
+): number {
+  let low = along - TURN_TIP_SEARCH_METRES;
+  let high = along + TURN_TIP_SEARCH_METRES;
+  while (high - low > TURN_TIP_ROUNDING_METRES) {
+    const third = (high - low) / 3;
+    const [left, right] = [low + third, high - third].map((at) =>
+      chordAcross(profile, origin, at, TURN_TIP_SEARCH_METRES, smoothing),
+    ) as [number, number];
+    if (left < right) high -= third;
+    else low += third;
+  }
+  return distanceOnRoute(profile, (low + high) / 2);
+}
+
+/** {@link sharpCorners}' answer for each route. */
+const sharpCornersOf = new WeakMap<RouteProfile, readonly SharpCorner[]>();
+
+/**
+ * The route's sharp corners, in route order, found once a route — #4986. From
+ * the road alone and not from where a corridor's points happen to stand, so
+ * every frame, and every reader, finds the same ones.
+ */
+function sharpCorners(profile: RouteProfile): readonly SharpCorner[] {
+  const known = sharpCornersOf.get(profile);
+  if (known !== undefined) return known;
+  const origin = corridorOrigin(profile);
+  const total: number = profile.totalDistance;
+  const smoothing = BEND_SMOOTHING_METRES;
+  const corners: SharpCorner[] = [];
+  const reach = TURN_TIP_SEARCH_METRES;
+  // The road turns at its grid's points, so a corner is at one or between two.
+  const step = profile.resolution / 2;
+  // An end of a point-to-point route has no road past it to be level with.
+  const end = profile.loop ? 0 : reach + step;
+  for (let along = end; along <= total - end; along += step) {
+    if (!(chordAcross(profile, origin, along, reach, smoothing) < SHARP_CORNER_METRES)) continue;
+    const tip = foldTip(profile, origin, along, smoothing);
+    const known = (corner: SharpCorner): boolean =>
+      Math.abs(pastTip(profile, tip, corner.tip)) < reach;
+    if (corners.some(known)) continue;
+    let clear = 1;
+    while (
+      clear < CORNER_PARTS_METRES &&
+      chordAcross(profile, origin, tip, clear, smoothing) < LEGS_CLEAR_METRES
+    ) {
+      clear += 1;
+    }
+    // One road ridden out and back, or a switchback's two legs side by side.
+    if (clear === CORNER_PARTS_METRES) continue;
+    // And go on parting: a return a lane over is clear as soon, and runs beside the way out.
+    const parts =
+      clear <= CORNER_PARTS_WHOLE_METRES &&
+      chordAcross(profile, origin, tip, 2 * clear, smoothing) > 1.5 * LEGS_CLEAR_METRES;
+    corners.push({
+      tip,
+      level: parts ? clear : Math.min(clear, TURNAROUND_LEVEL_METRES),
+      parts,
+      before: CORNER_FADE_METRES,
+      after: CORNER_FADE_METRES,
+    });
+  }
+  corners.sort((a, b) => a.tip - b.tip);
+  corners.forEach((corner, index) => {
+    const last = index === corners.length - 1;
+    if (last && !profile.loop) return;
+    const next = corners[last ? 0 : index + 1] as SharpCorner;
+    const between = next.tip - corner.tip + (last ? total : 0) - corner.level - next.level;
+    corner.after = Math.min(corner.after, between / 2);
+    next.before = Math.min(next.before, between / 2);
+  });
+  const kept = corners.filter(
+    ({ before, after }) => Math.min(before, after) >= CORNER_FADE_LEAST_METRES,
+  );
+  sharpCornersOf.set(profile, kept);
+  return kept;
+}
+
+/**
+ * How high the road is DRAWN at a route distance, in metres above the sea —
+ * #4986: the route's own height, but round a sharp corner on a climb.
+ *
+ * ⚠️ **What stops one leg of a tight corner lying over the other.** Where a
+ * road folds back on itself its two legs are nearer to each other than a road
+ * is wide, and on a climb the later one is metres higher: its carriageway, and
+ * the ground at its edge, was drawn over the road being ridden, up to 2.3 m
+ * over it on a corner of 147° at 10 %. So each place and the one as far the
+ * other side of the tip are drawn at one height, half way between their two,
+ * until the legs are clear of each other, and go back to their own from there:
+ * as a hairpin is built. A corner on the level, or on a crest with a leg
+ * falling away alike on either side, is as it was.
+ *
+ * ⚠️ **A function of the route and not of the rider**: nothing rises or sinks
+ * as they come up to it. ⚠️ **But an open-world ride's route changes under its
+ * rider when they turn round**, and the road is drawn at the new one's height
+ * from that frame: a U-turn 30 m before a corner of 147° on a climb of 10 %
+ * takes the corner off the route, and the drawn road 3.05 m down at once, where
+ * the route's own height moves 1.00 m (4.26 m, 40 m before one of 164°). Not
+ * eased: that needs the route before the turn, which nothing here has (#4997).
+ * A junction's choice moves nothing: it is made 100 m out, and this reaches 70 m.
+ * ⚠️ **And only where the road is drawn.** The grade, the
+ * trainer, the odometer and the HUD read `packages/domain` §`elevationAt`,
+ * which is the route's.
+ *
+ * Everything that stands on or beside the drawn road takes the road's height
+ * from here, or it stands off it by as much.
+ */
+export function drawnElevationAt(profile: RouteProfile, along: number): number {
+  const at = distanceOnRoute(profile, along);
+  const own: number = elevationAt(profile, at);
+  const corners = sharpCorners(profile);
+  if (corners.length === 0) return own;
+  // The corner before and the one after, round the lap on a loop.
+  const next = cornerFrom(corners, at);
+  for (const index of [next - 1, next]) {
+    const corner = corners[(index + corners.length) % corners.length] as SharpCorner;
+    const past = pastTip(profile, at, corner.tip);
+    const beyond = Math.abs(past) - corner.level;
+    const share = 1 - smooth(beyond / (past < 0 ? corner.before : corner.after));
+    if (!(share > 0)) continue;
+    const opposite: number = elevationAt(profile, distanceOnRoute(profile, corner.tip - past));
+    const under = corner.parts && past > 0 ? LATER_LEG_UNDER_METRES * Math.min(1, past / 2) : 0;
+    return own + ((opposite - own) / 2 - under) * share;
+  }
+  return own;
+}
+
+/** From nought to one with no kink at either end, held outside them. */
+function smooth(share: number): number {
+  const t = clamp01(share);
+  return t * t * (3 - 2 * t);
+}
+
+/**
  * One centreline point, projected and wrapped.
  *
  * The wrap is applied to the *geometry* and recorded in `distance`; the
@@ -2710,7 +3078,10 @@ function pointAt(
   const ground = drawnGroundPosition(profile, origin, wrapped, smoothing);
   return {
     x: ground.x,
-    y: (elevationAt(profile, wrapped) as number) - origin.elevation,
+    // The control keeps the route's own heights, as it keeps its corners.
+    y:
+      (smoothing > 0 ? drawnElevationAt(profile, wrapped) : elevationAt(profile, wrapped)) -
+      origin.elevation,
     z: ground.z,
     distance: wrapped,
     along,

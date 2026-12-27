@@ -57,12 +57,12 @@
  * Pure, and names no rendering library.
  */
 
-import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
+import { type RouteProfile } from '@onyourleft/domain';
 
 import { TARMAC, type SideRoad } from './cross-streets';
 import { VERGE_DROP_METRES } from './landform';
 import { nearestOnDrawnRoad } from './road-grid';
-import { ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
+import { drawnElevationAt, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import {
   distanceToRoadPiece,
   GOES_ON_WITHIN_METRES,
@@ -205,15 +205,12 @@ function turningPlace(profile: RouteProfile, origin: CorridorOrigin, turn: Turna
   const lifts: number[] = [];
   const shares: number[] = [];
   const indices: number[] = [];
-  const tipRoad =
-    (elevationAt(profile, distanceOnRoute(profile, turn.along)) as number) - origin.elevation;
+  const tipRoad = drawnElevationAt(profile, turn.along) - origin.elevation;
   const vertex = (x: number, z: number, rim: boolean): number => {
     const near = nearestOnDrawnRoad(profile, origin, x, z, TURNING_PLACE_RIM_METRES + 2);
     // The road's height beside it: the nearest stretch's, the tip's where none is in reach.
     const road =
-      near === undefined
-        ? tipRoad
-        : (elevationAt(profile, distanceOnRoute(profile, near.along)) as number) - origin.elevation;
+      near === undefined ? tipRoad : drawnElevationAt(profile, near.along) - origin.elevation;
     if (rim) {
       // Until a frame lays it: under where the ground beside a road is.
       positions.push(x, road - VERGE_DROP_METRES - TURNING_PLACE_RIM_SINK_METRES, z);
