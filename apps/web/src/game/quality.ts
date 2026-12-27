@@ -593,7 +593,7 @@ export interface QualitySettings {
    * What the nearest realistic trees are drawn at — #3282: `'full'`, the
    * full mesh for the nearest (`realistic-budget.ts` §`REALISTIC_TREE_LEVELS`),
    * or `'middle'`, every tree one level of detail down, the middle mesh where
-   * the full one was (`tree-levels.ts` §`TreeHandOver.begin`). The stylised world
+   * the full one was, once there is one to have (`tree-levels.ts` §`TreeHandOver`). The stylised world
    * reads none of it.
    */
   readonly nearestTrees: 'full' | 'middle';

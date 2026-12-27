@@ -44,7 +44,7 @@
  * never two and never none. No alpha blending and no sorting: each is an
  * alpha-TESTED opaque draw, like every realistic surface (`three-renderer.ts`
  * §`prepareRealisticShape`). A tree is whole at one level but for the
- * {@link TreeLevels.handOverFrames} it takes to go from one to the next.
+ * {@link TreeLevels.handOverSeconds} it takes to go from one to the next.
  *
  * Pure, allocating nothing per frame: the belt calls it for every tree every
  * frame, and {@link TreeHandOver}'s memory is typed arrays sized once.
@@ -63,7 +63,13 @@ export interface TreeLevels {
    * gate's control, and a film shot's, whose every tree is full.
    */
   readonly dithered: boolean;
-  /** How many frames a tree takes to go from one level to the next. */
+  /** How long a tree takes to go from one level to the next, seconds of the ride. */
+  readonly handOverSeconds: number;
+  /**
+   * The fewest frames it may take, so that a frame long in coming moves no
+   * tree further than the next: below this many frames in
+   * {@link handOverSeconds} a hand-over takes longer instead.
+   */
   readonly handOverFrames: number;
   /**
    * Which trees are ranked: `'visible'` only those the camera can see (the
@@ -156,6 +162,28 @@ const FULL_AT_LEAST_METRES = 15;
 const RECEDED_METRES = 5;
 
 /**
+ * How much of the ride's time a hand-over may still owe, seconds. The ride's
+ * clock moves in steps of 0.05 s (`simulation.ts` §`SIMULATION_STEP_SECONDS`),
+ * so between two frames it goes on by none of one or by all of it: what a
+ * frame may not spend at once is kept for those after it, two steps at most.
+ */
+const MOST_OWED_SECONDS = 0.1;
+
+/**
+ * How long a full mesh the quality rung has stopped drawing waits for a middle
+ * one to come free by itself, seconds. A riding rider passes a tree about once
+ * a second; one who stands still passes none, and the rung has yet to shed
+ * what it is there to shed: the furthest middle mesh then makes room.
+ */
+const WAIT_SECONDS = 1;
+
+/**
+ * After how many frames of one time the ride's clock is standing, and not
+ * between two of its steps: 0.05 s is twelve frames of a 240 Hz display.
+ */
+const STANDING_FRAMES = 12;
+
+/**
  * Which trees hold which level, frame to frame, and how far each is through
  * its hand-over — #617's review, #5002.
  *
@@ -163,16 +191,23 @@ const RECEDED_METRES = 5;
  *
  * - **A tree goes up a level, and never down one while the rider closes on
  *   it.** It goes down only where the road has turned away from it by
- *   {@link RECEDED_METRES} and a nearer tree wants its mesh, or where the
- *   quality rung has stopped drawing full meshes at all.
+ *   {@link RECEDED_METRES} and a nearer tree wants its mesh, or from the full
+ *   mesh to the middle one where the quality rung has stopped drawing full
+ *   ones. With every middle mesh held it keeps its full one until one is
+ *   free: it is among the nearest, and its picture there is the change a
+ *   rider sees most. It has the first that is, and where none has come free
+ *   in {@link WAIT_SECONDS} the furthest tree with one goes to its picture.
  * - **From its picture straight to the best mesh there is**, so most trees
  *   change once in the whole of their way past the rider. One that took the
  *   middle mesh goes on to the full one only where one is free and the tree is
  *   still {@link FULL_AT_LEAST_METRES} off.
  * - **Inside the slots.** A level is taken only if one is free, by the nearest
  *   tree without; a tree on its way from one level to the next holds both.
- * - **Over {@link TreeLevels.handOverFrames} frames**, each edge of its split
- *   moving the same share of the way in each.
+ * - **Over {@link TreeLevels.handOverSeconds} of the ride**, whatever the
+ *   frame rate and however it wanders (#5002), and never more in one frame
+ *   than its {@link TreeLevels.handOverFrames}th part. Where the ride's clock
+ *   stands, as in a held ride, it goes on by that part a frame, so no tree is
+ *   left standing half in one level and half in another.
  *
  * A tree that comes into view near the rider starts at the level it is given:
  * it comes in from beside the picture, and there is nothing of it on screen to
@@ -184,15 +219,23 @@ const RECEDED_METRES = 5;
  *   budget, or past the corridor's ends — is not drawn at all from that frame,
  *   whatever it was. That is the scatter's cut, not the levels', and the
  *   stylised world cuts the same item at the same frame.
- * - **The pace is per FRAME, not per second**: a hand-over takes twice as long
- *   at 30 frames a second as at 60.
  * - **A tree that leaves the camera's view is let go at once** — its slots are
  *   free that frame — because nothing of it is on screen to pop.
  */
 export class TreeHandOver {
   readonly #levels: TreeLevels;
   readonly #slots: TreeSlots;
-  readonly #step: number;
+  /** The most of the ride's time one frame may spend on a hand-over, seconds. */
+  readonly #most: number;
+  /** The share of a hand-over this frame moves it. @see begin */
+  #step = 1;
+  /** The ride's clock at the last frame, and for how many frames it has read so. */
+  #seconds = Number.NaN;
+  #standing = 0;
+  /** @see MOST_OWED_SECONDS */
+  #owed = 0;
+  /** For how long a full mesh the rung no longer draws has waited for a middle one. @see WAIT_SECONDS */
+  #waited = 0;
   /** The finest level this frame's rung draws. @see begin */
   #finest: number = FULL;
   /** This frame's table and last frame's, swapped by {@link begin}. */
@@ -202,7 +245,7 @@ export class TreeHandOver {
   constructor(levels: TreeLevels) {
     this.#levels = levels;
     this.#slots = treeSlots(levels);
-    this.#step = 1 / Math.max(1, levels.handOverFrames);
+    this.#most = levels.handOverSeconds / Math.max(1, levels.handOverFrames);
     // Every tree followed, and as many again that hold a mesh and are further.
     const tracked = this.#slots.ranked + this.#slots.full + this.#slots.middle;
     this.#now = handOverTable(tracked);
@@ -218,15 +261,30 @@ export class TreeHandOver {
   /**
    * Starts a frame: its trees are named with {@link aim} and {@link carry}.
    * `nearest` is the finest level the quality rung draws a tree at — #3282
-   * (`quality.ts` §`QualitySettings.nearestTrees`).
+   * (`quality.ts` §`QualitySettings.nearestTrees`); `seconds` is the ride's
+   * clock.
    */
-  begin(nearest: 'full' | 'middle'): void {
+  begin(nearest: 'full' | 'middle', seconds: number): void {
     this.#finest = nearest === 'full' ? FULL : MIDDLE;
+    this.#step = this.#shareOf(seconds);
     const then = this.#then;
     this.#then = this.#now;
     this.#now = then;
     this.#now.count = 0;
     this.#then.matched.fill(0, 0, this.#then.count);
+  }
+
+  /** How much of a hand-over the frame at `seconds` does. */
+  #shareOf(seconds: number): number {
+    const passed = seconds - this.#seconds;
+    this.#seconds = seconds;
+    this.#standing = passed === 0 ? this.#standing + 1 : 0;
+    // A clock gone back is another ride, and a first frame has none before it.
+    this.#owed = Math.min(MOST_OWED_SECONDS, this.#owed + (passed > 0 ? passed : 0));
+    if (this.#standing >= STANDING_FRAMES) this.#owed = this.#most;
+    const spent = Math.min(this.#owed, this.#most);
+    this.#owed -= spent;
+    return this.#most > 0 ? spent / this.#levels.handOverSeconds : 1;
   }
 
   /**
@@ -281,17 +339,21 @@ export class TreeHandOver {
       if (this.#holdsFull(entry)) full += 1;
       if (this.#holdsMiddle(entry)) middle += 1;
     }
-    // A rung that draws no full mesh: each goes back to the middle one, or to
-    // its picture where there is none to have.
+    // A rung that draws no full mesh: each goes back to the middle one, the
+    // nearest first and before any tree without a mesh, as soon as one is free.
+    let waiting = 0;
     for (let entry = 0; entry < now.count; entry += 1) {
       if (now.level[entry] !== FULL || this.#finest === FULL) continue;
-      if (this.#holdsMiddle(entry) || middle < this.#slots.middle) {
-        if (!this.#holdsMiddle(entry)) middle += 1;
-        now.level[entry] = MIDDLE;
-      } else {
-        now.level[entry] = PICTURE;
+      const holds = this.#holdsMiddle(entry);
+      if (!holds && middle >= this.#slots.middle) {
+        waiting += 1;
+        continue;
       }
+      if (!holds) middle += 1;
+      now.level[entry] = MIDDLE;
     }
+    this.#waited = waiting > 0 ? this.#waited + this.#step * this.#levels.handOverSeconds : 0;
+    if (this.#waited >= WAIT_SECONDS) this.#makeRoom(waiting);
     const first = this.#then.count === 0;
     for (let entry = 0; entry < now.count; entry += 1) {
       const distance = now.distance[entry] ?? 0;
@@ -349,6 +411,29 @@ export class TreeHandOver {
   #holdsMiddle(entry: number): boolean {
     const { level, low, high } = this.#now;
     return level[entry] === MIDDLE || (high[entry] ?? 1) > (low[entry] ?? 1);
+  }
+
+  /**
+   * Sends the furthest trees at the middle mesh to their pictures, until as
+   * many are on their way there as full meshes are `waiting` for theirs.
+   */
+  #makeRoom(waiting: number): void {
+    const now = this.#now;
+    let leaving = 0;
+    for (let entry = 0; entry < now.count; entry += 1) {
+      if (now.level[entry] === PICTURE && this.#holdsMiddle(entry)) leaving += 1;
+    }
+    for (; leaving < waiting; leaving += 1) {
+      let furthest = -1;
+      for (let entry = 0; entry < now.count; entry += 1) {
+        if (now.level[entry] !== MIDDLE) continue;
+        if (furthest < 0 || (now.distance[entry] ?? 0) > (now.distance[furthest] ?? 0)) {
+          furthest = entry;
+        }
+      }
+      if (furthest < 0) return;
+      now.level[furthest] = PICTURE;
+    }
   }
 
   /**

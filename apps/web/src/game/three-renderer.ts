@@ -21651,18 +21651,23 @@ interface PicturedTree extends DistantPicture {
 }
 
 /**
- * How far either side of the bearing where one of a strip's views gives way
- * to the next the two are drawn together, as a share of the bearing between
+ * How far either side of the bearing midway between two of a strip's views
+ * the two are drawn together, as a share of the bearing between
  * two views: **0.2**, nine degrees. @see IMPOSTOR_VIEWS_GLSL
  */
 const IMPOSTOR_VIEW_BLEND = 0.2;
 
 /**
- * Which of an impostor's views faces the camera, in GLSL — #5002: `turn` is
- * the camera's bearing about the tree, in views. The nearest view, its
- * neighbour across the nearer edge, and how much of the neighbour is drawn:
- * a half at the edge itself, where the two change places, and none
- * {@link IMPOSTOR_VIEW_BLEND} from it.
+ * Which of an impostor's views the camera sees, in GLSL — #5002: `turn` is
+ * the camera's bearing about the tree, in views. The view before the bearing,
+ * the view after it, and how much of the second is drawn: from none
+ * {@link IMPOSTOR_VIEW_BLEND} before midway to all of it as far after. There
+ * the second is given as both, with none of a second to read.
+ *
+ * ⚠️ **In the order of the bearing, never the nearer first.** The two then
+ * change places midway, and a pixel only one of them covers is drawn by the
+ * other half of the hash from one frame to the next ({@link IMPOSTOR_VIEW_OF_GLSL}):
+ * 29 % of a crown's pixels in one frame, measured in review.
  *
  * Until #5002 a tree was drawn as the nearest view alone, so its whole crown
  * became another picture in one frame at every eighth of a turn: on a wooded
@@ -21673,11 +21678,24 @@ const IMPOSTOR_VIEW_BLEND = 0.2;
  */
 export const IMPOSTOR_VIEWS_GLSL = /* glsl */ `
   vec3 oylImpostorViews(float turn, float frames) {
-    float nearest = floor(turn + 0.5);
-    float past = turn - nearest;
-    float other = past < 0.0 ? nearest - 1.0 : nearest + 1.0;
-    float share = 0.5 * (1.0 - smoothstep(0.0, ${glslFloat(IMPOSTOR_VIEW_BLEND)}, 0.5 - abs(past)));
-    return vec3(mod(nearest, frames), mod(other, frames), share);
+    float before = floor(turn);
+    float share = smoothstep(
+      ${glslFloat(0.5 - IMPOSTOR_VIEW_BLEND)}, ${glslFloat(0.5 + IMPOSTOR_VIEW_BLEND)}, turn - before);
+    float after = mod(before + 1.0, frames);
+    if (share >= 1.0) return vec3(after, after, 0.0);
+    return vec3(mod(before, frames), after, share);
+  }
+`;
+
+/**
+ * How much of one pixel is the second of {@link IMPOSTOR_VIEWS_GLSL}'s two
+ * views, in GLSL: where both have the crown the one fades into the other;
+ * where one has it, `share` of the pixels, by the hash `edge`, are the second's.
+ */
+export const IMPOSTOR_VIEW_OF_GLSL = /* glsl */ `
+  float oylImpostorViewOf(float alpha, float nextAlpha, float share, float edge) {
+    if (min(alpha, nextAlpha) >= ${REALISTIC_ALPHA_CUTOFF.toFixed(2)}) return share;
+    return step(edge, share);
   }
 `;
 
@@ -21871,6 +21889,7 @@ function impostorMaterial(
       varying float vOylPlaceTone;
       varying vec2 vOylPlace;
       ${TINT_APPLY_GLSL}
+      ${IMPOSTOR_VIEW_OF_GLSL}
       #ifdef OYL_UNLIT_STRIP
         ${LEAF_THROUGH_GLSL}
         ${PICTURE_LIT_GLSL}
@@ -21900,14 +21919,10 @@ function impostorMaterial(
         {
           texel = texture2D(strip, vec3(vStripUv.xz, vStripUv.w));
           if (vOylViews.z > 0.0) {
-            // Where both views have the crown the one fades into the other;
-            // where one has it, that view's share of the pixels do.
             vec4 oylNext = texture2D(strip, vec3(vStripUv.yz, vStripUv.w));
-            bool oylIn = texel.a >= ${REALISTIC_ALPHA_CUTOFF.toFixed(2)};
-            bool oylNextIn = oylNext.a >= ${REALISTIC_ALPHA_CUTOFF.toFixed(2)};
             // Another hash than the levels' own, or the two would cut the same pixels.
             float oylEdge = fract(52.9829189 * fract(dot(gl_FragCoord.yx + 47.0, vec2(0.06711056, 0.00583715))));
-            oylOf = oylIn && oylNextIn ? vOylViews.z : step(oylEdge, vOylViews.z);
+            oylOf = oylImpostorViewOf(texel.a, oylNext.a, vOylViews.z, oylEdge);
             texel = mix(texel, oylNext, oylOf);
           }
         }
@@ -22678,8 +22693,12 @@ export class RealisticVegetationBelt {
     return found;
   }
 
-  /** This frame's vegetation: the trees at their levels, the nearest shrubs and rocks as meshes. */
-  update(items: readonly ScatterItem[], pose: CameraPose): void {
+  /**
+   * This frame's vegetation: the trees at their levels, the nearest shrubs and
+   * rocks as meshes. `seconds` is the ride's clock, which paces a tree's
+   * hand-over; with none it stands. @see TreeHandOver
+   */
+  update(items: readonly ScatterItem[], pose: CameraPose, seconds = 0): void {
     this.#drawn = 0;
     this.grounded.count = 0;
     if (!this.#shown) return;
@@ -22751,7 +22770,7 @@ export class RealisticVegetationBelt {
     // Where each tree is going, and where it is drawn this frame. @see TreeHandOver
     const order = this.#trees;
     const handOver = this.#handOver;
-    handOver.begin(this.#nearestTrees);
+    handOver.begin(this.#nearestTrees, seconds);
     for (let rank = 0; rank < order.count; rank += 1) {
       const item = items[order.chosen[rank] ?? 0] as ScatterItem;
       this.#rankEntry[rank] = handOver.aim(item.x, item.z, order.distances[rank] ?? 0);
@@ -36630,11 +36649,17 @@ class RealisticDrawing {
   /**
    * Every scenery belt, handed the same frame.
    *
+   * @param seconds the ride's clock. @see RealisticVegetationBelt.update
    * @param sheared #4774: that frame, for the walls, hedges and fences.
    * @see ScatterBelt.update
    */
-  updateScenery(items: readonly ScatterItem[], pose: CameraPose, sheared?: ShearedScatter): void {
-    this.vegetation.update(items, pose);
+  updateScenery(
+    items: readonly ScatterItem[],
+    pose: CameraPose,
+    seconds: number,
+    sheared?: ShearedScatter,
+  ): void {
+    this.vegetation.update(items, pose, seconds);
     // #1566: the village houses in reach as models, inside the structures'
     // share, and the procedural belts handed the rest with what is left.
     const share = Math.min(this.#budget, this.#structureCap, this.#structureItems);
@@ -39078,6 +39103,7 @@ export class FilmGate {
 const FILM_TREE_LEVELS: TreeLevels = {
   ...FILM_TREES,
   dithered: false,
+  handOverSeconds: 0,
   handOverFrames: 1,
   rankOnly: 'in-view',
 };
@@ -40042,7 +40068,7 @@ class ThreeGameView implements GameView {
     );
     // #4860: before anything asks what a broadleaf shades or how it is drawn.
     this.#realistic?.vegetation.setBare(this.#leaves.bare);
-    this.#realistic?.updateScenery(scenery, frame.camera, frame);
+    this.#realistic?.updateScenery(scenery, frame.camera, frame.water.seconds, frame);
     this.#realistic?.groundScenery(
       scenery,
       frame.camera,

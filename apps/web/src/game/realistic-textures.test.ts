@@ -4857,6 +4857,7 @@ describe('the generated trees, loaded and drawn through the product’s own path
       belt.update(
         here.filter(({ z }) => z !== 10),
         { ...POSE, z: 8 },
+        1 / 30,
       );
       expect(at(levels.full.flat())).toEqual([18, 25]);
       expect(at(levels.middle.flatMap((meshes) => meshes ?? []))).toEqual([25, 35, 45, 55, 65]);
@@ -5179,7 +5180,7 @@ describe('the mapped buildings’ blobs, through the drawing a view builds — #
       });
       const draw = (setOut?: SceneFrame['setOut']): { count: number; matrices: number[] } => {
         drawing.updateMapped(frame.mappedBuildings, frame.scatter, frame.billboards.length);
-        drawing.updateScenery(frame.scatter, frame.camera);
+        drawing.updateScenery(frame.scatter, frame.camera, 0);
         drawing.groundScenery(
           frame.scatter,
           frame.camera,
@@ -5471,7 +5472,7 @@ describe('the village models and the procedural belts, through the drawing a vie
       });
       // The control: with no model drawn, the belts draw every structure.
       drawing.setBudget(10_000, 6);
-      drawing.updateScenery(frame.scatter, frame.camera);
+      drawing.updateScenery(frame.scatter, frame.camera, 0);
       expect(drawing.villageHouses.stats.houses).toBe(0);
       const every = drawing.structures.drawnItems;
       // The smallest term in which a model fits beside what no model stands
@@ -5485,7 +5486,7 @@ describe('the village models and the procedural belts, through the drawing a vie
         structureItems += 1
       ) {
         drawing.setBudget(10_000, structureItems);
-        drawing.updateScenery(frame.scatter, frame.camera);
+        drawing.updateScenery(frame.scatter, frame.camera, 0);
         if (drawing.villageHouses.stats.houses > 0) {
           tightest = structureItems;
           break;
@@ -5497,7 +5498,7 @@ describe('the village models and the procedural belts, through the drawing a vie
       // read back off the structure belts' own drawn count.
       for (const structureItems of [tightest, tightest + 3, tightest + 7]) {
         drawing.setBudget(10_000, structureItems);
-        drawing.updateScenery(frame.scatter, frame.camera);
+        drawing.updateScenery(frame.scatter, frame.camera, 0);
         const modelled = drawing.villageHouses.stats;
         expect(modelled.houses).toBeGreaterThan(0);
         expect(Number.isFinite(modelled.procedural)).toBe(true);
@@ -6659,7 +6660,7 @@ describe('the downtown kit, loaded by the product’s own loader — #3334', () 
           undefined,
           frame.camera,
         );
-        drawing.updateScenery(frame.scatter, frame.camera);
+        drawing.updateScenery(frame.scatter, frame.camera, 0);
         each(drawing, along);
       }
     } finally {

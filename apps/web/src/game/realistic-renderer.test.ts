@@ -503,12 +503,13 @@ describe('the trees’ three levels and the dithered hand-over — #617', () => 
   /**
    * The rider {@link NEARER} metres up the road for `frames` frames, the
    * nearest tree gone: 25 is on its way to the full mesh that one held, and 65
-   * to a middle one, its share of the hand-over a frame.
+   * to a middle one, its share of the hand-over a frame at 30
+   * frames a second.
    */
   const handingOver = (belt: RealisticVegetationBelt, frames: number): void => {
     belt.update(trees, POSE);
     const left = trees.filter((tree) => tree.z !== 10);
-    for (let at = 0; at < frames; at += 1) belt.update(left, { ...POSE, z: 8 });
+    for (let at = 1; at <= frames; at += 1) belt.update(left, { ...POSE, z: 8 }, at / 30);
   };
 
   it('submits every tree at one level, but one on its way from one to the next at both', () => {
@@ -2512,7 +2513,7 @@ describe('every realistic tree, shrub, rock and building wears a seeded tint —
   const handingOver = (belt: RealisticVegetationBelt, frames: number): void => {
     belt.update(trees, POSE);
     const left = trees.filter((tree) => tree.z !== 10);
-    for (let at = 0; at < frames; at += 1) belt.update(left, { ...POSE, z: 8 });
+    for (let at = 1; at <= frames; at += 1) belt.update(left, { ...POSE, z: 8 }, at / 30);
   };
 
   /** The tint each instance of `mesh` was written, by the z it stands at. */
@@ -3013,7 +3014,7 @@ describe('the vegetation belt names what it drew as meshes, for the ground blobs
     // The rider nearer: 65 goes to a middle mesh, and its blob with it, a share a frame.
     const step = 1 / REALISTIC_TREE_LEVELS.handOverFrames;
     for (let frame = 1; frame <= REALISTIC_TREE_LEVELS.handOverFrames; frame += 1) {
-      belt.update(trees, { ...POSE, z: 8 });
+      belt.update(trees, { ...POSE, z: 8 }, frame / 30);
       expect(strengthAt(65)).toBeCloseTo(frame * step, 6);
       // One between two meshes has all of it.
       expect(strengthAt(25)).toBe(1);

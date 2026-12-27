@@ -944,7 +944,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         slot is free and it is the nearest without, gives it
                         back only once the rider is past it and a nearer tree
                         wants it, and is drawn at both levels with a
-                        screen-space dither for `handOverFrames` between them.
+                        screen-space dither for `handOverSeconds` of the ride between them.
                         A reviewer who remembers a level by RANK and a fade
                         between ranks is reading the old file: two trees
                         swapping ranks swapped shapes, and back.

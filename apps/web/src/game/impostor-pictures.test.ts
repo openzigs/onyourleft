@@ -9,22 +9,27 @@
 import { describe, expect, it } from 'vitest';
 
 import { GlslProgram } from './glsl-program-testing';
-import { IMPOSTOR_VIEWS_GLSL, withImpostors, type RealisticShape } from './three-renderer';
+import {
+  IMPOSTOR_VIEW_OF_GLSL,
+  IMPOSTOR_VIEWS_GLSL,
+  withImpostors,
+  type RealisticShape,
+} from './three-renderer';
 
 const FRAMES = 8;
 
 describe('the views of a distant picture as the camera goes round it — #5002', () => {
-  const program = new GlslProgram(IMPOSTOR_VIEWS_GLSL);
+  const program = new GlslProgram(IMPOSTOR_VIEWS_GLSL + IMPOSTOR_VIEW_OF_GLSL);
   /** How much of each of the eight views is drawn, `turn` views round. */
   const shares = (turn: number): readonly number[] => {
-    const [nearest = -1, other = -1, share = -1] = program.call(
+    const [first = -1, second = -1, share = -1] = program.call(
       'oylImpostorViews',
       turn,
       FRAMES,
     ) as readonly number[];
     const drawn = Array.from({ length: FRAMES }, () => 0);
-    drawn[nearest] = (drawn[nearest] ?? NaN) + 1 - share;
-    drawn[other] = (drawn[other] ?? NaN) + share;
+    drawn[first] = (drawn[first] ?? NaN) + 1 - share;
+    drawn[second] = (drawn[second] ?? NaN) + share;
     return drawn;
   };
 
@@ -50,10 +55,69 @@ describe('the views of a distant picture as the camera goes round it — #5002',
       most = Math.max(most, ...now.map((each, view) => Math.abs(each - (before[view] ?? NaN))));
       before = now;
     }
-    // The steepest of the blend: half a picture over a fifth of a view, eased.
+    // The steepest of the blend: a picture over two fifths of a view, eased.
     expect(most).toBeLessThan(0.04);
     // Non-vacuity: it does go from view to view.
     expect(most).toBeGreaterThan(0.02);
+  });
+
+  /** Which hashes of a hundred draw a crown at a pixel where only view `crowned` has it. */
+  const drawnAt = (turn: number, crowned: number): readonly boolean[] => {
+    const [first = -1, second = -1, share = -1] = program.call(
+      'oylImpostorViews',
+      turn,
+      FRAMES,
+    ) as readonly number[];
+    const [here, next] = [first, second].map((view) => (view === crowned ? 1 : 0));
+    return Array.from({ length: 100 }, (_, at) => {
+      // The fragment's own: none of the second is read where there is none of it.
+      if (share <= 0) return here === 1;
+      const of = program.call(
+        'oylImpostorViewOf',
+        here ?? 0,
+        next ?? 0,
+        share,
+        (at + 0.5) / 100,
+      ) as number;
+      return (here ?? 0) * (1 - of) + (next ?? 0) * of >= 0.5;
+    });
+  };
+
+  it('changes no more than its share of the pixels only one of two views covers, midway between them too', () => {
+    const step = 0.01;
+    for (const [from, to] of [
+      [2, 3],
+      [7, 0],
+      [-1, 0],
+    ] as const) {
+      for (const crowned of [from, to].map((view) => (view + FRAMES) % FRAMES)) {
+        let before = drawnAt(from, crowned);
+        const whole = before.filter(Boolean).length;
+        let most = 0;
+        let changed = 0;
+        for (let at = 1; at <= 100; at += 1) {
+          const now = drawnAt(from + at * step, crowned);
+          const flipped = now.filter((each, hash) => each !== before[hash]).length;
+          most = Math.max(most, flipped);
+          changed += flipped;
+          before = now;
+        }
+        const name = `view ${String(crowned)}, from ${String(from)}`;
+        // Four of a hundred; with the nearer view first it is every one of them, midway.
+        expect(most, name).toBeLessThanOrEqual(4);
+        // And each pixel once: the view with a crown comes, or goes, and never both.
+        expect(changed, name).toBe(100);
+        expect(Math.abs(before.filter(Boolean).length - whole), name).toBe(100);
+      }
+    }
+  });
+
+  it('fades the one view into the other where both have the crown', () => {
+    for (const edge of [0.1, 0.9]) {
+      expect(program.call('oylImpostorViewOf', 1, 1, 0.3, edge)).toBeCloseTo(0.3, 9);
+    }
+    expect(program.call('oylImpostorViewOf', 1, 0, 0.3, 0.1)).toBe(1);
+    expect(program.call('oylImpostorViewOf', 1, 0, 0.3, 0.9)).toBe(0);
   });
 });
 

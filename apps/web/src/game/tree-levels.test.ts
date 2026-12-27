@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { HARD_SWAP_TREE_LEVELS, REALISTIC_TREE_LEVELS } from './realistic-budget';
 import { slotHash, uniformFrom } from './seeded';
+import { SIMULATION_STEP_SECONDS } from './simulation';
 import { TreeHandOver, treeSlots, writeInterval, type TreeLevels } from './tree-levels';
 
 describe('what a level keeps of the screen — #617', () => {
@@ -76,6 +77,10 @@ function seen({ x, z }: Tree, at: number): boolean {
   return ahead > 0 && Math.abs(x) < 1.12 * ahead;
 }
 
+/** The ride's clock where a test gives none: 30 frames a second. */
+let clock = 0;
+const tick = (): number => (clock += 1 / 30);
+
 /**
  * One frame of the belt's own sequence, without the belt: the nearest trees
  * the rider at `at` can see are aimed, nearest first, the rest carried, and
@@ -87,11 +92,12 @@ function frame(
   at: number,
   levels: TreeLevels = REALISTIC_TREE_LEVELS,
   nearest: 'full' | 'middle' = 'full',
+  seconds: number = tick(),
 ): Map<string, Split> {
   const from = (tree: Tree): number => Math.hypot(tree.x, tree.z - at);
   const visible = trees.filter((tree) => seen(tree, at)).sort((a, b) => from(a) - from(b));
   const { ranked } = treeSlots(levels);
-  handOver.begin(nearest);
+  handOver.begin(nearest, seconds);
   const entries = visible.map((tree, rank) =>
     rank < ranked
       ? handOver.aim(tree.x, tree.z, from(tree))
@@ -109,6 +115,10 @@ function frame(
 const PICTURE: Split = [1, 1];
 const MIDDLE: Split = [0, 1];
 const FULL: Split = [0, 0];
+
+/** Whether a tree is at one level and on its way to none. */
+const WHOLE = ([low, high]: Split): boolean =>
+  low === high ? low === 0 || low === 1 : high - low === 1;
 
 /** How many trees of a frame submit each mesh. */
 function held(splits: Iterable<Split>): { full: number; middle: number } {
@@ -129,18 +139,49 @@ function wood(seed: number, metres: number): Tree[] {
   });
 }
 
-/** What a ride of `metres` past `trees` at 9 m/s and 30 frames a second did to them. */
+/** Riding speed, metres a second. */
+const SPEED = 9;
+
+/** How long after the one before it frame `index` of a ride comes, seconds. */
+type Rate = (index: number) => number;
+const steadyAt =
+  (framesASecond: number): Rate =>
+  () =>
+    1 / framesASecond;
+/** Sixty frames a second with one or two missed here and there, as a tablet at full speed. */
+const wandering: Rate = (index) => {
+  const drawn = uniformFrom(slotHash(5002, index, 0), 1);
+  return (drawn < 0.6 ? 1 : drawn < 0.9 ? 2 : 3) / 60;
+};
+
+/** The ride's clock `at` seconds in: it moves by whole steps of the simulation, whatever the frames do. */
+const rideClock = (at: number): number =>
+  Math.floor(at / SIMULATION_STEP_SECONDS + 1e-9) * SIMULATION_STEP_SECONDS;
+
+/** What a ride of `metres` past `trees` at 9 m/s did to them, its frames as far apart as `rate` says. */
 function ride(
   trees: readonly Tree[],
   metres: number,
   levels: TreeLevels = REALISTIC_TREE_LEVELS,
-): { up: number; down: number; most: number; step: number; full: number; middle: number } {
+  rate: Rate = steadyAt(30),
+): {
+  up: number;
+  down: number;
+  most: number;
+  step: number;
+  full: number;
+  middle: number;
+  /** How long each hand-over took that was seen from its first frame to its last, seconds. */
+  took: number[];
+} {
   const handOver = new TreeHandOver(levels);
-  const met = { up: 0, down: 0, most: 0, step: 0, full: 0, middle: 0 };
+  const met = { up: 0, down: 0, most: 0, step: 0, full: 0, middle: 0, took: [] as number[] };
+  const since = new Map<string, number>();
   const changes = new Map<string, number>();
   let last = new Map<string, Split>();
-  for (let at = 0; at < metres; at += 0.3) {
-    const now = frame(handOver, trees, at, levels);
+  let previously = 0;
+  for (let index = 0, time = 0; SPEED * time < metres; index += 1, time += rate(index)) {
+    const now = frame(handOver, trees, SPEED * time, levels, 'full', rideClock(time));
     const count = held(now.values());
     met.full = Math.max(met.full, count.full);
     met.middle = Math.max(met.middle, count.middle);
@@ -148,6 +189,11 @@ function ride(
       const was = last.get(key);
       if (was === undefined) continue;
       met.step = Math.max(met.step, Math.abs(low - was[0]), Math.abs(high - was[1]));
+      if (WHOLE(was) && !WHOLE([low, high])) since.set(key, previously);
+      if (!WHOLE(was) && WHOLE([low, high])) {
+        const from = since.get(key);
+        if (from !== undefined) met.took.push(time - from);
+      }
       // By which level has the most of it: it changes level where that does.
       const before = (was[0] < 0.5 ? 1 : 0) + (was[1] < 0.5 ? 1 : 0);
       const after = (low < 0.5 ? 1 : 0) + (high < 0.5 ? 1 : 0);
@@ -159,6 +205,7 @@ function ride(
       met.most = Math.max(met.most, times);
     }
     last = now;
+    previously = time;
   }
   return met;
 }
@@ -218,13 +265,89 @@ describe('the trees along a wooded road — #5002', () => {
   it('moves no tree more than its share of a hand-over in one frame', () => {
     const [seed = 0] = SEEDS;
     const paced = ride(wood(seed, 700), 600);
+    // At 30 frames a second on a clock of 0.05 s, two steps in three frames.
     expect(paced.step).toBeCloseTo(1 / REALISTIC_TREE_LEVELS.handOverFrames, 9);
     // ⚠️ A number of its own, which does not follow the constant (#649): over
     // a second at 30 frames a second, the hand-over #5002 asks not to be seen.
     expect(paced.step).toBeLessThan(1 / 30);
-    expect(ride(wood(seed, 700), 600, { ...REALISTIC_TREE_LEVELS, handOverFrames: 1 }).step).toBe(
+    expect(ride(wood(seed, 700), 600, { ...REALISTIC_TREE_LEVELS, handOverSeconds: 0 }).step).toBe(
       1,
     );
+  });
+
+  // The maintainer's ride on #5002: seen at full speed, and not at a steady 30.
+  it.each([
+    ['30 frames a second', steadyAt(30)],
+    ['60 frames a second', steadyAt(60)],
+    ['90 frames a second', steadyAt(90)],
+    ['a rate that wanders between 60 and 20', wandering],
+  ])('takes no tree down, and hands each over in the same time, at %s', (_, rate) => {
+    for (const seed of SEEDS.slice(0, 2)) {
+      const met = ride(wood(seed, 700), 600, REALISTIC_TREE_LEVELS, rate);
+      expect(met.up).toBeGreaterThan(40);
+      expect(met.down).toBe(0);
+      expect(met.most).toBeLessThanOrEqual(2);
+      expect(met.step).toBeLessThanOrEqual(1 / 40 + 1e-9);
+      // ⚠️ Numbers of their own: a second and a third, to two steps of the
+      // ride's clock and a frame. Forty frames are 0.67 s at 60 and 0.44 s at 90.
+      expect(met.took.length).toBeGreaterThan(40);
+      expect(Math.min(...met.took)).toBeGreaterThan(1.2);
+      expect(Math.max(...met.took)).toBeLessThan(1.5);
+    }
+  });
+
+  it('takes a hand-over no faster where a frame is long in coming', () => {
+    const [seed = 0] = SEEDS;
+    // Ten frames a second: each is a tenth of a second, and may not do its work at once.
+    const met = ride(wood(seed, 700), 600, REALISTIC_TREE_LEVELS, steadyAt(10));
+    expect(met.step).toBeLessThanOrEqual(1 / 40 + 1e-9);
+    expect(met.down).toBe(0);
+  });
+
+  it('sends no tree to its picture where the rung stops drawing full meshes, at any moment of a ride', () => {
+    let waited = 0;
+    let lowered = 0;
+    let mostMiddle = 0;
+    const toPicture: string[] = [];
+    for (const seed of SEEDS.slice(0, 2)) {
+      const trees = wood(seed, 300);
+      for (let stepsDown = 60; stepsDown < 180; stepsDown += 6) {
+        const handOver = new TreeHandOver(REALISTIC_TREE_LEVELS);
+        let last = new Map<string, Split>();
+        let waiting = false;
+        // Four seconds of the ride before the rung changes and four after, at 60 frames a second.
+        for (let index = -240; index < 240; index += 1) {
+          const time = 10 + index / 60;
+          const at = stepsDown + (SPEED * index) / 60;
+          const now = frame(
+            handOver,
+            trees,
+            at,
+            REALISTIC_TREE_LEVELS,
+            index < 0 ? 'full' : 'middle',
+            rideClock(time),
+          );
+          for (const [key, [low, high]] of now) {
+            const was = last.get(key);
+            if (was === undefined) continue;
+            if (low > was[0]) toPicture.push(`${key} at ${String(at)}`);
+            if (index >= 0 && high > was[1]) lowered += 1;
+          }
+          const count = held(now.values());
+          mostMiddle = Math.max(mostMiddle, count.middle);
+          if (index === 0 && count.middle === 6 && count.full > 0) waiting = true;
+          last = now;
+        }
+        if (waiting) waited += 1;
+        // And the rung has what it asked for: no full mesh is left.
+        expect(held(last.values()).full).toBe(0);
+      }
+    }
+    expect(toPicture).toEqual([]);
+    expect(mostMiddle).toBeLessThanOrEqual(6);
+    // Non-vacuity: with every middle mesh held at the change, and full ones handed down after it.
+    expect(waited).toBeGreaterThan(5);
+    expect(lowered).toBeGreaterThan(100);
   });
 });
 
@@ -332,15 +455,61 @@ describe('who holds a level — #5002', () => {
       splits = frame(handOver, trees, 0, REALISTIC_TREE_LEVELS, 'middle');
     }
     expect(held(splits.values())).toEqual({ full: 0, middle: 5 });
-    // With no middle mesh free, a full one goes to its picture: never past the slots.
-    const many = row(12, 5);
-    const full = new TreeHandOver(REALISTIC_TREE_LEVELS);
-    frame(full, many, 0);
-    for (let at = 0; at < 60; at += 1) {
-      splits = frame(full, many, 0, REALISTIC_TREE_LEVELS, 'middle');
-      expect(held(splits.values()).middle).toBeLessThanOrEqual(6);
+  });
+
+  it('keeps a near tree’s full mesh until a middle one is free, and gives it the first that is', () => {
+    const trees = row(12, 5);
+    const handOver = new TreeHandOver(REALISTIC_TREE_LEVELS);
+    frame(handOver, trees, 0);
+    let splits = new Map<string, Split>();
+    for (let at = 0; at < 20; at += 1) {
+      splits = frame(handOver, trees, 0, REALISTIC_TREE_LEVELS, 'middle');
     }
-    expect(held(splits.values())).toEqual({ full: 0, middle: 6 });
+    expect(trees.slice(0, 3).map((tree) => splitOf(splits, tree))).toEqual([FULL, FULL, MIDDLE]);
+    expect(held(splits.values())).toEqual({ full: 2, middle: 6 });
+    // One of the six goes: the nearest is on its way to its mesh in that frame,
+    // before the ninth tree, a picture still.
+    const left = trees.filter((_, index) => index !== 5);
+    splits = frame(handOver, left, 0, REALISTIC_TREE_LEVELS, 'middle');
+    const step = 1 / REALISTIC_TREE_LEVELS.handOverFrames;
+    expect(splitOf(splits, trees[0])?.[1]).toBeCloseTo(step, 9);
+    expect(splitOf(splits, trees[1])).toEqual(FULL);
+    expect(splitOf(splits, trees[8])).toEqual(PICTURE);
+  });
+
+  it('sheds the full meshes where no tree is passed to free one, from the furthest and never the near', () => {
+    // A rider who stands still in a wood as the rung changes: the owner's
+    // page holds its frame so, and wants fewer triangles of it.
+    const trees = row(12, 5);
+    const handOver = new TreeHandOver(REALISTIC_TREE_LEVELS);
+    frame(handOver, trees, 0);
+    let splits = new Map<string, Split>();
+    for (let at = 0; at < 120; at += 1) {
+      splits = frame(handOver, trees, 0, REALISTIC_TREE_LEVELS, 'middle');
+      expect(held(splits.values()).middle).toBeLessThanOrEqual(6);
+      for (const near of trees.slice(0, 6)) expect(splitOf(splits, near)?.[0]).toBe(0);
+    }
+    expect(trees.map((tree) => splitOf(splits, tree))).toEqual([
+      ...Array<Split>(6).fill(MIDDLE),
+      ...Array<Split>(6).fill(PICTURE),
+    ]);
+  });
+
+  it('goes on with a hand-over where the ride’s clock stands, once it is seen to', () => {
+    const trees = row(12, 5);
+    const handOver = new TreeHandOver(REALISTIC_TREE_LEVELS);
+    const at = (seconds: number): Split | undefined =>
+      splitOf(frame(handOver, trees, 6, REALISTIC_TREE_LEVELS, 'full', seconds), trees[8]);
+    frame(handOver, trees, 0, REALISTIC_TREE_LEVELS, 'full', 1);
+    const begun = at(1 + 1 / 30);
+    expect(begun?.[0]).toBeCloseTo(1 - 1 / 40, 9);
+    // Between two steps of the ride's clock on a 240 Hz display nothing is owed…
+    for (let index = 0; index < 11; index += 1) {
+      expect(at(1 + 1 / 30)?.[0]).toBeCloseTo(begun?.[0] ?? NaN, 9);
+    }
+    // …and a clock that stands for longer is a held ride's: no tree stays in between.
+    for (let index = 0; index < 39; index += 1) at(1 + 1 / 30);
+    expect(at(1 + 1 / 30)).toEqual(FULL);
   });
 
   it('draws the hard swap by rank in every frame, which is the control', () => {
@@ -366,7 +535,7 @@ describe('who holds a level — #5002', () => {
   it('tells two trees at one place apart, frame to frame', () => {
     const handOver = new TreeHandOver({ ...REALISTIC_TREE_LEVELS, near: 1, middle: 0 });
     const both = (): Split[] => {
-      handOver.begin('full');
+      handOver.begin('full', tick());
       const entries = [handOver.aim(7, 0, 8), handOver.aim(7, 0, 8)];
       handOver.settle();
       return entries.map((entry) => [handOver.low(entry), handOver.high(entry)]);

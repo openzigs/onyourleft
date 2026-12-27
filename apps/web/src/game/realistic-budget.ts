@@ -633,10 +633,11 @@ export const REALISTIC_TREE_LEVELS: TreeLevels = {
   near: 2,
   middle: 6,
   dithered: true,
-  // Forty frames a level (#5002; ten until then): two thirds of a second at 60
-  // frames a second, one and a third at 30, in which a rider at 9 m/s closes 6
-  // to 12 m on a tree 20 to 35 m off. A fortieth of a crown's pixels change a
-  // frame, where a tenth did.
+  // A second and a third a level (#5002; ten frames until then), in which a
+  // rider at 9 m/s closes 12 m on a tree 20 to 35 m off: the same at 60 frames
+  // a second as at 30, and where the rate wanders. A fortieth of a crown's
+  // pixels at most change in a frame, where a tenth did.
+  handOverSeconds: 4 / 3,
   handOverFrames: 40,
   rankOnly: 'visible',
 };
@@ -1060,6 +1061,7 @@ export const HARD_SWAP_TREE_LEVELS: TreeLevels = {
   near: 6,
   middle: 0,
   dithered: false,
+  handOverSeconds: 0,
   handOverFrames: 1,
   rankOnly: 'visible',
 };

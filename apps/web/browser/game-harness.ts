@@ -17259,8 +17259,13 @@ function treeLevelProbe(
       }
       let previous: Uint8Array | undefined;
       const changed: number[] = [];
-      const covered = steps.map((out) => {
-        view.render({ ...level, scatter: [...asideAt(out), watched] });
+      const covered = steps.map((out, at) => {
+        // On a ride's clock at 30 frames a second, which paces the hand-over.
+        view.render({
+          ...level,
+          water: { ...level.water, seconds: at / 30 },
+          scatter: [...asideAt(out), watched],
+        });
         const pixels = readRegion(gl, 0, 0, width, height);
         changed.push(previous === undefined ? 0 : colourMoved(previous, pixels));
         previous = pixels;

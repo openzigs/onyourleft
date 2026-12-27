@@ -1375,9 +1375,10 @@ async function run(): Promise<void> {
   };
   /**
    * #3281: frames drawn before the looks are read — over the two hand-overs,
-   * `handOverFrames` (40) each, that may bring a tree to its level.
+   * `handOverFrames` (40) each and `tree-levels.ts` §`STANDING_FRAMES`, that
+   * may bring a tree to its level.
    */
-  const LOOKS_SETTLE_FRAMES = 90;
+  const LOOKS_SETTLE_FRAMES = 100;
   // #3281: the last frame as an ordinary ride, in each look. Each is drawn
   // twice and the second counted: a look's first frame grades its sky.
   window.__oylRealisticLooks = (solved = false) => {
