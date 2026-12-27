@@ -19,9 +19,11 @@ import { metres, type RouteProfile } from '@onyourleft/domain';
 import type { BuildingFeature, LandUseFeature } from '@onyourleft/map-features';
 
 import { buildingBeside, landBeside, rectangleBeside } from './footprint-fixtures-testing';
+import { cameraRig } from './camera';
 import { NO_LAND_CLASS } from './land-class';
 import { standingOnGround, terrainCorridor, type TerrainMesh } from './landform';
 import { rideScenerySteps, type RideScenery } from './late-scenery';
+import { sceneryReach } from './near-field';
 import { windingRoute } from './route-fixtures-testing';
 import { SCATTER_KINDS, scatterAt, scatterSeed, type ScatterItem } from './scatter';
 import { anchorScenery } from './scenery-anchor';
@@ -184,6 +186,41 @@ describe('a plant beside an open-world road keeps the ground it stands on — #4
       }
       // The control: neither the highest nor the lowest would do on both roads.
       expect(which === 'under' ? covered : over).toBeGreaterThan(50);
+    },
+  );
+
+  // The price, accepted by the maintainer on #4894 as it stood: a low plant on
+  // its own ground is hidden while another leg's lies over it. On the highest
+  // sheet none was. They are 356 and 111. ⚠️ A count over a bound is more plants gone from a rider's
+  // view: it is for the maintainer to accept, and not for the bound to follow.
+  it.each([
+    ['bends of 14 m', windingRoute(1_500, 60, 160), 950, 1_200, 360],
+    ['wider ones that come back nearer', windingRoute(1_500, 80, 200), 1_900, 2_150, 115],
+  ] as const)(
+    'and no more of them than now lie whole under another leg’s ground in view, on %s',
+    (_name, road, from, to, most) => {
+      const profile = asView(road);
+      let [covered, seen] = [0, 0];
+      for (let along = from; along <= to; along += 5) {
+        const { scatter, terrain, camera } = frameAt(profile, along);
+        const { eye } = cameraRig(camera);
+        for (const item of scatter.filter(isPlant)) {
+          const [x, z] = [item.x - eye.x, item.z - eye.z];
+          const away = Math.hypot(x, z);
+          // Near, and within 40° of the middle of the view.
+          if (away > 100) continue;
+          if (x * camera.headingX + z * camera.headingZ < away * Math.cos((40 * Math.PI) / 180)) {
+            continue;
+          }
+          seen += 1;
+          const top = item.y + sceneryReach(item.kind, 'stylised').top * item.scale;
+          if (top < Math.max(...sheetsOver(terrain.mesh, item.x, item.z))) covered += 1;
+        }
+      }
+      expect(seen).toBeGreaterThan(1_000);
+      expect(covered).toBeLessThanOrEqual(most);
+      // The control: this does see one that is.
+      expect(covered).toBeGreaterThan(0);
     },
   );
 

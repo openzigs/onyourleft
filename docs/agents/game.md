@@ -2663,8 +2663,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         nearest the height they were planned at (§`sheetNearest`),
                         and not on the highest, which is another leg's for a
                         frame or two on a tight bend. ⚠️ Under that leg's ground
-                        a low plant is hidden, as the walls beside it are.
-                        `own-sheet.test.ts`. ⚠️ And no frame but a ride's first asks for a
+                        a low plant is hidden, as the walls beside it are and as
+                        some of a route's plants are: accepted on #4894, and
+                        `own-sheet.test.ts` holds how many. ⚠️ And no frame but a ride's first asks for a
                         whole view's ground (#4919): a plant 670 m inside the
                         box a late map is kept out of keeps the ground it had
                         (§`Unmapped`: by the plant and not by the stretch,

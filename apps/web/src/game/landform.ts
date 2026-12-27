@@ -3085,9 +3085,12 @@ function ownGround(
  * frame did not draw until then.
  *
  * ⚠️ **What that costs**: under the other leg's ground a low plant is hidden, as
- * the walls beside it are ({@link ownGround}) and as a route's plants are. Of
- * those in the camera's frame within 100 m there, 2.2 in a hundred are hidden
- * where 0.7 were.
+ * the walls beside it are ({@link ownGround}) and as some of a route's plants
+ * are. Of those in the camera's frame within 100 m there, 2.2 in a hundred are
+ * hidden where 0.7 were. ⚠️ That is more than a route hides: ridden as one, that
+ * road hides 1 223 near and in view, a frame a metre, and by this rule it would
+ * hide 1 575. Accepted by the maintainer on #4894, and `own-sheet.test.ts` holds
+ * how many are covered.
  *
  * ⚠️ **The nearest, and not {@link ownGround}'s limits**: a plant has no ends
  * that may hang, so it needs no rule for ground too far down. By those limits
