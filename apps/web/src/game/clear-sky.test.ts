@@ -232,7 +232,7 @@ describe('how the stretch is laid round — #4976', () => {
     }
   });
 
-  it('is wider than a screen shows at once, so no picture holds a cloud twice', () => {
+  it('is wider than a screen up to 20:9 shows at once, so no picture there holds a cloud twice', () => {
     const across = (aspect: number): number =>
       (2 * Math.atan(aspect * Math.tan((CAMERA_FIELD_OF_VIEW_DEGREES * Math.PI) / 360)) * 180) /
       Math.PI;
