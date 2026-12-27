@@ -13213,25 +13213,34 @@ function thinCrown(mesh: InstancedMesh, bare: number): void {
  * nearest leaves first, so that what they hide is not shaded. By the nearest
  * of the few trees the mesh draws, which fills the most of the screen. It costs
  * no draw call and no triangle, and any side is the same picture. Answers how
- * far off that tree is.
+ * far off that tree is, which is all that is asked of a distant picture: it
+ * has no crown to face, and there are hundreds of them. For a mesh that draws
+ * at least one.
  */
 function faceCrown(mesh: InstancedMesh, eyeX: number, eyeZ: number): number {
   const placed = mesh.instanceMatrix.array;
   let near = Infinity;
-  let side = 0;
-  for (let tree = 0; tree < mesh.count; tree += 1) {
-    const of = (element: number): number => placed[tree * 16 + element] as number;
-    const x = eyeX - of(12);
-    const z = eyeZ - of(14);
+  /** Where the nearest tree's matrix starts. */
+  let of = 0;
+  for (let at = 0; at < mesh.count * 16; at += 16) {
+    const x = eyeX - (placed[at + 12] as number);
+    const z = eyeZ - (placed[at + 14] as number);
     const away = x * x + z * z;
     if (away >= near) continue;
     near = away;
-    // Along the tree's own axes, its matrix's columns: it is turned, and a little leant.
-    side = crownSide(x * of(0) + z * of(2), x * of(8) + z * of(10));
+    of = at;
   }
   const orders = CROWN_ORDERS.get(mesh.geometry);
-  const order = orders?.leafy[side];
-  if (orders !== undefined && order !== undefined) drawBy(mesh.geometry, orders, order);
+  if (orders !== undefined) {
+    const x = eyeX - (placed[of + 12] as number);
+    const z = eyeZ - (placed[of + 14] as number);
+    // Along the tree's own axes, its matrix's columns: it is turned, and a little leant.
+    const side = crownSide(
+      x * (placed[of] as number) + z * (placed[of + 2] as number),
+      x * (placed[of + 8] as number) + z * (placed[of + 10] as number),
+    );
+    drawBy(mesh.geometry, orders, orders.leafy[side] as CrownOrder);
+  }
   return Math.sqrt(near);
 }
 
@@ -13245,7 +13254,21 @@ function faceCrown(mesh: InstancedMesh, eyeX: number, eyeZ: number): number {
 const LEAVES_DOWN = 'OYL_LEAVES_DOWN';
 const LEAVES_FALLING = 'OYL_LEAVES_FALLING';
 
-/** Compiles a broadleaf's material for the leaves it has. Asked on every frame. @see LEAVES_DOWN */
+/**
+ * Compiles a broadleaf's material for the leaves it has. Asked on every frame.
+ *
+ * ⚠️ **A season that changes while a view is drawing is compiled in that
+ * frame**, on the main thread: one program the first time any leaf is down
+ * and one the first time all are, which every species shares, and none on the
+ * way back, for three keeps them (#4942). A ride never pays it, because it is
+ * told its season before it is prepared. The demo's showcase does, once a
+ * visit, at its cut from Halloween to December: a frame of 29 ms among frames
+ * of 3, on a desktop. It is left at that. The showcase prepares nothing, and
+ * its cuts to the realistic world and to the village take 550 ms each, so
+ * warming this one alone would not make it smooth.
+ *
+ * @see LEAVES_DOWN
+ */
 function wearLeaves(material: Material, bare: number): void {
   const defines: Record<string, unknown> = (material.defines ??= {});
   const wear = (name: string, on: boolean): void => {

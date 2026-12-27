@@ -25,7 +25,8 @@
  * that throws leaves no view behind.
  *
  * And that what a broadleaf's winter costs a load is paid by the load, a mesh
- * at a time, and not by a ride's first winter frame (#4886).
+ * at a time, and not by a ride's first winter frame (#4886); and what a season
+ * that changes while a view draws costs it, which a ride's never does (#4942).
  *
  * ⚠️ **In the REQUIRED run, and so not on the whole loaded world.**
  * `realistic-textures.test.ts` §"#4779" asks the same of the committed world,
@@ -783,7 +784,7 @@ describe('a broadleaf is ready for winter before the ride — #4886', () => {
     });
     const inFull = (): readonly boolean[] =>
       trees.map(({ geometry }) => geometry.drawRange.count >= (geometry.getIndex()?.count ?? 0));
-    // Summer draws each by the index it came with.
+    // No view has drawn one yet, so each still has the index it came with, whole.
     expect(new Set(inFull())).toEqual(new Set([true]));
     /** Each tree's triangles in the order they are drawn, a triangle to a word. */
     const drawnInOrder = (): readonly (readonly string[])[] =>
@@ -811,6 +812,85 @@ describe('a broadleaf is ready for winter before the ride — #4886', () => {
       });
     } finally {
       view.destroy();
+    }
+  });
+});
+
+describe('a season that changes while a view draws — #4942', () => {
+  /** A view of a wood of broadleaves, and what it builds. */
+  async function inAWood() {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10, { latitude: 51.5 });
+    const plain = retainedFrame(
+      sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+    );
+    const { x, z, headingZ } = plain.camera;
+    const wood: typeof plain = {
+      ...plain,
+      scatter: Array.from({ length: 40 }, (_, at) => ({
+        kind: 'tree-broadleaf',
+        x: x + (at % 2 === 0 ? 6 : -6),
+        y: 10,
+        z: z + (12 + at * 3) * Math.sign(headingZ),
+        rotation: at,
+        scale: 1,
+        variant: at,
+      })),
+    };
+    const { canvas, programs, sources } = programCountingCanvas();
+    const view = threeGameRenderer.create(canvas, top);
+    const turnTo = (winter: number): void =>
+      view.setSeason({ holiday: undefined, nature: { autumn: 0, winter } });
+    /** How many programs the next frame builds, and whether each is a broadleaf's with leaves down, or falling. */
+    const built = () => {
+      const [before, written] = [programs(), sources().length];
+      view.render(wood);
+      const texts = sources().slice(written);
+      const naming = (define: string): number =>
+        texts.filter((text) => new RegExp(`#define ${define}\\s`).test(text)).length / 2;
+      return {
+        programs: programs() - before,
+        down: naming('OYL_LEAVES_DOWN'),
+        falling: naming('OYL_LEAVES_FALLING'),
+      };
+    };
+    return { view, wood, turnTo, built };
+  }
+
+  it('builds one program as the first leaves come down and one as the last do, and none after that', async () => {
+    const { view, wood, turnTo, built } = await inAWood();
+    try {
+      await view.prepare(wood);
+      const none = { programs: 0, down: 0, falling: 0 };
+      const on = (winter: number) => {
+        turnTo(winter);
+        return built();
+      };
+      expect(on(0)).toEqual(none);
+      expect(on(0.1)).toEqual({ programs: 1, down: 1, falling: 1 });
+      expect(on(0.3)).toEqual(none);
+      expect(on(0.5)).toEqual({ programs: 1, down: 1, falling: 0 });
+      // The showcase's second time round.
+      for (const winter of [0, 0.1, 0.5, 0]) expect(on(winter), String(winter)).toEqual(none);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it('is not a ride’s: told its season before it is prepared, it builds none as it rides', async () => {
+    for (const winter of [0.1, 0.5]) {
+      const { view, wood, turnTo, built } = await inAWood();
+      try {
+        turnTo(winter);
+        await view.prepare(wood);
+        expect(built(), String(winter)).toEqual({ programs: 0, down: 0, falling: 0 });
+      } finally {
+        view.destroy();
+      }
     }
   });
 });

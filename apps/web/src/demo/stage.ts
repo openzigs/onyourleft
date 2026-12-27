@@ -39,6 +39,10 @@
  * it was handed, never from the timeline. At the timeline's end the ride
  * starts again from 0, without a reload.
  *
+ * ⚠️ Nothing here calls `GameView.prepare`, so what a cue draws first is
+ * compiled in that cue's frame: the realistic world, the village, and one
+ * program for the bare trees of December (`three-renderer.ts` §`wearLeaves`).
+ *
  * A `stretch` cue switches which ride is drawn: the run's, or the village
  * stretch's (`showcase.ts` §`SHOWCASE_VILLAGE_ROAD`), where the season's
  * decorations stand. Both are ridden on the one clock, played, paused, stopped
