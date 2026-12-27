@@ -50,6 +50,7 @@ import {
 } from '@onyourleft/domain';
 
 import { LINE_HOME_OFFSET_METRES, LINE_LIMIT_METRES, racingLine } from './racing-line';
+import { RiderDetail } from './rider-detail';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin, roadCorridor } from './terrain';
@@ -79,8 +80,6 @@ import {
   LEG_BONE_COUNT,
   legBones,
   PACER_KIT,
-  RIDER_HALF_WIDTH_METRES,
-  RIDER_HEIGHT_METRES,
   RIDER_STAND_IN_PARTS_BY_BODY,
   STAND_IN_LEGS,
   STAND_IN_PALETTE,
@@ -137,7 +136,6 @@ import {
   breathesTheAir,
   fadesRiders,
   isConstructedMaterial,
-  realisticRemoteSplit,
   STYLISED_RIDER_SLOTS,
   gpuFinished,
   programsLinked,
@@ -2942,7 +2940,7 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
     const remotes = Array.from({ length: 60 }, (_, index) =>
       riderAt({ z: 60 - index }, {}, 0, 'remote'),
     );
-    const split = realisticRemoteSplit([riderAt(), riderAt({ z: 3 }, {}, 0, 'bot'), ...remotes]);
+    const split = new RiderDetail().split([riderAt(), riderAt({ z: 3 }, {}, 0, 'bot'), ...remotes]);
     expect(split.realistic.map((m) => m.kind)).toEqual([
       'rider',
       'bot',
@@ -2955,14 +2953,14 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       Array.from({ length: REALISTIC_REMOTE_STYLISED_RIDERS }, (_, i) => i + 3),
     );
     // With no room there is nothing for the stylised belt in the realistic world.
-    expect(realisticRemoteSplit([riderAt()]).stylised).toEqual([]);
+    expect(new RiderDetail().split([riderAt()]).stylised).toEqual([]);
   });
 
   it('draws a lap race’s nearest bots realistically in the realistic world and the rest stylised, as a room’s riders — #1971', () => {
     const racer = (z: number): RiderMarker => ({ ...riderAt({ z }, {}, 0, 'bot'), racer: true });
     // The rider, and seven bots ahead, the farthest first.
     const bots = [28, 24, 20, 16, 12, 8, 4].map(racer);
-    const split = realisticRemoteSplit([riderAt(), ...bots]);
+    const split = new RiderDetail().split([riderAt(), ...bots]);
     expect(split.realistic.map((m) => [m.kind, m.z])).toEqual([
       ['rider', 0],
       ['bot', 4],
@@ -2972,7 +2970,7 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
     // Every one of the seven is drawn in one world or the other: none is lost.
     expect(split.stylised.map((m) => m.z)).toEqual([12, 16, 20, 24, 28]);
     // The pacer is no racer: it keeps its own realistic place, as before.
-    const paced = realisticRemoteSplit([riderAt(), riderAt({ z: 50 }, {}, 0, 'bot'), racer(4)]);
+    const paced = new RiderDetail().split([riderAt(), riderAt({ z: 50 }, {}, 0, 'bot'), racer(4)]);
     expect(paced.realistic.map((m) => [m.kind, m.z, m.racer])).toEqual([
       ['rider', 0, undefined],
       ['bot', 50, undefined],
@@ -2990,7 +2988,7 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       (mesh.material as { readonly type: string }).type;
 
     it('wears the realistic world’s environment-lit material on every rider the stylised belt draws there', () => {
-      const split = realisticRemoteSplit(raced);
+      const split = new RiderDetail().split(raced);
       // Not vacuous: five bots near the rider is more than the realistic bodies.
       expect(split.stylised).toHaveLength(5 - REALISTIC_REMOTE_RIDERS);
       const belt = new RiderBelt();
@@ -3147,7 +3145,7 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
     it('writes each rider’s kit, steer and fade into the shapes the realistic world draws', () => {
       const belt = new RiderBelt();
       belt.setWorld('realistic');
-      const split = realisticRemoteSplit([riderAt(), ...[3, 5, 7].map(racer)]);
+      const split = new RiderDetail().split([riderAt(), ...[3, 5, 7].map(racer)]);
       expect(split.stylised).toHaveLength(1);
       belt.place(split.stylised.map((marker) => ({ ...marker, steer: 0.2 })));
       const stylised = Object.values(belt.shapes.stylised);
@@ -3210,7 +3208,7 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       belt.dispose();
     });
 
-    it('builds the trunk as deep as a chest and the helmet longer than it is wide, inside a rider’s size', () => {
+    it('builds the trunk as deep as a chest and the helmet longer than it is wide, as large as the realistic body', () => {
       const belt = new RiderBelt();
       for (const body of ['male', 'female'] as const) {
         const geometry = belt.shapes.realistic[body];
@@ -3256,13 +3254,13 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
         expect(extent(shell.map(([x]) => x)), body).toBeLessThanOrEqual(helmet.solid.width + 1e-6);
         expect(extent(shell.map(([x]) => x)), body).toBeGreaterThan(helmet.solid.width * 0.9);
         expect(extent(shell.map(([, , z]) => z)), body).toBeGreaterThan(helmet.solid.width * 1.15);
-        // And the whole of it inside the stylised rider's height and width.
+        // And the whole of it the realistic body's height and width (#5003).
         const all = Array.from({ length: position.count }, (_, at) => at);
         const top = Math.max(...all.map((at) => position.getY(at)));
-        expect(top, body).toBeLessThanOrEqual(RIDER_HEIGHT_METRES);
-        expect(top, body).toBeGreaterThan(RIDER_HEIGHT_METRES - 0.05);
+        expect(top, body).toBeLessThanOrEqual(1.745);
+        expect(top, body).toBeGreaterThan(1.7);
         expect(Math.max(...all.map((at) => Math.abs(position.getX(at)))), body).toBeLessThanOrEqual(
-          RIDER_HALF_WIDTH_METRES,
+          0.29,
         );
         // Every normal a unit: the trunk's are turned with its depth, not left a circle's.
         const normal = geometry.getAttribute('normal');
@@ -3906,6 +3904,52 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       expect(belt.group.children).toHaveLength(5);
       belt.dispose();
     });
+  });
+
+  it('leaves a dissolving rider only the pixels the realistic body does not take, in every mesh, and moves nothing of them — #5003', () => {
+    const belt = new RiderBelt();
+    belt.setWorld('realistic');
+    const markers = [riderAt({ z: 6 }, {}, 1, 'remote'), riderAt({ z: 9 }, {}, 2, 'remote')];
+    const dissolving = { marker: markers[1], standIn: 0.25 };
+    const { bodies, torsos, cranksets, limbs } = belt.meshes;
+    const fades = (): number[] =>
+      [
+        ...[bodies, torsos, cranksets].map((mesh) => [mesh, 1] as const),
+        [limbs, LEG_BONE_COUNT] as const,
+      ].map(([mesh, perRider]) => {
+        const channel = mesh.geometry.getAttribute('oylRiderInstance');
+        expect(channel.getY(0)).toBe(0);
+        return channel.getY(perRider);
+      });
+    const placed = (): number[] =>
+      [bodies, torsos, cranksets, limbs].flatMap((mesh) =>
+        Array.from(mesh.instanceMatrix.array.slice(0, 32)),
+      );
+    belt.place(markers);
+    expect(fades()).toEqual([0, 0, 0, 0]);
+    const whole = placed();
+    belt.place(markers, undefined, dissolving);
+    expect(fades()).toEqual([-0.25, -0.25, -0.25, -0.25]);
+    expect(placed()).toEqual(whole);
+    // What the shader does with a share under nought: the other half of the
+    // same dither. `rider-detail.test.ts` holds the two to the whole rider.
+    expect(fadesRiders(belt.material)).toBe(true);
+    belt.setWorld('stylised');
+    const shader = {
+      vertexShader:
+        '#include <common>\nvoid main() {\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n}',
+      fragmentShader:
+        '#include <common>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <opaque_fragment>\n}',
+      uniforms: {},
+    };
+    (belt.material as unknown as { onBeforeCompile: (s: typeof shader) => void }).onBeforeCompile(
+      shader,
+    );
+    expect(shader.fragmentShader).toContain('if (vOylRiderFade != 0.0) {');
+    expect(shader.fragmentShader).toContain(
+      'if (vOylRiderFade < 0.0 && oylRiderDither >= -(vOylRiderFade)) discard;',
+    );
+    belt.dispose();
   });
 
   it('draws nothing until a frame carries a rider', () => {

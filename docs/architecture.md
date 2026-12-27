@@ -2441,7 +2441,7 @@ drawn into it, so they cost the stylised world no draw call and the realistic wo
 both worlds get the same names through the same camera (`game/camera.ts` §`projectToFrame`). A name is
 only what the HUD calls that rider: a race's room's public name (#774; a group ride's room sends none,
 ADR 0051 D-3), or the seat label of the one rider *Follow* chose — never a figure. Names are drawn only
-over riders the realistic world draws too (`three-renderer.ts` §`realisticRemoteSplit`), within 60 m,
+over riders the realistic world draws too (`rider-detail.ts` §`RiderDetail`), within 60 m,
 at most eight, the followed rider's first, and a name that would cover a nearer one is left out. The
 layer is `aria-hidden`: everything it shows is on the HUD as text.
 
@@ -2602,11 +2602,14 @@ after everything else, so the prediction is exact — and holds it from both sid
 flattened as the control. Whether it helps or fights #544's lifted ridge is the owner's, by eye, in
 validation 0002 Part AH §"The #622 rows", after Part AG.
 
-**Other real riders in the realistic world (#783).** A realistic frame draws the **2** remote riders
-nearest the rider in the realistic body, the next **24** with the stylised rider, and no more; the
-stylised world draws the room's whole K. `realistic-budget.ts` §`REALISTIC_REMOTE_RIDERS` and
+**Other real riders in the realistic world (#783).** A realistic frame draws **2** of the remote riders
+in the realistic body, the next **23** with the stylised rider (24 until #5003), and no more; the
+stylised world draws the room's whole K. Since #5003 the two are held from frame to frame: a rider
+keeps the realistic body until another, in view, has been clearly nearer for some seconds, and a
+rider in view dissolves from one body to the other, drawn as both, which is what the 24th is kept
+for. `realistic-budget.ts` §`REALISTIC_REMOTE_RIDERS` and
 §`REALISTIC_REMOTE_STYLISED_RIDERS` carry the arithmetic against D-6's triangle ceiling, and
-`three-renderer.ts` §`realisticRemoteSplit` is the rule. ⚠️ **This is not a D-3 exception**: D-3
+`rider-detail.ts` §`RiderDetail` is the rule. ⚠️ **This is not a D-3 exception**: D-3
 forbids a *pack asset* from one world beside one from the other, and the stylised rider is not a pack
 asset — it is `bicycle.ts`'s own geometry — which is also what #783 asks for (*"drawn with the
 stylised rider or an impostor, per a stated rule"*).

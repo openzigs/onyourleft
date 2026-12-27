@@ -921,7 +921,7 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * calls (#1902); one realistic body, because the ordinary frame's pacer
  * gives way to the two bots nearest the rider, which wear the realistic body
  * as a room's two nearest riders do (`three-renderer.ts`
- * §`realisticRemoteSplit`, #783); and the stylised riders' four instanced
+ * §`RiderDetail`, #783); and the stylised riders' four instanced
  * meshes, which draw the other five bots. ⚠️ **The pacer gives way in the
  * product too**: a race starts without the pacer a rider chose
  * (`GameView.tsx`, held by `lap-race-wiring.test.tsx`), because a pacer kept
@@ -1360,7 +1360,8 @@ export const MAPPED_BUILDING_DRAW_CALLS = 6;
 
 /**
  * How many OTHER real riders in a room wear the realistic body — #783: **2**,
- * the nearest two. `three-renderer.ts` §`realisticRemoteSplit` is the rule.
+ * the nearest two in view, each kept until another is clearly nearer (#5003).
+ * `rider-detail.ts` §`RiderDetail` is the rule.
  *
  * ⚠️ **Small on purpose, and this is not #681.** #681 (a pack of ~10 computer
  * riders with a rider level of detail) is blocked on the tablet showing room
@@ -1373,7 +1374,8 @@ export const REALISTIC_REMOTE_RIDERS = 2;
 
 /**
  * How many more remote riders a realistic frame draws, with the STYLISED
- * rider (1 208 triangles each) — #783: **24**. Beyond those, a realistic frame
+ * rider (1 208 triangles each) — #783: **24**, and since #5003 **23**, with the
+ * last kept for a rider who is changing bodies, below. Beyond those, a realistic frame
  * draws no more remote riders; the stylised world draws the room's whole K.
  *
  * | Part of the worst frame | Triangles |
@@ -1387,8 +1389,16 @@ export const REALISTIC_REMOTE_RIDERS = 2;
  * and 24 rather than 29, so the frame holds with about 6 600 triangles to
  * spare. `realistic-budget.test.ts` §"#783" re-adds it from the committed
  * files; the browser gate counts it with #616's counter.
+ *
+ * ⚠️ **23 is not a smaller share: it is 24 with one held back.** Since #5003 a
+ * rider in view dissolves from the realistic body to the stand-in and is an
+ * instance of both while they do (`rider-detail.ts`), one rider at a time. A
+ * full room with the park belts is 30 triangles under
+ * {@link REALISTIC_REMOTE_TRIANGLES}, so a 25th stand-in does not fit; and
+ * leaving the farthest out for as long as somebody dissolves would have them
+ * blink, which is what #5003 is about.
  */
-export const REALISTIC_REMOTE_STYLISED_RIDERS = 24;
+export const REALISTIC_REMOTE_STYLISED_RIDERS = 23;
 
 /**
  * What a room's remote riders may add to a realistic frame, in triangles —

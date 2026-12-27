@@ -807,6 +807,7 @@ export function lapRaceDrawing(
     // beside the others in its lane, and on the grid from the press.
     const place = ride.pack.get(entry.racer.id);
     raceBots.push({
+      id: bot.id,
       // Never behind the route's start, where a row behind a rider who pressed
       // at its very beginning would otherwise be drawn.
       distanceMetres: Math.max(

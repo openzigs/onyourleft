@@ -1527,6 +1527,7 @@ export function groupRideDrawing(
     if (bot === undefined) return;
     const place = session.pack.get(id);
     raceBots.push({
+      id,
       distanceMetres: Math.max(
         0,
         bot.distanceM +

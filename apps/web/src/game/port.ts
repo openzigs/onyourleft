@@ -350,6 +350,18 @@ export interface RiderMarker {
    */
   readonly followed?: boolean | undefined;
   /**
+   * Which of the other riders this is — #5003: the room's id for a `remote`
+   * rider, the bot's own for a race's or a group ride's. The same from frame
+   * to frame and no other rider's, so that the realistic world can keep a
+   * rider in the body it is drawn in (`rider-detail.ts`). Never shown.
+   *
+   * ⚠️ **Optional, and absent is the UNSAFE way round**: a rider nobody names
+   * changes bodies whenever the nearest two do. `scene.test.ts` §"#5003" reads
+   * it back off every such marker `sceneFrame` builds. Absent on the rider, the
+   * pacer and the ghost, who have a body of their own.
+   */
+  readonly who?: string | number | undefined;
+  /**
    * Which body this rider is drawn as — #2839: the rider's own choice
    * (Settings), a room's word for another rider, or a simulated rider's seeded
    * one (`rider-body.ts`). Absent draws the default
@@ -416,9 +428,9 @@ export interface RiderMarker {
   /**
    * A lap race's bot — #1971: a `bot` marker that `scene.ts` §`raceBots`
    * placed, rather than the one pacer (#92), which is a `bot` too. Read by
-   * `three-renderer.ts` §`realisticRemoteSplit` alone, which draws a race's
-   * bots in the realistic world as #783 draws a room's riders: the nearest
-   * two in the realistic body, the next ones stylised. Absent on every other
+   * `rider-detail.ts` §`RiderDetail` alone, which draws a race's
+   * bots in the realistic world as #783 draws a room's riders: two in the
+   * realistic body, the next ones as stand-ins. Absent on every other
    * marker.
    */
   readonly racer?: true | undefined;

@@ -556,6 +556,29 @@ function tube(
   );
 }
 
+/**
+ * A tube between any two points — #5003: {@link tube} for one that leans out
+ * across the bicycle too. {@link RiderPart.pitch} is applied before
+ * {@link RiderPart.roll}, so the pitch is what the tube rises toward `+Z` and
+ * the roll is which way it lies across.
+ */
+function slantedTube(
+  name: string,
+  colour: number,
+  radius: number,
+  from: { readonly x: number; readonly y: number; readonly z: number },
+  to: { readonly x: number; readonly y: number; readonly z: number },
+): RiderPart {
+  const [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z];
+  return part(
+    name,
+    { shape: 'tube', radius, length: Math.hypot(dx, dy, dz) },
+    colour,
+    { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2, z: (from.z + to.z) / 2 },
+    { pitch: Math.atan2(dz, Math.hypot(dx, dy)), roll: Math.atan2(-dx, dy) },
+  );
+}
+
 /** Where a segment's centre is, how long it is, and how far it is tipped. */
 function spanBetween(
   fromY: number,
@@ -1299,7 +1322,7 @@ export const RIDER_UPPER_BODY_PARTS_BY_BODY: Readonly<Record<RiderBody, readonly
 /**
  * What the stand-in rider wears besides its jersey — #3211. A stand-in is the
  * stylised rider the REALISTIC world draws for a rider past its nearest two
- * (`three-renderer.ts` §`realisticRemoteSplit`), so it is dressed as the
+ * (`rider-detail.ts` §`RiderDetail`), so it is dressed as the
  * realistic body beside it is: a pale helmet, black shorts, bare arms and
  * lower legs, and the jersey its kind's kit gives it.
  *
@@ -1330,17 +1353,19 @@ export const STAND_IN_PALETTE = {
  * thigh in the shorts and thicker than the stylised leg, the shin bare and
  * thinner. `girth` multiplies {@link LIMB_RADIUS_METRES}.
  *
- * #2849: and each foot, after all four, in a dark shoe — the shorts' colour,
- * so the stand-in wears no fifth — at the stylised foot's own girth, because
- * the ball of the foot is on the pedal a stylised foot's radius under its
- * middle (@see FOOT_ON_PEDAL) and a thinner shoe would float above it.
+ * #2849: and each foot, after all four, at the stylised foot's own girth,
+ * because the ball of the foot is on the pedal a stylised foot's radius under
+ * its middle (@see FOOT_ON_PEDAL) and a thinner shoe would float above it.
+ * #5003: in the helmet's pale colour, under the rider's tint as the realistic
+ * body's socks and shoes are; until then in the shorts', and a bot's feet
+ * went from red to black as it changed bodies.
  */
 export const STAND_IN_LEGS: readonly { readonly colour: number; readonly girth: number }[] = [
   ...[1, -1].flatMap(() => [
     { colour: STAND_IN_PALETTE.shorts, girth: 1.25 },
     { colour: STAND_IN_PALETTE.skin, girth: 0.85 },
   ]),
-  ...[1, -1].map(() => ({ colour: STAND_IN_PALETTE.shorts, girth: 1 })),
+  ...[1, -1].map(() => ({ colour: STAND_IN_PALETTE.helmet, girth: 1 })),
 ];
 
 /** How many flat sides a stand-in's trunk has. @see standInParts */
@@ -1348,9 +1373,21 @@ const STAND_IN_TRUNK_SIDES = 12;
 /** A stand-in's chest is this deep for its width. */
 const STAND_IN_DEPTH_SHARE = 0.62;
 /** How thick a stand-in's upper arm is. */
-const STAND_IN_UPPER_ARM_RADIUS = 0.037;
-/** Where a stand-in's elbow is, below the line from its shoulder to its hand. */
-const STAND_IN_ELBOW_DROP = 0.05;
+const STAND_IN_UPPER_ARM_RADIUS = 0.045;
+/**
+ * Where a stand-in's joints are — #5003: **the realistic body's own**, on the
+ * hoods, read off its skeleton in metres on the bicycle: the middle of the
+ * shoulders, an elbow and a hand on the bar, and the middle of the helmet.
+ * `belts-before-ride.test.ts` §"#5003" holds the two together. Triangles were
+ * never what set the stand-in apart: it was built on the stylised rider's
+ * joints, a head and a quarter lower and with its elbows in.
+ */
+const STAND_IN_SHOULDERS = { y: 1.395, z: 0.025 } as const;
+const STAND_IN_ELBOW = { y: 1.152, z: 0.135 } as const;
+const STAND_IN_HELMET = { y: 1.62, z: 0.175 } as const;
+/** How much farther out than its shoulder a stand-in's elbow is, and its hand. */
+const STAND_IN_ELBOW_OUT = 0.055;
+const STAND_IN_HAND_OUT = 0.01;
 
 /** `made`, a tube, with no ends — or with `sides` flat sides and its ends. @see RiderSolid */
 function tubeBuilt(made: RiderPart, how: { readonly sides: number } | 'open'): RiderPart {
@@ -1388,12 +1425,14 @@ export const RIDER_STAND_IN_BICYCLE_PARTS: readonly RiderPart[] = RIDER_BICYCLE_
  * in the shorts, the back and shoulders in the jersey, a bare neck), arms
  * bent at the elbow with bare forearms, and a helmet longer than it is wide.
  *
- * The hips, the shoulders' height, the hands and the helmet's place are the
- * stylised rider's, so the legs, the bars, the camera and a name tag need no
- * second set of numbers; `bicycle.test.ts` §"#3211" holds it no taller and no
- * wider. The arms are carried nearer the bicycle's plane than the stylised
- * rider's, so the shoulders that cover their open ends stay inside
- * {@link RIDER_HALF_WIDTH_METRES}.
+ * The hips, the hands and the legs are the stylised rider's. Since #5003 the
+ * shoulders, the elbows and the helmet are where the REALISTIC body's are
+ * ({@link STAND_IN_SHOULDERS}), so a rider who changes from one to the other
+ * keeps their size. ⚠️ **So it is taller and wider than the stylised rider**,
+ * by what the realistic body is, and a reviewer who remembers "no taller and
+ * no wider" here is reading #3211's file: {@link RIDER_HEIGHT_METRES} and
+ * {@link RIDER_HALF_WIDTH_METRES} describe the rider's own avatar and what is
+ * sized from it, and no stand-in is that.
  *
  * ⚠️ **Paid for by {@link RIDER_STAND_IN_BICYCLE_PARTS}**: the whole stand-in
  * submits no more triangles than the stylised rider it replaces.
@@ -1401,7 +1440,8 @@ export const RIDER_STAND_IN_BICYCLE_PARTS: readonly RiderPart[] = RIDER_BICYCLE_
 function standInParts(shoulderAcross: number): RiderPart[] {
   // The shoulders reach past the arms, so an arm's open end is inside them.
   const shoulders = shoulderAcross + STAND_IN_UPPER_ARM_RADIUS + 0.003;
-  const half = TORSO_SPAN.length / 2;
+  const spine = spanBetween(HIP_Y, HIP_Z, STAND_IN_SHOULDERS.y, STAND_IN_SHOULDERS.z);
+  const half = spine.length / 2;
   const trunk = (
     name: string,
     colour: number,
@@ -1411,63 +1451,58 @@ function standInParts(shoulderAcross: number): RiderPart[] {
       name,
       { shape: 'lathe', rings, depthShare: STAND_IN_DEPTH_SHARE, sides: STAND_IN_TRUNK_SIDES },
       colour,
-      { y: TORSO_SPAN.y, z: TORSO_SPAN.z },
-      { pitch: TORSO_SPAN.pitch },
+      { y: spine.y, z: spine.z },
+      { pitch: spine.pitch },
     );
-  const waist = [0.125, -half + 0.21] as const;
-  const collar = [0.06, half + 0.07] as const;
-  // The elbow: the middle of the arm, dropped square to it, down and back.
-  const along = spanBetween(SHOULDER_Y, SHOULDER_Z, GRIP_Y, GRIP_Z);
-  const elbow = {
-    y: along.y - STAND_IN_ELBOW_DROP * Math.sin(along.pitch),
-    z: along.z + STAND_IN_ELBOW_DROP * Math.cos(along.pitch),
-  };
+  const waist = [0.135, -half + 0.21] as const;
+  const collar = [0.065, half + 0.09] as const;
   return [
     trunk('hips', STAND_IN_PALETTE.shorts, [
       [0.07, -half - 0.06],
-      [0.13, -half - 0.01],
-      [0.15, -half + 0.07],
+      [0.145, -half - 0.01],
+      [0.165, -half + 0.07],
       waist,
     ]),
     trunk('back', RIDER_PALETTE.jersey, [
       waist,
-      [shoulders - 0.02, half - 0.11],
+      [shoulders - 0.055, half - 0.11],
       [shoulders, half - 0.01],
       [shoulders - 0.05, half + 0.04],
       collar,
     ]),
-    trunk('neck', STAND_IN_PALETTE.skin, [collar, [0.05, half + 0.12]]),
-    ...[-1, 1].flatMap((side) => [
-      tubeBuilt(
-        tube(
-          `upper arm ${side}`,
-          RIDER_PALETTE.jersey,
-          STAND_IN_UPPER_ARM_RADIUS,
-          { x: side * shoulderAcross, y: SHOULDER_Y, z: SHOULDER_Z },
-          elbow,
-        ),
-        'open',
-      ),
-      // #2494: the hand on the bar turns with it, the elbow does not.
-      steering(
+    trunk('neck', STAND_IN_PALETTE.skin, [collar, [0.055, half + 0.2]]),
+    ...[-1, 1].flatMap((side) => {
+      const elbow = { x: side * (shoulderAcross + STAND_IN_ELBOW_OUT), ...STAND_IN_ELBOW };
+      return [
         tubeBuilt(
-          tube(
-            `forearm ${side}`,
-            STAND_IN_PALETTE.skin,
-            0.032,
-            { x: side * shoulderAcross, ...elbow },
-            { y: GRIP_Y, z: GRIP_Z },
+          slantedTube(
+            `upper arm ${side}`,
+            RIDER_PALETTE.jersey,
+            STAND_IN_UPPER_ARM_RADIUS,
+            { x: side * shoulderAcross, ...STAND_IN_SHOULDERS },
+            elbow,
           ),
           'open',
         ),
-        'toward-end',
-      ),
-    ]),
+        // #2494: the hand on the bar turns with it, the elbow does not.
+        steering(
+          tubeBuilt(
+            slantedTube(`forearm ${side}`, STAND_IN_PALETTE.skin, 0.036, elbow, {
+              x: side * (shoulderAcross + STAND_IN_HAND_OUT),
+              y: GRIP_Y,
+              z: GRIP_Z,
+            }),
+            'open',
+          ),
+          'toward-end',
+        ),
+      ];
+    }),
     part(
       'helmet',
-      { shape: 'ellipsoid', width: 0.2, height: 0.19, depth: 0.26 },
+      { shape: 'ellipsoid', width: 0.21, height: 0.215, depth: 0.28 },
       STAND_IN_PALETTE.helmet,
-      { y: HELMET_Y, z: HELMET_Z + 0.01 },
+      STAND_IN_HELMET,
       // Nose down, as a rider looking up the road wears it.
       { pitch: 0.25 },
     ),
@@ -1476,24 +1511,25 @@ function standInParts(shoulderAcross: number): RiderPart[] {
 
 /**
  * The stand-in upper body each {@link RiderBody} is drawn with in the
- * realistic world — #3211. The female's is narrower across the shoulders and
+ * realistic world — #3211. The female's is narrower across the shoulders, by
+ * what her realistic skeleton is, and
  * wears {@link RIDER_UPPER_BODY_PARTS_FEMALE}'s ponytail, in a hair colour.
  */
 export const RIDER_STAND_IN_PARTS_BY_BODY: Readonly<Record<RiderBody, readonly RiderPart[]>> = {
   female: [
-    ...standInParts(0.13),
+    ...standInParts(0.16),
     tubeBuilt(
       tube(
         'ponytail',
         STAND_IN_PALETTE.hair,
         0.03,
-        { y: HELMET_Y - 0.01, z: HELMET_Z - HELMET_RADIUS + 0.02 },
-        { y: SHOULDER_Y + 0.03, z: SHOULDER_Z - 0.17 },
+        { y: STAND_IN_HELMET.y - 0.05, z: STAND_IN_HELMET.z - HELMET_RADIUS },
+        { y: STAND_IN_SHOULDERS.y + 0.03, z: STAND_IN_SHOULDERS.z - 0.17 },
       ),
       { sides: 4 },
     ),
   ],
-  male: standInParts(0.155),
+  male: standInParts(0.185),
 };
 
 /**
