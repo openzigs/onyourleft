@@ -848,7 +848,11 @@ describe('a rider faces the way the line takes them, not the way the road runs �
     const { frame, marker } = drawnAt(at);
     const [before, after] = [drawnAt(at - SPAN).marker, drawnAt(at + SPAN).marker];
     const moved = { x: after.x - before.x, z: after.z - before.z };
-    expect(between(facing(marker), moved)).toBeLessThan(1e-5);
+    // ⚠️ Within a fifth of a degree, under a tenth of the line’s crossing, and not
+    // exactly, since #4992: where the road is still straightening, what is
+    // across it turns with it along each piece of road, and not all of it at
+    // once from one piece to the next.
+    expect(between(facing(marker), moved)).toBeLessThan(0.0035);
     const road = roadHeadingAt(frame, at);
     expect(between(facing(marker), { x: road.headingX, z: road.headingZ })).toBeLessThan(1e-5);
   });

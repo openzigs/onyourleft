@@ -665,7 +665,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         §`roadPlaceAt`, whose heading is eased from one piece of
                         road to the next: laid across the piece under it, a cone
                         jumped sideways, up to 0.32 m, as the pieces slid by
-                        (`standing-pieces.test.ts`). The corridor's ends are then
+                        (`standing-pieces.test.ts`). ⚠️ Since #4992 so is a bot
+                        or another rider, by §`roadHeadingAt`: one gaining on
+                        the rider jumped the same way. The rider is not: they
+                        are where the camera has them. ⚠️ Where the
+                        points stand still, the corridor's ends are
                         up to half a step off the view's own (`offView`): share
                         nothing out by how far a corridor reaches without it.
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is
