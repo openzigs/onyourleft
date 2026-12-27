@@ -72,7 +72,9 @@ export interface RiddenFrame {
  */
 export function riddenFrame(input: SceneInput): RiddenFrame {
   const riderDistance = drawnRiderDistance(input);
-  const corridor = roadCorridor(input.profile, input.origin, riderDistance);
+  const corridor = roadCorridor(input.profile, input.origin, riderDistance, {
+    slides: drawnPathOf(input) === undefined,
+  });
   const riders = placedRiders(input, corridor);
   const lateral = riders[0]?.lateral ?? 0;
   return {

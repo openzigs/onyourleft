@@ -511,6 +511,12 @@ export interface RoadCorridor {
    * @see retracedRows
    */
   readonly retraced: Uint8Array;
+  /**
+   * #4982: how far on along the road the points stand from where they would, had
+   * they gone with the rider: up to half a grid step either way, where the road
+   * winds (@see windsAlong). Absent where they did.
+   */
+  readonly offView?: number;
 }
 
 /** Where the projection is centred, and what "up" is measured from. */
@@ -684,6 +690,13 @@ export function roadCorridor(
      * the mouth instead of bending round the turn. None by default.
      */
     readonly unpainted?: readonly UnpaintedStretch[];
+    /**
+     * #4982: the points slide along the road with `atDistance` wherever it
+     * runs, a winding stretch too (@see windsAlong). For a ride that lays its
+     * rider across the piece of road under them and not on the drawn path: a
+     * piece passing under them turns them all at once.
+     */
+    readonly slides?: boolean;
   } = {},
 ): RoadCorridor {
   const ahead = options.aheadMetres ?? VIEW_AHEAD_METRES;
@@ -720,8 +733,15 @@ export function roadCorridor(
             Math.floor((MAXIMUM_CORRIDOR_QUADS - coarseGridSteps) / Math.max(1, denseGridSteps)),
           ),
         );
-  const layout: RibbonLayout = { start: atDistance - behind, gridStep, pieces, denseGridSteps };
   const smoothing = options.unsmoothed === true ? 0 : BEND_SMOOTHING_METRES;
+  // #4982: where the road winds, its points at whole grid steps of the route.
+  const wholeStep = Math.round((atDistance - behind) / gridStep);
+  const winds =
+    smoothing > 0 &&
+    options.slides !== true &&
+    windsAlong(profile, origin, wholeStep, gridStep, gridSteps);
+  const start = winds ? wholeStep * gridStep : atDistance - behind;
+  const layout: RibbonLayout = { start, gridStep, pieces, denseGridSteps };
 
   let centre: CorridorPoint[] = [];
   for (let point = 0; point <= denseGridSteps * pieces; point += 1) {
@@ -774,7 +794,7 @@ export function roadCorridor(
   writeCentreLine(profile, drawn, normals, {
     unpainted,
     atDistance,
-    behind,
+    behind: winds ? atDistance - start : behind,
     layout,
     steadied: steadied !== undefined,
     firstVertex: surfaceVertices,
@@ -793,7 +813,94 @@ export function roadCorridor(
     indices: withoutRetraced(roadIndices(centre.length, slots, surfaceVertices), surface.retraced),
     quadCount: centre.length - 1,
     retraced,
+    ...(winds ? { offView: start - (atDistance - behind) } : {}),
   };
+}
+
+/**
+ * How far a corridor's road must turn, right and left added together, for its
+ * points to stand at whole grid steps of the route rather than slide along it
+ * with the rider: **270°** — #4982. One hairpin or turnaround is 180° and a
+ * corner less, so it takes a road that winds. @see windsAlong
+ */
+const WINDING_TURN_RADIANS = (3 * Math.PI) / 2;
+
+/** {@link windsAlong}'s last answer about each route, and what it was asked. */
+const lastWinding = new WeakMap<
+  RouteProfile,
+  { step: number; gridStep: number; gridSteps: number; latitude: number; winds: boolean }
+>();
+
+/**
+ * Whether the drawn road from grid step `first` on for `gridSteps` more turns
+ * further than {@link WINDING_TURN_RADIANS} — #4982.
+ *
+ * ⚠️ **What stops the ground rising and falling beside a tight winding road.**
+ * A row of ground is a cross-section at a corridor point (`landform.ts`), out
+ * to 420 m. Where the road winds, the rows of one bend lie over the next, and
+ * which of them reach it, and what is sunk under its road (#4970), goes by
+ * where along the bend each row stands. The points slid with the rider, so it
+ * came out otherwise every metre: on `windingRoute(1_500, 60, 160)` climbing at
+ * 10 %, a point ahead read 6.4, 0.3, 3.7 and 3.3 m on four frames running, and
+ * on film the hill across the road jumped. Standing still on the route, the
+ * points give one ground until the rider has gone a whole grid step, and only
+ * then lose a step behind and gain one ahead. `ground-stands-still.test.ts`.
+ *
+ * ⚠️ **Only the points stand still, not the world** (#323): the rider and the
+ * camera are placed between them as ever. The corridor starts and ends within
+ * half a grid step of where it otherwise would, with as many points.
+ *
+ * ⚠️ **On such a road alone.** On any other the rows cross few others, and its
+ * road and ground are as they were. Nor in a Delivery round or a lap race
+ * (`slides`): a rider there is laid across the piece of road under them, and
+ * turned by up to 8° at once on a 14 m bend as one piece gave way to the next.
+ *
+ * A function of the route and the step, asked once a step and not once a frame.
+ */
+function windsAlong(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  first: number,
+  gridStep: number,
+  gridSteps: number,
+): boolean {
+  const last = lastWinding.get(profile);
+  if (
+    last !== undefined &&
+    last.step === first &&
+    last.gridStep === gridStep &&
+    last.gridSteps === gridSteps &&
+    last.latitude === origin.latitude
+  ) {
+    return last.winds;
+  }
+  let turned = 0;
+  let headingX = 0;
+  let headingZ = 0;
+  let from: { readonly x: number; readonly z: number } | undefined;
+  for (let step = first; step <= first + gridSteps; step += 1) {
+    const at = distanceOnRoute(profile, step * gridStep);
+    const to = drawnGroundPosition(profile, origin, at, BEND_SMOOTHING_METRES);
+    const dx = to.x - (from ?? to).x;
+    const dz = to.z - (from ?? to).z;
+    from = to;
+    // Before a start and past a finish every point is one place.
+    if (dx === 0 && dz === 0) continue;
+    if (headingX !== 0 || headingZ !== 0) {
+      turned += Math.abs(Math.atan2(headingX * dz - headingZ * dx, headingX * dx + headingZ * dz));
+    }
+    headingX = dx;
+    headingZ = dz;
+  }
+  const winds = turned > WINDING_TURN_RADIANS;
+  lastWinding.set(profile, {
+    step: first,
+    gridStep,
+    gridSteps,
+    latitude: origin.latitude,
+    winds,
+  });
+  return winds;
 }
 
 /**
@@ -2005,9 +2112,9 @@ function writeSurface(
  *
  * Point `k` of the first `denseGridSteps · pieces + 1` is at odometer
  * `start + k · gridStep / pieces`; after those, one point per grid step to the
- * corridor's far end. A function of the configuration and the rider's
- * distance only, so a corridor's point count never changes as the rider moves
- * and every buffer built on it keeps its size (#240's NFR-3, #469).
+ * corridor's far end. How many there are is a function of the configuration
+ * only, so a corridor's point count never changes as the rider moves and every
+ * buffer built on it keeps its size (#240's NFR-3, #469).
  */
 interface RibbonLayout {
   readonly start: number;

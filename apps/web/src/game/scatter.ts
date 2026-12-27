@@ -342,6 +342,13 @@ export interface ScatterBudget {
    */
   readonly riderMetres: number;
   /**
+   * #4982: how far on along the road the span asked for stands from the rider's
+   * own view (`terrain.ts` §`RoadCorridor.offView`), which the budget is shared
+   * over: by the span's own reach, two budgets took turns every 5 m of a winding
+   * road, and what only one of them held came and went. None, where absent.
+   */
+  readonly offView?: number | undefined;
+  /**
    * What is planted along the same road out of the same budget — #4833. The
    * two share it as {@link SteadyBudget} says; none, where it is absent.
    */
@@ -2665,14 +2672,14 @@ function budgetOf(
   standing: Standing,
   fromMetres: number,
   toMetres: number,
-  { maxItems, riderMetres, planted }: ScatterBudget,
+  { maxItems, riderMetres, offView = 0, planted }: ScatterBudget,
 ): SteadyBudget {
   const { span } = standing.grid;
   // ⚠️ **Clamped at zero**: a caller asking for no scenery gets none.
   const most = Math.max(0, maxItems);
   // One cell more ahead: the rider is anywhere in theirs.
-  const ahead = cellsIn(Math.max(VIEW_AHEAD_METRES, toMetres - riderMetres), span) + 1;
-  const behind = cellsIn(Math.max(VIEW_BEHIND_METRES, riderMetres - fromMetres), span);
+  const ahead = cellsIn(Math.max(VIEW_AHEAD_METRES, toMetres - offView - riderMetres), span) + 1;
+  const behind = cellsIn(Math.max(VIEW_BEHIND_METRES, riderMetres - (fromMetres - offView)), span);
   const known = standing.budgets.find(
     (each) =>
       each.most === most &&

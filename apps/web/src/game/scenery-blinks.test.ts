@@ -76,13 +76,20 @@ import {
 
 type Frame = ReturnType<typeof sceneFrame>;
 
-function frameAt(profile: RouteProfile, along: number, scatterItems?: number): Frame {
+/** With `slides`, in a Delivery round, whose rows slide with the rider wherever the road runs (#4982). */
+function frameAt(
+  profile: RouteProfile,
+  along: number,
+  scatterItems?: number,
+  slides = false,
+): Frame {
   const start = atStartLine(profile);
   return sceneFrame({
     profile,
     origin: corridorOrigin(profile),
     state: { ...start, ride: { ...start.ride, distance: metres(along) } },
     ...(scatterItems === undefined ? {} : { scatterItems }),
+    ...(slides ? { steeredLateral: 0 } : {}),
   });
 }
 
@@ -229,8 +236,9 @@ describe('what stands beside the start of a ride stays there — #4863', () => {
       for (let along = 0; along <= 59; along += 1) {
         expect(onTheLine(frameAt(profile, along)), `at ${String(along)} m`).toStrictEqual(first);
       }
-      // And not for ever: the corridor lets the start go 60 m behind.
-      expect(onTheLine(frameAt(profile, 61))).toStrictEqual([]);
+      // And not for ever: the corridor lets the start go 60 m behind, to the
+      // nearest whole step of its grid on a road that winds (#4982).
+      expect(onTheLine(frameAt(profile, 66))).toStrictEqual([]);
     },
   );
 
@@ -258,8 +266,8 @@ describe('what stands beside the start of a ride stays there — #4863', () => {
       expect(heights.size).toBeGreaterThanOrEqual(4);
       for (const [key, seen] of heights) {
         expect(seen, key).toHaveLength(frames);
-        const steps = seen.slice(1).map((y, index) => Math.abs(y - (seen[index] as number)));
-        expect(Math.max(...steps), key).toBeLessThan(0.03);
+        // Over all of them: 4.5 cm at once, where the rows were 4.9 cm in sliding by (#4982).
+        expect(Math.max(...seen) - Math.min(...seen), key).toBeLessThan(0.05);
       }
     },
   );
@@ -322,13 +330,16 @@ describe('nor does one hop onto a low sheet of another leg’s and off again —
 });
 
 describe('nor onto the highest sheet where its own has risen — #4882', () => {
-  it('so a fence whose ground goes up and down with the coarse rows moves no further than that', () => {
+  it.each([
+    ['in a round, where it goes up and down with the coarse rows', true],
+    ['on a ride, where the rows stand still — #4982', false],
+  ] as const)('so a fence moves no further than its own ground, %s', (_name, slides) => {
     const profile = windingRoute(1_500, 80, 200);
     // Its own ground is 0.3 m to 2 m over the height it was planned at, and another leg's 5 m.
     const heights: number[] = [];
     let covered = 0;
     for (let along = 235; along <= 350; along += 1) {
-      const frame = frameAt(profile, along, Number.MAX_SAFE_INTEGER);
+      const frame = frameAt(profile, along, Number.MAX_SAFE_INTEGER, slides);
       const fence = frame.scatter.find(
         ({ kind, x, z }) => kind === 'fence' && Math.hypot(x + 16.8, z - 248) < 0.1,
       );
@@ -337,10 +348,10 @@ describe('nor onto the highest sheet where its own has risen — #4882', () => {
       if (groundHeightReader(frame.terrain.mesh)(fence.x, fence.z) - fence.y > 2) covered += 1;
     }
     const steps = heights.slice(1).map((y, index) => Math.abs(y - (heights[index] as number)));
-    expect(Math.max(...steps)).toBeLessThan(2.25);
-    // The controls: the other leg lies over it throughout, and its own ground does move.
+    expect(Math.max(...steps)).toBeLessThan(slides ? 2.25 : 0.2);
+    // The controls: the other leg lies over it throughout, and in a round its own ground does move.
     expect(covered).toBe(heights.length);
-    expect(Math.max(...steps)).toBeGreaterThan(1);
+    if (slides) expect(Math.max(...steps)).toBeGreaterThan(1);
   });
 });
 

@@ -210,6 +210,9 @@ function drawnBy(belt: RiderBelt): readonly { x: number; z: number }[] {
   }));
 }
 
+/** As a lap race's road is built, its points with the rider (#4982). */
+const SLIDES = { slides: true } as const;
+
 describe('a lap race’s bots are drawn on every frame they are in view, laps included — #2516', () => {
   it('draws every bot within the view on every frame while the rider rides up through the field and laps it', () => {
     let ride = started();
@@ -235,7 +238,7 @@ describe('a lap race’s bots are drawn on every frame they are in view, laps in
       if (ticks > 0) {
         const onTheTick = lapRaceDrawing(ride, along, 0, false);
         const inside = insideALapApart(
-          onTheRoad(onTheTick, roadCorridor(LOOP, ORIGIN, onTheTick.riderDistance)),
+          onTheRoad(onTheTick, roadCorridor(LOOP, ORIGIN, onTheTick.riderDistance, SLIDES)),
         );
         if (inside.length > 0) ghosted.push(`tick at frame ${String(frame)}: ${inside.join(', ')}`);
       }
@@ -253,7 +256,7 @@ describe('a lap race’s bots are drawn on every frame they are in view, laps in
         steeredLateral: drawing.steeredLateral,
         raceBots: drawing.raceBots,
       };
-      const corridor = roadCorridor(LOOP, ORIGIN, drawing.riderDistance);
+      const corridor = roadCorridor(LOOP, ORIGIN, drawing.riderDistance, SLIDES);
       const markers = placedRiders(input, corridor).map((placed) => placed.marker);
       const racers = markers.filter((marker) => marker.racer === true);
 

@@ -1364,9 +1364,9 @@ describe('a racer’s cranks in a tight bend — #546', () => {
             // the cranks clear of — as they still do in a round or a race.
             uneased: true,
           };
-          const markers = placedRiders(input, roadCorridor(route, origin, at)).map(
-            (placed) => placed.marker,
-          );
+          // #4982: on the road an un-eased ride draws, whose points slide with the rider.
+          const road = roadCorridor(route, origin, at, { slides: true });
+          const markers = placedRiders(input, road).map((placed) => placed.marker);
           expect(markers).toHaveLength(3);
           if (sample % 20 === 0) {
             expect(sceneFrame(input).markers).toEqual(markers);

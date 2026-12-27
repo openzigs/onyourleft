@@ -1180,11 +1180,14 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   const surfaces = junctionSurfacesInView(input, riderDistance);
   // #4937: a film shot that looks back has more of it built behind the rider.
   const behind = input.behindMetres === undefined ? {} : { behindMetres: input.behindMetres };
+  // #4982: the road's points stand still on a winding road, but not under a
+  // rider laid across them, as a Delivery round's and a lap race's are.
+  const laid = { ...behind, slides: drawnPathOf(input) === undefined };
   const corridor =
     surfaces.length === 0
-      ? roadCorridor(input.profile, input.origin, riderDistance, behind)
+      ? roadCorridor(input.profile, input.origin, riderDistance, laid)
       : roadCorridor(input.profile, input.origin, riderDistance, {
-          ...behind,
+          ...laid,
           unpainted: surfaces.map((surface) => surface.mouths),
         });
   // O(1), and recomputed per frame for the reason `worldStyle` is: a cache
@@ -3655,7 +3658,13 @@ function scenery(
         seed,
         first.along,
         last.along,
-        { maxItems: scatterBudget, riderMetres: riderDistance, planted: plantedAhead, room },
+        {
+          maxItems: scatterBudget,
+          riderMetres: riderDistance,
+          offView: corridor.offView,
+          planted: plantedAhead,
+          room,
+        },
         land,
         countryside,
         // #3051: and along every way out the route does not take, in the one budget.
@@ -3890,7 +3899,7 @@ function inTheirBudget(
     seed,
     (corridor.centre[0] as CorridorPoint).along,
     (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
-    { maxItems: scatterBudgetOf(input), riderMetres, planted },
+    { maxItems: scatterBudgetOf(input), riderMetres, offView: corridor.offView, planted },
     NO_LAND_CLASS,
     countrysideWithout(input.countrysideOff ?? []),
   );
