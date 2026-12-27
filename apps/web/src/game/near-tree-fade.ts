@@ -97,10 +97,14 @@ export const FAR_TREE_FADE_SHARE = 0.15;
  * The share of its pixels a tree keeps for how near the end of its own
  * carrying distance it is — #4645, `scatter.ts` §`ScatterItem.carried`: 0 at
  * it and beyond, 1 from {@link FAR_TREE_FADE_SHARE} inside it, and 1 for every
- * tree without one. Allocates nothing.
+ * tree without one. `rider` is the ride camera's pose, which is where the rider is
+ * drawn, or on a film frame `port.ts` §`FilmFrame.rider`. Allocates nothing.
  */
-export function farTreeKeep({ carried, x, z }: ScatterItem, pose: CameraPose): number {
+export function farTreeKeep(
+  { carried, x, z }: ScatterItem,
+  rider: { readonly x: number; readonly z: number },
+): number {
   if (carried === undefined) return 1;
-  const left = carried - Math.hypot(x - pose.x, z - pose.z);
+  const left = carried - Math.hypot(x - rider.x, z - rider.z);
   return Math.min(1, Math.max(0, left / (FAR_TREE_FADE_SHARE * carried)));
 }

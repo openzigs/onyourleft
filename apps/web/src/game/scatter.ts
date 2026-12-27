@@ -342,6 +342,11 @@ export interface ScatterBudget {
    */
   readonly riderMetres: number;
   /**
+   * #4983: a tree the rider has passed is whole however far back it is
+   * ({@link ScatterItem.carried}): a film shot's, which looks back.
+   */
+  readonly wholeBehind?: boolean | undefined;
+  /**
    * #4982: how far on along the road the span asked for stands from the rider's
    * own view (`terrain.ts` §`RoadCorridor.offView`), which the budget is shared
    * over: by the span's own reach, two budgets took turns every 5 m of a winding
@@ -2593,7 +2598,7 @@ function steadyBetween(
   budget: ScatterBudget,
 ): readonly ScatterItem[] {
   const { profile, grid } = standing;
-  const { riderMetres, room = Number.POSITIVE_INFINITY } = budget;
+  const { riderMetres, room = Number.POSITIVE_INFINITY, wholeBehind = false } = budget;
   const steady = budgetOf(standing, fromMetres, toMetres, budget);
   const rider = cellOf(grid, riderMetres);
   const out: ScatterItem[] = [];
@@ -2604,7 +2609,7 @@ function steadyBetween(
       const along = alongOf(grid, cell, into);
       if (cell - rider > over.ahead || cell - rider < over.behind) continue;
       if (along < fromMetres || along >= toMetres) continue;
-      out.push(item);
+      out.push(wholeBehind && along < riderMetres ? wholeOf(item) : item);
       ranks.push(rank);
       alongs.push(along);
     }
@@ -2613,6 +2618,11 @@ function steadyBetween(
   return thinned(ranks, alongs, { maxItems: room, riderMetres }).map(
     (index) => out[index] as ScatterItem,
   );
+}
+
+/** `item` with no distance it is carried to, so whole at any. The same object where it has none. */
+export function wholeOf(item: ScatterItem): ScatterItem {
+  return item.carried === undefined ? item : { ...item, carried: undefined };
 }
 
 /**
