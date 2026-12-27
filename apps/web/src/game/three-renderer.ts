@@ -39396,6 +39396,7 @@ class ThreeGameView implements GameView {
         linearUnder(grass, this.#weatherShading.share),
         linearUnder(drawn, this.#weatherShading.share),
         this.#season.nature.autumn,
+        this.#leaves,
         snowCover,
       ),
       eye,
