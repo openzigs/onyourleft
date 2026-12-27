@@ -81,6 +81,7 @@ import {
 } from './three-renderer';
 import { REALISTIC_FOG_DIRECTION_SHARE } from './realistic-light';
 import { DAY_RIM, DUSK_RIM } from './rider-silhouette';
+import { SHADE_PIECES } from './shade-window';
 import { NO_SEASON, seasonOn, type Season } from './season';
 import { groundColourIn, groundNowIn, grassInSeason } from './world';
 
@@ -970,4 +971,88 @@ describe('a film shot’s own world, in the capture build and no other — #4962
     // Its air is the sky's own colour each way, and no bare hill stands up into that sky.
     expect(last).toEqual({ share: GOLDEN_AIR_SHARE, hills: false });
   });
+
+  it('lights a film frame by the golden sky, with sharper textures, and none of the ride’s soft shade under the real one', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 10);
+    const start = atStartLine(route);
+    const plain = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+      }),
+    );
+    asked(CAPTURE_MODE);
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    view.resize(64, 36);
+    /** What the frame is drawn with: read off the scene, and through the ground's program as three binds it. */
+    const drawnWith = () => {
+      const { terrainMesh } = view as unknown as { readonly terrainMesh: Staged };
+      const silhouettes = terrainMesh.parent.children.find(
+        ({ material }) => material?.uniforms?.['oylSilhouette'] !== undefined,
+      );
+      const chunks = (names: readonly string[]): string =>
+        names.map((name) => `#include <${name}>`).join('\n');
+      const shader = {
+        uniforms: {} as Record<string, { readonly value: unknown } | undefined>,
+        vertexShader: chunks([
+          ...['common', 'fog_pars_vertex', 'begin_vertex', 'uv_vertex', 'fog_vertex'],
+        ]),
+        fragmentShader: chunks([
+          ...['common', 'normalmap_pars_fragment', 'fog_pars_fragment', 'map_fragment'],
+          ...['color_fragment', 'alphamap_fragment', 'normal_fragment_maps'],
+          ...['lights_fragment_end', 'fog_fragment'],
+        ]),
+        defines: {},
+      };
+      terrainMesh.material.onBeforeCompile(shader, undefined);
+      return {
+        sky: terrainMesh.parent.environment,
+        bias: shader.uniforms['oylTextureLodBias']?.value,
+        shade: shader.uniforms['oylShadeShare']?.value,
+        silhouettes: silhouettes?.visible,
+      };
+    };
+    // Read as the sun is cast, just before the frame is drawn.
+    let filmed: ReturnType<typeof drawnWith> | undefined;
+    vi.spyOn(FilmSun.prototype, 'cast').mockImplementation(() => {
+      filmed = drawnWith();
+    });
+    try {
+      // The ride's own frames first, until its window of shade is whole.
+      vi.stubEnv('MODE', 'production');
+      for (let frame = 0; frame < SHADE_PIECES.length; frame += 1) view.render(plain);
+      const ridden = drawnWith();
+      expect(ridden).toMatchObject({ bias: 0, silhouettes: true });
+      expect(ridden.shade).toBeGreaterThan(0);
+      expect(ridden.sky).toBeTruthy();
+
+      vi.stubEnv('MODE', CAPTURE_MODE);
+      const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 };
+      view.render({ ...plain, film: { lens, exposure: { first: 0, draws: 1, of: 1 } } });
+      expect(filmed).toMatchObject({ bias: -2, shade: 0, silhouettes: false });
+      expect(filmed?.sky).toBeTruthy();
+      // Not the photograph's noon.
+      expect(filmed?.sky).not.toBe(ridden.sky);
+    } finally {
+      view.destroy();
+    }
+  });
 });
+
+/** What a view's ground mesh and the scene it stands in say of a frame. */
+interface Staged {
+  readonly material: { onBeforeCompile(shader: unknown, renderer: unknown): void };
+  readonly parent: {
+    readonly environment: unknown;
+    readonly children: readonly {
+      readonly visible: boolean;
+      readonly material?: { readonly uniforms?: Readonly<Record<string, unknown>> };
+    }[];
+  };
+}

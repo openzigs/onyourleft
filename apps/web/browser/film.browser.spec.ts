@@ -83,6 +83,11 @@ test('a film shot’s golden sun shades the road on its far side, under a sky th
   // And it is a rider's, not the whole of the road beyond them.
   expect(sun.sunOnLeft.right).toBeGreaterThan(0.8 * sun.sunOnRight.right);
   expect(sun.sunOnRight.left).toBeGreaterThan(0.8 * sun.sunOnLeft.left);
+  // In the golden light's own brightness, 68 to 69: in the ride's it is 46 on both sides.
+  for (const lit of [sun.sunOnLeft.left, sun.sunOnRight.right]) {
+    expect(lit).toBeGreaterThan(60);
+    expect(lit).toBeLessThan(78);
+  }
 
   expect(sun.skyWarmth.toward).toBeGreaterThan(1.05);
   expect(sun.skyWarmth.away).toBeLessThan(0.95);
