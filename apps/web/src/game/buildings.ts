@@ -37,8 +37,8 @@
  * - **+z is the front**, and faces the road: `settlements.ts` turns it there.
  *   Openings go on the front first, the long sides next and the gable ends
  *   last. The long side lies along x.
- * - **y = 0 is the ground**, and every wall is set {@link FOUNDATION_METRES}
- *   into it, under a plinth whose top is {@link PLINTH_TOP_METRES}.
+ * - **y = 0 is the ground**, and every wall stands on a base
+ *   {@link HOUSE_BASE_METRES} into it, a plinth whose top is {@link PLINTH_TOP_METRES}.
  * - **Everything stays inside `settlements.ts` §`STRUCTURE_FOOTPRINTS`**, the
  *   eaves and the door steps included, so no shape here moves where anything
  *   may stand: `arrangement-unchanged.test.ts`' digest is untouched, and
@@ -141,17 +141,20 @@ export const BUILDING_ROLES: readonly BuildingRole[] = [
 export const BUILDING_VARIANTS = 2;
 
 /**
- * How deep every wall reaches below the ground, in metres: **0.6**, so a house
- * on a gentle slope is set into it rather than floating off its downhill
- * corner. The ground under a building is never steeper than `settlements.ts`
- * allows.
+ * How deep a building's foot is taken to be set into the ground it was planned
+ * on, in metres: **0.6**, so a house on a gentle slope is set into it rather than
+ * floating off its downhill corner. The ground under a building is never steeper
+ * than `settlements.ts` allows. A mapped building's walls end there; what is
+ * drawn under one built here is {@link HOUSE_BASE_METRES}.
  */
 export const FOUNDATION_METRES = 0.6;
 
 /**
- * How far below its floor a village house's masonry base reaches, in metres:
+ * How far below its floor a building's masonry base reaches, in metres:
  * **4** — the owner's ruling on #4810, that a house on a hillside stays and
- * stands on a base. The house's and the shops' plinth here, and what
+ * stands on a base. Every kind's plinth here (the house's and the shops' since
+ * #4810, the church's, the barn's and the shed's since #4928, for a way out of an
+ * open-world junction: `settlements.ts` §`footingOnWay`), and what
  * `house-footing.ts` carries a house model down to. A plot the plan's ground
  * suits is still planned on no more than `house-footing.ts`
  * §`HOUSE_FOOTING_METRES`; this is for ground met later, along the road ridden
@@ -847,8 +850,6 @@ interface BodySpec {
   readonly openings?: Partial<Record<'+z' | '-z' | '+x' | '-x', readonly OpeningSpec[]>>;
   readonly floors?: readonly number[];
   readonly ridge?: boolean;
-  /** How far below the ground its plinth reaches, in metres: {@link FOUNDATION_METRES} if not given. */
-  readonly base?: number;
   /** Where a chimney stands along x, if the body has one. */
   readonly chimneys?: readonly number[];
 }
@@ -907,10 +908,10 @@ function buildBody(soup: Soup, body: BodySpec, withOpenings: boolean): void {
   ];
   for (const wall of walls) buildWall(soup, wall, withOpenings);
 
-  // The plinth: proud of the walls, from the foundation to the threshold.
+  // The plinth: proud of the walls, from the foot of the base to the threshold.
   soup.box(
     'plinth',
-    [-halfX - PLINTH_PROUD_METRES, -(body.base ?? FOUNDATION_METRES), -halfZ - PLINTH_PROUD_METRES],
+    [-halfX - PLINTH_PROUD_METRES, -HOUSE_BASE_METRES, -halfZ - PLINTH_PROUD_METRES],
     [halfX + PLINTH_PROUD_METRES, PLINTH_TOP_METRES, halfZ + PLINTH_PROUD_METRES],
     ['-y'],
   );
@@ -1082,6 +1083,13 @@ function buildCanopy(soup: Soup, u: number, wallZ: number, springY: number): voi
  * posts, a hip roof tied under the first floor's windows, a railing and two
  * steps, `porch.ts` §`porchPieces`' layout with these numbers. The house's
  * floor is its threshold, {@link PLINTH_TOP_METRES} up, on ground at 0.
+ *
+ * ⚠️ **Its skirt and its steps' sides go down {@link HOUSE_BASE_METRES}, as the
+ * house's own base does** — #4928: along a way out of an open-world junction the
+ * floor may stand that far over its lowest corner (`settlements.ts`
+ * §`footingOnWay`), and a deck that ended 0.3 m down hung in the air before a
+ * house that did not. The same faces, only longer, and in the ground on a lot
+ * whose ground is level.
  */
 export const LOT_PORCH: PorchSpec = (() => {
   const floor = PLINTH_TOP_METRES;
@@ -1094,7 +1102,7 @@ export const LOT_PORCH: PorchSpec = (() => {
     depth,
     floor,
     ground: 0,
-    footing: -FOUNDATION_METRES / 2,
+    footing: -HOUSE_BASE_METRES,
     wallY,
     roof: 'hip',
     pitchDegrees: porchPitchOf(floor, wallY, depth, FRONT_PORCH.pitchDegrees.hip) ?? 0,
@@ -1189,7 +1197,6 @@ function house(soup: Soup, variant: number, withOpenings: boolean): void {
       {
         halfX: 4,
         halfZ: 3.3,
-        base: HOUSE_BASE_METRES,
         eaves: 5.4,
         roof: { shape: 'gable', rise: 2.4, eaves: 0.5, verge: 0.44 },
         floors: [FIRST_FLOOR_METRES],
@@ -1220,7 +1227,6 @@ function house(soup: Soup, variant: number, withOpenings: boolean): void {
     {
       halfX: 3.8,
       halfZ: 3,
-      base: HOUSE_BASE_METRES,
       eaves: 3.1,
       roof: { shape: 'gable', rise: 3, eaves: 0.5, verge: 0.4 },
       chimneys: [-2.8, 2.8],
@@ -1380,7 +1386,6 @@ function shopRow(soup: Soup, variant: number, withOpenings: boolean): void {
     {
       halfX,
       halfZ: 3.3,
-      base: HOUSE_BASE_METRES,
       eaves: variant === 0 ? 6.4 : 6.1,
       roof: { shape: 'gable', rise: variant === 0 ? 2.2 : 2.8, eaves: 0.3, verge: 0.25 },
       floors: [3.8],

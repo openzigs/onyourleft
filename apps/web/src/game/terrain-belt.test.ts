@@ -36,6 +36,7 @@ import {
   BUILDING_VARIANTS,
   BUILT_KINDS,
   FOUNDATION_METRES,
+  HOUSE_BASE_METRES,
   PLINTH_TOP_METRES,
   buildingPlan,
   type BuildingRole,
@@ -722,7 +723,7 @@ describe('the buildings a view draws, since #500', () => {
     const colours = mesh?.geometry.getAttribute('color') as unknown as Attribute;
     let pairs = 0;
     for (let low = 0; low < positions.array.length / 3; low += 1) {
-      if (Math.abs(positions.getY(low) + FOUNDATION_METRES) > 1e-6) continue;
+      if (Math.abs(positions.getY(low) + HOUSE_BASE_METRES) > 1e-6) continue;
       for (let high = 0; high < positions.array.length / 3; high += 1) {
         if (
           Math.abs(positions.getY(high) - PLINTH_TOP_METRES) < 1e-6 &&

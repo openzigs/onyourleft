@@ -31,7 +31,14 @@
 
 import type { RiderBody, UnitSystem } from '@onyourleft/store';
 
-import { billboardsAt, clearOfBillboards, nearestBillboards, type Billboard } from './billboards';
+import {
+  billboardsAt,
+  clearOfBillboards,
+  footprintsMeet,
+  nearestBillboards,
+  type Billboard,
+} from './billboards';
+import { isBuiltKind } from './buildings';
 import {
   clearOfDressing,
   courseDressingAt,
@@ -80,6 +87,7 @@ import {
   standingOnGround,
   terrainCorridor,
   terrainHeightAt,
+  type GroundedFootprint,
   type RunSlopes,
   type TerrainMesh,
 } from './landform';
@@ -177,6 +185,7 @@ import {
   STRUCTURE_MAX_ITEMS,
   clearOfBuildings,
   clearOfSettlements,
+  footingOnWay,
   groundedFootprintOf,
   plotOnRoad,
   structureClearance,
@@ -1689,11 +1698,24 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   // Worked out here for #4369's review: the lights stand clear of what is drawn.
   // #4740, #4774: and a wall, hedge or fence along the ground under its two
   // ends, the slope it is drawn sheared by written beside it.
+  const onItsOwn = (item: ScatterItem): boolean | number =>
+    onItsPavement(item) || settledAt(input, seed, riderDistance, item);
+  // #4928: along a way out, on the footing the ridden road's ground asks for.
+  const footingWith =
+    (crowded: ReadonlySet<ScatterItem>) =>
+    (item: ScatterItem): GroundedFootprint | undefined =>
+      alongWays.has(item) ? footingOnWay(item, crowded.has(item)) : groundedFootprintOf(item);
+  const crowded =
+    input.waysOut === undefined || input.waysOut.length === 0
+      ? NONE_CROWDED
+      : crowdedOnWays(items, (asked, among) =>
+          standingOnGround(asked, ground, footingWith(among), onItsOwn),
+        );
   const scatter = standingOnGround(
     items,
     ground,
-    groundedFootprintOf,
-    (item) => onItsPavement(item) || settledAt(input, seed, riderDistance, item),
+    footingWith(crowded),
+    onItsOwn,
     BOUNDARY_RUNS,
     SCATTER_SLOPES,
   );
@@ -4505,6 +4527,85 @@ function withStructuresOnWays(
   return kept;
 }
 
+/**
+ * Every structure {@link builtOnTheRoad} has stood along a way — #4928: the ones
+ * whose plots were planned on another road's ground than the frame draws. By the
+ * item, which is one for as long as its way's view is, and never a field on it
+ * (`landform.ts` §`standingOnGround`: one more shape of item allocates).
+ */
+const alongWays = new WeakSet<ScatterItem>();
+
+/** How far apart two buildings' places are, in metres, before their outlines need no asking. */
+const CROWDED_WITHIN_METRES = 50;
+
+/** {@link crowdedOnWays}' answer for a frame with no way out: every route's, made once. */
+const NONE_CROWDED: ReadonlySet<ScatterItem> = new Set();
+
+/**
+ * The buildings of `items` along a way out, with no house model, that another
+ * building **the frame draws** stands in the place of — #4928: by their outlines
+ * in plan, so whichever of their streets is the road ridden. @see footingOnWay
+ *
+ * Two that stand in each other's place where the ground falls away under both
+ * would each be left out for the other, and the corner would hold neither. So
+ * `stands`, which gives those of a list this frame's ground keeps, is asked with
+ * every one of them crowded, and of those it leaves out one stays wherever
+ * nothing that is drawn is in its place: the first by {@link inPlaceOrder},
+ * which is theirs and not the rider's, so a frame and the next keep the same one.
+ */
+function crowdedOnWays(
+  items: readonly ScatterItem[],
+  stands: (
+    asked: readonly ScatterItem[],
+    crowded: ReadonlySet<ScatterItem>,
+  ) => readonly ScatterItem[],
+): ReadonlySet<ScatterItem> {
+  const buildings = items.filter(({ kind }) => isBuiltKind(kind));
+  /** Each crowded building, with every one that stands in its place. */
+  const crowds = new Map<ScatterItem, readonly ScatterItem[]>();
+  for (const item of buildings) {
+    if (item.house !== undefined || !alongWays.has(item)) continue;
+    const own = STRUCTURE_FOOTPRINTS[item.kind as StructureKind];
+    const inItsPlace = buildings.filter((other) => {
+      if (other === item) return false;
+      if (Math.hypot(other.x - item.x, other.z - item.z) > CROWDED_WITHIN_METRES) return false;
+      const outline = groundedFootprintOf(other);
+      return outline !== undefined && footprintsMeet(item, own, other, outline, 0);
+    });
+    if (inItsPlace.length > 0) crowds.set(item, inItsPlace);
+  }
+  if (crowds.size === 0) return NONE_CROWDED;
+  const crowded = new Set(crowds.keys());
+  const asked = [...new Set([...crowds].flatMap(([item, others]) => [item, ...others]))];
+  const drawn = keptOf(asked, stands(asked, crowded));
+  // One past the ground drawn is among these too, and stands on no footing.
+  const out = asked.filter((item) => crowded.has(item) && !drawn.has(item)).sort(inPlaceOrder);
+  for (const item of out) {
+    if (crowds.get(item)?.some((other) => drawn.has(other)) === true) continue;
+    crowded.delete(item);
+    drawn.add(item);
+  }
+  return crowded;
+}
+
+/** Which of `asked` are in `kept`, `landform.ts` §`standingOnGround`'s answer for them: in their order, some at another height. */
+function keptOf(asked: readonly ScatterItem[], kept: readonly ScatterItem[]): Set<ScatterItem> {
+  const found = new Set<ScatterItem>();
+  let next = 0;
+  for (const item of asked) {
+    const stood = kept[next];
+    if (stood?.x !== item.x || stood.z !== item.z || stood.kind !== item.kind) continue;
+    found.add(item);
+    next += 1;
+  }
+  return found;
+}
+
+/** An order of buildings by where they stand and nothing else, for {@link crowdedOnWays}. */
+function inPlaceOrder(first: ScatterItem, second: ScatterItem): number {
+  return first.x - second.x || first.z - second.z;
+}
+
 /** {@link builtOnTheRoad}'s, by what was built along the way. */
 const builtOnRoads = new WeakMap<StructuresOnWay, BuiltOnRoad>();
 
@@ -4534,6 +4635,7 @@ function builtOnTheRoad(
   const items = built.items.map((item) =>
     plotOnRoad(item, input.profile, input.origin, seed, land),
   );
+  for (const item of built.items) alongWays.add(item);
   const empty = built.items.filter((_, index) => items[index] === undefined);
   const on = { road: input.profile, items, empty };
   builtOnRoads.set(built, on);
