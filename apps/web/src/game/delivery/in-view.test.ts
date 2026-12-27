@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { plannerCornerRoute } from '../route-fixtures-testing';
+import { plannerCornerRoute, windingRoute } from '../route-fixtures-testing';
 import { corridorOrigin, roadCorridor, type CorridorPoint } from '../terrain';
 
 import {
@@ -553,5 +553,46 @@ describe('a Delivery frame’s pieces — #1814', () => {
       checked += 1;
     }
     expect(checked).toBeGreaterThan(10);
+  });
+});
+
+describe('on a road whose points stand still, everything is where the rider is laid — #4989', () => {
+  it('so a parcel in flight and a rider coming the other way never turn at once as they go', () => {
+    const profile = windingRoute(1_500, 60, 160);
+    const origin = corridorOrigin(profile);
+    let apart = 0;
+    for (let at = 1_050; at < 1_130; at += 1.7) {
+      const obstacles: Obstacle[] = [
+        {
+          kind: 'oncoming-rider',
+          along: at + 20,
+          from: 'right',
+          startAfter: 0,
+          to: 1.75,
+          rides: -5,
+        },
+      ];
+      const on = (corridor: DeliveryDrawInput['corridor']) =>
+        deliveryInView(
+          input({
+            corridor,
+            throws: {
+              ...NO_PARCELS,
+              inFlight: [{ side: 'left', launchAlong: at, speed: 8, launchTick: 0 }],
+            },
+            obstacles,
+            obstacleState: startObstacles(obstacles),
+          }),
+        );
+      const corridor = roadCorridor(profile, origin, at, { ridden: true });
+      const drawn = on(corridor);
+      expect(drawn.parcels).toHaveLength(1);
+      expect(drawn.obstacles).toHaveLength(1);
+      expect(drawn).toStrictEqual(on(roadCorridor(profile, origin, at, { slides: true })));
+      // The control: laid across the drawn points, they are turned with each piece.
+      const yaw = on({ centre: corridor.centre }).parcels[0]?.yaw ?? Number.NaN;
+      apart = Math.max(apart, Math.abs(yaw - (drawn.parcels[0]?.yaw ?? Number.NaN)));
+    }
+    expect(apart).toBeGreaterThan(0.05);
   });
 });

@@ -148,7 +148,7 @@ export const PARCEL_SPIN_TURNS = 1;
 /** Everything a frame of a Delivery round knows. */
 export interface DeliveryDrawInput {
   /** The frame's corridor: what the pieces are placed on. Only its centreline is read. */
-  readonly corridor: Pick<RoadCorridor, 'centre'>;
+  readonly corridor: Pick<RoadCorridor, 'centre' | 'ridden'>;
   /** The round's houses, as #1808 picked them. */
   readonly targets: readonly DeliveryTarget[];
   /** The round as it stands: which houses still expect a parcel. */
@@ -251,7 +251,8 @@ function placed(at: OnCorridor, across: number, up: number, turn: number): Deliv
 
 /** The pieces a Delivery frame draws, as `port.ts` §`SceneFrame.delivery` carries them. @see the header */
 export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
-  const { centre } = input.corridor;
+  // #4989: on the points the rider is laid on (`terrain.ts` §`riddenRoad`).
+  const { centre } = input.corridor.ridden ?? input.corridor;
   const sinceStep = Math.min(1, Math.max(0, input.sinceStep ?? 0));
 
   const markers: DeliveryMarkerPiece[] = [];

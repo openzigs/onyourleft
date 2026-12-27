@@ -412,10 +412,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         odometer gap from the next, out from the rider, who
                         is never moved (`drawn-order.test.ts`). Without it a
                         faster rider just ahead, lagging more, was drawn up
-                        to 30 m behind the one it shelters. ⚠️ Not in a Delivery round
-                        or a lap race (`scene.ts` §`easingLine`), where the
-                        drawn place is where the game meets the rider; there
-                        #546's 38.7° cap and its parked cranks still bind.
+                        to 30 m behind the one it shelters. ⚠️ Not in a
+                        group ride, a Delivery round or a lap race
+                        (`scene.ts` §`easingLine`), where the drawn place is
+                        where the game meets the rider; there #546's 38.7° cap
+                        and its parked cranks still bind.
                         `SceneInput.uneased` is the control
     src/game/drawn-line.ts
                         the path an ordinary ride's riders are drawn along and
@@ -448,8 +449,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         planner's corner at 25–45 km/h frame by frame: floor
                         on the speed over the ground, lean ≤ 25°, the rider's
                         and the camera's turn rate and its change, on the road.
-                        ⚠️ **Not in a Delivery round or a lap race, nor with
-                        `uneased`** (`scene.ts` §`easingLine`): those draw
+                        ⚠️ **Not in a group ride, a Delivery round or a lap
+                        race, nor with `uneased`** (`scene.ts`
+                        §`easingLine`): those draw
                         `racingLine` beside the road as before, and a lap
                         race's frame is held identical to the `uneased` one.
                         ⚠️ **Heights are read where a rider is DRAWN**
@@ -650,9 +652,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         rider, so the ground beside it stands still for ten
                         metres at a time: sliding, it rose and fell every metre
                         where one bend's ground lies over the next.
-                        `ground-stands-still.test.ts`. Not in a Delivery round
-                        or a lap race (`slides`), whose rider is laid across the
-                        piece of road under them. The corridor's ends are then
+                        `ground-stands-still.test.ts`. A noisy recorded track
+                        can count as winding. ⚠️ Since #4989 in a group ride, a
+                        Delivery round and a lap race too, whose riders are laid
+                        across the piece of road under them and would turn by up
+                        to 8° at once as one gave way to the next: they, their
+                        camera and what stands on the road are placed on points
+                        that still slide (`RoadCorridor.ridden`). Read
+                        §`riddenRoad`, never `centre`, for anything that moves
+                        along the road. The corridor's ends are then
                         up to half a step off the view's own (`offView`): share
                         nothing out by how far a corridor reaches without it.
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is

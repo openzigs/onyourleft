@@ -63,7 +63,13 @@ import {
   type SceneInput,
 } from './scene';
 import { GameSimulation, atStartLine, type GameState } from './simulation';
-import { ROAD_WIDTH_METRES, corridorOrigin, roadCorridor, type RoadCorridor } from './terrain';
+import {
+  ROAD_WIDTH_METRES,
+  corridorOrigin,
+  riddenRoad,
+  roadCorridor,
+  type RoadCorridor,
+} from './terrain';
 
 /**
  * ⚠️ **The line BESIDE the road, which since #2422 is not an ordinary ride's.**
@@ -134,10 +140,11 @@ function markerOf(frame: SceneFrame, kind: RiderMarker['kind']): RiderMarker {
 
 /**
  * Where a distance falls on the centreline, found by this test from the
- * corridor's own points rather than through `scene.ts`.
+ * corridor's own points rather than through `scene.ts`: the ones a rider is
+ * laid across, where the drawn road's stand still under them (#4989).
  */
 function centreAt(frame: Pick<SceneFrame, 'corridor'>, distance: number): { x: number; z: number } {
-  const centre = frame.corridor.centre;
+  const { centre } = riddenRoad(frame.corridor);
   for (let index = 0; index < centre.length - 1; index += 1) {
     const from = centre[index];
     const to = centre[index + 1];
@@ -160,7 +167,7 @@ function roadHeadingAt(
   frame: SceneFrame,
   distance: number,
 ): { headingX: number; headingZ: number } {
-  const centre = frame.corridor.centre;
+  const { centre } = riddenRoad(frame.corridor);
   let index = 0;
   for (let candidate = 0; candidate < centre.length - 1; candidate += 1) {
     if ((centre[candidate] as (typeof centre)[number]).along > distance) break;
@@ -1364,8 +1371,8 @@ describe('a racer’s cranks in a tight bend — #546', () => {
             // the cranks clear of — as they still do in a round or a race.
             uneased: true,
           };
-          // #4982: on the road an un-eased ride draws, whose points slide with the rider.
-          const road = roadCorridor(route, origin, at, { slides: true });
+          // #4989: with the points an un-eased ride's riders are laid across.
+          const road = roadCorridor(route, origin, at, { ridden: true });
           const markers = placedRiders(input, road).map((placed) => placed.marker);
           expect(markers).toHaveLength(3);
           if (sample % 20 === 0) {

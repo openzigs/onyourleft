@@ -107,7 +107,7 @@ export const HIT_PULSE_HZ = 0.4;
 /** Everything a frame of a lap race knows. */
 export interface LapRaceDrawInput {
   /** The frame's corridor: what the pieces are placed on. Only its centreline is read. */
-  readonly corridor: Pick<RoadCorridor, 'centre'>;
+  readonly corridor: Pick<RoadCorridor, 'centre' | 'ridden'>;
   /** The race as it stands: its course and the puddles on the road. */
   readonly race: Pick<ItemRaceState, 'course' | 'hazards' | 'atMs'>;
   /** The ride's odometer where the race's distance is 0: its start line. */
@@ -183,7 +183,8 @@ export function laneLateral(lane: number): number {
 
 /** The pieces a lap-race frame draws, as `port.ts` §`SceneFrame.lapRace` carries them. @see the header */
 export function lapRaceInView(input: LapRaceDrawInput): LapRaceInView {
-  const { centre } = input.corridor;
+  // #4989: on the points the rider is laid on (`terrain.ts` §`riddenRoad`).
+  const { centre } = input.corridor.ridden ?? input.corridor;
   const { course, hazards, atMs } = input.race;
 
   const pickUps: LapRacePiece[] = [];

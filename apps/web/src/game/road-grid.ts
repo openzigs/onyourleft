@@ -639,7 +639,18 @@ function squaredToRun(
   return squaredToSegment(x, z, ax, az, dx, dz, dx * dx + dz * dz);
 }
 
-/** The squared distance from `(x, z)` to a node's box: nothing in the box is nearer. */
+/**
+ * The squared distance from `(x, z)` to a node's box: nothing in the box is nearer.
+ *
+ * ⚠️ With no margin for rounding, on purpose, where {@link leastToRun} has one
+ * (`strays`). A box's edges are its points' own coordinates, and rounding never
+ * puts two numbers the other way round, so this never comes out over the same
+ * sum for one of its points. Only a place part way along a segment, which is
+ * rounded itself, may read nearer than its box, by the last bit or two of a
+ * coordinate: under a thousand-millionth of a metre. A margin was tried and
+ * taken out again (#4942): it was an addition a box, in a search a sweep makes
+ * millions of times.
+ */
 function squaredToBox(boxes: Float64Array, node: number, x: number, z: number): number {
   const ox = Math.max((boxes[node * 4] as number) - x, 0, x - (boxes[node * 4 + 2] as number));
   const oz = Math.max((boxes[node * 4 + 1] as number) - z, 0, z - (boxes[node * 4 + 3] as number));
@@ -944,13 +955,7 @@ export function otherRoadWithin(
     const to = last[node] as number;
     // Empty, or every segment of it is the caller's own.
     if (from >= to || (from >= ownFirst && to - 1 <= ownLast)) continue;
-    const ox = Math.max((boxes[node * 4] as number) - x, 0, x - (boxes[node * 4 + 2] as number));
-    const oz = Math.max(
-      (boxes[node * 4 + 1] as number) - z,
-      0,
-      z - (boxes[node * 4 + 3] as number),
-    );
-    if (ox * ox + oz * oz >= limit) continue;
+    if (squaredToBox(boxes, node, x, z) >= limit) continue;
     const left = node * 2 + 1;
     if (left < nodes) {
       stack[depth++] = left + 1;

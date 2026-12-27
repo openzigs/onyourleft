@@ -13,7 +13,7 @@
  * lookup under test. Every road is arithmetic, and no real place.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { metres, type RouteProfile } from '@onyourleft/domain';
 import type { BuildingFeature, LandUseFeature } from '@onyourleft/map-features';
@@ -34,9 +34,25 @@ import { finished } from './steps';
 import { corridorOrigin, drawnRoadFrame, drawnRoadPosition, roadCorridor } from './terrain';
 import { townTreesAt } from './town-trees';
 
+/**
+ * The rows of ground slide with the rider wherever the road runs, as they did
+ * before #4982 (`terrain.ts` §`roadCorridor`'s `slides`): no ride's do since
+ * #4989, so the frames that need ground that moves ask for it here.
+ */
+const rows = vi.hoisted(() => ({ slide: false }));
+
+vi.mock('./terrain', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./terrain')>();
+  return {
+    ...actual,
+    roadCorridor: (...[profile, origin, at, options]: Parameters<typeof actual.roadCorridor>) =>
+      actual.roadCorridor(profile, origin, at, rows.slide ? { ...options, slides: true } : options),
+  };
+});
+
 type Frame = ReturnType<typeof sceneFrame>;
 
-/** With `slides`, in a Delivery round, whose rows slide with the rider wherever the road runs (#4982). */
+/** With `slides`, on rows that slide with the rider wherever the road runs. @see rows */
 function frameAt(
   profile: RouteProfile,
   along: number,
@@ -44,12 +60,12 @@ function frameAt(
   slides = false,
 ): Frame {
   const start = atStartLine(profile);
+  rows.slide = slides;
   return sceneFrame({
     profile,
     origin: corridorOrigin(profile),
     state: { ...start, ride: { ...start.ride, distance: metres(along) } },
     scatterItems: Number.MAX_SAFE_INTEGER,
-    ...(slides ? { steeredLateral: 0 } : {}),
     ...(scenery === undefined
       ? {}
       : {
@@ -149,9 +165,9 @@ function ridden(
 describe('a plant beside an open-world road keeps the ground it stands on — #4894', () => {
   it.each([
     ['bends of 14 m', windingRoute(1_500, 60, 160), 1_000, 1_200, false],
-    ['bends of 14 m, in a round', windingRoute(1_500, 60, 160), 1_000, 1_200, true],
+    ['bends of 14 m, under rows that slide', windingRoute(1_500, 60, 160), 1_000, 1_200, true],
     ['wider ones that come back nearer', windingRoute(1_500, 80, 200), 1_400, 1_700, false],
-    ['the wider ones, in a round', windingRoute(1_500, 80, 200), 1_400, 1_700, true],
+    ['the wider ones, under rows that slide', windingRoute(1_500, 80, 200), 1_400, 1_700, true],
   ] as const)(
     'so none near the rider hops onto another leg’s and off again, on %s',
     (_name, road, from, to, slides) => {
@@ -242,11 +258,11 @@ describe('a plant beside an open-world road keeps the ground it stands on — #4
     },
   );
 
-  // In a round and on a ride: the ground of these two stretches all but stands still on a ride since
-  // #4982, so the round is the control, the highest ground over a tree going up and down there.
+  // The ground of these two stretches all but stands still on a ride since #4982, so the rows that
+  // slide are the control, the highest ground over a tree going up and down there.
   const rides = [
     ['on a ride', false],
-    ['in a round', true],
+    ['under rows that slide', true],
   ] as const;
 
   it.each(rides)('and so does a tree on a mapped town’s verge, %s', (_name, slides) => {

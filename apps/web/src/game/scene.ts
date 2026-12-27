@@ -169,6 +169,7 @@ import {
   drawnRoadFrame,
   drawnRoadPosition,
   localGroundPosition,
+  riddenRoad,
   roadCorridor,
   VIEW_AHEAD_METRES,
   type CorridorOrigin,
@@ -1181,9 +1182,10 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   const surfaces = junctionSurfacesInView(input, riderDistance);
   // #4937: a film shot that looks back has more of it built behind the rider.
   const behind = input.behindMetres === undefined ? {} : { behindMetres: input.behindMetres };
-  // #4982: the road's points stand still on a winding road, but not under a
-  // rider laid across them, as a Delivery round's and a lap race's are.
-  const laid = { ...behind, slides: drawnPathOf(input) === undefined };
+  // #4982: the road's points stand still on a winding road. #4989: and a rider
+  // laid across the points under them, as a group ride's, a Delivery round's and
+  // a lap race's are, is given ones that do not (`terrain.ts` §`riddenRoad`).
+  const laid = { ...behind, ridden: drawnPathOf(input) === undefined };
   const corridor =
     surfaces.length === 0
       ? roadCorridor(input.profile, input.origin, riderDistance, laid)
@@ -2570,8 +2572,9 @@ export function placedCyclists(
   if (allowed === 'none') return [];
   const riderDistance = drawnRider(input).distance;
   const seed = scatterSeed(input.profile);
-  const first = corridor.centre[0];
-  const last = corridor.centre[corridor.centre.length - 1];
+  const { centre } = riddenRoad(corridor);
+  const first = centre[0];
+  const last = centre[centre.length - 1];
   const rider = riders[0];
   if (first === undefined || last === undefined || rider === undefined) return [];
   const town = townAt(input.profile, seed, input.mappedTown?.urban ?? NO_URBAN_CLASS);
@@ -2904,8 +2907,9 @@ export function placedMovingCars(
   cyclists: readonly SceneryCyclist[] = [],
 ): readonly MovingCar[] {
   if (!movingCarsAllowed(input)) return [];
-  const first = corridor.centre[0];
-  const last = corridor.centre[corridor.centre.length - 1];
+  const { centre } = riddenRoad(corridor);
+  const first = centre[0];
+  const last = centre[centre.length - 1];
   if (first === undefined || last === undefined || riders[0] === undefined) return [];
   const { profile, origin } = input;
   const rider = drawnRider(input).distance;
@@ -3626,8 +3630,9 @@ function scenery(
   // are carried, so the rest of their slots go to trees and natural scenery.
   const riderPlace = placeOnCorridor(corridor, riderDistance);
   // The road's direction at the rider; none on a corridor of one point, where nothing is behind.
-  const roadFrom = corridor.centre[riderPlace.index] ?? riderPlace;
-  const roadTo = corridor.centre[riderPlace.index + 1] ?? roadFrom;
+  const ridden = riddenRoad(corridor).centre;
+  const roadFrom = ridden[riderPlace.index] ?? riderPlace;
+  const roadTo = ridden[riderPlace.index + 1] ?? roadFrom;
   const roadRun = Math.hypot(roadTo.x - roadFrom.x, roadTo.z - roadFrom.z) || 1;
   const townsOwn = gardenShrubsCarried(
     generatedOnly(
@@ -5070,13 +5075,14 @@ function roadTarget(
   eyeZ: number,
   path?: DrawnLine,
 ): RoadTarget {
+  const { centre } = riddenRoad(corridor);
   const at = (reach: number): RoadTarget => {
     const placed = placeOnCorridor(corridor, atDistance + reach);
     // Past a point-to-point route's end the corridor's points all clamp onto
     // its last one, so the piece the target is on has no length and no
     // direction: the rider's own stands in for it.
-    const from = corridor.centre[placed.index] as CorridorPoint;
-    const to = corridor.centre[placed.index + 1];
+    const from = centre[placed.index] as CorridorPoint;
+    const to = centre[placed.index + 1];
     const pastTheEnd = to === undefined || Math.hypot(to.x - from.x, to.z - from.z) < 1e-6;
     if (path !== undefined) {
       // #2422: ON the drawn path, the line the rider will ride, which is
@@ -5184,8 +5190,9 @@ function headingAt(
   corridor: RoadCorridor,
   index: number,
 ): { readonly headingX: number; readonly headingZ: number } {
-  const from = corridor.centre[index] as CorridorPoint;
-  const ahead = corridor.centre[Math.min(corridor.centre.length - 1, index + 1)];
+  const { centre } = riddenRoad(corridor);
+  const from = centre[index] as CorridorPoint;
+  const ahead = centre[Math.min(centre.length - 1, index + 1)];
   const dx = (ahead?.x ?? from.x + 1) - from.x;
   const dz = (ahead?.z ?? from.z) - from.z;
   const length = Math.hypot(dx, dz);
@@ -5313,10 +5320,11 @@ export function placedRiders(input: SceneInput, corridor: RoadCorridor): readonl
  * The line a frame's riders are eased off for sharp bends on — #1998
  * (`bend-easing.ts`) — or none.
  *
- * ⚠️ **None in a Delivery round or a lap race**, where the drawn place is the
- * place the game's own events meet the rider: a round's obstacles meet them at
- * their odometer and a crash is drawn as one (#1853), and a race draws its
- * racers at their race positions (ADR 0060 D-3.3). Eased there, a crash would
+ * ⚠️ **None in a group ride, a Delivery round or a lap race**, where the drawn
+ * place is the place the game's own events meet the rider: a round's obstacles
+ * meet them at their odometer and a crash is drawn as one (#1853), a race draws
+ * its racers at their race positions (ADR 0060 D-3.3), and a group's bots are
+ * drawn as a race's are (`group-ride/ride-group.ts` §`groupRideDrawing`). Eased there, a crash would
  * be drawn metres short of what it hit. None with the line switched off, the
  * browser gate's control, which draws the riders as they were before #499,
  * and none when {@link SceneInput.uneased} asks for the riders as they were
@@ -5584,8 +5592,9 @@ function ridersOnTheRoad(
   // the corridor this frame built. `markerAt` clamps a rider beyond it to its
   // far end, which is right for ONE pacer "somewhere up there" and would stack
   // a room's worth of riders on one spot on the horizon.
-  const first = corridor.centre[0];
-  const last = corridor.centre[corridor.centre.length - 1];
+  const { centre } = riddenRoad(corridor);
+  const first = centre[0];
+  const last = centre[centre.length - 1];
   for (const remote of input.remoteRiders ?? []) {
     if (first === undefined || last === undefined) break;
     // #2529: on the lap of the corridor they stand on, as a race's bots are
@@ -6479,9 +6488,12 @@ interface CorridorPlacement {
  *
  * Clamped rather than extrapolated at both ends, which is what
  * {@link markerAt} promises and what keeps a bot far up the road on the road.
+ *
+ * On the points riders are laid on, whose indices {@link headingAt} takes —
+ * #4989, `terrain.ts` §`riddenRoad`.
  */
 function placeOnCorridor(corridor: RoadCorridor, atDistance: number): CorridorPlacement {
-  return placeAlong(corridor.centre, atDistance);
+  return placeAlong(riddenRoad(corridor).centre, atDistance);
 }
 
 /**
@@ -6493,9 +6505,10 @@ function movedBy(
   corridor: RoadCorridor,
   atDistance: number,
 ): { readonly x: number; readonly z: number } {
-  if (corridor.unmoved === undefined) return NOT_MOVED;
-  const drawn = placeAlong(corridor.centre, atDistance);
-  const own = placeAlong(corridor.unmoved, atDistance);
+  const { centre, unmoved } = riddenRoad(corridor);
+  if (unmoved === undefined) return NOT_MOVED;
+  const drawn = placeAlong(centre, atDistance);
+  const own = placeAlong(unmoved, atDistance);
   return { x: drawn.x - own.x, z: drawn.z - own.z };
 }
 

@@ -517,6 +517,32 @@ export interface RoadCorridor {
    * winds (@see windsAlong). Absent where they did.
    */
   readonly offView?: number;
+  /**
+   * #4989: the points as they would be had they gone with the rider, for a
+   * ride that lays its riders across the points under them: given where it
+   * asked ({@link roadCorridor}'s `ridden`) and the drawn ones stand still.
+   * Everything that goes along the road is placed on these, and nothing is
+   * drawn from them. @see riddenRoad
+   */
+  readonly ridden?: RiddenRoad;
+}
+
+/** The points a rider is laid across, and where they are before any was moved (#3061). */
+export type RiddenRoad = Pick<RoadCorridor, 'centre' | 'unmoved'>;
+
+/**
+ * The points a ride's riders, its camera and what stands on its road are
+ * placed on — #4989: the drawn road's own, except where those stand still
+ * under a rider laid across them ({@link RoadCorridor.ridden}).
+ *
+ * ⚠️ **Never `centre` itself for something that is moving.** A place across
+ * the road is laid off the direction of the piece of road under it. On points
+ * that slide with the rider that piece turns as smoothly as the road; on
+ * points that stand still it turns by up to 8° at once on a 14 m bend, and the
+ * chase camera with it.
+ */
+export function riddenRoad(corridor: RiddenRoad & Pick<RoadCorridor, 'ridden'>): RiddenRoad {
+  return corridor.ridden ?? corridor;
 }
 
 /** Where the projection is centred, and what "up" is measured from. */
@@ -692,11 +718,16 @@ export function roadCorridor(
     readonly unpainted?: readonly UnpaintedStretch[];
     /**
      * #4982: the points slide along the road with `atDistance` wherever it
-     * runs, a winding stretch too (@see windsAlong). For a ride that lays its
-     * rider across the piece of road under them and not on the drawn path: a
-     * piece passing under them turns them all at once.
+     * runs, a winding stretch too (@see windsAlong). The CONTROL: nothing the
+     * product runs passes it since #4989.
      */
     readonly slides?: boolean;
+    /**
+     * #4989: the ride lays its riders across the points under them and not on
+     * the drawn path — a group ride, a Delivery round and a lap race — so it
+     * is given {@link RoadCorridor.ridden} where the drawn points stand still.
+     */
+    readonly ridden?: boolean;
   } = {},
 ): RoadCorridor {
   const ahead = options.aheadMetres ?? VIEW_AHEAD_METRES;
@@ -742,51 +773,32 @@ export function roadCorridor(
     windsAlong(profile, origin, wholeStep, gridStep, gridSteps);
   const start = winds ? wholeStep * gridStep : atDistance - behind;
   const layout: RibbonLayout = { start, gridStep, pieces, denseGridSteps };
-
-  let centre: CorridorPoint[] = [];
-  for (let point = 0; point <= denseGridSteps * pieces; point += 1) {
-    centre.push(pointAt(profile, origin, layout.start + (point * gridStep) / pieces, smoothing));
-  }
-  for (let grid = denseGridSteps + 1; grid <= gridSteps; grid += 1) {
-    centre.push(pointAt(profile, origin, layout.start + grid * gridStep, smoothing));
-  }
-
-  let routeNormals = ribbonNormals(centre, gridStep / pieces);
+  const { centre, drawn, normals, retraced, steadied } = laidPoints(
+    profile,
+    origin,
+    atDistance,
+    layout,
+    gridSteps,
+    smoothing,
+  );
+  // #4989: and where they would be had they slid, for the riders laid across them.
+  const slid =
+    winds && options.ridden === true
+      ? laidPoints(
+          profile,
+          origin,
+          atDistance,
+          { ...layout, start: atDistance - behind },
+          gridSteps,
+          smoothing,
+        )
+      : undefined;
   const surfaceVertices = centre.length * ROAD_COLUMNS;
   // Fixed for a given corridor configuration, and that is what makes the road's
   // buffer a constant size — see `markSlotCount`.
   const slots = markSlotCount(gridSteps * gridStep);
   const vertices = new Float32Array((surfaceVertices + slots * 4) * 3);
   const colours = new Float32Array(vertices.length);
-  const partners: TurnPartners = {
-    along: new Float64Array(centre.length),
-    across: new Float64Array(centre.length),
-    x: new Float64Array(centre.length),
-    y: new Float64Array(centre.length),
-    z: new Float64Array(centre.length),
-  };
-  const turning: number[] = [];
-  let retraced = retracedRows(
-    centre,
-    routeNormals,
-    atDistance + RETRACE_LOOK_AHEAD_METRES,
-    partners,
-    turning,
-  );
-  // #3254: where the road turns back, its points at whole steps from the tip.
-  const steadied =
-    options.unsmoothed === true
-      ? undefined
-      : steadiedAtTurns(profile, origin, centre, turning, gridStep / pieces, smoothing);
-  if (steadied !== undefined) {
-    centre = steadied;
-    routeNormals = ribbonNormals(centre, gridStep / pieces);
-    retraced = retracedRows(centre, routeNormals, atDistance + RETRACE_LOOK_AHEAD_METRES, partners);
-  }
-  // #3061: the points the road and the ground are drawn on. #4594: laid
-  // across the route's own normals, not the moved points'. @see corridorNormals
-  const drawn = towardTheRidersPass(centre, retraced, partners, atDistance);
-  const normals = routeNormals;
   const surface = roadToTheTurn(normals, retraced);
 
   const unpainted = options.unpainted ?? NO_UNPAINTED;
@@ -796,7 +808,7 @@ export function roadCorridor(
     atDistance,
     behind: winds ? atDistance - start : behind,
     layout,
-    steadied: steadied !== undefined,
+    steadied,
     firstVertex: surfaceVertices,
     slots,
     vertices,
@@ -814,7 +826,69 @@ export function roadCorridor(
     quadCount: centre.length - 1,
     retraced,
     ...(winds ? { offView: start - (atDistance - behind) } : {}),
+    ...(slid === undefined ? {} : { ridden: asRidden(slid) }),
   };
+}
+
+/** A corridor's points from one start, before any road is laid on them. @see laidPoints */
+interface LaidPoints {
+  /** Where they are in plan. */
+  readonly centre: readonly CorridorPoint[];
+  /** The points the road and the ground are drawn on: {@link centre}'s own, but where one was moved (#3061). */
+  readonly drawn: readonly CorridorPoint[];
+  readonly normals: Float64Array;
+  readonly retraced: Uint8Array;
+  /** Whether a turning point moved any of them along the road (#3254). */
+  readonly steadied: boolean;
+}
+
+/** The points of `layout`, as a corridor round a rider at `atDistance` draws them. */
+function laidPoints(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  atDistance: number,
+  { start, gridStep, pieces, denseGridSteps }: RibbonLayout,
+  gridSteps: number,
+  smoothing: number,
+): LaidPoints {
+  let centre: CorridorPoint[] = [];
+  for (let point = 0; point <= denseGridSteps * pieces; point += 1) {
+    centre.push(pointAt(profile, origin, start + (point * gridStep) / pieces, smoothing));
+  }
+  for (let grid = denseGridSteps + 1; grid <= gridSteps; grid += 1) {
+    centre.push(pointAt(profile, origin, start + grid * gridStep, smoothing));
+  }
+  let normals = ribbonNormals(centre, gridStep / pieces);
+  const partners: TurnPartners = {
+    along: new Float64Array(centre.length),
+    across: new Float64Array(centre.length),
+    x: new Float64Array(centre.length),
+    y: new Float64Array(centre.length),
+    z: new Float64Array(centre.length),
+  };
+  const reference = atDistance + RETRACE_LOOK_AHEAD_METRES;
+  const turning: number[] = [];
+  let retraced = retracedRows(centre, normals, reference, partners, turning);
+  // #3254: where the road turns back, its points at whole steps from the tip.
+  // Not on the unsmoothed control, the one road drawn with no smoothing.
+  const steadied =
+    smoothing > 0
+      ? steadiedAtTurns(profile, origin, centre, turning, gridStep / pieces, smoothing)
+      : undefined;
+  if (steadied !== undefined) {
+    centre = steadied;
+    normals = ribbonNormals(centre, gridStep / pieces);
+    retraced = retracedRows(centre, normals, reference, partners);
+  }
+  // #3061: the points the road and the ground are drawn on. #4594: laid
+  // across the route's own normals, not the moved points'. @see corridorNormals
+  const drawn = towardTheRidersPass(centre, retraced, partners, atDistance);
+  return { centre, drawn, normals, retraced, steadied: steadied !== undefined };
+}
+
+/** {@link LaidPoints} as {@link RoadCorridor.ridden} carries them. */
+function asRidden({ centre, drawn }: LaidPoints): RiddenRoad {
+  return { centre: drawn, ...(drawn === centre ? {} : { unmoved: centre }) };
 }
 
 /**
@@ -851,9 +925,17 @@ const lastWinding = new WeakMap<
  * half a grid step of where it otherwise would, with as many points.
  *
  * ⚠️ **On such a road alone.** On any other the rows cross few others, and its
- * road and ground are as they were. Nor in a Delivery round or a lap race
- * (`slides`): a rider there is laid across the piece of road under them, and
- * turned by up to 8° at once on a 14 m bend as one piece gave way to the next.
+ * road and ground are as they were. ⚠️ **But a noisy recorded track can count
+ * as winding**: every turn is added up, left and right, and so is the wander
+ * of the recording. On a straight road with each 10 m point put off at random,
+ * the points stood still in none of 703 frames at 1 m of it, 140 of 729 at 2 m
+ * and 772 of 774 at 3 m (#4987's review). A recorder's error is smoother from
+ * one point to the next than that. It does such a road no harm.
+ *
+ * ⚠️ **In a group ride, a Delivery round and a lap race too** (#4989). A rider
+ * there is laid across the piece of road under them, and would turn by up to
+ * 8° at once on a 14 m bend as one piece gave way to the next, so they are
+ * laid across points that still slide, as they were (@see riddenRoad).
  *
  * A function of the route and the step, asked once a step and not once a frame.
  */

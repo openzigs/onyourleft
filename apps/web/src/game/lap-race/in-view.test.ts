@@ -27,7 +27,8 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { LANE_OFFSETS_METRES } from '../delivery/steer';
-import type { CorridorPoint } from '../terrain';
+import { windingRoute } from '../route-fixtures-testing';
+import { corridorOrigin, roadCorridor, type CorridorPoint } from '../terrain';
 
 import {
   HIT_GLOW_MEAN,
@@ -289,5 +290,26 @@ describe('hitLook — #1902, WCAG 2.3.1', () => {
     const later = slowDown('puddle', 20_000);
     expect(hitLook([first, later], 20_000, false)?.scale).toBeCloseTo(HIT_GROW_FROM, 9);
     expect(1 / HIT_PULSE_HZ / 2).toBeGreaterThan(1);
+  });
+});
+
+describe('on a road whose points stand still, a pick-up is where the racers are laid — #4989', () => {
+  it('and not across the piece of drawn road under it', () => {
+    const profile = windingRoute(1_500, 60, 160);
+    const origin = corridorOrigin(profile);
+    const race = createItemRace({
+      course: COURSE,
+      seed: 1,
+      itemsOn: true,
+      racerIds: ['a'],
+      startMs: 0,
+    });
+    const on = (given: Parameters<typeof lapRaceInView>[0]['corridor']) =>
+      lapRaceInView({ corridor: given, race, startAlong: 1_000 });
+    const road = roadCorridor(profile, origin, 1_051.3, { ridden: true });
+    const drawn = on(road);
+    expect(drawn.pickUps.length).toBeGreaterThan(2);
+    expect(drawn).toStrictEqual(on(roadCorridor(profile, origin, 1_051.3, { slides: true })));
+    expect(drawn).not.toStrictEqual(on({ centre: road.centre }));
   });
 });
