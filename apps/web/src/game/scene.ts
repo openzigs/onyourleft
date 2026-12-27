@@ -170,6 +170,7 @@ import {
   drawnRoadPosition,
   localGroundPosition,
   riddenRoad,
+  roadHeadingAt,
   roadCorridor,
   VIEW_AHEAD_METRES,
   type CorridorOrigin,
@@ -5175,7 +5176,8 @@ function easedReach(allowed: number): number {
  * Which way the road runs at a corridor point.
  *
  * ⚠️ **One function, because since #349 two things need it**: the camera, and
- * every marker that has a front. A second copy would be the *"separately
+ * the rider's marker — and until #4992 every other, which `terrain.ts`
+ * §`roadHeadingAt` now lays, eased from piece to piece. A second copy would be the *"separately
  * computed value that can drift"* #94's third criterion forbids, arrived at
  * from the side — and it would drift by exactly the amount that puts a rider on
  * a bicycle at an angle to the road they are on.
@@ -6299,7 +6301,15 @@ function markerAt(
   }
   // ⚠️ The road's heading at **this** marker's own distance, not the
   // camera's — #349. @see RiderMarker.headingX
-  const road = headingAt(corridor, at.index);
+  // ⚠️ And eased from each piece of road to the next for everybody but the
+  // rider — #4992. The pieces slide with the rider, so a bot gaining on them or
+  // losing ground goes from one to another: laid across the piece under it, it
+  // jumped sideways at each, up to 0.34 m in a frame on a planner's corner.
+  // ⚠️ The rider's is the camera's own (`chaseRider`). The eased one is the
+  // same at the rider on every road but one that turns back at one point,
+  // where it put them up to 1 m from where the camera has them.
+  const road =
+    kind === 'rider' ? headingAt(corridor, at.index) : roadHeadingAt(corridor, atDistance);
   const lateral = across.metres;
   // ⚠️ #1995: the marker FACES the way its bicycle points, from where its
   // rear wheel is to where its front wheel is, half a bicycle behind and

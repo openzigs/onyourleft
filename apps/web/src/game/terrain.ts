@@ -573,7 +573,8 @@ export interface RoadPlace {
  * The tightest bend {@link roadPlaceAt} eases a heading round, metres of
  * radius: **2.5**. Tighter than that between two pieces of road, the road
  * doubles back (@see steadiedAtTurns), and there is no way between the two for
- * anything to be laid across. A planner's 147° corner is drawn at 3.4 m.
+ * anything to be laid across. A planner's 147° corner is drawn at 3.4 m, and
+ * at 5 here a cone on it jumped up to 1.05 m in a frame (`standing-pieces.test.ts`).
  */
 const TIGHTEST_EASED_METRES = 2.5;
 
@@ -597,11 +598,12 @@ const TIGHTEST_EASED_METRES = 2.5;
  * (`scene.ts` §`headingAt`), and what they meet is drawn where they meet it.
  * Read at `along`, it stood up to 0.23 m along the road from there.
  *
- * What stands still is drawn within 5 cm of one place for as far ahead as the
+ * What stands still is drawn within 5 cm of one place on the three roads #4990
+ * measured, and within 8 cm on a planner's 147° corner, for as far ahead as the
  * points are two metres apart ({@link CORRIDOR_DENSE_AHEAD_METRES}). Beyond,
  * they are ten apart: the road itself cuts each bend, not the same way from
  * one frame to the next, and what stands on it goes with it: by up to 2 m, no
- * more than 6 cm of it in a frame, on the three roads #4990 measured.
+ * more than 6 cm of it in a frame, on those three roads.
  * And it goes with a turnaround's far pass (@see towardTheRidersPass).
  */
 export function roadPlaceAt(corridor: PlacesOnRoad, along: number): RoadPlace | undefined {
@@ -614,13 +616,36 @@ export function roadPlaceAt(corridor: PlacesOnRoad, along: number): RoadPlace | 
   const from = centre[on] as CorridorPoint;
   const to = centre[on + 1] as CorridorPoint;
   const share = shareOf(from, to, along);
-  const back = along - (corridor.riderPastPoint ?? 0);
   return {
     x: from.x + (to.x - from.x) * share,
     y: from.y + (to.y - from.y) * share,
     z: from.z + (to.z - from.z) * share,
-    ...(easedHeading(centre, pieceAt(centre, back), back) ?? headingOf(from, to)),
+    ...roadHeadingAt(corridor, along),
   };
+}
+
+/**
+ * Which way the road runs at the odometer reading `along`, for what is laid
+ * across it there: {@link roadPlaceAt}'s heading, whose notes say how it is
+ * eased and why it is read {@link RoadCorridor.riderPastPoint} back. Outside
+ * the corridor's span, the heading of its end; north on one with no length.
+ *
+ * Everybody on the road but the rider, where they are not on a drawn path, is
+ * laid across it on this too (`scene.ts` §`markerAt`) — #4992: a bot gaining on the rider goes from one
+ * piece of road to the next as a cone does, and jumped as one did.
+ */
+export function roadHeadingAt(
+  corridor: PlacesOnRoad,
+  along: number,
+): Pick<RoadPlace, 'headingX' | 'headingZ'> {
+  const { centre } = riddenRoad(corridor);
+  const on = pieceAt(centre, along);
+  const to = centre[on + 1];
+  if (to === undefined) return { headingX: 0, headingZ: 1 };
+  const back = along - (corridor.riderPastPoint ?? 0);
+  return (
+    easedHeading(centre, pieceAt(centre, back), back) ?? headingOf(centre[on] as CorridorPoint, to)
+  );
 }
 
 /** The piece of road `along` is on: its first point's index, the first or last piece's past either end. */
