@@ -562,20 +562,29 @@ describe('the loaded sky is the photograph with its own trees cut out, in every 
       // The texture a view draws and prefilters is the one handed, cut in place.
       expect(sky.texture).toBe(handed);
       expect(landOver(kind, sky.texture)).toBe(0);
-      // Written as the texels it is read as: where the tree stood is the sky's 1.
-      const at = (rowAt(6.25) * WIDTH + 105) * 4;
-      expect(Array.from(handed.image.data.subarray(at, at + 3))).toEqual(
-        Array.from({ length: 3 }, () => KINDS[kind].sky),
-      );
+      // Written as the texels it is read as: where the tree stood is the sky
+      // of its own row, far from it.
+      const texel = (column: number): readonly number[] => {
+        const at = (rowAt(6.25) * WIDTH + column) * 4;
+        return Array.from(handed.image.data.subarray(at, at + 3)).map(KINDS[kind].read);
+      };
+      expect(texel(105)).toEqual(texel(650));
+      // A clear sky of 1 is 1 again but for the sun put back in it (#4976).
+      expect(texel(105)[0]).toBeGreaterThan(0.8);
+      expect(texel(105)[0]).toBeLessThan(1);
       // Cut BEFORE the bands were read: the far end converges on a sky with no tree in it.
-      for (const channel of sky.skyline) expect(channel).toBe(1);
-      for (const direction of sky.directions) expect(direction).toEqual([1, 1, 1]);
+      for (const channel of sky.skyline) expect(channel).toBeCloseTo(texel(650)[0] as number, 5);
+      for (const direction of sky.directions) {
+        for (const channel of direction) expect(channel).toBeCloseTo(texel(650)[0] as number, 5);
+      }
 
       // Every weather's sky is graded from the cut one. The control is the same
       // grade of the photograph as it came, which keeps its tree.
+      // Its texels above the horizon are what a weather reads (#4976).
       const uncut = {
         ...sky,
         texture: photograph(kind),
+        photograph: photograph(kind).image.data,
       } as unknown as Renderer.RealisticSky;
       for (const weather of [
         { dusk: true, rain: false },
@@ -595,4 +604,92 @@ describe('the loaded sky is the photograph with its own trees cut out, in every 
       renderer.releaseWeatheredSkies(uncut);
     },
   );
+});
+
+describe('a loaded clear sky is clear all the way round, and each weather keeps the photograph’s clouds — #4976', () => {
+  const WIDTH = 256;
+  const HEIGHT = 128;
+  /** The texel types a sky is loaded in, by three's own numbers, as the describe above has them. */
+  const KINDS = {
+    half: { type: 1016, sky: 0x3c00, storm: 0x3400, sun: 0x5400, read: halfToFloat },
+    float: { type: 1015, sky: 1, storm: 1 / 4, sun: 64, read: (value: number) => value },
+  } as const;
+  type Kind = keyof typeof KINDS;
+
+  /** A sky of 1 from the picture's column 213 round to 60, a storm of a quarter the rest of the way, and a sun in it. */
+  function stormy(kind: Kind): {
+    image: { width: number; height: number; data: Uint16Array | Float32Array };
+    type: number;
+    dispose: () => void;
+  } {
+    const { type, sky, storm, sun } = KINDS[kind];
+    const length = WIDTH * HEIGHT * 4;
+    const data = kind === 'half' ? new Uint16Array(length) : new Float32Array(length);
+    for (let at = 0; at < WIDTH * HEIGHT; at += 1) {
+      const column = at % WIDTH;
+      data.fill(column >= 213 || column < 60 ? sky : storm, at * 4, at * 4 + 4);
+    }
+    const sunAt = (28 * WIDTH + 154) * 4;
+    data.fill(sun, sunAt, sunAt + 3);
+    return { image: { width: WIDTH, height: HEIGHT, data }, type, dispose: () => undefined };
+  }
+
+  /** The darkest of a sky's sixteen directions over the brightest. @see skyHorizonTable */
+  const darkest = ({ directions }: Renderer.RealisticSky): number => {
+    const greens = directions.map(([, green]) => green);
+    return Math.min(...greens) / Math.max(...greens);
+  };
+  const texelsOf = (sky: Renderer.RealisticSky): number[] =>
+    Array.from((sky.texture.image as unknown as { data: ArrayLike<number> }).data);
+
+  it.each(['half', 'float'] as const)('in a sky of %s texels', async (kind) => {
+    const renderer = await freshRenderer();
+    const handed = stormy(kind);
+    await expect(
+      renderer.loadRealisticWorldOnce({
+        ...loadersFor(renderer),
+        sky: () => Promise.resolve(handed) as never,
+      }),
+    ).resolves.toEqual({ loaded: true });
+    const sky = renderer.realisticSkyOfLoadedWorld();
+    if (sky === undefined) throw new Error('no world was loaded');
+
+    // The texture a view draws and prefilters is the one handed, painted in place.
+    expect(sky.texture).toBe(handed);
+    const texel = (row: number, column: number): number =>
+      KINDS[kind].read(handed.image.data[(row * WIDTH + column) * 4 + 1] ?? Number.NaN);
+    for (const row of [50, 57, 63]) {
+      const across = Array.from({ length: WIDTH }, (_, column) => texel(row, column));
+      expect(Math.min(...across) / Math.max(...across), `row ${String(row)}`).toBeGreaterThan(0.85);
+    }
+    // Under the horizon it is the photograph's.
+    expect(texel(64, 154)).toBe(1 / 4);
+    // Painted BEFORE the bands were read, so the haze is clear on every side too.
+    expect(darkest(sky)).toBeGreaterThan(0.95);
+    expect(sky.sunU).toBe(154.5 / WIDTH);
+
+    // Every weather is the photograph's, texel for texel: the same grade of a
+    // sky nothing was painted over.
+    const asPhotographed = {
+      ...sky,
+      texture: stormy(kind),
+      photograph: [],
+    } as unknown as Renderer.RealisticSky;
+    for (const weather of [
+      { dusk: true, rain: false },
+      { dusk: false, rain: true },
+      { dusk: false, rain: false, overcast: true },
+      { dusk: true, rain: true },
+    ]) {
+      const name = JSON.stringify(weather);
+      const weathered = renderer.weatheredSkyOf(sky, weather);
+      expect(texelsOf(weathered), name).toEqual(
+        texelsOf(renderer.weatheredSkyOf(asPhotographed, weather)),
+      );
+      expect(weathered.upward, name).toBe(sky.upward);
+      // Its storm is still there.
+      expect(darkest(weathered), name).toBeLessThan(0.5);
+    }
+    renderer.releaseWeatheredSkies(asPhotographed);
+  });
 });
