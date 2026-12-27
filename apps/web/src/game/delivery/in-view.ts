@@ -43,14 +43,16 @@
  * as `scene.ts` §`markerAt` places a rider: interpolated between its points by
  * `along`, never `distance` (#253), and moved across the road along its
  * normal, `(−headingZ, headingX)`, at the road's height, which is flat across
- * its width. A marker is placed where #1808's pick found the house's front
- * step, which is already in local metres.
+ * its width. Since #4990 that normal turns smoothly along the road, so a cone
+ * that stands still is drawn still (`terrain.ts` §`roadPlaceAt`). A marker is
+ * placed where #1808's pick found the house's front step, which is already in
+ * local metres.
  *
  * ⚠️ **The corridor is read here, not through `scene.ts`**: importing
  * `scene.ts` would run every module it imports, and Delivery's code may reach
  * nothing it does not need (ADR 0059 D-2, `delivery-cannot-reach-trainer.test.ts`).
- * The interpolation is `scene.ts` §`placeOnCorridor`'s, restated, and the
- * test holds it to the corridor's own points and the road's normal.
+ * `terrain.ts` §`roadPlaceAt` is what reads it, and `standing-pieces.test.ts`
+ * holds it to where `scene.ts` lays the rider.
  *
  * ## The parcel's height, which the throw does not model
  *
@@ -108,7 +110,7 @@ import type {
   DeliveryPiece,
   DeliveryWeatherFrame,
 } from '../port';
-import type { CorridorPoint, RoadCorridor } from '../terrain';
+import { roadPlaceAt, type PlacesOnRoad, type RoadPlace } from '../terrain';
 
 import { CAMERA_BEHIND_RIDER_METRES } from './camera-clear';
 import {
@@ -147,8 +149,8 @@ export const PARCEL_SPIN_TURNS = 1;
 
 /** Everything a frame of a Delivery round knows. */
 export interface DeliveryDrawInput {
-  /** The frame's corridor: what the pieces are placed on. Only its centreline is read. */
-  readonly corridor: Pick<RoadCorridor, 'centre' | 'ridden'>;
+  /** The frame's corridor: what the pieces are placed on, by the points its riders are laid on. */
+  readonly corridor: PlacesOnRoad;
   /** The round's houses, as #1808 picked them. */
   readonly targets: readonly DeliveryTarget[];
   /** The round as it stands: which houses still expect a parcel. */
@@ -196,51 +198,8 @@ export interface DeliveryDrawInput {
   readonly landed?: readonly ParcelLanded[];
 }
 
-/** A place on the corridor, and which way the road runs there. */
-interface OnCorridor {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-  readonly headingX: number;
-  readonly headingZ: number;
-}
-
-/**
- * Where `along` falls on the corridor, between its points, and the road's
- * heading there: `scene.ts` §`placeOnCorridor` and §`headingAt`. `undefined`
- * outside the corridor's span, or on a corridor with no length.
- */
-function onCorridor(centre: readonly CorridorPoint[], along: number): OnCorridor | undefined {
-  const last = centre.length - 1;
-  if (last <= 0 || !Number.isFinite(along)) return undefined;
-  const first = centre[0] as CorridorPoint;
-  if (along < first.along || along > (centre[last] as CorridorPoint).along) return undefined;
-  // The last point at or before `along`, never the last index.
-  let low = 0;
-  let high = last - 1;
-  while (low < high) {
-    const middle = (low + high + 1) >> 1;
-    if ((centre[middle] as CorridorPoint).along > along) high = middle - 1;
-    else low = middle;
-  }
-  const from = centre[low] as CorridorPoint;
-  const to = centre[low + 1] as CorridorPoint;
-  const span = to.along - from.along;
-  const fraction = span > 0 ? Math.min(1, Math.max(0, (along - from.along) / span)) : 0;
-  const dx = to.x - from.x;
-  const dz = to.z - from.z;
-  const length = Math.hypot(dx, dz);
-  return {
-    x: from.x + dx * fraction,
-    y: from.y + (to.y - from.y) * fraction,
-    z: from.z + dz * fraction,
-    headingX: length > 0 ? dx / length : 0,
-    headingZ: length > 0 ? dz / length : 1,
-  };
-}
-
 /** `at` moved `across` metres to the rider's right, at `up` above the road, facing `turn` from the road's heading. */
-function placed(at: OnCorridor, across: number, up: number, turn: number): DeliveryPiece {
+function placed(at: RoadPlace, across: number, up: number, turn: number): DeliveryPiece {
   return {
     x: at.x - at.headingZ * across,
     y: at.y + up,
@@ -251,15 +210,14 @@ function placed(at: OnCorridor, across: number, up: number, turn: number): Deliv
 
 /** The pieces a Delivery frame draws, as `port.ts` §`SceneFrame.delivery` carries them. @see the header */
 export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
-  // #4989: on the points the rider is laid on (`terrain.ts` §`riddenRoad`).
-  const { centre } = input.corridor.ridden ?? input.corridor;
+  const { corridor } = input;
   const sinceStep = Math.min(1, Math.max(0, input.sinceStep ?? 0));
 
   const markers: DeliveryMarkerPiece[] = [];
   const { revealMetres, riderAlong } = input;
   for (const target of input.targets) {
     if (input.round.houses[target.position] !== 'expecting') continue;
-    if (onCorridor(centre, target.distance) === undefined) continue;
+    if (roadPlaceAt(corridor, target.distance) === undefined) continue;
     // #2366: in rain or at dusk, only once the rider is close enough to see it.
     if (!revealed(target.distance, riderAlong, revealMetres)) continue;
     // #2365: a mailbox wears its own marker, at the kerb where it stands.
@@ -268,7 +226,7 @@ export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
   }
   // #2365: a house that must not get a parcel wears its sign for the whole round.
   for (const house of input.noDelivery ?? []) {
-    if (onCorridor(centre, house.distance) === undefined) continue;
+    if (roadPlaceAt(corridor, house.distance) === undefined) continue;
     // #2366, the owner's ruling of 2026-11-12: in rain or at dusk its sign is
     // revealed as a house's marker is, only once the rider is that near it.
     if (!revealed(house.distance, riderAlong, revealMetres)) continue;
@@ -277,7 +235,7 @@ export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
 
   // #2577: where each parcel came down lately, a hit on its house and a miss where it fell.
   for (const landed of input.landed ?? []) {
-    const mark = landedMark(landed, input.targets, input.noDelivery ?? [], centre, riderAlong);
+    const mark = landedMark(landed, input.targets, input.noDelivery ?? [], corridor, riderAlong);
     if (mark !== undefined) markers.push(mark);
   }
 
@@ -288,7 +246,7 @@ export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
       flight,
       (input.throws.tick - parcel.launchTick + sinceStep) * DELIVERY_TICK_SECONDS,
     );
-    const at = onCorridor(centre, parcel.launchAlong + parcel.speed * seconds);
+    const at = roadPlaceAt(corridor, parcel.launchAlong + parcel.speed * seconds);
     if (at === undefined) continue;
     const share = seconds / flight;
     const across = PARCEL_THROW_SPEED_METRES_PER_SECOND * seconds;
@@ -312,7 +270,7 @@ export function deliveryInView(input: DeliveryDrawInput): DeliveryInView {
         ? 0
         : (obstacleState.tick - started + sinceStep) * DELIVERY_TICK_SECONDS;
     // #2364: another rider is drawn where they have ridden to.
-    const at = onCorridor(centre, obstacleAlong(obstacle, seconds));
+    const at = roadPlaceAt(corridor, obstacleAlong(obstacle, seconds));
     if (at === undefined) return;
     // A car pulling out is drawn DRIVING out: turned along its path, its
     // wheels rolling and steered, its road-side indicator on.
@@ -406,7 +364,7 @@ function landedMark(
   landed: ParcelLanded,
   targets: readonly DeliveryTarget[],
   noDelivery: readonly DeliveryTarget[],
-  centre: readonly CorridorPoint[],
+  corridor: PlacesOnRoad,
   riderAlong: number | undefined,
 ): DeliveryMarkerPiece | undefined {
   const kind = landed.kind === 'delivered' ? 'delivered' : 'missed';
@@ -420,14 +378,14 @@ function landedMark(
   let along: number;
   let across: number;
   if (house !== undefined) {
-    const at = onCorridor(centre, house.distance);
+    const at = roadPlaceAt(corridor, house.distance);
     if (at === undefined) return undefined;
     natural = { x: house.x, y: house.y, z: house.z, yaw: house.yaw, kind };
     along = house.distance;
     // The doorstep's offset to the right of the road there: `placed`'s right, read back.
     across = -(house.x - at.x) * at.headingZ + (house.z - at.z) * at.headingX;
   } else {
-    const at = onCorridor(centre, landed.along);
+    const at = roadPlaceAt(corridor, landed.along);
     if (at === undefined) return undefined;
     along = landed.along;
     across = landed.side === 'right' ? landed.across : -landed.across;
@@ -436,7 +394,7 @@ function landedMark(
   if (riderAlong === undefined || !Number.isFinite(riderAlong)) return natural;
   const seen = inChaseView(along, across, riderAlong);
   if (seen.along === along && seen.across === across) return natural;
-  const at = onCorridor(centre, seen.along);
+  const at = roadPlaceAt(corridor, seen.along);
   if (at === undefined) return natural;
   return { ...placed(at, seen.across, 0, 0), kind };
 }

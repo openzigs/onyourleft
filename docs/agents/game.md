@@ -660,7 +660,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         camera and what stands on the road are placed on points
                         that still slide (`RoadCorridor.ridden`). Read
                         §`riddenRoad`, never `centre`, for anything that moves
-                        along the road. The corridor's ends are then
+                        along the road. ⚠️ Since #4990 what stands on the road
+                        in a round or a race, a cone or a puddle, is placed by
+                        §`roadPlaceAt`, whose heading is eased from one piece of
+                        road to the next: laid across the piece under it, a cone
+                        jumped sideways, up to 0.32 m, as the pieces slid by
+                        (`standing-pieces.test.ts`). The corridor's ends are then
                         up to half a step off the view's own (`offView`): share
                         nothing out by how far a corridor reaches without it.
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is

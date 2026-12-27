@@ -12,6 +12,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   altitudeMetres,
   degreesLatitude,
+  degreesLongitude,
   geographicPosition,
   metres,
   metresPerSecond,
@@ -20,6 +21,7 @@ import {
   type RouteProfile,
 } from '@onyourleft/domain';
 
+import { drawnLine } from './drawn-line';
 import { NO_LAND_CLASS } from './land-class';
 import { groundHeightReader, terrainCorridor, type TerrainMesh } from './landform';
 import {
@@ -32,6 +34,7 @@ import {
 import { scatterAt, scatterSeed } from './scatter';
 import {
   cameraPose,
+  chaseRider,
   drawnRiderDistance,
   placedCyclists,
   placedMovingCars,
@@ -406,6 +409,22 @@ describe('nor does it move under a rider laid across the road and not on the dra
   });
 });
 
+/** 320 m of straight road, and then almost all the way round a bend of 13 m to the finish. */
+function windingToTheFinish(): RouteProfile {
+  const points: RoutePoint[] = [];
+  let [x, z, heading] = [0, 0, 0];
+  for (let along = 0; along <= 400; along += 5) {
+    points.push({
+      position: geographicPosition(degreesLatitude(z / 111_320), degreesLongitude(x / 111_320)),
+      elevation: altitudeMetres(10 + along * 0.05),
+    });
+    if (along >= 320) heading += 5 / 13;
+    x += 5 * Math.sin(heading);
+    z += 5 * Math.cos(heading);
+  }
+  return routeProfile(points);
+}
+
 describe('and no rider is turned at once by a point standing still under them — #4989', () => {
   const ROADS: readonly (readonly [string, RouteProfile])[] = [
     ['a climb with bends of 14 m', climbing(windingRoute(1_500, 60, 160), 0.1)],
@@ -528,5 +547,37 @@ describe('and no rider is turned at once by a point standing still under them �
     expect(over).toBeLessThan(0.01);
     // The control: the two are not one list.
     expect(off).toBeGreaterThan(0.01);
+  });
+
+  it('nor is the camera, coming up to the finish of a road that winds right up to it — #4990', () => {
+    const profile = windingToTheFinish();
+    const origin = corridorOrigin(profile);
+    let still = 0;
+    for (let toGo = 24; toGo > 0; toGo -= 0.2) {
+      const along = profile.totalDistance - toGo;
+      const corridor = roadCorridor(profile, origin, along, { ridden: true });
+      if (corridor.ridden !== undefined) still += 1;
+      const slid = roadCorridor(profile, origin, along, { slides: true });
+      expect(cameraPose(corridor, along, 1.4), `${toGo.toFixed(1)} m to go`).toStrictEqual(
+        cameraPose(slid, along, 1.4),
+      );
+    }
+    expect(still).toBeGreaterThan(40);
+  });
+
+  it('and one off either end of the road is drawn at the end of the points it is laid on — #4990', () => {
+    const profile = ROADS[0]?.[1] as RouteProfile;
+    const origin = corridorOrigin(profile);
+    const path = drawnLine(profile);
+    const corridor = roadCorridor(profile, origin, 1_052.3, { ridden: true });
+    const slid = roadCorridor(profile, origin, 1_052.3, { slides: true });
+    for (const gap of [-90, 500]) {
+      const place = chaseRider(corridor, 1_052.3 + gap, 0, path);
+      expect(place).toStrictEqual(chaseRider(slid, 1_052.3 + gap, 0, path));
+      // The control: the drawn points end elsewhere.
+      expect(place).not.toStrictEqual(
+        chaseRider({ ...corridor, ridden: { centre: corridor.centre } }, 1_052.3 + gap, 0, path),
+      );
+    }
   });
 });

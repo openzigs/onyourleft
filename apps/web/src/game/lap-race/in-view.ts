@@ -80,7 +80,7 @@ import { PICK_UP_FRACTIONS, type ItemRaceState, type OffsetEffect } from '@onyou
 
 import { LANE_OFFSETS_METRES } from '../delivery/steer';
 import type { LapRaceInView, LapRacePiece, RaceHitLook } from '../port';
-import type { CorridorPoint, RoadCorridor } from '../terrain';
+import { roadPlaceAt, type PlacesOnRoad, type RoadPlace } from '../terrain';
 
 /** How long a hit effect takes to grow to its full size, with motion, ms. */
 export const HIT_GROW_MS = 250;
@@ -106,59 +106,16 @@ export const HIT_PULSE_HZ = 0.4;
 
 /** Everything a frame of a lap race knows. */
 export interface LapRaceDrawInput {
-  /** The frame's corridor: what the pieces are placed on. Only its centreline is read. */
-  readonly corridor: Pick<RoadCorridor, 'centre' | 'ridden'>;
+  /** The frame's corridor: what the pieces are placed on, by the points its riders are laid on. */
+  readonly corridor: PlacesOnRoad;
   /** The race as it stands: its course and the puddles on the road. */
   readonly race: Pick<ItemRaceState, 'course' | 'hazards' | 'atMs'>;
   /** The ride's odometer where the race's distance is 0: its start line. */
   readonly startAlong: number;
 }
 
-/** A place on the corridor, and which way the road runs there. */
-interface OnCorridor {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-  readonly headingX: number;
-  readonly headingZ: number;
-}
-
-/**
- * Where `along` falls on the corridor, between its points, and the road's
- * heading there: `delivery/in-view.ts`' own, restated so that the lap race
- * reaches none of Delivery's modules but its lanes. `undefined` outside the
- * corridor's span, or on a corridor with no length.
- */
-function onCorridor(centre: readonly CorridorPoint[], along: number): OnCorridor | undefined {
-  const last = centre.length - 1;
-  if (last <= 0 || !Number.isFinite(along)) return undefined;
-  const first = centre[0] as CorridorPoint;
-  if (along < first.along || along > (centre[last] as CorridorPoint).along) return undefined;
-  let low = 0;
-  let high = last - 1;
-  while (low < high) {
-    const middle = (low + high + 1) >> 1;
-    if ((centre[middle] as CorridorPoint).along > along) high = middle - 1;
-    else low = middle;
-  }
-  const from = centre[low] as CorridorPoint;
-  const to = centre[low + 1] as CorridorPoint;
-  const span = to.along - from.along;
-  const fraction = span > 0 ? Math.min(1, Math.max(0, (along - from.along) / span)) : 0;
-  const dx = to.x - from.x;
-  const dz = to.z - from.z;
-  const length = Math.hypot(dx, dz);
-  return {
-    x: from.x + dx * fraction,
-    y: from.y + (to.y - from.y) * fraction,
-    z: from.z + dz * fraction,
-    headingX: length > 0 ? dx / length : 0,
-    headingZ: length > 0 ? dz / length : 1,
-  };
-}
-
 /** `at` moved `across` metres to the rider's right, facing along the road. */
-function placed(at: OnCorridor, across: number): LapRacePiece {
+function placed(at: RoadPlace, across: number): LapRacePiece {
   return {
     x: at.x - at.headingZ * across,
     y: at.y,
@@ -183,14 +140,16 @@ export function laneLateral(lane: number): number {
 
 /** The pieces a lap-race frame draws, as `port.ts` §`SceneFrame.lapRace` carries them. @see the header */
 export function lapRaceInView(input: LapRaceDrawInput): LapRaceInView {
-  // #4989: on the points the rider is laid on (`terrain.ts` §`riddenRoad`).
-  const { centre } = input.corridor.ridden ?? input.corridor;
+  const { corridor } = input;
   const { course, hazards, atMs } = input.race;
 
   const pickUps: LapRacePiece[] = [];
   for (let lap = 0; lap < course.laps; lap += 1) {
     for (const fraction of PICK_UP_FRACTIONS) {
-      const at = onCorridor(centre, input.startAlong + (lap + fraction) * course.lapLengthMetres);
+      const at = roadPlaceAt(
+        corridor,
+        input.startAlong + (lap + fraction) * course.lapLengthMetres,
+      );
       if (at !== undefined) pickUps.push(placed(at, 0));
     }
   }
@@ -198,7 +157,7 @@ export function lapRaceInView(input: LapRaceDrawInput): LapRaceInView {
   const puddles: LapRacePiece[] = [];
   for (const hazard of hazards) {
     if (!(hazard.untilMs > atMs)) continue;
-    const at = onCorridor(centre, input.startAlong + hazard.position);
+    const at = roadPlaceAt(corridor, input.startAlong + hazard.position);
     if (at !== undefined) puddles.push(placed(at, laneLateral(hazard.lane)));
   }
 
