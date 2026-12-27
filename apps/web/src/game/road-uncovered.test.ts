@@ -22,7 +22,12 @@ import {
 } from '@onyourleft/domain';
 
 import { NO_LAND_CLASS } from './land-class';
-import { terrainCorridor, VERGE_DROP_METRES, type TerrainMesh } from './landform';
+import {
+  groundHeightReader,
+  terrainCorridor,
+  VERGE_DROP_METRES,
+  type TerrainMesh,
+} from './landform';
 import {
   hairpinRoute,
   plannerCornerRoute,
@@ -76,8 +81,36 @@ function climbing(profile: RouteProfile, grade: number): RouteProfile {
  * road, twice a row.
  */
 function groundOverRoad({ corridor, terrain }: Frame, along: number): number {
+  return standsOverRoad(corridor, along, terrain.mesh, () => false);
+}
+
+/**
+ * And how far another stretch of the drawn road does: one more than
+ * {@link OWN_STRETCH_METRES} along it from the place it stands over.
+ */
+function roadOverRoad({ corridor }: Pick<Frame, 'corridor'>, along: number): number {
+  const { centre, vertices, indices } = corridor;
+  const placed = centre.length * ROAD_COLUMNS;
+  // The road itself: what follows it in the list is laid on it.
+  const drawn = indices.filter((_, at) => (indices[at - (at % 3)] as number) < placed);
+  return standsOverRoad(corridor, along, { vertices, indices: drawn }, (vertex, at) => {
+    const there = centre[Math.floor(vertex / ROAD_COLUMNS)]?.along ?? Number.NaN;
+    return Math.abs(there - at) < OWN_STRETCH_METRES;
+  });
+}
+
+/** How much of the road either side of a place is that place's own, metres: two rows. */
+const OWN_STRETCH_METRES = 4.5;
+
+function standsOverRoad(
+  corridor: Frame['corridor'],
+  along: number,
+  { vertices, indices }: Pick<TerrainMesh, 'vertices' | 'indices'>,
+  own: (vertex: number, at: number) => boolean,
+): number {
   const { centre, vertices: road, retraced } = corridor;
   const [xs, ys, zs]: [number[], number[], number[]] = [[], [], []];
+  const alongs: number[] = [];
   for (let row = 0; row + 1 < centre.length; row += 1) {
     const at = centre[row]?.along ?? Number.NaN;
     if (!(at >= along - 2 && at <= along + AHEAD_METRES)) continue;
@@ -95,12 +128,12 @@ function groundOverRoad({ corridor, terrain }: Frame, along: number): number {
         xs.push(x);
         ys.push(y);
         zs.push(z);
+        alongs.push(at);
       }
     }
   }
   const [lowX, highX] = [Math.min(...xs), Math.max(...xs)];
   const [lowZ, highZ] = [Math.min(...zs), Math.max(...zs)];
-  const { vertices, indices } = terrain.mesh;
   let most = Number.NEGATIVE_INFINITY;
   for (let at = 0; at < indices.length; at += 3) {
     const [a, b, c] = [at, at + 1, at + 2].map((index) => (indices[index] as number) * 3) as [
@@ -128,6 +161,7 @@ function groundOverRoad({ corridor, terrain }: Frame, along: number): number {
       const u = ((bx - x) * (cz - z) - (cx - x) * (bz - z)) / area;
       const v = ((cx - x) * (az - z) - (ax - x) * (cz - z)) / area;
       if (u < 0 || v < 0 || u + v > 1) continue;
+      if (own(indices[at] as number, alongs[place] as number)) continue;
       const height =
         u * (vertices[a + 1] as number) +
         v * (vertices[b + 1] as number) +
@@ -236,46 +270,114 @@ describe('no ground is drawn over the ridden road — #4970', () => {
   });
 });
 
-// ⚠️ Measured, not cured — #4982. On both, two legs of one road stand nearer
-// than a road's width where they part, the later one metres higher: its own
-// carriageway lies over the ridden one, and the ground there is the verge at
-// its edge. No ground lowered would uncover it. This fails the day one leg is
-// drawn clear of the other, and `docs/agents/game.md` names both until then.
-describe('but where a later leg of the road itself lies over it — #4982', () => {
-  it.each([
-    [
-      'a turn back at 165°, climbing at 10 %',
-      () => climbing(reversalRoute(165), 0.1),
-      940,
-      970,
-      5.31,
-    ],
-    [
-      'a corner of 147°, climbing at 10 %',
-      () => plannerCornerRoute(147, 'left', 0.1),
-      1_440,
-      1_487,
-      2.31,
-    ],
-  ] as const)('ground stands on it, on %s', (_name, road, along, ridden, most) => {
-    const { corridor, mesh } = groundAt(road(), along);
-    const frame = { corridor, terrain: { mesh } } as unknown as Frame;
-    expect(groundOverRoad(frame, along)).toBeCloseTo(most, 1);
-    const { centre, vertices } = corridor;
-    const here = centre.find((point) => point.along >= ridden);
-    if (here === undefined) throw new Error('no road');
-    // The nearest the later leg's own edge comes to the ridden road's middle.
-    let nearest = { away: Number.POSITIVE_INFINITY, over: 0 };
+// #4982, #4986: two legs of one road nearer to each other than a road is wide,
+// where they part, the later one metres higher. Its own carriageway lay over the
+// ridden one, up to 4.9 m over it on the first and 2.3 m on the second, and the
+// ground at its edge up to 5.3 m. The riders are every one the issue names.
+const LEGS = [
+  ['a turn back at 165° climbing at 10 %', () => climbing(reversalRoute(165), 0.1), 867, 999],
+  ['a turn back at 165° falling at 10 %', () => climbing(reversalRoute(165), -0.1), 890, 1_030],
+  ['a corner of 147° climbing at 10 %', () => plannerCornerRoute(147, 'left', 0.1), 1_385, 1_500],
+  ['a corner of 147° falling at 10 %', () => plannerCornerRoute(147, 'left', -0.1), 1_395, 1_512],
+  // And of every sharpness from the one that needs the least of it.
+  ['a corner of 120° climbing at 10 %', () => plannerCornerRoute(120, 'left', 0.1), 1_390, 1_500],
+  ['a corner of 130° falling at 10 %', () => plannerCornerRoute(130, 'left', -0.1), 1_395, 1_510],
+  ['a turn back at 160° climbing at 10 %', () => climbing(reversalRoute(160), 0.1), 870, 1_005],
+  ['a turn back at 170° climbing at 10 %', () => climbing(reversalRoute(170), 0.1), 850, 1_005],
+  // On a gentle climb it is the taper towards the ridden road that brought it over.
+  ['a turn back at 165° climbing at 3 %', () => climbing(reversalRoute(165), 0.03), 860, 1_005],
+  ['a turn back at 160° climbing at 3 %', () => climbing(reversalRoute(160), 0.03), 870, 1_005],
+] as const satisfies readonly (readonly [string, () => RouteProfile, number, number])[];
+
+describe('no later leg of the road stands over the ridden one — #4986', () => {
+  it.each(LEGS)('nor its ground, within 100 m ahead, on %s', (_name, road, from, to) => {
+    const profile = road();
+    const most = { ground: Number.NEGATIVE_INFINITY, road: Number.NEGATIVE_INFINITY };
+    for (let along = from; along <= to; along += 1.5) {
+      const { corridor, mesh } = groundAt(profile, along);
+      const frame = { corridor, terrain: { mesh } } as unknown as Frame;
+      most.ground = Math.max(most.ground, groundOverRoad(frame, along));
+      most.road = Math.max(most.road, roadOverRoad(frame, along));
+    }
+    // Two legs level with each other are one surface, to a centimetre.
+    expect(most.ground).toBeLessThan(0.01);
+    expect(most.road).toBeLessThan(0.01);
+    // Non-vacuity: the two legs do meet in what is read.
+    expect(most.road).toBeGreaterThan(-1);
+  });
+
+  // The bed of a road that is not drawn is ground like the rest: open, the
+  // horizon showed through it beside the way out, 7 m wide and 30 m long.
+  it('and there is ground beside the ridden road where the later leg is not drawn', () => {
+    const profile = climbing(reversalRoute(165), 0.1);
+    for (const along of [940, 955, 965]) {
+      const { corridor, mesh } = groundAt(profile, along);
+      const height = groundHeightReader(mesh);
+      const { centre } = corridor;
+      let read = 0;
+      centre.forEach((point, row) => {
+        // Beside it, the later leg is not drawn from here to the turn.
+        if (point.along < 964 || point.along > 992) return;
+        const [back, on] = [centre[row - 1], centre[row + 1]];
+        if (back === undefined || on === undefined) return;
+        const length = Math.hypot(on.x - back.x, on.z - back.z);
+        for (let out = 5; out <= 14; out += 0.5) {
+          // The turn is to the right, and the way back on that side.
+          const x = point.x - ((on.z - back.z) / length) * out;
+          const z = point.z + ((on.x - back.x) / length) * out;
+          const where = `${point.along.toFixed(0)} m, ${String(out)} m out, from ${String(along)} m`;
+          expect(height(x, z) - point.y, where).toBeGreaterThan(-10);
+          read += 1;
+        }
+      });
+      expect(read).toBeGreaterThan(200);
+    }
+  });
+
+  it('and that ground meets within the bed, or starts at the ridden road’s edge', () => {
+    const { corridor, mesh } = groundAt(climbing(reversalRoute(165), 0.1), 965);
+    const { centre, retraced } = corridor;
+    const perSide = mesh.vertices.length / 3 / mesh.rows / 2;
+    let [met, beside] = [0, 0];
     centre.forEach((point, row) => {
-      if (point.along < ridden + 15 || corridor.retraced[row] === 1) return;
-      for (const column of [0, ROAD_COLUMNS - 1]) {
-        const [x, , z] = vertices.subarray((row * ROAD_COLUMNS + column) * 3);
-        const away = Math.hypot((x as number) - here.x, (z as number) - here.z);
-        if (away < nearest.away) nearest = { away, over: point.y - here.y };
+      if (retraced[row] !== 1) return;
+      // The way out is straight north, at the frame's own x of nought.
+      const apart = Math.abs(point.x);
+      const [right, left] = [row * 2, row * 2 + 1].map((side) => [
+        ...mesh.vertices.subarray(side * perSide * 3, side * perSide * 3 + 3),
+      ]) as [Vector, Vector];
+      if (apart > ROAD_WIDTH_METRES + 0.2) {
+        const where = `${point.along.toFixed(0)} m`;
+        right.forEach((at, axis) => expect(at, where).toBeCloseTo(left[axis] as number, 3));
+        expect(Math.abs(right[0] - point.x), where).toBeLessThan(ROAD_WIDTH_METRES / 2 + 0.01);
+        met += 1;
+      } else if (apart > ROAD_WIDTH_METRES / 2 + 0.2) {
+        const further = Math.max(Math.abs(right[0]), Math.abs(left[0]));
+        expect(further).toBeGreaterThan(ROAD_WIDTH_METRES / 2 - 0.15);
+        expect(further).toBeLessThan(ROAD_WIDTH_METRES / 2 + 0.15);
+        beside += 1;
       }
     });
-    expect(nearest.away).toBeLessThan(ROAD_WIDTH_METRES / 2);
-    expect(nearest.over).toBeGreaterThan(1.5);
+    expect(met).toBeGreaterThan(5);
+    expect(beside).toBeGreaterThan(3);
+  });
+
+  it('and is seen where it is: these readers find both, the later leg raised', () => {
+    const along = 1_470;
+    const { corridor, mesh } = groundAt(plannerCornerRoute(147, 'left', 0.1), along);
+    const frame = { corridor, terrain: { mesh } } as unknown as Frame;
+    const raised = (vertices: Float32Array, perRow: number): void => {
+      corridor.centre.forEach((point, row) => {
+        if (point.along <= 1_500) return;
+        for (let vertex = row * perRow; vertex < (row + 1) * perRow; vertex += 1) {
+          vertices[vertex * 3 + 1] = (vertices[vertex * 3 + 1] as number) + 2;
+        }
+      });
+    };
+    raised(corridor.vertices, ROAD_COLUMNS);
+    expect(roadOverRoad(frame, along)).toBeGreaterThan(1.5);
+    raised(mesh.vertices, mesh.vertices.length / 3 / mesh.rows);
+    expect(groundOverRoad(frame, along)).toBeGreaterThan(1.5);
   });
 });
 

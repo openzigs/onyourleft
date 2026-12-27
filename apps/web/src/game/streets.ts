@@ -165,7 +165,7 @@
  * Pure, and names no rendering library.
  */
 
-import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
+import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
 
 import { DOOR_FLIGHT_METRES, frontDoorOf, isBuiltKind, type BuiltKind } from './buildings';
 import {
@@ -190,7 +190,12 @@ import {
   type HouseFloor,
   type Plot,
 } from './settlements';
-import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
+import {
+  drawnElevationAt,
+  drawnRoadFrame,
+  ROAD_WIDTH_METRES,
+  type CorridorOrigin,
+} from './terrain';
 import type { UrbanClassMap } from './urban-class';
 import { inWater, waterways } from './waterways';
 
@@ -1392,9 +1397,7 @@ function doorPathOf(
   const mouth = nearestOnDrawnRoad(profile, origin, startX, startZ, width * 4);
   if (mouth === undefined || !paved(mouth.along)) return undefined;
   const pavementTop =
-    elevationAt(profile, distanceOnRoute(profile, mouth.along)) -
-    origin.elevation +
-    KERB_HEIGHT_METRES;
+    drawnElevationAt(profile, mouth.along) - origin.elevation + KERB_HEIGHT_METRES;
   const steps = Math.ceil(length / DOOR_PATH_STEP_METRES);
   const half = DOOR_PATH_WIDTH_METRES / 2;
   const sections: PathSection[] = [];
@@ -1721,7 +1724,7 @@ function sectionAt(
     innerZ: frame.z + outZ * KERB_LATERAL_METRES,
     outerX: frame.x + outX * outer,
     outerZ: frame.z + outZ * outer,
-    y: elevationAt(profile, wrapped) - origin.elevation,
+    y: drawnElevationAt(profile, wrapped) - origin.elevation,
     kerb: dropped ? DROPPED_KERB_HEIGHT_METRES : KERB_HEIGHT_METRES,
     width,
     outX,

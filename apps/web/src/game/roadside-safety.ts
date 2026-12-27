@@ -64,7 +64,7 @@
  * already stands a post in view.
  */
 
-import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
+import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
 
 import type { SideRoad } from './cross-streets';
 import type { FootwayPiece } from './footway-surfaces';
@@ -75,6 +75,7 @@ import type { ScatterItem } from './scatter';
 import { FIELD_GATE_SCALE } from './settlements';
 import type { VillageStreet } from './streets';
 import {
+  drawnElevationAt,
   drawnRoadPosition,
   ROAD_COLUMNS,
   ROAD_WIDTH_METRES,
@@ -805,7 +806,7 @@ export function roadsideInView(scene: RoadsideScene): RoadsideInView {
     const known = memo.get(key);
     if (known !== undefined) return known;
     const wrapped = distanceOnRoute(profile, along);
-    const road = elevationAt(profile, wrapped) - origin.elevation;
+    const road = drawnElevationAt(profile, wrapped) - origin.elevation;
     let lowest = Number.POSITIVE_INFINITY;
     for (const lateral of DROP_LATERALS) {
       lowest = Math.min(

@@ -112,6 +112,7 @@ import type { LandClassMask } from './land-class';
 import { extendedRoute, sceneryAnchor } from './scenery-anchor';
 import { slotHash, uniformFrom } from './seeded';
 import {
+  drawnElevationAt,
   ROAD_WIDTH_METRES,
   corridorNormals,
   corridorOrigin,
@@ -860,7 +861,7 @@ function mappedCrossings(
     if (near) continue;
     crossings.push({
       distance,
-      waterElevation: elevationAt(profile, distance) - BRIDGE_CLEARANCE_METRES,
+      waterElevation: drawnElevationAt(profile, distance) - BRIDGE_CLEARANCE_METRES,
     });
   }
   return crossings;
@@ -950,7 +951,7 @@ function waterUnderRoad(
     const distance = distanceOnRoute(profile, (run.from + run.to) / 2);
     rivers.push({
       distance,
-      waterElevation: elevationAt(profile, distance) - BRIDGE_CLEARANCE_METRES,
+      waterElevation: drawnElevationAt(profile, distance) - BRIDGE_CLEARANCE_METRES,
       halfWidth: Math.max(STREAM_HALF_WIDTH_METRES, width / 2),
     });
   }
@@ -1200,7 +1201,7 @@ function mappedLakes(
       const at = Math.min(total, index * spacing);
       const frame = drawnRoadFrame(profile, origin, at);
       const water = frame === undefined ? undefined : mappedWaterAt(land, frame, side);
-      const elevation = elevationAt(profile, at);
+      const elevation = drawnElevationAt(profile, at);
       if (
         run !== undefined &&
         (water === undefined ||
@@ -1587,7 +1588,7 @@ function mappedChannels(
       run.lateral = lateral;
       run.nears.push(near);
       run.fars.push(far);
-      run.levels.push(elevationAt(profile, at) - CHANNEL_SHAPES[kind].belowRoad);
+      run.levels.push(drawnElevationAt(profile, at) - CHANNEL_SHAPES[kind].belowRoad);
     }
     finish(false);
   }
@@ -2840,7 +2841,7 @@ function roadUnder(
     // at a 45° corner on the valley floor that put the inner parapet 1.27 m
     // into the carriageway. The HEIGHT stays the route's, as the ribbon's does.
     const ground = drawnRoadPosition(profile, origin, wrapped);
-    return { x: ground.x, y: elevationAt(profile, wrapped) - origin.elevation, z: ground.z };
+    return { x: ground.x, y: drawnElevationAt(profile, wrapped) - origin.elevation, z: ground.z };
   };
   /**
    * The top of a block under the road from odometer `from` to `to`: the

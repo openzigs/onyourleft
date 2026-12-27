@@ -132,7 +132,6 @@
 
 import {
   distanceOnRoute,
-  elevationAt,
   gradeAt,
   type GeographicPosition,
   type RouteProfile,
@@ -160,6 +159,7 @@ import {
   type Waterways,
 } from './waterways';
 import {
+  drawnElevationAt,
   RETRACE_HEADING_COSINE,
   RETRACE_OVERLAP_METRES,
   RETRACE_RATIO,
@@ -616,7 +616,7 @@ export function terrainHeightAt(
   land: LandClassMask,
 ): number {
   const wrapped = distanceOnRoute(profile, routeDistance);
-  const road = elevationAt(profile, wrapped) - origin.elevation;
+  const road = drawnElevationAt(profile, wrapped) - origin.elevation;
   const side = signedLateral >= 0 ? 0 : 1;
   const lateral = Math.abs(signedLateral);
   if (lateral <= ROAD_HALF_WIDTH_METRES) {
@@ -900,6 +900,8 @@ export function terrainCorridor(
         }
         reliefHolds(land, COLUMNS);
       }
+      // #4986: and across the bed of a road not drawn, which nothing covers.
+      if (alongside) LATERALS[0] = bedEdge(centre, row, sign, normalX, normalZ);
       for (let column = 0; column < COLUMNS; column += 1) {
         const lateral = LATERALS[column] as number;
         const at = row * perRow + side * COLUMNS + column;
@@ -1302,6 +1304,42 @@ function nearerRoadHeight(
  * nothing per row (`landform-levelling.test.ts`). @see coveredShare
  */
 const NEARER_SEGMENT = { segment: -1, share: 0 };
+
+/**
+ * How far out from its own centre the ground of a point not drawn starts, on
+ * its right (`sign` 1) or its left (−1), in metres — #4986, beside the drawn
+ * segment {@link nearerRoadHeight} last found.
+ *
+ * Ground is drawn from a road's edge outwards, its road covering the seven
+ * metres between. A road not drawn covers nothing, so its bed was a hole in
+ * the ground wherever the nearer pass's road does not lie on it. The side
+ * towards that road starts where it did. The side away from it starts at that
+ * road's edge, or, clear of it, where the other side does: the bed is closed,
+ * and no ground is brought onto the nearer road. With no road beside it the two
+ * meet along the bed's middle.
+ */
+function bedEdge(
+  centre: readonly CorridorPoint[],
+  row: number,
+  sign: number,
+  normalX: number,
+  normalZ: number,
+): number {
+  const { segment, share } = NEARER_SEGMENT;
+  if (segment < 0) return 0;
+  const point = centre[row] as CorridorPoint;
+  const from = centre[segment] as CorridorPoint;
+  const to = centre[segment + 1] as CorridorPoint;
+  const x = from.x + (to.x - from.x) * share - point.x;
+  const z = from.z + (to.z - from.z) * share - point.z;
+  const apart = Math.hypot(x, z);
+  const towards = (x * normalX + z * normalZ) * sign;
+  // Ahead or behind and not beside: this road's own, where it is drawn again.
+  if (Math.abs(towards) < apart / 2) return 0;
+  return towards > 0
+    ? ROAD_HALF_WIDTH_METRES
+    : Math.max(-ROAD_HALF_WIDTH_METRES, ROAD_HALF_WIDTH_METRES - apart);
+}
 
 /**
  * How far, nought to one, the ground of the drawn pass covers the point

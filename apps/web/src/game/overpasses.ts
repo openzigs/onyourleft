@@ -146,7 +146,7 @@
  * library.
  */
 
-import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
+import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
 
 import type { StreetFeature } from '@onyourleft/map-features';
 
@@ -168,7 +168,12 @@ import {
 import type { LandClassMask } from './land-class';
 import { terrainHeightAt, VERGE_METRES } from './landform';
 import { nearestOnDrawnRoad, type NearestOnRoad } from './road-grid';
-import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
+import {
+  drawnElevationAt,
+  drawnRoadFrame,
+  ROAD_WIDTH_METRES,
+  type CorridorOrigin,
+} from './terrain';
 import {
   BRIDGE_PIECE_METRES,
   COPING_DEPTH_METRES,
@@ -572,7 +577,7 @@ function roadAt(
 
 /** The road's height at odometer `along`, local metres. */
 function roadHeight(profile: RouteProfile, origin: CorridorOrigin, along: number): number {
-  return elevationAt(profile, distanceOnRoute(profile, along)) - origin.elevation;
+  return drawnElevationAt(profile, along) - origin.elevation;
 }
 
 function metresOf(line: Float32Array): number {

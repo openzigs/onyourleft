@@ -64,13 +64,14 @@
  * Pure, and names no rendering library.
  */
 
-import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
+import { type RouteProfile } from '@onyourleft/domain';
 import type { StreetGrade } from '@onyourleft/map-features';
 
 import type { SideRoad } from './cross-streets';
 import type { ParapetSpan } from './roadside-safety';
 import { gradedStreets, gradeBeside } from './street-grades';
 import {
+  drawnElevationAt,
   ROAD_WIDTH_METRES,
   drawnRoadFrame,
   drawnRoadPosition,
@@ -363,7 +364,7 @@ function portalParts(
 ): void {
   const frame = drawnRoadFrame(profile, origin, distance);
   if (frame === undefined) return;
-  const y = elevationAt(profile, distance) - origin.elevation;
+  const y = drawnElevationAt(profile, distance) - origin.elevation;
   const axis = { axisX: frame.normalZ, axisY: 0, axisZ: -frame.normalX };
   const out = ROAD_WIDTH_METRES / 2 + PORTAL_VERGE_METRES + PORTAL_JAMB_METRES / 2;
   for (const side of [1, -1]) {
@@ -517,9 +518,8 @@ function wallBoxes(gaps: WallGaps, from: number, to: number): number {
   return walls * 2;
 }
 
-/** The route's height at an odometer reading. */
-const heightOn = (profile: RouteProfile, distance: number): number =>
-  elevationAt(profile, distanceOnRoute(profile, distance));
+/** The drawn road's height at an odometer reading. */
+const heightOn = drawnElevationAt;
 
 const laid = new WeakMap<
   RiddenSpan,

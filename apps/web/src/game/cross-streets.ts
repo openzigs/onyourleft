@@ -122,7 +122,7 @@
  * library.
  */
 
-import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
+import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
 import type { StreetFeature } from '@onyourleft/map-features';
 
 import { footprintGridOf } from './footprint-grid';
@@ -149,6 +149,7 @@ import {
 import { finished, type Steps } from './steps';
 import { clearRunsUnderRiddenBridge } from './street-grades';
 import {
+  drawnElevationAt,
   drawnRoadFrame,
   MARKING_COLOUR,
   roadTint,
@@ -1945,7 +1946,7 @@ export function standingBesideRoad(
   land: LandClassMask,
 ): StandingBesideRoad {
   const ground = terrainHeightAt(profile, origin, seed, near.along, near.lateral, land);
-  const road = elevationAt(profile, distanceOnRoute(profile, near.along)) - origin.elevation;
+  const road = drawnElevationAt(profile, near.along) - origin.elevation;
   const share = smooth((Math.abs(near.lateral) - ROAD_HALF_WIDTH_METRES) / SIDE_ROAD_RAMP_METRES);
   return { standing: road + (ground - road) * share, ground, share };
 }
