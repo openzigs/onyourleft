@@ -276,6 +276,9 @@ export function captureRoom(
           drafting: true,
           draftStrengthPercent: 100,
           madeIt: false,
+          // #4962: named for a built-in route, as #4590's rooms name theirs,
+          // so the ride has that route's own scenery and says its credit.
+          builtInCourse: scene?.route?.id,
           profile,
           routeSha256: '0'.repeat(64),
         };

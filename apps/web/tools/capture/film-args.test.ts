@@ -8,6 +8,7 @@ import { CAPTURE_SHOT_KEY } from '../../src/game/capture-film';
 import { CAPTURE_SCENES } from '../../src/game/capture-scene';
 import {
   clippedShare,
+  filmCredit,
   FILM_FPS,
   FILM_RATES,
   FILM_RIDER,
@@ -23,7 +24,7 @@ import {
 } from './film-args';
 import { FILM_SHOTS } from './scripts/film';
 
-const PARK = ['--shot', 'park-beside', '--archive', '/maps/a.pmtiles'];
+const PARK = ['--shot', 'park-wide', '--archive', '/maps/a.pmtiles'];
 
 function asked(argv: readonly string[]): FilmRequest {
   const parsed = parseFilmArgs(argv);
@@ -34,8 +35,8 @@ function asked(argv: readonly string[]): FilmRequest {
 describe('a film shot’s arguments — #4937', () => {
   it('is a 3840 × 2160 master of the whole shot at the film’s own rate, unless told', () => {
     expect(asked(['--', ...PARK])).toEqual({
-      shot: 'park-beside',
-      seconds: 10,
+      shot: 'park-wide',
+      seconds: 6,
       fps: FILM_FPS,
       width: 3840,
       height: 2160,
@@ -58,10 +59,10 @@ describe('a film shot’s arguments — #4937', () => {
   });
 
   it.each([
-    [['--shot', 'nowhere'], /--shot is one of park-beside, climb-ride-screen, .*, not nowhere/u],
+    [['--shot', 'nowhere'], /--shot is one of park-wide, park-side, .*, not nowhere/u],
     [['--shot', 'toString'], /--shot is one of/u],
     [[...PARK, '--fps', '60'], /--fps is 24 or 30/u],
-    [[...PARK, '--seconds', '11'], /1 to park-beside’s own 10/u],
+    [[...PARK, '--seconds', '7'], /1 to park-wide’s own 6/u],
     [[...PARK, '--seconds', '0.5'], /whole number/u],
     [[...PARK, '--size', '1922x1080'], /multiple of four/u],
     [[...PARK, '--size', 'big'], /WIDTHxHEIGHT/u],
@@ -70,7 +71,10 @@ describe('a film shot’s arguments — #4937', () => {
     [[...PARK, '--shot', 'climb-ride-screen'], /given twice/u],
     [[...PARK, '--start', '40.1,-75.2'], /no option --start/u],
     [['--shot'], /needs a value/u],
-    [['--shot', 'park-beside'], /so it needs --archive/u],
+    [['--shot', 'park-wide'], /so it needs --archive/u],
+    // #4962: and so do the two in the park that are of the ride screen.
+    [['--shot', 'group-ride'], /so it needs --archive/u],
+    [['--shot', 'pacer-gap'], /so it needs --archive/u],
     [['--shot', 'climb-ride-screen', '--archive', 'a'], /takes no --archive/u],
   ])('refuses %j', (argv, message) => {
     const parsed = parseFilmArgs(argv);
@@ -80,14 +84,14 @@ describe('a film shot’s arguments — #4937', () => {
 
   it('rides the shot’s scene to its end, and names its master for what it is', () => {
     const request = asked([...PARK, '--seconds', '3']);
-    const shot = FILM_SHOTS['park-beside'];
+    const shot = FILM_SHOTS['park-wide'];
     expect(filmRide(request, shot as never)).toMatchObject({
       scene: 'park',
-      seconds: 27,
+      seconds: 36,
       width: 3840,
       archive: '/maps/a.pmtiles',
     });
-    expect(filmName(request)).toBe(`park-beside-3840x2160-${String(FILM_FPS)}fps.mov`);
+    expect(filmName(request)).toBe(`park-wide-3840x2160-${String(FILM_FPS)}fps.mov`);
   });
 
   it('lays a 3840-wide ride screen out as a 1920-wide one, and a small one as itself', () => {
@@ -189,28 +193,33 @@ describe('the film’s shots — #4937', () => {
     },
   );
 
-  it('have a sky and an exposure of their own, and the opening a low, warm sun', () => {
-    const opening = FILM_SHOTS['park-beside'] as (typeof FILM_SHOTS)[string];
+  it('have a light and a day of their own, handed to the page and to the ride', () => {
+    const opening = FILM_SHOTS['park-wide'] as (typeof FILM_SHOTS)[string];
     const options = filmRideOptions(asked(PARK), opening);
-    expect(options.sky).toBe('dusk');
+    // Not a sky a rider is offered, so none is set as a rider sets one (#4962).
+    expect(options.sky).toBeUndefined();
+    expect(options.dateMs).toBe(Date.UTC(2026, 9, 21, 10, 30));
+    expect(filmRideOptions(asked(PARK), { ...opening, sky: 'dusk' }).sky).toBe('dusk');
     // The shot the page is handed: the whole path, with what the camera lets in.
     const [left, handed] = (options.before ?? '').split(' = ') as [string, string];
     expect(left).toBe(`window["${CAPTURE_SHOT_KEY}"]`);
     expect(JSON.parse(handed.replace(/;$/u, ''))).toMatchObject({
-      from: 24,
-      seconds: 10,
-      stops: 1.5,
+      from: 33,
+      seconds: 6,
+      golden: { elevationDegrees: 15, bearingDegrees: 100 },
     });
     const plain = FILM_SHOTS['climb-ride-screen'] as (typeof FILM_SHOTS)[string];
     expect(filmRideOptions(asked(PARK), plain)).toMatchObject({
       sky: undefined,
+      dateMs: undefined,
       before: undefined,
     });
   });
 
-  it('are the two the issue asks for: ten seconds of the park, and a feature scene', () => {
-    expect(FILM_SHOTS['park-beside']).toMatchObject({ capture: 'park', seconds: 10 });
-    expect(FILM_SHOTS['park-beside']?.camera).toBeDefined();
-    expect(FILM_SHOTS['climb-ride-screen']?.camera).toBeUndefined();
+  it('say what they owe the map: a film shot everything, a ride screen that it is kept in the picture', () => {
+    expect(filmCredit(asked(PARK))).toMatch(/no ride screen.*must show © OpenStreetMap/u);
+    const screen = asked(['--shot', 'group-ride', '--archive', 'a']);
+    expect(filmCredit(screen)).toMatch(/ride screen’s own © OpenStreetMap contributors in the/u);
+    expect(filmCredit(asked(['--shot', 'climb-ride-screen']))).toBeUndefined();
   });
 });

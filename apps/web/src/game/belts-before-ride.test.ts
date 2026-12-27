@@ -44,7 +44,11 @@ import { metres } from '@onyourleft/domain';
 
 import { leavesIn } from './bare-trees';
 import { losableCanvas, programCountingCanvas } from './blind-webgl-testing';
+import { cameraRig } from './camera';
+import { CAPTURE_SHOT_KEY, type CaptureFilmTarget, type FilmShot } from './capture-film';
+import { CAPTURE_MODE } from './capture-scene';
 import { farAirEase } from './far-air';
+import { FILM_SUN_MARK, FILM_TREES, filmSunToward, GOLDEN_AIR_SHARE } from './film-light';
 import { retainedFrame } from './frame-testing';
 import { QUALITY_LADDER, REALISTIC_LADDER } from './quality';
 import { REALISTIC_DELIVERY_CAR, REALISTIC_RIDER, realisticUrl } from './realistic-assets';
@@ -57,6 +61,7 @@ import {
   compressedRealisticLoaders,
   drawnWorldOf,
   groundBlobsOf,
+  FilmSun,
   GROWN_HOST_MATERIALS,
   HorizonRing,
   loadRealisticWorld,
@@ -67,11 +72,13 @@ import {
   realisticSilhouetteOf,
   realisticVegetationOfLoadedWorld,
   ScatterBelt,
+  sceneryDrawnOf,
   signalPostMeshOf,
   takesRiderShade,
   threeGameRenderer,
   type RealisticLoaders,
 } from './three-renderer';
+import { REALISTIC_FOG_DIRECTION_SHARE } from './realistic-light';
 import { DAY_RIM, DUSK_RIM } from './rider-silhouette';
 import { NO_SEASON, seasonOn, type Season } from './season';
 import { groundColourIn, groundNowIn, grassInSeason } from './world';
@@ -770,5 +777,137 @@ describe('a view colours the far hills from the ground it draws — #4886, #4837
       view.destroy();
       told.mockRestore();
     }
+  });
+});
+
+describe('a film shot’s own world, in the capture build and no other — #4962', () => {
+  const page = globalThis as CaptureFilmTarget;
+  const SHOT: FilmShot = {
+    from: 0,
+    seconds: 1,
+    keys: [],
+    ease: 'linear',
+    millimetres: 35,
+    golden: { elevationDegrees: 15, bearingDegrees: 270 },
+  };
+  /** A page the capture tool has asked for a shot, in a build of `mode`. */
+  const asked = (mode: string): void => {
+    vi.stubEnv('MODE', mode);
+    page[CAPTURE_SHOT_KEY] = SHOT;
+  };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    delete page[CAPTURE_SHOT_KEY];
+  });
+
+  it('draws every tree at its finest and lets the sun through its leaves', async () => {
+    const built = async () => {
+      // Loaded again: what a plant is taught, it keeps.
+      await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+      const vegetation = realisticDrawingOfLoadedWorld()?.vegetation;
+      const levels = vegetation?.levelsOf('tree-broadleaf');
+      const crown = levels?.full[0] ?? [];
+      return {
+        full: (crown[0]?.instanceMatrix.array.length ?? 0) / 16,
+        shrubs: (vegetation?.levelsOf('shrub').full[0]?.[0]?.instanceMatrix.array.length ?? 0) / 16,
+        lit: crown.some((mesh) =>
+          [mesh.material]
+            .flat()
+            .some((each) => each.customProgramCacheKey().includes(FILM_SUN_MARK)),
+        ),
+      };
+    };
+    const ridden = await built();
+    asked('production');
+    expect(await built()).toEqual(ridden);
+    asked(CAPTURE_MODE);
+    const filmed = await built();
+    expect(filmed.full).toBe(FILM_TREES.near);
+    // Enough for every tree a shot sees at once, near and far.
+    expect(filmed.full).toBeGreaterThanOrEqual(200);
+    expect(ridden.full).toBeLessThan(50);
+    expect(filmed.shrubs).toBeGreaterThan(ridden.shrubs);
+    expect([ridden.lit, filmed.lit]).toEqual([false, true]);
+  });
+
+  it('casts the shot’s own sun over a film frame, with what stands behind the camera in it, and over no other', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const cast = vi.spyOn(FilmSun.prototype, 'cast').mockImplementation(() => undefined);
+    const route = northRoute(3_000, () => 10);
+    const start = atStartLine(route);
+    const plain = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: { ...start, ride: { ...start.ride, distance: metres(1_000) } },
+      }),
+    );
+    const { camera } = plain;
+    const behind = {
+      kind: 'tree-broadleaf' as const,
+      x: camera.x - 100 * camera.headingX,
+      y: camera.eyeRoadY,
+      z: camera.z - 100 * camera.headingZ,
+      rotation: 0,
+      scale: 1,
+      variant: 0,
+    };
+    const lens = { fieldOfViewDegrees: 40, focusMetres: 5, apertureMetres: 0, light: 1 };
+    // The far hills are one object, and this is it.
+    const hills: { visible: boolean }[] = [];
+    const add = HorizonRing.prototype.addTo;
+    vi.spyOn(HorizonRing.prototype, 'addTo').mockImplementation(function (
+      this: HorizonRing,
+      scene,
+    ) {
+      add.call(this, {
+        add: (mesh: { visible: boolean }) => {
+          hills.push(mesh);
+          scene.add(mesh as never);
+        },
+      } as never);
+    });
+    /** What the last view hazed with, and whether it drew the hills. */
+    let last: { readonly share?: number | undefined; readonly hills?: boolean | undefined } = {};
+    /** How many of the tree a hundred metres behind the camera are drawn. */
+    const drawn = (mode: string, filmed: boolean): number => {
+      asked(mode);
+      const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+      view.resize(64, 36);
+      try {
+        const [without, withIt] = [[], [behind]].map((scatter, moment) => {
+          const film = filmed
+            ? { lens, exposure: { first: 4 * moment, draws: 4, of: 64 } }
+            : undefined;
+          view.render({ ...plain, film, scatter });
+          return sceneryDrawnOf(view);
+        }) as [number, number];
+        last = { share: airOf(view)?.share, hills: hills.at(-1)?.visible };
+        return withIt - without;
+      } finally {
+        view.destroy();
+      }
+    };
+    expect(drawn('production', true)).toBe(0);
+    expect(last).toEqual({ share: REALISTIC_FOG_DIRECTION_SHARE, hills: true });
+    expect(drawn(CAPTURE_MODE, false)).toBe(0);
+    expect(cast).not.toHaveBeenCalled();
+
+    expect(drawn(CAPTURE_MODE, true)).toBe(1);
+    expect(cast).toHaveBeenCalledTimes(2);
+    const [, , , given] = cast.mock.calls[1] as Parameters<FilmSun['cast']>;
+    const { toward, middle, moment } = given;
+    expect(toward).toMatchObject(filmSunToward({ elevationDegrees: 15, bearingDegrees: 270 }));
+    expect(middle).toEqual(cameraRig(camera).target);
+    // The frame's second moment, by its own four draws.
+    expect(moment).toBe(1);
+    // Its air is the sky's own colour each way, and no bare hill stands up into that sky.
+    expect(last).toEqual({ share: GOLDEN_AIR_SHARE, hills: false });
   });
 });

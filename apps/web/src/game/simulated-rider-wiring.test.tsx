@@ -32,7 +32,6 @@ import {
   watts,
   type RoutePoint,
 } from '@onyourleft/domain';
-import { decodeGpxRoute } from '@onyourleft/fit';
 import type { SimulationParameters } from '@onyourleft/sensors/protocol';
 import { createSimulator, ftmsTrainer } from '@onyourleft/sensors/simulator';
 import { activityId, lapId, levelRouteId, recordingSessionId } from '@onyourleft/store';
@@ -45,16 +44,16 @@ import { ManualClock, ScriptedRoom } from '../net/testing';
 import { createRideController } from '../ride/controller';
 import { END_RIDE_TEXT } from '../ride/EndRideQuestion';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
-import { captureRouteGpx } from '../../tools/capture/capture-args';
 import { mount, queryAll, readsSettled, settle, typeInto, type Mounted } from '../testing/mount';
 
 import type { CueOutput } from './audio-port';
-import { CAPTURE_MODE, CAPTURE_VALLEY_START_METRES } from './capture-scene';
+import { CAPTURE_MODE, CAPTURE_PARK_START_METRES } from './capture-scene';
 import { CUES_STORAGE_KEY, writeCuePreference } from './cue-preference';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import { deviceStorage } from './hud/announce-preference';
 import { HOUSES_NOT_READY_TEXT } from './hud/delivery-announce';
 import type { GameRenderer, SceneFrame } from './port';
+import { loadBuiltInPresets } from './presets/presets';
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from './rider';
 import { NO_SENSORS, type GameSensors } from './sensors';
 import { GameSimulation } from './simulation';
@@ -1030,12 +1029,12 @@ describe('nothing from a simulated ride is kept or shared — the whole path (#1
     rig: Bench,
     hash: string,
     inRoom = true,
-    route: RidableRoute = ROUTE,
+    more: Partial<GamePort> = {},
   ): Promise<void> {
     globalThis.location.hash = hash;
     mounted = await mount(
       <GameView
-        port={gamePort(PEDALLING, route)}
+        port={{ ...gamePort(PEDALLING), ...more }}
         trainer={gameTrainerPortOver(rig.controller)}
         renderer={() => Promise.resolve(capturingRenderer([]))}
         now={() => nowMs}
@@ -1205,10 +1204,9 @@ describe('nothing from a simulated ride is kept or shared — the whole path (#1
     vi.stubGlobal('fetch', fetched);
     const opened = vi.fn();
     vi.stubGlobal('WebSocket', opened);
-    // The capture's own route: the scene starts further along than the bench's is long.
+    // On a built-in route since #4962.
     await openTheGame(rig, '#/game?capture=group-ride', true, {
-      ...ROUTE,
-      profile: decodeGpxRoute(captureRouteGpx()).profile,
+      listPresets: () => loadBuiltInPresets(),
     });
     const code = [...document.querySelectorAll('input')].find((each) =>
       each.closest('label')?.textContent?.startsWith('Room code'),
@@ -1218,7 +1216,7 @@ describe('nothing from a simulated ride is kept or shared — the whole path (#1
     await settle();
     await clickThrough(buttonStarting('Ride in the room'));
     await rideFor(rig, 30);
-    expect(lastOdometer() ?? 0).toBeGreaterThan(CAPTURE_VALLEY_START_METRES + 10);
+    expect(lastOdometer() ?? 0).toBeGreaterThan(CAPTURE_PARK_START_METRES + 10);
     // In its room, then: the draft is read.
     expect(screen()?.textContent).toMatch(/Draft/u);
     await clickThrough(buttonStarting('End ride'));

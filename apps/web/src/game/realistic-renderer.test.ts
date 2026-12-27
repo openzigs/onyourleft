@@ -3564,14 +3564,19 @@ describe('the realistic world breathes one air, and the stylised world none of i
     // right for it (`film-gate.test.ts` holds the mark); into the other two
     // go its own two passes, which read no fog.
     //
-    // Exactly those fourteen, in the order written (the shade's
+    // ⚠️ Since #4962 §`FilmSun`, the capture build's too, builds one more and
+    // binds it in one place, then whatever was bound before. The world IS
+    // drawn into that one, which has the smoothing's mark as the film's has;
+    // but it is kept for its depth, and nothing reads its colour.
+    //
+    // Exactly those seventeen, in the order written (the shade's
     // `shadeTarget`, its `written` and its one `#draw`, then the smoothing's,
-    // then the film's): any other target, or a bind anywhere else, is still a red build here.
+    // then the film's, then its sun's): any other target, or a bind anywhere else, is still a red build here.
     const renderer = readFileSync(new URL('./three-renderer.ts', import.meta.url), 'utf8');
     expect(
       renderTargetsIn(renderer),
-      'a render target in three-renderer.ts beyond §ShadeWindow’s, §EdgeSmoother’s and ' +
-        '§FilmGate’s: convert ' +
+      'a render target in three-renderer.ts beyond §ShadeWindow’s, §EdgeSmoother’s, ' +
+        '§FilmGate’s and §FilmSun’s: convert ' +
         '#622’s fog table with the space three converts fogColor with ' +
         '(getUnlitUniformColorSpace), per pass — see §ATMOSPHERE',
     ).toEqual([
@@ -3588,6 +3593,9 @@ describe('the realistic world breathes one air, and the stylised world none of i
       '.setRenderTarget',
       '.setRenderTarget',
       'new WebGLRenderTarget',
+      'new WebGLRenderTarget',
+      '.setRenderTarget',
+      '.setRenderTarget',
       'new WebGLRenderTarget',
     ]);
   });

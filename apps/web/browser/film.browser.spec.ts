@@ -61,3 +61,30 @@ test('a film frame is the canvas’s picture, sixteen bits deep, averaged as lig
   expect(film.cut.besideWide, 'a post inside a wide lens’s near plane').toBe(1);
   expect(film.cut.besideLong, 'the same post, outside a long one’s').toBe(0);
 });
+
+test('a film shot’s golden sun shades the road on its far side, under a sky that is warm at it and blue across from it — #4962', async ({
+  page,
+}) => {
+  await page.goto('/film.html?sun');
+  await page.waitForFunction(() => window.__oylFilm !== undefined);
+  const published = await page.evaluate(() => window.__oylFilm);
+  expect(published?.errors, 'the film harness reported an error').toEqual([]);
+  const sun = published?.sun;
+  if (sun === undefined) throw new Error('the film harness published no measurement');
+  console.log(`#4962: ${JSON.stringify(sun)}`);
+  expect(sun.world).toBe('realistic');
+  // A program that does not link draws nothing, and says so here alone.
+  expect(sun.trees).toBe(1);
+  expect(sun.glErrors).toBe(0);
+
+  // The rider's shade lies away from the sun, whichever side it is on.
+  expect(sun.sunOnLeft.right).toBeLessThan(sun.sunOnRight.right - 3);
+  expect(sun.sunOnRight.left).toBeLessThan(sun.sunOnLeft.left - 3);
+  // And it is a rider's, not the whole of the road beyond them.
+  expect(sun.sunOnLeft.right).toBeGreaterThan(0.8 * sun.sunOnRight.right);
+  expect(sun.sunOnRight.left).toBeGreaterThan(0.8 * sun.sunOnLeft.left);
+
+  expect(sun.skyWarmth.toward).toBeGreaterThan(1.05);
+  expect(sun.skyWarmth.away).toBeLessThan(0.95);
+  expect(sun.clipped, 'the share of the picture with nothing left to grade').toBeLessThan(0.0001);
+});

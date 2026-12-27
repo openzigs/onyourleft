@@ -1886,7 +1886,13 @@ function useSimulatedRide(
     () =>
       captureRoom(
         simulated?.capture,
-        () => givenPort?.listRoutes() ?? Promise.resolve([]),
+        // #4962: a scene on a built-in route has its room there too.
+        async () => {
+          const wanted = simulated?.capture?.route?.id;
+          if (wanted === undefined) return (await givenPort?.listRoutes()) ?? [];
+          const cards = (await givenPort?.listPresets?.()) ?? [];
+          return cards.map((card) => card.route).filter((route) => route.id === wanted);
+        },
         now ?? performanceNow,
       ),
     [givenPort, simulated, now],

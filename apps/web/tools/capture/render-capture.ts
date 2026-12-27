@@ -433,6 +433,8 @@ export interface CaptureRideOptions {
   readonly rider?: { readonly body: RiderBody; readonly kit: KitColour } | undefined;
   /** #4937: the light and weather the ride is in. Absent, a clear day. */
   readonly sky?: RideLook | undefined;
+  /** #4962: the day and time the page's clock is held at, and so its season: absent, {@link CAPTURE_DATE_MS}. */
+  readonly dateMs?: number | undefined;
 }
 
 /** The picker, on what a capture is about to ride, its clocks held. */
@@ -528,7 +530,7 @@ export async function withCapturePicker<T>(
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.evaluate((dateMs) => {
       window.__oylCaptureClock?.hold(dateMs);
-    }, CAPTURE_DATE_MS);
+    }, options.dateMs ?? CAPTURE_DATE_MS);
     return await use({ page, setup: scene?.setup, requests: log, refused });
   } finally {
     await browser.close();

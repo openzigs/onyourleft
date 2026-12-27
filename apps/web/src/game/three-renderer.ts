@@ -228,6 +228,10 @@ import {
   TextureLoader,
   TorusGeometry,
   UnsignedByteType,
+  UnsignedIntType,
+  DepthFormat,
+  DepthTexture,
+  LessEqualCompare,
   RedFormat,
   ShaderChunk,
   ShaderLib,
@@ -880,6 +884,24 @@ import {
   writeInterval,
   type TreeLevels,
 } from './tree-levels';
+import {
+  FILM_SHADE,
+  FILM_SHADOW_PARS,
+  FILM_SUN_MARK,
+  FILM_TREES,
+  filmLeafGlsl,
+  FILM_SHADE_TEXELS,
+  filmShadeShare,
+  filmShadowed,
+  type FilmSunPlace,
+  filmSunSpread,
+  GOLDEN_AIR_SHARE,
+  GOLDEN_LIGHT,
+  GOLDEN_SKY_SHARE,
+  goldenSkyTexel,
+  goldenWorld,
+} from './film-light';
+import { FILM_GAZE_RADIANS, filmSmile } from './film-pose';
 import { farTreeKeep, nearTreeKeep, type NearTreeFade } from './near-tree-fade';
 import {
   emptyRiderFadeLine,
@@ -1077,9 +1099,10 @@ import {
   NEAR_PLANE_METRES,
   cameraRig,
   type CameraRig,
+  type RigPoint,
   verticalFieldOfViewDegrees,
 } from './camera';
-import { filmSample, focusSlide } from './capture-film';
+import { captureShot, filmSample, focusSlide } from './capture-film';
 import { CAPTURE_MODE } from './capture-scene';
 import {
   CENTRE_LINE_LIFT_METRES,
@@ -7311,6 +7334,15 @@ export class HorizonRing {
   }
 
   /**
+   * Leaves the hills out — #4962: a film shot's own sky reaches the ground
+   * (`film-light.ts` §`goldenSkyTexel`), and they would stand 5° up it, bare
+   * and pale, over the trees at the end of the road.
+   */
+  leaveOut(): void {
+    this.#mesh.visible = false;
+  }
+
+  /**
    * Makes what the hills are drawn as land with — #4643 — and puts its program
    * in the scene `ThreeGameView.prepare` compiles. Called on every realistic
    * frame, whatever its rung; it makes it once. The stylised world never asks,
@@ -11358,6 +11390,64 @@ function weatherKey(weather: DeliveryWeatherFrame): string {
 }
 
 /**
+ * `sky` with every texel of its photograph put through `texel`, which is told
+ * how high it is and how far round from the picture's sun, in radians: a
+ * texture of its own, and every band the view reads off a sky read again off
+ * it. Its `upward` is the photograph's.
+ */
+function regradedSky(
+  sky: RealisticSky,
+  texel: (r: number, g: number, b: number, elevation: number, round: number) => LinearColour,
+): RealisticSky {
+  const source = sky.texture;
+  const image = source.image as { width: number; height: number; data: ArrayLike<number> };
+  const { width, height, data } = image;
+  const half = source.type === HalfFloatType;
+  const graded = half ? new Uint16Array(data.length) : new Float32Array(data.length);
+  const read = (index: number): number => {
+    const value = data[index] ?? 0;
+    return half ? DataUtils.fromHalfFloat(value) : value;
+  };
+  for (let row = 0; row < height; row += 1) {
+    const elevation = skyRowElevation(row, height);
+    for (let column = 0; column < width; column += 1) {
+      const at = (row * width + column) * 4;
+      const [r, g, b] = texel(
+        read(at),
+        read(at + 1),
+        read(at + 2),
+        elevation,
+        2 * Math.PI * ((column + 0.5) / width - sky.sunU),
+      );
+      graded[at] = half ? DataUtils.toHalfFloat(r) : r;
+      graded[at + 1] = half ? DataUtils.toHalfFloat(g) : g;
+      graded[at + 2] = half ? DataUtils.toHalfFloat(b) : b;
+      graded[at + 3] = data[at + 3] ?? 0;
+    }
+  }
+  const texture = new DataTexture(graded, width, height, RGBAFormat, source.type);
+  texture.mapping = source.mapping;
+  texture.colorSpace = source.colorSpace;
+  texture.flipY = source.flipY;
+  texture.minFilter = source.minFilter;
+  texture.magFilter = source.magFilter;
+  texture.generateMipmaps = source.generateMipmaps;
+  texture.needsUpdate = true;
+  const pixels = skyPixelsOf(texture);
+  const directions = skyHorizonTable(pixels, REALISTIC_HORIZON_BAND[0], REALISTIC_HORIZON_BAND[1]);
+  return {
+    texture,
+    upward: sky.upward,
+    sunU: sky.sunU,
+    zenith: skyBandRadiance(pixels, WATER_ZENITH_BAND[0], WATER_ZENITH_BAND[1]),
+    horizon: skyBandRadiance(pixels, WATER_HORIZON_BAND[0], WATER_HORIZON_BAND[1]),
+    skyline: skyBandRadiance(pixels, REALISTIC_HORIZON_BAND[0], REALISTIC_HORIZON_BAND[1]),
+    directions,
+    flatDirections: flattenedTable(directions),
+  };
+}
+
+/**
  * `sky` in a Delivery level's dusk or rain — #2508: its photograph graded
  * texel by texel (`realistic-light.ts` §`duskSkyTexel`, then
  * §`rainSkyTexel`), into a texture of its own format, and every band the view
@@ -11378,48 +11468,11 @@ export function weatheredSkyOf(
   const grey = greysTheSky(weather);
   const made = WEATHERED_SKIES.get(sky)?.get(key);
   if (made !== undefined) return made;
-  const source = sky.texture;
-  const image = source.image as { width: number; height: number; data: ArrayLike<number> };
-  const { width, height, data } = image;
-  const half = source.type === HalfFloatType;
-  const graded = half ? new Uint16Array(data.length) : new Float32Array(data.length);
-  const read = (index: number): number => {
-    const value = data[index] ?? 0;
-    return half ? DataUtils.fromHalfFloat(value) : value;
-  };
-  for (let row = 0; row < height; row += 1) {
-    const elevation = skyRowElevation(row, height);
-    for (let column = 0; column < width; column += 1) {
-      const at = (row * width + column) * 4;
-      let [r, g, b] = [read(at), read(at + 1), read(at + 2)];
-      if (weather.dusk) [r, g, b] = duskSkyTexel(r, g, b, elevation, sky.upward);
-      if (grey) [r, g, b] = rainSkyTexel(r, g, b);
-      graded[at] = half ? DataUtils.toHalfFloat(r) : r;
-      graded[at + 1] = half ? DataUtils.toHalfFloat(g) : g;
-      graded[at + 2] = half ? DataUtils.toHalfFloat(b) : b;
-      graded[at + 3] = data[at + 3] ?? 0;
-    }
-  }
-  const texture = new DataTexture(graded, width, height, RGBAFormat, source.type);
-  texture.mapping = source.mapping;
-  texture.colorSpace = source.colorSpace;
-  texture.flipY = source.flipY;
-  texture.minFilter = source.minFilter;
-  texture.magFilter = source.magFilter;
-  texture.generateMipmaps = source.generateMipmaps;
-  texture.needsUpdate = true;
-  const pixels = skyPixelsOf(texture);
-  const directions = skyHorizonTable(pixels, REALISTIC_HORIZON_BAND[0], REALISTIC_HORIZON_BAND[1]);
-  const weathered: RealisticSky = {
-    texture,
-    upward: sky.upward,
-    sunU: sky.sunU,
-    zenith: skyBandRadiance(pixels, WATER_ZENITH_BAND[0], WATER_ZENITH_BAND[1]),
-    horizon: skyBandRadiance(pixels, WATER_HORIZON_BAND[0], WATER_HORIZON_BAND[1]),
-    skyline: skyBandRadiance(pixels, REALISTIC_HORIZON_BAND[0], REALISTIC_HORIZON_BAND[1]),
-    directions,
-    flatDirections: flattenedTable(directions),
-  };
+  const weathered = regradedSky(sky, (r, g, b, elevation) => {
+    let texel: LinearColour = [r, g, b];
+    if (weather.dusk) texel = duskSkyTexel(...texel, elevation, sky.upward);
+    return grey ? rainSkyTexel(...texel) : texel;
+  });
   const weathers = WEATHERED_SKIES.get(sky) ?? new Map<string, RealisticSky>();
   weathers.set(key, weathered);
   WEATHERED_SKIES.set(sky, weathers);
@@ -21582,6 +21635,9 @@ function impostorMaterial(
   return constructed(withAtmosphere(withTextureLodBias(material)));
 }
 
+/** #4962: whether the frame being drawn is a film camera's. Written by the view about to draw, in the capture build alone. */
+let filming = false;
+
 /**
  * Whether a scatter item is inside what the rider can see — one test for both
  * worlds' belts, so the realistic world culls exactly what the stylised one
@@ -21602,6 +21658,8 @@ function impostorMaterial(
 function inView(item: ScatterItem, pose: CameraPose): boolean {
   const dx = item.x - pose.x;
   const dz = item.z - pose.z;
+  // #4962: a film shot keeps what stands beside and behind it: a low sun lays its shade across the picture.
+  if (import.meta.env.MODE === CAPTURE_MODE && filming) return true;
   const along = dx * pose.headingX + dz * pose.headingZ;
   if (along > VIEW_AHEAD_METRES || along < -VIEW_BEHIND_METRES) {
     return false;
@@ -21842,6 +21900,8 @@ export class RealisticVegetationBelt {
   constructor(
     vegetation: ReadonlyMap<RealisticVegetationKind, readonly RealisticShape[]>,
     levels: TreeLevels = REALISTIC_TREE_LEVELS,
+    /** How many shrubs and rocks are drawn at once: the product's, unless this is a film shot's (#4962). */
+    nearMeshes: typeof REALISTIC_NEAR_MESHES = REALISTIC_NEAR_MESHES,
   ) {
     this.#levels = levels;
     const slots = treeSlots(levels);
@@ -21849,13 +21909,11 @@ export class RealisticVegetationBelt {
     this.#handOver = new TreeHandOver(slots, 2 * slots.ranked, levels.handOverFrames);
     this.#rankEntry = new Int32Array(slots.ranked);
     this.#groundedTrees = groundedTrees(levels);
-    this.grounded = blobCasters(
-      this.#groundedTrees + REALISTIC_NEAR_MESHES.shrub + REALISTIC_NEAR_MESHES.rock,
-    );
+    this.grounded = blobCasters(this.#groundedTrees + nearMeshes.shrub + nearMeshes.rock);
     for (const kind of REALISTIC_VEGETATION_KINDS) {
       const shapes = vegetation.get(kind) ?? [];
       const tree = kind === 'tree-broadleaf' || kind === 'tree-conifer';
-      const nearCap = tree ? slots.full : REALISTIC_NEAR_MESHES[kind];
+      const nearCap = tree ? slots.full : nearMeshes[kind];
       // Every level of every kind carries its items' tints (#621); a tree's
       // carries its keeps as well (#617). @see withInstanceChannels
       const keeps = (mesh: InstancedMesh, capacity: number): InstancedMesh => {
@@ -21878,6 +21936,10 @@ export class RealisticVegetationBelt {
           if (kind === 'tree-conifer') withDepthPrepass(part.material);
           // PR #2522: and every plant goes down at dusk with the ground it stands on.
           withWeatherShade(part.material);
+          // #4962: and a film shot's sun comes through its leaves.
+          if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) {
+            withFilmLeaves(part.material);
+          }
         }
       }
       if (kind === 'tree-broadleaf') {
@@ -25780,6 +25842,10 @@ export class RealisticRiderBelt {
       skinned.frustumCulled = false;
       // Every body here shares the one geometry.
       if (slot === 0) withFolds(skinned.geometry);
+      // #4962: ⚠️ the capture build's alone, for a shot with a camera of its own.
+      if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) {
+        if (slot === 0 && which === 'female') withFilmSmile(skinned.geometry);
+      }
       const bones = new Map<string, Bone>();
       for (const bone of skinned.skeleton.bones) bones.set(bone.name, bone);
       if (slot === 0) {
@@ -26441,7 +26507,11 @@ export class RealisticRiderBelt {
     // joint. Until then the drops and the tuck turned the head DOWN from a
     // back near level, the face at the road under the front wheel, and the
     // chase camera saw the back of the skull over the helmet's rim.
-    const nod = (stance.headPitch + motion.headNod) / 2;
+    let nod = (stance.headPitch + motion.headNod) / 2;
+    // #4962: ⚠️ the capture build's alone: a film shot's rider looks along the road.
+    if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) {
+      nod += FILM_GAZE_RADIANS / 2;
+    }
     this.#turnInWorld(boneOf(rider.bones, 'neck01'), across, nod);
     this.#turnInWorld(head, across, nod);
     const forward = this.#e.set(0, 0, 1).transformDirection(rider.root.matrixWorld);
@@ -35714,7 +35784,13 @@ function* realisticDrawingSteps(
   const footways = new FootwayBelt();
   const anisotropy = Math.min(REALISTIC_ANISOTROPY, maxAnisotropy);
   for (const texture of surfaceMapsOf(world)) texture.anisotropy = anisotropy;
-  const vegetation = new RealisticVegetationBelt(world.vegetation, treeLevels);
+  // #4962: and in a film shot, every one of them at its finest.
+  const filmed = import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined;
+  const vegetation = new RealisticVegetationBelt(
+    world.vegetation,
+    filmed ? FILM_TREE_LEVELS : treeLevels,
+    filmed ? FILM_NEAR_MESHES : REALISTIC_NEAR_MESHES,
+  );
   yield undefined;
   const structures = new RealisticStructureBelts(world.structures, world.chainLink);
   yield undefined;
@@ -38556,6 +38632,229 @@ export class FilmGate {
   }
 }
 
+/** #4962: the trees, bushes and stones of a film shot, all at their finest. @see FILM_TREES */
+const FILM_TREE_LEVELS: TreeLevels = {
+  ...FILM_TREES,
+  dithered: false,
+  handOverFrames: 1,
+  rankOnly: 'in-view',
+};
+const FILM_NEAR_MESHES = { shrub: 200, rock: 60 } as const;
+
+/** #4962: how much finer a film shot reads its textures than one draw could: four times. */
+const FILM_TEXTURE_LOD_BIAS = -2;
+
+/** `sky` in a film shot's golden light — #4962, `film-light.ts` §`goldenSkyTexel`. */
+function goldenSkyOf(sky: RealisticSky, { elevationDegrees }: FilmSunPlace): RealisticSky {
+  const sun = (elevationDegrees * Math.PI) / 180;
+  const golden = regradedSky(sky, (_r, _g, _b, elevation, round) =>
+    goldenSkyTexel(elevation, round, sky.upward, sun),
+  );
+  return { ...golden, upward: upwardRadiance(skyPixelsOf(golden.texture)) };
+}
+
+/** Gives the woman rider's face `film-pose.ts` §`filmSmile` — #4962. Once a geometry. */
+function withFilmSmile(geometry: BufferGeometry): void {
+  if (FILM_SMILING.has(geometry)) return;
+  FILM_SMILING.add(geometry);
+  const position = geometry.getAttribute('position');
+  const normal = geometry.getAttribute('normal');
+  for (let at = 0; at < position.count; at += 1) {
+    const smiling = filmSmile(
+      [position.getX(at), position.getY(at), position.getZ(at)],
+      [normal.getX(at), normal.getY(at), normal.getZ(at)],
+    );
+    position.setXYZ(at, ...smiling.point);
+    normal.setXYZ(at, ...smiling.normal);
+  }
+}
+
+/** The faces {@link withFilmSmile} has been given to. */
+const FILM_SMILING = new WeakSet<BufferGeometry>();
+
+/** Teaches a plant's leaves to let a film shot's sun through — #4962. Idempotent. */
+function withFilmLeaves(material: MeshStandardMaterial): void {
+  if (FILM_LEAVES.has(material)) return;
+  FILM_LEAVES.add(material);
+  const layered = (FOLIAGE_LAYERS.get(material)?.length ?? 1) > 1;
+  if (!layered && !(material.alphaTest > 0)) return;
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey.bind(material);
+  const leaf = filmLeafGlsl(layered ? 'oylLayerCut[ oylLayerOf() ] > 0.5' : 'true');
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.fragmentShader = replacedOrThrown(
+      shader.fragmentShader,
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>\n${leaf}`,
+      'fragment',
+      "#4962's leaves",
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey()}|${FILM_SUN_MARK}-leaves`;
+}
+
+/** The materials {@link withFilmLeaves} has taught. */
+const FILM_LEAVES = new WeakSet<Material>();
+
+/**
+ * A film shot's shadows — #4962, ⚠️ the capture build's alone, as
+ * {@link FilmGate} is: a depth map from the sun, drawn again for every moment
+ * of the open shutter, of the world exactly as the frame draws it.
+ *
+ * It is the scene itself, in its own materials, from an orthographic camera
+ * up the sun's direction: so a leaf's shadow is cut as the leaf is, a branch's
+ * sways with it, and a rider's turns with their legs, with no second set of
+ * materials to keep in step. It is then handed to three as the world's sun's
+ * own shadow map, and `film-light.ts` §`FILM_SHADOW_PARS` reads its two parts.
+ *
+ * ⚠️ While the map is being drawn the sun holds none: a program that read the
+ * map it was drawing into would read nothing at all.
+ */
+export class FilmSun {
+  readonly #eye = new OrthographicCamera();
+  #map: WebGLRenderTarget | undefined;
+  readonly #toward = new Vector3();
+  readonly #right = new Vector3();
+  readonly #up = new Vector3();
+  readonly #middle = new Vector3();
+
+  constructor() {
+    ShaderChunk.lights_fragment_begin = filmShadowed(ShaderChunk.lights_fragment_begin);
+    if (!ShaderChunk.shadowmap_pars_fragment.includes(FILM_SHADOW_PARS)) {
+      ShaderChunk.shadowmap_pars_fragment += FILM_SHADOW_PARS;
+    }
+  }
+
+  /**
+   * Draws the map for this moment, and has `scene` read it in the frame about
+   * to be drawn: `toward` the sun, round `middle`, what the shot is of.
+   */
+  cast(
+    renderer: WebGLRenderer,
+    scene: Scene,
+    sun: DirectionalLight,
+    { toward, middle, moment }: { toward: SunStyle; middle: RigPoint; moment: number },
+  ): void {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.autoUpdate = false;
+    scene.traverse((object) => {
+      if ((object as Partial<Mesh>).isMesh === true) object.receiveShadow = true;
+    });
+    this.#aim(toward, middle, moment);
+    const { shadow } = sun;
+    sun.castShadow = true;
+    shadow.map = null;
+    const { background } = scene;
+    const target = renderer.getRenderTarget();
+    const { wideMetres, fineMetres, depthMetres } = FILM_SHADE;
+    const share = filmShadeShare(renderer.capabilities.maxTextureSize);
+    const wideTexels = FILM_SHADE.wideTexels * share;
+    const fineTexels = FILM_SHADE.fineTexels * share;
+    const map = (this.#map ??= filmShadeTarget(share));
+    scene.background = null;
+    try {
+      this.#part(renderer, scene, map, wideMetres, 0, wideTexels);
+      // From the world to the wide part's own square, 0 to 1 each way and in depth.
+      shadow.matrix
+        .set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+        .multiply(this.#eye.projectionMatrix)
+        .multiply(this.#eye.matrixWorldInverse);
+      this.#part(renderer, scene, map, fineMetres, wideTexels, fineTexels);
+    } finally {
+      scene.background = background;
+      renderer.setRenderTarget(target);
+    }
+    const texel = (2 * wideMetres) / wideTexels;
+    shadow.bias = (-2.5 * texel) / (2 * depthMetres);
+    shadow.normalBias = FILM_NORMAL_BIAS_METRES;
+    shadow.map = map;
+  }
+
+  dispose(): void {
+    this.#map?.depthTexture?.dispose();
+    this.#map?.dispose();
+  }
+
+  /** Draws what is within `half` of the middle into the `texels` square that starts `from` across the map. */
+  #part(
+    renderer: WebGLRenderer,
+    scene: Scene,
+    map: WebGLRenderTarget,
+    half: number,
+    from: number,
+    texels: number,
+  ): void {
+    const eye = this.#eye;
+    eye.left = -half;
+    eye.right = half;
+    eye.top = half;
+    eye.bottom = -half;
+    eye.updateProjectionMatrix();
+    map.viewport.set(from, 0, texels, texels);
+    map.scissor.set(from, 0, texels, texels);
+    map.scissorTest = true;
+    renderer.setRenderTarget(map);
+    renderer.clear();
+    renderer.render(scene, eye);
+  }
+
+  /**
+   * Stands the sun's camera over `middle`, on a whole texel of the wide part,
+   * so that what stands still is drawn the same each frame. The sun is a disc:
+   * each moment sees it from another place on it.
+   */
+  #aim(toward: SunStyle, middle: RigPoint, moment: number): void {
+    const { right, up } = filmSunSpread(moment);
+    this.#toward.set(toward.x, toward.y, toward.z).normalize();
+    this.#across();
+    this.#toward.addScaledVector(this.#right, right).addScaledVector(this.#up, up).normalize();
+    this.#across();
+    const texel = (2 * FILM_SHADE.wideMetres) / FILM_SHADE.wideTexels;
+    this.#middle.set(middle.x, middle.y, middle.z);
+    for (const axis of [this.#right, this.#up]) {
+      const along = this.#middle.dot(axis);
+      this.#middle.addScaledVector(axis, Math.round(along / texel) * texel - along);
+    }
+    const eye = this.#eye;
+    eye.near = 0;
+    eye.far = 2 * FILM_SHADE.depthMetres;
+    eye.position.copy(this.#middle).addScaledVector(this.#toward, FILM_SHADE.depthMetres);
+    eye.up.copy(this.#up);
+    eye.lookAt(this.#middle);
+    eye.updateMatrixWorld();
+  }
+
+  /** The map's own two directions, for a sun that way: along its foot and up its side. */
+  #across(): void {
+    this.#right.set(this.#toward.z, 0, -this.#toward.x).normalize();
+    this.#up.crossVectors(this.#toward, this.#right);
+  }
+}
+
+/** How far off its surface a film shot's shade is asked for, metres: over the slope of a low sun's shade across a texel. */
+const FILM_NORMAL_BIAS_METRES = 0.03;
+
+/** {@link FilmSun}'s map: {@link filmDrawTarget}'s mark, so the world's programs are the ones a frame draws with. */
+function filmShadeTarget(share: number): WebGLRenderTarget {
+  const [width, height] = [FILM_SHADE_TEXELS.width * share, FILM_SHADE_TEXELS.height * share];
+  const target = new WebGLRenderTarget(width, height, {
+    colorSpace: SRGBColorSpace,
+    generateMipmaps: false,
+    minFilter: NearestFilter,
+    magFilter: NearestFilter,
+  });
+  target.texture.name = FILM_SUN_MARK;
+  (target as { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+  const depth = new DepthTexture(width, height, UnsignedIntType);
+  depth.format = DepthFormat;
+  depth.compareFunction = LessEqualCompare;
+  depth.minFilter = LinearFilter;
+  depth.magFilter = LinearFilter;
+  target.depthTexture = depth;
+  return target;
+}
+
 class ThreeGameView implements GameView {
   readonly hasContext: boolean;
   readonly #renderer: WebGLRenderer | undefined;
@@ -38801,6 +39100,11 @@ class ThreeGameView implements GameView {
   #film: FilmGate | undefined;
   /** @see GameView.filmCut */
   #filmCut: number | undefined;
+  /** #4962: the film shot this view is drawn for, and what only it needs. In the capture build alone. */
+  readonly #shot = import.meta.env.MODE === CAPTURE_MODE ? captureShot() : undefined;
+  #goldenSky: RealisticSky | undefined;
+  #goldenAir: Texture | undefined;
+  #filmSun: FilmSun | undefined;
   /** This frame's world, for the sky dome, which is placed with the camera. */
   #world: WorldStyle = {
     skyColour: UNSET_COLOUR,
@@ -38928,10 +39232,17 @@ class ThreeGameView implements GameView {
     // no look shortens how far ahead an ordinary ride sees its road.
     const round = given.delivery?.weather;
     this.#weather = round ?? given.weather;
-    const frame =
+    let frame =
       this.#weather === undefined
         ? given
         : { ...given, world: weatheredWorld(given.world, this.#weather, round !== undefined) };
+    // #4962: and a film shot's own light and sun, in the capture build and no other.
+    if (import.meta.env.MODE === CAPTURE_MODE) {
+      filming = given.film !== undefined;
+      const golden = this.#shot?.golden;
+      if (golden !== undefined) frame = { ...frame, world: goldenWorld(given.world, golden) };
+      if (filming) this.#realistic?.vegetation.setNearTreeFade('off');
+    }
     // And the stylised road, whose colours are unlit, painted down with it.
     this.#roadMaterial.color.setRGB(...roadTintIn(this.#weather));
     // PR #3409: wet in rain — a sheen of the sky on the stylised road (its
@@ -38975,7 +39286,7 @@ class ThreeGameView implements GameView {
         .set(frame.world.sun.x, frame.world.sun.y, frame.world.sun.z)
         .normalize();
       // #4639: with the clear day's shares, as the lamps have them.
-      const light = realisticSharesIn(this.#weather, this.#look);
+      const light = this.#shares();
       FOLIAGE.oylSunAmbient.value = frame.world.sun.ambient * light.leafSky;
       FOLIAGE.oylSunDirect.value = frame.world.sun.direct * light.leafSun;
       // PR #2522: and the weather's shade and light, for the plants and the hedges.
@@ -38996,6 +39307,19 @@ class ThreeGameView implements GameView {
     // #4937: through a film camera's lens, in the capture build and no other:
     // read inline, so that the bundler drops the gate from every other build.
     if (import.meta.env.MODE === CAPTURE_MODE && given.film !== undefined) {
+      if (this.#drawing === 'realistic') {
+        // #4962: 64 draws a pixel take what one had to leave to the smaller mip levels.
+        REALISTIC_TEXTURE_LOD_BIAS.value = FILM_TEXTURE_LOD_BIAS;
+        // The real shadows are in place of the ride's soft ones, of the scenery and of the riders.
+        SHADE.oylShadeShare.value = 0;
+        this.#realistic?.shadows.setShown(false);
+        this.#filmSun ??= new FilmSun();
+        this.#filmSun.cast(this.#renderer, this.#scene, this.#lighting.lamps[1], {
+          toward: frame.world.sun,
+          middle: cameraRig(given.camera).target,
+          moment: (given.film.exposure?.first ?? 0) / (given.film.exposure?.draws ?? 1),
+        });
+      }
       this.#film ??= new FilmGate();
       this.#film.draw(this.#renderer, this.#scene, this.#camera, given.film);
       return;
@@ -39137,6 +39461,9 @@ class ThreeGameView implements GameView {
       // #4643: and it is country, in that ground's colours and this frame's light.
       this.#farHills(frame, now, rig.eye.y),
     );
+    if (import.meta.env.MODE === CAPTURE_MODE && this.#shot?.golden !== undefined) {
+      this.#horizon.leaveOut();
+    }
     this.#valleyMiddle = frame.terrain.horizon.middle;
     // #629: the realistic water reflects the scene's environment, turned as
     // the scene turns it (`#updateWorld`, which has run above).
@@ -39516,8 +39843,16 @@ class ThreeGameView implements GameView {
         REALISTIC_EXPOSURE *
         realisticExposureShareIn(this.#weather) *
         // #4639: and the look's own share. @see realisticSharesIn
-        realisticSharesIn(this.#weather, this.#look).exposure;
+        this.#shares().exposure;
     }
+  }
+
+  /** This frame's light: a film shot's golden one (#4962), or the weather's. @see realisticSharesIn */
+  #shares(): RealisticShares {
+    if (import.meta.env.MODE === CAPTURE_MODE && this.#shot?.golden !== undefined) {
+      return GOLDEN_LIGHT;
+    }
+    return realisticSharesIn(this.#weather, this.#look);
   }
 
   /**
@@ -39528,6 +39863,11 @@ class ThreeGameView implements GameView {
   #drawnSky(): RealisticSky | undefined {
     const loaded = realisticWorld;
     if (this.#drawing !== 'realistic' || loaded === undefined) return undefined;
+    // #4962: a film shot's own.
+    if (import.meta.env.MODE === CAPTURE_MODE && this.#shot?.golden !== undefined) {
+      this.#goldenSky ??= goldenSkyOf(loaded.sky, this.#shot.golden);
+      return this.#goldenSky;
+    }
     return weatheredSkyOf(loaded.sky, this.#weather);
   }
 
@@ -39585,7 +39925,7 @@ class ThreeGameView implements GameView {
       skyShare:
         this.#drawing === 'realistic'
           ? // #4639: over the sky's SOLVED fill, which the clear day's share scales.
-            (this.#scene.backgroundIntensity * realisticSharesIn(this.#weather, this.#look).sky) /
+            (this.#scene.backgroundIntensity * this.#shares().sky) /
             this.#scene.environmentIntensity
           : undefined,
     };
@@ -40690,6 +41030,9 @@ class ThreeGameView implements GameView {
     if (context !== 'kept') this.#renderer?.forceContextLoss();
     this.#edges.dispose();
     this.#film?.dispose();
+    this.#filmSun?.dispose();
+    this.#goldenSky?.texture.dispose();
+    this.#goldenAir?.dispose();
     if (context === 'kept') this.#renderer?.resetState();
     this.#renderer?.dispose();
   }
@@ -40721,7 +41064,12 @@ class ThreeGameView implements GameView {
         this.#airOutput[bin * 3 + 2] = output.b;
       });
     }
-    return { table: this.#airLinear, share: REALISTIC_FOG_DIRECTION_SHARE, turn };
+    // #4962: a film shot's sky is gold one way and blue the other, and its air the same.
+    const share =
+      import.meta.env.MODE === CAPTURE_MODE && this.#shot?.golden !== undefined
+        ? GOLDEN_AIR_SHARE
+        : REALISTIC_FOG_DIRECTION_SHARE;
+    return { table: this.#airLinear, share, turn };
   }
 
   /**
@@ -40752,8 +41100,7 @@ class ThreeGameView implements GameView {
     this.#air = undefined;
     // #4639: thinner on a realistic clear day, and never under `world.ts`'s
     // floor, which FOGGED_OUT_METRES rests on. @see realisticSharesIn
-    const light =
-      this.#drawing === 'realistic' ? realisticSharesIn(this.#weather, this.#look) : undefined;
+    const light = this.#drawing === 'realistic' ? this.#shares() : undefined;
     this.#fog.density = thinnedFogDensity(world.fogDensity, light?.fog ?? 1);
     // ⚠️ Every frame, like the fog and for the same reason: the world is a
     // function of the route and a renderer is handed a frame, not a route. A
@@ -40772,14 +41119,28 @@ class ThreeGameView implements GameView {
         light?.sunColour ?? sunColourIn(this.#weather),
         light?.sun ?? 1,
       );
-      const intensity = environmentIntensity(world.sun.ambient, loaded.sky.upward);
+      let lightSky = loaded.sky.upward;
+      // #4962: a film shot's surfaces are lit by the sky it is drawn under, not by the photograph's noon.
+      if (import.meta.env.MODE === CAPTURE_MODE && this.#shot?.golden !== undefined) {
+        const golden = this.#drawnSky() ?? loaded.sky;
+        lightSky = golden.upward;
+        if (this.#renderer !== undefined) {
+          this.#goldenAir ??= prefilteredSky(this.#renderer, golden.texture);
+          this.#scene.environment = this.#goldenAir;
+        }
+      }
+      const intensity = environmentIntensity(world.sun.ambient, lightSky);
       // The fill is the sky's share; the sky DRAWN behind the world, and the
       // haze that converges on it, stay as bright as the photograph was.
       this.#scene.environmentIntensity = intensity * (light?.sky ?? 1);
       // #2508: in a level's dusk or rain the photograph graded to it, and in its rain darker.
       const sky = this.#drawnSky() ?? loaded.sky;
       // PR #3409: darker in rain than under an overcast.
-      const skyIntensity = intensity * realisticSkyShareIn(this.#weather);
+      const skyIntensity =
+        intensity *
+        (import.meta.env.MODE === CAPTURE_MODE && this.#shot?.golden !== undefined
+          ? GOLDEN_SKY_SHARE
+          : realisticSkyShareIn(this.#weather));
       this.#drawSky(sky.texture);
       this.#scene.backgroundIntensity = skyIntensity;
       const turn = skyRotation(loaded.sky.sunU, world.sun.x, world.sun.z);

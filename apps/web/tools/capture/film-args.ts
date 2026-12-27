@@ -8,7 +8,7 @@
 
 import { CAPTURE_SHOT_KEY } from '../../src/game/capture-film';
 import { CAPTURE_SCENES } from '../../src/game/capture-scene';
-import type { CaptureRequest } from './capture-args';
+import { CAPTURE_DATE_MS, type CaptureRequest } from './capture-args';
 import type { CaptureRideOptions } from './render-capture';
 import { FILM_SHOTS, type FilmScene } from './scripts/film';
 
@@ -137,6 +137,16 @@ export function parseFilmArgs(
   };
 }
 
+/** What the film owes for the map `request`'s shot is drawn from, or `undefined` for one that is of no map. */
+export function filmCredit(request: FilmRequest): string | undefined {
+  if (request.archive === undefined) return undefined;
+  return FILM_SHOTS[request.shot]?.camera === undefined
+    ? 'this shot is drawn from map data: keep the ride screen’s own © OpenStreetMap contributors ' +
+        'in the picture, or show it in the film'
+    : 'this shot is drawn from map data and has no ride screen to credit it: the film ' +
+        'must show © OpenStreetMap contributors';
+}
+
 /** The ride a film shot is made on: what `render-capture.ts` §`withCaptureRide` opens. */
 export function filmRide(request: FilmRequest, scene: FilmScene): CaptureRequest {
   const { seconds, fps, width, height, out, archive } = request;
@@ -151,21 +161,30 @@ export function filmRide(request: FilmRequest, scene: FilmScene): CaptureRequest
   };
 }
 
+/** The captures' own year and time of day, on another day of it. */
+function filmDateMs({ month, day }: { readonly month: number; readonly day: number }): number {
+  const held = new Date(CAPTURE_DATE_MS);
+  held.setUTCMonth(month - 1, day);
+  return held.getTime();
+}
+
 /** How {@link filmRide} is ridden: who by, under what sky, and by which camera. */
 export function filmRideOptions(
   request: FilmRequest,
   scene: FilmScene,
-): Pick<CaptureRideOptions, 'rider' | 'sky' | 'before' | 'pixelRatio'> {
-  const { camera, from, seconds, sky } = scene;
+): Pick<CaptureRideOptions, 'rider' | 'sky' | 'dateMs' | 'before' | 'pixelRatio'> {
+  const { camera, from, seconds, sky, on } = scene;
+  const golden = typeof sky === 'object' ? sky.golden : undefined;
   return {
     rider: FILM_RIDER,
-    sky,
+    sky: typeof sky === 'object' ? undefined : sky,
+    dateMs: on === undefined ? undefined : filmDateMs(on),
     pixelRatio: filmPixelRatio(request.width),
     // The camera's whole path, however little of it is rendered.
     before:
       camera === undefined
         ? undefined
-        : `window[${JSON.stringify(CAPTURE_SHOT_KEY)}] = ${JSON.stringify({ ...camera, from, seconds })};`,
+        : `window[${JSON.stringify(CAPTURE_SHOT_KEY)}] = ${JSON.stringify({ ...camera, from, seconds, golden })};`,
   };
 }
 

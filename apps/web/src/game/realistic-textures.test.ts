@@ -54,6 +54,9 @@ import {
   type RiderKit,
   type RiderPart,
 } from './bicycle';
+import { FILM_GAZE_RADIANS, FILM_MOUTH_CORNER } from './film-pose';
+import { CAPTURE_SHOT_KEY, type CaptureFilmTarget } from './capture-film';
+import { CAPTURE_MODE } from './capture-scene';
 import { leavesIn, TWIG_CARDS } from './bare-trees';
 import { SILHOUETTE_SOFTEN_PER_METRE } from './rider-silhouette';
 import {
@@ -831,6 +834,67 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
     expect(instanceDrawn(riders.helmetsOf('female'), 2)).toBe(true);
     expect(instanceDrawn(riders.helmetsOf('male'), 2)).toBe(false);
     riders.dispose();
+  });
+
+  it('has her look up the road and smile in a film shot, and in no other build — #4962', async () => {
+    const target = globalThis as CaptureFilmTarget;
+    /** Which way her face is turned, and where the vertices of it are, as a page in `mode` draws her. */
+    const drawnIn = async (mode: string) => {
+      vi.stubEnv('MODE', mode);
+      target[CAPTURE_SHOT_KEY] = {
+        from: 0,
+        seconds: 1,
+        keys: [],
+        ease: 'linear',
+        millimetres: 85,
+      };
+      try {
+        const { riders, female } = await belt();
+        riders.addBody('female', female);
+        riders.place([marker('rider', 0, 'female')]);
+        const body = riders.bodiesOf('female')[0];
+        const head = body?.skeleton.bones.find((bone) => bone.name === 'head');
+        if (body === undefined || head === undefined) throw new Error('she has no head');
+        head.updateWorldMatrix(true, false);
+        const [, , , , , , , , , y, z] = head.matrixWorld.elements as unknown as number[];
+        const face = Array.from(body.geometry.getAttribute('position').array);
+        riders.dispose();
+        return { up: Math.atan2(y as number, z as number), face };
+      } finally {
+        vi.unstubAllEnvs();
+        delete target[CAPTURE_SHOT_KEY];
+      }
+    };
+    const ridden = await drawnIn('production');
+    const filmed = await drawnIn(CAPTURE_MODE);
+    expect(filmed.up - ridden.up).toBeCloseTo(-FILM_GAZE_RADIANS, 2);
+
+    const moved = ridden.face.flatMap((_, at) => {
+      if (at % 3 !== 0) return [];
+      const [was, is] = [ridden.face, filmed.face].map((from) => from.slice(at, at + 3)) as [
+        number[],
+        number[],
+      ];
+      const by = is.map((each, axis) => each - (was[axis] as number)) as [number, number, number];
+      return Math.hypot(...by) > 0.003 ? [{ was, by }] : [];
+    });
+    // Both corners of the mouth, up and out: it is the model's own that `film-pose.ts` knows.
+    const [side, height] = FILM_MOUTH_CORNER;
+    for (const way of [1, -1]) {
+      const corner = moved.filter(
+        ({ was: [x = 0, y = 0] }) => Math.hypot(x - way * side, y - height) < 0.002,
+      );
+      expect(corner.length).toBeGreaterThan(0);
+      for (const { by } of corner) {
+        expect(by[1]).toBeGreaterThan(0.004);
+        expect(by[0] * way).toBeGreaterThan(0.002);
+      }
+    }
+    // And nothing but her face.
+    for (const { was } of moved) expect(was[1]).toBeGreaterThan(height - 0.03);
+
+    // A second belt of the same model does not make it a wider one.
+    expect((await drawnIn(CAPTURE_MODE)).face).toEqual(filmed.face);
   });
 
   it('teaches every part of a rider, in either body, the light of where they are — #4644', async () => {

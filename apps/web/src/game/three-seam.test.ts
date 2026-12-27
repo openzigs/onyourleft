@@ -179,6 +179,11 @@ describe('the rendering seam', () => {
     // | `.receiveShadow =` | the shadow catcher, in `ThreeGameView`'s constructor | 1 |
     // | `shadowMap.enabled =` | `ThreeGameView.#applyRiderShadows`, from the rung | 1 |
     //
+    // ⚠️ And one more of each since #4962, all in `FilmSun.cast`: a film
+    // shot's own shadows, which the capture build alone has and no rider is
+    // drawn with (`capture-stays-out.ts`). There everything on the scene
+    // receives them, and `shadowMap.autoUpdate` is a mention that is no assignment.
+    //
     // ⚠️ **Unchanged by #547, on purpose.** The map became the rung a stylised
     // ride STARTS on, which is a change of `quality.ts`' default and not of
     // who may cast: still the sun and the riders, still only on the map rung.
@@ -191,9 +196,9 @@ describe('the rendering seam', () => {
     // `three-renderer.test.ts`'s, which this cannot see.
     const renderer = readFileSync(join(repositoryRoot, THE_SEAM), 'utf8');
     expect(shadowState(renderer)).toEqual({
-      castShadow: { mentions: 2, assignments: 2 },
-      receiveShadow: { mentions: 1, assignments: 1 },
-      shadowMap: { mentions: 1, assignments: 1 },
+      castShadow: { mentions: 3, assignments: 3 },
+      receiveShadow: { mentions: 2, assignments: 2 },
+      shadowMap: { mentions: 3, assignments: 2 },
     });
 
     const elsewhere = files
