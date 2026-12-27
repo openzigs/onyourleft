@@ -1217,9 +1217,11 @@ describe('a bend is drawn as a curve, not as straight pieces — #543', () => {
           );
           const gap = next.along - here.along;
           const road = gap / 40;
-          // 1 on every quad but the two beside that row, which share the excess: 4/3.
-          expect(turn / road, `row ${String(row)}, rider at ${String(at)} m`).toBeGreaterThan(0.8);
-          expect(turn / road, `row ${String(row)}, rider at ${String(at)} m`).toBeLessThan(1.45);
+          // 1 on every quad but the two beside that row, which share the excess: 4/3. And
+          // where the dense pieces end short of a whole one, up to 0.76 and 1.52 beside it: a
+          // rider every 0.25 m on sliding rows met 0.761 and 1.513, one every 3 m neither.
+          expect(turn / road, `row ${String(row)}, rider at ${String(at)} m`).toBeGreaterThan(0.75);
+          expect(turn / road, `row ${String(row)}, rider at ${String(at)} m`).toBeLessThan(1.55);
           const before = centre[row - 1];
           if (before !== undefined && gap > 5 && here.along - before.along < 5) across += 1;
         }

@@ -644,6 +644,17 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         of about 17 m and 14 m radius, the tightest measured,
                         and under one item inside a 28 m bend (#4841, #4863,
                         its comment: the counts, and what a cure would cost).
+                        ⚠️ Since #4982 the points of a road that WINDS (over
+                        270° of turning in view, §`windsAlong`) stand at whole
+                        grid steps of the route instead of sliding with the
+                        rider, so the ground beside it stands still for ten
+                        metres at a time: sliding, it rose and fell every metre
+                        where one bend's ground lies over the next.
+                        `ground-stands-still.test.ts`. Not in a Delivery round
+                        or a lap race (`slides`), whose rider is laid across the
+                        piece of road under them. The corridor's ends are then
+                        up to half a step off the view's own (`offView`): share
+                        nothing out by how far a corridor reaches without it.
                         `unsmoothed` is the control. ⚠️ **Since #583 `x` is
                         WEST** (`localGroundPosition`): north `+z`, up `+y`,
                         east `−x`, which is what a right-handed renderer needs
@@ -2353,9 +2364,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         it, each by its own height, lets the ground back up
                         from there at a slope, and lowers what is a wall even
                         so. Only heights move, never the road's edge or its
-                        verge's foot: beside a turning point that climbs, on
-                        `reversalRoute(165)` at 10 %, ground still stands over
-                        the road, as it did before.
+                        verge's foot. ⚠️ On two roads ground still stands over
+                        the road ahead, as it did before: `reversalRoute(165)`
+                        climbing at 10 % (up to 5.31 m) and
+                        `plannerCornerRoute(147, 'left', 0.1)` (up to 2.31 m).
+                        On both a later leg's own carriageway lies over the
+                        ridden one and the ground is its verge, so no ground
+                        lowered would uncover it (#4982).
                         `TerrainMesh.sunken` says a frame did, and there a wall
                         or fence takes a sheet as its own only within 0.5 m of
                         its planned height. `road-uncovered.test.ts`.

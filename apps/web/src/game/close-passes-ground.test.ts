@@ -184,8 +184,11 @@ function besideAndInView(
 }
 
 /** Every frame of `fixture`, a step apart. */
-function* framesOf(fixture: Fixture): Generator<ReturnType<typeof sceneFrame>> {
-  for (let at = 20; at < fixture.until; at += fixture.step) {
+function* framesOf(
+  fixture: Fixture,
+  step = fixture.step,
+): Generator<ReturnType<typeof sceneFrame>> {
+  for (let at = 20; at < fixture.until; at += step) {
     yield frameOf(fixture, at);
   }
 }
@@ -326,12 +329,14 @@ describe('measured, not changed — #4357', () => {
       // each pass now, the ground's as the rider comes up to it
       // (`settled-ground.ts`), so where a frame draws the other leg's sheet
       // there it is off that. Measured within 60 m and in front of the camera,
-      // more than 0.3 m off: 18 of 310 sightings on switchbacks(), whose
-      // ground between two legs is drawn at two heights up to 17 m apart, 4 of
-      // 134 on hairpinRoute(20), and none of 274 on the doubled-back descent.
+      // more than 0.3 m off, on switchbacks(), whose ground between two legs is
+      // drawn at two heights up to 17 m apart: 736 of 10 802 sightings a frame
+      // a metre, and 736 of 10 805 since #4982, which stood its rows still.
+      // Twice as often as the other cases: 40 m apart, either is a few
+      // sightings from the bound by where the frames fall.
       let trees = 0;
       let off = 0;
-      for (const frame of framesOf(fixture)) {
+      for (const frame of framesOf(fixture, fixture.step / 2)) {
         const ground = groundHeightReader(frame.terrain.mesh);
         for (const item of frame.scatter) {
           if (item.setting !== 'garden' && item.setting !== 'street') continue;

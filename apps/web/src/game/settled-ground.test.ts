@@ -336,9 +336,9 @@ describe('what the height is asked of — #4907', () => {
     // On the first straight, in the frame the ride starts with, over ground
     // that only the second straight ever draws.
     const profile = switchbacks();
-    const height = heightOf(profile, 10, -8.704713288048053, 59.80480039687902);
+    const height = heightOf(profile, 10, -20, 40);
     expect(height).toBeDefined();
-    expect(heightOf(profile, 300, -8.704713288048053, 59.80480039687902)).toBe(height);
+    expect(heightOf(profile, 300, -20, 40)).toBe(height);
   });
 
   it('builds the ground of the pass it is on, and the other’s only as the rider comes to it', () => {

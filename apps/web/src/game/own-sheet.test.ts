@@ -36,13 +36,20 @@ import { townTreesAt } from './town-trees';
 
 type Frame = ReturnType<typeof sceneFrame>;
 
-function frameAt(profile: RouteProfile, along: number, scenery?: RideScenery): Frame {
+/** With `slides`, in a Delivery round, whose rows slide with the rider wherever the road runs (#4982). */
+function frameAt(
+  profile: RouteProfile,
+  along: number,
+  scenery?: RideScenery,
+  slides = false,
+): Frame {
   const start = atStartLine(profile);
   return sceneFrame({
     profile,
     origin: corridorOrigin(profile),
     state: { ...start, ride: { ...start.ride, distance: metres(along) } },
     scatterItems: Number.MAX_SAFE_INTEGER,
+    ...(slides ? { steeredLateral: 0 } : {}),
     ...(scenery === undefined
       ? {}
       : {
@@ -103,13 +110,21 @@ function ridden(
   from: number,
   to: number,
   of: (item: ScatterItem) => boolean,
-  { within = 100, scenery }: { readonly within?: number; readonly scenery?: RideScenery } = {},
+  {
+    within = 100,
+    scenery,
+    slides,
+  }: {
+    readonly within?: number;
+    readonly scenery?: RideScenery;
+    readonly slides?: boolean;
+  } = {},
 ): Moves {
   const last = new Map<string, { along: number; y: number; ground: number }>();
   const [hops, gone]: [string[], string[]] = [[], []];
   let [groundHops, seen] = [0, 0];
   for (let along = from; along <= to; along += 1) {
-    const frame = frameAt(profile, along, scenery);
+    const frame = frameAt(profile, along, scenery, slides);
     const rider = drawnRoadPosition(profile, corridorOrigin(profile), along);
     const near = frame.scatter.filter(
       (item) => of(item) && Math.hypot(item.x - rider.x, item.z - rider.z) < within,
@@ -133,17 +148,20 @@ function ridden(
 
 describe('a plant beside an open-world road keeps the ground it stands on — #4894', () => {
   it.each([
-    ['bends of 14 m', windingRoute(1_500, 60, 160), 1_000, 1_200],
-    ['wider ones that come back nearer', windingRoute(1_500, 80, 200), 1_400, 1_700],
+    ['bends of 14 m', windingRoute(1_500, 60, 160), 1_000, 1_200, false],
+    ['bends of 14 m, in a round', windingRoute(1_500, 60, 160), 1_000, 1_200, true],
+    ['wider ones that come back nearer', windingRoute(1_500, 80, 200), 1_400, 1_700, false],
+    ['the wider ones, in a round', windingRoute(1_500, 80, 200), 1_400, 1_700, true],
   ] as const)(
     'so none near the rider hops onto another leg’s and off again, on %s',
-    (_name, road, from, to) => {
-      const { hops, gone, groundHops, seen } = ridden(asView(road), from, to, isPlant);
+    (_name, road, from, to, slides) => {
+      const { hops, gone, groundHops, seen } = ridden(asView(road), from, to, isPlant, { slides });
       expect(hops).toStrictEqual([]);
       expect(gone).toStrictEqual([]);
       expect(seen).toBeGreaterThan(5_000);
-      // The control: the highest ground over them did, and they stood on that.
-      expect(groundHops).toBeGreaterThan(20);
+      // The control: the highest ground over them did, and they stood on that. Less often
+      // on a ride, whose rows stand still between two steps of the grid (#4982).
+      expect(groundHops).toBeGreaterThan(slides ? 20 : 10);
     },
   );
 
@@ -224,7 +242,14 @@ describe('a plant beside an open-world road keeps the ground it stands on — #4
     },
   );
 
-  it('and so does a tree on a mapped town’s verge', () => {
+  // In a round and on a ride: the ground of these two stretches all but stands still on a ride since
+  // #4982, so the round is the control, the highest ground over a tree going up and down there.
+  const rides = [
+    ['on a ride', false],
+    ['in a round', true],
+  ] as const;
+
+  it.each(rides)('and so does a tree on a mapped town’s verge, %s', (_name, slides) => {
     const profile = asView(windingRoute(1_500, 60, 170));
     const origin = corridorOrigin(profile);
     const landUse: LandUseFeature[] = [];
@@ -270,24 +295,25 @@ describe('a plant beside an open-world road keeps the ground it stands on — #4
       {
         within: Number.POSITIVE_INFINITY,
         scenery,
+        slides,
       },
     );
     expect(hops).toStrictEqual([]);
     expect(seen).toBeGreaterThan(1_000);
-    expect(groundHops).toBeGreaterThan(5);
+    if (slides) expect(groundHops).toBeGreaterThan(5);
   });
 
-  it('and a tree along a village street', () => {
+  it.each(rides)('and a tree along a village street, %s', (_name, slides) => {
     const { hops, groundHops, seen } = ridden(
       asView(windingRoute(1_500, 60, 170)),
       800,
       900,
       (item) => item.setting === 'street',
-      { within: Number.POSITIVE_INFINITY },
+      { within: Number.POSITIVE_INFINITY, slides },
     );
     expect(hops).toStrictEqual([]);
     expect(seen).toBeGreaterThan(500);
-    expect(groundHops).toBeGreaterThan(5);
+    if (slides) expect(groundHops).toBeGreaterThan(5);
   });
 
   it('whichever of three sheets that is', () => {

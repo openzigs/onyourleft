@@ -33,7 +33,7 @@ import { scatterSeed } from './scatter';
 import { anchorScenery } from './scenery-anchor';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
-import { corridorOrigin, ROAD_COLUMNS, roadCorridor } from './terrain';
+import { corridorOrigin, ROAD_COLUMNS, ROAD_WIDTH_METRES, roadCorridor } from './terrain';
 
 type Vector = [number, number, number];
 type Frame = ReturnType<typeof sceneFrame>;
@@ -233,6 +233,49 @@ describe('no ground is drawn over the ridden road — #4970', () => {
     const { vertices } = frame.terrain.mesh;
     for (let at = 1; at < vertices.length; at += 3) vertices[at] = (vertices[at] as number) + 5;
     expect(groundOverRoad(frame, 970)).toBeCloseTo(under + 5, 3);
+  });
+});
+
+// ⚠️ Measured, not cured — #4982. On both, two legs of one road stand nearer
+// than a road's width where they part, the later one metres higher: its own
+// carriageway lies over the ridden one, and the ground there is the verge at
+// its edge. No ground lowered would uncover it. This fails the day one leg is
+// drawn clear of the other, and `docs/agents/game.md` names both until then.
+describe('but where a later leg of the road itself lies over it — #4982', () => {
+  it.each([
+    [
+      'a turn back at 165°, climbing at 10 %',
+      () => climbing(reversalRoute(165), 0.1),
+      940,
+      970,
+      5.31,
+    ],
+    [
+      'a corner of 147°, climbing at 10 %',
+      () => plannerCornerRoute(147, 'left', 0.1),
+      1_440,
+      1_487,
+      2.31,
+    ],
+  ] as const)('ground stands on it, on %s', (_name, road, along, ridden, most) => {
+    const { corridor, mesh } = groundAt(road(), along);
+    const frame = { corridor, terrain: { mesh } } as unknown as Frame;
+    expect(groundOverRoad(frame, along)).toBeCloseTo(most, 1);
+    const { centre, vertices } = corridor;
+    const here = centre.find((point) => point.along >= ridden);
+    if (here === undefined) throw new Error('no road');
+    // The nearest the later leg's own edge comes to the ridden road's middle.
+    let nearest = { away: Number.POSITIVE_INFINITY, over: 0 };
+    centre.forEach((point, row) => {
+      if (point.along < ridden + 15 || corridor.retraced[row] === 1) return;
+      for (const column of [0, ROAD_COLUMNS - 1]) {
+        const [x, , z] = vertices.subarray((row * ROAD_COLUMNS + column) * 3);
+        const away = Math.hypot((x as number) - here.x, (z as number) - here.z);
+        if (away < nearest.away) nearest = { away, over: point.y - here.y };
+      }
+    });
+    expect(nearest.away).toBeLessThan(ROAD_WIDTH_METRES / 2);
+    expect(nearest.over).toBeGreaterThan(1.5);
   });
 });
 
