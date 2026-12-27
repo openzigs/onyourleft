@@ -175,7 +175,7 @@ export function swayAt(seconds: number, phase: number): number {
  * How much of the sun comes through a leaf turned away from it: **0.2** of what
  * a face square-on to it is lit by, where the leaf is square-on from behind.
  * Set by eye on the pictures of #4981: with this and {@link LEAF_THROUGH_SKY}
- * the trees read there are 0.64 to 0.77 as bright as with the sun on them, and
+ * the trees read there are 0.70 to 0.80 as bright as with the sun on them, and
  * at 0.4 of both some came out brighter than the sunlit ones, and flat.
  */
 export const LEAF_THROUGH_SUN = 0.2;
