@@ -37,6 +37,7 @@
  * is the fog's colour in its own direction, as it was (#544, #622).
  */
 
+import type { Leaves } from './bare-trees';
 import { farAirShare } from './far-air';
 import type { LandClassMask } from './land-class';
 import { fmix32, slotHash, uniformFrom } from './seeded';
@@ -581,6 +582,8 @@ const between = (from: HillColour, to: HillColour, share: number): HillColour =>
 const OF_GROUND = {
   leaf: [0.34, 0.5, 0.42],
   turned: [1.35, 0.72, 0.36],
+  // `bare-trees.ts` §`BARE_LOOKS`' twigs, a warm grey, as dark as a wood seen through to its floor.
+  bare: [0.74, 0.46, 0.66],
   pale: [1.95, 1.42, 1.15],
   stubble: [2.3, 1.5, 1.2],
   deep: [0.66, 0.84, 0.72],
@@ -590,7 +593,14 @@ const OF_GROUND = {
 /**
  * The hills' colours for a frame. `green` is the ground with no snow on it and
  * `ground` the ground as drawn, both under the frame's weather; `autumn` how
- * far the leaves have turned, and `snow` how much of the ground snow covers.
+ * dry the fields are, `leaves` what is on the trees, and `snow` how much of
+ * the ground snow covers.
+ *
+ * ⚠️ **The woods go by `leaves`, which is what the trees beside the road are
+ * drawn from** (`bare-trees.ts` §`leavesIn`), and never by the season's own
+ * weights. Until #4837 they went by `autumn`: it is over by 19 December and
+ * no weight took their leaves down, so a hill was green behind bare trees all
+ * winter, and in the south behind trees still brown.
  *
  * Everything is a share of the ground, so the hills go dark at dusk, grey
  * under cloud and warm with the look exactly as the verge does. Under snow the
@@ -601,13 +611,11 @@ export function hillColours(
   green: HillColour,
   ground: HillColour,
   autumn: number,
+  leaves: Leaves,
   snow: number,
 ): HillColours {
-  const leaf = between(
-    scaled(green, OF_GROUND.leaf),
-    scaled(green, OF_GROUND.turned),
-    0.55 * autumn,
-  );
+  const leaf = between(OF_GROUND.leaf, OF_GROUND.turned, 0.55 * leaves.turned);
+  const wood = scaled(green, between(leaf, OF_GROUND.bare, leaves.bare));
   const pale = scaled(green, between(OF_GROUND.pale, OF_GROUND.stubble, autumn));
   const white = (colour: HillColour, most: number): HillColour =>
     between(colour, ground, Math.min(1, snow) * most);
@@ -615,7 +623,7 @@ export function hillColours(
     ground,
     pale: white(pale, 1),
     deep: white(scaled(green, OF_GROUND.deep), 0.86),
-    wood: white(leaf, 0.42),
+    wood: white(wood, 0.42),
     rock: white(scaled(green, OF_GROUND.rock), 0.75),
   };
 }

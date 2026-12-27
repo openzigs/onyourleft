@@ -29,7 +29,7 @@ const pose = {
 const relief = horizonRelief(town.profile, town.origin, 7, landClassMask(town.corridor), pose);
 const HORIZON = { r: 0.21, g: 0.23, b: 0.27 };
 const light: FarHillsLook = {
-  colours: hillColours([0.1, 0.2, 0.05], [0.1, 0.2, 0.05], 0, 0),
+  colours: hillColours([0.1, 0.2, 0.05], [0.1, 0.2, 0.05], 0, { bare: 0, turned: 0 }, 0),
   eye: 14,
   treeLine: 700,
   sun: { x: 0.3, z: -0.4 },
