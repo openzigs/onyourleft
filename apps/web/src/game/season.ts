@@ -170,7 +170,7 @@ const FLOWERS_BACK_BY_DAY = WINTER_CENTRE_DAY + WINTER_HALF_WIDTH_DAYS;
 /**
  * Over how many days they come back: **24**, so the first is out on 8 March,
  * in spring, as the crowns past 40° come into leaf. By the calendar at every
- * latitude: by the seasons' strength, at 30° it was January.
+ * latitude: by the seasons' strength it would be January at 30°.
  */
 const FLOWERS_BACK_DAYS = 24;
 
