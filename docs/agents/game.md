@@ -3186,7 +3186,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         blended between, so it never steps); a ride with no
                         map is a third wood. Its colours are the ground's own
                         under the frame's light, season and snow
-                        (`hillColours`). Its haze is the ground's own air
+                        (`hillColours`), and its woods have the leaves the
+                        trees beside the road have (`bare-trees.ts`
+                        §`leavesIn`, #4837). Its haze is the ground's own air
                         (`far-air.ts`, `hillsHaze`): at the foot what the last
                         of the ground has, more with each ridge, and laid on
                         after the tone mapping as fog is, so no pale strip

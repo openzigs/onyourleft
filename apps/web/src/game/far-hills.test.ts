@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { leavesIn, type Leaves } from './bare-trees';
 import { farAirShare } from './far-air';
 import {
   HILLS_FOOT_DEGREES,
@@ -33,8 +34,11 @@ import { NO_LAND_CLASS, type LandClass, type LandClassMask } from './land-class'
 import { REALISTIC_HORIZON_HAZE_SHARE, REALISTIC_SKYLINE_DEGREES } from './realistic-light';
 import { REALISTIC_FAR_HILLS_BYTES } from './realistic-budget';
 import { pixelAcross } from './realistic-look';
+import { northRoute } from './route-fixtures-testing';
+import { natureOn } from './season';
 import { snowLine, snowPatch } from './snow-patches';
 import { weathersRidden } from './testing/weathers';
+import { grassInSeason, worldStyle } from './world';
 
 const RED = 0;
 const GREEN = 1;
@@ -222,11 +226,12 @@ describe('what the map says of the hills each way — #4643', () => {
 describe('the far hills’ colours — #4643', () => {
   const green: HillColour = [0.12, 0.2, 0.06];
   const snow: HillColour = [0.8, 0.82, 0.86];
+  const inLeaf: Leaves = { bare: 0, turned: 0 };
   const luma = (colour: HillColour): number =>
     0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2];
 
   it('are the ground’s own, a ripe field over it and a green one and a wood under it', () => {
-    const { ground, pale, deep, wood } = hillColours(green, green, 0, 0);
+    const { ground, pale, deep, wood } = hillColours(green, green, 0, inLeaf, 0);
     expect(ground).toEqual(green);
     expect(luma(pale)).toBeGreaterThan(luma(ground));
     expect(luma(deep)).toBeLessThan(luma(ground));
@@ -235,23 +240,71 @@ describe('the far hills’ colours — #4643', () => {
 
   it('go down with the light: half the ground is half of every colour', () => {
     const half = (colour: HillColour): HillColour => [colour[0] / 2, colour[1] / 2, colour[2] / 2];
-    const day = hillColours(green, green, 0.4, 0);
-    const dusk = hillColours(half(green), half(green), 0.4, 0);
+    const leaves = { bare: 0.3, turned: 0.4 };
+    const day = hillColours(green, green, 0.4, leaves, 0);
+    const dusk = hillColours(half(green), half(green), 0.4, leaves, 0);
     for (const key of ['ground', 'pale', 'deep', 'wood', 'rock'] as const) {
       half(day[key]).forEach((channel, at) => expect(dusk[key][at]).toBeCloseTo(channel, 9));
     }
   });
 
   it('turn the woods from green to brown as the leaves do', () => {
-    const summer = hillColours(green, green, 0, 0).wood;
-    const autumn = hillColours(green, green, 1, 0).wood;
+    const summer = hillColours(green, green, 0, inLeaf, 0).wood;
+    // By the leaves alone: the calendar's autumn is the fields' (#4837).
+    expect(hillColours(green, green, 1, inLeaf, 0).wood).toEqual(summer);
+    const autumn = hillColours(green, green, 0, { bare: 0, turned: 1 }, 0).wood;
     expect(summer[0]).toBeLessThan(summer[1]);
     expect(autumn[0]).toBeGreaterThan(autumn[1] * 0.75);
     expect(autumn[0] / autumn[1]).toBeGreaterThan(summer[0] / summer[1]);
   });
 
+  it('has no hill in leaf behind bare trees, nor in summer’s behind turned ones, on any day at any latitude — #4837', () => {
+    /** `colour`, sRGB in one number, as three linear channels. */
+    const linear = (colour: number): HillColour => {
+      const channel = (shift: number): number => {
+        const value = ((colour >> shift) & 0xff) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      };
+      return [channel(16), channel(8), channel(0)];
+    };
+    /** How far green leads the red of it: over 1 in leaf. */
+    const greenOf = (colour: HillColour): number => colour[1] / colour[0];
+    let [bareDays, heldDays] = [0, 0];
+    for (const latitude of [0, 24, 27, 30, 33, 36, 40, 51.5, 61, 70]) {
+      const { groundColour } = worldStyle(northRoute(3_000, () => 10, { latitude }));
+      const july = linear(groundColour);
+      const summer = greenOf(hillColours(july, july, 0, inLeaf, 0).wood) / greenOf(july);
+      for (const hemisphere of ['north', 'south'] as const) {
+        for (let month = 1; month <= 12; month += 1) {
+          for (let day = 1; day <= 28; day += 3) {
+            const nature = natureOn({ year: 2026, month, day }, hemisphere, latitude);
+            // The trees beside the road, as the renderer is told of them.
+            const leaves = leavesIn(nature);
+            const grass = linear(grassInSeason(groundColour, nature.autumn, leaves.bare));
+            const { wood } = hillColours(grass, grass, nature.autumn, leaves, 0);
+            const said = `${hemisphere} ${String(latitude)} on ${String(month)}-${String(day)}`;
+            if (leaves.bare === 1) {
+              bareDays += 1;
+              // Bark and twigs: no green in it, and darker than the grass before it.
+              expect(greenOf(wood), said).toBeLessThan(1.03);
+              expect(luma(wood), said).toBeLessThan(0.6 * luma(grass));
+            } else if (leaves.turned > 0.1 || leaves.bare > 0.1) {
+              if (nature.autumn < 0.05 && leaves.turned > 0.1) heldDays += 1;
+              expect(greenOf(wood) / greenOf(grass), said).toBeLessThan(0.97 * summer);
+            } else if (leaves.turned === 0 && leaves.bare === 0) {
+              expect(greenOf(wood) / greenOf(grass), said).toBeCloseTo(summer, 9);
+            }
+          }
+        }
+      }
+    }
+    // Not vacuous: winters, and the days when leaves are up and brown with autumn over.
+    expect(bareDays).toBeGreaterThan(300);
+    expect(heldDays).toBeGreaterThan(10);
+  });
+
   it('are the snow’s white under snow, with the woods still dark on it', () => {
-    const { ground, pale, deep, wood } = hillColours(green, snow, 0, 1);
+    const { ground, pale, deep, wood } = hillColours(green, snow, 0, { bare: 1, turned: 0 }, 1);
     expect(ground).toEqual(snow);
     pale.forEach((channel, at) => expect(channel).toBeCloseTo(snow[at] as number, 9));
     expect(luma(deep)).toBeGreaterThan(0.8 * luma(snow));
@@ -349,7 +402,9 @@ describe('part snow on the far hills — #4643, #4759', () => {
       const green: HillColour = [0.1, 0.14, 0.05];
       const white: HillColour = [0.8, 0.84, 0.9];
       const even = green.map((each, at) => each + ((white[at] as number) - each) * cover);
-      expect(hillColours(green, even as unknown as HillColour, 0, cover).ground).toEqual(even);
+      expect(
+        hillColours(green, even as unknown as HillColour, 0, { bare: 1, turned: 0 }, cover).ground,
+      ).toEqual(even);
     }
   });
 });

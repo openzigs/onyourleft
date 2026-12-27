@@ -48,6 +48,7 @@ import { cameraRig } from './camera';
 import { CAPTURE_SHOT_KEY, type CaptureFilmTarget, type FilmShot } from './capture-film';
 import { CAPTURE_MODE } from './capture-scene';
 import { farAirEase } from './far-air';
+import { hillColours } from './far-hills';
 import { FILM_SUN_MARK, FILM_TREES, filmSunToward, GOLDEN_AIR_SHARE } from './film-light';
 import { retainedFrame } from './frame-testing';
 import { QUALITY_LADDER, REALISTIC_LADDER } from './quality';
@@ -770,6 +771,68 @@ describe('a view colours the far hills from the ground it draws — #4886, #4837
           expect(colours.deep[channel] / colours.ground[channel]).toBeCloseTo(
             summer.colours.deep[channel] / summer.colours.ground[channel],
             9,
+          );
+        }
+      }
+    } finally {
+      view.destroy();
+      told.mockRestore();
+    }
+  });
+
+  it('with the leaves the trees here have, in the south’s December too, and under the snow that lies here — #4837', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const told = vi.spyOn(HorizonRing.prototype, 'update');
+    const linear = (colour: number): [number, number, number] => {
+      const channel = (shift: number): number => {
+        const value = ((colour >> shift) & 0xff) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      };
+      return [channel(16), channel(8), channel(0)];
+    };
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    try {
+      for (const [latitude, month, day] of [
+        // Autumn is over here and its last leaves are up, and brown.
+        [30, 12, 25],
+        [51.5, 12, 27],
+        // And here half the ground or more is white.
+        [61, 12, 27],
+      ] as const) {
+        const route = northRoute(3_000, () => 10, { latitude });
+        const frame = retainedFrame(
+          sceneFrame({ profile: route, origin: corridorOrigin(route), state: atStartLine(route) }),
+        );
+        const { nature } = seasonOn({ year: 2026, month, day }, 'north', latitude, false);
+        const leaves = leavesIn(nature);
+        const now = groundNowIn(frame.world, nature.autumn, nature.winter, leaves.bare);
+        view.setSeason({ holiday: undefined, nature });
+        view.render(frame);
+        const colours = told.mock.calls.at(-1)?.[8]?.colours;
+        if (colours === undefined) throw new Error('the hills are not land');
+        const [grass, drawn] = [linear(now.grass), linear(now.drawn)];
+        const asHere = hillColours(grass, drawn, nature.autumn, leaves, now.snowCover);
+        for (const land of ['ground', 'pale', 'deep', 'wood', 'rock'] as const) {
+          for (const channel of [0, 1, 2] as const) {
+            expect(colours[land][channel], `${land} at ${String(latitude)}`).toBeCloseTo(
+              asHere[land][channel],
+              6,
+            );
+          }
+        }
+        if (latitude === 30) {
+          expect(nature.autumn).toBe(0);
+          expect(leaves.turned).toBeGreaterThan(0.1);
+          expect(leaves.bare).toBeLessThan(1);
+        } else expect(leaves).toEqual({ bare: 1, turned: expect.any(Number) as number });
+        if (latitude === 61) {
+          expect(now.snowCover).toBeGreaterThan(0.5);
+          // The hills are as white as the ground before them, and their woods lighter for it.
+          expect(colours.ground[1]).toBeGreaterThan(3 * grass[1]);
+          expect(colours.wood[1]).toBeGreaterThan(
+            2 * hillColours(grass, grass, nature.autumn, leaves, now.snowCover).wood[1],
           );
         }
       }

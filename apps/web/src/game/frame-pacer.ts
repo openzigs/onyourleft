@@ -18,8 +18,27 @@
  * true three vsyncs later and a rider gets 20 fps; carrying the schedule
  * forward alternates two and three vsyncs and averages 24. A frame that
  * arrives very late (a stall, a backgrounded tab) restarts the schedule from
- * itself rather than drawing a burst to catch up. {@link PACING_SLACK_MS}
- * absorbs a vsync's timestamp arriving a fraction early.
+ * itself rather than drawing a burst to catch up.
+ *
+ * ## Even spacing, not only the right count — #4955
+ *
+ * A frame can only be shown on a refresh, so what a rider sees is how many
+ * refreshes apart the drawn frames are. A tablet at a cap of 30 drew the right
+ * number of frames and one in three of them a refresh early or late, because a
+ * due time had fallen beside the limit a frame is judged by, and the clock's
+ * wobble put the frame on either side of it in turn. Three things stop that:
+ *
+ * - **The clock is the animation frame's own timestamp**, which is even to
+ *   0.1 ms. `performance.now()` read inside the callback moves by several
+ *   milliseconds with whatever ran before it. The caller hands it in.
+ * - **A cap that is a whole number of refreshes is counted from the last DRAWN
+ *   frame** ({@link WHOLE_REFRESHES_WITHIN}): 30 on 60 Hz is every second
+ *   refresh whatever the schedule was, and a display at 59.9 or 60.2 Hz never
+ *   drifts to the limit. The refresh is measured, from the animation frames
+ *   themselves ({@link refreshOf}).
+ * - **Any other cap is judged {@link EARLY_SHARE} of a refresh before it is
+ *   due**, which is away from every point 24 and 20 fall on at 60, 90 or
+ *   120 Hz, so the gaps are the two whole numbers either side of the cap's.
  *
  * {@link DISPLAY_RATE}'s infinite cap is an interval of zero: every animation
  * frame is drawn, which is never faster than the display refreshes.
@@ -45,8 +64,56 @@
 
 import { DISPLAY_RATE, QUALITY_LADDER } from './quality';
 
-/** How early a vsync's timestamp may arrive and still count as due. */
-export const PACING_SLACK_MS = 2;
+/**
+ * How much of a refresh before it is due a frame is drawn: three eighths.
+ *
+ * On 60, 90 and 120 Hz the caps of 24 and 20 fall due on a refresh or a
+ * quarter, a half or three quarters of the way to one. Three eighths is as far
+ * from all of those as a limit can be; a half, which would draw the nearest
+ * refresh, is exactly where 24 on 60 Hz falls every other frame.
+ */
+const EARLY_SHARE = 3 / 8;
+
+/**
+ * How near a whole number of refreshes a cap must be to be drawn as one: 2 %.
+ *
+ * Wide enough for a display that is not quite at the rate it names. It is also
+ * the most the rate drawn can differ from the cap: 30.6 a second for 30.
+ */
+const WHOLE_REFRESHES_WITHIN = 0.02;
+
+/** How many of the last gaps between animation frames the refresh is read from. */
+const GAPS_KEPT = 32;
+
+/**
+ * The display's refresh, in ms, from the last gaps between animation frames;
+ * `undefined` before there is one.
+ *
+ * A gap is one refresh, or more where a drawn frame held the next one off. So
+ * it is read low in the sorted gaps, a quarter of the way up: under every gap a
+ * heavy frame stretched, and over an odd short one.
+ *
+ * ⚠️ **Then averaged with the gaps near it**, because WebKit's timestamps are
+ * whole milliseconds: 60 Hz is gaps of 16 and 17, and 16 alone is 4 % out,
+ * past {@link WHOLE_REFRESHES_WITHIN}. Near is a quarter of a refresh, which
+ * takes in the rounding and leaves out a gap of two refreshes.
+ */
+function refreshOf(gaps: readonly number[]): number | undefined {
+  const low = [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 4)];
+  if (low === undefined) return undefined;
+  const near = gaps.filter((gap) => Math.abs(gap - low) <= low / 4);
+  return near.reduce((sum, gap) => sum + gap, 0) / near.length;
+}
+
+/**
+ * How many refreshes apart a frame every `interval` ms is drawn, where that is
+ * a whole number. @see WHOLE_REFRESHES_WITHIN
+ */
+function wholeRefreshes(interval: number, refresh: number): number | undefined {
+  const refreshes = interval / refresh;
+  const whole = Math.round(refreshes);
+  return Math.abs(refreshes - whole) <= whole * WHOLE_REFRESHES_WITHIN ? whole : undefined;
+}
 
 /**
  * What a cap that is not a frame rate is read as: the ladder's LOWEST cap —
@@ -112,43 +179,59 @@ export interface PacedFrame {
 }
 
 export class FramePacer {
+  /** When the next frame is due, where the cap is not a whole number of refreshes. */
   #due: number | undefined;
+  #drawnAt = 0;
   #previousAt: number | undefined;
   #previousDrawn = false;
   #cap: number | undefined;
+  readonly #gaps: number[] = [];
 
   /**
    * Call once per animation frame with its time in milliseconds and the rung's
    * cap in frames a second.
+   *
+   * ⚠️ `at` is the timestamp the animation frame's callback was HANDED, not a
+   * clock read inside it — #4955.
    */
   frame(at: number, rungCap: number): PacedFrame {
-    const frameMs =
-      this.#previousDrawn && this.#previousAt !== undefined
-        ? Math.max(0, at - this.#previousAt)
-        : undefined;
+    const gap = this.#previousAt === undefined ? undefined : Math.max(0, at - this.#previousAt);
+    const frameMs = this.#previousDrawn ? gap : undefined;
+    if (gap !== undefined) {
+      this.#gaps.push(gap);
+      if (this.#gaps.length > GAPS_KEPT) this.#gaps.shift();
+    }
     // ⚠️ Normalised BEFORE it is compared with the last one: `NaN !== NaN`, so
     // a NaN cap compared raw would read as a new cap on every frame, restart
     // the schedule every frame and draw every frame — failing open again.
     const cap = honouredCap(rungCap);
-    const interval = cap === DISPLAY_RATE ? 0 : 1000 / cap;
-    let draw: boolean;
-    // A new cap starts its own schedule from this frame, rather than inheriting
-    // a due time computed at another rate.
-    if (interval === 0 || this.#due === undefined || cap !== this.#cap) {
-      draw = true;
-      this.#due = at + interval;
-    } else if (at >= this.#due - PACING_SLACK_MS) {
-      draw = true;
-      // Carried forward from when it was due, not from now — the 24 fps case —
-      // unless that is already behind us, when the schedule restarts here.
-      const next = this.#due + interval;
-      this.#due = next < at - PACING_SLACK_MS ? at + interval : next;
-    } else {
-      draw = false;
-    }
+    const draw = this.#draws(at, cap);
     this.#cap = cap;
     this.#previousAt = at;
     this.#previousDrawn = draw;
+    if (draw) this.#drawnAt = at;
     return { draw, frameMs };
+  }
+
+  /** Whether the frame at `at` is drawn, and when the next one is due. */
+  #draws(at: number, cap: number): boolean {
+    const interval = cap === DISPLAY_RATE ? 0 : 1000 / cap;
+    // A new cap starts its own schedule from this frame, rather than inheriting
+    // a due time computed at another rate.
+    if (interval === 0 || this.#due === undefined || cap !== this.#cap) {
+      this.#due = at + interval;
+      return true;
+    }
+    const refresh = refreshOf(this.#gaps) ?? 0;
+    const whole = wholeRefreshes(interval, refresh);
+    const due = whole === undefined ? this.#due : this.#drawnAt + whole * refresh;
+    // Never more than a share of the cap itself, so a refresh read too long
+    // from a few heavy frames cannot draw above it.
+    if (at < due - EARLY_SHARE * Math.min(refresh, interval)) return false;
+    // Carried forward from when it was due, not from now — the 24 fps case —
+    // unless that is already behind us, when the schedule restarts here.
+    const next = due + interval;
+    this.#due = next < at ? at + interval : next;
+    return true;
   }
 }

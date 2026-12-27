@@ -88,6 +88,147 @@ describe('the frame cap, applied — #476', () => {
   });
 });
 
+/**
+ * How many refreshes apart the drawn frames are, over `seconds` of a display
+ * that refreshes every `refresh` ms.
+ *
+ * `start` is where between two refreshes the pacer's first frame falls, as a
+ * share of one, and `wobble` how far each timestamp may be from its refresh:
+ * 0.1 ms, which is what an animation frame's own was measured at. `whole`
+ * rounds each timestamp down to a millisecond, which is what WebKit hands out.
+ */
+function spacing(
+  cap: number,
+  refresh: number,
+  { seconds = 20, start = 0, wobble = 0.1, whole = false } = {},
+): number[] {
+  const pacer = new FramePacer();
+  const stamp = (at: number): number => (whole ? Math.floor(at) : at);
+  pacer.frame(stamp(1_000 - (1 - start) * refresh), cap);
+  const gaps: number[] = [];
+  let last: number | undefined;
+  for (let index = 0; index * refresh < seconds * 1_000; index += 1) {
+    const off = (((index * 7919) % 9) / 4 - 1) * wobble;
+    if (!pacer.frame(stamp(1_000 + index * refresh + off), cap).draw) continue;
+    if (last !== undefined) gaps.push(index - last);
+    last = index;
+  }
+  return gaps;
+}
+
+/** The furthest any gap is from the one before it, in refreshes. */
+const unevenness = (gaps: readonly number[]): number =>
+  Math.max(...gaps.slice(1).map((gap, index) => Math.abs(gap - (gaps[index] ?? gap))));
+
+const STARTS = Array.from({ length: 40 }, (_, index) => index / 40);
+
+describe('the spacing of the frames drawn, not only their number — #4955', () => {
+  it('draws every second refresh at 30 on a 60 Hz display, wherever the schedule starts', () => {
+    for (const start of STARTS) {
+      expect(new Set(spacing(30, VSYNC_MS, { start })), String(start)).toEqual(new Set([2]));
+    }
+  });
+
+  it('never puts two gaps beside each other that differ by more than a refresh, at 60, 90 and 120 Hz', () => {
+    for (const hertz of [60, 90, 120]) {
+      for (const cap of [30, 24, 20]) {
+        for (const start of STARTS) {
+          const gaps = spacing(cap, 1_000 / hertz, { start });
+          const named = `${String(cap)} on ${String(hertz)} Hz from ${String(start)}`;
+          expect(unevenness(gaps), named).toBeLessThanOrEqual(1);
+          // And the rate is still the cap's.
+          const mean = gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length;
+          expect(Math.abs(mean - hertz / cap), named).toBeLessThan(0.02);
+        }
+      }
+    }
+  });
+
+  it('draws 24 on a 60 Hz display two and three refreshes apart in turn', () => {
+    const gaps = spacing(24, VSYNC_MS);
+    gaps.slice(2).forEach((gap, index) => {
+      expect(gap + (gaps[index + 1] ?? 0)).toBe(5);
+    });
+  });
+
+  it('does not alternate on a display a little faster or slower than its rate', () => {
+    // A minute each, so a display 0.01 Hz out would drift through the limit.
+    for (const hertz of [59, 59.9, 59.94, 59.99, 60.01, 60.1, 60.3, 61]) {
+      const even = (cap: number, rate: number): Set<number> =>
+        new Set(spacing(cap, 1_000 / rate, { seconds: 60, start: 0.5 }));
+      expect(even(30, hertz), String(hertz)).toEqual(new Set([2]));
+      expect(even(20, hertz), String(hertz)).toEqual(new Set([3]));
+      expect(even(24, hertz * 2), String(hertz * 2)).toEqual(new Set([5]));
+      expect(even(20, hertz * 2), String(hertz * 2)).toEqual(new Set([6]));
+      const uneven = spacing(24, 1_000 / hertz, { seconds: 60, start: 0.5 });
+      expect(unevenness(uneven), String(hertz)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('is as even where timestamps are whole milliseconds, as WebKit’s are', () => {
+    // A 60 Hz refresh is then gaps of 16 and 17 ms, and only their mean is it.
+    for (const hertz of [59.94, 60, 60.05]) {
+      for (const [cap, rate, apart] of [
+        [30, hertz, 2],
+        [20, hertz, 3],
+        [30, hertz * 2, 4],
+        [24, hertz * 2, 5],
+        [20, hertz * 2, 6],
+      ] as const) {
+        for (const start of [0, 0.25, 0.5, 0.75]) {
+          const gaps = spacing(cap, 1_000 / rate, { start, whole: true });
+          const named = `${String(cap)} on ${String(rate)} Hz from ${String(start)}`;
+          expect(new Set(gaps), named).toEqual(new Set([apart]));
+        }
+      }
+    }
+  });
+
+  it('is even again at once after a frame that held the display up', () => {
+    const pacer = new FramePacer();
+    const drawnOn: number[] = [];
+    for (let refresh = 0; refresh < 60; refresh += 1) {
+      // The frame drawn on refresh 30 keeps the next two from arriving.
+      if (refresh === 31 || refresh === 32) continue;
+      if (pacer.frame(refresh * VSYNC_MS, 30).draw) drawnOn.push(refresh);
+    }
+    const gaps = drawnOn.slice(1).map((refresh, index) => refresh - (drawnOn[index] ?? 0));
+    expect(gaps.filter((gap) => gap !== 2)).toEqual([3]);
+  });
+
+  it('draws no burst after a stall at 24 on a 60 Hz display either', () => {
+    const pacer = new FramePacer();
+    const drawnOn: number[] = [];
+    for (let refresh = 0; refresh < 120; refresh += 1) {
+      // Half a second in which no animation frame arrives.
+      if (refresh > 30 && refresh < 60) continue;
+      if (pacer.frame(refresh * VSYNC_MS, 24).draw) drawnOn.push(refresh);
+    }
+    const after = drawnOn.filter((refresh) => refresh >= 60);
+    const gaps = after.slice(1).map((refresh, index) => refresh - (after[index] ?? 0));
+    expect(new Set(gaps)).toEqual(new Set([2, 3]));
+  });
+
+  it('follows a display that changes its rate during the ride', () => {
+    const pacer = new FramePacer();
+    let at = 0;
+    const drawnAt = (refresh: number, count: number): number[] => {
+      const times: number[] = [];
+      for (let index = 0; index < count; index += 1) {
+        at += refresh;
+        if (pacer.frame(at, 30).draw) times.push(at);
+      }
+      return times
+        .slice(1)
+        .map((time, index) => Math.round((time - (times[index] ?? 0)) / refresh));
+    };
+    expect(new Set(drawnAt(1_000 / 60, 120))).toEqual(new Set([2]));
+    // Within a second of the change, and for good.
+    expect(new Set(drawnAt(1_000 / 120, 240).slice(30))).toEqual(new Set([4]));
+    expect(new Set(drawnAt(1_000 / 60, 120).slice(30))).toEqual(new Set([2]));
+  });
+});
+
 describe('what the ladder is told under a cap — #476', () => {
   it('reports nothing after a skipped frame, so a skipped frame never reads as a fast one', () => {
     const frames = ride(30, 2);
