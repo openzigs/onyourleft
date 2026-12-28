@@ -685,3 +685,144 @@ a route's road.
 
 None of this is in a product build: `capture-stays-out.ts` fails one that carries the shot's key,
 the averaging programs' names, the film sun's or the scripted room's id, as it does for the scenes.
+
+## Tutorials: the app's own menus, with a voice (#5009)
+
+A tutorial (epic [#5008](https://github.com/openzigs/onyourleft/issues/5008)) is made from one script
+by one command:
+
+```sh
+export OYL_VOICE_HOME=<the voice's directory>
+pnpm --filter @onyourleft/web run tutorial -- --script sample
+```
+
+This builds the app into `apps/web/capture/dist/app` and writes to
+`apps/web/capture/dist/tutorials`:
+
+| File | What it is |
+|---|---|
+| `sample-tablet-30fps.mp4` | the finished video: H.264 at 1920×1080, the voice at −16 LUFS, captions in the picture |
+| `….srt` | the captions |
+| `….transcript.txt` | everything that is said, by chapter |
+| `….chapters.txt` | the chapters, for a video's description |
+| `….about.json` | its title, length and shape, and the app it was made from |
+
+The app's version and commit are in the video's own comment too, with `-dirty` where the tree had
+changes: make a tutorial that is to be published from a clean checkout. Never commit a video.
+
+| Option | Values | Default |
+|---|---|---|
+| `--script` | a script's name in `tutorial/tutorial-args.ts` §`TUTORIALS` | none: required |
+| `--shape` | `tablet`, sideways, 1920×1080; `phone`, upright, 1080×1920 | `tablet` |
+| `--fps` | whole frames a second, 1 to 60; 5 is enough to look a script over | `30` |
+| `--out` | a directory | `apps/web/capture/dist/tutorials` |
+
+The 55 seconds of `sample` took 7 minutes at 30 fps on one Mac on 2026-12-28. Nothing is played
+aloud. It needs `ffmpeg` with `libx264`, the pinned Chromium, and the voice (below).
+
+### Write a script
+
+A script is a file in `apps/web/tools/capture/tutorial/scripts/`, listed in `TUTORIALS`.
+`scripts/sample.ts` tries everything there is and is not a tutorial. A script is scenes, and a scene
+is steps:
+
+```ts
+{
+  id: 'pair',
+  chapter: 'Pair your trainer',
+  open: '#/devices',
+  steps: [
+    {
+      say: ['Tap Pair a smart trainer.'],
+      look: { at: { button: 'Pair a smart trainer', nth: 1 } },
+      tap: { button: 'Pair a smart trainer', nth: 1 },
+    },
+    { look: 'whole', seconds: 2 },
+  ],
+}
+```
+
+- **A step** says its lines, then does one thing, then waits long enough to see it. Nothing is timed
+  by hand: each line is spoken first, and the picture waits for as long as it takes to say.
+- **`say`**: each line is one caption, 90 characters at most.
+- **`look`** brings the picture nearer to a control and puts a ring round it, until `look: 'whole'`
+  or a scene that opens a screen. `zoom` is 1 to 3; it goes no nearer than leaves the control room.
+- **`tap`**, **`type`** (`{ into, text }`, over what the box holds) and **`scroll`** (to a control)
+  are real touches, key presses and scrolls. `seconds` is the least a step takes.
+- **A control** is named by the exact words on it: `button`, `link`, `field` (its label), `heading`
+  or `text`, with `nth`, from 0, where two have the same words. `css` is for a part with none.
+- **`open`** is the screen's address. On a phone Settings opens on its list, so name the group:
+  `#/settings/selected/you`. A scene without `open` goes on from the last.
+- **`bluetooth`** changes the made-up devices: see below.
+- **`ride: { capture, from }`**, in place of `open`, films a capture scene's ride (above) from that
+  many seconds in. A ride on the map is refused, and so is `bluetooth` in a ride.
+
+The render stops, naming the scene, on a control that is not there, is there twice, or is out of the
+picture or under something, so a tutorial whose button was renamed is not made. It also stops on an
+error in the app, a caption with no room, chapters YouTube would not read (three or more, each ten
+seconds or longer, the first at 0:00), and five minutes.
+
+**Words.** `video` is the tutorial's number in the epic's table. *AI* and *instance* are refused, as
+in the feature tour, but for videos 16 (both) and 17 (*instance*), which are about them
+(`tutorial-script.ts` §`MAY_NAME`). Trademarks and other apps' names are refused in all of them.
+
+### The trainer and strap that are not there
+
+`Demo trainer` and `Demo strap` are the sensors package's scripted Bluetooth
+(`@onyourleft/sensors/web-bluetooth/testing`) put where `navigator.bluetooth` is, before the app
+starts (`tutorial/radio-bench.ts`). Everything above that is the app's own, so the words on the
+screen are what a rider would read. A step sets either:
+
+| State | What happens |
+|---|---|
+| `ready` | it pairs, connects and sends readings: how both start |
+| `not-listed` | the browser's list closes with nothing chosen |
+| `blocked` | the browser will not let the app look for devices |
+| `refused` | it is chosen, and the connection does not come up |
+| `held` (trainer) | it connects and sends power, and another app has control of it |
+| `lost` | its link drops, and stays down until it is `ready` |
+
+⚠️ The browser's own list of devices is a window of the browser's and not of the page, so it is never
+in the picture: a tap on *Pair* picks the device at once. A script has to say what the rider will see
+there.
+
+They are in no build of the app. The tool hands them to the browser as text, and
+`capture-stays-out.ts` fails a build that carries `oyl-capture-radio:`, which begins their ids.
+
+### The voice
+
+The film's voice, spoken on the machine by `tutorial/voice/narrate.py`: Kokoro v1.0 through
+`kokoro-onnx`, 60 % `bf_emma` and 40 % `bf_isabella`, British English, in the livelier delivery
+chosen for the film. The same line is the same sound on every run. Its directory is not in the
+repository, and must hold:
+
+- `.venv/`, a Python environment with exactly `kokoro-onnx` 0.6.1, `onnxruntime` 1.32.0 and `numpy`
+  2.5.5;
+- `model/`, with `kokoro-v1.0.onnx` and `voices-v1.0.bin` from the `kokoro-onnx` project's
+  `model-files-v1.0` release.
+
+`narrate.py` stops on any other version, or on a model file whose SHA-256 is not the one it names.
+⚠️ Never commit the model: it is 325 MB.
+
+| Part | Licence |
+|---|---|
+| Kokoro-82M, the model and its voices | Apache-2.0, by the model's page, which does not name the voices apart |
+| `kokoro-onnx`, `onnxruntime`, `espeakng-loader` | MIT |
+| `numpy` | BSD-3-Clause, with parts under 0BSD, MIT, Zlib and CC0-1.0 |
+| `phonemizer`, eSpeak NG (which `kokoro-onnx` uses to read English) | GPL-3.0-or-later |
+
+None of these is a dependency of a package here, and none ships: they run on the machine that makes
+the video, and only the sound leaves it.
+
+### How it is filmed
+
+`tutorial/render-tutorial.ts` films one visit to the built app, on the stepped clock above, with
+capture's made-up route and rider weight already in it. After each frame that did something it waits
+until the app has read what it needed and stopped changing. A zoom is a screenshot of part of the
+page drawn larger, so its words stay sharp and the app is never laid out again. The same script
+shows the same words, numbers and places on every frame of every run; some edges may be drawn a
+shade differently.
+
+Not made yet: choosing from a list, picking a file, and a screen that needs a server.
+`browser/tutorial.browser.spec.ts` films short scripts in the browser gate, with no voice and no
+video file.
