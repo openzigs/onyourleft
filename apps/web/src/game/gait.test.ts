@@ -9,6 +9,7 @@ import {
   STILL_POSES,
   STRIDE_PER_HEIGHT,
   gaitPose,
+  greetingArm,
   isGait,
   sitBlend,
   sitSeatShare,
@@ -162,8 +163,8 @@ describe('a parametric gait — #1541, the owner’s ruling of 2026-10-24', () =
 });
 
 describe('still poses — #3285, written in code as the gaits are', () => {
-  it('is the gaits, then standing, sitting and clapping', () => {
-    expect(MOTIONS).toEqual(['walk', 'run', 'stand', 'sit', 'clap']);
+  it('is the gaits, then standing, sitting and the greetings', () => {
+    expect(MOTIONS).toEqual(['walk', 'run', 'stand', 'sit', 'clap', 'wave', 'cheer']);
     expect(STILL_POSES.some(isGait)).toBe(false);
     expect(GAITS.every(isGait)).toBe(true);
   });
@@ -174,7 +175,8 @@ describe('still poses — #3285, written in code as the gaits are', () => {
     expect(stillBlend(0.5)).toBe(1);
     expect(stillBlend(0.75)).toBeCloseTo(0.5, 12);
     expect(stillBlend(1.25)).toBeCloseTo(0.5, 12);
-    for (const pose of STILL_POSES) {
+    // All but a wave, which goes to one side of the middle and then the other.
+    for (const pose of STILL_POSES.filter((each) => each !== 'wave')) {
       const there = stillPose(pose, 0.2);
       const back = stillPose(pose, 0.8);
       for (const key of ['hip', 'knee', 'shoulder', 'elbow', 'carry'] as const) {
@@ -215,13 +217,39 @@ describe('still poses — #3285, written in code as the gaits are', () => {
     expect(first.left.shoulder).toBe(0);
   });
 
-  it('claps: forearms raised before the chest, turned in further at phase ½ than at 0', () => {
+  it('claps: forearms raised before the chest, apart at phase 0 and met at ½', () => {
     const apart = stillPose('clap', 0);
     const together = stillPose('clap', 0.5);
     expect(apart.left.shoulder / DEGREE).toBeGreaterThan(30);
     expect(apart.left.elbow / DEGREE).toBeGreaterThan(80);
     expect(together.left.carry - apart.left.carry).toBeGreaterThan(20 * DEGREE);
+    // What a clap turns in is counted from where each body's palms meet.
+    expect(together.left.carry).toBeCloseTo(0, 12);
     expect(together.left).toEqual(together.right);
+  });
+
+  it('waves one lifted arm there and back, and cheers with two — #5035', () => {
+    const across = PHASES.map((phase) => stillPose('wave', phase));
+    for (const { left, right } of across) {
+      expect(left.raise ?? 0).toBe(0);
+      expect((right.raise ?? 0) / DEGREE).toBeGreaterThan(45);
+    }
+    const folds = across.map(({ right }) => (right.fold ?? 0) / DEGREE);
+    expect(Math.max(...folds) - Math.min(...folds)).toBeGreaterThan(25);
+    for (const phase of PHASES) {
+      const { left, right } = stillPose('cheer', phase);
+      expect(left).toEqual(right);
+      expect((left.raise ?? 0) / DEGREE).toBeGreaterThan(90);
+    }
+  });
+
+  it('lifts a greeting’s arm from hanging to where it goes, and no further — #5035', () => {
+    const { right } = stillPose('wave', 0);
+    const whole = greetingArm(right, 1);
+    expect(whole).toMatchObject({ raise: right.raise, fold: right.fold, twist: right.twist });
+    const hanging = greetingArm(right, 0);
+    expect(hanging).toMatchObject({ raise: 0, fold: 0, twist: 0, shoulder: 0 });
+    expect(greetingArm(right, 0.5).raise).toBeCloseTo((right.raise ?? 0) / 2, 12);
   });
 
   it('sits with the shin vertical, deep in the seat at phase 0 and perched at ½', () => {

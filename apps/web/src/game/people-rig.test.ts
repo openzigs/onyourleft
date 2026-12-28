@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { MOTIONS, gaitPose, isGait, type Motion } from './gait';
+import { GREETINGS, MOTIONS, gaitPose, isGait, type Motion } from './gait';
 import { PERSON_BONES, PersonKind, unpackVertex, type PersonVertex } from './people-body';
 import { readPeopleFile, type PeopleFileBody } from './people-file';
 import { BUILD_HEIGHT, PEOPLE_BODIES, RUN_SPEED, WALK_SPEED } from './people';
@@ -390,6 +390,117 @@ describe('they walk by the library’s own movements — #5034', () => {
         }
       }
     }
+  });
+
+  it('meets a clapper’s palms before the chest, facing each other, and parts them again — #5035', () => {
+    for (const person of PEOPLE) {
+      const apart = (phase: number): number => {
+        const { joint } = posed(person, doing('clap', phase), FLAT);
+        const [left, right] = [joint('L Hand'), joint('R Hand')];
+        for (const hand of [left, right]) {
+          expect(hand[1], person.name).toBeGreaterThan(1.05);
+          expect(hand[1], person.name).toBeLessThan(1.45);
+          expect(hand[2], person.name).toBeGreaterThan(0.15);
+        }
+        // The fingers go ahead of the wrists, side by side, and not through the other hand.
+        const [one, two] = [joint('L Finger21'), joint('R Finger21')];
+        expect(Math.hypot(one[0] - two[0], one[2] - two[2]), person.name).toBeGreaterThan(0.02);
+        return left[0] - right[0];
+      };
+      expect(apart(0.5), person.name).toBeGreaterThan(0.02);
+      expect(apart(0.5), person.name).toBeLessThan(0.1);
+      expect(apart(0) - apart(0.5), person.name).toBeGreaterThan(0.1);
+    }
+  });
+
+  it('waves with one hand, by the head, and cheers with both above it — #5035', () => {
+    for (const person of PEOPLE) {
+      const head = person.vertices.reduce((top, { place }) => Math.max(top, place[1]), 0);
+      const heights = (what: PersonDoing): readonly number[] => {
+        const { joint } = posed(person, what, { ...FLAT, height: person.body.height });
+        return [joint('L Hand')[1] / head, joint('R Hand')[1] / head].sort((a, b) => a - b);
+      };
+      const [hanging = 0, waving = 0] = heights(doing('wave', 0));
+      expect(hanging, person.name).toBeLessThan(0.55);
+      expect(waving, person.name).toBeGreaterThan(0.8);
+      expect(Math.min(...heights(doing('cheer', 0.5))), person.name).toBeGreaterThan(0.95);
+    }
+    // Some with the left and some with the right.
+    const [person] = PEOPLE as [Person];
+    const lefties = Array.from({ length: 20 }, (_, id) => {
+      const { joint } = posed(person, { ...doing('wave', 0), id }, FLAT);
+      return joint('L Hand')[1] > joint('R Hand')[1];
+    });
+    expect(new Set(lefties).size).toBe(2);
+  });
+
+  it('goes into a greeting and out of it from the idle with no jump, the feet and the rest left to it — #5035', () => {
+    for (const person of PEOPLE) {
+      for (const greeting of GREETINGS) {
+        const at = (greet: number) =>
+          posed(person, { ...doing(greeting, 0.3), clock: 2, greet }, FLAT);
+        const idle = posed(person, { ...doing('stand', 0), clock: 2 }, FLAT);
+        const joints = ({ joint }: ReturnType<typeof at>) => PERSON_BONE_NAMES.map(joint);
+        // None of it, at nought.
+        joints(at(0)).forEach((place, bone) => {
+          place.forEach((value, axis) =>
+            expect(value).toBeCloseTo(joints(idle)[bone]?.[axis] ?? Number.NaN, 5),
+          );
+        });
+        let before = joints(at(0));
+        for (let greet = 0; greet <= 1.0001; greet += 1 / 27) {
+          const now = joints(at(Math.min(1, greet)));
+          now.forEach((place, bone) => {
+            const name = PERSON_BONE_NAMES[bone] ?? '';
+            const moved = Math.hypot(...place.map((v, axis) => v - (before[bone]?.[axis] ?? 0)));
+            // A thirtieth of a second of an arm that goes up in 0.9 s.
+            expect(moved, `${person.name} ${greeting} ${name} ${greet.toFixed(2)}`).toBeLessThan(
+              0.14,
+            );
+            if (!/Arm|Hand|Finger|Forearm/.test(name)) expect(moved).toBeLessThan(1e-5);
+          });
+          before = now;
+        }
+      }
+    }
+  });
+
+  it('turns the head to look, and the shoulders after it, and leaves the feet — #5035', () => {
+    for (const person of PEOPLE) {
+      for (const gait of ['stand', 'sit', 'wave'] as const) {
+        const at = (gaze: number) => posed(person, { ...doing(gait, 0.1), gaze }, FLAT);
+        const nose = (gaze: number, bone: Bone): number => {
+          const one = PERSON_BONE_NAMES.indexOf(bone);
+          const [a, b] = [at(gaze).point(one, [0, 1.6, 0]), at(gaze).point(one, [0, 1.6, 1])];
+          return Math.atan2(b[0] - a[0], b[2] - a[2]);
+        };
+        // Toward their own left, which is +x of somebody who faces +z.
+        expect(nose(1, 'Head') - nose(0, 'Head'), person.name).toBeCloseTo(1, 1);
+        const chest = nose(1, 'Spine2') - nose(0, 'Spine2');
+        expect(chest, person.name).toBeGreaterThan(0.1);
+        expect(chest, person.name).toBeLessThan(0.3);
+        const foot = at(1).joint('L Foot');
+        at(0)
+          .joint('L Foot')
+          .forEach((value, axis) => expect(foot[axis]).toBeCloseTo(value, 5));
+      }
+    }
+  });
+
+  it('breathes when they sit, and idles no two standing in step for long — #5035', () => {
+    const [person] = PEOPLE as [Person];
+    const chest = (gait: Motion, id: number, clock: number): number =>
+      posed(person, { ...doing(gait, 0), id, clock }, FLAT).joint('Neck')[2];
+    const sits = Array.from({ length: 80 }, (_, at) => chest('sit', 7, at / 8));
+    expect(spreadOf(sits)).toBeGreaterThan(0.004);
+    expect(spreadOf(sits)).toBeLessThan(0.06);
+    // How far apart two are goes on changing: their idles are not of one length.
+    const clip = FILE.clips.find(({ build, travel }) => build === 'f' && travel === 0);
+    const length = ((clip?.samples ?? 0) - 1) / (clip?.fps ?? 1);
+    const again = [1, 2, 3, 4, 5, 6].map((id) =>
+      Math.abs(chest('stand', id, 3) - chest('stand', id, 3 + length * 6)),
+    );
+    expect(Math.max(...again)).toBeGreaterThan(0.004);
   });
 
   it('hangs the arms of somebody standing by their side, which the rest pose holds out', () => {

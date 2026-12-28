@@ -555,6 +555,7 @@ import {
 import { lampWithTurnedFoot } from './lamp-foot';
 import { loadPart } from './load-marks';
 import type { EdgeSmoothing, QualitySettings } from './quality';
+import { PeopleActs, type Act } from './people-acts';
 import {
   CORNER_TABLE_WIDTH,
   CYCLIST_BODY_MAX_TRIANGLES,
@@ -27714,6 +27715,12 @@ function cyclistMatrix(
  * standing behind the eye is drawn, and they are counted as further off than
  * they are, so the near bodies are the ones in front.
  *
+ * ## What they do as the rider comes by — #5035
+ *
+ * `people-acts.ts`: an arm goes up over the best part of a second of the
+ * ride's clock, and a head turns as a neck does. Nobody greets, and nobody
+ * looks round, for a rider who asked for reduced motion.
+ *
  * ## Their clothes
  *
  * The library's own pictures: who somebody is, is what they wear, and who
@@ -27746,6 +27753,7 @@ export class PeopleBelt {
   /** Per chunk: its person's row and how many triangles, the first of them, and which share of the pixels. */
   readonly #chunks = new InstancedBufferAttribute(new Float32Array(PEOPLE_CHUNKS * 4), 4);
   readonly #levels = new PeopleLevels();
+  readonly #acts = new PeopleActs();
   readonly #matrix = new Matrix4();
   readonly #ride = new Matrix4();
   readonly #position = new Vector3();
@@ -27849,7 +27857,10 @@ export class PeopleBelt {
     let chunks = 0;
     if (this.drawing && model !== undefined) {
       const { near, far, edge, nearEdge } = people ?? NO_PEOPLE;
-      const seen = (this.#farBand ? [...near, ...far] : near).flatMap((person) => {
+      const about = this.#farBand ? [...near, ...far] : near;
+      // #5035: whether or not they are seen, so that nobody starts anew as they come into view.
+      const acts = this.#acts.give(about, camera, prefersReducedMotion());
+      const seen = about.flatMap((person, at) => {
         const eye = eyeDistance(person, camera);
         const present = presentAt(person.distance, this.#farBand ? edge : nearEdge);
         if (eye.behind || present <= 0) return [];
@@ -27861,6 +27872,7 @@ export class PeopleBelt {
         return [
           {
             person,
+            act: acts[at] as Act,
             present,
             body,
             worn,
@@ -27875,9 +27887,11 @@ export class PeopleBelt {
         ];
       });
       this.#levels.give(seen, PEOPLE_ROOM_TRIANGLES).forEach((given, row) => {
-        const { person, present, body, worn } = seen[row] as (typeof seen)[number];
+        const { person, act, present, body, worn } = seen[row] as (typeof seen)[number];
         const { rig, groups } = model.bodies[body] as PeopleModelBody;
-        posePerson(rig, model.clips, person, person, this.#rows, row * POSE_TABLE_WIDTH * 4);
+        const { id, pace, clock } = person;
+        const doing = { id, pace, clock, ...act };
+        posePerson(rig, model.clips, doing, person, this.#rows, row * POSE_TABLE_WIDTH * 4);
         this.#colour(row, person.look);
         const shares = sharesPresent(given, present);
         this.#drawn.push({ body, shares });
@@ -27998,7 +28012,17 @@ export class PeopleBelt {
         rideMatrix(ride, cyclist, foot, new Matrix4()).invert(),
       );
       const { x, y, z } = new Vector3().setFromMatrixPosition(placed);
-      return { body, shares, triangles, worn: [], x, z, height: Number.NaN, cyclist: { x, y, z } };
+      return {
+        body,
+        shares,
+        triangles,
+        worn: [],
+        x,
+        z,
+        height: Number.NaN,
+        hand: Number.NaN,
+        cyclist: { x, y, z },
+      };
     });
   }
 
@@ -28040,6 +28064,8 @@ interface PersonDrawn {
   readonly x: number;
   readonly z: number;
   readonly height: number;
+  /** How high the higher of their hands is, metres — #5035: up, of somebody who waves. */
+  readonly hand: number;
   /** Which of `people.ts` §`PEOPLE_BODIES` they are, or -1 for a scenery cyclist. */
   readonly body: number;
   readonly shares: LevelShares;

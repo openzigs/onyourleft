@@ -7921,6 +7921,28 @@ describe('the people the belt draws, read back off what the shader is handed —
     expect(people.chunks * 32).toBeLessThanOrEqual(REALISTIC_PEOPLE_TRIANGLES);
   });
 
+  it('raises the hands of those who greet the rider, by degrees, and nobody’s under reduced motion — #5035', async () => {
+    const { people } = await belt();
+    const hands = (gait: Person['gait'], clock: number): readonly number[] => {
+      const each = { gait, clock, pace: 0, on: 'spectator' } as const;
+      people.update(seen([ahead(12, each), ahead(18, each)]), [], EYE, SUMMER);
+      return people.readBack().map(({ hand }) => hand);
+    };
+    const [down] = hands('stand', 10) as [number];
+    expect(down).toBeLessThan(1);
+    let last = down;
+    for (let clock = 10.05; clock < 11.2; clock += 0.05) {
+      const [now] = hands('cheer', clock) as [number];
+      expect(Math.abs(now - last)).toBeLessThan(0.2);
+      last = now;
+    }
+    expect(Math.min(...hands('cheer', 11.2))).toBeGreaterThan(1.6);
+    const steady = vi.fn(() => ({ matches: true }) as MediaQueryList);
+    vi.stubGlobal('matchMedia', steady);
+    undo.push(() => vi.unstubAllGlobals());
+    expect(Math.max(...hands('cheer', 11.3))).toBeLessThan(1);
+  });
+
   it('draws nobody behind the eye, and nobody at all switched off', async () => {
     const { people } = await belt();
     people.update(seen([ahead(6), ahead(-4)]), [], EYE, SUMMER);
