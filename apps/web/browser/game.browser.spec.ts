@@ -1482,47 +1482,6 @@ function shiftMissedBy(
   return Math.sqrt(miss) / Math.max(1e-6, Math.sqrt(shift));
 }
 
-/**
- * The luma variance the front tyre's tread must read back between — #624, in
- * 8-bit luma squared over `game-harness.ts` §`treadProbe`'s 27 pixels.
- *
- * Measured on the pinned Chromium on 2026-09-27: **23.4** as the product draws
- * it and **4.3** with the rubber's normal map off. The variance a normal map
- * adds grows about as the square of its strength, so at half strength the
- * tread reads about 4.3 + 19.1 / 4 ≈ 9 and at twice it about 4.3 + 19.1 × 4 ≈
- * 81: the floor sits between the half and the product, the ceiling between
- * the product and the double. The mutations in #624's pull request are what
- * checked it.
- */
-const TREAD_VARIANCE_FLOOR = 14;
-const TREAD_VARIANCE_CEILING = 45;
-
-/**
- * How many times the control's luma variance the product's must be — #624,
- * #715's review. The window above is the right shape for catching a tread
- * drawn at half or double strength, and the WRONG shape for anything else:
- *
- * ⚠️ **The absolute floor and ceiling are valid for this pose and this sun
- * only.** They are 8-bit luma, so they move with everything that lights the
- * square — the sun's elevation or intensity, the exposure, the tone mapping,
- * the environment map, `TREAD_PROBE_ROUND_DEGREES`. #715's reviewer moved the
- * probe round the wheel and read (product / control): 75° 33.92 / 9.27, 90°
- * 23.25 / 4.32, 105° 13.39 / 2.68 — the tread plainly there at 105° and the
- * window red. If the lighting moves and this goes red with no change to the
- * bicycle, re-measure at the new light, re-derive the window from the new
- * product and control exactly as the note above does, and restate both
- * figures here. Do NOT widen the window to make it pass: a window wide enough
- * for every light is too wide to see half a tread.
- *
- * This ratio is the half that does not move with the light, because the light
- * scales the product and its control together. Measured ratios: **3.66** at
- * 75°, **5.38** at 90°, **5.00** at 105°; a tread at half strength at 90°
- * reads about 9 / 4.3 ≈ **2.1**. Three sits under every measured pose and over
- * the half-strength tread. What it cannot see is a DOUBLED tread (a larger
- * ratio passes), which is why the ceiling stays.
- */
-const TREAD_VARIANCE_OVER_CONTROL = 3;
-
 /** #617's trees' own load — #644. @see TreeLevelMeasurement */
 const TREES_QUERY = '?realistic&trees';
 
@@ -1531,8 +1490,8 @@ const REALISTIC_PUBLIC = fileURLToPath(new URL('../public/realistic/', import.me
 
 /**
  * How many images the realistic world holds, once per image — #618's review:
- * two a surface (#627 added the verge and the rock, #1274 the crag: ten), two a photographic structure surface, the bicycle's four
- * (#624), and every image in
+ * two a surface (#627 added the verge and the rock, #1274 the crag: ten), two a photographic structure surface, one scheme of
+ * the bicycle's six (#5037), and every image in
  * a vegetation model plus the two kinds of tree's distant pictures, read off the committed files exactly as
  * `realistic-textures.test.ts` reads them.
  */
@@ -1543,7 +1502,7 @@ function realisticImageCount(): number {
     // each, counted off the table so a surface added to it is counted here.
     2 * Object.keys(REALISTIC_SURFACES).length +
     2 * PHOTOGRAPHIC_STRUCTURE_SURFACES.length +
-    // #624: the bicycle's four drawn maps.
+    // #5037: the bicycle's six, in the one scheme a ride loads.
     REALISTIC_BICYCLE_MAP_NAMES.length +
     // #623: the rider's kit, relief and occlusion maps.
     REALISTIC_RIDER_MAP_NAMES.length +
@@ -3427,7 +3386,7 @@ const KIT_DARKEST = 40;
  * #368 on the textured body: each pair of the three backs at least this far
  * apart in their furthest channel. Measured 70 (rider and bot), 52 (rider and
  * ghost) and 33 (bot and ghost) on #742's first head, and 72, 36 and 92 since
- * the pacer and the ghost wear `PACER_KIT`; #624's fork holds 30 on the paint, and the
+ * the pacer and the ghost wear `PACER_KIT`; #368's fork holds 30 on the paint, and the
  * back is held to 25 because the kit's white mark and the skin in the square
  * are tinted too, which pulls the three together.
  */
@@ -4771,7 +4730,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(people.bodyFragmentsFlat).toBe(0);
   });
 
-  test('#2722 scenery cyclists: drawn on their own side, never through the rider, none in a race, a round or with the people off, in no call of their own beside people', async ({
+  test('#2722 scenery cyclists: drawn on their own side, never through the rider, none in a race, a round or with the people off, in only the other riders’ bicycle’s two calls beside people', async ({
     harnessRun,
   }, testInfo) => {
     const { sceneryCyclists: cyclists } = await realistic(harnessRun);
@@ -4799,11 +4758,12 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // None in a race, a Delivery round, or with the people switched off.
     expect(cyclists.drawnInRaceModes).toBe(0);
     expect(cyclists.drawnPeopleOff).toBe(0);
-    // Instances of meshes already drawn: beside people, no call of their own;
-    // with nobody on the pavements, the people's bodies' one call, which the
-    // frame then makes for them alone. And what is drawn is there.
-    expect(cyclists.drawCalls).toBe(0);
-    expect(cyclists.drawCallsAlone).toBe(1);
+    // Beside a rider alone, the two calls of the bicycle every other rider
+    // has (#5037), so with the rider's own two the four that every ride paid
+    // before it; with nobody on the pavements, the people's bodies' one more,
+    // which the frame then makes for them alone. And what is drawn is there.
+    expect(cyclists.drawCalls).toBe(2);
+    expect(cyclists.drawCallsAlone).toBe(3);
     expect(cyclists.triangles).toBeGreaterThan(0);
     expect(SCENERY_CYCLISTS_MAX * cyclists.triangles).toBeLessThanOrEqual(
       REALISTIC_SCENERY_CYCLIST_TRIANGLES,
@@ -6311,58 +6271,31 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     );
   });
 
-  test('reads the front tyre’s tread back between a floor and a ceiling and over three times its control, and the control under the floor — #624', async ({
-    harnessRun,
-  }) => {
-    // A square of the front tyre's tread, facing a camera brought low, as the
-    // product draws it and with the rubber's normal map off. @see treadProbe
-    const { tread } = await realistic(harnessRun);
-    console.log(
-      `#624: the front tyre's tread, ${String(tread.pixels)} pixels ${tread.distanceMetres.toFixed(2)} m ` +
-        `from the eye — luma variance ${tread.variance.toFixed(2)} (mean ${tread.mean.toFixed(1)}), ` +
-        `${tread.controlVariance.toFixed(2)} with the normal map off, against a floor of ` +
-        `${String(TREAD_VARIANCE_FLOOR)} and a ceiling of ${String(TREAD_VARIANCE_CEILING)}, ` +
-        `${(tread.variance / Math.max(1e-6, tread.controlVariance)).toFixed(2)}× the control against ` +
-        `${String(TREAD_VARIANCE_OVER_CONTROL)}×; ` +
-        `the same square with no bicycle ${tread.emptyMean.toFixed(1)}`,
-    );
-    // Non-vacuity: the square is the tyre — dark rubber where the empty frame
-    // is road — and it is the square the probe says it is.
-    expect(tread.pixels).toBe(27);
-    expect(tread.mean).toBeLessThan(tread.emptyMean / 2);
-    expect(tread.mean).toBeGreaterThan(5);
-    // THE CONTROL: the tyre's own curve and the light across it, with no
-    // tread, fall under the floor — so what clears it below is the tread.
-    expect(tread.controlVariance).toBeLessThan(TREAD_VARIANCE_FLOOR);
-    // The product, bounded BOTH ways (#621's lesson): a tread drawn at half
-    // strength is under the floor, and one drawn at twice it over the ceiling.
-    expect(tread.variance).toBeGreaterThan(TREAD_VARIANCE_FLOOR);
-    expect(tread.variance).toBeLessThan(TREAD_VARIANCE_CEILING);
-    // And relative to the control, which does not move with the light: the
-    // tread must add at least twice the variance the bare curve has.
-    // @see TREAD_VARIANCE_OVER_CONTROL
-    expect(tread.variance).toBeGreaterThan(TREAD_VARIANCE_OVER_CONTROL * tread.controlVariance);
-  });
-
-  test('still tells the three realistic bicycles apart by their tints, on the paint that now has a roughness map — #624, #368', async ({
+  test('tells the three realistic bicycles apart: the rider’s in its own green, the pacer’s and the ghost’s in their tints — #368, #5037', async ({
     harnessRun,
   }) => {
     // The same bicycle, the same place and light, drawn as each rider in turn;
-    // a square of its fork leg read back. @see treadProbe
+    // a square of its fork leg read back. @see forkProbe
     const {
-      tread: { forks },
+      fork: { forks, empty },
     } = await realistic(harnessRun);
-    console.log(`#624: the fork as the rider, the bot and the ghost — ${JSON.stringify(forks)}`);
+    console.log(
+      `#368: the fork as the rider, the bot and the ghost — ${JSON.stringify(forks)}; with none, ${JSON.stringify(empty)}`,
+    );
     const channelsApart = (a: readonly number[], b: readonly number[]): number =>
       Math.max(...[0, 1, 2].map((channel) => Math.abs((a[channel] ?? 0) - (b[channel] ?? 0))));
-    for (const colour of [forks.rider, forks.bot, forks.ghost]) expect(colour).toHaveLength(3);
-    // Non-vacuity: the pale paint is there, not the road or the sky.
-    expect(Math.min(...forks.rider)).toBeGreaterThan(60);
+    // Non-vacuity: the square is the fork, not the road or the sky behind it.
+    for (const colour of [forks.rider, forks.bot, forks.ghost]) {
+      expect(colour).toHaveLength(3);
+      expect(channelsApart(colour, empty)).toBeGreaterThan(20);
+    }
     expect(channelsApart(forks.rider, forks.bot)).toBeGreaterThan(30);
     expect(channelsApart(forks.rider, forks.ghost)).toBeGreaterThan(30);
     expect(channelsApart(forks.bot, forks.ghost)).toBeGreaterThan(30);
-    // Each in its own hue: the bot's orange is red over blue, the ghost's slate
-    // blue over red, and the rider's white tint leaves the paint's own grey.
+    // Each in its own hue: the rider's paint is green over red, the bot's
+    // orange red over blue, and the ghost's slate blue over red. A tint that
+    // multiplied the paint would leave the bot's fork black.
+    expect((forks.rider[1] ?? 0) - (forks.rider[0] ?? 0)).toBeGreaterThan(15);
     expect((forks.bot[0] ?? 0) - (forks.bot[2] ?? 0)).toBeGreaterThan(30);
     expect((forks.ghost[2] ?? 0) - (forks.ghost[0] ?? 0)).toBeGreaterThan(5);
   });
@@ -6555,10 +6488,11 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       `#2596 realistic squares read: ${JSON.stringify(seen)}; draw calls ${JSON.stringify(calls)}`,
     );
     // What it costs: no draw call. A body faded out entirely is not drawn at
-    // all, so the frame is the rider alone's; whole, the bot's body is one more.
+    // all, nor is its bicycle (#5037), so the frame is the rider alone's;
+    // whole, the bot's body is one more and its bicycle two.
     expect(calls.alone).toBeGreaterThan(0);
     expect(calls.faded).toBe(calls.alone);
-    expect(calls.whole).toBe(calls.alone + 1);
+    expect(calls.whole).toBe(calls.alone + 3);
     // The squares are what they say (the controls): the rider's is the
     // rider, and with the fade off the bot fills its own and hides the rider.
     expect(seen.riderDrawn).toBeGreaterThan(seen.pixels / 2);

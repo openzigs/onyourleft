@@ -1905,7 +1905,7 @@ step_u = np.maximum(texel_scale[..., 0] / PIXELS, 1e-5)
 step_v = np.maximum(texel_scale[..., 1] / PIXELS, 1e-5)
 slope_u = (relief(P + texel_u_axis * step_u[..., None]) - relief(P - texel_u_axis * step_u[..., None])) / (2 * step_u)
 slope_v = (relief(P + texel_v_axis * step_v[..., None]) - relief(P - texel_v_axis * step_v[..., None])) / (2 * step_v)
-# ⚠️ Rounded to a billionth, `draw-bicycle-maps.ts`' reason: a slope of nothing
+# ⚠️ Rounded to a billionth: a slope of nothing
 # a hair either side of zero must not round to two different bytes.
 slope_u = np.where(covered, np.round(slope_u, 9), 0)
 slope_v = np.where(covered, np.round(slope_v, 9), 0)

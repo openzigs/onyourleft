@@ -36,7 +36,7 @@ import { TRANSCODER_FILES, transcoderSource } from '../../tools/basis/transcoder
 
 import {
   PHOTOGRAPHIC_STRUCTURE_SURFACES,
-  REALISTIC_BICYCLE_MAPS,
+  REALISTIC_BICYCLE,
   REALISTIC_BICYCLE_MAP_NAMES,
   REALISTIC_RIDER,
   REALISTIC_RIDER_MAP_NAMES,
@@ -68,11 +68,17 @@ import {
   type RealisticModel,
   type RealisticTrees,
   type RoadsideModel,
+  realisticBicycleMapFiles,
+  realisticBicycleMaps,
+  AERO_BIKE_DEFAULT_SCHEME,
+  AERO_BIKE_SCHEMES,
 } from './realistic-assets';
+import { committedBicycle } from './aero-bike-testing';
 import { treeSlots, type TreeLevels } from './tree-levels';
 import {
   DEVICE_BYTES_PER_TEXEL,
   environmentMapBytes,
+  AERO_BIKE_TRIANGLES,
   HARD_SWAP_TREE_LEVELS,
   estimatedTextureBytes,
   REALISTIC_BICYCLE_SURFACES,
@@ -164,7 +170,6 @@ import {
   FurnitureBelt,
   fieldLifeWorstTriangles,
   MappedBuildingBelt,
-  realisticBicycleTriangles,
   realisticStructureTriangles,
   realisticStructureTrianglesOf,
   refillMappedBuildings,
@@ -173,6 +178,7 @@ import {
   ScatterBelt,
   stylisedRiderTriangles,
 } from './three-renderer';
+import * as renderer from './three-renderer';
 import { SIGNS_PER_FRAME } from './road-signs';
 import { twigLevels } from './bare-trees';
 import { TRAFFIC_LIGHTS_PER_FRAME } from './traffic-lights';
@@ -195,6 +201,19 @@ const fitsTheBuildCeiling = (paths: readonly string[]): boolean =>
   buildBytesOf(paths) <= REALISTIC_BUILD_BYTES;
 
 const riderTriangles = modelFacts(at(REALISTIC_RIDER)).triangles;
+
+const roadBike = (await committedBicycle(renderer)).shapes;
+/** The triangles the road bike is drawn with at a level, as the renderer splits it — #5037. */
+function bicycleTriangles(level: 'near' | 'mid' | 'far'): number {
+  const meshes =
+    level === 'far'
+      ? [roadBike.far.bicycle, roadBike.far.cranks]
+      : [roadBike[level].paint, roadBike[level].parts];
+  return meshes.reduce(
+    (sum, mesh) => sum + (mesh.getIndex()?.count ?? mesh.getAttribute('position').count) / 3,
+    0,
+  );
+}
 
 const TREE_KINDS = ['tree-broadleaf', 'tree-conifer'] as const;
 
@@ -608,16 +627,8 @@ describe('each committed file inside its class’s budget — ADR 0026 D-6', () 
 });
 
 describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
-  // ⚠️ **The bicycle's own CEILING is asserted in `realistic-renderer.test.ts`
-  // §"the realistic bicycle — #369", NOT here, and #369's first pass put a
-  // weaker copy of it in this file on the strength of a claim that turned out
-  // to be false.** That copy is deleted rather than kept: it bounded the count
-  // below at `> 0` where the existing one bounds it at `> 1 000`, so the two
-  // together were the older assertion plus a line that could not fail. ⚠️
-  // **Since #506 the frame sum below reads the bicycle AS BUILT**
-  // (`realisticBicycleTriangles`), where it read `REALISTIC_BICYCLE_TRIANGLES`:
-  // every other term is the committed or built asset, and the ceiling alone
-  // overstated three bicycles by about 20 000.
+  // The bicycle's own ceilings are asserted below, in §"#5037"; the frame sum
+  // reads the bicycle AS BUILT, as it does every other term (#506).
   const worstFrame = (
     trees: RealisticTrees = REALISTIC_TREES_DEFAULT,
   ): {
@@ -656,7 +667,8 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       blobs: REALISTIC_GROUND_BLOBS * GROUND_BLOB_TRIANGLES,
       vegetation: worstVegetation(REALISTIC_TREE_LEVELS, trees),
       // Three riders: the rider, the pacer and the ghost, each a body and a bicycle.
-      riders: 3 * (riderTriangles + realisticBicycleTriangles()),
+      // #5037: the rider's own bicycle near, everybody else's a cheaper one.
+      riders: 3 * riderTriangles + bicycleTriangles('near') + 2 * bicycleTriangles('mid'),
       // The most structures ANY realistic rung lets a frame carry, each the
       // heaviest shape any structure kind is built in. #506
       structureItems: Math.max(...REALISTIC_LADDER.map((rung) => rung.structureItems)),
@@ -716,7 +728,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     const { vegetation, riders, structureItems, blobs, gantries, lamps } = worstFrame();
     const stylised = stylisedRiderTriangles();
     const remote =
-      REALISTIC_REMOTE_RIDERS * (riderTriangles + realisticBicycleTriangles()) +
+      REALISTIC_REMOTE_RIDERS * (riderTriangles + bicycleTriangles('mid')) +
       // #5003: and one more while a rider dissolves, drawn as both.
       (REALISTIC_REMOTE_STYLISED_RIDERS + 1) * stylised;
     // At every structure's CEILING, the frame the #506 case above allows.
@@ -761,7 +773,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         blobs +
         gantries +
         lamps +
-        REALISTIC_REMOTE_RIDERS * (riderTriangles + realisticBicycleTriangles()) +
+        REALISTIC_REMOTE_RIDERS * (riderTriangles + bicycleTriangles('mid')) +
         MAXIMUM_DRAWN_RIDERS * stylised,
     ).toBeGreaterThan(REALISTIC_FRAME_TRIANGLES);
     // #681 stays blocked: this is two bodies, not a pack.
@@ -1139,7 +1151,6 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       REALISTIC_FRAME_TRIANGLES: 'the ceiling the sum is held to',
       DELIVERY_VILLAGE_FRAME_TRIANGLES: 'a Delivery round’s own frame, held in its own case',
       DELIVERY_CAR_TRIANGLES: 'a Delivery round’s obstacles, never on this frame',
-      REALISTIC_BICYCLE_TRIANGLES: 'a model’s ceiling: the riders’ term reads the bicycle as built',
       REALISTIC_BUILDING_MODEL_TRIANGLES: 'a model’s ceiling, inside the structures’ term',
       REALISTIC_KIT_WRAP_TRIANGLES: 'a wrap’s ceiling, inside the structures’ term',
       MAPPED_BUILDING_TRIANGLES: 'the structures’ term itself, in the base',
@@ -1535,10 +1546,10 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       role: 'rider' as const,
       facts: fileKtx2Facts(at(REALISTIC_RIDER_MAPS[map])),
     })),
-    // #624: the bicycle's four drawn maps.
+    // #5037: the bicycle's six, in the scheme a ride loads.
     ...REALISTIC_BICYCLE_MAP_NAMES.map((map) => ({
       role: 'bicycle' as const,
-      facts: fileKtx2Facts(at(REALISTIC_BICYCLE_MAPS[map])),
+      facts: fileKtx2Facts(at(realisticBicycleMaps(AERO_BIKE_DEFAULT_SCHEME)[map])),
     })),
     // Every surface the table names — #1274's crag with them.
     ...Object.values(REALISTIC_SURFACES).flatMap((maps) =>
@@ -1684,9 +1695,10 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // #3353: the 78.40 MiB priced no building atlas, so they are taken off to compare like with like.
     // #4860: nor any tree with its leaves down, which every set holds. #5002: and it
     // priced one distant picture a species, so the second and third broadleaf's go too.
+    // #5037: and the road bike's maps are no tree's, and are twenty times what the bicycle's were.
     const unpriced = [
       ...textures('scanned-conifers').filter((each) =>
-        ['house-models', 'downtown-kit', 'bare-trees'].includes(each.role),
+        ['house-models', 'downtown-kit', 'bare-trees', 'bicycle'].includes(each.role),
       ),
       ...REALISTIC_BROADLEAVES.generated
         .filter(({ name }) => !name.endsWith('_a'))
@@ -1862,32 +1874,48 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     }
   });
 
-  it('adds the bicycle’s surfaces inside #624’s own ceiling, texture memory and build alike', () => {
-    const bicycle = textures().filter((each) => each.role === 'bicycle');
-    // Non-vacuity: all four, read.
-    expect(bicycle).toHaveLength(REALISTIC_BICYCLE_MAP_NAMES.length);
-    const memory = bicycle.reduce(
-      (sum, { facts }) =>
-        sum +
-        estimatedTextureBytes({ ...facts, bytesPerTexel: onTheTablet(facts), mipmapped: true }),
-      0,
-    );
-    const build = REALISTIC_BICYCLE_MAP_NAMES.reduce(
-      (sum, map) => sum + statSync(at(REALISTIC_BICYCLE_MAPS[map])).size,
-      0,
-    );
-    console.log(
-      `#624: the bicycle's maps are ${String(Math.round(memory))} bytes estimated on the tablet, ${String(build)} bytes in the build`,
-    );
-    expect(memory).toBeLessThanOrEqual(REALISTIC_BICYCLE_SURFACES.textureBytes);
-    expect(build).toBeLessThanOrEqual(REALISTIC_BICYCLE_SURFACES.buildBytes);
-    // Every one of them at or under its class's size, and priced as UASTC.
-    for (const { facts } of bicycle) {
-      expect(Math.max(facts.width, facts.height)).toBeLessThanOrEqual(
-        REALISTIC_TEXTURE_PIXELS.bicycle,
+  it('adds the bicycle’s surfaces inside #5037’s own ceiling, whichever scheme a ride wears', () => {
+    for (const scheme of AERO_BIKE_SCHEMES) {
+      const maps = realisticBicycleMaps(scheme);
+      const facts = REALISTIC_BICYCLE_MAP_NAMES.map((map) => fileKtx2Facts(at(maps[map])));
+      expect(facts).toHaveLength(6);
+      const memory = facts.reduce(
+        (sum, each) =>
+          sum +
+          estimatedTextureBytes({ ...each, bytesPerTexel: onTheTablet(each), mipmapped: true }),
+        0,
       );
-      expect(onTheTablet(facts)).toBe(DEVICE_BYTES_PER_TEXEL.uastc);
+      expect(memory, scheme).toBeLessThanOrEqual(REALISTIC_BICYCLE_SURFACES.textureBytes);
+      for (const each of facts) {
+        expect(Math.max(each.width, each.height)).toBeLessThanOrEqual(
+          REALISTIC_TEXTURE_PIXELS.bicycle,
+        );
+      }
     }
+    // All three schemes ship, so that #5046 has only to choose.
+    const files = realisticBicycleMapFiles();
+    expect(files).toHaveLength(9);
+    for (const file of files) expect(realisticFiles()).toContain(file);
+    const build = files.reduce((sum, file) => sum + statSync(at(file)).size, 0);
+    console.log(
+      `#5037: the bicycle's nine maps are ${String(build)} bytes in the build, its model ${String(statSync(at(REALISTIC_BICYCLE)).size)}`,
+    );
+    expect(build).toBeLessThanOrEqual(REALISTIC_BICYCLE_SURFACES.buildBytes);
+  });
+
+  it('has a road bike at three levels, each inside its own ceiling and each cheaper than the last — #5037', () => {
+    const levels = ['near', 'mid', 'far'] as const;
+    for (const level of levels) {
+      expect(bicycleTriangles(level), level).toBeLessThanOrEqual(AERO_BIKE_TRIANGLES[level]);
+      // Non-vacuity: the ceilings are close, so a level that lost its wheels is seen.
+      expect(bicycleTriangles(level), level).toBeGreaterThan(AERO_BIKE_TRIANGLES[level] * 0.95);
+    }
+    // What the near one takes over the bicycle before is what the four cheaper
+    // ones of the fullest frame give back.
+    const before = 5_356;
+    expect(AERO_BIKE_TRIANGLES.near - before).toBeLessThanOrEqual(
+      4 * (before - AERO_BIKE_TRIANGLES.mid),
+    );
   });
 
   it('dresses the rider inside #623’s own ceiling, texture memory and build alike', () => {

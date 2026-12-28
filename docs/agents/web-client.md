@@ -160,12 +160,15 @@ apps/                 AGPL-3.0-or-later, without exception
                         first `.py` in the tree, which is why LIC001/LIC002 scan
                         `.py` now. ⚠️ Blender is a TOOL: nothing in CI runs it,
                         and a version other than the pinned 4.4.3 is refused.
-                        Since #624 it also DRAWS the realistic bicycle's four
-                        maps from arithmetic (`draw-bicycle-maps.ts`, CC0-1.0,
+                        It also DRAWS some maps from arithmetic (CC0-1.0,
                         nothing downloaded): no lock entry, and a drawn row's
                         `inputsha256` is the digest of the pixels drawn, which
-                        `provenance.test.ts` redraws in CI. What each bicycle
-                        part samples on them is `src/game/bicycle-surfaces.ts`
+                        `provenance.test.ts` redraws in CI. Since #5037 it
+                        MODELS the realistic road bike and bakes its nine maps
+                        (`process_aero_bike.py` and `aero_bike/`, ADR 0121,
+                        about six minutes a run); those rows' digest is of the
+                        script and its modules, so an edited number is red in
+                        CI until the files are made again
     tools/basemap/      the project's own basemap build (#1557): upstream's
                         Protomaps profile at a pinned commit, run by Planetiler,
                         plus z15-only building fields (`profile/`, Java,

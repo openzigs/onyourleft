@@ -5,7 +5,8 @@
  *
  * What is held here, in jsdom, over the belts `three-renderer.ts` builds:
  * which vertices are marked lit (the stylised lantern, the realistic lamp's
- * lantern band, the saddle's back in all three bicycles and nothing else); that
+ * lantern band, the saddle's back or the lamp under it on each bicycle and
+ * nothing else); that
  * every material that draws them adds the one dusk light it reads, through the
  * ONE uniform the view writes; and that the view writes nought for every
  * weather but dusk, so a frame with no weather is today's frame. What needs a
@@ -18,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { committedBicycle } from './aero-bike-testing';
 import { RIDER_BICYCLE_PARTS, type RiderPart } from './bicycle';
 import { REALISTIC_ROADSIDE_MODELS } from './realistic-assets';
 import { roadsideFacts } from './realistic-bytes-testing';
@@ -35,6 +37,7 @@ import {
   RiderBelt,
   type DuskGlow,
 } from './three-renderer';
+import * as renderer from './three-renderer';
 import { DUSK_LAMP_GLOW, DUSK_TAIL_LAMP_GLOW } from './weather-look';
 
 const SHIPPED = fileURLToPath(new URL('../../public/realistic/', import.meta.url));
@@ -93,7 +96,7 @@ function aShader(): {
   return {
     uniforms: {},
     vertexShader:
-      '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n#include <project_vertex>\n#include <fog_vertex>\n}',
+      '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <uv_vertex>\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n#include <project_vertex>\n#include <fog_vertex>\n}',
     fragmentShader:
       '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_begin>\n#include <normal_fragment_maps>\n#include <emissivemap_fragment>\n#include <lights_fragment_end>\n#include <opaque_fragment>\n#include <fog_fragment>\n}',
   };
@@ -290,41 +293,44 @@ describe('a rear light on each bicycle — #3408', () => {
   const saddle = RIDER_BICYCLE_PARTS.find((part) => part.name === 'saddle') as RiderPart;
   const back = saddle.z - (saddle.solid.shape === 'box' ? saddle.solid.depth : Number.NaN) / 2;
 
-  it('is the saddle’s back and nothing else of the bicycle, whichever world draws it', () => {
+  it('is one face that looks behind, high on the bicycle, and nothing else, whichever draws it', async () => {
     expect(saddle.tailLamp).toBe(true);
     expect(RIDER_BICYCLE_PARTS.filter((part) => part.tailLamp === true)).toEqual([saddle]);
+    const { shapes } = await committedBicycle(renderer);
     const belt = new RiderBelt();
-    const realistic = realisticBicycleMeshes(
-      {
-        rubberNormal: aTexture(),
-        metalNormal: aTexture(),
-        metalRoughness: aTexture(),
-        paintRoughness: aTexture(),
-      },
-      1,
-    );
+    belt.setWorld('realistic', shapes.far);
+    const [stylised] = [litVertices(belt.shapes.stylised.bicycle)];
+    // A face: four corners or two triangles' six.
+    expect(stylised.length).toBeGreaterThanOrEqual(4);
+    for (const vertex of stylised) {
+      expect(vertex.z).toBeCloseTo(back, 6);
+      expect(vertex.normalZ).toBeLessThan(-0.5);
+      expect(Math.abs(vertex.y - saddle.y)).toBeLessThan(0.02);
+    }
+    // #5037: the road bike's is a lamp on its seat post, and from as far as a
+    // stand-in is, its saddle's own back.
     for (const [name, geometry] of [
-      ['stylised', belt.shapes.stylised.bicycle],
+      ['near', shapes.near.parts],
+      ['mid', shapes.mid.parts],
       ['stand-in', belt.shapes.realistic.bicycle],
-      ['realistic', realistic.rubber.geometry],
     ] as const) {
       const lit = litVertices(geometry);
-      // A face: four corners or two triangles' six.
-      expect(lit.length, name).toBeGreaterThanOrEqual(4);
+      expect(lit.length, name).toBeGreaterThanOrEqual(3);
       for (const vertex of lit) {
-        expect(vertex.z, name).toBeCloseTo(back, 6);
-        expect(vertex.normalZ, name).toBeLessThan(-0.5);
-        expect(vertex.y, name).toBeGreaterThan(saddle.y - 0.02);
-        expect(vertex.y, name).toBeLessThan(saddle.y + 0.02);
+        expect(vertex.normalZ, name).toBeLessThan(0);
+        expect(Math.abs(vertex.x), name).toBeLessThan(0.08);
+        expect(vertex.y, name).toBeGreaterThan(0.8);
+        expect(vertex.z, name).toBeLessThan(-0.25);
       }
     }
     // Nothing else a rider is drawn with is lit.
     for (const geometry of [
       belt.shapes.stylised.male,
       belt.shapes.stylised.female,
+      belt.shapes.stylised.cranks,
       belt.shapes.realistic.male,
       belt.shapes.realistic.female,
-      belt.meshes.cranksets.geometry,
+      belt.shapes.realistic.cranks,
       belt.meshes.limbs.geometry,
     ]) {
       expect(litVertices(geometry)).toEqual([]);
@@ -332,7 +338,7 @@ describe('a rear light on each bicycle — #3408', () => {
     belt.dispose();
   });
 
-  it('adds the rear light’s red in every material a bicycle wears, through the one uniform the view writes', () => {
+  it('adds the rear light’s red in every material a bicycle wears, through the one uniform the view writes', async () => {
     const belt = new RiderBelt();
     const uniforms: { value: unknown }[] = [];
     for (const shading of ['lit', 'flat'] as const) {
@@ -342,16 +348,8 @@ describe('a rear light on each bicycle — #3408', () => {
     belt.setShading('lit');
     belt.setWorld('realistic');
     uniforms.push(expectGlows(belt.material, 'oylTailLampGlow'));
-    const realistic = realisticBicycleMeshes(
-      {
-        rubberNormal: aTexture(),
-        metalNormal: aTexture(),
-        metalRoughness: aTexture(),
-        paintRoughness: aTexture(),
-      },
-      1,
-    );
-    uniforms.push(expectGlows(realistic.rubber.material, 'oylTailLampGlow'));
+    const realistic = realisticBicycleMeshes(await committedBicycle(renderer), 1);
+    uniforms.push(expectGlows(realistic.near.parts.material, 'oylTailLampGlow'));
     for (const uniform of uniforms) expect(uniform).toBe(uniforms[0]);
     applyDuskGlows(DUSK);
     expect((uniforms[0]?.value as { toArray(): number[] }).toArray()).toEqual([

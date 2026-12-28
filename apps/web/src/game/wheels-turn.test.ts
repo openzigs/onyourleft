@@ -6,7 +6,7 @@
  * What is held here, in jsdom: how far each kind of rider's wheels have turned
  * on the frames `sceneFrame` builds, along a road, round a lap, through a bend
  * and across an open-world view laid again; which vertices of the realistic
- * bicycle turn about which hub; and the order the shader turns them in. That
+ * bicycle turn about which hub; and what the shader turns them by. That
  * the belt hands each instance its marker's angle is
  * `realistic-textures.test.ts` §"#4944", and that the spokes move on the
  * screen is the nightly browser gate's.
@@ -16,12 +16,31 @@ import { describe, expect, it } from 'vitest';
 
 import { buildGhostTrack, metres, metresPerSecond, seconds } from '@onyourleft/domain';
 
-import { RIDER_BICYCLE_PARTS, WHEEL_RADIUS, wheelAngle } from './bicycle';
+import {
+  AERO_BIKE_PARTS,
+  AERO_CRANK_REST_RADIANS,
+  AERO_FRONT_HUB_Z,
+  AERO_REAR_HUB_Z,
+  AERO_RING_TEETH,
+  aeroBikePart,
+  jockeyRatio,
+  SPOKE_BLUR_COVER,
+  type AeroBikePart,
+} from './aero-bike';
+import { committedBicycle } from './aero-bike-testing';
+import {
+  CRANK_AXIS_Y,
+  CRANK_AXIS_Z,
+  RIDER_BICYCLE_PARTS,
+  WHEEL_RADIUS,
+  wheelAngle,
+} from './bicycle';
 import type { RiderMarker } from './port';
 import { circuitRoute, hairpinRoute, northRoute } from './route-fixtures-testing';
 import { drawnRiderDistance, placedRiders, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin, roadCorridor } from './terrain';
+import * as renderer from './three-renderer';
 import { realisticBicycleMeshes } from './three-renderer';
 
 const TURN = 2 * Math.PI;
@@ -205,92 +224,104 @@ describe('how far a wheel has turned — #4944', () => {
   });
 });
 
-describe('the realistic bicycle’s wheels — #4944', () => {
-  const texture = (): never =>
-    ({ image: { width: 512, height: 512 }, dispose: () => undefined }) as never;
-  const bicycle = realisticBicycleMeshes(
-    {
-      rubberNormal: texture(),
-      metalNormal: texture(),
-      metalRoughness: texture(),
-      paintRoughness: texture(),
-    },
-    2,
-  );
-  const [rear, front] = RIDER_BICYCLE_PARTS.filter((part) => part.solid.shape === 'ring');
+describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
+  /** The shader a material hands three, through every hook it carries. */
+  const compiled = (material: unknown): { vertex: string; fragment: string } => {
+    const shader = {
+      vertexShader:
+        '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <uv_vertex>\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n#include <project_vertex>\n#include <fog_vertex>\n}',
+      fragmentShader:
+        '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <emissivemap_fragment>\n#include <lights_fragment_end>\n#include <opaque_fragment>\n#include <fog_fragment>\n}',
+      uniforms: {},
+    };
+    (material as { onBeforeCompile: (shader: object, renderer: object) => void }).onBeforeCompile(
+      shader,
+      {},
+    );
+    return { vertex: shader.vertexShader, fragment: shader.fragmentShader };
+  };
+  const number = (value: number): string =>
+    Number.isInteger(value) ? `${String(value)}.0` : String(value);
+  const middle = (y: number, z: number): string =>
+    `vec3(${[0, y, z].map((value) => value.toFixed(9)).join(', ')})`;
 
-  it('mark the tyre, the rim, the hub and the spokes of each with its own hub, and nothing else', () => {
-    for (const name of ['rubber', 'metal'] as const) {
-      const { geometry } = bicycle[name];
-      const position = geometry.getAttribute('position');
-      const hub = geometry.getAttribute('oylWheelHub');
-      const steer = geometry.getAttribute('oylSteer');
-      const found = new Map<number, number>();
+  it('are told what they move with by the model, each wheel’s of its own hub', async () => {
+    const { shapes } = await committedBicycle(renderer);
+    for (const level of ['near', 'mid'] as const) {
+      const { paint, parts } = shapes[level];
+      const position = parts.getAttribute('position');
+      const part = parts.getAttribute('oylBicyclePart');
+      const fan = parts.getAttribute('oylSpokeFan');
+      const found = new Set<string>();
       for (let at = 0; at < position.count; at += 1) {
-        const z = hub.getX(at);
-        found.set(z, (found.get(z) ?? 0) + 1);
-        const wheel = [rear, front].find((each) => Math.fround(each?.z ?? 0) === z);
-        if (wheel === undefined) {
-          expect(z).toBe(0);
-          // Rubber that is no tyre: the bar, the hoods, the post and the saddle, above both wheels.
-          expect(position.getY(at)).toBeGreaterThan(2 * WHEEL_RADIUS);
-          continue;
+        const name = AERO_BIKE_PARTS[part.getX(at)] ?? 'none';
+        found.add(name);
+        const hub = name.endsWith('R') ? AERO_REAR_HUB_Z : AERO_FRONT_HUB_Z;
+        if (/^(wheel|spokes)/.test(name)) {
+          expect(
+            Math.hypot(position.getY(at) - WHEEL_RADIUS, position.getZ(at) - hub),
+            name,
+          ).toBeLessThanOrEqual(WHEEL_RADIUS + 1e-3);
         }
-        expect(
-          Math.hypot(position.getY(at) - wheel.y, position.getZ(at) - wheel.z),
-        ).toBeLessThanOrEqual(WHEEL_RADIUS + 1e-6);
-        // The front one turns with the bars as well, and the rear one does not.
-        expect(steer.getX(at)).toBe(wheel === front ? 1 : 0);
+        // Only a spoke spreads.
+        if (!name.startsWith('spokes')) expect(fan.getX(at), name).toBe(0);
       }
-      const each = found.get(Math.fround(rear?.z ?? 0)) ?? 0;
-      expect(each, name).toBeGreaterThan(100);
-      expect(found.get(Math.fround(front?.z ?? 0)), name).toBe(each);
-      // The metal is wheels and nothing else.
-      expect(found.has(0), name).toBe(name === 'rubber');
-    }
-    // The paint has no wheel in it, and the cranks turn by their own matrix.
-    for (const { geometry } of [bicycle.frame, bicycle.cranks]) {
-      expect(geometry.hasAttribute('oylWheelHub')).toBe(false);
+      // Every part that moves is in it, and nothing it does not know.
+      expect(found, level).toEqual(new Set(AERO_BIKE_PARTS));
+      // The paint has no wheel in it and is told only what steers.
+      expect(paint.hasAttribute('oylBicyclePart')).toBe(false);
+      expect(paint.hasAttribute('oylSteer')).toBe(true);
     }
   });
 
-  it('are turned about their axle in the shader, and only then steered', () => {
-    const compiled = (material: unknown): string => {
-      const shader = {
-        vertexShader:
-          '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n#include <project_vertex>\n#include <fog_vertex>\n}',
-        fragmentShader:
-          '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <emissivemap_fragment>\n#include <lights_fragment_end>\n#include <opaque_fragment>\n#include <fog_fragment>\n}',
-        uniforms: {},
-      };
-      (material as { onBeforeCompile: (shader: object, renderer: object) => void }).onBeforeCompile(
-        shader,
-        {},
+  it('are moved in the shader as `aero-bike.ts` says, a wheel about its axle and only then steered', async () => {
+    const bicycle = await committedBicycle(renderer);
+    const { near, mid } = realisticBicycleMeshes(bicycle, 2);
+    const { vertex, fragment } = compiled(near.parts.material);
+    // `+Y` toward `+Z`: the top of a wheel goes the way the bicycle does.
+    expect(vertex).toContain('return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);');
+    const [upper, lower] = bicycle.shapes.jockeys;
+    const branch = (parts: readonly AeroBikePart[]): string =>
+      `if (${parts.map((part) => `oylPart == ${String(aeroBikePart(part))}`).join(' || ')}) {`;
+    for (const [parts, about, angle] of [
+      [['wheelR', 'spokesR'], middle(WHEEL_RADIUS, AERO_REAR_HUB_Z), 'wheel'],
+      [['wheelF', 'spokesF'], middle(WHEEL_RADIUS, AERO_FRONT_HUB_Z), 'wheel'],
+      [['crank'], middle(CRANK_AXIS_Y, CRANK_AXIS_Z), 'crank'],
+      [['jockey0'], middle(...upper), `crank * ${number(jockeyRatio(0))}`],
+      [['jockey1'], middle(...lower), `crank * ${number(jockeyRatio(1))}`],
+    ] as const) {
+      expect(vertex, parts.join()).toContain(
+        `${branch(parts)}\n    v = ${about} * p + oylAbout(v - ${about} * p, ${angle});`,
       );
-      return shader.vertexShader;
-    };
-    for (const name of ['rubber', 'metal'] as const) {
-      const vertex = compiled(bicycle[name].material);
-      expect(vertex).toContain('attribute vec3 oylRiderInstance;');
-      expect(vertex).toContain('attribute float oylWheelHub;');
-      // `+Y` toward `+Z`: the top of a wheel goes the way the bicycle does.
-      expect(vertex).toContain('float c = cos(oylRiderInstance.z);');
-      expect(vertex).toContain('float s = sin(oylRiderInstance.z);');
-      expect(vertex).toContain('return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);');
-      expect(vertex).toContain(`vec3 oylAxle = vec3(0.0, ${String(WHEEL_RADIUS)}, oylWheelHub);`);
-      for (const [turned, steered] of [
-        ['objectNormal = oylRolled(objectNormal)', 'objectNormal = oylTurned(objectNormal'],
-        ['transformed = oylAxle + oylRolled(transformed - oylAxle)', 'oylTurned(transformed - '],
-      ] as const) {
-        expect(vertex, turned).toContain(turned);
-        expect(vertex.indexOf(turned), turned).toBeLessThan(vertex.indexOf(steered));
-      }
     }
-    // The paint, which holds no wheel, is given nothing to turn.
-    expect(compiled(bicycle.frame.material)).not.toContain('oylRolled');
-    // And a program that turns wheels is never handed to a material that does not.
+    expect(vertex).toContain(`oylRiderInstance.w + ${number(AERO_CRANK_REST_RADIANS)};`);
+    const steers = vertex.indexOf(branch(['steer', 'wheelF', 'spokesF']));
+    expect(steers).toBeGreaterThan(vertex.indexOf(branch(['wheelF', 'spokesF'])));
+    // The normal turns with the vertex, and both before the instance places them.
+    expect(vertex).toContain('objectNormal = oylMoved(objectNormal, 0.0);');
+    expect(vertex).toContain('transformed = oylMoved(transformed, 1.0);');
+    // The chain's picture slides, by the two links the model says it repeats by.
+    expect(vertex).toContain(
+      `oylUv += vec2(${bicycle.shapes.chainShift.map((each) => each.toFixed(9)).join(', ')}) * (1.0 - fract(pairs));`,
+    );
+    expect(vertex).toContain(
+      `float pairs = oylRiderInstance.w * ${number(AERO_RING_TEETH / (4 * Math.PI))};`,
+    );
+    expect(vertex).toMatch(/#define uv oylUv\n#include <uv_vertex>\n#undef uv/);
+    // A spoke's paint thins as it spreads, down to the full blur's cover.
+    expect(fragment).toContain(
+      `float oylHaze = 1.0 / (1.0 + ${number(1 / SPOKE_BLUR_COVER - 1)} * vOylSpokeBlur);`,
+    );
+
+    // The paint, which holds no wheel, is given nothing to turn but the bars.
+    const paint = compiled(near.paint.material).vertex;
+    expect(paint).not.toContain('oylMoved');
+    expect(paint).toContain('oylTurned(transformed - ');
+    // One pair of programs for both levels, and not one program for the two.
+    expect(mid.paint.material).toBe(near.paint.material);
+    expect(mid.parts.material).toBe(near.parts.material);
     const key = (material: unknown): string =>
       (material as { customProgramCacheKey: () => string }).customProgramCacheKey();
-    expect(key(bicycle.metal.material)).not.toBe(key(bicycle.frame.material));
+    expect(key(near.parts.material)).not.toBe(key(near.paint.material));
   });
 });

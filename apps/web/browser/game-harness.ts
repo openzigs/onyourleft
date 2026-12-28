@@ -90,7 +90,6 @@ import {
   BICYCLE_REAR_CONTACT_METRES,
   BREATH_SECONDS,
   emptyRiderJoints,
-  RIDER_BICYCLE_PARTS,
   riderJoints,
   WHEELBASE_METRES,
 } from '../src/game/bicycle';
@@ -253,7 +252,6 @@ import type { SignalPost } from '../src/game/traffic-lights';
 import { srgbByteToLinear } from '../src/game/scenery-palette';
 import { buildingPlan, glassPanesOf, onFace, OPENING_RECESS_METRES } from '../src/game/buildings';
 import {
-  bicycleTreadOf,
   lapRaceDrawnOf,
   riderFadeOf,
   riderKitOf,
@@ -10104,197 +10102,83 @@ async function textureProbe(canvasOf: () => HTMLCanvasElement): Promise<TextureM
   }
 }
 
-/**
- * The realistic front tyre's tread, read back — #624. Luma is the 8-bit
- * `luminanceOf` of each pixel of a square of the tyre; `variance` is over
- * that square.
- */
-export interface TreadMeasurement {
-  /** How many pixels the square is. */
-  readonly pixels: number;
-  /** As the product draws it. */
-  readonly variance: number;
-  readonly mean: number;
-  /** THE CONTROL: the same frame with the rubber's normal map off. */
-  readonly controlVariance: number;
-  /** The same square with no bicycle in the frame — what says the square is the tyre. */
-  readonly emptyMean: number;
-  /** How far from the eye the square is, in metres. */
-  readonly distanceMetres: number;
-  /**
-   * The mean sRGB of a 3 × 3 square of the right fork leg, the same bicycle
-   * drawn as each of the three riders in turn — #368's tint, still on the
-   * paint now that the paint has a roughness map.
-   */
+/** The realistic bicycle's paint, read back off its fork — #368, #5037. */
+export interface ForkMeasurement {
+  /** The mean sRGB of a 3 × 3 square of a fork leg, the same bicycle drawn as each rider in turn. */
   readonly forks: Readonly<Record<'rider' | 'bot' | 'ghost', readonly number[]>>;
+  /** The same square with no bicycle in the frame — what says the square is the fork. */
+  readonly empty: readonly number[];
 }
 
-const NO_TREAD: TreadMeasurement = {
-  pixels: 0,
-  variance: 0,
-  mean: 0,
-  controlVariance: 0,
-  emptyMean: 0,
-  distanceMetres: 0,
-  forks: { rider: [], bot: [], ghost: [] },
-};
+const NO_FORKS: ForkMeasurement = { forks: { rider: [], bot: [], ghost: [] }, empty: [] };
 
 /**
- * Where the front tyre is read — #624: the camera brought down to 0.45 m, the
- * bicycle turned to face it, and the TREAD read a quarter turn up the wheel
- * from the contact patch, where it faces the eye, 0.8 m from it.
- *
- * ⚠️ **A quarter turn up, and not at the contact patch itself — measured.**
- * The tread is the crown all the way round; at the patch it faces the road and
- * is lit by nothing but the ground, and on 2026-09-27 a square 50° round from
- * it read luma 2 of 255 with a variance of 0.0003 with the tread and without,
- * where 90° round read 26 and told them apart four times over. And close, for
- * the mipmaps: at the chase camera 4.5 m back and 2 m up a tread period is
- * under two pixels of this probe's 640 × 360, where the ridges average toward
- * flat — which is what a rider on a phone sees too, and why the owner's look
- * is at `?at=900` and on the tablet.
- *
- * The square is 3 × 9: narrow ACROSS the tyre, where its own curve turns the
- * light fastest, and long ALONG it, over about one tread period.
- *
- * ⚠️ Moving any of these moves the light on the square, and so the absolute
- * window `game.browser.spec.ts` holds the tread to — read
- * §`TREAD_VARIANCE_OVER_CONTROL` there before changing one.
+ * The front edge of a fork leg of the road bike, 0.6 m up, in the bicycle's
+ * own frame, metres: the same within a millimetre on both the levels drawn
+ * near (`aero_bike.glb`). Paint of the scheme's base colour, 5 cm clear of the
+ * stripes under it, and no part of the wheel beside it.
  */
-const TREAD_PROBE_EYE_METRES = 0.45;
-const TREAD_PROBE_DISTANCE_METRES = 0.8;
-const TREAD_PROBE_ROUND_DEGREES = 90;
-const TREAD_PROBE_HALF = { across: 1, along: 4 } as const;
+const FORK_POINT = { x: 0.034, y: 0.6, z: 0.418 } as const;
+const FORK_PROBE_EYE_METRES = 0.45;
+const FORK_PROBE_DISTANCE_METRES = 0.8;
 
 /**
- * The front tyre's tread in the realistic world, read back — #624.
- *
- * One rider, turned to face a camera brought low, on a bare level road; a
- * square of pixels on the front tyre's tread 90° round from the road, aimed from the
- * wheel's own geometry (`bicycle.ts` §`RIDER_BICYCLE_PARTS`) through the frame's
- * own camera ({@link pixelFor}), never from fractions of the frame. Its luma
- * variance is the tread's shading.
- *
- * **The control** is the same frame with the rubber's normal map off
- * (`three-renderer.ts` §`bicycleTreadOf`): what is left is the tyre's curve and
- * the light across it, and that must fall below the floor the product is held
- * above. **The empty frame** — no bicycle at all — says the square was the
- * tyre and not the road behind it.
+ * The realistic bicycle's fork as each rider in turn — #368: one rider, turned
+ * to face a camera brought low, on a bare level road, aimed through the
+ * frame's own camera ({@link pixelFor}), never from fractions of the frame.
  */
-function treadProbe(
+function forkProbe(
   view: GameView,
   gl: WebGL2RenderingContext,
   canvas: HTMLCanvasElement,
   base: SceneFrame,
-): TreadMeasurement {
+): ForkMeasurement {
   const [rider] = base.markers.filter((marker) => marker.kind === 'rider');
-  const front = RIDER_BICYCLE_PARTS.find((part) => part.solid.shape === 'ring' && part.z > 0);
-  const fork = RIDER_BICYCLE_PARTS.find((part) => part.name === 'fork 1');
-  if (
-    rider === undefined ||
-    front === undefined ||
-    fork === undefined ||
-    front.solid.shape !== 'ring'
-  ) {
-    return NO_TREAD;
-  }
-  const outer = front.solid.radius + front.solid.thickness;
+  if (rider === undefined) return NO_FORKS;
   const pose = base.camera;
   const roadY = pose.y;
   const camera: CameraPose = {
     ...pose,
-    eyeRoadY: roadY + TREAD_PROBE_EYE_METRES - CAMERA_ABOVE_METRES,
-    targetRoadY: roadY + TREAD_PROBE_EYE_METRES / 2,
+    eyeRoadY: roadY + FORK_PROBE_EYE_METRES - CAMERA_ABOVE_METRES,
+    targetRoadY: roadY + FORK_PROBE_EYE_METRES / 2,
   };
   const { eye } = cameraRig(camera);
-  // Facing the camera: the bicycle's heading is back along the camera's.
+  // Facing the camera: the bicycle's heading is back along the camera's, and
+  // its fork that far from the eye along the ground.
   const facing = { x: -pose.headingX, z: -pose.headingZ };
-  const round = (TREAD_PROBE_ROUND_DEGREES * Math.PI) / 180;
-  // The hub is placed so the probed point is TREAD_PROBE_DISTANCE_METRES from
-  // the eye along the ground, and the marker behind the hub by the hub's own z.
-  const hubAhead = TREAD_PROBE_DISTANCE_METRES + outer * Math.sin(round);
-  const hub = { x: eye.x + pose.headingX * hubAhead, z: eye.z + pose.headingZ * hubAhead };
+  const ahead = FORK_PROBE_DISTANCE_METRES + FORK_POINT.z;
   const marker = {
     ...rider,
-    x: hub.x - facing.x * front.z,
+    x: eye.x + pose.headingX * ahead,
     y: roadY,
-    z: hub.z - facing.z * front.z,
+    z: eye.z + pose.headingZ * ahead,
     headingX: facing.x,
     headingZ: facing.z,
     lean: 0,
     bodyLean: 0,
   };
-  const point = {
-    x: hub.x + facing.x * outer * Math.sin(round),
-    y: roadY + front.y - outer * Math.cos(round),
-    z: hub.z + facing.z * outer * Math.sin(round),
-  };
   const frame: SceneFrame = { ...base, camera, markers: [marker], scatter: [] };
-  const empty: SceneFrame = { ...frame, markers: [] };
-  const centre = pixelFor(frame, canvas, point);
-  const width = TREAD_PROBE_HALF.across * 2 + 1;
-  const height = TREAD_PROBE_HALF.along * 2 + 1;
-  const lumas = (scene: SceneFrame): number[] => {
-    view.render(scene);
-    view.render(scene);
-    const pixels = readRegion(
-      gl,
-      Math.round(centre.x) - TREAD_PROBE_HALF.across,
-      Math.round(centre.y) - TREAD_PROBE_HALF.along,
-      width,
-      height,
-    );
-    const out: number[] = [];
-    for (let at = 0; at < pixels.length; at += 4) {
-      out.push(luminanceOf([pixels[at] ?? 0, pixels[at + 1] ?? 0, pixels[at + 2] ?? 0, 255]));
-    }
-    return out;
-  };
-  const meanOf = (values: readonly number[]): number =>
-    values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
-  const varianceOf = (values: readonly number[]): number => {
-    const mean = meanOf(values);
-    return meanOf(values.map((value) => (value - mean) ** 2));
-  };
-  const product = lumas(frame);
-  let control: number[];
-  try {
-    bicycleTreadOf(view, false);
-    control = lumas(frame);
-  } finally {
-    bicycleTreadOf(view, true);
-  }
-  const emptied = lumas(empty);
-  // #368: the same bicycle as each rider in turn, a square of its fork read.
   // A point in the bicycle's own frame is `x` across it and `z` along its
   // heading: across is the heading turned a quarter to the right.
-  const forkPoint = {
-    x: marker.x + fork.x * facing.z + fork.z * facing.x,
-    y: roadY + fork.y,
-    z: marker.z - fork.x * facing.x + fork.z * facing.z,
-  };
-  const forkAt = pixelFor(frame, canvas, forkPoint);
-  const forkOf = (kind: 'rider' | 'bot' | 'ghost'): number[] => {
-    const scene: SceneFrame = { ...frame, markers: [{ ...marker, kind }] };
+  const at = pixelFor(frame, canvas, {
+    x: marker.x + FORK_POINT.x * facing.z + FORK_POINT.z * facing.x,
+    y: roadY + FORK_POINT.y,
+    z: marker.z - FORK_POINT.x * facing.x + FORK_POINT.z * facing.z,
+  });
+  const readIn = (scene: SceneFrame): number[] => {
     view.render(scene);
     view.render(scene);
-    const pixels = readRegion(gl, Math.round(forkAt.x) - 1, Math.round(forkAt.y) - 1, 3, 3);
+    const pixels = readRegion(gl, Math.round(at.x) - 1, Math.round(at.y) - 1, 3, 3);
     return [0, 1, 2].map((channel) => {
       let sum = 0;
-      for (let at = channel; at < pixels.length; at += 4) sum += pixels[at] ?? 0;
+      for (let each = channel; each < pixels.length; each += 4) sum += pixels[each] ?? 0;
       return sum / 9;
     });
   };
+  const forkOf = (kind: 'rider' | 'bot' | 'ghost'): number[] =>
+    readIn({ ...frame, markers: [{ ...marker, kind }] });
   const forks = { rider: forkOf('rider'), bot: forkOf('bot'), ghost: forkOf('ghost') };
-  return {
-    pixels: product.length,
-    variance: varianceOf(product),
-    mean: meanOf(product),
-    controlVariance: varianceOf(control),
-    emptyMean: meanOf(emptied),
-    distanceMetres: Math.hypot(point.x - eye.x, point.y - eye.y, point.z - eye.z),
-    forks,
-  };
+  return { forks, empty: readIn({ ...frame, markers: [] }) };
 }
 
 /**
@@ -10850,8 +10734,8 @@ export interface RealisticMeasurement {
   readonly nearSnow: NearSnowMeasurement;
   /** #4759: half-covered ground beside the road, read back place by place. @see partSnowProbe */
   readonly partSnow: PartSnowMeasurement;
-  /** #624: the front tyre's tread, read back, with and without its normal map. @see treadProbe */
-  readonly tread: TreadMeasurement;
+  /** #368, #5037: the bicycle's paint as each rider, read back off its fork. @see forkProbe */
+  readonly fork: ForkMeasurement;
   /** #623: the rider's back, read back, with the kit and in its mean colour. @see kitProbe */
   readonly kit: KitMeasurement;
   /**
@@ -14560,7 +14444,7 @@ const NO_REALISTIC: RealisticMeasurement = {
   grounding: NO_GROUNDING,
   nearSnow: NO_NEAR_SNOW,
   partSnow: { places: [] },
-  tread: NO_TREAD,
+  fork: NO_FORKS,
   kit: NO_KIT,
   horizon: [],
   horizonControl: [],
@@ -16597,7 +16481,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   // #2596: the fade is off from the tint probe (#621) to the kit probe (#623),
   // and for every probe between them: the tints (#621), pavement (#1535), the
   // mapped side's pavement (#1551), people (#1541), the scenery cyclists
-  // (#2722), levelling (#1547), the tread (#624) and the kit (#623). #621 and
+  // (#2722), levelling (#1547), the fork (#368) and the kit (#623). #621 and
   // #623 draw a bot and the ghost in the rider's own place under a camera
   // brought close, which is the space a rider other than the rider's own fades
   // out of, and they read each rider's colours, so they read them with the fade
@@ -16613,7 +16497,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   let people: ReturnType<typeof peopleProbe>;
   let sceneryCyclists: ReturnType<typeof sceneryCyclistsProbe>;
   let levelling: ReturnType<typeof levellingProbe>;
-  let tread: ReturnType<typeof treadProbe>;
+  let fork: ReturnType<typeof forkProbe>;
   let kit: ReturnType<typeof kitProbe>;
   try {
     // #621, on the same view and the level road.
@@ -16640,9 +16524,9 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     levelling = levellingProbe(view);
     phaseEnds('realistic: a town on the flat — #1547');
 
-    // #624, on the same view and the same road.
-    tread = treadProbe(view, gl, canvas, riding(level, 400));
-    phaseEnds('realistic: the tread — #624');
+    // #368, on the same view and the same road.
+    fork = forkProbe(view, gl, canvas, riding(level, 400));
+    phaseEnds('realistic: the fork — #368');
 
     // #623, on the same view and the same road.
     kit = kitProbe(view, gl, canvas, riding(level, 400));
@@ -16975,7 +16859,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
     grounding,
     nearSnow,
     partSnow,
-    tread,
+    fork,
     kit: { ...kit, dressedWithNoDrawing },
     horizon,
     horizonControl,

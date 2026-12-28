@@ -101,6 +101,7 @@ import {
   REALISTIC_BOUNDARY_PARTS,
   REALISTIC_BUILDING_SURFACES,
   type StructureSurface,
+  AERO_BIKE_DEFAULT_SCHEME,
 } from './realistic-assets';
 import {
   CAMERA_ABOVE_METRES,
@@ -152,6 +153,9 @@ import {
   ROOF_SNOW,
   sceneryColours,
 } from './three-renderer';
+import * as renderer from './three-renderer';
+import { AERO_BIKE_PAINT } from './aero-bike';
+import { committedBicycle } from './aero-bike-testing';
 import { GlslProgram } from './glsl-program-testing';
 import { RIDER_SKIN_TONES } from './rider-body';
 import { SASH, SASH_TOP_SHARE, WINDOW_IN_BAY, WINDOW_SILL_METRES, facadePartAt } from './facade';
@@ -3051,9 +3055,10 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
   describe('the realistic world’s stand-in riders are shaped and dressed as the bodies beside them — #3211', () => {
     const racer = (z: number): RiderMarker => ({ ...riderAt({ z }, {}, 0, 'bot'), racer: true });
     type Shape = RiderBelt['shapes']['stylised']['bicycle'];
-    const triangles = (geometry: Shape): number => (geometry.getIndex()?.count ?? 0) / 3;
+    const triangles = (geometry: Shape): number =>
+      (geometry.getIndex()?.count ?? geometry.getAttribute('position').count) / 3;
     const WORLDS = ['stylised', 'realistic'] as const;
-    const SHAPES = ['bicycle', 'male', 'female'] as const;
+    const SHAPES = ['bicycle', 'cranks', 'male', 'female'] as const;
     const linear = (hex: number): readonly number[] =>
       [(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff].map((byte) => {
         const c = byte / 255;
@@ -3069,42 +3074,67 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       const channels = belt.meshes.limbs.geometry.getAttribute('oylKitLimb');
       return [channels.getX(index), channels.getY(index), channels.getZ(index)];
     };
-    /** The shapes the three meshes that change with the world are drawn with. */
+    /** The shapes the four meshes that change with the world are drawn with. */
     const drawn = (belt: RiderBelt): readonly Shape[] => [
       belt.meshes.bodies.geometry,
+      belt.meshes.cranksets.geometry,
       belt.meshes.torsos.geometry,
       belt.meshes.femaleTorsos.geometry,
     ];
 
-    it('draws the stand-in shapes in the realistic world and the stylised ones in the stylised', () => {
+    /** A belt in the realistic world, on the committed far road bike — #5037. */
+    const onTheRoadBike = async (): Promise<RiderBelt> => {
+      const { shapes } = await committedBicycle(renderer);
       const belt = new RiderBelt();
+      belt.setWorld('realistic', shapes.far);
+      return belt;
+    };
+
+    it('draws the stand-in shapes in the realistic world and the stylised ones in the stylised', async () => {
+      const belt = await onTheRoadBike();
       const { stylised, realistic } = belt.shapes;
-      // Six shapes, not three under six names.
-      expect(
-        new Set(WORLDS.flatMap((world) => SHAPES.map((each) => belt.shapes[world][each]))).size,
-      ).toBe(6);
-      expect(drawn(belt)).toEqual([stylised.bicycle, stylised.male, stylised.female]);
-      belt.setWorld('realistic');
-      expect(drawn(belt)).toEqual([realistic.bicycle, realistic.male, realistic.female]);
+      const all = (shapes: typeof stylised): readonly Shape[] => SHAPES.map((each) => shapes[each]);
+      // Eight shapes, not four under eight names.
+      expect(new Set([...all(stylised), ...all(realistic)]).size).toBe(8);
+      expect(drawn(belt)).toEqual(all(realistic));
       // The flat rung changes the material and not the shape.
       belt.setShading('flat');
-      expect(drawn(belt)).toEqual([realistic.bicycle, realistic.male, realistic.female]);
+      expect(drawn(belt)).toEqual(all(realistic));
       belt.setWorld('stylised');
-      expect(drawn(belt)).toEqual([stylised.bicycle, stylised.male, stylised.female]);
+      expect(drawn(belt)).toEqual(all(stylised));
+      belt.setWorld('realistic');
+      expect(drawn(belt)).toEqual(all(realistic));
       belt.dispose();
     });
 
-    it('spends no more triangles than the stylised rider the frame’s budget prices, mesh for mesh', () => {
-      const belt = new RiderBelt();
+    it('leaves the stylised world on its own bicycle, whatever the realistic one is given — #5037', async () => {
+      const before = new RiderBelt();
+      const belt = await onTheRoadBike();
+      belt.setWorld('stylised');
+      for (const each of SHAPES) {
+        const position = (of: RiderBelt) => of.shapes.stylised[each].getAttribute('position').array;
+        expect(position(belt), each).toEqual(position(before));
+      }
+      for (const { material } of [belt.meshes.bodies]) {
+        expect(material).toBe(belt.meshes.cranksets.material);
+      }
+      belt.dispose();
+      before.dispose();
+    });
+
+    it('spends no more triangles than the stylised rider the frame’s budget prices, mesh for mesh', async () => {
+      const belt = await onTheRoadBike();
       const { stylised, realistic } = belt.shapes;
       const heavier = (shapes: typeof stylised): number =>
         Math.max(triangles(shapes.male), triangles(shapes.female));
+      const bicycle = (shapes: typeof stylised): number =>
+        triangles(shapes.bicycle) + triangles(shapes.cranks);
       // What a rider is priced at: its bicycle and the heavier upper body.
-      expect(triangles(realistic.bicycle) + heavier(realistic)).toBeLessThanOrEqual(
-        triangles(stylised.bicycle) + heavier(stylised),
+      expect(bicycle(realistic) + heavier(realistic)).toBeLessThanOrEqual(
+        bicycle(stylised) + heavier(stylised),
       );
       // What a frame SUBMITS: each mesh draws every slot, the body a rider
-      // does not wear at no size, so all three count for every rider.
+      // does not wear at no size, so all count for every rider.
       const submitted = (shapes: typeof stylised): number =>
         SHAPES.reduce((sum, each) => sum + triangles(shapes[each]), 0);
       expect(submitted(realistic)).toBeLessThanOrEqual(submitted(stylised));
@@ -3113,53 +3143,93 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       for (const body of ['male', 'female'] as const) {
         expect(triangles(realistic[body]), body).toBeGreaterThan(triangles(stylised[body]));
       }
-      expect(triangles(realistic.bicycle)).toBeLessThan(triangles(stylised.bicycle));
+      expect(bicycle(realistic)).toBeGreaterThan(500);
+      expect(bicycle(realistic)).toBeLessThan(bicycle(stylised));
       // So a rider is priced as it was, by the stylised world's shapes
       // (`realistic-budget.ts` §`REALISTIC_REMOTE_STYLISED_RIDERS`).
-      const { cranksets, limbs } = belt.meshes;
       expect(stylisedRiderTriangles()).toBe(
-        triangles(stylised.bicycle) +
+        bicycle(stylised) +
           heavier(stylised) +
-          triangles(cranksets.geometry) +
-          triangles(limbs.geometry) * LEG_BONE_COUNT,
+          triangles(belt.meshes.limbs.geometry) * LEG_BONE_COUNT,
       );
       belt.dispose();
     });
 
-    it('draws the stand-in’s bicycle where the stylised one is: the same extent, wheels on the road', () => {
-      const belt = new RiderBelt();
+    it('stands the stand-in’s bicycle where the stylised one is: wheels on the road, hubs and cranks in place', async () => {
+      const belt = await onTheRoadBike();
       const { stylised, realistic } = belt.shapes;
-      for (const geometry of [stylised.bicycle, realistic.bicycle]) geometry.computeBoundingBox();
-      const was = stylised.bicycle.boundingBox;
-      const is = realistic.bicycle.boundingBox;
-      if (was === null || is === null) throw new Error('no bounding box');
-      for (const axis of ['x', 'y', 'z'] as const) {
-        // Within a tyre's own section: a coarser bend is a chord of the same arc.
-        expect(is.min[axis], axis).toBeCloseTo(was.min[axis], 2);
-        expect(is.max[axis], axis).toBeCloseTo(was.max[axis], 2);
+      for (const each of ['bicycle', 'cranks'] as const) {
+        for (const shapes of [stylised, realistic]) shapes[each].computeBoundingBox();
+        const was = stylised[each].boundingBox;
+        const is = realistic[each].boundingBox;
+        if (was === null || is === null) throw new Error('no bounding box');
+        for (const axis of ['y', 'z'] as const) {
+          // The levers and the saddle are its own; the wheels and the arms are not.
+          const least = each === 'bicycle' || axis === 'y' ? 0.03 : 0.08;
+          expect(Math.abs(is.min[axis] - was.min[axis]), `${each} ${axis}`).toBeLessThan(least);
+          expect(Math.abs(is.max[axis] - was.max[axis]), `${each} ${axis}`).toBeLessThan(least);
+        }
       }
-      expect(is.min.y).toBeCloseTo(0, 2);
+      expect(realistic.bicycle.boundingBox?.min.y).toBeCloseTo(0, 2);
+      // `bicycle.ts`' angle 0: the left arm, `+X`, is up.
+      const position = realistic.cranks.getAttribute('position');
+      const heights = (side: 1 | -1): number => {
+        const at = Array.from({ length: position.count }, (_, each) => each).filter(
+          (each) => position.getX(each) * side > 0.07,
+        );
+        expect(at.length).toBeGreaterThan(0);
+        return at.reduce((sum, each) => sum + position.getY(each), 0) / at.length;
+      };
+      expect(heights(1)).toBeGreaterThan(0.1);
+      expect(heights(-1)).toBeLessThan(-0.1);
       belt.dispose();
     });
 
-    it('writes each rider’s kit, steer and fade into the shapes the realistic world draws', () => {
-      const belt = new RiderBelt();
-      belt.setWorld('realistic');
+    it('writes each rider’s kit, steer and fade into the shapes the realistic world draws', async () => {
+      const belt = await onTheRoadBike();
       const split = new RiderDetail().split([riderAt(), ...[3, 5, 7].map(racer)]);
       expect(split.stylised).toHaveLength(1);
       belt.place(split.stylised.map((marker) => ({ ...marker, steer: 0.2 })));
       const stylised = Object.values(belt.shapes.stylised);
-      for (const geometry of drawn(belt)) {
+      for (const [index, geometry] of drawn(belt).entries()) {
         // Read back through the geometry the mesh is DRAWN with.
         expect(stylised).not.toContain(geometry);
+        // The pacer's bicycle is all the pacer's colour, whatever kit they wear.
         const jersey = geometry.getAttribute('oylKitJersey');
-        linear(PACER_KIT.jersey).forEach((channel, at) => {
-          expect(jersey.getComponent(0, at)).toBeCloseTo(channel, 5);
-        });
-        expect(geometry.getAttribute('oylRiderInstance').getX(0)).toBeCloseTo(0.2, 6);
+        if (index !== 1) {
+          linear(index === 0 ? 0xffffff : PACER_KIT.jersey).forEach((channel, at) => {
+            expect(jersey.getComponent(0, at)).toBeCloseTo(channel, 5);
+          });
+        }
+        if (index !== 1) {
+          expect(geometry.getAttribute('oylRiderInstance').getX(0)).toBeCloseTo(0.2, 6);
+        }
         // One buffer a mesh, as long as the belt's slots: not a copy made for another count.
         expect(jersey.count).toBe(STYLISED_RIDER_SLOTS);
       }
+      belt.dispose();
+    });
+
+    it('wears its own green on a room’s rider and the tint on a pacer, its panels white on both — #5037', async () => {
+      const belt = await onTheRoadBike();
+      const role = belt.shapes.realistic.bicycle.getAttribute('oylKit');
+      const colour = belt.shapes.realistic.bicycle.getAttribute('color');
+      const roles = Array.from({ length: role.count }, (_, at) => role.getX(at));
+      // The paint's base is the kit's jersey, its panels never tinted, the rest baked.
+      expect(new Set(roles)).toEqual(new Set([0, 1, 4]));
+      for (const [at, each] of roles.entries()) {
+        if (each === 4) expect(colour.getX(at)).toBeGreaterThan(0.4);
+      }
+      const { base } = AERO_BIKE_PAINT[AERO_BIKE_DEFAULT_SCHEME];
+      const jersey = belt.meshes.bodies.geometry.getAttribute('oylKitJersey');
+      const wearing = (kind: 'remote' | 'bot'): readonly number[] => {
+        belt.place([riderAt({ z: 6 }, {}, 0, kind)]);
+        return [0, 1, 2].map((channel) => jersey.getComponent(0, channel));
+      };
+      wearing('remote').forEach((channel, at) => {
+        expect(Math.abs(channel - (base[at] ?? 0))).toBeLessThan(0.003);
+      });
+      expect(wearing('bot')).toEqual([1, 1, 1]);
       belt.dispose();
     });
 
@@ -3303,15 +3373,15 @@ describe('the riders are bicycles rather than solids — #349, #368', () => {
       belt.dispose();
     });
 
-    it('releases all six shapes, the three it is not drawn with too', () => {
-      const belt = new RiderBelt();
+    it('releases all eight shapes, the four it is not drawn with too', async () => {
+      const belt = await onTheRoadBike();
       const released = new Set<Shape>();
       const all = WORLDS.flatMap((world) => SHAPES.map((each) => belt.shapes[world][each]));
       for (const geometry of all) {
         geometry.addEventListener('dispose', () => released.add(geometry));
       }
       belt.dispose();
-      expect(released.size).toBe(6);
+      expect(released.size).toBe(8);
     });
   });
 

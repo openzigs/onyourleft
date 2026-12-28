@@ -65,6 +65,7 @@ import { retainedFrame } from './frame-testing';
 import { QUALITY_LADDER, REALISTIC_LADDER } from './quality';
 import {
   REALISTIC_DELIVERY_CAR,
+  REALISTIC_BICYCLE,
   REALISTIC_RIDER,
   REALISTIC_VEGETATION,
   realisticUrl,
@@ -148,7 +149,9 @@ vi.mock('./steps', async (importOriginal) => {
 const PUBLIC = fileURLToPath(new URL('../../public', import.meta.url));
 const ORIGIN = 'http://oyl.test';
 /** The two models read from the committed files. */
-const COMMITTED = [REALISTIC_RIDER, REALISTIC_DELIVERY_CAR].map((file) => realisticUrl(file));
+const COMMITTED = [REALISTIC_RIDER, REALISTIC_BICYCLE, REALISTIC_DELIVERY_CAR].map((file) =>
+  realisticUrl(file),
+);
 
 const IDENTITY = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 
@@ -704,6 +707,36 @@ describe('a view keeps the other riders in the bodies they are drawn in — #500
     for (const realistic of drawn) expect(realistic).toEqual([1, 2]);
   });
 
+  it('draws a bicycle’s two calls for each level somebody is seen at: two alone, four with anybody else, two when they are faded out — #5037', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const riders = realisticRidersOfLoadedWorld();
+    if (riders === undefined) throw new Error('no realistic world is loaded');
+    // The eye behind the rider, looking along the road at them.
+    const line = { eyeX: 0, eyeZ: -8, riderX: 0, riderZ: 0, alongX: 0, alongZ: 1 };
+    const [rider, ahead, between] = [at('rider', 0, 1), at('bot', 6, 1), at('bot', -3, 1)];
+    expect(riderFaded(ahead, line)).toBe(0);
+    expect(riderFaded(between, line)).toBe(1);
+    const seen = (markers: readonly RiderMarker[]): readonly string[] => {
+      riders.place(markers, line);
+      return ['near', 'mid'].flatMap((level) => {
+        const slot = markers.findIndex((_, each) => riders.bicycleIn(each).level === level);
+        if (slot < 0) return [];
+        const { paint, parts } = riders.bicycleIn(slot);
+        return [paint, parts].filter((mesh) => mesh.visible).map(() => level);
+      });
+    };
+    try {
+      expect(seen([rider])).toEqual(['near', 'near']);
+      expect(seen([rider, ahead])).toEqual(['near', 'near', 'mid', 'mid']);
+      expect(seen([rider, between])).toEqual(['near', 'near']);
+      // One of them seen is enough for the level, whichever is placed last.
+      expect(seen([rider, ahead, between])).toEqual(['near', 'near', 'mid', 'mid']);
+      expect(seen([rider, between, ahead])).toEqual(['near', 'near', 'mid', 'mid']);
+    } finally {
+      riders.dispose();
+    }
+  });
+
   it('draws the realistic body in the share the stand-in leaves, where the stand-in is and as large, and eases no posture from one rider into the next', async () => {
     await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
     const riders = realisticRidersOfLoadedWorld();
@@ -719,12 +752,17 @@ describe('a view keeps the other riders in the bodies they are drawn in — #500
     try {
       riders.place([at('rider', 0, 100), remote], undefined, [], dissolving);
       plain.place([remote], undefined, dissolving);
-      expect(fadeOf(riders.frames, 0)).toBe(0);
-      expect(fadeOf(riders.frames, 1)).toBe(0.25);
+      const [own, other] = [riders.bicycleIn(0), riders.bicycleIn(1)];
+      // The rider's own bicycle near, everybody else's a cheaper one: #5037.
+      expect([own.level, other.level]).toEqual(['near', 'mid']);
+      for (const which of ['paint', 'parts'] as const) {
+        expect(fadeOf(own[which], own.at)).toBe(0);
+        expect(fadeOf(other[which], other.at)).toBe(0.25);
+      }
       expect(fadeOf(riders.helmets, 1)).toBe(0.25);
       expect(fadeOf(plain.meshes.bodies, 0)).toBe(-0.25);
       // One bicycle's place and lean, twice: the wheels do not move as the body changes.
-      const [detailed, standIn] = [placeOf(riders.frames, 1), placeOf(plain.meshes.bodies, 0)];
+      const [detailed, standIn] = [placeOf(other.paint, other.at), placeOf(plain.meshes.bodies, 0)];
       detailed.forEach((value, index) => {
         expect(value, String(index)).toBeCloseTo(standIn[index] ?? Number.NaN, 6);
       });
@@ -860,6 +898,7 @@ describe('a view lights a rider with the ground it draws — #4877', () => {
         'fog_pars_fragment',
         'clipping_planes_fragment',
         'map_fragment',
+        'color_fragment',
         'roughnessmap_fragment',
         'lights_physical_fragment',
         'lights_fragment_maps',

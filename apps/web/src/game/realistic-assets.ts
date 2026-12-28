@@ -40,8 +40,8 @@
  * - {@link REALISTIC_RIDER} is the body; the bicycle under it is built in
  *   `three-renderer.ts` from `bicycle.ts`'s own parts, because no road bicycle
  *   whose own page states CC0 or CC-BY-4.0 was found (spike 0005).
- * - {@link REALISTIC_BICYCLE_MAPS} are that bicycle's surfaces since #624:
- *   four small maps this repository draws, on the geometry it already had.
+ * - {@link REALISTIC_BICYCLE} is the bicycle under it since #5037: this
+ *   repository's own model, in three paint schemes ({@link realisticBicycleMaps}).
  * - {@link REALISTIC_ROADSIDE_MODELS} are a street's lamp post and a
  *   gantry's barrier since #1274: Poly Haven's, coloured a vertex at a time —
  *   and, since the owner's ruling of 2026-11-05 on it, a village's litter.
@@ -787,35 +787,72 @@ export const RIDER_PACK_TRIANGLES = 2_000;
 export const RIDER_PACK_PHASES = 32;
 
 /**
- * The realistic bicycle's four small maps — #624: drawn from arithmetic by
- * `tools/realistic/draw-bicycle-maps.ts`, nothing downloaded (ADR 0026 D-4,
- * ADR 0032 D-1), dedicated `CC0-1.0` as this repository's icons are. What each
- * part samples on them is `bicycle-surfaces.ts`.
- *
- * - `rubberNormal` — the tyres' tread, shoulder and sidewall, and the bar tape;
- * - `metalNormal` and `metalRoughness` — the chainring's teeth and chain, and
- *   the cassette on the rear hub's drive side;
- * - `paintRoughness` — the frame's clear coat, as roughness alone: not
- *   `MeshPhysicalMaterial`, whose clear-coat term is a second specular lobe on
- *   every fragment the frame covers.
+ * The road bike every rider in the realistic world is on — #5037, ADR 0121:
+ * modelled by `tools/realistic/blender/process_aero_bike.py` from numbers, at
+ * three levels of detail, and read by `three-renderer.ts` §`aeroBikeShapesOf`.
  */
-export const REALISTIC_BICYCLE_MAPS = {
-  rubberNormal: 'bicycle_rubber_nor_gl_256.ktx2',
-  metalNormal: 'bicycle_metal_nor_gl_256.ktx2',
-  metalRoughness: 'bicycle_metal_rough_256.ktx2',
-  paintRoughness: 'bicycle_paint_rough_128.ktx2',
-} as const;
+export const REALISTIC_BICYCLE = 'aero_bike.glb';
 
-/** Which of the bicycle's maps. */
-export type RealisticBicycleMap = keyof typeof REALISTIC_BICYCLE_MAPS;
+/** The bicycle's maps, in a fixed order: the paint's three, and every other part's. */
+export const REALISTIC_BICYCLE_MAP_NAMES = [
+  'paintColour',
+  'paintNormal',
+  'paintSurface',
+  'partsColour',
+  'partsNormal',
+  'partsSurface',
+] as const;
 
-/** The bicycle's maps, in a fixed order. */
-export const REALISTIC_BICYCLE_MAP_NAMES: readonly RealisticBicycleMap[] = [
-  'rubberNormal',
-  'metalNormal',
-  'metalRoughness',
-  'paintRoughness',
-];
+/** Which of the bicycle's maps. A `Surface` holds occlusion, roughness and metal in its three channels. */
+export type RealisticBicycleMap = (typeof REALISTIC_BICYCLE_MAP_NAMES)[number];
+
+/**
+ * The three paint schemes the road bike ships with (the maintainer's ruling of
+ * 2026-12-28): one shape and one set of coordinates, and per scheme only the
+ * paint's colour map and its roughness. #5046 lets a rider choose.
+ */
+export const AERO_BIKE_SCHEMES = ['green-white', 'black-green', 'white-green'] as const;
+export type AeroBikeScheme = (typeof AERO_BIKE_SCHEMES)[number];
+/** What every bicycle wears until a rider can choose. */
+export const AERO_BIKE_DEFAULT_SCHEME: AeroBikeScheme = 'green-white';
+
+/**
+ * The files one paint scheme's bicycle wears — #5037. The model, its picture
+ * coordinates and four of the six maps are one set for every scheme; a scheme
+ * is its paint's colour, and gloss or matt. All three schemes ship and a ride
+ * loads one, so a new choice (#5046) is another call of this.
+ */
+export function realisticBicycleMaps(
+  scheme: AeroBikeScheme,
+): Readonly<Record<RealisticBicycleMap, string>> {
+  const letter = 'abc'[AERO_BIKE_SCHEMES.indexOf(scheme)] ?? 'a';
+  return {
+    paintColour: `aero_bike_paint_${letter}_color_1024.ktx2`,
+    paintNormal: 'aero_bike_paint_normal_1024.ktx2',
+    // The two gloss schemes are one roughness, and the matt one another.
+    paintSurface: `aero_bike_paint_${scheme === 'black-green' ? 'b' : 'a'}_orm_1024.ktx2`,
+    partsColour: 'aero_bike_parts_color_1024.ktx2',
+    partsNormal: 'aero_bike_parts_normal_1024.ktx2',
+    partsSurface: 'aero_bike_parts_orm_1024.ktx2',
+  };
+}
+
+/**
+ * Every scheme’s maps, each file once: what ships, where a ride loads one scheme.
+ *
+ * @test-facing read by the pipeline (`tools/realistic/sources.ts`) and held by
+ * `realistic-budget.test.ts` and `provenance.test.ts`
+ */
+export function realisticBicycleMapFiles(): readonly string[] {
+  return [
+    ...new Set(
+      AERO_BIKE_SCHEMES.flatMap((scheme) => {
+        const maps = realisticBicycleMaps(scheme);
+        return REALISTIC_BICYCLE_MAP_NAMES.map((map) => maps[map]);
+      }),
+    ),
+  ];
+}
 
 /**
  * The game's wordmark — #966: the owner's CC-BY-4.0 artwork, keyed and
@@ -1117,7 +1154,8 @@ export function realisticFiles(): readonly string[] {
     ...REALISTIC_RIDER_MAP_NAMES.map((map) => REALISTIC_RIDER_MAPS[map]),
     REALISTIC_RIDER_PACK.lod,
     REALISTIC_RIDER_PACK.vat,
-    ...REALISTIC_BICYCLE_MAP_NAMES.map((map) => REALISTIC_BICYCLE_MAPS[map]),
+    REALISTIC_BICYCLE,
+    ...realisticBicycleMapFiles(),
     REALISTIC_WORDMARK,
     REALISTIC_SIGN_ATLAS,
     REALISTIC_BARE_TREES,

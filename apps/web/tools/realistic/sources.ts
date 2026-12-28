@@ -70,8 +70,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import {
-  REALISTIC_BICYCLE_MAPS,
-  REALISTIC_BICYCLE_MAP_NAMES,
+  REALISTIC_BICYCLE,
+  realisticBicycleMapFiles,
   REALISTIC_RIDER,
   REALISTIC_RIDER_FEMALE,
   REALISTIC_RIDER_MAPS,
@@ -96,7 +96,6 @@ import {
   REALISTIC_GROWN_LEAVES,
   houseModelFile,
   type HouseModelId,
-  type RealisticBicycleMap,
   type RoadsideModel,
   type TOWN_STRUCTURE_SURFACES,
 } from '../../src/game/realistic-assets';
@@ -115,6 +114,7 @@ import {
   JERSEY_MARK_SOURCE_WORDS,
   JERSEY_MARK_URL,
 } from '../brand/jersey-mark';
+import { AERO_BIKE_TRIANGLES } from '../../src/game/realistic-budget';
 import { OBSTACLE_KINDS } from '../../src/game/delivery/obstacles';
 import {
   KIT_ATLAS_PIXELS,
@@ -152,12 +152,6 @@ import {
   type RunPaths,
 } from './generated-trees';
 
-import {
-  BICYCLE_MAP_KINDS,
-  BICYCLE_MAP_WORDS,
-  drawBicycleMap,
-  pixelDigest,
-} from './draw-bicycle-maps';
 import { BARE_TREES_WORDS, bareTreesDigest } from './draw-bare-trees';
 import { drawSignAtlas, SIGN_ATLAS_WORDS, signAtlasDigest } from './draw-sign-atlas';
 import { GROWN_BARK_NAMES } from '../../src/game/grown-maps';
@@ -1830,6 +1824,58 @@ export const DOWNTOWN_KIT_SOURCE = {
  */
 export const FIELD_LIFE_MODELLED_ON = '2026-12-14';
 
+/** The script that models the road bike, and the modules it is written in — #5037. */
+export const BICYCLE_SCRIPT = 'blender/process_aero_bike.py';
+export const BICYCLE_MODULES: readonly string[] = [
+  'fit',
+  'geo',
+  'solids',
+  'parts',
+  'levels',
+  'nodes',
+  'looks',
+].map((module) => `blender/aero_bike/${module}.py`);
+export const BICYCLE_MODELLED_ON = '2026-12-28';
+
+/** What each of the road bike's maps is, by the name the script writes it under. */
+function bicycleMapWords(made: string): string {
+  const scheme: Readonly<Record<string, string>> = {
+    a: 'deep green and white, gloss',
+    b: 'black carbon with green, matt',
+    c: 'white with green, gloss',
+  };
+  const letter = /_paint_([abc])_/.exec(made)?.[1];
+  const what = made.includes('_paint_') ? 'the frame and fork' : 'every other part of the bicycle';
+  const kind = made.includes('_normal')
+    ? 'the normals'
+    : made.includes('_orm')
+      ? 'shade, roughness and metal, a channel each,'
+      : 'the colour';
+  // The gloss schemes share one roughness map, which is the first one's.
+  const worn = letter === undefined ? '' : `, in the scheme ${scheme[letter] ?? ''}`;
+  return `${kind} of ${what}${worn}, baked from the full-detail model by Cycles on one thread at 2048 px and halved, in the same run as the model`;
+}
+
+/** The road bike's maps, each as the script writes it and as it ships. */
+function bicycleMapOutputs(): readonly EncodedAlso[] {
+  return realisticBicycleMapFiles().map((file) => {
+    const made = file.replace('_1024.ktx2', '.png');
+    const encoding = made.includes('_normal')
+      ? 'normal'
+      : made.includes('_orm')
+        ? 'data'
+        : 'colour';
+    // A glTF's picture coordinates run down from its top row, as the PNG does.
+    const ktx2: Ktx2Step = { encoding, origin: 'top-left' };
+    return {
+      file,
+      made,
+      ktx2,
+      modified: `${bicycleMapWords(made)}; then ${encodingWords(ktx2)}${KTX2_STEP_WORDS}${KTX2_SCRIPT_PATH}`,
+    };
+  });
+}
+
 /**
  * One shape as {@link FIELD_LIFE_SCRIPT} is told it: `process_field_life.py`'s
  * `<shape>`, `name|kind|pose|coat|size|level|triangles`.
@@ -1851,12 +1897,15 @@ export function fieldLifeShapeArgument(node: FieldLifeNode): string {
 
 /**
  * The digest of a MODELLED output's input — #4387: the script itself, whose
- * numbers are the model, read from this checkout. Its row's `inputsha256`.
+ * numbers are the model, read from this checkout, and since #5037 the modules
+ * it is written in after it, in the order the recipe names them. Its row's
+ * `inputsha256`.
  */
-export function modelledDigest(script: string): string {
-  return createHash('sha256')
-    .update(readFileSync(fileURLToPath(new URL(script, import.meta.url))))
-    .digest('hex');
+export function modelledDigest(script: string, modules: readonly string[] = []): string {
+  const digest = createHash('sha256');
+  for (const each of [script, ...modules])
+    digest.update(readFileSync(fileURLToPath(new URL(each, import.meta.url))));
+  return digest.digest('hex');
 }
 
 /** The picture {@link DOWNTOWN_KIT_SCRIPT} writes beside the kit's GLB, before `encode-ktx2.ts` — #3334. */
@@ -2606,13 +2655,6 @@ export type OutputRecipe =
    */
   | { readonly how: 'ktx2'; readonly file: string; readonly ktx2: Ktx2Step }
   /**
-   * A map this repository DRAWS — #624: {@link DRAW_SCRIPT} draws its pixels
-   * from arithmetic and {@link KTX2_SCRIPT} encodes them. There is no upstream
-   * input and nothing in the lock; the picture the encoder reads is the input,
-   * and its digest is the row's `inputsha256`.
-   */
-  | { readonly how: 'drawn'; readonly map: RealisticBicycleMap; readonly ktx2: Ktx2Step }
-  /**
    * The game's wordmark — #966: the owner's committed artwork, keyed and
    * resampled by {@link WORDMARK_SCRIPT} and encoded by {@link KTX2_SCRIPT}.
    * Nothing is in the lock: the input is a file committed in this repository,
@@ -2648,14 +2690,22 @@ export type OutputRecipe =
   /**
    * A model this repository MAKES — #4387: its script builds it in Blender
    * from the numbers committed in the script itself. No upstream input and
-   * nothing in the lock; the script is the input, and its digest
-   * ({@link modelledDigest}) is the row's `inputsha256`.
+   * nothing in the lock; the script is the input, with the modules it is
+   * written in, and their digest ({@link modelledDigest}) is the row's
+   * `inputsha256`.
    */
   | {
       readonly how: 'modelled';
       readonly script: string;
+      /** The script's own modules, which are as much the input as it is — #5037. */
+      readonly modules?: readonly string[];
       /** The arguments after the output paths — which shapes, what budget. */
       readonly args: readonly string[];
+      /** The pictures the run writes beside its model — #5037's maps. */
+      readonly alsoWrites?: readonly EncodedAlso[];
+      /** The issue that made it, and the day it was modelled: its row's `source` and `read`. */
+      readonly issue: number;
+      readonly on: string;
     }
   /** Made by a Blender script: {@link inputDigest} of the source's locked files is its input. */
   | {
@@ -2723,7 +2773,9 @@ export type OutputRecipe =
 
 /** The other files a recipe's run writes beside its own: a tree's strips, the rider's maps. */
 export function alsoWritten(recipe: OutputRecipe): readonly AlsoWritten[] {
-  return recipe.how === 'blender' || recipe.how === 'generated' ? (recipe.alsoWrites ?? []) : [];
+  return recipe.how === 'blender' || recipe.how === 'generated' || recipe.how === 'modelled'
+    ? (recipe.alsoWrites ?? [])
+    : [];
 }
 
 /**
@@ -2806,9 +2858,6 @@ const IMPOSTOR_KTX2: Ktx2Step = { encoding: 'colour-alpha', origin: 'bottom-left
  */
 const IMPOSTOR_NORMALS_KTX2: Ktx2Step = { encoding: 'normal', origin: 'bottom-left' };
 
-/** Where a drawn map's script lives — #624. @see OutputRecipe */
-export const DRAW_SCRIPT = 'draw-bicycle-maps.ts';
-
 /**
  * What a drawn map's {@link OutputSpec.from} names: no {@link SOURCES} entry,
  * because nothing was downloaded — #624.
@@ -2823,9 +2872,6 @@ export const MODELLED_FROM = 'this repository, modelled';
 
 /** The tools a drawn map is made with: the drawing runs under the repository's own Node. */
 export const DRAWN_TOOL = `Node.js 24 (.nvmrc), then ${PINNED_KTX}`;
-
-/** The date #624's maps were drawn and dedicated — a drawn row's `read`. */
-export const DRAWN_ON = '2026-09-27';
 
 /** Where the road signs' atlas is drawn — #3279. @see OutputRecipe */
 export const SIGN_ATLAS_SCRIPT = 'draw-sign-atlas.ts';
@@ -2964,6 +3010,8 @@ export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, n
   // #3286: the field life's shapes. A run that lost a shape, or modelled one
   // differently (#4387), is not this one.
   [REALISTIC_FIELD_LIFE]: { shapes: FIELD_LIFE_NODES.length, triangles: 6672 },
+  // #5037: the road bike's three levels, and its chain's whole number of links.
+  [REALISTIC_BICYCLE]: { near: 11_994, mid: 3644, far: 678, links: 112 },
   [REALISTIC_DELIVERY_CAR]: {
     triangles: 1222,
     sourceTriangles: 1198,
@@ -3287,19 +3335,6 @@ export const OUTPUTS: readonly OutputSpec[] = [
     },
     modified: `the pack's rider: the body mesh only, in the rider's athletic, lean build — MakeHuman’s own macro targets at its default gender, age and ethnic mix with muscle at 85 % and weight at 25 % — its skeleton reduced from 163 bones to 24 with each dropped bone’s weights merged into its nearest kept ancestor, smooth-shaded, each foot below the ankle drawn out onto its own convex hull as a cycling shoe, collapse-decimated to what a cheaper helmet and glasses leave of ${String(RIDER_PACK_TRIANGLES)} triangles, with texture coordinates and no colour of its own — and the fingers of each hand closed round the brake hood (#2839) by MakeHuman's own finger bones and weights; and the helmet (a plain shell of three rings, without vents or straps) and glasses (one forward-facing quad a lens) built round the head’s own vertices, coloured per vertex and skinned wholly to the head bone; two skinned meshes in the rest pose`,
   },
-  // #624: the bicycle's four maps, drawn here. ⚠️ `top-left`: they are drawn
-  // in the orientation the bicycle's texture coordinates read them — row 0 is
-  // v = 0 (`src/game/bicycle-surfaces.ts` §`bandV`) — and never went through
-  // `TextureLoader`, so nothing is flipped.
-  ...REALISTIC_BICYCLE_MAP_NAMES.map((map): OutputSpec => {
-    const ktx2: Ktx2Step = { encoding: BICYCLE_MAP_KINDS[map], origin: 'top-left' };
-    return {
-      file: REALISTIC_BICYCLE_MAPS[map],
-      from: DRAWN_FROM,
-      recipe: { how: 'drawn', map, ktx2 },
-      modified: `${BICYCLE_MAP_WORDS[map]}; then ${encodingWords(ktx2)}${KTX2_STEP_WORDS}${KTX2_SCRIPT_PATH}`,
-    };
-  }),
   // #3279: the road signs' atlas, drawn here.
   {
     file: REALISTIC_SIGN_ATLAS,
@@ -3411,6 +3446,23 @@ export const OUTPUTS: readonly OutputSpec[] = [
     modified: `${String(KIT_PIECES.length)} facade pieces from ${String(downtownKitFiles().length)} of the kit's models (each named in inputs.lock.json; their names are too long to break on a narrow Credits screen), each read from its glTF: the faces nobody outside a building sees dropped (the kit's MI_InteriorWall, MI_FakeInterior, MI_InteriorFloor and MI_InteriorRoof), the roof piece stood upright, a door frame's opening closed with the kit's own door leaf or a pane of glass, its texture coordinates replaced by a projection straight onto the wall's plane into its cell of the pieces' atlas, a second set added that carries each face's colour class (wall, trim, accent or fixed), faces of no area dissolved and every face shaded flat, and its materials, pictures and vertex colours dropped; ${String(KIT_PIECES.filter((piece: KitPiece) => piece.mesh !== undefined).length)} of the pieces are another's mesh in a second cell of the atlas (the brick pieces walled in the kit's concrete) and have no mesh of their own; four are not the kit's: an awning, a sign band and a ladder made by this repository's script of a few boxes and quads, and a slab it lays under the kit's own railing; one mesh a piece named by its id, geometry and texture coordinates only, the picture in the atlas`,
     credit: { creator: 'Quaternius', url: DOWNTOWN_KIT_SOURCE.page },
   },
+  // #5037: the road bike and the maps of its three paint schemes, modelled here.
+  {
+    file: REALISTIC_BICYCLE,
+    from: MODELLED_FROM,
+    recipe: {
+      how: 'modelled',
+      script: BICYCLE_SCRIPT,
+      modules: BICYCLE_MODULES,
+      args: [AERO_BIKE_TRIANGLES.near, AERO_BIKE_TRIANGLES.mid, AERO_BIKE_TRIANGLES.far].map(
+        String,
+      ),
+      issue: 5037,
+      on: BICYCLE_MODELLED_ON,
+      alsoWrites: bicycleMapOutputs(),
+    },
+    modified: `an aero racing bicycle modelled from numbers: a frame and fork melted from wing-shaped tubes, one-piece bars, wheels 60 mm deep, bladed spokes, disc brakes, and a chain on real tooth counts; at most ${String(AERO_BIKE_TRIANGLES.near)} triangles near, ${String(AERO_BIKE_TRIANGLES.mid)} for another rider and ${String(AERO_BIKE_TRIANGLES.far)} for a distant one, each corner saying what it moves with. It carries no maker's shape, name or mark, no material and no picture`,
+  },
   // #3286: the cows, the sheep and the bale in the fields; since #4387 all
   // three modelled here, from the script's own numbers.
   {
@@ -3420,6 +3472,8 @@ export const OUTPUTS: readonly OutputSpec[] = [
       how: 'modelled',
       script: FIELD_LIFE_SCRIPT,
       args: FIELD_LIFE_NODES.map(fieldLifeShapeArgument),
+      issue: 4387,
+      on: FIELD_LIFE_MODELLED_ON,
     },
     modified: `a cow and a sheep modelled from the numbers in the script, each part a loft of rings (body, neck, head, legs, ears, tail, udder), held still head up or grazing, two cow coats and a fleece, at most ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles near and ${String(FIELD_LIFE_SHAPE_TRIANGLES.far)} far, one colour a corner; and a round bale. Since #4388 each animal corner's part is its colour's fourth channel, and each near, head-up animal's node carries the points and the angle its parts turn about and by`,
   },
@@ -3487,11 +3541,6 @@ function houseAtlasOutput(): OutputSpec {
     },
     modified: `each house model's colour picture baked by Cycles on one thread, as an emission through its own texture coordinates, into one 4096 px square every model is mapped into; the shop's photograph of a shop interior behind its window, and the “OPEN” sign on its door, painted over first with a dark glass (#1585, ADR 0049's amendment of 2026-10-23); then ${encodingWords(HOUSE_ATLAS_KTX2)}`,
   };
-}
-
-/** The digest of the pixels a drawn map's encoder reads — its row's `inputsha256`. */
-export function drawnDigest(map: RealisticBicycleMap): string {
-  return pixelDigest(drawBicycleMap(map));
 }
 
 /**
@@ -4005,39 +4054,26 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
   );
   if (output === undefined) throw new Error(`${file}: no pipeline output makes it`);
   if (output.recipe.how === 'generated') return generatedRecord(file, output, lock, sha256);
-  if (output.recipe.how === 'drawn') {
-    return [
-      ['path', `${OUTPUT_DIRECTORY}/${file}`],
-      [
-        'source',
-        `This repository, #624 — drawn from arithmetic by ${PIPELINE_DIRECTORY}${DRAW_SCRIPT} for the realistic bicycle, at the sizes src/game/bicycle.ts states. Nothing was downloaded, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)`,
-      ],
-      ['licence', 'CC0-1.0'],
-      ['read', DRAWN_ON],
-      ['sha256', sha256],
-      ['modified', output.modified ?? ''],
-      ['input', `${PIPELINE_DIRECTORY}${DRAW_SCRIPT}#${output.recipe.map}`],
-      ['inputsha256', drawnDigest(output.recipe.map)],
-      ['script', `${PIPELINE_DIRECTORY}${DRAW_SCRIPT}`],
-      ['tool', DRAWN_TOOL],
-    ];
-  }
   if (output.recipe.how === 'modelled') {
     const script = `${PIPELINE_DIRECTORY}${output.recipe.script}`;
+    const modules = output.recipe.modules ?? [];
+    const issue = String(output.recipe.issue);
+    // A map the run wrote beside the model says what it is itself.
+    const also = alsoWritten(output.recipe).find((each) => each.file === file);
     return [
       ['path', `${OUTPUT_DIRECTORY}/${file}`],
       [
         'source',
-        `This repository, #4387 (https://github.com/openzigs/onyourleft/issues/4387) — modelled in Blender from the numbers in ${script}. Nothing was downloaded, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)`,
+        `This repository, #${issue} (https://github.com/openzigs/onyourleft/issues/${issue}) — modelled in Blender from the numbers in ${script}${modules.length === 0 ? '' : ' and its modules'}. Nothing was downloaded, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)`,
       ],
       ['licence', 'CC0-1.0'],
-      ['read', FIELD_LIFE_MODELLED_ON],
+      ['read', output.recipe.on],
       ['sha256', sha256],
-      ['modified', output.modified ?? ''],
+      ['modified', also?.modified ?? output.modified ?? ''],
       ['input', script],
-      ['inputsha256', modelledDigest(output.recipe.script)],
+      ['inputsha256', modelledDigest(output.recipe.script, modules)],
       ['script', script],
-      ['tool', PINNED_BLENDER],
+      ['tool', also === undefined ? PINNED_BLENDER : `${PINNED_BLENDER}, then ${PINNED_KTX}`],
     ];
   }
   if (output.recipe.how === 'signs') {
