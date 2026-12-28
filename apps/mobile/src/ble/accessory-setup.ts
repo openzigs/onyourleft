@@ -4,7 +4,14 @@
  * **Apple's accessory sheet, as the transport's preferred chooser on iOS 18
  * and later** — #3604, ADR 0111.
  *
- * On iOS and iPadOS 18 and later the app pairs a sensor through
+ * ⚠️ **Switched off since #5031 (ADR 0120).** `Info.plist` declares none of the
+ * AccessorySetupKit keys, so the Swift answers that the sheet is not available
+ * on every iOS, and the transport opens the plugin's list. On iPadOS 27 the
+ * sheet did not find a trainer that the list finds, and why is not known. What
+ * follows is what this does in a build that declares the keys; ADR 0120 says
+ * what is measured on real devices before one does.
+ *
+ * On iOS and iPadOS 18 and later such a build pairs a sensor through
  * AccessorySetupKit's system sheet (`ios/App/App/AccessorySetupPlugin.swift`),
  * and the plugin (`@capacitor-community/bluetooth-le`) still does every GATT
  * call: the sheet hands over a CoreBluetooth identifier, which becomes the
@@ -43,8 +50,8 @@ import type { PluginDevice } from './plugin-port';
 
 /**
  * The kinds of sensor the sheet can list, as the Swift names them. One per
- * service in `Info.plist`'s `NSAccessorySetupBluetoothServices`; a service the
- * plist does not declare crashes the app when a descriptor names it (spike
+ * service that `Info.plist`'s `NSAccessorySetupBluetoothServices` must hold when
+ * the sheet is on; a service the plist does not declare crashes the app when a descriptor names it (spike
  * 0045 §2.2), which is why this list is closed.
  */
 export type AccessoryKind =

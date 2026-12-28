@@ -4,6 +4,11 @@
 // #3604, ADR 0111. The web side is `apps/mobile/src/ble/accessory-setup.ts`,
 // which says when the sheet is opened and when the plugin's own list is.
 //
+// ⚠️ Switched off since #5031 (ADR 0120): `Info.plist` declares none of the
+// AccessorySetupKit keys, so `activate` answers that there is no sheet on every
+// iOS and the app pairs from the plugin's list. ADR 0120 says what is measured on
+// real devices before the keys come back.
+//
 // It sets accessories up and lets them go, and nothing else: the CoreBluetooth
 // identifier of an accessory is handed to `@capacitor-community/bluetooth-le`,
 // which does every GATT call, as on iOS 17 and Android. Nothing here connects,
@@ -35,9 +40,9 @@ public class AccessorySetupPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
     ]
 
-    /// One per kind the web side names: its service, which `Info.plist` declares
-    /// in `NSAccessorySetupBluetoothServices` (a service it does not declare
-    /// crashes the app), the name the sheet shows and the picture beside it.
+    /// One per kind the web side names: its service, which `Info.plist` must
+    /// declare in `NSAccessorySetupBluetoothServices` when the sheet is on (one it
+    /// does not declare crashes the app), the name the sheet shows and the picture beside it.
     private static let kinds: [String: (service: String, name: String, symbol: String)] = [
         "fitness-machine": ("1826", "Smart trainer", "bicycle"),
         "heart-rate": ("180D", "Heart rate strap", "heart.fill"),

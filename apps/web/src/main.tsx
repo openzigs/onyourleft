@@ -280,8 +280,8 @@ interface ClientPlatform {
   readonly signal: SignalStrengthPort | undefined;
   /**
    * #3604: whether the Devices screen offers the plugin's own list beside
-   * Apple's accessory sheet — `true` in the iOS app on iOS 18 and later only,
-   * where the sheet is the transport's preferred chooser (ADR 0111).
+   * Apple's accessory sheet — `true` only where the sheet is the transport's
+   * preferred chooser (ADR 0111), which is nowhere since #5031 (ADR 0120).
    */
   readonly listChooser: boolean;
   /**
@@ -423,7 +423,8 @@ async function buildPlatform(
     // writes and *Erase everything* forgets (`deviceRememberedSensors`).
     const rememberedSensors = deviceRememberedSensors();
     // #3604, ADR 0111: Apple's accessory sheet, in the iOS app only. Asked
-    // once, here, whether this iOS has it (18 and later); the transport asks
+    // once, here, whether it is available, which since #5031 (ADR 0120) it is
+    // not: the build declares no AccessorySetupKit key. The transport asks
     // the same object, so the screen's second button and the transport's
     // choice of chooser cannot disagree.
     const accessorySheet =

@@ -10,9 +10,10 @@ import { stripComments } from '../units/no-inline-units';
 /**
  * `main.tsx` is the one module that reads globals and has no export to call,
  * so its two supplies are pinned the way `privacy/no-network.test.ts` pins its
- * own: by reading the code (comments stripped). Without the first, iOS 18 and
- * later silently stays on the plugin's list; without the second, the shell
- * never hears that the sheet is there.
+ * own: by reading the code (comments stripped). The sheet is off since #5031
+ * (ADR 0120); these hold the wiring it needs if it comes back. Without the
+ * first, the transport would stay on the plugin's list; without the second, the
+ * shell would never hear that the sheet is there.
  */
 describe('main.tsx supplies the accessory sheet — #3604', () => {
   const main = stripComments(

@@ -9,8 +9,11 @@
  * `ride-keep-alive-source.test.ts` does: the name the web side registers is the
  * name the Swift declares, each method it calls is declared, the plugin is on
  * the bridge the app shows and in the build, the foreground rule is in the
- * Swift, and each kind the web side names is one the Swift and `Info.plist`
- * both know. That the sheet pairs a sensor is the owner's check on an iPad.
+ * Swift, and each kind the web side names is one the Swift knows.
+ *
+ * ⚠️ The sheet is switched off since #5031 (ADR 0120): `Info.plist` declares
+ * none of its keys, which is the last thing held here, and the Swift then
+ * answers that there is no sheet.
  */
 
 import { readFileSync } from 'node:fs';
@@ -32,14 +35,6 @@ const bridge = readFileSync(join(APP, 'OnYourLeftBridgeViewController.swift'), '
 const plist = readFileSync(join(APP, 'Info.plist'), 'utf8');
 const project = readFileSync(join(APP, '../App.xcodeproj/project.pbxproj'), 'utf8');
 const adapter = readFileSync(join(import.meta.dirname, '../ble/accessory-setup.ts'), 'utf8');
-
-/** The strings of a `<key>` followed by an `<array>` in the source Info.plist. */
-function plistArray(key: string): string[] | undefined {
-  const match = new RegExp(`<key>${key}</key>\\s*<array>([\\s\\S]*?)</array>`).exec(plist);
-  return match?.[1] === undefined
-    ? undefined
-    : [...match[1].matchAll(/<string>([^<]*)<\/string>/g)].map((one) => one[1] ?? '');
-}
 
 /** The body of one `@objc func` in the Swift, up to the next. */
 function method(name: string): string {
@@ -90,7 +85,7 @@ describe('AccessorySetupPlugin.swift answers the web side (#3604)', () => {
   });
 });
 
-describe('the kinds the sheet lists are the ones Info.plist declares (#3604)', () => {
+describe('the kinds the sheet lists are the ones the web side names (#3604)', () => {
   const swiftKinds = new Map(
     [...plugin.matchAll(/"([\w-]+)": \("([0-9A-F]{4})", "[^"]+", "[^"]+"\)/g)].map(
       (one) => [one[1] ?? '', one[2] ?? ''] as const,
@@ -107,26 +102,25 @@ describe('the kinds the sheet lists are the ones Info.plist declares (#3604)', (
     expect([...swiftKinds.keys()].sort()).toEqual([...asked].sort());
   });
 
-  it('declares each Swift descriptor’s service in NSAccessorySetupBluetoothServices', () => {
-    // A descriptor naming a service the plist does not declare crashes the app.
-    expect([...(plistArray('NSAccessorySetupBluetoothServices') ?? [])].sort()).toEqual(
-      [...swiftKinds.values()].sort(),
-    );
-    expect(plistArray('NSAccessorySetupKitSupports')).toEqual(['Bluetooth']);
-  });
-
-  it('carries a non-empty name and company-identifier list, whose absence crashes the app', () => {
-    for (const key of [
-      'NSAccessorySetupBluetoothNames',
-      'NSAccessorySetupBluetoothCompanyIdentifiers',
+  it('gives each kind the service the web side means by it', () => {
+    for (const service of [
+      FITNESS_MACHINE_SERVICE,
+      HEART_RATE_SERVICE,
+      CYCLING_POWER_SERVICE,
+      CYCLING_SPEED_CADENCE_SERVICE,
     ]) {
-      const values = plistArray(key) ?? [];
-      expect(values.length, key).toBeGreaterThan(0);
-      expect(
-        values.every((value) => value.trim() !== ''),
-        key,
-      ).toBe(true);
+      const [kind] = accessoryKindsFor([service]);
+      const short = swiftKinds.get(kind ?? '')?.toLowerCase();
+      expect(service, kind).toBe(`0000${short ?? ''}-0000-1000-8000-00805f9b34fb`);
     }
+  });
+});
+
+describe('Info.plist does not switch the sheet on (#5031, ADR 0120)', () => {
+  it('declares no AccessorySetupKit key, so the app pairs from its own list', () => {
+    expect([...plist.matchAll(/<key>(NSAccessorySetup\w*)<\/key>/g)].map((one) => one[1])).toEqual(
+      [],
+    );
   });
 });
 

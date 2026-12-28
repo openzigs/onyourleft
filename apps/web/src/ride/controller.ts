@@ -1533,7 +1533,8 @@ export interface RideController {
    *
    * `chooser` `'list'` is the Devices screen's *Can't find your sensor?*
    * (#3604): the platform's own list of scanned devices, where its preferred
-   * chooser is Apple's accessory sheet. Absent, the preferred one.
+   * chooser is Apple's accessory sheet (off since #5031, ADR 0120). Absent, the
+   * preferred one.
    */
   pair(role: PairingRole, chooser?: 'list'): Promise<void>;
   /**

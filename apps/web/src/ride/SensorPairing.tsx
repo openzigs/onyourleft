@@ -141,7 +141,7 @@ export const ONE_GESTURE_PER_DEVICE =
 
 /**
  * The second way to pair, where the first is Apple's accessory sheet — #3604,
- * ADR 0111: the iOS app on iOS 18 and later. A row's own button opens the
+ * ADR 0111. Shown nowhere since #5031 switched the sheet off (ADR 0120). A row's own button opens the
  * sheet for its kind; this one, the app's own list of the devices it can hear.
  * Named per row, so a screen reader listing buttons hears which kind each is
  * for (WCAG 2.2 SC 2.4.6). ⚠️ **Draft wording for the owner.**
@@ -205,8 +205,8 @@ export interface PairingPanelProps {
   readonly signal?: SignalStrengthPort | undefined;
   /**
    * Whether each row also offers the platform's own list — #3604: `true` in
-   * the iOS app where Apple's accessory sheet is the preferred chooser (iOS
-   * 18 and later). Absent or `false`, a row has its one button, as before.
+   * the iOS app where Apple's accessory sheet is the preferred chooser, which
+   * it is not since #5031 (ADR 0120). Absent or `false`, a row has its one button, as before.
    */
   readonly listChooser?: boolean | undefined;
   /**

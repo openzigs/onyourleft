@@ -126,12 +126,6 @@ export const STILL_RUNNING_AFTER_S = 30;
  *   to it), and the mark on it is the image set `Splash` at 1x, 2x and 3x.
  * - `webViewBackground`: #1759, `capacitor.config.ts` `ios.backgroundColor`,
  *   as `cap sync` writes it into the app.
- * - `accessorySetup`: #3604, ADR 0111, Apple's accessory sheet on iOS 18+.
- *   `NSAccessorySetupKitSupports` is exactly `Bluetooth`, and the services are
- *   exactly the four the sheet lists (`src/ble/accessory-setup.ts`). The name
- *   and company-identifier lists must not be EMPTY: an empty one crashed the
- *   app at launch in spike 0045 (§2.1 S1, S2), which no simulator launch here
- *   would show, because the simulator invalidates the session.
  *
  * `ITSAppUsesNonExemptEncryption` is not here: its expected value is the
  * answer `RELEASE.md` records (#1777), read by {@link encryptionProblems}.
@@ -171,11 +165,18 @@ export const EXPECTED = Object.freeze({
   launchBackground: Object.freeze({ any: '#101215', dark: '#101215' }),
   splash: Object.freeze(['universal@1x/288', 'universal@2x/576', 'universal@3x/864']),
   webViewBackground: '#101215',
-  accessorySetup: Object.freeze({
-    supports: Object.freeze(['Bluetooth']),
-    services: Object.freeze(['1816', '1818', '180D', '1826']),
-  }),
 });
+
+/**
+ * What every AccessorySetupKit `Info.plist` key starts with — #5031, ADR 0120.
+ * The app declares none of them. With them, iOS 18 and later pairs through
+ * Apple's accessory sheet and the app's own scan sees only what the sheet set
+ * up, and on iPadOS 27 the sheet did not find a trainer that the app's list
+ * finds. The sheet's code is still in the app, and these keys are what would
+ * switch it on, so one put back is refused here. ADR 0120 lists what is
+ * measured on real devices first.
+ */
+export const ACCESSORY_SETUP_KEY_PREFIX = 'NSAccessorySetup';
 
 /**
  * The size of the asset catalog's icon set that the `catalog` check takes out
@@ -332,29 +333,11 @@ export function builtAppProblems(info, expected = EXPECTED) {
     );
   }
 
-  /** @param {unknown} value */
-  const strings = (value) =>
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every((one) => typeof one === 'string' && one.trim() !== '');
-  /** @type {readonly [string, readonly string[] | null][]} */
-  const accessorySetup = [
-    ['NSAccessorySetupKitSupports', expected.accessorySetup.supports],
-    ['NSAccessorySetupBluetoothServices', expected.accessorySetup.services],
-    ['NSAccessorySetupBluetoothNames', null],
-    ['NSAccessorySetupBluetoothCompanyIdentifiers', null],
-  ];
-  for (const [key, exactly] of accessorySetup) {
-    const value = plist[key];
-    if (!strings(value)) {
+  for (const key of Object.keys(plist)) {
+    if (key.startsWith(ACCESSORY_SETUP_KEY_PREFIX)) {
       problems.push(
-        `${key} is ${value === undefined ? 'missing' : JSON.stringify(value)}, and an empty one crashes the app at launch`,
+        `${key} is declared, which takes pairing away from the app's own list (ADR 0120)`,
       );
-    } else if (
-      exactly !== null &&
-      sortedText(/** @type {unknown[]} */ (value)) !== sortedText(exactly)
-    ) {
-      problems.push(`${key} is ${JSON.stringify(value)}, not exactly ${JSON.stringify(exactly)}`);
     }
   }
 
