@@ -896,7 +896,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(3 * REALISTIC_PARKED_CAR_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
     // One call of their own, and none on the village's frozen frame, which has no car.
     expect(REALISTIC_PARKED_CAR_DRAW_CALLS).toBe(1);
@@ -965,7 +965,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(fullest + REALISTIC_ROAD_SIGN_TRIANGLES).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1035,7 +1035,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_GUARD_RAIL_TRIANGLES).toBeGreaterThan(1_000);
     // No ceiling was raised to make the room, triangles or calls.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1110,7 +1110,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room, and one call of its own.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_FIELD_LIFE_DRAW_CALLS).toBe(1);
   });
 
@@ -1211,7 +1211,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room: the wooded frame's, the
     // village's freeze and the frame's triangles are what they were.
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
   });
 

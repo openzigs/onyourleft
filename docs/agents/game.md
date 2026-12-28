@@ -1301,7 +1301,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         round. Since #1971 a race rides the world Settings
                         chose: in the realistic one its frame is held to
                         `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-                        (approved 58, 54 since #3319, 53 since #4640, 51 since #5002), never the village's frozen 43, and its
+                        (approved 58, 54 since #3319, 53 since #4640, 51 since #5002, 50 since #5034), never the village's frozen 42, and its
                         bots are split as a room's riders are (#783), and
                         it rides without the pacer a rider chose. Started at
                         the press (assist read from the device, ONE seed
@@ -1751,7 +1751,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `game.browser.spec.ts` §`SCENE_DRAW_CALLS`) and the
                         belt's three, only while a frame carries a race;
                         §`stylisedSceneDrawCallCeiling` is the one place that
-                        choice is made. The village's 43 and Delivery's 46
+                        choice is made. The village's 42 and Delivery's 45
                         are unchanged, and `villageDrawCallCeiling` never
                         returns 14. `game.browser.spec.ts` §"#1903" counts the
                         race's frame. Since #1972 the owner's realistic page
@@ -1902,9 +1902,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         an ordinary ride's village frame stays at 43 (45 until #5002).
                         ⚠️ **Since #1815 the village frame has TWO ceilings**
                         (`realistic-budget.ts`, owner ruling DL6b, ADR 0059
-                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 43 (45 until #5002), for
+                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 42 (43 until #5034), for
                         every frame with no round, and
-                        `DELIVERY_VILLAGE_DRAW_CALLS`, 46 (the 43 and the
+                        `DELIVERY_VILLAGE_DRAW_CALLS`, 45 (the 42 and the
                         belt's three), only while a frame carries one;
                         `villageDrawCallCeiling` is the one place that choice
                         is made. A second constant and not a raise of the
