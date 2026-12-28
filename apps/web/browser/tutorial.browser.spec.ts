@@ -29,7 +29,7 @@ import { STRAP_NAME, TRAINER_NAME } from '../tools/capture/tutorial/radio-bench'
 import { filmTutorial } from '../tools/capture/tutorial/render-tutorial';
 import { SHAPES, type ShapeName } from '../tools/capture/tutorial/tutorial-args';
 import { inPicture, lookBox, ZOOM } from '../tools/capture/tutorial/tutorial-camera';
-import type { Box } from '../tools/capture/caption-layout';
+import { union, type Box } from '../tools/capture/caption-layout';
 import {
   CAMERA_SECONDS,
   planTutorial,
@@ -122,6 +122,9 @@ function colours(
     [`data:image/png;base64,${png?.toString('base64') ?? ''}`, points] as const,
   );
 }
+
+/** The app's accent, which the ring and a step's number are drawn in. */
+const ACCENT = [0xaf, 0xf1, 0x3c, 255];
 
 const PAIR_TRAINER = { button: 'Pair a smart trainer', nth: 0 };
 const devices = (steps: readonly TutorialStep[]): TutorialScene => ({
@@ -244,7 +247,6 @@ test.describe('a tutorial’s film — #5009', () => {
       y: (at.y + at.height / 2) * ratio,
     });
     const middle = { x: (near.x + near.width / 2) * ratio, y: (near.y + near.height / 2) * ratio };
-    const ACCENT = [0xaf, 0xf1, 0x3c, 255];
     expect(await colours(page, pictures[arrived], [ringAt(near)])).toEqual([ACCENT]);
     expect(await colours(page, pictures[0], [ringAt(box), ringAt(near)])).not.toContainEqual(
       ACCENT,
@@ -378,6 +380,113 @@ test.describe('a tutorial’s film — #5009', () => {
     const given = await colours(page, pictures[(after?.first ?? 0) + 1], corners);
     expect(given).not.toContainEqual([40, 0, 90, 255]);
     expect(given).not.toContainEqual([0, 0, 200, 255]);
+  });
+
+  test('shows the step’s number and name clear of a card, and rings two controls as one and the part of a card that is pressed', async ({
+    page,
+  }) => {
+    const pair = {
+      at: { button: 'Pair a heart rate strap' },
+      and: { button: 'Pair a power meter' },
+    };
+    interface Drawn {
+      readonly controls: readonly Box[];
+      readonly number: Box;
+      /** The step's words, and how solid they are. */
+      readonly step: string;
+      readonly press: Box | undefined;
+    }
+    const drawn: Drawn[] = [];
+    const { plan, pictures } = await film(
+      [
+        {
+          ...devices([
+            { look: pair, seconds: 2 },
+            {
+              card: { kind: 'panel', as: 'phone', title: 'Allow?', button: 'Allow' },
+              press: 'Allow',
+              seconds: 2,
+            },
+          ]),
+          chapter: 'Pair your strap and your meter',
+          step: 1,
+        },
+      ],
+      'tablet',
+      async (filmed) => {
+        const controls = await Promise.all(
+          [pair.at, pair.and].map(({ button }) =>
+            filmed.getByRole('button', { name: button, exact: true }).boundingBox(),
+          ),
+        );
+        const marks = await filmed.evaluate(() => {
+          const root = window.__oylTutorial?.root;
+          const step = root?.getElementById('step');
+          const boxOf = (part: Element | null | undefined) => {
+            const { x = 0, y = 0, width = 0, height = 0 } = part?.getBoundingClientRect() ?? {};
+            return { x, y, width, height };
+          };
+          const press = root?.querySelector('#card-over [data-press]');
+          return {
+            number: boxOf(step?.children[0]),
+            step: [...(step?.children ?? [])].map((part) => part.textContent).join(' '),
+            press: press ? boxOf(press) : undefined,
+          };
+        });
+        drawn.push({ ...marks, controls: controls.filter((box) => box !== null) });
+      },
+    );
+    const { width, height, ratio } = SHAPES.tablet;
+    const view = { width: width / ratio, height: height / ratio };
+    const [looking, pressing] = (plan.scenes[0]?.steps ?? []).map(({ first, frames }) => {
+      const last = first + frames - 1;
+      const marks = drawn[last];
+      if (marks === undefined) throw new Error('nothing was filmed');
+      return { ...marks, picture: pictures[last] };
+    });
+    const [strap, meter] = looking?.controls ?? [];
+    if (!looking || !pressing?.press || !strap || !meter) throw new Error('nothing was drawn');
+    // The picture stays on the two controls while the card is up.
+    const both = union(strap, meter);
+    const shown = lookBox(both, ZOOM, view);
+    /** The middle of each side of the ring round `box`, as `tutorial-page.ts` draws it. */
+    const ringRound = (box: Box) => {
+      const { x, y, width: across, height: down } = inPicture(box, shown, view);
+      const out = 0.0085 * Math.min(view.width, view.height);
+      return [
+        { x: x - out, y: y + down / 2 },
+        { x: x + across + out, y: y + down / 2 },
+        { x: x + across / 2, y: y - out },
+        { x: x + across / 2, y: y + down + out },
+      ].map((at) => ({ x: at.x * ratio, y: at.y * ratio }));
+    };
+    const all = [ACCENT, ACCENT, ACCENT, ACCENT];
+    expect(await colours(page, looking.picture, ringRound(both))).toEqual(all);
+    expect(await colours(page, pressing.picture, ringRound(pressing.press))).toEqual(all);
+
+    // In the right corner, and in the left while a card reaches under the right.
+    for (const [{ number, step, picture }, right] of [
+      [looking, true],
+      [pressing, false],
+    ] as const) {
+      expect(step).toBe('1 Pair your strap and your meter');
+      const at = inPicture(number, shown, view);
+      expect(at.x > view.width / 2).toBe(right);
+      // Beside the digit, in the disc it is on.
+      const disc = { x: (at.x + at.width * 0.15) * ratio, y: (at.y + at.height / 2) * ratio };
+      expect(await colours(page, picture, [disc])).toEqual([ACCENT]);
+    }
+  });
+
+  test('stops, naming the line, where a card leaves its caption no room', async () => {
+    const lines = Array.from({ length: 12 }, () => 'Demo trainer');
+    await expect(
+      film([
+        devices([
+          { say: ['A line.'], card: { kind: 'panel', as: 'window', title: 'Allow?', lines } },
+        ]),
+      ]),
+    ).rejects.toThrow(/“A line.”: there is no room for it clear of what it is about/u);
   });
 
   test('stops, naming the scene, on a control that is not there, is there twice, or is out of the picture', async () => {
