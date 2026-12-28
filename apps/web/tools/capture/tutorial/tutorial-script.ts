@@ -13,6 +13,10 @@
  * tutorial whose button was renamed stops the render rather than filming a
  * screen it no longer describes.
  *
+ * A step may be drawn over the app instead of showing it: a **card**
+ * (`tutorial-cards.ts`), such as the host's greeting, the title or a drawing of
+ * the list a browser opens — #5010.
+ *
  * The words live in `scripts/`, one file a tutorial.
  */
 
@@ -21,6 +25,7 @@ import type { CaptureScene } from '../../../src/game/capture-scene';
 import { matchHash } from '../../../src/shell/routes';
 import type { BluetoothChange } from './radio-bench';
 import { instanceOnlyProblem } from '../video-script';
+import { cardButtons, cardWords, type Card } from './tutorial-cards';
 
 /** What a control is found by: the words a rider reads on it. `css` is for a part with no words of its own. */
 type ControlName =
@@ -36,7 +41,14 @@ type ControlName =
 export type Control = ControlName & { readonly nth?: number };
 
 /** Where the picture looks: a control, ringed and zoomed in on, or the whole screen again. */
-export type Look = { readonly at: Control; readonly zoom?: number } | 'whole';
+export type Look =
+  | {
+      readonly at: Control;
+      /** Where the ring takes in a second control beside it. */
+      readonly and?: Control;
+      readonly zoom?: number;
+    }
+  | 'whole';
 
 /** One step: its lines, then its one action, then a pause. */
 export interface TutorialStep {
@@ -51,6 +63,14 @@ export interface TutorialStep {
   readonly scroll?: Control;
   /** A change to the made-up trainer and strap; a menu scene's alone. */
   readonly bluetooth?: BluetoothChange;
+  /** Drawn over the app for as long as the step lasts. */
+  readonly card?: Card;
+  /**
+   * Presses the part of this step's {@link card} with exactly these words. On a
+   * `devices` card that is the choice the app is waiting for: the device of that
+   * name, or none of them.
+   */
+  readonly press?: string;
   /** The least the step takes, in seconds: a wait. */
   readonly seconds?: number;
 }
@@ -60,6 +80,16 @@ export interface TutorialScene {
   readonly id: string;
   /** Starts a chapter of this name. */
   readonly chapter?: string;
+  /** The number of its step, from 1, shown beside the chapter's name until the next chapter. */
+  readonly step?: number;
+  /**
+   * The made-up devices already paired when the screen opens, and no others:
+   * paired and forgotten on the Devices screen before the scene is filmed.
+   * Absent, they are as the last menu scene left them.
+   */
+  readonly paired?: readonly (keyof BluetoothChange)[];
+  /** `phone`: the screen in the phone's own app, on a page of its own (`phone-app.ts`). */
+  readonly app?: 'phone';
   /** The screen it opens, `#/devices`; absent, it goes on from the last menu scene. */
   readonly open?: string;
   /** A capture scene's ride (`src/game/capture-scene.ts`) in place of a menu, from `from` seconds into it. */
@@ -81,15 +111,23 @@ export const LINE_MOST_CHARACTERS = 90;
 export const ZOOM_MOST = 3;
 
 /**
- * The words for a feature only a rider's own instance runs, by the epic's
- * videos that are about one: 16, *Connect your own server, and what it adds*,
- * and 17, *Rooms*. Every other tutorial is refused them as the demo's video is
- * (`video-script.ts` §`instanceOnlyProblem`).
+ * The words only some of the epic's videos may say, by the video.
+ *
+ * 16, *Connect your own server, and what it adds*, and 17, *Rooms*, are about a
+ * feature only a rider's own instance runs. Every other tutorial is refused its
+ * words as the demo's video is (`video-script.ts` §`instanceOnlyProblem`).
+ *
+ * 1, *Connect your trainer and sensors*, has to say which browsers can pair
+ * (#5010). Every other tutorial is refused {@link BROWSERS}, other makers' names.
  */
 const MAY_NAME: Readonly<Record<number, RegExp>> = {
+  1: /\b(?:Chrome|Edge|Safari|Firefox)\b/gu,
   16: /\bAI\b|\binstances?\b/giu,
   17: /\binstances?\b/giu,
 };
+
+/** The browsers, as names: the edge of a road is not one. */
+const BROWSERS = /\b(?:Chrome|Edge|Safari|Firefox)\b/u;
 
 /** Why the tutorial numbered `video` may not say `text`, if it may not. */
 export function wordsProblem(text: string, video: number | undefined): string | undefined {
@@ -97,6 +135,8 @@ export function wordsProblem(text: string, video: number | undefined): string | 
   if (refused !== undefined) return `may not say “${refused}”`;
   const allowed = video === undefined ? undefined : MAY_NAME[video];
   const rest = allowed === undefined ? text : text.replace(allowed, '');
+  const browser = BROWSERS.exec(rest)?.[0];
+  if (browser !== undefined) return `names the browser ${browser}, which only video 1 may`;
   return instanceOnlyProblem(rest, false) === undefined
     ? undefined
     : 'names a feature only an instance runs, which only videos 16 and 17 may';
@@ -107,7 +147,7 @@ export function tutorialLines(script: TutorialScript): string[] {
   return script.scenes.flatMap((scene) => scene.steps.flatMap((step) => step.say ?? []));
 }
 
-const ACTIONS = ['tap', 'type', 'scroll', 'bluetooth'] as const;
+const ACTIONS = ['tap', 'type', 'scroll', 'bluetooth', 'press'] as const;
 
 /** The one thing `step` does after its lines, if anything. */
 export function actionOf(step: TutorialStep): (typeof ACTIONS)[number] | undefined {
@@ -134,6 +174,7 @@ export function tutorialProblems(
   if (tutorialLines(script).length === 0) problems.push(`${script.id}: has no spoken line`);
   const ids = new Set<string>();
   let menu = false;
+  let numbered = 0;
   for (const scene of script.scenes) {
     const where = `${script.id} scene ${scene.id}`;
     if (!ID.test(scene.id)) {
@@ -143,6 +184,21 @@ export function tutorialProblems(
     ids.add(scene.id);
     if (scene.chapter !== undefined) said(`${where} chapter`, scene.chapter);
     if (scene.steps.length === 0) problems.push(`${where}: has no steps`);
+    if (scene.step !== undefined) {
+      numbered += 1;
+      if (scene.step !== numbered || scene.chapter === undefined) {
+        problems.push(`${where}: step ${String(numbered)} is the next, and starts a chapter`);
+      }
+    }
+    if (scene.paired !== undefined && (scene.open === undefined || scene.app !== undefined)) {
+      problems.push(`${where}: devices are paired before a screen of the browser’s app opens`);
+    }
+    if (scene.app !== undefined) {
+      if (scene.open === undefined) problems.push(`${where}: the phone’s app opens a screen`);
+      if (scene.steps.some((step) => step.bluetooth !== undefined || isList(step))) {
+        problems.push(`${where}: the phone’s app has no made-up devices`);
+      }
+    }
     if (scene.ride === undefined) {
       if (scene.open === undefined && !menu) {
         problems.push(`${where}: the first menu scene opens a screen`);
@@ -150,12 +206,15 @@ export function tutorialProblems(
       if (scene.open !== undefined && matchHash(scene.open).route.id === 'not-found') {
         problems.push(`${where}: the app has no screen at ${scene.open}`);
       }
-      menu = true;
+      // The phone's app is a page of its own, which no later scene goes on from.
+      menu ||= scene.app === undefined;
     } else {
       problems.push(...rideProblems(scene, where, rides));
     }
     for (const [index, step] of scene.steps.entries()) {
-      problems.push(...stepProblems(step, `${where} step ${String(index + 1)}`, said));
+      const at = `${where} step ${String(index + 1)}`;
+      problems.push(...stepProblems(step, at, said));
+      problems.push(...listProblems(step, scene.steps[index - 1], scene.steps[index + 1], at));
     }
   }
   return problems;
@@ -178,8 +237,31 @@ function rideProblems(
     problems.push(`${where}: from is a whole number of seconds, not ${String(from)}`);
   }
   if (scene.open !== undefined) problems.push(`${where}: rides, so it opens no screen`);
-  if (scene.steps.some((step) => step.bluetooth !== undefined)) {
+  if (scene.steps.some((step) => step.bluetooth !== undefined || isList(step))) {
     problems.push(`${where}: a ride has no made-up devices to change`);
+  }
+  return problems;
+}
+
+/** Whether `step` shows the drawn list of devices. */
+export function isList(step: TutorialStep | undefined): boolean {
+  return step?.card?.kind === 'devices';
+}
+
+/** The app waits while its list is up: it is opened by a tap on *Pair*, and closed by a press. */
+function listProblems(
+  step: TutorialStep,
+  before: TutorialStep | undefined,
+  after: TutorialStep | undefined,
+  where: string,
+): string[] {
+  if (!isList(step)) return [];
+  const problems: string[] = [];
+  if (before?.tap === undefined && !isList(before)) {
+    problems.push(`${where}: the list of devices is opened by a tap in the step before it`);
+  }
+  if ((step.press === undefined) !== isList(after)) {
+    problems.push(`${where}: the list of devices goes when something in it is pressed, once`);
   }
   return problems;
 }
@@ -203,6 +285,18 @@ function stepProblems(
     problems.push(`${where}: does one thing, not ${actions.join(' and ')}`);
   }
   if (step.type?.text === '') problems.push(`${where}: types nothing`);
+  if (step.card !== undefined) {
+    for (const words of cardWords(step.card)) said(`${where} card`, words);
+    if (step.tap ?? step.type ?? step.scroll) {
+      problems.push(`${where}: touches the app behind a card`);
+    }
+  }
+  if (step.press !== undefined) {
+    const parts = step.card === undefined ? [] : cardButtons(step.card);
+    if (parts.filter((part) => part === step.press).length !== 1) {
+      problems.push(`${where}: its card has no one “${step.press}” to press`);
+    }
+  }
   const zoom = typeof step.look === 'object' ? (step.look.zoom ?? 1) : 1;
   if (!(zoom >= 1 && zoom <= ZOOM_MOST)) {
     problems.push(`${where}: a zoom is 1 to ${String(ZOOM_MOST)}, not ${String(zoom)}`);

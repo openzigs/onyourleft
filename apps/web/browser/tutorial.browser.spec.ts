@@ -22,7 +22,9 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { linkNotMade, POWER_BUT_NO_CONTROL } from '../src/ride/pairing-words';
+import { linkNotMade, NOT_FOUND, POWER_BUT_NO_CONTROL } from '../src/ride/pairing-words';
+import { BLUETOOTH_WHY, LOOK_FOR_DEVICES } from '../src/support/bluetooth-ask';
+import type { ClipFrame } from '../tools/capture/tutorial/footage';
 import { STRAP_NAME, TRAINER_NAME } from '../tools/capture/tutorial/radio-bench';
 import { filmTutorial } from '../tools/capture/tutorial/render-tutorial';
 import { SHAPES, type ShapeName } from '../tools/capture/tutorial/tutorial-args';
@@ -67,12 +69,14 @@ async function film(
   scenes: readonly TutorialScene[],
   shape: ShapeName = 'tablet',
   look?: (page: Page, frame: number) => Promise<void>,
+  clip?: ClipFrame,
 ): Promise<Filmed> {
   const plan = planOf(scenes);
   const shown: string[] = [];
   const pictures: Buffer[] = [];
   await filmTutorial(plan, SHAPES[shape], {
     dist: DIST,
+    clip,
     beforeShot: async (page, frame) => {
       await look?.(page, frame);
       shown.push(
@@ -270,6 +274,102 @@ test.describe('a tutorial’s film — #5009', () => {
     );
     expect(changed.length).toBeGreaterThan(10);
     expect(changed.every(({ y }) => y > height * (2 / 3))).toBe(true);
+  });
+
+  test('waits at the drawn list for the device that is pressed in it, or for none', async () => {
+    const list = { kind: 'devices', names: [TRAINER_NAME] } as const;
+    const { words } = await film([
+      devices([
+        { tap: PAIR_TRAINER },
+        { card: list },
+        { card: list, press: 'Close' },
+        { tap: PAIR_TRAINER },
+        { card: list, press: TRAINER_NAME },
+      ]),
+    ]);
+    const [asked, waiting, closed, , chosen] = words;
+    for (const before of [asked, waiting]) {
+      expect(before).toContain('Nothing paired yet');
+      expect(before).not.toContain(NOT_FOUND);
+    }
+    expect(closed).toContain(NOT_FOUND);
+    expect(chosen).toContain(`${TRAINER_NAME}: Connected`);
+    expect(chosen).not.toContain(NOT_FOUND);
+  });
+
+  test('opens on the devices a scene says are paired, and no others', async () => {
+    const { shown } = await film([
+      { ...devices([{ seconds: 0.5 }]), paired: ['strap'] },
+      { ...devices([{ seconds: 0.5 }]), id: 'later', paired: ['trainer'] },
+    ]);
+    const [first, last] = [shown[0], shown.at(-1)];
+    expect(first).toContain(`${STRAP_NAME}: Connected`);
+    expect(first).not.toContain(TRAINER_NAME);
+    expect(last).toContain(`${TRAINER_NAME}: Connected`);
+    expect(last).not.toContain(STRAP_NAME);
+  });
+
+  test('shows the phone’s own question in the phone’s app, and waits as it does while Android asks', async () => {
+    const { words } = await film([
+      {
+        ...devices([
+          { seconds: 0.5 },
+          { look: { at: { button: LOOK_FOR_DEVICES } }, tap: { button: LOOK_FOR_DEVICES } },
+          {
+            card: { kind: 'panel', as: 'window', title: 'Allow?', button: 'Allow' },
+            press: 'Allow',
+          },
+        ]),
+        app: 'phone',
+      },
+    ]);
+    expect(words[0]).toContain(BLUETOOTH_WHY);
+    expect(words[2]).toContain('Asking this phone about Bluetooth.');
+  });
+
+  test('covers the whole picture with a clip’s own frame, however near the camera is, and gives it back', async ({
+    page,
+  }) => {
+    // One colour a frame, drawn here: the footage is on nobody's machine but the maker's.
+    const reds = [200, 120, 40, 40, 40, 40];
+    const frames = await page.evaluate(
+      (shades) =>
+        shades.map((red) => {
+          const canvas = document.createElement('canvas');
+          Object.assign(canvas, { width: 16, height: 9 });
+          const context = canvas.getContext('2d');
+          if (context) context.fillStyle = `rgb(${String(red)} 0 90)`;
+          context?.fillRect(0, 0, 16, 9);
+          return canvas.toDataURL('image/png').split(',')[1] ?? '';
+        }),
+      reds,
+    );
+    const { plan, pictures } = await film(
+      [
+        devices([
+          { look: { at: PAIR_TRAINER }, seconds: 1 },
+          { card: { kind: 'clip', clip: 'hello' }, seconds: 1.5 },
+          { seconds: 1 },
+        ]),
+      ],
+      'tablet',
+      undefined,
+      (_, frame) => Buffer.from(frames[frame] ?? '', 'base64'),
+    );
+    const [, clip, after] = plan.scenes[0]?.steps ?? [];
+    const { width, height } = SHAPES.tablet;
+    const corners = [
+      { x: 0, y: 0 },
+      { x: width - 1, y: 0 },
+      { x: 0, y: height - 1 },
+      { x: width - 1, y: height - 1 },
+    ];
+    for (const at of [0, 1, 2]) {
+      const seen = await colours(page, pictures[(clip?.first ?? 0) + at], corners);
+      expect(seen).toEqual(corners.map(() => [reds[at], 0, 90, 255]));
+    }
+    const given = await colours(page, pictures[(after?.first ?? 0) + 1], corners);
+    expect(given).not.toContainEqual([40, 0, 90, 255]);
   });
 
   test('stops, naming the scene, on a control that is not there, is there twice, or is out of the picture', async () => {

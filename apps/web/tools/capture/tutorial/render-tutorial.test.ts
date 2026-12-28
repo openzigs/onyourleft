@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 
 import { releaseVersion } from '../../app-version/app-version';
-import { madeFrom, renderTutorial, rideProblem } from './render-tutorial';
+import { madeFrom, renderTutorial, rideProblem, tutorialMp4Args } from './render-tutorial';
 import { planTutorial, type PlannedStep } from './tutorial-plan';
 import type { TutorialScript } from './tutorial-script';
 
@@ -71,6 +71,13 @@ describe('renderTutorial', () => {
     await expect(
       renderTutorial(script, { shape: 'tablet', fps: 30 }, { dist: 'none', out: 'none', speak }),
     ).rejects.toThrow(/may not be filmed:\ncheck scene one step 1.*only videos 16 and 17 may/u);
+  });
+
+  it('writes the colours a large video is read in, and says so', () => {
+    const args = tutorialMp4Args(30, 'out.mp4');
+    expect(args.at(-1)).toBe('out.mp4');
+    expect(args.join(' ')).toContain('-vf scale=out_color_matrix=bt709:out_range=tv');
+    expect(args.join(' ')).toContain('-colorspace bt709 -color_primaries bt709 -color_trc bt709');
   });
 
   it('names the app’s release and the commit', () => {

@@ -69,7 +69,7 @@ export function nearestPoint(box: Box, point: Point): Point {
 }
 
 /** The least box holding both `a` and `b`. */
-function union(a: Box, b: Box): Box {
+export function union(a: Box, b: Box): Box {
   const x = Math.min(a.x, b.x);
   const y = Math.min(a.y, b.y);
   return {

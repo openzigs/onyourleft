@@ -2,9 +2,10 @@
 
 /**
  * What a tutorial draws over the app, in the page — #5009: the caption, the
- * ring round a control and the mark of a finger.
+ * ring round a control and the mark of a finger; and since #5010 its cards
+ * (`tutorial-cards.ts`) and the number and name of the step it is at.
  *
- * All three are in a closed shadow root beside `body`, so the app's styles do
+ * All of them are in a closed shadow root beside `body`, so the app's styles do
  * not reach them, no control is found inside them, and the page's own changes
  * can be watched ({@link pageQuiet}) without theirs. Nothing in it takes a
  * press.
@@ -17,14 +18,19 @@ import type { Box, Point } from '../caption-layout';
 
 declare global {
   interface Window {
-    __oylTutorial?: { readonly root: ShadowRoot; changes: number };
+    __oylTutorial?: {
+      readonly root: ShadowRoot;
+      changes: number;
+      /** The cards' HTML as it was last drawn. */
+      readonly cards: string[];
+    };
   }
 }
 
 /** The least a caption's letters are, as a share of the picture's shorter side: as large on a phone's upright film as on a tablet's. */
 export const CAPTION_SHARE = 0.042;
 
-/** How a caption is laid out, in the page's pixels. */
+/** How a caption is laid out, in the page's pixels. A card's sizes are shares of its letters. */
 export interface CaptionLook {
   readonly fontPx: number;
   readonly mostPx: number;
@@ -41,8 +47,14 @@ export function captionLook(view: {
   };
 }
 
-/** In the page: make what the tutorial draws with, once a document. */
-export function installTutorial(look: CaptionLook): void {
+/** In the page: make what the tutorial draws with, once a document; `cardStyle` is its cards' style sheet. */
+export function installTutorial({
+  look,
+  cardStyle,
+}: {
+  readonly look: CaptionLook;
+  readonly cardStyle: string;
+}): void {
   if (window.__oylTutorial !== undefined) return;
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
@@ -63,6 +75,17 @@ export function installTutorial(look: CaptionLook): void {
     );
     return element;
   };
+  const cards = document.createElement('style');
+  cards.textContent = cardStyle;
+  const layers = ['card-under', 'card-over'].map((name) => {
+    const layer = part(name, {
+      width: `${String(window.innerWidth)}px`,
+      height: `${String(window.innerHeight)}px`,
+      fontSize: `${String(look.fontPx)}px`,
+    });
+    layer.className = 'card';
+    return layer;
+  });
   const ring = part('ring', {});
   const touch = part('touch', { borderRadius: '50%', background: 'var(--oyl-color-hud-ink)' });
   const wave = part('wave', { borderRadius: '50%' });
@@ -83,13 +106,39 @@ export function installTutorial(look: CaptionLook): void {
     textWrap: 'balance',
     boxShadow: '0 0.15em 0.6em rgb(0 0 0 / 0.45)',
   });
-  root.append(ring, wave, touch, caption);
+  const step = part('step', {
+    transformOrigin: '0 0',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '0.5em',
+    padding: '0.3em 0.8em 0.3em 0.3em',
+    borderRadius: '2em',
+    whiteSpace: 'nowrap',
+    background: 'var(--oyl-color-hud-surface)',
+    color: 'var(--oyl-color-hud-ink)',
+    fontFamily: 'var(--oyl-font-family-display)',
+    fontWeight: '700',
+    fontSize: `${String(look.fontPx * 0.8)}px`,
+    boxShadow: '0 0.15em 0.6em rgb(0 0 0 / 0.45)',
+  });
+  const number = document.createElement('span');
+  Object.assign(number.style, {
+    width: '1.7em',
+    lineHeight: '1.7em',
+    borderRadius: '50%',
+    textAlign: 'center',
+    fontWeight: '800',
+    background: 'var(--oyl-color-accent)',
+    color: 'var(--oyl-color-accent-ink)',
+  });
+  step.append(number, document.createElement('span'));
+  root.append(cards, ...layers, ring, wave, touch, step, caption);
   document.documentElement.append(host);
   // A blinking caret is not on the capture's clock.
   const still = document.createElement('style');
   still.textContent = '* { caret-color: transparent !important; }';
   document.head.append(still);
-  const state = { root, changes: 0 };
+  const state = { root, changes: 0, cards: ['', ''] };
   new MutationObserver(() => {
     state.changes += 1;
   }).observe(document.body, {
@@ -117,6 +166,10 @@ export interface TutorialMarks {
   readonly shown: Box;
   readonly zoom: number;
   readonly caption: { readonly text: string; readonly box: Box } | undefined;
+  /** The step the video is at, in the picture's top right corner; its top left where `avoid`, in the picture, is there. */
+  readonly step:
+    | { readonly number: number; readonly title: string; readonly avoid: Box | undefined }
+    | undefined;
   readonly ring: { readonly box: Box; readonly opacity: number } | undefined;
   /** A finger at `at`: `press` from 0, lifted, to 1, down; `wave` from 0 to 1 as it goes. */
   readonly touch:
@@ -177,6 +230,22 @@ export function drawTutorial(marks: TutorialMarks): Point {
     caption.style.transform = `translate(${String(x)}px, ${String(y)}px) scale(${String(1 / marks.zoom)})`;
   }
 
+  const step = part('step');
+  step.style.opacity = marks.step === undefined ? '0' : '1';
+  if (marks.step !== undefined) {
+    const { number, title, avoid } = marks.step;
+    const [digit, name] = step.children;
+    if (digit && digit.textContent !== String(number)) digit.textContent = String(number);
+    if (name && name.textContent !== title) name.textContent = title;
+    const [width, height] = [step.offsetWidth, step.offsetHeight];
+    const [left, top] = [window.innerWidth * 0.05, window.innerHeight * 0.05];
+    const right = window.innerWidth - left - width;
+    const covers = avoid !== undefined && avoid.x + avoid.width > right && avoid.y < top + height;
+    const x = marks.shown.x + (covers ? left : right) / marks.zoom;
+    const y = marks.shown.y + top / marks.zoom;
+    step.style.transform = `translate(${String(x)}px, ${String(y)}px) scale(${String(1 / marks.zoom)})`;
+  }
+
   const ring = part('ring');
   ring.style.opacity = String(marks.ring?.opacity ?? 0);
   if (marks.ring !== undefined) {
@@ -209,6 +278,54 @@ export function drawTutorial(marks: TutorialMarks): Point {
     }
   }
   return { x: window.scrollX, y: window.scrollY };
+}
+
+/** A card as it is drawn on a frame. */
+export interface CardDrawing {
+  readonly html: string;
+  readonly opacity: number;
+}
+
+/**
+ * In the page: draw `cards`, two at most and the lower first, over the part
+ * `shown` of the page that the picture is of, and wait for their pictures.
+ * Answers, for the upper one and on the page, what no caption may cover and
+ * the part with the words `press`.
+ */
+export async function drawCards({
+  cards,
+  shown,
+  press,
+}: {
+  readonly cards: readonly CardDrawing[];
+  readonly shown: Box;
+  readonly press: string | undefined;
+}): Promise<{ readonly keep: Box | undefined; readonly press: Box | undefined }> {
+  const root = window.__oylTutorial?.root;
+  const layers = ['card-under', 'card-over'].map((name) => root?.getElementById(name));
+  const boxOf = (element: Element | null | undefined): Box | undefined => {
+    if (!element) return undefined;
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x, y, width, height };
+  };
+  for (const [index, layer] of layers.entries()) {
+    if (!layer) throw new Error('tutorial: the page has nothing to draw with');
+    // One alone is the upper.
+    const card = cards.length === 1 ? cards[index - 1] : cards[index];
+    layer.style.opacity = String(card?.opacity ?? 0);
+    layer.style.transform = `translate(${String(shown.x)}px, ${String(shown.y)}px) scale(${String(shown.width / window.innerWidth)})`;
+    const html = card?.html ?? '';
+    if (window.__oylTutorial && window.__oylTutorial.cards[index] !== html) {
+      window.__oylTutorial.cards[index] = html;
+      layer.innerHTML = html;
+      await Promise.all([...layer.querySelectorAll('img')].map((image) => image.decode()));
+    }
+  }
+  const upper = layers[1];
+  const pressed = [...(upper?.querySelectorAll<HTMLElement>('[data-press]') ?? [])].find(
+    (part) => part.dataset['press'] === press,
+  );
+  return { keep: boxOf(upper?.querySelector('[data-keep]')), press: boxOf(pressed) };
 }
 
 /** In the page: how many times the app has changed what it shows. */

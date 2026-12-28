@@ -6,15 +6,17 @@
  *
  * The menu scenes are one visit to the built app, in one page, so what a scene
  * pairs is still paired in the next. A `ride` scene is a capture's ride
- * (`../render-capture.ts` §`withCaptureRide`) in a page of its own. Both are
- * filmed by the same loop ({@link filmScene}), on the capture's stepped clock:
+ * (`../render-capture.ts` §`withCaptureRide`) in a page of its own, and a scene
+ * of the phone's app the same app in another (`phone-app.ts`). All are filmed by
+ * the same loop ({@link filmScene}), on the capture's stepped clock:
  *
  * 1. the step's action, on the frame the plan gives it: a real touch, a real
  *    key press, a real scroll, or a change to the made-up devices;
  * 2. every clock stepped by one frame, and, on a frame that did something, a
  *    wait until the app has read what it needed and stopped changing
  *    ({@link settle}), so how fast the machine is never shows;
- * 3. the marks drawn over the page (`tutorial-page.ts`), and the picture taken.
+ * 3. the step's card (`tutorial-cards.ts`) and the marks drawn over the page
+ *    (`tutorial-page.ts`), and the picture taken.
  *
  * It stops, rather than film something untrue, on a control that is not there,
  * is there twice, or cannot be seen or touched; on a caption with no room; on
@@ -22,7 +24,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,7 +35,7 @@ import { releaseVersion } from '../../app-version/app-version';
 import { encodeInto, encoders, startEncoder } from '../../demo/render-video';
 import { hasEncoder } from '../../demo/video';
 import { CAPTURE_DATE_MS, captureMp4Args } from '../capture-args';
-import { placeCaption, type Box, type Point } from '../caption-layout';
+import { placeCaption, union, type Box, type Point } from '../caption-layout';
 import {
   CAPTURE_ORIGIN,
   frameProblem,
@@ -43,13 +45,19 @@ import {
   withCaptureRide,
 } from '../render-capture';
 import { finishVideo, partialName } from '../render-script';
+import type { ClipFrame, Footage } from './footage';
 import { muxVoice, narrationTrack, soundSeconds, wavFile, type Speak } from './narration';
+import { PHONE_APP } from './phone-app';
+import { STRAP_NAME, TRAINER_NAME, type BluetoothChange } from './radio-bench';
 import { radioScript } from './radio-script';
+import { sheetArgs } from './sheet';
 import type { TutorialRequest } from './tutorial-args';
 import { SHAPES, tutorialName, type Shape } from './tutorial-args';
 import { between, eased, inPicture, lookBox, wholeView, ZOOM, type View } from './tutorial-camera';
+import { CARD_STYLE, cardHtml, LIST_CLOSE } from './tutorial-cards';
 import {
   captionLook,
+  drawCards,
   drawTutorial,
   installTutorial,
   measureCaption,
@@ -60,22 +68,28 @@ import {
 } from './tutorial-page';
 import {
   CAMERA_SECONDS,
+  cardsAt,
+  clipsWanted,
   KEY_SECONDS,
   lineAt,
+  opensList,
   planProblems,
   planTutorial,
   PRESS_SECONDS,
   SCROLL_SECONDS,
+  sheetFrames,
   TOUCH_SECONDS,
   tutorialChapters,
   tutorialSrt,
   tutorialTranscript,
   type PlannedScene,
   type PlannedStep,
+  type ShownCard,
   type TutorialPlan,
 } from './tutorial-plan';
 import {
   actionOf,
+  isList,
   tutorialLines,
   tutorialProblems,
   type Control,
@@ -107,6 +121,9 @@ const QUIET_LIMIT_MS = 15_000;
  */
 const NO_WORKER = "Object.defineProperty(navigator, 'serviceWorker', { value: undefined });\n";
 
+/** The logo the app opens on, for the title and the closing card. */
+const LOGO = fileURLToPath(new URL('../../../src/brand/logo-dark.webp', import.meta.url));
+
 /** Takes the frames, in order. */
 export type TakeFrame = (png: Buffer, frame: number) => Promise<void>;
 
@@ -115,6 +132,8 @@ export interface FilmOptions {
   /** The built app. */
   readonly dist: string;
   readonly take: TakeFrame;
+  /** The host's clips, for a plan that shows one. */
+  readonly clip?: ClipFrame | undefined;
   /** Called before each frame is taken, with the page as it will be. For a check. */
   readonly beforeShot?: ((page: Page, frame: number) => Promise<void>) | undefined;
 }
@@ -241,6 +260,9 @@ interface Camera {
   target: Box | undefined;
 }
 
+const dataUrl = (type: string, file: Buffer): string =>
+  `data:${type};base64,${file.toString('base64')}`;
+
 /** Film `planned` on `studio`'s page, whose clock is held. */
 async function filmScene(
   studio: Studio,
@@ -255,18 +277,37 @@ async function filmScene(
   const camera = start;
   let shown = start.from;
   let drawn = drawnBefore;
+  const logo = dataUrl('image/webp', readFileSync(LOGO));
+  const { stepName } = planned;
+  const cardOf = ({ card, opacity, frame }: ShownCard) => {
+    const picture =
+      card.kind === 'clip' && options.clip !== undefined
+        ? dataUrl('image/png', options.clip(card.clip, frame))
+        : undefined;
+    const { title, credits } = plan;
+    return { html: cardHtml(card, { title, credits, logo, picture }), opacity };
+  };
+  /** Where on the page the part of the card this step presses is, once it is drawn. */
+  let pressed: Box | undefined;
   for (const step of planned.steps) {
     const { look } = step.step;
     if (look !== undefined) {
       if (look !== 'whole') {
-        const box = await (await theOne(page, look.at)).boundingBox();
-        if (box === null || !inView(box, view)) {
-          throw new Error(`${controlName(look.at)} is off the screen: scroll to it first`);
+        for (const control of [look.at, ...(look.and ? [look.and] : [])]) {
+          const box = await (await theOne(page, control)).boundingBox();
+          if (box === null || !inView(box, view)) {
+            throw new Error(`${controlName(control)} is off the screen: scroll to it first`);
+          }
         }
       }
       Object.assign(camera, { from: shown, look, since: step.first, target: undefined });
     }
-    const act = await actor(studio, step, plan.fps, () => shown);
+    pressed = undefined;
+    const act = await actor(studio, step, plan.fps, {
+      shown: () => shown,
+      pressed: () => pressed,
+      opensList: opensList(planned, step),
+    });
     for (let frame = step.first; frame < step.first + step.frames; frame += 1) {
       const did = await act.before(frame);
       // A ride changes on every frame, and reads nothing in real time.
@@ -279,18 +320,39 @@ async function filmScene(
         if (problem !== undefined) throw new Error(problem);
         drawn = now.snapshot?.drawn ?? drawn;
       }
-      const target = await seen(page, camera, view);
+      // Behind a card the picture stays where it is, whatever the app does there.
+      const target = step.card === undefined ? await seen(page, camera, view) : camera.target;
       const goal =
         camera.look === 'whole' || camera.target === undefined
           ? wholeView(view)
           : lookBox(camera.target, camera.look.zoom ?? ZOOM, view);
       const moved = eased((frame - camera.since) / plan.fps / CAMERA_SECONDS);
       shown = between(camera.from, goal, moved);
+      const over = cardsAt(step, frame, plan.fps);
+      const card = await page.evaluate(drawCards, {
+        cards: over.map(cardOf),
+        shown,
+        press: step.step.press,
+      });
+      if (step.step.press !== undefined && card.press === undefined) {
+        throw new Error(`the card has no “${step.step.press}” on it`);
+      }
+      pressed = card.press;
+      const covered = over.at(-1)?.opacity ?? 0;
+      const clearOf =
+        step.card !== undefined
+          ? card.keep && inPicture(card.keep, shown, view)
+          : target && inPicture(target, goal, view);
+      const ringed = pressed ?? target;
       const marks: TutorialMarks = {
         shown,
         zoom: view.width / shown.width,
-        caption: await captionOf(page, plan, frame, target, goal, view),
-        ring: target === undefined ? undefined : { box: target, opacity: moved },
+        caption: await captionOf(page, plan, frame, clearOf, view),
+        step: stepName && { ...stepName, avoid: clearOf },
+        ring: ringed && {
+          box: ringed,
+          opacity: pressed === undefined ? moved * (1 - covered) : covered,
+        },
         touch: act.touch(frame),
         elapsedMs: now.elapsed,
       };
@@ -307,25 +369,30 @@ async function filmScene(
 /** Where what the picture looks at is now, if it is still there. */
 async function seen(page: Page, camera: Camera, view: View): Promise<Box | undefined> {
   if (camera.look === 'whole') return undefined;
-  const found = locate(page, camera.look.at);
-  // An action may have taken it away: the picture then stays where it was.
-  if ((await found.count()) !== 1) return undefined;
-  const box = await found.boundingBox();
-  if (box === null || !inView(box, view)) return undefined;
-  camera.target = box;
-  return box;
+  const { at, and } = camera.look;
+  let all: Box | undefined;
+  for (const control of and === undefined ? [at] : [at, and]) {
+    const found = locate(page, control);
+    // An action may have taken it away: the picture then stays where it was.
+    if ((await found.count()) !== 1) return undefined;
+    const box = await found.boundingBox();
+    if (box === null || !inView(box, view)) return undefined;
+    all = all === undefined ? box : union(all, box);
+  }
+  camera.target = all;
+  return all;
 }
 
 /**
- * The caption up on `frame`, placed clear of the control being looked at once
- * the picture has reached it, so that it stands still while the picture moves.
+ * The caption up on `frame`, placed clear of `clearOf` in the picture: the card,
+ * or the control being looked at as it will be once the picture has reached it,
+ * so that the caption stands still while the picture moves.
  */
 async function captionOf(
   page: Page,
   plan: TutorialPlan,
   frame: number,
-  target: Box | undefined,
-  goal: Box,
+  clearOf: Box | undefined,
   view: View,
 ): Promise<TutorialMarks['caption']> {
   const line = lineAt(plan, frame / plan.fps);
@@ -334,7 +401,7 @@ async function captionOf(
     frame: view,
     size: await page.evaluate(measureCaption, line.text),
     placement: 'lower-third',
-    hard: target === undefined ? [] : [inPicture(target, goal, view)],
+    hard: clearOf === undefined ? [] : [clearOf],
     soft: [],
   });
   if (place === undefined) {
@@ -372,7 +439,18 @@ async function actor(
   studio: Studio,
   { step, act }: PlannedStep,
   fps: number,
-  shown: () => Box,
+  {
+    shown,
+    pressed,
+    opensList: opening,
+  }: {
+    /** The part of the page in the picture. */
+    readonly shown: () => Box;
+    /** The part of the card that is pressed, on the page. */
+    readonly pressed: () => Box | undefined;
+    /** Whether the tap brings up the drawn list of devices, which the app then waits for. */
+    readonly opensList: boolean;
+  },
 ): Promise<Actor> {
   const { page, view } = studio;
   const at = (seconds: number): number => act + Math.round(seconds * fps);
@@ -410,15 +488,28 @@ async function actor(
     };
   }
   const control = step.tap ?? step.type?.into;
-  if (control === undefined) return { ...none, before: () => Promise.resolve(false) };
+  if (control === undefined && step.press === undefined) {
+    return { ...none, before: () => Promise.resolve(false) };
+  }
   const [press, gone] = [at(PRESS_SECONDS), at(TOUCH_SECONDS)];
   const text = step.type?.text ?? '';
   let finger: { x: number; y: number } | undefined;
   let typed = 0;
   return {
     before: async (frame) => {
+      if (control === undefined) {
+        const part = pressed();
+        if (frame === act && part !== undefined) finger = middle(part);
+        if (frame !== gone || !isList(step)) return false;
+        await page.evaluate(
+          (name) => window.__oylCaptureRadio?.closeList(name),
+          step.press === LIST_CLOSE ? undefined : step.press,
+        );
+        return true;
+      }
       if (frame === act) finger = await fingerOn(page, control, shown());
       if (frame === gone) {
+        if (opening) await page.evaluate(() => window.__oylCaptureRadio?.openList());
         const { x, y } = await fingerOn(page, control, shown());
         await page.touchscreen.tap(x, y);
         // The browser leaves its pointer where the touch was, and whatever the
@@ -448,18 +539,13 @@ async function actor(
   };
 }
 
+const middle = (box: Box): Point => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
 /** The middle of `control`, where a finger touches it; throws where the viewer or the app would miss it. */
-async function fingerOn(
-  page: Page,
-  control: Control,
-  shown: Box,
-): Promise<{ x: number; y: number }> {
+async function fingerOn(page: Page, control: Control, shown: Box): Promise<Point> {
   const found = await theOne(page, control);
   const box = await found.boundingBox();
-  const at = {
-    x: (box?.x ?? -1) + (box?.width ?? 0) / 2,
-    y: (box?.y ?? -1) + (box?.height ?? 0) / 2,
-  };
+  const at = middle(box ?? { x: -1, y: -1, width: 0, height: 0 });
   if (
     box === null ||
     at.x < shown.x ||
@@ -517,7 +603,22 @@ export async function filmTutorial(
   options: FilmOptions,
 ): Promise<void> {
   const size = { width: shape.width, height: shape.height };
-  const look = captionLook({ width: size.width / shape.ratio, height: size.height / shape.ratio });
+  const drawing = {
+    look: captionLook({ width: size.width / shape.ratio, height: size.height / shape.ratio }),
+    cardStyle: CARD_STYLE,
+  };
+  /** Start the app on `opened`, and hold its clock. */
+  const startApp = async (opened: Page): Promise<void> => {
+    await opened.goto(`${CAPTURE_ORIGIN}/`);
+    await opened.getByRole('heading', { level: 1 }).first().waitFor();
+    await opened.evaluate(installTutorial, drawing);
+    await opened.evaluate(() => document.fonts.ready.then(() => undefined));
+  };
+  const holdApp = async (studio: Studio): Promise<void> => {
+    // Held only once the app has started, which it does by the clock being held.
+    await settle(studio);
+    await studio.page.evaluate((dateMs) => window.__oylCaptureClock?.hold(dateMs), CAPTURE_DATE_MS);
+  };
   const page = { dist: options.dist, pixelRatio: shape.ratio, touch: true, before: NO_WORKER };
   await withCapturePage(
     size,
@@ -530,26 +631,33 @@ export async function filmTutorial(
         since,
         target: undefined,
       });
-      if (plan.scenes.some(({ scene }) => scene.ride === undefined)) {
+      if (plan.scenes.some(({ scene }) => scene.ride === undefined && scene.app === undefined)) {
         await importRoute(menu);
         await setRiderWeight(menu);
         // The app started again, so no scene opens on what the setting up left on its screen.
         await menu.goto('about:blank');
-        await menu.goto(`${CAPTURE_ORIGIN}/`);
-        await menu.getByRole('heading', { level: 1 }).first().waitFor();
-        await menu.evaluate(installTutorial, look);
-        await menu.evaluate(() => document.fonts.ready.then(() => undefined));
-        // Held only once the app has started, which it does by the clock being held.
-        await settle(studio);
-        await menu.evaluate((dateMs) => window.__oylCaptureClock?.hold(dateMs), CAPTURE_DATE_MS);
+        await startApp(menu);
+        await holdApp(studio);
       }
       let camera = whole(0);
       for (const planned of plan.scenes) {
         const { scene } = planned;
         await inScene(scene.id, async () => {
+          if (scene.app !== undefined) {
+            const phone = { ...page, lessMotion: true, before: NO_WORKER + PHONE_APP };
+            await withCapturePage(size, phone, async ({ page: app }) => {
+              const stage = await openStudio(app, shape);
+              await startApp(app);
+              await holdApp(stage);
+              await openScreen(stage, scene.open ?? '#/', plan.fps);
+              await filmScene(stage, planned, plan, options, whole(planned.first), undefined);
+            });
+            return;
+          }
           if (scene.ride === undefined) {
             if (scene.open !== undefined) {
               camera = whole(planned.first);
+              if (scene.paired !== undefined) await pairOnly(studio, scene.paired, plan.fps);
               await openScreen(studio, scene.open, plan.fps);
             }
             camera = await filmScene(studio, planned, plan, options, camera, undefined);
@@ -565,7 +673,7 @@ export async function filmTutorial(
           const from = (scene.ride.from ?? 0) * plan.fps;
           await withCaptureRide(ride, page, async ({ page: riding, warm }) => {
             const stage = await openStudio(riding, shape);
-            await riding.evaluate(installTutorial, look);
+            await riding.evaluate(installTutorial, drawing);
             let { drawn } = warm;
             for (let frame = 1; frame <= from; frame += 1) {
               const now = await stepClock(riding, plan.fps);
@@ -581,15 +689,63 @@ export async function filmTutorial(
   );
 }
 
-/** Go to the screen at `open`, and run it until it has stopped arriving. */
-async function openScreen(studio: Studio, open: string, fps: number): Promise<void> {
+/** Each made-up device as the Devices screen has it. */
+const DEVICES = [
+  { key: 'trainer', name: TRAINER_NAME, pair: 'Pair a smart trainer' },
+  { key: 'strap', name: STRAP_NAME, pair: 'Pair a heart rate strap' },
+] as const;
+
+/**
+ * Leave the made-up devices in `wanted` paired and no others, by the app's own
+ * buttons and before anything is filmed, so a scene can start on a screen as a
+ * rider would find it later. It leaves the Devices screen after, so the next
+ * one opens at its top.
+ */
+async function pairOnly(
+  studio: Studio,
+  wanted: readonly (keyof BluetoothChange)[],
+  fps: number,
+): Promise<void> {
   const { page } = studio;
-  await page.evaluate((hash) => {
+  await openScreen(studio, '#/devices', fps);
+  await page.evaluate(() => window.__oylCaptureRadio?.change({ trainer: 'ready', strap: 'ready' }));
+  for (const { key, name, pair } of DEVICES) {
+    const forget = { button: `Forget ${name}` };
+    const paired = (): Promise<boolean> =>
+      locate(page, forget)
+        .count()
+        .then((count) => count > 0);
+    if ((await paired()) === wanted.includes(key)) continue;
+    const button = locate(page, wanted.includes(key) ? { button: pair, nth: 0 } : forget);
+    await button.evaluate((element: HTMLElement) => {
+      element.click();
+    });
+    await runFor(studio, fps);
+    if ((await paired()) !== wanted.includes(key)) {
+      throw new Error(`${name} did not come to be as the scene starts`);
+    }
+  }
+  await goTo(studio, '#/more');
+}
+
+/** Run a screen that is not being filmed until it has stopped arriving. */
+async function runFor(studio: Studio, fps: number): Promise<void> {
+  const frames = Math.max(OPENING_FRAMES, OPENING_SECONDS * fps);
+  for (let frame = 0; frame < frames; frame += 1) await advance(studio, fps, true);
+}
+
+async function goTo(studio: Studio, open: string): Promise<void> {
+  await studio.page.evaluate((hash) => {
     window.location.hash = hash;
   }, open);
   await settle(studio);
-  const frames = Math.max(OPENING_FRAMES, OPENING_SECONDS * fps);
-  for (let frame = 0; frame < frames; frame += 1) await advance(studio, fps, true);
+}
+
+/** Go to the screen at `open`, and run it until it has stopped arriving. */
+async function openScreen(studio: Studio, open: string, fps: number): Promise<void> {
+  const { page } = studio;
+  await goTo(studio, open);
+  await runFor(studio, fps);
   if (!(await page.evaluate((hash) => window.location.hash === hash, open))) {
     throw new Error(`the app does not stay on ${open}`);
   }
@@ -605,11 +761,30 @@ export function madeFrom(repository: string = REPOSITORY): string {
   return `On Your Left ${releaseVersion(repository)} (${git.stdout.trim()})`;
 }
 
+/**
+ * A capture's encoding, in the colours a video of this size is read as. Left to
+ * itself `ffmpeg` writes a screenshot's colours by the rule for small pictures
+ * (BT.601) and does not say so, and a player then shows every green too dull.
+ */
+export function tutorialMp4Args(fps: number, out: string): string[] {
+  return [
+    ...captureMp4Args(fps, out).slice(0, -1),
+    '-vf',
+    'scale=out_color_matrix=bt709:out_range=tv',
+    ...['-colorspace', '-color_primaries', '-color_trc'].flatMap((what) => [what, 'bt709']),
+    '-color_range',
+    'tv',
+    out,
+  ];
+}
+
 /** What {@link renderTutorial} needs beyond the request. */
 export interface TutorialOptions {
   readonly dist: string;
   readonly out: string;
   readonly speak: Speak;
+  /** Where the host's clips are cut from, for a script that shows one. */
+  readonly footage?: Footage | undefined;
   readonly ffmpeg?: string | undefined;
   readonly onFrame?: ((frame: number, of: number) => void) | undefined;
 }
@@ -621,6 +796,8 @@ export interface TutorialResult {
   readonly transcript: string;
   readonly chapters: string;
   readonly about: string;
+  /** A frame of every step, on one picture. */
+  readonly sheet: string;
   readonly seconds: number;
 }
 
@@ -643,6 +820,12 @@ export async function renderTutorial(
   const sounds = options.speak(tutorialLines(script));
   const plan = planTutorial(script, sounds.map(soundSeconds), request.fps);
   refuse(planProblems(script, plan));
+  const shape = SHAPES[request.shape];
+  const wanted = clipsWanted(plan);
+  if (wanted.length > 0 && options.footage === undefined) {
+    throw new Error('tutorial: the script shows the host, and there is no footage to cut her from');
+  }
+  const clips = wanted.length > 0 ? options.footage?.(wanted, request.fps, shape) : undefined;
 
   mkdirSync(options.out, { recursive: true });
   const file = (extension: string): string =>
@@ -662,18 +845,23 @@ export async function renderTutorial(
       ),
     ),
   );
-  const encoder = startEncoder(ffmpeg, captureMp4Args(request.fps, partial));
+  const encoder = startEncoder(ffmpeg, tutorialMp4Args(request.fps, partial));
   let frames = 0;
-  await encodeInto(encoder, () =>
-    filmTutorial(plan, SHAPES[request.shape], {
-      dist: options.dist,
-      take: async (png) => {
-        await encoder.write(png);
-        frames += 1;
-        options.onFrame?.(frames, plan.frames);
-      },
-    }),
-  );
+  try {
+    await encodeInto(encoder, () =>
+      filmTutorial(plan, shape, {
+        dist: options.dist,
+        clip: clips?.frame,
+        take: async (png) => {
+          await encoder.write(png);
+          frames += 1;
+          options.onFrame?.(frames, plan.frames);
+        },
+      }),
+    );
+  } finally {
+    clips?.close();
+  }
   finishVideo(partial, mp4, frames, plan.frames, (video, out) => {
     muxVoice(ffmpeg, video, track, { title: script.title, from }, out);
   });
@@ -685,6 +873,7 @@ export async function renderTutorial(
     transcript: file('.transcript.txt'),
     chapters: file('.chapters.txt'),
     about: file('.about.json'),
+    sheet: file('.sheet.jpg'),
     seconds: plan.seconds,
   };
   writeFileSync(result.srt, tutorialSrt(plan));
@@ -692,7 +881,13 @@ export async function renderTutorial(
   writeFileSync(result.chapters, tutorialChapters(plan));
   writeFileSync(
     result.about,
-    `${JSON.stringify({ title: script.title, madeFrom: from, seconds: plan.seconds, ...request }, null, 2)}\n`,
+    `${JSON.stringify({ title: script.title, madeFrom: from, seconds: plan.seconds, ...request, credits: plan.credits }, null, 2)}\n`,
   );
+  const sheet = spawnSync(ffmpeg, sheetArgs(mp4, sheetFrames(plan), shape, result.sheet), {
+    encoding: 'utf8',
+  });
+  if (sheet.error !== undefined || sheet.status !== 0) {
+    throw new Error(`tutorial: the contact sheet failed: ${String(sheet.error ?? sheet.stderr)}`);
+  }
   return result;
 }
