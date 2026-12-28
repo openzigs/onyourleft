@@ -303,7 +303,7 @@ export function captureRequestsName(request: CaptureRequest): string {
 }
 
 /** Import the capture's synthetic route through the Routes page's form. */
-async function importRoute(page: Page): Promise<void> {
+export async function importRoute(page: Page): Promise<void> {
   await page.goto(`${CAPTURE_ORIGIN}/#/routes`);
   await page.locator('main #route-file').setInputFiles({
     name: 'capture-loop.gpx',
@@ -317,10 +317,11 @@ async function importRoute(page: Page): Promise<void> {
 /**
  * Set the rider's weight through the Settings page's own form, so the HUD's
  * W/kg reads as it does for a rider who has set one — and the physics rides
- * that weight, as it does for them.
+ * that weight, as it does for them. The page's own group is named, because on
+ * a phone (#5009) Settings opens on its list of them.
  */
-async function setRiderWeight(page: Page): Promise<void> {
-  await page.goto(`${CAPTURE_ORIGIN}/#/settings`);
+export async function setRiderWeight(page: Page): Promise<void> {
+  await page.goto(`${CAPTURE_ORIGIN}/#/settings/selected/you`);
   await page
     .getByRole('textbox', { name: 'Your weight (kg)' })
     .fill(String(CAPTURE_RIDER_KILOGRAMS));
@@ -433,6 +434,10 @@ export interface CaptureRideOptions {
   readonly rider?: { readonly body: RiderBody; readonly kit: KitColour } | undefined;
   /** #4937: the light and weather the ride is in. Absent, a clear day. */
   readonly sky?: RideLook | undefined;
+  /** #5009: a page that is touched, not clicked. Absent, it is not. */
+  readonly touch?: boolean | undefined;
+  /** #5009: a device that asks for less motion, so a menu's change is a cut. Absent, it does not. */
+  readonly lessMotion?: boolean | undefined;
   /** #4962: the day and time the page's clock is held at, and so its season: absent, {@link CAPTURE_DATE_MS}. */
   readonly dateMs?: number | undefined;
 }
@@ -456,14 +461,23 @@ export interface CaptureRide {
   readonly refused: ReadonlySet<string>;
 }
 
+/** A page of the built app, its clocks replaced and nothing yet opened in it. */
+export interface CapturePage {
+  readonly page: Page;
+  readonly requests: CaptureRequests;
+  /** Origins the page asked for and was refused. */
+  readonly refused: ReadonlySet<string>;
+}
+
 /**
- * Open the built app on the picker with what `request`'s scene rides chosen, and
- * hand `use` the page with its clocks held; the browser is closed after it.
+ * Hand `use` a page the built app can be opened in, `request`'s size: every
+ * file answered from disk, every other request refused, the page's clocks
+ * replaced and the device's choices written. The browser is closed after it.
  */
-export async function withCapturePicker<T>(
-  request: CaptureRequest,
+export async function withCapturePage<T>(
+  request: Pick<CaptureRequest, 'width' | 'height' | 'archive'>,
   options: CaptureRideOptions,
-  use: (picker: CapturePicker) => Promise<T>,
+  use: (page: CapturePage) => Promise<T>,
 ): Promise<T> {
   const dist = resolve(options.dist);
   if (!existsSync(join(dist, 'index.html'))) {
@@ -476,7 +490,8 @@ export async function withCapturePicker<T>(
       viewport: { width: request.width / pixelRatio, height: request.height / pixelRatio },
       deviceScaleFactor: pixelRatio,
       colorScheme: 'dark',
-      reducedMotion: 'no-preference',
+      reducedMotion: options.lessMotion === true ? 'reduce' : 'no-preference',
+      hasTouch: options.touch === true,
       // The HUD's clock and the ride's season, read in this zone at {@link CAPTURE_DATE_MS}.
       timezoneId: 'UTC',
       // The offline worker would answer the app's files from its own cache,
@@ -519,6 +534,22 @@ export async function withCapturePicker<T>(
     });
     if (options.before !== undefined) await context.addInitScript({ content: options.before });
     const page = await context.newPage();
+    return await use({ page, requests: log, refused });
+  } finally {
+    await browser.close();
+  }
+}
+
+/**
+ * Open the built app on the picker with what `request`'s scene rides chosen, and
+ * hand `use` the page with its clocks held; the browser is closed after it.
+ */
+export async function withCapturePicker<T>(
+  request: CaptureRequest,
+  options: CaptureRideOptions,
+  use: (picker: CapturePicker) => Promise<T>,
+): Promise<T> {
+  return withCapturePage(request, options, async ({ page, requests, refused }) => {
     await importRoute(page);
     await setRiderWeight(page);
     if (options.rider !== undefined) await setRider(page, options.rider);
@@ -531,10 +562,8 @@ export async function withCapturePicker<T>(
     await page.evaluate((dateMs) => {
       window.__oylCaptureClock?.hold(dateMs);
     }, options.dateMs ?? CAPTURE_DATE_MS);
-    return await use({ page, setup: scene?.setup, requests: log, refused });
-  } finally {
-    await browser.close();
-  }
+    return await use({ page, setup: scene?.setup, requests, refused });
+  });
 }
 
 /** The button that starts `request`'s ride, of the ones on the picker. */

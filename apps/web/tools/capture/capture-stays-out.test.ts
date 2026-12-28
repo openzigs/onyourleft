@@ -14,6 +14,7 @@ import { FilmGate } from '../../src/game/three-renderer';
 import {
   CAPTURE_BUILD_MODE,
   CAPTURE_FILM_MARKS,
+  CAPTURE_RADIO_MARK,
   CAPTURE_ROOM_MARK,
   CAPTURE_SCENE_MARK,
   captureInProduct,
@@ -88,12 +89,20 @@ describe('no build but the capture tool’s carries capture mode — PR #3160', 
       expect(() => {
         runPlugin('production', bundle);
       }).toThrow(
-        /a production build carries .*film camera or the scripted room[\s\S]*- assets\/three\.js/,
+        /a production build carries .*film camera, the scripted room or[\s\S]*- assets\/three\.js/,
       );
       expect(() => {
         runPlugin('capture', bundle);
       }).not.toThrow();
     }
+  });
+
+  it('fails a production build that carries a tutorial’s made-up devices — #5009', () => {
+    const code = `x="${CAPTURE_RADIO_MARK}trainer"`;
+    const bundle = { 'assets/a.js': { type: 'chunk', fileName: 'assets/a.js', code } };
+    expect(() => {
+      runPlugin('production', bundle);
+    }).toThrow(/a tutorial’s made-up devices[\s\S]*- assets\/a\.js/);
   });
 
   it('lets the capture tool’s build carry it — the control', () => {
