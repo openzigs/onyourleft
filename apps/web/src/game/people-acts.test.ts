@@ -102,6 +102,9 @@ describe('a greeting is gone into and come out of — #5035', () => {
     one(acts, somebody(6, 'stand', 10));
     expect(one(acts, somebody(6, 'clap', 60)).greet).toBe(1);
     expect(one(acts, somebody(6, 'stand', 12)).greet).toBe(0);
+    // Nor is one greeting let down for another, a minute on.
+    one(acts, somebody(7, 'wave', 10));
+    expect(one(acts, somebody(7, 'cheer', 70))).toMatchObject({ gait: 'cheer', greet: 1 });
   });
 
   it('claps no two of them in step, for a minute', () => {
@@ -125,6 +128,9 @@ describe('a greeting is gone into and come out of — #5035', () => {
       if (Math.max(...apart) < 0.05) together += 1;
     }
     expect(together / frames).toBeLessThan(0.02);
+    // Not at the ride's first second either, before their paces have parted them.
+    const first = ids.map((id) => one(new PeopleActs(), somebody(id, 'clap', 0)).phase);
+    expect(new Set(first).size).toBe(ids.length);
     // And each at a pace of their own, so that two who meet part again.
     const pace = ids.map((id) => {
       const [a, b] = [0, 0.1].map((clock) => one(new PeopleActs(), somebody(id, 'clap', clock)));
@@ -151,6 +157,22 @@ describe('where they look — #5035', () => {
     }
     expect(most).toBeGreaterThan(1);
     expect(least).toBeLessThan(-1);
+  });
+
+  it('turns to a rider who comes near no faster than a neck does, from wherever they were looking', () => {
+    const id = idWhoWatches(true);
+    const acts = new PeopleActs();
+    const rider = { x: 20, z: 1 };
+    let last = one(acts, somebody(id, 'stand', 5, WATCH_METRES + 1), rider).gaze;
+    let frames = 0;
+    for (let clock = 5 + FRAME; clock < 8; clock += FRAME) {
+      const { gaze } = one(acts, somebody(id, 'stand', clock, 20), rider);
+      expect(Math.abs(gaze - last)).toBeLessThanOrEqual(2.2 * FRAME + 1e-9);
+      if (gaze < LOOK_MOST * 0.9) frames += 1;
+      last = gaze;
+    }
+    expect(last).toBeCloseTo(LOOK_MOST, 2);
+    expect(frames * FRAME).toBeGreaterThan(0.3);
   });
 
   it('looks at nobody behind them or too far off, and not everybody watches', () => {

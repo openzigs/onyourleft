@@ -111,6 +111,8 @@ function posed(
   };
 }
 
+const SIDES = ['L', 'R'] as const;
+
 const spreadOf = (values: readonly number[]): number => Math.max(...values) - Math.min(...values);
 
 describe('a person’s skeleton, posed — #5034', () => {
@@ -402,9 +404,11 @@ describe('they walk by the library’s own movements — #5034', () => {
           expect(hand[1], person.name).toBeLessThan(1.45);
           expect(hand[2], person.name).toBeGreaterThan(0.15);
         }
-        // The fingers go ahead of the wrists, side by side, and not through the other hand.
+        // The fingers go on up and ahead beside the other hand's, and not through them.
         const [one, two] = [joint('L Finger21'), joint('R Finger21')];
-        expect(Math.hypot(one[0] - two[0], one[2] - two[2]), person.name).toBeGreaterThan(0.02);
+        expect(one[0] - two[0], person.name).toBeGreaterThan(0);
+        expect(one[2] - left[2], person.name).toBeGreaterThan(0);
+        expect(two[2] - right[2], person.name).toBeGreaterThan(0);
         return left[0] - right[0];
       };
       expect(apart(0.5), person.name).toBeGreaterThan(0.02);
@@ -447,6 +451,20 @@ describe('they walk by the library’s own movements — #5034', () => {
             expect(value).toBeCloseTo(joints(idle)[bone]?.[axis] ?? Number.NaN, 5),
           );
         });
+        // Next to none of it, near nought: the arm leaves from where the idle has it.
+        joints(at(0.02)).forEach((place, bone) => {
+          const from = joints(idle)[bone] ?? [];
+          expect(Math.hypot(...place.map((v, axis) => v - (from[axis] ?? 0)))).toBeLessThan(0.01);
+        });
+        // And a waver's other arm is the idle's all along.
+        if (greeting === 'wave') {
+          const still = SIDES.filter((side) =>
+            at(1)
+              .joint(`${side} Hand`)
+              .every((v, axis) => Math.abs(v - (idle.joint(`${side} Hand`)[axis] ?? 0)) < 1e-5),
+          );
+          expect(still.length, person.name).toBe(1);
+        }
         let before = joints(at(0));
         for (let greet = 0; greet <= 1.0001; greet += 1 / 27) {
           const now = joints(at(Math.min(1, greet)));

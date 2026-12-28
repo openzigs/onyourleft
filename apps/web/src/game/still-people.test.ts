@@ -271,6 +271,7 @@ describe('who greets the rider, and how — #5035', () => {
     }
     expect(1 - share(kinds('spectator', 10), 'none')).toBeGreaterThan(0.7);
     expect(1 - share(kinds('shop-front', 10), 'none')).toBeLessThan(0.2);
+    expect(share(kinds('bench', 1), 'none')).toBe(1);
   });
 
   it('does not begin as one: each at a distance of their own', () => {
