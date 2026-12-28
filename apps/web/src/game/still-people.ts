@@ -48,11 +48,13 @@ import {
   type PlacedStand,
 } from './gantry';
 import {
+  amongOthers,
   PEOPLE_FAR_METRES,
   PERSON_HALF_WIDTH_METRES,
-  PERSON_HEIGHT,
+  personHeight,
   personLook,
   type Person,
+  type PersonLook,
   type StillPlace,
 } from './people';
 import { slotHash, uniformFrom } from './seeded';
@@ -123,15 +125,12 @@ export interface StillSpot {
   /** Which way they face: three's yaw, as `people.ts` §`Person.yaw`. */
   readonly yaw: number;
   readonly height: number;
+  readonly look: PersonLook;
   readonly hash: number;
   readonly on: StillPlace;
   readonly doing: StillDoing;
   /** A sitter's phase of the sit pose (`gait.ts` §`sitBlend`); 0 for anyone else. */
   readonly phase: number;
-}
-
-function heightOf(hash: number): number {
-  return PERSON_HEIGHT[0] + (PERSON_HEIGHT[1] - PERSON_HEIGHT[0]) * uniformFrom(hash, 3);
 }
 
 /** The benches' sitters of each street, once a street. */
@@ -156,7 +155,8 @@ export function streetSitters(street: VillageStreet): readonly StillSpot[] {
     const cos = Math.cos(item.rotation);
     places.forEach((along, at) => {
       const hash = slotHash(seed, at, 0x51);
-      const height = heightOf(hash);
+      const look = personLook(hash, amongOthers(street.wrappedSite, bench * 2 + at), 'sits');
+      const height = personHeight(hash, look);
       const back = BENCH_SITTER_PLACES.back;
       spots.push({
         // The bench's own frame turned by its yaw, as three turns it.
@@ -165,6 +165,7 @@ export function streetSitters(street: VillageStreet): readonly StillSpot[] {
         z: item.z - along * sin + back * cos,
         yaw: item.rotation,
         height,
+        look,
         hash,
         on: 'bench',
         doing: 'sit',
@@ -223,12 +224,14 @@ export function gantrySpectators(lines: readonly PlacedStand[]): readonly StillS
         const point = onPiece(box, across, along);
         // Facing the road: back along the normal, turned a little either way.
         const turn = (uniformFrom(hash, 6) - 0.5) * 0.6;
+        const look = personLook(hash, amongOthers(lineSeed, spots.length));
         spots.push({
           x: point.x,
           y: box.y,
           z: point.z,
           yaw: Math.atan2(side * box.headingZ, -side * box.headingX) + turn,
-          height: heightOf(hash),
+          height: personHeight(hash, look),
+          look,
           hash,
           on: 'spectator',
           doing: 'cheer',
@@ -290,13 +293,15 @@ export function shopStanders(plans: readonly ShopFrontPlan[]): readonly StillSpo
       const reach = Math.min(out, depth - SHOP_KERB_CLEAR_METRES);
       if (!(reach >= PERSON_HALF_WIDTH_METRES)) continue;
       const turn = (uniformFrom(hash, 6) - 0.5) * 1.2;
+      const look = personLook(hash, amongOthers(0x3285, spots.length));
       spots.push({
         x: wx + (ox / depth) * reach,
         y: 0,
         z: wz + (oz / depth) * reach,
         // Facing out from the wall, toward the road, turned a little either way.
         yaw: Math.atan2(ox, oz) + turn,
-        height: heightOf(hash),
+        height: personHeight(hash, look),
+        look,
         hash,
         on: 'shop-front',
         doing: 'stand',
@@ -343,14 +348,17 @@ export function stillPeopleAt(
       if (distance > PEOPLE_FAR_METRES) continue;
       const { gait, phase } = poseOf(spot, distance <= SPECTATOR_CLAP_METRES, options.seconds);
       found.push({
+        id: spot.hash,
         x: spot.x,
         y: spot.y,
         z: spot.z,
         yaw: spot.yaw,
         gait,
         phase,
+        pace: 0,
+        clock: options.seconds,
         height: spot.height,
-        look: personLook(spot.hash),
+        look: spot.look,
         distance,
         on: spot.on,
       });

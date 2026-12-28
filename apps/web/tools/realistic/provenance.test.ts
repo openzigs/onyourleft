@@ -682,12 +682,13 @@ describe('the input lock', () => {
     }
   });
 
-  it('records the licence each source’s own page stated, and only the two D-4 admits', () => {
+  it('records the licence each source’s own page stated, and only what D-4 and ADR 0121 admit', () => {
     for (const source of lock.sources) {
       const wanted = SOURCES.find((each) => each.id === source.id);
       expect(source.evidence, source.id).toBe(wanted?.licencePhrase);
       expect(source.licencePage, source.id).toBe(wanted?.licencePage);
-      expect(['CC0-1.0', 'CC-BY-4.0']).toContain(source.licence);
+      expect(['CC0-1.0', 'CC-BY-4.0', 'MIT']).toContain(source.licence);
+      expect(source.licence).toBe(wanted?.licence);
     }
   });
 

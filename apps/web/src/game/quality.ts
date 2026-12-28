@@ -331,7 +331,7 @@ export interface QualitySettings {
   /**
    * How many people this rung draws as bodies — #1541 (`people.ts`): at most
    * `people.ts` §`PEOPLE_NEAR_MAX` (16) within 60 m of the rider, and
-   * impostors beyond. **0 draws nobody**, near or far.
+   * the rest beyond them. **0 draws nobody**, near or far.
    *
    * **16 on every rung of {@link REALISTIC_LADDER} but its floor, and 0 everywhere else.**
    * The body is MakeHuman's, which only the realistic world loads; and the
@@ -339,14 +339,14 @@ export interface QualitySettings {
    * near people up whole, with the resolution and the scenery, rather than
    * thinning them, because a street with three people on it reads as emptier
    * than one with none. ⚠️ **Since #3282 the far band goes first**, on rung 3
-   * (`scenery.farPeople`): an impostor a hundred metres off is a cheaper loss
+   * (`scenery.farPeople`): somebody a hundred metres off is a cheaper loss
    * than the person walking past.
    *
    * ## ⚠️ Provenance — the owner's ruling of 2026-10-24, not a measurement
    *
    * "Build now, before #1553's tablet room row, within this issue's stated
    * budget": 16 within 60 m, about 32 000 triangles, 1–2 draw calls, about
-   * 1 MiB of animation texture. Validation 0002 Part AJ is the tablet's
+   * 1 MiB of animation texture. #5034's bodies are inside every one of them. Validation 0002 Part AJ is the tablet's
    * measurement of whether there is room; if there is not, this goes to 0 on
    * the top rung too until there is. The owner's page's `levers=-people` is
    * the cost pair.

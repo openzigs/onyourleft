@@ -606,7 +606,7 @@ describe('what the screen refuses to invent', () => {
     expect(text()).toContain('Whether this app changed it is not recorded.');
   });
 
-  it('names a licence it has no canonical text for, without linking one', async () => {
+  it('names a licence it ships no text of this creator’s for, without linking one', async () => {
     const mit = [
       '[[asset]]',
       'path = "apps/mobile/android/app/src/main/res/drawable/splash.png"',
@@ -1289,7 +1289,11 @@ describe('the licence texts this app ships, read inside the app — #1744', () =
   it('shows nothing and reads nothing until a rider opens one', async () => {
     const load = vi.fn((licence: string) => Promise.resolve(`text of ${licence}`));
     mounted = await mount(<CreditsView notices={NOTICES} licenceText={load} />);
-    expect(licenceSummaries()).toEqual(['Read the Apache-2.0 licence', 'Read the OFL-1.1 licence']);
+    expect(licenceSummaries()).toEqual([
+      'Read the Apache-2.0 licence',
+      'Read the OFL-1.1 licence',
+      'Read the MIT licence',
+    ]);
     expect(shownLicence('Apache-2.0')).toBeUndefined();
     expect(load).not.toHaveBeenCalled();
   });

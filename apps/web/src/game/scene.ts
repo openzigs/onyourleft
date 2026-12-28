@@ -2069,7 +2069,11 @@ function people(
     );
     return beside === undefined || !onOpenWater(ways, profile, beside.along, beside.lateral);
   };
-  return { near: stood(placed.near, dry, ground), far: stood(placed.far, dry, ground) };
+  return {
+    ...placed,
+    near: stood(placed.near, dry, ground),
+    far: stood(placed.far, dry, ground),
+  };
 }
 
 /** #2728: `people` kept off the drawn water, and a mapped footway's walkers stood on the drawn ground. @see people */

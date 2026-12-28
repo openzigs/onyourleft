@@ -12,11 +12,16 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0121 is [ADR 0121](../adr/0121-microsofts-rocketbox-people-and-movements-beside-the-road.md)**,
+  taken by [#5034](https://github.com/openzigs/onyourleft/issues/5034) on 2026-12-28: Microsoft's
+  Rocketbox people, and their movements, beside the realistic road. **Proposed**; the maintainer
+  approved the source itself the same day. It supersedes ADR 0049 D-9 and D-10, ADR 0099 D-2 and
+  ADR 0026 D-4 in part, and each gained one dated `## Amendments` pointer. The next free number is **0122**.
   ⚠️ **0120 is [ADR 0120](../adr/0120-the-ios-app-pairs-sensors-from-its-own-list-again.md)**,
   taken by [#5031](https://github.com/openzigs/onyourleft/issues/5031) on 2026-12-28: the iOS app
   pairs sensors from its own list again, with Apple's accessory sheet switched off. **Accepted** by
   the owner the same day. It supersedes ADR 0111; ADR 0111 and ADR 0018 each gained one dated
-  `## Amendments` pointer. The next free number is **0121**.
+  `## Amendments` pointer. The next free number was then 0121.
   ⚠️ **0119 is [ADR 0119](../adr/0119-other-riders-in-a-room-are-drawn-now-at-the-gap-the-room-has.md)**,
   taken by [#4957](https://github.com/openzigs/onyourleft/issues/4957) on 2026-12-26 for drawing a
   room's other riders now, at the gap the room has, and not a second and a half ago. **Accepted**

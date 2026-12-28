@@ -62,7 +62,7 @@ import {
   type ShapeTriangles,
   type ShapesOf,
 } from './near-field';
-import type { Person } from './people';
+import { NO_PEOPLE, type Person } from './people';
 import {
   boundsOf,
   fittedRealistic,
@@ -652,16 +652,16 @@ describe('peopleClearOfTheCamera — the people the renderer is handed (#1835)',
     gait: 'walk',
     phase: 0,
     height: 1.75,
-    look: { skin: 0, top: 0, bottoms: 0, shoes: 0, hair: 0, build: 0 },
+    look: { body: 0, skin: 0, top: 0, coat: 0, bottoms: 0, shoes: 0, hair: 0, hat: 0, hardy: 0.5 },
     distance: z,
     on: 'footway',
   });
   const pyramid = nearPyramid(LEVEL, 16 / 10);
 
   it('hands back the very same people when nobody is cut, and anyone with the cull off', () => {
-    const people = { near: [person(0, 20), person(3, 0.4)], far: [person(0, 80)] };
+    const people = { ...NO_PEOPLE, near: [person(0, 20), person(3, 0.4)], far: [person(0, 80)] };
     expect(peopleClearOfTheCamera(people, pyramid)).toBe(people);
-    const inside = { near: [person(0, 0.4)], far: [] };
+    const inside = { ...NO_PEOPLE, near: [person(0, 0.4)] };
     expect(peopleClearOfTheCamera(inside, undefined)).toBe(inside);
     expect(peopleClearOfTheCamera(undefined, pyramid)).toBeUndefined();
   });
@@ -671,20 +671,27 @@ describe('peopleClearOfTheCamera — the people the renderer is handed (#1835)',
     const after = person(-3, 30);
     const far = person(0, 80);
     const kept = peopleClearOfTheCamera(
-      { near: [before, person(0, 0.4), after], far: [person(0.2, 0.3), far] },
+      {
+        near: [before, person(0, 0.4), after],
+        far: [person(0.2, 0.3), far],
+        edge: 90,
+        nearEdge: 40,
+      },
       pyramid,
     );
     expect(kept?.near).toEqual([before, after]);
     expect(kept?.far).toEqual([far]);
+    // #5034: who is left out at the edge is somebody else's affair.
+    expect([kept?.edge, kept?.nearEdge]).toEqual([90, 40]);
   });
 
   it('drops a person whose box reaches the plane from beside it, and not one 0.75 m further out', () => {
     // The 16 : 10 plane is 0.56 m to either side of the axis; a person's box
     // reaches `PERSON_REACH_METRES`, 0.5 m, from their feet.
-    expect(peopleClearOfTheCamera({ near: [person(0.9, 0.45)], far: [] }, pyramid)?.near).toEqual(
-      [],
-    );
-    const beyond = { near: [person(1.65, 0.45)], far: [] };
+    expect(
+      peopleClearOfTheCamera({ ...NO_PEOPLE, near: [person(0.9, 0.45)] }, pyramid)?.near,
+    ).toEqual([]);
+    const beyond = { ...NO_PEOPLE, near: [person(1.65, 0.45)] };
     expect(peopleClearOfTheCamera(beyond, pyramid)).toBe(beyond);
   });
 });

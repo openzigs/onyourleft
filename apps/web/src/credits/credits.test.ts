@@ -17,6 +17,7 @@
  *   assertion rather than the description.
  */
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +34,7 @@ import {
   licenceTerms,
   NOTHING_ASKED_LICENCES,
   SHIPPED_LICENCE_TEXTS,
+  SHIPPED_NOTICE_OF,
 } from './credits';
 import { LICENCE_BODY_STARTS } from '../../tools/fonts/font-recipe';
 import { parseAssetManifest } from './manifest';
@@ -144,7 +146,9 @@ describe('which assets are credited', () => {
   it('puts a licence it has not been told about in neither list, and says so', () => {
     // The courtesy list is an allowlist. MIT asks for its notice to travel
     // with the work, so "everything not CC BY is a courtesy" would put it
-    // under a sentence saying it asks for nothing.
+    // under a sentence saying it asks for nothing. ⚠️ Since #5034 an MIT text
+    // ships, and it is Microsoft's: this work is somebody else's, so it is not
+    // shown beside that copyright line either.
     const { licenceCopy, courtesy, unclassified, problems } = credits(AN_MIT);
     expect(licenceCopy).toEqual([]);
     expect(courtesy).toEqual([]);
@@ -315,7 +319,7 @@ describe('the licence a credit names', () => {
 
   it('gives no link for a licence it has no canonical URL or shipped copy for', () => {
     // The identifier alone is still an honest statement; a guessed URL is not.
-    expect(licenceLink('MIT')).toBeUndefined();
+    expect(licenceLink('ISC')).toBeUndefined();
   });
 
   it('links no licence this app ships a copy of — the screen shows it instead, #1744', () => {
@@ -352,6 +356,8 @@ describe('the licence texts this app ships — #597', () => {
    * repository's own licences, whose digests `LIC005` pins, and for OFL-1.1
    * (#991) the licence's own text out of the committed upstream `OFL.txt`,
    * whose digest `tools/fonts/fonts.test.ts` pins, from its first line down.
+   * Microsoft's own copy of the MIT text (#5034) is held by the digest the
+   * pipeline's lock records of it, in the test after this one.
    */
   function canonicalText(licence: string): Buffer {
     if (licence === 'OFL-1.1') {
@@ -375,10 +381,43 @@ describe('the licence texts this app ships — #597', () => {
     expect(shipped.length).toBeGreaterThan(0);
     for (const [licence, link] of shipped) {
       expect(link.startsWith('./'), `${link} is not relative to the page`).toBe(true);
+      if (licence === 'MIT') continue;
       const bytes = readFileSync(fileURLToPath(new URL(link.slice(2), publicDirectory)));
       const expected = canonicalText(licence);
       expect(bytes.equals(expected), `${link} is not the canonical ${licence} text`).toBe(true);
     }
+  });
+
+  it('ships Microsoft’s own MIT licence, byte for byte, and credits nobody else beside it — #5034', () => {
+    // An MIT text carries a copyright line, so it is one publisher's and not
+    // the licence's: a second MIT work beside it would be shown under
+    // Microsoft's name.
+    const lock = JSON.parse(
+      readFileSync(
+        fileURLToPath(new URL('../../tools/realistic/inputs.lock.json', import.meta.url)),
+        'utf8',
+      ),
+    ) as { sources: { id: string; files: { path: string; sha256: string }[] }[] };
+    const recorded = lock.sources
+      .find(({ id }) => id === 'microsoft-rocketbox')
+      ?.files.find(({ path }) => path === 'LICENSE.md')?.sha256;
+    const link = SHIPPED_LICENCE_TEXTS['MIT'] as string;
+    const bytes = readFileSync(fileURLToPath(new URL(link.slice(2), publicDirectory)));
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(recorded);
+
+    const mit = creditsFrom(parseAssetManifest(ASSET_MANIFEST_SOURCE)).licenceCopy.filter(
+      ({ licence }) => licence === 'MIT',
+    );
+    expect(mit.flatMap(({ files }) => files).sort()).toEqual(
+      [
+        'people.bin',
+        'people_bodies_2048.ktx2',
+        'people_heads_2048.ktx2',
+        'people_normals_2048.ktx2',
+      ].map((file) => `apps/web/public/realistic/${file}`),
+    );
+    for (const { creator } of mit) expect(creator).toContain(SHIPPED_NOTICE_OF['MIT']);
+    expect(bytes.toString('utf8')).toContain(SHIPPED_NOTICE_OF['MIT']);
   });
 
   it('keeps the three sets of licences apart', () => {
@@ -400,7 +439,8 @@ describe('the licence texts this app ships — #597', () => {
     expect(licenceTerms('OFL-1.1-RFN')).toBe('unclassified');
     expect(licenceTerms('CC0-1.0')).toBe('nothing');
     expect(licenceTerms('CC-BY-4.0')).toBe('attribution');
-    expect(licenceTerms('MIT')).toBe('unclassified');
+    expect(licenceTerms('MIT')).toBe('licence-copy');
+    expect(licenceTerms('BSD-3-Clause')).toBe('unclassified');
   });
 });
 

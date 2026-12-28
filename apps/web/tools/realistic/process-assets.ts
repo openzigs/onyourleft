@@ -59,6 +59,11 @@
  * (`rider-crash.ts` §`riderCrashPose`, a recipe's `crash`), and writes the
  * clip into the GLB it made.
  *
+ * ## The people are read by Blender and packed here — #5034
+ *
+ * `process_rocketbox.py` writes Microsoft's avatars and movements as plain
+ * arrays, and `rocketbox-people.ts` cuts and packs them (a recipe's `packs`).
+ *
  * ## Some trees are generated, not scanned — #1283
  *
  * ADR 0049 D-1. `ez-tree.ts` loads the pinned generator — a tool, like the two
@@ -110,6 +115,7 @@ import { loadEzTree, stageGeneratedLevel, type EzTreeModule } from './ez-tree';
 import { LOCK, RAW } from './fetch-assets';
 import { packPose } from './rider-pack';
 import { riderCrashPose } from './rider-crash';
+import { rocketboxPeople, type RocketboxArrays } from './rocketbox-people';
 import {
   GENERATED_TREES,
   geometryDigest,
@@ -169,9 +175,11 @@ function blender(script: string, args: readonly string[]): string {
   return output;
 }
 
-/** The input a script reads: a Poly Haven glTF, MakeHuman's directory, a texture's (#475), the car pack's (#2847) or the downtown kit's (#3334). */
+/** The input a script reads: a Poly Haven glTF, MakeHuman's directory, the people's library's (#5034), a texture's (#475), the car pack's (#2847) or the downtown kit's (#3334). */
 function inputFor(output: OutputSpec): string {
-  if (output.from.startsWith('makehuman')) return join(RAW, output.from);
+  if (output.from.startsWith('makehuman') || output.from === 'microsoft-rocketbox') {
+    return join(RAW, output.from);
+  }
   if (
     output.recipe.how === 'blender' &&
     (output.recipe.script === TEXTURE_SCRIPT ||
@@ -192,12 +200,12 @@ function inputFor(output: OutputSpec): string {
  * JPEG structure map — and the encoder turns each into what ships. So the
  * Blender half is the step `--check` already proved byte-stable, unchanged.
  */
-function make(
+async function make(
   output: OutputSpec,
   into: string,
   stage: string,
   generator: EzTreeModule | undefined,
-): unknown {
+): Promise<unknown> {
   const recipe = output.recipe;
   if (recipe.how === 'generated') {
     // #1283: the level generated from its committed numbers — and refused if
@@ -318,7 +326,11 @@ function make(
     extra.push(crash);
   }
   blender(recipe.script, [inputFor(output), join(stage, made), report, ...recipe.args, ...extra]);
-  if (recipe.ktx2 !== undefined) {
+  if (recipe.packs === 'people') {
+    // #5034: what the run read, cut to its levels and packed.
+    const arrays = JSON.parse(readFileSync(join(stage, made), 'utf8')) as RocketboxArrays;
+    writeFileSync(join(into, output.file), (await rocketboxPeople(arrays)).bytes);
+  } else if (recipe.ktx2 !== undefined) {
     encodeKtx2(recipe.ktx2, join(stage, made), join(into, output.file));
   } else if (recipe.images === 'ktx2') {
     writeFileSync(
@@ -415,7 +427,7 @@ async function main(): Promise<void> {
   try {
     for (const output of outputs) {
       const started = Date.now();
-      const report = make(output, scratch, stage, generator);
+      const report = await make(output, scratch, stage, generator);
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
       console.log(
         `${output.file}: ${seconds} s ${report === undefined ? '' : JSON.stringify(report)}`,

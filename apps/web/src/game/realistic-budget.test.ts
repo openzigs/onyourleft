@@ -896,7 +896,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(3 * REALISTIC_PARKED_CAR_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
     // One call of their own, and none on the village's frozen frame, which has no car.
     expect(REALISTIC_PARKED_CAR_DRAW_CALLS).toBe(1);
@@ -965,7 +965,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(fullest + REALISTIC_ROAD_SIGN_TRIANGLES).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1035,7 +1035,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_GUARD_RAIL_TRIANGLES).toBeGreaterThan(1_000);
     // No ceiling was raised to make the room, triangles or calls.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1110,7 +1110,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room, and one call of its own.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_FIELD_LIFE_DRAW_CALLS).toBe(1);
   });
 
@@ -1211,7 +1211,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room: the wooded frame's, the
     // village's freeze and the frame's triangles are what they were.
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
   });
 
@@ -1634,7 +1634,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       ) +
       skyBytes() +
       REALISTIC_RIDER_SILHOUETTE_BYTES +
-      // #1541: the people's animation texture, made at load at its own ceiling.
+      // #1541: the people's three tables, made at load at their own ceiling.
       PERSON_ANIMATION_MAX_BYTES +
       // #4642: the ground cover's picture, painted at load at its own ceiling.
       REALISTIC_GROUND_COVER_BYTES +
@@ -1753,7 +1753,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     });
     expect(banners).toBeLessThanOrEqual(2 ** 20);
     // #626: and the riders' silhouette, made at runtime at its own ceiling.
-    // #1541: and the people's animation texture, made at load at its own ceiling.
+    // #1541: and the people's three tables, made at load at their own ceiling.
     // #4682: and the window of shade, drawn while the ride runs, at its own
     // ceiling (ADR 0117 D-5.5: counted against this budget).
     expect(shadeWindowBytes()).toBeLessThanOrEqual(REALISTIC_SHADE_WINDOW_BYTES);
