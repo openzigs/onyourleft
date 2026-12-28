@@ -34,12 +34,14 @@ import { expect, type Page } from '@playwright/test';
 import type { RungCost } from './realistic-harness';
 
 /**
- * How many times each rung's frame is drawn before it is counted: three times
- * `REALISTIC_TREE_LEVELS.handOverFrames`, so a tree moved down a level by
- * rung 4 has finished its hand-over, and the mapped buildings' refill a reach
- * change asks for has run.
+ * How many times each rung's frame is drawn before it is counted: enough for
+ * rung 4 to have shed its full meshes in a ride that stands still
+ * (`tree-levels.ts`): twelve frames until the clock is seen to stand, a second
+ * (30) for a middle mesh to come free, then two hand-overs of
+ * `REALISTIC_TREE_LEVELS.handOverFrames` (40), one tree's and the next's. The
+ * mapped buildings' refill a reach change asks for has run long before.
  */
-const FRAMES_A_RUNG = 30;
+const FRAMES_A_RUNG = 130;
 
 /**
  * How many rungs the realistic ladder has — `quality.ts` §`REALISTIC_LADDER`,
@@ -52,7 +54,7 @@ const REALISTIC_RUNGS = 6;
 /**
  * The loaded page's held frame drawn at every realistic rung, and held to
  * what a rung may do: drawn in the realistic world at every rung, in the
- * ladder's order, never more calls or triangles than the rung above, and
+ * ladder's order, never more calls (but one, on the last) or triangles than the rung above, and
  * fewer triangles at every rung named in `falls`.
  */
 export async function holdsEveryRung(
@@ -83,7 +85,14 @@ export async function holdsEveryRung(
   for (let at = 1; at < costs.length; at += 1) {
     const above = costs[at - 1] as RungCost;
     const below = costs[at] as RungCost;
-    expect(below.calls, `${scene} rung ${String(at)}'s calls`).toBeLessThanOrEqual(above.calls);
+    // ⚠️ One call more on the last rung alone, which draws fewer trees: a mesh
+    // that a tree it leaves out had goes to the next nearest, and where that
+    // tree is of a shape nothing else drew it is a call of its own (#5002: a
+    // broadleaf 18 m off at the wooded place, 27 calls and then 28).
+    const reshaped = at === costs.length - 1 ? 1 : 0;
+    expect(below.calls, `${scene} rung ${String(at)}'s calls`).toBeLessThanOrEqual(
+      above.calls + reshaped,
+    );
     expect(below.triangles, `${scene} rung ${String(at)}'s triangles`).toBeLessThanOrEqual(
       above.triangles,
     );

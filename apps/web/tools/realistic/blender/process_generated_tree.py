@@ -37,12 +37,13 @@ either kind of tree, and it is one module: `impostor.py`.
    (#1283), or Poly Haven's, where each leaf is a whole sprig lying in a
    RECTANGLE of its own (#1294): `atlas_cell` reads either.
 3. Wear the bark, downsized, on the wood.
-4. For a FULL level, render the eight-view impostor strip and its normals from
-   the dressed tree (`impostor.py`).
-5. Bake ambient occlusion into a colour attribute with Cycles on one thread --
+4. Bake ambient occlusion into a colour attribute with Cycles on one thread --
    per VERTEX, not per corner, so the exporter does not split a vertex the
    generator shared; and twice, once for the wood and once for the leaf cards,
    for the reason the bake itself gives.
+5. For a FULL level, render the eight-view impostor strip and its normals from
+   the dressed tree (`impostor.py`): its colour and that occlusion, in no light
+   at all, which the runtime lights as it lights the tree's meshes (#5002).
 6. Export a GLB with what the runtime needs to size the tree and its impostor
    in the object's extras. A MIDDLE level is exported with no image: it wears
    the full level's maps at runtime, as a scan's middle level does (#617).
@@ -380,31 +381,7 @@ if sorted(by_name) != ["bark", "leaves"]:
 dress(by_name["bark"], bark_colour, bark_normal, False)
 dress(by_name["leaves"], leaf_colour, leaf_normal, True)
 
-# --- 4. the impostor strip, from the dressed FULL level ---------------------------
-if PLAN["impostor"] is not None:
-    frame_w, frame_h = PLAN["impostor"]["frame"]
-    ortho = render_impostor(
-        scene,
-        height,
-        width,
-        OUT_IMPOSTOR,
-        OUT_IMPOSTOR_NORMALS,
-        frame_w,
-        frame_h,
-        tuple(PLAN["impostor"]["normalFrame"]),
-    )
-    report.update(
-        {
-            "impostorFrames": IMPOSTOR_FRAMES,
-            "impostorFramePixels": [frame_w, frame_h],
-            "impostorNormalFramePixels": PLAN["impostor"]["normalFrame"],
-            "impostorOrthoScale": ortho,
-        }
-    )
-    plant["oyl_impostor_scale"] = ortho
-    plant["oyl_impostor_frames"] = IMPOSTOR_FRAMES
-
-# --- 5. bake ambient occlusion into a colour attribute, per vertex ----------------
+# --- 4. bake ambient occlusion into a colour attribute, per vertex ----------------
 scene.render.engine = "CYCLES"
 scene.cycles.device = "CPU"
 scene.cycles.samples = 64
@@ -464,6 +441,46 @@ report["meanWoodOcclusionWithCardsWhole"] = float(card_occlusion[~is_leaf, 0].me
 # it writes it normalized UNSIGNED_SHORT RGBA, 8 bytes a vertex, where the
 # node-wired FLOAT RGB costs 12 -- measured here, 30 KB a tree. The runtime
 # multiplies by the vertex colour whenever the geometry carries one.
+
+# --- 5. the impostor strip, from the dressed FULL level ---------------------------
+#
+# #5002: AFTER the bake, and in no light: the strip holds what the runtime
+# lights a mesh from, the maps times the occlusion. Until #5002 it was lit by a
+# sun and a sky of the script's own, shadows and all, and a tree went from that
+# picture to its mesh a fifth to two fifths brighter.
+if PLAN["impostor"] is not None:
+    frame_w, frame_h = PLAN["impostor"]["frame"]
+    ortho = render_impostor(
+        scene,
+        height,
+        width,
+        OUT_IMPOSTOR,
+        OUT_IMPOSTOR_NORMALS,
+        frame_w,
+        frame_h,
+        tuple(PLAN["impostor"]["normalFrame"]),
+        unlit=[(by_name["bark"], attribute.name, False), (by_name["leaves"], attribute.name, True)],
+        cut=PLAN["impostor"]["cut"],
+    )
+    report.update(
+        {
+            "impostorFrames": IMPOSTOR_FRAMES,
+            "impostorFramePixels": [frame_w, frame_h],
+            "impostorNormalFramePixels": PLAN["impostor"]["normalFrame"],
+            "impostorOrthoScale": ortho,
+        }
+    )
+    # #5002: how much of a frame's width the tree covers in any of its views,
+    # about the trunk: every species of a kind is rendered in one frame, and
+    # the runtime draws no more of a narrow one than its tree.
+    drawn = read_image(OUT_IMPOSTOR, False)[:, :, 3].max(axis=0).reshape(IMPOSTOR_FRAMES, frame_w)
+    covered = np.nonzero(drawn.max(axis=0) > 0.05)[0]
+    span = float(2 * max(frame_w / 2 - covered[0], covered[-1] + 1 - frame_w / 2) / frame_w)
+    report["impostorSpan"] = span
+    plant["oyl_impostor_span"] = span
+    plant["oyl_impostor_unlit"] = 1
+    plant["oyl_impostor_scale"] = ortho
+    plant["oyl_impostor_frames"] = IMPOSTOR_FRAMES
 
 report["triangles"] = triangles(plant)
 if report["triangles"] != generated_tris:

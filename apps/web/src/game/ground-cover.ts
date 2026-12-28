@@ -83,11 +83,16 @@
  * ## How it fades: by the road between it and the rider
  *
  * Every piece has a reach of its own ({@link coverReach}), from
- * {@link COVER_REACH_METRES}' least to its most, and shrinks into its own
- * foot from {@link COVER_FADE_FROM} of that reach to all of it
- * ({@link coverScale}), measured along the road from the rider. So the detail
- * thins out a piece at a time with no ring where it ends, and a piece joins
- * the frame's list only while it is still nothing ({@link coverListed}).
+ * {@link COVER_REACH_METRES}' least to its most, and is drawn a blade more at
+ * a time from all of that reach to {@link COVER_FADE_FROM} of it
+ * ({@link coverShare}, {@link coverDissolve}), measured along the road from
+ * the rider. So the detail thins out a piece at a time with no ring where it
+ * ends, and a piece joins the frame's list only while it is still nothing
+ * ({@link coverListed}).
+ *
+ * ⚠️ **It is never drawn any size but its own.** Until #5002 a piece grew out
+ * of its foot over the last of its reach, so all along the verge ahead of the
+ * rider tufts sprang up out of the ground, thirty-five a second at 9 m/s.
  * Behind the rider the first {@link COVER_BEHIND_FREE_METRES} count as
  * nothing, and a metre past them as {@link COVER_BEHIND_STRETCH}.
  *
@@ -499,8 +504,8 @@ export const COVER_OWN_ROAD_SLACK_METRES = 0.3;
  */
 export const COVER_REACH_METRES: readonly [number, number] = [8, 30];
 
-/** The share of its reach at which a piece begins to shrink: **0.55**. */
-export const COVER_FADE_FROM = 0.55;
+/** The share of its reach inside which a piece is whole: **0.3**, so it is most of its reach coming. */
+export const COVER_FADE_FROM = 0.3;
 
 /**
  * How many metres ahead a metre behind the rider counts as, past
@@ -842,20 +847,20 @@ export function coverReach(
  * (behind, where it is under 0), as the fade counts it.
  * @see COVER_BEHIND_STRETCH
  *
- * @test-facing a step of {@link coverScale}, the shader's arithmetic written again; the product runs the GLSL
+ * @test-facing a step of {@link coverShare}, the shader's arithmetic written again; the product runs the GLSL
  */
 export function coverDistance(ahead: number): number {
   return Math.max(0, ahead, (-ahead - COVER_BEHIND_FREE_METRES) * COVER_BEHIND_STRETCH);
 }
 
 /**
- * How large a piece of reach `reach` is drawn with `ahead` metres of road to
+ * How much of a piece of reach `reach` is drawn with `ahead` metres of road to
  * it, 0 to 1: whole to {@link COVER_FADE_FROM} of its reach and nothing at
  * its reach.
  *
- * @test-facing the shader's arithmetic written again, so `ground-cover.test.ts` holds {@link COVER_SCALE_GLSL} to it, and the suites that ask how large a piece is drawn read it; the product runs the GLSL
+ * @test-facing the shader's arithmetic written again, so `ground-cover.test.ts` holds {@link COVER_SHARE_GLSL} to it, and the suites that ask how much of a piece is drawn read it; the product runs the GLSL
  */
-export function coverScale(ahead: number, reach: number): number {
+export function coverShare(ahead: number, reach: number): number {
   const distance = coverDistance(ahead);
   const from = reach * COVER_FADE_FROM;
   const t = Math.min(1, Math.max(0, (distance - from) / (reach - from)));
@@ -868,11 +873,11 @@ function glsl(value: number): string {
 }
 
 /**
- * {@link coverScale} in GLSL: `float oylCoverScale( float ahead, float reach )`.
+ * {@link coverShare} in GLSL: `float oylCoverShare( float ahead, float reach )`.
  * `max( ahead, -ahead * stretch )` is {@link coverDistance}: the second is
  * the larger exactly where `ahead` is under 0.
  */
-export const COVER_SCALE_GLSL = `float oylCoverScale( float ahead, float reach ) {
+export const COVER_SHARE_GLSL = `float oylCoverShare( float ahead, float reach ) {
 	float along = max( 0.0, max( ahead, ( -ahead - ${glsl(COVER_BEHIND_FREE_METRES)} ) * ${glsl(COVER_BEHIND_STRETCH)} ) );
 	return 1.0 - smoothstep( reach * ${glsl(COVER_FADE_FROM)}, reach, along );
 }`;
@@ -1095,7 +1100,38 @@ export function coverEndAlpha(up: number, across: number, light: number): number
   return Math.min(1, Math.max(0, kept * 6));
 }
 
-/** {@link coverRootShade}, {@link coverFootAlpha}, {@link coverEndAlpha} and {@link coverFarAlpha} in GLSL. */
+/** How many blades wide a card's tile is, and how many of their lengths tall, as {@link coverDissolve} takes it. */
+export const COVER_BLADES: readonly [number, number] = [7, 2];
+
+/** How much of the coming of a whole card one of its blades takes. */
+const COVER_BLADE_SPAN = 0.35;
+
+/** A number in [0, 1) from a whole-numbered place. */
+function bladeHash(x: number, y: number): number {
+  const wave = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return wave - Math.floor(wave);
+}
+
+/**
+ * How much of a card's alpha is left at `blade` of it with `share` of the card
+ * drawn, 0 to 1 — #5002: each blade comes at a share of its own, from a smooth
+ * noise over the card that moves with nothing, so a card thickens where it
+ * stands. `blade` is the place on the card in {@link COVER_BLADES}, moved on
+ * by the card's own number.
+ *
+ * @test-facing the shader's arithmetic written again, so `ground-cover.test.ts` holds {@link COVER_SHADE_GLSL} to it; the product runs the GLSL
+ */
+export function coverDissolve(blade: readonly [number, number], share: number): number {
+  const [x, y] = [Math.floor(blade[0]), Math.floor(blade[1])];
+  const ease = (t: number): number => t * t * (3 - 2 * t);
+  const [u, v] = [ease(blade[0] - x), ease(blade[1] - y)];
+  const under = bladeHash(x, y) * (1 - u) + bladeHash(x + 1, y) * u;
+  const over = bladeHash(x, y + 1) * (1 - u) + bladeHash(x + 1, y + 1) * u;
+  const comes = (under * (1 - v) + over * v) * (1 - COVER_BLADE_SPAN);
+  return Math.min(1, Math.max(0, (share - comes) / COVER_BLADE_SPAN));
+}
+
+/** {@link coverRootShade}, {@link coverFootAlpha}, {@link coverEndAlpha}, {@link coverFarAlpha} and {@link coverDissolve} in GLSL. */
 export const COVER_SHADE_GLSL = `float oylCoverRootShade( float up ) {
 	return mix( ${glsl(COVER_ROOT_SHADE[0])}, ${glsl(COVER_ROOT_SHADE[1])}, smoothstep( 0.0, 0.7, up ) );
 }
@@ -1113,6 +1149,19 @@ float oylCoverEndAlpha( float up, float across, float light ) {
 }
 float oylCoverFarAlpha( float alpha, float level ) {
 	return min( 1.0, alpha * ( 1.0 + ${glsl(COVER_FAR_ALPHA)} * max( 0.0, level ) ) );
+}
+float oylCoverBlade( float x, float y ) {
+	return fract( sin( x * 12.9898 + y * 78.233 ) * 43758.5453 );
+}
+float oylCoverDissolve( vec2 blade, float share ) {
+	float x = floor( blade.x );
+	float y = floor( blade.y );
+	float u = smoothstep( 0.0, 1.0, blade.x - x );
+	float v = smoothstep( 0.0, 1.0, blade.y - y );
+	float under = mix( oylCoverBlade( x, y ), oylCoverBlade( x + 1.0, y ), u );
+	float over = mix( oylCoverBlade( x, y + 1.0 ), oylCoverBlade( x + 1.0, y + 1.0 ), u );
+	float comes = mix( under, over, v ) * ${glsl(1 - COVER_BLADE_SPAN)};
+	return min( 1.0, max( 0.0, ( share - comes ) / ${glsl(COVER_BLADE_SPAN)} ) );
 }`;
 
 /**
@@ -1200,7 +1249,7 @@ export const COVER_PULL_GLSL = `float oylCoverPull( float high, float focal ) {
  * the chunk before the one in which it is first larger than nothing: it is
  * listed as soon as the NEAREST the rider could be to it in this chunk is
  * inside its reach, at which moment it is still further than that and drawn
- * as nothing ({@link coverScale}).
+ * as nothing ({@link coverShare}).
  */
 export function coverListed(chunk: number, riderChunk: number, reach: number): boolean {
   return coverLeast(chunk, riderChunk) < reach;

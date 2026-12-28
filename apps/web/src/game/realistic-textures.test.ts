@@ -485,14 +485,12 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
       // bark, since no setting plants a tree grown in code.
       plantedGrownMapFiles().length +
       REALISTIC_VEGETATION_KINDS.flatMap((kind) => REALISTIC_VEGETATION[kind]).reduce(
-        (sum, model) =>
-          sum +
-          modelFacts(join(PUBLIC, 'realistic', model.file)).images.length +
-          (model.impostor === undefined ? 0 : 1) +
-          // #630: its normal strip.
-          (model.impostorNormals === undefined ? 0 : 1),
+        (sum, model) => sum + modelFacts(join(PUBLIC, 'realistic', model.file)).images.length,
         0,
-      );
+      ) +
+      // #5002: the trees' distant pictures, one texture a kind whatever its
+      // number of trees, and #630's normals beside it.
+      2 * 2;
     expect(worn.length).toBeGreaterThanOrEqual(40);
     expect(worn.length).toBe(images);
     expect(new Set(worn.map((texture) => texture.role))).toEqual(
@@ -584,7 +582,7 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
     for (const texture of worn) {
       const blockBytes = texture.format === 'ETC2 RGB' ? 8 : 16;
       expect(texture.bytes, JSON.stringify(texture)).toBe(
-        chainBytes(texture.width, texture.height, blockBytes),
+        chainBytes(texture.width, texture.height, blockBytes) * texture.layers,
       );
     }
     // The sky is out of #618's scope: half-float, for PMREMGenerator.
@@ -609,7 +607,7 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
       expect(texture.format).toBe('RGBA8 (fallback)');
       expect(texture.compressed).toBe(false);
       expect(texture.bytes, JSON.stringify(texture)).toBe(
-        rgbaChainBytes(texture.width, texture.height),
+        rgbaChainBytes(texture.width, texture.height) * texture.layers,
       );
     }
   }, 120_000);
@@ -4597,8 +4595,8 @@ describe('the generated trees, loaded and drawn through the product’s own path
     targetRoadY: 0,
     targetAheadMetres: CAMERA_TARGET_AHEAD_METRES,
   };
-  // Far first; with one full tree, four middle and a band at each hand-over,
-  // the six nearest are meshes and every one beyond is its impostor.
+  // Far first; with two full trees and four middle within reach of a mesh, the
+  // six nearest are meshes and every one beyond is its impostor.
   const DISTANCES = [95, 85, 75, 65, 55, 45, 35, 25, 18, 10];
   const X = 12;
 
@@ -4763,14 +4761,12 @@ describe('the generated trees, loaded and drawn through the product’s own path
         });
       }
       // Only the one set's textures are held: the other's are never fetched.
-      // #4640: one strip a tree that has one — the first of a species.
+      // #5002: every tree's strip is a layer, and the strips of one size one texture:
+      // the broadleaves' and the conifers', of either making.
       const models = renderer.realisticTextureReport().filter((each) => each.role === 'impostor');
-      expect(models).toHaveLength(
-        [...expected['tree-broadleaf'], ...expected['tree-conifer']].filter(
-          (model) => model.impostor !== undefined,
-        ).length,
-      );
-      expect(models.length).toBe(set === 'scanned-conifers' ? 5 + 2 : 7);
+      const trees = [...expected['tree-broadleaf'], ...expected['tree-conifer']];
+      expect(models.reduce((sum, each) => sum + each.layers, 0)).toBe(trees.length);
+      expect(models).toHaveLength(2);
     }
   }, 120_000);
 
@@ -4809,11 +4805,6 @@ describe('the generated trees, loaded and drawn through the product’s own path
         // #639: bark and leaves are one material's two layers, so one call a level.
         expect(full, model.name).toHaveLength(1);
         expect(middle, model.name).toHaveLength(1);
-        // #4640: a strip of its own only where it is its species' distant
-        // picture; the others are drawn far off in that one's mesh, below.
-        expect(levels.impostor[variant] !== undefined, model.name).toBe(
-          model.distantAs === undefined,
-        );
         const [near] = full;
         const [mid] = middle;
         if (near === undefined || mid === undefined) throw new Error(`${model.name}: no mesh`);
@@ -4831,18 +4822,17 @@ describe('the generated trees, loaded and drawn through the product’s own path
         );
       });
 
-      belt.update(trees(variants, kind), POSE);
-      const slots = treeSlots(REALISTIC_TREE_LEVELS);
-      const full = levels.full.flatMap((meshes) => meshes.flatMap(drawnAt));
-      const middle = levels.middle.flatMap((meshes) => (meshes ?? []).flatMap(drawnAt));
-      const impostor = levels.impostor.flatMap(drawnAt);
-      // The nearest is the full mesh; the band tree behind it is drawn at both.
-      expect(full.sort((a, b) => a - b)).toEqual([10, 18]);
-      expect(full).toHaveLength(slots.full);
-      expect(middle.sort((a, b) => a - b)).toEqual([18, 25, 35, 45, 55, 65]);
-      expect(middle).toHaveLength(slots.middle);
-      // And every tree from the far band's edge outward is its impostor.
-      expect(impostor.sort((a, b) => a - b)).toEqual([65, 75, 85, 95]);
+      // #5002: one far mesh for the kind, whatever number of trees it has.
+      expect(new Set(levels.impostor.filter((mesh) => mesh !== undefined)).size).toBe(1);
+
+      const here = trees(variants, kind);
+      belt.update(here, POSE);
+      const at = (meshes: readonly (DrawnMesh | undefined)[]): number[] =>
+        [...new Set(meshes)].flatMap(drawnAt).sort((a, b) => a - b);
+      expect(at(levels.full.flat())).toEqual([10, 18]);
+      expect(at(levels.middle.flatMap((meshes) => meshes ?? []))).toEqual([25, 35, 45, 55]);
+      expect(at(levels.impostor)).toEqual([65, 75, 85, 95]);
+      expect(treeSlots(REALISTIC_TREE_LEVELS)).toMatchObject({ full: 2, middle: 6 });
       // Each in the mesh of ITS shape: the tree at 10 m is the tenth, and
       // with no setting it is the wild's shape for its variant (#4640: which
       // is no longer the variant itself, there being more shapes than the
@@ -4851,16 +4841,27 @@ describe('the generated trees, loaded and drawn through the product’s own path
       const nearest = generated.findIndex((model) => model.name === shape);
       expect(nearest).toBeGreaterThanOrEqual(0);
       expect(drawnAt(levels.full[nearest]?.[0])).toContain(10);
-      // #4640: and far off each is in the mesh of its species' one picture —
-      // none in a mesh of its own unless it IS that picture, and none lost.
-      DISTANCES.filter((z) => z >= 65).forEach((z) => {
+      // #5002: and far off each is drawn from its OWN layer of the kind's pictures.
+      const far = levels.impostor.find((mesh) => mesh !== undefined);
+      if (far === undefined) throw new Error('no far mesh');
+      const layers = far.geometry.getAttribute(renderer.IMPOSTOR_LAYER);
+      drawnAt(far).forEach((z, slot) => {
         const name = shapeNameFor(kind, undefined, DISTANCES.indexOf(z) % variants);
-        const model = generated.find((each) => each.name === name);
-        const picture = generated.findIndex(
-          (each) => each.name === (model?.distantAs ?? model?.name),
+        expect(layers.array[slot], `${name} at ${String(z)} m`).toBe(
+          generated.findIndex((each) => each.name === name),
         );
-        expect(drawnAt(levels.impostor[picture]), `${name} at ${String(z)} m`).toContain(z);
       });
+
+      // Then the nearest gone and the rider nearer: two trees hand over, each
+      // drawn at the level it leaves and the one it goes to.
+      belt.update(
+        here.filter(({ z }) => z !== 10),
+        { ...POSE, z: 8 },
+        1 / 30,
+      );
+      expect(at(levels.full.flat())).toEqual([18, 25]);
+      expect(at(levels.middle.flatMap((meshes) => meshes ?? []))).toEqual([25, 35, 45, 55, 65]);
+      expect(at(levels.impostor)).toEqual([65, 75, 85, 95]);
     },
     120_000,
   );
@@ -4883,12 +4884,8 @@ describe('the generated trees, loaded and drawn through the product’s own path
 
       generated.forEach((model, variant) => {
         const near = levels.full[variant]?.[0];
-        // #4640: read against the strip it is drawn far off in — its own, or
-        // the first of its species'.
-        const pictured = model.distantAs ?? model.name;
-        const strip = levels.impostor[generated.findIndex((each) => each.name === pictured)];
+        const strip = levels.impostor[variant];
         if (near === undefined || strip === undefined) throw new Error(`${model.name}: no mesh`);
-        expect(levels.impostor[variant] === strip, model.name).toBe(model.distantAs === undefined);
 
         // #630, the breeze: the meshes sway, the leaves by all of it and the
         // wood by its small share — bark is layer 0, as the file orders them.
@@ -4919,16 +4916,19 @@ describe('the generated trees, loaded and drawn through the product’s own path
         expect(strip.material.uniforms?.['stripNormals']?.value, model.name).toBeTruthy();
         expect(strip.material.uniforms?.['strip']?.value, model.name).toBeTruthy();
         expect(Number(strip.material.defines?.['FRAMES']), model.name).toBe(8);
-        // The quad is as tall as the strip's frame, in the units of the tree
-        // the strip is a picture of.
+        // #5002: its layer's quad is as tall as its OWN strip's frame.
         const facts = modelFacts(join(PUBLIC, 'realistic', model.file));
-        const picture = modelFacts(join(PUBLIC, 'realistic', `${pictured}.glb`));
-        expect(Number(strip.material.defines?.['QUAD_H']), model.name).toBeCloseTo(
-          Number(picture.extras['oyl_impostor_scale']),
+        const quads = strip.material.uniforms?.['oylTreeQuads']?.value as readonly {
+          readonly y: number;
+          readonly w: number;
+        }[];
+        expect(quads, model.name).toHaveLength(variants);
+        expect(quads[variant]?.y, model.name).toBeCloseTo(
+          Number(facts.extras['oyl_impostor_scale']),
           4,
         );
-        expect(Number(strip.material.defines?.['TREE_HEIGHT']), model.name).toBeCloseTo(
-          Number(picture.extras['oyl_scan_height']),
+        expect(quads[variant]?.w, model.name).toBeCloseTo(
+          Number(facts.extras['oyl_scan_height']),
           4,
         );
 
@@ -4954,7 +4954,7 @@ describe('the generated trees, loaded and drawn through the product’s own path
       const everyMesh = [
         ...levels.full.flat(),
         ...levels.middle.flatMap((meshes) => meshes ?? []),
-        ...levels.impostor.filter((mesh): mesh is DrawnMesh => mesh !== undefined),
+        ...new Set(levels.impostor.filter((mesh): mesh is DrawnMesh => mesh !== undefined)),
       ];
       let written = 0;
       for (const mesh of everyMesh) {
@@ -4966,7 +4966,7 @@ describe('the generated trees, loaded and drawn through the product’s own path
           written += 1;
         }
       }
-      expect(written).toBeGreaterThan(DISTANCES.length);
+      expect(written).toBe(DISTANCES.length);
 
       // #620: a ground blob under each tree drawn as a mesh, where it stands.
       const blobs = belt.grounded.casters.slice(0, belt.grounded.count);
@@ -5180,7 +5180,7 @@ describe('the mapped buildings’ blobs, through the drawing a view builds — #
       });
       const draw = (setOut?: SceneFrame['setOut']): { count: number; matrices: number[] } => {
         drawing.updateMapped(frame.mappedBuildings, frame.scatter, frame.billboards.length);
-        drawing.updateScenery(frame.scatter, frame.camera);
+        drawing.updateScenery(frame.scatter, frame.camera, 0);
         drawing.groundScenery(
           frame.scatter,
           frame.camera,
@@ -5472,7 +5472,7 @@ describe('the village models and the procedural belts, through the drawing a vie
       });
       // The control: with no model drawn, the belts draw every structure.
       drawing.setBudget(10_000, 6);
-      drawing.updateScenery(frame.scatter, frame.camera);
+      drawing.updateScenery(frame.scatter, frame.camera, 0);
       expect(drawing.villageHouses.stats.houses).toBe(0);
       const every = drawing.structures.drawnItems;
       // The smallest term in which a model fits beside what no model stands
@@ -5486,7 +5486,7 @@ describe('the village models and the procedural belts, through the drawing a vie
         structureItems += 1
       ) {
         drawing.setBudget(10_000, structureItems);
-        drawing.updateScenery(frame.scatter, frame.camera);
+        drawing.updateScenery(frame.scatter, frame.camera, 0);
         if (drawing.villageHouses.stats.houses > 0) {
           tightest = structureItems;
           break;
@@ -5498,7 +5498,7 @@ describe('the village models and the procedural belts, through the drawing a vie
       // read back off the structure belts' own drawn count.
       for (const structureItems of [tightest, tightest + 3, tightest + 7]) {
         drawing.setBudget(10_000, structureItems);
-        drawing.updateScenery(frame.scatter, frame.camera);
+        drawing.updateScenery(frame.scatter, frame.camera, 0);
         const modelled = drawing.villageHouses.stats;
         expect(modelled.houses).toBeGreaterThan(0);
         expect(Number.isFinite(modelled.procedural)).toBe(true);
@@ -6660,7 +6660,7 @@ describe('the downtown kit, loaded by the product’s own loader — #3334', () 
           undefined,
           frame.camera,
         );
-        drawing.updateScenery(frame.scatter, frame.camera);
+        drawing.updateScenery(frame.scatter, frame.camera, 0);
         each(drawing, along);
       }
     } finally {

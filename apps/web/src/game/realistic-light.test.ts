@@ -45,6 +45,7 @@ import {
   reflectedSkyColour,
   skyBandRadiance,
   skyHorizonTable,
+  skyIrradiance,
   ridgeLift,
   skylineCrestFloor,
   SKYLINE_CUT_MARGIN_DEGREES,
@@ -234,6 +235,70 @@ function coloured(
     },
   };
 }
+
+describe('what a sky lights a far tree with, by the way it faces — #5002', () => {
+  /** A sky of one radiance wherever `lit` says of a direction, and none elsewhere. */
+  const skyOf = (lit: (x: number, up: number, z: number) => boolean) => {
+    const [width, height] = [256, 128];
+    return {
+      width,
+      height,
+      channel: (at: number): number => {
+        const texel = Math.floor(at / 4);
+        const round = (((texel % width) + 0.5) / width - 0.5) * 2 * Math.PI;
+        const elevation = (0.5 - (Math.floor(texel / width) + 0.5) / height) * Math.PI;
+        const level = Math.cos(elevation);
+        return lit(level * Math.cos(round), Math.sin(elevation), level * Math.sin(round)) ? 1 : 0;
+      },
+    };
+  };
+  const lightOn = (sky: ReturnType<typeof skyOf>, x: number, up: number, z: number): number => {
+    const light = skyIrradiance(sky, 1);
+    return light.mean[0] + x * light.x[0] + up * light.up[0] + z * light.z[0];
+  };
+
+  it('is the sky’s own radiance under an even one, every way', () => {
+    const even = skyOf(() => true);
+    for (const [x, up, z] of [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, -1, 0],
+      [0, 0, -1],
+    ] as const) {
+      expect(lightOn(even, x, up, z)).toBeCloseTo(1, 2);
+    }
+  });
+
+  it('is all of it facing a lit half, none turned from it, and half side-on, by each axis', () => {
+    for (const [axis, lit] of [
+      [[1, 0, 0], (x: number) => x > 0],
+      [[0, 1, 0], (_x: number, up: number) => up > 0],
+      [[0, 0, 1], (_x: number, _up: number, z: number) => z > 0],
+    ] as const) {
+      const sky = skyOf(lit);
+      const [x, up, z] = axis;
+      expect(lightOn(sky, x, up, z), String(axis)).toBeCloseTo(1, 1);
+      expect(lightOn(sky, -x, -up, -z), String(axis)).toBeCloseTo(0, 1);
+      expect(lightOn(sky, up, z, x), String(axis)).toBeCloseTo(0.5, 1);
+    }
+  });
+
+  it('reads the photograph the same at an eighth of its texels as at a half of them', () => {
+    const file = fileURLToPath(new URL(`../../public/realistic/${REALISTIC_SKY}`, import.meta.url));
+    const { width, height, data } = hdrPixels(new Uint8Array(readFileSync(file)));
+    const photograph = { width, height, channel: (at: number): number => data[at] ?? Number.NaN };
+    const [coarse, fine] = [skyIrradiance(photograph), skyIrradiance(photograph, 2)];
+    for (const term of ['mean', 'x', 'up', 'z'] as const) {
+      for (const channel of [0, 1, 2] as const) {
+        expect(Math.abs(coarse[term][channel] - fine[term][channel]), term).toBeLessThan(
+          fine.mean[channel] * 0.06,
+        );
+      }
+    }
+    // Non-vacuity: a day's sky lights what faces it more than what faces the ground.
+    expect(fine.up[1]).toBeGreaterThan(fine.mean[1] * 0.1);
+  });
+});
 
 describe('what the realistic water reflects — #475', () => {
   it('averages only the rows inside the band, as the rows of the picture they are', () => {

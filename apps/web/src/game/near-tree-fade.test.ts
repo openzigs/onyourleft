@@ -29,6 +29,7 @@ import { describe, expect, it } from 'vitest';
 
 import { metres, metresPerSecond, type RouteProfile } from '@onyourleft/domain';
 
+import { picturedTree } from './impostor-testing';
 import { CAMERA_BEHIND_METRES, CAMERA_TARGET_AHEAD_METRES, cameraRig } from './camera';
 import { drawnCamera } from './chase-camera-testing';
 import { clearOfTheCamera, type ShapeTriangles, type ShapesOf } from './near-field';
@@ -164,9 +165,7 @@ function aTree(): RealisticShape {
       }
     },
   } as unknown as Parameters<typeof prepareRealisticShape>[0];
-  return prepareRealisticShape(scene, 'tree', {
-    image: { width: 2048, height: 512 },
-  } as unknown as Parameters<typeof prepareRealisticShape>[2]);
+  return picturedTree(prepareRealisticShape(scene, 'tree'));
 }
 
 /** A loaded tree that also carries a middle level (#617), as every committed tree does. */
@@ -335,11 +334,11 @@ describe('RealisticVegetationBelt — what the tree shader is handed near the ca
     expect(belt.grounded.count).toBe(1);
   });
 
-  it('keeps half of every tree 5.25 m from the eye at whatever level its rank draws it, the middle level and its impostor too', () => {
+  it('keeps half of every tree 5.25 m from the eye at whatever level it is drawn, the middle level and its impostor too', () => {
     const belt = aBeltWithMiddle();
     // Eight trees on the 5.25 m ring, spread across the view: by their
-    // distance from the pose they take the full mesh, the middle level and
-    // the middle-to-impostor band, each a keep of one half.
+    // distance from the pose they take the full mesh or the middle level,
+    // each a keep of one half.
     const ring = [-60, -45, -30, -15, 15, 30, 45, 60].map((degrees) => {
       const angle = (degrees * Math.PI) / 180;
       return tree(5.25 * Math.sin(angle), -CAMERA_BEHIND_METRES + 5.25 * Math.cos(angle));
@@ -362,42 +361,31 @@ describe('RealisticVegetationBelt — what the tree shader is handed near the ca
     expect(belt.grounded.casters[0]?.strength).toBeCloseTo(0.75, 6);
   });
 
-  it('ranks a tree faded to nothing out, so the next tree in the picture is the full mesh alone', () => {
-    const belt = aBelt();
+  it('gives a tree faded to nothing no mesh, so the next trees in the picture have them', () => {
     const near = fromEye(4);
-    const behind = [14, 20, 26, 32].map(fromEye);
-    const items = [near, ...behind].map(({ x, z }) => tree(x, z));
-    const next = behind[0] as { readonly z: number };
-    /**
-     * The z of every broadleaf a level drew, to the millimetre. This belt's
-     * trees have no middle level, so band A splits a tree between its full
-     * mesh and its impostor (`three-renderer.ts` §`update`).
-     */
-    const at = (level: 'full' | 'impostor'): number[] => {
-      const levels = belt.levelsOf('tree-broadleaf');
-      const mesh = (level === 'full' ? levels.full[0]?.[0] : levels.impostor[0]) as unknown as
-        DrawnMesh | undefined;
-      return mesh === undefined
-        ? []
-        : Array.from({ length: mesh.count }, (_, slot) =>
-            Math.round((mesh.instanceMatrix.array[slot * 16 + 14] ?? 0) * 1000),
-          );
+    const [first, second, third] = [14, 20, 26].map(fromEye) as [
+      ReturnType<typeof fromEye>,
+      ReturnType<typeof fromEye>,
+      ReturnType<typeof fromEye>,
+    ];
+    const items = [near, first, second, third].map(({ x, z }) => tree(x, z));
+    /** The z of every broadleaf drawn as the full mesh, to the millimetre. */
+    const full = (belt: RealisticVegetationBelt): number[] => {
+      const mesh = belt.levelsOf('tree-broadleaf').full[0]?.[0] as unknown as DrawnMesh;
+      return Array.from({ length: mesh.count }, (_, slot) =>
+        Math.round((mesh.instanceMatrix.array[slot * 16 + 14] ?? 0) * 1000),
+      ).sort((a, b) => a - b);
     };
-    const settle = (): void => {
-      for (let frame = 0; frame < 30; frame += 1) belt.update(items, POSE);
-    };
-    settle();
-    // The near tree is not drawn, and the next is the nearest ranked: the
-    // full mesh, whole — not band A's split between two levels.
-    expect(at('full')).toContain(Math.round(next.z * 1000));
-    expect(at('full')).not.toContain(Math.round(near.z * 1000));
-    expect(at('impostor')).not.toContain(Math.round(next.z * 1000));
-    // The control: with the fade off the near tree is ranked first and takes
-    // the full mesh, and the next is the band tree, at both levels.
-    belt.setNearTreeFade('off');
-    settle();
-    expect(at('full')).toContain(Math.round(near.z * 1000));
-    expect(at('impostor')).toContain(Math.round(next.z * 1000));
+    const at = (...places: readonly ReturnType<typeof fromEye>[]): number[] =>
+      places.map(({ z }) => Math.round(z * 1000)).sort((a, b) => a - b);
+    const belt = aBelt();
+    belt.update(items, POSE);
+    expect(full(belt)).toEqual(at(first, second));
+    // The control: with the fade off the near tree is drawn, and holds one of the two.
+    const whole = aBelt();
+    whole.setNearTreeFade('off');
+    whole.update(items, POSE);
+    expect(full(whole)).toEqual(at(near, first));
   });
 });
 

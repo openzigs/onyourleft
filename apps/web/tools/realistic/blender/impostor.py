@@ -42,11 +42,52 @@ IMPOSTOR_FRAMES = 8
 NORMAL_SAMPLES = 8
 
 
-def render_impostor(scene, height, width, out_colour, out_normals, frame_w, frame_h, normal_frame=None):
+def wear_unlit(material, attribute, cut_out):
+    """Make `material` give out its own colour map times the vertex colour
+    `attribute`, under no light -- #5002. Returns what puts it back."""
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    output = next(n for n in nodes if n.type == "OUTPUT_MATERIAL")
+    shader = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
+    colour = shader.inputs["Base Color"].links[0].from_node
+    shade = nodes.new("ShaderNodeAttribute")
+    shade.attribute_name = attribute
+    product = nodes.new("ShaderNodeVectorMath")
+    product.operation = "MULTIPLY"
+    links.new(colour.outputs["Color"], product.inputs[0])
+    links.new(shade.outputs["Color"], product.inputs[1])
+    glow = nodes.new("ShaderNodeEmission")
+    links.new(product.outputs["Vector"], glow.inputs["Color"])
+    added = [shade, product, glow]
+    surface = glow.outputs["Emission"]
+    if cut_out:
+        clear = nodes.new("ShaderNodeBsdfTransparent")
+        cut = nodes.new("ShaderNodeMixShader")
+        links.new(colour.outputs["Alpha"], cut.inputs["Fac"])
+        links.new(clear.outputs["BSDF"], cut.inputs[1])
+        links.new(surface, cut.inputs[2])
+        added += [clear, cut]
+        surface = cut.outputs["Shader"]
+    links.new(surface, output.inputs["Surface"])
+
+    def put_back():
+        links.new(shader.outputs["BSDF"], output.inputs["Surface"])
+        for node in added:
+            nodes.remove(node)
+
+    return put_back
+
+
+def render_impostor(scene, height, width, out_colour, out_normals, frame_w, frame_h, normal_frame=None, unlit=None, cut=0.5):
     """Render the plant standing on the origin -- `height` tall and `width`
     across -- as eight orthographic views on one transparent strip at
     `out_colour`, each `frame_w` x `frame_h`, and the same views' normals at
     `out_normals`, each `normal_frame` (the colour's size when it is None).
+    `unlit` is a list of (material, attribute, cut_out): #5002, a plant drawn
+    as its surface's own colour times that vertex colour and in no light, which
+    is what the runtime lights a mesh's from; None, and it is lit by the sun
+    and the sky below. `cut` is the coverage at which a texel is the tree's
+    and not the air's -- #5002: the runtime cuts at a half, so the alpha is
+    bent to put `cut` there.
     Every scene setting it changes is put back. Returns the strip's height in
     the plant's own units."""
     camera_data = bpy.data.cameras.new("impostor")
@@ -77,6 +118,12 @@ def render_impostor(scene, height, width, out_colour, out_normals, frame_w, fram
     scene.cycles.seed = 430
     scene.cycles.use_denoising = False
     scene.view_settings.view_transform = "Standard"
+    # A ray through a crown meets more cut-out cards than Cycles' own eight,
+    # after which it stops and the pixel is black.
+    bounces = scene.cycles.transparent_max_bounces
+    worn = [wear_unlit(*each) for each in unlit or []]
+    if unlit is not None:
+        scene.cycles.transparent_max_bounces = 128
     strip = np.zeros((frame_h, frame_w * IMPOSTOR_FRAMES, 4), dtype=np.float32)
     distance = max(height, width) * 4
     for frame in range(IMPOSTOR_FRAMES):
@@ -93,12 +140,19 @@ def render_impostor(scene, height, width, out_colour, out_normals, frame_w, fram
         pixels = np.array(image.pixels[:], dtype=np.float32).reshape(frame_h, frame_w, 4)
         strip[:, frame * frame_w : (frame + 1) * frame_w, :] = pixels
         bpy.data.images.remove(image)
+    if cut != 0.5:
+        cover = strip[:, :, 3]
+        strip[:, :, 3] = np.where(cover < cut, cover * 0.5 / cut, 0.5 + 0.5 * (cover - cut) / (1 - cut))
     out = bpy.data.images.new("impostor", frame_w * IMPOSTOR_FRAMES, frame_h, alpha=True)
     out.pixels.foreach_set(strip.ravel())
     out.filepath_raw = out_colour
     out.file_format = "PNG"
     out.save()
     bpy.data.images.remove(out)
+
+    for put_back in worn:
+        put_back()
+    scene.cycles.transparent_max_bounces = bounces
 
     # --- 2b. #630: the same eight views' NORMALS ------------------------------
     # AFTER the colour strip, and every setting it changes is put back below,

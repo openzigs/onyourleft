@@ -108,6 +108,7 @@ import { riderFaded } from './rider-fade';
 import { DAY_RIM, DUSK_RIM } from './rider-silhouette';
 import { SHADE_PIECES } from './shade-window';
 import { NO_SEASON, seasonOn, type Season } from './season';
+import { TreeHandOver } from './tree-levels';
 import { groundColourIn, groundNowIn, grassInSeason } from './world';
 
 /** How many crowns were put in order, and the most of them between two places the load may be put down. */
@@ -347,6 +348,24 @@ describe('a view holds the first-piece belts before the ride — #4779', () => {
       expect(programs() - before).toBe(0);
     } finally {
       view.destroy();
+    }
+  });
+
+  it('hands the trees the ride’s clock, which paces their change of level — #5002', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const { bare } = firstOfEach();
+    const paced = vi.spyOn(TreeHandOver.prototype, 'begin');
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    try {
+      view.render({ ...bare, water: { ...bare.water, seconds: 7.25 } });
+      expect(paced.mock.lastCall).toEqual(['full', 7.25]);
+    } finally {
+      view.destroy();
+      paced.mockRestore();
     }
   });
 

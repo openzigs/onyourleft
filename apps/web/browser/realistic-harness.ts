@@ -571,7 +571,7 @@ declare global {
        * `realistic-budget.ts` §`villageDrawCallCeiling` of the frame the page
        * drew — the Delivery one while it carries a round, since #1971 the
        * lap race's while it carries a race in the realistic world, the
-       * frozen 45 otherwise. Absent with the result, and on a stylised race.
+       * frozen 43 otherwise. Absent with the result, and on a stylised race.
        */
       readonly villageCeiling?: number;
       /**
@@ -1374,10 +1374,11 @@ async function run(): Promise<void> {
     return { seen, left: changedPixels(without, read(), width, height) };
   };
   /**
-   * #3281: frames drawn before the looks are read — the realistic rung's
-   * `handOverFrames` (10) and a refused swap's patience (20) over.
+   * #3281: frames drawn before the looks are read — over the two hand-overs,
+   * `handOverFrames` (40) each and `tree-levels.ts` §`STANDING_FRAMES`, that
+   * may bring a tree to its level.
    */
-  const LOOKS_SETTLE_FRAMES = 30;
+  const LOOKS_SETTLE_FRAMES = 100;
   // #3281: the last frame as an ordinary ride, in each look. Each is drawn
   // twice and the second counted: a look's first frame grades its sky.
   window.__oylRealisticLooks = (solved = false) => {

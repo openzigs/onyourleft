@@ -38,8 +38,8 @@ const LAP_RACE: Pick<SceneFrame, 'delivery' | 'lapRace'> = { lapRace: RACE };
 
 describe('the lap race’s own ceiling — #1903', () => {
   it('leaves the ordinary ride’s 45 and Delivery’s 48 as they were', () => {
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
-    expect(DELIVERY_VILLAGE_DRAW_CALLS).toBe(48);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(DELIVERY_VILLAGE_DRAW_CALLS).toBe(46);
   });
 
   it('never applies the lap race’s ceiling to an ordinary ride or to Delivery', () => {
@@ -89,7 +89,7 @@ describe('the lap race’s village ceiling — #1971', () => {
   it('leaves the ordinary ride’s 45 and Delivery’s 48 where they were', () => {
     expect(villageDrawCallCeiling(ORDINARY)).toBe(REALISTIC_VILLAGE_DRAW_CALLS);
     expect(villageDrawCallCeiling(DELIVERY)).toBe(DELIVERY_VILLAGE_DRAW_CALLS);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
-    expect(DELIVERY_VILLAGE_DRAW_CALLS).toBe(48);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(DELIVERY_VILLAGE_DRAW_CALLS).toBe(46);
   });
 });

@@ -24,6 +24,7 @@ import ts from 'typescript';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { picturedTree } from './impostor-testing';
 import { isBuiltKind } from './buildings';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import { REALISTIC_FLOOR, REALISTIC_LADDER, type QualitySettings } from './quality';
@@ -71,7 +72,7 @@ import {
   REALISTIC_STRUCTURE_ITEMS,
   REALISTIC_TREE_LEVELS,
 } from './realistic-budget';
-import { bandFade, treeSlots, type TreeLevels } from './tree-levels';
+import { treeSlots, type TreeLevels } from './tree-levels';
 import { nearTreeKeep } from './near-tree-fade';
 import {
   FOLIAGE_TINT,
@@ -277,16 +278,16 @@ describe('a loaded model wears only materials this repository constructs — ADR
   });
 
   it('constructs the impostor’s material too', () => {
-    const strip = { image: { width: 2048, height: 512 }, colorSpace: '' };
-    const shape = prepareRealisticShape(
-      aScene([{ material: loaderMaterial() }], {
-        oyl_scan_height: 8,
-        oyl_scan_width: 4,
-        oyl_impostor_scale: 8.2,
-        oyl_impostor_frames: 8,
-      }),
-      'tree',
-      strip as unknown as Parameters<typeof prepareRealisticShape>[2],
+    const shape = picturedTree(
+      prepareRealisticShape(
+        aScene([{ material: loaderMaterial() }], {
+          oyl_scan_height: 8,
+          oyl_scan_width: 4,
+          oyl_impostor_scale: 8.2,
+          oyl_impostor_frames: 8,
+        }),
+        'tree',
+      ),
     );
     expect(shape.impostor?.material.type).toBe('ShaderMaterial');
     expect(isConstructedMaterial(shape.impostor?.material as never)).toBe(true);
@@ -310,17 +311,19 @@ function item(kind: SceneryKind, z: number, x = 12): ScatterItem {
 }
 
 function aTreeShape(): RealisticShape {
-  return prepareRealisticShape(
-    aScene([{ material: loaderMaterial() }, { material: loaderMaterial({ transparent: true }) }], {
-      oyl_scan_height: 8,
-      oyl_scan_width: 4,
-      oyl_impostor_scale: 8.2,
-      oyl_impostor_frames: 8,
-    }),
-    'tree',
-    { image: { width: 2048, height: 512 } } as unknown as Parameters<
-      typeof prepareRealisticShape
-    >[2],
+  return picturedTree(
+    prepareRealisticShape(
+      aScene(
+        [{ material: loaderMaterial() }, { material: loaderMaterial({ transparent: true }) }],
+        {
+          oyl_scan_height: 8,
+          oyl_scan_width: 4,
+          oyl_impostor_scale: 8.2,
+          oyl_impostor_frames: 8,
+        },
+      ),
+      'tree',
+    ),
   );
 }
 
@@ -361,9 +364,8 @@ describe('the vegetation belt — #474', () => {
     const meshes = belt.meshes.filter((mesh) => typeOf(mesh) !== 'ShaderMaterial');
     const drawnNear = Math.max(...meshes.map((mesh) => mesh.count));
     expect(drawnNear).toBe(cap);
-    // Every tree but the nearest is an impostor — the band's included, whose
-    // other half is its impostor where a middle level would be.
-    expect(drawn(belt).far).toBe(items.length - 1);
+    // Every tree but those is an impostor, there being no middle level.
+    expect(drawn(belt).far).toBe(items.length - cap);
     // …and the near ones ARE the nearest: every near instance is within 20 m.
     for (const mesh of meshes) {
       for (let slot = 0; slot < mesh.count; slot += 1) {
@@ -418,18 +420,17 @@ function aTreeWithMiddle(): RealisticShape {
     oyl_impostor_scale: 8.2,
     oyl_impostor_frames: 8,
   };
-  const near = prepareRealisticShape(
-    aScene(
-      [
-        { material: loaderMaterial({ name: 'bark' }) },
-        { material: loaderMaterial({ name: 'leaves', transparent: true }) },
-      ],
-      extras,
+  const near = picturedTree(
+    prepareRealisticShape(
+      aScene(
+        [
+          { material: loaderMaterial({ name: 'bark' }) },
+          { material: loaderMaterial({ name: 'leaves', transparent: true }) },
+        ],
+        extras,
+      ),
+      'tree',
     ),
-    'tree',
-    { image: { width: 2048, height: 512 } } as unknown as Parameters<
-      typeof prepareRealisticShape
-    >[2],
   );
   return prepareMiddleLevel(
     near,
@@ -499,30 +500,40 @@ describe('the trees’ three levels and the dithered hand-over — #617', () => 
     return found;
   };
 
-  it('submits a band tree at BOTH levels, and every other tree at one', () => {
+  /**
+   * The rider {@link NEARER} metres up the road for `frames` frames, the
+   * nearest tree gone: 25 is on its way to the full mesh that one held, and 65
+   * to a middle one, its share of the hand-over a frame at 30
+   * frames a second.
+   */
+  const handingOver = (belt: RealisticVegetationBelt, frames: number): void => {
+    belt.update(trees, POSE);
+    const left = trees.filter((tree) => tree.z !== 10);
+    for (let at = 1; at <= frames; at += 1) belt.update(left, { ...POSE, z: 8 }, at / 30);
+  };
+
+  it('submits every tree at one level, but one on its way from one to the next at both', () => {
     const belt = beltWith();
     belt.update(trees, POSE);
-    // Nearest first: 10 full; 18 the band; 25–55 middle; 65 the band; beyond, impostors.
-    expect(levelsOfZ(belt, 10)).toEqual(['full']);
-    expect(levelsOfZ(belt, 18)).toEqual(['full', 'middle']);
+    for (const z of [10, 18]) expect(levelsOfZ(belt, z), String(z)).toEqual(['full']);
     for (const z of [25, 35, 45, 55]) expect(levelsOfZ(belt, z), String(z)).toEqual(['middle']);
-    expect(levelsOfZ(belt, 65)).toEqual(['middle', 'impostor']);
-    for (const z of [75, 85, 95]) expect(levelsOfZ(belt, z), String(z)).toEqual(['impostor']);
+    for (const z of [65, 75, 85, 95]) expect(levelsOfZ(belt, z), String(z)).toEqual(['impostor']);
     // Every tree counted once, however many levels it was submitted at.
     expect(belt.drawnItems).toBe(trees.length);
+    handingOver(belt, 1);
+    expect(levelsOfZ(belt, 25)).toEqual(['full', 'middle']);
+    expect(levelsOfZ(belt, 65)).toEqual(['middle', 'impostor']);
+    for (const z of [35, 45, 55]) expect(levelsOfZ(belt, z), String(z)).toEqual(['middle']);
+    expect(belt.drawnItems).toBe(trees.length - 1);
   });
 
   it('draws every tree one level of detail down on a rung that asks, and no full mesh — #3282', () => {
     const belt = beltWith();
     belt.setNearestTrees('middle');
     belt.update(trees, POSE);
-    // Nearest first: 10 to 35 middle, where 10 was full and 18 the band; 45
-    // the middle-to-impostor band, where it was middle; beyond, impostors.
+    // The nearest are the middle mesh, where they were the full one.
     for (const z of [10, 18, 25, 35]) expect(levelsOfZ(belt, z), String(z)).toEqual(['middle']);
-    expect(levelsOfZ(belt, 45)).toEqual(['middle', 'impostor']);
-    for (const z of [55, 65, 75, 85, 95]) {
-      expect(levelsOfZ(belt, z), String(z)).toEqual(['impostor']);
-    }
+    for (const z of [65, 75, 85, 95]) expect(levelsOfZ(belt, z), String(z)).toEqual(['impostor']);
     for (const kind of ['tree-broadleaf', 'tree-conifer'] as const) {
       expect(submitted(belt, kind).full, kind).toEqual([]);
     }
@@ -535,29 +546,28 @@ describe('the trees’ three levels and the dithered hand-over — #617', () => 
     expect(levelsOfZ(back, 10)).toEqual(['full']);
   });
 
-  it('draws a band tree’s levels with ONE matrix and complementary keeps', () => {
+  it('draws a tree’s two levels with ONE matrix and complementary keeps', () => {
     const belt = beltWith();
-    belt.update(trees, POSE);
-    const kindOf18 = 'tree-broadleaf';
-    const at = submitted(belt, kindOf18);
-    const full = at.full.find((one) => one.z === 18);
-    const middle = at.middle.find((one) => one.z === 18);
+    const frames = 10;
+    handingOver(belt, frames);
+    const gone = frames / REALISTIC_TREE_LEVELS.handOverFrames;
+    const inner = submitted(belt, 'tree-conifer');
+    const full = inner.full.find((one) => one.z === 25);
+    const middle = inner.middle.find((one) => one.z === 25);
     expect(full?.m).toEqual(middle?.m);
-    // Its fade is where 18 sits between 10 and 25.
-    const fade = bandFade(1, [10, 18, 25], 3);
-    expect(fade).toBeCloseTo(8 / 15, 6);
-    expect([full?.low, full?.high]).toEqual([Math.fround(fade), 2]);
-    expect([middle?.low, middle?.high]).toEqual([-1, Math.fround(fade)]);
+    expect(full?.low).toBeCloseTo(1 - gone, 6);
+    expect(full?.high).toBe(2);
+    expect(middle?.low).toBe(-1);
+    expect(middle?.high).toBe(full?.low);
     // And a tree at one level keeps everything.
-    const nearest = submitted(belt, 'tree-conifer').full.find((one) => one.z === 10);
+    const nearest = submitted(belt, 'tree-broadleaf').full.find((one) => one.z === 18);
     expect([nearest?.low, nearest?.high]).toEqual([0, 0]);
-    // Band B, the other way round: 65 sits half-way between 55 and 75, so the
-    // middle level keeps the upper half and the impostor the lower.
-    const outer = submitted(belt, 'tree-conifer');
-    const outerMiddle = outer.middle.find((one) => one.z === 65);
-    const outerImpostor = outer.impostor.find((one) => one.z === 65);
-    expect([outerMiddle?.low, outerMiddle?.high]).toEqual([0.5, 2]);
-    expect([outerImpostor?.low, outerImpostor?.high]).toEqual([-1, 0.5]);
+    // The other way round: the middle level keeps the upper part and the impostor the lower.
+    const outerMiddle = inner.middle.find((one) => one.z === 65);
+    const outerImpostor = inner.impostor.find((one) => one.z === 65);
+    expect(outerMiddle?.low).toBeCloseTo(1 - gone, 6);
+    expect(outerMiddle?.high).toBe(2);
+    expect([outerImpostor?.low, outerImpostor?.high]).toEqual([-1, outerMiddle?.low]);
     expect(outerMiddle?.m).toEqual(outerImpostor?.m);
   });
 
@@ -815,18 +825,17 @@ function aTreeOfTwoMaterials(): {
     oyl_impostor_scale: 8.2,
     oyl_impostor_frames: 8,
   };
-  const near = prepareRealisticShape(
-    aScene(
-      [
-        { material: loaderMaterial({ name: 'bark', ...bark }) },
-        { material: loaderMaterial({ name: 'leaves', transparent: true, ...leaves }) },
-      ],
-      extras,
+  const near = picturedTree(
+    prepareRealisticShape(
+      aScene(
+        [
+          { material: loaderMaterial({ name: 'bark', ...bark }) },
+          { material: loaderMaterial({ name: 'leaves', transparent: true, ...leaves }) },
+        ],
+        extras,
+      ),
+      'tree',
     ),
-    'tree',
-    { image: { width: 2048, height: 512 } } as unknown as Parameters<
-      typeof prepareRealisticShape
-    >[2],
   );
   const shape = prepareMiddleLevel(
     near,
@@ -1711,11 +1720,10 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     // files had, since no table lists them to be asked.
     const deleted = (asked: readonly string[]): string[] =>
       asked.filter((url) => /\/(island_tree_02|tree_small_02)/.test(url));
-    // Non-vacuity: two levels a tree and two strips a SPECIES (#4640) —
-    // fifteen broadleaves of five, six generated conifers of two — and four
-    // files each of the two scanned firs.
-    expect(broadleaves).toHaveLength(15 * 2 + 5 * 2);
-    expect(firsOf('generated')).toHaveLength(6 * 2 + 2 * 2);
+    // Non-vacuity: two levels and two strips a tree (#5002) — fifteen
+    // broadleaves and six generated conifers — and the two scanned firs' own.
+    expect(broadleaves).toHaveLength(15 * 4);
+    expect(firsOf('generated')).toHaveLength(6 * 4);
     expect(firsOf('scanned')).toHaveLength(8);
     expect(firsOf('generated').some((url) => firsOf('scanned').includes(url))).toBe(false);
     expect(deleted([realisticUrl('island_tree_02-middle.glb'), ...broadleaves])).toHaveLength(1);
@@ -1727,15 +1735,11 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     for (const url of firsOf('generated')) expect(product.asked, url).toContain(url);
     for (const url of firsOf('scanned')) expect(product.asked, url).not.toContain(url);
     expect(deleted(product.asked)).toEqual([]);
-    // #4640: one distant picture a species — seven strips and their normals,
-    // and none of a tree that is drawn far off as another's.
+    // #5002: a distant picture of its own for every tree, and its normals.
     const strips = product.asked.filter((url) => /-impostor(-normals)?\.ktx2$/.test(url));
     expect(strips.sort()).toEqual(
-      ['birch', 'fir', 'hornbeam', 'maple', 'oak', 'pine', 'plane']
-        .flatMap((species) => [
-          `generated_${species}_a-impostor-normals.ktx2`,
-          `generated_${species}_a-impostor.ktx2`,
-        ])
+      [...REALISTIC_BROADLEAVES.generated, ...REALISTIC_CONIFERS.generated]
+        .flatMap(({ name }) => [`${name}-impostor-normals.ktx2`, `${name}-impostor.ktx2`])
         .map(realisticUrl)
         .sort(),
     );
@@ -2501,9 +2505,16 @@ describe('every realistic tree, shrub, rock and building wears a seeded tint —
       ] as const),
     );
   };
-  // Far first; the nearest is full, 18 band A, 25–55 middle, 65 band B, beyond impostors.
+  // Far first; 10 and 18 are full, 25 to 55 middle, beyond impostors.
   const zs = [95, 85, 75, 65, 55, 45, 35, 25, 18, 10];
   const trees = zs.map((z) => item('tree-broadleaf', z, 0));
+
+  /** The nearest gone and the rider nearer: 25 is on its way to the full mesh, and 65 to the middle one. */
+  const handingOver = (belt: RealisticVegetationBelt, frames: number): void => {
+    belt.update(trees, POSE);
+    const left = trees.filter((tree) => tree.z !== 10);
+    for (let at = 1; at <= frames; at += 1) belt.update(left, { ...POSE, z: 8 }, at / 30);
+  };
 
   /** The tint each instance of `mesh` was written, by the z it stands at. */
   const tintsByZ = (
@@ -2522,7 +2533,7 @@ describe('every realistic tree, shrub, rock and building wears a seeded tint —
 
   it('writes each tree the tint of where it stands, at every level it is drawn at', () => {
     const belt = everyKind();
-    belt.update(trees, POSE);
+    handingOver(belt, 10);
     const levels = belt.levelsOf('tree-broadleaf');
     const full = levels.full[0]?.flatMap((mesh) => [...tintsByZ(mesh)]) ?? [];
     const middle = (levels.middle[0] ?? []).flatMap((mesh) => [...tintsByZ(mesh)]);
@@ -2533,12 +2544,12 @@ describe('every realistic tree, shrub, rock and building wears a seeded tint —
     for (const [z, tint] of written) {
       expect(tint, String(z)).toBe(Math.fround(packedInstanceTint(0, z, FOLIAGE_TINT)));
     }
-    // The band trees are the hand-overs: one tint on both sides of each.
+    // Two trees are handing over: one tint on both sides of each.
     const at = (entries: readonly (readonly [number, number])[], z: number): number[] =>
       entries.filter(([one]) => one === z).map(([, tint]) => tint);
-    expect(new Set([...at(full, 18), ...at(middle, 18)]).size).toBe(1);
-    expect(at(full, 18).length).toBeGreaterThan(0);
-    expect(at(middle, 18).length).toBeGreaterThan(0);
+    expect(new Set([...at(full, 25), ...at(middle, 25)]).size).toBe(1);
+    expect(at(full, 25).length).toBeGreaterThan(0);
+    expect(at(middle, 25).length).toBeGreaterThan(0);
     expect(new Set([...at(middle, 65), ...at(impostor, 65)]).size).toBe(1);
     expect(at(impostor, 65).length).toBeGreaterThan(0);
     // Non-vacuity: the trees do not all wear one tint, and none is untinted.
@@ -2562,15 +2573,17 @@ describe('every realistic tree, shrub, rock and building wears a seeded tint —
 
   it('keeps each tree’s hand-over keep beside its tint, so neither overwrites the other', () => {
     const belt = everyKind();
-    belt.update(trees, POSE);
+    handingOver(belt, 10);
     const full = belt.levelsOf('tree-broadleaf').full[0]?.[0];
     let band = -1;
     for (let slot = 0; slot < (full?.count ?? 0); slot += 1) {
-      if (full?.instanceMatrix.array[slot * 16 + 14] === 18) band = slot;
+      if (full?.instanceMatrix.array[slot * 16 + 14] === 25) band = slot;
     }
     expect(band).toBeGreaterThanOrEqual(0);
-    const fade = bandFade(1, [10, 18, 25], 3);
-    expect(full?.instanceColor?.array[band * 3]).toBe(Math.fround(fade));
+    expect(full?.instanceColor?.array[band * 3]).toBeCloseTo(
+      1 - 10 / REALISTIC_TREE_LEVELS.handOverFrames,
+      6,
+    );
     expect(full?.instanceColor?.array[band * 3 + 1]).toBe(2);
   });
 
@@ -2948,7 +2961,7 @@ describe('the vegetation belt names what it drew as meshes, for the ground blobs
   const small = (): RealisticShape =>
     prepareRealisticShape(aScene([{ material: loaderMaterial() }]), 'small');
 
-  it('names the six nearest trees, the eight nearest shrubs and the twelve nearest rocks', () => {
+  it('names the trees it drew as meshes, the eight nearest shrubs and the ten nearest of twelve rocks', () => {
     const tree = aTreeWithMiddle();
     const belt = new RealisticVegetationBelt(
       new Map([
@@ -2969,12 +2982,15 @@ describe('the vegetation belt names what it drew as meshes, for the ground blobs
         .filter((caster) => caster.x === x)
         .map((caster) => caster.z)
         .sort((a, b) => a - b);
-    // The full, the band and the four middle ranks: never the middle-to-impostor band.
+    // Two full and four middle, and never one drawn as its impostor alone.
     expect(byKind(0)).toEqual([10, 18, 25, 35, 45, 55]);
     expect(byKind(6)).toEqual([23, 30, 37, 44, 51, 58, 65, 72]);
-    expect(byKind(-6)).toEqual([10, 16, 22, 28, 34, 40, 46, 52, 58, 64, 70, 76]);
-    // The belt's room less the structures' and, since #1657, the mapped buildings'.
-    expect(list.count).toBe(
+    // #5002: the two furthest rocks are drawn, and have no blob.
+    const rockMeshes = belt.levelsOf('rock').full.flat();
+    expect(rockMeshes.reduce((sum, mesh) => sum + mesh.count, 0)).toBe(12);
+    expect(byKind(-6)).toEqual([10, 16, 22, 28, 34, 40, 46, 52, 58, 64]);
+    // Inside the belt's room, less the structures' and, since #1657, the mapped buildings'.
+    expect(list.casters).toHaveLength(
       REALISTIC_GROUND_BLOBS - REALISTIC_STRUCTURE_ITEMS - MAPPED_BUILDING_MAX,
     );
     for (const caster of list.casters.slice(0, list.count)) {
@@ -2985,32 +3001,28 @@ describe('the vegetation belt names what it drew as meshes, for the ground blobs
     }
   });
 
-  it('fades the furthest tree’s blob as it nears the next tree back, so none appears in one frame', () => {
+  it('brings a tree’s blob in with its mesh, so none appears in one frame — #5002', () => {
     const tree = aTreeWithMiddle();
     const belt = new RealisticVegetationBelt(new Map([['tree-broadleaf', [tree]]] as const));
-    const strengthAt = (z: number): number | undefined =>
+    const strengthAt = (z: number): number =>
       belt.grounded.casters.slice(0, belt.grounded.count).find((caster) => caster.z === z)
-        ?.strength;
-    // Ranks 0 to 4 full; the sixth tree half-way between the fifth and the
-    // seventh, so half its blob.
-    belt.update(
-      [10, 18, 25, 35, 45, 55, 65, 75].map((z) => item('tree-broadleaf', z, 0)),
-      POSE,
-    );
-    for (const z of [10, 18, 25, 35, 45]) expect(strengthAt(z)).toBe(1);
-    expect(strengthAt(55)).toBeCloseTo(0.5, 9);
-    // Level with the seventh — the moment the two swap ranks — it has none,
-    // and so the one about to take its rank starts from none too.
-    belt.update(
-      [10, 18, 25, 35, 45, 65, 65.0001, 75].map((z) => item('tree-broadleaf', z, 0)),
-      POSE,
-    );
-    expect(strengthAt(65) ?? 0).toBeLessThan(1e-3);
+        ?.strength ?? 0;
+    const trees = [10, 18, 25, 35, 45, 55, 65, 75].map((z) => item('tree-broadleaf', z, 0));
+    belt.update(trees, POSE);
+    for (const z of [10, 18, 25, 35, 45, 55]) expect(strengthAt(z)).toBe(1);
+    expect(strengthAt(65)).toBe(0);
+    // The rider nearer: 65 goes to a middle mesh, and its blob with it, a share a frame.
+    const step = 1 / REALISTIC_TREE_LEVELS.handOverFrames;
+    for (let frame = 1; frame <= REALISTIC_TREE_LEVELS.handOverFrames; frame += 1) {
+      belt.update(trees, { ...POSE, z: 8 }, frame / 30);
+      expect(strengthAt(65)).toBeCloseTo(frame * step, 6);
+      // One between two meshes has all of it.
+      expect(strengthAt(25)).toBe(1);
+    }
   });
 
   it('names no tree drawn only as its impostor', () => {
-    // `aBelt`'s tree has no middle level, so every rank past the band is an
-    // impostor: the full tree and the band tree are the only meshes.
+    // `aBelt`'s tree has no middle level, so the two full trees are the only meshes.
     const belt = aBelt();
     belt.update(
       [150, 120, 90, 60, 40, 30, 20, 10].map((z) => item('tree-broadleaf', z)),

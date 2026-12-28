@@ -91,6 +91,7 @@ import {
   REALISTIC_GUARD_RAIL_BOXES,
   REALISTIC_GUARD_RAIL_TRIANGLES,
   REALISTIC_NEAR_MESHES,
+  REALISTIC_ROCKS_UNGROUNDED,
   REALISTIC_REMOTE_RIDERS,
   REALISTIC_REMOTE_STYLISED_RIDERS,
   REALISTIC_PARK_DRESSING_TRIANGLES,
@@ -895,7 +896,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(3 * REALISTIC_PARKED_CAR_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
     // One call of their own, and none on the village's frozen frame, which has no car.
     expect(REALISTIC_PARKED_CAR_DRAW_CALLS).toBe(1);
@@ -964,7 +965,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(fullest + REALISTIC_ROAD_SIGN_TRIANGLES).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1034,7 +1035,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_GUARD_RAIL_TRIANGLES).toBeGreaterThan(1_000);
     // No ceiling was raised to make the room, triangles or calls.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1109,7 +1110,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room, and one call of its own.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
     expect(REALISTIC_FIELD_LIFE_DRAW_CALLS).toBe(1);
   });
 
@@ -1210,7 +1211,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room: the wooded frame's, the
     // village's freeze and the frame's triangles are what they were.
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(45);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
   });
 
@@ -1325,15 +1326,16 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
 
   it('counts a ground blob under every mesh, structure and mapped building a frame can draw, inside 196 — #620, #1657', () => {
     const { blobs, structureItems } = worstFrame();
-    // Every tree at the full or middle level, the band between them, every
-    // shrub and rock mesh, every structure the richest realistic rung
+    // Every tree at the full or middle level, every shrub mesh and all but the
+    // furthest rocks (#5002), every structure the richest realistic rung
     // carries, and since #1657 every mapped building the belt draws: the
     // belt's capacity, and so the most a frame can submit.
-    const trees = REALISTIC_TREE_LEVELS.near + REALISTIC_TREE_LEVELS.middle + 1;
+    const trees = REALISTIC_TREE_LEVELS.near + REALISTIC_TREE_LEVELS.middle;
     expect(REALISTIC_GROUND_BLOBS).toBe(
       trees +
         REALISTIC_NEAR_MESHES.shrub +
-        REALISTIC_NEAR_MESHES.rock +
+        REALISTIC_NEAR_MESHES.rock -
+        REALISTIC_ROCKS_UNGROUNDED +
         structureItems +
         MAPPED_BUILDING_MAX,
     );
@@ -1385,14 +1387,19 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
   });
 
-  it('counts a band tree at BOTH its levels in that worst case — #617', () => {
-    // Non-vacuity for the sum above: the dithered hand-over costs a full tree
-    // and two middle ones over the same counts with no band.
+  it('asks no more of a frame whose trees hand over than of one whose trees do not — #5002', () => {
+    // A tree between two levels holds a slot of each, so the worst frame is
+    // the slots, full: two full trees and six middle ones, as it was when a
+    // band of one tree a hand-over was counted on top of one and four.
     for (const trees of REALISTIC_TREE_SETS) {
-      const bandless = worstVegetation({ ...REALISTIC_TREE_LEVELS, dithered: false }, trees);
-      expect(worstVegetation(REALISTIC_TREE_LEVELS, trees) - bandless, trees).toBe(
-        Math.max(...TREE_KINDS.map((kind) => heaviestNear(kind, trees))) +
-          2 * heaviestMiddle(trees),
+      const worst = worstVegetation(REALISTIC_TREE_LEVELS, trees);
+      expect(worstVegetation({ ...REALISTIC_TREE_LEVELS, dithered: false }, trees), trees).toBe(
+        worst,
+      );
+      const fewer = worstVegetation({ ...REALISTIC_TREE_LEVELS, near: 0, middle: 0 }, trees);
+      expect(worst - fewer, trees).toBe(
+        2 * Math.max(...TREE_KINDS.map((kind) => heaviestNear(kind, trees))) +
+          6 * heaviestMiddle(trees),
       );
     }
   });
@@ -1675,32 +1682,39 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // Each step toward generated asks for less: smaller maps and smaller strips.
     expect(generated).toBeLessThan(scannedFirs);
     // #3353: the 78.40 MiB priced no building atlas, so they are taken off to compare like with like.
-    // #4860: nor any tree with its leaves down, which every set holds.
-    const unpriced = textures('scanned-conifers')
-      .filter((each) => ['house-models', 'downtown-kit', 'bare-trees'].includes(each.role))
-      .reduce(
-        (sum, { facts }) =>
-          sum +
-          estimatedTextureBytes({ ...facts, bytesPerTexel: onTheTablet(facts), mipmapped: true }),
-        twigCardBytes(),
-      );
+    // #4860: nor any tree with its leaves down, which every set holds. #5002: and it
+    // priced one distant picture a species, so the second and third broadleaf's go too.
+    const unpriced = [
+      ...textures('scanned-conifers').filter((each) =>
+        ['house-models', 'downtown-kit', 'bare-trees'].includes(each.role),
+      ),
+      ...REALISTIC_BROADLEAVES.generated
+        .filter(({ name }) => !name.endsWith('_a'))
+        .flatMap(({ impostor, impostorNormals }) => [impostor, impostorNormals])
+        .map((file) => ({ facts: fileKtx2Facts(at(file ?? 'no such file')) })),
+    ].reduce(
+      (sum, { facts }) =>
+        sum +
+        estimatedTextureBytes({ ...facts, bytesPerTexel: onTheTablet(facts), mipmapped: true }),
+      twigCardBytes(),
+    );
     expect(scannedFirs - unpriced).toBeLessThan(SCANNED_SET_BYTES);
-    // Non-vacuity: every generated conifer is read, each with four maps and
-    // — the one of each species that is its distant picture (#4640) — two
-    // strips, against every map and both strips of each scanned one.
+    // Non-vacuity: every generated conifer is read, each with four maps and,
+    // since #5002, two strips, against every map and both strips of each
+    // scanned one.
     const strips = (model: RealisticModel): number => (model.impostor === undefined ? 0 : 2);
     const treeTextures = (models: readonly RealisticModel[]): number =>
       models.reduce(
         (sum, model) => sum + modelFacts(at(model.file)).ktx2.length + strips(model),
         0,
       );
-    // Six conifers of two species: 6 × 4 maps and 2 × 2 strips.
-    expect(treeTextures(REALISTIC_CONIFERS.generated)).toBe(6 * 4 + 2 * 2);
+    // Six conifers: 6 × 4 maps and 6 × 2 strips.
+    expect(treeTextures(REALISTIC_CONIFERS.generated)).toBe(6 * 4 + 6 * 2);
     expect(textures('generated').length - textures('scanned-conifers').length).toBe(
       treeTextures(REALISTIC_CONIFERS.generated) - treeTextures(REALISTIC_CONIFERS.scanned),
     );
-    // And every generated broadleaf, which both sets hold: fifteen of five species.
-    expect(treeTextures(REALISTIC_BROADLEAVES.generated)).toBe(15 * 4 + 5 * 2);
+    // And every generated broadleaf, which both sets hold.
+    expect(treeTextures(REALISTIC_BROADLEAVES.generated)).toBe(15 * 4 + 15 * 2);
   });
 
   it('holds the estimated texture memory under its ceiling, as the tablet is handed it — #618', () => {

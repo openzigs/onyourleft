@@ -37,6 +37,7 @@ function skyOf(): RealisticSky {
     // #4976: nothing painted over it, so the texture is the photograph.
     photograph: [],
     upward: 3,
+    irradiance: { mean: flat, x: flat, up: flat, z: flat },
     sunU: 0.25,
     zenith: flat,
     horizon: flat,

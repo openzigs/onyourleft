@@ -971,10 +971,26 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         with the crowns
     src/game/tree-levels.ts
                         the realistic trees' three levels of detail (#617) —
-                        full, middle and impostor by RANK, both tree kinds
-                        ranked together, and at each hand-over one tree drawn
-                        at both levels with a screen-space dither whose fade is
-                        continuous across a swap of ranks. ⚠️ **Since #617 the
+                        full, middle and impostor, both tree kinds ranked
+                        together by distance, two at the first and six at the
+                        second whatever the road. ⚠️ **Since #5002 a tree HOLDS
+                        its level** (`TreeHandOver`): it gets a finer one when a
+                        slot is free and it is the nearest without, gives it
+                        back only once the rider is past it and a nearer tree
+                        wants it, and is drawn at both levels with a
+                        screen-space dither for `handOverSeconds` of the ride between them.
+                        A reviewer who remembers a level by RANK and a fade
+                        between ranks is reading the old file: two trees
+                        swapping ranks swapped shapes, and back.
+                        ⚠️ **Since #5002 every tree has a distant picture of its
+                        own**, in leaf and bare, and a KIND of tree is one far
+                        draw call: the pictures are the layers of one texture
+                        (`three-renderer.ts` §`withImpostors`), hold the tree's
+                        colour and no light, and are lit as its meshes are
+                        (`foliage-light.ts` §`PICTURE_LIT_GLSL`); between two of
+                        the eight views the picture dissolves
+                        (`IMPOSTOR_VIEWS_GLSL`).
+                        ⚠️ **Since #617 the
                         trees are not in `REALISTIC_NEAR_MESHES`**, and a
                         reviewer who remembers "the nearest 3 broadleaf and 3
                         conifer" is reading the old file:
@@ -999,11 +1015,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the camera used to take the one full slot — and, since
                         #545, not one faded to nothing within
                         `NEAR_TREE_FADE_METRES` of the eye
-                        (`near-tree-fade.ts`), and
-                        `TreeHandOver` paces each tree's move between levels
-                        inside the same slots, because a swap of ranks is
-                        continuous and the ranked SET changing is not; the
-                        cases it still cannot hold are in its comment
+                        (`near-tree-fade.ts`)
     src/game/realistic-*.ts
                         the realistic world (ADR 0026, #425, #474, #369) — its
                         asset table, its D-6 budget (re-set from validation
@@ -1289,7 +1301,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         round. Since #1971 a race rides the world Settings
                         chose: in the realistic one its frame is held to
                         `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-                        (approved 58, 54 since #3319, 53 since #4640), never the village's frozen 45, and its
+                        (approved 58, 54 since #3319, 53 since #4640, 51 since #5002), never the village's frozen 43, and its
                         bots are split as a room's riders are (#783), and
                         it rides without the pacer a rider chose. Started at
                         the press (assist read from the device, ONE seed
@@ -1739,7 +1751,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `game.browser.spec.ts` §`SCENE_DRAW_CALLS`) and the
                         belt's three, only while a frame carries a race;
                         §`stylisedSceneDrawCallCeiling` is the one place that
-                        choice is made. The village's 45 and Delivery's 48
+                        choice is made. The village's 43 and Delivery's 46
                         are unchanged, and `villageDrawCallCeiling` never
                         returns 14. `game.browser.spec.ts` §"#1903" counts the
                         race's frame. Since #1972 the owner's realistic page
@@ -1887,12 +1899,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         whatever the count, the obstacles' three shapes sharing
                         one by a vertex-kind collapse, and a view builds the
                         belt only on the first frame that carries a round, so
-                        an ordinary ride's village frame stays at 45 (50 until #3319, 46 until #4640).
+                        an ordinary ride's village frame stays at 43 (45 until #5002).
                         ⚠️ **Since #1815 the village frame has TWO ceilings**
                         (`realistic-budget.ts`, owner ruling DL6b, ADR 0059
-                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 45 (50 until #3319, 46 until #4640), for
+                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 43 (45 until #5002), for
                         every frame with no round, and
-                        `DELIVERY_VILLAGE_DRAW_CALLS`, 48 (the 45 and the
+                        `DELIVERY_VILLAGE_DRAW_CALLS`, 46 (the 43 and the
                         belt's three), only while a frame carries one;
                         `villageDrawCallCeiling` is the one place that choice
                         is made. A second constant and not a raise of the
@@ -1901,7 +1913,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         page's `?delivery=20` draws the worst case
                         (`browser/realistic/delivery.ts`), held by
                         `realistic-delivery.browser.spec.ts` (nightly); that an
-                        ordinary frame is never held to 53 is
+                        ordinary frame is never held to it is
                         `realistic-budget-village.test.ts`. ⚠️ **The three
                         calls do not bound the triangles** (#2362): every
                         obstacle instance submits the whole roster,
@@ -3206,12 +3218,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         procedural village's ground**, which is why the
                         frozen village frame gains no call. A frame's list
                         changes only where the rider enters another length,
-                        and a piece joins or leaves it at size nought
-                        (`coverListed`, held by `ground-cover.test.ts`), so
-                        nothing pops; the fade is by distance ALONG the road
-                        from the rider, in the vertex shader
-                        (`COVER_SCALE_GLSL`, its TypeScript twin `coverScale`
-                        run against it through `glsl-testing.ts`); the first
+                        and a piece joins or leaves it with nothing of it
+                        drawn (`coverListed`, held by `ground-cover.test.ts`),
+                        so nothing pops; the fade is by distance ALONG the road
+                        from the rider (`COVER_SHARE_GLSL`, its TypeScript twin
+                        `coverShare` run against it through `glsl-testing.ts`).
+                        ⚠️ **Since #5002 a card is its full size from the
+                        first** and comes in blade by blade
+                        (`coverDissolve`): it used to grow out of the ground as
+                        the rider came up to it. The first
                         2 m behind the rider count as beside them, being the
                         bottom corners of the picture. Drawn by
                         `three-renderer.ts` §`GroundCoverBelt`: ONE instanced

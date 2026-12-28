@@ -1065,15 +1065,14 @@ const GANTRY_LETTERING_CEILING = 2;
 const GANTRY_TRIANGLE_CEILING = REALISTIC_GANTRY_TRIANGLES;
 
 /**
- * #630: how much lighter the far band's sun side must read than its shade
- * side, as a share, averaged over four turns of the tree — **0.05** — and the
- * most it may: **0.8**. And how many of a tree's pixels must move between two
- * ride times: **20**.
+ * #5002: how far either side of a distant picture may read from the same side
+ * of the tree's own full mesh in the same light, as a share, averaged over four
+ * turns of the tree: **0.25**. And (#630) how many of a tree's pixels must move
+ * between two ride times: **20**.
  */
-const IMPOSTOR_LIGHT_FLOOR = 0.05;
+const PICTURE_LIGHT_BAND = 0.25;
 /** The far tree's pixels over the turns, at the probe's quarter-size view: at least **250**. */
 const IMPOSTOR_MINIMUM_PIXELS = 250;
-const IMPOSTOR_LIGHT_CEILING = 0.8;
 const SWAY_MINIMUM_PIXELS = 20;
 
 /**
@@ -1534,7 +1533,7 @@ const REALISTIC_PUBLIC = fileURLToPath(new URL('../public/realistic/', import.me
  * How many images the realistic world holds, once per image — #618's review:
  * two a surface (#627 added the verge and the rock, #1274 the crag: ten), two a photographic structure surface, the bicycle's four
  * (#624), and every image in
- * a vegetation model plus its impostor, read off the committed files exactly as
+ * a vegetation model plus the two kinds of tree's distant pictures, read off the committed files exactly as
  * `realistic-textures.test.ts` reads them.
  */
 function realisticImageCount(): number {
@@ -1555,14 +1554,12 @@ function realisticImageCount(): number {
     // some setting plants — what a load asks for, not every file committed.
     plantedGrownMapFiles().length +
     models.reduce(
-      (sum, model) =>
-        sum +
-        modelFacts(join(REALISTIC_PUBLIC, model.file)).images.length +
-        (model.impostor === undefined ? 0 : 1) +
-        // #630: its normal strip.
-        (model.impostorNormals === undefined ? 0 : 1),
+      (sum, model) => sum + modelFacts(join(REALISTIC_PUBLIC, model.file)).images.length,
       0,
-    )
+    ) +
+    // #5002: the trees' distant pictures, one texture a kind whatever its
+    // number of trees, and #630's normals beside each.
+    2 * 2
   );
 }
 
@@ -6185,7 +6182,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       expect(texture.width, JSON.stringify(texture)).toBeGreaterThanOrEqual(4);
       expect(texture.height, JSON.stringify(texture)).toBeGreaterThanOrEqual(4);
       expect(texture.bytes, JSON.stringify(texture)).toBe(
-        blockChainBytes(texture.width, texture.height, BLOCK_BYTES[texture.format] ?? Number.NaN),
+        blockChainBytes(texture.width, texture.height, BLOCK_BYTES[texture.format] ?? Number.NaN) *
+          texture.layers,
       );
     }
     const mib = (bytes: number): string => (bytes / 2 ** 20).toFixed(1);
@@ -6227,7 +6225,8 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
       expect(texture.width, JSON.stringify(texture)).toBe(1024);
       expect(texture.height, JSON.stringify(texture)).toBe(1024 / (maps.aspect ?? 1));
       expect(texture.bytes, JSON.stringify(texture)).toBe(
-        blockChainBytes(texture.width, texture.height, BLOCK_BYTES[texture.format] ?? Number.NaN),
+        blockChainBytes(texture.width, texture.height, BLOCK_BYTES[texture.format] ?? Number.NaN) *
+          texture.layers,
       );
     }
     // ⚠️ THE CONTROL, #618's: the same probe's loader told the device offers
@@ -6864,30 +6863,37 @@ test.describe('the trees’ levels of detail in the realistic world — #617', {
     return result.trees;
   };
 
-  test('lights the far band by the world’s sun, and moves the foliage on the ride’s clock — #630', async ({
+  test('lights the far band as the tree’s own mesh is lit, and moves the foliage on the ride’s clock — #630, #5002', async ({
     harnessRun,
   }) => {
     const { foliage } = await trees(harnessRun);
     expect(foliage.measured).toBe(true);
-    const lean = (sun: number, shade: number): number => sun / shade - 1;
-    const lit = lean(foliage.sunSide, foliage.shadeSide);
-    const unlit = lean(foliage.sunSideUnlit, foliage.shadeSideUnlit);
+    const off = (picture: number, mesh: number): number => picture / mesh - 1;
+    const sun = off(foliage.sunSide, foliage.sunSideMesh);
+    const shade = off(foliage.shadeSide, foliage.shadeSideMesh);
+    const sunUnlit = off(foliage.sunSideUnlit, foliage.sunSideMesh);
+    const shadeUnlit = off(foliage.shadeSideUnlit, foliage.shadeSideMesh);
+    const share = (each: number): string => `${(each * 100).toFixed(1)} %`;
     console.log(
-      `the far band over four turns: the sun's side ${foliage.sunSide.toFixed(4)} against the shade's ` +
-        `${foliage.shadeSide.toFixed(4)} (${(lit * 100).toFixed(1)} %); unlit ` +
-        `${foliage.sunSideUnlit.toFixed(4)} against ${foliage.shadeSideUnlit.toFixed(4)} ` +
-        `(${(unlit * 100).toFixed(1)} %; ${String(foliage.impostorPixels)} px). The breeze: ` +
+      `the far band over four turns: the sun's side ${foliage.sunSide.toFixed(4)} and the shade's ` +
+        `${foliage.shadeSide.toFixed(4)} (${String(foliage.impostorPixels)} px), against the mesh's ` +
+        `${foliage.sunSideMesh.toFixed(4)} and ${foliage.shadeSideMesh.toFixed(4)} ` +
+        `(${String(foliage.meshPixels)} px): ${share(sun)} and ${share(shade)} off; unlit ` +
+        `${share(sunUnlit)} and ${share(shadeUnlit)}. The breeze: ` +
         `${String(foliage.swayChanged)} of the tree's ${String(foliage.treePixels)} px moved between ` +
         `two times, ${String(foliage.heldChanged)} between two draws at one`,
     );
     // Non-vacuity: a tree was drawn, far and near.
     expect(foliage.impostorPixels).toBeGreaterThan(IMPOSTOR_MINIMUM_PIXELS);
     expect(foliage.treePixels).toBeGreaterThan(400);
-    // (1) The sun's side is lighter than the shade's, by a floor and under a
-    // ceiling; unlit — today's strip — the two halves read alike.
-    expect(lit).toBeGreaterThan(IMPOSTOR_LIGHT_FLOOR);
-    expect(lit).toBeLessThan(IMPOSTOR_LIGHT_CEILING);
-    expect(Math.abs(unlit)).toBeLessThan(IMPOSTOR_LIGHT_FLOOR);
+    expect(foliage.meshPixels).toBeGreaterThan(IMPOSTOR_MINIMUM_PIXELS);
+    // (1) Either side of the picture is as bright as that side of the tree's
+    // own mesh, which is what it hands over to; the control, the same picture
+    // in an even light, is not.
+    expect(Math.abs(sun)).toBeLessThan(PICTURE_LIGHT_BAND);
+    expect(Math.abs(shade)).toBeLessThan(PICTURE_LIGHT_BAND);
+    expect(sunUnlit).toBeGreaterThan(PICTURE_LIGHT_BAND);
+    expect(shadeUnlit).toBeGreaterThan(PICTURE_LIGHT_BAND);
     // (2) The silhouette moves between two ride times, by some of its pixels
     // and not by the whole tree; and at one time, not at all.
     expect(foliage.swayChanged).toBeGreaterThan(SWAY_MINIMUM_PIXELS);
@@ -6985,15 +6991,15 @@ test.describe('the trees’ levels of detail in the realistic world — #617', {
     harnessRun,
   }) => {
     const measured = await trees(harnessRun);
-    // Band B — middle and impostor — as the seventh tree beside the road walks
-    // out past the watched one (the control's swap is at the fifth, since it
-    // has no band), and band A — full and middle — as the first does.
+    // Band B — impostor to middle — as the furthest of the eight trees beside
+    // the road walks out past the watched one, and band A — middle to full — as
+    // the second nearest does.
     // @see treeLevelProbe
     const bands = [
-      { name: 'B', from: 0.5, to: 4 },
-      { name: 'A', from: 5.5, to: 8 },
+      { name: 'B', from: 0, to: 4.6 },
+      { name: 'A', from: 4.6, to: 9.1 },
     ] as const;
-    // Non-vacuity: the seven trees beside the road are not in the picture, so
+    // Non-vacuity: the eight trees beside the road are not in the picture, so
     // what changes in it is the watched tree…
     expect(measured.handOverOffScreenCovered).toBe(0);
     // …which is on screen in every frame.
@@ -7059,12 +7065,8 @@ test.describe('the trees’ levels of detail in the realistic world — #617', {
     expect(full).toBeGreaterThan(2 * middle);
     expect(measured.nearestVisibleTriangles).toBe(full + GROUND_BLOB_TRIANGLES);
     // The control: ranked with the two behind the camera it is NOT the full
-    // mesh alone. It lands in band A (full and middle) and pushes the 14 m
-    // tree behind the camera from the band's full mesh down to the middle
-    // level, so the frame gains two middle levels — 4 418 with the blob,
-    // measured 2026-10-12; 11 980 with the scans on 2026-09-26 — where the
-    // product's gains a whole full tree.
-    expect(measured.nearestVisibleTrianglesControl).toBe(2 * middle + GROUND_BLOB_TRIANGLES);
+    // mesh. They hold the two there are, so it is drawn as the middle one.
+    expect(measured.nearestVisibleTrianglesControl).toBe(middle + GROUND_BLOB_TRIANGLES);
     expect(measured.nearestVisibleTriangles).toBeGreaterThan(
       measured.nearestVisibleTrianglesControl,
     );

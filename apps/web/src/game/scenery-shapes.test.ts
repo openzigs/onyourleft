@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { pictured, picturedTree } from './impostor-testing';
 import { CAMERA_TARGET_AHEAD_METRES } from './camera';
 import { GlslProgram } from './glsl-program-testing';
 import {
@@ -60,8 +61,8 @@ import {
   CHAIN_LINK_SHAPE_ATTRIBUTE,
   chainLinkFenceGeometry,
   GROWN_HOST_MATERIALS,
-  drawnFarAs,
   grownShapeOf,
+  IMPOSTOR_LAYER,
   IMPOSTOR_CORNER_GLSL,
   NOISE_BARRIER_METRES,
   prepareRealisticShape,
@@ -172,50 +173,33 @@ function aShape(
       }
     },
   } as unknown as Parameters<typeof prepareRealisticShape>[0];
-  return prepareRealisticShape(
-    scene,
-    name,
-    tree
-      ? ({ image: { width: 2048, height: 512 } } as unknown as Parameters<
-          typeof prepareRealisticShape
-        >[2])
-      : undefined,
-  );
+  const shape = prepareRealisticShape(scene, name);
+  return tree ? picturedTree(shape) : shape;
 }
 
-/** What a tree that is not its species' distant picture records as its height: not its host's. */
+/** What the second and third tree of a species record as their height: not the first's. */
 const SEED_HEIGHT = 6;
 
 /** A world's vegetation as a load leaves it: the committed shapes, then every grown species. */
 function aWorld(): Map<'tree-broadleaf' | 'tree-conifer' | 'shrub' | 'rock', RealisticShape[]> {
   const committed = realisticVegetation('generated');
   const world = new Map<'tree-broadleaf' | 'tree-conifer' | 'shrub' | 'rock', RealisticShape[]>();
-  const hosts = new Map<string, RealisticShape>();
   for (const kind of ['tree-broadleaf', 'tree-conifer', 'shrub', 'rock'] as const) {
     const tree = kind === 'tree-broadleaf' || kind === 'tree-conifer';
-    world.set(
-      kind,
-      committed[kind].map((model) => {
-        // #4640: a strip only where the model names one, and a tree without
-        // one drawn far off as the tree it names — as a load does.
-        const shape = drawnFarAs(
-          aShape(
-            model.name,
-            tree ? ['bark', 'leaves'] : ['plant'],
-            model.impostor !== undefined,
-            model.distantAs === undefined ? HOST.height : SEED_HEIGHT,
-          ),
-          model.distantAs === undefined ? undefined : hosts.get(model.distantAs),
-        );
-        hosts.set(model.name, shape);
-        return shape;
-      }),
+    const shapes = committed[kind].map(({ name }) =>
+      aShape(
+        name,
+        tree ? ['bark', 'leaves'] : ['plant'],
+        false,
+        tree && !name.endsWith('_a') ? SEED_HEIGHT : HOST.height,
+      ),
     );
+    world.set(kind, [...(tree ? pictured(shapes) : shapes)]);
   }
   // #4640: only the species a setting plants, as a load grows them.
   for (const species of GROWN_SPECIES.filter((each) => isPlantedShape(each.id))) {
-    const host = hosts.get(species.host);
-    const grown = host === undefined ? undefined : grownShapeOf(species, host, GROWN_MAPS);
+    const host = shapeOf(world, species.host);
+    const grown = grownShapeOf(species, host, GROWN_MAPS);
     if (grown === undefined) throw new Error(`${species.id}: not grown`);
     world.get(species.kind)?.push(grown);
   }
@@ -617,73 +601,56 @@ describe('a tree is ranked by the size it is drawn at — #3252’s review', () 
   });
 });
 
-describe('a seed is drawn far off as the first of its species — #4640', () => {
+describe('a tree is drawn far off as itself — #5002', () => {
   const FAR_ONLY = { ...HARD_SWAP_TREE_LEVELS, near: 0 };
 
-  it('names the host and scales its picture to the seed’s own height', () => {
-    const host = aShape('generated_maple_a', ['bark', 'leaves'], true);
-    const seed = aShape('generated_maple_b', ['bark', 'leaves'], false, 6);
-    expect(seed.impostor).toBeUndefined();
-    const drawn = drawnFarAs(seed, host);
-    expect(drawn.far).toEqual({ host: 'generated_maple_a', scale: 6 / HOST.height });
-    // Everything else of it is its own.
-    expect({ ...drawn, far: undefined }).toEqual({ ...seed, far: undefined });
-  });
-
-  it('is itself where there is no host, or the host has no picture or records no height', () => {
-    const seed = aShape('generated_maple_b', ['bark', 'leaves'], false, 6);
-    expect(drawnFarAs(seed, undefined)).toBe(seed);
-    const bare = aShape('generated_maple_a', ['bark', 'leaves'], false);
-    expect(drawnFarAs(seed, bare)).toBe(seed);
-    const host = aShape('generated_maple_a', ['bark', 'leaves'], true);
-    const unsized = { ...host, height: undefined };
-    expect(drawnFarAs(seed, unsized)).toBe(seed);
-    const flat = { ...seed, height: undefined };
-    expect(drawnFarAs(flat, host)).toBe(flat);
-  });
-
-  it('draws a far park maple in the first maple’s impostor mesh, beside one, at its own height', () => {
+  it('draws two maples in the kind’s one far mesh, each its own layer at its own size', () => {
     const world = aWorld();
     const belt = new RealisticVegetationBelt(world, FAR_ONLY);
     const second = shapeOf(world, 'generated_maple_b');
     const first = shapeOf(world, 'generated_maple_a');
-    expect(second.impostor).toBeUndefined();
-    expect(second.far?.host).toBe('generated_maple_a');
     // A park's first slot is the second maple; a hedgerow's is the first.
     const parkTree = item('tree-broadleaf', { setting: 'park', z: 40 });
     const hedgeTree = item('tree-broadleaf', { setting: 'hedgerow', z: 60 });
     belt.update([parkTree, hedgeTree], POSE);
     const far = farMeshOf(belt, first);
+    expect(farMeshOf(belt, second)).toBe(far);
     expect(far.count).toBe(2);
     expect(nearMeshOf(belt, second).count).toBe(0);
+    const layers = far.geometry.getAttribute(IMPOSTOR_LAYER);
+    expect([layers.getX(0), layers.getX(1)]).toEqual([
+      second.impostor?.layer,
+      first.impostor?.layer,
+    ]);
+    expect(second.impostor?.layer).not.toBe(first.impostor?.layer);
     const fit = sceneryFitMetres('tree-broadleaf');
-    const size =
-      (fit * ageScale('park', 'generated_maple_b', parkTree.x, parkTree.z)) / second.extent;
-    const build = instanceBuild('park', parkTree.x, parkTree.z, { height: 0, girth: 0 });
-    // The host's picture is HOST.height units tall: scaled, it stands as tall as the seed.
-    expect(second.height).toBe(SEED_HEIGHT);
-    expect(placed(far, 0).up * HOST.height).toBeCloseTo(size * build.height * SEED_HEIGHT, 4);
-    // And the first maple beside it is drawn at its own size.
-    const own =
-      (fit * ageScale('hedgerow', 'generated_maple_a', hedgeTree.x, hedgeTree.z)) / first.extent;
-    const ownBuild = instanceBuild('hedgerow', hedgeTree.x, hedgeTree.z, { height: 0, girth: 0 });
-    expect(placed(far, 1).up).toBeCloseTo(own * ownBuild.height, 5);
+    for (const [slot, shape, tree] of [
+      [0, second, parkTree],
+      [1, first, hedgeTree],
+    ] as const) {
+      const setting = tree.setting ?? 'park';
+      const size = (fit * ageScale(setting, shape.name, tree.x, tree.z)) / shape.extent;
+      const build = instanceBuild(setting, tree.x, tree.z, { height: 0, girth: 0 });
+      expect(placed(far, slot).up, shape.name).toBeCloseTo(size * build.height, 5);
+    }
     belt.dispose();
   });
 
-  it('draws every committed tree far off in some mesh: none is left without a far band', () => {
+  it('gives every committed tree a layer no other of its kind has, in one far mesh a kind', () => {
     const world = aWorld();
     const belt = new RealisticVegetationBelt(world, FAR_ONLY);
+    const meshes = new Set<DrawnMesh>();
     for (const kind of ['tree-broadleaf', 'tree-conifer'] as const) {
-      for (const shape of world.get(kind) ?? []) {
-        if (shape.name.startsWith('grown_')) continue;
-        const host = shape.far === undefined ? shape : shapeOf(world, shape.far.host);
-        expect(host.impostor, shape.name).toBeDefined();
-        expect(() => farMeshOf(belt, host), shape.name).not.toThrow();
-        // Of its own species: its name but for the seed's letter.
-        expect(host.name.slice(0, -1), shape.name).toBe(shape.name.slice(0, -1));
+      const shapes = (world.get(kind) ?? []).filter((each) => !each.name.startsWith('grown_'));
+      expect(shapes.length).toBeGreaterThan(5);
+      expect(new Set(shapes.map((shape) => shape.impostor?.layer)).size).toBe(shapes.length);
+      expect(new Set(shapes.map((shape) => farMeshOf(belt, shape))).size).toBe(1);
+      for (const shape of shapes) {
+        expect(shape.far, shape.name).toBeUndefined();
+        meshes.add(farMeshOf(belt, shape));
       }
     }
+    expect(meshes.size).toBe(2);
     belt.dispose();
   });
 });
@@ -696,9 +663,8 @@ describe('a grown tree’s far band is its host’s own mesh — #3252', () => {
       each.meshes.filter((mesh) =>
         [...world.values()].flat().some((shape) => shape.impostor?.material === mesh.material),
       ).length;
-    // #4640: one a SPECIES — five broadleaves and two conifers — for the
-    // twenty-one committed trees; six until then, one a tree.
-    expect(impostors(belt)).toBe(7);
+    // #5002: one a KIND, for the twenty-one committed trees.
+    expect(impostors(belt)).toBe(2);
     expect(new Set(belt.meshes).size).toBe(belt.meshes.length);
     belt.dispose();
   });
@@ -887,10 +853,8 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
   it('writes its far band the SAME matrix, so its impostor leans and stands as tall as its mesh', () => {
     const world = aWorld();
     const hornbeam = shapeOf(world, 'generated_maple_a');
-    // A tree that is its species' own distant picture, so near and far are one
-    // shape and one size: a hedgerow's first maple (#4640 — every tree of a
-    // park's is drawn far off as another seed's). The lean is by where it
-    // stands, so it is the park tree's.
+    // A hedgerow's first maple. The lean is by where it stands, so it is the
+    // park tree's.
     const slot = SCENERY_PLAN.hedgerow['tree-broadleaf'].indexOf('generated_maple_a');
     expect(slot).toBeGreaterThanOrEqual(0);
     expect(hornbeam.far).toBeUndefined();
@@ -914,7 +878,10 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
     // picture `h` scan-units up its middle stands where the mesh's point
     // (0, h, 0) stands.
     const material = hornbeam.impostor?.material as unknown as {
-      defines: Record<string, string>;
+      uniforms: Record<
+        string,
+        { value: readonly { readonly x: number; readonly y: number; readonly z: number }[] }
+      >;
       vertexShader: string;
     };
     expect(material.vertexShader).toContain(IMPOSTOR_CORNER_GLSL);
@@ -922,20 +889,17 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
       'vec3 up = (instanceMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;',
     );
     expect(material.vertexShader).toContain(
-      'vec3 world = oylImpostorCorner(centre, right, up, size, position.x, position.y);',
+      'vec3 world = oylImpostorCorner(centre, right, up, size, position.x, position.y, oylQuad.xyz);',
     );
-    const [quadW, quadH, quadBottom] = [
-      Number(material.defines['QUAD_W']),
-      Number(material.defines['QUAD_H']),
-      Number(material.defines['QUAD_BOTTOM']),
-    ];
-    const program = new GlslProgram(
-      `const float QUAD_W = ${quadW.toFixed(5)}; const float QUAD_H = ${quadH.toFixed(5)}; const float QUAD_BOTTOM = ${quadBottom.toFixed(5)}; ${IMPOSTOR_CORNER_GLSL}`,
-    );
+    const own = material.uniforms['oylTreeQuads']?.value[hornbeam.impostor?.layer ?? -1];
+    if (own === undefined) throw new Error('no quad of its own');
+    const { x: quadW, y: quadH, z: quadBottom } = own;
+    const quad = [quadW, quadH, quadBottom];
+    const program = new GlslProgram(IMPOSTOR_CORNER_GLSL);
     const right = [0.6, 0, -0.8];
     for (const h of [0, HOST.height / 2, HOST.height]) {
       const y = (h - quadBottom) / quadH;
-      const corner = program.call('oylImpostorCorner', far.centre, right, far.up, wide, 0, y);
+      const corner = program.call('oylImpostorCorner', far.centre, right, far.up, wide, 0, y, quad);
       const mesh = far.centre.map((value, axis) => value + (near.up[axis] ?? 0) * h);
       (corner as number[]).forEach((value, axis) => {
         expect(value, `h ${String(h)} axis ${String(axis)}`).toBeCloseTo(mesh[axis] ?? 0, 4);
@@ -950,13 +914,14 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
       wide,
       0,
       (HOST.height - quadBottom) / quadH,
+      quad,
     ) as number[];
     const sideways = Math.hypot((top[0] ?? 0) - leaning.x, (top[2] ?? 0) - leaning.z);
     expect(sideways).toBeCloseTo(Math.sin(lean.tilt) * tall * HOST.height, 4);
     expect(sideways).toBeGreaterThan(0.1);
     // And across the quad it is as wide as it was: by the girth, along `right`.
-    const edge = program.call('oylImpostorCorner', far.centre, right, far.up, wide, 0.5, 0);
-    const base = program.call('oylImpostorCorner', far.centre, right, far.up, wide, 0, 0);
+    const edge = program.call('oylImpostorCorner', far.centre, right, far.up, wide, 0.5, 0, quad);
+    const base = program.call('oylImpostorCorner', far.centre, right, far.up, wide, 0, 0, quad);
     if (typeof edge === 'number' || typeof base === 'number') throw new Error('wanted a vec3');
     expect(Math.hypot(...edge.map((value, axis) => value - (base[axis] ?? 0)))).toBeCloseTo(
       0.5 * quadW * wide,
@@ -967,9 +932,8 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
   });
 
   it('CONTROL: an upright instance as tall as it is wide is drawn by the sum it was', () => {
-    const program = new GlslProgram(
-      `const float QUAD_W = 2.0; const float QUAD_H = 8.2; const float QUAD_BOTTOM = -0.1; ${IMPOSTOR_CORNER_GLSL}`,
-    );
+    const program = new GlslProgram(IMPOSTOR_CORNER_GLSL);
+    const quad = [2, 8.2, -0.1];
     const centre = [3, 0.5, 24];
     const right = [0.6, 0, -0.8];
     const size = 0.55;
@@ -982,9 +946,9 @@ describe('a tree and a bush lean, the same at every level — #4669', () => {
         (value, axis) =>
           value + (right[axis] ?? 0) * x * 2 * size + (axis === 1 ? (-0.1 + y * 8.2) * size : 0),
       );
-      expect(program.call('oylImpostorCorner', centre, right, [0, size, 0], size, x, y)).toEqual(
-        before,
-      );
+      expect(
+        program.call('oylImpostorCorner', centre, right, [0, size, 0], size, x, y, quad),
+      ).toEqual(before);
     }
   });
 

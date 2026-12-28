@@ -8,10 +8,10 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { BARE_ATLAS, BARE_SPECIES, type BareSpecies } from '../../src/game/bare-trees';
+import { BARE_ATLAS, BARE_TREES } from '../../src/game/bare-trees';
 import { rgbaDigest, type Rgba } from '../brand/game-wordmark';
 
-import { BARE_ROW_DIGESTS, bareTreesDigest, drawBareRow } from './draw-bare-trees';
+import { BARE_STRIP_DIGESTS, bareTreesDigest, drawBareStrip } from './draw-bare-trees';
 import { loadEzTree, type EzTreeModule } from './ez-tree';
 
 let generator: EzTreeModule;
@@ -20,10 +20,10 @@ beforeAll(async () => {
   generator = await loadEzTree();
 });
 
-const drawn = new Map<BareSpecies, Rgba>();
-function rowOf(id: BareSpecies): Rgba {
-  const row = drawn.get(id) ?? drawBareRow(generator, id);
-  drawn.set(id, row);
+const drawn = new Map<string, Rgba>();
+function stripOf(name: string): Rgba {
+  const row = drawn.get(name) ?? drawBareStrip(generator, name);
+  drawn.set(name, row);
   return row;
 }
 
@@ -40,13 +40,13 @@ function covered({ width, pixels }: Rgba, view: number, from: number, to: number
   return sum / count;
 }
 
-describe.each(BARE_SPECIES)('the bare %s’s distant picture — #4860', (id) => {
+describe.each(BARE_TREES)('%s’s distant picture with its leaves down — #4860, #5002', (name) => {
   it('is drawn today as its committed digest says', () => {
-    expect(rgbaDigest(rowOf(id))).toBe(BARE_ROW_DIGESTS[id]);
+    expect(rgbaDigest(stripOf(name))).toBe(BARE_STRIP_DIGESTS[name]);
   });
 
   it('is a crown seen through, over a trunk that is not', () => {
-    const row = rowOf(id);
+    const row = stripOf(name);
     const side = BARE_ATLAS.cellPixels;
     for (let view = 0; view < BARE_ATLAS.views; view += 1) {
       const crown = covered(row, view, 0.15, 0.5);
@@ -69,8 +69,15 @@ describe.each(BARE_SPECIES)('the bare %s’s distant picture — #4860', (id) =>
   });
 });
 
-it('records the rows in their own order', () => {
-  const rows = BARE_SPECIES.map((id) => BARE_ROW_DIGESTS[id]);
-  expect(bareTreesDigest()).toBe(bareTreesDigest(rows));
-  expect(bareTreesDigest(rows.toReversed())).not.toBe(bareTreesDigest());
+it('draws no two trees alike, so a seed is handed over to no other’s picture — #5002', () => {
+  const digests = BARE_TREES.map((name) => rgbaDigest(stripOf(name)));
+  expect(new Set(digests).size).toBe(BARE_TREES.length);
+  expect(BARE_TREES).toHaveLength(15);
+});
+
+it('records the strips in their own order', () => {
+  const strips = BARE_TREES.map((name) => BARE_STRIP_DIGESTS[name] ?? '');
+  expect(strips).not.toContain('');
+  expect(bareTreesDigest()).toBe(bareTreesDigest(strips));
+  expect(bareTreesDigest(strips.toReversed())).not.toBe(bareTreesDigest());
 });

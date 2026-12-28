@@ -263,7 +263,7 @@ function make(
     const { digest, ...atlas } = drawBareTrees(generator);
     if (digest !== bareTreesDigest()) {
       throw new Error(
-        `${output.file}: drawn ${digest}, not BARE_ROW_DIGESTS' ${bareTreesDigest()}`,
+        `${output.file}: drawn ${digest}, not BARE_STRIP_DIGESTS' ${bareTreesDigest()}`,
       );
     }
     const picture = join(stage, `${output.file}.png`);

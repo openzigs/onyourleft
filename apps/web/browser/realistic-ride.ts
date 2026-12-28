@@ -42,8 +42,7 @@ export const HELD = '?ladder=0&panel=0&seconds=1&at=2550';
  * ⚠️ **32 since #4640**, measured 2026-12-22 in the pinned Chromium: a
  * species has one distant picture, where each of the six trees this frame
  * draws had its own, so its far band is three instanced meshes (the oak's,
- * the hornbeam's, the fir's) and not six (`realistic-assets.ts`
- * §`RealisticModel.distantAs`).
+ * the hornbeam's, the fir's) and not six.
  *
  * ⚠️ **33 since #4642**, measured 2026-12-24 in the pinned Chromium: the
  * ground cover beside the road is one instanced call of its own
@@ -51,6 +50,10 @@ export const HELD = '?ladder=0&panel=0&seconds=1&at=2550';
  * frame is drawn at. With `levers=-ground-cover`, and at every rung below
  * the top, the frame makes the 32 it made
  * (`realistic.browser.spec.ts` holds the pair on the rung walk).
+ *
+ * ⚠️ **Still 33 with #5002**, measured 2026-12-27 in the pinned Chromium: the
+ * far band is two instanced meshes now, one a KIND of tree, and the trees
+ * nearest the rider hold one mesh more.
  *
  * ⚠️ **The page's mean read 32 to 35 for this frame until #1294**, because
  * its window also held the warm-up and the page's first render, which makes

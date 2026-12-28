@@ -393,7 +393,7 @@ export async function lightScene(
         ...(composition === undefined ? {} : { composition }),
       });
       sun ??= frame.world.sun;
-      drawing.updateScenery(frame.scatter, frame.camera);
+      drawing.updateScenery(frame.scatter, frame.camera, 0);
       drawing.vegetation.castShade(frame.scatter, frame.camera, plants);
       for (const caster of plants.casters.slice(0, plants.count)) {
         if (near(caster, frame.camera)) crowns.add(crownOf(caster));

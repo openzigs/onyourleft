@@ -1421,21 +1421,15 @@ describe('the generated trees in the pipeline’s table — #1283, ADR 0049 D-1'
       expect(full?.recipe).toMatchObject({ how: 'generated', tree: each.name, level: 'full' });
       expect(middle?.recipe).toMatchObject({ how: 'generated', tree: each.name, level: 'middle' });
       if (full === undefined || middle === undefined) throw new Error(`${each.name}: no output`);
-      // #4640: only of the tree that is its species' distant picture.
-      const strips = each.distantAs === undefined;
-      expect(alsoWritten(full.recipe).map((also) => also.file)).toEqual(
-        strips ? [`${each.name}-impostor.ktx2`, `${each.name}-impostor-normals.ktx2`] : [],
-      );
+      expect(alsoWritten(full.recipe).map((also) => also.file)).toEqual([
+        `${each.name}-impostor.ktx2`,
+        `${each.name}-impostor-normals.ktx2`,
+      ]);
       // A strip is a cut-out read as `TextureLoader` read it; its normals are data.
-      expect(alsoWritten(full.recipe).map((also) => also.ktx2)).toEqual(
-        strips
-          ? [
-              { encoding: 'colour-alpha', origin: 'bottom-left' },
-              { encoding: 'normal', origin: 'bottom-left' },
-            ]
-          : [],
-      );
-      expect(shippedFiles().includes(`${each.name}-impostor.ktx2`), each.name).toBe(strips);
+      expect(alsoWritten(full.recipe).map((also) => also.ktx2)).toEqual([
+        { encoding: 'colour-alpha', origin: 'bottom-left' },
+        { encoding: 'normal', origin: 'bottom-left' },
+      ]);
       expect(alsoWritten(middle.recipe)).toEqual([]);
       // A full level's maps are encoded; a middle level has none to encode.
       expect(full.recipe).toMatchObject({ images: 'ktx2' });

@@ -2,9 +2,8 @@
 
 /**
  * The broadleaves' distant picture with their leaves down — #4860, to the
- * layout `src/game/bare-trees.ts` §`BARE_ATLAS` states: one row a species,
- * the tree its leafy strip was rendered from (`generated-trees.ts`: the one
- * with no `distantAs`), from four sides.
+ * layout `src/game/bare-trees.ts` §`BARE_ATLAS` states: a strip a tree — every
+ * committed seed's own since #5002 — from four sides.
  *
  * ## The tree a rider sees up close
  *
@@ -29,9 +28,10 @@ import { createHash } from 'node:crypto';
 import {
   BARE_ATLAS,
   BARE_LOOKS,
-  BARE_SPECIES,
+  BARE_TREES,
+  bareSpeciesOf,
+  bareStripOf,
   twigCard,
-  type BareSpecies,
   type Linear,
   cardsLast,
   crownDrawn,
@@ -51,24 +51,36 @@ import {
 
 /** What was done to make it, for `ASSETS.toml`. */
 export const BARE_TREES_WORDS =
-  'the broadleaves’ distant picture with their leaves down: an oak, a hornbeam, a maple, a birch and a plane, a row each, seen from four sides in 256 px cells; the wood is the committed generated tree’s own and about a third of its leaf cards are drawn, each as a spray of twigs laid out from a seeded hash (src/game/bare-trees.ts), every texel the coverage of nine samples and its colour the flat one stated there for that species’ twigs and bark; no photograph, scan or other product’s picture was used';
+  'the broadleaves’ distant picture with their leaves down: an oak, a hornbeam, a maple, a birch and a plane, three trees of each, a strip each, seen from four sides in 256 px cells; the wood is the committed generated tree’s own and about a third of its leaf cards are drawn, each as a spray of twigs laid out from a seeded hash (src/game/bare-trees.ts), every texel the coverage of nine samples and its colour the flat one stated there for that species’ twigs and bark; no photograph, scan or other product’s picture was used';
 
 /**
- * The digest of each species' row of pixels (`game-wordmark.ts`
- * §`rgbaDigest`). To change the picture on purpose: change the drawing, run
- * its test, paste what it drew, and make the file again.
+ * The digest of each tree's strip of pixels (`game-wordmark.ts`
+ * §`rgbaDigest`), in `BARE_TREES`' order. To change the picture on purpose:
+ * change the drawing, run its test, paste what it drew, and make the file again.
  */
-export const BARE_ROW_DIGESTS: Readonly<Record<BareSpecies, string>> = {
-  oak: '08dc0da246af9b089f1f1dff6ac1d1490af0c6b8349de4b56ad152af43cdeccf',
-  hornbeam: '796ee5dc5d8b60e143603b7a9327c2cc2730cd3b2df847ac3dc13e69ea6e9084',
-  maple: 'd9552aef89ad5540e47641a53a707e5372d1b7c2671f49f86d2bb5032af08364',
-  birch: 'b80dc1871b720cd0648973771db19e48145f68701708e5b23032f3875c34de8d',
-  plane: '7b0f3e8bb63d8bfdda5b01571e3242305c2ac24b86925dcdf5e87babf02770ae',
+export const BARE_STRIP_DIGESTS: Readonly<Record<string, string>> = {
+  generated_oak_a: '08dc0da246af9b089f1f1dff6ac1d1490af0c6b8349de4b56ad152af43cdeccf',
+  generated_oak_b: '66662a9d9ddb1358b11b4a3190ee16e20c4bea2cf7f1ebe4611ba98588b9354b',
+  generated_oak_c: '0101f8918b616d61855b98c98c34cf30d0d146fcc6a984f62a81688180c0b38d',
+  generated_hornbeam_a: '5523af35460141e379bea6f080cbdce2a3f0fec93a112764ab7f0f1902be03b0',
+  generated_hornbeam_b: 'f87fd5e9eec7f51b0de911347ff5d459f8daf0f591ffc8a71b7c053c3cf333c5',
+  generated_hornbeam_c: '04fa6cbe67e66557b767d98b7df3f9710589296a9f478416cc8a7070f1495158',
+  generated_maple_a: 'd9552aef89ad5540e47641a53a707e5372d1b7c2671f49f86d2bb5032af08364',
+  generated_maple_b: 'd8f7c148628aa362bc8d0456a0ad5fd6ec35dd617a13c4ececca1135990d3002',
+  generated_maple_c: '528027bc3634cc857a935c766cba0fec81259f2c8f5f3dcb21d4c6355a554ed7',
+  generated_birch_a: '8e027be614bba7157ea0ad80baa7fe2e5d4f81c283064cb86ddc4ff2d6661a64',
+  generated_birch_b: '0b66684a701c63d034d473b6a9204ca216d3edd0aa9761ad9c7af5b67f6064d5',
+  generated_birch_c: '3a98a8b9a424e5758a8f3f3ec40c7211affc1e7af047eb790fae3c39a424daf1',
+  generated_plane_a: 'cde955a5a5189e9c8d5e14c11e226adbb4d617a32bd005aab068f59bde9ba857',
+  generated_plane_b: 'c8c8fdbd9d87a90d280f9a2a976ec0dc1fd21a61e8b86d087abd9134561a5766',
+  generated_plane_c: 'd6d47f1f424e9e2ef1e63680af3fdf25b114c77bb2fe03b0537a6d80a143a9d9',
 };
 
-/** What `ASSETS.toml` records as the atlas's input: its rows' digests, in their order. */
-export function bareTreesDigest(rows = BARE_SPECIES.map((id) => BARE_ROW_DIGESTS[id])): string {
-  return createHash('sha256').update(rows.join('\n')).digest('hex');
+/** What `ASSETS.toml` records as the atlas's input: its strips' digests, in their order. */
+export function bareTreesDigest(
+  strips = BARE_TREES.map((tree) => BARE_STRIP_DIGESTS[tree] ?? ''),
+): string {
+  return createHash('sha256').update(strips.join('\n')).digest('hex');
 }
 
 /** Samples a side in each texel. */
@@ -225,26 +237,19 @@ function cardMetres({ leaves: { positions } }: TreeGeometry): number {
   return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-/** The tree a species' distant picture is drawn from. */
-function treeOf(id: BareSpecies): (typeof GENERATED_TREES)[number] {
-  const tree = GENERATED_TREES.find(
-    ({ species, distantAs }) => species === id && distantAs === undefined,
-  );
-  if (tree === undefined) throw new Error(`no generated ${id} has a distant picture`);
-  return tree;
-}
-
-/** One species' row of the atlas: its four views, side by side. */
-export function drawBareRow(generator: EzTreeModule, id: BareSpecies): Rgba {
+/** One tree's strip of the atlas: its four views, side by side. */
+export function drawBareStrip(generator: EzTreeModule, name: string): Rgba {
   const { views, cellPixels } = BARE_ATLAS;
   const width = views * cellPixels;
   const pixels = new Uint8Array(width * cellPixels * 4);
-  const tree = treeOf(id);
+  const tree = GENERATED_TREES.find((each) => each.name === name);
+  const sheds = bareSpeciesOf(name);
+  if (tree === undefined || sheds === undefined) throw new Error(`${name}: no such broadleaf`);
   const species = speciesOf(tree);
   const geometry = treeLevel(new generator.Tree(), species, tree.seed, fullPlan(species));
   const [frameWidth, frameHeight] = species.impostor.frame;
   VIEWS.forEach((view, place) => {
-    drawView(geometry, frameWidth / frameHeight, view, BARE_LOOKS[id], (column, row, rgba) => {
+    drawView(geometry, frameWidth / frameHeight, view, BARE_LOOKS[sheds], (column, row, rgba) => {
       pixels.set(rgba, (row * width + place * cellPixels + column) * 4);
     });
   });
@@ -253,11 +258,20 @@ export function drawBareRow(generator: EzTreeModule, id: BareSpecies): Rgba {
 
 /** The atlas — RGBA, top row first, straight alpha — and its input's digest as drawn. */
 export function drawBareTrees(generator: EzTreeModule): Rgba & { readonly digest: string } {
-  const rows = BARE_SPECIES.map((id) => drawBareRow(generator, id));
-  return {
-    width: BARE_ATLAS.views * BARE_ATLAS.cellPixels,
-    height: BARE_ATLAS.rows * BARE_ATLAS.cellPixels,
-    pixels: Uint8Array.from(Buffer.concat(rows.map(({ pixels }) => pixels))),
-    digest: bareTreesDigest(rows.map(rgbaDigest)),
-  };
+  const { views, columns, rows, cellPixels } = BARE_ATLAS;
+  const width = views * columns * cellPixels;
+  const height = rows * cellPixels;
+  const pixels = new Uint8Array(width * height * 4);
+  const digests = BARE_TREES.map((name) => {
+    const strip = drawBareStrip(generator, name);
+    const { column, row } = bareStripOf(name) ?? { column: 0, row: 0 };
+    for (let line = 0; line < cellPixels; line += 1) {
+      pixels.set(
+        strip.pixels.subarray(line * strip.width * 4, (line + 1) * strip.width * 4),
+        ((row * cellPixels + line) * width + column * strip.width) * 4,
+      );
+    }
+    return rgbaDigest(strip);
+  });
+  return { width, height, pixels, digest: bareTreesDigest(digests) };
 }

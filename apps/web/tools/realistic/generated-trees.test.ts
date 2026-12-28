@@ -275,13 +275,12 @@ describe('the generator is a pinned tool — ADR 0049 D-1, ADR 0026 D-5', () => 
     ];
     expect(EZ_TREE_THREE).toBe('0.187.0');
     expect(GENERATED_TREES.map((tree) => tree.name)).toEqual(recorded);
-    // And the rows that say so: two levels a tree, and an impostor strip and
-    // its normals for the one tree of each species that is its distant
-    // picture (#4640), each naming the three it was made on.
+    // And the rows that say so: two levels a tree, its impostor strip and that
+    // strip's normals (#5002), each naming the three it was made on.
     const rows = readFileSync(join(REPOSITORY, 'ASSETS.toml'), 'utf8').split(
       `on three ${EZ_TREE_THREE} `,
     );
-    expect(rows.length - 1).toBe(recorded.length * 2 + GENERATED_SPECIES.length * 2);
+    expect(rows.length - 1).toBe(recorded.length * 4);
   });
 
   it('refuses an older or inexact three, and a later one that moves any tree', () => {
@@ -1360,7 +1359,8 @@ describe('what Blender is handed — the level as glTF, and its plan', () => {
   it('writes a grid’s numbers into a run’s digested JSON as #1283 wrote them — #1294', () => {
     // Every committed row records a digest of this JSON. Adding rectangles
     // did not move a byte of what a grid's species digests; #4640 changed the
-    // oak's own numbers, so the digest below is of those.
+    // oak's own numbers and #5002 its middle level's and its picture's, so the
+    // digest below is of those.
     const [oak] = GENERATED_TREES;
     if (oak === undefined) throw new Error('there are generated trees');
     const species = speciesOf(oak);
@@ -1376,34 +1376,19 @@ describe('what Blender is handed — the level as glTF, and its plan', () => {
       }),
     );
     expect(runNumbersDigest(oak, 'full')).toBe(
-      '76392e31678d72fb6b4a083240bfe06ac9ce4d39e9f0d88fa8e0ced7b0fa27ca',
+      'dd958a3905bdb6af995574fa1c39eb562b9fba88c95ebe0715c6c1a4e4cc7e76',
     );
   });
 
-  it('renders one distant picture a species: its first tree’s, which the other two name — #4640', () => {
+  it('renders a distant picture of every tree, at its species’ size — #5002', () => {
     for (const species of GENERATED_SPECIES) {
-      const [first, ...rest] = GENERATED_TREES.filter((tree) => tree.species === species.id);
-      if (first === undefined) throw new Error(`${species.id}: no tree`);
-      expect(first.distantAs, first.name).toBeUndefined();
-      expect(runNumbers(first, 'full').impostor, first.name).toEqual(species.impostor);
-      expect(rest).toHaveLength(2);
-      for (const tree of rest) {
-        expect(tree.distantAs, tree.name).toBe(first.name);
-        expect(runNumbers(tree, 'full').impostor, tree.name).toBeNull();
-        // Its maps are still its own: only the picture is another's.
+      const trees = GENERATED_TREES.filter((tree) => tree.species === species.id);
+      expect(trees, species.id).toHaveLength(3);
+      for (const tree of trees) {
+        expect(runNumbers(tree, 'full').impostor, tree.name).toEqual(species.impostor);
         expect(runNumbers(tree, 'full').maps, tree.name).toBe(true);
       }
     }
-    // The six that were all there were until #4640 still come first, the
-    // picture of each species among them.
-    expect(GENERATED_TREES.slice(0, 6).map((tree) => tree.distantAs ?? tree.name)).toEqual([
-      'generated_oak_a',
-      'generated_oak_a',
-      'generated_hornbeam_a',
-      'generated_hornbeam_a',
-      'generated_fir_a',
-      'generated_fir_a',
-    ]);
   });
 
   it('asks a full level for its maps and its impostor, and a middle level for neither', () => {
@@ -1417,8 +1402,7 @@ describe('what Blender is handed — the level as glTF, and its plan', () => {
         level: 'full',
         maps: true,
         triangles: trianglesOf(level(tree, 'full')),
-        // #4640: its impostor only of a tree that is its species' distant picture.
-        impostor: tree.distantAs === undefined ? species.impostor : null,
+        impostor: species.impostor,
         ...size,
       });
       expect(middle).toMatchObject({

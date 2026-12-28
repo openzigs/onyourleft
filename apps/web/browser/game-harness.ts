@@ -9933,6 +9933,8 @@ export interface TextureMeasurement {
     /** The base level's size, which the spec derives each block chain's bytes from. */
     readonly width: number;
     readonly height: number;
+    /** How many pictures of that size it holds: a kind of tree's distant ones — #5002. */
+    readonly layers: number;
     /** A structure map's surface — #1548. Absent for every other role. */
     readonly surface?: string;
   }[];
@@ -9997,6 +9999,8 @@ function recordingUploads(body: () => void): string[] {
   const storage = gl.texStorage2D;
   const compressed = gl.compressedTexImage2D;
   const image = gl.texImage2D;
+  // #5002: a kind of tree's distant pictures are the layers of one texture.
+  const layered = gl.texStorage3D;
   /* eslint-enable @typescript-eslint/unbound-method */
   const seen: string[] = [];
   const note = (internal: number): void => {
@@ -10005,6 +10009,10 @@ function recordingUploads(body: () => void): string[] {
   gl.texStorage2D = function (this: WebGL2RenderingContext, ...args: Parameters<typeof storage>) {
     note(args[2]);
     storage.apply(this, args);
+  };
+  gl.texStorage3D = function (this: WebGL2RenderingContext, ...args: Parameters<typeof layered>) {
+    note(args[2]);
+    layered.apply(this, args);
   };
   gl.compressedTexImage2D = function (this: WebGL2RenderingContext, ...args: unknown[]) {
     if (args[1] === 0) note(args[2] as number);
@@ -10018,6 +10026,7 @@ function recordingUploads(body: () => void): string[] {
     body();
   } finally {
     gl.texStorage2D = storage;
+    gl.texStorage3D = layered;
     gl.compressedTexImage2D = compressed;
     gl.texImage2D = image;
   }
@@ -10076,12 +10085,13 @@ async function textureProbe(canvasOf: () => HTMLCanvasElement): Promise<TextureM
       desktopRule,
       worn: report
         .filter((each) => each.role !== 'sky')
-        .map(({ role, format, bytes, width, height, surface }) => ({
+        .map(({ role, format, bytes, width, height, layers, surface }) => ({
           role,
           format,
           bytes,
           width,
           height,
+          layers,
           ...(surface === undefined ? {} : { surface }),
         })),
       sky: { format: sky?.format ?? '', bytes: sky?.bytes ?? 0 },
@@ -13382,13 +13392,12 @@ function groundBlendProbe(
  *
  * 1. **The far band's light.** One broadleaf tree 24 m up a view turned so
  *    the world's sun is square to its right, drawn as an impostor behind
- *    seven nearer trees that take the full and middle ranks, at
+ *    eight nearer trees that take the full and middle meshes, at
  *    {@link IMPOSTOR_TURNS} turns of the tree. The tree's pixels are split at the
  *    middle of their extent, and the mean relative luminance of each half is
- *    summed over the turns: the sun's side and the shade's side, lit and
- *    (the control) unlit. Over the turns the SCRIPT's sun, which turns with
- *    the tree, is on each side as often as the other, so the unlit strip's
- *    two halves read within its own variation; the world's sun does not turn.
+ *    summed over the turns: the sun's side and the shade's side, as the ride
+ *    draws it, in an even light (the control), and — #5002 — as its own full
+ *    mesh, which it is when it was there before the eight.
  * 2. **The breeze.** One tree 12 m ahead at the top rung, a full mesh, with no
  *    water in the frame (whose ripples run on the same clock): the pixels
  *    that differ between the ride at two times, and — the control — between
@@ -13404,6 +13413,10 @@ export interface FoliageMeasurement {
   readonly shadeSide: number;
   readonly sunSideUnlit: number;
   readonly shadeSideUnlit: number;
+  /** #5002: the same two sides of the same tree drawn as its own full mesh. */
+  readonly sunSideMesh: number;
+  readonly shadeSideMesh: number;
+  readonly meshPixels: number;
   /** How many of the impostor tree's pixels were read, summed over the turns. */
   readonly impostorPixels: number;
   readonly treePixels: number;
@@ -13422,6 +13435,9 @@ const NO_FOLIAGE: FoliageMeasurement = {
   shadeSide: 0,
   sunSideUnlit: 0,
   shadeSideUnlit: 0,
+  sunSideMesh: 0,
+  shadeSideMesh: 0,
+  meshPixels: 0,
   impostorPixels: 0,
   treePixels: 0,
   swayChanged: 0,
@@ -13477,9 +13493,9 @@ function foliageProbe(
     variant: 0,
   });
   // ⚠️ **On the product's own view, with the product's own levels**: the far
-  // tree is drawn as an impostor because seven trees nearer to the rider take
-  // the full, middle and band ranks (`REALISTIC_TREE_LEVELS`: 1, 4 and the
-  // band), standing at the frame's edges and in both frames compared, so the
+  // tree is drawn as an impostor because eight trees nearer to the rider take
+  // every full and middle mesh there is (`REALISTIC_TREE_LEVELS`: 2 and 6),
+  // standing at the frame's edges and in both frames compared, so the
   // difference between them is the far tree alone. #870's first CI run built
   // a view of its own for this, at 20 s: its environment map and every
   // realistic program compiled a second time.
@@ -13492,12 +13508,8 @@ function foliageProbe(
     scale: 1,
     variant: 1,
   }));
-  // And one more, the far tree's own distance from the rider away but well to
-  // its left, in BOTH frames: the band tree's fade is read off the distance
-  // of the tree ranked behind it (`tree-levels.ts` §`bandFade`), so without a
-  // stand-in the far tree's arriving changed the band tree's picture, and
-  // that change — at the frame's edge, on one side — read as 27.6 % between
-  // the halves of the UNLIT strip, measured.
+  // And one more, as far from the rider as the far tree but well to its left:
+  // the eighth, which leaves the far tree no mesh to be.
   const aside = 10;
   nearer.push({
     kind: 'tree-broadleaf',
@@ -13508,9 +13520,7 @@ function foliageProbe(
     scale: 1,
     variant: 1,
   });
-  // The full rank, the band after it, the middle ranks, and the band after
-  // THOSE (`tree-levels.ts` §`treeLevelAt`): the next rank is an impostor.
-  const ranks = REALISTIC_TREE_LEVELS.near + REALISTIC_TREE_LEVELS.middle + 2;
+  const ranks = REALISTIC_TREE_LEVELS.near + REALISTIC_TREE_LEVELS.middle;
   if (nearer.length < ranks)
     throw new Error('#630: too few nearer trees to make the far one an impostor');
   const settled = (
@@ -13556,47 +13566,68 @@ function foliageProbe(
   // Without the ground blobs (#620): a tree's blob lies on its shade side,
   // thrown from the same sun, and would read as the tree's own shading.
   showGroundBlobsOf(view, false);
+  /**
+   * The tree's pixels in a picture, against the same frame without it, and the
+   * middle of their extent: in the middle third of the picture, where none of
+   * the nearer trees is.
+   */
+  const treeIn = (picture: Uint8Array, bare: Uint8Array) => {
+    let low = width;
+    let high = -1;
+    const pixels: number[] = [];
+    for (let pixel = 0; pixel < picture.length / 4; pixel += 1) {
+      if (Math.abs((pixel % width) - width / 2) > width / 6) continue;
+      const at = pixel * 4;
+      if (
+        Math.abs((picture[at] ?? 0) - (bare[at] ?? 0)) +
+          Math.abs((picture[at + 1] ?? 0) - (bare[at + 1] ?? 0)) +
+          Math.abs((picture[at + 2] ?? 0) - (bare[at + 2] ?? 0)) >
+        6
+      ) {
+        pixels.push(pixel);
+        low = Math.min(low, pixel % width);
+        high = Math.max(high, pixel % width);
+      }
+    }
+    return { pixels, middle: (low + high) / 2 };
+  };
   const lit = { sun: 0, shade: 0, pixels: 0 };
   const unlit = { sun: 0, shade: 0 };
+  const mesh = { sun: 0, shade: 0, pixels: 0 };
   try {
     const empty = settled(view, gl, { ...turned, scatter: nearer });
+    const farAt = (turn: number): ScatterItem => treeAt(24, (turn * 2 * Math.PI) / IMPOSTOR_TURNS);
     for (let turn = 0; turn < IMPOSTOR_TURNS; turn += 1) {
       // Settled once, when the far tree first takes its rank; a turn of the
       // same tree moves no rank. The unlit strip is one more draw of the SAME
       // frame, a uniform apart, so the tree's pixels are the same pixels.
-      const frame: SceneFrame = {
-        ...turned,
-        scatter: [...nearer, treeAt(24, (turn * 2 * Math.PI) / IMPOSTOR_TURNS)],
-      };
+      const frame: SceneFrame = { ...turned, scatter: [...nearer, farAt(turn)] };
       const drawn = settled(view, gl, frame, turn === 0 ? 11 : 2);
       impostorsLitOf(false);
       const plain = settled(view, gl, frame, 1);
       impostorsLitOf(true);
-      let low = width;
-      let high = -1;
-      const tree: number[] = [];
-      for (let pixel = 0; pixel < drawn.length / 4; pixel += 1) {
-        const at = pixel * 4;
-        if (
-          Math.abs((drawn[at] ?? 0) - (empty[at] ?? 0)) +
-            Math.abs((drawn[at + 1] ?? 0) - (empty[at + 1] ?? 0)) +
-            Math.abs((drawn[at + 2] ?? 0) - (empty[at + 2] ?? 0)) >
-          6
-        ) {
-          tree.push(pixel);
-          low = Math.min(low, pixel % width);
-          high = Math.max(high, pixel % width);
-        }
-      }
-      const middle = (low + high) / 2;
+      const tree = treeIn(drawn, empty);
       // The sun is on the right: the right half is its side.
-      const litHalves = halves(drawn, tree, middle);
-      const plainHalves = halves(plain, tree, middle);
+      const litHalves = halves(drawn, tree.pixels, tree.middle);
+      const plainHalves = halves(plain, tree.pixels, tree.middle);
       lit.sun += litHalves.right / IMPOSTOR_TURNS;
       lit.shade += litHalves.left / IMPOSTOR_TURNS;
       unlit.sun += plainHalves.right / IMPOSTOR_TURNS;
       unlit.shade += plainHalves.left / IMPOSTOR_TURNS;
-      lit.pixels += tree.length;
+      lit.pixels += tree.pixels.length;
+    }
+    // #5002: and as its own mesh, in the same light: a tree that has the full
+    // mesh keeps it when nearer ones come, so it is drawn alone first.
+    settled(view, gl, { ...turned, scatter: [] }, 1);
+    settled(view, gl, { ...turned, scatter: [farAt(0)] }, 1);
+    for (let turn = 0; turn < IMPOSTOR_TURNS; turn += 1) {
+      const frame: SceneFrame = { ...turned, scatter: [...nearer, farAt(turn)] };
+      const drawn = settled(view, gl, frame, 2);
+      const tree = treeIn(drawn, empty);
+      const meshHalves = halves(drawn, tree.pixels, tree.middle);
+      mesh.sun += meshHalves.right / IMPOSTOR_TURNS;
+      mesh.shade += meshHalves.left / IMPOSTOR_TURNS;
+      mesh.pixels += tree.pixels.length;
     }
   } finally {
     impostorsLitOf(true);
@@ -13678,6 +13709,9 @@ function foliageProbe(
     shadeSide: lit.shade,
     sunSideUnlit: unlit.sun,
     shadeSideUnlit: unlit.shade,
+    sunSideMesh: mesh.sun,
+    shadeSideMesh: mesh.shade,
+    meshPixels: mesh.pixels,
     impostorPixels: lit.pixels,
     treePixels: pixelsChanged(first, empty),
     swayChanged: pixelsChanged(first, later),
@@ -17069,18 +17103,18 @@ function nearFadeProbe(
  *   calls. Each frame is drawn twice and the second counted, for
  *   `sceneryIndicesByKind`'s reason.
  * - **The hand-over**: one broadleaf tree standing still 18.5 m ahead and 6 m
- *   off the road, and seven more level with the rider and 12 to 18 m off to
+ *   off the road, and eight more level with the rider and 12 to 18 m off to
  *   the left, which walk out 0.1 m a frame — consecutive frames at 6 m/s —
- *   until all seven are further than it. The camera can see those seven
+ *   until all eight are further than it. The camera can see those eight
  *   (`three-renderer.ts` §`treeCanBeSeen`, which reckons with the widest
  *   frame there is), so they are ranked, and this 16 : 9 frame does not show
  *   them, which `handOverOffScreenCovered` checks. So the watched tree is
- *   eighth at first (the impostor), passes through band B into the middle
- *   level, through band A, and ends the nearest (the full mesh) — BOTH
- *   hand-overs — while it is the only tree in the picture and the picture
- *   is otherwise still, so what changes frame to frame is its level. The
- *   control is the same counts with no band and no pacing, which swaps it
- *   in one frame at each. ⚠️ Until #617's review this probe moved the TREE
+ *   ninth at first, with no mesh for it (the impostor), hands over to the
+ *   middle mesh as the furthest of the eight passes it and to the full one as
+ *   the second nearest does — BOTH hand-overs — while it is the only tree in
+ *   the picture and the picture is otherwise still, so what changes frame to
+ *   frame is its level. The control is the same counts with no hand-over at
+ *   all, which swaps it in one frame at each. ⚠️ Until #617's review this probe moved the TREE
  *   and put two trees behind the camera to fill the first ranks; a tree
  *   behind the camera is not ranked now, and a tree is known frame to frame
  *   by where it stands, so a moving one would be a new tree every frame.
@@ -17198,14 +17232,17 @@ function treeLevelProbe(
   });
   // The watched tree stands still, 18.5 m ahead: a tree is known frame to
   // frame by WHERE it stands (`tree-levels.ts` §`TreeHandOver`), as every
-  // tree in a ride is. What moves is the seven others, level with the rider
+  // tree in a ride is. What moves is the eight others, level with the rider
   // and 12 to 18 m off to the left — ranked, because the camera can see
   // them, and out of this 16 : 9 frame — walking out 0.1 m a frame until
-  // all seven are further than the watched tree.
+  // all eight are further than the watched tree. The second nearest passes it
+  // as the first hand-over, `handOverFrames` long, is over.
   const watched = tree(18.5, 6);
   const watchedDistance = Math.hypot(watched.x - pose.x, watched.z - pose.z);
   const asideAt = (out: number): ScatterItem[] =>
-    [12, 13, 14, 15, 16, 17, 18].map((distance) => fromRider(0, -(distance + out)));
+    [12.6, 14.2, 16.5, 16.9, 17.3, 17.7, 18.1, 18.5].map((distance) =>
+      fromRider(0, -(distance + out)),
+    );
   const steps = Array.from({ length: 91 }, (_, index) => index * 0.1);
   let offScreen = 0;
   const handOverOf = (levels: TreeLevels): TreeHandOver =>
@@ -17222,8 +17259,13 @@ function treeLevelProbe(
       }
       let previous: Uint8Array | undefined;
       const changed: number[] = [];
-      const covered = steps.map((out) => {
-        view.render({ ...level, scatter: [...asideAt(out), watched] });
+      const covered = steps.map((out, at) => {
+        // On a ride's clock at 30 frames a second, which paces the hand-over.
+        view.render({
+          ...level,
+          water: { ...level.water, seconds: at / 30 },
+          scatter: [...asideAt(out), watched],
+        });
         const pixels = readRegion(gl, 0, 0, width, height);
         changed.push(previous === undefined ? 0 : colourMoved(previous, pixels));
         previous = pixels;
@@ -17233,13 +17275,9 @@ function treeLevelProbe(
     });
   const handOver = handOverOf(REALISTIC_TREE_LEVELS);
   phaseEnds('trees: hand-over');
-  const handOverControl = handOverOf({
-    ...REALISTIC_TREE_LEVELS,
-    dithered: false,
-    handOverFrames: 1,
-  });
+  const handOverControl = handOverOf({ ...REALISTIC_TREE_LEVELS, dithered: false });
   phaseEnds('trees: hand-over control');
-  if (!(watchedDistance > 18.2 && watchedDistance < 19.8)) {
+  if (!(watchedDistance > 18.6 && watchedDistance < 19.4)) {
     throw new Error(`#617: the watched tree is ${String(watchedDistance)} m away`);
   }
 
