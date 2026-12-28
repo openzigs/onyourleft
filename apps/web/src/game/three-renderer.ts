@@ -9624,11 +9624,11 @@ interface RealisticWorld {
    */
   readonly fieldLife?: FieldLifeShapes;
   /**
-   * The people on the pavements — the owner's request of 2026-11-18, eight of
-   * them since #5034: their bodies and their atlas (`realistic-assets.ts`
-   * §`REALISTIC_PEOPLE`), which `PeopleBelt` poses and draws. Absent where a
-   * loader gave a scene with no skinned mesh in it (a test's), and then
-   * nobody is drawn.
+   * The people beside the road, twelve of them since #5034, and the scenery
+   * cyclist: their bodies, movements and pictures (`realistic-assets.ts`
+   * §`REALISTIC_PEOPLE`, §`REALISTIC_CYCLIST`), which `PeopleBelt` poses and
+   * draws. Absent where a loader has none of them (a test's), and then nobody
+   * is drawn.
    */
   readonly people?: RealisticPeople;
 }

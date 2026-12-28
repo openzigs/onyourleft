@@ -109,11 +109,13 @@ export const REALISTIC_TEXTURE_CEILING_PIXELS = 2048;
  *   at 1K and raise {@link REALISTIC_BUILD_BYTES} rather than take them to
  *   `structure`'s 512. A town's wall fills more of the screen than a
  *   farmstead's, for longer, and is seen from the road at a few metres.
- * - `people` 2048 — the owner's request of 2026-11-18: the one atlas every
- *   person wears (`realistic-assets.ts` §`REALISTIC_PEOPLE`). 1024 until
- *   #5034, which asks for faces that hold up at 5 m: eight of them at 448 px
- *   each, a garment at 256, in one picture still and inside
- *   {@link REALISTIC_TEXTURE_MEMORY_BYTES}.
+ * - `people` 2048 — #5034: the heads, the bodies and the relief of the twelve
+ *   people beside the road (`realistic-assets.ts` §`REALISTIC_PEOPLE`), a face
+ *   and a body 512 px each and their relief at 256, so that a face holds up at
+ *   3 m. The library's own are 2048 px a face and a body: sixteen times the
+ *   memory, for texels no ride brings near enough to see.
+ * - `cyclist` 1024 — the scenery cyclist's one atlas (§`REALISTIC_CYCLIST`),
+ *   the first row of what every person wore until #5034.
  *
  * @test-facing held by `realistic-budget.test.ts`, which reads every committed
  * realistic file back off disk against it; the renderer spends it only on the
@@ -129,6 +131,7 @@ export const REALISTIC_TEXTURE_PIXELS = {
   rider: 1024,
   town: 1024,
   people: 2048,
+  cyclist: 1024,
 } as const;
 
 /**
@@ -2067,9 +2070,9 @@ export const REALISTIC_WINTER_LIGHTS_TRIANGLES = 8_000;
  * The most triangles the people may add to a realistic frame — #1541:
  * **32 000**, everybody `people.ts` lets into view, in one draw call. Until
  * #5034 sixteen bodies of 2 000 at most, and a flat figure of two triangles
- * for each one beyond; since then three near bodies, eight middling ones and
- * everybody at the far level (`people-body.ts` §`PEOPLE_LEVEL_MOST`,
- * §`PERSON_MAX_TRIANGLES`), which is 31 424.
+ * for each one beyond; since then everybody at one of three levels of
+ * detail or between two, each level given only where the frame has room for it
+ * (`people-levels.ts` §`PEOPLE_ROOM_TRIANGLES`, which is this figure).
  *
  * ⚠️ **Outside {@link REALISTIC_FRAME_TRIANGLES}, and NOT by that
  * constant's own rule**: people are drawn in the realistic world only. It is
@@ -2560,9 +2563,16 @@ export const REALISTIC_SHADE_WINDOW_BYTES = 4 * MEBIBYTE;
  * pieces is a smaller one — so the set is 48 527 306, 755 766 under.
  * The model shipped without normals and the atlas at 1024 px, which is as
  * small as three dressed people were made; the APK carries the same bytes
- * more, and a browser's first download does not move. #5034's eight people
- * at three levels, with normals and an atlas of 2048 px, are 2 213 618
- * bytes, 1 843 382 more, inside {@link REALISTIC_BUILD_BYTES} as it stands.
+ * more, and a browser's first download does not move.
+ *
+ * ## Twelve Rocketbox people, inside the 100 MiB below — #5034
+ *
+ * `people.bin` (1 077 132), its three pictures (709 196, 774 362 and
+ * 1 314 052) and the scenery cyclist's own two files (93 484 and 46 582) are
+ * **4 014 808** bytes where the three people's two were 370 236: 3 644 572
+ * more. The set with its transcoder is **61 083 037**, 43 774 563 under. The
+ * APK carries the same bytes more, and a browser's first download does not
+ * move: the files are outside the precache.
  *
  * ## The female rider, inside the same 47 MiB — #2839
  *

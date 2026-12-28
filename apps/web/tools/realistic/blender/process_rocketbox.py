@@ -372,12 +372,22 @@ def opaque_tile(prefix, part, used):
     return np.dstack([stored(made), np.ones((TILE, TILE))])
 
 
+# A headscarf's fringe, hemmed: its threads are a texel and a half apart in a
+# tile, and what is left of them there is a torn edge. Each box is a strip of
+# the picture, as columns and rows: the woven band at its top is made whole and
+# what hangs under it is taken away.
+HEMS = {"f202": [(0, 1290, 3, 58, 232), (0, 1790, 238, 293, 512)]}
+
+
 def card_tile(prefix):
     """The hair's cards, their colour spread under all that is see-through."""
     made = picture_of(prefix, "opacity_color")
     if made is None:
         return None
-    colour, opacity = linear(made[..., :3]), made[..., 3]
+    colour, opacity = linear(made[..., :3]), made[..., 3].copy()
+    for left, right, top, hem, end in HEMS.get(prefix, []):
+        opacity[top:hem, left:right] = 1
+        opacity[hem:end, left:right] = 0
     # The library leaves plain black where a card is hidden under another.
     colour = spread(colour, (opacity > 0.6) & (made[..., :3].max(2) > 6 / 255))
     while colour.shape[1] > TILE:

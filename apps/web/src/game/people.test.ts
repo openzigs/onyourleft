@@ -18,10 +18,8 @@ import { BARE_FROM_WINTER } from './bare-trees';
 import { HOUSE_KIT } from './bicycle';
 import { STRIDE_PER_HEIGHT, isGait } from './gait';
 import {
-  CLOTHES,
-  COATS,
-  HAIR,
-  HATS,
+  BUILD_HEIGHT,
+  KNITTED,
   NO_PEOPLE,
   PEOPLE_BODIES,
   PEOPLE_FAR_MAX,
@@ -31,10 +29,11 @@ import {
   PEOPLE_PER_METRE,
   PERSON_CLEARANCE_METRES,
   PERSON_HALF_WIDTH_METRES,
+  PERSON_HEIGHT,
   RUNNER_SHARE,
-  SKIN_TONES,
   VERGE_PEOPLE_PER_METRE,
   VERGE_WALK_FROM_CENTRE_METRES,
+  amongOthers,
   armLines,
   besideSideRoads,
   clearOfPavements,
@@ -48,6 +47,7 @@ import {
   villageDensity,
   walkLine,
   type PeopleOptions,
+  type PersonLook,
   type RoadDistance,
   type SideRoadLines,
   type WalkLine,
@@ -1112,76 +1112,132 @@ function chroma(hex: number): readonly [number, number] {
 
 describe('nobody on the pavement wears the rider’s jersey — the owner’s request of 2026-11-18', () => {
   // `scenery-cyclists.test.ts` §"no scenery cyclist wears the house kit" says
-  // why the distance is chromatic and why it is 15. A person's clothes are
-  // held to the JERSEY alone: the kit's other half is a near-black, and a
-  // street's clothes are rightly full of greys and blacks.
-  it('holds every colour a top, a coat, a hat or bottoms may be 15 chromatic ΔE*ab from the house kit’s jersey', () => {
+  // why the distance is chromatic and why it is 15. Since #5034 a person's
+  // clothes are photographs, looked at one by one when they were let in, and
+  // what is coloured here is their hat and scarf.
+  it('holds every colour a hat or a scarf may be 15 chromatic ΔE*ab from the house kit’s jersey', () => {
     const [ja, jb] = chroma(HOUSE_KIT.jersey);
-    const near = [...CLOTHES, ...COATS, ...HATS]
-      .filter((colour) => {
-        const [a, b] = chroma(colour);
-        return Math.hypot(a - ja, b - jb) < 15;
-      })
-      .map((colour) => colour.toString(16).padStart(6, '0'));
+    const near = KNITTED.filter((colour) => {
+      const [a, b] = chroma(colour);
+      return Math.hypot(a - ja, b - jb) < 15;
+    }).map((colour) => colour.toString(16).padStart(6, '0'));
     expect(near).toEqual([]);
-    // Every person's clothes come out of that list, so every person is held.
+    // Every person's come out of that list, so every person is held.
     for (let hash = 1; hash < 400; hash += 7) {
       const look = personLook(hash * 2_654_435_761);
-      expect(CLOTHES).toContain(look.top);
-      expect(CLOTHES).toContain(look.bottoms);
-      expect(COATS).toContain(look.coat);
-      expect(HATS).toContain(look.hat);
+      expect(KNITTED).toContain(look.hat);
+      expect(KNITTED).toContain(look.scarf);
     }
   });
 });
 
 describe('who somebody is, and what the season has them in — #5034', () => {
   const hashes = Array.from({ length: 1_200 }, (_, at) => (at + 1) * 2_654_435_761);
+  const SUMMER = { autumn: 0, winter: 0 };
+  const AUTUMN = { autumn: 1, winter: 0 };
+  const BARE = { autumn: 1, winter: BARE_FROM_WINTER };
+  const FROST = { autumn: 0, winter: 1 };
+  const looks = hashes.map((hash) => personLook(hash));
+  const bodyOf = (look: PersonLook, nature: typeof SUMMER) => {
+    const body = PEOPLE_BODIES[dressedFor(look, nature).body];
+    if (body === undefined) throw new Error('nobody');
+    return body;
+  };
 
-  it('draws every body, each in a skin and a hair of its own list, and no runner in street clothes', () => {
-    const seen = new Set<number>();
-    for (const hash of hashes) {
-      const look = personLook(hash);
-      const body = PEOPLE_BODIES[look.body];
-      if (body === undefined) throw new Error('nobody');
-      seen.add(look.body);
-      expect(body.skins.map((at) => SKIN_TONES[at])).toContain(look.skin);
-      expect(body.hair.map((name) => HAIR[name])).toContain(look.hair);
-      const height = personHeight(hash);
-      expect(height).toBeGreaterThanOrEqual(body.height[0]);
-      expect(height).toBeLessThanOrEqual(body.height[1]);
-      expect(PEOPLE_BODIES[personLook(hash, true).body]?.runs).toBe(true);
+  it('has every one of the twelve on some day, and nobody on a day they are not dressed for', () => {
+    const seen = new Set<string>();
+    for (const [nature, wear] of [
+      [SUMMER, 'light'],
+      [BARE, 'cool'],
+      [FROST, 'cool'],
+    ] as const) {
+      const that = new Set(looks.map((look) => bodyOf(look, nature)));
+      for (const { name, wears } of that) {
+        expect(wears, name).toContain(wear);
+        seen.add(name);
+      }
+      // As many as there are in clothes for it, both builds among them.
+      expect(that.size).toBe(PEOPLE_BODIES.filter(({ wears }) => wears.includes(wear)).length);
     }
-    expect([...seen].sort((a, b) => a - b)).toEqual(PEOPLE_BODIES.map((_, at) => at));
-    // The same person on every device and in every frame.
-    expect(personLook(hashes[3] ?? 0)).toEqual(personLook(hashes[3] ?? 0));
+    expect([...seen].sort()).toEqual(PEOPLE_BODIES.map(({ name }) => name).sort());
+    expect(PEOPLE_BODIES.length).toBe(12);
   });
 
-  it('has everybody on a path in clothes to run in, where they run, and at their body’s height', () => {
+  it('keeps who somebody is to their build, their height and themselves', () => {
+    for (const hash of hashes) {
+      const look = personLook(hash);
+      for (const nature of [SUMMER, AUTUMN, BARE, FROST]) {
+        expect(bodyOf(look, nature).build).toBe(look.build);
+      }
+      const [least, most] = BUILD_HEIGHT[look.build];
+      expect(least).toBeGreaterThanOrEqual(PERSON_HEIGHT[0]);
+      expect(most).toBeLessThanOrEqual(PERSON_HEIGHT[1]);
+      expect(personHeight(hash, look)).toBeGreaterThanOrEqual(least);
+      expect(personHeight(hash, look)).toBeLessThanOrEqual(most);
+      // The same person on every device and in every frame.
+      expect(personLook(hash)).toEqual(look);
+    }
+    const women = looks.filter(({ build }) => build === 'f').length / looks.length;
+    expect(women).toBeGreaterThan(0.5);
+    expect(women).toBeLessThan(0.7);
+  });
+
+  it('puts nobody in a jacket or a hat in summer, and everybody in winter clothes by the last leaf', () => {
+    const share = (what: (look: PersonLook) => boolean): number =>
+      looks.filter(what).length / looks.length;
+    const cool = (nature: typeof SUMMER): number =>
+      share((look) => !bodyOf(look, nature).wears.includes('light'));
+    const dressed = (nature: typeof SUMMER): number =>
+      share((look) => bodyOf(look, nature).wears.includes('cool'));
+    const hats = (nature: typeof SUMMER): number => share((look) => dressedFor(look, nature).hat);
+    expect(cool(SUMMER)).toBe(0);
+    expect([dressed(BARE), dressed(FROST)]).toEqual([1, 1]);
+    // Autumn at its height: most of them, and not all.
+    expect(dressed(AUTUMN)).toBeGreaterThan(0.75);
+    expect(cool(AUTUMN)).toBeLessThan(cool(FROST));
+    // A hat is winter's alone, and only on those one was made for.
+    expect([hats(SUMMER), hats(AUTUMN)]).toEqual([0, 0]);
+    expect(hats(FROST)).toBeGreaterThan(0.3);
+    for (const look of looks) {
+      const { body, hat } = dressedFor(look, FROST);
+      if (hat) expect(PEOPLE_BODIES[body]?.hat).toBe(true);
+    }
+    // And fewer of them while it is only as cold as the last leaf's day begins to be.
+    expect(hats({ autumn: 1, winter: BARE_FROM_WINTER * 0.6 })).toBeLessThan(hats(FROST));
+  });
+
+  it('has everybody who runs in clothes to run in, whatever the day, and nobody sit in a long skirt', () => {
+    for (const nature of [SUMMER, AUTUMN, BARE, FROST]) {
+      for (const hash of hashes.slice(0, 300)) {
+        expect(bodyOf(personLook(hash, undefined, 'runs'), nature).runs.length).toBeGreaterThan(0);
+        expect(bodyOf(personLook(hash, undefined, 'sits'), nature).sits).toBe(true);
+      }
+    }
     const { near, far } = peopleAt(
       walkLine(straight(10, 400), 3, 'park', 1, 4, ALONG_Z, true),
       options({ z: 200 }),
     );
-    const running = [...near, ...far].filter(({ gait }) => gait === 'run');
+    const everybody = [...near, ...far];
+    const running = everybody.filter(({ gait }) => gait === 'run');
     expect(running.length).toBeGreaterThan(3);
-    for (const person of running) expect(PEOPLE_BODIES[person.look.body]?.runs).toBe(true);
+    for (const { look } of running) expect(look.out).toBe('runs');
+    for (const { gait, look } of everybody) if (gait !== 'run') expect(look.out).toBe('about');
   });
 
-  it('puts nobody in a coat in summer, everybody in a coat and a hat by the last leaf, and some in autumn', () => {
-    const looks = hashes.map((hash) => personLook(hash));
-    const share = (autumn: number, winter: number, what: 'coat' | 'hat'): number =>
-      looks.filter((look) => dressedFor(look, { autumn, winter })[what]).length / looks.length;
-    expect([share(0, 0, 'coat'), share(0, 0, 'hat')]).toEqual([0, 0]);
-    expect([share(1, BARE_FROM_WINTER, 'coat'), share(1, BARE_FROM_WINTER, 'hat')]).toEqual([1, 1]);
-    expect([share(0, 1, 'coat'), share(0, 1, 'hat')]).toEqual([1, 1]);
-    const autumn = share(1, 0, 'coat');
-    expect(autumn).toBeGreaterThan(0.2);
-    expect(autumn).toBeLessThan(0.6);
-    // A hat after a coat, and never without one.
-    expect(share(1, 0, 'hat')).toBeLessThan(autumn);
-    for (const look of looks) {
-      const worn = dressedFor(look, { autumn: 1, winter: 0.2 });
-      expect(worn.hat && !worn.coat).toBe(false);
+  it('puts no two of the same person near each other on one street, on any day', () => {
+    for (const seed of hashes.slice(0, 60)) {
+      const line = Array.from({ length: 12 }, (_, nth) =>
+        personLook(seed + nth, amongOthers(seed, nth)),
+      );
+      for (const nature of [SUMMER, FROST]) {
+        const bodies = line.map((look) => dressedFor(look, nature).body);
+        // Never the next one, and seldom the one after.
+        bodies.slice(1).forEach((body, at) => {
+          expect(body).not.toBe(bodies[at]);
+        });
+        const after = bodies.slice(2).filter((body, at) => body === bodies[at]).length;
+        expect(after).toBeLessThanOrEqual(3);
+      }
     }
   });
 });

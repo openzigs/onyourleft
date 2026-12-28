@@ -1,111 +1,94 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * The people's skeleton — #5034: `people-rig.ts` poses the committed model's
- * own joints, and every assertion here moves the model's own points by the
- * matrices the shader is handed, as the shader does.
+ * The people's skeleton, posed — #5034: `people-rig.ts` over the committed
+ * file, and every assertion here moves the file's own vertices by the matrices
+ * the shader is handed, as the shader does.
  */
 
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { MOTIONS, motionPose, type Motion } from './gait';
-import { readGlb } from './model-bytes-testing';
-import { PERSON_BONES, personPartNamed } from './people-body';
+import { MOTIONS, gaitPose, isGait, type Motion } from './gait';
+import { PERSON_BONES, PersonKind, unpackVertex, type PersonVertex } from './people-body';
+import { readPeopleFile, type PeopleFileBody } from './people-file';
+import { BUILD_HEIGHT, PEOPLE_BODIES, RUN_SPEED, WALK_SPEED } from './people';
 import {
   MATRIX_NUMBERS,
-  RIG_BONES,
+  PERSON_BONE_NAMES,
+  PERSON_PARENTS,
   personRig,
   posePerson,
-  rigBone,
-  rigParent,
-  solesOf,
   standingOf,
+  walkFor,
+  type PersonDoing,
   type PersonRig,
   type RigPlace,
 } from './people-rig';
 import { REALISTIC_PEOPLE } from './realistic-assets';
-import { accessorValues } from './realistic-bytes-testing';
 
-const FILE = readGlb(
-  fileURLToPath(new URL(`../../public/realistic/${REALISTIC_PEOPLE.model}`, import.meta.url)),
+const FILE = readPeopleFile(
+  Uint8Array.from(
+    readFileSync(
+      fileURLToPath(new URL(`../../public/realistic/${REALISTIC_PEOPLE.people}`, import.meta.url)),
+    ),
+  ).buffer,
 );
-
-interface RiggedJson {
-  readonly nodes: readonly {
-    readonly name?: string;
-    readonly mesh?: number;
-    readonly skin?: number;
-    readonly children?: readonly number[];
-  }[];
-  readonly skins: readonly {
-    readonly joints: readonly number[];
-    readonly inverseBindMatrices: number;
-  }[];
-  readonly meshes: readonly {
-    readonly primitives: readonly {
-      readonly attributes: Readonly<Record<string, number>>;
-      readonly material?: number;
-    }[];
-  }[];
-}
-const JSON_OF = FILE.json as unknown as RiggedJson;
-const read = (index: number): Float64Array => accessorValues(FILE.json, FILE.binary, index).values;
 
 interface Person {
   readonly name: string;
+  readonly body: PeopleFileBody;
   readonly rig: PersonRig;
-  /** The near body's shoes: four numbers a vertex, its bone and its place. */
-  readonly shoes: readonly number[];
+  readonly vertices: readonly PersonVertex[];
 }
 
-/** Each person's rig, measured off the file as `three-renderer.ts` measures it off a loaded scene. */
-const PEOPLE: readonly Person[] = JSON_OF.nodes.flatMap((node): Person[] => {
-  const part = personPartNamed(node.name ?? '');
-  if (part?.level !== 'near' || part.group !== 'always') return [];
-  const skin = JSON_OF.skins[node.skin ?? -1];
-  const mesh = JSON_OF.meshes[node.mesh ?? -1];
-  if (skin === undefined || mesh === undefined) throw new Error('a person with no body');
-  const names = skin.joints.map((joint) => JSON_OF.nodes[joint]?.name ?? '');
-  expect(names).toEqual([...RIG_BONES]);
-  const inverse = read(skin.inverseBindMatrices);
-  const joints = new Float64Array(PERSON_BONES * 3);
-  names.forEach((_, bone) => {
-    for (let axis = 0; axis < 3; axis += 1) {
-      joints[bone * 3 + axis] = -(inverse[bone * 16 + 12 + axis] ?? 0);
-    }
-  });
-  const shoes: number[] = [];
-  let lowest = Number.POSITIVE_INFINITY;
-  let highest = Number.NEGATIVE_INFINITY;
-  for (const primitive of mesh.primitives) {
-    const place = read(primitive.attributes['POSITION'] as number);
-    const bones = read(primitive.attributes['JOINTS_0'] as number);
-    const shod = FILE.json.materials?.[primitive.material ?? -1]?.name === 'shoes';
-    for (let vertex = 0; vertex < place.length / 3; vertex += 1) {
-      const at = [0, 1, 2].map((axis) => place[vertex * 3 + axis] ?? 0);
-      lowest = Math.min(lowest, at[1] ?? 0);
-      highest = Math.max(highest, at[1] ?? 0);
-      if (shod) shoes.push(bones[vertex * 4] ?? -1, ...at);
-    }
-  }
-  return [{ name: part.person, rig: personRig(joints, highest - lowest, solesOf(shoes)), shoes }];
+const PEOPLE: readonly Person[] = FILE.bodies.map((body) => {
+  const { first, triangles } = body.groups.near.always;
+  const own = new Set(FILE.corners.subarray(first * 3, (first + triangles) * 3));
+  return {
+    name: body.name,
+    body,
+    rig: personRig(body.build, FILE.joints[body.build], body.height, body.soles),
+    vertices: [...own].map((vertex) => unpackVertex(FILE.vertices, vertex * 4)),
+  };
 });
 
 const HERE: RigPlace = { x: 12, y: 3, z: -40, yaw: 0.7, height: 1.72 };
+const FLAT: RigPlace = { x: 0, y: 0, z: 0, yaw: 0, height: 1.72 };
+type Bone = (typeof PERSON_BONE_NAMES)[number];
 
-/** A person posed, and where a point of a bone at rest is then. */
+const walking = (pace: number, gone: number, id = 7): PersonDoing => ({
+  id,
+  gait: 'walk',
+  phase: 0,
+  pace,
+  clock: gone,
+});
+const doing = (gait: Motion, phase: number): PersonDoing => ({
+  id: 7,
+  gait,
+  phase,
+  pace: gait === 'walk' ? 1.4 : gait === 'run' ? 3 : 0,
+  clock: phase * 3,
+});
+
+/** Somebody posed: where a point moved by one bone is, and by a vertex' three. */
 function posed(
   person: Person,
-  motion: Motion,
-  phase: number,
+  what: PersonDoing,
   place: RigPlace = HERE,
-): (bone: number, at: readonly number[]) => [number, number, number] {
+): {
+  readonly point: (bone: number, at: readonly number[]) => [number, number, number];
+  readonly vertex: (vertex: PersonVertex) => [number, number, number];
+  readonly joint: (bone: Bone) => [number, number, number];
+} {
   const rows = new Float32Array(PERSON_BONES * MATRIX_NUMBERS + 5).fill(-9);
-  posePerson(person.rig, motionPose(motion, phase), place, rows, 5);
+  posePerson(person.rig, FILE.clips, what, place, rows, 5);
+  // It writes a person's own numbers and none before them.
   expect([...rows.slice(0, 5)]).toEqual([-9, -9, -9, -9, -9]);
-  return (bone, at) =>
+  const point = (bone: number, at: readonly number[]): [number, number, number] =>
     [0, 1, 2].map((row) =>
       [...at, 1].reduce(
         (sum, value, column) =>
@@ -113,39 +96,50 @@ function posed(
         0,
       ),
     ) as [number, number, number];
+  return {
+    point,
+    vertex: ({ bones, weights, place: at }) => {
+      const each = bones.map((bone) => point(bone, at));
+      return [0, 1, 2].map((axis) =>
+        each.reduce((sum, value, slot) => sum + (value[axis] ?? 0) * (weights[slot] ?? 0), 0),
+      ) as [number, number, number];
+    },
+    joint: (bone) => {
+      const at = PERSON_BONE_NAMES.indexOf(bone);
+      return point(at, [...person.rig.joints.slice(at * 3, at * 3 + 3)]);
+    },
+  };
 }
 
-const joint = (person: Person, name: (typeof RIG_BONES)[number]): number[] => [
-  ...person.rig.joints.slice(rigBone(name) * 3, rigBone(name) * 3 + 3),
-];
+const spreadOf = (values: readonly number[]): number => Math.max(...values) - Math.min(...values);
 
-describe('a person’s skeleton, posed', () => {
-  it('hangs each bone from the one the model’s own skeleton hangs it from', () => {
-    expect(PEOPLE.length).toBe(8);
-    const skin = JSON_OF.skins[0];
-    if (skin === undefined) throw new Error('no skeleton');
-    skin.joints.forEach((node, bone) => {
-      const parent = skin.joints.findIndex((other) =>
-        JSON_OF.nodes[other]?.children?.includes(node),
-      );
-      expect(rigParent(bone), RIG_BONES[bone]).toBe(parent);
+describe('a person’s skeleton, posed — #5034', () => {
+  it('has a parent before every bone but the pelvis, and a joint for each in both builds', () => {
+    expect(PERSON_BONE_NAMES.length).toBe(PERSON_BONES);
+    expect(PERSON_PARENTS.length).toBe(PERSON_BONES);
+    expect(PERSON_PARENTS[0]).toBe(-1);
+    PERSON_PARENTS.slice(1).forEach((parent, at) => {
+      expect(parent).toBeGreaterThanOrEqual(0);
+      expect(parent).toBeLessThan(at + 1);
     });
+    for (const joints of Object.values(FILE.joints)) expect(joints.length).toBe(PERSON_BONES * 3);
   });
 
-  it('puts the lower shoe on the ground at every phase of every motion, but for a run’s flight', () => {
+  it('puts the lower shoe on the ground at every phase of everything they do, but for a run’s flight', () => {
     for (const person of PEOPLE) {
+      const feet = person.vertices.filter(({ place }) => place[1] < 0.06);
+      expect(feet.length, person.name).toBeGreaterThan(20);
       for (const motion of MOTIONS) {
         for (let phase = 0; phase < 1; phase += 1 / 24) {
-          const of = posed(person, motion, phase);
-          let lowest = Number.POSITIVE_INFINITY;
-          for (let at = 0; at < person.shoes.length; at += 4) {
-            const [, y] = of(person.shoes[at] ?? 0, person.shoes.slice(at + 1, at + 4));
-            lowest = Math.min(lowest, y);
-          }
-          const flight = (motionPose(motion, phase).lift / 1.75) * HERE.height;
-          // Under it by no more than what the soles' few points miss of the whole shoe.
-          expect(lowest - HERE.y - flight, `${person.name} ${motion}`).toBeLessThan(0.002);
-          expect(lowest - HERE.y - flight, `${person.name} ${motion}`).toBeGreaterThan(-0.012);
+          const at = posed(person, doing(motion, phase));
+          const lowest = Math.min(...feet.map((vertex) => at.vertex(vertex)[1]));
+          const flight =
+            motion === 'run' && isGait(motion)
+              ? (gaitPose(motion, phase).lift / 1.75) * HERE.height
+              : 0;
+          // Not under the ground, and off it by less than anybody can see.
+          expect(lowest - HERE.y - flight, `${person.name} ${motion}`).toBeLessThan(0.012);
+          expect(lowest - HERE.y - flight, `${person.name} ${motion}`).toBeGreaterThan(-0.025);
         }
       }
     }
@@ -154,61 +148,259 @@ describe('a person’s skeleton, posed', () => {
   it('stands them where they are, as tall as they are, facing the way they face', () => {
     for (const person of PEOPLE) {
       const rows = new Float32Array(PERSON_BONES * MATRIX_NUMBERS);
-      for (const [motion, phase] of [
-        ['stand', 0],
-        ['walk', 0.3],
-        ['run', 0.8],
-      ] as const) {
-        posePerson(person.rig, motionPose(motion, phase), HERE, rows, 0);
+      for (const what of [doing('stand', 0.2), doing('walk', 0.3), doing('run', 0.8)]) {
+        posePerson(person.rig, FILE.clips, what, HERE, rows, 0);
         const back = standingOf(person.rig, rows, 0);
-        expect(Math.hypot(back.x - HERE.x, back.z - HERE.z), motion).toBeLessThan(0.05);
+        expect(Math.hypot(back.x - HERE.x, back.z - HERE.z), what.gait).toBeLessThan(0.08);
         expect(back.height).toBeCloseTo(HERE.height, 5);
       }
-      // Facing: a step ahead of the pelvis at rest is a step along the yaw.
-      const of = posed(person, 'stand', 0);
-      const pelvis = joint(person, 'root');
-      const from = of(0, pelvis);
-      const to = of(0, [pelvis[0] ?? 0, pelvis[1] ?? 0, (pelvis[2] ?? 0) + 1]);
-      expect(Math.atan2(to[0] - from[0], to[2] - from[2])).toBeCloseTo(HERE.yaw, 1);
+      // Facing: the toes are ahead of the ankles, along the yaw, to a few degrees of turn-out.
+      const { joint } = posed(person, doing('stand', 0));
+      const ahead = (axis: number): number =>
+        (['L', 'R'] as const).reduce(
+          (sum, side) =>
+            sum + (joint(`${side} Toe0`)[axis] ?? 0) - (joint(`${side} Foot`)[axis] ?? 0),
+          0,
+        );
+      expect(Math.abs(Math.atan2(ahead(0), ahead(2)) - HERE.yaw), person.name).toBeLessThan(0.25);
+    }
+  });
+});
+
+describe('they walk by the library’s own movements — #5034', () => {
+  it('ships seven walks and an idle a build, each closed: its end is its beginning', () => {
+    const walks = FILE.clips.filter(({ travel }) => travel > 0);
+    expect(walks.length).toBe(7);
+    for (const build of ['f', 'm'] as const) {
+      expect(FILE.clips.filter((clip) => clip.build === build && clip.travel === 0).length).toBe(1);
+    }
+    for (const { name, samples, turns, pelvis } of FILE.clips) {
+      const size = PERSON_BONES * 4;
+      const last = (samples - 1) * size;
+      let apart = 0;
+      for (let bone = 0; bone < PERSON_BONES; bone += 1) {
+        const dot = [0, 1, 2, 3].reduce(
+          (sum, i) =>
+            sum +
+            ((turns[bone * 4 + i] ?? 0) / 32_767) * ((turns[last + bone * 4 + i] ?? 0) / 32_767),
+          0,
+        );
+        apart = Math.max(apart, 2 * Math.acos(Math.min(1, Math.abs(dot))));
+      }
+      // Under the turn between two samples of a brisk walk.
+      expect(apart, name).toBeLessThan(0.12);
+      const step = [0, 1, 2].map(
+        (axis) => (pelvis[(samples - 1) * 3 + axis] ?? 0) - (pelvis[axis] ?? 0),
+      );
+      expect(Math.hypot(...step), name).toBeLessThan(0.03);
     }
   });
 
-  it('swings opposite legs, and an arm with the other side’s leg', () => {
-    const flat = { x: 0, y: 0, z: 0, yaw: 0, height: 1.72 };
+  it('does not slide a foot that is down, at any speed anybody beside the road walks', () => {
+    let worst = 0;
     for (const person of PEOPLE) {
-      const ahead = (name: (typeof RIG_BONES)[number], phase: number): number =>
-        posed(person, 'walk', phase, flat)(rigBone(name), joint(person, name))[2];
-      const phases = Array.from({ length: 24 }, (_, at) => at / 24);
-      const swing = (name: (typeof RIG_BONES)[number]): number[] =>
-        phases.map((phase) => ahead(name, phase));
+      const { soles } = person.rig;
+      const height = BUILD_HEIGHT[person.body.build][0] + 0.1;
+      for (const pace of [WALK_SPEED[0], 1.35, WALK_SPEED[1]]) {
+        const slides: number[] = [];
+        const step = 0.01;
+        const pointsAt = (gone: number): [number, number, number][] => {
+          // Going ahead along +z as they go.
+          const { point } = posed(person, walking(pace, gone), { ...FLAT, height, z: gone });
+          return Array.from({ length: soles.length / 4 }, (_, at) =>
+            point(soles[at * 4] ?? 0, [...soles.slice(at * 4 + 1, at * 4 + 4)]),
+          );
+        };
+        let before = pointsAt(0);
+        for (let gone = step; gone < 3; gone += step) {
+          const now = pointsAt(gone);
+          const heights = now.map(([, y]) => y);
+          const down = heights.indexOf(Math.min(...heights));
+          const [was, is] = [before[down], now[down]];
+          if (was !== undefined && is !== undefined) {
+            slides.push(Math.hypot(is[0] - was[0], is[2] - was[2]) / step);
+          }
+          before = now;
+        }
+        // Metres the foot that is down moves, a metre gone.
+        const mean = slides.reduce((a, b) => a + b, 0) / slides.length;
+        worst = Math.max(worst, mean);
+        expect(mean, `${person.name} at ${String(pace)} m/s`).toBeLessThan(0.16);
+      }
+    }
+    // THE CONTROL: played by a clock that is not their speed's, the same walk slides.
+    const person = PEOPLE[0] as Person;
+    const { soles } = person.rig;
+    const drift = (rate: number): number => {
+      let sum = 0;
+      let count = 0;
+      for (let gone = 0; gone < 3; gone += 0.01) {
+        const at = (g: number) => posed(person, walking(1.4, g * rate), { ...FLAT, z: g }).point;
+        const [a, b] = [at(gone), at(gone + 0.01)];
+        const points = Array.from({ length: soles.length / 4 }, (_, i) => {
+          const rest = [...soles.slice(i * 4 + 1, i * 4 + 4)];
+          return [a(soles[i * 4] ?? 0, rest), b(soles[i * 4] ?? 0, rest)] as const;
+        });
+        const [was, is] = points.reduce((low, each) => (each[1][1] < low[1][1] ? each : low));
+        sum += Math.hypot(is[0] - was[0], is[2] - was[2]) / 0.01;
+        count += 1;
+      }
+      return sum / count;
+    };
+    expect(drift(1.5)).toBeGreaterThan(2 * drift(1));
+    console.log(
+      `#5034: a foot that is down moves ${(worst * 100).toFixed(1)} cm a metre at the most`,
+    );
+  });
+
+  it('swings opposite legs, and an arm with the other side’s leg, by less than a march does', () => {
+    for (const person of PEOPLE) {
+      const poses = Array.from({ length: 24 }, (_, at) =>
+        posed(person, walking(1.4, at / 12), FLAT),
+      );
+      const swing = (bone: Bone): number[] => poses.map(({ joint }) => joint(bone)[2]);
       const together = (one: number[], two: number[]): number => {
         const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
         const [a, b] = [mean(one), mean(two)];
         return one.reduce((sum, value, at) => sum + (value - a) * ((two[at] ?? 0) - b), 0);
       };
-      const [left, right] = [swing('foot.L'), swing('foot.R')];
+      const [left, right] = [swing('L Foot'), swing('R Foot')];
       expect(together(left, right), person.name).toBeLessThan(0);
-      expect(together(left, swing('wrist.R')), person.name).toBeGreaterThan(0);
-      expect(together(left, swing('wrist.L')), person.name).toBeLessThan(0);
+      expect(together(left, swing('R Hand')), person.name).toBeGreaterThan(0);
+      expect(together(left, swing('L Hand')), person.name).toBeLessThan(0);
       // Non-vacuity: a stride, not a shuffle.
-      expect(Math.max(...left) - Math.min(...left), person.name).toBeGreaterThan(0.4);
+      expect(spreadOf(left), person.name).toBeGreaterThan(0.4);
+      // The arms: they swing, and stay by the side — 0.5 m from hip to hand as the library has them.
+      expect(spreadOf(swing('L Hand')), person.name).toBeGreaterThan(0.12);
+      for (const side of ['L', 'R'] as const) {
+        const out = poses.map(
+          ({ joint }) =>
+            Math.abs(joint(`${side} Hand`)[0]) - Math.abs(joint(`${side} UpperArm`)[0]),
+        );
+        expect(Math.max(...out), `${person.name} ${side}`).toBeLessThan(0.2);
+      }
+    }
+  });
+
+  it('gives them the walk whose own pace is nearest theirs, and not one walk to everybody', () => {
+    for (const build of ['f', 'm'] as const) {
+      const own = (clip: (typeof FILE.clips)[number]): number =>
+        (clip.travel * clip.fps) / (clip.samples - 1);
+      const chosen = new Set<string>();
+      for (let id = 1; id < 60; id += 1) {
+        for (const pace of [1.1, 1.35, 1.6]) {
+          const clip = walkFor(FILE.clips, build, { id, pace }, 1);
+          expect(clip?.build).toBe(build);
+          chosen.add(clip?.name ?? '');
+          // The legs go at most a third faster or slower than the walk was made.
+          expect(Math.abs(Math.log(pace / own(clip as (typeof FILE.clips)[number])))).toBeLessThan(0.33);
+        }
+        // The same walk every frame.
+        expect(walkFor(FILE.clips, build, { id, pace: 1.3 }, 1)).toBe(
+          walkFor(FILE.clips, build, { id, pace: 1.3 }, 1),
+        );
+      }
+      expect(chosen.size, build).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('walks no two of them in step, and moves nobody by a jump', () => {
+    const person = PEOPLE[2] as Person;
+    const feet = (id: number): number[] =>
+      Array.from(
+        { length: 12 },
+        (_, at) => posed(person, walking(1.4, at / 8, id), FLAT).joint('L Foot')[2],
+      );
+    const [one, two] = [feet(11), feet(12)];
+    expect(Math.max(...one.map((value, at) => Math.abs(value - (two[at] ?? 0))))).toBeGreaterThan(
+      0.1,
+    );
+    // From one frame to the next, over three strides, nothing moves more than a foot in swing does.
+    for (const what of [
+      (at: number) => walking(1.4, at),
+      (at: number) => ({ ...doing('stand', 0), clock: at * 20 }),
+    ]) {
+      const joints = (at: number) => {
+        const { joint } = posed(person, what(at), FLAT);
+        return PERSON_BONE_NAMES.map((name) => joint(name));
+      };
+      let before = joints(0);
+      for (let at = 0.02; at < 5; at += 0.02) {
+        const now = joints(at);
+        now.forEach((place, bone) => {
+          const moved = Math.hypot(
+            ...place.map((value, axis) => value - (before[bone]?.[axis] ?? 0)),
+          );
+          expect(moved, `${PERSON_BONE_NAMES[bone] ?? ''} at ${String(at)}`).toBeLessThan(0.12);
+        });
+        before = now;
+      }
+    }
+  });
+
+  it('runs those dressed to run by this project’s own run, a foot under them as they go', () => {
+    const runners = PEOPLE.filter((_, at) => (PEOPLE_BODIES[at]?.runs.length ?? 0) > 0);
+    expect(runners.map(({ name }) => name)).toEqual([
+      'Sports_Female_02',
+      'Male_Adult_18',
+      'Sports_Male_04',
+    ]);
+    for (const person of runners) {
+      const poses = Array.from({ length: 24 }, (_, at) =>
+        posed(person, { ...doing('run', at / 24), pace: RUN_SPEED[0] }, FLAT),
+      );
+      expect(spreadOf(poses.map(({ joint }) => joint('L Foot')[2])), person.name).toBeGreaterThan(
+        0.6,
+      );
+      // Elbows bent: the hands are carried and do not hang.
+      for (const { joint } of poses) {
+        expect(joint('L Hand')[1], person.name).toBeGreaterThan(0.9);
+      }
     }
   });
 
   it('hangs the arms of somebody standing by their side, which the rest pose holds out', () => {
-    const flat = { x: 0, y: 0, z: 0, yaw: 0, height: 1.72 };
     for (const person of PEOPLE) {
-      const of = posed(person, 'stand', 0, flat);
+      const { joint } = posed(person, doing('stand', 0), FLAT);
+      const rest = (bone: Bone): number =>
+        Math.abs(person.rig.joints[PERSON_BONE_NAMES.indexOf(bone) * 3] ?? 0);
       for (const side of ['L', 'R'] as const) {
-        const shoulder = of(rigBone(`upperarm01.${side}`), joint(person, `upperarm01.${side}`));
-        const wrist = of(rigBone(`wrist.${side}`), joint(person, `wrist.${side}`));
-        const out = Math.abs(wrist[0]) - Math.abs(shoulder[0]);
-        expect(out, person.name).toBeLessThan(0.15);
-        expect(out, person.name).toBeGreaterThan(-0.05);
+        const [shoulder, wrist] = [joint(`${side} UpperArm`), joint(`${side} Hand`)];
+        expect(Math.abs(wrist[0]) - Math.abs(shoulder[0]), person.name).toBeLessThan(0.2);
         expect(shoulder[1] - wrist[1], person.name).toBeGreaterThan(0.35);
-        // At rest they reach well out.
-        const rest = Math.abs(joint(person, `wrist.${side}`)[0] ?? 0);
-        expect(rest - Math.abs(joint(person, `upperarm01.${side}`)[0] ?? 0)).toBeGreaterThan(0.25);
+        expect(rest(`${side} Hand`) - rest(`${side} UpperArm`)).toBeGreaterThan(0.25);
+      }
+    }
+  });
+
+  it('opens no gap in the front of a skirt in mid-stride, and puts no knee through it', () => {
+    for (const name of ['Female_Adult_15', 'Female_Party_02', 'Female_Adult_06']) {
+      const person = PEOPLE.find((each) => each.name === name) as Person;
+      const cloth = person.vertices.filter(
+        ({ kind, place }) => kind === PersonKind.cloth && place[1] > 0.4 && place[1] < 1,
+      );
+      const middle = cloth.filter(({ place }) => Math.abs(place[0]) < 0.03);
+      expect(middle.length, name).toBeGreaterThan(5);
+      // A leg, which a hand is not: that is out to the side in the rest pose.
+      const legs = person.vertices.filter(
+        ({ kind, place }) =>
+          kind === PersonKind.handOrLeg &&
+          Math.abs(place[0]) < 0.4 &&
+          place[1] > 0.3 &&
+          place[1] < 1,
+      );
+      // The long dress has none under it to come through.
+      if (name !== 'Female_Adult_06') expect(legs.length, name).toBeGreaterThan(10);
+      for (let gone = 0; gone < 1.4; gone += 0.1) {
+        const at = posed(person, walking(1.4, gone), { ...FLAT, height: person.body.height });
+        // Halfway between the legs it stays: nobody's skirt goes over to one side.
+        for (const vertex of middle)
+          expect(Math.abs(at.vertex(vertex)[0]), name).toBeLessThan(0.16);
+        // And a leg is no further ahead than the cloth in front of it.
+        const front = Math.max(...cloth.map((vertex) => at.vertex(vertex)[2]));
+        const over = legs.map((vertex) => at.vertex(vertex));
+        const hem = Math.min(...cloth.map((vertex) => at.vertex(vertex)[1]));
+        for (const [, y, z] of over) if (y > hem + 0.1) expect(z, name).toBeLessThan(front + 0.005);
       }
     }
   });

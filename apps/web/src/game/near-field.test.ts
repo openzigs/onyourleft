@@ -645,14 +645,17 @@ describe('clearOfTheCamera — what the renderer is handed', () => {
 describe('peopleClearOfTheCamera — the people the renderer is handed (#1835)', () => {
   /** A person standing at `(x, z)`, on the road's plane under the {@link LEVEL} eye. */
   const person = (x: number, z: number): Person => ({
+    id: 1,
     x,
     y: 0,
     z,
     yaw: 0,
     gait: 'walk',
     phase: 0,
+    pace: 1.4,
+    clock: 0,
     height: 1.75,
-    look: { body: 0, skin: 0, top: 0, coat: 0, bottoms: 0, shoes: 0, hair: 0, hat: 0, hardy: 0.5 },
+    look: { build: 'f', pick: 0, out: 'about', hat: 0, scarf: 0, hardy: 0.5 },
     distance: z,
     on: 'footway',
   });

@@ -1,43 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * The people's bodies — #1541, the owner's request of 2026-11-18 (real
- * models) and #5034 (eight of them, dressed for the season, at three levels).
- * The committed model is read back through glTF 2.0's own accessors, which is
- * what a loader reads, and held to the budgets its drawing spends: a body's
- * triangles, the most of them in a frame, and the three data tables. What
- * jsdom cannot do — draw them, count the call — `browser/game.browser.spec.ts`
- * §"#1541" does, and `realistic-textures.test.ts` reads the belt back through
- * the real loader.
+ * The people's bodies — #1541, and since #5034 twelve of Microsoft's Rocketbox
+ * people at three levels of detail, and the scenery cyclist's one. The
+ * committed files are read back as the renderer reads them and held to the
+ * budgets their drawing spends. What jsdom cannot do — draw them, count the
+ * call — `browser/game.browser.spec.ts` §"#1541" does, and
+ * `realistic-textures.test.ts` reads the belt back through the real loader.
  */
 
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 import { GlslProgram } from './glsl-program-testing';
-import { readGlb, type GlbFile } from './model-bytes-testing';
+import { readGlb } from './model-bytes-testing';
 import {
+  CYCLIST_BODY_MAX_TRIANGLES,
   PEOPLE_BODY_COUNT,
   PEOPLE_CHUNK_TRIANGLES,
   PEOPLE_LEVELS,
-  PEOPLE_LEVEL_BAND,
-  PEOPLE_LEVEL_METRES,
-  PEOPLE_LEVEL_MOST,
   PERSON_ANIMATION_MAX_BYTES,
-  PERSON_GROUPS,
+  PERSON_BONES,
   PERSON_MAX_TRIANGLES,
-  PersonRegion,
+  PersonKind,
   SKIN_LUMINANCE,
   VERTEX_REACH_METRES,
-  levelReach,
-  levelShares,
+  cyclistPartNamed,
   packNormal,
   packVertex,
   peopleTableBytes,
-  personPartNamed,
-  presentAt,
-  regionNamed,
   skinAlbedo,
   unpackNormal,
   unpackVertex,
@@ -45,391 +38,260 @@ import {
   type PersonGroup,
   type PersonVertex,
 } from './people-body';
-import {
-  CLOTHES,
-  PEOPLE_BODIES,
-  PEOPLE_FAR_MAX,
-  PEOPLE_NEAR_MAX,
-  PERSON_HEIGHT,
-  SKIN_TONES,
-} from './people';
-import { REALISTIC_PEOPLE, REALISTIC_RIDER } from './realistic-assets';
-import { REALISTIC_PEOPLE_TRIANGLES, REALISTIC_TEXTURE_PIXELS } from './realistic-budget';
+import { readPeopleFile, type PeopleFileBody } from './people-file';
+import { BUILD_HEIGHT, PEOPLE_BODIES, PEOPLE_FAR_MAX, PEOPLE_NEAR_MAX } from './people';
+import { PERSON_BONE_NAMES } from './people-rig';
+import { REALISTIC_CYCLIST, REALISTIC_PEOPLE, REALISTIC_RIDER } from './realistic-assets';
+import { REALISTIC_TEXTURE_PIXELS } from './realistic-budget';
 import { accessorValues, fileKtx2Facts } from './realistic-bytes-testing';
-import { SCENERY_CYCLISTS_MAX } from './scenery-cyclists';
-import { PEOPLE_COLOUR_GLSL, PEOPLE_DITHER_GLSL, PEOPLE_VERTEX_GLSL } from './three-renderer';
+import { SCENERY_CYCLISTS_MAX, SKIN } from './scenery-cyclists';
+import {
+  PEOPLE_COLOUR_GLSL,
+  PEOPLE_DITHER_GLSL,
+  PEOPLE_KIND_GLSL,
+  PEOPLE_VERTEX_GLSL,
+} from './three-renderer';
 
 const shipped = (file: string): string =>
   fileURLToPath(new URL(`../../public/realistic/${file}`, import.meta.url));
 
+const FILE = readPeopleFile(Uint8Array.from(readFileSync(shipped(REALISTIC_PEOPLE.people))).buffer);
+const CYCLIST = readGlb(shipped(REALISTIC_CYCLIST.model));
+
 /** What the tests read of a file's nodes and skins, which `GltfDocument` does not type. */
 interface Rigged {
-  readonly nodes: readonly {
-    readonly name?: string;
-    readonly mesh?: number;
-    readonly skin?: number;
-  }[];
+  readonly nodes: readonly { readonly name?: string }[];
   readonly skins: readonly {
     readonly joints: readonly number[];
     readonly inverseBindMatrices: number;
   }[];
-  readonly meshes: readonly {
-    readonly name?: string;
-    readonly primitives: readonly {
-      readonly attributes: Readonly<Record<string, number>>;
-      readonly indices: number;
-      readonly material?: number;
-    }[];
-  }[];
 }
 
-/** A vertex of the committed model: where it is, its region, and the bone that moves it most. */
-interface VertexRead {
-  readonly at: readonly [number, number, number];
-  readonly region: string;
-  readonly bone: string;
+/** The vertices one group of a body draws at a level, one a corner, as the shader unpacks them. */
+function cornersOf(body: PeopleFileBody, level: PeopleLevel, group: PersonGroup): PersonVertex[] {
+  const { first, triangles } = body.groups[level][group];
+  return [...FILE.corners.subarray(first * 3, (first + triangles) * 3)].map((vertex) =>
+    unpackVertex(FILE.vertices, vertex * 4),
+  );
 }
 
-/** One group of one person at one level: what a chunk of the draw is a piece of. */
-interface PartRead {
-  readonly triangles: number;
-  readonly regions: readonly string[];
-  readonly vertices: readonly VertexRead[];
-  /** The bounds of its texture coordinates, `[uMin, vMin, uMax, vMax]`, and how many bones move a vertex at most. */
-  readonly uvBounds: readonly [number, number, number, number];
-  readonly bonesAtOnce: number;
+/** The bone that moves a vertex most. */
+function boneOf({ bones, weights }: PersonVertex): string {
+  return PERSON_BONE_NAMES[bones[weights.indexOf(Math.max(...weights))] ?? -1] ?? '';
 }
 
-/** One person of the committed model. */
-interface PersonRead {
-  readonly name: string;
-  readonly bones: readonly string[];
-  readonly inverseBind: readonly number[];
-  readonly parts: Readonly<Record<PeopleLevel, Readonly<Record<PersonGroup, PartRead>>>>;
-  /** Where a bone's joint is at rest. */
-  readonly joint: (bone: string) => [number, number, number];
-}
+/** What one person's whole chunks are at a level, with a hat on or not. */
+const drawnAt = (body: PeopleFileBody, level: PeopleLevel, hat: boolean): number =>
+  PEOPLE_CHUNK_TRIANGLES *
+  (['always', hat ? 'hat' : 'bare'] as const).reduce(
+    (sum, group) => sum + Math.ceil(body.groups[level][group].triangles / PEOPLE_CHUNK_TRIANGLES),
+    0,
+  );
 
-function peopleOf(file: GlbFile): PersonRead[] {
-  const rigged = file.json as unknown as Rigged;
-  const read = (index: number): number[] => [
-    ...accessorValues(file.json, file.binary, index).values,
-  ];
-  const people = new Map<string, PersonRead>();
-  for (const node of rigged.nodes) {
-    if (node.mesh === undefined || node.skin === undefined) continue;
-    const part = personPartNamed(node.name ?? '');
-    const mesh = rigged.meshes[node.mesh];
-    const skin = rigged.skins[node.skin];
-    if (part === undefined || mesh === undefined || skin === undefined) {
-      throw new Error(`a node of nobody: ${node.name ?? ''}`);
+describe('the people the file holds — #5034, ADR 0121', () => {
+  it('ships the twelve `people.ts` draws from, in its order, each of the build it says', () => {
+    expect(FILE.bodies.map(({ name }) => name)).toEqual(PEOPLE_BODIES.map(({ name }) => name));
+    expect(FILE.bodies.map(({ build }) => build)).toEqual(PEOPLE_BODIES.map(({ build }) => build));
+    expect(FILE.bodies.length).toBe(PEOPLE_BODY_COUNT);
+    for (const { name, build, height } of FILE.bodies) {
+      // Drawn at nearly the height they were made at, whatever a ride's seed says.
+      const [least, most] = BUILD_HEIGHT[build];
+      expect(least / height, name).toBeGreaterThan(0.85);
+      expect(most / height, name).toBeLessThan(1.15);
     }
-    const bones = skin.joints.map((joint) => rigged.nodes[joint]?.name ?? '');
-    const inverse = read(skin.inverseBindMatrices);
-    const vertices: VertexRead[] = [];
-    const bounds: [number, number, number, number] = [1, 1, 0, 0];
-    let bonesAtOnce = 0;
-    for (const primitive of mesh.primitives) {
-      const [position, joints, weights, uv] = [
-        'POSITION',
-        'JOINTS_0',
-        'WEIGHTS_0',
-        'TEXCOORD_0',
-      ].map((name) => read(primitive.attributes[name] as number)) as [
-        number[],
-        number[],
-        number[],
-        number[],
-      ];
-      const region = file.json.materials?.[primitive.material ?? -1]?.name ?? '';
-      for (let vertex = 0; vertex < position.length / 3; vertex += 1) {
-        const shares = weights.slice(vertex * 4, vertex * 4 + 4);
-        bonesAtOnce = Math.max(bonesAtOnce, shares.filter((share) => share > 0).length);
-        const most = shares.indexOf(Math.max(...shares));
-        vertices.push({
-          at: position.slice(vertex * 3, vertex * 3 + 3) as [number, number, number],
-          region,
-          bone: bones[joints[vertex * 4 + most] ?? -1] ?? '',
-        });
-        const [u, v] = [uv[vertex * 2] ?? 0, uv[vertex * 2 + 1] ?? 0];
-        bounds[0] = Math.min(bounds[0], u);
-        bounds[1] = Math.min(bounds[1], v);
-        bounds[2] = Math.max(bounds[2], u);
-        bounds[3] = Math.max(bounds[3], v);
-      }
+  });
+
+  it('keeps every person inside their level’s triangles, and each level well under the nearer one', () => {
+    const most = { near: 0, middle: 0, far: 0 };
+    for (const body of FILE.bodies) {
+      const at = (level: PeopleLevel): number =>
+        Math.max(drawnAt(body, level, false), drawnAt(body, level, true));
+      for (const level of PEOPLE_LEVELS) most[level] = Math.max(most[level], at(level));
+      expect(at('middle'), body.name).toBeLessThan(at('near') / 2);
+      expect(at('far'), body.name).toBeLessThan(at('middle') / 3);
+      // And nobody is a stump: a far figure is still a figure.
+      expect(at('far'), body.name).toBeGreaterThan(150);
     }
-    const person: PersonRead = people.get(part.person) ?? {
-      name: part.person,
-      bones,
-      inverseBind: inverse,
-      parts: { near: {}, middle: {}, far: {} } as PersonRead['parts'],
-      // The model's joints only move at rest, so a joint is minus its inverse bind's translation.
-      joint: (bone) =>
-        inverse
-          .slice(bones.indexOf(bone) * 16 + 12, bones.indexOf(bone) * 16 + 15)
-          .map((value) => -value) as [number, number, number],
-    };
-    people.set(part.person, person);
-    (person.parts[part.level] as Record<PersonGroup, PartRead>)[part.group] = {
-      triangles: mesh.primitives.reduce(
-        (sum, primitive) => sum + (file.json.accessors?.[primitive.indices]?.count ?? 0) / 3,
+    // The figures are what the file takes, not slack over it.
+    expect(most).toEqual(PERSON_MAX_TRIANGLES);
+  });
+
+  it('keeps their vertices, corners and poses, and the cyclist’s, under 1 MiB together', () => {
+    const meshes = CYCLIST.json.meshes ?? [];
+    const count = (accessor: number | undefined): number =>
+      CYCLIST.json.accessors?.[accessor ?? -1]?.count ?? 0;
+    const primitives = meshes.flatMap((mesh) => mesh.primitives ?? []);
+    const cyclist = {
+      vertices: primitives.reduce(
+        (sum, { attributes }) => sum + count(attributes?.['POSITION']),
         0,
       ),
-      regions: mesh.primitives.map(
-        (primitive) => file.json.materials?.[primitive.material ?? -1]?.name ?? '',
-      ),
-      vertices,
-      uvBounds: bounds,
-      bonesAtOnce,
+      corners: primitives.reduce((sum, { indices }) => sum + count(indices), 0),
     };
-  }
-  return [...people.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
-}
-
-const PEOPLE = peopleOf(readGlb(shipped(REALISTIC_PEOPLE.model)));
-
-/** The groups a person is drawn from, dressed for a day. */
-const dressed = (day: 'warm' | 'cold', hat: boolean): readonly PersonGroup[] => [
-  'always',
-  day,
-  hat ? 'hat' : 'bare',
-];
-
-/** Every vertex of a person near, dressed for a day. */
-const near = (person: PersonRead, day: 'warm' | 'cold'): VertexRead[] =>
-  dressed(day, day === 'cold').flatMap((group) => [...person.parts.near[group].vertices]);
-
-describe('the people are models — the owner’s request of 2026-11-18, and #5034', () => {
-  it('ships the eight people `people.ts` draws from, each with every group at every level', () => {
-    expect(PEOPLE.map((person) => person.name)).toEqual(PEOPLE_BODIES.map(({ name }) => name));
-    expect(PEOPLE.length).toBe(PEOPLE_BODY_COUNT);
-    for (const person of PEOPLE) {
-      for (const level of PEOPLE_LEVELS) {
-        for (const group of PERSON_GROUPS) {
-          const part = person.parts[level][group];
-          expect(part.triangles, `${person.name} ${level} ${group}`).toBeGreaterThan(20);
-          for (const region of part.regions) expect(regionNamed(region)).not.toBeUndefined();
-          // The table says three bones a vertex: no fourth is dropped on the way.
-          expect(part.bonesAtOnce).toBeLessThanOrEqual(3);
-        }
-      }
-    }
-  });
-
-  it('keeps every person inside their level’s triangles, and a full frame of them inside 32 000', () => {
-    const chunks = (triangles: number): number => Math.ceil(triangles / PEOPLE_CHUNK_TRIANGLES);
-    const most = { near: 0, middle: 0, far: 0 };
-    for (const person of PEOPLE) {
-      for (const level of PEOPLE_LEVELS) {
-        for (const day of ['warm', 'cold'] as const) {
-          for (const hat of [false, true]) {
-            const drawn =
-              PEOPLE_CHUNK_TRIANGLES *
-              dressed(day, hat).reduce(
-                (sum, group) => sum + chunks(person.parts[level][group].triangles),
-                0,
-              );
-            expect(drawn, `${person.name} ${level}`).toBeLessThanOrEqual(
-              PERSON_MAX_TRIANGLES[level],
-            );
-            most[level] = Math.max(most[level], drawn);
-          }
-        }
-      }
-    }
-    // The figures are what the model takes, not slack over it.
-    expect(most).toEqual(PERSON_MAX_TRIANGLES);
-    // #5034: more than #1541's 2 000 for a body at 5 m.
-    expect(PERSON_MAX_TRIANGLES.near).toBeGreaterThan(2_000);
-    const frame =
-      PEOPLE_LEVEL_MOST.near * PERSON_MAX_TRIANGLES.near +
-      PEOPLE_LEVEL_MOST.middle * PERSON_MAX_TRIANGLES.middle +
-      (PEOPLE_NEAR_MAX + PEOPLE_FAR_MAX) * PERSON_MAX_TRIANGLES.far;
-    expect(frame).toBe(31_424);
-    expect(frame).toBeLessThanOrEqual(REALISTIC_PEOPLE_TRIANGLES);
-  });
-
-  it('keeps their vertices, corners and poses under 1 MiB together', () => {
-    const parts = PEOPLE.flatMap((person) =>
-      PEOPLE_LEVELS.flatMap((level) => PERSON_GROUPS.map((group) => person.parts[level][group])),
-    );
-    const vertices = parts.reduce((sum, part) => sum + part.vertices.length, 0);
-    const triangles = parts.reduce((sum, part) => sum + part.triangles, 0);
-    const people = PEOPLE_NEAR_MAX + PEOPLE_FAR_MAX + SCENERY_CYCLISTS_MAX;
-    const bytes = peopleTableBytes(vertices, triangles * 3, people);
+    expect(cyclist.corners / 3).toBeGreaterThan(1_500);
+    expect(cyclist.corners / 3).toBeLessThanOrEqual(CYCLIST_BODY_MAX_TRIANGLES);
+    const vertices = FILE.vertices.length / 4 + cyclist.vertices;
+    const corners = FILE.corners.length + cyclist.corners;
+    const rows = PEOPLE_NEAR_MAX + PEOPLE_FAR_MAX + SCENERY_CYCLISTS_MAX;
+    const bytes = peopleTableBytes(vertices, corners, rows);
     expect(bytes).toBeLessThanOrEqual(PERSON_ANIMATION_MAX_BYTES);
-    expect(bytes).toBeGreaterThan(PERSON_ANIMATION_MAX_BYTES / 2);
+    expect(bytes).toBeGreaterThan(0.9 * PERSON_ANIMATION_MAX_BYTES);
     // A corner is sixteen bits.
     expect(vertices).toBeLessThanOrEqual(0x10000);
-    // THE CONTROL: baked, as they were, a texel of eight bytes a vertex a phase, they are ten times over it.
-    expect(vertices * 26 * 8).toBeGreaterThan(8 * PERSON_ANIMATION_MAX_BYTES);
-    // Every vertex is inside what the table can say.
-    const reach = Math.max(
-      ...parts.map((part) =>
-        part.vertices.reduce((far, { at }) => Math.max(far, ...at.map(Math.abs)), 0),
-      ),
-    );
-    expect(reach).toBeLessThan(VERTEX_REACH_METRES);
+    // THE CONTROL: baked, a texel of eight bytes a vertex a frame of one walk, they are six times over it.
+    expect(vertices * 38 * 8).toBeGreaterThan(6 * PERSON_ANIMATION_MAX_BYTES);
+    // And every corner names a vertex there is.
+    expect(FILE.corners.reduce((a, b) => Math.max(a, b), 0)).toBe(FILE.vertices.length / 4 - 1);
   });
 
-  it('reads one square atlas of the side the budget names, and nothing outside it', () => {
-    for (const person of PEOPLE) {
+  it('spends a near body’s triangles on the face: more than on all its clothes', () => {
+    for (const body of FILE.bodies) {
+      const kinds = cornersOf(body, 'near', 'always').map(({ kind }) => kind);
+      const share = (...of: PersonKind[]): number =>
+        kinds.filter((kind) => of.includes(kind)).length / kinds.length;
+      expect(share(PersonKind.face, PersonKind.eye), body.name).toBeGreaterThan(
+        share(PersonKind.cloth, PersonKind.leather),
+      );
+    }
+  });
+
+  it('reads every picture inside itself, at the sides the budget names, and a scarf from none', () => {
+    for (const [file, width, height] of [
+      [REALISTIC_PEOPLE.heads, REALISTIC_TEXTURE_PIXELS.people, REALISTIC_TEXTURE_PIXELS.people],
+      [REALISTIC_PEOPLE.bodies, REALISTIC_TEXTURE_PIXELS.people, REALISTIC_TEXTURE_PIXELS.people],
+      // Two pictures side by side at half the size, without the row of hair.
+      [
+        REALISTIC_PEOPLE.normals,
+        REALISTIC_TEXTURE_PIXELS.people,
+        (REALISTIC_TEXTURE_PIXELS.people * 3) / 8,
+      ],
+    ] as const) {
+      const facts = fileKtx2Facts(shipped(file));
+      expect([facts.width, facts.height], file).toEqual([width, height]);
+    }
+    FILE.bodies.forEach((body, at) => {
+      // Four tiles across: everything but the hair's cards is in their own.
+      const [column, row] = [at % 4, Math.floor(at / 4)];
+      const own = PEOPLE_LEVELS.flatMap((level) => cornersOf(body, level, 'always')).filter(
+        ({ kind }) => kind !== PersonKind.headCard && kind !== PersonKind.bodyCard,
+      );
+      expect(own.length, body.name).toBeGreaterThan(1_000);
+      for (const { uv } of own) {
+        expect(Math.floor(uv[0] * 4), body.name).toBe(column);
+        expect(Math.floor(uv[1] * 4), body.name).toBe(row);
+      }
+    });
+  });
+
+  it('makes a hat and a scarf for exactly those `people.ts` says, at every level', () => {
+    FILE.bodies.forEach((body, at) => {
+      const worn = PEOPLE_BODIES[at]?.hat === true;
       for (const level of PEOPLE_LEVELS) {
-        for (const group of PERSON_GROUPS) {
-          const [uMin, vMin, uMax, vMax] = person.parts[level][group].uvBounds;
-          expect(Math.min(uMin, vMin)).toBeGreaterThanOrEqual(0);
-          expect(Math.max(uMax, vMax)).toBeLessThanOrEqual(1);
-        }
+        const kinds = new Set(cornersOf(body, level, 'hat').map(({ kind }) => kind));
+        expect([...kinds].sort(), `${body.name} ${level}`).toEqual(
+          worn ? [PersonKind.hat, PersonKind.scarf] : [],
+        );
+      }
+    });
+    expect(PEOPLE_BODIES.filter(({ hat }) => hat).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('puts each hat over all of the head it is on, and nothing of the hair through it', () => {
+    FILE.bodies.forEach((body, at) => {
+      if (PEOPLE_BODIES[at]?.hat !== true) return;
+      const crown = (corners: readonly PersonVertex[]): number =>
+        Math.max(...corners.map(({ place }) => place[1]));
+      const hat = cornersOf(body, 'near', 'hat').filter(({ kind }) => kind === PersonKind.hat);
+      const head = cornersOf(body, 'near', 'always');
+      expect(crown(hat), body.name).toBeGreaterThan(crown(head));
+      // It is a hat and not a helmet: three centimetres over the head at the most.
+      expect(crown(hat) - crown(head), body.name).toBeLessThan(0.04);
+      // It sits on the head alone.
+      for (const vertex of hat) expect(boneOf(vertex), body.name).toBe('Head');
+    });
+  });
+
+  it('gives a skirt to both legs, so that no stride draws it apart', () => {
+    // Weighed to one thigh or the other as the library has it, the front of a
+    // skirt opens between the legs in mid-stride (Female_Adult_15's hem).
+    for (const name of ['Female_Adult_15', 'Female_Party_02', 'Female_Adult_06']) {
+      const body = FILE.bodies.find((each) => each.name === name) as PeopleFileBody;
+      const [left, right] = [
+        PERSON_BONE_NAMES.indexOf('L Thigh'),
+        PERSON_BONE_NAMES.indexOf('R Thigh'),
+      ];
+      const shareOf = ({ bones, weights }: PersonVertex, bone: number): number =>
+        bones.reduce((sum, each, slot) => sum + (each === bone ? (weights[slot] ?? 0) : 0), 0);
+      const middle = cornersOf(body, 'near', 'always').filter(
+        (vertex) =>
+          vertex.kind === PersonKind.cloth &&
+          Math.abs(vertex.place[0]) < 0.02 &&
+          vertex.place[1] < 0.75 &&
+          vertex.place[1] > 0.45 &&
+          shareOf(vertex, left) + shareOf(vertex, right) > 0.5,
+      );
+      expect(middle.length, name).toBeGreaterThan(5);
+      for (const vertex of middle) {
+        expect(Math.abs(shareOf(vertex, left) - shareOf(vertex, right)), name).toBeLessThan(0.25);
       }
     }
-    const atlas = fileKtx2Facts(shipped(REALISTIC_PEOPLE.atlas));
-    expect([atlas.width, atlas.height]).toEqual([
-      REALISTIC_TEXTURE_PIXELS.people,
-      REALISTIC_TEXTURE_PIXELS.people,
-    ]);
   });
 
-  it('gives every person the rider’s 24 bones, and the first the rider’s own joints — #2722', () => {
-    const rider = readGlb(shipped(REALISTIC_RIDER));
-    const rigged = rider.json as unknown as Rigged;
-    const skin = rigged.skins[0];
-    if (skin === undefined) throw new Error('the rider has no skin');
-    const riderJoints = skin.joints.map((joint) => rigged.nodes[joint]?.name ?? '');
-    const riderInverse = accessorValues(rider.json, rider.binary, skin.inverseBindMatrices).values;
-    for (const person of PEOPLE) expect(person.bones, person.name).toEqual(riderJoints);
-    const [first, ...others] = PEOPLE;
-    if (first === undefined) throw new Error('nobody');
-    // A scenery cyclist is the first person moved by the seated RIDER's
-    // bones: its rest joints must be where the rider's are — where each
-    // inverse bind matrix sends to the origin: −Rᵀt.
-    const riderJoint = (bone: number): number[] => {
-      const m = riderInverse.slice(bone * 16, bone * 16 + 16);
-      return [0, 1, 2].map(
-        (row) =>
-          -[0, 1, 2].reduce((sum, axis) => sum + (m[row * 4 + axis] ?? 0) * (m[12 + axis] ?? 0), 0),
-      );
-    };
-    const apart = (person: PersonRead): number =>
-      Math.max(
-        ...riderJoints.flatMap((bone, at) => {
-          const own = person.joint(bone);
-          return riderJoint(at).map((value, axis) => Math.abs(value - (own[axis] ?? 0)));
-        }),
-      );
-    expect(apart(first)).toBeLessThan(1e-4);
-    // The control, and #5034's "different builds": nobody else's are there.
-    for (const person of others) expect(apart(person), person.name).toBeGreaterThan(0.01);
-  });
-
-  it('makes eight different adults of them — #5034', () => {
-    const measured = PEOPLE.map((person) => {
-      const body = near(person, 'warm');
-      const heights = body.map(({ at }) => at[1]);
-      const hips = body.filter(({ bone }) => /^(root|spine05|pelvis)/.test(bone));
-      return {
-        name: person.name,
-        tall: Math.max(...heights) - Math.min(...heights),
-        wide: Math.max(...hips.map(({ at }) => at[0])) - Math.min(...hips.map(({ at }) => at[0])),
-      };
-    });
-    console.log(
-      `#5034: ${measured.map(({ name, tall, wide }) => `${name} ${tall.toFixed(2)} m tall, ${wide.toFixed(2)} m at the hips`).join('; ')}`,
-    );
-    const spread = (values: readonly number[]): number => Math.max(...values) - Math.min(...values);
-    expect(spread(measured.map(({ tall }) => tall))).toBeGreaterThan(0.25);
-    expect(spread(measured.map(({ wide }) => wide))).toBeGreaterThan(0.05);
-    // No two of one build: every pair's joints are somewhere else.
-    PEOPLE.forEach((one, at) => {
-      for (const other of PEOPLE.slice(at + 1)) {
-        const apart = Math.max(
-          ...one.inverseBind.map((value, each) => Math.abs(value - (other.inverseBind[each] ?? 0))),
-        );
-        expect(apart, `${one.name} and ${other.name}`).toBeGreaterThan(0.01);
-      }
-    });
-    // And drawn as nearly as tall as they are, whatever a ride's seed says.
-    PEOPLE_BODIES.forEach(({ height }, at) => {
-      const tall = measured[at]?.tall ?? 0;
-      expect(height[0]).toBeGreaterThanOrEqual(PERSON_HEIGHT[0]);
-      expect(height[1]).toBeLessThanOrEqual(PERSON_HEIGHT[1]);
-      expect(height[0] / tall).toBeGreaterThan(0.9);
-      expect(height[1] / tall).toBeLessThan(1.15);
-    });
-  });
-
-  it('dresses each for a warm day and a cold one: bare forearms, and sleeves to the wrist and a hat — #5034', () => {
-    for (const person of PEOPLE) {
-      const forearm = (day: 'warm' | 'cold') =>
-        person.parts.near[day].vertices.filter(({ bone }) => bone.startsWith('lowerarm01'));
-      expect(forearm('warm').length, person.name).toBeGreaterThan(20);
-      // Short sleeves: nothing on the forearm but skin.
-      expect(new Set(forearm('warm').map(({ region }) => region)), person.name).toEqual(
-        new Set(['skin']),
-      );
-      const cold = forearm('cold');
-      expect(cold.length, person.name).toBeGreaterThan(20);
-      expect(cold.filter(({ region }) => region === 'skin').length, person.name).toBe(0);
-      expect(person.parts.near.hat.regions, person.name).toContain('hat');
-      expect(person.parts.near.bare.regions, person.name).not.toContain('hat');
-      // And at the farthest level still: the same clothes, not a picture of others.
-      expect(person.parts.far.hat.regions, person.name).toContain('hat');
-      const farArms = person.parts.far.warm.vertices.filter(({ bone }) =>
-        /^(lowerarm01|wrist)/.test(bone),
-      );
-      expect(new Set(farArms.map(({ region }) => region)), person.name).toEqual(new Set(['skin']));
+  it('keeps every vertex inside the skeleton and inside what the table can say', () => {
+    for (let at = 0; at < FILE.vertices.length; at += 4) {
+      const { bones, weights } = unpackVertex(FILE.vertices, at);
+      expect(Math.max(...bones)).toBeLessThan(PERSON_BONES);
+      expect(Math.min(...weights)).toBeGreaterThan(-0.005);
     }
   });
 });
 
-describe('the people, polished — the owner’s pictures of PR #2844', () => {
-  it('has no thigh under the skirt to come through its front', () => {
-    const [, woman, , , man] = PEOPLE;
-    if (woman === undefined || man === undefined) throw new Error('nobody');
-    const summer = near(woman, 'warm');
-    const skirt = summer.filter((vertex) => vertex.region === 'bottoms');
-    const hem = Math.min(...skirt.map((vertex) => vertex.at[1]));
-    // A skirt: it stops above the knee.
-    expect(hem).toBeGreaterThan(woman.joint('lowerleg01.L')[1]);
-    const leg = summer.filter(
-      (vertex) => vertex.region === 'skin' && /^(upperleg|lowerleg|pelvis|root)/.test(vertex.bone),
-    );
-    const highest = Math.max(...leg.map((vertex) => vertex.at[1]));
-    // Non-vacuity: she has legs, and they begin inside the hem.
-    expect(leg.length).toBeGreaterThan(40);
-    expect(highest).toBeGreaterThan(hem);
-    // A finger's length up inside it, where no stride shows them, and no further.
-    expect(highest).toBeLessThan(hem + 0.07);
-    // The control: trousers hide the thighs in them.
-    expect(
-      near(man, 'warm').filter(
-        (vertex) => vertex.region === 'skin' && vertex.bone.startsWith('upperleg'),
-      ),
-    ).toEqual([]);
+describe('the scenery cyclist’s body — #2722', () => {
+  it('has the rider’s 24 bones, their joints where the rider’s are', () => {
+    // It is moved by the seated RIDER's bones: its rest joints must be where
+    // the rider's are — where each inverse bind matrix sends to the origin.
+    const jointsOf = (file: typeof CYCLIST): Map<string, number[]> => {
+      const rigged = file.json as unknown as Rigged;
+      const skin = rigged.skins[0];
+      if (skin === undefined) throw new Error('no skin');
+      const inverse = accessorValues(file.json, file.binary, skin.inverseBindMatrices).values;
+      return new Map(
+        skin.joints.map((joint, bone) => {
+          const m = inverse.slice(bone * 16, bone * 16 + 16);
+          return [
+            rigged.nodes[joint]?.name ?? '',
+            [0, 1, 2].map(
+              (row) =>
+                -[0, 1, 2].reduce(
+                  (sum, axis) => sum + (m[row * 4 + axis] ?? 0) * (m[12 + axis] ?? 0),
+                  0,
+                ),
+            ),
+          ];
+        }),
+      );
+    };
+    const rider = jointsOf(readGlb(shipped(REALISTIC_RIDER)));
+    const cyclist = jointsOf(CYCLIST);
+    expect([...cyclist.keys()]).toEqual([...rider.keys()]);
+    expect(rider.size).toBe(24);
+    for (const [name, place] of rider) {
+      const apart = Math.hypot(
+        ...place.map((value, axis) => value - (cyclist.get(name)?.[axis] ?? 9)),
+      );
+      expect(apart, name).toBeLessThan(1e-4);
+    }
   });
 
-  it('curls every hand: no finger reaches straight out past the wrist', () => {
-    for (const person of PEOPLE) {
-      for (const side of ['L', 'R']) {
-        const wrist = person.joint(`wrist.${side}`);
-        const elbow = person.joint(`lowerarm01.${side}`);
-        const forearm = Math.hypot(...wrist.map((value, axis) => value - (elbow[axis] ?? 0)));
-        const hand = person.parts.near.always.vertices.filter(
-          (vertex) => vertex.region === 'skin' && vertex.bone === `wrist.${side}`,
-        );
-        // #5034: hands that hold up at 5 m are not mittens.
-        expect(hand.length).toBeGreaterThan(80);
-        const reach = Math.max(
-          ...hand.map((vertex) =>
-            Math.hypot(...vertex.at.map((value, axis) => value - (wrist[axis] ?? 0))),
-          ),
-        );
-        // A flat hand is three quarters of a forearm long; a relaxed one's
-        // fingertips are curled back to well inside that.
-        expect(reach / forearm, person.name).toBeLessThan(0.66);
-        // And it is still a hand, not a stump.
-        expect(reach / forearm, person.name).toBeGreaterThan(0.4);
-      }
-    }
+  it('is a primitive a part, each named for one, in an atlas of its own', () => {
+    const materials = (CYCLIST.json.materials ?? []).map(({ name }) => name ?? '');
+    expect(materials.length).toBe(5);
+    for (const name of materials) expect(cyclistPartNamed(name), name).toBeDefined();
+    const atlas = fileKtx2Facts(shipped(REALISTIC_CYCLIST.atlas));
+    expect([atlas.width, atlas.height]).toEqual([
+      REALISTIC_TEXTURE_PIXELS.cyclist,
+      REALISTIC_TEXTURE_PIXELS.cyclist / 4,
+    ]);
   });
 
   it('lights skin as skin: no tone as bright as it looks, the light ones deeper in colour, the deep ones their own', () => {
@@ -445,13 +307,18 @@ describe('the people, polished — the owner’s pictures of PR #2844', () => {
     ];
     const lightOf = (colour: readonly number[]): number =>
       colour.reduce((sum, value, channel) => sum + value * (SKIN_LUMINANCE[channel] ?? 0), 0);
-    const [lightest, deepest] = [SKIN_TONES[0], SKIN_TONES[SKIN_TONES.length - 1]];
+    const [lightest, deepest] = [SKIN[0], SKIN[SKIN.length - 1]];
     if (lightest === undefined || deepest === undefined) throw new Error('no skin tones');
-    for (const hex of SKIN_TONES) {
+    for (const hex of SKIN) {
       const tone = toneOf(hex);
       const albedo = skinAlbedo(tone);
       // The shader's own text gives what the twin gives, from the packed colour.
-      const drawn = glsl.call('oylColourOf', 0, [hex, 0, 0, 0], [0, 0, 0, 0]) as readonly number[];
+      const drawn = glsl.call(
+        'oylColourOf',
+        PersonKind.skin,
+        [hex, 0, 0, 0],
+        [0, 0, 0, 0],
+      ) as readonly number[];
       albedo.forEach((value, channel) => expect(drawn[channel]).toBeCloseTo(value, 9));
       // Dimmer than the tone by a fifth and more, and still skin: red over green over blue.
       expect(lightOf(albedo)).toBeLessThan(0.8 * lightOf(tone));
@@ -475,22 +342,32 @@ describe('the people, polished — the owner’s pictures of PR #2844', () => {
     const grey = skinAlbedo([0.3, 0.3, 0.3]);
     expect(grey[0]).toBeCloseTo(grey[2], 12);
     expect(skinAlbedo([0, 0, 0]).every((value) => value >= 0 && value < 1e-3)).toBe(true);
-    // THE CONTROL: only skin is treated so. Every other region is its own colour, unpacked.
-    const [top, bottoms, shoes, hair, hat] = CLOTHES as [number, number, number, number, number];
-    const worn = { top, bottoms, shoes, hair, hat };
+    // THE CONTROL: only skin is treated so. Every other kind is its own colour, unpacked.
+    const [top, bottoms, shoes, hair, hat, scarf] = [
+      0x3d4f74, 0x5a5a5a, 0x1f1f24, 0x7a2e2e, 0xc9c1b1, 0x8c5a2f,
+    ];
+    const worn = { top, bottoms, shoes, hair, hat, scarf };
     for (const [name, colour] of Object.entries(worn)) {
       const drawn = glsl.call(
         'oylColourOf',
-        PersonRegion[name as keyof typeof worn],
+        PersonKind[name as keyof typeof worn],
         [0, top, bottoms, shoes],
-        [hair, hat, 0, 0],
+        [hair, hat, scarf, 0],
       ) as readonly number[];
       toneOf(colour).forEach((value, channel) => expect(drawn[channel]).toBeCloseTo(value, 9));
     }
-    // And what is painted in the atlas as it is, an eye, takes none.
-    expect(
-      glsl.call('oylColourOf', PersonRegion.own, [top, top, top, top], [hair, hat, 0, 0]),
-    ).toEqual([1, 1, 1]);
+    // And a Rocketbox person's picture is its colour already: nothing is laid on it.
+    for (const kind of ['cloth', 'handOrLeg', 'leather', 'face', 'eye', 'headCard', 'bodyCard']) {
+      expect(
+        glsl.call(
+          'oylColourOf',
+          PersonKind[kind as keyof typeof PersonKind],
+          [top, top, top, top],
+          [hair, hat, scarf, 0],
+        ),
+        kind,
+      ).toEqual([1, 1, 1]);
+    }
   });
 });
 
@@ -499,9 +376,9 @@ describe('the people’s tables', () => {
     place: [-0.731, 0.402, 0.118],
     normal: [0.6, -0.48, 0.64],
     uv: [0.873, 0.041],
-    bones: [23, 4, 11],
+    bones: [27, 4, 11],
     weights: [0.6, 0.3, 0.1],
-    region: PersonRegion.own,
+    kind: PersonKind.eye,
   };
 
   it('keeps a vertex to a twentieth of a millimetre in four whole numbers, at its own place', () => {
@@ -519,7 +396,7 @@ describe('the people’s tables', () => {
     back.weights.forEach((value, slot) =>
       expect(Math.abs(value - (vertex.weights[slot] ?? 0))).toBeLessThan(5e-3),
     );
-    expect(back.region).toBe(PersonRegion.own);
+    expect(back.kind).toBe(PersonKind.eye);
     // The far corners of what it can say, and one step past them.
     const edge = { ...vertex, place: [VERTEX_REACH_METRES, -VERTEX_REACH_METRES, 0] as const };
     packVertex(edge, table, 0);
@@ -572,40 +449,34 @@ describe('the people’s tables', () => {
     expect(unpackNormal(...packNormal(0, -1, 0))[1]).toBeLessThan(-0.99);
   });
 
-  it('names a region by its material’s name and a part by its node’s, and nothing else', () => {
-    expect(regionNamed('skin')).toBe(PersonRegion.skin);
-    expect(regionNamed('hat')).toBe(PersonRegion.hat);
-    expect(regionNamed('')).toBeUndefined();
-    expect(regionNamed('toString')).toBeUndefined();
-    expect(personPartNamed('person-c-middle-cold')).toEqual({
-      person: 'person-c',
-      level: 'middle',
-      group: 'cold',
-    });
-    for (const name of ['', 'person-c', 'person-c-middle-wet', 'person-c-close-cold', 'rider']) {
-      expect(personPartNamed(name), name).toBeUndefined();
+  it('says of each kind which picture it is in, as the renderer’s own text does', () => {
+    const glsl = new GlslProgram(PEOPLE_KIND_GLSL);
+    const kinds = (question: string): string[] =>
+      Object.entries(PersonKind)
+        .filter(([, kind]) => glsl.call(question, kind) === 1)
+        .map(([name]) => name);
+    expect(kinds('oylKnitted')).toEqual(['hat', 'scarf']);
+    expect(kinds('oylInHeads')).toEqual(['face', 'eye', 'headCard']);
+    expect(kinds('oylOnBicycle')).toEqual(['skin', 'top', 'bottoms', 'shoes', 'hair']);
+    expect(kinds('oylCard')).toEqual(['headCard', 'bodyCard', 'hair']);
+    // Four bits of a vertex say which it is.
+    expect(Math.max(...Object.values(PersonKind))).toBeLessThan(16);
+  });
+
+  it('names a part of the scenery cyclist by its material’s name, and nothing else', () => {
+    expect(cyclistPartNamed('skin')).toBe(PersonKind.skin);
+    expect(cyclistPartNamed('hair')).toBe(PersonKind.hair);
+    for (const name of ['', 'toString', 'face', 'hat']) {
+      expect(cyclistPartNamed(name), name).toBeUndefined();
     }
   });
 });
 
-describe('a person changes level, comes and goes by degrees — #5034', () => {
-  const share = ([from, to]: readonly [number, number]): number => to - from;
-  const all = (shares: ReturnType<typeof levelShares>): number[] =>
-    PEOPLE_LEVELS.map((level) => share(shares[level]));
-
-  it('is drawn near at 5 m, far at 60, and by two levels that share every pixel between', () => {
-    const reach = levelReach([]);
-    expect(all(levelShares(5, reach, 1))).toEqual([1, 0, 0]);
-    expect(all(levelShares(20, reach, 1))).toEqual([0, 1, 0]);
-    expect(all(levelShares(60, reach, 1))).toEqual([0, 0, 1]);
-    const [nearShare, middleShare] = all(levelShares(PEOPLE_LEVEL_METRES.near - 1.5, reach, 1));
-    expect(nearShare).toBeCloseTo(0.5, 9);
-    expect(middleShare).toBeCloseTo(0.5, 9);
-  });
-
+describe('two levels of one person in one pixel — #5034', () => {
   it('gives each pixel to one level exactly, and as many pixels to a level as its share', () => {
     const glsl = new GlslProgram(PEOPLE_DITHER_GLSL);
-    const shares = levelShares(PEOPLE_LEVEL_METRES.near - 1, levelReach([]), 0.8);
+    // Half near, three tenths middle, and a fifth of them not there yet.
+    const shares = { near: [0, 0.5], middle: [0.5, 0.8], far: [0.8, 0.8] } as const;
     const drawn = { near: 0, middle: 0, far: 0 };
     let nobody = 0;
     const side = 60;
@@ -622,66 +493,8 @@ describe('a person changes level, comes and goes by degrees — #5034', () => {
       }
     }
     for (const level of PEOPLE_LEVELS) {
-      expect(drawn[level] / side ** 2).toBeCloseTo(share(shares[level]), 1);
+      expect(drawn[level] / side ** 2).toBeCloseTo(shares[level][1] - shares[level][0], 1);
     }
-    // Not there yet: a fifth of the pixels are nobody's.
     expect(nobody / side ** 2).toBeCloseTo(0.2, 1);
-  });
-
-  it('changes nobody in one frame, whoever passes whom: 20 people, a rider at 15 m/s, a minute', () => {
-    const frame = 1 / 60;
-    const people = Array.from({ length: 20 }, (_, at) => ({
-      along: at * 41,
-      aside: 3 + (at % 5),
-      speed: at % 3 === 0 ? 3 : -1.4,
-    }));
-    // In one frame a person and whoever sets the reach each come 18 m/s at most.
-    const least = Math.min(PEOPLE_LEVEL_BAND.near, PEOPLE_LEVEL_BAND.middle);
-    const mostChange = (2 * 18 * frame) / least + 1e-9;
-    let before: number[][] | undefined;
-    let changed = 0;
-    let atOnce = 0;
-    for (let tick = 0; tick < 3600; tick += 1) {
-      const eye = tick * frame * 15;
-      const metres = people.map(({ along, aside, speed }) =>
-        Math.hypot(along + speed * tick * frame - eye, aside),
-      );
-      const reach = levelReach([...metres].sort((a, b) => a - b));
-      const now = metres.map((each) => all(levelShares(each, reach, presentAt(each, 180))));
-      atOnce = Math.max(atOnce, now.filter(([nearShare = 0]) => nearShare > 0).length);
-      now.forEach((shares, at) =>
-        shares.forEach((value, level) => {
-          const was = before?.[at]?.[level] ?? value;
-          expect(Math.abs(value - was)).toBeLessThan(mostChange);
-          if (value !== was) changed += 1;
-        }),
-      );
-      before = now;
-    }
-    // Non-vacuity: they did change, all through the ride.
-    expect(changed).toBeGreaterThan(1_000);
-    expect(atOnce).toBeGreaterThan(0);
-    expect(mostChange).toBeLessThan(0.25);
-  });
-
-  it('never draws more people near or middling than the frame has room for', () => {
-    // Forty people within 5 m of one another: the crowd the counts are for.
-    const metres = Array.from({ length: 40 }, (_, at) => 4 + at * 0.13);
-    const reach = levelReach(metres);
-    const shares = metres.map((each) => levelShares(each, reach, 1));
-    expect(shares.filter(({ near: [, to] }) => to > 0).length).toBeLessThanOrEqual(
-      PEOPLE_LEVEL_MOST.near,
-    );
-    expect(shares.filter(({ middle: [, to] }) => to > 0).length).toBeLessThanOrEqual(
-      PEOPLE_LEVEL_MOST.middle,
-    );
-    // Everybody is drawn, whole.
-    for (const each of shares) expect(share([each.near[0], each.far[1]])).toBe(1);
-  });
-
-  it('fades in from the edge of who is drawn, and is whole a band inside it', () => {
-    expect(presentAt(180, 180)).toBe(0);
-    expect(presentAt(180 - PEOPLE_LEVEL_BAND.edge / 2, 180)).toBeCloseTo(0.5, 9);
-    expect(presentAt(180 - PEOPLE_LEVEL_BAND.edge, 180)).toBe(1);
   });
 });

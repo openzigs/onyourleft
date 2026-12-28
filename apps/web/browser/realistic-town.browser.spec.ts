@@ -187,7 +187,7 @@ test.describe('the realistic page’s holiday decorations — #1624', { tag: NIG
       if (!request.url().startsWith('blob:')) fetched.push(new URL(request.url()).pathname);
     });
     // #5034: and with `-nature`, so the people in view are in a summer's
-    // clothes on every date: a coat is a few more triangles than a shirt.
+    // clothes on every date: a winter's are a few more triangles.
     const on = await ride(page, `${DECORATED}&levers=-nature`);
     const withPumpkins = [...fetched].sort();
     fetched.length = 0;

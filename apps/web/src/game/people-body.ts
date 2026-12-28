@@ -56,13 +56,15 @@ export const PEOPLE_CHUNK_TRIANGLES = 32;
 
 /**
  * The most triangles one person may be at each level, whole chunks and
- * whatever they wear: **4 800**, **1 600** and **160**. What a frame may add up
+ * whatever they wear: **4 800**, **992** and **224**. What a frame may add up
  * to is `people-levels.ts`'.
+ *
+ * @test-facing `people-body.test.ts` holds the committed file to it
  */
 export const PERSON_MAX_TRIANGLES: Readonly<Record<PeopleLevel, number>> = {
   near: 4_800,
-  middle: 1_600,
-  far: 160,
+  middle: 992,
+  far: 224,
 };
 
 /** The most triangles the scenery cyclist's body may be, whole chunks: **1 824**, the 1 800 it is cut to. */
@@ -257,12 +259,13 @@ export const SKIN_LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
 
 /**
  * A person's skin as the light meets it, from the tone they were given
- * (`people.ts` §`SKIN_TONES`), both linear RGB — what both people materials
+ * (`scenery-cyclists.ts` §`SKIN`: a person on foot has their picture's), both
+ * linear RGB — what the people's material
  * do in GLSL (`three-renderer.ts` §`PEOPLE_COLOUR_GLSL`).
  *
  * ## Why a tone is not an albedo
  *
- * `SKIN_TONES` are how skin LOOKS — sRGB picked off a screen — and they were
+ * The tones are how skin LOOKS — sRGB picked off a screen — and they were
  * handed to a physically based material as what skin REFLECTS. The lightest,
  * `0xf1c6a6`, reflects 62 % of the light that way, where the realistic
  * rider's skin (`rider_kit.py` §`SKIN_TONE`) reflects 36 %; and the realistic

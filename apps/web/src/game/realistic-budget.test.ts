@@ -57,6 +57,8 @@ import {
   REALISTIC_ROADSIDE_MODELS,
   REALISTIC_BARE_TREES,
   REALISTIC_CHAIN_LINK,
+  REALISTIC_CYCLIST,
+  REALISTIC_PEOPLE,
   REALISTIC_DOWNTOWN_KIT,
   REALISTIC_HOUSE_ATLAS,
   REALISTIC_HOUSE_MODEL_IDS,
@@ -193,6 +195,14 @@ const buildBytesOf = (paths: readonly string[]): number =>
 /** Whether a set of files is inside {@link REALISTIC_BUILD_BYTES}. */
 const fitsTheBuildCeiling = (paths: readonly string[]): boolean =>
   buildBytesOf(paths) <= REALISTIC_BUILD_BYTES;
+
+/** #5034: every picture the people beside the road and the scenery cyclist wear. */
+const PEOPLE_PICTURES = [
+  REALISTIC_PEOPLE.heads,
+  REALISTIC_PEOPLE.bodies,
+  REALISTIC_PEOPLE.normals,
+  REALISTIC_CYCLIST.atlas,
+] as const;
 
 const riderTriangles = modelFacts(at(REALISTIC_RIDER)).triangles;
 
@@ -1515,9 +1525,13 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       | 'house-models'
       | 'downtown-kit'
       | 'bare-trees'
-      | 'grown';
+      | 'grown'
+      | 'people';
     readonly facts: Ktx2Facts;
   }[] => [
+    // #5034: the people's three pictures and the scenery cyclist's, which every
+    // load holds. ⚠️ Until #5034 the people's one atlas was not counted here.
+    ...PEOPLE_PICTURES.map((file) => ({ role: 'people' as const, facts: fileKtx2Facts(at(file)) })),
     // #3322: the grown species' leaf atlas and barks, which every load holds.
     ...grownMapFiles().map((file) => ({ role: 'grown' as const, facts: fileKtx2Facts(at(file)) })),
     // #3353: the house models' one atlas (#1585) and the downtown kit's (#3334), each held to
@@ -1682,11 +1696,12 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // Each step toward generated asks for less: smaller maps and smaller strips.
     expect(generated).toBeLessThan(scannedFirs);
     // #3353: the 78.40 MiB priced no building atlas, so they are taken off to compare like with like.
-    // #4860: nor any tree with its leaves down, which every set holds. #5002: and it
+    // #4860: nor any tree with its leaves down, which every set holds, #5034: nor anybody
+    // beside the road. #5002: and it
     // priced one distant picture a species, so the second and third broadleaf's go too.
     const unpriced = [
       ...textures('scanned-conifers').filter((each) =>
-        ['house-models', 'downtown-kit', 'bare-trees'].includes(each.role),
+        ['house-models', 'downtown-kit', 'bare-trees', 'people'].includes(each.role),
       ),
       ...REALISTIC_BROADLEAVES.generated
         .filter(({ name }) => !name.endsWith('_a'))
@@ -1732,12 +1747,12 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       0,
     );
     // The same set as three decoded it before #618, RGBA8: the "before".
-    // #3353: the two building atlases did not exist then, so they are left out of it, and out of
-    // the total it is compared with below: like with like.
-    const isBuildingAtlas = (each: (typeof all)[number]): boolean =>
-      each.role === 'house-models' || each.role === 'downtown-kit';
+    // #3353: the two building atlases did not exist then, nor #5034's people, so they are left
+    // out of it, and out of the total it is compared with below: like with like.
+    const isNewer = (each: (typeof all)[number]): boolean =>
+      each.role === 'house-models' || each.role === 'downtown-kit' || each.role === 'people';
     const decoded = all
-      .filter((each) => !isBuildingAtlas(each))
+      .filter((each) => !isNewer(each))
       .reduce(
         (sum, { facts }) =>
           sum + estimatedTextureBytes({ ...facts, bytesPerTexel: 4, mipmapped: true }),
@@ -1791,6 +1806,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         `the chain-link's wire (#1274) ${mib(sum((each) => each.role === 'chain-link'))}, ` +
         `the house models' atlas (#1585) ${mib(sum((each) => each.role === 'house-models'))}, ` +
         `the downtown kit's atlas (#3334) ${mib(sum((each) => each.role === 'downtown-kit'))}, ` +
+        `the people and the scenery cyclist (#5034) ${mib(sum((each) => each.role === 'people'))}, ` +
         `the grown species' maps (#3322) ${(sum((each) => each.role === 'grown') / 2 ** 20).toFixed(2)}; ` +
         `the banners (#679) ${mib(banners)}; the sky alone ${mib(skyBytes())}`,
     );
@@ -1807,13 +1823,20 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(sum((each) => each.role === 'downtown-kit')).toBe(
       estimatedTextureBytes({ width: 2048, height: 2048, bytesPerTexel: 0.5, mipmapped: true }),
     );
+    // #5034: the people's two pictures of 2048² with an alpha, their relief at 2048 by 768,
+    // and the scenery cyclist's 1024 by 256.
+    expect(sum((each) => each.role === 'people')).toBe(
+      2 * estimatedTextureBytes({ width: 2048, height: 2048, bytesPerTexel: 1, mipmapped: true }) +
+        estimatedTextureBytes({ width: 2048, height: 768, bytesPerTexel: 1, mipmapped: true }) +
+        estimatedTextureBytes({ width: 1024, height: 256, bytesPerTexel: 1, mipmapped: true }),
+    );
     // #618's criterion: it FALLS, from the ~159 MiB the RGBA8 set is estimated at, the
-    // building atlases on neither side; its floor is 155. #3559: three 0.187's environment
+    // building atlases and the people on neither side; its floor is 155. #3559: three 0.187's environment
     // map is 8 MiB smaller than 0.185's (a mipmapped cube, not a cube-UV atlas), on both
     // sides, which is why the "before" is no longer the ~167 MiB #618 measured.
-    const atlasBytes = sum(isBuildingAtlas);
+    const newerBytes = sum(isNewer);
     expect(before).toBeGreaterThan(155 * 2 ** 20);
-    expect(total - atlasBytes).toBeLessThan(before - 60 * 2 ** 20);
+    expect(total - newerBytes).toBeLessThan(before - 60 * 2 ** 20);
     // ⚠️ Non-vacuity: the set is real, so the estimate is a real fraction of
     // the ceiling rather than a rounding error under it.
     expect(total).toBeGreaterThan(REALISTIC_TEXTURE_MEMORY_BYTES / 4);

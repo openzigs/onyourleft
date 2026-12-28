@@ -359,8 +359,3 @@ export function stillPose(pose: StillPose, phase: number): GaitPose {
     lift: 0,
   };
 }
-
-/** The pose of any {@link Motion} at `phase`: {@link gaitPose} or {@link stillPose}. */
-export function motionPose(motion: Motion, phase: number): GaitPose {
-  return isGait(motion) ? gaitPose(motion, phase) : stillPose(motion, phase);
-}

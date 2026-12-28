@@ -371,12 +371,15 @@ describe('the budget, and the same people every time — #3285', () => {
   };
   const still = (count: number, from: number): Person[] =>
     Array.from({ length: count }, (_, at) => ({
+      id: at + 1,
       x: 5,
       y: 0,
       z: from + at,
       yaw: 0,
       gait: 'stand',
       phase: 0,
+      pace: 0,
+      clock: 0,
       height: 1.7,
       look: personLook(at),
       distance: 0,
@@ -418,9 +421,8 @@ describe('the budget, and the same people every time — #3285', () => {
       (person) => person.on === 'spectator',
     );
     expect(still.length).toBeGreaterThan(0);
-    // Their clothes are their own, and not all one person's.
-    const tops = new Set(still.map((person) => person.look.top));
-    expect(tops.size).toBeGreaterThan(1);
+    // Who they are is their own, and not all one person.
+    expect(new Set(still.map((person) => person.look.pick)).size).toBe(still.length);
     // A second later the same people, where they were, in a pose of the clock.
     const later = frameAt(north, 0, 31).people;
     const there = [...(later?.near ?? []), ...(later?.far ?? [])].filter(

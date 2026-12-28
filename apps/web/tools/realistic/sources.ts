@@ -3382,7 +3382,7 @@ export const OUTPUTS: readonly OutputSpec[] = [
           file: REALISTIC_PEOPLE.heads,
           made: ROCKETBOX_MADE.heads,
           ktx2: { encoding: 'colour-alpha', origin: 'top-left' },
-          modified: `the twelve people's heads and four of their hair's cards, a 512 px tile each, ${ROCKETBOX_PICTURE_WORDS}; a card of hair keeps the library's own opacity in alpha, with its colour spread under all that is see-through`,
+          modified: `the twelve people's heads and four of their hair's cards, a 512 px tile each, ${ROCKETBOX_PICTURE_WORDS}; a card of hair keeps the library's own opacity in alpha, with its colour spread under all that is see-through, and one headscarf's fringe is hemmed`,
         },
         {
           file: REALISTIC_PEOPLE.bodies,
