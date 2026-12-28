@@ -253,6 +253,20 @@ describe('they walk by the library’s own movements — #5034', () => {
     );
   });
 
+  it('takes a step as long as their own legs, whether they are short or tall', () => {
+    const [person] = PEOPLE as [Person];
+    for (const height of [person.body.height * 0.9, person.body.height * 1.12]) {
+      const scale = height / person.body.height;
+      const clip = walkFor(FILE.clips, person.body.build, { id: 7, pace: 1.4 }, scale);
+      const at = (gone: number) =>
+        posed(person, walking(1.4, gone), { ...FLAT, height }).joint('L Foot');
+      const once = (clip?.travel ?? Number.NaN) * scale;
+      // The same foot in the same place, one turn of the walk on: and not half a turn on.
+      expect(Math.abs(at(0.2 + once)[2] - at(0.2)[2])).toBeLessThan(0.002);
+      expect(Math.abs(at(0.2 + once / 2)[2] - at(0.2)[2])).toBeGreaterThan(0.05);
+    }
+  });
+
   it('swings opposite legs, and an arm with the other side’s leg, by less than a march does', () => {
     for (const person of PEOPLE) {
       const poses = Array.from({ length: 24 }, (_, at) =>
@@ -303,6 +317,17 @@ describe('they walk by the library’s own movements — #5034', () => {
         );
       }
       expect(chosen.size, build).toBeGreaterThanOrEqual(2);
+      // Nor to everybody who goes at one speed: about as near as each other, each has their own.
+      const sorts = [1.2, 1.3, 1.4, 1.5].map(
+        (pace) =>
+          new Set(
+            Array.from(
+              { length: 40 },
+              (_, id) => walkFor(FILE.clips, build, { id, pace }, 1)?.name,
+            ),
+          ).size,
+      );
+      expect(Math.max(...sorts), build).toBeGreaterThanOrEqual(2);
     }
   });
 
@@ -357,6 +382,12 @@ describe('they walk by the library’s own movements — #5034', () => {
       // Elbows bent: the hands are carried and do not hang.
       for (const { joint } of poses) {
         expect(joint('L Hand')[1], person.name).toBeGreaterThan(0.9);
+        // And the elbows by the sides, which the rest pose holds out.
+        for (const side of ['L', 'R'] as const) {
+          const out =
+            Math.abs(joint(`${side} Forearm`)[0]) - Math.abs(joint(`${side} UpperArm`)[0]);
+          expect(out, person.name).toBeLessThan(0.12);
+        }
       }
     }
   });

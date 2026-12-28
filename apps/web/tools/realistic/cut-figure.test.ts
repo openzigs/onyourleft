@@ -105,20 +105,25 @@ describe('a figure cut to a few triangles — #5034', () => {
     expect(new Set(left.map(({ was }) => figure.pieces[was]))).toEqual(new Set([0, 1]));
   });
 
-  it('turns no triangle over, and stops rather than do it', () => {
-    const figure = post({ aim: 0 });
-    const left = cutFigure(figure);
-    expect(left.length).toBeLessThan(80);
-    for (const { places } of cutFigure(post({ aim: 60 }))) {
-      const [a, b, c] = places.map((at) => figure.places[at] as Three) as [Three, Three, Three];
-      const [ux, , uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-      const [vx, vy, vz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-      const uy = b[1] - a[1];
-      const way = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-      const middle = [(a[0] + b[0] + c[0]) / 3, (a[2] + b[2] + c[2]) / 3];
-      expect((way[0] ?? 0) * (middle[0] ?? 0) + (way[2] ?? 0) * (middle[1] ?? 0)).toBeGreaterThan(
-        0,
-      );
+  it('turns no triangle over', () => {
+    // The same post laid flat, a ring about its lower end: it faces one way, and any
+    // corner may go to any other for nothing, but for those that would fold it.
+    const { places: post3, ...rest } = post();
+    const places = post3.map(([x, y, z]): Three => {
+      const out = 1 + 10 * y * (1 + 0.4 * Math.sin(5 * Math.atan2(x, z)));
+      return [x * out, 0, z * out];
+    });
+    const upward = (of: readonly number[]): number => {
+      const [a, b, c] = of.map((at) => places[at] as Three) as [Three, Three, Three];
+      return (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+    };
+    // Non-vacuity: all of it one way before.
+    const way = Math.sign(upward(rest.triangles[0] ?? []));
+    expect(rest.triangles.every((each) => Math.sign(upward(each)) === way)).toBe(true);
+    for (const aim of [200, 100, 50]) {
+      const left = cutFigure({ ...rest, places, aim });
+      expect(left.length).toBeGreaterThan(20);
+      for (const each of left) expect(upward(each.places) * way).toBeGreaterThan(0);
     }
   });
 
