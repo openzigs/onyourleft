@@ -2126,7 +2126,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the power figure least of all (`draft.a11y.test.tsx`)
                         ⚠️ Upright from 51 rem wide the readings panel has
                         three columns beside the primary one, or under 60 rem
-                        six under it (#5025, `theme.css` §"A WIDE TABLET HELD
+                        six under it if the window is a quarter taller than it
+                        is wide (#5025, `theme.css` §"A WIDE TABLET HELD
                         UPRIGHT"); `browser/ride-upright-tablet.browser.spec.ts`
                         measures it at 1032×1376 and 834×1210, which
                         `OVERLAY_VIEWPORTS` does not have

@@ -18752,6 +18752,11 @@ html:has(.oyl-open-world__go) {
  *   at 800×1280: a row of four left this panel 146 px at 834. Narrower than
  *   60 rem a notice stands beside them, where it is clear of the rider.
  *
+ * Narrower than 60 rem, "upright" is a window at least a quarter taller than it
+ * is wide, as every tablet that wide is. `orientation: portrait` alone is true
+ * of a 900×900 desktop window too, where the row under the primary panel puts
+ * the notices over the leaning rider; that window keeps the rules above.
+ *
  * No reading gives way for it. `ride-upright-tablet.browser.spec.ts` measures
  * every mode at both sizes.
  */
@@ -18763,7 +18768,8 @@ html:has(.oyl-open-world__go) {
   }
 }
 
-@media (min-width: 51rem) and (width < 80rem) and (min-height: 50rem) and (orientation: portrait) {
+@media (min-width: 60rem) and (width < 80rem) and (min-height: 50rem) and (orientation: portrait),
+  (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 4/5) {
   .oyl-game--riding .oyl-hud:is(.oyl-hud--text-large, .oyl-hud--text-extra-large) {
     grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
   }
@@ -18775,7 +18781,7 @@ html:has(.oyl-open-world__go) {
   }
 }
 
-@media (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (orientation: portrait) {
+@media (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 4/5) {
   .oyl-game--riding .oyl-hud:has(> .oyl-hud__fields--secondary) {
     grid-template-areas:
       'primary beside'
