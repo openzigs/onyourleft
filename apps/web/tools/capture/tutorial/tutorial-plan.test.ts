@@ -108,8 +108,9 @@ describe('what is written beside the video, from the one plan', () => {
   });
 
   it('writes the captions at the times they are drawn', () => {
-    expect(tutorialSrt(PLAN).split('\n\n')[0]).toBe('1\n00:00:00,300 --> 00:00:02,650\nOne.');
-    expect(tutorialSrt(PLAN).match(/-->/gu)).toHaveLength(4);
+    const captions = tutorialSrt(PLAN).split('\n\n');
+    expect(captions).toHaveLength(4);
+    expect(captions[0]).toBe('1\n00:00:00,300 --> 00:00:02,650\nOne.');
   });
 
   it('writes a chapter at its scene’s first frame', () => {
