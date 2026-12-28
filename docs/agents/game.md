@@ -2124,6 +2124,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         not spoken (owner, #2421 item 3); never colour alone;
                         no motion; nothing outside the Draft field changes,
                         the power figure least of all (`draft.a11y.test.tsx`)
+                        ⚠️ Upright from 51 rem wide the readings panel has
+                        three columns beside the primary one, or under 60 rem
+                        six under it (#5025, `theme.css` §"A WIDE TABLET HELD
+                        UPRIGHT"); `browser/ride-upright-tablet.browser.spec.ts`
+                        measures it at 1032×1376 and 834×1210, which
+                        `OVERLAY_VIEWPORTS` does not have
     src/game/audio-cues.ts
                         the ride's non-speech sounds (#400) — every rule about
                         them, against `audio-port.ts`: off by default, audio
