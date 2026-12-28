@@ -242,3 +242,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   through Apple's AccessorySetupKit sheet, with the plugin's list as fallback.
   `@capacitor-community/bluetooth-le` still does every GATT call, and D-9 (iOS and iPadOS 17 as the
   minimum) is kept. No decision of this ADR changes. (#3604)
+- **2026-12-28** — **The entry of 2026-12-22 is no longer true: the owner's D-7 on #15 is the whole
+  ruling on the Bluetooth bridge again.** [ADR 0120](0120-the-ios-app-pairs-sensors-from-its-own-list-again.md)
+  supersedes ADR 0111, so on every iOS version a sensor is paired from the plugin's own list.
+  No decision of this ADR changes. (#5031)

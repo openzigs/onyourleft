@@ -137,3 +137,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   system alert), when the page sees no change of visibility to clear it. Where the questions say
   "D-1" to "D-8" they mean items 1 to 8 of the Decision; "D-7" and "D-9" in the header are the
   owner's decisions on #15. (#3604)
+- **2026-12-28** — **The app no longer pairs through Apple's sheet: [ADR 0120](0120-the-ios-app-pairs-sensors-from-its-own-list-again.md)
+  supersedes this ADR.** An iPad on iPadOS 27 could not pair a trainer through the sheet and paired it
+  at once from the app's own list, in the same commit built without the four keys. The owner decided
+  the same day that the app goes back to its own list. The sheet's code is still in the app, switched
+  off, and ADR 0120 D-4 lists what is measured before it returns. (#5031)

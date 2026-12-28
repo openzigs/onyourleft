@@ -12,12 +12,17 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0120 is [ADR 0120](../adr/0120-the-ios-app-pairs-sensors-from-its-own-list-again.md)**,
+  taken by [#5031](https://github.com/openzigs/onyourleft/issues/5031) on 2026-12-28: the iOS app
+  pairs sensors from its own list again, with Apple's accessory sheet switched off. **Accepted** by
+  the owner the same day. It supersedes ADR 0111; ADR 0111 and ADR 0018 each gained one dated
+  `## Amendments` pointer. The next free number is **0121**.
   ⚠️ **0119 is [ADR 0119](../adr/0119-other-riders-in-a-room-are-drawn-now-at-the-gap-the-room-has.md)**,
   taken by [#4957](https://github.com/openzigs/onyourleft/issues/4957) on 2026-12-26 for drawing a
   room's other riders now, at the gap the room has, and not a second and a half ago. **Accepted**
   the same day, by the maintainer's yes to both questions of its D-5
   ([decision](https://github.com/openzigs/onyourleft/issues/4957#issuecomment-8111513317)). It supersedes ADR 0037 D-4 item 4; ADR 0037 gained one dated
-  `## Amendments` pointer. The next free number is **0120**.
+  `## Amendments` pointer. The next free number was then 0120.
   ⚠️ **0118 is [ADR 0118](../adr/0118-a-built-in-routes-light-worked-out-offline-and-shipped-under-odbl.md)**,
   taken by [#4641](https://github.com/openzigs/onyourleft/issues/4641) on 2026-12-24 for whether a
   built-in route's light, worked out offline from map data, may be shipped, and what the ODbL then

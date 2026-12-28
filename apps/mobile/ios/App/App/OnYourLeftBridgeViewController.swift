@@ -17,7 +17,8 @@ class OnYourLeftBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         // #1765: the ride keep-alive, `RideKeepAlive` to the web side.
         bridge?.registerPluginInstance(RideKeepAlivePlugin())
-        // #3604: Apple's accessory sheet on iOS 18+, `AccessorySetup` to the web side.
+        // #3604: Apple's accessory sheet, `AccessorySetup` to the web side. Off since
+        // #5031 (ADR 0120): it answers that there is no sheet.
         bridge?.registerPluginInstance(AccessorySetupPlugin())
         // #1763: CoreBluetooth state restoration, `RideRestoration` to the web side.
         bridge?.registerPluginInstance(RideRestorationPlugin())

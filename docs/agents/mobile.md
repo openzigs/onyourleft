@@ -31,8 +31,9 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         and, since #1775,
                         `App/App/PrivacyInfo.xcprivacy` (no tracking, no
                         required-reason API, the collected data types).
-                        Since #3604 `Info.plist` also carries the four
-                        AccessorySetupKit keys, none of them empty.
+                        Since #5031 (ADR 0120) `Info.plist` carries no
+                        AccessorySetupKit key, and `ios-ci.mjs built-app`
+                        refuses a build that has one.
                         `App/App/public`, `config.xml`,
                         `capacitor.config.json` and
                         `capacitor-cordova-ios-plugins/` are what `cap sync
@@ -85,9 +86,11 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         that is acknowledged, and the sibling that is not;
                         since #1825 an OpenBikeControl steering controller's
                         client, every plugin call bounded, beside the transport;
-                        since #3604 Apple's accessory sheet on iOS 18+
-                        (`accessory-setup.ts`, ADR 0111), the transport's
-                        preferred chooser there, the plugin's list behind it
+                        since #3604 Apple's accessory sheet
+                        (`accessory-setup.ts`, ADR 0111), **off since #5031**
+                        (ADR 0120): with no key in `Info.plist` the Swift
+                        answers that there is no sheet, and every iOS pairs
+                        from the plugin's list
     src/permission/     what a rider is told when Bluetooth will not work (#87)
     src/autoplay/       whether the WebView lets media start with no press
                         (#2357), read back from its own setting by

@@ -277,7 +277,7 @@ export interface AppShellProps {
   readonly signal?: SignalStrengthPort | undefined;
   /**
    * #3604: the Devices screen offers the platform's own list beside Apple's
-   * accessory sheet — the iOS app on iOS 18 and later.
+   * accessory sheet, where that is on: nowhere since #5031 (ADR 0120).
    */
   readonly listChooser?: boolean | undefined;
   /**

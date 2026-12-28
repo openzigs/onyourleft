@@ -199,8 +199,9 @@ export interface CapacitorTransportOptions {
    * is available (iOS 18 and later), `discover` opens it rather than the
    * plugin's list, unless the request asks for the list (`chooser: 'list'`,
    * the Devices screen's *Can't find your sensor?*), and `forget` lets go of
-   * the accessory. Where it is not (iOS 17), or absent (Android), nothing
-   * changes. @see AccessorySheet
+   * the accessory. Where it is not (iOS 17, and every iOS since #5031, whose
+   * build declares no AccessorySetupKit key: ADR 0120), or absent (Android),
+   * nothing changes. @see AccessorySheet
    */
   readonly accessorySheet?: AccessorySheet | undefined;
 }
@@ -597,7 +598,7 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
       } catch {
         return { kind: 'adapter-unavailable' };
       }
-      // ⚠️ #3604: on iOS 18 and later CoreBluetooth reads off until the
+      // ⚠️ #3604: where the sheet is available CoreBluetooth reads off until the
       // first accessory is set up through Apple's sheet (spike 0045 §2.3),
       // so "off" with none set up is not the radio, and the sheet is the
       // way to the first one. With one set up, off is off.

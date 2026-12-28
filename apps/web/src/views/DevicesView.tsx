@@ -61,8 +61,8 @@ export interface DevicesViewProps {
   readonly signal?: SignalStrengthPort | undefined;
   /**
    * #3604: whether each kind of device also offers the platform's own list,
-   * beside Apple's accessory sheet — the iOS app on iOS 18 and later. Only the
-   * shell's branch reads it.
+   * beside Apple's accessory sheet, where that is on: nowhere since #5031 (ADR
+   * 0120). Only the shell's branch reads it.
    */
   readonly listChooser?: boolean | undefined;
   /**

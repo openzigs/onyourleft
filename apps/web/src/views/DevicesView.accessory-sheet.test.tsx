@@ -2,9 +2,13 @@
 // @vitest-environment jsdom
 
 /**
- * #3604, ADR 0111: the Devices screen in the iOS app on iOS 18 and later.
+ * The Devices screen in the iOS app, with and without Apple's accessory sheet.
+ *
+ * ⚠️ Since #5031 (ADR 0120) the app declares no AccessorySetupKit key, so the
+ * sheet is available on no iOS and the last describe is what a rider meets. The
+ * others hold the sheet's code, which is off, to #3604 and ADR 0111:
  * *Pair a …* opens Apple's accessory sheet for that kind; *Can't find your …?*
- * opens the plugin's own list; iOS 17 shows the list alone; and the notice
+ * opens the plugin's own list; and the notice
  * does not call Bluetooth off before the first accessory is set up.
  *
  * Built as `main.tsx` §`buildPlatform` builds the iOS app: the real Capacitor
@@ -115,7 +119,7 @@ function button(label: string): HTMLButtonElement {
 const labels = (): string[] =>
   [...document.querySelectorAll('button')].map((each) => each.textContent?.trim() ?? '');
 
-describe('#3604 — iOS 18 and later: Apple’s sheet, and the list behind it', () => {
+describe('#3604 — where the sheet is on: Apple’s sheet, and the list behind it', () => {
   it('pairs a heart rate strap through Apple’s sheet from its own Pair button', async () => {
     const { plugin, accessories } = await iosApp({ sets: [{ id: STRAP, name: 'Strap' }] });
     await activateWithKeyboard(button('Pair a heart rate strap'));
@@ -161,7 +165,24 @@ describe('#3604 — iOS 18 and later: Apple’s sheet, and the list behind it', 
   });
 });
 
-describe('#3604 — iOS 17: the list alone, as before', () => {
+describe('#5031 — no sheet, on every iOS: the app’s own list alone', () => {
+  it('pairs a smart trainer through the plugin’s list from its own Pair button', async () => {
+    const { plugin, accessories } = await iosApp(
+      { available: false },
+      { chooses: { deviceId: STRAP, name: 'Listed trainer' } },
+    );
+    await activateWithKeyboard(button('Pair a smart trainer'));
+    await settle();
+    expect(plugin.calls).toContain('requestDevice');
+    expect(accessories.calls).toEqual(['activate']);
+    expect(document.body.textContent).toContain('Listed trainer: Connected');
+  });
+
+  it('says Bluetooth is off when it is off', async () => {
+    await iosApp({ available: false }, { enabled: false });
+    expect(document.body.textContent).toContain('Bluetooth is switched off');
+  });
+
   it('pairs through the plugin’s list and offers no Can’t find button', async () => {
     const { plugin, accessories } = await iosApp(
       { available: false },
