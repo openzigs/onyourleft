@@ -53,9 +53,10 @@ Ride the routes you know on your smart trainer, in a 3D world drawn from the map
 ### Description
 
 ```text
-On Your Left is an open-source cycling app for your smart trainer and your Bluetooth sensors. Bring the roads you ride outside indoors: import a route as a GPX file and ride it on your trainer, which follows every climb and descent while a 3D world is drawn from the map around you.
+On Your Left is an open-source cycling app for your smart trainer and your Bluetooth sensors. Bring the roads you ride outside indoors: import a route as a GPX, TCX or FIT file and ride it on your trainer, which follows every climb and descent while a 3D world is drawn from the map around you.
 
 WHAT IT DOES
+- Ten famous US roads built in, from a lap of Central Park to the climb of Mount Lemmon.
 - Smart-trainer control over Bluetooth: the trainer sets the resistance for each climb, and holds each target power in a workout.
 - Live readings from your Bluetooth power meter, cadence sensor and heart-rate strap, with the gradient under your wheels and the climb profile ahead.
 - An open world on real streets, built from OpenStreetMap data, where you choose your turn at every junction.
