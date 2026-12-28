@@ -452,7 +452,10 @@ declare global {
      * lever, layer, race or round, whose frames this does not rebuild.
      * @see RungCost
      */
-    __oylRealisticRungs?: (frames: number, photograph?: boolean) => readonly RungCost[];
+    __oylRealisticRungs?: (
+      frames: number | readonly number[],
+      photograph?: boolean,
+    ) => readonly RungCost[];
     /** #4639: the surfaces' program keys as the scene holds them now. @see realisticSurfaceKeysOf */
     __oylRealisticSurfaces?: () => readonly string[];
     /**
@@ -1264,7 +1267,8 @@ async function run(): Promise<void> {
       applyRung({ realistic: true, quality: { level: level as QualityLevel, pressure: 0 } });
       let calls = 0;
       let triangles = 0;
-      for (let frame = 0; frame < frames; frame += 1) {
+      const times = typeof frames === 'number' ? frames : (frames[level] ?? 0);
+      for (let frame = 0; frame < times; frame += 1) {
         // The loop's frame at this rung's budget, as `GameView` builds it.
         view.render(
           rideFrame({
