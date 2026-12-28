@@ -1759,7 +1759,7 @@
       "licence": "CC0-1.0",
       "licencePage": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
       "evidence": "Makehuman system assets",
-      "read": "2026-11-19",
+      "read": "2026-12-28",
       "authors": "The MakeHuman team (makehuman_system)",
       "files": [
         {
@@ -1809,6 +1809,42 @@
           "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#skins/young_caucasian_female/young_lightskinned_female_diffuse.png",
           "bytes": 4391156,
           "sha256": "b2a6ac8cd4f9febdb447368e29c76cd68410bb66e46d9dcfa2d5f75126eea8fc"
+        },
+        {
+          "path": "skins/middleage_caucasian_male/middleage_lightskinned_male_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#skins/middleage_caucasian_male/middleage_lightskinned_male_diffuse.png",
+          "bytes": 3668589,
+          "sha256": "3f94f3f6a5cab92dedf5cce392a87332312fc435f1cb44c6e7b897daef9a5fbb"
+        },
+        {
+          "path": "skins/old_asian_female/old_lightskinned_female_diffuse2.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#skins/old_asian_female/old_lightskinned_female_diffuse2.png",
+          "bytes": 4766265,
+          "sha256": "e0c6317c2354ee54c16ad5f871293121e4eee697d16423536bb1db3641d56bc9"
+        },
+        {
+          "path": "skins/old_african_male/old_darkskinned_male_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#skins/old_african_male/old_darkskinned_male_diffuse.png",
+          "bytes": 3336963,
+          "sha256": "4bcc74baf88f28a0ac4887f22d3cf395bbcb60810121697dafbf0bf3293d0e72"
+        },
+        {
+          "path": "skins/young_african_female/young_darkskinned_female_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#skins/young_african_female/young_darkskinned_female_diffuse.png",
+          "bytes": 4427634,
+          "sha256": "96aa4a96b247fc90d371587bb88e6ae3bfc77e83f5126f17e6bbb713aa200470"
+        },
+        {
+          "path": "skins/middleage_caucasian_female/middleage_lightskinned_female_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#skins/middleage_caucasian_female/middleage_lightskinned_female_diffuse.png",
+          "bytes": 4363877,
+          "sha256": "bcb9c2c8ace23880bc4407602a249abbcf4608b6ba0894e423b031913012a363"
+        },
+        {
+          "path": "skins/young_asian_male/young_lightskinned_male_diffuse3.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#skins/young_asian_male/young_lightskinned_male_diffuse3.png",
+          "bytes": 3593099,
+          "sha256": "f50016a5507fc687dc8df06599c8ea48de950cd185de33a71cafc1319ddab4d5"
         },
         {
           "path": "clothes/male_casualsuit06/male_casualsuit06.obj",
@@ -1863,24 +1899,6 @@
           "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_casualsuit05/male_casualsuit05_diffuse.png",
           "bytes": 3345738,
           "sha256": "d4345efe9332c23e9302f5a3bca8c895004be841b5ebea593c96189870e3852a"
-        },
-        {
-          "path": "clothes/shoes05/shoes05.obj",
-          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/shoes05/shoes05.obj",
-          "bytes": 125457,
-          "sha256": "5726aabac42ff489998d0a769545dea013961bbb71b9c6024d75170181a98818"
-        },
-        {
-          "path": "clothes/shoes05/shoes05.mhclo",
-          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/shoes05/shoes05.mhclo",
-          "bytes": 110217,
-          "sha256": "75fc467264b085d7a05ce0c9b5628bb364b246392c59524c556fa09f92b6cb16"
-        },
-        {
-          "path": "clothes/shoes05/shoes05_diffuse.png",
-          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/shoes05/shoes05_diffuse.png",
-          "bytes": 1291907,
-          "sha256": "7fe5ea2600f6578cdf017da3392ae13aedabea8e8cc1dd6302a8f57e8fb7e5af"
         },
         {
           "path": "clothes/shoes01/shoes01.obj",
@@ -1971,6 +1989,204 @@
           "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/short01/short01_diffuse.png",
           "bytes": 2354146,
           "sha256": "f34a0957184e3d1e911ed59245f874f8d4843f61ee44ff49f43edb4be0196949"
+        },
+        {
+          "path": "clothes/male_casualsuit01/male_casualsuit01.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_casualsuit01/male_casualsuit01.obj",
+          "bytes": 699545,
+          "sha256": "001921d237e408c35103720d046aa37f9c5512db1a179a5ede6a065cd504ba89"
+        },
+        {
+          "path": "clothes/male_casualsuit01/male_casualsuit01.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_casualsuit01/male_casualsuit01.mhclo",
+          "bytes": 570419,
+          "sha256": "78503ed7f56c149843d85e06e1164bc6871ce7319b2ef689237046352cc90de4"
+        },
+        {
+          "path": "clothes/male_casualsuit01/male_casualsuit01_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_casualsuit01/male_casualsuit01_diffuse.png",
+          "bytes": 5531728,
+          "sha256": "3fd0bba5dcbdea0ac427f644a6c7c298938f7369b8f96626621ce1e88989394e"
+        },
+        {
+          "path": "clothes/male_casualsuit03/male_casualsuit03.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_casualsuit03/male_casualsuit03.obj",
+          "bytes": 200956,
+          "sha256": "c55e02caa1f04126606eee5ac704637e9d3461bd527f26ade65e01973dc7aabb"
+        },
+        {
+          "path": "clothes/male_casualsuit03/male_casualsuit03.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_casualsuit03/male_casualsuit03.mhclo",
+          "bytes": 170546,
+          "sha256": "ce796e4cc6ac312e0426d793ccc874d0d94c085e1c06764fe096ec8d59ae94c5"
+        },
+        {
+          "path": "clothes/male_casualsuit03/male_casualsuit03_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_casualsuit03/male_casualsuit03_diffuse.png",
+          "bytes": 3439064,
+          "sha256": "d9079ed2e52d23e1ccce53ddc3d4397e48883729f9324c97c2737f4f79af5153"
+        },
+        {
+          "path": "clothes/male_elegantsuit01/male_elegantsuit01.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_elegantsuit01/male_elegantsuit01.obj",
+          "bytes": 633330,
+          "sha256": "3f6dfc8c10de6160b1e23aad6b4b201b7651914bf3ea5bc8a8aba03e0c0298ea"
+        },
+        {
+          "path": "clothes/male_elegantsuit01/male_elegantsuit01.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_elegantsuit01/male_elegantsuit01.mhclo",
+          "bytes": 515810,
+          "sha256": "6e725b0adac1a07173a14e15207d0b0125d5510455ef6dee756b5fa1c51cccef"
+        },
+        {
+          "path": "clothes/male_elegantsuit01/male_elegantsuit01_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/male_elegantsuit01/male_elegantsuit01_diffuse.png",
+          "bytes": 1945326,
+          "sha256": "eba3c9b662a35f145f28c8932fe96c01db258080daf1a1c09807def5497e3420"
+        },
+        {
+          "path": "clothes/female_sportsuit01/female_sportsuit01.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/female_sportsuit01/female_sportsuit01.obj",
+          "bytes": 142064,
+          "sha256": "fd529bb8dd6a994c1e9a3fb2fd8b236f52c0cc7cebb1f6fd9328953d9df6d6ff"
+        },
+        {
+          "path": "clothes/female_sportsuit01/female_sportsuit01.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/female_sportsuit01/female_sportsuit01.mhclo",
+          "bytes": 124049,
+          "sha256": "6df057d3116db93afbbbb6d692f92cce84aa16db699f47dd14e825d07c6fd42f"
+        },
+        {
+          "path": "clothes/female_sportsuit01/female_sportsuit01_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/female_sportsuit01/female_sportsuit01_diffuse.png",
+          "bytes": 1396429,
+          "sha256": "00910e3e85b3dcf48d1aa827b4c075cdc77689989423ff4f75bc67f2e86cc588"
+        },
+        {
+          "path": "clothes/fedora01/fedora.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/fedora01/fedora.obj",
+          "bytes": 47959,
+          "sha256": "09653260c082e2039f11b41615d6b59a7609d134aae3e2bfcf95da3ed555303c"
+        },
+        {
+          "path": "clothes/fedora01/fedora01.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/fedora01/fedora01.mhclo",
+          "bytes": 43570,
+          "sha256": "c3af725d316d7003d2d00fc3d79750edc431f71af9ef539051217a3d308d3b15"
+        },
+        {
+          "path": "clothes/fedora01/fedora_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/fedora01/fedora_diffuse.png",
+          "bytes": 7418240,
+          "sha256": "5bd5e7dbf74f630327f8b3d45cd3e475e85088a8f9cf7f9719872a9fc0b0ae7f"
+        },
+        {
+          "path": "clothes/shoes04/shoes04.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/shoes04/shoes04.obj",
+          "bytes": 136910,
+          "sha256": "eac355a842a8eb8ae2f09fac8dd18a877a24ef2521ed2d6bf38559b42ce4b49a"
+        },
+        {
+          "path": "clothes/shoes04/shoes04.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/shoes04/shoes04.mhclo",
+          "bytes": 119049,
+          "sha256": "88223bf0c6168e85fd118015e4ca61612c6b35f42a79d7ce5df1864f1a6f715e"
+        },
+        {
+          "path": "clothes/shoes04/shoes04_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#clothes/shoes04/shoes04_diffuse.png",
+          "bytes": 714208,
+          "sha256": "dc3d3c294ba5bf4a47a7840172154ce7ab587ff0737ace0712c4cc310089c232"
+        },
+        {
+          "path": "hair/short03/short03.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/short03/short03.obj",
+          "bytes": 74766,
+          "sha256": "4a9fc385718f2c46fb328ab99d33e3a946cecdb717987c8b324cf2466b59bd9c"
+        },
+        {
+          "path": "hair/short03/short03.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/short03/short03.mhclo",
+          "bytes": 69048,
+          "sha256": "d80bbb8fd9b06721c481756fb3e1d6dce04fcfc9ca8a379edd4ea3c0d81ed17f"
+        },
+        {
+          "path": "hair/short03/short03_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/short03/short03_diffuse.png",
+          "bytes": 2392930,
+          "sha256": "fe6ed0bb14498a48a2e8fc07e80e2a6f62c8b67686fcd0a7a570d345faec97da"
+        },
+        {
+          "path": "hair/short04/short04.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/short04/short04.obj",
+          "bytes": 55152,
+          "sha256": "676964a133ee35ffcea1195382bf75542da7a298931e4001bc7b0d7b707225de"
+        },
+        {
+          "path": "hair/short04/short04.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/short04/short04.mhclo",
+          "bytes": 59195,
+          "sha256": "d60640aa4c4ffce1aa269647ba436b6ee0bb21bb948f927b84e27a48d2107157"
+        },
+        {
+          "path": "hair/short04/short04_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/short04/short04_diffuse.png",
+          "bytes": 2308132,
+          "sha256": "0bef7fc0e403db5a40fabb2111ebfa6f7e8158e204c6e56b8da98e9ef527846e"
+        },
+        {
+          "path": "hair/bob02/bob02.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/bob02/bob02.obj",
+          "bytes": 109498,
+          "sha256": "30d44038836d786364eb4134a9259cf93ca0c707f883861b0135ebfb149caa08"
+        },
+        {
+          "path": "hair/bob02/bob02.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/bob02/bob02.mhclo",
+          "bytes": 112326,
+          "sha256": "a48dcf87c6a618f9c6e90fcb00eed07cd59ab024d8d994606fa1b070da515b96"
+        },
+        {
+          "path": "hair/bob02/bob02_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/bob02/bob02_diffuse.png",
+          "bytes": 3373723,
+          "sha256": "38c88e6f71631356591f09b1f17a1bb5a99c3bb095b1a29003f1dc3d3e839b0d"
+        },
+        {
+          "path": "hair/afro01/afro01.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/afro01/afro01.obj",
+          "bytes": 130040,
+          "sha256": "8344fffef15120a05a89219f31184ca2958537223fa885c885137ad1e97edcb8"
+        },
+        {
+          "path": "hair/afro01/afro01.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/afro01/afro01.mhclo",
+          "bytes": 149574,
+          "sha256": "9977bd4507e2dd1408504b7a39a6f585ffa2d3ba3aa40ad4bdc2844884bbebb5"
+        },
+        {
+          "path": "hair/afro01/afro_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/afro01/afro_diffuse.png",
+          "bytes": 4817185,
+          "sha256": "dc0db7dd8a13802f02303ca7e49844b219e09db134471b7061538a8af8f7c7fb"
+        },
+        {
+          "path": "hair/braid01/braid01.obj",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/braid01/braid01.obj",
+          "bytes": 302165,
+          "sha256": "ad0b449c80244452bc8d437f5d59c25ec2ac17b2eb35e1ae2d9531fc00b73b0a"
+        },
+        {
+          "path": "hair/braid01/braid01.mhclo",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/braid01/braid01.mhclo",
+          "bytes": 305086,
+          "sha256": "e350614dab32230c47d67e7747079b89859d36e62a890ca47890f068eca4f7a9"
+        },
+        {
+          "path": "hair/braid01/braid01_diffuse.png",
+          "url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip#hair/braid01/braid01_diffuse.png",
+          "bytes": 2615248,
+          "sha256": "24c0d2a639f04704734c3e38af97d110777c1b203e5a10c66a5c89563643a018"
         }
       ]
     },

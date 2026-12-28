@@ -472,3 +472,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   a ruling of their own; a generated tree is still held to `realistic-budget.ts` like any other;
   and no source is admitted or barred by this entry.
   ([#1293](https://github.com/openzigs/onyourleft/issues/1293))
+- **2026-12-28** — **More members of MakeHuman's own system assets pack are taken for the people.**
+  ⚠️ **Written by the pull request that took them, and waiting on the owner's confirmation.** The
+  2026-11-18 entry above took clothes, shoes, hair and a second skin out of the pinned archive for
+  three people; [ADR 0026](0026-realistic-game-world.md)'s entry of this date takes six more skins,
+  five more garments, one more pair of shoes and five more heads of hair out of the SAME archive for
+  eight, each on its own `makehuman_system`, CC0 row, and stops taking `shoes05`, which wears a maker's
+  stripes and should have been refused under D-6. No new source, no new address and no new download.
+  ([#5034](https://github.com/openzigs/onyourleft/issues/5034))

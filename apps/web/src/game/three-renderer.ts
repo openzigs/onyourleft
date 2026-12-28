@@ -179,6 +179,7 @@ import {
   HalfFloatType,
   IcosahedronGeometry,
   InstancedBufferAttribute,
+  InstancedBufferGeometry,
   BatchedMesh,
   InstancedMesh,
   LatheGeometry,
@@ -230,10 +231,13 @@ import {
   TorusGeometry,
   UnsignedByteType,
   UnsignedIntType,
+  UnsignedShortType,
   DepthFormat,
   DepthTexture,
   LessEqualCompare,
   RedFormat,
+  RedIntegerFormat,
+  RGBAIntegerFormat,
   ShaderChunk,
   ShaderLib,
   SRGBTransfer,
@@ -247,6 +251,9 @@ import {
   Bone,
   type DepthModes,
   type Material,
+  type PixelFormat,
+  type PixelFormatGPU,
+  type TextureDataType,
   Object3D,
   SkinnedMesh,
   Skeleton,
@@ -548,41 +555,53 @@ import {
 import { lampWithTurnedFoot } from './lamp-foot';
 import { loadPart } from './load-marks';
 import type { EdgeSmoothing, QualitySettings } from './quality';
-import { MOTIONS, motionPose } from './gait';
+import { motionPose } from './gait';
 import {
-  ANIMATION_BYTES_PER_TEXEL,
-  GAIT_ROWS,
-  NORMAL_STEPS,
-  PEOPLE_BODIES_MAX,
+  CORNER_TABLE_WIDTH,
+  PEOPLE_CHUNK_TRIANGLES,
+  PEOPLE_LEVELS,
+  PEOPLE_LEVEL_MOST,
+  PERSON_BONES,
+  PERSON_GROUPS,
   PERSON_MAX_TRIANGLES,
-  PHASES,
-  RIDE_GAIT_INDEX,
-  RIDE_PHASES,
+  POSE_TABLE_WIDTH,
+  PersonRegion,
   SKIN_ALBEDO_SHARE,
   SKIN_BRIGHT,
   SKIN_CHROMA,
   SKIN_LUMINANCE,
-  SLOT_REGIONS,
-  SLOT_WIDTH,
-  animationLayout,
-  animationTexel,
-  gaitRow,
-  packNormal,
+  VERTEX_REACH_METRES,
+  VERTEX_TABLE_WIDTH,
+  levelReach,
+  levelShares,
+  packVertex,
+  personPartNamed,
+  presentAt,
   regionNamed,
-  slotRows,
-  slotTexel,
-  vertexNormals,
-  weld,
-  type AnimationLayout,
-  type PersonRegion,
+  tableRows,
+  type PeopleLevel,
+  type PersonGroup,
+  type PersonPart,
 } from './people-body';
 import {
+  MATRIX_NUMBERS,
+  RIG_BONES,
+  personRig,
+  posePerson,
+  rigBone,
+  rigParent,
+  solesOf,
+  standingOf,
+  type PersonRig,
+} from './people-rig';
+import {
   NO_PEOPLE,
+  PEOPLE_BODIES,
   PEOPLE_FAR_MAX,
   PEOPLE_NEAR_MAX,
-  gaitIndex,
+  dressedFor,
   type PeopleInView,
-  type Person,
+  type PersonLook,
 } from './people';
 import { SCENERY_CYCLISTS_MAX, type SceneryCyclist } from './scenery-cyclists';
 import {
@@ -1191,7 +1210,7 @@ import {
   type CoverList,
   type GroundCoverInView,
 } from './ground-cover';
-import { NO_SEASON, type Holiday, type Season } from './season';
+import { NO_SEASON, type Holiday, type Nature, type Season } from './season';
 import {
   BARE_ATLAS,
   BARE_COMMON_GLSL,
@@ -9608,11 +9627,11 @@ interface RealisticWorld {
    */
   readonly fieldLife?: FieldLifeShapes;
   /**
-   * The people on the pavements — the owner's request of 2026-11-18: three
-   * dressed bodies and their atlas (`realistic-assets.ts`
+   * The people on the pavements — the owner's request of 2026-11-18, eight of
+   * them since #5034: their bodies and their atlas (`realistic-assets.ts`
    * §`REALISTIC_PEOPLE`), which `PeopleBelt` poses and draws. Absent where a
    * loader gave a scene with no skinned mesh in it (a test's), and then
-   * nobody is drawn near.
+   * nobody is drawn.
    */
   readonly people?: RealisticPeople;
 }
@@ -27646,193 +27665,129 @@ function cyclistMatrix(
 
 /**
  * The people — #1541 (`people.ts` places them, `gait.ts` moves them,
- * `people-body.ts` cuts and dresses their body). Two draw calls, whatever is
- * in view, and none where nobody is.
+ * `people-rig.ts` poses them, `people-body.ts` keeps their bodies). One draw
+ * call, whoever is in view, and none where nobody is.
  *
- * ## The bodies: one instanced draw, animated by a texture
+ * ## One instanced draw, moved by bones
  *
- * Since the owner's request of 2026-11-18 the bodies are MODELS:
- * `realistic-assets.ts` §`REALISTIC_PEOPLE`, three people in MakeHuman's own
- * CC0 clothes (`tools/realistic/blender/process_people.py`), where until then
- * a person was the rider's body cut by vertex clustering and painted. When
- * the realistic world is built each is posed by its own skeleton at
- * `people-body.ts` §`PHASES` phases of a walk and of a run from `gait.ts`
- * §`gaitPose` — a parametric gait in code, the owner's ruling of 2026-10-24
- * — with each phase's skinned positions and their normals baked into ONE
- * half-float texture. The geometry the instances share is numbered corners
- * and no body: the vertex shader reads its corner out of a second texture at
- * its instance's body (`people-body.ts` §"One call for three different
- * bodies"), so the GPU does no skinning, each instance submits one body's
- * triangles, and the sixteen are one call whoever they are. Both textures
- * together are {@link PeopleBelt.animationBytes}, under `people-body.ts`
- * §`PERSON_ANIMATION_MAX_BYTES`. Each phase is set on the ground by its
- * lowest vertex, so the standing foot is planted; a run's flight lifts it
- * after.
+ * Since the owner's request of 2026-11-18 the bodies are MODELS, and since
+ * #5034 eight of them, dressed for a warm day and a cold one, at three levels
+ * of detail (`realistic-assets.ts` §`REALISTIC_PEOPLE`). When the realistic
+ * world is built they are read ONCE into two tables ({@link readPeopleSteps}),
+ * and every frame each person's bones are posed on the CPU into a row of a
+ * third. An instance is a CHUNK of a person's triangles and no body: the
+ * vertex shader finds its corner's vertex, moves it by its three bones and
+ * gives it its person's colour for its region, so eight different people at
+ * three levels are one call. The three tables together are
+ * {@link PeopleBelt.animationBytes}, under `people-body.ts`
+ * §`PERSON_ANIMATION_MAX_BYTES`.
  *
- * Each instance carries its own look (`people.ts` §`personLook`): which of
- * the bodies it is, and its skin, top, bottoms, shoes and hair, as packed
- * sRGB. The atlas holds each garment's photograph as a share of its own mean
- * colour, so the fragment multiplies the two: the weave, the face and the
- * hair are the model's, and the colours are the person's.
+ * Until #5034 the walk was baked into a texture, a vertex a column and a phase
+ * a row, and beyond 60 m a person was a flat figure the fragment drew from
+ * capsules. A person crossing 60 m changed from one to the other in a frame.
  *
- * ## The impostors: one more instanced draw
+ * ## Which level, and no step between two
  *
- * Beyond `people.ts` §`PEOPLE_NEAR_METRES` a person is a quad turned to the
- * camera about the vertical, on which the fragment shader draws a figure —
- * head, trunk, legs and arms, in the same five colours — whose legs and arms
- * swing by the same `gaitPose` hip angle, read on the CPU, foreshortened by
- * how side-on the person is to the camera. No texture.
+ * `people-body.ts` §"Levels". A person across a boundary is drawn at both
+ * levels, each in the pixels of a screen-door pattern the other leaves
+ * ({@link PEOPLE_DITHER_GLSL}), and everybody fades in at the edge of who is
+ * drawn by the same pattern. Nobody standing behind the eye is drawn, and
+ * they are counted as further off than they are, so the near bodies are the
+ * ones in front.
  *
- * Both materials are constructed here and breathe the realistic air (ADR
- * 0026 D-11, #622). Neither casts a shadow.
+ * ## Their clothes
+ *
+ * Each person carries their own look (`people.ts` §`personLook`) and wears a
+ * coat and a hat by the route's season (`people.ts` §`dressedFor`), the one
+ * the trees are drawn in. The atlas holds each garment's photograph as a share
+ * of its own mean colour, so the fragment multiplies the two: the weave, the
+ * face and the hair are the model's, and the colours are the person's.
+ *
+ * The material is constructed here and breathes the realistic air (ADR 0026
+ * D-11, #622). It casts no shadow.
  *
  * ## And the scenery cyclists' bodies — #2722
  *
  * A scenery cyclist (`scenery-cyclists.ts`) is the FIRST of these bodies —
  * the one in the rider's own build — seated on the realistic bicycle:
  * `RealisticRiderBelt` §`ridingPose` poses the realistic rider's skeleton at
- * `people-body.ts` §`RIDE_PHASES` phases of a crank's turn, each of the
- * body's columns is skinned by those bones, by name, and each phase is baked
- * into the same texture, after the gaits', in metres of the bicycle's own
- * frame. A cyclist is one more instance of the bodies' draw, at its
- * bicycle's matrix, its phase its crank angle's, in its kit's colours — so
- * the bodies' one call draws them too, and they go when the people are
- * switched off.
+ * {@link RIDE_PHASES} phases of a crank's turn, and each bone's matrix there,
+ * by name, is kept. A cyclist's row is those matrices between two phases, at
+ * its bicycle's own place. They wear what the day asks for under the
+ * bicycle's helmet, and go when the people are switched off.
  */
 export class PeopleBelt {
-  readonly #group = new Group();
-  readonly #bodies: InstancedMesh;
-  readonly #impostors: InstancedMesh;
-  readonly #animation: DataTexture | undefined;
-  readonly #slots: DataTexture | undefined;
-  readonly #materials: readonly MeshStandardMaterial[];
-  /** Per body: skin, top, bottoms, shoes — packed sRGB. */
-  readonly #bodyLooks: InstancedBufferAttribute;
-  /** Per body: gait index, phase, hair (packed), unused. */
-  readonly #bodyMotion: InstancedBufferAttribute;
-  readonly #farLooks: InstancedBufferAttribute;
-  /** Per impostor: yaw, left hip, right hip, hair (packed). */
-  readonly #farMotion: InstancedBufferAttribute;
-  /** The most triangles any of the bodies is: what one instance submits. */
-  readonly triangles: number;
-  /** How many different bodies the model holds: 0 where it held none. */
-  readonly bodyCount: number;
-  /** Each body's triangles and columns, in the model's order. For the read-back. */
-  readonly each: readonly { readonly triangles: number; readonly columns: number }[];
-  /**
-   * The baked animation's texels as they were written, or `undefined` where
-   * the world held no people.
-   *
-   * @test-facing `realistic-textures.test.ts` §"#4709" compares a bake put
-   * down between its bodies with one made in one go
-   */
-  get animationTexels(): Uint16Array | undefined {
-    return (this.#animation?.image as { readonly data?: Uint16Array } | undefined)?.data;
-  }
+  readonly #mesh: Mesh<InstancedBufferGeometry, MeshStandardMaterial>;
+  readonly #model: PeopleModel | undefined;
+  readonly #poses: DataTexture | undefined;
+  /** Every row's numbers: what {@link #poses} uploads. */
+  readonly #rows = new Float32Array(POSE_TABLE_WIDTH * PEOPLE_ROWS * 4);
+  /** Per chunk: its person's row and how many triangles, the first of them, and which share of the pixels. */
+  readonly #chunks = new InstancedBufferAttribute(new Float32Array(PEOPLE_CHUNKS * 4), 4);
   readonly #matrix = new Matrix4();
+  readonly #ride = new Matrix4();
   readonly #position = new Vector3();
   readonly #turn = new Quaternion();
-  readonly #scale = new Vector3();
-  readonly #up = new Vector3(0, 1, 0);
   readonly #roll = new Quaternion();
-  /** #2722: which bodies the last frame's scenery cyclists are. @see cyclistBodies */
-  #cyclistBodies = { first: 0, count: 0 };
+  /** Who the last frame drew, a row each: the read-back's own index. */
+  #drawn: DrawnRow[] = [];
   #shown = true;
   #switchedOn = true;
-  /** #3282: whether this rung draws the far band's impostors. @see setFarBand */
+  /** #3282: whether this rung draws the people beyond the near ones. @see setFarBand */
   #farBand = true;
 
   /**
-   * @param people the people's model and atlas, or `undefined` where the
-   * world loaded none (a test's loader): then nobody is drawn near, and the
-   * impostors are drawn as before.
-   * @param baked that model's bake ({@link bakedPeopleSteps}), made by the
-   * caller since #4709 so that it can be put down between two bodies;
+   * @param people the people's atlas, or `undefined` where the world loaded
+   * none (a test's loader): then nobody is drawn.
+   * @param model that world's model as {@link readPeopleSteps} read it, made
+   * by the caller since #4709 so that it can be put down between two bodies;
    * `undefined` exactly where `people` is.
    */
-  constructor(people: RealisticPeople | undefined, baked: BakedPeople | undefined) {
-    this.triangles = baked?.triangles ?? 0;
-    this.bodyCount = baked?.bodies ?? 0;
-    this.each = baked?.each ?? [];
-    this.#animation = baked?.animation;
-    this.#slots = baked?.slots;
-    // #2722: room for the scenery cyclists' bodies after the people's.
-    const bodies = PEOPLE_NEAR_MAX + SCENERY_CYCLISTS_MAX;
-    this.#bodyLooks = new InstancedBufferAttribute(new Float32Array(bodies * 4), 4);
-    this.#bodyMotion = new InstancedBufferAttribute(new Float32Array(bodies * 4), 4);
-    this.#bodyLooks.setUsage(DynamicDrawUsage);
-    this.#bodyMotion.setUsage(DynamicDrawUsage);
-    const geometry = baked?.geometry ?? new BufferGeometry();
-    geometry.setAttribute('oylLook', this.#bodyLooks);
-    geometry.setAttribute('oylMotion', this.#bodyMotion);
-    const bodyMaterial =
-      baked === undefined || people === undefined
+  constructor(people: Pick<RealisticPeople, 'atlas'> | undefined, model: PeopleModel | undefined) {
+    this.#model = model;
+    this.#chunks.setUsage(DynamicDrawUsage);
+    const geometry = chunkGeometry();
+    geometry.setAttribute('oylChunk', this.#chunks);
+    geometry.instanceCount = 0;
+    if (model !== undefined) {
+      this.#poses = tableTexture(this.#rows, POSE_TABLE_WIDTH, PEOPLE_ROWS, RGBAFormat, FloatType);
+    }
+    const material =
+      model === undefined || people === undefined || this.#poses === undefined
         ? constructed(new MeshStandardMaterial({ color: 0xffffff }))
-        : peopleBodyMaterial(baked, people.atlas);
-    this.#bodies = new InstancedMesh(geometry, bodyMaterial, bodies);
-    this.#bodies.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.#bodies.count = 0;
-    this.#bodies.frustumCulled = false;
-    this.#bodies.visible = false;
-
-    const quad = new PlaneGeometry(1, 1);
-    // Feet at the instance's origin, the crown at its height.
-    quad.translate(0, 0.5, 0);
-    this.#farLooks = new InstancedBufferAttribute(new Float32Array(PEOPLE_FAR_MAX * 4), 4);
-    this.#farMotion = new InstancedBufferAttribute(new Float32Array(PEOPLE_FAR_MAX * 4), 4);
-    this.#farLooks.setUsage(DynamicDrawUsage);
-    this.#farMotion.setUsage(DynamicDrawUsage);
-    quad.setAttribute('oylLook', this.#farLooks);
-    quad.setAttribute('oylMotion', this.#farMotion);
-    const impostorMaterial = peopleImpostorMaterial();
-    this.#impostors = new InstancedMesh(quad, impostorMaterial, PEOPLE_FAR_MAX);
-    this.#impostors.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.#impostors.count = 0;
-    this.#impostors.frustumCulled = false;
-    this.#impostors.visible = false;
-    this.#materials = [bodyMaterial, impostorMaterial];
-    this.#group.add(this.#bodies, this.#impostors);
+        : peopleMaterial(model, this.#poses, people.atlas);
+    this.#mesh = new Mesh(geometry, material);
+    this.#mesh.frustumCulled = false;
+    this.#mesh.visible = false;
   }
 
   addTo(scene: Scene): void {
-    scene.add(this.#group);
+    scene.add(this.#mesh);
   }
 
-  /** The bodies' mesh. For the browser gate's read-back. */
-  get bodies(): InstancedMesh {
-    return this.#bodies;
-  }
-
-  /** The impostors' mesh. For the browser gate's read-back. */
-  get impostors(): InstancedMesh {
-    return this.#impostors;
-  }
-
-  /** Which of the bodies the last frame's scenery cyclists are — #2722's read-back. */
-  get cyclistBodies(): { readonly first: number; readonly count: number } {
-    return this.#cyclistBodies;
+  /** The model as it was read. For the tests' and the browser gate's read-back. */
+  get model(): PeopleModel | undefined {
+    return this.#model;
   }
 
   /** Every material the people wear. For the D-11 assertion. */
   get materials(): readonly Material[] {
-    return this.#materials;
+    return [this.#mesh.material];
   }
 
-  /** The animation texture's and the slot texture's size in bytes, together: half-float RGBA. */
+  /** The three tables' size in bytes, together. */
   get animationBytes(): number {
-    return (
-      (this.#animation === undefined ? 0 : textureBytesOf(this.#animation)) +
-      (this.#slots === undefined ? 0 : textureBytesOf(this.#slots))
+    if (this.#model === undefined) return 0;
+    return [this.#model.vertices, this.#model.corners, this.#rows].reduce(
+      (sum, table) => sum + table.byteLength,
+      0,
     );
   }
 
   /** Whether the realistic world draws at all — false while the stylised one does. */
   setShown(on: boolean): void {
     this.#shown = on;
-    if (!on) {
-      this.#bodies.visible = false;
-      this.#impostors.visible = false;
-    }
+    if (!on) this.#mesh.visible = false;
   }
 
   /** @see peopleShownOf */
@@ -27841,9 +27796,9 @@ export class PeopleBelt {
   }
 
   /**
-   * Whether this rung draws the far band of people — #3282: off, nobody beyond
-   * the near bodies is drawn, and the bodies and the scenery cyclists are as
-   * they were. @see QualitySettings.scenery
+   * Whether this rung draws the people beyond the near ones — #3282: off,
+   * nobody past `people.ts` §`PEOPLE_NEAR_METRES` is drawn, and the near ones
+   * and the scenery cyclists are as they were. @see QualitySettings.scenery
    */
   setFarBand(on: boolean): void {
     this.#farBand = on;
@@ -27857,587 +27812,570 @@ export class PeopleBelt {
     return this.#shown && this.#switchedOn;
   }
 
-  /** This frame's people, and since #2722 the scenery cyclists' bodies after them. */
-  update(people: PeopleInView | undefined, cyclists: readonly SceneryCyclist[] = []): void {
-    const drawn = this.drawing ? (people ?? NO_PEOPLE) : NO_PEOPLE;
-    // With no model there is no body to draw: nobody near, and no cyclist's.
-    const near = this.bodyCount === 0 ? [] : drawn.near;
-    // #3282: the far band, on a rung that draws it. @see setFarBand
-    const far = this.#farBand ? drawn.far : NO_PEOPLE.far;
-    const riding =
-      this.drawing && this.bodyCount > 0 ? cyclists.slice(0, SCENERY_CYCLISTS_MAX) : [];
-    near.forEach((person, index) => {
-      this.#place(this.#bodies, index, person, true);
-      this.#bodyLooks.setXYZW(
-        index,
-        person.look.skin,
-        person.look.top,
-        person.look.bottoms,
-        person.look.shoes,
-      );
-      this.#bodyMotion.setXYZW(
-        index,
-        gaitIndex(person.gait),
-        person.phase,
-        person.look.hair,
-        // Which of the model's bodies this person is, by their own seeded share.
-        Math.min(this.bodyCount - 1, Math.floor(person.look.build * this.bodyCount)),
-      );
-    });
-    far.forEach((person, index) => {
-      this.#place(this.#impostors, index, person, false);
-      this.#farLooks.setXYZW(
-        index,
-        person.look.skin,
-        person.look.top,
-        person.look.bottoms,
-        person.look.shoes,
-      );
-      const pose = motionPose(person.gait, person.phase);
-      this.#farMotion.setXYZW(index, person.yaw, pose.left.hip, pose.right.hip, person.look.hair);
-    });
-    riding.forEach((cyclist, at) => {
-      const index = near.length + at;
-      this.#bodies.setMatrixAt(
-        index,
-        cyclistMatrix(cyclist, this.#matrix, this.#position, this.#turn, this.#roll),
-      );
-      const look = cyclist.look;
-      this.#bodyLooks.setXYZW(index, look.skin, look.jersey, look.shorts, look.shoes);
-      const turn = cyclist.crankAngle / (2 * Math.PI);
-      this.#bodyMotion.setXYZW(index, RIDE_GAIT_INDEX, turn - Math.floor(turn), look.hair, 0);
-    });
-    const bodies = near.length + riding.length;
-    this.#cyclistBodies = { first: near.length, count: riding.length };
-    this.#bodies.count = bodies;
-    this.#impostors.count = far.length;
-    for (const attribute of [
-      this.#bodies.instanceMatrix,
-      this.#impostors.instanceMatrix,
-      this.#bodyLooks,
-      this.#bodyMotion,
-      this.#farLooks,
-      this.#farMotion,
-    ]) {
-      attribute.needsUpdate = true;
+  /**
+   * This frame's people, and since #2722 the scenery cyclists' bodies after
+   * them, as `camera` sees them, dressed for `nature`.
+   */
+  update(
+    people: PeopleInView | undefined,
+    cyclists: readonly SceneryCyclist[],
+    camera: Pick<CameraPose, 'x' | 'z' | 'headingX' | 'headingZ'>,
+    nature: Nature,
+  ): void {
+    this.#drawn = [];
+    const model = this.#model;
+    let chunks = 0;
+    if (this.drawing && model !== undefined) {
+      const { near, far, edge, nearEdge } = people ?? NO_PEOPLE;
+      const seen = (this.#farBand ? [...near, ...far] : near).map((person) => ({
+        person,
+        eye: eyeDistance(person, camera),
+        present: presentAt(person.distance, this.#farBand ? edge : nearEdge),
+      }));
+      const reach = levelReach(seen.map(({ eye }) => eye.metres).sort((a, b) => a - b));
+      for (const { person, eye, present } of seen) {
+        if (eye.behind || present <= 0) continue;
+        const { body, ...look } = person.look;
+        const { rig } = model.bodies[body] as PeopleModelBody;
+        const row = this.#drawn.length;
+        posePerson(
+          rig,
+          motionPose(person.gait, person.phase),
+          person,
+          this.#rows,
+          row * POSE_TABLE_WIDTH * 4,
+        );
+        const { coat, hat } = dressedFor(look, nature);
+        this.#colour(row, { ...look, top: coat ? look.coat : look.top });
+        const shares = levelShares(eye.metres, reach, present);
+        this.#drawn.push({ body, shares });
+        chunks = this.#draw(chunks, row, body, shares, [
+          'always',
+          coat ? 'cold' : 'warm',
+          hat ? 'hat' : 'bare',
+        ]);
+      }
+      chunks = this.#rideBy(chunks, cyclists.slice(0, SCENERY_CYCLISTS_MAX), camera, nature);
     }
-    this.#bodies.visible = bodies > 0;
-    this.#impostors.visible = far.length > 0;
+    const mesh = this.#mesh;
+    mesh.geometry.instanceCount = chunks;
+    mesh.visible = chunks > 0;
+    if (chunks === 0 || this.#poses === undefined) return;
+    this.#poses.needsUpdate = true;
+    this.#chunks.clearUpdateRanges();
+    this.#chunks.addUpdateRange(0, chunks * 4);
+    this.#chunks.needsUpdate = true;
   }
 
-  /** One instance: at the person's feet, turned to face their way (a body only), their height tall. */
-  #place(mesh: InstancedMesh, index: number, person: Person, turned: boolean): void {
-    this.#position.set(person.x, person.y, person.z);
-    this.#turn.setFromAxisAngle(this.#up, turned ? person.yaw : 0);
-    this.#scale.setScalar(person.height);
-    mesh.setMatrixAt(index, this.#matrix.compose(this.#position, this.#turn, this.#scale));
+  /** The scenery cyclists' rows and chunks, after everybody else's. */
+  #rideBy(
+    first: number,
+    cyclists: readonly SceneryCyclist[],
+    camera: Pick<CameraPose, 'x' | 'z' | 'headingX' | 'headingZ'>,
+    nature: Nature,
+  ): number {
+    const model = this.#model as PeopleModel;
+    const eyes = cyclists.map((cyclist) => eyeDistance(cyclist, camera));
+    const reach = levelReach(
+      eyes.map(({ metres }) => metres).sort((a, b) => a - b),
+      CYCLIST_LEVEL_MOST,
+    );
+    let chunks = first;
+    cyclists.forEach((cyclist, at) => {
+      // One behind the eye is still on the bicycle the riders' belt draws there.
+      const { metres } = eyes[at] as ReturnType<typeof eyeDistance>;
+      const row = this.#drawn.length;
+      const turned = cyclist.crankAngle / (2 * Math.PI);
+      const phase = turned - Math.floor(turned);
+      const world = cyclistMatrix(cyclist, this.#matrix, this.#position, this.#turn, this.#roll);
+      for (let bone = 0; bone < PERSON_BONES; bone += 1) {
+        rideMatrix(model.ride, phase, bone, this.#ride).premultiply(world);
+        writeMatrix(this.#ride, this.#rows, row * POSE_TABLE_WIDTH * 4 + bone * MATRIX_NUMBERS);
+      }
+      const { jersey, shorts, ...look } = cyclist.look;
+      this.#colour(row, { ...look, top: jersey, bottoms: shorts, hat: jersey });
+      const shares = levelShares(metres, reach, 1);
+      this.#drawn.push({ body: 0, shares, cyclist: phase });
+      chunks = this.#draw(chunks, row, 0, shares, [
+        'always',
+        dressedFor(CYCLIST_HARDY, nature).coat ? 'cold' : 'warm',
+      ]);
+    });
+    return chunks;
+  }
+
+  /** A row's two texels of colours, packed sRGB. */
+  #colour(
+    row: number,
+    look: Pick<PersonLook, 'skin' | 'top' | 'bottoms' | 'shoes' | 'hair' | 'hat'>,
+  ): void {
+    this.#rows.set(
+      [look.skin, look.top, look.bottoms, look.shoes, look.hair, look.hat],
+      (row * POSE_TABLE_WIDTH + PERSON_BONES * 3) * 4,
+    );
+  }
+
+  /** The chunks of one person at every level they are drawn at, from `first`; and how many there are then. */
+  #draw(
+    first: number,
+    row: number,
+    body: number,
+    shares: ReturnType<typeof levelShares>,
+    groups: readonly PersonGroup[],
+  ): number {
+    const parts = (this.#model as PeopleModel).bodies[body] as PeopleModelBody;
+    let chunk = first;
+    for (const level of PEOPLE_LEVELS) {
+      const [from, to] = shares[level];
+      if (to <= from) continue;
+      for (const group of groups) {
+        const { first: start, triangles } = parts.groups[level][group];
+        for (let at = 0; at < triangles; at += PEOPLE_CHUNK_TRIANGLES) {
+          const count = Math.min(PEOPLE_CHUNK_TRIANGLES, triangles - at);
+          this.#chunks.setXYZW(chunk, row + PEOPLE_ROWS * count, start + at, from, to);
+          chunk += 1;
+        }
+      }
+    }
+    return chunk;
+  }
+
+  /** How many instances the last frame drew: a chunk each. */
+  get chunks(): number {
+    return this.#mesh.visible ? this.#mesh.geometry.instanceCount : 0;
+  }
+
+  /** Who the last frame drew, read back off the rows the shader is handed. @see peopleDrawnOf */
+  readBack(): readonly PersonDrawn[] {
+    const model = this.#model;
+    if (model === undefined || !this.#mesh.visible) return [];
+    const chunks = Array.from({ length: this.chunks }, (_, chunk) => {
+      const triangles = Math.floor(this.#chunks.getX(chunk) / PEOPLE_ROWS);
+      return {
+        row: this.#chunks.getX(chunk) - triangles * PEOPLE_ROWS,
+        triangles,
+        first: this.#chunks.getY(chunk),
+      };
+    });
+    return this.#drawn.map(({ body, shares, cyclist }, row) => {
+      const at = row * POSE_TABLE_WIDTH * 4;
+      const parts = (model.bodies[body] as PeopleModelBody).groups;
+      const worn = PEOPLE_LEVELS.flatMap((level) =>
+        PERSON_GROUPS.filter((group) => {
+          const { first, triangles } = parts[level][group];
+          return chunks.some(
+            (chunk) => chunk.row === row && chunk.first >= first && chunk.first < first + triangles,
+          );
+        }).map((group) => `${level}-${group}` as const),
+      );
+      const triangles = chunks.reduce(
+        (sum, chunk) => sum + (chunk.row === row ? chunk.triangles : 0),
+        0,
+      );
+      const common = { body, shares, triangles, worn };
+      if (cyclist === undefined) {
+        const { rig } = model.bodies[body] as PeopleModelBody;
+        return { ...common, ...standingOf(rig, this.#rows, at), cyclist: undefined };
+      }
+      // A cyclist's row is their bicycle's matrix after the ride's: the bicycle's is
+      // what is left of it. Read off a foot, which is off it unless it is on its pedal.
+      const foot = rigBone('foot.L');
+      const placed = readMatrix(this.#rows, at + foot * MATRIX_NUMBERS, new Matrix4()).multiply(
+        rideMatrix(model.ride, cyclist, foot, new Matrix4()).invert(),
+      );
+      const { x, y, z } = new Vector3().setFromMatrixPosition(placed);
+      return { ...common, x, z, height: Number.NaN, cyclist: { x, y, z } };
+    });
   }
 
   dispose(): void {
-    this.#bodies.geometry.dispose();
-    this.#impostors.geometry.dispose();
-    this.#animation?.dispose();
-    this.#slots?.dispose();
-    for (const material of this.#materials) material.dispose();
+    this.#mesh.geometry.dispose();
+    this.#poses?.dispose();
+    this.#model?.vertexTable.dispose();
+    this.#model?.cornerTable.dispose();
+    this.#mesh.material.dispose();
   }
 }
 
-/** A half-float RGBA texture's size in bytes. */
-function textureBytesOf(texture: DataTexture): number {
-  const { width, height } = texture.image;
-  return width * height * ANIMATION_BYTES_PER_TEXEL;
+/** Rows of the pose table: everybody a frame may draw. */
+const PEOPLE_ROWS = PEOPLE_NEAR_MAX + PEOPLE_FAR_MAX + SCENERY_CYCLISTS_MAX;
+
+/** The most scenery cyclists drawn near and middling at once: one, and all of them. */
+const CYCLIST_LEVEL_MOST = { near: 1, middle: SCENERY_CYCLISTS_MAX } as const;
+
+/** When a scenery cyclist puts on their jacket: with the middle of the people beside the road. */
+const CYCLIST_HARDY = { hardy: 0.5 } as const;
+
+/** The most chunks a frame can ask for: every person allowed at every level at its largest. */
+const PEOPLE_CHUNKS =
+  ((PEOPLE_LEVEL_MOST.near + CYCLIST_LEVEL_MOST.near) * PERSON_MAX_TRIANGLES.near +
+    (PEOPLE_LEVEL_MOST.middle + CYCLIST_LEVEL_MOST.middle) * PERSON_MAX_TRIANGLES.middle +
+    PEOPLE_ROWS * PERSON_MAX_TRIANGLES.far) /
+  PEOPLE_CHUNK_TRIANGLES;
+
+/** What the last frame drew in one row. */
+interface DrawnRow {
+  readonly body: number;
+  readonly shares: ReturnType<typeof levelShares>;
+  /** A scenery cyclist's place in the crank's turn. */
+  readonly cyclist?: number;
+}
+
+/** One person as {@link PeopleBelt.readBack} finds them. */
+interface PersonDrawn {
+  readonly x: number;
+  readonly z: number;
+  readonly height: number;
+  readonly body: number;
+  readonly shares: ReturnType<typeof levelShares>;
+  /** How many triangles of the model the last frame's chunks draw of them. */
+  readonly triangles: number;
+  /** What of them the last frame's chunks draw. */
+  readonly worn: readonly `${PeopleLevel}-${PersonGroup}`[];
+  /** Where a scenery cyclist's bicycle is, or `undefined` for a person on foot. */
+  readonly cyclist: DrawnPoint3 | undefined;
+}
+
+/** How far behind the eye somebody must be not to be drawn, metres: no lens here sees them. */
+const BEHIND_METRES = 1.5;
+
+/** How much further off than they are the people behind the eye count, a metre each metre. */
+const BEHIND_COUNTS = 4;
+
+/**
+ * How far somebody is from the eye in plan — which stands `camera.ts`
+ * §`CAMERA_BEHIND_METRES` behind `camera` — and whether they are behind it.
+ * Continuous: a person coming level with the eye changes level by degrees.
+ */
+function eyeDistance(
+  at: { readonly x: number; readonly z: number },
+  camera: Pick<CameraPose, 'x' | 'z' | 'headingX' | 'headingZ'>,
+): { readonly metres: number; readonly behind: boolean } {
+  const dx = at.x - camera.x + camera.headingX * CAMERA_BEHIND_METRES;
+  const dz = at.z - camera.z + camera.headingZ * CAMERA_BEHIND_METRES;
+  const back = -(dx * camera.headingX + dz * camera.headingZ);
+  return {
+    metres: Math.hypot(dx, dz) + BEHIND_COUNTS * Math.max(0, back),
+    behind: back > BEHIND_METRES,
+  };
+}
+
+/** Three rows of four, as `people-rig.ts` writes a bone's matrix, from three's own. */
+function writeMatrix(from: Matrix4, into: Float32Array, at: number): void {
+  for (let row = 0; row < 3; row += 1) {
+    for (let column = 0; column < 4; column += 1) {
+      into[at + row * 4 + column] = from.elements[column * 4 + row] as number;
+    }
+  }
+}
+
+/** {@link writeMatrix}, read back. */
+function readMatrix(from: Float32Array, at: number, into: Matrix4): Matrix4 {
+  into.identity();
+  for (let row = 0; row < 3; row += 1) {
+    for (let column = 0; column < 4; column += 1) {
+      into.elements[column * 4 + row] = from[at + row * 4 + column] as number;
+    }
+  }
+  return into;
+}
+
+/** A bone of the ride between the two phases nearest `phase` of the crank's turn. */
+function rideMatrix(ride: Float32Array, phase: number, bone: number, into: Matrix4): Matrix4 {
+  const at = phase * RIDE_PHASES;
+  const low = Math.floor(at);
+  const blend = at - low;
+  const size = PERSON_BONES * MATRIX_NUMBERS;
+  const a = (low % RIDE_PHASES) * size + bone * MATRIX_NUMBERS;
+  const b = ((low + 1) % RIDE_PHASES) * size + bone * MATRIX_NUMBERS;
+  into.identity();
+  for (let row = 0; row < 3; row += 1) {
+    for (let column = 0; column < 4; column += 1) {
+      const each = row * 4 + column;
+      const from = ride[a + each] as number;
+      into.elements[column * 4 + row] = from + ((ride[b + each] as number) - from) * blend;
+    }
+  }
+  return into;
+}
+
+/** The geometry every instance shares: a chunk's numbered corners, and no body. */
+function chunkGeometry(): InstancedBufferGeometry {
+  const count = PEOPLE_CHUNK_TRIANGLES * 3;
+  const corner = new Float32Array(count);
+  const place = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  for (let at = 0; at < count; at += 1) {
+    corner[at] = at;
+    normal[at * 3 + 1] = 1;
+  }
+  const geometry = new InstancedBufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(place, 3));
+  geometry.setAttribute('oylCorner', new BufferAttribute(corner, 1));
+  // ⚠️ A `normal` attribute, though the shader reads the table's normals
+  // instead: a standard material over a geometry with none is compiled
+  // FLAT_SHADED by three, whose fragment then takes each triangle's own normal
+  // from screen derivatives and never reads the smooth one the vertex wrote.
+  // That is the faceted face and clothes the owner saw on PR #1615 (#1541).
+  geometry.setAttribute('normal', new BufferAttribute(normal, 3));
+  return geometry;
+}
+
+/** One of the people's tables as a texture: read a texel at a time, never filtered. */
+function tableTexture(
+  data: Uint32Array | Uint16Array | Float32Array,
+  width: number,
+  height: number,
+  format: PixelFormat,
+  type: TextureDataType,
+  internalFormat: PixelFormatGPU | null = null,
+): DataTexture {
+  const texture = new DataTexture(data, width, height, format, type);
+  texture.internalFormat = internalFormat;
+  texture.minFilter = NearestFilter;
+  texture.magFilter = NearestFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 /**
  * The people's model as the realistic world loaded it — the owner's request
  * of 2026-11-18: `realistic-assets.ts` §`REALISTIC_PEOPLE`'s scene, each
- * person a skinned mesh a region under a skeleton of their own, and the one
- * atlas they all wear.
+ * person under a skeleton of their own, a node a level and a group, a skinned
+ * mesh a region; and the one atlas they all wear.
  */
 export interface RealisticPeople {
   readonly scene: Object3D;
   readonly atlas: Texture;
 }
 
-/** One person of the model: their skeleton and their parts, a region each. */
-interface PersonSource {
-  readonly name: string;
-  readonly skeleton: Skeleton;
-  readonly parts: { readonly mesh: SkinnedMesh; readonly region: PersonRegion }[];
+/** A bone's name as the file gives it: three's loader numbers the names two people share. */
+function plainBoneName(name: string): string {
+  return name.replace(/_\d+$/, '');
+}
+
+/** Where a loaded bone is in the rig, whose names three's loader takes the dots out of; -1 for none. */
+function rigBoneNamed(name: string): number {
+  const plain = plainBoneName(name);
+  return RIG_BONES.findIndex((bone) => bone.replace('.', '') === plain);
+}
+
+/** One skinned mesh of the model: whose it is, at which level, in which group and region. */
+interface PersonMesh extends PersonPart {
+  readonly mesh: SkinnedMesh;
+  readonly region: PersonRegion;
 }
 
 /**
- * The people a loaded model holds, in their names' order — so the first is
- * `person-a`, the rider's own build, whichever order a loader walks the file
- * in. A skinned mesh whose material is not named for a region is refused:
- * painted as skin it would be a person with no clothes on.
+ * Every skinned mesh of a loaded model. One whose material is not named for a
+ * region, or whose node is not a person's level and group, is refused: painted
+ * as skin it would be a person with no clothes on.
  */
-function peopleSourcesOf(scene: Object3D): PersonSource[] {
-  const bySkeleton = new Map<Skeleton, PersonSource>();
-  scene.updateMatrixWorld(true);
+function personMeshesOf(scene: Object3D): PersonMesh[] {
+  const found: PersonMesh[] = [];
   scene.traverse((node) => {
     if ((node as Partial<SkinnedMesh>).isSkinnedMesh !== true) return;
     const mesh = node as SkinnedMesh;
     const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     const region = regionNamed(material?.name ?? '');
-    if (region === undefined) {
-      throw new Error(`the people's model has a part of no region: ${material?.name ?? ''}`);
+    // A mesh of several primitives is a group of them, named for the node.
+    const part = personPartNamed(mesh.name) ?? personPartNamed(mesh.parent?.name ?? '');
+    if (region === undefined || part === undefined) {
+      throw new Error(`the people's model has a part of no person or region: ${mesh.name}`);
     }
-    let source = bySkeleton.get(mesh.skeleton);
-    if (source === undefined) {
-      // A mesh of several primitives is a group named for the person.
-      const holder = mesh.parent !== null && mesh.parent !== scene ? mesh.parent : mesh;
-      source = { name: holder.name, skeleton: mesh.skeleton, parts: [] };
-      bySkeleton.set(mesh.skeleton, source);
-    }
-    source.parts.push({ mesh, region });
+    found.push({ ...part, mesh, region });
   });
-  return [...bySkeleton.values()]
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .slice(0, PEOPLE_BODIES_MAX);
+  return found;
 }
 
-/**
- * A bone's name as the model's file gave it. Three people in one file are
- * three skeletons of the SAME 24 names, and a loader that keeps node names
- * unique hands the second `head_1` and the third `head_2`; MakeHuman's own
- * names end in a letter or a digit with no underscore before it.
- */
-function plainBoneName(name: string): string {
-  return name.replace(/_\d+$/, '');
-}
-
-/** The people posed and baked: the geometry of slots, the two textures, and what they hold. */
-interface BakedPeople {
-  readonly geometry: BufferGeometry;
-  readonly animation: DataTexture;
-  readonly slots: DataTexture;
-  readonly layout: AnimationLayout;
-  /** How many people the model holds. */
-  readonly bodies: number;
-  /** The most triangles any of them is: what every instance submits. */
+/** Where a group of a body is in the corner table: its first triangle, and how many. */
+interface PeopleGroupRange {
+  readonly first: number;
   readonly triangles: number;
-  /** Each person's triangles and columns, in the model's order. */
-  readonly each: readonly { readonly triangles: number; readonly columns: number }[];
 }
 
-/** A bone turned about a WORLD axis through its own joint, by `angle`. */
-function turnBoneInWorld(bone: Bone, axis: Vector3, angle: number): void {
-  const turn = new Quaternion().setFromAxisAngle(axis, angle);
-  const world = bone.getWorldQuaternion(new Quaternion());
-  const parent = new Quaternion();
-  bone.parent?.getWorldQuaternion(parent);
-  bone.quaternion.copy(parent.invert().multiply(turn.multiply(world)));
-  bone.updateMatrixWorld(true);
+/** One body of the model. */
+interface PeopleModelBody {
+  readonly name: string;
+  readonly rig: PersonRig;
+  readonly groups: Readonly<Record<PeopleLevel, Readonly<Record<PersonGroup, PeopleGroupRange>>>>;
 }
 
-/** One person of the model, its vertices gathered into columns. */
-interface PersonColumns {
-  readonly source: PersonSource;
-  /** How many columns. */
-  readonly columns: number;
-  /** For each column, the part and the vertex of it whose place and weights it takes. */
-  readonly from: readonly { readonly mesh: SkinnedMesh; readonly vertex: number }[];
-  /** Each column's rest place, three numbers each, in the model's own units. */
-  readonly rest: Float32Array;
-  /** Three columns a triangle. */
-  readonly triangles: Uint32Array;
-  /** For each triangle's corner: its region and where it is in the atlas. */
-  readonly corners: readonly {
-    readonly region: PersonRegion;
-    readonly u: number;
-    readonly v: number;
-  }[];
-  readonly lowest: number;
-  readonly restHeight: number;
+/** The people's model as the belt draws it. @see readPeopleSteps */
+export interface PeopleModel {
+  readonly bodies: readonly PeopleModelBody[];
+  /** The vertex table, `people-body.ts` §`packVertex`, and the corner table: what the GPU is handed. */
+  readonly vertices: Uint32Array;
+  readonly corners: Uint16Array;
+  readonly vertexTable: DataTexture;
+  readonly cornerTable: DataTexture;
+  /** The first body's bones on the bicycle, at each of {@link RIDE_PHASES}. */
+  readonly ride: Float32Array;
 }
 
-/** A person's parts read into columns ({@link weld}), triangles over them, and each corner's look. */
-function personColumnsOf(source: PersonSource): PersonColumns {
-  const positions: number[] = [];
-  const owner: { mesh: SkinnedMesh; vertex: number }[] = [];
-  const corners: { region: PersonRegion; u: number; v: number }[] = [];
-  const cornerVertices: number[] = [];
-  for (const { mesh, region } of source.parts) {
-    const position = mesh.geometry.getAttribute('position');
-    const uv = mesh.geometry.getAttribute('uv') as BufferAttribute | undefined;
-    const index = mesh.geometry.index;
-    if (index === null) throw new Error('a part of the people’s model is not indexed');
-    const first = owner.length;
-    for (let vertex = 0; vertex < position.count; vertex += 1) {
-      positions.push(position.getX(vertex), position.getY(vertex), position.getZ(vertex));
-      owner.push({ mesh, vertex });
-    }
-    for (let at = 0; at < index.count; at += 1) {
-      const vertex = index.getX(at);
-      cornerVertices.push(first + vertex);
-      corners.push({ region, u: uv?.getX(vertex) ?? 0, v: uv?.getY(vertex) ?? 0 });
-    }
-  }
-  const welded = weld(positions);
-  const columns = welded.first.length;
-  const rest = new Float32Array(columns * 3);
-  let lowest = Number.POSITIVE_INFINITY;
-  let highest = Number.NEGATIVE_INFINITY;
-  welded.first.forEach((vertex, column) => {
-    for (let axis = 0; axis < 3; axis += 1) {
-      rest[column * 3 + axis] = positions[vertex * 3 + axis] as number;
-    }
-    lowest = Math.min(lowest, rest[column * 3 + 1] as number);
-    highest = Math.max(highest, rest[column * 3 + 1] as number);
-  });
-  return {
-    source,
-    columns,
-    from: [...welded.first].map((vertex) => owner[vertex] as { mesh: SkinnedMesh; vertex: number }),
-    rest,
-    triangles: Uint32Array.from(cornerVertices, (vertex) => welded.column[vertex] as number),
-    corners,
-    lowest,
-    restHeight: highest - lowest || 1,
-  };
-}
+/** How many phases of a crank's turn a scenery cyclist's bones are kept at — #2722: **12**, one every 30°. */
+const RIDE_PHASES = 12;
 
 /**
- * The slot texture's half floats: for each body, each triangle's corners in
- * turn — the column's texel across, its block and the corner's region, and
- * its place in the atlas. A body's spare slots all stand on its first column.
- * `most` is the largest body's triangles. Exported so `people-body.test.ts`
- * can read it back through {@link peopleSlotGlsl}, the shader's own decode.
- */
-export function peopleSlotData(
-  people: readonly Pick<PersonColumns, 'triangles' | 'corners'>[],
-  layout: AnimationLayout,
-  most: number,
-): Uint16Array {
-  const data = new Uint16Array(SLOT_WIDTH * slotRows(most) * people.length * 4);
-  people.forEach((person, body) => {
-    const base = layout.base[body] ?? 0;
-    for (let slot = 0; slot < most * 3; slot += 1) {
-      const used = slot < person.triangles.length;
-      const column = base + (used ? (person.triangles[slot] as number) : 0);
-      const corner = used ? person.corners[slot] : undefined;
-      const texel = slotTexel(body, slot, most);
-      const at = (texel.y * SLOT_WIDTH + texel.x) * 4;
-      data[at] = DataUtils.toHalfFloat(column % layout.width);
-      data[at + 1] = DataUtils.toHalfFloat(
-        Math.floor(column / layout.width) * SLOT_REGIONS + (corner?.region ?? 0),
-      );
-      data[at + 2] = DataUtils.toHalfFloat(corner?.u ?? 0);
-      data[at + 3] = DataUtils.toHalfFloat(corner?.v ?? 0);
-    }
-  });
-  return data;
-}
-
-/**
- * The vertex shader's decode of a slot, in GLSL: where a body's slot is in
- * the slot texture ({@link slotTexel}), and the block, region and column
- * across its texel's first two numbers carry ({@link peopleSlotData}).
- * Whole numbers held as floats, so the arithmetic is exact. `rows` is
- * {@link slotRows} of the largest body. Exported so `people-body.test.ts`
- * can run it as text against the writer.
- */
-export function peopleSlotGlsl(rows: number): string {
-  const width = `${String(SLOT_WIDTH)}.0`;
-  const regions = `${String(SLOT_REGIONS)}.0`;
-  return /* glsl */ `
-vec2 oylSlotTexelOf(float body, float slot) {
-  float row = floor(slot / ${width});
-  return vec2(slot - row * ${width}, body * ${String(rows)}.0 + row);
-}
-float oylBlockOf(float packed) {
-  return floor((packed + 0.5) / ${regions});
-}
-float oylRegionOf(float packed) {
-  return floor(packed + 0.5) - oylBlockOf(packed) * ${regions};
-}
-float oylColumnOf(float across) {
-  return floor(across + 0.5);
-}
-`;
-}
-
-/**
- * The people's model posed at every phase of both gaits into the animation
- * texture — #1541 — the first of them seated by `ride` at every phase of a
- * crank's turn after that (#2722), and every body's corners written into the
- * slot texture. @see PeopleBelt
+ * The people's model read into its tables — #5034 — and the first of them
+ * seated by `ride` at every phase of a crank's turn (#2722). @see PeopleBelt
  *
- * **A body a step — #4709.** It was one step of a view's build, the longest
- * of them: 200 ms behind the loading screen on a desktop slowed six times.
- * It can be put down after each body and nowhere else: the model is the
- * loaded world's, shared by every view, and a body is posed in place and
- * read back. Each body is put back in its rest pose before its `yield`, so
- * nothing that runs between two steps meets the model part way through a
- * stride. The texture is the one a single pass writes: the same bodies in
- * the same order, each into its own columns.
+ * **A body a step — #4709.** The bake this replaced was the longest step of a
+ * view's build, and this is put down after each body as that was. ⚠️ It only
+ * READS the model, which is the loaded world's and shared by every view.
  *
  * @param ride #2722: the rider seated on the bicycle at a crank angle, its
- * skeleton posed — `RealisticRiderBelt` §`ridingPose` — for the cyclists'
- * phases of the texture.
+ * skeleton posed — `RealisticRiderBelt` §`ridingPose`.
  */
-function* bakedPeopleSteps(
+function* readPeopleSteps(
   scene: Object3D,
   ride: (crankAngle: number) => SkinnedMesh,
-): Steps<BakedPeople> {
-  const people = peopleSourcesOf(scene).map(personColumnsOf);
-  if (people.length === 0) throw new Error('the people’s model holds no skinned mesh');
-  const most = Math.max(...people.map((person) => person.triangles.length / 3));
-  if (most > PERSON_MAX_TRIANGLES) {
-    throw new Error(`a person is ${String(most)} triangles, over ${String(PERSON_MAX_TRIANGLES)}`);
-  }
-  const layout = animationLayout(people.map((person) => person.columns));
-  const data = new Uint16Array(layout.width * layout.height * 4);
-  const write = (
-    column: number,
-    gaitAt: number,
-    phase: number,
-    posed: Float32Array,
-    normals: Float32Array,
-    of: number,
-  ): void => {
-    const texel = animationTexel(layout, column, gaitAt, phase);
-    const at = (texel.y * layout.width + texel.x) * 4;
-    for (let axis = 0; axis < 3; axis += 1) {
-      data[at + axis] = DataUtils.toHalfFloat(posed[of * 3 + axis] as number);
-    }
-    data[at + 3] = DataUtils.toHalfFloat(
-      packNormal(
-        normals[of * 3] as number,
-        normals[of * 3 + 1] as number,
-        normals[of * 3 + 2] as number,
-      ),
-    );
-  };
-
-  const across = new Vector3(1, 0, 0);
-  const forward = new Vector3(0, 0, 1);
-  const up = new Vector3(0, 1, 0);
-  // The arms hang this far out from the side when walking.
-  const hang = (8 * Math.PI) / 180;
-  const scratch = new Vector3();
-  for (const [body, person] of people.entries()) {
-    const [part] = person.source.parts;
-    if (part === undefined) continue;
-    const mesh = part.mesh;
-    const bones = new Map<string, Bone>();
-    for (const bone of person.source.skeleton.bones) bones.set(plainBoneName(bone.name), bone);
-    const local = (name: string): Vector3 =>
-      mesh.worldToLocal(boneOf(bones, name).getWorldPosition(new Vector3()));
-    const ordered = person.source.skeleton.bones;
-    const restQuaternions = ordered.map((bone) => bone.quaternion.clone());
-    const restPositions = ordered.map((bone) => bone.position.clone());
-    // How far the rest pose holds each arm out from the side, measured — never typed.
-    const abduction = (side: 'L' | 'R'): number => {
-      const shoulder = local(`upperarm01.${side}`);
-      const elbow = local(`lowerarm01.${side}`);
-      return Math.atan2(Math.abs(elbow.x - shoulder.x), shoulder.y - elbow.y);
-    };
-    // And how bent the rest pose holds the elbow.
-    const restElbow = (side: 'L' | 'R'): number => {
-      const shoulder = local(`upperarm01.${side}`);
-      const elbow = local(`lowerarm01.${side}`);
-      const wrist = local(`wrist.${side}`);
-      return elbow.clone().sub(shoulder).angleTo(wrist.clone().sub(elbow));
-    };
-    const held = { L: abduction('L'), R: abduction('R') };
-    const bent = { L: restElbow('L'), R: restElbow('R') };
-    const posed = new Float32Array(person.columns * 3);
-    const base = layout.base[body] ?? 0;
-    // #3285: and each still pose after the gaits, in `gait.ts` §`MOTIONS`' order.
-    MOTIONS.forEach((gait, gaitAt) => {
-      for (let phase = 0; phase < PHASES[gait]; phase += 1) {
-        ordered.forEach((bone, at) => {
-          bone.quaternion.copy(restQuaternions[at] as Quaternion);
-          bone.position.copy(restPositions[at] as Vector3);
-        });
-        scene.updateMatrixWorld(true);
-        const pose = motionPose(gait, phase / PHASES[gait]);
-        for (const [side, limb, sign] of [
-          ['L', pose.left, -1],
-          ['R', pose.right, 1],
-        ] as const) {
-          // The arm down to the side, swung, and its elbow bent.
-          turnBoneInWorld(boneOf(bones, `upperarm01.${side}`), forward, sign * (held[side] - hang));
-          turnBoneInWorld(boneOf(bones, `upperarm01.${side}`), across, -limb.shoulder);
-          turnBoneInWorld(boneOf(bones, `lowerarm01.${side}`), across, bent[side] - limb.elbow);
-          // And the whole arm turned in about the upper arm's own length, so
-          // the forearm and hand are carried across the body's front
-          // (`gait.ts` §`LimbAngles.carry`) — not held straight out ahead.
-          turnBoneInWorld(
-            boneOf(bones, `upperarm01.${side}`),
-            boneOf(bones, `lowerarm01.${side}`)
-              .getWorldPosition(new Vector3())
-              .sub(boneOf(bones, `upperarm01.${side}`).getWorldPosition(new Vector3()))
-              .normalize(),
-            -sign * limb.carry,
-          );
-          // The leg: hip, knee and ankle, in the body's own sagittal plane.
-          turnBoneInWorld(boneOf(bones, `upperleg01.${side}`), across, -limb.hip);
-          turnBoneInWorld(boneOf(bones, `lowerleg01.${side}`), across, limb.knee);
-          turnBoneInWorld(boneOf(bones, `foot.${side}`), across, -limb.ankle);
-        }
-        // The trunk leans, the head is held level, and the pelvis turns under
-        // shoulders that stay square.
-        turnBoneInWorld(boneOf(bones, 'spine05'), across, pose.lean);
-        turnBoneInWorld(boneOf(bones, 'neck01'), across, -pose.lean);
-        turnBoneInWorld(boneOf(bones, 'root'), up, -pose.pelvisTurn);
-        turnBoneInWorld(boneOf(bones, 'spine05'), up, pose.pelvisTurn);
-        scene.updateMatrixWorld(true);
-        let floor = Number.POSITIVE_INFINITY;
-        for (let column = 0; column < person.columns; column += 1) {
-          const from = person.from[column] as { mesh: SkinnedMesh; vertex: number };
-          scratch.set(
-            person.rest[column * 3] as number,
-            person.rest[column * 3 + 1] as number,
-            person.rest[column * 3 + 2],
-          );
-          // Posed by the column's own vertex's weights, a person a unit tall.
-          from.mesh.applyBoneTransform(from.vertex, scratch);
-          posed[column * 3] = scratch.x / person.restHeight;
-          posed[column * 3 + 1] = scratch.y / person.restHeight;
-          posed[column * 3 + 2] = scratch.z / person.restHeight;
-          floor = Math.min(floor, posed[column * 3 + 1] as number);
-        }
-        // Planted on the ground, and a run's flight above it.
-        const lift = pose.lift / 1.75 - floor;
-        for (let column = 0; column < person.columns; column += 1) {
-          posed[column * 3 + 1] = (posed[column * 3 + 1] as number) + lift;
-        }
-        const normals = vertexNormals(posed, person.triangles);
-        for (let column = 0; column < person.columns; column += 1) {
-          write(base + column, gaitAt, phase, posed, normals, column);
-        }
+): Steps<PeopleModel> {
+  const meshes = personMeshesOf(scene);
+  const vertices: number[] = [];
+  const corners: number[] = [];
+  const packed = new Uint32Array(4);
+  const bodies: PeopleModelBody[] = [];
+  for (const { name } of PEOPLE_BODIES) {
+    const own = meshes.filter(({ person }) => person === name);
+    const [any] = own;
+    if (any === undefined) throw new Error(`the people's model holds no ${name}`);
+    const { bones } = any.mesh.skeleton;
+    // The model's bones in the rig's order, and its joints at rest off their inverse binds.
+    const rigged = bones.map((bone) => rigBoneNamed(bone.name));
+    const joints = new Float64Array(PERSON_BONES * 3);
+    rigged.forEach((bone, at) => {
+      const inverse = any.mesh.skeleton.boneInverses[at];
+      const hangs = rigBoneNamed(bones[at]?.parent?.name ?? '');
+      if (bone < 0 || hangs !== rigParent(bone) || inverse === undefined) {
+        throw new Error(`the people's model has a bone of its own: ${bones[at]?.name ?? ''}`);
       }
+      const joint = new Vector3().setFromMatrixPosition(inverse.clone().invert());
+      joints.set(joint.toArray(), bone * 3);
     });
-    ordered.forEach((bone, at) => {
-      bone.quaternion.copy(restQuaternions[at] as Quaternion);
-      bone.position.copy(restPositions[at] as Vector3);
+    const shoes: number[] = [];
+    let lowest = Number.POSITIVE_INFINITY;
+    let highest = Number.NEGATIVE_INFINITY;
+    const ranges = {} as Record<PeopleLevel, Record<PersonGroup, PeopleGroupRange>>;
+    for (const level of PEOPLE_LEVELS) {
+      ranges[level] = {} as Record<PersonGroup, PeopleGroupRange>;
+      for (const group of PERSON_GROUPS) {
+        const first = corners.length / 3;
+        for (const { mesh, region } of own) {
+          const part = personPartNamed(mesh.name) ?? personPartNamed(mesh.parent?.name ?? '');
+          if (part?.level !== level || part.group !== group) continue;
+          const { index, attributes } = mesh.geometry;
+          const { position, normal, uv, skinIndex, skinWeight } = attributes;
+          if (
+            index === null ||
+            position === undefined ||
+            normal === undefined ||
+            uv === undefined ||
+            skinIndex === undefined ||
+            skinWeight === undefined
+          ) {
+            throw new Error(`a part of ${name} is short of what a body is drawn from`);
+          }
+          const base = vertices.length / 4;
+          for (let vertex = 0; vertex < position.count; vertex += 1) {
+            const three = [0, 1, 2] as const;
+            const place = three.map((axis) => position.getComponent(vertex, axis));
+            const bone = three.map((slot) => rigged[skinIndex.getComponent(vertex, slot)] ?? 0);
+            packVertex(
+              {
+                place: place as [number, number, number],
+                normal: [normal.getX(vertex), normal.getY(vertex), normal.getZ(vertex)],
+                uv: [uv.getX(vertex), uv.getY(vertex)],
+                bones: bone as [number, number, number],
+                weights: three.map((slot) => skinWeight.getComponent(vertex, slot)) as [
+                  number,
+                  number,
+                  number,
+                ],
+                region,
+              },
+              packed,
+              0,
+            );
+            vertices.push(...packed);
+            if (level === 'near' && group === 'always') {
+              lowest = Math.min(lowest, place[1] as number);
+              highest = Math.max(highest, place[1] as number);
+              if (region === PersonRegion.shoes) shoes.push(bone[0] as number, ...place);
+            }
+          }
+          for (let at = 0; at < index.count; at += 1) corners.push(base + index.getX(at));
+        }
+        ranges[level][group] = { first, triangles: corners.length / 3 - first };
+      }
+    }
+    bodies.push({
+      name,
+      rig: personRig(joints, highest - lowest, solesOf(shoes)),
+      groups: ranges,
     });
-    scene.updateMatrixWorld(true);
-    // At rest again: the one place the bake may be put down. @see bakedPeopleSteps
+    // Between two bodies: the one place this may be put down.
     yield undefined;
   }
+  if (vertices.length / 4 > 0x10000)
+    throw new Error('the people have more vertices than a corner can name');
 
-  // #2722: the cyclists' phases — the FIRST person, whose build is the
-  // rider's own, each column skinned by the seated rider's skeleton (bone by
-  // name) and put in the bicycle's frame, in metres. No floor: the bicycle's
-  // origin is on the road, where the tyres stand.
-  const cyclist = people[0] as PersonColumns;
-  const boneNames = cyclist.source.skeleton.bones.map((bone) => plainBoneName(bone.name));
-  const weights = cyclist.from.map(({ mesh, vertex }) => {
-    const skinIndex = mesh.geometry.getAttribute('skinIndex');
-    const skinWeight = mesh.geometry.getAttribute('skinWeight');
-    return [0, 1, 2, 3].map((slot) => ({
-      bone: boneNames[skinIndex.getComponent(vertex, slot)] ?? '',
-      weight: skinWeight.getComponent(vertex, slot),
-    }));
-  });
-  const seatedPose = new Float32Array(cyclist.columns * 3);
-  const moved = new Vector3();
-  const skinMatrix = new Matrix4();
+  const seat = new Float32Array(RIDE_PHASES * PERSON_BONES * MATRIX_NUMBERS);
   for (let phase = 0; phase < RIDE_PHASES; phase += 1) {
     const seated = ride((2 * Math.PI * phase) / RIDE_PHASES);
-    const matrices = new Map<string, Matrix4>();
     seated.skeleton.bones.forEach((bone, at) => {
+      const rig = rigBoneNamed(bone.name);
       const inverse = seated.skeleton.boneInverses[at];
-      if (inverse === undefined) return;
-      matrices.set(bone.name, new Matrix4().multiplyMatrices(bone.matrixWorld, inverse));
+      if (rig < 0 || inverse === undefined) return;
+      const matrix = new Matrix4()
+        .multiplyMatrices(seated.matrixWorld, seated.bindMatrixInverse)
+        .multiply(bone.matrixWorld)
+        .multiply(inverse)
+        .multiply(seated.bindMatrix);
+      writeMatrix(matrix, seat, (phase * PERSON_BONES + rig) * MATRIX_NUMBERS);
     });
-    for (let column = 0; column < cyclist.columns; column += 1) {
-      moved.set(0, 0, 0);
-      let total = 0;
-      for (const { bone, weight } of weights[column] ?? []) {
-        const matrix = matrices.get(bone);
-        if (weight === 0 || matrix === undefined) continue;
-        scratch
-          .set(
-            cyclist.rest[column * 3] as number,
-            cyclist.rest[column * 3 + 1] as number,
-            cyclist.rest[column * 3 + 2],
-          )
-          .applyMatrix4(seated.bindMatrix)
-          .applyMatrix4(skinMatrix.copy(matrix));
-        moved.addScaledVector(scratch, weight);
-        total += weight;
-      }
-      if (total > 0) moved.multiplyScalar(1 / total);
-      moved.applyMatrix4(seated.bindMatrixInverse).applyMatrix4(seated.matrixWorld);
-      seatedPose[column * 3] = moved.x;
-      seatedPose[column * 3 + 1] = moved.y;
-      seatedPose[column * 3 + 2] = moved.z;
-    }
-    const normals = vertexNormals(seatedPose, cyclist.triangles);
-    for (let column = 0; column < cyclist.columns; column += 1) {
-      write(column, RIDE_GAIT_INDEX, phase, seatedPose, normals, column);
-    }
   }
-  const animation = new DataTexture(data, layout.width, layout.height, RGBAFormat, HalfFloatType);
-  animation.minFilter = NearestFilter;
-  animation.magFilter = NearestFilter;
-  animation.generateMipmaps = false;
-  animation.needsUpdate = true;
-
-  const rows = slotRows(most);
-  const slotData = peopleSlotData(people, layout, most);
-  const slots = new DataTexture(
-    slotData,
-    SLOT_WIDTH,
-    rows * people.length,
-    RGBAFormat,
-    HalfFloatType,
+  const vertexData = new Uint32Array(
+    VERTEX_TABLE_WIDTH * tableRows(vertices.length / 4, VERTEX_TABLE_WIDTH) * 4,
   );
-  slots.minFilter = NearestFilter;
-  slots.magFilter = NearestFilter;
-  slots.generateMipmaps = false;
-  slots.needsUpdate = true;
-
-  // The geometry every instance shares holds no body: only numbered corners.
-  // Its positions are a unit box's, for the bounds; the shader reads the textures.
-  const count = most * 3;
-  const slot = new Float32Array(count);
-  const place = new Float32Array(count * 3);
-  const normal = new Float32Array(count * 3);
-  for (let at = 0; at < count; at += 1) {
-    slot[at] = at;
-    place[at * 3] = at % 2 === 0 ? -0.5 : 0.5;
-    place[at * 3 + 1] = at % 3 === 0 ? 0 : 1;
-    place[at * 3 + 2] = at % 5 === 0 ? -0.5 : 0.5;
-    normal[at * 3 + 1] = 1;
-  }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(place, 3));
-  geometry.setAttribute('oylSlot', new BufferAttribute(slot, 1));
-  // ⚠️ A `normal` attribute, though the shader reads the texture's normals
-  // instead: a standard material over a geometry with none is compiled
-  // FLAT_SHADED by three, whose fragment then takes each triangle's own normal
-  // from screen derivatives and never reads the smooth one the vertex wrote.
-  // That is the faceted face and clothes the owner saw on PR #1615 (#1541).
-  geometry.setAttribute('normal', new BufferAttribute(normal, 3));
-  geometry.computeBoundingSphere();
+  vertexData.set(vertices);
+  const cornerData = new Uint16Array(
+    CORNER_TABLE_WIDTH * tableRows(corners.length, CORNER_TABLE_WIDTH),
+  );
+  cornerData.set(corners);
   return {
-    geometry,
-    animation,
-    slots,
-    layout,
-    bodies: people.length,
-    triangles: most,
-    each: people.map((person) => ({
-      triangles: person.triangles.length / 3,
-      columns: person.columns,
-    })),
+    bodies,
+    vertices: vertexData,
+    corners: cornerData,
+    vertexTable: tableTexture(
+      vertexData,
+      VERTEX_TABLE_WIDTH,
+      vertexData.length / 4 / VERTEX_TABLE_WIDTH,
+      RGBAIntegerFormat,
+      UnsignedIntType,
+      'RGBA32UI',
+    ),
+    cornerTable: tableTexture(
+      cornerData,
+      CORNER_TABLE_WIDTH,
+      cornerData.length / CORNER_TABLE_WIDTH,
+      RedIntegerFormat,
+      UnsignedShortType,
+      'R16UI',
+    ),
+    ride: seat,
   };
 }
 
 /**
- * The colour of a region of a person, from the instance's packed sRGB
- * `0xRRGGBB` floats — the GLSL both people materials share. `oylUnpack`
- * brings one to linear RGB; `oylSkinOf` is `people-body.ts` §`skinAlbedo`,
- * a skin tone as the light meets it; and `oylColourOf` is the one place a
- * region (`people-body.ts` §`PersonRegion`) is given its colour, the skin's
- * through `oylSkinOf` and no other's. Exported so `people-body.test.ts` can
- * run it as text against `skinAlbedo`.
+ * The colour of a region of a person, from their packed sRGB `0xRRGGBB`
+ * floats. `oylUnpack` brings one to linear RGB; `oylSkinOf` is
+ * `people-body.ts` §`skinAlbedo`, a skin tone as the light meets it; and
+ * `oylColourOf` is the one place a region (`people-body.ts` §`PersonRegion`)
+ * is given its colour, the skin's through `oylSkinOf` and no other's — and a
+ * region that takes none of a person's, white. Exported so
+ * `people-body.test.ts` can run it as text against `skinAlbedo`.
  */
 export const PEOPLE_COLOUR_GLSL = /* glsl */ `
 vec3 oylUnpack(float packed) {
@@ -28452,26 +28390,28 @@ vec3 oylSkinOf(vec3 tone) {
   float chroma = 1.0 + ${String(SKIN_CHROMA - 1)} * min(light / ${String(SKIN_BRIGHT)}, 1.0);
   return ${String(SKIN_ALBEDO_SHARE)} * light * pow(tone / light, vec3(chroma));
 }
-vec3 oylColourOf(float region, float skin, float top, float bottoms, float shoes, float hair) {
-  return region < 0.5 ? oylSkinOf(oylUnpack(skin))
-    : region < 1.5 ? oylUnpack(top)
-    : region < 2.5 ? oylUnpack(bottoms)
-    : region < 3.5 ? oylUnpack(shoes)
-    : oylUnpack(hair);
+vec3 oylColourOf(float region, vec4 clothes, vec4 rest) {
+  return region < 0.5 ? oylSkinOf(oylUnpack(clothes.x))
+    : region < 1.5 ? oylUnpack(clothes.y)
+    : region < 2.5 ? oylUnpack(clothes.z)
+    : region < 3.5 ? oylUnpack(clothes.w)
+    : region < 4.5 ? oylUnpack(rest.x)
+    : region < 5.5 ? oylUnpack(rest.y)
+    : vec3(1.0, 1.0, 1.0);
 }
 `;
 
 /**
- * A normal out of the animation texture's fourth number — `people-body.ts`
- * §`unpackNormal`, in GLSL. Exported so `people-body.test.ts` can run it as
- * text against `packNormal`.
+ * A vertex's place and normal out of the whole numbers `people-body.ts`
+ * §`packVertex` made of them — §`unpackVertex`, in GLSL. Exported so
+ * `people-body.test.ts` can run it as text against that.
  */
-export const PEOPLE_NORMAL_GLSL = /* glsl */ `
-vec3 oylNormalOf(float packed) {
-  float steps = ${String(NORMAL_STEPS)}.0;
-  float at = packed + steps * steps / 2.0;
-  float row = floor((at + 0.5) / steps);
-  vec2 e = vec2(at - row * steps, row) / (steps - 1.0) * 2.0 - 1.0;
+export const PEOPLE_VERTEX_GLSL = /* glsl */ `
+vec3 oylPlaceOf(vec3 packed) {
+  return (packed / 65535.0 - 0.5) * 2.0 * ${String(VERTEX_REACH_METRES)};
+}
+vec3 oylNormalOf(vec2 packed) {
+  vec2 e = packed / 255.0 * 2.0 - 1.0;
   float y = 1.0 - abs(e.x) - abs(e.y);
   float fold = max(-y, 0.0);
   vec3 n = vec3(e.x + (e.x >= 0.0 ? -fold : fold), y, e.y + (e.y >= 0.0 ? -fold : fold));
@@ -28479,30 +28419,42 @@ vec3 oylNormalOf(float packed) {
 }
 `;
 
-/** Which gait's phases an instance's `oylGait` has, as a GLSL expression. */
-function gaitChoiceGlsl(of: (gaitAt: number) => number, otherwise: number): string {
-  return MOTIONS.reduceRight(
-    (rest, _gait, gaitAt) => `(oylGait == ${String(gaitAt)} ? ${String(of(gaitAt))} : ${rest})`,
-    String(otherwise),
-  );
+/**
+ * Which of a person's levels a pixel belongs to — #5034: a number in `[0, 1)`
+ * that no two neighbours share, the interleaved gradient noise the trees'
+ * own change of level uses. A level draws the pixels whose number is inside
+ * its share (`people-body.ts` §`levelShares`), so two levels of one person
+ * never draw the same pixel, and leave none to nobody. Exported so
+ * `people-body.test.ts` can run it as text.
+ */
+export const PEOPLE_DITHER_GLSL = /* glsl */ `
+float oylDitherOf(vec2 pixel) {
+  return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
+`;
 
 /**
- * The bodies' material — #1541: physically based, its positions and normals
- * read from the animation texture at the instance's body, gait and phase,
- * through the slot texture; its colour the instance's for the corner's
- * region, times the atlas's share of it; cut out where the atlas says the
- * hair is not. Two-sided, because hair is cards. @see PeopleBelt
+ * The people's one material — #1541, #5034: physically based, each corner
+ * found in the tables, moved by its three bones and lit by the normal moved
+ * with it; its colour the person's for its region, times the atlas's share of
+ * it; cut out where the atlas says the hair is not, and where the pixel is
+ * another level's. Two-sided, because hair is cards and a coat has an inside.
+ * @see PeopleBelt
  */
-function peopleBodyMaterial(baked: BakedPeople, atlas: Texture): MeshStandardMaterial {
+function peopleMaterial(
+  model: PeopleModel,
+  poses: DataTexture,
+  atlas: Texture,
+): MeshStandardMaterial {
   const material = constructed(
     new MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0, side: DoubleSide }),
   );
   const spliced = "#1541's people";
-  const rows = slotRows(baked.triangles);
+  const rows = `${String(PEOPLE_ROWS)}.0`;
   material.onBeforeCompile = (shader) => {
-    shader.uniforms['oylAnimation'] = { value: baked.animation };
-    shader.uniforms['oylSlots'] = { value: baked.slots };
+    shader.uniforms['oylVertices'] = { value: model.vertexTable };
+    shader.uniforms['oylCorners'] = { value: model.cornerTable };
+    shader.uniforms['oylPoses'] = { value: poses };
     shader.uniforms['oylAtlas'] = { value: atlas };
     shader.vertexShader = replacedOrThrown(
       replacedOrThrown(
@@ -28510,194 +28462,111 @@ function peopleBodyMaterial(baked: BakedPeople, atlas: Texture): MeshStandardMat
           shader.vertexShader,
           '#include <common>',
           /* glsl */ `#include <common>
-uniform highp sampler2D oylAnimation;
-uniform highp sampler2D oylSlots;
-attribute float oylSlot;
-attribute vec4 oylLook;
-attribute vec4 oylMotion;
+uniform highp usampler2D oylVertices;
+uniform highp usampler2D oylCorners;
+uniform highp sampler2D oylPoses;
+attribute float oylCorner;
+attribute vec4 oylChunk;
 varying vec3 vOylColour;
 varying vec2 vOylUv;
+varying float vOylHair;
+flat varying vec2 vOylShare;
 ${PEOPLE_COLOUR_GLSL}
-${PEOPLE_NORMAL_GLSL}
-${peopleSlotGlsl(rows)}`,
+${PEOPLE_VERTEX_GLSL}
+mat4 oylBoneOf(int row, uint bone) {
+  int at = int(bone) * 3;
+  return mat4(
+    texelFetch(oylPoses, ivec2(at, row), 0),
+    texelFetch(oylPoses, ivec2(at + 1, row), 0),
+    texelFetch(oylPoses, ivec2(at + 2, row), 0),
+    vec4(0.0, 0.0, 0.0, 1.0));
+}`,
           'vertex',
           spliced,
         ),
         '#include <beginnormal_vertex>',
         /* glsl */ `
-vec4 oylCorner = texelFetch(oylSlots, ivec2(oylSlotTexelOf(floor(oylMotion.w + 0.5), floor(oylSlot + 0.5))), 0);
-int oylBlock = int(oylBlockOf(oylCorner.g));
-float oylRegion = oylRegionOf(oylCorner.g);
-int oylColumn = int(oylColumnOf(oylCorner.r));
-vOylUv = oylCorner.ba;
-int oylGait = int(oylMotion.x + 0.5);
-// #2722: a scenery cyclist's ride is the rows after every block, the first body's alone.
-int oylPhases = ${gaitChoiceGlsl((gaitAt) => PHASES[MOTIONS[gaitAt] as (typeof MOTIONS)[number]], RIDE_PHASES)};
-int oylBase = oylGait == ${String(RIDE_GAIT_INDEX)}
-  ? ${String(baked.layout.blocks * GAIT_ROWS)}
-  : oylBlock * ${String(GAIT_ROWS)} + ${gaitChoiceGlsl(gaitRow, 0)};
-float oylAt = oylMotion.y * float(oylPhases);
-float oylLow = floor(oylAt);
-float oylBlend = oylAt - oylLow;
-vec4 oylPoseA = texelFetch(oylAnimation, ivec2(oylColumn, oylBase + int(oylLow) % oylPhases), 0);
-vec4 oylPoseB = texelFetch(oylAnimation, ivec2(oylColumn, oylBase + (int(oylLow) + 1) % oylPhases), 0);
-vec3 objectNormal = normalize(mix(oylNormalOf(oylPoseA.a), oylNormalOf(oylPoseB.a), oylBlend));
+float oylTriangles = floor((oylChunk.x + 0.5) / ${rows});
+int oylRow = int(oylChunk.x - oylTriangles * ${rows} + 0.5);
+// A chunk that is not full leaves its spare corners on its first.
+float oylSpare = step(oylTriangles * 3.0 - 0.5, oylCorner);
+int oylAtCorner = int(oylChunk.y + 0.5) * 3 + int(mix(oylCorner, 0.0, oylSpare) + 0.5);
+int oylVertex = int(texelFetch(oylCorners,
+  ivec2(oylAtCorner % ${String(CORNER_TABLE_WIDTH)}, oylAtCorner / ${String(CORNER_TABLE_WIDTH)}), 0).r);
+uvec4 oylKept = texelFetch(oylVertices,
+  ivec2(oylVertex % ${String(VERTEX_TABLE_WIDTH)}, oylVertex / ${String(VERTEX_TABLE_WIDTH)}), 0);
+vec3 oylRest = oylPlaceOf(vec3(oylKept.x & 65535u, oylKept.x >> 16u, oylKept.y & 65535u));
+vec2 oylWeight = vec2(oylKept.z & 255u, (oylKept.z >> 8u) & 255u) / 255.0;
+// The rows of the matrix are the columns here, so a vector goes on its left.
+mat4 oylBones = oylBoneOf(oylRow, (oylKept.y >> 16u) & 31u) * oylWeight.x
+  + oylBoneOf(oylRow, (oylKept.y >> 21u) & 31u) * oylWeight.y
+  + oylBoneOf(oylRow, (oylKept.y >> 26u) & 31u) * (1.0 - oylWeight.x - oylWeight.y);
+vec3 objectNormal = normalize(
+  (vec4(oylNormalOf(vec2((oylKept.z >> 16u) & 255u, oylKept.z >> 24u)), 0.0) * oylBones).xyz);
 #ifdef USE_TANGENT
   vec3 objectTangent = vec3(1.0, 0.0, 0.0);
 #endif
-vOylColour = oylColourOf(oylRegion, oylLook.x, oylLook.y, oylLook.z, oylLook.w, oylMotion.z);`,
+vOylUv = vec2(oylKept.w & 16383u, (oylKept.w >> 14u) & 16383u) / 16383.0;
+float oylRegion = float(oylKept.w >> 28u);
+vOylHair = oylRegion == ${String(PersonRegion.hair)}.0 ? 1.0 : 0.0;
+vOylShare = oylChunk.zw;
+vOylColour = oylColourOf(oylRegion,
+  texelFetch(oylPoses, ivec2(${String(PERSON_BONES * 3)}, oylRow), 0),
+  texelFetch(oylPoses, ivec2(${String(PERSON_BONES * 3 + 1)}, oylRow), 0));`,
         'vertex',
         spliced,
       ),
       '#include <begin_vertex>',
-      /* glsl */ `vec3 transformed = mix(oylPoseA.xyz, oylPoseB.xyz, oylBlend);`,
+      /* glsl */ `vec3 transformed = (vec4(oylRest, 1.0) * oylBones).xyz;`,
       'vertex',
       spliced,
     );
     shader.fragmentShader = replacedOrThrown(
       replacedOrThrown(
-        shader.fragmentShader,
-        '#include <common>',
-        '#include <common>\nuniform sampler2D oylAtlas;\nvarying vec3 vOylColour;\nvarying vec2 vOylUv;',
+        replacedOrThrown(
+          shader.fragmentShader,
+          '#include <common>',
+          /* glsl */ `#include <common>
+uniform sampler2D oylAtlas;
+varying vec3 vOylColour;
+varying vec2 vOylUv;
+varying float vOylHair;
+flat varying vec2 vOylShare;
+${PEOPLE_DITHER_GLSL}`,
+          'fragment',
+          spliced,
+        ),
+        '#include <color_fragment>',
+        /* glsl */ `#include <color_fragment>
+float oylDither = oylDitherOf(gl_FragCoord.xy);
+if (oylDither < vOylShare.x || oylDither >= vOylShare.y) discard;
+vec4 oylTexel = texture2D(oylAtlas, vOylUv);
+// Hair and brows are cards: where the photograph has none, nothing is drawn.
+// A mip level thins a strand's opacity out, so more of it counts the further off.
+vec2 oylAcross = dFdx(vOylUv) * vec2(textureSize(oylAtlas, 0));
+vec2 oylDown = dFdy(vOylUv) * vec2(textureSize(oylAtlas, 0));
+float oylLod = 0.5 * log2(max(dot(oylAcross, oylAcross), max(dot(oylDown, oylDown), 1.0)));
+if (oylTexel.a * (1.0 + 0.25 * oylLod) < 0.5) discard;
+// The atlas holds HALF each part's share of its own mean colour.
+diffuseColor.rgb *= vOylColour * oylTexel.rgb * 2.0;`,
         'fragment',
         spliced,
       ),
-      '#include <color_fragment>',
-      /* glsl */ `#include <color_fragment>
-vec4 oylTexel = texture2D(oylAtlas, vOylUv);
-// Hair and brows are cards: where the photograph has none, nothing is drawn.
-if (oylTexel.a < 0.5) discard;
-// The atlas holds HALF each part's share of its own mean colour.
-diffuseColor.rgb *= vOylColour * oylTexel.rgb * 2.0;`,
+      '#include <normal_fragment_begin>',
+      /* glsl */ `#include <normal_fragment_begin>
+// A card of hair is lit as the round head of it is, whichever way the card faces.
+if (vOylHair > 0.5) normal = normalize(vNormal);`,
       'fragment',
       spliced,
     );
   };
-  material.customProgramCacheKey = () =>
-    `oyl-people-${String(baked.layout.width)}-${String(baked.layout.blocks)}-${String(baked.triangles)}`;
+  material.customProgramCacheKey = () => PEOPLE_PROGRAM;
   // #4644: a scenery cyclist's body is one of these, on a bicycle lit so.
   return withRiderShade(withAtmosphere(material));
 }
 
-/**
- * The impostors' material — #1541: a quad turned to the camera about the
- * vertical, on which the fragment draws a figure from capsules and a circle
- * in the instance's colours, its legs and arms swung by the instance's hip
- * angles and foreshortened by how side-on it stands. @see PeopleBelt
- */
-function peopleImpostorMaterial(): MeshStandardMaterial {
-  const material = constructed(
-    new MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 }),
-  );
-  const spliced = "#1541's people far off";
-  material.onBeforeCompile = (shader) => {
-    shader.vertexShader = replacedOrThrown(
-      replacedOrThrown(
-        replacedOrThrown(
-          shader.vertexShader,
-          '#include <common>',
-          /* glsl */ `#include <common>
-attribute vec4 oylLook;
-attribute vec4 oylMotion;
-varying vec2 vOylQuad;
-varying float vOylSide;
-varying vec2 vOylHips;
-varying vec3 vOylSkin;
-varying vec3 vOylTop;
-varying vec3 vOylBottoms;
-varying vec3 vOylShoes;
-varying vec3 vOylHair;
-${PEOPLE_COLOUR_GLSL}`,
-          'vertex',
-          spliced,
-        ),
-        '#include <beginnormal_vertex>',
-        /* glsl */ `
-vec3 oylFeet = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-vec3 oylToCamera = cameraPosition - oylFeet;
-oylToCamera.y = 0.0;
-oylToCamera = length(oylToCamera) > 1e-4 ? normalize(oylToCamera) : vec3(0.0, 0.0, 1.0);
-vec3 oylRight = vec3(oylToCamera.z, 0.0, -oylToCamera.x);
-vec3 objectNormal = oylToCamera;
-#ifdef USE_TANGENT
-  vec3 objectTangent = oylRight;
-#endif
-vec3 oylFacing = vec3(sin(oylMotion.x), 0.0, cos(oylMotion.x));
-vOylSide = dot(oylFacing, -oylRight);
-vOylHips = oylMotion.yz;
-vOylQuad = vec2(position.x, position.y);
-vOylSkin = oylColourOf(0.0, oylLook.x, oylLook.y, oylLook.z, oylLook.w, oylMotion.w);
-vOylTop = oylColourOf(1.0, oylLook.x, oylLook.y, oylLook.z, oylLook.w, oylMotion.w);
-vOylBottoms = oylColourOf(2.0, oylLook.x, oylLook.y, oylLook.z, oylLook.w, oylMotion.w);
-vOylShoes = oylColourOf(3.0, oylLook.x, oylLook.y, oylLook.z, oylLook.w, oylMotion.w);
-vOylHair = oylColourOf(4.0, oylLook.x, oylLook.y, oylLook.z, oylLook.w, oylMotion.w);`,
-        'vertex',
-        spliced,
-      ),
-      '#include <begin_vertex>',
-      'vec3 transformed = oylRight * position.x * 0.5 + vec3(0.0, position.y, 0.0);',
-      'vertex',
-      spliced,
-    );
-    shader.fragmentShader = replacedOrThrown(
-      replacedOrThrown(
-        shader.fragmentShader,
-        '#include <common>',
-        /* glsl */ `#include <common>
-varying vec2 vOylQuad;
-varying float vOylSide;
-varying vec2 vOylHips;
-varying vec3 vOylSkin;
-varying vec3 vOylTop;
-varying vec3 vOylBottoms;
-varying vec3 vOylShoes;
-varying vec3 vOylHair;
-float oylCapsule(vec2 p, vec2 a, vec2 b, float r) {
-  vec2 pa = p - a;
-  vec2 ba = b - a;
-  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
-  return length(pa - ba * h) - r;
-}`,
-        'fragment',
-        spliced,
-      ),
-      '#include <color_fragment>',
-      /* glsl */ `#include <color_fragment>
-{
-  // In heights: the quad is half a height wide, feet at 0, crown at 1.
-  vec2 p = vec2(vOylQuad.x * 0.5, vOylQuad.y);
-  float side = abs(vOylSide);
-  float facing = vOylSide >= 0.0 ? 1.0 : -1.0;
-  float apart = 0.05 * (1.0 - side);
-  vec2 hipL = vec2(-apart, 0.5);
-  vec2 hipR = vec2(apart, 0.5);
-  vec2 footL = hipL + 0.47 * vec2(sin(vOylHips.x) * side * facing, -cos(vOylHips.x));
-  vec2 footR = hipR + 0.47 * vec2(sin(vOylHips.y) * side * facing, -cos(vOylHips.y));
-  float shoulders = 0.13 * (1.0 - 0.5 * side);
-  vec2 armL = vec2(-shoulders, 0.8);
-  vec2 armR = vec2(shoulders, 0.8);
-  vec2 handL = armL + 0.33 * vec2(-sin(vOylHips.x) * 0.6 * side * facing, -1.0);
-  vec2 handR = armR + 0.33 * vec2(-sin(vOylHips.y) * 0.6 * side * facing, -1.0);
-  float legs = min(oylCapsule(p, hipL, footL, 0.035), oylCapsule(p, hipR, footR, 0.035));
-  float arms = min(oylCapsule(p, armL, handL, 0.026), oylCapsule(p, armR, handR, 0.026));
-  vec2 trunk = abs(p - vec2(0.0, 0.66)) - vec2(0.11 * (1.0 - 0.35 * side), 0.16);
-  float body = length(max(trunk, 0.0)) + min(max(trunk.x, trunk.y), 0.0) - 0.02;
-  float head = length(p - vec2(0.0, 0.93)) - 0.06;
-  if (min(min(legs, arms), min(body, head)) > 0.0) discard;
-  vec3 colour = vOylBottoms;
-  if (head <= 0.0) colour = p.y > 0.945 ? vOylHair : vOylSkin;
-  else if (body <= 0.0) colour = vOylTop;
-  else if (arms <= 0.0) colour = p.y > 0.62 ? vOylTop : vOylSkin;
-  else if (p.y < 0.04) colour = vOylShoes;
-  diffuseColor.rgb *= colour;
-}`,
-      'fragment',
-      spliced,
-    );
-  };
-  material.customProgramCacheKey = () => 'oyl-people-far';
-  return withAtmosphere(material);
-}
+/** The people's material's program, by the name it is cached under. @see peopleBodyFragmentsOf */
+const PEOPLE_PROGRAM = 'oyl-people-bodies';
 
 /**
  * Turns a view's people off, or on again — #1541. The browser gate's switch,
@@ -28720,8 +28589,10 @@ interface DrawnPoint3 {
 /**
  * The scenery cyclists a view drew in its last frame — #2722, read back off
  * its meshes, never off the frame: each one's bicycle (the realistic frames'
- * instances after the riders'), its body (the people's bodies' instances
- * after the people's), and the rider's own bicycle (the first instance).
+ * instances after the riders'), its body (the people's rows after the
+ * people's: the bicycle's place that is left of its bones once the ride's own
+ * pose is taken off them), and the rider's
+ * own bicycle (the first instance).
  * Empty where the realistic world drew none; `undefined` with no realistic world.
  *
  * @test-facing the browser gate's read-back, by `game-harness.ts`
@@ -28745,24 +28616,22 @@ export function sceneryCyclistsDrawnOf(view: GameView):
   };
   const frames = riders.frames;
   const bikes = riders.cyclistSlots;
-  const bodies = people.cyclistBodies;
-  const drawn = (mesh: InstancedMesh, slots: { first: number; count: number }): DrawnPoint3[] =>
-    mesh.visible && mesh.count >= slots.first + slots.count
-      ? [...Array(slots.count).keys()].map((index) => at(mesh, slots.first + index))
-      : [];
   return {
-    bicycles: drawn(frames, bikes),
-    bodies: drawn(people.bodies, bodies),
+    bicycles:
+      frames.visible && frames.count >= bikes.first + bikes.count
+        ? [...Array(bikes.count).keys()].map((index) => at(frames, bikes.first + index))
+        : [],
+    bodies: people.readBack().flatMap(({ cyclist }) => cyclist ?? []),
     rider: frames.visible && frames.count > 0 && bikes.first > 0 ? at(frames, 0) : undefined,
   };
 }
 
 /**
  * The fragment shader source the GPU was handed for every program the
- * people's bodies' material made — #1541, the owner's look of PR #1615, so
+ * people's material made — #1541, the owner's look of PR #1615, so
  * the browser gate can read whether three compiled them FLAT_SHADED: flat, a
  * body lights each triangle as a facet and never reads the baked smooth
- * normals (@see bakedPeopleSteps). Empty before any body is drawn.
+ * normals (@see chunkGeometry). Empty before any body is drawn.
  *
  * @test-facing read by `game-harness.ts` §`peopleProbe`
  */
@@ -28770,49 +28639,49 @@ export function peopleBodyFragmentsOf(view: GameView): readonly string[] {
   return view instanceof ThreeGameView ? view.peopleBodyFragments() : [];
 }
 
+/** A person a view drew, as {@link peopleDrawnOf} reads them back. */
+interface PersonStanding {
+  readonly x: number;
+  readonly z: number;
+  readonly height: number;
+  /** Which of the model's bodies they are. */
+  readonly body: number;
+  /** Which share of their pixels each level draws. */
+  readonly shares: PersonDrawn['shares'];
+  /** What of them the frame's chunks draw. */
+  readonly worn: PersonDrawn['worn'];
+}
+
 /**
- * Where each person a view drew in its last frame stands — #1541: each
- * instance's feet, read back off the belt's two meshes, the bodies' and the
- * impostors', with its height. `undefined` where no realistic world is built.
+ * Where each person a view drew in its last frame stands — #1541: each one's
+ * feet and height, read back off the bones the shader is handed; `near` those
+ * drawn at a nearer level at all, `far` those drawn at the farthest alone.
+ * `undefined` where no realistic world is built.
  *
  * @test-facing read by `game-harness.ts`, which holds every one of them off
  * the carriageway
  */
 export function peopleDrawnOf(view: GameView):
   | {
-      readonly near: readonly { readonly x: number; readonly z: number; readonly height: number }[];
-      readonly far: readonly { readonly x: number; readonly z: number; readonly height: number }[];
+      readonly near: readonly PersonStanding[];
+      readonly far: readonly PersonStanding[];
+      /** What the frame submitted, the scenery cyclists' bodies among it. */
       readonly triangles: number;
       readonly animationBytes: number;
-      /** How many different bodies the model holds, and each one's triangles and columns. */
-      readonly bodies: readonly { readonly triangles: number; readonly columns: number }[];
-      /** Which of those bodies each person drawn near is, in `near`'s order. */
-      readonly worn: readonly number[];
+      /** How many different bodies the model holds. */
+      readonly bodies: number;
     }
   | undefined {
   const belt = view instanceof ThreeGameView ? view.people : undefined;
   if (belt === undefined) return undefined;
-  const read = (mesh: InstancedMesh) => {
-    if (!mesh.visible) return [];
-    const matrix = new Matrix4();
-    const at = new Vector3();
-    const turn = new Quaternion();
-    const scale = new Vector3();
-    return [...Array(mesh.count).keys()].map((index) => {
-      mesh.getMatrixAt(index, matrix);
-      matrix.decompose(at, turn, scale);
-      return { x: at.x, z: at.z, height: scale.y };
-    });
-  };
-  const near = read(belt.bodies);
-  const motion = belt.bodies.geometry.getAttribute('oylMotion');
+  const onFoot = belt.readBack().filter(({ cyclist }) => cyclist === undefined);
+  const nearer = ({ shares }: PersonStanding): boolean => shares.far[0] > 0;
   return {
-    near,
-    far: read(belt.impostors),
-    triangles: belt.triangles,
+    near: onFoot.filter(nearer),
+    far: onFoot.filter((person) => !nearer(person)),
+    triangles: belt.chunks * PEOPLE_CHUNK_TRIANGLES,
     animationBytes: belt.animationBytes,
-    bodies: belt.each,
-    worn: near.map((_person, index) => motion.getW(index)),
+    bodies: belt.model?.bodies.length ?? 0,
   };
 }
 
@@ -36172,12 +36041,12 @@ interface RealisticBelts {
  *
  * Until #4709 its constructor built every belt in one go, inside the task
  * that made the view: 530 ms of an 800 ms task behind the loading screen, on
- * a desktop slowed six times, with the people's bake (230 ms) and the
- * structures' pieces (135 ms) the most of it. A ride's view is now built with
+ * a desktop slowed six times, with the people's bake (230 ms, a reading since
+ * #5034) and the structures' pieces (135 ms) the most of it. A ride's view is now built with
  * a task break at each `yield` (`viewInParts`); everything else runs these
  * steps to their end in one go ({@link finished}), so both build the same
- * drawing. The people's bake has breaks of its own, one after each body
- * ({@link bakedPeopleSteps}).
+ * drawing. The people's reading has breaks of its own, one after each body
+ * ({@link readPeopleSteps}).
  *
  * ⚠️ **The order is the constructor's, and is not to be changed for a better
  * break.** Three numbers every mesh and material as it is made, and draws in
@@ -36250,13 +36119,13 @@ function* realisticDrawingSteps(
   );
   yield undefined;
   // #2722: the scenery cyclists' bodies seated by the riders' own pose.
-  // #4709: baked a body a step, here where the belt's constructor baked them
+  // #4709: read a body a step, here where the belt's constructor baked them
   // in one, so that everything is still made in the order it was.
-  const baked =
+  const model =
     world.people === undefined
       ? undefined
-      : yield* bakedPeopleSteps(world.people.scene, (crankAngle) => riders.ridingPose(crankAngle));
-  const people = new PeopleBelt(world.people, baked);
+      : yield* readPeopleSteps(world.people.scene, (crankAngle) => riders.ridingPose(crankAngle));
+  const people = new PeopleBelt(world.people, model);
   yield undefined;
   const decorations = new DecorationBelt('realistic');
   const villageHouses = new VillageHouseBelt(world.houses);
@@ -37067,20 +36936,20 @@ export function realisticDrawingStepsOfLoadedWorld(): Steps<RealisticDrawing> | 
  *
  * @test-facing `realistic-textures.test.ts` §"#4709" reads it at every place
  * the drawing's steps can be put down: the model is the world's, shared by
- * every view, and must be at rest wherever its bake stops
+ * every view, and must be at rest wherever its reading stops
  */
 export function peoplePoseOfLoadedWorld():
   { readonly bodies: number; readonly bones: readonly number[] } | undefined {
   const scene = realisticWorld?.people?.scene;
   if (scene === undefined) return undefined;
-  const sources = peopleSourcesOf(scene);
+  const skeletons = new Set(personMeshesOf(scene).map(({ mesh }) => mesh.skeleton));
   const bones: number[] = [];
-  for (const { skeleton } of sources) {
+  for (const skeleton of skeletons) {
     for (const bone of skeleton.bones) {
       bones.push(...bone.quaternion.toArray(), ...bone.position.toArray());
     }
   }
-  return { bodies: sources.length, bones };
+  return { bodies: skeletons.size, bones };
 }
 
 /** The steps of a drawing with no GPU. @see realisticDrawingOfLoadedWorld */
@@ -40121,7 +39990,13 @@ class ThreeGameView implements GameView {
     this.#decorations.update(frame.streets, frame.camera, holiday, this.#decorationKinds, dressing);
     // #1541: and who walks them, in the realistic world only.
     // #1835: and none the near plane would cut, at a frame wide enough to.
-    this.#realistic?.people.update(peopleClearOfTheCamera(frame.people, near), cyclists);
+    // #5034: as this camera sees them, dressed for the season the trees are in.
+    this.#realistic?.people.update(
+      peopleClearOfTheCamera(frame.people, near),
+      cyclists,
+      frame.camera,
+      this.#season.nature,
+    );
     // #1814: and a Delivery round's pieces, on a frame that carries one;
     // #2453: its far markers enlarged by their distance from the eye.
     this.#updateDelivery(
@@ -41018,9 +40893,8 @@ class ThreeGameView implements GameView {
     const renderer = this.#renderer;
     if (renderer === undefined) return [];
     const gl = renderer.getContext();
-    // The bodies' programs, by `peopleBodyMaterial`'s key; the impostors' is `oyl-people-far`.
     return (renderer.info.programs ?? [])
-      .filter((program) => /oyl-people-\d/.test(program.cacheKey))
+      .filter((program) => program.cacheKey.includes(PEOPLE_PROGRAM))
       .flatMap((program) => gl.getAttachedShaders(program.program as WebGLProgram) ?? [])
       .filter((shader) => gl.getShaderParameter(shader, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER)
       .map((shader) => gl.getShaderSource(shader) ?? '');

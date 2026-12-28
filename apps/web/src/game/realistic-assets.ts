@@ -1054,16 +1054,19 @@ export const REALISTIC_FIELD_LIFE = 'field_life.glb';
 
 /**
  * The people on the pavements — the owner's request of 2026-11-18 ("can we
- * use a real model for the pedestrian"): MakeHuman's CC0 base mesh in three
- * builds, each dressed in MakeHuman's own CC0 clothes, shoes and hair by
- * `tools/realistic/blender/process_people.py`.
+ * use a real model for the pedestrian"): MakeHuman's CC0 base mesh in eight
+ * builds (three until #5034), each dressed for a warm day and a cold one by
+ * `tools/realistic/blender/process_people.py`, in MakeHuman's own CC0 clothes,
+ * shoes and hair and in coats, hats and leggings made there.
  *
- * - `model` — three skinned meshes, `person-a` to `person-c`, each under its
- *   own skeleton of the rider's 24 bones and each a primitive a region,
- *   named by the region (`people-body.ts` §`PersonRegion`). `person-a` is the
+ * - `model` — eight people, `person-a` to `person-h` (`people.ts`
+ *   §`PEOPLE_BODIES`), each under its own skeleton of the rider's 24 bones: a
+ *   skinned mesh a level of detail and a group of clothes, named
+ *   `person-a-near-always` (`people-body.ts` §`PersonPart`), and in it a
+ *   primitive a region, named by the region (§`PersonRegion`). `person-a` is the
  *   rider's own build, so a scenery cyclist is that body seated by the
  *   rider's skeleton.
- * - `atlas` — one picture for all three: each garment's photograph, the face
+ * - `atlas` — one picture for all eight: each garment's photograph, the face
  *   and the hair, every part DIVIDED by its own mean colour and halved, so
  *   the renderer multiplies it by the person's seeded colours
  *   (`people.ts` §`personLook`) and a street is not three outfits repeated.
@@ -1073,7 +1076,7 @@ export const REALISTIC_FIELD_LIFE = 'field_life.glb';
  */
 export const REALISTIC_PEOPLE = {
   model: 'people.glb',
-  atlas: 'people_atlas_1024.ktx2',
+  atlas: 'people_atlas_2048.ktx2',
 } as const;
 
 /**

@@ -75,10 +75,11 @@
  * ## The budget — the issue's
  *
  * At most {@link PEOPLE_NEAR_MAX} people within {@link PEOPLE_NEAR_METRES} of
- * the rider, drawn as bodies (`people-body.ts`: about 2 000 triangles each,
- * 32 000 in all, one instanced draw); beyond that, out to
- * {@link PEOPLE_FAR_METRES}, at most {@link PEOPLE_FAR_MAX} impostors in one
- * more draw. The nearest first. A rung that draws no people asks for none.
+ * the rider, and at most {@link PEOPLE_FAR_MAX} more out to
+ * {@link PEOPLE_FAR_METRES}; the nearest first. Since #5034 all of them are
+ * bodies, at the level of detail how far they are asks for, in one instanced
+ * draw of at most 32 000 triangles (`people-body.ts` §"Levels"); the farther
+ * ones were flat pictures until then. A rung that draws no people asks for none.
  * Since #3285 the people who are not walking — `still-people.ts`' sitters,
  * spectators and standers — are in the same count ({@link PeopleOptions.still}).
  *
@@ -91,9 +92,11 @@ import type { RouteProfile } from '@onyourleft/domain';
 
 import { SIDE_ROAD_WIDTHS, mappedJunctions, type Junction, type SideRoad } from './cross-streets';
 import { FOOTWAY_MAX_LINES, FOOTWAY_MAX_METRES, footwayNetworkSteps } from './footways';
-import { MOTIONS, STRIDE_PER_HEIGHT, wrappedPhase, type Gait, type Motion } from './gait';
+import { STRIDE_PER_HEIGHT, wrappedPhase, type Gait, type Motion } from './gait';
 import { kindAt, type LandClassMask } from './land-class';
 import { terrainHeightAt } from './landform';
+import { BARE_FROM_WINTER } from './bare-trees';
+import type { Nature } from './season';
 import { distanceToDrawnRoad, drawnRoadPoints, nearestOnDrawnRoad } from './road-grid';
 import { scatterSeed } from './scatter';
 import { slotHash, uniformFrom } from './seeded';
@@ -103,21 +106,21 @@ import { WALK_FROM_KERB_METRES, type VillageStreet } from './streets';
 import { ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import { CORRIDOR_HALF_WIDTH_METRES, type WorldCorridor } from './world-data/corridor';
 
-/** The most people drawn as bodies: **16** — the issue's "at most 16 people within 60 m". */
+/** The most people within {@link PEOPLE_NEAR_METRES}: **16** — #1541's "at most 16 people within 60 m". */
 export const PEOPLE_NEAR_MAX = 16;
 
-/** How near the rider a person is drawn as a body, in metres: **60** — the issue's. */
+/** How near the rider a person is one of the near ones, in metres: **60** — #1541's. */
 export const PEOPLE_NEAR_METRES = 60;
 
 /**
  * How far from the rider a person is drawn at all, in metres: **150** — beyond
- * {@link PEOPLE_NEAR_METRES}, as an impostor. A 1.75 m person is under 10
+ * {@link PEOPLE_NEAR_METRES}, by the rungs that draw a far band. A 1.75 m person is under 10
  * pixels tall there on the tablet's 1 200-pixel-high screen through
  * `camera.ts`' lens, and the fog has most of them.
  */
 export const PEOPLE_FAR_METRES = 150;
 
-/** The most impostors drawn: **32**, the nearest first. */
+/** The most people drawn beside those: **32**, the nearest first. */
 export const PEOPLE_FAR_MAX = 32;
 
 /** Half a person's width at the shoulders, arms swinging, in metres: **0.3**. */
@@ -180,7 +183,11 @@ export const WALK_SPEED = [1.1, 1.6] as const;
 /** How fast a runner goes, metres a second: **2.5** to **3.5**. */
 export const RUN_SPEED = [2.5, 3.5] as const;
 
-/** How tall a person is, metres: **1.55** to **1.9**. */
+/**
+ * How tall a person is, metres: **1.55** to **1.9**.
+ *
+ * @test-facing what every body's own range is held inside. @see PersonBody
+ */
 export const PERSON_HEIGHT = [1.55, 1.9] as const;
 
 /** One line people walk, built once. */
@@ -203,19 +210,21 @@ export interface WalkLine {
   readonly maxZ: number;
 }
 
-/** What a person wears, as sRGB hex: skin, top, bottoms, shoes and hair. */
+/** Who a person is and what they wear, as sRGB hex: a seeded draw. @see personLook */
 export interface PersonLook {
+  /** Which of the model's bodies they are: a place in {@link PEOPLE_BODIES}. */
+  readonly body: number;
   readonly skin: number;
+  /** What they wear above the waist on a warm day, and on a cold one. */
   readonly top: number;
+  readonly coat: number;
   readonly bottoms: number;
   readonly shoes: number;
   readonly hair: number;
-  /**
-   * Which of the people's bodies they are, as a share in `[0, 1)` — the
-   * renderer turns it into one of however many its model holds
-   * (`three-renderer.ts` §`PeopleBelt`), so nothing here counts them.
-   */
-  readonly build: number;
+  /** Their hat, and the scarf of those who have one. */
+  readonly hat: number;
+  /** How cold it is, 0 to 1, when they put a coat on. @see dressedFor */
+  readonly hardy: number;
 }
 
 /** One person, where a frame draws them. */
@@ -251,14 +260,30 @@ export interface Person {
   readonly on: WalkKind | StillPlace;
 }
 
-/** The people a frame draws: bodies near, impostors beyond. */
+/** The people a frame draws, the nearest first. */
 export interface PeopleInView {
+  /** The nearest {@link PEOPLE_NEAR_MAX} within {@link PEOPLE_NEAR_METRES}: all a rung with no far band draws. */
   readonly near: readonly Person[];
+  /** Everybody else. */
   readonly far: readonly Person[];
+  /**
+   * How far from the rider somebody would first be left out, metres — #5034:
+   * {@link PEOPLE_FAR_METRES}, or where the first person there was no room for
+   * stands; and the same of `near` alone. A person is drawn less and less up
+   * to it (`people-body.ts` §`presentAt`), so nobody arrives or leaves in one
+   * frame.
+   */
+  readonly edge: number;
+  readonly nearEdge: number;
 }
 
 /** Nobody. */
-export const NO_PEOPLE: PeopleInView = Object.freeze({ near: [], far: [] });
+export const NO_PEOPLE: PeopleInView = Object.freeze({
+  near: [],
+  far: [],
+  edge: PEOPLE_FAR_METRES,
+  nearEdge: PEOPLE_NEAR_METRES,
+});
 
 /**
  * Skin tones, as sRGB — a spread from light to deep, so a street is not one
@@ -280,26 +305,146 @@ export const CLOTHES: readonly number[] = [
   0x3d5a80, 0xd9d4c7, 0x6b4e71,
 ];
 
+/**
+ * Coats' and jackets' colours, as sRGB — #5034: darker than {@link CLOTHES},
+ * as a winter street is, with a few that are not. Held off the rider's jersey
+ * as those are.
+ */
+export const COATS: readonly number[] = [
+  0x23304a, 0x2a2a2d, 0x4b5233, 0x6e4a2f, 0x5c2430, 0x3f4650, 0xa07a4c, 0x8c3a2a, 0xb08a2e,
+  0x56405e,
+];
+
+/** Hats' and scarves' colours, as sRGB. Held off the rider's jersey too. */
+export const HATS: readonly number[] = [
+  0x2b2f3a, 0x7a2e2e, 0x5a5a5a, 0xc9c1b1, 0x3d4f74, 0x8c5a2f, 0x1f1f24, 0x6b4e71,
+];
+
 /** Shoes, as sRGB. */
 export const SHOES: readonly number[] = [0x1a1a1a, 0x3b2a1e, 0xe8e8e8, 0x5a5a5a];
 
-/** Hair, as sRGB. */
-export const HAIR: readonly number[] = [0x1b1410, 0x3b2617, 0x6a4a2c, 0xa7834f, 0x8a8a8a, 0x2a1a12];
+/** Hair, as sRGB: black, two browns, a fair one, and two greys. */
+export const HAIR = {
+  black: 0x1b1410,
+  dark: 0x2a1a12,
+  brown: 0x3b2617,
+  light: 0x6a4a2c,
+  fair: 0xa7834f,
+  grey: 0x7d7a77,
+  white: 0xb5b2ad,
+} as const;
 
-function pick(list: readonly number[], share: number): number {
-  return list[Math.min(list.length - 1, Math.floor(share * list.length))] as number;
+/** One of the model's bodies, as who may be them is drawn. */
+export interface PersonBody {
+  /** The body's name in the model (`process_people.py` §`PEOPLE`). */
+  readonly name: string;
+  /** How tall they may be, metres, inside {@link PERSON_HEIGHT}. */
+  readonly height: readonly [number, number];
+  /** Which of {@link SKIN_TONES} they may have: the ones their photograph is of. */
+  readonly skins: readonly number[];
+  readonly hair: readonly (keyof typeof HAIR)[];
+  /** Whether they are dressed to run. Nobody else does. */
+  readonly runs: boolean;
 }
 
-/** A person's seeded look, from their hash. */
-export function personLook(hash: number): PersonLook {
+/**
+ * The model's bodies, in its own order — #5034: eight adults of different
+ * builds and ages. A body's face is a photograph of somebody of one age and
+ * one part of the world, so its skin and its hair are drawn from what goes
+ * with it: the woman with an old face has no black hair, and the man whose
+ * features are African is not given the palest skin.
+ *
+ * `people-body.test.ts` holds the names and the order to the committed model.
+ */
+export const PEOPLE_BODIES: readonly PersonBody[] = [
+  {
+    name: 'person-a',
+    height: [1.66, 1.84],
+    skins: [0, 1, 2],
+    hair: ['brown', 'dark', 'light'],
+    runs: false,
+  },
+  {
+    name: 'person-b',
+    height: [1.58, 1.76],
+    skins: [0, 1],
+    hair: ['fair', 'light', 'brown'],
+    runs: false,
+  },
+  {
+    name: 'person-c',
+    height: [1.7, 1.9],
+    skins: [0, 1, 2],
+    hair: ['grey', 'dark', 'brown'],
+    runs: false,
+  },
+  { name: 'person-d', height: [1.55, 1.64], skins: [1, 2], hair: ['white', 'grey'], runs: false },
+  {
+    name: 'person-e',
+    height: [1.68, 1.86],
+    skins: [4, 5, 6],
+    hair: ['white', 'grey'],
+    runs: false,
+  },
+  { name: 'person-f', height: [1.6, 1.78], skins: [4, 5, 6], hair: ['black'], runs: false },
+  {
+    name: 'person-g',
+    height: [1.6, 1.76],
+    skins: [0, 1, 2, 3],
+    hair: ['dark', 'brown', 'light', 'black'],
+    runs: true,
+  },
+  { name: 'person-h', height: [1.66, 1.84], skins: [1, 2, 3], hair: ['black', 'dark'], runs: true },
+];
+
+function pick<T>(list: readonly T[], share: number): T {
+  return list[Math.min(list.length - 1, Math.floor(share * list.length))] as T;
+}
+
+const EVERY_BODY = PEOPLE_BODIES.map((_, at) => at);
+const RUNNERS = EVERY_BODY.filter((at) => PEOPLE_BODIES[at]?.runs === true);
+
+/** A person's seeded look, from their hash: a runner is one of the bodies dressed to run. */
+export function personLook(hash: number, runs = false): PersonLook {
+  const body = pick(runs ? RUNNERS : EVERY_BODY, uniformFrom(hash, 15));
+  const { skins, hair } = PEOPLE_BODIES[body] as PersonBody;
   return {
-    skin: pick(SKIN_TONES, uniformFrom(hash, 10)),
+    body,
+    skin: SKIN_TONES[pick(skins, uniformFrom(hash, 10))] as number,
     top: pick(CLOTHES, uniformFrom(hash, 11)),
+    coat: pick(COATS, uniformFrom(hash, 16)),
     bottoms: pick(CLOTHES, uniformFrom(hash, 12)),
     shoes: pick(SHOES, uniformFrom(hash, 13)),
-    hair: pick(HAIR, uniformFrom(hash, 14)),
-    build: uniformFrom(hash, 15),
+    hair: HAIR[pick(hair, uniformFrom(hash, 14))],
+    hat: pick(HATS, uniformFrom(hash, 17)),
+    hardy: 0.15 + 0.7 * uniformFrom(hash, 18),
   };
+}
+
+/** How tall the person of a hash is, metres: their body's own range. */
+export function personHeight(hash: number, runs = false): number {
+  const { height } = PEOPLE_BODIES[personLook(hash, runs).body] as PersonBody;
+  return height[0] + (height[1] - height[0]) * uniformFrom(hash, 3);
+}
+
+/** How cold autumn alone gets at its height, 0 to 1: **0.4** — a coat on the third who feel it. */
+const AUTUMN_CHILL = 0.4;
+
+/** How much colder than their coat's a person's hat is put on. */
+const HAT_AFTER_COAT = 0.12;
+
+/**
+ * What a person has on in a route's {@link Nature} — #5034, the season the
+ * trees are drawn in: everybody in a coat and a hat by the day the last leaf
+ * is down (`bare-trees.ts` §`BARE_FROM_WINTER`), nobody in either in summer,
+ * and between the two each when it is cold enough for them.
+ */
+export function dressedFor(
+  look: Pick<PersonLook, 'hardy'>,
+  { autumn, winter }: Nature,
+): { readonly coat: boolean; readonly hat: boolean } {
+  const chill = Math.max(Math.min(1, winter / BARE_FROM_WINTER), autumn * AUTUMN_CHILL);
+  return { coat: chill > look.hardy, hat: chill > look.hardy + HAT_AFTER_COAT };
 }
 
 /** The most houses a village's street has: every plot on both sides but its crossroads'. */
@@ -925,7 +1070,7 @@ export interface PeopleOptions {
   readonly z: number;
   /** The ride's clock, seconds. */
   readonly seconds: number;
-  /** The most bodies the rung draws: {@link PEOPLE_NEAR_MAX} at most; 0 draws nobody at all. */
+  /** The most near people the rung draws: {@link PEOPLE_NEAR_MAX} at most; 0 draws nobody at all. */
   readonly near: number;
   /**
    * Whether the rule holds — #1541's control. `false` draws people on a line's
@@ -963,7 +1108,7 @@ function walkerOf(line: WalkLine, slot: number): Walker {
     start: uniformFrom(hash, 0) * 2 * line.length,
     speed: slow + (fast - slow) * uniformFrom(hash, 2),
     gait,
-    height: PERSON_HEIGHT[0] + (PERSON_HEIGHT[1] - PERSON_HEIGHT[0]) * uniformFrom(hash, 3),
+    height: personHeight(hash, gait === 'run'),
     offset: uniformFrom(hash, 4),
     hash,
   };
@@ -1011,10 +1156,10 @@ function pointOn(
 
 /**
  * The people a frame draws at `options.seconds` of the ride: every line's
- * people where they are then, kept off the carriageway by the rule, the
- * nearest {@link PeopleOptions.near} within {@link PEOPLE_NEAR_METRES} as
- * bodies and the nearest {@link PEOPLE_FAR_MAX} beyond it, to
- * {@link PEOPLE_FAR_METRES}, as impostors. @see the header
+ * people where they are then, kept off the carriageway by the rule: the
+ * nearest {@link PeopleOptions.near} within {@link PEOPLE_NEAR_METRES}, and the
+ * nearest {@link PEOPLE_FAR_MAX} of the rest, to {@link PEOPLE_FAR_METRES}.
+ * @see the header
  */
 export function peopleAt(lines: readonly WalkLine[], options: PeopleOptions): PeopleInView {
   if (options.near <= 0) return NO_PEOPLE;
@@ -1058,7 +1203,7 @@ export function peopleAt(lines: readonly WalkLine[], options: PeopleOptions): Pe
           travelled / (STRIDE_PER_HEIGHT[walker.gait] * walker.height) + walker.offset,
         ),
         height: walker.height,
-        look: personLook(walker.hash),
+        look: personLook(walker.hash, walker.gait === 'run'),
         distance,
         on: line.kind,
       });
@@ -1077,11 +1222,15 @@ export function peopleAt(lines: readonly WalkLine[], options: PeopleOptions): Pe
   }
   found.sort((a, b) => a.distance - b.distance);
   const most = Math.min(PEOPLE_NEAR_MAX, options.near);
-  const near = found.filter((person) => person.distance <= PEOPLE_NEAR_METRES).slice(0, most);
-  const far = found
-    .filter((person) => person.distance > PEOPLE_NEAR_METRES)
-    .slice(0, PEOPLE_FAR_MAX);
-  return { near, far };
+  const within = found.findIndex((person) => person.distance > PEOPLE_NEAR_METRES);
+  const count = Math.min(most, within === -1 ? found.length : within);
+  const all = count + PEOPLE_FAR_MAX;
+  return {
+    near: found.slice(0, count),
+    far: found.slice(count, all),
+    edge: found[all]?.distance ?? PEOPLE_FAR_METRES,
+    nearEdge: Math.min(PEOPLE_NEAR_METRES, found[count]?.distance ?? PEOPLE_NEAR_METRES),
+  };
 }
 
 /** The ground at a point of the corridor, as a person on a mapped footway stands on it. */
@@ -1096,9 +1245,4 @@ export function groundOf(
     if (near === undefined) return Number.NaN;
     return terrainHeightAt(profile, origin, seed, near.along, near.lateral, land);
   };
-}
-
-/** Every gait's and still pose's index in the animation texture. @see MOTIONS */
-export function gaitIndex(gait: Motion): number {
-  return MOTIONS.indexOf(gait);
 }

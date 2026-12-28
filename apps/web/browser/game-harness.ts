@@ -126,7 +126,7 @@ import {
   type CorridorOrigin,
 } from '../src/game/terrain';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from '../src/game/road-grid';
-import { PEOPLE_NEAR_MAX, PERSON_HALF_WIDTH_METRES } from '../src/game/people';
+import { NO_PEOPLE, PEOPLE_NEAR_MAX, PERSON_HALF_WIDTH_METRES } from '../src/game/people';
 import { CLEAR_METRES, cyclistsInReach, townAt } from '../src/game/scenery-cyclists';
 import { NO_URBAN_CLASS } from '../src/game/urban-class';
 import { pavementSides } from '../src/game/footways';
@@ -4104,15 +4104,12 @@ interface PeopleMeasurement {
    */
   readonly clearance: number;
   readonly clearanceOff: number;
-  /** The bodies and impostors the view drew at those two seconds. */
+  /** The people the view drew at those two seconds: those at a nearer level at all, and those at the farthest alone. */
   readonly drawn: readonly number[];
   readonly drawnOff: readonly number[];
-  /** The draw calls a frame with bodies and impostors makes, less the same frame with the people switched off. */
+  /** The draw calls a frame with people near and far makes, less the same frame with the people switched off. */
   readonly drawCalls: number;
-  /**
-   * The most triangles one body is — what an instance submits — and the bytes
-   * of the animation and slot textures together, read off the belt.
-   */
+  /** The triangles that frame's people submit, and the bytes of their three tables together, read off the belt. */
   readonly triangles: number;
   readonly animationBytes: number;
   /**
@@ -4125,11 +4122,11 @@ interface PeopleMeasurement {
   readonly bodiesWorn: number;
   /**
    * How many pixels of a box around the nearest body in frame, and around the
-   * nearest impostor, change when the people are switched off: what is drawn
+   * nearest one at the farthest level alone, change when the people are switched off: what is drawn
    * is a person, at the place `people.ts` put them.
    */
   readonly bodyPixels: number;
-  readonly impostorPixels: number;
+  readonly farPixels: number;
   /**
    * The bodies' fragment shaders as the GPU was handed them
    * (`peopleBodyFragmentsOf`): how many, how many of them are FLAT_SHADED —
@@ -4153,7 +4150,7 @@ const NO_PEOPLE_MEASURED: PeopleMeasurement = {
   bodies: -1,
   bodiesWorn: -1,
   bodyPixels: -1,
-  impostorPixels: -1,
+  farPixels: -1,
   bodyFragments: -1,
   bodyFragmentsFlat: -1,
   bodyFragmentsSpliced: -1,
@@ -4168,14 +4165,14 @@ const NO_PEOPLE_MEASURED: PeopleMeasurement = {
  *
  * - **"no pedestrian is ever inside the carriageway"**: of 40 seconds of the
  *   ride, the one where a placed person comes nearest the road is drawn, and
- *   every person the view DREW (`peopleDrawnOf`, bodies and impostors) is
+ *   every person the view DREW (`peopleDrawnOf`) is
  *   held clear of every stretch of the drawn road by the road's half-width
  *   and a person's half-width. The control: the same frames with the rule off
  *   (`peopleOnTheRoad`), where the kerbside sidewalk puts a shoulder over it.
- * - **one or two draw calls**: the frame less the same frame with the people
- *   switched off, at a second with bodies and impostors both in view.
- * - **what is drawn is a person**: the pixels around the nearest body's and
- *   the nearest impostor's middle, in a frame with no scenery to hide them,
+ * - **one draw call**: the frame less the same frame with the people
+ *   switched off, at a second with people near and far both in view.
+ * - **what is drawn is a person**: the pixels around the nearest person's and
+ *   the nearest far person's middle, in a frame with no scenery to hide them,
  *   change when the people are switched off.
  */
 function peopleProbe(
@@ -4270,7 +4267,7 @@ function peopleProbe(
   const drawnAt = (frame: SceneFrame): { clearance: number; drawn: number[] } => {
     view.render(frame);
     const drawn = peopleDrawnOf(view);
-    for (const body of drawn?.worn ?? []) worn.add(body);
+    for (const { body } of drawn?.near ?? []) worn.add(body);
     const all = [...(drawn?.near ?? []), ...(drawn?.far ?? [])];
     return {
       clearance: Math.min(...all.map((person) => shoulderClear(person.x, person.z))),
@@ -4280,7 +4277,7 @@ function peopleProbe(
   const ruled = drawnAt(frameAt(worst(false), false));
   const control = drawnAt(frameAt(worst(true), true));
 
-  // A second with bodies and impostors both in view, for the calls and the pixels.
+  // A second with people near and far both in view, for the calls and the pixels.
   let busy = frameAt(0, false);
   for (let second = 0; second < 240; second += 6) {
     const frame = frameAt(second, false);
@@ -4327,7 +4324,7 @@ function peopleProbe(
     return at.x > 8 && at.x < canvas.width - 8 && at.y > 8 && at.y < canvas.height - 8;
   };
   const body = bare.people?.near.find(inFrame);
-  const impostor = bare.people?.far.find(inFrame);
+  const distant = bare.people?.far.find(inFrame);
   const changed = (
     where: { x: number; y: number; width: number; height: number } | undefined,
   ): number => {
@@ -4350,7 +4347,8 @@ function peopleProbe(
     return count;
   };
   const bodyPixels = changed(body === undefined ? undefined : box(body, 6));
-  const impostorPixels = changed(impostor === undefined ? undefined : box(impostor, 3));
+  const farPixels = changed(distant === undefined ? undefined : box(distant, 3));
+  view.render(busy);
   const belt = peopleDrawnOf(view);
   const fragments = peopleBodyFragmentsOf(view);
   return {
@@ -4361,10 +4359,10 @@ function peopleProbe(
     drawCalls,
     triangles: belt?.triangles ?? -1,
     animationBytes: belt?.animationBytes ?? -1,
-    bodies: belt?.bodies.length ?? -1,
+    bodies: belt?.bodies ?? -1,
     bodiesWorn: worn.size,
     bodyPixels,
-    impostorPixels,
+    farPixels,
     bodyFragments: fragments.length,
     bodyFragmentsFlat: fragments.filter((source) => source.includes('#define FLAT_SHADED')).length,
     bodyFragmentsSpliced: fragments.filter((source) => source.includes('vOylColour')).length,
@@ -4622,7 +4620,7 @@ function sceneryCyclistsProbe(
     if ((frame.people?.near.length ?? 0) === 0) continue;
     withPeople = cost(frame);
     // The same frame with nobody on the pavements.
-    alone = cost({ ...frame, people: { near: [], far: [] } });
+    alone = cost({ ...frame, people: NO_PEOPLE });
   }
   view.resize(size.width, size.height);
   const aheadAt = ofKind.values().next().value ?? 0;

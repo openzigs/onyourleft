@@ -730,3 +730,26 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   its refreshes came late and also where that is under the same 45 ms, as on a 90 or 120 Hz display;
   and the minute of smooth riding a climb waits for is a minute ridden. Nothing else in this ADR's
   decisions changes.
+- **2026-12-28** — **More of MakeHuman's own system assets pack is worn, by eight people instead of
+  three.** ⚠️ **Written by the pull request that took them, and waiting on the owner's
+  confirmation**, as the 2026-11-18 entry it widens is. [#5034](https://github.com/openzigs/onyourleft/issues/5034)
+  asks for more people, dressed for the season, and keeps the source: *"MakeHuman's base mesh and its
+  own system assets pack (CC0, pinned in `inputs.lock.json`)"*. So there is no new source, no new
+  archive and no new download: the members below come out of the archive that entry pins by its digest
+  (`b542127a…0107`), each on its own `makehuman_system`, CC0 row of the pack's page, read again on
+  2026-12-28 by the pipeline, which refuses a member whose row says anything else.
+  - **Taken now, beside that entry's**: the skins `middleage_caucasian_male`, `old_asian_female`,
+    `old_african_male`, `young_african_female`, `middleage_caucasian_female` and `young_asian_male`;
+    the clothes `male_casualsuit01`, `male_casualsuit03`, `male_elegantsuit01`, `female_sportsuit01`,
+    `fedora01` and `shoes04`; and the hair `short03`, `short04`, `bob02`, `afro01` and `braid01`.
+  - ⚠️ **`shoes05` is no longer taken.** Its photograph is of a maker's trainer, with that maker's
+    three stripes on its sides, and it was in the shipped atlas from 2026-11-18 to this date: that
+    entry's *"Nobody wears a mark"* missed it. `shoes06` prints another maker's tick and is not taken
+    either. Every picture taken was looked at for a mark, whole, before it was named here.
+  - **Made here, from no picture**: the coats, the running tops, the leggings, the knitted hats and
+    the scarves, by `apps/web/tools/realistic/blender/process_people.py`, from MakeHuman's own body and
+    its own `helper-tights` and `helper-skirt` surfaces.
+  - **What ships**: `apps/web/public/realistic/people.glb` and `people_atlas_2048.ktx2`, 2 213 618 bytes
+    for the 370 236 of the three, inside D-6's build ceiling as it stands. The atlas is 2048 px where
+    it was 1024 (`realistic-budget.ts` §`REALISTIC_TEXTURE_PIXELS`), inside the texture ceiling.
+  Nothing else in this ADR's decisions changes. ADR 0049 carries the matching entry.

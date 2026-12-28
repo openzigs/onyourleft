@@ -1908,39 +1908,59 @@ export function downtownKitFiles(pieces: readonly KitPiece[] = KIT_PIECES): read
  * ⚠️ **Nothing that prints a mark is worn as it came.** The pack's
  * `male_casualsuit02`, `male_casualsuit04`, `female_casualsuit01` and
  * `female_casualsuit02` carry MakeHuman's own wordmark across the chest and
- * are not taken; `male_casualsuit06` carries it smaller, on a plain white
+ * are not taken, nor since #5034 are `shoes05` and `shoes06`, which are
+ * drawn after a maker's trainers; `male_casualsuit06` carries it smaller, on a plain white
  * shirt, and `blender/process_people.py` §`PAINT_OVER` paints it out before
  * anything reads the picture (ADR 0049 D-6).
  */
-export const PEOPLE_GARMENTS: readonly { readonly type: string; readonly name: string }[] = [
+export const PEOPLE_GARMENTS: readonly {
+  readonly type: string;
+  readonly name: string;
+  /** What its mesh and its photograph are named for, where that is not {@link name}. */
+  readonly mesh?: string;
+  readonly picture?: string;
+}[] = [
   { type: 'clothes', name: 'male_casualsuit06' },
   { type: 'clothes', name: 'female_elegantsuit01' },
   { type: 'clothes', name: 'male_casualsuit05' },
-  { type: 'clothes', name: 'shoes05' },
   { type: 'clothes', name: 'shoes01' },
   { type: 'clothes', name: 'shoes02' },
   { type: 'hair', name: 'short02' },
   { type: 'hair', name: 'ponytail01' },
   { type: 'hair', name: 'short01' },
+  // #5034: eight people, dressed for a warm day and a cold one.
+  { type: 'clothes', name: 'male_casualsuit01' },
+  { type: 'clothes', name: 'male_casualsuit03' },
+  { type: 'clothes', name: 'male_elegantsuit01' },
+  { type: 'clothes', name: 'female_sportsuit01' },
+  { type: 'clothes', name: 'fedora01', mesh: 'fedora', picture: 'fedora' },
+  { type: 'clothes', name: 'shoes04' },
+  { type: 'hair', name: 'short03' },
+  { type: 'hair', name: 'short04' },
+  { type: 'hair', name: 'bob02' },
+  { type: 'hair', name: 'afro01', picture: 'afro' },
+  { type: 'hair', name: 'braid01' },
 ];
 
-/** The people's second skin, beside the rider's `young_caucasian_male`: the same pack's, for the woman. */
-export const PEOPLE_SECOND_SKIN = {
-  name: 'young_caucasian_female',
-  picture: 'young_lightskinned_female_diffuse.png',
-} as const;
+/**
+ * The people's skins, beside the rider's `young_caucasian_male`: the same
+ * pack's photographs of people of three ages — #5034, what tells an older
+ * face from a young one, since every target pinned is a young adult's.
+ */
+export const PEOPLE_SKINS: readonly { readonly name: string; readonly picture: string }[] = [
+  { name: 'young_caucasian_female', picture: 'young_lightskinned_female_diffuse.png' },
+  { name: 'middleage_caucasian_male', picture: 'middleage_lightskinned_male_diffuse.png' },
+  { name: 'old_asian_female', picture: 'old_lightskinned_female_diffuse2.png' },
+  { name: 'old_african_male', picture: 'old_darkskinned_male_diffuse.png' },
+  { name: 'young_african_female', picture: 'young_darkskinned_female_diffuse.png' },
+  { name: 'middleage_caucasian_female', picture: 'middleage_lightskinned_female_diffuse.png' },
+  { name: 'young_asian_male', picture: 'young_lightskinned_male_diffuse3.png' },
+];
 
 /** The script that makes the people, and what its run is asked for. */
 export const PEOPLE_SCRIPT = 'blender/process_people.py';
-/**
- * How many triangles each person is cut to: **1 800**, inside
- * `people-body.ts` §`PERSON_MAX_TRIANGLES` (2 000), which leaves three of
- * them room in the people's animation texture
- * (`people-body.ts` §`PERSON_ANIMATION_MAX_BYTES`).
- */
-export const PEOPLE_TRIANGLES = 1_800;
-/** The side of the people's atlas, in pixels. */
-export const PEOPLE_ATLAS_PIXELS = 1024;
+/** The side of the people's atlas, in pixels: 1 024 until #5034's eight faces. */
+export const PEOPLE_ATLAS_PIXELS = 2048;
 /** The picture `process_people.py` writes beside its GLB, before `encode-ktx2.ts`. */
 export const PEOPLE_ATLAS_MADE = 'people_atlas.png';
 
@@ -2307,14 +2327,14 @@ export const SOURCES: readonly AssetSource[] = [
           asset: { type: 'eyebrows', name: 'eyebrow001' },
           mustContain: MAKEHUMAN_CC0_HEADER,
         },
-        // The people's skin, garments and hair (PEOPLE_GARMENTS), each on its own row.
-        {
-          path: `skins/${PEOPLE_SECOND_SKIN.name}/${PEOPLE_SECOND_SKIN.picture}`,
-          asset: { type: 'skins', name: PEOPLE_SECOND_SKIN.name },
-        },
-        ...PEOPLE_GARMENTS.flatMap(({ type, name }) => [
+        // The people's skins, garments and hair (PEOPLE_GARMENTS), each on its own row.
+        ...PEOPLE_SKINS.map(({ name, picture }) => ({
+          path: `skins/${name}/${picture}`,
+          asset: { type: 'skins', name },
+        })),
+        ...PEOPLE_GARMENTS.flatMap(({ type, name, mesh = name, picture = name }) => [
           {
-            path: `${type}/${name}/${name}.obj`,
+            path: `${type}/${name}/${mesh}.obj`,
             asset: { type, name },
             mustContain: MAKEHUMAN_CC0_HEADER,
           },
@@ -2323,7 +2343,7 @@ export const SOURCES: readonly AssetSource[] = [
             asset: { type, name },
             mustContain: MAKEHUMAN_CC0_HEADER,
           },
-          { path: `${type}/${name}/${name}_diffuse.png`, asset: { type, name } },
+          { path: `${type}/${name}/${picture}_diffuse.png`, asset: { type, name } },
         ]),
       ],
     },
@@ -2946,10 +2966,10 @@ export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, n
     triangles: 8994,
     crashMoments: 96,
   },
-  // The people (PR #2844): the thigh's faces dropped under the one skirt, and
-  // the vertices the fingers' curl moved, over all three. A run that found a
-  // different hem, or curled other hands, is not this one.
-  [REALISTIC_PEOPLE.model]: { underSkirtFacesDropped: 179, fingerVerticesCurled: 9036 },
+  // The people (PR #2844, #5034): the vertices the fingers' curl moved, over
+  // all eight, and what the levels came to. A run that curled other hands, cut
+  // a sleeve elsewhere or let a coat out differently is not this one.
+  [REALISTIC_PEOPLE.model]: { fingerVerticesCurled: 24096, triangles: 49932, vertices: 41007 },
   // #2847: the cars. A run that split a wheel off differently, read another
   // texel as paint, or took another body, is not this one.
   // #3334: the downtown kit's pieces. A run that kept an inside face, lost a
@@ -3245,26 +3265,26 @@ export const OUTPUTS: readonly OutputSpec[] = [
     },
     modified: `the female rider (#2839): the body mesh only, in an athletic, lean build — MakeHuman’s own macro targets at the female end of its gender slider, with its default age and ethnic mix, muscle at 70 % and weight at 30 % — and her figure: MakeHuman’s own breast targets at its breast size slider’s 65 % and firmness slider’s 60 %, by its own arithmetic, and its own shape targets for narrower shoulders, waist and neck, wider hips and a softer jaw and brow, at the shares in ${RIDER_KIT} — its skeleton reduced from 163 bones to 24 with each dropped bone’s weights merged into its nearest kept ancestor, smooth-shaded, each foot below the ankle drawn out onto its own convex hull as a cycling shoe, collapse-decimated to what a modelled helmet, glasses, eyes and hair leave of 8 996 triangles, with texture coordinates and tangents and no colour of its own — and the fingers of each hand closed round the brake hood (#2839) by MakeHuman's own finger bones and weights, after the bakes; and the helmet, glasses and an eyeball in each socket (${String(RIDER_EYE_TRIANGLES)} triangles) built round this head’s own vertices exactly as the rider’s are, and her hair — a ponytail laid down the back of the neck from under the helmet’s back rim, and a band under the rim — from the numbers in ${RIDER_KIT} — one mesh coloured per vertex; in its rest pose; and one animation, crash (#2493), posed from the moments in ${RIDER_CRASH} on the riding joints read by ${RIDER_CRASH_POSE}, as the rider’s is. It carries no map: it wears the rider’s three at MakeHuman’s own texture coordinates. The clip is this repository's own work, derived from no other product or motion capture, and dedicated CC0-1.0 as the kit is`,
   },
-  // The people on the pavements (the owner's request of 2026-11-18): three
-  // dressed bodies in one GLB, and the one atlas they wear.
+  // The people on the pavements (the owner's request of 2026-11-18; eight of
+  // them since #5034): dressed bodies in one GLB, and the one atlas they wear.
   {
     file: REALISTIC_PEOPLE.model,
     from: 'makehuman',
     recipe: {
       how: 'blender',
       script: PEOPLE_SCRIPT,
-      args: [String(PEOPLE_TRIANGLES), String(PEOPLE_ATLAS_PIXELS), PEOPLE_ATLAS_MADE],
+      args: [String(PEOPLE_ATLAS_PIXELS), PEOPLE_ATLAS_MADE],
       alsoReads: ['makehuman-system-assets'],
       alsoWrites: [
         {
           file: REALISTIC_PEOPLE.atlas,
           made: PEOPLE_ATLAS_MADE,
           ktx2: { encoding: 'colour', origin: 'top-left' },
-          modified: `the people's one atlas, made in the same run by ${PIPELINE_DIRECTORY}${PEOPLE_SCRIPT}: for each of the three people a row of tiles — MakeHuman's CC0 system skins young_caucasian_male and young_caucasian_female (the face in one tile, the neck, arms and legs in another), the garments' and shoes' own photographs (male_casualsuit06, female_elegantsuit01, male_casualsuit05; shoes05, shoes01, shoes02), the hair's (short02, ponytail01, short01) and eyebrow001 — each cropped to what its faces use, box-filtered down to its tile, cut to the texels its faces cover and DIVIDED by a colour of its own and halved, so it holds the weave, the features and the strands as a share of a colour the renderer supplies — a garment's, a shoe's and the hair's by its mean; the skin's two tiles each by its median, the photograph's plain skin, with what is brighter than that (the shine the photograph was lit with) raised to 0.35; the bottoms by their median luminance alone, raised to 0.4, so a pair of trousers keeps its light and shade and none of its photograph's dye; and in a garment's or a shoe's tile neither the line its photograph draws round each piece nor a painted shadow is read, the cloth beside it spread over both; the hair's and the brows' own opacity in alpha, everything else opaque; the eyes and the scalp one flat tone each. MakeHuman's own wordmark, which male_casualsuit06 prints on its chest, back and sleeve, is painted out before the picture is read, and no photograph's corner (which carries its publisher's address) is inside a tile`,
+          modified: `the people's one atlas, made in the same run by ${PIPELINE_DIRECTORY}${PEOPLE_SCRIPT}: a tile a photograph, shared by everybody who wears it — MakeHuman's CC0 system skins (young_caucasian_male and ${PEOPLE_SKINS.map(({ name }) => name).join(', ')}; the face in one tile, the neck, arms and legs in another), the garments', shoes' and hair's own photographs (${PEOPLE_GARMENTS.map(({ name }) => name).join(', ')}) and eyebrow001 — each cropped to what its faces use, box-filtered down to its tile, cut to the texels its faces cover and DIVIDED by a colour of its own and halved, so it holds the weave, the features and the strands as a share of a colour the renderer supplies: a garment's and a shoe's by its mean; the skin's two tiles each by its median, the photograph's plain skin, with what is brighter than that (the shine the photograph was lit with) raised to 0.35; the hair's, the brows' and the striped and dark tops' by their mean luminance alone, and the bottoms' by their median luminance raised to 0.4, so none keeps its photograph's dye; and in a garment's, a hat's or a shoe's tile neither the line its photograph draws round each piece nor a painted shadow is read, the cloth beside it spread over both; the hair's and the brows' own opacity in alpha, everything else opaque. The coats', the running tops', the leggings', the knitted hats', the scarves' and the eyes' tiles, and the scalp's one flat tone, are drawn by that script from numbers. MakeHuman's own wordmark, which male_casualsuit06 prints on its chest, back and sleeve, is painted out before the picture is read, and no photograph's corner (which carries its publisher's address) is inside a tile`,
         },
       ],
     },
-    modified: `three people for the pavements, each MakeHuman's base mesh in a build of its own — MakeHuman’s own macro targets at its default age and ethnic mix: the rider's own build (gender 50 %, muscle 85 %, weight 25 %), a woman (gender 0 %, muscle 50 %, weight 50 %) and a man (gender 100 %, muscle 50 %, weight 50 %) — dressed in MakeHuman's own CC0 garments, shoes, hair and eyebrows, each fitted through its own .mhclo as MakeHuman fits a proxy (a weighted mean of three base vertices and an offset scaled by the body) and skinned by the same three vertices' weights; the base vertices each garment hides dropped, and under the woman's skirt every face of the thigh that reaches above its hem; each finger curled in the rest mesh, by MakeHuman's own finger bones and weights, into a relaxed hand before those bones are dropped; the eyes the base mesh's own eye helpers; the head under the hair drawn as hair; the skeleton reduced from 163 bones to the rider's 24 with each dropped bone’s weights merged into its nearest kept ancestor; each part (head, limbs, top, bottoms, shoes, hair) collapse-decimated to its share of ${String(PEOPLE_TRIANGLES)} triangles a person, and its texture coordinates moved into the people's atlas; three skinned meshes in the rest pose, a primitive a region (skin, top, bottoms, shoes, hair), with no picture and no colour of their own. Nobody is posed here: src/game/three-renderer.ts poses each from src/game/gait.ts when a ride begins`,
+    modified: `eight people for the pavements, each MakeHuman's base mesh in a build of its own, from MakeHuman’s own macro targets at its young age and the few shaping targets the rider's build pins: the first in the rider's own build (gender 50 %, muscle 85 %, weight 25 %), four women and three men of different heights, builds and faces, a build past MakeHuman's average weight being its own step from the least weight to the average taken again — each dressed twice, for a warm day and for a cold one, in MakeHuman's own CC0 garments, shoes, hair, hat and eyebrows, each fitted through its own .mhclo as MakeHuman fits a proxy (a weighted mean of three base vertices and an offset scaled by the body) and skinned by the same three vertices' weights, and in clothes made by ${PIPELINE_DIRECTORY}${PEOPLE_SCRIPT}: short sleeves and shorts, cut from those garments; wool coats, padded coats, running tops and leggings, MakeHuman's own tights and skirt helper surfaces let out, smoothed and cut at their hems; knitted hats, from each head's own outline; and scarves. Only the skin that shows is kept; each finger curled in the rest mesh, by MakeHuman's own finger bones and weights, into a relaxed hand before those bones are dropped; the eyes the base mesh's own eye helpers; the head under the hair drawn as hair; the skeleton reduced from 163 bones to the rider's 24 with each dropped bone’s weights merged into its nearest kept ancestor; each part collapse-decimated at three levels of detail and lit by the uncut surface's normals; in the rest pose, a node a person, level and group (what is always worn, the warm clothes, the cold ones, a bare head's hair, a hat), a primitive a region, with no picture and no colour of their own. Nobody is posed here: src/game/people-rig.ts poses each from src/game/gait.ts every frame`,
   },
   // #2485: the pack's rider — the bake half of #681. The same body, cut to
   // about 2 000 triangles, and its vertices posed at every phase of a crank

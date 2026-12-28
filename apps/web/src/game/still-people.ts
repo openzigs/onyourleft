@@ -50,7 +50,7 @@ import {
 import {
   PEOPLE_FAR_METRES,
   PERSON_HALF_WIDTH_METRES,
-  PERSON_HEIGHT,
+  personHeight,
   personLook,
   type Person,
   type StillPlace,
@@ -131,7 +131,7 @@ export interface StillSpot {
 }
 
 function heightOf(hash: number): number {
-  return PERSON_HEIGHT[0] + (PERSON_HEIGHT[1] - PERSON_HEIGHT[0]) * uniformFrom(hash, 3);
+  return personHeight(hash);
 }
 
 /** The benches' sitters of each street, once a street. */

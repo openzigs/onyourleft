@@ -109,10 +109,11 @@ export const REALISTIC_TEXTURE_CEILING_PIXELS = 2048;
  *   at 1K and raise {@link REALISTIC_BUILD_BYTES} rather than take them to
  *   `structure`'s 512. A town's wall fills more of the screen than a
  *   farmstead's, for longer, and is seen from the road at a few metres.
- * - `people` 1024 — the owner's request of 2026-11-18: the one atlas every
- *   person wears (`realistic-assets.ts` §`REALISTIC_PEOPLE`), a row of tiles
- *   a person, the face and each garment 256 px. A person is drawn from 4 m
- *   and more, where a face is under a hundred pixels tall.
+ * - `people` 2048 — the owner's request of 2026-11-18: the one atlas every
+ *   person wears (`realistic-assets.ts` §`REALISTIC_PEOPLE`). 1024 until
+ *   #5034, which asks for faces that hold up at 5 m: eight of them at 448 px
+ *   each, a garment at 256, in one picture still and inside
+ *   {@link REALISTIC_TEXTURE_MEMORY_BYTES}.
  *
  * @test-facing held by `realistic-budget.test.ts`, which reads every committed
  * realistic file back off disk against it; the renderer spends it only on the
@@ -127,7 +128,7 @@ export const REALISTIC_TEXTURE_PIXELS = {
   bicycle: 256,
   rider: 1024,
   town: 1024,
-  people: 1024,
+  people: 2048,
 } as const;
 
 /**
@@ -2050,11 +2051,11 @@ export const REALISTIC_WINTER_LIGHTS_TRIANGLES = 8_000;
 
 /**
  * The most triangles the people may add to a realistic frame — #1541:
- * **32 000**, sixteen bodies (`people.ts` §`PEOPLE_NEAR_MAX`) of at most
- * 2 000 each (`people-body.ts` §`PERSON_MAX_TRIANGLES`), in one draw call —
- * since the owner's request of 2026-11-18 three different MODELS in that one
- * call, each instance submitting the largest's triangles, 1 800 at most;
- * the impostors beyond add two triangles each, at most 64, in one more.
+ * **32 000**, everybody `people.ts` lets into view, in one draw call. Until
+ * #5034 sixteen bodies of 2 000 at most, and a flat figure of two triangles
+ * for each one beyond; since then three near bodies, eight middling ones and
+ * everybody at the far level (`people-body.ts` §`PEOPLE_LEVEL_MOST`,
+ * §`PERSON_MAX_TRIANGLES`), which is 31 424.
  *
  * ⚠️ **Outside {@link REALISTIC_FRAME_TRIANGLES}, and NOT by that
  * constant's own rule**: people are drawn in the realistic world only. It is
@@ -2062,7 +2063,7 @@ export const REALISTIC_WINTER_LIGHTS_TRIANGLES = 8_000;
  * row, within this issue's stated budget" — and validation 0002 Part AJ is
  * the tablet's measurement of whether the frame has room for it. If it has
  * not, `quality.ts` §`QualitySettings.people` goes to 0 on the top rung until
- * it has. Their animation and slot textures are 1 MiB at most together, made
+ * it has. Their three tables are 1 MiB at most together, made
  * at load and in no committed file (`people-body.ts`
  * §`PERSON_ANIMATION_MAX_BYTES`), and `realistic-budget.test.ts` adds it to
  * the texture estimate beside their committed atlas.
@@ -2543,9 +2544,11 @@ export const REALISTIC_SHADE_WINDOW_BYTES = 4 * MEBIBYTE;
  * Since PR #2844's polish they are 243 932 and 126 304 — **370 236**, 20 809
  * fewer: an atlas with no dye in its trousers and no outline round a garment's
  * pieces is a smaller one — so the set is 48 527 306, 755 766 under.
- * The model ships without normals and the atlas at 1024 px, which is as
+ * The model shipped without normals and the atlas at 1024 px, which is as
  * small as three dressed people were made; the APK carries the same bytes
- * more, and a browser's first download does not move.
+ * more, and a browser's first download does not move. #5034's eight people
+ * at three levels, with normals and an atlas of 2048 px, are 2 213 618
+ * bytes, 1 843 382 more, inside {@link REALISTIC_BUILD_BYTES} as it stands.
  *
  * ## The female rider, inside the same 47 MiB — #2839
  *

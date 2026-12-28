@@ -1015,7 +1015,7 @@ export function peopleClearOfTheCamera(
   if (people === undefined || pyramid === undefined) return people;
   const near = keptPeople(people.near, pyramid);
   const far = keptPeople(people.far, pyramid);
-  return near === people.near && far === people.far ? people : { near, far };
+  return near === people.near && far === people.far ? people : { ...people, near, far };
 }
 
 function keptPeople(people: readonly Person[], pyramid: NearPyramid): readonly Person[] {
