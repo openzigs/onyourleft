@@ -18728,3 +18728,106 @@ html:has(.oyl-open-world__go) {
     position: static;
   }
 }
+
+/*
+ * A WIDE TABLET HELD UPRIGHT — #5025.
+ *
+ * From 51 rem wide the readings panel stands beside the primary one, and every
+ * rule above that sizes it there was measured on a tablet on its side. Upright
+ * the same tracks have 488 px at 1032×1376 and 290 at 834×1210, where six need
+ * 718 (§"THE TABLET'S READINGS AT ARM'S LENGTH"): readings were drawn over each
+ * other, over the panel's edge and off the screen. So, upright, the panel has
+ * the columns that fit whole, and the rest wrap:
+ *
+ * - **from 60 rem wide, three beside the primary panel**, the third wide
+ *   enough for the moving time and the calorie estimate (9.625 rem). A window
+ *   of 80 rem has room for the six and keeps them;
+ * - **narrower, six across the stage under the primary panel**, as the 800×1280
+ *   tablet has them. Beside it only two fit, and seven rows of two put a race's
+ *   standings, and in a room the panel itself, over the leaning rider. The
+ *   standings and a loop's splits take the room beside the primary panel, and
+ *   the actions panel may use the whole row: the second column is 276 px at
+ *   820 px wide, and in a workout *Trainer notice* ran off the screen in it;
+ * - **at the large text sizes the four primary readings stand two by two**, as
+ *   at 800×1280: a row of four left this panel 146 px at 834. Narrower than
+ *   60 rem a notice stands beside them, where it is clear of the rider.
+ *
+ * Narrower than 60 rem, "upright" is a window at least a quarter taller than it
+ * is wide, as every tablet that wide is. `orientation: portrait` alone is true
+ * of a 900×900 desktop window too, where the row under the primary panel puts
+ * the notices over the leaning rider; that window keeps the rules above.
+ *
+ * No reading gives way for it. `ride-upright-tablet.browser.spec.ts` measures
+ * every mode at both sizes.
+ */
+@media (min-width: 60rem) and (width < 80rem) and (min-height: 50rem) and (orientation: portrait) {
+  /* The panel's own class too, here and below, to outrank the large text
+     sizes' tracks: these hold at every size. */
+  .oyl-game--riding .oyl-hud > .oyl-hud__fields--secondary.oyl-hud__panel {
+    grid-template-columns: minmax(6.875rem, 1fr) minmax(7.25rem, 1fr) minmax(9.625rem, 1fr);
+  }
+}
+
+@media (min-width: 60rem) and (width < 80rem) and (min-height: 50rem) and (orientation: portrait),
+  (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 4/5) {
+  .oyl-game--riding .oyl-hud:is(.oyl-hud--text-large, .oyl-hud--text-extra-large) {
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+  }
+
+  .oyl-game--riding
+    :is(.oyl-hud--text-large, .oyl-hud--text-extra-large)
+    .oyl-hud__fields--primary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 51rem) and (width < 60rem) and (min-height: 50rem) and (max-aspect-ratio: 4/5) {
+  .oyl-game--riding .oyl-hud:has(> .oyl-hud__fields--secondary) {
+    grid-template-areas:
+      'primary beside'
+      'secondary secondary'
+      'notices notices'
+      'route actions';
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+
+  .oyl-game--riding .oyl-hud__fields--secondary {
+    width: 100%;
+  }
+
+  .oyl-game--riding .oyl-hud > .oyl-hud__fields--secondary.oyl-hud__panel {
+    grid-template-columns:
+      minmax(6.875rem, 1fr) minmax(7.25rem, 1fr) minmax(max-content, 1fr) minmax(7.25rem, 1fr)
+      minmax(6.25rem, 1fr) minmax(5rem, 1fr);
+  }
+
+  .oyl-game--riding
+    .oyl-hud:has(> .oyl-hud__fields--secondary)
+    :is(.oyl-hud__standings, .oyl-hud__laps) {
+    grid-area: beside;
+  }
+
+  .oyl-game--riding .oyl-hud > .oyl-hud__actions {
+    grid-column: 1 / -1;
+  }
+
+  /* The map credit keeps the `notices` row; only a notice moves up. */
+  .oyl-game--riding
+    .oyl-hud:is(.oyl-hud--text-large, .oyl-hud--text-extra-large):has(
+      > .oyl-hud__fields--secondary
+    ) {
+    grid-template-areas:
+      'primary beside'
+      'primary aside'
+      'secondary secondary'
+      'notices notices'
+      'route actions';
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  }
+
+  .oyl-game--riding
+    .oyl-hud:is(.oyl-hud--text-large, .oyl-hud--text-extra-large):has(> .oyl-hud__fields--secondary)
+    > .oyl-hud__notices {
+    grid-area: aside;
+  }
+}
