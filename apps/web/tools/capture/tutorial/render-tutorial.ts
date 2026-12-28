@@ -770,10 +770,9 @@ export function tutorialMp4Args(fps: number, out: string): string[] {
   return [
     ...captureMp4Args(fps, out).slice(0, -1),
     '-vf',
-    'scale=out_color_matrix=bt709:out_range=tv',
-    ...['-colorspace', '-color_primaries', '-color_trc'].flatMap((what) => [what, 'bt709']),
-    '-color_range',
-    'tv',
+    // Labelled in the filter: a screenshot's own missing labels win over `-color_primaries`.
+    'scale=in_range=full:out_range=limited:out_color_matrix=bt709,' +
+      'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
     out,
   ];
 }

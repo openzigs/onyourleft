@@ -76,8 +76,11 @@ describe('renderTutorial', () => {
   it('writes the colours a large video is read in, and says so', () => {
     const args = tutorialMp4Args(30, 'out.mp4');
     expect(args.at(-1)).toBe('out.mp4');
-    expect(args.join(' ')).toContain('-vf scale=out_color_matrix=bt709:out_range=tv');
-    expect(args.join(' ')).toContain('-colorspace bt709 -color_primaries bt709 -color_trc bt709');
+    const filter = args[args.indexOf('-vf') + 1];
+    expect(filter).toContain('out_range=limited:out_color_matrix=bt709');
+    expect(filter).toContain(
+      'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
+    );
   });
 
   it('names the app’s release and the commit', () => {
