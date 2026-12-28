@@ -184,7 +184,7 @@ export const CARD_STYLE = `
 .window, .phone { display: flex; flex-direction: column; gap: 0.6em; width: 15em; max-width: 100%;
   padding: 1em; background: var(--oyl-color-hud-ink); color: var(--oyl-color-hud-surface);
   border: 0.14em dashed var(--oyl-color-hud-border); border-radius: 0.7em; }
-.phone { width: 16em; min-height: 15em; padding: 1.6em 1em; border: 0.45em solid var(--oyl-color-hud-border);
+.phone { width: 17em; min-height: 15em; padding: 1.6em 1em; border: 0.45em solid var(--oyl-color-hud-border);
   border-radius: 1.6em; }
 .drawing { align-self: flex-start; padding: 0.1em 0.6em; font-size: 0.6em; border-radius: 1em;
   color: var(--oyl-color-hud-ink); background: var(--oyl-color-hud-border); }

@@ -330,7 +330,8 @@ test.describe('a tutorial’s film — #5009', () => {
   test('covers the whole picture with a clip’s own frame, however near the camera is, and gives it back', async ({
     page,
   }) => {
-    // One colour a frame, drawn here: the footage is on nobody's machine but the maker's.
+    // Drawn here, a red of its own a frame and a blue right edge: the footage is
+    // on nobody's machine but the maker's.
     const reds = [200, 120, 40, 40, 40, 40];
     const frames = await page.evaluate(
       (shades) =>
@@ -340,6 +341,8 @@ test.describe('a tutorial’s film — #5009', () => {
           const context = canvas.getContext('2d');
           if (context) context.fillStyle = `rgb(${String(red)} 0 90)`;
           context?.fillRect(0, 0, 16, 9);
+          if (context) context.fillStyle = 'rgb(0 0 200)';
+          context?.fillRect(12, 0, 4, 9);
           return canvas.toDataURL('image/png').split(',')[1] ?? '';
         }),
       reds,
@@ -366,10 +369,15 @@ test.describe('a tutorial’s film — #5009', () => {
     ];
     for (const at of [0, 1, 2]) {
       const seen = await colours(page, pictures[(clip?.first ?? 0) + at], corners);
-      expect(seen).toEqual(corners.map(() => [reds[at], 0, 90, 255]));
+      const [left, right] = [
+        [reds[at], 0, 90, 255],
+        [0, 0, 200, 255],
+      ];
+      expect(seen).toEqual([left, right, left, right]);
     }
     const given = await colours(page, pictures[(after?.first ?? 0) + 1], corners);
     expect(given).not.toContainEqual([40, 0, 90, 255]);
+    expect(given).not.toContainEqual([0, 0, 200, 255]);
   });
 
   test('stops, naming the scene, on a control that is not there, is there twice, or is out of the picture', async () => {
