@@ -293,7 +293,9 @@ describe('they walk by the library’s own movements — #5034', () => {
           expect(clip?.build).toBe(build);
           chosen.add(clip?.name ?? '');
           // The legs go at most a third faster or slower than the walk was made.
-          expect(Math.abs(Math.log(pace / own(clip as (typeof FILE.clips)[number])))).toBeLessThan(0.33);
+          expect(Math.abs(Math.log(pace / own(clip as (typeof FILE.clips)[number])))).toBeLessThan(
+            0.33,
+          );
         }
         // The same walk every frame.
         expect(walkFor(FILE.clips, build, { id, pace: 1.3 }, 1)).toBe(
