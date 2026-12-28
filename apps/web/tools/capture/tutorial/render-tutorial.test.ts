@@ -8,23 +8,53 @@ import { fileURLToPath } from 'node:url';
 
 import { releaseVersion } from '../../app-version/app-version';
 import { madeFrom, renderTutorial, rideProblem } from './render-tutorial';
+import { planTutorial, type PlannedStep } from './tutorial-plan';
 import type { TutorialScript } from './tutorial-script';
 
 type Now = Parameters<typeof rideProblem>[1];
 const drew = (world: 'realistic' | 'stylised', drawn: number): Now =>
   ({ ran: 1, snapshot: { world, drawn } }) as unknown as Now;
 
+/** A ride's steps at 10 frames a second, as the film has them: a line, a tap on Pause, and a line. */
+const [ordinary, pausing, after] = planTutorial(
+  {
+    id: 'check',
+    title: 'A check',
+    scenes: [
+      {
+        id: 'ride',
+        ride: { capture: 'route-hud' },
+        steps: [
+          { say: ['You are riding.'], seconds: 5 },
+          { say: ['Tap Pause.'], tap: { button: 'Pause' } },
+          { say: ['It waits for you.'], seconds: 3 },
+        ],
+      },
+    ],
+  },
+  [1, 1, 1],
+  10,
+).scenes[0]?.steps as [PlannedStep, PlannedStep, PlannedStep];
+const STEPS = [ordinary, pausing, after];
+const lastOf = ({ first, frames }: PlannedStep): number => first + frames - 1;
+
 describe('a ride scene’s frame', () => {
-  it('is a capture’s until its step has done something: the realistic world, drawn once', () => {
-    expect(rideProblem(3, drew('realistic', 8), 7, false)).toBeUndefined();
-    expect(rideProblem(3, drew('realistic', 7), 7, false)).toBeDefined();
-    expect(rideProblem(3, drew('stylised', 8), 7, false)).toBeDefined();
+  it('is a capture’s until a step has done something: the realistic world, drawn once', () => {
+    // A step that does nothing has an `act` too, after its lines.
+    expect(ordinary.act).toBeLessThan(lastOf(ordinary));
+    for (const frame of [0, ordinary.act, lastOf(ordinary), pausing.act - 1]) {
+      expect(rideProblem(frame, drew('realistic', 8), 7, STEPS)).toBeUndefined();
+      expect(rideProblem(frame, drew('realistic', 7), 7, STEPS)).toBeDefined();
+      expect(rideProblem(frame, drew('stylised', 8), 7, STEPS)).toBeDefined();
+    }
   });
 
-  it('may stand still or be over once it has, but never be in the stylised world', () => {
-    expect(rideProblem(3, drew('realistic', 7), 7, true)).toBeUndefined();
-    expect(rideProblem(3, { ran: 1, snapshot: undefined }, 7, true)).toBeUndefined();
-    expect(rideProblem(3, drew('stylised', 7), 7, true)).toMatch(/stylised world/u);
+  it('may stand still or be over from then to the end, the next step’s too, but never be in the stylised world', () => {
+    for (const frame of [pausing.act, lastOf(pausing), after.first, lastOf(after)]) {
+      expect(rideProblem(frame, drew('realistic', 7), 7, STEPS)).toBeUndefined();
+      expect(rideProblem(frame, { ran: 0, snapshot: undefined }, 7, STEPS)).toBeUndefined();
+      expect(rideProblem(frame, drew('stylised', 7), 7, STEPS)).toMatch(/stylised world/u);
+    }
   });
 });
 

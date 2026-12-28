@@ -75,6 +75,7 @@ import {
   type TutorialPlan,
 } from './tutorial-plan';
 import {
+  actionOf,
   tutorialLines,
   tutorialProblems,
   type Control,
@@ -274,7 +275,7 @@ async function filmScene(
           ? await advance(studio, plan.fps, did)
           : await stepClock(page, plan.fps);
       if (drawn !== undefined) {
-        const problem = rideProblem(frame, now, drawn, step.act <= frame);
+        const problem = rideProblem(frame, now, drawn, planned.steps);
         if (problem !== undefined) throw new Error(problem);
         drawn = now.snapshot?.drawn ?? drawn;
       }
@@ -477,16 +478,18 @@ async function fingerOn(
 }
 
 /**
- * Why a ride scene's frame may not be filmed: until the scene's step has done
- * something it is a capture's frame (`../render-capture.ts` §`frameProblem`);
- * after that the ride may be paused or over, and only its world is asked.
+ * Why a ride scene's frame may not be filmed: until one of its `steps` has
+ * done something it is a capture's frame (`../render-capture.ts` §`frameProblem`);
+ * from then to the scene's end, the steps after that one included, the ride may
+ * be paused or over, and only its world is asked.
  */
 export function rideProblem(
   frame: number,
   now: Omit<Awaited<ReturnType<typeof stepClock>>, 'elapsed'>,
   drawnBefore: number,
-  acted: boolean,
+  steps: readonly Pick<PlannedStep, 'step' | 'act'>[],
 ): string | undefined {
+  const acted = steps.some(({ step, act }) => actionOf(step) !== undefined && act <= frame);
   if (!acted) return frameProblem(frame, now.ran, drawnBefore, now.snapshot);
   return now.snapshot === undefined || now.snapshot.world === 'realistic'
     ? undefined
