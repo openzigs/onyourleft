@@ -119,7 +119,7 @@ gains:
 ### D-6 — The budget is the budget
 
 - ADR 0026 D-6 and `realistic-budget.ts` hold. The people stay under 32 000 triangles a frame and take
-  one draw call and one shadow draw call. The pull request that adopts them states what they cost the
+  one draw call. They cast no shadow. The pull request that adopts them states what they cost the
   download and the texture memory.
 
 ### Questions for the maintainer
