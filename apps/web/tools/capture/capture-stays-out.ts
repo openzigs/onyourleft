@@ -16,7 +16,9 @@
  * by {@link CAPTURE_SCENE_MARK}, which begins every scene's id, never by a
  * scene's name — `delivery` and `lap-race` are words the product carries
  * anyway. #4937: and the film cameras, by {@link CAPTURE_FILM_MARKS}, and the
- * scripted room, by {@link CAPTURE_ROOM_MARK}. The capture build is written to a
+ * scripted room, by {@link CAPTURE_ROOM_MARK}. #5009: and a tutorial's made-up
+ * devices, by {@link CAPTURE_RADIO_MARK}, which the capture tool's own build does
+ * not carry either: they are handed to the browser as text. The capture build is written to a
  * directory of its own ({@link captureOutDir}), so `dist`, Capacitor's `webDir`,
  * is never one.
  *
@@ -44,9 +46,12 @@ export const CAPTURE_FILM_MARKS = ['oyl-capture-film:', 'oyl-film-'] as const;
 /** What `capture-room.ts` §`CAPTURE_ROOM_ID`, the scripted room's id, begins with — #4937. */
 export const CAPTURE_ROOM_MARK = 'oyl-capture-room:';
 
-const MARKS = [CAPTURE_SCENE_MARK, ...CAPTURE_FILM_MARKS, CAPTURE_ROOM_MARK];
+/** What each made-up device's id begins with (`tutorial/radio-bench.ts` §`CAPTURE_RADIO_MARK`) — #5009. */
+export const CAPTURE_RADIO_MARK = 'oyl-capture-radio:';
 
-/** The chunks whose code carries a capture scene, a film camera or the scripted room; empty when none does. */
+const MARKS = [CAPTURE_SCENE_MARK, ...CAPTURE_FILM_MARKS, CAPTURE_ROOM_MARK, CAPTURE_RADIO_MARK];
+
+/** The chunks whose code carries any of the {@link MARKS}; empty when none does. */
 export function captureInProduct(
   chunks: readonly { readonly fileName: string; readonly code: string }[],
 ): string[] {
@@ -89,8 +94,9 @@ export function captureStaysOut(): Plugin {
       );
       if (found.length > 0) {
         this.error(
-          `oyl-capture-stays-out: a ${mode} build carries a capture scene, a film camera or the ` +
-            `scripted room, which would let a link ride a script with no Simulated ride notice (PR #3160).\n  - ` +
+          `oyl-capture-stays-out: a ${mode} build carries a capture scene, a film camera, the ` +
+            `scripted room or a tutorial’s made-up devices, which would let a link ride a script with no ` +
+            `Simulated ride notice, or show a trainer that is not there (PR #3160).\n  - ` +
             `${found.join('\n  - ')}\nOnly \`vite build --mode ${CAPTURE_BUILD_MODE}\` ` +
             `(pnpm run capture) may read ?capture=.`,
         );

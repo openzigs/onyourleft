@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The tutorial maker's film loop, in a real browser, over the app as it is
+ * released (`dist`) — #5009.
+ *
+ * What only this can say: that a script's touch, typing and scroll reach the
+ * app's own controls, that the made-up devices bring up each pairing screen's
+ * own words, that a zoom is drawn at the picture's size, and that the same
+ * script shows the same thing on every frame of a second film. ⚠️ The pictures
+ * themselves are not compared byte for byte: the browser draws some edges a
+ * shade differently from one run to the next. The timings, the words a script may use and
+ * the sound have Vitest cases beside their code; the voice and the encoder are
+ * not run here, since a runner has neither the model nor a reason to encode.
+ *
+ * ⚠️ The browser here is the maker's own (`render-capture.ts`
+ * §`withCapturePage`), launched with this gate's flags; `page` only reads
+ * pixels back out of what was filmed.
+ */
+
+import { fileURLToPath } from 'node:url';
+
+import { expect, test, type Page } from '@playwright/test';
+
+import { linkNotMade, POWER_BUT_NO_CONTROL } from '../src/ride/pairing-words';
+import { STRAP_NAME, TRAINER_NAME } from '../tools/capture/tutorial/radio-bench';
+import { filmTutorial } from '../tools/capture/tutorial/render-tutorial';
+import { SHAPES, type ShapeName } from '../tools/capture/tutorial/tutorial-args';
+import { inPicture, lookBox, ZOOM } from '../tools/capture/tutorial/tutorial-camera';
+import type { Box } from '../tools/capture/caption-layout';
+import {
+  CAMERA_SECONDS,
+  planTutorial,
+  PRESS_SECONDS,
+  type TutorialPlan,
+} from '../tools/capture/tutorial/tutorial-plan';
+import {
+  tutorialLines,
+  type TutorialScene,
+  type TutorialStep,
+} from '../tools/capture/tutorial/tutorial-script';
+
+const DIST = fileURLToPath(new URL('../dist', import.meta.url));
+
+/** Frames a second: enough for each step to happen, and few enough to be quick. */
+const FPS = 2;
+
+const planOf = (scenes: readonly TutorialScene[]): TutorialPlan => {
+  const script = { id: 'check', title: 'A check', scenes };
+  return planTutorial(
+    script,
+    tutorialLines(script).map(() => 1),
+    FPS,
+  );
+};
+
+interface Filmed {
+  readonly plan: TutorialPlan;
+  /** The words on the screen at the last frame of each step. */
+  readonly words: readonly string[];
+  /** What the page shows on every frame: its words, what its boxes hold, and how far it is scrolled. */
+  readonly shown: readonly string[];
+  readonly pictures: readonly Buffer[];
+}
+
+async function film(
+  scenes: readonly TutorialScene[],
+  shape: ShapeName = 'tablet',
+  look?: (page: Page, frame: number) => Promise<void>,
+): Promise<Filmed> {
+  const plan = planOf(scenes);
+  const shown: string[] = [];
+  const pictures: Buffer[] = [];
+  await filmTutorial(plan, SHAPES[shape], {
+    dist: DIST,
+    beforeShot: async (page, frame) => {
+      await look?.(page, frame);
+      shown.push(
+        await page.evaluate(() =>
+          [
+            document.querySelector('main')?.innerText ?? '',
+            ...[...document.querySelectorAll('input')].map((box) => box.value),
+            ...[...document.querySelectorAll('main, main *')].map((part) => part.scrollTop),
+            window.scrollY,
+          ].join('\n'),
+        ),
+      );
+    },
+    take: (png, frame) => {
+      expect(frame).toBe(pictures.length);
+      pictures.push(png);
+      return Promise.resolve();
+    },
+  });
+  expect(pictures).toHaveLength(plan.frames);
+  const words = plan.scenes.flatMap(({ steps }) =>
+    steps.map(({ first, frames }) => shown[first + frames - 1] ?? ''),
+  );
+  return { plan, words, shown, pictures };
+}
+
+/** The colours of `png` at `points`, in its own pixels. */
+function colours(
+  page: Page,
+  png: Buffer | undefined,
+  points: readonly { readonly x: number; readonly y: number }[],
+): Promise<readonly (readonly number[])[]> {
+  return page.evaluate(
+    async ([source, at]) => {
+      const image = await createImageBitmap(await (await fetch(source)).blob());
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext('2d');
+      context?.drawImage(image, 0, 0);
+      return at.map(({ x, y }) => [
+        ...(context?.getImageData(Math.round(x), Math.round(y), 1, 1).data ?? []),
+      ]);
+    },
+    [`data:image/png;base64,${png?.toString('base64') ?? ''}`, points] as const,
+  );
+}
+
+const PAIR_TRAINER = { button: 'Pair a smart trainer', nth: 0 };
+const devices = (steps: readonly TutorialStep[]): TutorialScene => ({
+  id: 'devices',
+  open: '#/devices',
+  steps,
+});
+
+test.describe('a tutorial’s film — #5009', () => {
+  test('pairs with no hardware, and is told of a refused and a lost trainer in the app’s own words', async () => {
+    const { words } = await film([
+      devices([
+        { bluetooth: { trainer: 'refused' } },
+        { tap: PAIR_TRAINER },
+        { bluetooth: { trainer: 'ready' } },
+        { tap: PAIR_TRAINER },
+        { tap: { button: 'Pair a heart rate strap' } },
+        { bluetooth: { trainer: 'lost' } },
+        { tap: { button: `Forget ${TRAINER_NAME}` } },
+      ]),
+    ]);
+    const [, refused, , paired, strap, lost, forgotten] = words;
+    expect(refused).toContain(linkNotMade(TRAINER_NAME));
+    expect(paired).toContain(`${TRAINER_NAME}: Connected`);
+    expect(paired).not.toContain(linkNotMade(TRAINER_NAME));
+    expect(strap).toContain(`${STRAP_NAME}: Connected`);
+    expect(lost).toContain(`${TRAINER_NAME}: Link lost`);
+    expect(lost).toContain(`${STRAP_NAME}: Connected`);
+    expect(forgotten).not.toContain(TRAINER_NAME);
+  });
+
+  test('pairs a trainer another app holds, whose control the Ride screen then cannot have', async () => {
+    const ask = { button: 'Ask the trainer for control' };
+    const { words } = await film([
+      devices([{ bluetooth: { trainer: 'held' } }, { tap: PAIR_TRAINER }]),
+      { id: 'ride', open: '#/ride', steps: [{ scroll: ask }, { tap: ask }] },
+    ]);
+    const [, paired, before, asked] = words;
+    expect(paired).toContain(`${TRAINER_NAME}: Connected`);
+    expect(before).not.toContain(POWER_BUT_NO_CONTROL);
+    expect(asked).toContain(POWER_BUT_NO_CONTROL);
+  });
+
+  const WEIGHT = { field: 'Your weight (kg)' };
+  const settings: TutorialScene = {
+    id: 'settings',
+    open: '#/settings/selected/you',
+    steps: [
+      { say: ['A line.'], scroll: WEIGHT },
+      { look: { at: WEIGHT }, type: { into: WEIGHT, text: '68' } },
+      { tap: { button: 'Save weight' } },
+      { look: 'whole', seconds: 1 },
+    ],
+  };
+
+  for (const shape of ['tablet', 'phone'] as const) {
+    test(`scrolls, types and saves on a ${shape}, the picture one size through a zoom`, async () => {
+      const { words, pictures } = await film([settings], shape);
+      expect(words[0]).toContain('Rides use 72.0 kg.');
+      expect(words[2]).toContain('Rides use 68.0 kg.');
+      const { width, height } = SHAPES[shape];
+      const sizes = pictures.map(
+        (png) => `${String(png.readUInt32BE(16))}x${String(png.readUInt32BE(20))}`,
+      );
+      expect(new Set(sizes)).toEqual(new Set([`${String(width)}x${String(height)}`]));
+    });
+  }
+
+  test('shows the same on every frame of a second film', async () => {
+    const scene = devices([{ tap: PAIR_TRAINER }, { scroll: { button: 'Pair a power meter' } }]);
+    const first = await film([scene], 'phone');
+    expect(new Set(first.shown).size).toBeGreaterThan(2);
+    expect((await film([scene], 'phone')).shown).toEqual(first.shown);
+  });
+
+  // On a phone, whose whole page scrolls, so the picture is of a page that has moved.
+  test('rings a control where the zoom has brought it, shows the finger as it presses, and draws the line', async ({
+    page,
+  }) => {
+    const control = { button: 'Pair a speed or cadence sensor' };
+    const boxes: Box[] = [];
+    let scrolled = 0;
+    let lit = 0;
+    const { plan, pictures } = await film(
+      [
+        devices([
+          { scroll: control },
+          {
+            say: ['A line with enough in it to find.'],
+            look: { at: control },
+            seconds: 3,
+          },
+          { tap: control },
+        ]),
+      ],
+      'phone',
+      async (filmed) => {
+        const box = await filmed.getByRole('button', { name: control.button }).boundingBox();
+        boxes.push(box ?? { x: 0, y: 0, width: 0, height: 0 });
+        scrolled = await filmed.evaluate(() => window.scrollY);
+        lit = await filmed.locator('button:hover').count();
+      },
+    );
+    expect(scrolled).toBeGreaterThan(0);
+    // The touch leaves no other control lit as if it were touched next.
+    expect(lit).toBe(0);
+    const { width, height, ratio } = SHAPES.phone;
+    const view = { width: width / ratio, height: height / ratio };
+    const [, looking, tapping] = plan.scenes[0]?.steps ?? [];
+    const arrived = (looking?.first ?? 0) + (looking?.frames ?? 0) - 1;
+    const box = boxes[arrived];
+    if (box === undefined) throw new Error('nothing was filmed');
+    const near = inPicture(box, lookBox(box, ZOOM, view), view);
+    expect(near.width).toBeGreaterThan(box.width * 1.3);
+    // In the middle of the ring's left side, as `tutorial-page.ts` draws it.
+    const ringAt = (at: Box) => ({
+      x: (at.x - 0.0085 * view.width) * ratio,
+      y: (at.y + at.height / 2) * ratio,
+    });
+    const middle = { x: (near.x + near.width / 2) * ratio, y: (near.y + near.height / 2) * ratio };
+    const ACCENT = [0xaf, 0xf1, 0x3c, 255];
+    expect(await colours(page, pictures[arrived], [ringAt(near)])).toEqual([ACCENT]);
+    expect(await colours(page, pictures[0], [ringAt(box), ringAt(near)])).not.toContainEqual(
+      ACCENT,
+    );
+
+    // The finger is near white; the button and its green words have next to no blue.
+    const press = pictures[(tapping?.act ?? 0) + PRESS_SECONDS * FPS];
+    const [[, , button = 255] = [], [, , finger = 0] = []] = [
+      ...(await colours(page, pictures[arrived], [middle])),
+      ...(await colours(page, press, [middle])),
+    ];
+    expect(finger - button).toBeGreaterThan(80);
+
+    // The caption: two frames of the one still picture, with the line and without.
+    const still = Math.ceil(((looking?.first ?? 0) / FPS + CAMERA_SECONDS) * FPS);
+    expect(still / FPS).toBeLessThan(plan.lines[0]?.until ?? 0);
+    const grid = Array.from({ length: 160 * 160 }, (_, at) => ({
+      x: ((at % 160) + 0.5) * (width / 160),
+      y: (Math.floor(at / 160) + 0.5) * (height / 160),
+    }));
+    const [withLine, without] = [
+      await colours(page, pictures[still], grid),
+      await colours(page, pictures[arrived], grid),
+    ];
+    const changed = grid.filter(
+      (_, at) => Math.abs((withLine[at]?.[0] ?? 0) - (without[at]?.[0] ?? 0)) > 60,
+    );
+    expect(changed.length).toBeGreaterThan(10);
+    expect(changed.every(({ y }) => y > height * (2 / 3))).toBe(true);
+  });
+
+  test('stops, naming the scene, on a control that is not there, is there twice, or is out of the picture', async () => {
+    await expect(film([devices([{ tap: { button: 'Pair a kettle' } }])])).rejects.toThrow(
+      /scene devices: the button “Pair a kettle” is not on the screen/u,
+    );
+    await expect(film([devices([{ tap: { button: 'Pair a smart trainer' } }])])).rejects.toThrow(
+      /is on the screen 2 times: say which/u,
+    );
+    await expect(
+      film([{ ...settings, steps: [{ tap: { button: 'Save weight' } }] }], 'phone'),
+    ).rejects.toThrow(/the button “Save weight” is out of the picture/u);
+  });
+});

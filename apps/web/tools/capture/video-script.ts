@@ -285,9 +285,10 @@ export const INSTANCE_ONLY_STATEMENT = /^Optional on your own instance: /u;
 /**
  * Why `text` may not be shown where it is, if it names an instance-only
  * feature: only a statement on the script's closing card may, and only worded
- * as {@link INSTANCE_ONLY_STATEMENT}.
+ * as {@link INSTANCE_ONLY_STATEMENT}. Also the tutorials', which have two
+ * videos that may (`tutorial/tutorial-script.ts` §`wordsProblem`, #5009).
  */
-function instanceOnlyProblem(text: string, onClosingCard: boolean): string | undefined {
+export function instanceOnlyProblem(text: string, onClosingCard: boolean): string | undefined {
   if (!INSTANCE_ONLY_WORDS.test(text)) return undefined;
   if (!onClosingCard) {
     return 'names a feature only an instance runs, which only the closing card may state';
@@ -403,23 +404,29 @@ export function scriptSeconds(script: VideoScript): number {
 }
 
 function chapterProblems(script: VideoScript): string[] {
+  return chapterListProblems(script.id, chapters(script), scriptSeconds(script));
+}
+
+/** What YouTube would not read `list` as chapters for, in a video `seconds` long called `id`. */
+export function chapterListProblems(
+  id: string,
+  list: readonly Chapter[],
+  seconds: number,
+): string[] {
   const problems: string[] = [];
-  const list = chapters(script);
-  if (script.scenes.length > 0 && script.scenes[0]?.chapter === undefined) {
-    problems.push(
-      `${script.id}: the first scene starts no chapter, and YouTube’s first is at 0:00`,
-    );
+  if (seconds > 0 && list[0]?.at !== 0) {
+    problems.push(`${id}: the first scene starts no chapter, and YouTube’s first is at 0:00`);
   }
   if (list.length < CHAPTERS_MIN) {
     problems.push(
-      `${script.id}: ${String(list.length)} chapters, and YouTube reads ${String(CHAPTERS_MIN)} or more`,
+      `${id}: ${String(list.length)} chapters, and YouTube reads ${String(CHAPTERS_MIN)} or more`,
     );
   }
   list.forEach((chapter, index) => {
-    const end = list[index + 1]?.at ?? scriptSeconds(script);
+    const end = list[index + 1]?.at ?? seconds;
     if (end - chapter.at < CHAPTER_MIN_SECONDS) {
       problems.push(
-        `${script.id} chapter “${chapter.title}”: ${String(end - chapter.at)} seconds, and YouTube’s are ${String(CHAPTER_MIN_SECONDS)} or more`,
+        `${id} chapter “${chapter.title}”: ${String(end - chapter.at)} seconds, and YouTube’s are ${String(CHAPTER_MIN_SECONDS)} or more`,
       );
     }
   });
