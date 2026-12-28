@@ -197,7 +197,9 @@ test.describe('a tutorial’s film — #5009', () => {
   test('rings a control where the zoom has brought it, shows the finger as it presses, and draws the line', async ({
     page,
   }) => {
-    const control = { button: 'Pair a speed or cadence sensor' };
+    // The shortest of the four: a label as wide as the picture stops the zoom early,
+    // and how wide a label is depends on the machine's letters.
+    const control = { button: 'Pair a power meter' };
     const boxes: Box[] = [];
     let scrolled = 0;
     let lit = 0;
