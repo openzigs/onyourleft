@@ -37,7 +37,8 @@ import java.io.OutputStream;
  * is a crash. So this registers its own launcher. If Android kills the app behind the save screen,
  * the page that asked is gone with its bytes, and the empty document is deleted.
  *
- * <p>⚠️ CI does not build Android. Saving on a real device is the owner's device check.
+ * <p>⚠️ CI does not build Android. Saving on a real device, and replacing a longer file there, is
+ * the owner's device check.
  */
 @CapacitorPlugin(name = "SaveFile")
 public class SaveFilePlugin extends Plugin {
@@ -130,7 +131,9 @@ public class SaveFilePlugin extends Plugin {
     }
 
     private void write(Uri place, byte[] bytes) throws IOException {
-        try (OutputStream out = getContext().getContentResolver().openOutputStream(place)) {
+        // Not "w": the rider may replace a longer file, and "w" can leave its end after this one.
+        try (OutputStream out =
+                getContext().getContentResolver().openOutputStream(place, "wt")) {
             if (out == null) {
                 throw new IOException("No stream");
             }

@@ -69,6 +69,13 @@ describe('SaveFilePlugin.java (#5064)', () => {
     expect(plugin).toMatch(/if \(place == null\) \{[^}]*put\("saved", false\)/);
   });
 
+  it('empties a file the rider chose to replace, so no end of another ride is left in it', () => {
+    // Mode "w", which is also the default, need not truncate, and behind Downloads it does not.
+    expect(plugin.match(/openOutputStream\([^)]*\)/g)).toStrictEqual([
+      'openOutputStream(place, "wt")',
+    ]);
+  });
+
   it('answers no path: a page learns only whether the file was saved', () => {
     expect(plugin.match(/\.put\("(\w+)"/g)).toStrictEqual(['.put("saved"', '.put("saved"']);
     expect(plugin).not.toMatch(/getPath|toString\(\)|getMessage/);
