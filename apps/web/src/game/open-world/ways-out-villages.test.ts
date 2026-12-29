@@ -311,6 +311,27 @@ describe('what stands past a junction stays through a choice — #3095', () => {
     expect(withPath).toBeLessThan(0.2 * compared);
   });
 
+  it('keeps who each of them is, by the id they are remembered by — #5034', () => {
+    let compared = 0;
+    for (const pressed of [press(3, 110), press(4, 110), press(5, 110)]) {
+      const who = ({ people: seen }: SceneFrame) =>
+        [...(seen?.near ?? []), ...(seen?.far ?? [])].map((person) => ({
+          place: key(person),
+          id: person.id,
+        }));
+      const [before, after] = [who(pressed.before), who(pressed.after)];
+      for (const frame of [before, after])
+        expect(new Set(frame.map(({ id }) => id)).size).toBe(frame.length);
+      const ids = new Map(before.map(({ place, id }) => [place, id]));
+      for (const { place, id } of after) {
+        if (!ids.has(place)) continue;
+        compared += 1;
+        expect(id).toBe(ids.get(place));
+      }
+    }
+    expect(compared).toBeGreaterThan(20);
+  });
+
   it('rides the other cyclists along every way out where they rode', () => {
     let compared = 0;
     // Two grids whose encounters put a cyclist past the junction at the press.

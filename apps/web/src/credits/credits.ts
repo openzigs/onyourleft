@@ -91,14 +91,18 @@ export const ATTRIBUTION_LICENCES: readonly string[] = ['CC-BY-4.0'];
  * credit's creator, and travels in each font's name table too; the licence is
  * the copy shown in the Credits screen.
  *
+ * `MIT` since #5034 (ADR 0121 D-4): *"The above copyright notice and this
+ * permission notice shall be included in all copies"*. ⚠️ An MIT text carries
+ * its own copyright line, so the shipped copy is MICROSOFT's, whole, and serves
+ * that library's files alone ({@link SHIPPED_NOTICE_OF}).
+ *
  * ⚠️ Every licence here must have a {@link SHIPPED_LICENCE_TEXTS} entry, or
- * {@link creditsFrom} reports the work as shipping without its licence.
- * `MIT` and the BSDs ask for their notice to travel too, and are deliberately
- * not listed: no MIT or BSD entry records a creator, so none is credited, and
- * one that did would land in {@link Credits.unclassified} rather than under a
- * sentence nobody checked.
+ * {@link creditsFrom} reports the work as shipping without its licence. The
+ * BSDs ask for their notice to travel too, and are deliberately not listed: no
+ * BSD entry records a creator, so none is credited, and one that did would land
+ * in {@link Credits.unclassified} rather than under a sentence nobody checked.
  */
-export const LICENCE_COPY_LICENCES: readonly string[] = ['Apache-2.0', 'OFL-1.1'];
+export const LICENCE_COPY_LICENCES: readonly string[] = ['Apache-2.0', 'OFL-1.1', 'MIT'];
 
 /**
  * The licences that ask for nothing at all, which is what the courtesy
@@ -128,6 +132,19 @@ export const SHIPPED_LICENCE_TEXTS: Readonly<Record<string, string>> = {
   // OFL.txt, the licence's text without Barlow's copyright line above it
   // (#991): the line is the credit's creator, so one text serves any OFL face.
   'OFL-1.1': './licences/OFL-1.1.txt',
+  // The library's own LICENSE.md, byte for byte, with Microsoft's copyright
+  // line in it (#5034): `inputs.lock.json` records its digest.
+  MIT: './licences/Microsoft-Rocketbox-MIT.txt',
+};
+
+/**
+ * Whose copyright line a shipped licence text carries, where the text is one
+ * publisher's and not the licence's alone — #5034. A work under that licence by
+ * anybody else is {@link Credits.unclassified}, and named as a problem: showing
+ * it beside this text would credit it to the wrong people.
+ */
+export const SHIPPED_NOTICE_OF: Readonly<Record<string, string>> = {
+  MIT: 'Copyright (c) 2020 Microsoft',
 };
 
 /**
@@ -274,13 +291,12 @@ function workKey(entry: AssetEntry): string {
  * there is no repository path, because nothing is committed. *
  * ⚠️ **KTX-Parse and zstddec are deliberately NOT here** (#618's review). three
  * vendors them too and `KTX2Loader` bundles both into the renderer chunk, but
- * they are MIT — zstddec's inlined Zstandard decoder BSD-3-Clause — and
- * neither licence is in {@link LICENCE_COPY_LICENCES} or
- * {@link ATTRIBUTION_LICENCES}: they ask for their notice to travel with the
- * code, exactly as three's own MIT does, and three is not listed here either.
+ * they are MIT — zstddec's inlined Zstandard decoder BSD-3-Clause — and each
+ * asks for ITS OWN notice to travel with the code, exactly as three's own MIT
+ * does, and three is not listed here either: the MIT text this screen shows is
+ * Microsoft's ({@link LICENCE_COPY_LICENCES}).
  * Their notices are in the third-party notices (`third-party-notices.json`
- * §`vendoredIntoBundle`), which the screen's last section links. The rule
- * this list follows is the licence's, not the file's route into the build.
+ * §`vendoredIntoBundle`), which the screen's last section links.
  */
 export const COPIED_WORKS: readonly AssetEntry[] = [
   'basis_transcoder.js',
@@ -396,7 +412,9 @@ export function creditsFrom(manifest: ParsedManifest, copied: readonly AssetEntr
     licence: first.licence,
     ...(first.modified === undefined ? {} : { modified: first.modified }),
     attributionRequired: requiresAttribution(first.licence),
-    terms: licenceTerms(first.licence),
+    terms: (first.creator ?? '').includes(SHIPPED_NOTICE_OF[first.licence] ?? '')
+      ? licenceTerms(first.licence)
+      : 'unclassified',
     files,
   }));
   for (const work of all) {

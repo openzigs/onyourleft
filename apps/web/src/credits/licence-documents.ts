@@ -4,7 +4,7 @@
  * **The licence texts this app ships, read inside the app** — #1744.
  *
  * Credits used to link `credits.ts` §`SHIPPED_LICENCE_TEXTS` (the Apache-2.0
- * text, #597, and the OFL-1.1 text, #991) with `target="_blank"`. Inside the
+ * text, #597, the OFL-1.1 text, #991, and Microsoft's MIT text, #5034) with `target="_blank"`. Inside the
  * Android shell that loaded the `.txt` over the app and back then left it:
  * the same trap `notices-document.ts` describes for the third-party notices
  * (#664). So the screen renders each text itself, read the way that module
@@ -22,6 +22,7 @@
 const LOADERS: Readonly<Record<string, () => Promise<{ readonly default: string }>>> = {
   'Apache-2.0': () => import('../../public/licences/Apache-2.0.txt?raw'),
   'OFL-1.1': () => import('../../public/licences/OFL-1.1.txt?raw'),
+  MIT: () => import('../../public/licences/Microsoft-Rocketbox-MIT.txt?raw'),
 };
 
 /** The licences {@link loadShippedLicence} can read, in display order. */

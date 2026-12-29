@@ -1,247 +1,211 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * A person's body — #1541, and since the owner's request of 2026-11-18 ("can
- * we use a real model for the pedestrian") a MODEL, not the rider's body cut
- * down: `realistic-assets.ts` §`REALISTIC_PEOPLE` is three dressed people,
- * MakeHuman's CC0 base mesh in MakeHuman's own CC0 clothes, made by
- * `tools/realistic/blender/process_people.py`. This file is the arithmetic of
- * the textures their walk, run and ride are baked into, and of drawing every
- * one of them in ONE instanced call.
+ * A person's body as the renderer holds it — #1541, and since #5034 twelve of
+ * Microsoft's Rocketbox people (ADR 0121, `realistic-assets.ts`
+ * §`REALISTIC_PEOPLE`), and beside them the one body a scenery cyclist is
+ * (§`REALISTIC_CYCLIST`). This file is the arithmetic of the tables they are
+ * kept in and of drawing every one of them in ONE instanced call;
+ * `people-file.ts` is the file they ship in, `people-rig.ts` moves them and
+ * `people-levels.ts` says at which level of detail each is drawn.
  *
- * Until then a person was the rider's body cut by vertex clustering when the
- * page loaded and painted by region: one build, clothes that were the skin
- * stood 1.3 cm off itself, bare feet for shoes, and a face the clustering had
- * folded (the owner's pictures of 2026-11-18).
+ * ## One call for thirteen bodies: the chunks
  *
- * ## One call for three different bodies: the slots
+ * Thirteen bodies at three levels are many index buffers, and an instanced
+ * draw has one. So the shared geometry holds no body at all: it is
+ * {@link PEOPLE_CHUNK_TRIANGLES} triangles over numbered PLACES, one instance
+ * draws one CHUNK of one group ({@link PersonGroup}), and the vertex shader
+ * looks its place up in the CORNER table and that vertex in the VERTEX table
+ * ({@link packVertex}). `people-chunks.ts` says how the triangles share the
+ * places; a group's last chunk leaves its spare ones on one point.
  *
- * Three bodies are three index buffers, and an instanced draw has one. So the
- * shared geometry holds no body at all: it is {@link PERSON_MAX_TRIANGLES}
- * triangles of numbered CORNERS ("slots"), and the vertex shader looks its
- * slot up in the SLOT TEXTURE at its instance's body — which column of the
- * animation texture it is, its region and its place in the atlas
- * ({@link slotTexel}). A body with fewer triangles leaves its last slots on
- * one column, which is a triangle of no size. Sixteen instances are therefore
- * sixteen bodies of their own triangles each, never three bodies' worth
- * folded away, and one call.
+ * The three levels of a person share their vertices: a farther level is made
+ * of some of the nearer one's, so it costs its corners and nothing more.
  *
- * ## The animation texture
+ * ## Moved by bones, not by a baked animation
  *
- * A COLUMN is one place on a body: every vertex of the model at that place —
- * split by a seam of the atlas or between two regions — is one column
- * ({@link weld}). The texture holds each column's position at
- * {@link PHASES} phases of the walk and of the run (`gait.ts`), and for the
- * first body at {@link RIDE_PHASES} of a cyclist's crank (#2722), as
- * half-float RGBA: the position in the first three, and in the fourth its
- * NORMAL, as one whole number ({@link packNormal}) — a normal row of its own
- * would have been half the texture again.
- *
- * {@link animationLayout} lays the bodies' columns side by side and wraps
- * them into as few BLOCKS as the narrowest device's texture needs
- * ({@link ANIMATION_MAX_WIDTH}); the ride's rows follow the last block, as
- * wide as the first body alone. {@link peopleTextureBytes} is what both
- * textures cost, held under {@link PERSON_ANIMATION_MAX_BYTES}.
+ * Until #5034 every body's every vertex was kept at every phase of every gait
+ * (#1541's "about 1 MiB of animation texture"). A vertex is kept ONCE here, in
+ * 16 bytes, with the three bones that move it; `people-rig.ts` poses each
+ * person's bones on the CPU each frame into a row of the POSE table. The three
+ * tables together are held to the same {@link PERSON_ANIMATION_MAX_BYTES}.
  *
  * Pure, and names no rendering library.
  */
 
-import { MOTIONS, type Motion } from './gait';
-
-/** The most triangles one person's body may be: **2 000** — #1541's figure. */
-export const PERSON_MAX_TRIANGLES = 2_000;
-
 /**
- * The most bodies the people's model may hold: **4**, the rows of its atlas
- * (`process_people.py` §`TILE`). Three ship.
+ * The people the file holds, and must hold: **12**, in `people.ts` §`PEOPLE_BODIES`' order.
+ *
+ * @test-facing the committed file and the drawn one are held to it
  */
-export const PEOPLE_BODIES_MAX = 4;
+export const PEOPLE_BODY_COUNT = 12;
+
+/** The levels, nearest first. */
+export const PEOPLE_LEVELS = ['near', 'middle', 'far'] as const;
+export type PeopleLevel = (typeof PEOPLE_LEVELS)[number];
 
 /**
- * The most bytes the people's two data textures — the animation and the slots
- * — may take together: **1 MiB**, #1541's "about 1 MiB of animation texture".
+ * What a person is made of at a level: what they wear whatever the day is, and
+ * a `bare` head's hair or a winter `hat` and scarf over it.
+ */
+export const PERSON_GROUPS = ['always', 'bare', 'hat'] as const;
+export type PersonGroup = (typeof PERSON_GROUPS)[number];
+
+/** Triangles one instance draws: **32**. */
+export const PEOPLE_CHUNK_TRIANGLES = 32;
+
+/**
+ * The most triangles one person may be at each level, whole chunks and
+ * whatever they wear: **4 800**, **992** and **224**. What a frame may add up
+ * to is `people-levels.ts`'.
+ *
+ * @test-facing `people-body.test.ts` holds the committed file to it
+ */
+export const PERSON_MAX_TRIANGLES: Readonly<Record<PeopleLevel, number>> = {
+  near: 4_800,
+  middle: 992,
+  far: 224,
+};
+
+/** The most triangles the scenery cyclist's body may be, whole chunks: **1 824**, the 1 800 it is cut to. */
+export const CYCLIST_BODY_MAX_TRIANGLES = 1_824;
+
+/**
+ * The most bytes the people's three tables — vertices, corners and poses —
+ * may take together: **1 MiB**, #1541's "about 1 MiB of animation texture",
+ * which was what the bodies' baked animation took.
  *
  * @test-facing held by `people-body.test.ts`, which reads the committed
- * model, and by `realistic-budget.test.ts`, which adds it to the texture estimate
+ * files, and by `realistic-budget.test.ts`, which adds it to the texture estimate
  */
 export const PERSON_ANIMATION_MAX_BYTES = 1024 * 1024;
 
+/** Texels across the vertex table, each one vertex: four 32-bit whole numbers. */
+export const VERTEX_TABLE_WIDTH = 256;
+/** Texels across the corner table, each one place of a chunk: a 16-bit whole number, the vertex it is. */
+export const CORNER_TABLE_WIDTH = 1024;
+
 /**
- * Bytes a texel of either texture: half-float RGBA.
+ * Bytes a texel of each table.
  *
- * @test-facing held by {@link peopleTextureBytes}; the renderer's own size of
- * its textures (`three-renderer.ts` §`PeopleBelt.animationBytes`) is read
- * only by the browser gate
+ * @test-facing with {@link peopleTableBytes}
  */
-export const ANIMATION_BYTES_PER_TEXEL = 8;
+export const TABLE_TEXEL_BYTES = { vertex: 16, corner: 2, pose: 16 } as const;
+
+/** Rows a table `width` texels wide needs for `count` of them. */
+export function tableRows(count: number, width: number): number {
+  return Math.max(1, Math.ceil(count / width));
+}
 
 /**
- * How many phases of its cycle each gait is baked at: a walk at **12** and a
- * run at **8**. The shader blends the two nearest, so the motion is
- * continuous. `gait.ts` §`GAIT_PHASES` was 24 for both while one body filled
- * the texture; three bodies share it now, and at the 4 m and more a person is
- * drawn from, a walk's knee between two phases 30° of the cycle apart is
- * within a centimetre of the gait's own. Runners are few, and on paths only.
+ * The bytes of the three tables, for so many vertices, corners and people.
  *
- * #3285: and each still pose — standing, sitting and clapping — at **2**:
- * `gait.ts` §"Still poses" blends the two and back, which is all a weight
- * shift, a clap or a sitter's seat needs. Seven rows a block were what the
- * texture had left under {@link PERSON_ANIMATION_MAX_BYTES}; these are six.
+ * @test-facing `people-body.test.ts` holds the committed files to
+ * {@link PERSON_ANIMATION_MAX_BYTES} by it before any renderer is built
  */
-export const PHASES: Readonly<Record<Motion, number>> = {
-  walk: 12,
-  run: 8,
-  stand: 2,
-  sit: 2,
-  clap: 2,
-};
-
-/**
- * How many phases of a crank's turn a scenery cyclist's body is baked at —
- * #2722: **12**, a phase every 30°. A foot on a 0.17 m crank cuts the corner
- * between two phases by under 6 mm.
- */
-export const RIDE_PHASES = 12;
-
-/**
- * Where the cyclists' phases are, as a gait's index: **after every gait** and
- * still pose (`gait.ts` §`MOTIONS`), which is what an instance says in place
- * of a gait to be drawn riding.
- */
-export const RIDE_GAIT_INDEX = MOTIONS.length;
-
-/** Rows of one block: every phase of every gait and still pose. */
-export const GAIT_ROWS = MOTIONS.reduce((sum, motion) => sum + PHASES[motion], 0);
-
-/** The first row of a gait's or still pose's phases inside a block, by its index in `MOTIONS`. */
-export function gaitRow(gaitIndex: number): number {
-  let row = 0;
-  for (let at = 0; at < gaitIndex; at += 1) row += PHASES[MOTIONS[at] as Motion];
-  return row;
-}
-
-/**
- * The widest the animation texture may be: **2 048**, the least
- * `MAX_TEXTURE_SIZE` WebGL 2 allows a device to have.
- */
-export const ANIMATION_MAX_WIDTH = 2048;
-
-/** How the bodies' columns are laid into the animation texture. @see animationLayout */
-export interface AnimationLayout {
-  /** Texels across. */
-  readonly width: number;
-  /** How many times the columns wrap: a block is {@link GAIT_ROWS} rows. */
-  readonly blocks: number;
-  /** Texels down: every block, then the ride's rows. */
-  readonly height: number;
-  /** For each body, the first of its columns among all the bodies'. */
-  readonly base: readonly number[];
-}
-
-/**
- * The animation texture's layout for bodies of `columns` columns each: the
- * columns side by side in the bodies' order, wrapped into the fewest blocks
- * no wider than {@link ANIMATION_MAX_WIDTH} and those made as narrow as they
- * can be. The first body's columns must fit one block's width, because the
- * ride's rows are theirs alone — a model that breaks that is refused.
- */
-export function animationLayout(columns: readonly number[]): AnimationLayout {
-  const total = columns.reduce((sum, each) => sum + each, 0);
-  const blocks = Math.max(1, Math.ceil(total / ANIMATION_MAX_WIDTH));
-  const width = Math.max(1, Math.ceil(total / blocks));
-  if ((columns[0] ?? 0) > width) {
-    throw new Error('the first body is wider than a block: its ride cannot be laid out');
-  }
-  const base: number[] = [];
-  let next = 0;
-  for (const each of columns) {
-    base.push(next);
-    next += each;
-  }
-  return { width, blocks, height: blocks * GAIT_ROWS + RIDE_PHASES, base };
-}
-
-/**
- * The texel a column's position is at, at one phase of a gait — or, at
- * {@link RIDE_GAIT_INDEX}, of the ride, which only the first body has.
- * `column` counts across every body ({@link AnimationLayout.base}).
- */
-export function animationTexel(
-  layout: AnimationLayout,
-  column: number,
-  gaitIndex: number,
-  phase: number,
-): { readonly x: number; readonly y: number } {
-  if (gaitIndex === RIDE_GAIT_INDEX) return { x: column, y: layout.blocks * GAIT_ROWS + phase };
-  return {
-    x: column % layout.width,
-    y: Math.floor(column / layout.width) * GAIT_ROWS + gaitRow(gaitIndex) + phase,
-  };
-}
-
-/** Texels across the slot texture. */
-export const SLOT_WIDTH = 256;
-
-/** Rows of the slot texture one body takes, for bodies of at most `triangles` triangles. */
-export function slotRows(triangles: number): number {
-  return Math.ceil((3 * triangles) / SLOT_WIDTH);
-}
-
-/** The texel a body's slot is at, for bodies of at most `triangles` triangles. */
-export function slotTexel(
-  body: number,
-  slot: number,
-  triangles: number,
-): { readonly x: number; readonly y: number } {
-  return { x: slot % SLOT_WIDTH, y: body * slotRows(triangles) + Math.floor(slot / SLOT_WIDTH) };
-}
-
-/**
- * What a slot's second number carries: the column's block and the corner's
- * region, as `block * SLOT_REGIONS + region` — both small whole numbers, so
- * a half float holds them exactly.
- */
-export const SLOT_REGIONS = 8;
-
-/**
- * The bytes the people's two textures take, for bodies of `columns` columns
- * and `triangles` triangles each: the animation, a texel a column a row, and
- * the slots, a texel a corner of the largest body for every body.
- *
- * @test-facing held by `people-body.test.ts` against the committed model; the
- * renderer reads its own textures' size (`three-renderer.ts`
- * §`PeopleBelt.animationBytes`), which the browser gate holds to this
- */
-export function peopleTextureBytes(
-  columns: readonly number[],
-  triangles: readonly number[],
-): number {
-  const layout = animationLayout(columns);
-  const most = Math.max(0, ...triangles);
+export function peopleTableBytes(vertices: number, corners: number, people: number): number {
   return (
-    (layout.width * layout.height + SLOT_WIDTH * slotRows(most) * columns.length) *
-    ANIMATION_BYTES_PER_TEXEL
+    VERTEX_TABLE_WIDTH * tableRows(vertices, VERTEX_TABLE_WIDTH) * TABLE_TEXEL_BYTES.vertex +
+    CORNER_TABLE_WIDTH * tableRows(corners, CORNER_TABLE_WIDTH) * TABLE_TEXEL_BYTES.corner +
+    POSE_TABLE_WIDTH * people * TABLE_TEXEL_BYTES.pose
   );
 }
 
-/**
- * How finely a normal is kept: **64** steps along each of the two numbers an
- * octahedral map makes of it, so 4 096 normals — numbered from −2 048, since
- * a half float holds every whole number from −2 048 to 2 048 exactly and no
- * further. The worst a normal comes back turned is under 4°, on a body a few
- * hundred pixels tall wearing a photograph.
- */
-export const NORMAL_STEPS = 64;
+/** Bones a person has: `people-rig.ts` §`PERSON_BONE_NAMES`. */
+export const PERSON_BONES = 28;
 
-/** What {@link packNormal} takes off a normal's number so a half float holds it: half of them. */
-const NORMAL_OFFSET = (NORMAL_STEPS * NORMAL_STEPS) / 2;
+/** Texels across the pose table: three rows of a matrix a bone, then the person's two of colours. */
+export const POSE_TABLE_WIDTH = PERSON_BONES * 3 + 2;
 
 /**
- * A unit normal as one whole number in `[-NORMAL_STEPS² / 2, NORMAL_STEPS² / 2)`:
- * the octahedral map's two numbers (Meyer et al., 2010), each rounded to
- * {@link NORMAL_STEPS} steps. @see unpackNormal
+ * How far from its own origin a vertex may be, metres, either way along each
+ * axis: **2**. A person's origin is between their feet, and their crown 1.8 m
+ * over it; the cyclist's is at their middle.
  */
-export function packNormal(x: number, y: number, z: number): number {
+export const VERTEX_REACH_METRES = 2;
+
+const PLACE_STEPS = 65_535;
+const UV_STEPS = 16_383;
+
+/** One vertex as the model gives it. */
+export interface PersonVertex {
+  readonly place: readonly [number, number, number];
+  readonly normal: readonly [number, number, number];
+  readonly uv: readonly [number, number];
+  /** Up to three of {@link PERSON_BONES} bones, and each one's share. */
+  readonly bones: readonly [number, number, number];
+  readonly weights: readonly [number, number, number];
+  readonly kind: PersonKind;
+}
+
+/**
+ * A vertex as four 32-bit whole numbers, written at `at` of `into`:
+ *
+ * 1. `x`, then `y` 16 bits up, each a 65 535th of {@link VERTEX_REACH_METRES}
+ *    either way — 0.06 mm;
+ * 2. `z`, then the three bones, five bits each;
+ * 3. the first two bones' weights in 255ths — the third's is the rest — then
+ *    the normal's octahedral pair ({@link packNormal}), a byte each;
+ * 4. the place in the atlas, 14 bits each way, then the {@link PersonKind}.
+ *
+ * The vertex shader's decode is `three-renderer.ts` §`PEOPLE_VERTEX_GLSL`.
+ */
+export function packVertex(vertex: PersonVertex, into: Uint32Array, at: number): void {
+  const place = (value: number): number => {
+    if (Math.abs(value) > VERTEX_REACH_METRES) {
+      throw new Error("a person's vertex is further out than the table can say");
+    }
+    return Math.round((value / VERTEX_REACH_METRES / 2 + 0.5) * PLACE_STEPS);
+  };
+  const share = (value: number, steps: number): number =>
+    Math.min(steps, Math.max(0, Math.round(value * steps)));
+  const [x, y, z] = vertex.place;
+  const [a, b, c] = vertex.bones;
+  const [u, v] = packNormal(...vertex.normal);
+  into[at] = (place(x) | (place(y) << 16)) >>> 0;
+  into[at + 1] = (place(z) | (a << 16) | (b << 21) | (c << 26)) >>> 0;
+  into[at + 2] =
+    (share(vertex.weights[0], 255) |
+      (share(vertex.weights[1], 255) << 8) |
+      (u << 16) |
+      (v << 24)) >>>
+    0;
+  into[at + 3] =
+    (share(vertex.uv[0], UV_STEPS) |
+      (share(vertex.uv[1], UV_STEPS) << 14) |
+      (vertex.kind << 28)) >>>
+    0;
+}
+
+/**
+ * The vertex {@link packVertex} packed — what the vertex shader does in GLSL.
+ *
+ * @test-facing the shader's twin: `people-body.test.ts` holds how near a
+ * vertex comes back; the browser gate draws with the GLSL
+ */
+export function unpackVertex(from: Uint32Array, at: number): PersonVertex {
+  const [one, two, three, four] = [0, 1, 2, 3].map((each) => from[at + each] ?? 0) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  const place = (value: number): number =>
+    ((value & 0xffff) / PLACE_STEPS - 0.5) * 2 * VERTEX_REACH_METRES;
+  const first = (three & 0xff) / 255;
+  const second = ((three >>> 8) & 0xff) / 255;
+  return {
+    place: [place(one), place(one >>> 16), place(two)],
+    normal: unpackNormal((three >>> 16) & 0xff, three >>> 24),
+    uv: [(four & UV_STEPS) / UV_STEPS, ((four >>> 14) & UV_STEPS) / UV_STEPS],
+    bones: [(two >>> 16) & 31, (two >>> 21) & 31, (two >>> 26) & 31],
+    weights: [first, second, 1 - first - second],
+    kind: (four >>> 28) as PersonKind,
+  };
+}
+
+/** A unit normal as two bytes: the octahedral map's two numbers (Meyer et al., 2010). @see unpackNormal */
+export function packNormal(x: number, y: number, z: number): readonly [number, number] {
   const sum = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1;
   let u = x / sum;
   let v = z / sum;
@@ -251,109 +215,25 @@ export function packNormal(x: number, y: number, z: number): number {
     u = foldedU;
     v = foldedV;
   }
-  const step = (value: number): number =>
-    Math.min(NORMAL_STEPS - 1, Math.max(0, Math.round(((value + 1) / 2) * (NORMAL_STEPS - 1))));
-  return step(u) + NORMAL_STEPS * step(v) - NORMAL_OFFSET;
+  const byte = (value: number): number =>
+    Math.min(255, Math.max(0, Math.round((value * 0.5 + 0.5) * 255)));
+  return [byte(u), byte(v)];
 }
 
 /**
- * The unit normal {@link packNormal} packed — what the bodies' vertex shader
- * does in GLSL (`three-renderer.ts` §`PEOPLE_NORMAL_GLSL`).
+ * The unit normal {@link packNormal} packed.
  *
- * @test-facing the shader's twin: `people-body.test.ts` holds how far a
- * normal comes back turned, and the GLSL's own text to this
+ * @test-facing the shader's twin, as {@link unpackVertex} is
  */
-export function unpackNormal(packed: number): readonly [number, number, number] {
-  const at = packed + NORMAL_OFFSET;
-  const row = Math.floor(at / NORMAL_STEPS);
-  const u = ((at - row * NORMAL_STEPS) / (NORMAL_STEPS - 1)) * 2 - 1;
-  const v = (row / (NORMAL_STEPS - 1)) * 2 - 1;
+export function unpackNormal(a: number, b: number): readonly [number, number, number] {
+  const u = (a / 255) * 2 - 1;
+  const v = (b / 255) * 2 - 1;
   const y = 1 - Math.abs(u) - Math.abs(v);
   const fold = Math.max(-y, 0);
   const x = u + (u >= 0 ? -fold : fold);
   const z = v + (v >= 0 ? -fold : fold);
   const length = Math.hypot(x, y, z) || 1;
   return [x / length, y / length, z / length];
-}
-
-/** A model's vertices gathered into columns. @see weld */
-export interface Welded {
-  /** For each vertex, its column. */
-  readonly column: Uint32Array;
-  /** For each column, the first vertex that is it: whose position and weights the column takes. */
-  readonly first: Uint32Array;
-}
-
-/**
- * The vertices of a body gathered into columns: every vertex at exactly the
- * same place is one. A glTF file holds a vertex once for each texture
- * coordinate and region it has, at the same three numbers each time, so
- * exact equality is the test and no distance is typed. `positions` holds
- * three numbers a vertex.
- */
-export function weld(positions: ArrayLike<number>): Welded {
-  const vertices = Math.floor(positions.length / 3);
-  const column = new Uint32Array(vertices);
-  const first: number[] = [];
-  const seen = new Map<string, number>();
-  for (let vertex = 0; vertex < vertices; vertex += 1) {
-    const key = `${String(positions[vertex * 3])},${String(positions[vertex * 3 + 1])},${String(positions[vertex * 3 + 2])}`;
-    let at = seen.get(key);
-    if (at === undefined) {
-      at = first.length;
-      seen.set(key, at);
-      first.push(vertex);
-    }
-    column[vertex] = at;
-  }
-  return { column, first: Uint32Array.from(first) };
-}
-
-/**
- * Each vertex's normal, the area-weighted mean of its triangles' — what the
- * renderer packs beside each posed position. `positions` holds three numbers
- * a vertex, `indices` three a triangle.
- */
-export function vertexNormals(
-  positions: ArrayLike<number>,
-  indices: ArrayLike<number>,
-): Float32Array {
-  const normals = new Float32Array(positions.length);
-  for (let at = 0; at + 2 < indices.length; at += 3) {
-    const a = (indices[at] as number) * 3;
-    const b = (indices[at + 1] as number) * 3;
-    const c = (indices[at + 2] as number) * 3;
-    const abx = (positions[b] as number) - (positions[a] as number);
-    const aby = (positions[b + 1] as number) - (positions[a + 1] as number);
-    const abz = (positions[b + 2] as number) - (positions[a + 2] as number);
-    const acx = (positions[c] as number) - (positions[a] as number);
-    const acy = (positions[c + 1] as number) - (positions[a + 1] as number);
-    const acz = (positions[c + 2] as number) - (positions[a + 2] as number);
-    // The cross product is twice the triangle's area along its normal.
-    const nx = aby * acz - abz * acy;
-    const ny = abz * acx - abx * acz;
-    const nz = abx * acy - aby * acx;
-    for (const corner of [a, b, c]) {
-      normals[corner] = (normals[corner] as number) + nx;
-      normals[corner + 1] = (normals[corner + 1] as number) + ny;
-      normals[corner + 2] = (normals[corner + 2] as number) + nz;
-    }
-  }
-  for (let at = 0; at + 2 < normals.length; at += 3) {
-    const length = Math.hypot(
-      normals[at] as number,
-      normals[at + 1] as number,
-      normals[at + 2] as number,
-    );
-    if (length > 0) {
-      normals[at] = (normals[at] as number) / length;
-      normals[at + 1] = (normals[at + 1] as number) / length;
-      normals[at + 2] = (normals[at + 2] as number) / length;
-    } else {
-      normals[at + 1] = 1;
-    }
-  }
-  return normals;
 }
 
 /**
@@ -379,12 +259,13 @@ export const SKIN_LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
 
 /**
  * A person's skin as the light meets it, from the tone they were given
- * (`people.ts` §`SKIN_TONES`), both linear RGB — what both people materials
+ * (`scenery-cyclists.ts` §`SKIN`: a person on foot has their picture's), both
+ * linear RGB — what the people's material
  * do in GLSL (`three-renderer.ts` §`PEOPLE_COLOUR_GLSL`).
  *
  * ## Why a tone is not an albedo
  *
- * `SKIN_TONES` are how skin LOOKS — sRGB picked off a screen — and they were
+ * The tones are how skin LOOKS — sRGB picked off a screen — and they were
  * handed to a physically based material as what skin REFLECTS. The lightest,
  * `0xf1c6a6`, reflects 62 % of the light that way, where the realistic
  * rider's skin (`rider_kit.py` §`SKIN_TONE`) reflects 36 %; and the realistic
@@ -420,19 +301,46 @@ export function skinAlbedo(tone: readonly [number, number, number]): [number, nu
   return [of(tone[0]), of(tone[1]), of(tone[2])];
 }
 
-/** What a part of a person's body wears. The numbers are what a slot carries. */
-export const PersonRegion = { skin: 0, top: 1, bottoms: 2, shoes: 3, hair: 4 } as const;
+/**
+ * What a vertex is of: which picture its place is in, how rough it is, and
+ * whether a person's own colour is laid on it. The numbers are what a vertex
+ * carries, and the shader's (`three-renderer.ts` §`PEOPLE_COLOUR_GLSL`).
+ *
+ * The first nine are the Rocketbox people's. Their pictures hold their colours
+ * as they are; a knitted hat and scarf have no picture and take a seeded
+ * colour. The rest are the scenery cyclist's, whose picture holds each part as
+ * a share of its own mean colour and who wears the colours of their kit.
+ */
+export const PersonKind = {
+  cloth: 0,
+  handOrLeg: 1,
+  leather: 2,
+  face: 3,
+  eye: 4,
+  /** Hair cards of the heads' picture, and of the bodies'. */
+  headCard: 5,
+  bodyCard: 6,
+  hat: 7,
+  scarf: 8,
+  skin: 9,
+  top: 10,
+  bottoms: 11,
+  shoes: 12,
+  hair: 13,
+} as const;
 
-/** One of {@link PersonRegion}'s values. */
-export type PersonRegion = (typeof PersonRegion)[keyof typeof PersonRegion];
+/** One of {@link PersonKind}'s values. */
+export type PersonKind = (typeof PersonKind)[keyof typeof PersonKind];
+
+/** The parts of a scenery cyclist, by the names `process_people.py` gives them. */
+const CYCLIST_PARTS = ['skin', 'top', 'bottoms', 'shoes', 'hair'] as const;
 
 /**
- * The region a primitive of the people's model is, by the name the pipeline
+ * The kind a primitive of the cyclist's model is, by the name the pipeline
  * gave its material (`process_people.py` §`REGION`), or `undefined` for a
  * name that is none of them — which the renderer refuses, never paints as skin.
  */
-export function regionNamed(name: string): PersonRegion | undefined {
-  return Object.hasOwn(PersonRegion, name)
-    ? PersonRegion[name as keyof typeof PersonRegion]
-    : undefined;
+export function cyclistPartNamed(name: string): PersonKind | undefined {
+  const part = CYCLIST_PARTS.find((each) => each === name);
+  return part === undefined ? undefined : PersonKind[part];
 }

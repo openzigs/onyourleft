@@ -85,6 +85,7 @@ describe('Credits — the shipped licence texts (#1744)', () => {
     const texts = {
       'Apache-2.0': await licenceDocuments.loadShippedLicence('Apache-2.0'),
       'OFL-1.1': await licenceDocuments.loadShippedLicence('OFL-1.1'),
+      MIT: await licenceDocuments.loadShippedLicence('MIT'),
     };
     // #1939: as above.
     const reads = vi.spyOn(licenceDocuments, 'loadShippedLicence');
