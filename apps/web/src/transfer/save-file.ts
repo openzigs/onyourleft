@@ -95,15 +95,33 @@ async function pageShown(): Promise<void> {
   });
 }
 
-/** How a save ended: {@link SavedTo}, or `failed` for one that was rejected. */
-export type SaveOutcome = SavedTo | 'failed';
+/**
+ * How a save ended: {@link SavedTo}, `failed` for one that was rejected, or
+ * `damaged` for one rejected after the file it was to replace was opened.
+ */
+export type SaveOutcome = SavedTo | 'failed' | 'damaged';
+
+/**
+ * Which failure `error` is. The code is `SaveFilePlugin.java`'s: Android has no
+ * way to replace a file all at once, so a write that fails part of the way
+ * leaves neither the old file nor the new one.
+ */
+export function failureOf(error: unknown): 'failed' | 'damaged' {
+  return (error as { readonly code?: unknown } | undefined)?.code === 'OLDER_FILE'
+    ? 'damaged'
+    : 'failed';
+}
+
+/** Said of a `damaged` one. */
+export const OLDER_FILE_TEXT =
+  'If you chose to replace a file you already had, that older file may be damaged.';
 
 /** Save `file`, and never throw: a file that was not saved is an answer, not a fault. */
 export async function trySave(save: SaveFile, file: DownloadableFile): Promise<SaveOutcome> {
   try {
     return await save(file);
-  } catch {
-    return 'failed';
+  } catch (error) {
+    return failureOf(error);
   }
 }
 
@@ -118,7 +136,7 @@ export interface SaveSaid {
   readonly label?: string;
 }
 
-const NOT_SAVED: Readonly<Record<'cancelled' | 'failed', SaveSaid>> = {
+const NOT_SAVED: Readonly<Record<'cancelled' | 'failed' | 'damaged', SaveSaid>> = {
   cancelled: { tone: 'info', label: 'Not saved', text: 'The file was not saved.' },
   failed: {
     tone: 'warning',
@@ -126,6 +144,13 @@ const NOT_SAVED: Readonly<Record<'cancelled' | 'failed', SaveSaid>> = {
     text:
       'The file was not saved. This device could not write it. Check that it has free space, ' +
       'then try again.',
+  },
+  damaged: {
+    tone: 'warning',
+    label: 'Not saved',
+    text:
+      `The file was not saved. This device could not write it. ${OLDER_FILE_TEXT} ` +
+      'Check that it has free space, then try again.',
   },
 };
 
@@ -139,5 +164,5 @@ export function saidOf(
   words: Readonly<Record<'chosen' | 'downloads', string>>,
   tone: StatusTone = 'success',
 ): SaveSaid {
-  return how === 'cancelled' || how === 'failed' ? NOT_SAVED[how] : { tone, text: words[how] };
+  return how === 'chosen' || how === 'downloads' ? { tone, text: words[how] } : NOT_SAVED[how];
 }

@@ -260,20 +260,29 @@ export const ERASE_CANNOT_REACH: readonly string[] = [
 
 /** The reason an erase is refused, or `undefined` when it is not. */
 export type EraseRefusal =
-  'not-confirmed' | 'nothing-to-erase' | 'export-running' | 'copy-not-settled' | 'failed';
+  | 'not-confirmed'
+  | 'nothing-to-erase'
+  | 'export-running'
+  | 'import-running'
+  | 'copy-not-settled'
+  | 'copy-out-of-date'
+  | 'failed';
 
 /**
  * What an app knows about a copy of what is about to go — #5068.
  *
  * - `exporting`: *Export everything* is still making or saving its file.
+ * - `importing`: rides are being written, so no copy holds them all.
  * - `unknown`: no export of everything has been confirmed as saved, and the
  *   rider has not said that they have a copy or want none.
- * - `settled`: one or the other.
+ * - `settled`: one or the other. ⚠️ A confirmed copy is still compared with
+ *   what the device holds when Erase is pressed (`held.ts`): a ride recorded,
+ *   imported, restored or edited since is not in it.
  *
  * ⚠️ A browser is never told whether a download was saved, so there it is
  * always `settled` and the erase asks what it always asked.
  */
-export type CopyState = 'exporting' | 'unknown' | 'settled';
+export type CopyState = 'exporting' | 'importing' | 'unknown' | 'settled';
 
 /** Whether an erase may go ahead, and why not when it may not. */
 export interface EraseDecision {
@@ -304,6 +313,9 @@ export function eraseDecision(
   if (copy === 'exporting') {
     return { ready: false, refusal: 'export-running' };
   }
+  if (copy === 'importing') {
+    return { ready: false, refusal: 'import-running' };
+  }
   if (typed.trim().toLowerCase() !== ERASE_CONFIRMATION) {
     return { ready: false, refusal: 'not-confirmed' };
   }
@@ -319,7 +331,8 @@ export function eraseDecision(
  * saved nothing: 0.10.0 and every one before it.
  */
 export const ERASE_NO_COPY_TEXT =
-  'Export everything has not saved a complete copy since you opened Files. ' +
+  'Since you opened Files, Export everything has not saved a complete copy of what this device ' +
+  'holds now. ' +
   'Older versions of this app could say that an export was saved when it was not, so check that ' +
   'you can find the file.';
 
@@ -337,6 +350,11 @@ export const ERASE_REFUSAL_TEXT: Readonly<Record<EraseRefusal, string>> = {
   'nothing-to-erase': 'There is nothing on this device to erase.',
   'export-running':
     'Nothing was erased. An export is still running. Wait until it is saved, or stop it.',
+  'import-running':
+    'Nothing was erased. An import is still running. Wait until it ends, or cancel it.',
+  'copy-out-of-date':
+    'Nothing was erased. This device now holds something that is not in the file you saved. ' +
+    'Export everything again, or tick the box to erase without it.',
   'copy-not-settled':
     'Nothing was erased. Tick the box first, to say that you have a copy or do not want one.',
   failed:

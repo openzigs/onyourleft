@@ -1675,6 +1675,7 @@ describe('everythingSentence', () => {
     cancelled: 0,
     signedRecords: 0,
     pictures: { kept: 0, written: 0 },
+    carried: [],
     continueAfter: undefined,
   };
 

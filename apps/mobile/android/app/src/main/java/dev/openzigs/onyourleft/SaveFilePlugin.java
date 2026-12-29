@@ -7,11 +7,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
+import android.system.StructStat;
+import android.system.StructStatVfs;
 import android.util.Base64;
 import android.webkit.MimeTypeMap;
 
@@ -30,10 +33,14 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * A file saved where the rider chooses (#5068): Android's own save screen.
@@ -59,8 +66,15 @@ import java.util.UUID;
  * Android kills the app behind the save screen, the page that asked is gone with its file, and the
  * empty document is deleted.
  *
- * <p>⚠️ The rider may choose a file they already have. A failed save deletes only a document that was
- * empty when it was handed over, which is what the save screen makes; anything else is the rider's.
+ * <p>⚠️ <b>Nothing here runs on Capacitor's plugin thread</b>, which carries every plugin's calls: a
+ * trainer's stop and its next target wait behind whatever is on it, with a person on the pedals. A
+ * method only passes its call to {@link #files}, this plugin's own thread.
+ *
+ * <p>⚠️ The rider may choose a file they already have. Android can only empty that file and write it
+ * again, so {@link #fits} asks first whether there is room, where that can be known. A write that
+ * then fails is rejected with {@link #OLDER_FILE}, so that the page can say that the older file may
+ * be damaged. A failed save deletes only a document that was empty when it was handed over, which is
+ * what the save screen makes; anything else is the rider's.
  *
  * <p>⚠️ CI does not build Android. Saving on a real device, and replacing a longer file there, is
  * the owner's device check.
@@ -73,6 +87,32 @@ public class SaveFilePlugin extends Plugin {
 
     /** The folder in this app's cache that holds a file until it is saved. */
     private static final String FOLDER = "save-file";
+
+    /**
+     * The code of a rejection after which a file the rider already had may be neither the old one nor
+     * the new. {@code apps/web/src/transfer/save-file.ts} reads it.
+     */
+    static final String OLDER_FILE = "OLDER_FILE";
+
+    /** The places on this device's own disks, where opening a file fetches nothing. */
+    private static final List<String> ON_THIS_DEVICE =
+            Arrays.asList(
+                    "com.android.externalstorage.documents",
+                    "com.android.providers.downloads.documents");
+
+    /** How often, and how many times, a place that is no disk is asked what it holds. */
+    private static final long ASK_EVERY_MS = 500;
+
+    private static final int ASKS = 10;
+
+    /** A size that has not moved for this many is what the place kept. */
+    private static final int STILL = 4;
+
+    /**
+     * Everything slow, in the order it was asked for. One for the app, not one for each activity: a
+     * new activity's {@link #load} then waits for a copy the last one had begun.
+     */
+    private static final ExecutorService files = Executors.newSingleThreadExecutor();
 
     /** A file the page is still handing over. */
     private static final class Part {
@@ -87,7 +127,7 @@ public class SaveFilePlugin extends Plugin {
         }
     }
 
-    /** By the id the page was given. Every plugin method runs on Capacitor's one plugin thread. */
+    /** By the id the page was given. Read and set on {@link #files} alone. */
     private final Map<String, Part> open = new HashMap<>();
 
     private ActivityResultLauncher<String> chooser;
@@ -101,10 +141,13 @@ public class SaveFilePlugin extends Plugin {
     @Override
     public void load() {
         chooser = getBridge().registerForActivityResult(new CreateNamed(), this::chosen);
-        File[] left = folder().listFiles();
-        if (left != null) {
-            for (File each : left) each.delete();
-        }
+        files.execute(
+                () -> {
+                    File[] left = folder().listFiles();
+                    if (left != null) {
+                        for (File each : left) each.delete();
+                    }
+                });
     }
 
     private File folder() {
@@ -113,6 +156,25 @@ public class SaveFilePlugin extends Plugin {
 
     @PluginMethod
     public void begin(PluginCall call) {
+        files.execute(() -> start(call));
+    }
+
+    @PluginMethod
+    public void append(PluginCall call) {
+        files.execute(() -> add(call));
+    }
+
+    @PluginMethod
+    public void discard(PluginCall call) {
+        files.execute(() -> forget(call));
+    }
+
+    @PluginMethod
+    public void finish(PluginCall call) {
+        files.execute(() -> offer(call));
+    }
+
+    private void start(PluginCall call) {
         String name = call.getString("name");
         if (name == null) {
             call.reject("No file");
@@ -130,8 +192,7 @@ public class SaveFilePlugin extends Plugin {
         call.resolve(new JSObject().put("id", id));
     }
 
-    @PluginMethod
-    public void append(PluginCall call) {
+    private void add(PluginCall call) {
         Part part = open.get(call.getString("id"));
         String data = call.getString("data");
         if (part == null || data == null) {
@@ -150,8 +211,7 @@ public class SaveFilePlugin extends Plugin {
         call.resolve();
     }
 
-    @PluginMethod
-    public void discard(PluginCall call) {
+    private void forget(PluginCall call) {
         Part part = open.remove(call.getString("id"));
         if (part != null) {
             close(part);
@@ -160,8 +220,7 @@ public class SaveFilePlugin extends Plugin {
         call.resolve();
     }
 
-    @PluginMethod
-    public void finish(PluginCall call) {
+    private void offer(PluginCall call) {
         Part part = open.remove(call.getString("id"));
         if (part == null) {
             call.reject("No file");
@@ -176,7 +235,7 @@ public class SaveFilePlugin extends Plugin {
                 .runOnUiThread(
                         () -> {
                             if (waiting != null) {
-                                part.file.delete();
+                                files.execute(part.file::delete);
                                 call.reject("Another file is being saved");
                                 return;
                             }
@@ -187,7 +246,7 @@ public class SaveFilePlugin extends Plugin {
                             } catch (ActivityNotFoundException none) {
                                 waiting = null;
                                 contents = null;
-                                part.file.delete();
+                                files.execute(part.file::delete);
                                 call.reject("No screen to save with");
                             }
                         });
@@ -209,36 +268,64 @@ public class SaveFilePlugin extends Plugin {
         waiting = null;
         contents = null;
         if (place == null) {
-            if (file != null) file.delete();
+            if (file != null) files.execute(file::delete);
             if (call != null) {
                 call.resolve(new JSObject().put("saved", false));
             }
             return;
         }
-        // Off the main thread: the place chosen may be a slow one.
-        getBridge()
-                .execute(
-                        () -> {
-                            // Asked before the write, which empties the file it is given.
-                            boolean empty = isEmpty(place);
-                            if (call == null || file == null) {
-                                if (empty) discard(place);
-                                return;
-                            }
-                            try {
-                                write(place, file);
-                            } catch (IOException | RuntimeException failed) {
-                                if (empty) discard(place);
-                                call.reject("The file could not be written");
-                                return;
-                            } finally {
-                                file.delete();
-                            }
-                            call.resolve(new JSObject().put("saved", true));
-                        });
+        files.execute(() -> save(call, file, place));
     }
 
-    private void write(Uri place, File file) throws IOException {
+    private void save(PluginCall call, File file, Uri place) {
+        // Asked before the write, which empties the file it is given.
+        Long before = sizeAt(place);
+        boolean empty = before != null && before == 0;
+        if (call == null || file == null) {
+            if (empty) discard(place);
+            return;
+        }
+        boolean opened = false;
+        try {
+            if (!empty && !fits(place, file)) throw new IOException("No room");
+            opened = true;
+            if (!write(place, file) && !holds(place, file.length(), before)) {
+                throw new IOException("Not all of it");
+            }
+        } catch (IOException | RuntimeException failed) {
+            if (empty) discard(place);
+            if (opened && !empty) call.reject("The file could not be written", OLDER_FILE);
+            else call.reject("The file could not be written");
+            return;
+        } finally {
+            file.delete();
+        }
+        call.resolve(new JSObject().put("saved", true));
+    }
+
+    /**
+     * Whether {@code file} fits where {@code place} is, once the file there now is gone. {@code true}
+     * when that cannot be known, which is any place but this device's own disks: another app's is not
+     * opened to ask, because it may fetch the whole of the old file first.
+     */
+    private boolean fits(Uri place, File file) {
+        if (!ON_THIS_DEVICE.contains(place.getAuthority())) return true;
+        try (ParcelFileDescriptor old =
+                getContext().getContentResolver().openFileDescriptor(place, "r")) {
+            if (old == null) return true;
+            StructStatVfs disk = Os.fstatvfs(old.getFileDescriptor());
+            long freed = Math.max(old.getStatSize(), 0);
+            return disk.f_bavail * disk.f_frsize + freed >= file.length();
+        } catch (ErrnoException | IOException | RuntimeException unanswered) {
+            return true;
+        }
+    }
+
+    /**
+     * @return whether the disk itself says that it holds the whole file. {@code false} is a place
+     *     that is no disk and could not say.
+     */
+    private boolean write(Uri place, File file) throws IOException {
         // Not "w": the rider may replace a longer file, and "w" can leave its end after this one.
         try (InputStream in = new FileInputStream(file);
                 OutputStream out =
@@ -251,35 +338,64 @@ public class SaveFilePlugin extends Plugin {
                 out.write(some, 0, count);
             }
             out.flush();
-            if (out instanceof FileOutputStream) settle((FileOutputStream) out);
+            return out instanceof FileOutputStream
+                    && settle((FileOutputStream) out, file.length());
         }
     }
 
     /**
      * Wait until the bytes are on the disk, so that a full or removed card is a failed save and not a
-     * saved one. A place that is no disk, such as a cloud app's pipe, answers {@code EINVAL}: it has
-     * been handed every byte, and says no more than that.
+     * saved one, and read back how many there are. A place that is no disk, such as a cloud app's
+     * pipe, answers {@code EINVAL}: it has been handed every byte, and says no more than that.
      */
-    private static void settle(FileOutputStream out) throws IOException {
+    private static boolean settle(FileOutputStream out, long expected) throws IOException {
         try {
             Os.fsync(out.getFD());
+            StructStat kept = Os.fstat(out.getFD());
+            if (!OsConstants.S_ISREG(kept.st_mode)) return false;
+            if (kept.st_size != expected) throw new IOException("Not all of it");
+            return true;
         } catch (ErrnoException failed) {
             if (failed.errno != OsConstants.EINVAL) throw new IOException("Not written");
+            return false;
         }
     }
 
     /**
-     * Whether the document says it holds nothing. One that does not say, or that cannot be asked, is
-     * taken for a file of the rider's: an empty file left behind is the smaller harm.
+     * Whether a place that is no disk kept the whole file, as far as it says. It is still taking the
+     * file in when the write ends, so a size that grows is waited for, and one that it does not state
+     * or has not brought up to date is no evidence. A wrong one that stays is.
      */
-    private boolean isEmpty(Uri place) {
+    private boolean holds(Uri place, long expected, Long before) {
+        Long last = null;
+        int still = 0;
+        for (int ask = 0; ask < ASKS; ask += 1) {
+            Long size = sizeAt(place);
+            if (size == null || size == expected || size.equals(before)) return true;
+            still = size.equals(last) ? still + 1 : 1;
+            if (still == STILL) return false;
+            last = size;
+            try {
+                Thread.sleep(ASK_EVERY_MS);
+            } catch (InterruptedException ended) {
+                return true;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * What the document says it holds, or null. ⚠️ One that does not say, or that cannot be asked, is
+     * not taken for an empty one: an empty file left behind is the smaller harm.
+     */
+    private Long sizeAt(Uri place) {
         try (Cursor row =
                 getContext()
                         .getContentResolver()
                         .query(place, new String[] {OpenableColumns.SIZE}, null, null, null)) {
-            return row != null && row.moveToFirst() && !row.isNull(0) && row.getLong(0) == 0;
+            return row != null && row.moveToFirst() && !row.isNull(0) ? row.getLong(0) : null;
         } catch (RuntimeException unanswered) {
-            return false;
+            return null;
         }
     }
 

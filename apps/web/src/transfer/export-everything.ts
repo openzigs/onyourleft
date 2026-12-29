@@ -131,8 +131,12 @@ import {
   type WorkoutBlockFact,
   type WorkoutGoalsRead,
   workoutBlockFactsOf,
+  type ActivitySummary,
+  type RouteRecord,
+  type WorkoutRecord,
 } from '@onyourleft/store';
 
+import { webCryptoDigest } from './browser';
 import { ActivityExportError, exportActivity, fileStemOf } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
 import type { AccountStore, DownloadableFile, TransferStore } from './store-port';
@@ -462,6 +466,12 @@ export interface AccountExportReport {
    * manifest's `camera` says — #5068. Fewer went is a copy that is not whole.
    */
   readonly pictures: { readonly kept: number; readonly written: number };
+  /**
+   * The marks of everything these files hold **in full** (`held.ts`), which is
+   * what *Erase* may rest on in an app — #5068. A ride in a format that drops
+   * part of every ride (GPX, TCX), or that lost something in this one, is not.
+   */
+  readonly carried: readonly string[];
   /**
    * What to pass as `after` to continue, or `undefined` when the library ended
    * inside this run.
@@ -804,6 +814,28 @@ export function cameraFrameFile(fileName: string, bytes: Uint8Array): Downloadab
   return { fileName, bytes, mediaType: 'image/jpeg' };
 }
 
+/** A ride's mark in {@link AccountExportReport.carried} — `held.ts`. Not its load or its race facts: the app works those out later, by itself. */
+export function rideMark(ride: ActivitySummary): string {
+  return `ride ${JSON.stringify([
+    ride.id,
+    ride.name,
+    ride.startedAt,
+    ride.elapsedTime,
+    ride.movingTime,
+    ride.distance,
+  ])}`;
+}
+
+/** A route or a workout, as a digest: a long route is megabytes of text. */
+export async function rowMark(row: RouteRecord | WorkoutRecord): Promise<string> {
+  return `row ${await webCryptoDigest(new TextEncoder().encode(JSON.stringify(row)))}`;
+}
+
+/** A kept picture, which nothing edits. */
+export function pictureMark(id: string): string {
+  return `picture ${id}`;
+}
+
 /**
  * Export every ride this athlete has, plus the manifest.
  *
@@ -858,6 +890,7 @@ export async function exportEverything(
   const more = summaries.length > limit;
 
   const outcomes: AccountExportOutcome[] = [];
+  const marks: string[] = [];
   const listed: ManifestEntry[] = [];
 
   // ⚠️ **Stems are made unique here, and are not unique on their own.**
@@ -929,6 +962,7 @@ export async function exportEverything(
       const file = { ...exported.file, fileName };
       await onFile(file);
       written = true;
+      if (format === 'fit' && exported.lost.length === 0) marks.push(rideMark(summary));
       outcome = {
         activityId: summary.id,
         fileName,
@@ -1061,6 +1095,7 @@ export async function exportEverything(
       // uncaught — the same call the signed record beside it makes.
       await onFile(cameraFrameFile(name, frame.bytes));
       cameraFiles.push(name);
+      marks.push(pictureMark(frame.id));
       if (snapshot && frame.activityId !== null) {
         snapshots.push({
           file: name,
@@ -1105,6 +1140,8 @@ export async function exportEverything(
     }),
   );
 
+  marks.push(...(await Promise.all([...routes, ...workouts].map(rowMark))));
+
   const cancelled = outcomes.filter((each) => each.kind === 'cancelled').length;
   // ⚠️ **The last ride this run actually finished with, not the last one it
   // looked at.** Taking `wanted.at(-1)` pointed the cursor past every ride a
@@ -1122,6 +1159,7 @@ export async function exportEverything(
     cancelled,
     signedRecords: outcomes.filter((each) => each.signedRecord !== undefined).length,
     pictures: { kept: keptCameraFrames, written: cameraFiles.length },
+    carried: marks,
     // More to do when the library ran past the limit **or** when this run was
     // stopped part-way. Both mean "there is more of your history than this
     // archive holds", which is the only thing the sentence claims.

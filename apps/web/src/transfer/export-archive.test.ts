@@ -14,8 +14,11 @@ import {
   createStoreHarness,
   resetFixtureIds,
   rideFor,
+  routeFor,
   seedAthletes,
   streamSetFor,
+  workoutFor,
+  type PersistentStore,
   type StoreHarness,
 } from '@onyourleft/store/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,6 +35,7 @@ import {
 } from './export-archive';
 import { exportEverything, MANIFEST_FILE_NAME } from './export-everything';
 import type { ActivityFileFormat } from './file-format';
+import { everythingHeld } from './held';
 import { importActivityFiles } from './import-batch';
 import type { DownloadableFile } from './store-port';
 
@@ -107,11 +111,15 @@ async function downloads(format: ActivityFileFormat): Promise<readonly Downloada
 const inside = (app: AppFiles, index = 0): readonly string[] =>
   unzip(app.saved[index]?.bytes ?? new Uint8Array()).map((each) => each.name);
 
+/** What the device holds and those files do not. */
+const missing = (now: readonly string[], carried: readonly string[] = []): readonly string[] =>
+  now.filter((each) => !carried.includes(each));
+
 /** A manifest's own time is the moment it was made, so that line is not compared. */
-const settled = (name: string, bytes: Uint8Array): string =>
-  Buffer.from(bytes)
-    .toString('latin1')
-    .replace(name === MANIFEST_FILE_NAME ? /"exportedAt": \d+/ : /$^/, '');
+const settled = (name: string, bytes: Uint8Array): string => {
+  const text = Buffer.from(bytes).toString('latin1');
+  return name === MANIFEST_FILE_NAME ? text.replace(/"exportedAt": \d+/, '') : text;
+};
 
 describe('one archive, saved once — #5068', () => {
   it('opens one save screen, for one file that holds what a browser downloads, byte for byte', async () => {
@@ -331,5 +339,87 @@ describe('a library too large for one file — #5068', () => {
     expect(whole).toMatchObject({ report: { pictures: { kept: 1, written: 1 } } });
     const full = await archive(scriptedAppFiles(), { stopAt: 1 });
     expect(full).toMatchObject({ report: { pictures: { kept: 1, written: 0 } } });
+  });
+
+  it('carries every kept picture once the files of a library hold them all between them', async () => {
+    await seed(['One', 'Two']);
+    await harness.write(async (store) => store.putCameraFrame(cameraFrameFor(ATHLETE_A)));
+    const now = await harness.read(async (store) => everythingHeld(store, ATHLETE_A));
+    expect(now).toHaveLength(3);
+    const first = await archive(scriptedAppFiles(), { format: 'fit', stopAt: 1 });
+    const one = first.kind === 'saved' ? first.report : undefined;
+    expect(one?.pictures).toStrictEqual({ kept: 1, written: 0 });
+    expect(missing(now, one?.carried)).toHaveLength(2);
+    const second = await archive(scriptedAppFiles(), {
+      format: 'fit',
+      after: one?.continueAfter,
+    });
+    const two = second.kind === 'saved' ? second.report : undefined;
+    expect(missing(now, [...(one?.carried ?? []), ...(two?.carried ?? [])])).toStrictEqual([]);
+  });
+
+  it('does not hold in full a ride that lost something in its file', async () => {
+    // 1970: a start that FIT has no instant for.
+    const ride = rideFor(ATHLETE_A, { startedAt: unixSeconds(1000) });
+    await harness.write(async (store) => {
+      await store.putActivity(ride);
+      await store.putStreamSet(streamSetFor(ride, { sampleCount: 60 }));
+    });
+    const ended = await archive(scriptedAppFiles(), { format: 'fit' });
+    const report = ended.kind === 'saved' ? ended.report : undefined;
+    expect(report?.outcomes[0]?.lost).not.toStrictEqual([]);
+    expect(report?.carried).toStrictEqual([]);
+  });
+
+  it.each([
+    [
+      'a picture, though as many are kept',
+      async (store: PersistentStore) => {
+        await store.deleteCameraFrames(ATHLETE_A);
+        await store.putCameraFrame(cameraFrameFor(ATHLETE_A));
+      },
+    ],
+    [
+      'a workout',
+      async (store: PersistentStore) => {
+        await store.putWorkout(workoutFor(ATHLETE_A));
+      },
+    ],
+    [
+      'an edit to a route',
+      async (store: PersistentStore) => {
+        const [route] = await store.listRoutes(ATHLETE_A);
+        if (route !== undefined) await store.putRoute({ ...route, name: 'Renamed' });
+      },
+    ],
+    [
+      'an edit to a workout',
+      async (store: PersistentStore) => {
+        const [workout] = await store.listWorkouts(ATHLETE_A);
+        if (workout !== undefined) await store.putWorkout({ ...workout, name: 'Renamed' });
+      },
+    ],
+    [
+      'an edit to a ride',
+      async (store: PersistentStore) => {
+        const [ride] = await store.listActivitySummaries(ATHLETE_A);
+        const row = ride && (await store.getActivity(ATHLETE_A, ride.id));
+        if (row !== undefined) await store.putActivity({ ...row, name: 'Renamed' });
+      },
+    ],
+  ] as const)('does not hold what was written since: %s', async (_, write) => {
+    await seed(['One']);
+    await harness.write(async (store) => {
+      await store.putCameraFrame(cameraFrameFor(ATHLETE_A));
+      await store.putRoute(routeFor(ATHLETE_A));
+      await store.putWorkout(workoutFor(ATHLETE_A));
+    });
+    const ended = await archive(scriptedAppFiles(), { format: 'fit' });
+    const carried = ended.kind === 'saved' ? ended.report.carried : undefined;
+    const read = async (): Promise<readonly string[]> =>
+      harness.read(async (store) => everythingHeld(store, ATHLETE_A));
+    expect(missing(await read(), carried)).toStrictEqual([]);
+    await harness.write(write);
+    expect(missing(await read(), carried)).toHaveLength(1);
   });
 });

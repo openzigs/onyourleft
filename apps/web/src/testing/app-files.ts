@@ -14,8 +14,11 @@ import { openShellFile, saveFileInShell, type SaveFilePlugin } from '@onyourleft
 import type { CapacitorGlobal } from '../support/capacitor';
 import { platformFileSaver, type FileSaver, type ShellSaveModule } from '../transfer/save-file';
 
-/** What the rider does on the save screen, or that the write fails there. */
-export type AtTheScreen = 'choose' | 'leave' | 'fail';
+/**
+ * What the rider does on the save screen, or that the write fails there:
+ * `damage` is Android's, over a file they already had.
+ */
+export type AtTheScreen = 'choose' | 'leave' | 'fail' | 'damage';
 
 export interface AppFiles {
   readonly saver: FileSaver & Required<Pick<FileSaver, 'openFile'>>;
@@ -63,6 +66,7 @@ export function scriptedAppFiles(
       const answer = await screen(file.name);
       open.delete(id);
       if (answer === 'fail') throw new Error('EIO /storage/emulated/0');
+      if (answer === 'damage') throw Object.assign(new Error('EIO'), { code: 'OLDER_FILE' });
       if (answer === 'leave') return { saved: false };
       saved.push({ name: file.name, bytes: new Uint8Array(Buffer.concat(file.bytes)) });
       return { saved: true };

@@ -13,8 +13,8 @@
  * - **Android**: `SaveFilePlugin.java`, the Storage Access Framework's *create a
  *   document*. It needs no permission on any Android this app runs on, and
  *   reaches only the one document the rider names.
- * - **iOS**: `SaveFilePlugin.swift`, `UIDocumentPickerViewController` exporting
- *   a copy.
+ * - **iOS**: `SaveFilePlugin.swift`, `UIDocumentPickerViewController`, to which
+ *   the app's own file is handed over.
  *
  * The rider chooses the folder in both, and may leave without choosing one.
  *
@@ -52,8 +52,9 @@ export interface SaveFilePlugin {
   /**
    * Open the system's save screen and, once a place is chosen, write the file
    * there. `saved` is false when the rider left without choosing one; a file
-   * that could not be written is a rejection. The app's own copy is gone after
-   * any answer.
+   * that could not be written is a rejection, whose `code` is `OLDER_FILE` on
+   * Android when a file the rider already had may be damaged. The app's own copy
+   * is deleted after any answer.
    */
   finish(options: { readonly id: string }): Promise<{ readonly saved: boolean }>;
   /** Forget a file that is not to be saved. */

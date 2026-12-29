@@ -6,15 +6,26 @@
 //
 // The page hands a file over in parts, so that it never holds a whole one:
 // `begin` names it and answers an `id`, `append` adds base64 `data`, and
-// `finish` offers it on the system's export screen, which copies it to the
+// `finish` offers it on the system's export screen, which moves it to the
 // folder the rider chooses. It answers `saved: true` once the system has
-// copied it, `saved: false` when they leave without choosing, and rejects when
+// taken it, `saved: false` when they leave without choosing, and rejects when
 // the file cannot be written. `discard` forgets a file the page gave up on. It
 // answers no path, so a page learns only whether the file was saved.
+//
+// ⚠️ Moved, not copied, because that leaves proof. When a rider replaces a file
+// the system now and then says that they cancelled, after it has replaced it:
+// about once in thirty on the simulator, and with no word of a pick then or
+// later. A file that is no longer in this app's folder was saved, whatever the
+// screen said, and one that is still there was not.
 //
 // Until it is saved a file is in a temporary folder of its own, removed
 // whichever way the save ends. `load` removes any the app was closed in the
 // middle of.
+//
+// ⚠️ Nothing slow here runs on Capacitor's queue, which carries every plugin's
+// calls: a trainer's stop and its next target wait behind whatever is on it,
+// with a person on the pedals. A method only passes its call to `files`, this
+// plugin's own queue.
 
 import Capacitor
 import Foundation
@@ -39,22 +50,64 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
         var folder: URL { file.deletingLastPathComponent() }
     }
 
-    /// By the id the page was given. Capacitor calls every plugin method on one
-    /// serial queue, and nothing else reads this.
+    /// The save the export screen is open for, and the file it takes.
+    private final class Waiting {
+        let call: CAPPluginCall
+        let part: Part
+        let size: Int?
+        let picker: UIViewController
+        /// Whether the screen appeared at all.
+        var shown = false
+
+        init(_ call: CAPPluginCall, _ part: Part, _ size: Int?, _ picker: UIViewController) {
+            self.call = call
+            self.part = part
+            self.size = size
+            self.picker = picker
+        }
+    }
+
+    /// Everything slow, in the order it was asked for.
+    private let files = DispatchQueue(label: "dev.openzigs.onyourleft.save-file")
+
+    /// By the id the page was given. Read and set on `files` alone.
     private var open: [String: Part] = [:]
 
-    /// The save the export screen is open for, and the file it copies.
     /// Read and set on the main thread.
-    private var waiting: (call: CAPPluginCall, file: URL)?
+    private var waiting: Waiting?
+
+    /// How long a screen has to appear, and how long one that has gone has to
+    /// say that a file was picked on it.
+    private static let grace: TimeInterval = 2
+
+    /// How long the app's copy outlives a screen that was left. The system may
+    /// still be reading it, and is never told that nobody waits.
+    private static let kept: TimeInterval = 120
 
     private static let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("save-file", isDirectory: true)
 
     override public func load() {
-        try? FileManager.default.removeItem(at: Self.folder)
+        files.async { try? FileManager.default.removeItem(at: Self.folder) }
     }
 
     @objc func begin(_ call: CAPPluginCall) {
+        files.async { self.start(call) }
+    }
+
+    @objc func append(_ call: CAPPluginCall) {
+        files.async { self.add(call) }
+    }
+
+    @objc func discard(_ call: CAPPluginCall) {
+        files.async { self.forget(call) }
+    }
+
+    @objc func finish(_ call: CAPPluginCall) {
+        files.async { self.close(call) }
+    }
+
+    private func start(_ call: CAPPluginCall) {
         guard let name = call.getString("name") else {
             call.reject("No file")
             return
@@ -75,7 +128,7 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["id": id])
     }
 
-    @objc func append(_ call: CAPPluginCall) {
+    private func add(_ call: CAPPluginCall) {
         guard let part = open[call.getString("id") ?? ""],
               let encoded = call.getString("data"),
               let data = Data(base64Encoded: encoded)
@@ -92,7 +145,7 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
-    @objc func discard(_ call: CAPPluginCall) {
+    private func forget(_ call: CAPPluginCall) {
         if let part = open.removeValue(forKey: call.getString("id") ?? "") {
             try? part.out.close()
             try? FileManager.default.removeItem(at: part.folder)
@@ -100,7 +153,7 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
-    @objc func finish(_ call: CAPPluginCall) {
+    private func close(_ call: CAPPluginCall) {
         guard let part = open.removeValue(forKey: call.getString("id") ?? "") else {
             call.reject("No file")
             return
@@ -112,52 +165,83 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("The file could not be written")
             return
         }
+        let size = Self.size(of: part.file)
         DispatchQueue.main.async {
-            self.offer(part, for: call)
+            self.offer(part, of: size, for: call)
         }
     }
 
-    private func offer(_ part: Part, for call: CAPPluginCall) {
+    private func offer(_ part: Part, of size: Int?, for call: CAPPluginCall) {
         guard waiting == nil else {
-            try? FileManager.default.removeItem(at: part.folder)
+            remove(part)
             call.reject("Another file is being saved")
             return
         }
         guard var screen = bridge?.viewController else {
-            try? FileManager.default.removeItem(at: part.folder)
+            remove(part)
             call.reject("No screen to save with")
             return
         }
         // A screen already showing another shows no second one, and says nothing.
-        while let shown = screen.presentedViewController { screen = shown }
-        waiting = (call, part.file)
-        let picker = UIDocumentPickerViewController(forExporting: [part.file], asCopy: true)
+        while let shown = screen.presentedViewController, !shown.isBeingDismissed { screen = shown }
+        let picker = UIDocumentPickerViewController(forExporting: [part.file], asCopy: false)
         picker.delegate = self
         // A sheet swiped away is a rider leaving too.
         picker.presentationController?.delegate = self
-        screen.present(picker, animated: true)
+        let asked = Waiting(call, part, size, picker)
+        waiting = asked
+        screen.present(picker, animated: true) { asked.shown = true }
+        // The system refuses a screen without a word, and every later save would
+        // wait for this one.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.grace) {
+            guard self.waiting === asked, !asked.shown, picker.presentingViewController == nil
+            else { return }
+            self.waiting = nil
+            self.remove(part)
+            call.reject("No screen to save with")
+        }
     }
 
-    /// Answer the page once, whichever of the delegate's calls comes first.
-    /// `copy` is the file the system made, or `nil` for a rider who left.
-    private func finish(copy: URL?) {
-        guard let (call, file) = waiting else { return }
+    private func remove(_ part: Part, after delay: TimeInterval = 0) {
+        files.asyncAfter(deadline: .now() + delay) {
+            try? FileManager.default.removeItem(at: part.folder)
+        }
+    }
+
+    /// The system put the file here, or named no place.
+    private func picked(_ place: URL?, on screen: UIViewController) {
+        guard let asked = waiting, asked.picker === screen else { return }
         waiting = nil
-        let expected = Self.size(of: file)
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
-        guard let copy else {
-            call.resolve(["saved": false])
-            return
+        files.async {
+            try? FileManager.default.removeItem(at: asked.part.folder)
+            guard let place else {
+                asked.call.reject("The file could not be written")
+                return
+            }
+            // One that can be read there and is not the whole file is not a saved one.
+            let scoped = place.startAccessingSecurityScopedResource()
+            defer { if scoped { place.stopAccessingSecurityScopedResource() } }
+            if let written = Self.size(of: place), written != asked.size {
+                asked.call.reject("The file could not be written")
+                return
+            }
+            asked.call.resolve(["saved": true])
         }
-        // The system answers once it has copied the file. A copy that can be
-        // read and is not the whole file is not a saved one.
-        let scoped = copy.startAccessingSecurityScopedResource()
-        defer { if scoped { copy.stopAccessingSecurityScopedResource() } }
-        if let written = Self.size(of: copy), written != expected {
-            call.reject("The file could not be written")
-            return
+    }
+
+    /// The screen has gone. ⚠️ That is not yet a rider who left. A pick that is
+    /// still to come wins, and so does a file that the system has taken.
+    private func gone(_ screen: UIViewController) {
+        guard let asked = waiting, asked.picker === screen else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.grace) {
+            guard self.waiting === asked else { return }
+            self.waiting = nil
+            self.files.async {
+                let taken = !FileManager.default.fileExists(atPath: asked.part.file.path)
+                self.remove(asked.part, after: Self.kept)
+                asked.call.resolve(["saved": taken])
+            }
         }
-        call.resolve(["saved": true])
     }
 
     private static func size(of file: URL) -> Int? {
@@ -170,16 +254,16 @@ extension SaveFilePlugin: UIDocumentPickerDelegate {
         _ controller: UIDocumentPickerViewController,
         didPickDocumentsAt urls: [URL]
     ) {
-        finish(copy: urls.first)
+        picked(urls.first, on: controller)
     }
 
     public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        finish(copy: nil)
+        gone(controller)
     }
 }
 
 extension SaveFilePlugin: UIAdaptivePresentationControllerDelegate {
     public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        finish(copy: nil)
+        gone(presentationController.presentedViewController)
     }
 }

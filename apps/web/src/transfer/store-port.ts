@@ -25,6 +25,7 @@ import type {
   DeviceKeyRecord,
   FramingReferenceRecord,
   SideCameraReportRecord,
+  RecordingSessionListing,
   RideWriteUpRecord,
   RiderTextKind,
   RiderTextRecord,
@@ -185,6 +186,8 @@ export interface AccountStore {
    * about, #801's criterion. Read per ride, like the report.
    */
   getRideWriteUp(owner: AthleteId, activity: ActivityId): Promise<RideWriteUpRecord | undefined>;
+  /** The recordings not yet saved as rides, which no export carries (#5068, `held.ts`). */
+  readRecordingSessions(owner: AthleteId): Promise<RecordingSessionListing>;
 }
 
 /**

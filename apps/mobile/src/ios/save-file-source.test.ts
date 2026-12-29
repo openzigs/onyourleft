@@ -24,6 +24,14 @@ const bridge = swiftCode(readFileSync(join(APP, 'OnYourLeftBridgeViewController.
 const project = readFileSync(join(APP, '../App.xcodeproj/project.pbxproj'), 'utf8');
 const adapter = readFileSync(join(import.meta.dirname, '../save-file/save-file.ts'), 'utf8');
 
+/** One method of the class, from its name to its own closing brace. */
+function method(name: string): string {
+  const from = plugin.indexOf(name);
+  expect(from).toBeGreaterThan(0);
+  const rest = plugin.slice(from);
+  return rest.slice(0, rest.indexOf('\n    }\n'));
+}
+
 /** The name `save-file.ts` hands `registerPlugin`. */
 const registeredName = /registerPlugin<SaveFilePlugin>\('(\w+)'\)/.exec(adapter)?.[1];
 
@@ -46,9 +54,29 @@ describe('SaveFilePlugin.swift answers the web side (#5068)', () => {
     ]);
   });
 
-  it('offers a copy on the system’s export screen, named by its last component alone', () => {
+  it('does nothing slow on Capacitor’s queue, where a trainer’s stop would wait behind it', () => {
+    // The whole body of each method: whatever stood beside the hand-over would run there.
+    const bodies = [
+      ...plugin.matchAll(/@objc func \w+\(_ call: CAPPluginCall\) \{\n([\s\S]*?)\n {4}\}\n/g),
+    ].map((each) => (each[1] ?? '').trim());
+    expect(bodies).toStrictEqual([
+      'files.async { self.start(call) }',
+      'files.async { self.add(call) }',
+      'files.async { self.forget(call) }',
+      'files.async { self.close(call) }',
+    ]);
+    // A serial queue of its own.
+    expect(plugin).toMatch(/private let files = DispatchQueue\(label: "[\w.-]+"\)/);
+    // Nor on the main one, which draws the ride.
+    expect(method('func load(')).toContain('files.async { try? FileManager');
+    expect(method('func remove(')).toMatch(/files\.asyncAfter\([^{]*\{\s*try\? FileManager/);
+    expect(method('func picked(').split('files.async {')[0]).not.toMatch(/FileManager|size\(of/);
+    expect(method('func offer(')).not.toMatch(/FileManager/);
+  });
+
+  it('offers the file on the system’s export screen, to be moved from there, named by its last component alone', () => {
     expect(plugin).toContain(
-      'UIDocumentPickerViewController(forExporting: [part.file], asCopy: true)',
+      'UIDocumentPickerViewController(forExporting: [part.file], asCopy: false)',
     );
     expect(plugin).toContain('(name as NSString).lastPathComponent');
     expect(plugin).toContain('picker.delegate = self');
@@ -59,38 +87,67 @@ describe('SaveFilePlugin.swift answers the web side (#5068)', () => {
     expect(plugin).not.toMatch(/Data\(contentsOf:/);
   });
 
-  it('answers that it was saved only when the system made the whole copy, whichever way they leave', () => {
-    expect(plugin).toMatch(
-      /didPickDocumentsAt urls: \[URL\]\s*\)\s*\{\s*finish\(copy: urls\.first\)/,
-    );
-    expect(plugin).toMatch(/func documentPickerWasCancelled\([^)]*\)\s*\{\s*finish\(copy: nil\)/);
-    expect(plugin).toMatch(
-      /func presentationControllerDidDismiss\([^)]*\)\s*\{\s*finish\(copy: nil\)/,
-    );
-    const finish = plugin.slice(plugin.indexOf('func finish(copy:'));
-    // A rider who left is answered first, then a copy cut short, and only then a save.
-    const left = finish.indexOf('call.resolve(["saved": false])');
-    const short = finish.indexOf('written != expected');
-    const saved = finish.indexOf('call.resolve(["saved": true])');
-    expect(left).toBeGreaterThan(finish.indexOf('guard let copy else'));
-    expect(short).toBeGreaterThan(left);
+  it('answers that it was saved only when the system made the whole copy', () => {
+    expect(method('didPickDocumentsAt urls')).toContain('picked(urls.first, on: controller)');
+    const picked = method('func picked(');
+    // A pick that names no copy is a failure, not a rider who left; then a copy cut short.
+    const none = picked.indexOf('guard let place else');
+    const short = picked.indexOf('written != asked.size');
+    const saved = picked.indexOf('call.resolve(["saved": true])');
+    expect(none).toBeGreaterThan(0);
+    expect(short).toBeGreaterThan(none);
     expect(saved).toBeGreaterThan(short);
-    expect(finish.slice(short, saved)).toMatch(
-      /\{\s*call\.reject\("The file could not be written"\)\s*return\s*\}/,
-    );
+    for (const end of [picked.slice(none, short), picked.slice(short, saved)])
+      expect(end).toMatch(
+        /\{\s*asked\.call\.reject\("The file could not be written"\)\s*return\s*\}/,
+      );
     expect(plugin.match(/"saved": true/g)).toHaveLength(1);
+    expect(picked).not.toContain('"saved": false');
+    // Counted while the file is still there: the system takes it away.
+    expect(method('func close(')).toContain('let size = Self.size(of: part.file)');
+  });
+
+  it('lets a pick win over the screen having gone, and keeps the file the system may be reading — #5068', () => {
+    expect(method('func documentPickerWasCancelled(')).toContain('gone(controller)');
+    expect(method('func presentationControllerDidDismiss(')).toContain(
+      'gone(presentationController.presentedViewController)',
+    );
+    const gone = method('func gone(');
+    const later = gone.indexOf('DispatchQueue.main.asyncAfter(deadline: .now() + Self.grace) {');
+    expect(later).toBeGreaterThan(0);
+    // Nothing is answered or removed before the wait, and nothing after a pick.
+    expect(gone.slice(0, later)).not.toMatch(/resolve|remove|waiting = nil/);
+    const then = gone.slice(later);
+    expect(then).toMatch(
+      /guard self\.waiting === asked else \{ return \}\s*self\.waiting = nil\s*self\.files\.async \{/,
+    );
+    expect(then).toContain('self.remove(asked.part, after: Self.kept)');
+    // A file the system took was saved, though it said that the rider cancelled.
+    expect(then).toMatch(
+      /let taken = !FileManager\.default\.fileExists\(atPath: asked\.part\.file\.path\)[\s\S]*resolve\(\["saved": taken\]\)/,
+    );
+    // And a screen that answers late is not taken for the next one.
+    for (const each of [gone, method('func picked(')])
+      expect(each).toContain('guard let asked = waiting, asked.picker === screen else { return }');
+  });
+
+  it('gives up on a screen that never appeared, so that the next save is not kept waiting — #5068', () => {
+    const offer = method('func offer(');
+    expect(offer).toContain('screen.present(picker, animated: true) { asked.shown = true }');
+    expect(offer.slice(offer.indexOf('screen.present('))).toMatch(
+      /asyncAfter\([^{]*\{\s*guard self\.waiting === asked, !asked\.shown, picker\.presentingViewController == nil\s*else \{ return \}\s*self\.waiting = nil\s*self\.remove\(part\)\s*call\.reject\(/,
+    );
   });
 
   it('removes its own copy when it is done, when it could not write it, and from a last run', () => {
-    const finish = plugin.slice(plugin.indexOf('func finish(copy:'));
-    expect(finish.slice(0, finish.indexOf('guard let copy else'))).toContain(
-      'removeItem(at: file.deletingLastPathComponent())',
+    const picked = method('func picked(');
+    expect(picked.slice(0, picked.indexOf('guard let place else'))).toContain(
+      'removeItem(at: asked.part.folder)',
     );
-    const discard = plugin.slice(plugin.indexOf('func discard('), plugin.indexOf('func finish(_'));
-    expect(discard).toContain('FileManager.default.removeItem(at: part.folder)');
-    const load = plugin.slice(plugin.indexOf('func load()'), plugin.indexOf('func begin('));
-    expect(load).toContain('FileManager.default.removeItem(at: Self.folder)');
-    const caught = plugin.slice(plugin.indexOf('} catch {'), plugin.indexOf('call.resolve(["id"'));
+    expect(method('func forget(')).toContain('FileManager.default.removeItem(at: part.folder)');
+    expect(method('func load(')).toContain('FileManager.default.removeItem(at: Self.folder)');
+    const start = method('func start(');
+    const caught = start.slice(start.indexOf('} catch {'));
     expect(caught).toContain('FileManager.default.removeItem(at: folder)');
     expect(caught).toContain('call.reject("The file could not be written")');
   });

@@ -9,18 +9,19 @@
  * Every state is audited (§4e), because a browser draws none of these.
  */
 
-import { unixSeconds } from '@onyourleft/domain';
-import { activityId, routeId } from '@onyourleft/store';
+import { seconds, unixSeconds } from '@onyourleft/domain';
+import { activityId, recordingSessionId, routeId } from '@onyourleft/store';
 import {
   ATHLETE_A,
   createStoreHarness,
   rideFor,
+  routeFor,
   seedAthletes,
   streamSetFor,
   type StoreHarness,
 } from '@onyourleft/store/testing';
 import type { JSX } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
 import { scriptedAppFiles, type AppFiles, type AtTheScreen } from '../testing/app-files';
@@ -41,6 +42,8 @@ import {
   ERASE_REFUSAL_TEXT,
   eraseDecision,
 } from './erase-device';
+import { lossyChannelNames } from './export-activity';
+import type * as Archive from './export-archive';
 import type { FileJobId } from './file-jobs';
 import type { TransferPort } from './store-port';
 import { faultedGpx } from './testing';
@@ -52,10 +55,22 @@ import {
   TransferView,
 } from './TransferView';
 
+/** Where an archive is full, for a test that cannot make three gigabytes. */
+const full = vi.hoisted((): { at: number | undefined } => ({ at: undefined }));
+vi.mock('./export-archive', async (actual) => {
+  const real = await actual<typeof Archive>();
+  return {
+    ...real,
+    exportArchive: async (options: Archive.ArchiveOptions) =>
+      real.exportArchive({ ...options, stopAt: full.at }),
+  };
+});
+
 let mounted: Mounted | undefined;
 let harness: StoreHarness | undefined;
 
 afterEach(async () => {
+  full.at = undefined;
   mounted?.unmount();
   mounted = undefined;
   await harness?.destroy();
@@ -89,6 +104,19 @@ function audited(): void {
 }
 
 const EMPTY = 'Empty';
+
+/** Choose one GPX file on Import and start it. */
+async function startImport(file = new File([faultedGpx()], 'later.gpx')): Promise<void> {
+  const input = document.querySelector<HTMLInputElement>('#oyl-import-files');
+  if (input === null) throw new Error('no import input');
+  Object.defineProperty(input, 'files', {
+    value: { length: 1, item: () => file, 0: file, [Symbol.iterator]: () => [file].values() },
+    configurable: true,
+  });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  await press('Import 1');
+}
 
 /** Files, in an app, over these rides. */
 async function open(
@@ -152,6 +180,21 @@ async function open(
   };
 }
 
+async function openTwo(
+  names: readonly string[],
+): Promise<{ readonly app: AppFiles } & Awaited<ReturnType<typeof open>>> {
+  const app = scriptedAppFiles();
+  return { app, ...(await open(app, 'everything', names)) };
+}
+
+async function chooseFormat(format: string): Promise<void> {
+  const select = document.querySelector<HTMLSelectElement>('#oyl-everything-format');
+  if (select === null) throw new Error('no format');
+  select.value = format;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+}
+
 /** A save screen that waits for the test to answer it. */
 function waiting(): {
   readonly app: AppFiles;
@@ -197,6 +240,10 @@ describe('one ride, in an app — #5068', () => {
       'fail',
       'The file was not saved. This device could not write it. Check that it has free space, then try again.',
     ],
+    [
+      'damage',
+      'The file was not saved. This device could not write it. If you chose to replace a file you already had, that older file may be damaged. Check that it has free space, then try again.',
+    ],
   ] as const)('says that it was not saved: %s', async (how, said) => {
     const app = scriptedAppFiles(() => how);
     await open(app, 'export', ['One']);
@@ -234,6 +281,10 @@ describe('everything, in an app — #5068', () => {
   it.each([
     ['leave', ARCHIVE_NOT_SAVED.cancelled.text],
     ['fail', ARCHIVE_NOT_SAVED.failed.text],
+    [
+      'damage',
+      'The file could not be saved, so there is no copy. If you chose to replace a file you already had, that older file may be damaged. Check that this device has free space, then export again.',
+    ],
   ] as const)('says that there is no copy: %s', async (how, said) => {
     const app = scriptedAppFiles(() => how);
     await open(app, 'everything');
@@ -292,6 +343,7 @@ describe('what a saved archive is said to hold — #5068', () => {
     cancelled: 0,
     signedRecords: 0,
     pictures: { kept: 2, written: 2 },
+    carried: [],
     continueAfter: undefined,
   };
 
@@ -303,6 +355,29 @@ describe('what a saved archive is said to hold — #5068', () => {
       'One file with 1 ride was saved in the folder you chose. 1 ride could not be put in it, ' +
         'and the file says which. 1 picture you kept did not fit in it.',
     );
+    expect(archiveSentence(whole, { current: false })).toBe(
+      'One file with 3 rides was saved in the folder you chose. ' +
+        'It is not a complete copy of what this device holds now.',
+    );
+  });
+
+  it.each([
+    ['gpx', 'A GPX file cannot carry the distance at each point,'],
+    ['tcx', 'A TCX file cannot carry '],
+  ] as const)('names what .%s leaves out, and the format that keeps more', (format, said) => {
+    const sentence = archiveSentence(whole, { format });
+    expect(sentence).toContain(said);
+    for (const each of lossyChannelNames(format)) expect(sentence).toContain(each);
+    expect(sentence).toMatch(/, so this is not a complete copy\. FIT keeps more\.$/);
+  });
+
+  it('says what one ride lost in a format that holds the rest', () => {
+    const lost = ['a value this format cannot hold was left out'];
+    const outcome = { activityId: activityId('a'), fileName: 'a.fit', kind: 'exported' } as const;
+    const outcomes = [{ ...outcome, lost, reason: undefined, signedRecord: undefined }];
+    expect(archiveSentence({ ...whole, outcomes })).toContain(
+      'Not everything fitted in the ride files: a value this format cannot hold was left out.',
+    );
   });
 
   it('names the next file, and the end', () => {
@@ -310,7 +385,14 @@ describe('what a saved archive is said to hold — #5068', () => {
     expect(archiveSentence({ ...whole, continueAfter: after })).toContain(
       'There are more rides. Press Continue export to save them in another file.',
     );
-    expect(archiveSentence(whole, true)).toBe(
+    // The next file takes the pictures this one had no room for.
+    expect(
+      archiveSentence({ ...whole, continueAfter: after, pictures: { kept: 2, written: 0 } }),
+    ).toBe(
+      'One file with 3 rides was saved in the folder you chose. There are more rides, and ' +
+        'pictures you kept. Press Continue export to save them in another file.',
+    );
+    expect(archiveSentence(whole, { resumed: true })).toBe(
       'One file with 3 more rides was saved in the folder you chose. That is the end of your library.',
     );
   });
@@ -387,16 +469,7 @@ describe('erase, in an app — #5068', () => {
     await press('Export everything');
     await until(() => screen().includes('was saved'), 'the end');
     await go('import');
-    const input = document.querySelector<HTMLInputElement>('#oyl-import-files');
-    if (input === null) throw new Error('no import input');
-    const file = new File([faultedGpx()], 'later.gpx');
-    Object.defineProperty(input, 'files', {
-      value: { length: 1, item: () => file, 0: file, [Symbol.iterator]: () => [file].values() },
-      configurable: true,
-    });
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    await settle();
-    await press('Import 1');
+    await startImport();
     await until(() => screen().includes('Finished 1 of 1'), 'the import');
     await go('erase');
     expect(screen()).toContain(ERASE_NO_COPY_TEXT);
@@ -427,6 +500,209 @@ describe('erase, in an app — #5068', () => {
     await go('erase');
     expect(screen()).toContain(ERASE_NO_COPY_TEXT);
     expect(box()).toBeDefined();
+  });
+
+  /** Hold the first part of an archive until told, with the ride list already read. */
+  function heldBack(): { readonly app: AppFiles; readonly go: () => void; reached: () => boolean } {
+    let release: () => void = () => undefined;
+    let reached = false;
+    const app = scriptedAppFiles(undefined, {
+      append: async () => {
+        if (reached) return;
+        reached = true;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    return {
+      app,
+      reached: () => reached,
+      go: () => {
+        release();
+      },
+    };
+  }
+
+  it('erases no ride that was imported while the export ran', async () => {
+    const { app, reached, go: release } = heldBack();
+    const { port, go } = await open(app, 'everything');
+    await press('Export everything');
+    await until(reached, 'the first part');
+    await go('import');
+    await startImport();
+    await until(() => screen().includes('Finished 1 of 1'), 'the import');
+    release();
+    await go('everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    expect(screen()).toContain('One file with 2 rides was saved in the folder you chose.');
+    expect(screen()).toContain('It is not a complete copy of what this device holds now.');
+    await go('erase');
+    expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+    await erase();
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-not-settled']);
+    expect(await held(port)).toBe(3);
+  });
+
+  it('starts over after an import that ended while a file was made: its cursor is stale', async () => {
+    full.at = 1;
+    const { app, reached, go: release } = heldBack();
+    const { go } = await open(app, 'everything');
+    await press('Export everything');
+    await until(reached, 'the first part');
+    await go('import');
+    await startImport();
+    await until(() => screen().includes('Finished 1 of 1'), 'the import');
+    release();
+    await go('everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    expect(buttons('Continue export')).toHaveLength(0);
+    expect(screen()).not.toContain('Press Continue export');
+    expect(buttons('Export everything')).not.toHaveLength(0);
+  });
+
+  it('erases nothing while an import is running, copy or box', async () => {
+    const { port, go } = await open(scriptedAppFiles(), 'everything');
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    await go('import');
+    let read: () => void = () => undefined;
+    const slow = new File([faultedGpx()], 'later.gpx');
+    const bytes = await slow.arrayBuffer();
+    Object.defineProperty(slow, 'arrayBuffer', {
+      value: async () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          read = () => {
+            resolve(bytes);
+          };
+        }),
+    });
+    await startImport(slow);
+    await go('erase');
+    await erase();
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['import-running']);
+    audited();
+    expect(await held(port)).toBe(2);
+    read();
+    await until(() => box() !== undefined, 'the import');
+    await erase();
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-not-settled']);
+    expect(await held(port)).toBe(3);
+  });
+
+  it.each([
+    [
+      'a ride',
+      async (store: TransferPort['store']) => {
+        const ride = rideFor(ATHLETE_A, { name: 'Restored', hasPosition: true });
+        await store.putFinishedRide({
+          activity: ride,
+          streams: streamSetFor(ride, { sampleCount: 30 }),
+          laps: [],
+        });
+      },
+    ],
+    [
+      'a route, as Import makes one from a file',
+      async (store: TransferPort['store']) => {
+        await store.putRoute(routeFor(ATHLETE_A));
+      },
+    ],
+    [
+      'a recording in progress',
+      async () => {
+        await harness?.write(async (store) =>
+          store.putRecordingSession({
+            id: recordingSessionId('riding'),
+            athleteId: ATHLETE_A,
+            startedAt: unixSeconds(1_760_000_000),
+            sampleInterval: seconds(1),
+            state: 'recording',
+            updatedAt: unixSeconds(1_760_000_000),
+            pauses: [],
+          }),
+        );
+      },
+    ],
+  ])('asks the device again when Erase is pressed: %s since the copy', async (_, write) => {
+    const { port, go } = await open(scriptedAppFiles(), 'everything');
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    await go('erase');
+    expect(box()).toBeUndefined();
+    await write(port.store);
+    const before = await held(port);
+    await erase();
+    await until(() => screen().includes('Nothing was erased'), 'the refusal');
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-out-of-date']);
+    expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+    expect(await held(port)).toBe(before);
+    audited();
+    // And the rider may still say that they want none.
+    box()?.click();
+    await settle();
+    await erase();
+    await until(() => screen().includes('holds nothing about you'), 'the erase');
+    expect(await held(port)).toBe(0);
+  });
+
+  it.each(['gpx', 'tcx'] as const)(
+    'does not take a .%s copy for a complete one',
+    async (format) => {
+      const { go } = await open(scriptedAppFiles(), 'everything');
+      await chooseFormat(format);
+      await press('Export everything');
+      await until(() => screen().includes('was saved'), 'the end');
+      await go('erase');
+      expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+      expect(box()).toBeDefined();
+    },
+  );
+
+  it('takes a library in two files for a copy only once both are saved', async () => {
+    full.at = 1;
+    const { app, go, port } = await openTwo(['One', 'Two']);
+    await press('Export everything');
+    await until(() => screen().includes('Press Continue export'), 'the first file');
+    await go('erase');
+    expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+    await go('everything');
+    await press('Continue export');
+    await until(() => screen().includes('the end of your library'), 'the second file');
+    expect([rides(app, 0), rides(app, 1)]).toStrictEqual([['One.fit'], ['Two.fit']]);
+    await go('erase');
+    expect(box()).toBeUndefined();
+    await erase();
+    await until(() => screen().includes('holds nothing about you'), 'the erase');
+    expect(await held(port)).toBe(0);
+  });
+
+  it('does not forget that the first of two files lacked a ride', async () => {
+    full.at = 1;
+    const { go } = await openTwo([EMPTY, 'One', 'Two']);
+    await press('Export everything');
+    await until(() => screen().includes('Press Continue export'), 'the first file');
+    expect(screen()).toContain('1 ride could not be put in it');
+    await press('Continue export');
+    await until(() => screen().includes('the end of your library'), 'the second file');
+    expect(screen()).toContain('It is not a complete copy of what this device holds now.');
+    await go('erase');
+    expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+    expect(box()).toBeDefined();
+  });
+
+  it('counts only the files of this export: a new one starts from nothing', async () => {
+    full.at = 1;
+    const { go } = await openTwo(['One', 'Two']);
+    await press('Export everything');
+    await until(() => screen().includes('Press Continue export'), 'the first file');
+    await press('Continue export');
+    await until(() => screen().includes('the end of your library'), 'the second file');
+    // Only the first of the two rides is in the file the rider saves now.
+    await press('Export everything');
+    await until(() => screen().includes('Press Continue export'), 'the first file again');
+    await go('erase');
+    expect(screen()).toContain(ERASE_NO_COPY_TEXT);
   });
 
   it('asks for the phrase before anything else', () => {
