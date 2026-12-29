@@ -44,11 +44,12 @@ account names, not the provider's account or project IDs (the hosted deploy rule
   SSH public key in `~/.ssh/authorized_keys` and membership of the `sudo` group, which a provider's
   default user often lacks (section 3.1, step 2 adds it). The bootstrap creates no user, changes no
   group and touches no key.
-- The ops user **must not be in the `docker` group**. That group is root without a password: anyone in
-  it can start a container that mounts `/`. That is why every Docker command below runs with `sudo`. The
-  bootstrap stops if the ops user is in the group. Outside it, a stolen SSH key is not root on its own:
-  root also takes the sudo password, which is in your password manager, and every `sudo` sends a push
-  (section 7). **A provider's stock image does not start that way**: its default user is root without a
+- The ops user **must not be in the `docker` group or the `lxd` group**. Each is root without a
+  password: anyone in it can start a container that mounts `/`. That is why every Docker command below
+  runs with `sudo`. `lxd` counts even with no LXD on the box, because Ubuntu ships `lxd-installer`,
+  which installs it on demand. The bootstrap stops if the ops user is in either group (section 3.1,
+  step 2 takes it out). Outside them, a stolen SSH key is not root on its own: root also takes the sudo
+  password, which is in your password manager, and every `sudo` sends a push (section 7). **A provider's stock image does not start that way**: its default user is root without a
   password until you do section 3.1, step 2.
 - A **Tailscale** account (the free Personal plan is enough) and Tailscale on the computer you work
   from. After the bootstrap, SSH to the box works **only over the tailnet**. A tailnet node's key
@@ -168,6 +169,14 @@ What it does, in short (the script's header says why for each):
       usermod -aG sudo <ops user>
       ```
 
+      Then list the user's groups, and take it out of `docker` and `lxd` (section 2) if either is there:
+
+      ```bash
+      id -nG <ops user>
+      gpasswd -d <ops user> lxd      # only if the list names it
+      gpasswd -d <ops user> docker   # only if the list names it
+      ```
+
    2. In the same root shell, find every rule that asks for no password, and remove cloud-init's.
       `visudo -c` must say the files parse:
 
@@ -184,6 +193,7 @@ What it does, in short (the script's header says why for each):
       ```bash
       sudo -k; sudo -n true   # must fail: "sudo: a password is required"
       sudo true               # must ask for the password, take it, and print nothing
+      id -nG                  # must name sudo, and neither docker nor lxd
       ```
 
       If the password is refused, set it again in the root shell, which is still root, and try again.

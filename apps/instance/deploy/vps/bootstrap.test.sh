@@ -987,18 +987,32 @@ new_box
 printf 'L\n' > "${S}/passwd"
 run_bootstrap
 check "no break-glass password: FAIL, and the window does not close without it" \
-  '[ "${code}" -ne 0 ] && grep -q "^FAIL break-glass password set" <<< "${out}" && grep -q "^FAIL bootstrap window: public 22 closed -- no break-glass password" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && ! grep -q ListenAddress <<< "$(sshd_dropin)" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL break-glass password set" <<< "${out}" && grep -q "^bootstrap: .*password as docs/self-hosting/vps.md section 3.1, step 2 says" <<< "${out}" && grep -q "^FAIL bootstrap window: public 22 closed -- no break-glass password" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && ! grep -q ListenAddress <<< "$(sshd_dropin)" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
 printf 'P\n' > "${S}/passwd"
 run_bootstrap
 check "the password is set: the next run closes the window" \
   '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
 
 # A cloud image's own sudoers rule (#5067).
+sudo_fail_says() {
+  grep -qx "FAIL sudo asks the ops user for a password" <<< "${out}" \
+    && grep -qx "bootstrap: a sudoers rule gives the ops user root without a password, or no rule gives it at all: docs/self-hosting/vps.md section 3.1, step 2" <<< "${out}"
+}
 new_box
 printf '    (ALL) NOPASSWD: ALL\n' >> "${S}/sudo-l"
 run_bootstrap
 check "sudo asks the ops user for no password: FAIL naming the guide, and the window still closes" \
-  '[ "${code}" -ne 0 ] && grep -qx "FAIL sudo asks the ops user for a password" <<< "${out}" && grep -q "^bootstrap: a sudoers rule .*docs/self-hosting/vps.md section 3.1, step 2" <<< "${out}" && grep -qx "PASS bootstrap window closed" <<< "${out}" && pass_or_fail_only && no_values'
+  '[ "${code}" -ne 0 ] && sudo_fail_says && grep -qx "PASS bootstrap window closed" <<< "${out}" && pass_or_fail_only && no_values'
+
+# The same line when sudo lists no rule, or nothing: "remove the rule" alone
+# would send the owner the wrong way.
+for listed in 'User ops is not allowed to run sudo on box.' ''; do
+  new_box
+  printf '%s\n' "${listed}" > "${S}/sudo-l"
+  run_bootstrap
+  check "sudo gives the ops user no rule (${listed:-it lists nothing}): FAIL that covers that case too" \
+    '[ "${code}" -ne 0 ] && sudo_fail_says && pass_or_fail_only && no_values'
+done
 
 new_box
 printf 'allow 443/udp\nallow OpenSSH\nallow 22\n' > "${S}/ufw-rules"
@@ -1042,11 +1056,13 @@ run_bootstrap
 check "an ops user without sudo: preflight FAIL, nothing changed" \
   '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight" <<< "${out}" && [ ! -s "${S}/actions" ]'
 
-new_box
-printf 'sudo docker\n' > "${S}/groups"
-run_bootstrap
-check "an ops user in the docker group: preflight FAIL, nothing changed" \
-  '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight -- the ops user is in the docker group" <<< "${out}" && [ ! -s "${S}/actions" ]'
+for group in docker lxd; do
+  new_box
+  printf 'sudo %s\n' "${group}" > "${S}/groups"
+  run_bootstrap
+  check "an ops user in the ${group} group: preflight FAIL, nothing changed" \
+    '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight -- the ops user is in the ${group} group, which is root without a password; take it out (gpasswd -d)" <<< "${out}" && [ ! -s "${S}/actions" ]'
+done
 
 new_box
 : > "${ROOT}/home/ops/.ssh/authorized_keys"
