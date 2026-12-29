@@ -31,7 +31,7 @@ import {
   type Source,
 } from 'pmtiles';
 
-import { NO_ANSWER_MS, type MapHosts } from './map-host';
+import type { MapHosts } from './map-host';
 
 /** `pmtiles`' cache, which shares a read under way, less its memory of one that failed. */
 export class ForgetfulCache extends SharedPromiseCache {
@@ -74,27 +74,18 @@ export function statusThrown(error: unknown): number | undefined {
   return error instanceof TypeError || error.name === 'AbortError' ? undefined : 200;
 }
 
-/**
- * The slowest a read may arrive, in bytes a millisecond, before the host counts
- * as silent. `FetchSource` says nothing until the last byte is in, so a read is
- * given this on top of the time an answer may take to begin: a tile that comes
- * slowly over a poor connection is not a host that does not answer.
- */
-export const SLOWEST_READ = 8;
-
 function gatedSource(url: string, hosts: MapHosts): Source {
   const source = new FetchSource(url);
   return {
     getKey: () => source.getKey(),
     getBytes: (offset, length, signal, etag) =>
-      hosts
-        .gate(url)
-        .ask(
-          (stop) => source.getBytes(offset, length, stop, etag),
-          signal,
-          statusThrown,
-          NO_ANSWER_MS + length / SLOWEST_READ,
-        ),
+      hosts.gate(url).ask(
+        (stop) => source.getBytes(offset, length, stop, etag),
+        signal,
+        statusThrown,
+        // `FetchSource` says nothing until the last of them is in.
+        length,
+      ),
   };
 }
 

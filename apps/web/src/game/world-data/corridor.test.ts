@@ -293,6 +293,20 @@ describe('readCorridorTiles', () => {
     expect(outcome.features.paths.length).toBeGreaterThan(0);
   });
 
+  it('is cut short by a tile that never arrived in time, and not by one refused for its content', async () => {
+    const plan = planCorridor(route, []) as CorridorPlan;
+    const one = tileKey(plan.requestable[0] as TileId);
+    const cutShortBy = async (bytes: 'hang' | Uint8Array): Promise<boolean> => {
+      const memory = memoryArchive((tile) => (tileKey(tile) === one ? bytes : sidewalkTile()));
+      const outcome = await read(plan, memory.archive, { tileTimeoutMs: 20 });
+      if (outcome.kind !== 'read') throw new Error(outcome.kind);
+      expect(outcome.tiles.find((tile) => tileKey(tile) === one)?.state).toBe('refused');
+      return outcome.cutShort;
+    };
+    expect(await cutShortBy('hang')).toBe(true);
+    expect(await cutShortBy(Uint8Array.of(0xff))).toBe(false);
+  });
+
   it('is offline when not one tile arrives, and when the archive cannot be opened', async () => {
     const plan = planCorridor(route, []) as CorridorPlan;
     expect((await read(plan, memoryArchive(() => 'throw').archive)).kind).toBe('offline');

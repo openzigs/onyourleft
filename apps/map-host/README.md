@@ -10,6 +10,9 @@ Rides carry on, and the app says so once.
 
 ## Before you start
 
+- **Have the maintainer's word to switch it on, given now.** That ADR 0124 is accepted is not it.
+- **Wait until most riders have a release with the app's half of #5060.** 0.9.0 and 0.10.0 show no
+  message when the host refuses, and keep a partly read route with its gaps.
 - **Look at what else runs Workers in the account** (_Workers & Pages_). Every Worker, and every
   Pages site that runs Functions, spends the same 100,000 and stops with the maps. Plain Pages files
   do not count. If something there must never stop, put it or this in a second account first.
@@ -52,9 +55,14 @@ Rides carry on, and the app says so once.
    Then open a map in the app, and draw a route that follows roads.
 
 **After every later deploy**, look at the route again: it is still there, and still fails closed.
-Cloudflare does not document what a deploy does to a route made by hand. When a release names a new
-map file, add it to `src/archives.ts` and deploy **before** the release goes out; `archives.test.ts`
-fails until it is listed.
+Cloudflare does not document what a deploy does to a route made by hand.
+
+**A new map file or routing release**: add its name to `src/archives.ts` and deploy **before you
+upload it**, not only before the app that names it goes out. `valhalla:upload` and
+`terrain:check -- verify` read it back from the public address, where a name that is not listed
+answers 404, so a good upload looks like a failed one. Those checks count toward the day too:
+`valhalla:upload` asks once for every file of the release. `archives.test.ts` fails once the app names
+a file that is not listed.
 
 ## Undo it
 

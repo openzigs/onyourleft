@@ -293,7 +293,10 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
     // #5060: a read the map host cut short has holes that are not the map's. A
     // kept one is never read again, so it would leave them in this route for
     // good: this ride has what arrived, and the next choice reads the rest.
-    if (read.cutShort) return fromRecord(route, made);
+    if (read.cutShort) {
+      const state = await fromRecord(route, made);
+      return state.kind === 'ready' ? { ...state, partial: true } : state;
+    }
     try {
       await options.store.putWorldCorridor(made);
     } catch (error) {

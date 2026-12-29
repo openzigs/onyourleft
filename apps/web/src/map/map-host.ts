@@ -35,6 +35,12 @@
  * holds up all the others. A request that waits for it leaves when its own
  * caller gives it up.
  *
+ * A reader that says nothing until its last byte is in (the ride map's) is given
+ * longer, by the bytes of every such read under way beside it: they share one
+ * connection, so eight tiles over a poor one all arrive late, and none is a host
+ * that does not answer. {@link LONGEST_READ_MS} bounds it, so a host that falls
+ * silent in the middle of a view of tiles is found out within a minute.
+ *
  * A failure while the device says it is offline is not the host's and counts
  * for nothing: nothing was sent. ⚠️ The Android shell's WebView says it is
  * online with no network at all (`map/online.ts`), so there a lost connection
@@ -70,6 +76,15 @@ export const RETRY_AFTER_MS = 500;
 /** A request with no answer after this long is stopped, and is a failure. One its caller gives up on sooner says nothing. */
 export const NO_ANSWER_MS = 10_000;
 
+/**
+ * The slowest connection, in bytes a millisecond, that is not taken for a silent
+ * host: what the reads that share it may bring in between them (64 kbit/s).
+ */
+export const SLOWEST_CONNECTION = 8;
+
+/** The longest any read is given, however much is under way beside it. */
+export const LONGEST_READ_MS = 60_000;
+
 /** Thrown instead of making a request while the gate is closed. */
 export class MapHostPaused extends Error {
   constructor() {
@@ -90,19 +105,25 @@ export interface MapHostGate {
    * abort, for as long as the answer is read, and the gate's own time limit.
    * @param statusOf the HTTP status in what `run` resolved or rejected with;
    * `undefined` for a rejection that carries none, which is no answer at all.
-   * @param within how long `run` may take, where that is more than an answer's beginning.
+   * @param bytes how much `run` takes in before it settles, where it settles
+   * with an answer's last byte and not its beginning.
    * @throws {MapHostPaused} with nothing sent, while the gate is closed.
    */
   ask<T>(
     run: (signal: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
     statusOf?: (outcome: unknown) => number | undefined,
-    within?: number,
+    bytes?: number,
   ): Promise<T>;
   /** Whether a request made now would be turned away here: for an engine that makes its own. */
   readonly closed: boolean;
-  /** An engine that makes its own requests found the host refusing, or failing after its own retries. */
-  found(trouble: MapHostTrouble): void;
+  /** Settles once no request let through after a pause is still unanswered. Never rejects. */
+  trialOver(): Promise<void>;
+  /**
+   * What an engine that makes its own requests found: the host refusing, or
+   * failing after its own retries, or answering.
+   */
+  found(verdict: MapHostTrouble | 'answered'): void;
 }
 
 /** Where the one sentence is shown. */
@@ -210,6 +231,8 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
     let failures = 0;
     /** The one request let through after a pause; the rest wait for it. */
     let probe: Promise<void> | undefined;
+    /** The reads under way that settle with their last byte, and all each has shared the connection with. */
+    const reads = new Set<{ readonly bytes: number; shared: number }>();
 
     const close = (trouble: MapHostTrouble): void => {
       const length = Math.min(FIRST_PAUSE_MS * 2 ** pauses, LONGEST_PAUSE_MS[trouble]);
@@ -235,7 +258,7 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
       run: (signal: AbortSignal) => Promise<T>,
       signal: AbortSignal | undefined,
       statusOf: (outcome: unknown) => number | undefined,
-      within: number,
+      bytes: number,
     ): Promise<Tried<T>> => {
       const asked = pauses;
       // Not `AbortSignal.any`, which iOS has only from 17.4 and the app runs from 17.0.
@@ -246,13 +269,31 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
       // Left in place once there is an answer: its body may still be on its way.
       if (signal?.aborted === true) giveUp();
       else signal?.addEventListener('abort', giveUp, { once: true });
+      const read = { bytes, shared: bytes };
+      if (bytes > 0) {
+        for (const other of reads) {
+          other.shared += bytes;
+          read.shared += other.bytes;
+        }
+        reads.add(read);
+      }
+      const allowed = (): number =>
+        Math.min(NO_ANSWER_MS + read.shared / SLOWEST_CONNECTION, LONGEST_READ_MS);
       let silent = false;
       let answered = (): void => undefined;
       const silence = new Promise<never>((_, reject) => {
-        answered = after(within, () => {
-          silent = true;
-          reject(new DOMException('The map host did not answer in time.', 'TimeoutError'));
-        });
+        const giveUntil = (limit: number, passed: number): void => {
+          answered = after(limit - passed, () => {
+            // Reads begun since then share the connection too.
+            if (allowed() > limit) {
+              giveUntil(allowed(), limit);
+              return;
+            }
+            silent = true;
+            reject(new DOMException('The map host did not answer in time.', 'TimeoutError'));
+          });
+        };
+        giveUntil(allowed(), 0);
       });
       let tried: Tried<T>;
       try {
@@ -268,6 +309,7 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
         request.abort();
       } finally {
         answered();
+        reads.delete(read);
       }
       heard(tried.verdict, asked);
       return tried;
@@ -291,9 +333,9 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
     };
 
     return {
-      ask: async (run, signal, statusOf = answerStatus, within = NO_ANSWER_MS) => {
+      ask: async (run, signal, statusOf = answerStatus, bytes = 0) => {
         for (let tries = 1; ; tries += 1) {
-          const tried = await turn(run, signal, statusOf, within);
+          const tried = await turn(run, signal, statusOf, bytes);
           const last = tries === FAILURES_BEFORE_PAUSE || signal?.aborted === true;
           if (tried.verdict !== 'failing' || pauses > 0 || last) {
             if ('error' in tried) throw tried.error;
@@ -305,8 +347,13 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
       get closed() {
         return now() < until;
       },
-      found: (trouble) => {
-        if (now() >= until && online()) close(trouble);
+      trialOver: async () => {
+        while (probe !== undefined) await probe;
+      },
+      found: (verdict) => {
+        if (now() < until) return;
+        if (verdict === 'answered') heard(verdict, pauses);
+        else if (online()) close(verdict);
       },
     };
   };

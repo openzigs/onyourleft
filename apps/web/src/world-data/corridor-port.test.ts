@@ -71,6 +71,7 @@ import {
   corridorError,
   CORRIDOR_HALF_WIDTH_METRES,
   CORRIDOR_READER_VERSION,
+  corridorStateText,
   packCorridorFeatures,
   type CorridorState,
 } from '../game/world-data/corridor';
@@ -1088,6 +1089,7 @@ describe('a map host that refuses — #5060', () => {
     { name: 'refused', failure: () => corridorError({ kind: 'http', status: 429 }) },
     { name: 'not asked', failure: () => corridorError({ kind: 'paused' }) },
     { name: 'not reached', failure: () => corridorError({ kind: 'network' }) },
+    { name: 'too slow', failure: () => corridorError({ kind: 'timeout' }) },
   ];
 
   it.each(FAILURES)(
@@ -1097,17 +1099,47 @@ describe('a map host that refuses — #5060', () => {
       const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
       const host = refusingFrom(source, 4, failure);
       const cut = await load(portOver(freshStore(), source, on()), route);
-      // This ride has what arrived.
+      // This ride has what arrived, and the chooser does not call it ready (#5076).
       expect(featuresOf(cut).buildings.length).toBeGreaterThan(0);
+      expect(corridorStateText(cut)).toBe(
+        'Towns from map data: some of the map could not be loaded',
+      );
       expect(await freshStore().getWorldCorridor(ATHLETE_A, route.id)).toBeUndefined();
 
       host.refusing = false;
       const whole = await load(portOver(freshStore(), source, on()), route);
       expect(featuresOf(whole).buildings.length).toBeGreaterThan(featuresOf(cut).buildings.length);
+      expect(corridorStateText(whole)).toBe('Towns from map data: ready');
       const kept = await freshStore().getWorldCorridor(ATHLETE_A, route.id);
       expect(kept?.tiles.some((tile) => tile.state === 'refused')).toBe(false);
     },
   );
+
+  it('asks for each missing tile once when the route is chosen again, and then for nothing — #5076', async () => {
+    const route = await savedRoute();
+    const tiles = corridorTiles(route.profile);
+    const bytes = await buildArchive({ tiles });
+    const source = countingSource(bytes);
+    const host = refusingFrom(source, 4, () => corridorError({ kind: 'http', status: 429 }));
+    await load(portOver(freshStore(), source, on()), route);
+    const refused = tilesRequested(tiles, bytes, source.calls.splice(0).slice(4));
+    expect(refused.length).toBeGreaterThan(0);
+
+    host.refusing = false;
+    await load(portOver(freshStore(), source, on()), route);
+    const again = tilesRequested(tiles, bytes, source.calls).map(({ x, y }) => `${x}/${y}`);
+    expect(new Set(again).size).toBe(again.length);
+    expect(again).toStrictEqual(expect.arrayContaining(refused.map(({ x, y }) => `${x}/${y}`)));
+    const calls = source.calls.map(({ offset }) => offset);
+    expect(new Set(calls).size).toBe(calls.length);
+
+    // Read back from a fresh connection: whole now, and nothing more is asked.
+    source.calls.splice(0);
+    expect(corridorStateText(await load(portOver(freshStore(), source, on()), route))).toBe(
+      'Towns from map data: ready',
+    );
+    expect(source.calls).toStrictEqual([]);
+  });
 
   it('is not this device being offline: the route’s map could not be read', async () => {
     const route = await savedRoute();

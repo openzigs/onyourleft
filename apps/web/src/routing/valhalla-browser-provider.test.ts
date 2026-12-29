@@ -569,6 +569,65 @@ describe('when the map host refuses (#5060)', () => {
     await expect(provider.route(LEG_REQUEST)).resolves.toHaveLength(1);
   });
 
+  it('is heard when it answers a leg, so a later refusal starts from the shortest pause', async () => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const gate = hosts.gate(GRAPH.manifestUrl);
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    const real = engine.answer;
+    const refused = async (): Promise<void> => {
+      engine.answer = () => Promise.reject(sdkError('NETWORK'));
+      await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NOT_LOADED_TEXT);
+      engine.answer = real;
+    };
+    await refused();
+    now += FIRST_PAUSE_MS;
+    await expect(provider.route(LEG_REQUEST)).resolves.toHaveLength(1);
+    await refused();
+    now += FIRST_PAUSE_MS;
+    expect(gate.closed).toBe(false);
+  });
+
+  it.each([
+    ['answered: it is routed', 206, 1],
+    ['refused: it is straight, and asks nothing', 429, 0],
+  ])('waits for the one request another reader is trying, which is %s', async (_, status, sent) => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const gate = hosts.gate(GRAPH.manifestUrl);
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    gate.found('refused');
+    now += FIRST_PAUSE_MS;
+    let answer: (response: Response) => void = () => undefined;
+    const trial = gate.ask(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const leg = provider.route(LEG_REQUEST).catch((error: unknown) => error);
+    await new Promise((done) => setTimeout(done, 0));
+    expect(engine.requests).toHaveLength(0);
+    answer(new Response(null, { status }));
+    await trial;
+    const outcome = await leg;
+    expect(engine.requests).toHaveLength(sent);
+    if (sent === 0) expect(outcome).toMatchObject({ message: NOT_LOADED_TEXT });
+    else expect(outcome).toHaveLength(1);
+  });
+
   it('is not blamed for a leg with no path, nor for an engine that did not load', async () => {
     const engine = fakeEngine();
     const hosts = createMapHosts({ online: () => true });

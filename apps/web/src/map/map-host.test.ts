@@ -2,17 +2,19 @@
 
 /** The map host's gate — #5060, ADR 0124 D-4. */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createMapHosts,
   FAILURES_BEFORE_PAUSE,
   FIRST_PAUSE_MS,
   LONGEST_PAUSE_MS,
+  LONGEST_READ_MS,
   MapHostPaused,
   NO_ANSWER_MS,
   PAUSE_SPREAD,
   RETRY_AFTER_MS,
+  SLOWEST_CONNECTION,
   type MapHostGate,
   type MapHosts,
 } from './map-host';
@@ -260,6 +262,182 @@ describe('a host that takes a request and says nothing', () => {
   });
 });
 
+describe('the clock the app itself runs on', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('stops a request nobody answers after ten seconds, with nothing handed in', async () => {
+    vi.useFakeTimers();
+    const gate = createMapHosts({ online: () => true }).gate(URL_);
+    let stop: AbortSignal | undefined;
+    const given = new AbortController();
+    const outcome = gate
+      .ask((signal) => {
+        stop = signal;
+        return never();
+      }, given.signal)
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(NO_ANSWER_MS - 1);
+    expect(stop?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stop?.aborted).toBe(true);
+    given.abort();
+    await vi.runAllTimersAsync();
+    expect(await outcome).toBeInstanceOf(Error);
+  });
+
+  it('leaves no timer running behind an answer', async () => {
+    vi.useFakeTimers();
+    await createMapHosts({ online: () => true })
+      .gate(URL_)
+      .ask(fine);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('reads that share one connection, and say nothing until their last byte', () => {
+  const KB = 1_000;
+
+  /** `rate` bytes a millisecond, split evenly between the reads on it, as #5073's review ran it. */
+  function connection(rate: number) {
+    const { gate, hosts, pass } = clocked();
+    const under = new Set<{ left: number; readonly done: () => void }>();
+    const outcomes: unknown[] = [];
+    const read = (bytes: number): void => {
+      void gate
+        .ask(
+          (stop) =>
+            new Promise<object>((resolve, reject) => {
+              const one = {
+                left: bytes,
+                done: () => {
+                  resolve({});
+                },
+              };
+              under.add(one);
+              stop.addEventListener('abort', () => {
+                under.delete(one);
+                reject(new DOMException('stopped', 'AbortError'));
+              });
+            }),
+          undefined,
+          undefined,
+          bytes,
+        )
+        .then(
+          () => outcomes.push('arrived'),
+          (error: unknown) => outcomes.push(error),
+        );
+    };
+    const run = async (ms: number): Promise<void> => {
+      for (let at = 0; at < ms; at += 100) {
+        const share = (rate * 100) / under.size;
+        for (const one of [...under]) {
+          one.left -= share;
+          if (one.left <= 0 && under.delete(one)) one.done();
+        }
+        // An answer is heard before the clock says it is late.
+        await settle();
+        pass(100);
+      }
+      await settle();
+    };
+    return { gate, hosts, outcomes, read, run };
+  }
+
+  it.each([
+    ['200 kbit/s, 8 tiles of 60 KB', 25, 8, 60 * KB],
+    ['300 kbit/s, 12 tiles of 100 KB', 37.5, 12, 100 * KB],
+  ])('%s: every one arrives, and nobody is told', async (_, rate, tiles, bytes) => {
+    const { gate, hosts, outcomes, read, run } = connection(rate);
+    for (let tile = 0; tile < tiles; tile += 1) read(bytes);
+    await run((tiles * bytes) / rate + 200);
+    expect(outcomes).toStrictEqual(Array.from({ length: tiles }, () => 'arrived'));
+    expect(gate.closed).toBe(false);
+    expect(hosts.notice.state()).toBe('none');
+  });
+
+  it('allows for reads begun after one that had the connection to itself', async () => {
+    // Alone the first would be given 17.5 s; with the others beside it, it needs 23.
+    const { outcomes, read, run } = connection(25);
+    read(60 * KB);
+    await run(500);
+    for (let tile = 0; tile < 11; tile += 1) read(60 * KB);
+    await run(29_000);
+    expect(outcomes).toStrictEqual(Array.from({ length: 12 }, () => 'arrived'));
+  });
+
+  /** When a read that never arrives is given up, beside `others` begun `after` ms later. */
+  const givenUpAt = async (bytes: number, others: readonly number[], later = 0) => {
+    const { gate, pass } = clocked();
+    let stopped = false;
+    const ask = (size: number, first: boolean): void => {
+      void gate
+        .ask(
+          (stop) => {
+            if (first) {
+              stop.addEventListener('abort', () => {
+                stopped = true;
+              });
+            }
+            return never();
+          },
+          undefined,
+          undefined,
+          size,
+        )
+        .catch(() => undefined);
+    };
+    ask(bytes, true);
+    pass(later);
+    for (const other of others) ask(other, false);
+    let at = later;
+    while (!stopped && at < 10 * LONGEST_READ_MS) {
+      pass(500);
+      at += 500;
+      await settle();
+    }
+    return at;
+  };
+
+  it('gives a silent read ten seconds, and what it and those beside it bring in', async () => {
+    const each = 8 * KB;
+    expect(await givenUpAt(each, [])).toBe(NO_ANSWER_MS + each / SLOWEST_CONNECTION);
+    expect(await givenUpAt(each, [each, each])).toBe(
+      NO_ANSWER_MS + (3 * each) / SLOWEST_CONNECTION,
+    );
+    // Begun while it was under way: they take its share from then on.
+    expect(await givenUpAt(each, [each, each], 5_000)).toBe(
+      NO_ANSWER_MS + (3 * each) / SLOWEST_CONNECTION,
+    );
+  });
+
+  it('never gives one more than a minute, so a view of tiles does not hide a silent host', async () => {
+    const view = Array.from({ length: 16 }, () => 300 * KB);
+    expect(await givenUpAt(300 * KB, view)).toBe(LONGEST_READ_MS);
+  });
+
+  it('does not count a read that is over against the next', async () => {
+    const { gate, pass, running } = clocked();
+    await gate.ask(fine, undefined, undefined, 400 * KB);
+    void gate.ask(never, undefined, undefined, 8 * KB).catch(() => undefined);
+    pass(NO_ANSWER_MS + (8 * KB) / SLOWEST_CONNECTION);
+    expect(running()).toBe(0);
+  });
+
+  it('leaves a request that is answered by its beginning its ten seconds', async () => {
+    const { gate, pass } = clocked();
+    void gate.ask(never, undefined, undefined, 400 * KB).catch(() => undefined);
+    const heights = host(never).ask(gate);
+    for (let tries = 0; tries < FAILURES_BEFORE_PAUSE; tries += 1) {
+      pass(NO_ANSWER_MS);
+      await settle();
+    }
+    expect(await Promise.race([heights, settle()])).toMatchObject({ name: 'TimeoutError' });
+  });
+});
+
 describe('the signal a request is handed', () => {
   /** Asks once, and gives what `run` was handed. */
   const handed = async (
@@ -397,6 +575,21 @@ describe('the pause', () => {
     gate.found('failing');
     gate.found('failing');
     expect(gate.closed).toBe(true);
+    pass(FIRST_PAUSE_MS);
+    expect(gate.closed).toBe(false);
+  });
+
+  it('is the shortest again once such an engine was answered, and not while it lasts', () => {
+    const { gate, pass } = clocked();
+    gate.found('failing');
+    pass(FIRST_PAUSE_MS);
+    gate.found('failing');
+    // An answer to what was asked before the pause does not end it.
+    gate.found('answered');
+    expect(gate.closed).toBe(true);
+    pass(2 * FIRST_PAUSE_MS);
+    gate.found('answered');
+    gate.found('failing');
     pass(FIRST_PAUSE_MS);
     expect(gate.closed).toBe(false);
   });

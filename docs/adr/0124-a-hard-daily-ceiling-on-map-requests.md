@@ -1,10 +1,10 @@
 # ADR 0124: A hard daily ceiling on map requests, held by a Worker on the free plan
 
-- **Status**: **Proposed**, 2026-12-29. The maintainer decides Q-1 to Q-4 below, and putting it in
-  place is a separate step only they can take
+- **Status**: **Accepted, 2026-12-29**, by the maintainer, with Q-1 to Q-4 below answered as
+  recommended. That does not switch it on: see _When it may be switched on_
 - **Date**: 2026-12-29
 - **Deciders**: the maintainer. That there is to be a hard daily ceiling is
-  [#5060](https://github.com/openzigs/onyourleft/issues/5060)'s; the rest is the author's proposal
+  [#5060](https://github.com/openzigs/onyourleft/issues/5060)'s; the rest is the author's proposal, which they accepted
 - **Issue**: [#5060](https://github.com/openzigs/onyourleft/issues/5060)
 - **Number**: **0124**, given to it on #5060. 0123 is
   [#5059](https://github.com/openzigs/onyourleft/issues/5059)'s, the browser copy
@@ -115,15 +115,23 @@ router all go through.
 1. **A 403 or a 429 closes it at once.** A server error, a network failure or ten seconds of silence is
    tried at most three times, half a second and then a second apart, and then closes it. The gate
    keeps those ten seconds itself and stops the request. The ride map's reader reports a read only when
-   all of it is in, so its reads get one second more for every 8 KB they ask for. An error 1027
+   all of it is in, and its reads share one connection, so each gets one second more for every 8 KB
+   that it and the reads under way beside it ask for, up to a minute in all. So a slow connection is not
+   taken for a silent host, and a host that falls silent while a view of tiles loads can take that
+   minute to be found out. An error 1027
    page has no CORS header, so a browser shows the app a network failure; both forms are tested.
 2. **While it is closed nothing is asked.** After a minute one request is let through as a trial. If it
    fails, the pause doubles, up to 30 minutes for a refusal and 5 for a failure, each made longer
    by a random part of up to half, so that every app does not come back at the same moment. If it is answered, everything opens.
+   The road router's engine makes its own requests, so it is not the trial: a leg waits for one that is
+   out, then is routed, one leg at a time, and tells the gate what it found. If no other reader is
+   asking, that leg is the first to try the host again, with the engine's own three tries.
 3. **The ride goes on**, with the scenery the app draws without map data, and any town already read.
 4. **The rider is told once**, in the ride's own message place or at the top of the page, and not again
    until the app is started again.
-5. A route's read that was cut short is ridden and not kept, so the next ride reads it again.
+5. A route's read that was cut short, by a refusal, a lost connection or a tile that took too long, is
+   ridden and not kept. The chooser says that some of the map could not be loaded, and the next time the
+   route is chosen it is read again.
 6. An app whose device says it has no network is not a host refusing. It says what it always said.
    **On Android this does not hold**: the app's WebView says it is online with no network at all
    (validation 0002, Part P), so a lost connection is taken there for a failing host. The rider is told
@@ -132,6 +140,13 @@ router all go through.
 
 Apps already installed do not have this. They ask as they do now, get the same bytes from the same
 addresses, and at the ceiling draw what they draw today when the host cannot be reached.
+
+### When it may be switched on
+
+**Only on the maintainer's word, given at the time.** Accepting this ADR and merging its code are not
+that word. **And not before most riders have a release with D-4 in it.** 0.9.0 and 0.10.0 show no
+message when the host refuses, and they keep a route's map that was read in part, with its gaps, so a
+day at the ceiling would leave those gaps on riders' devices after the day is over.
 
 ## Consequences
 
@@ -156,8 +171,9 @@ page says where.
 one it already keeps, for up to 7 days. The Worker adds none, and its metrics are counts. The
 release checklist gains one line: the Worker's log is still off.
 
-**A new map file must be listed in the Worker before the app that names it ships.**
-`apps/map-host/src/archives.test.ts` fails when the app names a file the Worker does not.
+**A new map file must be listed in the Worker before it is uploaded**, because the upload checks read
+it back from the public address. `apps/map-host/src/archives.test.ts` fails when the app names a file
+the Worker does not.
 
 ### What to do as the app grows
 
@@ -192,16 +208,19 @@ midnight.
 - **What a later deploy does to a route made by hand.** Not documented, so the page says to look.
 - Nothing here has run at Cloudflare. The Worker ran on this computer, under `workerd`.
 
-## Questions for the maintainer
+## Questions for the maintainer, all answered as recommended on 2026-12-29
 
 - **Q-1. Is losing the map for the rest of a UTC day acceptable, for everybody, including on a day
   somebody spends it on purpose?** _Recommended: yes._ It cannot cost money, a ride goes on, and it is
-  undone in a minute.
+  undone in a minute. **Answer: yes.**
 - **Q-2. Do the maps share the account's allowance with whatever else is there?** _Recommended: yes,
   if nothing else in the account must stay up; otherwise a second free account for one of them._
+  **Answer: yes, on that condition.**
 - **Q-3. Add the free rate-limiting rule as well?** _Recommended: not at first._ A club behind one
   address could meet it, and the ceiling already holds the bill. Add it if a script ever spends a day.
+  **Answer: not at first.**
 - **Q-4. Are the two sentences a rider reads right?** _Recommended: as drafted._ On a page: "The map
   isn’t available right now, so streets and scenery may be missing. You can still ride, and the app
   will try again later." In a ride: "The map isn’t available right now, so new streets and scenery
-  won’t load. Your ride carries on, and the app will try again later."
+  won’t load. Your ride carries on, and the app will try again later." **Answer: yes, exactly as
+  drafted.**

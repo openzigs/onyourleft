@@ -29,13 +29,14 @@ import {
 } from '../terrain/terrain-testing';
 import { buildArchive } from '../world-data/archive-testing';
 import { corridorArchive } from '../world-data/corridor-source';
-import { archiveProtocol, SLOWEST_READ } from './archive-reader';
+import { archiveProtocol } from './archive-reader';
 import {
   createMapHosts,
   FAILURES_BEFORE_PAUSE,
   FIRST_PAUSE_MS,
   LONGEST_PAUSE_MS,
   NO_ANSWER_MS,
+  SLOWEST_CONNECTION,
   type MapHosts,
 } from './map-host';
 import { REFUSALS } from './map-host-testing';
@@ -285,7 +286,7 @@ describe('a host that takes a request and says nothing', () => {
           { url: `pmtiles://${BASEMAP}`, type: 'json' },
           new AbortController(),
         ),
-      NO_ANSWER_MS + 16_384 / SLOWEST_READ,
+      NO_ANSWER_MS + 16_384 / SLOWEST_CONNECTION,
     ],
   ])('%s: it is stopped each time, and then the host is left alone', async (_, read, limit) => {
     await expect(read()).rejects.toThrow();

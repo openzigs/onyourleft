@@ -826,7 +826,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   that archive. ([#3138](https://github.com/openzigs/onyourleft/issues/3138))
 - **2026-12-29** — D-1's *Serving* row, *"a custom domain on the bucket; the … Worker **only if** …"*,
   and open question 5 are taken up by
-  [ADR 0124](0124-a-hard-daily-ceiling-on-map-requests.md) (**Proposed**), for a reason neither
+  [ADR 0124](0124-a-hard-daily-ceiling-on-map-requests.md) (**Accepted**), for a reason neither
   names: a Worker on the free plan stops at a daily number of requests, and a custom domain has no
   stop. This entry is a pointer and decides nothing itself.
   ([#5060](https://github.com/openzigs/onyourleft/issues/5060))

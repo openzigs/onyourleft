@@ -237,6 +237,9 @@ export function valhallaBrowserProvider(options: BrowserProviderOptions): Browse
     leg: number,
     asked: number,
   ): Promise<RoutedLeg> => {
+    // #5060: another reader is trying a host that refused. Its answer is waited
+    // for, not asked beside; the gate ends a trial that gets none.
+    await host.trialOver();
     if (stale(asked)) throw new RoutingError('unavailable', RELEASED_TEXT, leg);
     const from = request.waypoints[leg]?.position;
     const to = request.waypoints[leg + 1]?.position;
@@ -277,6 +280,9 @@ export function valhallaBrowserProvider(options: BrowserProviderOptions): Browse
       // Our own refusal of a closed planner's leg passes through; the SDK's is translated.
       throw error instanceof RoutingError ? error : refusal(error, leg);
     }
+    // The host answered, so its next refusal starts from the shortest pause. (So
+    // says a leg whose tiles the browser held, too: the SDK does not tell them apart.)
+    host.found('answered');
     const routed = legFrom(result, leg);
     // The SDK snaps a waypoint with no road near it to one far away (#3179, `reach.ts`).
     if (!reachesItsWaypoints(routed, from, to)) throw new FreehandFallback(NO_ROAD_NEAR_TEXT);

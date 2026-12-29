@@ -126,7 +126,12 @@ export type CorridorState =
       readonly why: 'stylised-world' | 'map-tiles-off' | 'no-archive' | 'wrong-schema';
     }
   | { readonly kind: 'reading'; readonly done: number; readonly of: number }
-  | { readonly kind: 'ready'; readonly corridor: WorldCorridor }
+  | {
+      readonly kind: 'ready';
+      readonly corridor: WorldCorridor;
+      /** Some of its tiles could not be loaded (#5076): ridden, not kept, and read again. */
+      readonly partial?: true;
+    }
   | { readonly kind: 'unavailable'; readonly why: 'offline' | 'outside-coverage' | 'refused' };
 
 /**
@@ -333,7 +338,9 @@ export function corridorError(failure: CorridorFailure): Error {
 export function corridorStateText(state: CorridorState): string {
   switch (state.kind) {
     case 'ready':
-      return 'Towns from map data: ready';
+      return state.partial === true
+        ? 'Towns from map data: some of the map could not be loaded'
+        : 'Towns from map data: ready';
     case 'reading':
       return `Towns from map data: reading (${String(state.done)} of ${String(state.of)})`;
     case 'unavailable':
@@ -528,9 +535,9 @@ export type CorridorRead =
       /** Every decoded tile's streets, in the plan's order (#2896). */
       readonly tileStreets: readonly TileStreets[];
       /**
-       * Whether a tile is missing because the host refused it or could not be
-       * reached (#5060), and not for what it held: such a read is ridden, and
-       * is not the last word on the route.
+       * Whether a tile is missing because the host refused it, could not be
+       * reached or was too slow with it (#5060), and not for what it held: such
+       * a read is ridden, and is not the last word on the route.
        */
       readonly cutShort: boolean;
     }
@@ -668,7 +675,8 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
             ? { kind: 'timeout' as const }
             : failureOf(error);
         refusedByHost ||= turnedAway(failure);
-        cutShort ||= turnedAway(failure) || failure.kind === 'network';
+        cutShort ||=
+          turnedAway(failure) || failure.kind === 'network' || failure.kind === 'timeout';
         log(describeCorridorFailure(failure));
       } finally {
         own.done();
