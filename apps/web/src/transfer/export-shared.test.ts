@@ -223,6 +223,127 @@ describe('a ride that starts at home', () => {
   });
 });
 
+/** No position from `from`, for `count` samples: every other channel is still there. */
+const unplaced = (from: number, count: number): NonNullable<StreamFixtureOptions['gaps']> =>
+  (['latitude', 'longitude'] as const).map((channel) => ({ channel, from, count }));
+
+describe('a ride whose receiver had no position at home', () => {
+  it('leaves out a start from inside a zone whose first position is outside it', async () => {
+    const { ride, streams } = seedOf({ gaps: unplaced(0, 60) });
+    // Centred on the door, which is where the ride began and no sample says so.
+    const home = zoneAt(streamSetFor(ride, { sampleCount: SAMPLES }), 0, { radius: metres(30) });
+    expect(sides(streams, home).inside).toStrictEqual([]);
+    await seed(ride, streams, [home]);
+
+    const shared = await share(ride);
+    expect(shared).toMatchObject({ trimmed: false, unplacedLeftOut: true });
+    const { activity } = decodeFitActivity(shared.file.bytes);
+    expect(secondsIn(activity, ride)).toStrictEqual(
+      Array.from({ length: SAMPLES - 60 }, (_, index) => index + 60),
+    );
+    // Nor does any field say when the ride began, how long it was or how far.
+    const start = ride.startedAt + 60;
+    const session = activity.sessions[0];
+    expect(instantOf(session?.startTime)).toBe(start);
+    expect(instantOf(activity.laps[0]?.startTime)).toBe(start);
+    expect(instantOf(activity.fileId?.timeCreated)).toBe(start);
+    expect(session?.totalElapsedTime).toBeCloseTo(SAMPLES - 1 - 60, 3);
+    expect(session?.totalTimerTime).toBeCloseTo(SAMPLES - 1 - 60, 3);
+    let ridden = 0;
+    for (let index = 61; index < SAMPLES; index += 1) {
+      ridden += distanceBetween(positionAt(streams, index - 1), positionAt(streams, index));
+    }
+    expect(session?.totalDistance).toBeCloseTo(ridden, 0);
+  });
+
+  it('leaves out an end inside a zone whose last position is outside it', async () => {
+    const { ride, streams } = seedOf({ gaps: unplaced(SAMPLES - 60, 60) });
+    const home = zoneAt(streamSetFor(ride, { sampleCount: SAMPLES }), SAMPLES - 1, {
+      radius: metres(30),
+    });
+    expect(sides(streams, home).inside).toStrictEqual([]);
+    await seed(ride, streams, [home]);
+    const shared = await share(ride);
+    expect(shared).toMatchObject({ trimmed: false, unplacedLeftOut: true });
+    const { activity } = decodeFitActivity(shared.file.bytes);
+    expect(secondsIn(activity, ride).at(-1)).toBe(SAMPLES - 61);
+    expect(activity.sessions[0]?.totalElapsedTime).toBeCloseTo(SAMPLES - 61, 3);
+  });
+
+  it('leaves out an end with no position on a ride that a zone cut elsewhere', async () => {
+    const { ride, streams } = seedOf({ gaps: unplaced(SAMPLES - 60, 60) });
+    await seed(ride, streams, [zoneAt(streams, 100, { radius: metres(30) })]);
+    const { activity } = decodeFitActivity((await share(ride)).file.bytes);
+    expect(secondsIn(activity, ride).at(-1)).toBe(SAMPLES - 61);
+  });
+
+  it.each([
+    ['starts before its first sample', { startedAt: -90, elapsedTime: SAMPLES + 90 }],
+    ['ends after its last sample', { startedAt: 0, elapsedTime: SAMPLES + 90 }],
+  ])('keeps no time of the ride’s own when it %s', async (_, own) => {
+    const { ride, streams } = seedOf();
+    const stated = {
+      ...ride,
+      startedAt: unixSeconds(ride.startedAt + own.startedAt),
+      elapsedTime: seconds(own.elapsedTime),
+    };
+    // A zone a long way off: the ride met none, and every sample has a position.
+    const elsewhere = zoneAt(streamSetFor(ride, { sampleCount: 9_000 }), 8_999);
+    const lap = lapFor(ride, 0, {
+      startedAt: stated.startedAt,
+      elapsedTime: stated.elapsedTime,
+      movingTime: stated.elapsedTime,
+    });
+    await seed(stated, streams, [elsewhere], [lap]);
+    const shared = await share(stated);
+    expect(shared.unplacedLeftOut).toBe(true);
+    const session = decodeFitActivity(shared.file.bytes).activity.sessions[0];
+    expect(instantOf(session?.startTime)).toBe(ride.startedAt);
+    expect(session?.totalElapsedTime).toBeCloseTo(SAMPLES - 1, 3);
+    // The lap counted the time with no position, so it is not one of the copy's.
+    expect(fitLapKindsOf(decodeFitActivity(shared.file.bytes).activity)).toBe('unmarked');
+  });
+
+  it.each([
+    ['a start', 0, 60, SAMPLES - 60],
+    ['an end', SAMPLES - 60, 0, SAMPLES - 60],
+  ])(
+    'leaves out %s whose samples the ride’s own times do not count',
+    async (_, gap, from, elapsed) => {
+      const { ride, streams } = seedOf({ gaps: unplaced(gap, 60) });
+      const stated = {
+        ...ride,
+        startedAt: unixSeconds(ride.startedAt + from),
+        elapsedTime: seconds(elapsed),
+      };
+      const elsewhere = zoneAt(streamSetFor(ride, { sampleCount: 9_000 }), 8_999);
+      await seed(stated, streams, [elsewhere]);
+      const shared = await share(stated);
+      expect(shared.unplacedLeftOut).toBe(true);
+      const { activity } = decodeFitActivity(shared.file.bytes);
+      expect(activity.records.every((record) => record.position !== undefined)).toBe(true);
+      expect(activity.records).toHaveLength(SAMPLES - 60);
+    },
+  );
+
+  it('is the ordinary export for a rider with no zone, who has nothing to hide', async () => {
+    const { ride, streams } = seedOf({ gaps: unplaced(0, 60) });
+    await seed(ride, streams, []);
+    const shared = await share(ride);
+    expect(shared).toMatchObject({ trimmed: false, unplacedLeftOut: false });
+    expect(shared.file.bytes).toStrictEqual(await ownExport(ride));
+  });
+
+  it('is the ordinary export for a ride with no position at all, zone or none', async () => {
+    const { ride, streams } = seedOf();
+    const indoors = streamSetFor(ride, { sampleCount: SAMPLES, channels: ['power'] });
+    await seed(ride, indoors, [zoneAt(streams, 0)]);
+    const shared = await share(ride);
+    expect(shared).toMatchObject({ trimmed: false, unplacedLeftOut: false });
+    expect(shared.file.bytes).toStrictEqual(await ownExport(ride));
+  });
+});
+
 describe('a ride that passes a zone on the way', () => {
   it('has a gap there, with no reading in it, and does not count the gap as moving', async () => {
     const { ride, streams } = seedOf();

@@ -24,12 +24,20 @@
  * - **So is a run with no position that touches one**: a rider whose receiver
  *   dropped out beside their own front door was, as far as this device knows,
  *   still beside it.
+ * - **For a rider with any zone, so is whatever came before the first point or
+ *   after the last**, zone near it or not. A receiver often gets its first fix
+ *   only once the rider has left home, and loses it before they are back: the
+ *   ride's true start and the speeds up to that fix then measure the way from
+ *   the door, and no recorded point says that a zone was near. A gap in the
+ *   middle, with a point outside every zone on each side of it, stays.
  * - **The copy starts at the first point it carries**, and its times and its
  *   distance are its own (decision B items 3 and 4), never the ride's.
  * - **A lap any of whose samples were withheld is left out**, because its stored
  *   distance, climb and averages count them. The rest are carried as they are.
  *
- * A ride no zone touches is the ordinary export, byte for byte.
+ * A ride of which nothing is taken out is the ordinary export, byte for byte: a
+ * rider with no zone, a ride with no position at all, and one placed from its
+ * first second to its last that meets no zone.
  */
 
 import { seconds, unixSeconds } from '@onyourleft/domain';
@@ -64,6 +72,11 @@ export type SharedExportStore = Pick<TransferStore, 'getActivity' | 'getStreamSe
 export interface SharedExport extends ExportedActivity {
   /** Whether any of the ride was inside a privacy zone and so is not in the file. */
   readonly trimmed: boolean;
+  /**
+   * Whether a start or an end with no recorded position was left out, because
+   * the rider has a zone it may have been in.
+   */
+  readonly unplacedLeftOut: boolean;
 }
 
 /**
@@ -92,7 +105,40 @@ export async function exportSharedActivity(options: {
     ...(trimKey === undefined ? {} : { trimKey }),
   });
   const trimmed = track.trimmedPoints > 0;
-  return { ...writeRideFile(trimmed ? trimmedRide(ride, track) : ride, 'fit'), trimmed };
+  const unplacedLeftOut = zones.length > 0 && hasUnplacedEnd(ride);
+  const copy = trimmed || unplacedLeftOut ? trimmedRide(ride, track) : ride;
+  return { ...writeRideFile(copy, 'fit'), trimmed, unplacedLeftOut };
+}
+
+/** The first and last samples with a position, or `undefined` for a ride with none. */
+function placedSpan(
+  streams: StreamSet,
+): { readonly first: number; readonly last: number } | undefined {
+  const { latitude, longitude } = streams.channels;
+  const placed = Array.from(
+    { length: streams.sampleCount },
+    (_, index) => latitude?.[index] !== undefined && longitude?.[index] !== undefined,
+  );
+  const first = placed.indexOf(true);
+  return first === -1 ? undefined : { first, last: placed.lastIndexOf(true) };
+}
+
+/**
+ * Whether `ride` has positions and also a start or an end without one. The
+ * ride's own times count as well as its samples: a file may state a start earlier
+ * than anything it recorded. A part of one interval at the end is rounding.
+ */
+function hasUnplacedEnd({ activity, streams }: StoredRide): boolean {
+  const span = placedSpan(streams);
+  if (span === undefined) return false;
+  const placedFrom = streams.startedAt + span.first * streams.sampleInterval;
+  const placedTo = streams.startedAt + (span.last + 1) * streams.sampleInterval;
+  return (
+    span.first > 0 ||
+    span.last < streams.sampleCount - 1 ||
+    activity.startedAt < placedFrom ||
+    activity.startedAt + activity.elapsedTime >= placedTo + streams.sampleInterval
+  );
 }
 
 /** `ride` with nothing in it that `track` withheld, and nothing that measures it. */
@@ -138,7 +184,8 @@ function trimmedRide(ride: StoredRide, track: SharedTrack): StoredRide {
 
 /**
  * Which samples of the ride the copy does not carry. A sample with no position
- * goes with its nearest neighbours that have one: withheld if either is.
+ * goes with its nearest neighbours that have one: withheld if either is, and
+ * at the end, where there is none after it. The copy's first point cuts the start.
  */
 function withheldSamples(streams: StreamSet, track: SharedTrack): readonly boolean[] {
   const { latitude, longitude } = streams.channels;
@@ -160,7 +207,7 @@ function withheldSamples(streams: StreamSet, track: SharedTrack): readonly boole
     if (inside) withheld.fill(true, run, index);
     run = index + 1;
   }
-  return withheld;
+  return withheld.fill(true, run);
 }
 
 /** Whether every sample `lap` counted is in the copy, which starts at `first`. */
@@ -173,5 +220,6 @@ function lapIsWhole(
   const slot = (instant: number): number => (instant - streams.startedAt) / streams.sampleInterval;
   const from = Math.floor(slot(lap.startedAt));
   const to = Math.ceil(slot(lap.startedAt + lap.elapsedTime));
-  return from >= first && !withheld.slice(from, to).includes(true);
+  // A lap may run a part of one interval past the last sample, and no further.
+  return from >= first && to <= withheld.length + 1 && !withheld.slice(from, to).includes(true);
 }

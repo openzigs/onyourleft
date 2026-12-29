@@ -46,6 +46,10 @@ export const NOT_AFFILIATED_TEXT =
 /** What is left out, for a rider whose zones took something out. */
 export const ZONES_LEFT_OUT_TEXT = 'The parts inside your privacy zones are not in it.';
 
+/** Added when a start or an end with no position was left out (`export-shared.ts`). */
+export const UNPLACED_LEFT_OUT_TEXT =
+  'The part of this ride before the first recorded position, or after the last, is not in it.';
+
 export const NOT_SAVED_TEXT = 'The file was not saved, so Strava’s page was not opened.';
 
 /** How a press ended. */
@@ -97,9 +101,12 @@ function savedText(made: SharedExport, where: 'downloads' | 'chosen'): string {
   const place =
     where === 'chosen' ? 'in the folder you chose' : 'by your browser, usually in Downloads';
   return [
-    `“${made.file.fileName}” was saved ${place}.`,
+    // The name is the one offered. A rider may type another on the save screen,
+    // and a system adds “(1)” to one that is taken; neither says so to this app.
+    `This ride’s file was saved ${place}. Its name is “${made.file.fileName}”, unless it was changed as it was saved.`,
     'On Strava’s page, choose that file.',
     ...(made.trimmed ? [ZONES_LEFT_OUT_TEXT] : []),
+    ...(made.unplacedLeftOut ? [UNPLACED_LEFT_OUT_TEXT] : []),
     // #162: a file that could not hold everything says so.
     ...(made.lost.length === 0 ? [] : [`Not everything fitted in it: ${made.lost.join('; ')}.`]),
   ].join(' ');

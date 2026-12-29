@@ -27,6 +27,7 @@ import {
   NOT_SAVED_TEXT,
   OPEN_UPLOAD_PAGE_LABEL,
   SEND_RIDE_LABEL,
+  UNPLACED_LEFT_OUT_TEXT,
   UPLOAD_PAGE_URL,
   ZONES_LEFT_OUT_TEXT,
 } from './send-ride';
@@ -100,7 +101,11 @@ describe('a press that saves the file', () => {
   it('says where the file is, what to do on the page, and that the zones are left out', async () => {
     const { ride } = await seedRideFromHome(harness);
     await press(recordingSendRidePort(harness), ride.id);
-    expect(said()).toContain('“Tuesday loop.fit” was saved in the folder you chose.');
+    expect(said()).toContain('This ride’s file was saved in the folder you chose.');
+    // The name it was offered under, and no promise that it was kept.
+    expect(said()).toContain(
+      'Its name is “Tuesday loop.fit”, unless it was changed as it was saved.',
+    );
     expect(said()).toContain('On Strava’s page, choose that file.');
     expect(said()).toContain(ZONES_LEFT_OUT_TEXT);
     expect(document.body.textContent).toContain(NOT_AFFILIATED_TEXT);
@@ -118,8 +123,29 @@ describe('a press that saves the file', () => {
       recordingSendRidePort(harness, () => Promise.resolve('downloads')),
       ride.id,
     );
-    expect(said()).toContain('was saved by your browser, usually in Downloads.');
+    expect(said()).toContain('This ride’s file was saved by your browser, usually in Downloads.');
     expect(said()).not.toContain('privacy zones');
+    expect(said()).not.toContain(UNPLACED_LEFT_OUT_TEXT);
+  });
+
+  it('says that a start with no recorded position was left out', async () => {
+    const { ride, home, streams } = await seedRideFromHome(harness);
+    const { latitude, longitude, ...others } = streams.channels;
+    await harness.write(async (store) => {
+      await store.putStreamSet({
+        ...streams,
+        channels: {
+          ...others,
+          latitude: latitude?.map((each, index) => (index < 60 ? undefined : each)),
+          longitude: longitude?.map((each, index) => (index < 60 ? undefined : each)),
+        },
+      });
+      await store.putPrivacyZone({ ...home, radius: metres(30) });
+    });
+    await press(recordingSendRidePort(harness), ride.id);
+    expect(said()).toContain(UNPLACED_LEFT_OUT_TEXT);
+    // No recorded point was in a zone, so the file is not said to have lost one.
+    expect(said()).not.toContain(ZONES_LEFT_OUT_TEXT);
   });
 
   it('says what the file could not hold', async () => {

@@ -3,8 +3,10 @@
 package dev.openzigs.onyourleft;
 
 import android.content.ActivityNotFoundException;
+import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -36,6 +38,9 @@ import java.io.OutputStream;
  * other screen is up, and a long ride's file is more than Android lets a saved state hold, which
  * is a crash. So this registers its own launcher. If Android kills the app behind the save screen,
  * the page that asked is gone with its bytes, and the empty document is deleted.
+ *
+ * <p>⚠️ The rider may choose a file they already have. A failed save deletes only a document that was
+ * empty when it was handed over, which is what the save screen makes; anything else is the rider's.
  *
  * <p>⚠️ CI does not build Android. Saving on a real device, and replacing a longer file there, is
  * the owner's device check.
@@ -115,14 +120,16 @@ public class SaveFilePlugin extends Plugin {
         getBridge()
                 .execute(
                         () -> {
+                            // Asked before the write, which empties the file it is given.
+                            boolean empty = isEmpty(place);
                             if (call == null || bytes == null) {
-                                discard(place);
+                                if (empty) discard(place);
                                 return;
                             }
                             try {
                                 write(place, bytes);
                             } catch (IOException | RuntimeException failed) {
-                                discard(place);
+                                if (empty) discard(place);
                                 call.reject("The file could not be written");
                                 return;
                             }
@@ -138,6 +145,21 @@ public class SaveFilePlugin extends Plugin {
                 throw new IOException("No stream");
             }
             out.write(bytes);
+        }
+    }
+
+    /**
+     * Whether the document says it holds nothing. One that does not say, or that cannot be asked, is
+     * taken for a file of the rider's: an empty file left behind is the smaller harm.
+     */
+    private boolean isEmpty(Uri place) {
+        try (Cursor row =
+                getContext()
+                        .getContentResolver()
+                        .query(place, new String[] {OpenableColumns.SIZE}, null, null, null)) {
+            return row != null && row.moveToFirst() && !row.isNull(0) && row.getLong(0) == 0;
+        } catch (RuntimeException unanswered) {
+            return false;
         }
     }
 

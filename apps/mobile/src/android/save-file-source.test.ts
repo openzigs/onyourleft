@@ -76,6 +76,21 @@ describe('SaveFilePlugin.java (#5064)', () => {
     ]);
   });
 
+  it('deletes after a failed save only a document that was empty before it, never the rider’s own file', () => {
+    // Asked before the write, because opening the file empties it.
+    const asked = plugin.indexOf('boolean empty = isEmpty(place);');
+    expect(asked).toBeGreaterThan(0);
+    expect(asked).toBeLessThan(plugin.indexOf('write(place, bytes);'));
+    const deletes = plugin.match(/.*\bdiscard\(place\);/g)?.map((each) => each.trim());
+    expect(deletes).toStrictEqual(['if (empty) discard(place);', 'if (empty) discard(place);']);
+    expect(plugin.match(/deleteDocument\(/g)).toHaveLength(1);
+    // A size nobody states is no proof that the file is empty.
+    expect(plugin).toContain(
+      'return row != null && row.moveToFirst() && !row.isNull(0) && row.getLong(0) == 0;',
+    );
+    expect(plugin).toMatch(/catch \(RuntimeException unanswered\) \{\s*return false;/);
+  });
+
   it('answers no path: a page learns only whether the file was saved', () => {
     expect(plugin.match(/\.put\("(\w+)"/g)).toStrictEqual(['.put("saved"', '.put("saved"']);
     expect(plugin).not.toMatch(/getPath|toString\(\)|getMessage/);
