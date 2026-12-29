@@ -673,8 +673,9 @@ sshd_listeners() {
 # image and reproduced in a VM). `systemctl enable ssh.service` adds the alias
 # sshd.service, a name cloud-init.service orders itself before, so systemd
 # already holds a unit of that name: not found, and dead. The reload merges the
-# two, and which one's state survives turns on systemd's own hash order, fixed
-# when it starts: on some boots every time, on others never. When the dead one
+# two, and one's state survives: on some boots always the dead one's, on others
+# never. That much was measured. An inference, not read from systemd's source:
+# its own hash order, fixed when it starts, decides which. When the dead one
 # wins, ssh.service reads as inactive with its sshd still running, stopping it
 # does nothing, and no new sshd can bind the port.
 sshd_free_port() {
@@ -691,13 +692,14 @@ sshd_free_port() {
 
 # sshd_answers: sshd gives its host key, at the first address the drop-in names
 # or else on loopback. A key means a whole key exchange: an sshd that accepts a
-# connection and drops it (#5069) gives none. Asked ten times, because sshd
-# turns some connections away while scanners hold many open.
+# connection and drops it (#5069) gives none. A line that starts with # is no
+# key: a newer ssh-keyscan prints sshd's greeting that way, on stdout. Asked ten
+# times, because sshd turns some connections away while scanners hold many open.
 sshd_answers() {
   local at
   at="$(sed -n 's/^ListenAddress //p' "${R}${SSHD_DROPIN}" 2> /dev/null | head -n 1)"
   for _ in $(seq 10); do
-    [ -n "$(ssh-keyscan -T 5 "${at:-127.0.0.1}" 2> /dev/null)" ] && return 0
+    grep -q '^[^#]' <<< "$(ssh-keyscan -T 5 "${at:-127.0.0.1}" 2> /dev/null)" && return 0
     sleep 1
   done
   return 1
@@ -728,19 +730,26 @@ sshd_put_back() {
 }
 
 restart_sshd() {
-  # Between the stop and the proof nobody can log in, so a session that drops
-  # or a Ctrl-C does not end the run there.
-  trap '' HUP INT TERM
   sshd_start ssh.service || sshd_put_back "sshd did not answer after the restart"
-  trap - HUP INT TERM
   changed=1
+}
+
+# sshd_converge <listen on the tailnet only: 0|1>: the configuration written,
+# and an sshd that answers with it.
+sshd_converge() {
+  # From the moment ssh.socket goes off until sshd is proved, or put back,
+  # nobody can log in, so a session that drops or a Ctrl-C does not end the run
+  # here.
+  trap '' HUP INT TERM
+  # An sshd with the right files that answers nobody is restarted too.
+  if sshd_config "$1" || ! sshd_answers; then restart_sshd; fi
+  trap - HUP INT TERM
 }
 
 sshd_step() {
   local tailnet_only=1
   [ -n "$(window_state)" ] || tailnet_only=0
-  # An sshd with the right files that answers nobody is restarted too.
-  if sshd_config "${tailnet_only}" || ! sshd_answers; then restart_sshd; fi
+  sshd_converge "${tailnet_only}"
   say_step "sshd hardened"
 }
 
@@ -960,7 +969,7 @@ close_window() {
   # sshd on every address and public 22 open.
   tailnet_ssh_active \
     || stop "bootstrap window: public 22 closed" "ufw status does not show SSH on tailscale0 loaded; public 22 stays open"
-  if sshd_config 1; then restart_sshd; fi
+  sshd_converge 1
   ufw_converge "${UFW_RULES[@]}"
   put_file "${STATE}" 0644 <<< closed
   changed=0

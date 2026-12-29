@@ -163,6 +163,8 @@ case "${0##*/}" in
         log "$@"
         # ${S}/<unit>-no-<verb>: that verb fails for that unit (#5069).
         [ -e "${S}/$2-no-enable" ] && exit 1
+        # ${S}/hup-on-enable: the session that runs bootstrap.sh drops here.
+        [ "$2" = ssh.service ] && [ -e "${S}/hup-on-enable" ] && kill -HUP "${PPID}"
         if [ "$2" = --now ]; then unit_set "$3" enabled active; else unit_set "$2" enabled ""; fi
         [ "$2" = ssh.service ] && [ -e "${S}/alias-loses-sshd" ] && unit_set ssh.service "" inactive
         true
@@ -185,7 +187,7 @@ case "${0##*/}" in
         ;;
       start)
         log "$@"
-        # ${S}/hup-on-start: the session that runs bootstrap.sh drops here.
+        # ${S}/hup-on-start: or here.
         [ -e "${S}/hup-on-start" ] && kill -HUP "${PPID}"
         case "$2" in ssh.*) old_sshd && exit 1 ;; esac
         [ -e "${S}/$2-no-start" ] && exit 1
@@ -264,6 +266,8 @@ case "${0##*/}" in
   sshd) [ ! -e "${S}/sshd-invalid" ] && [ -d "${R}/run/sshd" ] ;;
   # A host key from whatever unit runs, unless the old sshd holds the port.
   # ${S}/no-key-from: a unit or an address that never gives one.
+  # ${S}/banner-only-from: a unit whose sshd greets, then hangs up. As a newer
+  # OpenSSH's, the greeting is a comment on stdout, with or without a key.
   # ${S}/keyscan-drops: how many tries sshd turns away first.
   ssh-keyscan)
     old_sshd && exit 1
@@ -276,6 +280,8 @@ case "${0##*/}" in
     for u in ssh.socket ssh.service; do [ "$(unit_field "${u}" 3)" = active ] && unit="${u}"; done
     [ -n "${unit}" ] || exit 1
     grep -qxF -e "${unit}" -e "$(last "$@")" "${S}/no-key-from" 2> /dev/null && exit 1
+    printf '# %s:22 SSH-2.0-OpenSSH_10.3\n' "$(last "$@")"
+    grep -qxF -e "${unit}" "${S}/banner-only-from" 2> /dev/null && exit 0
     printf '%s ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample\n' "$(last "$@")"
     ;;
   sleep) ;;
@@ -366,7 +372,12 @@ case "${0##*/}" in
           printf 'Status: inactive\n'
         fi
         ;;
-      default) log "$@"; setting /etc/default/ufw DEFAULT_INPUT_POLICY '"DROP"' ;;
+      default)
+        # ${S}/term-on-ufw: somebody stops the run here, after the sshd step.
+        [ -e "${S}/term-on-ufw" ] && kill -TERM "${PPID}"
+        log "$@"
+        setting /etc/default/ufw DEFAULT_INPUT_POLICY '"DROP"'
+        ;;
       logging) log "$@"; setting /etc/ufw/ufw.conf LOGLEVEL "$2" ;;
       enable) log "$@"; setting /etc/ufw/ufw.conf ENABLED yes ;;
       delete)
@@ -1110,6 +1121,18 @@ as_found() {
   unit_is "ssh.socket enabled active" && grep -q "^ssh.service disabled " "${S}/units" \
     && [ -z "$(sshd_dropin)" ] && [ -z "$(sshd_unit_dropin)" ]
 }
+# reloads_first <how many>: this run started ssh.service so many times, each
+# right after a daemon-reload and a stop. Without the reload systemd starts it
+# with the settings it read before the file changed.
+reloads_first() {
+  tail -n +"$((before_actions + 1))" "${S}/actions" | awk -v want="$1" '
+    $0 == "systemctl start ssh.service" {
+      n++
+      if (b != "systemctl daemon-reload" || a != "systemctl stop ssh.service") bad = 1
+    }
+    { b = a; a = $0 }
+    END { exit bad || n != want }'
+}
 ANSWERS_AGAIN='; the previous arrangement is back, and sshd answers'
 
 new_box
@@ -1146,7 +1169,7 @@ check "another program on port 22 is not ended; FAIL says no login works and nam
 end_stand_ins
 
 # The new arrangement does not work: what the box had comes back.
-for fault in ssh.service-no-start no-key-from; do
+for fault in ssh.service-no-start no-key-from banner-only-from; do
   new_box
   printf 'ssh.service\n' > "${S}/${fault}"
   run_bootstrap
@@ -1174,9 +1197,13 @@ run_bootstrap
 everywhere="$(sshd_dropin)"
 session 3 "${TS4}"
 printf '%s\n' "${TS4}" > "${S}/no-key-from"
+before_actions="$(wc -l < "${S}/actions")"
 run_bootstrap
 check "sshd does not answer at the tailnet address: it stays on every address, and public 22 stays open" \
   '[ "${code}" -ne 0 ] && grep -qxF "FAIL sshd hardened -- sshd did not answer after the restart${ANSWERS_AGAIN}" <<< "${out}" && [ -n "${everywhere}" ] && [ "$(sshd_dropin)" = "${everywhere}" ] && [ -n "$(sshd_unit_dropin)" ] && unit_is "ssh.service enabled active" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+# ssh.service was enabled already, so nothing else in the run reloads systemd.
+check "sshd does not answer at the tailnet address: systemd reads the new settings, then the old ones, before each start" \
+  'reloads_first 2'
 
 new_box
 printf '9\n' > "${S}/keyscan-drops"
@@ -1188,6 +1215,26 @@ new_box
 run_bootstrap
 check "the session drops while sshd restarts: the run goes on to its end" \
   '[ "${code}" -eq 0 ] && unit_is "ssh.service enabled active"'
+
+new_box
+: > "${S}/hup-on-enable"
+run_bootstrap
+check "the session drops when ssh.socket is off and sshd is not started yet: the run goes on to its end" \
+  '[ "${code}" -eq 0 ] && unit_is "ssh.service enabled active"'
+
+new_box
+: > "${S}/ssh.service-no-enable"
+: > "${S}/hup-on-start"
+run_bootstrap
+check "the session drops while the previous arrangement is put back: it is put back, and FAIL" \
+  '[ "${code}" -ne 0 ] && grep -qxF "FAIL sshd hardened -- could not enable ssh.service${ANSWERS_AGAIN}" <<< "${out}" && as_found'
+
+# TERM, not HUP: a suite started with HUP ignored cannot get it back.
+new_box
+: > "${S}/term-on-ufw"
+run_bootstrap
+check "a signal after the sshd step ends the run again" \
+  '[ "${code}" -eq 143 ] && grep -q "^PASS sshd hardened" <<< "${out}" && ! grep -q "^PASS ufw" <<< "${out}"'
 
 # Every file is right and sshd is down, as a run that was cut short left it.
 new_box
