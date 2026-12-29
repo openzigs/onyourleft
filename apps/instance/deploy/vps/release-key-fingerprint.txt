@@ -15,4 +15,4 @@
 # made in a pull request and reviewed as one; the box reads it from the tag it
 # last verified, so a new fingerprint takes effect only after a tag signed by
 # the OLD key has brought it.
-304E D90D 826C 2076 9B7E 7219 F089 B6AF DD51 0D4C
+4B23 193F 3CDC 9FC4 B0D5 F709 C581 2281 0D3F CF6D
