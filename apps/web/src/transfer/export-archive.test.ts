@@ -98,6 +98,30 @@ async function archive(
   );
 }
 
+/** Spoil the first row of a table that is this rider's, behind the store's back. */
+async function damageRow(table: string, damage: object, kind?: string): Promise<void> {
+  await harness.discard();
+  const done = async <T>(request: IDBRequest<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      request.onsuccess = () => {
+        resolve(request.result);
+      };
+      request.onerror = () => {
+        reject(new Error('the database refused'));
+      };
+    });
+  const database = await done(indexedDB.open(harness.databaseName));
+  const rows = database.transaction(table, 'readwrite').objectStore(table);
+  const row = ((await done(rows.getAll())) as Record<string, unknown>[]).find(
+    (each) =>
+      (each['athleteId'] ?? each['createdBy']) === ATHLETE_A &&
+      (kind === undefined || each['kind'] === kind),
+  );
+  if (row === undefined) throw new Error(`no row in ${table}`);
+  await done(rows.put({ ...row, ...damage }));
+  database.close();
+}
+
 /** The files a browser downloads for the same library. */
 async function downloads(format: ActivityFileFormat): Promise<readonly DownloadableFile[]> {
   const files: DownloadableFile[] = [];
@@ -366,41 +390,41 @@ describe('a library too large for one file — #5068', () => {
     expect(missing(now, [...(one?.carried ?? []), ...(two?.carried ?? [])])).toStrictEqual([]);
   });
 
-  it('holds and lacks what Erase says that a copy does', async () => {
-    await seedEveryTable(harness, ATHLETE_A);
-    await harness.write(async (store) => store.setAthleteMaskedWords(ATHLETE_A, ['Zebedee']));
-    const app = scriptedAppFiles();
-    await archive(app, { format: 'fit' });
-    const files = unzip(app.saved[0]?.bytes ?? new Uint8Array());
-    const text = Buffer.concat(files.map((each) => each.bytes)).toString('utf8');
-    const manifest = JSON.parse(
-      Buffer.from(
-        files.find((each) => each.name === MANIFEST_FILE_NAME)?.bytes ?? new Uint8Array(),
-      ).toString('utf8'),
-    ) as {
-      readonly riderTexts: Readonly<Record<'goals' | 'rideNotes' | 'documents', unknown>>;
-      readonly activities: readonly { readonly fileName: string; readonly rideWriteUp: unknown }[];
-      readonly segments: readonly unknown[];
-      readonly privacyZones: readonly unknown[];
-    };
-    // `ERASE_NOT_IN_THE_COPY_TEXT`, clause by clause.
-    expect(files.map((each) => each.name)).not.toContain('Deleted.fit');
-    expect(manifest.activities).toHaveLength(1);
-    expect(text).not.toContain('Zebedee');
-    const efforts = await harness.read(async (store) => {
-      const [ride] = await store.listActivitySummaries(ATHLETE_A);
-      return ride === undefined ? [] : store.listActivityEfforts(ATHLETE_A, ride.id);
-    });
-    expect(efforts).toHaveLength(1);
-    for (const effort of efforts) expect(text).not.toContain(effort.id);
-    // And what is in it, as it was.
-    expect(manifest.riderTexts.goals).not.toBeNull();
-    expect(manifest.riderTexts.rideNotes).toHaveLength(1);
-    expect(manifest.riderTexts.documents).toHaveLength(1);
-    expect(manifest.activities[0]?.rideWriteUp).not.toBeNull();
-    expect(manifest.segments).toHaveLength(1);
-    expect(manifest.privacyZones).toHaveLength(1);
-  });
+  it.each([
+    ['a ride with a damaged date', 'activities', { startedAt: null }],
+    ['a route with a damaged date', 'routes', { createdAt: null }],
+    ['a workout with a damaged date', 'workouts', { createdAt: null }],
+    ['a segment with a damaged date', 'segments', { createdAt: null }],
+    ['a picture with a damaged date', 'cameraFrames', { capturedAt: null }],
+    ['a note', 'riderTexts', { text: 5 }, 'note'],
+    ['a document', 'riderTexts', { text: 5 }, 'document'],
+    ['the goals', 'riderTexts', { text: 5 }, 'goal'],
+    ['a write-up', 'rideWriteUps', { text: 5 }],
+    ['a side camera’s report', 'sideCameraReports', { summary: 5 }],
+    ['the workout goals', 'workoutGoals', { goals: 5 }],
+  ] as const)(
+    'does not hold a row that this build cannot read: %s',
+    async (_, table, damage, kind?: string) => {
+      await seedEveryTable(harness, ATHLETE_A);
+      await harness.write(async (store) => {
+        for (const recording of await store.listRecordingSessions(ATHLETE_A))
+          await store.deleteRecordingSession(ATHLETE_A, recording.id);
+      });
+      const heldNow = async (): Promise<AthleteHoldings | undefined> => {
+        const ended = await archive(scriptedAppFiles(), { format: 'fit' });
+        const carried = new Set(ended.kind === 'saved' ? ended.report.carried : []);
+        return harness.read(async (store) => heldInCopy({ store, athleteId: ATHLETE_A }, carried));
+      };
+      const whole = await heldNow();
+      expect(whole).toBeDefined();
+      await damageRow(table, damage, kind);
+      expect(await heldNow()).toBeUndefined();
+      // And one damaged between the check and the erase stops it as well.
+      const now = await harness.read(async (store) => store.readHoldings(ATHLETE_A));
+      if (whole !== undefined && table !== 'cameraFrames')
+        expect(stillHolds(whole).onlyIf(now)).toBe(false);
+    },
+  );
 
   it('does not hold the picture after the last one that a file takes', async () => {
     await harness.write(async (store) => {

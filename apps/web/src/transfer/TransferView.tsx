@@ -121,6 +121,9 @@ import {
   ERASE_COPY_SETTLED_LABEL,
   COPY_NOT_CONFIRMED_TEXT,
   ERASE_NO_COPY_TEXT,
+  ERASE_IN_THE_COPY_TEXT,
+  ERASE_NOT_IN_THE_COPY,
+  ERASE_NOT_IN_THE_COPY_LEAD,
   ERASE_NOT_IN_THE_COPY_TEXT,
   ERASE_REFUSAL_TEXT,
   ERASE_REMOVES,
@@ -194,7 +197,7 @@ const CLEAN_ROOM_ADR =
 
 /** Every format offered for export, with the word a chooser shows. */
 const FORMATS: readonly { readonly value: ActivityFileFormat; readonly label: string }[] = [
-  { value: 'fit', label: 'FIT — carries everything stored' },
+  { value: 'fit', label: 'FIT — keeps the most' },
   { value: 'gpx', label: 'GPX 1.1' },
   { value: 'tcx', label: 'TCX v2' },
 ];
@@ -1862,6 +1865,17 @@ function ErasePanel({
           {...focusable}
           help={
             <>
+              {inApp ? (
+                <>
+                  <p className="oyl-muted">{ERASE_NOT_IN_THE_COPY_LEAD}</p>
+                  <ul>
+                    {Object.values(ERASE_NOT_IN_THE_COPY).map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                  <p className="oyl-muted">{ERASE_IN_THE_COPY_TEXT}</p>
+                </>
+              ) : null}
               <p className="oyl-muted">What goes:</p>
               <ul>
                 {ERASE_REMOVES.map((line) => (

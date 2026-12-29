@@ -14,6 +14,7 @@ import { activityId, recordingSessionId, routeId } from '@onyourleft/store';
 import {
   ATHLETE_A,
   createStoreHarness,
+  riderTextFor,
   rideFor,
   routeFor,
   seedAthletes,
@@ -40,8 +41,11 @@ import {
   COPY_NOT_CONFIRMED_TEXT,
   ERASE_COPY_SETTLED_LABEL,
   ERASE_NO_COPY_TEXT,
+  ERASE_IN_THE_COPY_TEXT,
+  ERASE_NOT_IN_THE_COPY,
   ERASE_NOT_IN_THE_COPY_TEXT,
   ERASE_REFUSAL_TEXT,
+  ERASE_REMOVES,
   eraseDecision,
 } from './erase-device';
 import { lossyChannelNames } from './export-activity';
@@ -483,7 +487,18 @@ describe('erase, in an app — #5068', () => {
       /Export everything saved a copy of every ride on this device at \d+:\d\d.*, in the folder you chose\./,
     );
     // Beside the button, and not behind the job's ⓘ.
-    expect(screen()).toContain(ERASE_NOT_IN_THE_COPY_TEXT);
+    const beside = queryAll(document.body, 'p').find(
+      (each) => each.textContent === ERASE_NOT_IN_THE_COPY_TEXT,
+    );
+    expect(beside).toBeDefined();
+    expect(beside?.closest('details')).toBeNull();
+    // And all of it is where that sentence says, behind the ⓘ of that heading.
+    const all = document
+      .querySelector('[data-oyl-file-job="erase"] h2')
+      ?.parentElement?.querySelector('details');
+    expect(all?.textContent).toContain(ERASE_IN_THE_COPY_TEXT);
+    const listed = [...(all?.querySelectorAll('li') ?? [])].map((each) => each.textContent);
+    expect(listed).toStrictEqual([...Object.values(ERASE_NOT_IN_THE_COPY), ...ERASE_REMOVES]);
     expect(screen()).not.toMatch(/complete copy/);
     expect(box()).toBeUndefined();
     audited();
@@ -659,6 +674,53 @@ describe('erase, in an app — #5068', () => {
     return opened;
   }
 
+  /** Damage one row, behind the store's back. */
+  async function spoil(table: string, key: IDBValidKey, damage: object): Promise<void> {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const opening = indexedDB.open(harness?.databaseName ?? '');
+      opening.onsuccess = () => {
+        resolve(opening.result);
+      };
+      opening.onerror = () => {
+        reject(new Error('could not open the database'));
+      };
+    });
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(table, 'readwrite');
+      const rows = transaction.objectStore(table);
+      const reading = rows.get(key);
+      reading.onsuccess = () => {
+        rows.put({ ...(reading.result as object), ...damage });
+      };
+      transaction.oncomplete = () => {
+        resolve();
+      };
+      transaction.onerror = () => {
+        reject(new Error('could not write the row'));
+      };
+    });
+    database.close();
+  }
+
+  it('never erases a note that it cannot read unless the box is ticked', async () => {
+    const { port, go } = await open(scriptedAppFiles(), 'everything');
+    const note = riderTextFor(ATHLETE_A, 'document');
+    await harness?.write(async (store) => store.putRiderText(note));
+    await spoil('riderTexts', [ATHLETE_A, note.kind, note.key], { text: 5 });
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    expect(screen()).toContain(COPY_NOT_CONFIRMED_TEXT);
+    await go('erase');
+    expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+    await erase();
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-not-settled']);
+    expect(await held(port)).toBe(2);
+    box()?.click();
+    await settle();
+    await erase();
+    await until(() => screen().includes('holds nothing about you'), 'the erase');
+  });
+
   it('erases no ride written between the check and the erase', async () => {
     let late = async (): Promise<void> => putRide('Late');
     const { port, go } = await openOver({
@@ -789,30 +851,7 @@ describe('erase, in an app — #5068', () => {
       'a recording this build cannot read',
       async () => {
         await startRecording();
-        const database = await new Promise<IDBDatabase>((resolve, reject) => {
-          const opening = indexedDB.open(harness?.databaseName ?? '');
-          opening.onsuccess = () => {
-            resolve(opening.result);
-          };
-          opening.onerror = () => {
-            reject(new Error('could not open the database'));
-          };
-        });
-        await new Promise<void>((resolve, reject) => {
-          const transaction = database.transaction('recordingSessions', 'readwrite');
-          const table = transaction.objectStore('recordingSessions');
-          const reading = table.get('riding');
-          reading.onsuccess = () => {
-            table.put({ ...(reading.result as object), startedAt: 'zzzz' });
-          };
-          transaction.oncomplete = () => {
-            resolve();
-          };
-          transaction.onerror = () => {
-            reject(new Error('could not write the row'));
-          };
-        });
-        database.close();
+        await spoil('recordingSessions', 'riding', { startedAt: 'zzzz' });
       },
     ],
   ])('asks the device again when Erase is pressed: %s since the copy', async (_, write) => {

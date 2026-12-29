@@ -353,18 +353,52 @@ export function eraseCopySavedText(time: string): string {
 }
 
 /**
- * Said with it, beside the button: what the erase takes and that copy lacks.
- * Each is a line of {@link ERASE_REMOVES} that `export-everything.ts` does not
- * write, but for the laps, which are what a FIT file leaves out
- * (`export-activity.ts` §`LOSSY_CHANNELS`). The last sentence names what is in
- * the manifest and is not compared again.
+ * All that an erase takes and the copy *Export everything* saves as FIT does not
+ * hold: the list behind the job's ⓘ. `not-in-the-copy.test.ts` holds it to a
+ * real export, table by table and field by field.
+ */
+export const ERASE_NOT_IN_THE_COPY = {
+  deleted: 'rides in Recently deleted',
+  draft: 'a route you have not finished drawing',
+  bots: 'what this app kept about AI group rides, races with AI riders and the AI pacer',
+  drafting: 'when a ride was in a draft, and how strong the draft was',
+  workout:
+    'whether a ride was a threshold test or in the open world, and the threshold power its workout used',
+  ride: 'each ride’s calories, load and route, whether it is public, and whether others may race it',
+  unsigned:
+    'for a ride with no signed record: its time zone, its average power, and any part of its name that a file name cannot hold',
+  file: 'which file a ride was imported from',
+  laps: 'each lap’s averages, highest values and climb',
+  recordings: 'the recording that a saved ride was made from',
+  efforts: 'your efforts on segments, and how far your rides were searched for them',
+  words: 'your list of words to mask',
+  keys: 'this device’s private signing key, its key for shared copies, and the keys of other devices you trust here',
+  signIn: 'this device’s sign-in to an instance',
+  instance:
+    'what this device and an instance last agreed on, which workouts that changed, and the analyses you are waiting for',
+  sensors:
+    'the sensors, trainer and steering controller you paired, and the last power target each trainer confirmed',
+  map: 'the map kept around your routes and open-world rides',
+  theme: 'your light or dark choice',
+} as const;
+
+/** Said over that list. */
+export const ERASE_NOT_IN_THE_COPY_LEAD = 'Not in the copy that Export everything saves as FIT:';
+
+/** And under it: what a copy does hold, though not as it is now. */
+export const ERASE_IN_THE_COPY_TEXT =
+  'Your goals, notes, documents, ride write-ups, thresholds, segments and privacy zones are in ' +
+  'the copy as they were when it was made.';
+
+/**
+ * What a saved copy lacks, said beside the button. ⚠️ Short, so that it is read:
+ * it names what a rider cannot get back and would look for, and
+ * {@link ERASE_NOT_IN_THE_COPY} has all of it.
  */
 export const ERASE_NOT_IN_THE_COPY_TEXT =
-  'Not in the copy: rides in Recently deleted, your efforts on segments, a route you have not ' +
-  'finished drawing, your list of words to mask, and this device’s sign-in, paired sensors and ' +
-  'light or dark choice. Each lap’s averages, highest values, calories and climb are left out ' +
-  'too. Your goals, notes, documents, ride write-ups, thresholds, segments and privacy zones ' +
-  'are in it as they were when it was made.';
+  'Not in the copy: rides in Recently deleted, a route you have not finished drawing, what this ' +
+  'app kept about AI group rides, this device’s sign-in and paired sensors, and some small ' +
+  'details. The ⓘ beside “Erase this device” lists them all.';
 
 /** What to tell a rider whose erase was refused. One sentence each. */
 export const ERASE_REFUSAL_TEXT: Readonly<Record<EraseRefusal, string>> = {

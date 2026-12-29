@@ -327,6 +327,12 @@ export interface AthleteHoldings {
   /** Every picture the export carries, by id. No picture is read. */
   readonly pictures: readonly CameraFrameId[];
   readonly recordings: RecordingSessionListing;
+  /**
+   * The keys of rows that an erase would take and no list or export can hold:
+   * one whose date is damaged, so that it is in no index a list reads, and one
+   * that does not decode. ⚠️ Keys only, and never shown.
+   */
+  readonly unlisted: readonly string[];
 }
 
 /** What `deleteAthlete` removed, so a caller can report it. */
@@ -1209,6 +1215,11 @@ export class ActivityStore {
         this.#cameraFrames,
         this.#recentlyDeleted,
         this.#recordingSessions,
+        this.#segments,
+        this.#riderTexts,
+        this.#rideWriteUps,
+        this.#sideCameraReports,
+        this.#workoutGoals,
       ],
       async () => {
         const pictures = new Set(
@@ -1227,9 +1238,60 @@ export class ActivityStore {
           workouts: await this.listWorkouts(owner),
           pictures: [...pictures].map((id) => id as CameraFrameId),
           recordings: await this.readRecordingSessions(owner),
+          unlisted: await this.#unlistedRows(owner),
         };
       },
     );
+  }
+
+  /** @see AthleteHoldings.unlisted — asked inside `readHoldings`' transaction. */
+  async #unlistedRows(owner: AthleteId): Promise<string[]> {
+    const unlisted: string[] = [];
+    // IndexedDB leaves a row out of an index whose key it cannot make, and each
+    // of these is listed by its date.
+    for (const [table, all, dated] of [
+      [this.#activities, INDEX.activityByAthlete, INDEX.activityByAthleteAndStartedAt],
+      [this.#routes, INDEX.routeByOwner, INDEX.routeByOwnerAndCreatedAt],
+      [this.#workouts, INDEX.workoutByOwner, INDEX.workoutByOwnerAndCreatedAt],
+      [this.#segments, INDEX.segmentByCreator, INDEX.segmentByCreatorAndCreatedAt],
+    ] as const) {
+      const listed = new Set<unknown>(
+        await table
+          .where(dated)
+          .between([owner, Dexie.minKey], [owner, Dexie.maxKey], true, true)
+          .primaryKeys(),
+      );
+      for (const key of await table.where(all).equals(owner).primaryKeys())
+        if (!listed.has(key)) unlisted.push(`${table.name} ${key}`);
+    }
+    // The export says of each of these that it could not be read, and goes on.
+    const check = (name: string, read: () => unknown): void => {
+      try {
+        read();
+      } catch {
+        unlisted.push(name);
+      }
+    };
+    await this.#riderTexts
+      .where(INDEX.riderTextByAthlete)
+      .equals(owner)
+      .each((row) => {
+        check(`riderTexts ${row.kind} ${row.key}`, () => checkedRiderText(row));
+      });
+    await this.#rideWriteUps
+      .where(INDEX.rideWriteUpByAthlete)
+      .equals(owner)
+      .each((row) => {
+        check(`rideWriteUps ${row.activityId}`, () => fromPersistedRideWriteUp(row));
+      });
+    await this.#sideCameraReports
+      .where(INDEX.sideCameraReportByAthlete)
+      .equals(owner)
+      .each((row) => {
+        check(`sideCameraReports ${row.activityId}`, () => fromPersistedSideCameraReport(row));
+      });
+    if ((await this.getWorkoutGoals(owner)).status === 'fault') unlisted.push('workoutGoals');
+    return unlisted;
   }
 
   /**

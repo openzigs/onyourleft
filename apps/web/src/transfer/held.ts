@@ -28,13 +28,18 @@ function unsaved({ sessions, unreadable }: AthleteHoldings['recordings']): reado
   );
 }
 
-/** A mark for everything held: what an export could have carried, and what none does. */
+/**
+ * A mark for everything held: what an export could have carried, and what none
+ * does. ⚠️ A row that cannot be read is among the second, so it is never erased
+ * unless the rider ticks the box.
+ */
 export async function marksOf(held: AthleteHoldings): Promise<readonly string[]> {
   return [
     ...held.rides.map(rideMark),
     ...(await Promise.all([...held.routes, ...held.workouts].map(rowMark))),
     ...held.pictures.map(pictureMark),
     ...unsaved(held.recordings),
+    ...held.unlisted.map((row) => `unlisted ${row}`),
   ];
 }
 
@@ -73,6 +78,7 @@ export function stillHolds(checked: AthleteHoldings): WriteCondition<AthleteHold
       held.workouts,
       held.pictures,
       unsaved(held.recordings),
+      held.unlisted,
     ]);
   return { onlyIf: (now) => now !== undefined && textOf(now) === textOf(checked) };
 }

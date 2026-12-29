@@ -62,6 +62,7 @@ import {
   ATHLETES,
   createStoreHarness,
   resetFixtureIds,
+  rideFor,
   seedAthletes,
   seedEveryTable,
   seedRide,
@@ -255,6 +256,32 @@ describe('deleting an athlete leaves nothing of theirs in any table', () => {
       );
   });
 
+  it('asks its condition in the transaction that deletes, so no write comes between — #5068', async () => {
+    const other = createStoreHarness({ databaseName: harness.databaseName });
+    try {
+      const { rides } = await harness.read(async (store) => store.readHoldings(ATHLETE_A));
+      // Open before the race, so the write waits for nothing but the erase.
+      await other.read(async (store) => store.getAthlete(ATHLETE_A));
+      let late: Promise<string> | undefined;
+      await harness.write(async (store) => {
+        const erase = store.deleteAthlete(ATHLETE_A, {
+          onlyIf: (held) => held?.rides.length === rides.length,
+        });
+        late = other.write(async (second) =>
+          second.putActivity(rideFor(ATHLETE_A, { name: 'Late' })).then(
+            () => 'written',
+            () => 'refused',
+          ),
+        );
+        await erase;
+      });
+      // Its athlete has gone. Written, it would have gone with them, unseen.
+      expect(await late).toBe('refused');
+    } finally {
+      await other.discard();
+    }
+  });
+
   it('erases when the caller accepts it, told every kind of thing a copy can hold — #5068', async () => {
     const [listed, routes, workouts, pictures, recordings] = await harness.read(async (store) =>
       Promise.all([
@@ -281,6 +308,7 @@ describe('deleting an athlete leaves nothing of theirs in any table', () => {
       workouts,
       pictures: pictures.map((picture) => picture.id).sort(),
       recordings,
+      unlisted: [],
     });
     for (const rows of [listed, routes, workouts, pictures, recordings.sessions])
       expect(rows.length).toBeGreaterThan(0);
