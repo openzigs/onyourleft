@@ -7943,6 +7943,25 @@ describe('the people the belt draws, read back off what the shader is handed —
     expect(Math.max(...hands('cheer', 11.3))).toBeLessThan(1);
   });
 
+  it('turns the head of somebody who greets toward the rider, whichever side they come by on — #5035', async () => {
+    const { people } = await belt();
+    // They face back down the road at who comes, so a head left alone faces -z.
+    const greeter = { gait: 'cheer', yaw: Math.PI, pace: 0, on: 'spectator' } as const;
+    [-6, 6].forEach((x, at) => {
+      // Two looks far enough apart on the ride's clock that each is settled at once.
+      const person = ahead(12, { ...greeter, clock: 10 + at * 10 });
+      people.update(seen([person]), [], { ...EYE, x }, SUMMER);
+      const [drawn] = people.readBack();
+      const toRider = Math.atan2(x - person.x, EYE.z - person.z);
+      const off = (drawn?.facing ?? Number.NaN) - toRider;
+      // To a few degrees, which are the idle's own; the rider is 39° round from straight ahead.
+      expect(
+        Math.abs(Math.atan2(Math.sin(off), Math.cos(off))),
+        `rider at ${String(x)}`,
+      ).toBeLessThan(0.2);
+    });
+  });
+
   it('draws nobody behind the eye, and nobody at all switched off', async () => {
     const { people } = await belt();
     people.update(seen([ahead(6), ahead(-4)]), [], EYE, SUMMER);

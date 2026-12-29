@@ -28021,6 +28021,7 @@ export class PeopleBelt {
         z,
         height: Number.NaN,
         hand: Number.NaN,
+        facing: Number.NaN,
         cyclist: { x, y, z },
       };
     });
@@ -28066,6 +28067,8 @@ interface PersonDrawn {
   readonly height: number;
   /** How high the higher of their hands is, metres — #5035: up, of somebody who waves. */
   readonly hand: number;
+  /** Which way their head faces, a yaw of the world — #5035: at the rider, of somebody who watches. */
+  readonly facing: number;
   /** Which of `people.ts` §`PEOPLE_BODIES` they are, or -1 for a scenery cyclist. */
   readonly body: number;
   readonly shares: LevelShares;

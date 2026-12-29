@@ -679,15 +679,21 @@ export function posePerson(
 
 /**
  * Where a person written by {@link posePerson} stands, read back off their
- * matrices: under their pelvis' joint, how tall they are, and how high the
- * higher of their hands is (#5035). What the browser gate holds off the
- * carriageway.
+ * matrices: under their pelvis' joint, how tall they are, how high the higher of
+ * their hands is, and which way their head faces, as a yaw of the world (#5035).
+ * What the browser gate holds off the carriageway.
  */
 export function standingOf(
   rig: PersonRig,
   from: ArrayLike<number>,
   at: number,
-): { readonly x: number; readonly z: number; readonly height: number; readonly hand: number } {
+): {
+  readonly x: number;
+  readonly z: number;
+  readonly height: number;
+  readonly hand: number;
+  readonly facing: number;
+} {
   /** One axis of where a bone's own joint is now. */
   const joint = (bone: number, axis: number): number => {
     const first = at + bone * MATRIX_NUMBERS + axis * 4;
@@ -696,10 +702,13 @@ export function standingOf(
       from[first + 3] ?? 0,
     );
   };
+  // Where the model's own ahead, +z, is after the head's turn: that column of its matrix.
+  const head = at + BONE.Head * MATRIX_NUMBERS;
   return {
     x: joint(BONE.Pelvis, 0),
     z: joint(BONE.Pelvis, 2),
     height: Math.hypot(from[at + 4] ?? 0, from[at + 5] ?? 0, from[at + 6] ?? 0) * rig.restHeight,
     hand: Math.max(joint(BONE['L Hand'], 1), joint(BONE['R Hand'], 1)),
+    facing: Math.atan2(from[head + 2] ?? 0, from[head + 10] ?? 0),
   };
 }
