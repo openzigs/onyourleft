@@ -12,8 +12,9 @@
  * ## Seeded and pure
  *
  * Every choice — who sits on which bench, how many stand behind a barrier
- * piece, who greets the rider and how — is drawn from `seeded.ts` by the place itself: a bench by
- * its street and its place among the street's benches, a spectator by their
+ * piece, who greets the rider and how — is drawn from `seeded.ts` by the
+ * place itself: a bench by its street and its place among the street's
+ * benches, a spectator by their
  * line's route distance and the barrier piece, a stander by their shop front's
  * place. So the same ride and seed give the same people in the same poses,
  * whatever was drawn before. Their clothes are `people.ts` §`personLook`'s.
@@ -86,7 +87,7 @@ export const SPECTATOR_BEHIND_METRES = [0.2, 1.4] as const;
 /**
  * How near the rider is when somebody begins to greet them, in metres —
  * #5035: **18** to **34**, each their own, so that a group does not start as
- * one. Up to 34 m the arm of somebody a person's height is still an arm.
+ * one. Farther off, a raised arm is a pixel or two.
  */
 export const GREET_METRES = [18, 34] as const;
 
