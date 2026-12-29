@@ -1014,6 +1014,13 @@ export interface GameViewProps {
 type Phase = 'choosing' | 'riding' | 'paused';
 
 /**
+ * How often a paused ride asks whether the next step of the trainer's ease is
+ * due — #5056. Finer than the one write a second the session allows itself, so
+ * a timer that fires a moment early costs a quarter of a second, not a whole one.
+ */
+const PAUSE_EASE_TICK_MS = 250;
+
+/**
  * #3131: an open-world ride's mapped town as the scene's input takes it
  * (`open-world/road.ts` §`town`), or nothing while no building is planned.
  */
@@ -7705,6 +7712,43 @@ function GameScreen({
     // updater form until then), and the level is applied to the live renderer
     // by the effect below instead.
   }, [phase, chosen, port, props.renderer, props.now, props.frameNow]);
+
+  /** Re-renders a paused ride when what its trainer is told has changed: no frame does. */
+  const [, setPausedRoad] = useState<GradientSessionState | undefined>(undefined);
+  // #5056: the HUD's *Pause* eases the trainer to a flat road while it holds.
+  // The loop above has stopped, so the pause has a clock of its own, and it
+  // drives the gradient alone (`gradient.ts` §`easeForPause` says how gently,
+  // and that a descent is left as it is). A workout's trainer is not the
+  // game's, so there is no session here and its own pause stands (#2667).
+  useEffect(() => {
+    const gradient = gradientRef.current;
+    const simulation = simulationRef.current;
+    if (phase !== 'paused' || gradient === undefined || simulation === undefined) return;
+    const clock = props.now ?? (() => performance.now());
+    const pausedAt = clock();
+    // The seconds the loop's samples are on, carried on by the wall clock.
+    const rideSeconds = simulation.state.elapsed + heldOnLineMsRef.current / 1000;
+    let shown = gradient.state();
+    const ease = (): void => {
+      // Read BEFORE the next write is offered: offering one clears the fault.
+      const now = gradient.state();
+      if (now.asked !== shown.asked || now.fault !== shown.fault) {
+        shown = now;
+        setPausedRoad(now);
+        // The loop's announcer is stopped, so a refusal is said here, once.
+        if (now.fault !== undefined && now.fault !== gradientFaultRef.current) {
+          gradientFaultRef.current = now.fault;
+          setAnnouncement(`Trainer: ${now.fault}`);
+        }
+      }
+      gradient.easeForPause(seconds(rideSeconds + (clock() - pausedAt) / 1000));
+    };
+    ease();
+    const timer = setInterval(ease, PAUSE_EASE_TICK_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [phase, props.now]);
 
   useEffect(() => {
     // #426, the latch: a step down takes the shadow map away for the rest of

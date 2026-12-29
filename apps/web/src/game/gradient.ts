@@ -118,6 +118,17 @@
  * before it, so the ramp is monotonic whatever the trainer was last asked for.
  * Exactly where the drawing draws on and nowhere else: not on a loop, and not
  * on an open-world view, which has a road of its own ahead.
+ *
+ * ## While the rider's own *Pause* holds the ride, eased to flat — #5056
+ *
+ * FTMS parameters persist, so until #5056 a rider who pressed *Pause* on a
+ * climb rested against the climb. {@link GradientSession.easeForPause} walks
+ * the grade in force to 0 % (ADR 0123), one step a write by the domain's
+ * `limitGradeChange`, and writes **nothing** where that grade is already flat
+ * or a descent: 0 % there would be the heavier of the two. Control is kept.
+ * The first sample after the pause walks back up from the grade the trainer
+ * holds, as the start of a ride walks up from flat, so *Resume* never puts the
+ * hill back in one step.
  */
 
 import {
@@ -256,6 +267,26 @@ export interface GradientSession {
    */
   follow(profile: RouteProfile, origin: number, turned: boolean): void;
   /**
+   * The rider's own *Pause* is holding the ride: ease the trainer one step
+   * toward a flat road — #5056, and the module note's last section. Called
+   * again and again while the pause lasts, because the walk is bounded and a
+   * refused write is made again, as a ride makes it. Returns immediately;
+   * never rejects.
+   *
+   * Nothing while a write is unanswered, nothing inside one write interval of
+   * the last, and nothing at all when the grade in force is not a climb or no
+   * grade was ever confirmed or sent: what the trainer holds then is not known
+   * to be heavier than flat. There is no call that ends it: the next
+   * {@link sample} is the ride going on.
+   *
+   * @param at the seconds {@link sample} is given, carried on through the
+   * pause by the caller. ⚠️ The ride's own clock may come back BEHIND it — a
+   * race held on its line does not count a pause — and a last write in its
+   * future is then taken as made at the first sample, so the road is never
+   * kept from the trainer for as long as the pause was.
+   */
+  easeForPause(at: Seconds): void;
+  /**
    * End the ride and let the trainer go — `control.letGo()`, an FTMS Stop
    * (#372). @see the module note, "Two", for what that does not do.
    *
@@ -315,6 +346,8 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
    * walks on from here rather than from nothing.
    */
   let acknowledged: number | undefined;
+  /** {@link GradientSession.easeForPause} has written, and no sample has walked on from it yet. */
+  let easedForPause = false;
 
   // Writes are one at a time (the writer keeps one in flight), so the last to
   // resolve is the newest the trainer holds.
@@ -476,8 +509,26 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
     changed();
   };
 
+  /** Whether a write interval has passed since the last write, on a clock that may have come back behind it. */
+  const mayWriteAt = (last: { readonly grade: number; readonly at: number }, at: number) => {
+    if (last.at > at) sent = { grade: last.grade, at };
+    return at - last.at >= SIMULATION_SETPOINT_INTERVAL_SECONDS;
+  };
+
   return {
     state: snapshot,
+
+    easeForPause(at: Seconds): void {
+      if (stopped || writer.busy() || sent === undefined) return;
+      // Flat is an ease only from a climb: on a descent it is the harder one.
+      if (!(sent.grade > 0) || !mayWriteAt(sent, at)) return;
+      easedForPause = true;
+      fault = undefined;
+      // Walked here and not by `send`, whose cut would be owed as a correction.
+      // The driver is told by the first sample after the pause.
+      send(limitGradeChange(sent.grade, 0, at - sent.at), at);
+      changed();
+    },
 
     sample(at: Seconds, distance: number, bounded = false): void {
       if (stopped) {
@@ -500,6 +551,17 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       // once the machine has answered the next sample steps one step from the
       // grade it answered (or, after a refusal, the one it last confirmed).
       if (writer.busy()) return;
+      // #5056: the ride goes on after a pause that eased the trainer, from the
+      // grade it holds and a write interval after the last write. On a road
+      // whose rides start at the gentler rate, back at that rate.
+      if (easedForPause) {
+        if (sent !== undefined) {
+          if (!mayWriteAt(sent, at)) return;
+          driver.restart(held(sent.grade, sent.at));
+          if (options.walkFrom !== undefined) owed = true;
+        }
+        easedForPause = false;
+      }
       // #3345: past a point-to-point route's end, eased to flat.
       const past = pastTheEnd(distance);
       if (past !== undefined) {

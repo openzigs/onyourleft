@@ -570,8 +570,8 @@ export interface GameTrainerPort {
    *
    * ⚠️ **What it sends the trainer is what the Ride screen's *Pause* sends.**
    * On a ride with no workout, nothing: the controller's `pause()` writes no
-   * target, and the game's own loop, which drives the gradient, stops with
-   * the game as it did before #2656. Under a running workout the workout
+   * target. The game eases the trainer itself, by the gradient session it
+   * already drives it with (#5056, `gradient.ts` §`easeForPause`). Under a running workout the workout
    * pauses with the ride, so the next tick eases the machine to its floor and
    * {@link resumeRecording} writes the interval's target again
    * (`ride/controller.ts` §`tick`, `workout/session.ts` §`pause`, #441's
