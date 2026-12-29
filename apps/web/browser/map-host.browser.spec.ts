@@ -87,7 +87,6 @@ test('a ride whose map is refused as it starts rides on, and its HUD says so onc
     await pressed;
     await route.abort('connectionrefused');
   });
-  await page.setViewportSize({ width: 1280, height: 800 });
   // A built-in route, whose towns are read from the map host as it is chosen.
   await page.goto(
     `${PRODUCT_ORIGIN}/#/game?route=${encodeURIComponent('preset:hurricane-ridge')}&simulate=250`,
@@ -101,12 +100,10 @@ test('a ride whose map is refused as it starts rides on, and its HUD says so onc
   await expect(page.locator('.oyl-status', { hasText: RIDE_TEXT })).toHaveCount(1);
   expect(asked()).toBeLessThanOrEqual(FEW);
 
-  // It rides on: the distance to go falls.
-  const toGo = async (): Promise<number> =>
-    Number(/To go\s*([\d.]+) km/i.exec(await main.innerText())?.[1]);
-  const before = await toGo();
-  expect(before).toBeGreaterThan(0);
-  await expect.poll(toGo).toBeLessThan(before);
+  // It rides on: the rider gathers speed from a standing start.
+  const speed = async (): Promise<number> =>
+    Number(/Speed\s*([\d.]+) km/i.exec(await main.innerText())?.[1]);
+  await expect.poll(speed).toBeGreaterThan(5);
   // The host is asked again only once a pause has passed, and none has.
   expect(asked()).toBeLessThanOrEqual(FEW);
 });

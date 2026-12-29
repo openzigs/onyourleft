@@ -9,7 +9,7 @@
  * ride asked for its heights every half minute, and the ride map stayed dead
  * until the app was restarted. Four modules ask the host for map data
  * (`world-data/corridor-source.ts`, `terrain/terrain-source.ts`,
- * `map/archive-protocol.ts` and `routing/valhalla-browser-provider.ts`), and
+ * `map/archive-reader.ts` and `routing/valhalla-browser-provider.ts`), and
  * each asks through the one {@link MapHostGate} of the host it reads.
  *
  * ## The rule
@@ -129,8 +129,14 @@ type Tried<T> = { readonly verdict: Verdict } & (
 /** `nothing`: a request given up on early, or never sent. */
 type Verdict = MapHostTrouble | 'answered' | 'nothing';
 
-const responseStatus = (outcome: unknown): number | undefined =>
-  outcome instanceof Response ? outcome.status : undefined;
+/** The status of an HTTP answer, read by its shape: this module names no HTTP type. */
+const answerStatus = (outcome: unknown): number | undefined =>
+  typeof outcome === 'object' &&
+  outcome !== null &&
+  'status' in outcome &&
+  typeof outcome.status === 'number'
+    ? outcome.status
+    : undefined;
 
 /** What an HTTP status says about the host. */
 function verdictOf(status: number): MapHostTrouble | 'answered' {
@@ -223,7 +229,7 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
     };
 
     return {
-      ask: async (run, signal, statusOf = responseStatus) => {
+      ask: async (run, signal, statusOf = answerStatus) => {
         for (let tries = 1; ; tries += 1) {
           const tried = await turn(run, signal, statusOf);
           const last = tries === FAILURES_BEFORE_PAUSE || signal?.aborted === true;
