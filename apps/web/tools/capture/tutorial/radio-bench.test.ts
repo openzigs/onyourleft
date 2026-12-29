@@ -60,6 +60,7 @@ function bench() {
     change: (change: BluetoothChange) => {
       radio.change(change);
     },
+    radio,
     snapshot: () => controller.getSnapshot(),
     askForControl: async () => {
       void controller.requestTrainerControl();
@@ -158,6 +159,41 @@ describe('pairing without hardware', () => {
       ['trainer', 'disconnected'],
       ['heart-rate', 'connected'],
     ]);
+  });
+});
+
+describe('a list drawn in the browser’s place — #5010', () => {
+  it('keeps the app waiting until a device is chosen from it, then pairs that one', async () => {
+    const { radio, pair, snapshot } = bench();
+    radio.openList();
+    expect(trainerOf(await pair('trainer'))).toMatchObject({ link: undefined, error: undefined });
+    radio.closeList(TRAINER_NAME);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(trainerOf(snapshot())).toMatchObject({ link: 'connected', error: undefined });
+    // For one press only.
+    await pair('heart-rate');
+    expect(snapshot().sensors).toHaveLength(2);
+  });
+
+  it('is closed with nothing chosen, as the browser’s own is', async () => {
+    const { radio, pair, snapshot } = bench();
+    radio.openList();
+    await pair('trainer');
+    radio.closeList();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(trainerOf(snapshot())).toMatchObject({ link: undefined, error: NOT_FOUND });
+  });
+
+  it('refuses a device the app did not ask for, and a choice nobody is waiting for', async () => {
+    const { radio, pair } = bench();
+    expect(() => {
+      radio.closeList(TRAINER_NAME);
+    }).toThrow(/not choosing a device/u);
+    radio.openList();
+    await pair('trainer');
+    expect(() => {
+      radio.closeList(STRAP_NAME);
+    }).toThrow(/did not ask for Demo strap/u);
   });
 });
 

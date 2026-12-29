@@ -18,113 +18,16 @@
  * pixels back out of what was filmed.
  */
 
-import { fileURLToPath } from 'node:url';
-
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 import { linkNotMade, POWER_BUT_NO_CONTROL } from '../src/ride/pairing-words';
 import { STRAP_NAME, TRAINER_NAME } from '../tools/capture/tutorial/radio-bench';
-import { filmTutorial } from '../tools/capture/tutorial/render-tutorial';
-import { SHAPES, type ShapeName } from '../tools/capture/tutorial/tutorial-args';
+import { SHAPES } from '../tools/capture/tutorial/tutorial-args';
 import { inPicture, lookBox, ZOOM } from '../tools/capture/tutorial/tutorial-camera';
 import type { Box } from '../tools/capture/caption-layout';
-import {
-  CAMERA_SECONDS,
-  planTutorial,
-  PRESS_SECONDS,
-  type TutorialPlan,
-} from '../tools/capture/tutorial/tutorial-plan';
-import {
-  tutorialLines,
-  type TutorialScene,
-  type TutorialStep,
-} from '../tools/capture/tutorial/tutorial-script';
-
-const DIST = fileURLToPath(new URL('../dist', import.meta.url));
-
-/** Frames a second: enough for each step to happen, and few enough to be quick. */
-const FPS = 2;
-
-const planOf = (scenes: readonly TutorialScene[]): TutorialPlan => {
-  const script = { id: 'check', title: 'A check', scenes };
-  return planTutorial(
-    script,
-    tutorialLines(script).map(() => 1),
-    FPS,
-  );
-};
-
-interface Filmed {
-  readonly plan: TutorialPlan;
-  /** The words on the screen at the last frame of each step. */
-  readonly words: readonly string[];
-  /** What the page shows on every frame: its words, what its boxes hold, and how far it is scrolled. */
-  readonly shown: readonly string[];
-  readonly pictures: readonly Buffer[];
-}
-
-async function film(
-  scenes: readonly TutorialScene[],
-  shape: ShapeName = 'tablet',
-  look?: (page: Page, frame: number) => Promise<void>,
-): Promise<Filmed> {
-  const plan = planOf(scenes);
-  const shown: string[] = [];
-  const pictures: Buffer[] = [];
-  await filmTutorial(plan, SHAPES[shape], {
-    dist: DIST,
-    beforeShot: async (page, frame) => {
-      await look?.(page, frame);
-      shown.push(
-        await page.evaluate(() =>
-          [
-            document.querySelector('main')?.innerText ?? '',
-            ...[...document.querySelectorAll('input')].map((box) => box.value),
-            ...[...document.querySelectorAll('main, main *')].map((part) => part.scrollTop),
-            window.scrollY,
-          ].join('\n'),
-        ),
-      );
-    },
-    take: (png, frame) => {
-      expect(frame).toBe(pictures.length);
-      pictures.push(png);
-      return Promise.resolve();
-    },
-  });
-  expect(pictures).toHaveLength(plan.frames);
-  const words = plan.scenes.flatMap(({ steps }) =>
-    steps.map(({ first, frames }) => shown[first + frames - 1] ?? ''),
-  );
-  return { plan, words, shown, pictures };
-}
-
-/** The colours of `png` at `points`, in its own pixels. */
-function colours(
-  page: Page,
-  png: Buffer | undefined,
-  points: readonly { readonly x: number; readonly y: number }[],
-): Promise<readonly (readonly number[])[]> {
-  return page.evaluate(
-    async ([source, at]) => {
-      const image = await createImageBitmap(await (await fetch(source)).blob());
-      const canvas = new OffscreenCanvas(image.width, image.height);
-      const context = canvas.getContext('2d');
-      context?.drawImage(image, 0, 0);
-      return at.map(({ x, y }) => [
-        ...(context?.getImageData(Math.round(x), Math.round(y), 1, 1).data ?? []),
-      ]);
-    },
-    [`data:image/png;base64,${png?.toString('base64') ?? ''}`, points] as const,
-  );
-}
-
-const PAIR_TRAINER = { button: 'Pair a smart trainer', nth: 0 };
-const devices = (steps: readonly TutorialStep[]): TutorialScene => ({
-  id: 'devices',
-  open: '#/devices',
-  steps,
-});
+import { CAMERA_SECONDS, PRESS_SECONDS } from '../tools/capture/tutorial/tutorial-plan';
+import type { TutorialScene } from '../tools/capture/tutorial/tutorial-script';
+import { FPS, film, colours, ACCENT, PAIR_TRAINER, devices } from './tutorial-film';
 
 test.describe('a tutorial’s film — #5009', () => {
   test('pairs with no hardware, and is told of a refused and a lost trainer in the app’s own words', async () => {
@@ -240,7 +143,6 @@ test.describe('a tutorial’s film — #5009', () => {
       y: (at.y + at.height / 2) * ratio,
     });
     const middle = { x: (near.x + near.width / 2) * ratio, y: (near.y + near.height / 2) * ratio };
-    const ACCENT = [0xaf, 0xf1, 0x3c, 255];
     expect(await colours(page, pictures[arrived], [ringAt(near)])).toEqual([ACCENT]);
     expect(await colours(page, pictures[0], [ringAt(box), ringAt(near)])).not.toContainEqual(
       ACCENT,
