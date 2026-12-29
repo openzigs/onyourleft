@@ -138,6 +138,7 @@ import {
   SIDE_SESSION_KINDS,
   SIDE_SESSION_SOURCES,
 } from './records';
+import { parseBicyclePaint } from './bicycle-paint';
 import { parseKitColour } from './kit-colour';
 import { parseRiderBody } from './rider-body';
 import { parseUnitSystem } from './unit-system';
@@ -164,6 +165,8 @@ export interface PersistedAthlete {
   units?: string;
   /** @see AthleteRecord.kitColour — a palette key, stored as its bare word. */
   kitColour?: string;
+  /** @see AthleteRecord.bicyclePaint — #5046, a key, stored as its bare word. */
+  bicyclePaint?: string;
   /** @see AthleteRecord.riderBody — #2839, stored as its bare word. */
   riderBody?: string;
   /** @see AthleteRecord.maskedWords — the rider's own words, as they were saved. */
@@ -589,6 +592,9 @@ export function toPersistedAthlete(record: AthleteRecord): PersistedAthlete {
   if (record.kitColour !== undefined) {
     row.kitColour = record.kitColour;
   }
+  if (record.bicyclePaint !== undefined) {
+    row.bicyclePaint = record.bicyclePaint;
+  }
   if (record.riderBody !== undefined) {
     row.riderBody = record.riderBody;
   }
@@ -681,6 +687,11 @@ export function fromPersistedAthlete(row: PersistedAthlete): AthleteRecord {
   // §6): nothing that is not a palette key leaves this function.
   if (row.kitColour !== undefined) {
     record.kitColour = parseKitColour(row.kitColour);
+  }
+  // #5046. Absent stays absent, and anything but a paint's key becomes the
+  // default, for `kitColour`'s two reasons above.
+  if (row.bicyclePaint !== undefined) {
+    record.bicyclePaint = parseBicyclePaint(row.bicyclePaint);
   }
   // #2839. Absent stays absent, and present but not one of the two words
   // becomes the default rather than a `StoreDecodeError`, for `kitColour`'s

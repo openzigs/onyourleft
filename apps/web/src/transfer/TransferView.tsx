@@ -52,6 +52,7 @@ import {
   riderChoiceOf,
   type ActivityId,
   type ActivitySummary,
+  type BicyclePaint,
   type KitColour,
   type RiderBody,
   type UnitSystem,
@@ -245,6 +246,8 @@ export interface TransferViewProps {
    * §`riderKitFor`.
    */
   readonly onKitColourReset?: ((kitColour: KitColour | undefined) => void) | undefined;
+  /** The same for the bicycle's paint (#5046): what the recreated row carries. */
+  readonly onBicyclePaintReset?: ((paint: BicyclePaint | undefined) => void) | undefined;
   /** The same for which rider is drawn (#2839): what the recreated row carries. */
   readonly onRiderBodyReset?: ((riderBody: RiderBody | undefined) => void) | undefined;
 }
@@ -256,6 +259,7 @@ export function TransferView({
   onUnitsReset,
   onMassReset,
   onKitColourReset,
+  onBicyclePaintReset,
   onRiderBodyReset,
 }: TransferViewProps): JSX.Element {
   /**
@@ -337,6 +341,7 @@ export function TransferView({
           {...(onUnitsReset === undefined ? {} : { onUnitsReset })}
           {...(onMassReset === undefined ? {} : { onMassReset })}
           {...(onKitColourReset === undefined ? {} : { onKitColourReset })}
+          {...(onBicyclePaintReset === undefined ? {} : { onBicyclePaintReset })}
           {...(onRiderBodyReset === undefined ? {} : { onRiderBodyReset })}
         />
       </div>
@@ -406,6 +411,7 @@ function FileJobBody({
   onUnitsReset,
   onMassReset,
   onKitColourReset,
+  onBicyclePaintReset,
   onRiderBodyReset,
 }: Omit<TransferViewProps, 'selection'> & {
   readonly job: FileJob;
@@ -489,6 +495,7 @@ function FileJobBody({
           {...(onUnitsReset === undefined ? {} : { onUnitsReset })}
           {...(onMassReset === undefined ? {} : { onMassReset })}
           {...(onKitColourReset === undefined ? {} : { onKitColourReset })}
+          {...(onBicyclePaintReset === undefined ? {} : { onBicyclePaintReset })}
           {...(onRiderBodyReset === undefined ? {} : { onRiderBodyReset })}
           storeRevision={storeRevision}
           onStoreChanged={onStoreChanged}
@@ -1385,6 +1392,7 @@ function ErasePanel({
   onUnitsReset,
   onMassReset,
   onKitColourReset,
+  onBicyclePaintReset,
   onRiderBodyReset,
 }: {
   readonly port: TransferPort;
@@ -1395,6 +1403,8 @@ function ErasePanel({
   readonly onUnitsReset?: ((units: UnitSystem | undefined) => void) | undefined;
   readonly onMassReset?: ((mass: Kilograms | undefined) => void) | undefined;
   readonly onKitColourReset?: ((kitColour: KitColour | undefined) => void) | undefined;
+  /** The same for the bicycle's paint (#5046): what the recreated row carries. */
+  readonly onBicyclePaintReset?: ((paint: BicyclePaint | undefined) => void) | undefined;
   /** The same for which rider is drawn (#2839): what the recreated row carries. */
   readonly onRiderBodyReset?: ((riderBody: RiderBody | undefined) => void) | undefined;
 }): JSX.Element {
@@ -1468,6 +1478,8 @@ function ErasePanel({
       onMassReset?.(port.athleteRow.mass);
       // And the kit colour (#623), for the same reason.
       onKitColourReset?.(port.athleteRow.kitColour);
+      // And the bicycle's paint (#5046).
+      onBicyclePaintReset?.(port.athleteRow.bicyclePaint);
       // And which rider is drawn (#2839), likewise — the one choice, read by
       // the rule `main.tsx` reads it by (the owner's ruling of 2026-11-20).
       onRiderBodyReset?.(riderChoiceOf(port.athleteRow));

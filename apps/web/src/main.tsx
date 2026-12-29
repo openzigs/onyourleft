@@ -157,6 +157,7 @@ import type { MapPort } from './map/port';
 import { forgettingOnDelete, type LibraryPort } from './library/store-port';
 import type { TransferPort } from './transfer/store-port';
 import type { UnitsPort } from './units/store-port';
+import type { AthleteBicyclePaintPort } from './athlete/bicycle-paint-port';
 import type { AthleteKitColourPort } from './athlete/kit-colour-port';
 import type { AthleteRiderBodyPort } from './athlete/rider-body-port';
 import type { MaskedWordsPort } from './athlete/masked-words-port';
@@ -1252,6 +1253,11 @@ function buildAthleteKitColourPort(): AthleteKitColourPort {
   return { store: localStore(), athleteId: LOCAL_ATHLETE };
 }
 
+/** The settings screen's write of the paint of the rider's bicycle (#5046), over the same connection. */
+function buildAthleteBicyclePaintPort(): AthleteBicyclePaintPort {
+  return { store: localStore(), athleteId: LOCAL_ATHLETE };
+}
+
 /**
  * The settings screen's write of the rider's one Female / Male choice (#2839,
  * the owner's ruling of 2026-11-20), over the same connection.
@@ -1758,6 +1764,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           // substituted, and a default applied here would be a second.
           {...(athlete?.mass === undefined ? {} : { riderMass: athlete.mass })}
           athleteKit={buildAthleteKitColourPort()}
+          athleteBicycle={buildAthleteBicyclePaintPort()}
           athleteRider={buildAthleteRiderBodyPort()}
           maskedWords={buildMaskedWordsPort()}
           calorieInputs={buildCalorieInputsPort()}
@@ -1776,6 +1783,9 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           // #623: the stored kit colour, undefaulted — `game/bicycle.ts`
           // §`riderKitFor` is the one place a missing one becomes the house kit.
           {...(athlete?.kitColour === undefined ? {} : { kitColour: athlete.kitColour })}
+          // #5046: the stored paint, undefaulted — `game/realistic-assets.ts`
+          // §`bicycleSchemeFor` is the one place a missing one becomes the default.
+          {...(athlete?.bicyclePaint === undefined ? {} : { bicyclePaint: athlete.bicyclePaint })}
           // #2839: which rider is drawn, undefaulted likewise — `game/rider-body.ts`
           // §`riderBodyFor` is the one place a missing one becomes the default.
           // ⚠️ Through `riderChoiceOf` (the owner's ruling of 2026-11-20): the

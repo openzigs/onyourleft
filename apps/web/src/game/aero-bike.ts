@@ -338,6 +338,16 @@ export const AERO_BIKE_PAINT: Readonly<Record<AeroBikeScheme, AeroBikePaint>> = 
   'white-green': { base: WHITE, panel: BRIGHT_GREEN, coat: 1 },
 };
 
+/** A paint's linear colour as CSS writes one, for the choice's swatches in Settings — #5046. */
+export function paintCss(colour: AeroBikePaint['base']): string {
+  const bytes = colour.map((channel) =>
+    Math.round(
+      255 * (channel <= 0.0031308 ? 12.92 * channel : 1.055 * channel ** (1 / 2.4) - 0.055),
+    ),
+  );
+  return `rgb(${bytes.join(', ')})`;
+}
+
 /**
  * How far a colour of a scheme's map is from its base toward its panels, `0` to
  * `1` — what decides which of the paint a tinted rider's colour replaces.

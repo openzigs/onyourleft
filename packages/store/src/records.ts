@@ -69,6 +69,7 @@ import type {
   RouteId,
   WorkoutId,
 } from './ids';
+import type { BicyclePaint } from './bicycle-paint';
 import type { KitColour } from './kit-colour';
 import type { RiderBody } from './rider-body';
 import type { NewStreamSet } from './streams';
@@ -317,6 +318,17 @@ export interface AthleteRecord {
    * the machine drawing it.
    */
   readonly kitColour?: KitColour;
+
+  /**
+   * The paint of this athlete's bicycle in the realistic world (#5046).
+   *
+   * Optional, so it stays off the migration path for the reason
+   * `thresholdPower` gives above, and on the athlete for {@link kitColour}'s
+   * reason. ⚠️ **A key, never a colour** — `bicycle-paint.ts`. The one place
+   * that substitutes the default for a rider who never chose is
+   * `apps/web/src/game/realistic-assets.ts` §`bicycleSchemeFor`.
+   */
+  readonly bicyclePaint?: BicyclePaint;
 
   /**
    * Which rider the trainer game draws for this athlete (#2839).

@@ -3875,6 +3875,21 @@ a.oyl-button {
   border-radius: var(--oyl-radius);
 }
 
+/* A BICYCLE'S PAINT — #5046: the kit's swatch, wider, and its two colours beside each other. */
+.oyl-bicycle__swatch {
+  display: flex;
+  inline-size: 2rem;
+  overflow: hidden;
+}
+
+.oyl-bicycle__swatch > span {
+  flex: 1;
+}
+
+.oyl-bicycle__swatch > span:first-child {
+  flex-grow: 2;
+}
+
 /*
  * A status message carries its meaning in three places: the glyph, the word
  * before the message, and the colour. Remove the colour and the message still
