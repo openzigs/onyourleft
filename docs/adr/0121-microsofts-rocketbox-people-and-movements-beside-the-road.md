@@ -1,9 +1,9 @@
 # ADR 0121: Microsoft's Rocketbox people, and their movements, beside the realistic road
 
-- **Status**: **Proposed, 2026-12-28**. The maintainer approved the source on
-  [#5034](https://github.com/openzigs/onyourleft/issues/5034) that day, from a trial of three of its
-  people in the game. The wording below, and the two questions at the end of the Decision, wait for
-  the maintainer on the pull request that adds them
+- **Status**: **Accepted, 2026-12-29**, by the maintainer, who answered yes to both questions at the
+  end of the Decision. The maintainer had approved the source on
+  [#5034](https://github.com/openzigs/onyourleft/issues/5034) on 2026-12-28, from a trial of three of
+  its people in the game
 - **Date**: 2026-12-28
 - **Deciders**: **the maintainer**, for the source, the twelve people, their movements and the
   rider's body staying as it is, as the issue records them. The author read the library's licence,
@@ -84,6 +84,8 @@ gains:
 ### D-2 — Its movements are admitted with it
 
 - The library's clips may be used for the people of D-1. The first are seven walks and two idles.
+- The library's other ordinary, everyday movements may be used later without asking each time, at the
+  same commit and under the same licence, each named in its pull request (question 2 below).
 - No other outside source of movement is admitted by this. Mixamo stays barred.
 - What the library's clips are not used for stays this project's own code: running, sitting on a bench
   and clapping, until a pull request replaces them.
@@ -122,11 +124,12 @@ gains:
   one draw call. They cast no shadow. The pull request that adopts them states what they cost the
   download and the texture memory.
 
-### Questions for the maintainer
+### Questions for the maintainer, answered on 2026-12-29
 
-1. **Is the wording accepted?** Recommended: yes. The source itself is already approved.
+1. **Is the wording accepted?** **Yes**: the people, their movements and the credit to Microsoft.
 2. **May the library's other neutral movements be used later without a new ADR**, each named in its pull
-   request? Recommended: yes, as D-2 says.
+   request? **Yes**, for ordinary, everyday movements of this same library, at the commit D-1 names and
+   under the same licence. The answer covers no other source, and no new character model.
 
 ## Consequences
 
