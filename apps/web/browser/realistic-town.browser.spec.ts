@@ -186,10 +186,12 @@ test.describe('the realistic page’s holiday decorations — #1624', { tag: NIG
     page.on('request', (request) => {
       if (!request.url().startsWith('blob:')) fetched.push(new URL(request.url()).pathname);
     });
-    const on = await ride(page, DECORATED);
+    // #5034: and with `-nature`, so the people in view are in a summer's
+    // clothes on every date: a winter's are a few more triangles.
+    const on = await ride(page, `${DECORATED}&levers=-nature`);
     const withPumpkins = [...fetched].sort();
     fetched.length = 0;
-    const off = await ride(page, `${DECORATED}&levers=-decorations`);
+    const off = await ride(page, `${DECORATED}&levers=-decorations,-nature`);
     const without = [...fetched].sort();
     console.log(
       `#1624 realistic: ${String(on.result.lastFrame.calls)} draw calls and ` +
@@ -236,7 +238,7 @@ test.describe('the realistic page’s holiday decorations — #1624', { tag: NIG
     // held inside 60 % of its stop (`nightly-split.test.ts`, #1698), and the
     // frame with no holiday is the same on 31 Oct and 20 Dec but for the
     // broadleaves, which are bare in December and drawn from fewer triangles
-    // (#4860) — so `-nature` keeps their leaves up here.
+    // (#4860) — so `-nature` keeps their leaves up here, as in both above.
     const winter = await ride(page, `${WINTER}&levers=-nature`);
     console.log(
       `#1626 realistic: ${String(winter.result.lastFrame.calls)} draw calls with the winter ` +

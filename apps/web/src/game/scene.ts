@@ -1996,6 +1996,9 @@ function withinPeopleReach(
   });
 }
 
+/** How far off the road's middle somebody is still on one side of it, metres: as far as a front door. */
+const BESIDE_ROAD_METRES = 20;
+
 /**
  * The people a frame draws — #1541 (`people.ts`): on the frame's village
  * streets and the corridor's footways, around the rider's drawn place, at the
@@ -2037,6 +2040,10 @@ function people(
     // #1619: nobody on a side road this frame draws, either.
     road: besideSideRoads(road, sideRoads),
     ground: groundOf(profile, origin, seed, land),
+    side: (x, z) => {
+      const beside = nearestOnDrawnRoad(profile, origin, x, z, BESIDE_ROAD_METRES);
+      return beside === undefined ? undefined : beside.lateral < 0 ? -1 : 1;
+    },
     // #3285: and the people who are not walking, counted in the same budget.
     still: stillPeopleAt(
       [
@@ -2069,7 +2076,11 @@ function people(
     );
     return beside === undefined || !onOpenWater(ways, profile, beside.along, beside.lateral);
   };
-  return { near: stood(placed.near, dry, ground), far: stood(placed.far, dry, ground) };
+  return {
+    ...placed,
+    near: stood(placed.near, dry, ground),
+    far: stood(placed.far, dry, ground),
+  };
 }
 
 /** #2728: `people` kept off the drawn water, and a mapped footway's walkers stood on the drawn ground. @see people */

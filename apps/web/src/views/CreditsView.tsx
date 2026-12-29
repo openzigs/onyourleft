@@ -98,7 +98,7 @@ import {
  * it opened over the app inside the Android shell and left the rider with no
  * way back — `credits/notices-document.ts` says why — so a disclosure reads it
  * into the page on demand instead. ⚠️ Since #1744 the same goes for the
- * licence texts the licence-copy section names (Apache-2.0, OFL-1.1): a
+ * licence texts the licence-copy section names (Apache-2.0, OFL-1.1, MIT): a
  * disclosure per licence, read through `credits/licence-documents.ts`.
  *
  * ## A page a reader can scan, since #4016
