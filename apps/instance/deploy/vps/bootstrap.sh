@@ -48,6 +48,12 @@
 #      at the provider's console and keeps it in the password manager). It
 #      never reads, sets or prints it, and SSH password auth stays off. The
 #      window does not close without it.
+#      Then it checks that sudo asks the ops user for that password (#5067): a
+#      cloud image's own rule lets its first user be root without one. It FAILs
+#      and never removes the rule. It can see that a password is set, not that
+#      the owner's copy of it works, and with a wrong one and no rule the box
+#      has no way to root. The guide has the owner remove it with a root shell
+#      open (docs/self-hosting/vps.md section 3.1).
 #  10. The bootstrap window. Until a login over the tailnet is proven, public
 #      port 22 stays open so the owner cannot be locked out. Once an ops-user
 #      session from a tailnet address exists, and `ufw status` shows the
@@ -788,6 +794,15 @@ break_glass() {
   fi
 }
 
+sudo_password() {
+  if vps_sudo_asks_password "${OPS_USER}"; then
+    vps_pass "sudo asks the ops user for a password"
+  else
+    printf 'bootstrap: a sudoers rule makes the ops user root without a password; remove it as docs/self-hosting/vps.md section 3.1, step 2 says\n' >&2
+    vps_fail "sudo asks the ops user for a password"
+  fi
+}
+
 # --- 10 and 11. the bootstrap window ---------------------------------------
 
 # sessions: one `NAME REMOTE_HOST` line per remote login session.
@@ -966,6 +981,7 @@ recover_state
 sshd_step
 ufw_step
 break_glass
+sudo_password
 window
 
 [ "${vps_failures}" -eq 0 ]

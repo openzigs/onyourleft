@@ -329,6 +329,8 @@ case "${0##*/}" in
         ;;
     esac
     ;;
+  # As sudo 1.9.15 lists a user's rules.
+  sudo) [ "$*" = '-n -l -U ops' ] && cat "${S}/sudo-l" ;;
   ip) ;;
   ss) cat "${S}/tcp" ;;
 esac
@@ -339,6 +341,7 @@ FAKE
     swapon swapoff sysctl journalctl ufw ip ss iptables ip6tables; do
     ln -s fake "${tmp}/bin/${name}"
   done
+  ln -s fake "${tmp}/bin/sudo"
 }
 
 # session <id> <host> [user]: a remote login session, of the ops user unless
@@ -414,6 +417,7 @@ EOF
   printf '%s\n' "${TS6}" > "${S}/ip6"
   printf 'true\n' > "${S}/ssh"
   printf 'P\n' > "${S}/passwd"
+  printf 'User ops may run the following commands on box:\n    (ALL : ALL) ALL\n' > "${S}/sudo-l"
   printf '/swap.img file 2G 0B -2\n' > "${S}/swaps"
   : > "${S}/ufw-rules"
   : > "${S}/ufw-wording"
@@ -1018,6 +1022,13 @@ touch "${S}/no-ssh"
 run_bootstrap
 check "no ssh client: FAIL that names it, no drop-in, ufw untouched" \
   '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- the ssh client is not installed or could not list its key exchanges (ssh -Q kex): install openssh-client; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
+
+# A cloud image's own sudoers rule (#5067).
+new_box
+printf '    (ALL) NOPASSWD: ALL\n' >> "${S}/sudo-l"
+run_bootstrap
+check "sudo asks the ops user for no password: FAIL naming the guide, and the window still closes" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL sudo asks the ops user for a password" <<< "${out}" && grep -q "^bootstrap: a sudoers rule .*docs/self-hosting/vps.md section 3.1, step 2" <<< "${out}" && grep -qx "PASS bootstrap window closed" <<< "${out}" && pass_or_fail_only && no_values'
 
 new_box
 touch "${S}/sshd-invalid"

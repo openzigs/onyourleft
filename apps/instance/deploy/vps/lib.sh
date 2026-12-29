@@ -364,6 +364,21 @@ vps_leaked() {
   return "${found}"
 }
 
+# vps_sudo_asks_password <user>: true when sudo asks this user for a password
+# before anything it lets them run (#5067). Read as root from sudo's own list,
+# so a rule counts wherever it is written and whichever alias or group names
+# the user. Three things turn the password off there, each seen to on sudo
+# 1.9.15: a NOPASSWD rule, a Defaults of !authenticate, and an exempt_group.
+# A NOPASSWD rule for one command, or to act as another user than root, counts
+# too. False as well when sudo lists nothing the user may run: without a rule
+# they have no way to root at all.
+vps_sudo_asks_password() {
+  local rules
+  rules="$(LC_ALL=C sudo -n -l -U "$1" 2> /dev/null)"
+  grep -q 'may run the following commands' <<< "${rules}" || return 1
+  ! grep -qE 'NOPASSWD:|!authenticate|exempt_group=' <<< "${rules}"
+}
+
 # --- quantum-safe transport (#3902) -------------------------------------------
 
 # The SSH key exchanges that are hybrid post-quantum, the preferred first:

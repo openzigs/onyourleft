@@ -91,6 +91,7 @@ case "${0##*/}" in
   ufw) cat "${F}/ufw-status" ;;
   tailscale) cat "${F}/tailscale-prefs" ;;
   sshd) cat "${F}/sshd-T" ;;
+  sudo) cat "${F}/sudo-l-$(last "$@")" 2> /dev/null ;;
   ss) cat "${F}/ss" ;;
   systemctl)
     # A unit's own answer when the case wrote one (#3732), else the
@@ -241,7 +242,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl dpkg-query iptables ip6tables date; do
+  for name in id ufw sshd sudo ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl dpkg-query iptables ip6tables date; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -414,10 +415,19 @@ port 22
 listenaddress @TS4@:22
 listenaddress [fd7a:115c:a1e0::7]:22
 permitrootlogin no
+allowusers ops
 passwordauthentication no
 kbdinteractiveauthentication no
 kexalgorithms sntrup761x25519-sha512@openssh.com
 versionaddendum none
+EOF
+  # As sudo 1.9.15 lists the rules of a user in Ubuntu's sudo group (#5067).
+  put sudo-l-ops << 'EOF'
+Matching Defaults entries for ops on box:
+    env_reset, mail_badpass, secure_path=/usr/local/sbin\:/usr/local/bin\:/usr/sbin\:/usr/bin, use_pty
+
+User ops may run the following commands on box:
+    (ALL : ALL) ALL
 EOF
   put ss << 'EOF'
 tcp   LISTEN 0      4096   @TS4@:22                 0.0.0.0:*    users:(("sshd",pid=900,fd=3))
@@ -735,7 +745,9 @@ INSIDE_NAMES=(
   "inside: security.txt's Expires is more than 30 days away"
   "inside: sshd offers only hybrid post-quantum key exchange"
   "inside: mail links off until the App Link is verified (#3909)"
+  "inside: sudo asks the ops user for a password"
 )
+SUDO_PASSWORD="inside: sudo asks the ops user for a password"
 SSHD_KEX="inside: sshd offers only hybrid post-quantum key exchange"
 
 # INSIDE_ONLY: the lines a run checks, when a block of cases is about a few
@@ -823,7 +835,7 @@ edit() {
 # so the whole suite and the five parts run each case alike.
 
 # The lines before the off-box backup's, which the three host parts run.
-LINES_BEFORE_BACKUP='check_ufw check_sshd check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
+LINES_BEFORE_BACKUP='check_ufw check_sshd check_sudo_password check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
 
 if part host; then
 
@@ -898,6 +910,50 @@ new_inside
 edit "${F}/sshd-T" 's/^permitrootlogin no/permitrootlogin prohibit-password/'
 run_inside
 expect "inside: sshd root login by key" "${INSIDE_NAMES[4]}"
+
+# #5067: each way sudo 1.9.15 lists a user it asks for no password, as a real
+# one printed it: the cloud image's rule, one command, and the three Defaults
+# (for the user, for one command, and by group).
+for passwordless in '    (ALL) NOPASSWD: ALL' '    (root) NOPASSWD: /usr/bin/id' \
+  '    env_reset, use_pty, !authenticate' '    Defaults!/usr/bin/id !authenticate' \
+  '    env_reset, use_pty, exempt_group=sudo'; do
+  new_inside
+  printf '%s\n' "${passwordless}" >> "${F}/sudo-l-ops"
+  run_inside
+  expect "inside: sudo asks the ops user for no password (${passwordless#"    "})" "${SUDO_PASSWORD}"
+done
+
+new_inside
+printf 'User ops is not allowed to run sudo on box.\n' > "${F}/sudo-l-ops"
+run_inside
+expect "inside: no sudo rule for the ops user at all" "${SUDO_PASSWORD}"
+
+new_inside
+rm "${F}/sudo-l-ops"
+run_inside
+expect "inside: sudo lists nothing" "${SUDO_PASSWORD}"
+
+# The name comes from sshd's AllowUsers: another user's rules are read under
+# that user's name, and with no name nothing is guessed.
+new_inside
+edit "${F}/sshd-T" 's/^allowusers ops/allowusers rider/'
+mv "${F}/sudo-l-ops" "${F}/sudo-l-rider"
+run_inside
+expect "inside: the user in AllowUsers is the one whose rules are read"
+
+for names in '' $'allowusers ops\nallowusers rider' 'allowusers *'; do
+  new_inside
+  grep -v '^allowusers ' "${F}/sshd-T" > "${F}/sshd-T.edit"
+  printf '%s\n' "${names}" >> "${F}/sshd-T.edit"
+  mv "${F}/sshd-T.edit" "${F}/sshd-T"
+  run_inside
+  expect "inside: AllowUsers does not name one user (${names//$'\n'/, })" "${SUDO_PASSWORD}"
+  if grep -qxF "FAIL ${SUDO_PASSWORD} -- sshd's AllowUsers does not name one user: run bootstrap.sh" <<< "${out}"; then
+    ok "inside: AllowUsers does not name one user (${names//$'\n'/, }): the line says so"
+  else
+    bad "inside: AllowUsers does not name one user (${names//$'\n'/, }): the line says so"
+  fi
+done
 
 # #3902: sshd offers hybrid post-quantum key exchange and nothing else.
 new_inside
