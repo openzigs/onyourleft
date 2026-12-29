@@ -42,12 +42,14 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { Matrix4, Vector3 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { metres } from '@onyourleft/domain';
 
 import { leavesIn } from './bare-trees';
-import { RIDER_STAND_IN_PARTS_BY_BODY } from './bicycle';
+import { AERO_FRONT_HUB_Z, AERO_REAR_HUB_Z, movedBikePoint } from './aero-bike';
+import { RIDER_STAND_IN_PARTS_BY_BODY, WHEEL_RADIUS } from './bicycle';
 import { losableCanvas, programCountingCanvas } from './blind-webgl-testing';
 import { cameraRig } from './camera';
 import { CAPTURE_SHOT_KEY, type CaptureFilmTarget, type FilmShot } from './capture-film';
@@ -96,6 +98,8 @@ import {
   RealisticVegetationBelt,
   realisticVegetationOfLoadedWorld,
   RiderBelt,
+  RiderSilhouetteBelt,
+  riderSilhouettesOf,
   ScatterBelt,
   sceneryDrawnOf,
   SideRoadBelt,
@@ -734,6 +738,118 @@ describe('a view keeps the other riders in the bodies they are drawn in — #500
       expect(seen([rider, between, ahead])).toEqual(['near', 'near', 'mid', 'mid']);
     } finally {
       riders.dispose();
+    }
+  });
+
+  it('hangs a haze in each blurred wheel, at its hub, turned with the bars and gone with the rider — #5037', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    const riders = realisticRidersOfLoadedWorld();
+    if (riders === undefined) throw new Error('no realistic world is loaded');
+    const line = { eyeX: 0, eyeZ: -8, riderX: 0, riderZ: 0, alongX: 0, alongZ: 1 };
+    const given = (): readonly { at: Matrix4; share: number }[] => {
+      const found: { at: Matrix4; share: number }[] = [];
+      riders.eachHaze((wheel, share) => found.push({ at: wheel.clone(), share }));
+      return found;
+    };
+    // Twenty frames at 9 m/s and 60 frames a second, on a lean, in a bend.
+    const frame = (step: number, kinds: readonly RiderMarker[]): void => {
+      riders.place(
+        kinds.map((each) => ({
+          ...each,
+          headingX: 0.6,
+          headingZ: 0.8,
+          steer: 0.2,
+          wheelAngle: (step * 9) / 60 / WHEEL_RADIUS,
+        })),
+        line,
+      );
+    };
+    const both = [at('rider', 0, 1), { ...at('bot', 6, 1), x: 3 }];
+    try {
+      frame(0, both);
+      expect(given()).toEqual([]);
+      for (let step = 1; step <= 20; step += 1) frame(step, both);
+      const hazes = given();
+      expect(hazes.map(({ share }) => share)).toEqual([1, 1, 1, 1]);
+      for (const slot of [0, 1]) {
+        const { parts, at: instance } = riders.bicycleIn(slot);
+        const world = new Matrix4();
+        parts.getMatrixAt(instance, world);
+        const steer = parts.geometry.getAttribute('oylRiderInstance').getX(instance);
+        // Not vacuous: the bars are turned.
+        expect(Math.abs(steer)).toBeGreaterThan(0.01);
+        for (const [index, wheel, hub] of [
+          [0, 'wheelR', AERO_REAR_HUB_Z],
+          [1, 'wheelF', AERO_FRONT_HUB_Z],
+        ] as const) {
+          const haze = hazes[2 * slot + index]?.at ?? new Matrix4();
+          // Points of the haze's own plane land where the wheel's own do.
+          for (const [y, z] of [
+            [0, 0],
+            [0.25, 0],
+            [0, 0.25],
+          ] as const) {
+            const moved = movedBikePoint(
+              wheel,
+              { x: 0, y: WHEEL_RADIUS + y, z: hub + z },
+              { steer, wheel: 0, crank: 0, pedals: [0, 0] },
+            );
+            const expected = new Vector3(moved.x, moved.y, moved.z).applyMatrix4(world);
+            const got = new Vector3(0, y, z).applyMatrix4(haze);
+            expect(got.distanceTo(expected), `${wheel} of ${String(slot)}`).toBeLessThan(1e-5);
+          }
+        }
+      }
+      // One who is faded out between the eye and the rider takes their hazes with them.
+      const between = [at('rider', 0, 1), at('bot', -3, 1)];
+      frame(21, between);
+      expect(riderFaded(between[1] as RiderMarker, line)).toBe(1);
+      expect(given()).toHaveLength(2);
+      riders.setShown(false);
+      expect(given()).toEqual([]);
+    } finally {
+      riders.dispose();
+    }
+  });
+
+  it('hands a view’s frames those hazes, with its silhouettes and without them — #5037', async () => {
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const route = northRoute(3_000, () => 0);
+    const bare = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: atStartLine(route),
+        riderDistance: 500,
+      }),
+    );
+    const placed = vi.spyOn(RiderSilhouetteBelt.prototype, 'place');
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const render = (step: number): void => {
+      view.render({
+        ...bare,
+        markers: bare.markers.map((marker) => ({ ...marker, wheelAngle: 0.44 * step })),
+      });
+    };
+    try {
+      render(0);
+      const belt = placed.mock.contexts[0] as RiderSilhouetteBelt;
+      expect(belt.mesh.count).toBe(1);
+      for (let step = 1; step <= 20; step += 1) render(step);
+      const told = belt.mesh.geometry.getAttribute('oylThrow');
+      expect(belt.mesh.count).toBe(3);
+      expect([0, 1, 2].map((slot) => told.getW(slot))).toEqual([1, 1, 0]);
+      riderSilhouettesOf(view, false);
+      render(21);
+      expect(belt.mesh.count).toBe(2);
+      expect(belt.mesh.visible).toBe(true);
+    } finally {
+      view.destroy();
+      vi.restoreAllMocks();
     }
   });
 

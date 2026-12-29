@@ -25,9 +25,9 @@ import {
   AERO_RING_TEETH,
   aeroBikePart,
   jockeyRatio,
-  DISC_BLURRED_GREY,
-  SPOKE_HAZE_GREY,
-  SWEPT_COVER_GLSL,
+  AERO_SWEPT,
+  DISC_BLURRED,
+  movedBikePoint,
   type AeroBikePart,
 } from './aero-bike';
 import { committedBicycle } from './aero-bike-testing';
@@ -38,6 +38,7 @@ import {
   WHEEL_RADIUS,
   wheelAngle,
 } from './bicycle';
+import { GlslProgram } from './glsl-program-testing';
 import type { RiderMarker } from './port';
 import { circuitRoute, hairpinRoute, northRoute } from './route-fixtures-testing';
 import { drawnRiderDistance, placedRiders, type SceneInput } from './scene';
@@ -234,7 +235,7 @@ describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
       vertexShader:
         '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <uv_vertex>\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n#include <project_vertex>\n#include <fog_vertex>\n}',
       fragmentShader:
-        '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\n#include <emissivemap_fragment>\n#include <lights_fragment_end>\n#include <opaque_fragment>\n#include <fog_fragment>\n}',
+        '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\n#include <emissivemap_fragment>\n#include <lights_fragment_end>\n#include <aomap_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>\n}',
       uniforms: {},
     };
     (material as { onBeforeCompile: (shader: object, renderer: object) => void }).onBeforeCompile(
@@ -254,7 +255,6 @@ describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
       const { paint, parts } = shapes[level];
       const position = parts.getAttribute('position');
       const part = parts.getAttribute('oylBicyclePart');
-      const fan = parts.getAttribute('oylSpokeFan');
       const found = new Set<string>();
       for (let at = 0; at < position.count; at += 1) {
         const name = AERO_BIKE_PARTS[part.getX(at)] ?? 'none';
@@ -266,8 +266,6 @@ describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
             name,
           ).toBeLessThanOrEqual(WHEEL_RADIUS + 1e-3);
         }
-        // Only a spoke spreads.
-        if (!name.startsWith('spokes')) expect(fan.getX(at), name).toBe(0);
       }
       // Every part that moves is in it, and nothing it does not know.
       expect(found, level).toEqual(new Set(AERO_BIKE_PARTS));
@@ -280,7 +278,7 @@ describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
   it('are moved in the shader as `aero-bike.ts` says, a wheel about its axle and only then steered', async () => {
     const bicycle = await committedBicycle(renderer);
     const { near, mid } = realisticBicycleMeshes(bicycle, 2);
-    const { vertex, fragment } = compiled(near.parts.material);
+    const { vertex } = compiled(near.parts.material);
     // `+Y` toward `+Z`: the top of a wheel goes the way the bicycle does.
     expect(vertex).toContain('return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);');
     const [upper, lower] = bicycle.shapes.jockeys;
@@ -311,29 +309,6 @@ describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
       `float pairs = oylRiderInstance.w * ${number(AERO_RING_TEETH / (4 * Math.PI))};`,
     );
     expect(vertex).toMatch(/#define uv oylUv\n#include <uv_vertex>\n#undef uv/);
-    // Where a place is on its wheel, before the wheel turns it.
-    const onWheel = vertex.indexOf(
-      'vOylOnWheel = vec4(transformed.x, transformed.yz - (oylFront ?',
-    );
-    expect(onWheel).toBeGreaterThan(0);
-    expect(onWheel).toBeLessThan(vertex.indexOf('transformed = oylMoved(transformed, 1.0);'));
-    const wheels = (['wheelR', 'wheelF', 'spokesR', 'spokesF'] as const)
-      .map((part) => `oylPart == ${String(aeroBikePart(part))}`)
-      .join(' || ');
-    expect(vertex).toContain(`vOylWheelBlur = ${wheels} ? oylBicycleStroke.z : 0.0;`);
-    // It is drawn in all of its pixels unblurred, and at the full blur in its cover.
-    expect(fragment).toContain(SWEPT_COVER_GLSL);
-    expect(fragment).toMatch(
-      /if \(oylCover < 1\.0 && fract\(.*gl_FragCoord.* >= oylCover \/ \(oylCover \+ \(1\.0 - oylCover\) \* vOylWheelBlur\)\) discard;/,
-    );
-    // The disc's holes run into its steel, and the blades into a haze that is not metal.
-    expect(fragment).toContain(
-      `diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(${number(DISC_BLURRED_GREY)}), oylHoles), vec3(${number(SPOKE_HAZE_GREY)}), oylHaze);`,
-    );
-    expect(fragment).toMatch(
-      /#include <metalnessmap_fragment>\n {2}metalnessFactor \*= 1\.0 - oylHaze;/,
-    );
-
     // The paint, which holds no wheel, is given nothing to turn but the bars.
     const paint = compiled(near.paint.material).vertex;
     expect(paint).not.toContain('oylMoved');
@@ -351,5 +326,172 @@ describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
     const key = (material: unknown): string =>
       (material as { customProgramCacheKey: () => string }).customProgramCacheKey();
     expect(key(near.parts.material)).not.toBe(key(near.paint.material));
+  });
+
+  /** The shipped text between two marks of a spliced shader. */
+  const between = (text: string, from: string, to: string): string => {
+    const start = text.indexOf(from);
+    const end = text.indexOf(to, start);
+    if (start < 0 || end < start) throw new Error(`the shader has no ${from}`);
+    return text.slice(start, end);
+  };
+
+  it('are put by the shader, run, where `movedBikePoint` puts them, and each piece told what the blur does to it — #5037', async () => {
+    const { shapes } = await committedBicycle(renderer);
+    const { vertex } = compiled(
+      realisticBicycleMeshes(await committedBicycle(renderer), 2).near.parts.material,
+    );
+    const moves = between(vertex, 'vec3 oylTurned(', '#include <fog_pars_vertex>');
+    const places = between(vertex, 'vOylSwept = ', '#include <color_vertex>');
+    const motion = {
+      steer: 0.31,
+      wheel: 1.1,
+      crank: 0.7,
+      pedals: [0.2, -0.3] as [number, number],
+    };
+    const blur = 0.75;
+    // The attributes of one vertex are constants of the program it is run by.
+    const programs = new Map<string, GlslProgram>();
+    const programOf = (part: number, swept: number): GlslProgram => {
+      const key = `${String(part)},${String(swept)}`;
+      const built =
+        programs.get(key) ??
+        new GlslProgram(`
+const vec4 oylRiderInstance = vec4(${number(motion.steer)}, 0.4, ${number(motion.wheel)}, ${number(motion.crank)});
+const vec3 oylBicycleStroke = vec3(${number(motion.pedals[0])}, ${number(motion.pedals[1])}, ${number(blur)});
+const float oylBicyclePart = ${number(part)};
+const float oylBicycleSwept = ${number(swept)};
+vec3 cross(vec3 a, vec3 b) {
+  return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+${moves.replace('bool left', 'float left')}
+vec3 placed(vec3 transformed) {
+  vec2 vOylSwept = vec2(0.0);
+  float vOylRiderFade = 0.0;
+  ${places}
+  return transformed;
+}
+vec3 told(vec3 transformed) {
+  vec2 vOylSwept = vec2(0.0);
+  float vOylRiderFade = 0.0;
+  ${places}
+  return vec3(vOylSwept, vOylRiderFade);
+}`);
+      programs.set(key, built);
+      return built;
+    };
+    const wrong: string[] = [];
+    const ran = new Set<string>();
+    for (const level of ['near', 'mid'] as const) {
+      const { parts } = shapes[level];
+      const [position, part, swept] = ['position', 'oylBicyclePart', 'oylBicycleSwept'].map(
+        (name) => parts.getAttribute(name),
+      ) as [
+        ReturnType<typeof parts.getAttribute>,
+        ReturnType<typeof parts.getAttribute>,
+        ReturnType<typeof parts.getAttribute>,
+      ];
+      for (let at = 0; at < position.count; at += 1) {
+        const [kind, mark] = [part.getX(at), swept.getX(at)];
+        const name = AERO_BIKE_PARTS[kind] ?? 'frame';
+        // Every corner of a wheel, and enough of the rest.
+        if (!/^(wheel|spokes)/.test(name) && at % 7 !== 0) continue;
+        const from = { x: position.getX(at), y: position.getY(at), z: position.getZ(at) };
+        const program = programOf(kind, mark);
+        const [x, y, z] = program.call('placed', [from.x, from.y, from.z]) as number[];
+        const to = movedBikePoint(name, from, motion, shapes.jockeys);
+        const told = program.call('told', [from.x, from.y, from.z]) as number[];
+        ran.add(`${name} ${String(mark)}`);
+        const off = Math.hypot((x ?? 9) - to.x, (y ?? 9) - to.y, (z ?? 9) - to.z);
+        const expected = [
+          mark === AERO_SWEPT.gone ? blur : 0,
+          mark === AERO_SWEPT.ring ? blur : 0,
+          0.4,
+        ];
+        if (off > 1e-6 || told.some((each, index) => each !== expected[index])) {
+          wrong.push(`${level} ${name} ${String(mark)}: ${String(off)} m, ${told.join()}`);
+        }
+      }
+    }
+    expect(wrong.slice(0, 5)).toEqual([]);
+    for (const end of ['R', 'F']) {
+      for (const each of [`wheel${end} 0`, `wheel${end} 1`, `wheel${end} 2`, `spokes${end} 1`]) {
+        expect(ran).toContain(each);
+      }
+    }
+  });
+
+  it('lose what a fast wheel sweeps away, a share of its pixels as it blurs and all of it at the full blur, and run a disc into one steel — #5037', async () => {
+    const { near } = realisticBicycleMeshes(await committedBicycle(renderer), 2);
+    const { fragment } = compiled(near.parts.material);
+    const lineWith = (text: string): string => {
+      const lines = fragment.split('\n').filter((line) => line.includes(text));
+      expect(lines, text).toHaveLength(1);
+      return lines[0] ?? '';
+    };
+    const program = new GlslProgram(`
+float gone(vec4 gl_FragCoord, vec2 vOylSwept) {
+  ${lineWith('vOylSwept.x').replace('discard;', 'return 1.0;')}
+  return 0.0;
+}
+vec3 surface(vec4 diffuseColor, float roughnessFactor, float metalnessFactor, vec2 vOylSwept) {
+  ${lineWith('diffuseColor.rgb = mix(diffuseColor.rgb').replace('diffuseColor.rgb =', 'vec3 painted =')}
+  ${lineWith('roughnessFactor = ')}
+  ${lineWith('metalnessFactor = ')}
+  return vec3(painted.r, roughnessFactor, metalnessFactor);
+}`);
+    const litBy = (kind: string): GlslProgram =>
+      new GlslProgram(
+        `
+float lit(float before, float occlusion, vec2 vOylSwept) {
+  float light = before;
+  ${between(fragment, `vec3 oylOpen${kind} = `, ';').replace('vec3', 'float')};
+  light *= occlusion;
+  ${between(fragment, `reflectedLight.indirect${kind} = mix(`, ';')};
+  return light;
+}`.replaceAll(`reflectedLight.indirect${kind}`, 'light'),
+      );
+    // The light a baked occlusion of nought takes off a hole is given back on a blurred disc.
+    for (const kind of ['Diffuse', 'Specular']) {
+      const run = litBy(kind);
+      expect(run.call('lit', 0.8, 0, [0, 0])).toBe(0);
+      expect(run.call('lit', 0.8, 0, [1, 0])).toBe(0);
+      expect(run.call('lit', 0.8, 0, [0, 1])).toBe(0.8);
+    }
+    const share = (swept: readonly [number, number]): number => {
+      let gone = 0;
+      for (let x = 0; x < 60; x += 1) {
+        for (let y = 0; y < 60; y += 1) {
+          gone += program.call('gone', [x + 0.5, y + 0.5, 0, 1], swept) as number;
+        }
+      }
+      return gone / 3_600;
+    };
+    expect(share([0, 0])).toBe(0);
+    expect(share([0.4, 0])).toBeCloseTo(0.4, 1);
+    expect(share([1, 0])).toBe(1);
+    // A disc is never thinned: it is steel all the way round.
+    expect(share([0, 1])).toBe(0);
+    const { grey, roughness, metalness } = DISC_BLURRED;
+    // A hole's surface and the steel's, as the maps have them, are one at the full blur.
+    for (const [colour, rough, metal] of [
+      [0.02, 0.9, 0],
+      [0.55, 0.3, 1],
+    ] as const) {
+      const run = (swept: readonly [number, number]): number[] =>
+        program.call('surface', [colour, colour, colour, 1], rough, metal, swept) as number[];
+      expect(run([1, 0])).toEqual([colour, rough, metal]);
+      for (const [index, each] of run([0, 1]).entries()) {
+        expect(each).toBeCloseTo([grey, roughness, metalness][index] ?? Number.NaN, 12);
+      }
+    }
+    // Each after the map it overrides.
+    for (const [chunk, text] of [
+      ['map_fragment', 'diffuseColor.rgb = mix(diffuseColor.rgb'],
+      ['roughnessmap_fragment', 'roughnessFactor = '],
+      ['metalnessmap_fragment', 'metalnessFactor = '],
+    ] as const) {
+      expect(fragment.indexOf(text)).toBeGreaterThan(fragment.indexOf(`#include <${chunk}>`));
+    }
   });
 });

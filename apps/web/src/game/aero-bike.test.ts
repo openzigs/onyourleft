@@ -11,26 +11,25 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   AERO_BIKE_PAINT,
   AERO_BIKE_PARTS,
-  AERO_DISCS,
   AERO_FORK_RAKE_METRES,
   AERO_FRONT_HUB_Z,
   AERO_PEDAL_ACROSS_METRES,
   AERO_REAR_HUB_Z,
   AERO_RING_TEETH,
   AERO_STEERING_AXIS,
+  AERO_SWEPT,
   chainSlide,
   emptyWheelTracker,
   jockeyRatio,
   movedBikePoint,
-  onDisc,
   panelShare,
   SPOKE_BLUR_FROM_RADIANS,
   SPOKE_BLUR_FULL_RADIANS,
   SPOKE_BLUR_STEP,
-  SWEPT_COVER_GLSL,
-  SWEPT_METRES,
-  sweptCover,
   trackWheel,
+  WHEEL_HAZE_GLSL,
+  WHEEL_HAZE_RADIUS_METRES,
+  wheelHaze,
   type AeroBikeMotion,
   type AeroBikePart,
 } from './aero-bike';
@@ -362,135 +361,115 @@ describe('the search the contact and crash cases measure by — #5037', () => {
 });
 
 describe('a wheel at speed is a haze, with nothing standing still in it — #5037', () => {
-  /** Each triangle of the wheels: what it is of, its middle's place on its wheel, and its corners round it once blurred. */
-  function wheelTriangles(level: 'near' | 'mid') {
+  /** Each triangle of a level's parts: what it moves with, how it is swept, and where on its wheel. */
+  function sweptTriangles(level: 'near' | 'mid') {
     const { parts } = shapes[level];
     const position = parts.getAttribute('position');
     const part = parts.getAttribute('oylBicyclePart');
-    const fan = parts.getAttribute('oylSpokeFan');
+    const swept = parts.getAttribute('oylBicycleSwept');
     const { index } = parts;
     if (index === null) throw new Error('the bicycle has no triangles');
     return Array.from({ length: index.count / 3 }, (_, at) => {
       const ends = [0, 1, 2].map((corner) => index.getX(3 * at + corner));
       const name = AERO_BIKE_PARTS[Math.round(part.getX(ends[0] ?? 0))] ?? 'frame';
-      const front = name.endsWith('F');
-      const spots = ends.map((end) => ({
-        x: position.getX(end),
-        y: position.getY(end) - WHEEL_RADIUS,
-        z: position.getZ(end) - (front ? AERO_FRONT_HUB_Z : AERO_REAR_HUB_Z),
-        fan: fan.getX(end),
-      }));
-      const mean = (of: 'x' | 'y' | 'z'): number =>
-        spots.reduce((sum, each) => sum + each[of] / 3, 0);
-      return {
-        name,
-        front,
-        across: mean('x'),
-        radius: Math.hypot(mean('y'), mean('z')),
-        // `three-renderer.ts` §`withMovingBicycle`'s turn, by the fan alone.
-        opened: spots.map(({ y, z, fan: by }) => [
-          y * Math.cos(by) - z * Math.sin(by),
-          y * Math.sin(by) + z * Math.cos(by),
-        ]) as [[number, number], [number, number], [number, number]],
-      };
+      const hub = name.endsWith('F') ? AERO_FRONT_HUB_Z : AERO_REAR_HUB_Z;
+      const radii = ends.map((end) =>
+        Math.hypot(position.getY(end) - WHEEL_RADIUS, position.getZ(end) - hub),
+      );
+      const marks = ends.map((end) => swept.getX(end));
+      // One mark a triangle, or a piece would be half gone.
+      expect(new Set(marks).size, name).toBe(1);
+      return { name, mark: marks[0], inner: Math.min(...radii), outer: Math.max(...radii) };
     });
   }
 
-  it.each(['near', 'mid'] as const)(
-    'opens the %s blades into a whole ring, seen from either side',
-    (level) => {
-      const triangles = wheelTriangles(level).filter((each) => each.name.startsWith('spokes'));
-      for (const front of [false, true]) {
-        for (const side of [1, -1]) {
-          // `+Y` toward `+Z` is anticlockwise from `+X`: the faces drawn to an eye on that side.
-          const turned = triangles
-            .filter((each) => each.front === front)
-            .map(({ opened: [a, b, c] }) => {
-              const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-              return { a, b, c, area };
-            })
-            .filter(({ area }) => area * side > 1e-9);
-          expect(turned.length).toBeGreaterThan(0);
-          const holes: string[] = [];
-          for (const radius of [0.03, 0.045, 0.06, 0.1, 0.17, 0.25]) {
-            for (let step = 0; step < 180; step += 1) {
-              const angle = ((step + 0.37) / 180) * TURN;
-              const [y, z] = [radius * Math.sin(angle), radius * Math.cos(angle)];
-              const inside = turned.some(({ a, b, c }) =>
-                [
-                  [a, b],
-                  [b, c],
-                  [c, a],
-                ].every(
-                  ([p, q]) =>
-                    side *
-                      (((q?.[0] ?? 0) - (p?.[0] ?? 0)) * (z - (p?.[1] ?? 0)) -
-                        ((q?.[1] ?? 0) - (p?.[1] ?? 0)) * (y - (p?.[0] ?? 0))) >=
-                    -1e-9,
-                ),
-              );
-              if (!inside) holes.push(`${String(radius)} m at ${angle.toFixed(2)}`);
-            }
-          }
-          expect(holes, `${front ? 'front' : 'rear'}, side ${String(side)}`).toEqual([]);
+  it.each([
+    // The valve's eight triangles and the arms' twenty-four, which the middle level has none of.
+    ['near', { arms: 24, valve: 8, ring: 120 }],
+    ['mid', { arms: 0, valve: 0, ring: 60 }],
+  ] as const)(
+    'has every spoke, valve and disc of the %s level marked, each wheel’s, and nothing else',
+    (level, count) => {
+      const triangles = sweptTriangles(level);
+      for (const end of ['R', 'F']) {
+        const spokes = triangles.filter((each) => each.name === `spokes${end}`);
+        expect(spokes.length).toBeGreaterThan(0);
+        expect(spokes.every((each) => each.mark === AERO_SWEPT.gone)).toBe(true);
+        const wheel = triangles.filter((each) => each.name === `wheel${end}`);
+        const gone = wheel.filter((each) => each.mark === AERO_SWEPT.gone);
+        expect(gone.filter((each) => each.outer < 0.1)).toHaveLength(count.arms);
+        expect(gone.filter((each) => each.inner > 0.2)).toHaveLength(count.valve);
+        expect(gone).toHaveLength(count.arms + count.valve);
+        const ring = wheel.filter((each) => each.mark === AERO_SWEPT.ring);
+        expect(ring).toHaveLength(count.ring);
+        for (const each of ring) {
+          expect(each.inner).toBeGreaterThan(0.05);
+          expect(each.outer).toBeLessThan(0.081);
         }
+        // The rim and the tyre are whole at either level, wherever its flat sides put them.
+        const rim = wheel.filter((each) => each.outer > 0.27);
+        expect(rim.length).toBeGreaterThan(100);
+        expect(rim.every((each) => each.mark === AERO_SWEPT.round)).toBe(true);
       }
+      const others = triangles.filter((each) => !/^(wheel|spokes)/.test(each.name));
+      expect(others.length).toBeGreaterThan(0);
+      expect(others.every((each) => each.mark === AERO_SWEPT.round)).toBe(true);
     },
   );
 
-  it('thins the spokes, the valves and the discs’ arms, and nothing else of a wheel', () => {
-    for (const front of [false, true]) {
-      const ours = wheelTriangles('near').filter(
-        (each) => each.front === front && each.name.startsWith('wheel'),
-      );
-      const thinned = ours.filter((each) => sweptCover(false, front, each.across, each.radius) < 1);
-      const valve = thinned.filter((each) => each.radius > 0.2);
-      const arms = thinned.filter((each) => each.radius <= 0.2);
-      // Four sides of a valve, and six arms of two triangles on two faces.
-      expect(valve).toHaveLength(8);
-      for (const each of valve) expect(Math.abs(each.across)).toBeLessThan(0.003);
-      expect(arms).toHaveLength(24);
-      const ring = ours.filter((each) => onDisc(front, each.across, each.radius) === 1);
-      expect(ring).toHaveLength(120);
-      const { radius } = front ? AERO_DISCS.front : AERO_DISCS.rear;
-      for (const each of ring) expect(each.radius).toBeLessThan(radius);
-      // The rim and the tyre are all outside the valve's own band.
-      expect(ours.filter((each) => each.radius > 0.2).length).toBeGreaterThan(300);
+  it.each(['near', 'mid'] as const)('has %s blades seen as well from either side', (level) => {
+    const { parts } = shapes[level];
+    const position = parts.getAttribute('position');
+    const part = parts.getAttribute('oylBicyclePart');
+    const { index } = parts;
+    if (index === null) throw new Error('the bicycle has no triangles');
+    for (const wheel of ['spokesR', 'spokesF'] as const) {
+      // The area faced to an eye on the left, and to one on the right.
+      const faced = { left: 0, right: 0 };
+      for (let at = 0; at < index.count; at += 3) {
+        const [a, b, c] = [0, 1, 2].map((corner) => index.getX(at + corner)) as [
+          number,
+          number,
+          number,
+        ];
+        if (AERO_BIKE_PARTS[part.getX(a)] !== wheel) continue;
+        const [ay, az] = [position.getY(a), position.getZ(a)];
+        const across =
+          (position.getY(b) - ay) * (position.getZ(c) - az) -
+          (position.getZ(b) - az) * (position.getY(c) - ay);
+        faced[across > 0 ? 'left' : 'right'] += Math.abs(across) / 2;
+      }
+      expect(faced.left, wheel).toBeGreaterThan(1e-3);
+      expect(faced.right / faced.left, wheel).toBeCloseTo(1, 1);
     }
-    // A wheel's spokes are a haze that thins outward.
-    const covers = [0.02, 0.06, 0.12, 0.26].map((radius) => sweptCover(true, false, 0, radius));
-    expect(covers).toEqual([...covers].sort((a, b) => b - a));
-    expect(covers[0]).toBe(1);
-    expect(covers[3]).toBeLessThan(0.18);
-    // In rings, each within 40 % of a mean that is the blades' own, and in no order.
-    const rings = Array.from({ length: 40 }, (_, ring) => {
-      const radius = (12.5 + ring) / 200;
-      return (sweptCover(true, true, 0, radius) * TURN * radius) / SWEPT_METRES.spokes;
-    });
-    expect(Math.min(...rings)).toBeGreaterThanOrEqual(0.6);
-    expect(Math.max(...rings)).toBeLessThan(1.4);
-    expect(rings.reduce((sum, each) => sum + each, 0) / rings.length).toBeCloseTo(1, 1);
-    expect(new Set(rings.map((each) => each.toFixed(2))).size).toBeGreaterThan(20);
+  });
+
+  it('has a haze that thins from the hub to the rim, in faint rings, and is nowhere solid', () => {
+    const at = Array.from({ length: 260 }, (_, step) => wheelHaze((step + 1) / 1_000));
+    // So the steel disc still shows behind it.
+    expect(Math.max(...at)).toBeLessThan(0.4);
+    // Still seen beside the rim.
+    expect(Math.min(...at)).toBeGreaterThan(0.1);
+    const mean = (from: number, to: number): number =>
+      at.slice(from, to).reduce((sum, each) => sum + each, 0) / (to - from);
+    expect(mean(20, 60)).toBeGreaterThan(1.3 * mean(140, 180));
+    expect(mean(140, 180)).toBeGreaterThan(1.2 * mean(220, 260));
+    // Rings: it is not one smooth slope.
+    const rises = at.filter((each, step) => step > 120 && each > (at[step - 1] ?? 1)).length;
+    expect(rises).toBeGreaterThan(10);
+    // To the rim's bore and no further.
+    expect(wheelHaze(0.2627)).toBeGreaterThan(0);
+    expect(wheelHaze(WHEEL_HAZE_RADIUS_METRES)).toBe(0);
+    expect(wheelHaze(0.3)).toBe(0);
   });
 
   it('is said again in the shader', () => {
-    const program = new GlslProgram(SWEPT_COVER_GLSL);
-    for (const front of [0, 1]) {
-      for (const across of [0, 0.0025, 0.0337, 0.0353, 0.0546, 0.0564, 0.05, -0.0345]) {
-        for (const radius of [
-          0.01, 0.0215, 0.03, 0.0554, 0.061, 0.0656, 0.071, 0.241, 0.27, 0.33,
-        ]) {
-          const place = `${String(front)}, ${String(across)}, ${String(radius)}`;
-          expect(program.call('oylOnDisc', front, across, radius), place).toBe(
-            onDisc(front === 1, across, radius),
-          );
-          for (const spokes of [0, 1])
-            expect(program.call('oylSweptCover', spokes, front, across, radius), place).toBeCloseTo(
-              sweptCover(spokes === 1, front === 1, across, radius),
-              12,
-            );
-        }
-      }
+    const program = new GlslProgram(WHEEL_HAZE_GLSL);
+    for (let radius = 0; radius < 0.4; radius += 0.0037) {
+      expect(program.call('oylWheelHaze', radius), String(radius)).toBeCloseTo(
+        wheelHaze(radius),
+        12,
+      );
     }
   });
 });

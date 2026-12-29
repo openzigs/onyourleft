@@ -215,6 +215,9 @@ function bicycleTriangles(level: 'near' | 'mid' | 'far'): number {
   );
 }
 
+/** The square a blurred wheel's haze is drawn on, one a wheel — #5037. */
+const HAZE_TRIANGLES = 2 * 2;
+
 const TREE_KINDS = ['tree-broadleaf', 'tree-conifer'] as const;
 
 /**
@@ -668,7 +671,11 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       vegetation: worstVegetation(REALISTIC_TREE_LEVELS, trees),
       // Three riders: the rider, the pacer and the ghost, each a body and a bicycle.
       // #5037: the rider's own bicycle near, everybody else's a cheaper one.
-      riders: 3 * riderTriangles + bicycleTriangles('near') + 2 * bicycleTriangles('mid'),
+      // Each with a haze in both its wheels, as at any speed.
+      riders:
+        3 * (riderTriangles + HAZE_TRIANGLES) +
+        bicycleTriangles('near') +
+        2 * bicycleTriangles('mid'),
       // The most structures ANY realistic rung lets a frame carry, each the
       // heaviest shape any structure kind is built in. #506
       structureItems: Math.max(...REALISTIC_LADDER.map((rung) => rung.structureItems)),
@@ -728,7 +735,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     const { vegetation, riders, structureItems, blobs, gantries, lamps } = worstFrame();
     const stylised = stylisedRiderTriangles();
     const remote =
-      REALISTIC_REMOTE_RIDERS * (riderTriangles + bicycleTriangles('mid')) +
+      REALISTIC_REMOTE_RIDERS * (riderTriangles + HAZE_TRIANGLES + bicycleTriangles('mid')) +
       // #5003: and one more while a rider dissolves, drawn as both.
       (REALISTIC_REMOTE_STYLISED_RIDERS + 1) * stylised;
     // At every structure's CEILING, the frame the #506 case above allows.
@@ -773,7 +780,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         blobs +
         gantries +
         lamps +
-        REALISTIC_REMOTE_RIDERS * (riderTriangles + bicycleTriangles('mid')) +
+        REALISTIC_REMOTE_RIDERS * (riderTriangles + HAZE_TRIANGLES + bicycleTriangles('mid')) +
         MAXIMUM_DRAWN_RIDERS * stylised,
     ).toBeGreaterThan(REALISTIC_FRAME_TRIANGLES);
     // #681 stays blocked: this is two bodies, not a pack.

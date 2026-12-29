@@ -2029,12 +2029,17 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`three-renderer.ts` §`withMovingBicycle`) from these
                         numbers. ⚠️ Its steering axis and its pedals' width are
                         its own, not `bicycle.ts`'. From
-                        `SPOKE_BLUR_FROM_RADIANS` a frame the spokes spread
-                        into a haze, and at the full blur the wheel is held
+                        `SPOKE_BLUR_FROM_RADIANS` a frame the spokes give way to
+                        a haze, and at the full blur the wheel is held
                         still, which is what stops them running backwards
                         (`trackWheel`). ⚠️ So whatever is on a held wheel and
-                        is not round must thin with them: the valve and the
-                        disc's arms and holes do (`sweptCover`). Its metal
+                        is not round must go with them, and the model marks it
+                        (`_SWEPT`, `AERO_SWEPT`): a new piece needs its mark.
+                        The haze (`wheelHaze`) is BLENDED, by
+                        `RiderSilhouetteBelt`, whose one draw also throws the
+                        riders' shadows, because the village frames have no
+                        draw call left; dithered, it was a net of dots.
+                        Its metal
                         mirrors the drawn ground's brightness, not the sky
                         photograph's brown field (`rider-light.ts`
                         §`mirroredGround`). A paint scheme is three maps

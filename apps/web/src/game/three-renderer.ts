@@ -502,9 +502,10 @@ import {
   jockeyRatio,
   movedBikePoint,
   panelShare,
-  DISC_BLURRED_GREY,
-  SPOKE_HAZE_GREY,
-  SWEPT_COVER_GLSL,
+  AERO_SWEPT,
+  DISC_BLURRED,
+  WHEEL_HAZE_GLSL,
+  WHEEL_HAZE_RADIUS_METRES,
   trackWheel,
   type AeroBikeMotion,
   type AeroBikePaint,
@@ -5384,6 +5385,20 @@ function contactShadowGeometry(): BufferGeometry {
  * up the heights that could have cast onto it (`rider-silhouette.ts`
  * §`silhouetteCoverage` is the same arithmetic in TypeScript). The ghost
  * casts none (`contact-shadow.ts` §`CASTS_CONTACT_SHADOW`).
+ *
+ * ## And the haze of their wheels, in the same draw — #5037
+ *
+ * A fast wheel's dark spokes are a haze that hides some of what is behind it
+ * (`aero-bike.ts` §`wheelHaze`): black at an alpha, with no depth write,
+ * drawn after everything solid, which is what this draw already is. So a
+ * blurred wheel is one more instance of the one square, stood up at its hub,
+ * and costs two triangles and no draw call. The village frames have no call
+ * to spare (`realistic-budget.ts` §`REALISTIC_VILLAGE_DRAW_CALLS`). It was
+ * dithered in the bicycle's own opaque mesh first, and at a few metres that
+ * was a net of black dots.
+ *
+ * The hazes come first in the mesh, so that a frame which draws no
+ * silhouettes ({@link setShown}) still draws them.
  */
 export class RiderSilhouetteBelt {
   readonly #day: SilhouettePicture;
@@ -5414,6 +5429,8 @@ export class RiderSilhouetteBelt {
   readonly #up = new Vector3(0, 1, 0);
   readonly #unit = new Vector3(1, 1, 1);
   #shown = false;
+  /** How many of the mesh's instances, its first, are wheels' hazes. */
+  #hazes = 0;
 
   constructor(silhouettes: RiderSilhouettes) {
     this.#day = silhouettePicture(silhouettes.day);
@@ -5451,6 +5468,9 @@ export class RiderSilhouetteBelt {
         fragmentShader: SILHOUETTE_FRAGMENT,
         transparent: true,
         depthWrite: false,
+        // #5037: a wheel's haze is seen from both sides, in the one pass a
+        // `ShaderMaterial` draws its two sides in.
+        side: DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -4,
@@ -5464,11 +5484,14 @@ export class RiderSilhouetteBelt {
       new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1]), 3),
     );
     geometry.setIndex([0, 2, 1, 0, 3, 2]);
+    // Every rider's silhouette, and the hazes of both wheels of every realistic bicycle.
+    const slots = STYLISED_RIDER_SLOTS + 2 * REALISTIC_RIDER_INSTANCES;
     // #2596: the third is how much of the rider casting it is faded out.
-    this.#throws = new InstancedBufferAttribute(new Float32Array(STYLISED_RIDER_SLOTS * 3), 3);
+    // #5037: the fourth is how much of a wheel's haze is drawn, 0 for a silhouette.
+    this.#throws = new InstancedBufferAttribute(new Float32Array(slots * 4), 4);
     this.#throws.setUsage(DynamicDrawUsage);
     geometry.setAttribute('oylThrow', this.#throws);
-    this.#mesh = new InstancedMesh(geometry, this.#material, STYLISED_RIDER_SLOTS);
+    this.#mesh = new InstancedMesh(geometry, this.#material, slots);
     this.#mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     this.#mesh.count = 0;
     this.#mesh.frustumCulled = false;
@@ -5489,13 +5512,22 @@ export class RiderSilhouetteBelt {
     return material === this.#material;
   }
 
-  /** Whether the silhouettes are drawn at all. */
+  /** Whether the silhouettes are drawn at all. The wheels' hazes are, either way. */
   setShown(on: boolean): void {
     this.#shown = on;
-    if (!on) {
-      this.#mesh.count = 0;
-      this.#mesh.visible = false;
-    }
+    if (!on) this.#draw(this.#hazes);
+  }
+
+  /** Draws nothing until the next {@link place}: the riders are not on the frame. */
+  clear(): void {
+    this.setShown(false);
+    this.#hazes = 0;
+    this.#draw(0);
+  }
+
+  #draw(count: number): void {
+    this.#mesh.count = count;
+    this.#mesh.visible = count > 0;
   }
 
   /**
@@ -5546,14 +5578,22 @@ export class RiderSilhouetteBelt {
    * One silhouette per rider who casts one, under this frame's sun, as light
    * as the rider is faded out (#2596): none for a rider faded out entirely.
    * Allocates nothing.
+   *
+   * @param wheels gives each blurred wheel of the frame's bicycles, where it
+   * is and how much of its haze to draw. @see RealisticRiderBelt.eachHaze
    */
-  place(markers: readonly RiderMarker[], sun: SunStyle, fade?: RiderFadeLine): void {
-    if (!this.#shown) {
-      return;
-    }
-    let slot = 0;
+  place(
+    markers: readonly RiderMarker[],
+    sun: SunStyle,
+    fade?: RiderFadeLine,
+    wheels?: (haze: (wheel: Matrix4, share: number) => void) => void,
+  ): void {
+    this.#hazes = 0;
+    wheels?.(this.#haze);
+    let slot = this.#hazes;
+    const last = slot + (this.#shown ? STYLISED_RIDER_SLOTS : 0);
     for (const marker of markers) {
-      if (slot >= STYLISED_RIDER_SLOTS) {
+      if (slot >= last) {
         break;
       }
       const faded = riderFaded(marker, fade);
@@ -5563,14 +5603,20 @@ export class RiderSilhouetteBelt {
       this.#position.set(marker.x, marker.y + CONTACT_SHADOW_LIFT_METRES, marker.z);
       this.#turn.setFromAxisAngle(this.#up, Math.atan2(marker.headingX, marker.headingZ));
       this.#mesh.setMatrixAt(slot, this.#matrix.compose(this.#position, this.#turn, this.#unit));
-      this.#throws.setXYZ(slot, this.#throw.x, this.#throw.z, faded);
+      this.#throws.setXYZW(slot, this.#throw.x, this.#throw.z, faded, 0);
       slot += 1;
     }
-    this.#mesh.count = slot;
+    this.#draw(slot);
     this.#mesh.instanceMatrix.needsUpdate = true;
     this.#throws.needsUpdate = true;
-    this.#mesh.visible = slot > 0;
   }
+
+  readonly #haze = (wheel: Matrix4, share: number): void => {
+    if (share <= 0) return;
+    this.#mesh.setMatrixAt(this.#hazes, wheel);
+    this.#throws.setXYZW(this.#hazes, 0, 0, 0, share);
+    this.#hazes += 1;
+  };
 
   dispose(): void {
     this.#mesh.geometry.dispose();
@@ -5628,7 +5674,7 @@ function silhouettePicture(silhouette: RiderSilhouette): SilhouettePicture {
  * @see RiderSilhouetteBelt
  */
 const SILHOUETTE_VERTEX = /* glsl */ `
-attribute vec3 oylThrow;
+attribute vec4 oylThrow;
 uniform vec4 oylBounds;
 uniform vec2 oylRim;
 uniform vec3 oylReads;
@@ -5645,10 +5691,16 @@ varying float vOylOften;
 varying vec2 vOylLow;
 varying vec2 vOylHigh;
 varying vec2 vOylEnds;
+varying vec3 vOylHaze;
 ${LIGHT_UNIFORMS_GLSL}
 ${LIGHT_NEAR_GLSL}
 ${RIDER_EDGE_GLSL}
 void main() {
+  vOylHaze = vec3((2.0 * position.xz - 1.0) * ${glslFloat(WHEEL_HAZE_RADIUS_METRES)}, oylThrow.w);
+  if (oylThrow.w > 0.0) {
+    gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, vOylHaze.xy, 1.0);
+    return;
+  }
   vOylFaded = oylThrow.z;
   float margin = ${glslFloat(SILHOUETTE_MARGIN_METRES)};
   float topAcross = oylBounds.z * oylThrow.x;
@@ -5723,8 +5775,14 @@ varying float vOylOften;
 varying vec2 vOylLow;
 varying vec2 vOylHigh;
 varying vec2 vOylEnds;
+varying vec3 vOylHaze;
 ${CONTACT_GLSL}
+${WHEEL_HAZE_GLSL}
 void main() {
+  if (vOylHaze.z > 0.0) {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, vOylHaze.z * oylWheelHaze(length(vOylHaze.xy)));
+    return;
+  }
   float height = oylBounds.z;
   float reach = oylBounds.w;
   float low = max(max(0.0, vOylLow.x), max(vOylLow.y, vOylEnds.x));
@@ -6120,8 +6178,8 @@ const RIDER_INSTANCE_ATTRIBUTE = 'oylRiderInstance';
 const BICYCLE_STROKE_ATTRIBUTE = 'oylBicycleStroke';
 /** What a vertex of the realistic bicycle moves with: its place in `aero-bike.ts` §`AERO_BIKE_PARTS`. */
 const BICYCLE_PART_ATTRIBUTE = 'oylBicyclePart';
-/** The angle a spoke's edge opens by as it blurs, about its hub; nought off a spoke. */
-const SPOKE_FAN_ATTRIBUTE = 'oylSpokeFan';
+/** What a fast wheel does to the piece a vertex is of: `aero-bike.ts` §`AERO_SWEPT`. */
+const BICYCLE_SWEPT_ATTRIBUTE = 'oylBicycleSwept';
 
 /**
  * The fade of #2596 in GLSL: a fragment is kept only where the screen-space
@@ -6275,12 +6333,11 @@ function steeringTurnGlsl(direction: Readonly<JointPoint>): string {
  * - **The chain** by sliding its picture along it, up to the two links the
  *   picture repeats by (`chainShift`, which the model's file states): no
  *   vertex of it moves.
- * - **The spokes** opened into a haze as the wheel speeds up: each blade
- *   spreads to the next one on its side, and is drawn in as many fewer pixels
- *   as there is less of it round that circle (`aero-bike.ts` §`sweptCover`),
- *   on the same screen-space hash as the rider's fade. The valve, the brake
- *   disc's arms and its holes go with them: the wheel is held at speed, and
- *   they would stand still in it.
+ * - **What a fast wheel sweeps away** (`aero-bike.ts` §`AERO_SWEPT`): the
+ *   spokes, the valve and the disc's arms are dissolved as the wheel blurs, on
+ *   the same screen-space hash as the rider's fade, and none of them is left
+ *   at the full blur, where the wheel is held and they would stand still.
+ *   {@link RiderSilhouetteBelt} draws the haze they leave.
  * - And the fade and the steer of {@link withRiderInstance}, which this
  *   stands in place of.
  */
@@ -6296,7 +6353,8 @@ function withMovingBicycle<M extends Material>(
   const is = (...parts: readonly AeroBikePart[]): string =>
     parts.map((part) => `oylPart == ${String(aeroBikePart(part))}`).join(' || ');
   const at = (y: number, z: number): string => glslPoint({ x: 0, y, z });
-  const hub = (z: number): string => `vec2(${glslFloat(WHEEL_RADIUS)}, ${glslFloat(z)})`;
+  const sweptAs = (what: 'gone' | 'ring'): string =>
+    `(int(${BICYCLE_SWEPT_ATTRIBUTE} + 0.5) == ${String(AERO_SWEPT[what])} ? 1.0 : 0.0)`;
   const jockey = (index: 0 | 1): string => {
     const [y, z] = shapes.jockeys[index];
     return at(y, z);
@@ -6312,10 +6370,9 @@ function withMovingBicycle<M extends Material>(
 attribute vec4 ${RIDER_INSTANCE_ATTRIBUTE};
 attribute vec3 ${BICYCLE_STROKE_ATTRIBUTE};
 attribute float ${BICYCLE_PART_ATTRIBUTE};
-attribute float ${SPOKE_FAN_ATTRIBUTE};
+attribute float ${BICYCLE_SWEPT_ATTRIBUTE};
 varying float vOylRiderFade;
-varying float vOylWheelBlur;
-varying vec4 vOylOnWheel;
+varying vec2 vOylSwept;
 ${steeringTurnGlsl(AERO_STEERING_AXIS.direction)}
 vec3 oylAbout(vec3 v, float angle) {
   float c = cos(angle);
@@ -6325,7 +6382,7 @@ vec3 oylAbout(vec3 v, float angle) {
 // A point where p is 1, and a direction, which no middle moves, where it is 0.
 vec3 oylMoved(vec3 v, float p) {
   int oylPart = int(${BICYCLE_PART_ATTRIBUTE} + 0.5);
-  float wheel = ${RIDER_INSTANCE_ATTRIBUTE}.z + ${SPOKE_FAN_ATTRIBUTE} * ${BICYCLE_STROKE_ATTRIBUTE}.z;
+  float wheel = ${RIDER_INSTANCE_ATTRIBUTE}.z;
   float crank = ${RIDER_INSTANCE_ATTRIBUTE}.w + ${glslFloat(AERO_CRANK_REST_RADIANS)};
   if (${is('wheelR', 'spokesR')}) {
     ${turnOf(at(WHEEL_RADIUS, AERO_REAR_HUB_Z), 'wheel')}
@@ -6381,13 +6438,7 @@ objectNormal = oylMoved(objectNormal, 0.0);`,
       vertex,
       '#include <begin_vertex>',
       `#include <begin_vertex>
-{
-  int oylPart = int(${BICYCLE_PART_ATTRIBUTE} + 0.5);
-  bool oylFront = ${is('wheelF', 'spokesF')};
-  bool oylSpokes = ${is('spokesR', 'spokesF')};
-  vOylWheelBlur = ${is('wheelR', 'wheelF', 'spokesR', 'spokesF')} ? ${BICYCLE_STROKE_ATTRIBUTE}.z : 0.0;
-  vOylOnWheel = vec4(transformed.x, transformed.yz - (oylFront ? ${hub(AERO_FRONT_HUB_Z)} : ${hub(AERO_REAR_HUB_Z)}), (oylFront ? 1.0 : 0.0) + (oylSpokes ? 2.0 : 0.0));
-}
+vOylSwept = ${BICYCLE_STROKE_ATTRIBUTE}.z * vec2(${sweptAs('gone')}, ${sweptAs('ring')});
 transformed = oylMoved(transformed, 1.0);
 vOylRiderFade = ${RIDER_INSTANCE_ATTRIBUTE}.y;`,
       'vertex',
@@ -6396,7 +6447,7 @@ vOylRiderFade = ${RIDER_INSTANCE_ATTRIBUTE}.y;`,
     let fragment = replacedOrThrown(
       shader.fragmentShader,
       '#include <common>',
-      `#include <common>\nvarying float vOylRiderFade;\nvarying float vOylWheelBlur;\nvarying vec4 vOylOnWheel;\n${SWEPT_COVER_GLSL}`,
+      `#include <common>\nvarying float vOylRiderFade;\nvarying vec2 vOylSwept;`,
       'fragment',
       spliced,
     );
@@ -6405,32 +6456,33 @@ vOylRiderFade = ${RIDER_INSTANCE_ATTRIBUTE}.y;`,
       '#include <clipping_planes_fragment>',
       /* glsl */ `#include <clipping_planes_fragment>
 ${riderFadeDiscard('vOylRiderFade')}
-  float oylOnSpokes = step(1.5, vOylOnWheel.w);
-  float oylOnFront = step(0.5, vOylOnWheel.w - 2.0 * oylOnSpokes);
-  float oylOut = length(vOylOnWheel.yz);
-  if (vOylWheelBlur > 0.0) {
-    float oylCover = oylSweptCover(oylOnSpokes, oylOnFront, vOylOnWheel.x, oylOut);
-    if (oylCover < 1.0 && ${RIDER_DITHER_GLSL} >= oylCover / (oylCover + (1.0 - oylCover) * vOylWheelBlur)) discard;
-  }`,
+  if (${RIDER_DITHER_GLSL} < vOylSwept.x) discard;`,
       'fragment',
       spliced,
     );
-    // What a turning wheel's picture runs together: the holes of its disc into
-    // the steel, and the dark blades into a haze of one soft grey.
-    fragment = replacedOrThrown(
-      fragment,
-      '#include <map_fragment>',
-      /* glsl */ `#include <map_fragment>
-  float oylHaze = vOylWheelBlur * oylOnSpokes;
-  float oylHoles = vOylWheelBlur * (1.0 - oylOnSpokes) * oylOnDisc(oylOnFront, vOylOnWheel.x, oylOut);
-  diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(${glslFloat(DISC_BLURRED_GREY)}), oylHoles), vec3(${glslFloat(SPOKE_HAZE_GREY)}), oylHaze);`,
-      'fragment',
-      spliced,
-    );
+    // The holes of a turning disc run into its steel.
+    for (const [chunk, value, blurred] of [
+      ['map_fragment', 'diffuseColor.rgb', `vec3(${glslFloat(DISC_BLURRED.grey)})`],
+      ['roughnessmap_fragment', 'roughnessFactor', glslFloat(DISC_BLURRED.roughness)],
+      ['metalnessmap_fragment', 'metalnessFactor', glslFloat(DISC_BLURRED.metalness)],
+    ] as const) {
+      fragment = replacedOrThrown(
+        fragment,
+        `#include <${chunk}>`,
+        `#include <${chunk}>\n  ${value} = mix(${value}, ${blurred}, vOylSwept.y);`,
+        'fragment',
+        spliced,
+      );
+    }
+    // Its baked occlusion too, which left each hole a darker dot on the steel.
     shader.fragmentShader = replacedOrThrown(
       fragment,
-      '#include <metalnessmap_fragment>',
-      `#include <metalnessmap_fragment>\n  metalnessFactor *= 1.0 - oylHaze;`,
+      '#include <aomap_fragment>',
+      `vec3 oylOpenDiffuse = reflectedLight.indirectDiffuse;
+  vec3 oylOpenSpecular = reflectedLight.indirectSpecular;
+  #include <aomap_fragment>
+  reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, oylOpenDiffuse, vOylSwept.y);
+  reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, oylOpenSpecular, vOylSwept.y);`,
       'fragment',
       spliced,
     );
@@ -26302,6 +26354,8 @@ export class RealisticRiderBelt {
   readonly #nowhere = new Matrix4().makeScale(0, 0, 0);
   /** The bicycles at each level — #5037. @see AeroBikeShapes */
   readonly #bicycles: Readonly<Record<BicycleLevel, BicycleMeshes>>;
+  /** Where a wheel is. @see eachHaze */
+  readonly #wheel = new Matrix4();
   /** How many bicycles this frame has at each level. */
   readonly #ridden: Record<BicycleLevel, number> = { near: 0, mid: 0 };
   /** Whether any of them is more than wholly faded out. @see #fadeBicycle */
@@ -26757,6 +26811,37 @@ export class RealisticRiderBelt {
     const { level, at } = this.#bicycleOf[slot] as { level: BicycleLevel; at: number };
     tellBicycle(this.#bicycles[level], RIDER_INSTANCE_ATTRIBUTE, at, 1, faded);
     if (faded < 1) this.#seen[level] = true;
+  }
+
+  /**
+   * Gives `haze` each blurred wheel of the last frame's bicycles — #5037: its
+   * hub's own frame in the world, its axle along `x` and the front one's
+   * turned with the bars, and how much of its haze is drawn, which goes with
+   * a fading rider. The one matrix is used again for the next.
+   */
+  eachHaze(haze: (wheel: Matrix4, share: number) => void): void {
+    if (!this.#shown) return;
+    for (const level of BICYCLE_LEVELS) {
+      const { parts } = this.#bicycles[level];
+      const told = parts.geometry.getAttribute(RIDER_INSTANCE_ATTRIBUTE);
+      const stroke = parts.geometry.getAttribute(BICYCLE_STROKE_ATTRIBUTE);
+      for (let at = 0; at < this.#ridden[level]; at += 1) {
+        const share = stroke.getZ(at) * (1 - told.getY(at));
+        if (share <= 0) continue;
+        parts.getMatrixAt(at, this.#matrix);
+        haze(
+          this.#wheel.makeTranslation(0, WHEEL_RADIUS, AERO_REAR_HUB_Z).premultiply(this.#matrix),
+          share,
+        );
+        const { point, direction } = AERO_STEERING_AXIS;
+        this.#a.set(direction.x, direction.y, direction.z);
+        this.#b.set(-point.x, WHEEL_RADIUS - point.y, AERO_FRONT_HUB_Z - point.z);
+        this.#wheel.makeRotationAxis(this.#a, told.getX(at));
+        this.#b.applyMatrix4(this.#wheel);
+        this.#wheel.setPosition(this.#b.x + point.x, this.#b.y + point.y, this.#b.z + point.z);
+        haze(this.#wheel.premultiply(this.#matrix), share);
+      }
+    }
   }
 
   /** Which of the bicycles' instances the last frame's scenery cyclists are — #2722. */
@@ -29246,12 +29331,12 @@ export function aeroBikeShapesOf(scene: Object3D, scheme: AeroBikeScheme): AeroB
     const parts = named(`${name}-parts`).geometry.clone();
     const part = partOf(parts);
     parts.setAttribute(BICYCLE_PART_ATTRIBUTE, parts.getAttribute('_part'));
-    parts.setAttribute(SPOKE_FAN_ATTRIBUTE, parts.getAttribute('_fan'));
+    parts.setAttribute(BICYCLE_SWEPT_ATTRIBUTE, parts.getAttribute('_swept'));
     // #3408: the lamp on the seat post is the rear light, on the face it shows behind.
     const normal = parts.getAttribute('normal');
     markDuskLit(parts, (at) => part(at) === 'lamp' && normal.getZ(at) < -0.3);
     for (const geometry of [paint, parts])
-      for (const file of ['_part', '_fan']) geometry.deleteAttribute(file);
+      for (const file of ['_part', '_swept']) geometry.deleteAttribute(file);
     return { paint, parts };
   };
   const stated = named('near-parts').userData;
@@ -36788,7 +36873,7 @@ class RealisticDrawing {
     this.decorations.setShown(on);
     this.villageHouses.setShown(on);
     // #626: shown only by the view, on a rung that grounds riders by contact.
-    if (!on) this.shadows.setShown(false);
+    if (!on) this.shadows.clear();
   }
 
   /**
@@ -41647,7 +41732,10 @@ class ThreeGameView implements GameView {
     // #2596: a faded rider's shadow fades with it.
     const fade = this.#fadesRiders(frame) ? this.#fadeLine : undefined;
     this.#contactShadows.place(frame.markers, frame.world.sun, fade);
-    this.#realistic?.shadows.place(frame.markers, frame.world.sun, fade);
+    const realistic = this.#realistic;
+    realistic?.shadows.place(frame.markers, frame.world.sun, fade, (haze) => {
+      realistic.riders.eachHaze(haze);
+    });
     if (this.#riderShadows === 'map') {
       const pose = frame.camera;
       this.#lighting.aimShadowAt(pose.x, pose.y, pose.z, frame.world.sun);

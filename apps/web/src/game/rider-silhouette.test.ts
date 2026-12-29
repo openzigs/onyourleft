@@ -6,14 +6,16 @@
  * committed body loads; these hold the pieces to shapes whose answer is known.
  */
 
+import { DoubleSide, Matrix4 } from 'three';
 import { describe, expect, it } from 'vitest';
 
+import { WHEEL_HAZE_RADIUS_METRES, wheelHaze } from './aero-bike';
 import { GlslProgram } from './glsl-program-testing';
 import type { RiderMarker } from './port';
 import { emptyRiderFadeLine, riderFadeLine } from './rider-fade';
-import { isConstructedMaterial, RiderSilhouetteBelt } from './three-renderer';
+import { isConstructedMaterial, RiderSilhouetteBelt, STYLISED_RIDER_SLOTS } from './three-renderer';
 import type { SunStyle } from './world';
-import { REALISTIC_RIDER_SILHOUETTE_BYTES } from './realistic-budget';
+import { REALISTIC_REMOTE_RIDERS, REALISTIC_RIDER_SILHOUETTE_BYTES } from './realistic-budget';
 import {
   rasteriseSilhouette,
   DAY_RIM,
@@ -445,7 +447,7 @@ describe('the silhouette belt — one instanced transparent draw — #626', () =
     // are read and where, of one read of the picture, and of the quad; the loop
     // round the read is this test's own.
     const program = new GlslProgram(`
-vec2 heights(float across, float along, vec3 oylThrow, vec4 oylBounds, vec2 oylRim, vec2 oylTaper) {
+vec2 heights(float across, float along, vec4 oylThrow, vec4 oylBounds, vec2 oylRim, vec2 oylTaper) {
   vec2 vOylLow = vec2(0.0);
   vec2 vOylHigh = vec2(0.0);
   vec2 vOylEnds = vec2(0.0);
@@ -453,7 +455,7 @@ vec2 heights(float across, float along, vec3 oylThrow, vec4 oylBounds, vec2 oylR
   ${between(fragmentShader, 'float height = oylBounds.z;', 'float contact =')}
   return vec2(low, high);
 }
-float often(vec3 oylThrow, vec3 oylReads) {
+float often(vec4 oylThrow, vec3 oylReads) {
   float vOylOften = 0.0;
   ${between(vertexShader, 'vOylOften = max(', 'vec4 at =')}
   return vOylOften;
@@ -501,7 +503,7 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
           Math.min(0, height * thrown.x) - area.acrossMin,
           6,
         );
-        const often = program.call('often', [thrown.x, thrown.z, 0], reads) as number;
+        const often = program.call('often', [thrown.x, thrown.z, 0, 0], reads) as number;
         let covered = 0;
         for (let across = area.acrossMin; across <= area.acrossMax; across += 0.31) {
           for (let along = area.alongMin; along <= area.alongMax; along += 0.23) {
@@ -509,7 +511,7 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
             const sun = [thrown.x, thrown.z];
             const [low, high] = program.call(
               'heights',
-              ...[across, along, [...sun, 0], bounds, rim, taper],
+              ...[across, along, [...sun, 0, 0], bounds, rim, taper],
             ) as [number, number];
             let cover = 0;
             const range = high - low;
@@ -537,6 +539,116 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
         expect(covered).toBeGreaterThan(2);
       }
     }
+  });
+
+  it('draws a blurred wheel’s haze as one more instance of the same mesh, whether or not a silhouette is drawn — #5037', () => {
+    const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
+    const wheels = [new Matrix4().makeTranslation(1, 2, 3), new Matrix4().makeTranslation(4, 5, 6)];
+    const both = (haze: (wheel: Matrix4, share: number) => void): void => {
+      haze(wheels[0] as Matrix4, 0.5);
+      // One that is not blurred takes no instance.
+      haze(new Matrix4(), 0);
+      haze(wheels[1] as Matrix4, 1);
+    };
+    const told = belt.mesh.geometry.getAttribute('oylThrow');
+    const hazes = (): readonly number[] =>
+      Array.from({ length: belt.mesh.count }, (_, at) => told.getW(at));
+    const at4 = (slot: number): readonly number[] =>
+      Array.from(belt.mesh.instanceMatrix.array).slice(16 * slot, 16 * slot + 16);
+    // Hidden, as on a rung that casts none: the hazes alone.
+    belt.place([at('rider', 0)], sun, undefined, both);
+    expect(hazes()).toEqual([0.5, 1]);
+    expect(belt.mesh.visible).toBe(true);
+    belt.setShown(true);
+    belt.place([at('rider', 0), at('bot', 50)], sun, undefined, both);
+    expect(hazes()).toEqual([0.5, 1, 0, 0]);
+    expect([at4(0), at4(1)]).toEqual(wheels.map((each) => each.toArray()));
+    expect(at4(3)[14]).toBeCloseTo(50, 5);
+    // Hidden again, the wheels stay; and nothing of a view that is put away.
+    belt.setShown(false);
+    expect(hazes()).toEqual([0.5, 1]);
+    expect(belt.mesh.visible).toBe(true);
+    belt.setShown(true);
+    belt.clear();
+    expect(belt.mesh.count).toBe(0);
+    expect(belt.mesh.visible).toBe(false);
+    // Nor of the last frame's, on one with no wheel turning.
+    belt.place([], sun, undefined, both);
+    belt.place([], sun);
+    expect(belt.mesh.visible).toBe(false);
+  });
+
+  it('has room for every silhouette and every haze at once — #5037', () => {
+    const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
+    belt.setShown(true);
+    const riders = Array.from({ length: STYLISED_RIDER_SLOTS + 5 }, (_, z) => at('remote', z));
+    const hazes = belt.mesh.instanceMatrix.count - STYLISED_RIDER_SLOTS;
+    // Two wheels of each realistic rider: the three, the room's two and the scenery's.
+    expect(hazes).toBeGreaterThanOrEqual(2 * (3 + REALISTIC_REMOTE_RIDERS));
+    belt.place(riders, sun, undefined, (haze) => {
+      for (let wheel = 0; wheel < hazes; wheel += 1) haze(new Matrix4(), 1);
+    });
+    expect(belt.mesh.count).toBe(hazes + STYLISED_RIDER_SLOTS);
+  });
+
+  it('paints a haze black by how much of what is behind it the spokes hide, about its own hub, from either side in one call — #5037', () => {
+    const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
+    const material = belt.mesh.material as unknown as {
+      vertexShader: string;
+      fragmentShader: string;
+      side: number;
+      forceSinglePass: boolean;
+    };
+    // Two-sided in ONE pass: three draws a transparent two-sided mesh twice otherwise.
+    expect(material.side).toBe(DoubleSide);
+    expect(material.forceSinglePass).toBe(true);
+    const { vertexShader, fragmentShader } = material;
+    const place = /vOylHaze = [^;]*;/.exec(vertexShader)?.[0] ?? '';
+    const [lit] = /if \(vOylHaze\.z > 0\.0\) \{[^}]*\}/.exec(fragmentShader) ?? [''];
+    const program = new GlslProgram(`
+${fragmentShader.slice(fragmentShader.indexOf('float oylWheelHaze('), fragmentShader.indexOf('void main()'))}
+vec3 corner(vec3 position, vec4 oylThrow) {
+  vec3 vOylHaze = vec3(0.0);
+  ${place}
+  return vOylHaze;
+}
+vec4 paint(vec3 vOylHaze) {
+  vec4 gl_FragColor = vec4(0.5);
+  ${lit.replace('return;', 'return gl_FragColor;')}
+  return gl_FragColor;
+}`);
+    // The square's corners go to a square about the hub, in the wheel's own plane.
+    const corners = belt.mesh.geometry.getAttribute('position');
+    const R = WHEEL_HAZE_RADIUS_METRES;
+    const reached = Array.from({ length: corners.count }, (_, each) => {
+      const [y, z, share] = program.call(
+        'corner',
+        [corners.getX(each), corners.getY(each), corners.getZ(each)],
+        [0, 0, 0, 0.6],
+      ) as [number, number, number];
+      expect(share).toBe(0.6);
+      expect([Math.abs(y), Math.abs(z)]).toEqual([R, R]);
+      return `${String(Math.sign(y))},${String(Math.sign(z))}`;
+    });
+    expect(new Set(reached).size).toBe(4);
+    expect(vertexShader).toContain(
+      'gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, vOylHaze.xy, 1.0);',
+    );
+    for (const [y, z] of [
+      [0.03, 0],
+      [0, 0.1],
+      [-0.12, 0.16],
+      [0.26, 0.26],
+    ] as const) {
+      expect(program.call('paint', [y, z, 0.6])).toEqual([
+        0,
+        0,
+        0,
+        expect.closeTo(0.6 * wheelHaze(Math.hypot(y, z)), 12),
+      ]);
+    }
+    // A silhouette's pixel goes past it untouched.
+    expect(program.call('paint', [0.1, 0, 0])).toEqual([0.5, 0.5, 0.5, 0.5]);
   });
 
   it('draws nothing until it is shown, and nothing once it is hidden', () => {

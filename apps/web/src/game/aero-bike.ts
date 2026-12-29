@@ -211,92 +211,62 @@ export const SPOKE_BLUR_FULL_RADIANS = Math.PI / 24;
 /** The most the blur changes in one frame, so that one long frame does not flash it. */
 export const SPOKE_BLUR_STEP = 0.08;
 /**
- * How many metres of each thing there are round a circle about the hub, which
- * is what a turning wheel spreads evenly along that circle
- * ({@link sweptCover}). The rear wheel has 24 spokes of 3.2 mm, 0.077 m. They
- * are drawn as 0.2 m of {@link SPOKE_HAZE_GREY}: many faint pixels, where as
- * few black ones as the blades have were a net of dots.
- * A disc has six arms of about 6 mm, and a rim one valve.
+ * What becomes of a piece of a wheel once the wheel turns too fast to see:
+ * the model's `_SWEPT`, which its script writes by the piece
+ * (`process_aero_bike.py` §SWEPT), so no level's flat sides have to be told
+ * from a radius. `round` stays as it is. `gone` is spread along its circle:
+ * the spokes, the valve and the brake disc's arms, all of which would stand
+ * still in the blur of a held wheel, are drawn as {@link wheelHaze} instead.
+ * `ring` is the brake disc, whose holes run into its steel.
  */
-export const SWEPT_METRES = { spokes: 0.2, arms: 0.036, valve: 0.006 } as const;
-/** The linear grey of blurred spokes: about half as bright as the road on the side away from the sun. */
-export const SPOKE_HAZE_GREY = 0.14;
-/** The linear grey of a disc whose holes have blurred into it: a fifth of its ring is holes. */
-export const DISC_BLURRED_GREY = 0.4;
-/** A wheel's own rim is all further from its hub than this. Past the disc, only the valve is nearer. */
-export const AERO_RIM_INSIDE_METRES = 0.259;
-/** Each wheel's brake disc: how far to the rider's left it is, and how far out it goes. */
-export const AERO_DISCS = {
-  rear: { across: 0.0555, radius: 0.07 },
-  front: { across: 0.0345, radius: 0.08 },
-} as const;
-/** How deep a disc's ring is, and how far from its middle its arms begin: past the hub's own. */
-const DISC_RING_METRES = 0.014;
-const DISC_ARMS_FROM_METRES = 0.022;
-/** Half a disc's thickness, and the room its arms are told from the hub in. */
-const DISC_HALF_METRES = 0.0012;
+export const AERO_SWEPT = { round: 0, gone: 1, ring: 2 } as const;
+/**
+ * The one surface of a disc whose holes have blurred into it. A fifth of its
+ * ring is holes, which are no metal: left to the maps they stayed as a ring of
+ * dots, and the steel between them, all mirror, was as dark as what it faced.
+ * So a blurred disc is a satin grey that the light falls on.
+ */
+export const DISC_BLURRED = { grey: 0.4, metalness: 0.6, roughness: 0.5 } as const;
+
+/** How far out a wheel's haze is drawn: a little into the rim, whose bore is 0.26 m, so that no gap shows. */
+export const WHEEL_HAZE_RADIUS_METRES = 0.264;
+/**
+ * How many metres of dark spoke the haze spreads round a circle about the hub.
+ * The rear wheel's 24 blades are 3.2 mm wide, 0.077 m. They are drawn as three
+ * times that: at twice it a wheel at speed looked empty past its hub.
+ */
+export const WHEEL_HAZE_METRES = 0.24;
+/** The most the haze hides, near the hub: more, and the steel disc behind it is a black ring. */
+export const WHEEL_HAZE_MOST = 0.32;
+/** How wide the haze's faint rings are, and how much thicker or thinner than the mean one is at most. */
+const HAZE_RING_METRES = 0.012;
+const HAZE_RING_DEPTH = 0.16;
 
 /**
- * Whether a place on a wheel is on its brake disc's ring, `1` or `0`.
+ * How much of what is behind a fast wheel its spokes hide, `radius` metres
+ * from the hub: the metres there are of them round that circle, over the
+ * circle. So it is a haze that thins from the hub to the rim, as a turning
+ * wheel's is. It has faint rings, because whatever turns is drawn out along
+ * its circle: with none the wheel looked like tinted glass.
  *
- * @test-facing the shader says it again ({@link SWEPT_COVER_GLSL}):
- * `aero-bike.test.ts` holds the two together, and this one to the model's file
+ * @test-facing the shader says it again ({@link WHEEL_HAZE_GLSL}):
+ * `aero-bike.test.ts` holds the two together
  */
-export function onDisc(front: boolean, across: number, radius: number): number {
-  const disc = front ? AERO_DISCS.front : AERO_DISCS.rear;
-  return Math.abs(across - disc.across) < DISC_HALF_METRES &&
-    radius > disc.radius - DISC_RING_METRES - 0.0005
-    ? 1
-    : 0;
+export function wheelHaze(radius: number): number {
+  if (radius >= WHEEL_HAZE_RADIUS_METRES) return 0;
+  const along = radius / HAZE_RING_METRES;
+  const ring = 1 + HAZE_RING_DEPTH * Math.sin(2 * Math.PI * along) * Math.sin(3.7 * along);
+  return (
+    ring * Math.min(WHEEL_HAZE_MOST, WHEEL_HAZE_METRES / (2 * Math.PI * Math.max(radius, 1e-3)))
+  );
 }
 
-/**
- * The share of its pixels a place on a wheel is drawn in once the wheel is
- * fully blurred: the metres there are of it round its circle, over the circle.
- * So the spokes are a haze that thins from the hub to the rim, as a turning
- * wheel's are, and the valve and the disc's arms, which are on the held wheel,
- * do not stand still in it.
- *
- * The haze is in rings 5 mm wide, each up to 40 % thicker or thinner than the
- * mean, in no order: whatever turns is drawn out along its circle, and without
- * them the haze was an even gauze, which looked like a mesh and not like a
- * wheel turning. A square gives the order, so that every GPU has the same one.
- *
- * @test-facing as {@link onDisc}
- */
-export function sweptCover(
-  spokes: boolean,
-  front: boolean,
-  across: number,
-  radius: number,
-): number {
-  const round = 2 * Math.PI * radius;
-  if (spokes) {
-    const ring = Math.floor(radius * 200) ** 2 * 0.618034;
-    return Math.min(1, ((0.6 + 0.8 * (ring - Math.floor(ring))) * SWEPT_METRES.spokes) / round);
-  }
-  if (radius > 0.1 && radius < AERO_RIM_INSIDE_METRES) return SWEPT_METRES.valve / round;
-  const disc = front ? AERO_DISCS.front : AERO_DISCS.rear;
-  return Math.abs(across - disc.across) < DISC_HALF_METRES &&
-    radius > DISC_ARMS_FROM_METRES &&
-    onDisc(front, across, radius) === 0
-    ? SWEPT_METRES.arms / round
-    : 1;
-}
-
-/** {@link onDisc} and {@link sweptCover} in GLSL; `spokes` and `front` are 1 or 0. */
-export const SWEPT_COVER_GLSL = `float oylOnDisc(float front, float across, float radius) {
-  float disc = front > 0.5 ? ${String(AERO_DISCS.front.across)} : ${String(AERO_DISCS.rear.across)};
-  float ring = front > 0.5 ? ${String(AERO_DISCS.front.radius)} : ${String(AERO_DISCS.rear.radius)};
-  return abs(across - disc) < ${String(DISC_HALF_METRES)} && radius > ring - ${String(DISC_RING_METRES + 0.0005)} ? 1.0 : 0.0;
-}
-float oylSweptCover(float spokes, float front, float across, float radius) {
-  float circle = 6.283185307179586 * radius;
-  if (spokes > 0.5) return min(1.0, (0.6 + 0.8 * fract(floor(radius * 200.0) * floor(radius * 200.0) * 0.618034)) * ${String(SWEPT_METRES.spokes)} / circle);
-  if (radius > 0.1 && radius < ${String(AERO_RIM_INSIDE_METRES)}) return ${String(SWEPT_METRES.valve)} / circle;
-  float disc = front > 0.5 ? ${String(AERO_DISCS.front.across)} : ${String(AERO_DISCS.rear.across)};
-  if (abs(across - disc) < ${String(DISC_HALF_METRES)} && radius > ${String(DISC_ARMS_FROM_METRES)} && oylOnDisc(front, across, radius) < 0.5) return ${String(SWEPT_METRES.arms)} / circle;
-  return 1.0;
+/** {@link wheelHaze} in GLSL. */
+export const WHEEL_HAZE_GLSL = `float oylWheelHaze(float radius) {
+  if (radius >= ${String(WHEEL_HAZE_RADIUS_METRES)}) return 0.0;
+  float along = radius / ${String(HAZE_RING_METRES)};
+  float ring = 1.0 + ${String(HAZE_RING_DEPTH)} * sin(6.283185307179586 * along) * sin(3.7 * along);
+  return ring * min(${String(WHEEL_HAZE_MOST)}, ${String(WHEEL_HAZE_METRES)} / (6.283185307179586 * max(radius, 0.001)));
 }`;
 
 /** What {@link trackWheel} keeps between frames for one bicycle. */
@@ -316,7 +286,7 @@ export function emptyWheelTracker(): WheelTracker {
 /**
  * How far to draw a bicycle's wheels turned this frame, given how far they
  * have turned. Slow wheels are drawn where they are, turning. As they speed up
- * the spokes open into an even haze ({@link WheelTracker.blur}), and once
+ * the spokes give way to a haze ({@link WheelTracker.blur}), and once
  * nothing but the haze is left the wheel is held still, so nothing on it can
  * flicker. Slowing down, it turns on from where it was held.
  */

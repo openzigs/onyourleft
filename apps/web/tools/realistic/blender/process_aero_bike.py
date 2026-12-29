@@ -35,7 +35,7 @@ What it does:
    one primitive in the bike's own frame, with no material and no picture. Two
    attributes say how a corner moves (`three-renderer.ts` section
    withMovingBicycle): `_PART`, what it moves with (PART), and on the parts
-   `_FAN`, the angle a spoke's edge opens by when the wheel is a blur. The far
+   `_SWEPT`, what becomes of it on a wheel turning too fast to see (SWEPT). The far
    bike says which of its corners are paint (`_PAINT`). The node `near-parts` says
    in its extras what the shader cannot know: how far the chain's picture moves
    for two links, and where the two small chain wheels are.
@@ -80,6 +80,10 @@ PART = {
         ).split()
     )
 }
+
+# What a wheel turning too fast to see does to a piece of it, by the piece's name: `_SWEPT`, in `aero-bike.ts` section
+# AERO_SWEPT. 1: it is gone, spread along its circle. 2: its holes are, and it is one plain ring. 0: it is round.
+SWEPT = {"spokes": 1.0, "valve": 1.0, "rotorarms": 1.0, "rotor": 2.0}
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -631,31 +635,6 @@ for part in NEAR:
 PLACED = {}
 
 
-def fan_of(part, count):
-    """the angle each corner of a spoke opens by. At the rim, half way to the next blade on its own side. At the hub, to
-    the same place as its rim corner: the blade comes round to point at the hub, so that all of a side's together are a
-    whole ring. Left slanting as they are laced, they fold over beside the hub and leave holes there"""
-    v = part["v"].reshape(count, -1, 3)
-    half = v.shape[1] // 2
-    hub = RA if part["name"].endswith(".R") else FA
-    angle = lambda r: math.atan2(-r[1], r[2])
-    turn = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
-    out = []
-    for blade in v:
-        inner, outer = blade[:half], blade[half:]
-        ends = []
-        for corner in outer:
-            off = turn(angle(corner - hub) - angle(outer.mean(0) - hub))
-            opened = 0.0 if abs(off) < 1e-3 else math.copysign(2 * math.pi / count, off)
-            ends.append(angle(corner - hub) + opened)
-        for corner in inner:
-            # The rim corner on the same edge of the blade; the levels do not number them alike.
-            away = np.linalg.norm(outer - outer.mean(0) - corner + inner.mean(0), axis=1)
-            out.append(turn(ends[int(away.argmin())] - angle(corner - hub)))
-        out += [turn(end - angle(corner - hub)) for end, corner in zip(ends, outer, strict=True)]
-    return out
-
-
 def again(part, collection):
     """a part `levels.py` made again, laid on the near part's place in the picture"""
     made = put(part, collection)
@@ -727,7 +706,7 @@ def mark(part, far):
     for name in ("first", "suv"):
         if name in mesh.attributes:
             mesh.attributes.remove(mesh.attributes[name])
-    spokes = {"spokes.R": 24, "spokes.F": 20}.get(part["name"])
+    spokes = part["name"].startswith("spokes.")
     moves = part["name"].replace(".", "") if spokes else part.get("moves", part["group"])
     count = len(mesh.vertices)
     mesh.attributes.new("_PART", "FLOAT", "POINT").data.foreach_set(
@@ -739,9 +718,9 @@ def mark(part, far):
             "value", np.full(count, painted, np.float32)
         )
     elif part["look"] != "paint":
-        fan = fan_of(part, spokes) if spokes else np.zeros(count)
-        mesh.attributes.new("_FAN", "FLOAT", "POINT").data.foreach_set(
-            "value", np.asarray(fan, np.float32)
+        swept = SWEPT.get(part["name"].split(".")[0], 0.0)
+        mesh.attributes.new("_SWEPT", "FLOAT", "POINT").data.foreach_set(
+            "value", np.full(count, swept, np.float32)
         )
     for scheme, faces in colours.items():
         layer = mesh.attributes.new("_COLOR_" + scheme, "FLOAT_VECTOR", "CORNER")
