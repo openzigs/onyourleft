@@ -75,7 +75,7 @@ import {
 } from './capture-args';
 import { CAPTURE_BUILD_MODE } from './capture-stays-out';
 import { installCaptureClock, type CaptureClockControl } from './capture-clock';
-import { captureStorageState } from './capture-device';
+import { captureStorageState, type CaptureRideScreen } from './capture-device';
 
 declare global {
   interface Window {
@@ -434,6 +434,8 @@ export interface CaptureRideOptions {
   readonly rider?: { readonly body: RiderBody; readonly kit: KitColour } | undefined;
   /** #4937: the light and weather the ride is in. Absent, a clear day. */
   readonly sky?: RideLook | undefined;
+  /** #5011: what the rider chose for the ride screen. Absent, the whole HUD. @see captureDeviceSettings */
+  readonly screen?: CaptureRideScreen | undefined;
   /** #5009: a page that is touched, not clicked. Absent, it is not. */
   readonly touch?: boolean | undefined;
   /** #5009: a device that asks for less motion, so a menu's change is a cut. Absent, it does not. */
@@ -499,7 +501,7 @@ export async function withCapturePage<T>(
       serviceWorkers: 'block',
       // #3175: the device's choices, written before the app's first page:
       // the realistic world, and the whole HUD. @see captureDeviceSettings
-      storageState: captureStorageState(CAPTURE_ORIGIN, options.sky),
+      storageState: captureStorageState(CAPTURE_ORIGIN, options.sky, options.screen),
     });
     const refused = new Set<string>();
     const log = { app: 0, archive: 0, refused: {} as Record<string, number> };

@@ -72,6 +72,31 @@ while [ $i -lt ${String(frames)} ]; do printf "frame $i" > "$(printf "$out" $i)"
   });
 });
 
+describe('a clip that swings there and back — #5011', () => {
+  const filters = (clip: 'hello' | 'bye'): string => {
+    const args = clipArgs('in.mov', { clip, frames: 90 }, 30, SHAPES.tablet, 'out');
+    return args[args.indexOf('-vf') + 1] ?? '';
+  };
+
+  it('is cut to its own frames, and turned round without showing either end twice', () => {
+    const [from, to] = CLIPS.bye.swing;
+    const cut = filters('bye');
+    expect(cut).toContain(`trim=start_frame=${String(from)}:end_frame=${String(to + 1)},split`);
+    // Of 8 frames, the way back is the 6 between the ends: 14 in all, over and over.
+    expect(cut).toContain('reverse,trim=start_frame=1:end_frame=7');
+    expect(cut).toContain('loop=loop=-1:size=14:start=0');
+    // One chain into the rest, which is what every clip has.
+    expect(cut.endsWith(filters('hello'))).toBe(true);
+    expect(filters('hello')).not.toContain('trim');
+  });
+
+  it('shows her with her mouth closed: none of the frames she says her name in', () => {
+    const [from, to] = CLIPS.bye.swing;
+    expect(from).toBeGreaterThanOrEqual(39);
+    expect(to).toBeLessThanOrEqual(47);
+  });
+});
+
 describe('the contact sheet', () => {
   it('has each frame it is given, four across', () => {
     const args = sheetArgs('in.mp4', [0, 7, 9, 12, 30], SHAPES.tablet, 'out.jpg').join(' ');

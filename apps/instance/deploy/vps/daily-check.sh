@@ -21,6 +21,8 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=apps/instance/deploy/vps/lib.sh
+. "${HERE}/lib.sh"
 R="${OYL_VPS_TEST_ROOT:-}"
 HEALTHCHECKS_URL_FILE="${R}/etc/onyourleft/healthchecks-url"
 NTFY_URL_FILE="${R}/etc/onyourleft/ntfy-url"
@@ -52,11 +54,8 @@ if [ "${code}" -eq 0 ] && [ "${fails}" -eq 0 ] && [ "${passes}" -gt 0 ]; then
   exit 1
 fi
 
-url="$(first_https "${NTFY_URL_FILE}")"
-if [ -n "${url}" ] && curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 -o /dev/null \
-  -H 'Title: On Your Left: the daily check failed' -H 'Priority: high' -H 'Tags: warning' \
-  --data-raw 'The daily check on the box found a FAIL. Run check.sh --inside over the tailnet.' \
-  "${url}" > /dev/null 2>&1; then
+if vps_ntfy_push "${NTFY_URL_FILE}" 'On Your Left: the daily check failed' \
+  'The daily check on the box found a FAIL. Run check.sh --inside over the tailnet.'; then
   printf 'FAIL daily check: a check failed; alert pushed\n'
 else
   printf 'FAIL daily check: a check failed; the alert did not go through\n'

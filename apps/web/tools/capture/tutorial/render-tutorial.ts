@@ -48,7 +48,7 @@ import { finishVideo, partialName } from '../render-script';
 import type { ClipFrame, Footage } from './footage';
 import { muxVoice, narrationTrack, soundSeconds, wavFile, type Speak } from './narration';
 import { PHONE_APP } from './phone-app';
-import { STRAP_NAME, TRAINER_NAME, type BluetoothChange } from './radio-bench';
+import { STRAP_NAME, TRAINER_NAME, type DeviceKey } from './radio-bench';
 import { radioScript } from './radio-script';
 import { sheetArgs } from './sheet';
 import type { TutorialRequest } from './tutorial-args';
@@ -93,8 +93,10 @@ import {
   isList,
   tutorialLines,
   tutorialProblems,
+  type BeforeStep,
   type Control,
   type Look,
+  type TutorialScene,
   type TutorialScript,
 } from './tutorial-script';
 
@@ -488,7 +490,7 @@ async function actor(
       },
     };
   }
-  const control = step.tap ?? step.type?.into;
+  const control = step.tap ?? step.type?.into ?? step.choose?.from;
   if (control === undefined && step.press === undefined) {
     return { ...none, before: () => Promise.resolve(false) };
   }
@@ -512,6 +514,12 @@ async function actor(
       if (frame === gone) {
         if (opening) await page.evaluate(() => window.__oylCaptureRadio?.openList());
         const { x, y } = await fingerOn(page, control, shown());
+        if (step.choose !== undefined) {
+          // The list a browser opens is a window of its own, in no picture of
+          // the page: the choice is made as if it had been touched in it.
+          await locate(page, control).selectOption({ label: step.choose.option });
+          return true;
+        }
         await page.touchscreen.tap(x, y);
         // The browser leaves its pointer where the touch was, and whatever the
         // app moves under it would light up as if it were touched next.
@@ -583,6 +591,13 @@ export function rideProblem(
     : `tutorial: frame ${String(frame)} was drawn in the stylised world, not the realistic one`;
 }
 
+/** What a ride scene is filmed on: `shape`, or its larger one where the scene asks and there is one. */
+export function rideShape({ larger }: Pick<RideOf, 'larger'>, shape: Shape): Shape {
+  return larger === true ? { ...shape, ratio: shape.larger ?? shape.ratio } : shape;
+}
+
+type RideOf = NonNullable<TutorialScene['ride']>;
+
 /** Say which scene and step a failure was in. */
 async function inScene<T>(id: string, film: () => Promise<T>): Promise<T> {
   try {
@@ -604,15 +619,15 @@ export async function filmTutorial(
   options: FilmOptions,
 ): Promise<void> {
   const size = { width: shape.width, height: shape.height };
-  const drawing = {
-    look: captionLook({ width: size.width / shape.ratio, height: size.height / shape.ratio }),
+  const drawingAt = (ratio: number) => ({
+    look: captionLook({ width: size.width / ratio, height: size.height / ratio }),
     cardStyle: CARD_STYLE,
-  };
+  });
   /** Start the app on `opened`, and hold its clock. */
   const startApp = async (opened: Page): Promise<void> => {
     await opened.goto(`${CAPTURE_ORIGIN}/`);
     await opened.getByRole('heading', { level: 1 }).first().waitFor();
-    await opened.evaluate(installTutorial, drawing);
+    await opened.evaluate(installTutorial, drawingAt(shape.ratio));
     await opened.evaluate(() => document.fonts.ready.then(() => undefined));
   };
   const holdApp = async (studio: Studio): Promise<void> => {
@@ -621,73 +636,93 @@ export async function filmTutorial(
     await studio.page.evaluate((dateMs) => window.__oylCaptureClock?.hold(dateMs), CAPTURE_DATE_MS);
   };
   const page = { dist: options.dist, pixelRatio: shape.ratio, touch: true, before: NO_WORKER };
-  await withCapturePage(
-    size,
-    { ...page, lessMotion: true, before: NO_WORKER + (await radioScript()) },
-    async ({ page: menu }) => {
-      const studio = await openStudio(menu, shape);
-      const whole = (since: number): Camera => ({
-        from: wholeView(studio.view),
-        look: 'whole',
-        since,
-        target: undefined,
-      });
-      if (plan.scenes.some(({ scene }) => scene.ride === undefined && scene.app === undefined)) {
-        await importRoute(menu);
-        await setRiderWeight(menu);
-        // The app started again, so no scene opens on what the setting up left on its screen.
-        await menu.goto('about:blank');
-        await startApp(menu);
-        await holdApp(studio);
-      }
-      let camera = whole(0);
-      for (const planned of plan.scenes) {
-        const { scene } = planned;
-        await inScene(scene.id, async () => {
-          if (scene.app !== undefined) {
-            const phone = { ...page, lessMotion: true, before: NO_WORKER + PHONE_APP };
-            await withCapturePage(size, phone, async ({ page: app }) => {
-              const stage = await openStudio(app, shape);
-              await startApp(app);
-              await holdApp(stage);
-              await openScreen(stage, scene.open ?? '#/', plan.fps);
-              await filmScene(stage, planned, plan, options, whole(planned.first), undefined);
-            });
-            return;
-          }
-          if (scene.ride === undefined) {
-            if (scene.open !== undefined) {
-              camera = whole(planned.first);
-              if (scene.paired !== undefined) await pairOnly(studio, scene.paired, plan.fps);
-              await openScreen(studio, scene.open, plan.fps);
-            }
-            camera = await filmScene(studio, planned, plan, options, camera, undefined);
-            return;
-          }
-          const ride = {
-            scene: scene.ride.capture,
-            seconds: 1,
-            fps: plan.fps,
-            ...size,
-            out: undefined,
-          };
-          const from = (scene.ride.from ?? 0) * plan.fps;
-          await withCaptureRide(ride, page, async ({ page: riding, warm }) => {
-            const stage = await openStudio(riding, shape);
-            await riding.evaluate(installTutorial, drawing);
-            let { drawn } = warm;
-            for (let frame = 1; frame <= from; frame += 1) {
-              const now = await stepClock(riding, plan.fps);
-              const problem = frameProblem(frame, now.ran, drawn, now.snapshot);
-              if (problem !== undefined) throw new Error(problem);
-              drawn = now.snapshot?.drawn ?? drawn;
-            }
-            await filmScene(stage, planned, plan, options, whole(planned.first), drawn);
+  /** The browser's app, with a route, a rider's weight and the made-up devices in it. */
+  const visit = { ...page, lessMotion: true, before: NO_WORKER + (await radioScript()) };
+  const startVisit = async (studio: Studio): Promise<void> => {
+    await importRoute(studio.page);
+    await setRiderWeight(studio.page);
+    // The app started again, so no scene opens on what the setting up left on its screen.
+    await studio.page.goto('about:blank');
+    await startApp(studio.page);
+    await holdApp(studio);
+  };
+  const openScene = async (
+    studio: Studio,
+    { paired, before }: TutorialScene,
+    open: string,
+  ): Promise<void> => {
+    if (paired !== undefined) await pairOnly(studio, paired, plan.fps);
+    if (before !== undefined) await doBefore(studio, before, plan.fps);
+    await openScreen(studio, open, plan.fps);
+  };
+  await withCapturePage(size, visit, async ({ page: menu }) => {
+    const studio = await openStudio(menu, shape);
+    const whole = (since: number): Camera => ({
+      from: wholeView(studio.view),
+      look: 'whole',
+      since,
+      target: undefined,
+    });
+    const shared = ({ scene }: PlannedScene): boolean =>
+      scene.ride === undefined && scene.app === undefined && scene.apart === undefined;
+    if (plan.scenes.some(shared)) await startVisit(studio);
+    let camera = whole(0);
+    for (const planned of plan.scenes) {
+      const { scene } = planned;
+      await inScene(scene.id, async () => {
+        if (scene.app !== undefined) {
+          const phone = { ...page, lessMotion: true, before: NO_WORKER + PHONE_APP };
+          await withCapturePage(size, phone, async ({ page: app }) => {
+            const stage = await openStudio(app, shape);
+            await startApp(app);
+            await holdApp(stage);
+            await openScreen(stage, scene.open ?? '#/', plan.fps);
+            await filmScene(stage, planned, plan, options, whole(planned.first), undefined);
           });
+          return;
+        }
+        if (scene.apart === true) {
+          await withCapturePage(size, visit, async ({ page: app }) => {
+            const stage = await openStudio(app, shape);
+            await startVisit(stage);
+            await openScene(stage, scene, scene.open ?? '#/');
+            await filmScene(stage, planned, plan, options, whole(planned.first), undefined);
+          });
+          return;
+        }
+        if (scene.ride === undefined) {
+          if (scene.open !== undefined) {
+            camera = whole(planned.first);
+            await openScene(studio, scene, scene.open);
+          }
+          camera = await filmScene(studio, planned, plan, options, camera, undefined);
+          return;
+        }
+        const ride = {
+          scene: scene.ride.capture,
+          seconds: 1,
+          fps: plan.fps,
+          ...size,
+          out: undefined,
+        };
+        const from = (scene.ride.from ?? 0) * plan.fps;
+        const held = rideShape(scene.ride, shape);
+        const riding = { ...page, pixelRatio: held.ratio, screen: scene.ride.screen };
+        await withCaptureRide(ride, riding, async ({ page: road, warm }) => {
+          const stage = await openStudio(road, held);
+          await road.evaluate(installTutorial, drawingAt(held.ratio));
+          let { drawn } = warm;
+          for (let frame = 1; frame <= from; frame += 1) {
+            const now = await stepClock(road, plan.fps);
+            const problem = frameProblem(frame, now.ran, drawn, now.snapshot);
+            if (problem !== undefined) throw new Error(problem);
+            drawn = now.snapshot?.drawn ?? drawn;
+          }
+          await filmScene(stage, planned, plan, options, whole(planned.first), drawn);
         });
-      }
-    },
-  );
+      });
+    }
+  });
 }
 
 /** Each made-up device as the Devices screen has it. */
@@ -702,11 +737,7 @@ const DEVICES = [
  * rider would find it later. It leaves the Devices screen after, so the next
  * one opens at its top.
  */
-async function pairOnly(
-  studio: Studio,
-  wanted: readonly (keyof BluetoothChange)[],
-  fps: number,
-): Promise<void> {
+async function pairOnly(studio: Studio, wanted: readonly DeviceKey[], fps: number): Promise<void> {
   const { page } = studio;
   await openScreen(studio, '#/devices', fps);
   await page.evaluate(() => window.__oylCaptureRadio?.change({ trainer: 'ready', strap: 'ready' }));
@@ -727,6 +758,56 @@ async function pairOnly(
     }
   }
   await goTo(studio, '#/more');
+}
+
+/** Do `steps`, off the film, each as a touch would do it: #5011. */
+async function doBefore(studio: Studio, steps: readonly BeforeStep[], fps: number): Promise<void> {
+  const { page } = studio;
+  for (const { open, tap, type, choose, bluetooth, seconds } of steps) {
+    if (open !== undefined) await goTo(studio, open);
+    if (tap !== undefined) {
+      await (
+        await theOne(page, tap)
+      ).evaluate((element: HTMLElement) => {
+        element.click();
+      });
+    }
+    if (type !== undefined) await (await theOne(page, type.into)).fill(type.text);
+    if (choose !== undefined) {
+      await (await theOne(page, choose.from)).selectOption({ label: choose.option });
+    }
+    if (bluetooth !== undefined) {
+      await page.evaluate((asked) => window.__oylCaptureRadio?.change(asked), bluetooth);
+    }
+    await runFor(studio, fps);
+    for (let second = 0; second < (seconds ?? 0); second += RUN_SECONDS) {
+      const frames = Math.min(RUN_SECONDS, (seconds ?? 0) - second) * fps;
+      await page.evaluate(runOn, { frames, ms: 1000 / fps, turnEvery: fps });
+      await settle(studio);
+    }
+  }
+}
+
+/** How much of a wait is run in one go before the app is left to settle. */
+const RUN_SECONDS = 60;
+
+/** In the page: step every clock by `frames`, the event loop given a turn each second of them. */
+async function runOn({
+  frames,
+  ms,
+  turnEvery,
+}: {
+  readonly frames: number;
+  readonly ms: number;
+  readonly turnEvery: number;
+}): Promise<void> {
+  const clock = window.__oylCaptureClock;
+  for (let frame = 1; frame <= frames; frame += 1) {
+    clock?.step(ms);
+    // What a reading set going is finished before the next, as it is on a device.
+    if (frame % turnEvery === 0) await clock?.settled();
+    else await Promise.resolve();
+  }
 }
 
 /** Run a screen that is not being filmed until it has stopped arriving. */

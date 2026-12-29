@@ -7,7 +7,8 @@
 #
 # Run it on the box, over the tailnet, after bootstrap.sh and once the stack
 # has started (the instance makes its metrics token on its first start).
-# Idempotent: a run that finds everything in place changes nothing. One PASS
+# Idempotent: a run that finds everything in place changes nothing, and sends
+# one test push. One PASS
 # or FAIL line per step, `(changed)` when the step changed the box, and never
 # a URL, topic, token or address.
 #
@@ -44,6 +45,9 @@
 #      ping URL). This script never writes them: the owner does, by hand, from
 #      the password manager. It sets their owner and mode, and FAILs when one
 #      is missing.
+#  4a. One test push to the topic on every run, and a FAIL when ntfy does not
+#      take it (#5070). login-push.sh prints nothing when its push is refused,
+#      so this is where a topic that takes nothing is seen.
 #   5. Alloy's secrets, `secrets-alloy/` beside compose.yaml: uid 473 and
 #      0700, its files 0400. The instance's metrics token is copied in from
 #      `secrets/`; the Grafana Cloud token (`remote-write-token`, one that can
@@ -262,6 +266,15 @@ owner_files() {
   fi
 }
 
+test_push() {
+  if vps_ntfy_push "${R}/etc/onyourleft/ntfy-url" 'On Your Left: a test' \
+    'alerting.sh ran on the box. Logins and failed checks push here.'; then
+    vps_pass "a test push taken by ntfy"
+  else
+    vps_fail "a test push taken by ntfy" "no https topic URL, or ntfy refused it over IPv4 and IPv6: docs/self-hosting/vps.md section 7.4"
+  fi
+}
+
 host_metrics_dir() {
   mkdir -p "${R}${HOST_METRICS_DIR}"
   if owned "${R}${HOST_METRICS_DIR}" 0 0755; then
@@ -316,6 +329,7 @@ scripts
 pam
 timers
 owner_files
+test_push
 host_metrics_dir
 alloy_secrets
 
