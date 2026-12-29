@@ -8054,6 +8054,45 @@ select.oyl-input {
 }
 
 /*
+ * #5057: *Ride against a pacer* and *Ride with a group*, the first row on the
+ * chooser but a *Not released* notice, above the other notices and *Ride* (`StageChooser.tsx` §`CompanyControl`).
+ * Two columns on a phone, each a 48 px target, with one short line under them,
+ * so that *Ride* is still on the screen under them on a phone held sideways
+ * (`pre-ride.browser.spec.ts` §"#940", §"#5057"). In the wide chooser the line
+ * stands beside them. Words in `ink` on `canvas`: no new colour pair.
+ */
+.oyl-chooser__company {
+  margin: 0 0 var(--oyl-space-sm);
+}
+
+.oyl-chooser__company-switches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  column-gap: var(--oyl-space-md);
+}
+
+.oyl-chooser__company label:has(> input[type='checkbox']) {
+  min-height: 3rem;
+}
+
+.oyl-chooser__company-line {
+  margin: 0;
+  font-size: var(--oyl-font-size-sm);
+}
+
+/* Under *Ride*: what refuses the pacer or the group, and the way to its settings. */
+.oyl-chooser__to-settings {
+  display: grid;
+  justify-items: start;
+  gap: var(--oyl-space-xs);
+  margin-top: var(--oyl-space-sm);
+}
+
+.oyl-chooser__to-settings > .oyl-button {
+  min-height: 3rem;
+}
+
+/*
  * #3614: the line straight under *Ride* that says the group's plan is being
  * made (`StageChooser.tsx` §`usePlanningSaid`). Words in `ink` on `canvas`, no
  * new colour pair. Empty and no taller than nothing with the group's switch
@@ -8100,6 +8139,11 @@ select.oyl-input {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
   column-gap: var(--oyl-space-md);
   align-items: start;
+}
+
+/* #5057: one notice alone under the world's line takes the row, not a third of it. */
+.oyl-chooser__world + .oyl-status:last-child {
+  grid-column: 1 / -1;
 }
 
 /*
@@ -8314,8 +8358,9 @@ select.oyl-input {
 }
 
 /*
- * #3628: the group ride's setup is 48 px targets throughout — its two switch
- * rows (*Ride with a group*, *Fade the coaching*) and its buttons (the
+ * #3628: the group ride's setup is 48 px targets throughout — its switch row
+ * (*Fade the coaching*; *Ride with a group* is `.oyl-chooser__company`'s since
+ * #5057) and its buttons (the
  * suggested speed, the walkthrough's two) here, its stepper's two steps and
  * box with the loadout's other steppers (§"#1992, PR #2113's ruling"); its
  * four selects are 49 px already. `ride-hud-group.browser.spec.ts` §"#3628"
@@ -8386,9 +8431,31 @@ select.oyl-input {
       grid-area: loadout;
     }
 
+    /* #5057: the line beside the two switches, and the settings in sight below. */
+    .oyl-chooser__company[role='group'] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: var(--oyl-space-lg);
+    }
+
+    .oyl-chooser__company-switches {
+      display: flex;
+      flex-wrap: wrap;
+      column-gap: var(--oyl-space-lg);
+    }
+
+    .oyl-chooser__company-line {
+      flex: 1 1 20rem;
+    }
+
+    .oyl-chooser__to-settings {
+      display: none;
+    }
+
     /*
    * Two boxes to a row in the loadout's column: a pacer's box beside its
-   * switch, and the wind's speed beside its direction (inside *Advanced*
+   * label (its heading and hint across both, #5057), and the wind's speed beside its direction (inside *Advanced*
    * since #3647).
    */
     .oyl-chooser__loadout > .oyl-game__pacer,
@@ -8399,6 +8466,7 @@ select.oyl-input {
       align-items: end;
     }
 
+    .oyl-chooser__loadout > .oyl-game__pacer > :is(h4, p),
     .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > label:first-child,
     .oyl-chooser__loadout > div > .oyl-game__problem,
     .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > .oyl-game__problem {

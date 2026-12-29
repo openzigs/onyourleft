@@ -75,7 +75,8 @@ import { gapAgainst, type ChasedGap, type TrainerLine } from './hud/fields';
 import { DraftStrengthControl } from './hud/DraftStrengthControl';
 import { HudPanel } from './hud/HudPanel';
 import { NO_SCREEN_LOCK, type ScreenLock, type ScreenLockSource } from './hud/wake-lock';
-import { DEFAULT_PACER_INTENSITY, pacerChoice } from './pacer-choice';
+import { pacerChoice } from './pacer-choice';
+import { companyKept, readPacerKept, writePacerKept } from './pacer-preference';
 import {
   AI_PACER_NOTICE_LABEL,
   ModelPacer,
@@ -450,7 +451,6 @@ import {
 import { raceLapToKeep } from './lap-race/best-lap';
 import { DEFAULT_LAP_RACE_CHOICE, type LapRaceChoice } from './lap-race/choice';
 import {
-  GROUP_RIDE_UNAVAILABLE_TEXT,
   groupRideSetup,
   groupRideUnavailable,
   groupSpeedText,
@@ -2114,8 +2114,55 @@ function GameScreen({
     setRiderGhostProblem(undefined);
     if (value) setWithGhost(false);
   }, []);
+  // #2292: a course chosen on a game's course picker (the Games tab) opens
+  // this setup with that game's switch on (`shell/routes.ts`
+  // §`hrefForGamePlay`). Read once, on mount, as the route is; the switch is
+  // the rider's from then on, so switching it off is a ride with no game.
+  const [played] = useState(() => gamePlayFromHash(globalThis.location.hash));
+  /**
+   * #5057: whether the chooser opens with the pacer, with the group, or with
+   * neither, from what this device kept of each. A course opened for a game
+   * opens with neither.
+   */
+  const [startsWith] = useState(() =>
+    played === undefined
+      ? companyKept(
+          readPacerKept(keptStorage()).on,
+          readGroupRideKept(keptStorage()).on,
+          groupRideUnavailable(
+            props.trainer?.readTrainer().kind === 'workout',
+            readSoloDraftChoice(deviceStorage()),
+          ) === undefined,
+        )
+      : undefined,
+  );
   // #3153: a capture scene's pacer is on from the first render.
-  const [withPacer, setWithPacer] = useState(captureScene?.pacer !== undefined);
+  // #5057: and otherwise the pacer is as this device last kept it.
+  const [pacerKept, setPacerKept] = useState(() => ({
+    ...readPacerKept(keptStorage()),
+    on: startsWith === 'pacer',
+    ...(captureScene?.pacer === undefined
+      ? {}
+      : { on: true, intensity: String(captureScene.pacer.wattsPerKilogram) }),
+  }));
+  const pacerKeptRef = useRef(pacerKept);
+  const { on: withPacer, intensity } = pacerKept;
+  /** Change the pacer's switch or its box, and keep it on the device. */
+  const changePacer = useCallback(
+    (change: { readonly on?: boolean; readonly intensity?: string }) => {
+      const next = { ...pacerKeptRef.current, ...change };
+      pacerKeptRef.current = next;
+      setPacerKept(next);
+      writePacerKept(keptStorage(), next);
+    },
+    [keptStorage],
+  );
+  const setIntensity = useCallback(
+    (typed: string) => {
+      changePacer({ intensity: typed });
+    },
+    [changePacer],
+  );
   /**
    * The AI pacer — #2712: whether the rider switched it on (per ride, like
    * the pacer), and what the instance last said of it for this rider. Read
@@ -2159,11 +2206,6 @@ function GameScreen({
    * A ref: the HUD is drawn from the frame's state, which re-renders it.
    */
   const pacerDoingRef = useRef<PacerDoing | undefined>(undefined);
-  // #2292: a course chosen on a game's course picker (the Games tab) opens
-  // this setup with that game's switch on (`shell/routes.ts`
-  // §`hrefForGamePlay`). Read once, on mount, as the route is; the switch is
-  // the rider's from then on, so switching it off is a ride with no game.
-  const [played] = useState(() => gamePlayFromHash(globalThis.location.hash));
   /**
    * Whether the rider switched on a Delivery round in the chooser — #1818.
    * Per ride, like the pacer. The chooser asks for it only with the realistic
@@ -2224,7 +2266,7 @@ function GameScreen({
   const [groupSetup, setGroupSetup] = useState(() => {
     const kept = readGroupRideKept(keptStorage());
     return {
-      on: kept.on && played === undefined,
+      on: startsWith === 'group',
       speed: groupSpeedText(kept.targetSpeed, units),
       bots: kept.bots,
       targetSpeed: kept.targetSpeed,
@@ -2328,10 +2370,10 @@ function GameScreen({
   );
   const choosePacer = useCallback(
     (value: boolean) => {
-      setWithPacer(value);
+      changePacer({ on: value });
       if (value) groupOffForAnother();
     },
-    [groupOffForAnother],
+    [changePacer, groupOffForAnother],
   );
   const chooseGroup = useCallback(
     (value: boolean) => {
@@ -2339,10 +2381,10 @@ function GameScreen({
       if (value) {
         setWithLapRace(false);
         setWithDelivery(false);
-        setWithPacer(false);
+        changePacer({ on: false });
       }
     },
-    [changeGroup],
+    [changeGroup, changePacer],
   );
   const chooseGroupSpeed = useCallback(
     (speed: string) => {
@@ -2391,9 +2433,6 @@ function GameScreen({
       changeGroup({ fade });
     },
     [changeGroup],
-  );
-  const [intensity, setIntensity] = useState(
-    String(captureScene?.pacer?.wattsPerKilogram ?? DEFAULT_PACER_INTENSITY),
   );
   /**
    * Where the rider said their hands are — #365.
@@ -4339,7 +4378,7 @@ function GameScreen({
       // one: never beside a race or a round, and never in a room, whose road
       // and whose `k` are the room's. The chooser hands none on a circuit, a
       // level or the open world, with a workout holding the trainer, or with
-      // the draft switched off (`StageChooser.tsx` §`GroupRideControl`), and
+      // the draft switched off (`StageChooser.tsx` §`CompanyControl`), and
       // it switches the pacer off with the group on.
       const groupChoice =
         raceChoice === undefined && !deliveryWanted && roomId === undefined ? groupRide : undefined;
@@ -8086,10 +8125,7 @@ function GameScreen({
             suggested: groupSuggested === undefined ? undefined : String(groupSuggested),
             asked:
               groupUnavailable === undefined ? groupAsked : { ride: undefined, problem: undefined },
-            unavailable:
-              groupUnavailable === undefined
-                ? undefined
-                : GROUP_RIDE_UNAVAILABLE_TEXT[groupUnavailable],
+            unavailable: groupUnavailable,
             // #3425: the first-ride walkthrough, offered unprompted until seen.
             walkthrough:
               groupWalkthrough === undefined

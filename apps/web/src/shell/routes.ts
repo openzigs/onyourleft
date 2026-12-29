@@ -325,10 +325,12 @@ export const ROUTES: readonly RouteDefinition[] = [
     path: '/game',
     navLabel: 'Trainer game',
     title: 'Trainer game',
-    summary: 'Ride a saved route against a pacer or your own best.',
+    // #5057: the group ride was named nowhere before the switch itself.
+    summary: 'Ride a route with a pacer, a group or your own best.',
     help: [
-      'Ride a saved route against a pacer that will not wait for you, or against your own ' +
-        'previous attempt. Solo, offline, and no leaderboard of any kind.',
+      'Ride a route against a pacer that will not wait for you, in a group of simulated riders ' +
+        'who take turns on the front, or against your own previous attempt. Solo, offline, and ' +
+        'no leaderboard of any kind.',
     ],
   },
   {

@@ -1640,3 +1640,25 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   as a press's is. `GROUP_RIDE_CODE_VERSION` is 27 (25 is #3633's and 26 is #3445's). Built in
   `apps/web/src/game/group-ride/choice.ts` and `ride-group.ts`, `apps/web/src/game/audio-cues.ts`
   and `GameView.tsx`, and `packages/store` (`GroupRidePress` `chosen-speed`). (#3486)
+- **2026-12-29** — **The choice is above *Ride*, and says where a group is not offered** — the place
+  is **Proposed**, for the owner ([#5057](https://github.com/openzigs/onyourleft/issues/5057)). Q9
+  put the choice in *Your ride* beside *Ride against a pacer*. On an upright phone that was about
+  1200 px under the fold, below *Ride* and every route card, so a rider who did not already know of
+  the group did not meet it.
+  **What is changed:**
+  1. **The place (Q9).** The two switches, still side by side, are the first controls on the
+     chooser, above *Ride*. A trainer that was not released is still said ahead of them. Each one's
+     settings stay in *Your ride*, drawn while its switch is on. A line under the two says that
+     turning one on turns the other off, and afterwards which replaced which.
+  2. **A famous road (ADR 0112) and each of its segments offer the group.** This is D-1.1's "any
+     route the rider can already ride" and ADR 0112 D-8.1, applied; the code left them out.
+  3. **Where there is no group, the chooser says so and why**: a built-in circuit, the open world
+     and a Delivery level.
+  **For the owner to rule on:**
+  1. **The new place.** *Recommended:* as built. It replaces Q9's answer.
+  2. **A built-in circuit, solo.** The plan can ride a loop, but ADR 0064 D-8.1 makes a circuit a
+     race against bots and nothing else. The ruling of 2026-12-20, *"All courses should allow group
+     rides"*, was about a room's course (ADR 0115). *Recommended:* leave it as it is here, and
+     offer the pacer and the group on a circuit in a later issue that supersedes D-8.1.
+  Nothing here sets, moves or reads a trainer target (D-6.1), and nothing a bot rides is changed.
+  Built in `apps/web/src/game/StageChooser.tsx` and `apps/web/src/game/pacer-preference.ts`. (#5057)

@@ -208,7 +208,8 @@ async function ride(options: {
   await openChooser(written, options.lapRace);
   odometers.length = 0;
   if (options.lapRace === undefined) {
-    await clickThrough(toggle('pacer'));
+    // #5057: on already on a second ride, as this device kept it.
+    if (toggle('pacer')?.checked !== true) await clickThrough(toggle('pacer'));
     const intensity = queryAll<HTMLInputElement>(
       mounted?.container ?? document,
       'input[type="number"]',

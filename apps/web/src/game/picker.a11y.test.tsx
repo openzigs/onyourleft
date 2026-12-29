@@ -22,6 +22,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { GameView, type GamePort, type RidableRoute } from './GameView';
+import { PACER_SETTINGS_TEXT } from './StageChooser';
 import type { CorridorState } from './world-data/corridor';
 import {
   auditAccessibility,
@@ -247,7 +248,9 @@ describe('the pacer refusal reaches the rider it stops (#255)', () => {
     const intensity = intensityBox(mounted.container);
     expect(intensity).toBeDefined();
     expect(intensity?.getAttribute('aria-invalid')).toBeNull();
-    expect(intensity?.getAttribute('aria-describedby')).toBeNull();
+    // #5057: only what number to start at, and no refusal.
+    const described = intensity?.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(described)?.textContent).toBe(PACER_SETTINGS_TEXT.hint);
   });
 
   it('with the pacer on, the intensity box is reachable and the tree audits clean (#2338)', async () => {

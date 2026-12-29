@@ -17,7 +17,7 @@ import { OPEN_WORLD_ROUTE_ID } from '../open-world/route-id';
 import { pacerChoice } from '../pacer-choice';
 import { DEFAULT_RIDING_POSITION } from '../rider';
 import { circuitRoute, northRoute } from '../route-fixtures-testing';
-import { RoutePicker, type GroupRideOffer, type RidableRoute } from '../StageChooser';
+import { COMPANY_TEXT, RoutePicker, type GroupRideOffer, type RidableRoute } from '../StageChooser';
 import { windChoice } from '../wind-choice';
 
 import type { GroupRideKind } from '@onyourleft/domain';
@@ -202,10 +202,10 @@ describe('where the chooser offers a group ride — #3303', () => {
     expect(refused.started).toHaveLength(0);
   });
 
-  for (const [name, route] of [
-    ['the open world', OPEN],
-    ['a built-in level', LEVEL],
-    ['a built-in circuit', CIRCUIT],
+  for (const [name, route, why] of [
+    ['the open world', OPEN, COMPANY_TEXT.missing['open-world']],
+    ['a built-in level', LEVEL, COMPANY_TEXT.missing.level],
+    ['a built-in circuit', CIRCUIT, COMPANY_TEXT.missing.circuit],
   ] as const) {
     it(`offers none on ${name}, and its Ride hands on none and is not blocked by one`, async () => {
       // Even a refused setup, left over from another card, cannot block this one.
@@ -215,6 +215,11 @@ describe('where the chooser offers a group ride — #3303', () => {
       });
       expect(groupSwitch(root)).toBeUndefined();
       expect(root.textContent).not.toContain('The group cannot.');
+      // #5057: and says so, and why, where its switch would be.
+      const company = (root as Element).querySelector('.oyl-chooser__company');
+      expect(company?.textContent).toContain(why);
+      // The pacer is still offered on a level, and on neither of the others.
+      expect(company?.textContent?.includes('Ride against a pacer')).toBe(route === LEVEL);
       await pressRide(root);
       expect(started).toHaveLength(1);
       expect(started[0]?.[0].id).toBe(route.id);

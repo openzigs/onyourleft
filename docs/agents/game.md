@@ -944,6 +944,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         refusal (#237) — the one place in the client a
                         BotPacerPlan is built, and therefore the only place the
                         rider's own mass could get into one
+    src/game/pacer-preference.ts
+                        the pacer's switch and number, kept on the device
+                        (#5057), and `companyKept`: whether the chooser opens
+                        with the pacer or the group. A number no pacer can be
+                        made from is never kept, and the AI pacer's switch,
+                        which sends data, is deliberately not kept
     src/game/bare-trees.ts
                         a broadleaf with its leaves down (#4860): the same tree,
                         its leaf cards drawn as the twigs they grew on, a third
@@ -1343,12 +1349,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the AI group ride inside a game ride (#3303, epic
                         #3296, ADR 0101): `GameView` holds one per ride,
                         asked for by the chooser (`StageChooser.tsx`
-                        §`GroupRideControl`, *Ride with a group* in *Your
-                        ride* beside the pacer: an average speed in the
+                        §`CompanyControl`, *Ride with a group* above *Ride*
+                        beside the pacer since #5057, where turning one on
+                        says it replaced the other; and §`GroupRideSettings`
+                        in *Your ride*: an average speed in the
                         rider's units and 3 to 7 bots, kept on the device by
                         `choice.ts`; one mode a ride, so it and the pacer,
                         the race and the round switch each other off). Not
-                        offered on a circuit, a level or the open world, and
+                        offered on a circuit, a level or the open world, which
+                        each say why (`COMPANY_TEXT.missing`); offered on a
+                        famous road since #5057 (ADR 0112 D-8.1), and
                         **unavailable, with the reason as the switch's
                         description**, while a workout holds the trainer,
                         or the draft is switched off; another mode switched

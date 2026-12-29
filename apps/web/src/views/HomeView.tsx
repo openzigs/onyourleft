@@ -300,7 +300,8 @@ function GettingStarted({
           </li>
         ) : null}
         <li>
-          <a href={hrefFor(routeById('game'))}>Ride a route</a> in the trainer game.
+          <a href={hrefFor(routeById('game'))}>Ride a route</a> in the trainer game, on your own,
+          with a pacer or in a group.
         </li>
         <li>
           <a href={hrefFor(routeById('workouts'))}>Follow a workout</a> on a smart trainer.

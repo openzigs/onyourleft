@@ -89,6 +89,7 @@ const OWN: RidableRoute = {
 
 /** The ghost's switch, as the loadout labels it for a route with attempts. */
 const OWN_GHOST = 'Race your own best attempt';
+const PACER = 'Ride against a pacer';
 
 /** The chooser's *Preview without a trainer*, which rides a route with no race. */
 const PREVIEW = 'Preview without a trainer';
@@ -221,7 +222,7 @@ describe('the built-in circuits in the chooser — #2293', () => {
     await open(port([OWN], [FIXTURE]));
     // The rider's own road is not a loop: no race on it, and a pacer and a ghost are offered.
     expect(text()).toContain(LAP_RACE_CHOICE_TEXT.notALoop);
-    expect(mounted?.container.querySelector('.oyl-game__pacer')).not.toBeNull();
+    expect(text()).toContain(PACER);
     expect(text()).toContain(OWN_GHOST);
     expect(mounted?.container.querySelector('.oyl-game__ghost')).not.toBeNull();
     expect(text()).toContain(PREVIEW);
@@ -229,7 +230,7 @@ describe('the built-in circuits in the chooser — #2293', () => {
     expect(text()).toContain(LAP_RACE_CHOICE_TEXT.onCircuit);
     expect(text()).not.toContain(LAP_RACE_CHOICE_TEXT.label);
     expect(text()).not.toContain(LAP_RACE_CHOICE_TEXT.notALoop);
-    expect(mounted?.container.querySelector('.oyl-game__pacer')).toBeNull();
+    expect(text()).not.toContain(PACER);
     expect(text()).not.toContain(OWN_GHOST);
     expect(mounted?.container.querySelector('.oyl-game__ghost')).toBeNull();
     expect(text()).not.toContain(PREVIEW);

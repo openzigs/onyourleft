@@ -56,6 +56,7 @@ import {
   type QualitySettings,
 } from './quality';
 import { DEFAULT_PACER_INTENSITY } from './pacer-choice';
+import { PACER_STORAGE_KEY } from './pacer-preference';
 import { SCATTER_KINDS, STRUCTURE_KINDS } from './scatter';
 import { NO_READING, type SensorReading } from './hud/fields';
 import { HUD_LAYOUT_STORAGE_KEY, writeHudLayout } from './hud/hud-layout-preference';
@@ -252,6 +253,8 @@ afterEach(() => {
   mounted = undefined;
   vi.unstubAllGlobals();
   localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
+  // #5057: the device keeps the pacer, so a case would start with the last one's.
+  localStorage.removeItem(PACER_STORAGE_KEY);
 });
 
 /** Click a control and let React settle, inside `act` so no update escapes it. */

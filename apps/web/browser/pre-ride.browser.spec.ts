@@ -133,9 +133,10 @@ async function openChooser(
 const CHOOSER_NOTICE_LABELS: Readonly<Record<ChooserNotices, readonly string[]>> = {
   promise: ['Your trainer'],
   release: ['Not released', 'Your trainer'],
-  // #1011: the realistic world is a compact line FIRST, so #503's promise —
+  // #5057: a trainer that was not released is ahead of the two switches too.
+  // #1011: under them the realistic world is a compact line FIRST, so #503's promise —
   // or here the trainer notice standing in its place — is last before Ride.
-  all: ['Realistic world', 'Not released', 'The road will not reach your trainer'],
+  all: ['Not released', 'Realistic world', 'The road will not reach your trainer'],
 };
 
 /**
@@ -874,7 +875,10 @@ test.describe('#1011 — route tiles, one full-width Ride, the realistic world i
       await openChooser(page, viewport, 'chooser', 'all');
       const line = await page.evaluate(() => {
         const world = document.querySelector<HTMLElement>('.oyl-chooser__world');
-        const notices = [...document.querySelectorAll('.oyl-chooser__notices > *')];
+        // #5057: of the notices under the two switches; *Not released* is above them.
+        const notices = [
+          ...document.querySelectorAll('.oyl-chooser__company ~ .oyl-chooser__notices > *'),
+        ];
         const summary = world?.querySelector('summary')?.getBoundingClientRect();
         const words = world?.querySelector('p');
         const range = document.createRange();
@@ -1017,6 +1021,102 @@ async function readRaceSwitch(
     };
   }, movedLast);
 }
+
+/*
+ * #5057 — THE PACER'S AND THE GROUP'S SWITCHES, BEFORE *RIDE*.
+ *
+ * At `scrollY === 0`, on every chooser viewport and with every stack of
+ * notices, both switches are whole on the screen, above *Ride*, the topmost
+ * thing at their own centres and 48 px targets. On an upright phone they were
+ * about 1200 px under the fold, below every route card. Turning one on in the other's
+ * place moves *Ride* nowhere; and under *Ride*, where the loadout is not beside
+ * the cards, a 48 px button leads to that one's settings and brings them into view.
+ */
+test.describe('#5057 — the pacer and the group are chosen before Ride', () => {
+  const readCompany = (page: Page) =>
+    page.evaluate(() => {
+      const ride = document.querySelector('.oyl-chooser__go button');
+      if (ride === null) throw new Error('the chooser has no Ride');
+      const nav = document.querySelector<HTMLElement>('.oyl-nav')?.getBoundingClientRect();
+      const fold =
+        nav !== undefined && nav.width >= window.innerWidth - 1 ? nav.top : window.innerHeight;
+      return {
+        scrollY: window.scrollY,
+        fold,
+        rideTop: ride.getBoundingClientRect().top,
+        switches: [
+          ...document.querySelectorAll<HTMLInputElement>('.oyl-chooser__company input'),
+        ].map((input) => {
+          const row = input.closest('label');
+          if (row === null) throw new Error('a switch with no label');
+          const box = row.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return {
+            name: (row.textContent ?? '').trim(),
+            top: box.top,
+            bottom: box.bottom,
+            right: box.right,
+            height: box.height,
+            onTop: hit !== null && row.contains(hit),
+          };
+        }),
+      };
+    });
+
+  for (const notices of CHOOSER_NOTICE_STATES) {
+    for (const viewport of CHOOSER_VIEWPORTS) {
+      test(`notices ${notices}: both switches are whole on the screen above Ride — ${viewport.name}`, async ({
+        page,
+      }) => {
+        await openChooser(page, viewport, 'chooser', notices);
+        const seen = await readCompany(page);
+        console.log(
+          `#5057 notices ${notices} — ${viewport.name}: ${seen.switches.map((each) => `${each.name} ${each.top.toFixed(1)}–${each.bottom.toFixed(1)} px`).join('; ')}; Ride at ${seen.rideTop.toFixed(1)}, the fold at ${seen.fold.toFixed(1)}`,
+        );
+        expect(seen.scrollY).toBe(0);
+        expect(seen.switches.map((each) => each.name)).toEqual([
+          'Ride against a pacer',
+          'Ride with a group',
+        ]);
+        for (const each of seen.switches) {
+          expect(each.height, each.name).toBeGreaterThanOrEqual(48 - SUBPIXEL_TOLERANCE);
+          expect(each.top, each.name).toBeGreaterThanOrEqual(0);
+          expect(each.bottom, each.name).toBeLessThanOrEqual(seen.fold);
+          expect(each.bottom, each.name).toBeLessThanOrEqual(seen.rideTop);
+          expect(each.right, each.name).toBeLessThanOrEqual(viewport.width);
+          expect(each.onTop, `something covers ${each.name}`).toBe(true);
+        }
+      });
+    }
+  }
+
+  for (const viewport of CHOOSER_VIEWPORTS) {
+    test(`one in the other’s place moves Ride nowhere, and its settings are a press away — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openChooser(page, viewport, 'chooser');
+      await page.getByRole('switch', { name: 'Ride against a pacer' }).click();
+      const before = await readCompany(page);
+      await page.getByRole('switch', { name: 'Ride with a group' }).click();
+      await expect(page.getByText('The group has replaced the pacer on this ride.')).toBeVisible();
+      const after = await readCompany(page);
+      expect(after.rideTop + after.scrollY).toBeCloseTo(before.rideTop + before.scrollY, 0);
+      const speed = page.getByLabel(/^Group average speed/);
+      const toSettings = page.getByRole('button', { name: 'Set up the group' });
+      if (viewport.width >= 960) {
+        // Your ride stands beside the cards, so there is no way to it to offer.
+        await expect(toSettings).toBeHidden();
+        await expect(speed).toBeInViewport();
+        return;
+      }
+      await expect(speed).not.toBeInViewport();
+      expect((await toSettings.boundingBox())?.height).toBeGreaterThanOrEqual(48);
+      await toSettings.click();
+      await expect(page.getByRole('group', { name: 'The group', exact: true })).toBeFocused();
+      await expect(page.getByRole('heading', { name: 'The group' })).toBeInViewport({ ratio: 1 });
+    });
+  }
+});
 
 test.describe('#1970 — the lap race’s switch is on the screen on a loop, on the tablet', () => {
   for (const notices of ['promise', 'all'] as const) {

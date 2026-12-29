@@ -380,8 +380,9 @@ describe('#940 — a refused Ride (#255)', () => {
 describe('#994 — game-style controls in the loadout', () => {
   it('draws each on/off as a switch that is still a checkbox', async () => {
     const tree = await render({ intensity: '2.5' });
-    for (const kind of ['ghost', 'pacer', 'wind']) {
-      const box = tree.container.querySelector<HTMLInputElement>(`.oyl-game__${kind} input`);
+    // #5057: the pacer's switch is above Ride, and its box is what the loadout holds.
+    for (const kind of ['.oyl-game__ghost', '.oyl-chooser__company', '.oyl-game__wind']) {
+      const box = tree.container.querySelector<HTMLInputElement>(`${kind} input`);
       expect(box?.type, kind).toBe('checkbox');
       expect(box?.getAttribute('role'), kind).toBe('switch');
     }
@@ -905,9 +906,7 @@ describe('#3647 — Advanced in Your ride', () => {
     }
     for (const shown of [
       '.oyl-game__ghost',
-      '.oyl-game__pacer',
       '.oyl-game__draft',
-      '.oyl-game__group-ride',
       '.oyl-game__sky',
       '.oyl-game__delivery',
       '.oyl-game__lap-race',
