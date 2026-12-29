@@ -137,7 +137,7 @@ export function BicyclePanel({
 }
 
 /**
- * A scheme's two colours, the frame's over its panels', from the numbers the
+ * A scheme's two colours, the frame's beside its panels', from the numbers the
  * game paints with. Decoration, so hidden: each option is its name.
  */
 function PaintSwatch({ paint }: { readonly paint: BicyclePaint }): JSX.Element {

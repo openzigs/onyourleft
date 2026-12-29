@@ -78,6 +78,7 @@ import {
   realisticUrl,
   type AeroBikeScheme,
 } from './realistic-assets';
+import { SIMPLE_WORLD_OFFERED_AFTER_MS } from './realistic-start';
 import type { RiderMarker, SceneFrame } from './port';
 import { northRoute } from './route-fixtures-testing';
 import { SCATTER_MAX_ITEMS } from './scatter';
@@ -2186,6 +2187,10 @@ describe('the bicycle wears the paint chosen for it from a view’s first frame 
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  it('stops waiting for a paint before the loading screen offers the simple world', () => {
+    expect(REPAINT_LIMIT_MS).toBeLessThan(SIMPLE_WORLD_OFFERED_AFTER_MS);
   });
 
   it('rides in the paint it has when the new one stalls, and never swaps a late one in', async () => {
