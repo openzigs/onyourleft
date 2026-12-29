@@ -44,9 +44,15 @@ import type { Mounted } from '../testing/mount';
 import { sentencesIn } from '../testing/route-sentences';
 import { emptyTransferPort } from '../testing/transfer-port';
 
+// Loaded here, so that no case waits for its screen's code in its own time.
+import '../shell/lazy/ride';
+import '../shell/lazy/games';
+import '../shell/lazy/history';
+import '../shell/lazy/routes';
+import '../shell/lazy/more';
+
 /** What names a server a rider could connect to, or what only one gives. */
-const SERVER =
-  /\binstances?\b|\bservers?\b|\bsync|\bride analysis\b|\bprivate room\b|\bin a room see\b/i;
+const SERVER = /\binstances?\b|\bservers?\b|\bsync|\bride analysis\b|\ba room\b|\brooms\b/i;
 
 /** What says there is none, or says the word of something else. */
 const NOT_A_SERVER = [
@@ -57,6 +63,12 @@ const NOT_A_SERVER = [
   'it never asks a tile server',
   'instances are scaled between',
   'each instance is scaled between',
+  // Help that says what a switch does, and sends nobody to a room.
+  'a ride in a room, a Delivery round or a lap race',
+  'behind another rider in a room takes less effort',
+  'whether a room drafts',
+  'It changes nothing in a room.',
+  'Other riders in a room have the same paint as you',
 ];
 
 const servers = (sentences: readonly string[]): string[] =>

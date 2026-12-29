@@ -157,6 +157,8 @@ invitations and write-ups would each be refused after the rider had typed an add
   screens, rooms, AI analysis and their settings and links are not there, and the address of one of those screens
   says why not. The side camera stays, because it needs no instance. About says: *"This copy in a browser cannot
   connect to a server, so riding with other people is not offered here."*
+- A browser that already holds a sign-in at this address gets nothing built over it: `signInStorage`
+  (`sign-in-ports.ts`) answers none here. *Erase everything* still removes it.
 - `instance/instance-transport.ts`, the one module that reaches an instance, refuses in this copy before it
   sends a request or opens a socket. `no-server-in-this-copy.a11y.test.tsx` holds that, and reads every screen
   of this copy for a word that points at a server.

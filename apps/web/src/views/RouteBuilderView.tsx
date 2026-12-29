@@ -119,6 +119,7 @@ import {
 import type { RoutePort } from '../routes/store-port';
 import { useOffered } from '../shell/offered';
 import { hrefForSelection, routeById } from '../shell/routes';
+import { inBrowserCopy } from '../support/release-channel';
 
 /**
  * The route drawing canvas — [#71](https://github.com/openzigs/onyourleft/issues/71)
@@ -358,6 +359,11 @@ export const PLANNER_MAP_TEXT =
 /** What the save says of a route saved as a loop (#2102): where it is offered. */
 export const SAVED_LOOP_TEXT =
   'It is a loop: choose it on the game’s route picker to race laps on it, or make a room on it.';
+
+/** {@link SAVED_LOOP_TEXT}, without the room in the copy that opens in a browser (#5059). */
+export function savedLoopText(): string {
+  return inBrowserCopy() ? SAVED_LOOP_TEXT.replace(', or make a room on it', '') : SAVED_LOOP_TEXT;
+}
 
 /** The gradient table's disclosure under the profile chart (#3185). */
 export const GRADIENT_TABLE_SUMMARY = 'The gradient along the route, as a table';
@@ -1393,7 +1399,7 @@ export function RouteBuilderView({
                   {saved.flat
                     ? ` ${heightSource === undefined ? FLAT_DRAWN_ROUTE_TEXT : FLAT_WITHOUT_ELEVATION_TEXT}`
                     : ''}
-                  {saved.loop ? ` ${SAVED_LOOP_TEXT}` : ''}{' '}
+                  {saved.loop ? ` ${savedLoopText()}` : ''}{' '}
                   <a href={hrefForSelection(routeById('routes'), saved.id)}>Open it in Routes</a>
                 </StatusMessage>
               ) : null}

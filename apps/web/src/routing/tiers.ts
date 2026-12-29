@@ -54,7 +54,7 @@ import { reachesItsWaypoints } from './reach';
 
 /** What the tiers are built from. Each is optional; a build may have none. */
 export interface RoutingTiers {
-  /** The instance's port, when this device can seal to one (`main.tsx` §`buildRoutingPort`). */
+  /** The instance's port, when this device can seal to one (`sign-in-ports.ts` §`deviceRoutingPort`). */
   readonly instance?: RoutingProvider | undefined;
   /** Makes the in-browser engine. Called at most once, on the first leg it is needed for. */
   readonly browser?: (() => ReleasableProvider) | undefined;

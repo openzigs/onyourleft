@@ -309,6 +309,23 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
     expect(elsewhere).toEqual([]);
   });
 
+  test('offers nothing of a server to a browser that already holds a sign-in to one', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const origin = 'https://ride.example';
+      const account = { origin, instanceAthleteId: 'rider-1', pin: 'A'.repeat(52) };
+      localStorage.setItem('oyl.instance.account.v1', JSON.stringify(account));
+      localStorage.setItem('oyl.instance.session.v1', JSON.stringify({ origin, token: 'token-1' }));
+    });
+    await page.goto(`${server.origin}/${MORNING_ROUND}`);
+    await expect(page.locator('details[data-oyl-advanced="pre-ride"]')).toContainText(
+      'Preview Morning Round',
+    );
+    // The game's own port, which the shell does not drop: a ghost, and the pacer's coach.
+    await expect(page.locator('main')).not.toContainText(/another rider’s ghost|AI on your server/);
+  });
+
   test('runs the realistic world’s texture transcoder in a worker, which the vendored one cannot', async ({
     page,
   }) => {

@@ -248,6 +248,7 @@ const PASS_THROUGH = [
   'game/capture-room.ts', // answers as a room in the capture build alone, and sends nothing (#4937)
   'game/StageChooser.tsx', // reads the pacer's status
   'late-ports.ts', // builds the sender ports a lazily loaded view reads (#4147)
+  'sign-in-ports.ts', // builds the re-plan and routing ports, over a stored sign-in (#5059)
   'ride/controller.ts', // hands the re-plan port to `workout/replan-session.ts`
   'segments/InstanceBoard.tsx', // reads leaderboard answers
   'segments/InstanceSegments.tsx', // reads leaderboard answers
