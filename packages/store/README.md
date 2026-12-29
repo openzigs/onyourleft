@@ -269,6 +269,13 @@ on the way in and on the way out, so neither a cast at a call site nor a hand-ed
 anything but a key on the record. `misfiledKitColourStoreFactory` is its fake — the right row, a key
 the reader does not use — and `activity-store.kit-colour.test.ts` holds the red/green pair.
 
+`setAthleteBicyclePaint(id, bicyclePaint)`
+([#5046](https://github.com/openzigs/onyourleft/issues/5046)) is the same shape again, for the paint
+of the rider's bicycle in the realistic world: one of three keys (`bicycle-paint.ts`), through
+`parseBicyclePaint` on the way in and on the way out, so an unknown stored value reads as
+`green-white`. `unwrittenBicyclePaintStoreFactory` is its fake, and
+`activity-store.bicycle-paint.test.ts` holds the red/green pair.
+
 `setAthleteRider(id, rider)` ([#2839](https://github.com/openzigs/onyourleft/issues/2839)) is the
 same shape for the rider's one Female / Male choice: one of two words, `female` or `male`
 (`rider-body.ts`), through `parseRiderBody` on the way in and on the way out. ⚠️ **Since the

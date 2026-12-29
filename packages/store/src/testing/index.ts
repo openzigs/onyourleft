@@ -105,6 +105,7 @@ export {
   memoryWriteStoreFactory,
   lookOnlyRiderStoreFactory,
   misfiledKitColourStoreFactory,
+  unwrittenBicyclePaintStoreFactory,
   lastWordDroppedStoreFactory,
   droppedBirthYearStoreFactory,
   misroutedBlobStoreFactory,

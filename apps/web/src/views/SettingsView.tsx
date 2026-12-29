@@ -70,8 +70,9 @@
 import type { JSX, ReactNode } from 'react';
 
 import type { Kilograms } from '@onyourleft/domain';
-import type { KitColour, RiderBody, UnitSystem } from '@onyourleft/store';
+import type { BicyclePaint, KitColour, RiderBody, UnitSystem } from '@onyourleft/store';
 
+import type { AthleteBicyclePaintPort } from '../athlete/bicycle-paint-port';
 import type { AthleteKitColourPort } from '../athlete/kit-colour-port';
 import type { AthleteRiderBodyPort } from '../athlete/rider-body-port';
 import type { MaskedWordsPort } from '../athlete/masked-words-port';
@@ -172,6 +173,12 @@ export interface SettingsViewProps {
    * {@link SettingsViewProps.onUnitsChange}'s reason.
    */
   readonly onKitColourChange?: ((kitColour: KitColour | undefined) => void) | undefined;
+  /** The bicycle's paint: its write (#5046). `undefined` where this browser has no local store. */
+  readonly bicycle?: AthleteBicyclePaintPort | undefined;
+  /** The paint chosen, or `undefined` where the rider never chose — shown as the default, which is what they ride. */
+  readonly bicyclePaint?: BicyclePaint | undefined;
+  /** Told when the choice should be ridden: only after the store has answered with a written row. */
+  readonly onBicyclePaintChange?: ((paint: BicyclePaint | undefined) => void) | undefined;
   /** Which rider is drawn: its write (#2839). `undefined` where this browser has no local store — see {@link RIDER_BODY_NO_STORE}. */
   readonly rider?: AthleteRiderBodyPort | undefined;
   /** The rider's choice, or `undefined` where they have never chosen — shown as the default, which is what they are drawn as. */

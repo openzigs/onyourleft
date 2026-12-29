@@ -58,7 +58,7 @@
 
 import { isNativeShell, platformCapacitor } from '../support/capacitor';
 
-import type { RiderBody } from '@onyourleft/store';
+import type { BicyclePaint, RiderBody } from '@onyourleft/store';
 
 import type { BuildingRole, BuiltKind } from './buildings';
 import { GROWN_BARK_NAMES, type GrownBark } from './grown-maps';
@@ -807,18 +807,32 @@ export type RealisticBicycleMap = (typeof REALISTIC_BICYCLE_MAP_NAMES)[number];
 /**
  * The three paint schemes the road bike ships with (the maintainer's ruling of
  * 2026-12-28): one shape and one set of coordinates, and per scheme only the
- * paint's colour map and its roughness. #5046 lets a rider choose.
+ * paint's colour map and its roughness. Since #5046 the rider chooses one, kept
+ * on their athlete row under the same key.
  */
-export const AERO_BIKE_SCHEMES = ['green-white', 'black-green', 'white-green'] as const;
+export const AERO_BIKE_SCHEMES = [
+  'green-white',
+  'black-green',
+  'white-green',
+] as const satisfies readonly BicyclePaint[];
 export type AeroBikeScheme = (typeof AERO_BIKE_SCHEMES)[number];
-/** What every bicycle wears until a rider can choose. */
+/** What a rider who never chose rides. */
 export const AERO_BIKE_DEFAULT_SCHEME: AeroBikeScheme = 'green-white';
+
+/**
+ * The scheme a rider's choice names — #5046: the default for a rider who never
+ * chose, and for anything that is not a scheme's key, whatever the type says.
+ * The value came off an athlete row, and it picks which files are fetched.
+ */
+export function bicycleSchemeFor(chosen: BicyclePaint | undefined): AeroBikeScheme {
+  return AERO_BIKE_SCHEMES.find((scheme) => scheme === chosen) ?? AERO_BIKE_DEFAULT_SCHEME;
+}
 
 /**
  * The files one paint scheme's bicycle wears — #5037. The model, its picture
  * coordinates and four of the six maps are one set for every scheme; a scheme
  * is its paint's colour, and gloss or matt. All three schemes ship and a ride
- * loads one, so a new choice (#5046) is another call of this.
+ * holds one (`three-renderer.ts` §`loadRealisticWorldPainted`).
  */
 export function realisticBicycleMaps(
   scheme: AeroBikeScheme,

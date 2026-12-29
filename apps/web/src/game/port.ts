@@ -38,7 +38,7 @@
 import type { Billboard } from './billboards';
 import type { DressingPiece } from './course-dressing';
 import type { PlacedStand } from './gantry';
-import type { KitColour, RiderBody } from '@onyourleft/store';
+import type { BicyclePaint, KitColour, RiderBody } from '@onyourleft/store';
 
 import type { FootwayPiece } from './footway-surfaces';
 import type { HorizonRelief, TerrainMesh } from './landform';
@@ -1157,6 +1157,9 @@ export interface GameRenderer {
    *   the loading screen. Once no ride waits, the load's requests still in
    *   flight are aborted and nothing of it is kept. A caller with no signal
    *   waits for the load to end.
+   * @param paint #5046: the paint the rider chose for their bicycle, which the
+   *   world wears once this answers, whether it loaded now or for an earlier
+   *   ride. `undefined`, and anything that is no paint's key, is the default.
    */
-  loadRealisticWorld(signal?: AbortSignal): Promise<RealisticWorldOutcome>;
+  loadRealisticWorld(signal?: AbortSignal, paint?: BicyclePaint): Promise<RealisticWorldOutcome>;
 }
