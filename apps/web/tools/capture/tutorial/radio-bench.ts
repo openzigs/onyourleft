@@ -61,6 +61,14 @@ export type DeviceState = 'ready' | 'not-listed' | 'blocked' | 'refused' | 'held
 export interface BluetoothChange {
   readonly trainer?: DeviceState;
   readonly strap?: Exclude<DeviceState, 'held'>;
+  /** #5011: `off` is Bluetooth switched off on the device the app is on. It starts `on`. */
+  readonly radio?: 'on' | 'off';
+  /**
+   * #5011: how the made-up rider pedals. They start `steady`. `slow` is legs too
+   * slow for a held target; `still` is not pedalling yet, or a trainer that has
+   * gone to sleep: it stays connected and sends nothing.
+   */
+  readonly legs?: 'steady' | 'slow' | 'still';
 }
 
 /** What the capture tool drives it with, as `window.__oylCaptureRadio`. */
@@ -91,17 +99,31 @@ const RESPONSE = 0x80;
 const REQUEST_CONTROL = 0x00;
 const SUCCESS = 0x01;
 const CONTROL_NOT_PERMITTED = 0x05;
+/** FTMS control point requests that change what the trainer holds: Reset, Set Target Power, Stop or Pause. */
+const RESET = 0x01;
+const TARGET_POWER = 0x05;
+const STOP = 0x08;
 /** FTMS machine status: Control Permission Lost. */
 const PERMISSION_LOST = 0xff;
 
 const u16 = (value: number): [number, number] => [value & 0xff, (value >>> 8) & 0xff];
 
-/** Reading `n` of the trainer, from 0: a rider going steadily, the same on every run. */
-export function trainerReading(n: number): Uint8Array {
+/** The turns a minute of {@link BluetoothChange.legs}, where they turn. */
+const TURNS = { steady: 87, slow: 42 } as const;
+
+/**
+ * Reading `n` of the trainer, from 0: a rider going steadily, the same on every
+ * run. `held` is the power the app has it hold, in watts: it is then what is read.
+ */
+export function trainerReading(
+  n: number,
+  held?: number,
+  legs: keyof typeof TURNS = 'steady',
+): Uint8Array {
   const sway = Math.sin(n / 5);
   const speed = Math.round((29.4 + 0.5 * sway) * 100);
-  const cadence = Math.round(87 + 2 * Math.sin(n / 3)) * 2;
-  const power = Math.round(182 + 7 * sway);
+  const cadence = Math.round(TURNS[legs] + 2 * Math.sin(n / 3)) * 2;
+  const power = Math.round(held === undefined ? 182 + 7 * sway : Math.max(0, held + 2 * sway));
   // Flags: cadence and power beside the speed every reading has.
   return Uint8Array.from([0x44, 0x00, ...u16(speed), ...u16(cadence), ...u16(power)]);
 }
@@ -111,7 +133,8 @@ export function strapReading(n: number): Uint8Array {
   return Uint8Array.from([0, Math.round(128 + 3 * Math.sin(n / 7))]);
 }
 
-type DeviceKey = keyof BluetoothChange;
+/** The made-up devices, by the name a script calls them. */
+export type DeviceKey = 'trainer' | 'strap';
 
 const NAMES: Readonly<Record<DeviceKey, string>> = { trainer: TRAINER_NAME, strap: STRAP_NAME };
 
@@ -157,6 +180,9 @@ export function createCaptureRadio(): CaptureRadio {
   const trainer = bench.device(ids.trainer);
   const strap = bench.device(ids.strap);
   const state: Record<DeviceKey, DeviceState> = { trainer: 'ready', strap: 'ready' };
+  let legs: NonNullable<BluetoothChange['legs']> = 'steady';
+  /** The power the app has asked the trainer to hold, in watts. */
+  let held: number | undefined;
   let ticks = 0;
   /** Control requests answered so far, of those the trainer was sent. */
   let answered = 0;
@@ -181,7 +207,11 @@ export function createCaptureRadio(): CaptureRadio {
     if (!trainer.notifying(FITNESS_MACHINE_SERVICE, FITNESS_MACHINE_CONTROL_POINT)) return;
     const writes = trainer.writes(FITNESS_MACHINE_SERVICE, FITNESS_MACHINE_CONTROL_POINT);
     for (; answered < writes.length; answered += 1) {
-      const asked = writes[answered]?.[0] ?? REQUEST_CONTROL;
+      const [asked = REQUEST_CONTROL, low = 0, high = 0] = writes[answered] ?? [];
+      if (state.trainer !== 'held') {
+        if (asked === TARGET_POWER) held = low + high * 256;
+        if (asked === STOP || asked === RESET) held = undefined;
+      }
       trainer.notify(
         FITNESS_MACHINE_SERVICE,
         FITNESS_MACHINE_CONTROL_POINT,
@@ -241,6 +271,8 @@ export function createCaptureRadio(): CaptureRadio {
       close(name !== undefined);
     },
     change: (change) => {
+      if (change.radio !== undefined) bench.setAvailability(change.radio === 'on');
+      legs = change.legs ?? legs;
       for (const key of ['trainer', 'strap'] as const) {
         const next = change[key];
         if (next === undefined) continue;
@@ -265,8 +297,8 @@ export function createCaptureRadio(): CaptureRadio {
       refuseConnections();
       if (ticks % TICKS_PER_READING !== 0) return;
       const n = ticks / TICKS_PER_READING;
-      if (trainer.notifying(FITNESS_MACHINE_SERVICE, INDOOR_BIKE_DATA)) {
-        trainer.notify(FITNESS_MACHINE_SERVICE, INDOOR_BIKE_DATA, trainerReading(n));
+      if (legs !== 'still' && trainer.notifying(FITNESS_MACHINE_SERVICE, INDOOR_BIKE_DATA)) {
+        trainer.notify(FITNESS_MACHINE_SERVICE, INDOOR_BIKE_DATA, trainerReading(n, held, legs));
       }
       if (strap.notifying(HEART_RATE_SERVICE, HEART_RATE_MEASUREMENT)) {
         strap.notify(HEART_RATE_SERVICE, HEART_RATE_MEASUREMENT, strapReading(n));

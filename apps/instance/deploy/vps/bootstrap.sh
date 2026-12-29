@@ -15,10 +15,11 @@
 # What it does, in order:
 #
 #   1. Preflight: root, Ubuntu, the ops user exists with an authorized key and
-#      sudo, and is NOT in the `docker` group: that group is root without a
-#      password (a container can mount `/`), so a stolen SSH key alone would
-#      be root, with no sudo and no sudo push. It never creates the user,
-#      changes a group or touches a key.
+#      sudo, and is NOT in the `docker` or the `lxd` group: each is root
+#      without a password (a container can mount `/`), so a stolen SSH key
+#      alone would be root, with no sudo and no sudo push. `lxd` counts with no
+#      LXD on the box, because Ubuntu's lxd-installer installs it on demand. It
+#      never creates the user, changes a group or touches a key.
 #   2. The Docker and Tailscale apt repositories, each with its signing key
 #      PINNED BY FINGERPRINT: the downloaded key's fingerprint is compared with
 #      the constant below, and a mismatch stops the run with FAIL before the
@@ -39,15 +40,26 @@
 #      the bootstrap window has closed. Hybrid post-quantum key exchange only
 #      (#3902): the names in lib.sh's VPS_SSH_PQ_KEX that this OpenSSH knows
 #      (`ssh -Q kex`), and a FAIL with nothing changed when it knows none,
-#      or when there is no ssh client to ask (#3919).
+#      or when there is no ssh client to ask (#3919). An old sshd still on
+#      port 22 is ended before the new one starts, open sessions are kept, and
+#      the new one is asked for its host key; if it does not answer, the
+#      previous arrangement is put back and the step FAILs (#5069).
 #   8. ufw: IPv6 on (IPV6=yes); deny incoming; allow 80/tcp and 443/tcp (no
 #      443/udp: no HTTP/3 in the beta); 22/tcp only on tailscale0; logging
 #      off. Rules are compared by what they mean, not by ufw's wording, and a
 #      rule that means one of the kept ones is never deleted.
-#   9. Break-glass: checks that the ops user has a password (the owner sets it
-#      at the provider's console and keeps it in the password manager). It
-#      never reads, sets or prints it, and SSH password auth stays off. The
+#   9. Break-glass: checks that the ops user has a password. The owner sets
+#      it as docs/self-hosting/vps.md section 3.1, step 2 says, and keeps it in
+#      the password manager: not at the provider's console, where a stock
+#      image's user cannot log in, its password being locked. The script never
+#      reads, sets or prints it, and SSH password auth stays off. The
 #      window does not close without it.
+#      Then it checks that sudo asks the ops user for that password (#5067): a
+#      cloud image's own rule lets its first user be root without one. It FAILs
+#      and never removes the rule. It can see that a password is set, not that
+#      the owner's copy of it works, and with a wrong one and no rule the box
+#      has no way to root. The guide has the owner remove it with a root shell
+#      open (docs/self-hosting/vps.md section 3.1).
 #  10. The bootstrap window. Until a login over the tailnet is proven, public
 #      port 22 stays open so the owner cannot be locked out. Once an ops-user
 #      session from a tailnet address exists, and `ufw status` shows the
@@ -98,6 +110,7 @@ UFW_WINDOW_RULE="allow 22/tcp"
 
 STATE="/var/lib/onyourleft/bootstrap-window"
 SSHD_DROPIN="/etc/ssh/sshd_config.d/10-onyourleft.conf"
+SSHD_UNIT_DROPIN="/etc/systemd/system/ssh.service.d/50-onyourleft.conf"
 
 changed=0
 
@@ -150,7 +163,7 @@ window_state() { cat "${R}${STATE}" 2> /dev/null; }
 # --- 1. preflight ----------------------------------------------------------
 
 preflight() {
-  local entry home codename id
+  local entry home codename id group
   [ "$(id -u)" = 0 ] || stop "preflight" "run it as root (sudo)"
   case "${OPS_USER}" in
     '' | *[!a-z0-9_-]* | [!a-z_]*) stop "preflight" "set OYL_VPS_OPS_USER to the ops user's name" ;;
@@ -162,9 +175,11 @@ preflight() {
     *" sudo "*) ;;
     *) stop "preflight" "the ops user is not in the sudo group" ;;
   esac
-  case " $(id -nG "${OPS_USER}" 2> /dev/null) " in
-    *" docker "*) stop "preflight" "the ops user is in the docker group, which is root without a password; take it out (gpasswd -d)" ;;
-  esac
+  for group in docker lxd; do
+    case " $(id -nG "${OPS_USER}" 2> /dev/null) " in
+      *" ${group} "*) stop "preflight" "the ops user is in the ${group} group, which is root without a password; take it out (gpasswd -d)" ;;
+    esac
+  done
   id="$(sed -n 's/^ID=//p' "${R}/etc/os-release" 2> /dev/null | tr -d '"')"
   codename="$(sed -n 's/^VERSION_CODENAME=//p' "${R}/etc/os-release" 2> /dev/null | tr -d '"')"
   if [ "${id}" != ubuntu ] || [ -z "${codename}" ]; then stop "preflight" "not Ubuntu"; fi
@@ -572,11 +587,28 @@ tailnet() {
 
 # --- 7. sshd ---------------------------------------------------------------
 
+# sshd_remember: how the box runs sshd now, for sshd_put_back.
+sshd_remember() {
+  was_dropin="$(cat "${R}${SSHD_DROPIN}" 2> /dev/null)"
+  was_unit_dropin="$(cat "${R}${SSHD_UNIT_DROPIN}" 2> /dev/null)"
+  was_service="$(systemctl is-enabled ssh.service 2> /dev/null)"
+  was_socket=0
+  if [ "$(systemctl is-enabled ssh.socket 2> /dev/null)" = enabled ] \
+    || [ "$(systemctl is-active ssh.socket 2> /dev/null)" = active ]; then
+    was_socket=1
+  fi
+}
+
+# put_file_back <path> <content>: the file as it was, gone if it was not there.
+put_file_back() {
+  if [ -n "$2" ]; then printf '%s\n' "$2" > "${R}$1"; else rm -f "${R}$1"; fi
+}
+
 # sshd_config <listen on the tailnet only: 0|1>: write the drop-in, and the
 # service settings that let sshd bind a tailnet address at boot. True when
 # sshd needs a restart.
 sshd_config() {
-  local tailnet_only="$1" restart=0 before known kex
+  local tailnet_only="$1" restart=0 known kex
   # Only names this OpenSSH knows: sshd refuses to start on one it does not,
   # and Ubuntu 24.04's knows sntrup761x25519-sha512@openssh.com alone (#3902).
   # The client lists them: with no ssh client there is no list, which is not
@@ -585,7 +617,7 @@ sshd_config() {
     stop "sshd hardened" "the ssh client is not installed or could not list its key exchanges (ssh -Q kex): install openssh-client; nothing was changed"
   kex="$(vps_ssh_pq_kex <<< "${known}")" ||
     stop "sshd hardened" "this OpenSSH offers no hybrid post-quantum key exchange; nothing was changed"
-  before="$(cat "${R}${SSHD_DROPIN}" 2> /dev/null)"
+  sshd_remember
   put_file "${SSHD_DROPIN}" 0644 < <(
     printf '# Written by apps/instance/deploy/vps/bootstrap.sh (#3728). Read first\n'
     printf '# (10-), so it wins over a cloud image'"'"'s own drop-in.\n'
@@ -602,17 +634,17 @@ sshd_config() {
       [ -z "${TS6}" ] || printf 'ListenAddress %s\n' "${TS6}"
     fi
   ) && restart=1
-  if [ "${restart}" -eq 1 ] && ! sshd -t > /dev/null 2>&1; then
-    if [ -n "${before}" ]; then
-      printf '%s\n' "${before}" > "${R}${SSHD_DROPIN}"
-    else
-      rm -f "${R}${SSHD_DROPIN}"
+  if [ "${restart}" -eq 1 ]; then
+    # sshd -t needs /run/sshd, which systemd removes while ssh.service is down.
+    mkdir -p "${R}/run/sshd"
+    if ! sshd -t > /dev/null 2>&1; then
+      put_file_back "${SSHD_DROPIN}" "${was_dropin}"
+      stop "sshd hardened" "sshd -t refused the new configuration; the old one is back"
     fi
-    stop "sshd hardened" "sshd -t refused the new configuration; the old one is back"
   fi
   # sshd binds the tailnet address itself, so it waits for tailscaled and
   # retries until the address exists rather than giving up at boot.
-  put_file /etc/systemd/system/ssh.service.d/50-onyourleft.conf 0644 << 'EOF' && restart=1
+  put_file "${SSHD_UNIT_DROPIN}" 0644 << 'EOF' && restart=1
 # Written by apps/instance/deploy/vps/bootstrap.sh (#3728).
 [Unit]
 After=tailscaled.service
@@ -626,30 +658,109 @@ RestartPreventExitStatus=
 EOF
   # Ubuntu 24.04 starts sshd from ssh.socket, which listens on every address
   # whatever sshd_config says. sshd runs as a plain service instead.
-  if [ "$(systemctl is-enabled ssh.socket 2> /dev/null)" = enabled ] \
-    || [ "$(systemctl is-active ssh.socket 2> /dev/null)" = active ]; then
-    systemctl disable --now ssh.socket > /dev/null 2>&1 || stop "sshd hardened" "could not disable ssh.socket"
+  if [ "${was_socket}" -eq 1 ]; then
+    systemctl disable --now ssh.socket > /dev/null 2>&1 || sshd_put_back "could not disable ssh.socket"
     changed=1
     restart=1
   fi
-  if [ "$(systemctl is-enabled ssh.service 2> /dev/null)" != enabled ]; then
-    systemctl enable ssh.service > /dev/null 2>&1 || stop "sshd hardened" "could not enable ssh.service"
+  if [ "${was_service}" != enabled ]; then
+    systemctl enable ssh.service > /dev/null 2>&1 || sshd_put_back "could not enable ssh.service"
     changed=1
     restart=1
   fi
   [ "${restart}" -eq 1 ]
 }
 
-restart_sshd() {
+# sshd_listeners: the pid of every sshd that listens on port 22. An open
+# session has an sshd process of its own, which listens on nothing.
+sshd_listeners() {
+  ss -Hltnp 'sport = :22' 2> /dev/null | grep -oE '"sshd",pid=[0-9]+' | sed 's/.*=//' | sort -u
+}
+
+# sshd_free_port: end every sshd that still listens on port 22, and no other
+# process. True when none is left.
+#
+# ⚠️ systemd can lose the sshd it started (#5069, found on a stock Ubuntu 24.04
+# image and reproduced in a VM). `systemctl enable ssh.service` adds the alias
+# sshd.service, a name cloud-init.service orders itself before, so systemd
+# already holds a unit of that name: not found, and dead. The reload merges the
+# two, and one's state survives: on some boots always the dead one's, on others
+# never. That much was measured. An inference, not read from systemd's source:
+# its own hash order, fixed when it starts, decides which. When the dead one
+# wins, ssh.service reads as inactive with its sshd still running, stopping it
+# does nothing, and no new sshd can bind the port.
+sshd_free_port() {
+  local signal pid
+  for signal in TERM KILL; do
+    for pid in $(sshd_listeners); do kill -s "${signal}" "${pid}" 2> /dev/null; done
+    for _ in $(seq 25); do
+      [ -n "$(sshd_listeners)" ] || return 0
+      sleep 0.2
+    done
+  done
+  return 1
+}
+
+# sshd_answers: sshd gives its host key, at the first address the drop-in names
+# or else on loopback. A key means a whole key exchange: an sshd that accepts a
+# connection and drops it (#5069) gives none. A line that starts with # is no
+# key: a newer ssh-keyscan prints sshd's greeting that way, on stdout. Asked ten
+# times, because sshd turns some connections away while scanners hold many open.
+sshd_answers() {
+  local at
+  at="$(sed -n 's/^ListenAddress //p' "${R}${SSHD_DROPIN}" 2> /dev/null | head -n 1)"
+  for _ in $(seq 10); do
+    grep -q '^[^#]' <<< "$(ssh-keyscan -T 5 "${at:-127.0.0.1}" 2> /dev/null)" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# sshd_start <ssh.service|ssh.socket>: stop the sshd that listens, start this
+# unit, and ask it for a host key. Open sessions stay: each lives in its own
+# process, and stopping the unit ends only the one that listens.
+sshd_start() {
   systemctl daemon-reload > /dev/null 2>&1
-  # A restart keeps every open session: each lives in its own sshd process.
-  systemctl restart ssh.service > /dev/null 2>&1 || stop "sshd hardened" "ssh.service did not restart"
+  systemctl stop ssh.service > /dev/null 2>&1
+  sshd_free_port && systemctl start "$1" > /dev/null 2>&1 && sshd_answers
+}
+
+# sshd_put_back <why>: run sshd as this run found it, then FAIL and stop.
+sshd_put_back() {
+  local unit=ssh.service
+  put_file_back "${SSHD_DROPIN}" "${was_dropin}"
+  put_file_back "${SSHD_UNIT_DROPIN}" "${was_unit_dropin}"
+  if [ "${was_service}" != enabled ]; then systemctl disable ssh.service > /dev/null 2>&1; fi
+  if [ "${was_socket}" -eq 1 ]; then
+    unit=ssh.socket
+    systemctl enable ssh.socket > /dev/null 2>&1
+  fi
+  sshd_start "${unit}" && stop "sshd hardened" "$1; the previous arrangement is back, and sshd answers"
+  printf 'bootstrap: no new SSH login works. Keep this session open; without one, restart the box from the provider'"'"'s website, or log in at its console with the break-glass password\n' >&2
+  stop "sshd hardened" "$1, and the previous arrangement does not answer either"
+}
+
+restart_sshd() {
+  sshd_start ssh.service || sshd_put_back "sshd did not answer after the restart"
+  changed=1
+}
+
+# sshd_converge <listen on the tailnet only: 0|1>: the configuration written,
+# and an sshd that answers with it.
+sshd_converge() {
+  # From the moment ssh.socket goes off until sshd is proved, or put back,
+  # nobody can log in, so a session that drops or a Ctrl-C does not end the run
+  # here.
+  trap '' HUP INT TERM
+  # An sshd with the right files that answers nobody is restarted too.
+  if sshd_config "$1" || ! sshd_answers; then restart_sshd; fi
+  trap - HUP INT TERM
 }
 
 sshd_step() {
   local tailnet_only=1
   [ -n "$(window_state)" ] || tailnet_only=0
-  if sshd_config "${tailnet_only}"; then restart_sshd; fi
+  sshd_converge "${tailnet_only}"
   say_step "sshd hardened"
 }
 
@@ -783,8 +894,17 @@ break_glass() {
     break_glass_ok=1
     vps_pass "break-glass password set"
   else
-    printf 'bootstrap: set the ops user'"'"'s password at the provider'"'"'s console and keep it in the password manager\n' >&2
+    printf 'bootstrap: set the ops user'"'"'s password as docs/self-hosting/vps.md section 3.1, step 2 says, and keep it in the password manager\n' >&2
     vps_fail "break-glass password set"
+  fi
+}
+
+sudo_password() {
+  if vps_sudo_asks_password "${OPS_USER}"; then
+    vps_pass "sudo asks the ops user for a password"
+  else
+    printf 'bootstrap: a sudoers rule gives the ops user root without a password, or no rule gives it at all: docs/self-hosting/vps.md section 3.1, step 2\n' >&2
+    vps_fail "sudo asks the ops user for a password"
   fi
 }
 
@@ -869,7 +989,7 @@ close_window() {
   # sshd on every address and public 22 open.
   tailnet_ssh_active \
     || stop "bootstrap window: public 22 closed" "ufw status does not show SSH on tailscale0 loaded; public 22 stays open"
-  if sshd_config 1; then restart_sshd; fi
+  sshd_converge 1
   ufw_converge "${UFW_RULES[@]}"
   put_file "${STATE}" 0644 <<< closed
   changed=0
@@ -966,6 +1086,7 @@ recover_state
 sshd_step
 ufw_step
 break_glass
+sudo_password
 window
 
 [ "${vps_failures}" -eq 0 ]

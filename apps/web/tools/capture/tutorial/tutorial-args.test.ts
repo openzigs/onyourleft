@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { PANEL_TABS_MEDIA } from '../../../src/game/hud/panel-tabs';
 import { parseTutorialArgs, SHAPES, tutorialName } from './tutorial-args';
 
 const refused = (...argv: string[]): string => {
@@ -26,7 +27,9 @@ describe('tutorial’s arguments — #5009', () => {
   });
 
   it('refuses what it does not know, by what is wrong', () => {
-    expect(refused()).toMatch(/--script is one of connect, sample/u);
+    expect(refused()).toMatch(
+      /--script is one of connect, first-ride, no-power, ride-screen, workouts, sample,/u,
+    );
     expect(refused('--script', 'toString')).toMatch(/--script is one of/u);
     expect(refused('--script', 'sample', '--shape', 'watch')).toMatch(/tablet, phone, not watch/u);
     expect(refused('--script', 'sample', '--fps', '0')).toMatch(/--fps/u);
@@ -42,6 +45,14 @@ describe('tutorial’s arguments — #5009', () => {
     for (const { width, height, ratio } of Object.values(SHAPES)) {
       expect([width / ratio, height / ratio].every(Number.isInteger)).toBe(true);
     }
+  });
+
+  it('has a larger tablet whose page a panel tucks away on, which the usual one’s does not — #5011', () => {
+    const { width, height, ratio, larger } = SHAPES.tablet;
+    expect([width / larger, height / larger].every(Number.isInteger)).toBe(true);
+    const least = Number(/min-height: (\d+)rem/u.exec(PANEL_TABS_MEDIA)?.[1]) * 16;
+    expect(height / larger).toBeGreaterThanOrEqual(least);
+    expect(height / ratio).toBeLessThan(least);
   });
 
   it('names a file for what it is of', () => {

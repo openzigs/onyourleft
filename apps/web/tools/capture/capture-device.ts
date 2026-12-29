@@ -25,7 +25,11 @@
  */
 
 import type { PreferenceStorage } from '../../src/game/hud/announce-preference';
-import { DEFAULT_HUD_LAYOUT, writeHudLayout } from '../../src/game/hud/hud-layout-preference';
+import {
+  DEFAULT_HUD_LAYOUT,
+  writeHudLayout,
+  type HudLayoutPreference,
+} from '../../src/game/hud/hud-layout-preference';
 import { DEFAULT_RIDE_CHROME, writeRideChrome } from '../../src/game/hud/ride-chrome-preference';
 import { writeRideSkyChoice, type RideLook } from '../../src/game/ride-sky';
 import { writeRealisticWorldChoice } from '../../src/game/world-preference';
@@ -34,6 +38,15 @@ import { writeRealisticWorldChoice } from '../../src/game/world-preference';
 export interface StoredSetting {
   readonly name: string;
   readonly value: string;
+}
+
+/** #5011: what a tutorial's ride has chosen in Settings, Ride screen. */
+export interface CaptureRideScreen extends Pick<
+  HudLayoutPreference,
+  'arrangement' | 'totalsStrip'
+> {
+  /** Whether the ride controls hide until the screen is touched, as they do for a rider who never chose. */
+  readonly controlsHide?: boolean;
 }
 
 /**
@@ -46,9 +59,13 @@ export interface StoredSetting {
  * - every reading on a Delivery round: `delivery: 'everything'`, every other
  *   HUD choice its default (`hud-layout-preference.ts`);
  * - #4937: `sky`, where a film shot names one, the light and weather the setup
- *   offers (`ride-sky.ts`). Absent, nothing is written, and it is a clear day.
+ *   offers (`ride-sky.ts`). Absent, nothing is written, and it is a clear day;
+ * - #5011: `screen`, where a tutorial is about these very choices, over the ones above.
  */
-export function captureDeviceSettings(sky?: RideLook): readonly StoredSetting[] {
+export function captureDeviceSettings(
+  sky?: RideLook,
+  screen: CaptureRideScreen = {},
+): readonly StoredSetting[] {
   const kept: StoredSetting[] = [];
   const storage: PreferenceStorage = {
     getItem: () => null,
@@ -57,8 +74,9 @@ export function captureDeviceSettings(sky?: RideLook): readonly StoredSetting[] 
     },
   };
   writeRealisticWorldChoice(storage, true);
-  writeRideChrome(storage, { ...DEFAULT_RIDE_CHROME, autoHide: false });
-  writeHudLayout(storage, { ...DEFAULT_HUD_LAYOUT, delivery: 'everything' });
+  const { controlsHide = false, ...layout } = screen;
+  writeRideChrome(storage, { ...DEFAULT_RIDE_CHROME, autoHide: controlsHide });
+  writeHudLayout(storage, { ...DEFAULT_HUD_LAYOUT, delivery: 'everything', ...layout });
   if (sky !== undefined) writeRideSkyChoice(storage, sky);
   return kept;
 }
@@ -70,9 +88,13 @@ export function captureDeviceSettings(sky?: RideLook): readonly StoredSetting[] 
 export function captureStorageState(
   origin: string,
   sky?: RideLook,
+  screen?: CaptureRideScreen,
 ): {
   readonly cookies: [];
   readonly origins: { readonly origin: string; readonly localStorage: StoredSetting[] }[];
 } {
-  return { cookies: [], origins: [{ origin, localStorage: [...captureDeviceSettings(sky)] }] };
+  return {
+    cookies: [],
+    origins: [{ origin, localStorage: [...captureDeviceSettings(sky, screen)] }],
+  };
 }

@@ -181,6 +181,50 @@ describe('what may not be filmed', () => {
   });
 });
 
+describe('what is done before a scene is filmed — #5011', () => {
+  const found = (more: Partial<TutorialScene>): string =>
+    tutorialProblems(
+      script([{ id: 'one', open: '#/ride', steps: [{ say: ['A line.'] }], ...more }]),
+      CAPTURE_SCENES,
+    ).join('\n');
+
+  it('goes before a screen of the browser’s app, and nowhere else', () => {
+    const before = [{ tap: { button: 'Start recording' }, seconds: 3600 }];
+    expect(found({ before })).toBe('');
+    expect(found({ apart: true })).toBe('');
+    for (const elsewhere of [
+      { ride: { capture: 'route-hud' } },
+      { app: 'phone' as const },
+      { open: undefined },
+    ]) {
+      expect(found({ before, ...elsewhere })).toMatch(/before a screen of the browser’s app/u);
+      expect(found({ apart: true, ...elsewhere })).toMatch(/before a screen of the browser’s app/u);
+    }
+  });
+
+  it('does one thing at a time, on screens there are, for whole seconds up to an hour', () => {
+    expect(found({ before: [{ open: '#/ride', tap: { button: 'A' } }] })).toMatch(
+      /one before 1: does one thing/u,
+    );
+    expect(found({ before: [{}, { open: '#/nowhere' }] })).toMatch(
+      /one before 2: the app has no screen at #\/nowhere/u,
+    );
+    for (const seconds of [0, 1.5, 3601]) {
+      expect(found({ before: [{ seconds }] })).toMatch(/a whole number of seconds up to 3600/u);
+    }
+  });
+
+  it('is on a visit no later scene goes on from', () => {
+    const scenes: TutorialScene[] = [
+      { id: 'one', apart: true, open: '#/ride', steps: [{ say: ['A line.'] }] },
+      { id: 'two', steps: [{}] },
+    ];
+    expect(tutorialProblems(script(scenes), CAPTURE_SCENES).join()).toMatch(
+      /two: the first menu scene opens a screen/u,
+    );
+  });
+});
+
 describe('a card, and what may be done with it — #5010', () => {
   const TAP: TutorialStep = { tap: { button: 'Pair' } };
   const list = (press?: string): TutorialStep => ({
@@ -209,6 +253,9 @@ describe('a card, and what may be done with it — #5010', () => {
     expect(found([TAP, list('Demo strap')])).toMatch(/no one “Demo strap” to press/u);
     expect(found([{ press: 'Close' }])).toMatch(/no one “Close” to press/u);
     expect(found([{ ...TAP, card: { kind: 'title' } }])).toMatch(/touches the app behind a card/u);
+    const choose = { from: { field: 'Length' }, option: '30 min' };
+    expect(found([{ choose, card: { kind: 'title' } }])).toMatch(/touches the app behind a card/u);
+    expect(found([{ choose, tap: { button: 'A' } }])).toMatch(/does one thing/u);
   });
 
   it('is not up while the picture is sent to a control or to the whole screen behind it', () => {

@@ -59,6 +59,22 @@ describe('the capture’s device settings — #3175', () => {
     expect(captureDeviceSettings('dusk')).toHaveLength(captureDeviceSettings().length + 1);
   });
 
+  it('writes what a tutorial’s rider chose for the ride screen over its own choices — #5011', () => {
+    const [device] = captureStorageState(CAPTURE_ORIGIN, undefined, {
+      arrangement: 'focus',
+      totalsStrip: true,
+      controlsHide: true,
+    }).origins;
+    const storage = storageOf(device?.localStorage ?? []);
+    expect(readHudLayout(storage)).toEqual({
+      ...DEFAULT_HUD_LAYOUT,
+      delivery: 'everything',
+      arrangement: 'focus',
+      totalsStrip: true,
+    });
+    expect(readRideChrome(storage)).toEqual({ autoHide: true, collapsed: [] });
+  });
+
   it('puts them in the app’s own origin’s localStorage, and nothing else in the profile', () => {
     expect(captureStorageState(CAPTURE_ORIGIN)).toEqual({
       cookies: [],

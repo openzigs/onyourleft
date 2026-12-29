@@ -11,6 +11,7 @@ import {
   LIST_CLOSE,
   LIST_EMPTY,
   MARK_WORDS,
+  SWITCH_WORDS,
   type Card,
 } from './tutorial-cards';
 
@@ -88,6 +89,23 @@ describe('a tutorial’s cards — #5010', () => {
     const credited = page({ kind: 'next', title: 'A' }).querySelector('.credits');
     expect(credited?.hasAttribute('data-keep')).toBe(true);
     expect(clip.querySelector('img')?.getAttribute('src')).toBe('data:picture');
+  });
+
+  it('has a switch that says whether it is on, and is pressed by what it is for — #5011', () => {
+    const settings = (on: boolean): Card => ({
+      kind: 'panel',
+      as: 'phone',
+      title: 'Settings',
+      toggle: { name: 'A "switch"', on },
+    });
+    for (const on of [true, false]) {
+      expect(pressable(settings(on))).toEqual(['A "switch"']);
+      expect(cardButtons(settings(on))).toEqual(['A "switch"']);
+      const drawn = page(settings(on)).querySelector('.toggle');
+      expect(drawn?.textContent).toBe(`A "switch"${on ? SWITCH_WORDS.on : SWITCH_WORDS.off}`);
+      expect(drawn?.classList.contains('on')).toBe(on);
+    }
+    expect(cardWords(settings(true))).toEqual(['Settings', 'A "switch"']);
   });
 
   it('refuses a clip with no picture', () => {
