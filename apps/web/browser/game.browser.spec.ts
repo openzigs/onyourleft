@@ -5488,12 +5488,11 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     // Whose each is, the shadow's among them. One is missing here if a part of
     // a rider is no longer lit by where the rider is.
     expect([...new Set(riderPrograms.map(({ part }) => part))].sort()).toEqual([
+      'bicycle paint',
+      'bicycle parts',
       'body',
-      'frame',
       'helmet',
-      'metal',
       'people',
-      'rubber',
       'shadow',
       'stylised rider',
     ]);
@@ -5525,8 +5524,9 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     const measured = await realistic(harnessRun);
     expect(measured.visibleStandard).toBeGreaterThan(5);
     expect(measured.visibleStandardConstructed).toBe(measured.visibleStandard);
-    // What a glTF's extensions would have made GLTFLoader build, had one got through.
-    expect(measured.visiblePhysical).toBe(0);
+    // #5037: the road bike's gloss paint, constructed as the rest are. A second
+    // would be what a glTF's extensions make GLTFLoader build, had one got through.
+    expect(measured.visiblePhysical).toBe(1);
     // The far band is drawn, and it too is this file's own material.
     expect(measured.visibleImpostorsConstructed).toBeGreaterThan(0);
   });

@@ -2090,8 +2090,8 @@ export const REALISTIC_PEOPLE_TRIANGLES = 32_000;
  * them, each the people's cut body (`people-body.ts` §`PERSON_MAX_TRIANGLES`,
  * 2 000 at most) on the road bike's `mid` level with a helmet: 8 056
  * a cyclist on the bicycle before #5037, counted at the WebGL entry points in
- * the pinned Chromium on 2026-11-16, so 24 168 for three, and about 1 700
- * fewer each since. They are instances of meshes the realistic world has —
+ * the pinned Chromium on 2026-11-16, so 24 168 for three, and 6 078 counted
+ * the same way on 2026-12-28, so 18 234. They are instances of meshes the realistic world has —
  * the people's bodies and the other riders' bicycles — so beside people and
  * another rider they add triangles and no draw call, and beside a rider alone
  * the two calls of that level of bicycle.

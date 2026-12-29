@@ -284,6 +284,8 @@ describe('a wheel turns, blurs, and is held still at speed — #5037', () => {
   });
 
   it('blurs a fast one all the way, never more than a step a frame, and then holds it', () => {
+    // A tenth of a second or more of frames from sharp to a haze: no change of one frame.
+    expect(1 / SPOKE_BLUR_STEP).toBeGreaterThan(6);
     for (const step of [SPOKE_BLUR_FULL_RADIANS, 0.43, 1.3, TURN / 24, 3]) {
       const { moved, blurs } = rolled(emptyWheelTracker(), 0, step, 60);
       blurs.slice(1).forEach((blur, frame) => {

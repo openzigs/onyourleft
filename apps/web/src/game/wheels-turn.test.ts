@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { buildGhostTrack, metres, metresPerSecond, seconds } from '@onyourleft/domain';
 
 import {
+  AERO_BIKE_PAINT,
   AERO_BIKE_PARTS,
   AERO_CRANK_REST_RADIANS,
   AERO_FRONT_HUB_Z,
@@ -312,11 +313,19 @@ describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
     expect(fragment).toContain(
       `float oylHaze = 1.0 / (1.0 + ${number(1 / SPOKE_BLUR_COVER - 1)} * vOylSpokeBlur);`,
     );
+    expect(fragment).toMatch(/if \(fract\(.*gl_FragCoord.* >= oylHaze\) discard;/);
 
     // The paint, which holds no wheel, is given nothing to turn but the bars.
     const paint = compiled(near.paint.material).vertex;
     expect(paint).not.toContain('oylMoved');
     expect(paint).toContain('oylTurned(transformed - ');
+    // Under a tint its base colour is the tint, and its panels their own: a
+    // tint that multiplied the deep green would be black.
+    const repainted = compiled(near.paint.material).fragment;
+    const { panel } = AERO_BIKE_PAINT[bicycle.scheme];
+    expect(repainted).toContain(
+      `diffuseColor.rgb = mix(vColor.rgb, vec3(${panel.map((each) => each.toFixed(9)).join(', ')}), oylPanel);`,
+    );
     // One pair of programs for both levels, and not one program for the two.
     expect(mid.paint.material).toBe(near.paint.material);
     expect(mid.parts.material).toBe(near.parts.material);

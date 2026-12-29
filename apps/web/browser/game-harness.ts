@@ -7930,13 +7930,10 @@ function riderPartOf(text: string): string | undefined {
   if (text.includes('attribute float oylFold;')) return 'body';
   if (text.includes('uniform sampler2D oylAtlas;')) return 'people';
   if (text.includes('attribute vec3 oylKitJersey;')) return 'stylised rider';
-  const [rough, bent] = [
-    text.includes('#define USE_ROUGHNESSMAP'),
-    text.includes('#define USE_NORMALMAP'),
-  ];
-  if (rough && bent) return 'metal';
-  if (rough) return 'frame';
-  return bent ? 'rubber' : 'helmet';
+  // #5037: the road bike's two, the painted frame and fork and everything else.
+  if (text.includes('float oylPanel = ')) return 'bicycle paint';
+  if (text.includes('attribute float oylBicyclePart;')) return 'bicycle parts';
+  return 'helmet';
 }
 
 /**
@@ -9319,6 +9316,12 @@ const LIT_MATERIAL_TYPES: ReadonlySet<string> = new Set([
   'MeshStandardMaterial',
   'MeshPhysicalMaterial',
   'MeshToonMaterial',
+]);
+
+/** three's physically based materials: the plain one, and the one with a coat (#5037's paint). */
+const PHYSICAL_MATERIAL_TYPES: ReadonlySet<string> = new Set([
+  'MeshStandardMaterial',
+  'MeshPhysicalMaterial',
 ]);
 
 /** Reads a rectangle of the drawing buffer, four bytes a pixel. */
@@ -15828,9 +15831,9 @@ function groundBlobClip(
  *   loaded draws the stylised world, and a load that cannot reach its files
  *   says so in the sentence a rider would read.
  * - **D-11 over a real scene**: every physically based material on a visible
- *   mesh is one `three-renderer.ts` constructed, and nothing is the
- *   `MeshPhysicalMaterial` a glTF's extensions would have made `GLTFLoader`
- *   build.
+ *   mesh is one `three-renderer.ts` constructed, and the only
+ *   `MeshPhysicalMaterial` is the road bike's gloss paint (#5037), not one a
+ *   glTF's extensions would have made `GLTFLoader` build.
  * - **#242 after light and tone mapping**: the road 20 m ahead on the
  *   steepest climb and the steepest descent, read back off the drawing
  *   buffer, with the control — the same two routes level, which must read
@@ -15919,7 +15922,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   gl.finish();
   const firstFrameMs = performance.now() - started;
   const materials = sceneMaterialsOf(view).filter((each) => each.visible);
-  const standard = materials.filter((each) => each.type === 'MeshStandardMaterial');
+  const standard = materials.filter((each) => PHYSICAL_MATERIAL_TYPES.has(each.type));
   const impostors = materials.filter((each) => each.type === 'ShaderMaterial' && each.constructed);
 
   let drawCalls = 0;
@@ -16702,7 +16705,7 @@ async function realisticProbe(): Promise<RealisticMeasurement> {
   const waterReflectsAfterStepDown = waterReflectsOf(view);
   const bridgesWearStoneAfterStepDown = bridgesWearStoneOf(view);
   const afterStepDownStandard = sceneMaterialsOf(view).filter(
-    (each) => each.visible && each.type === 'MeshStandardMaterial',
+    (each) => each.visible && PHYSICAL_MATERIAL_TYPES.has(each.type),
   ).length;
   phaseEnds('realistic: step down');
 

@@ -62,7 +62,7 @@ The rider is always near. Another rider goes from mid to far by #5003's dissolve
 
 The stylised world draws it, unchanged. It is also still where the realistic rider's saddle, grips and
 pedals are placed from, with two differences the model asks for: the pedals' centres are 102 mm
-from the middle, and the steering axis is 46 mm further back.
+from the middle, and the steering axis is 47 mm further back.
 
 ### D-5 — Questions for the owner
 
