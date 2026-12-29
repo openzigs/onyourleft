@@ -12,11 +12,17 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0125 is [ADR 0125](../adr/0125-a-button-may-name-the-service-a-ride-is-saved-for.md)**,
+  taken by [#5064](https://github.com/openzigs/onyourleft/issues/5064) on 2026-12-29: a button may
+  name the service a ride's file is saved for. **Proposed.** It would supersede ADR 0009 L1 and R3 in
+  part; ADR 0009 gained one dated `## Amendments` pointer. ⚠️ 0123 and 0124 are not free: the open
+  pull requests #5061 and #5065 both took 0123 the same day, so one of them has to move, and the work
+  on #5060 has 0124. The next free number is **0126**.
   ⚠️ **0122 is [ADR 0122](../adr/0122-a-road-bike-modelled-by-a-script-here-with-maps-baked-from-it.md)**,
   taken by [#5037](https://github.com/openzigs/onyourleft/issues/5037) on 2026-12-28: the realistic
   world's road bike is modelled by a script here, with maps baked from it. **Accepted** on
   2026-12-29, as an ordinary technical decision. It supersedes one sentence of ADR 0049 D-8; ADR 0049 gained
-  one dated `## Amendments` pointer. The next free number is **0123**.
+  one dated `## Amendments` pointer. The next free number was then 0123.
   ⚠️ **0121 is [ADR 0121](../adr/0121-microsofts-rocketbox-people-and-movements-beside-the-road.md)**,
   taken by [#5034](https://github.com/openzigs/onyourleft/issues/5034) on 2026-12-28: Microsoft's
   Rocketbox people, and their movements, beside the realistic road. **Accepted** by the

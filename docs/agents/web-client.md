@@ -869,6 +869,12 @@ apps/                 AGPL-3.0-or-later, without exception
                         run, and the key half that is never written; and the
                         erase that is its pair, whose two lists say what goes
                         and what it cannot reach
+                        `export-shared.ts` is the same ride for somebody else
+                        (#5064): the privacy zones' parts, and what measures
+                        them, taken out first
+    src/send-ride/      *Send to Strava* (#5064, ADR 0125): the file is saved,
+                        then one constant address opens in the rider's browser;
+                        the app itself sends nothing
     src/ride-analysis/  what a model is sent about a saved ride (#809, epic
                         #795) — `input.ts`, a PURE function from a ride, its
                         streams, laps and route profile to at most eight

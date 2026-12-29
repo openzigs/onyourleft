@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * *Send to Strava*: one press saves the ride's file and opens Strava's own
+ * upload page, where the rider picks that file — #5064.
+ *
+ * ## No integration, and nothing sent
+ *
+ * There is no Strava API here, no key and no account link. This app hands a file
+ * to the rider and an address to their browser, and the address is one constant:
+ * nothing about the ride is in it. What Strava receives is what the rider then
+ * gives its page.
+ *
+ * ## The order is the promise
+ *
+ * The file first, then the page. A file that could not be made or saved, and a
+ * rider who left the save screen, open nothing: a page asking for a file nobody
+ * has is worse than no page.
+ *
+ * ## The words
+ *
+ * ADR 0125 is where Strava's name may be used here, and how: the plain word on
+ * the button and in the sentences about its page, never a logo, never a claim
+ * that the two products are connected, and the non-affiliation sentence beside
+ * it. ⚠️ Whether Strava accepts these files is not yet checked (#138), so no
+ * sentence here says that it does.
+ */
+
+import type { ActivityId } from '@onyourleft/store';
+
+import { ActivityExportError, type ExportFaultCode } from '../transfer/export-activity';
+import { exportSharedActivity, type SharedExport } from '../transfer/export-shared';
+
+import type { SendRidePort } from './send-ride-port';
+
+/** Strava's upload page. The whole address, for every ride. */
+export const UPLOAD_PAGE_URL = 'https://www.strava.com/upload/select';
+
+export const SEND_RIDE_LABEL = 'Send to Strava';
+export const OPEN_UPLOAD_PAGE_LABEL = 'Open Strava’s upload page';
+
+/** ADR 0009 R3's sentence, naming the one product in view. */
+export const NOT_AFFILIATED_TEXT =
+  'On Your Left is not affiliated with, endorsed by, or derived from Strava.';
+
+/** What is left out, for a rider whose zones took something out. */
+export const ZONES_LEFT_OUT_TEXT = 'The parts inside your privacy zones are not in it.';
+
+export const NOT_SAVED_TEXT = 'The file was not saved, so Strava’s page was not opened.';
+
+/** How a press ended. */
+export type SendRideOutcome =
+  | { readonly kind: 'saved'; readonly text: string }
+  | { readonly kind: 'cancelled' | 'failed'; readonly text: string };
+
+const FAULT_TEXT: Readonly<Record<ExportFaultCode, string>> = {
+  'no-such-activity': 'This ride is no longer on this device.',
+  'no-streams': 'This ride has no recorded readings to put in a file.',
+  'all-in-a-zone': 'All of this ride is inside your privacy zones.',
+};
+
+const COULD_NOT_READ = 'This device could not read the ride.';
+const COULD_NOT_SAVE = 'This device could not save a file. Check that it has free space.';
+
+/** Do what the button says, for one ride, and say how it ended. */
+export async function sendRide(port: SendRidePort, id: ActivityId): Promise<SendRideOutcome> {
+  let made: SharedExport;
+  try {
+    made = await exportSharedActivity({
+      store: port.store,
+      athleteId: port.athleteId,
+      activityId: id,
+    });
+  } catch (error) {
+    // The code's own words and never the error's: a message from deeper down
+    // may be about a coordinate (ADR 0004 decision D).
+    return failed(error instanceof ActivityExportError ? FAULT_TEXT[error.code] : COULD_NOT_READ);
+  }
+  let where: Awaited<ReturnType<SendRidePort['save']>>;
+  try {
+    where = await port.save(made.file);
+  } catch {
+    return failed(COULD_NOT_SAVE);
+  }
+  if (where === 'cancelled') {
+    return { kind: 'cancelled', text: NOT_SAVED_TEXT };
+  }
+  port.openPage(UPLOAD_PAGE_URL);
+  return { kind: 'saved', text: savedText(made, where) };
+}
+
+function failed(why: string): SendRideOutcome {
+  return { kind: 'failed', text: `${NOT_SAVED_TEXT} ${why}` };
+}
+
+function savedText(made: SharedExport, where: 'downloads' | 'chosen'): string {
+  const place =
+    where === 'chosen' ? 'in the folder you chose' : 'by your browser, usually in Downloads';
+  return [
+    `“${made.file.fileName}” was saved ${place}.`,
+    'On Strava’s page, choose that file.',
+    ...(made.trimmed ? [ZONES_LEFT_OUT_TEXT] : []),
+    // #162: a file that could not hold everything says so.
+    ...(made.lost.length === 0 ? [] : [`Not everything fitted in it: ${made.lost.join('; ')}.`]),
+  ].join(' ');
+}

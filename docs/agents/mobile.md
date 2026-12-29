@@ -101,6 +101,10 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         (`SensitiveClipboardPlugin.java`), iOS's local-only,
                         expiring pasteboard (`SensitiveClipboardPlugin.swift`);
                         it takes the text and answers nothing
+    src/save-file/      a file saved through the system's own save screen, in a
+                        folder the rider chooses (#5064): a `download` anchor
+                        saves nothing in either WebView (`SaveFilePlugin.java`,
+                        `SaveFilePlugin.swift`); it answers whether, never where
     src/http/           the ONE native HTTP request the shell makes (#553): a
                         picture to the rider's own computer, outside the
                         WebView that blocks it as mixed content. What limits

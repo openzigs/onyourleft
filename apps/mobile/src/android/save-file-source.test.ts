@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The Android save screen's plugin asks the rider for a place, writes there, and
+ * answers only whether it did — #5064.
+ *
+ * CI does not build Android, so this reads the source, as
+ * `sensitive-clipboard-source.test.ts` does. It proves the calls are written, not
+ * that a device saves the file: that is the owner's device check.
+ */
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+const ANDROID = join(import.meta.dirname, '../../android/app/src/main');
+const plugin = readFileSync(
+  join(ANDROID, 'java/dev/openzigs/onyourleft/SaveFilePlugin.java'),
+  'utf8',
+).replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '');
+const manifest = readFileSync(join(ANDROID, 'AndroidManifest.xml'), 'utf8').replace(
+  /<!--[\s\S]*?-->/g,
+  '',
+);
+const adapter = readFileSync(join(import.meta.dirname, '../save-file/save-file.ts'), 'utf8');
+
+/** The name `save-file.ts` hands `registerPlugin`. */
+const registeredName = /registerPlugin<SaveFilePlugin>\('(\w+)'\)/.exec(adapter)?.[1];
+
+describe('SaveFilePlugin.java (#5064)', () => {
+  it('is the plugin the web side registers, by name, with the one method it calls', () => {
+    expect(registeredName).toBe('SaveFile');
+    expect(plugin).toContain(`@CapacitorPlugin(name = "${registeredName ?? ''}")`);
+    expect(plugin.match(/@PluginMethod/g)).toHaveLength(1);
+    expect(plugin).toMatch(/@PluginMethod\s+public void save\(PluginCall call\)/);
+    expect(plugin.match(/call\.getString\("\w+"\)/g)).toStrictEqual([
+      'call.getString("name")',
+      'call.getString("data")',
+    ]);
+  });
+
+  it('asks the system for one document, and the app for no storage permission', () => {
+    expect(plugin).toContain('new ActivityResultContracts.CreateDocument(ANY_FILE)');
+    expect(plugin).toContain('chooser.launch(name)');
+    expect(manifest).not.toMatch(/(READ|WRITE|MANAGE)_\w*STORAGE|READ_MEDIA/);
+  });
+
+  it('keeps the ride’s bytes out of the activity’s saved state, which cannot hold them', () => {
+    // `Plugin.startActivityForResult` puts the call's options there.
+    expect(plugin).not.toMatch(/startActivityForResult|saveCall|@ActivityCallback/);
+    expect(plugin).toMatch(
+      /void load\(\)\s*\{\s*chooser =\s*getBridge\(\)\s*\.registerForActivityResult\(/,
+    );
+  });
+
+  it('says it was saved only after the write, and rejects one that failed', () => {
+    const wrote = plugin.indexOf('write(place, bytes);');
+    const failed = plugin.indexOf('call.reject("The file could not be written")');
+    const saved = plugin.indexOf('put("saved", true)');
+    expect(wrote).toBeGreaterThan(0);
+    expect(failed).toBeGreaterThan(wrote);
+    expect(saved).toBeGreaterThan(failed);
+    expect(plugin.match(/put\("saved", true\)/g)).toHaveLength(1);
+    // A rider who left is answered, and nothing is written for them.
+    expect(plugin).toMatch(/if \(place == null\) \{[^}]*put\("saved", false\)/);
+  });
+
+  it('answers no path: a page learns only whether the file was saved', () => {
+    expect(plugin.match(/\.put\("(\w+)"/g)).toStrictEqual(['.put("saved"', '.put("saved"']);
+    expect(plugin).not.toMatch(/getPath|toString\(\)|getMessage/);
+  });
+});

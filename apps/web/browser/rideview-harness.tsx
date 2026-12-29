@@ -97,6 +97,7 @@ import { scriptedSidePairing } from '../src/camera/testing';
 import { RIDE_NOTIFICATION_REFUSED, type RideSnapshot } from '../src/ride/controller';
 import { idleSnapshot, ridingSnapshot, stubRideController } from '../src/ride/testing';
 import { RIDE_READINGS_STORAGE_KEY } from '../src/ride/reading-choice';
+import type { SendRidePort } from '../src/send-ride/send-ride-port';
 import { AppShell } from '../src/shell/AppShell';
 import { viewGroupsLoaded } from './views-loaded';
 import type { CapabilityProbe } from '../src/support/bluetooth-support';
@@ -837,6 +838,24 @@ const SAVED_RIDE = {
   // is about 46 MJ of work, which at the assumed efficiency is 55 000 kcal.
   calories: { energy: kilocalories(55_123), basis: 'power' as const },
   gameOutcome: 'not-beaten' as const,
+};
+
+/**
+ * #5064: *Send to Strava* on that card, for its place on the screen. This page
+ * never presses it: `send-ride/SendRide.test.tsx` does.
+ */
+const SEND_RIDE: SendRidePort = {
+  athleteId: ATHLETE,
+  store: {
+    getActivity: () => Promise.resolve(undefined),
+    getStreamSet: () => Promise.resolve(undefined),
+    listLaps: () => Promise.resolve([]),
+    listPrivacyZones: () => Promise.resolve([]),
+    getTrimKey: () => Promise.resolve(undefined),
+    putTrimKey: () => Promise.resolve(),
+  },
+  save: () => Promise.resolve('cancelled'),
+  openPage: () => undefined,
 };
 
 /**
@@ -2299,6 +2318,7 @@ async function run(): Promise<void> {
             rideController={controller}
             workouts={workouts}
             analysis={analysis}
+            sendRide={SEND_RIDE}
             {...(SIDE_PAIRING === undefined ? {} : { sidePairing: SIDE_PAIRING })}
           />
         </StrictMode>,

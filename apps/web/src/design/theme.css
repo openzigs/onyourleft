@@ -8544,6 +8544,14 @@ select.oyl-input {
 }
 
 /*
+ * #5064: what *Send to Strava* says once pressed, on a line of its own under
+ * the row of buttons it was pressed in.
+ */
+.oyl-send-ride__said {
+  flex: 1 0 100%;
+}
+
+/*
  * The workout goals (#1237, `workout-goals/`). Eight boxes, each its label,
  * its box and its description, side by side where the card is wide enough and
  * a column on a phone — stacked one under another they made the card three

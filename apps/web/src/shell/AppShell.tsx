@@ -91,6 +91,7 @@ import type { InstanceAnalysisPort } from '../ride-analysis/instance-analysis-po
 import type { BasemapConfig } from '../map/basemap';
 import type { MapPort } from '../map/port';
 import type { LibraryPort } from '../library/store-port';
+import type { SendRidePort } from '../send-ride/send-ride-port';
 import type { TransferPort } from '../transfer/store-port';
 import type { EffortPort } from '../efforts/store-port';
 import type { LeaderboardPort } from '../instance/leaderboard-port';
@@ -496,6 +497,12 @@ export interface AppShellProps {
    */
   readonly detail?: DetailPort | undefined;
   /**
+   * *Send to Strava* on a ride's page and on the card shown as one is saved
+   * (#5064): its reads, and the platform's save and browser. `undefined` draws no
+   * such button.
+   */
+  readonly sendRide?: SendRidePort | undefined;
+  /**
    * A write-up asked of the rider's instance (#1102, ADR 0046 D-1): started,
    * streamed, cancelled and resumed on a ride's page, then screened and saved
    * on this device. ⚠️ Optional, so a `main.tsx` that left it out would be
@@ -774,6 +781,8 @@ function viewFor(
           query={match.query}
           // #3830: the app's screen lock, the game's too, held for the ride.
           screenLock={props.screenLock}
+          // #5064: *Send to Strava* on the card a saved ride shows.
+          sendRide={props.sendRide}
           // #551: the side camera's line, its Stop, and its link going said.
           {...(props.sidePairing === undefined ? {} : { sidePairing: props.sidePairing })}
         />
@@ -785,6 +794,7 @@ function viewFor(
           selected={match.parameter}
           nativeShell={props.nativeShell}
           instance={props.instance}
+          sendRide={props.sendRide}
           // #1439: the chosen ride's page is drawn in the detail pane, so it
           // reads what `#/activities/<id>` reads.
           detail={props.detail}
@@ -806,6 +816,7 @@ function viewFor(
           // what its dialog says about an instance.
           library={props.library}
           instance={props.instance}
+          sendRide={props.sendRide}
           map={props.map}
           basemap={props.basemap}
           instanceWriteUp={props.instanceAnalysis}

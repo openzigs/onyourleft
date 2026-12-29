@@ -62,6 +62,8 @@ import {
   POWER_UNIT,
   shownAveragePower,
 } from '../format';
+import { SendRide } from '../send-ride/SendRide';
+import type { SendRidePort } from '../send-ride/send-ride-port';
 import { hrefForActivity } from '../shell/routes';
 import { useUnits } from '../units/context';
 import { distanceUnit, formatDistance, shownDistance, spokenDistanceUnit } from '../units/format';
@@ -81,6 +83,8 @@ export interface RideResultCardProps {
   readonly announce: boolean;
   /** The card has filled its region — the controller records it. */
   readonly onAnnounced: () => void;
+  /** What *Send to Strava* saves and opens with, or `undefined` for a card without it (#5064). */
+  readonly sendRide?: SendRidePort | undefined;
   /** *Done*: the card goes away. */
   readonly onDone: () => void;
   /**
@@ -99,6 +103,7 @@ export function RideResultCard({
   result,
   announce,
   onAnnounced,
+  sendRide,
   onDone,
   doneSecondary = false,
 }: RideResultCardProps): JSX.Element {
@@ -196,6 +201,7 @@ export function RideResultCard({
         <ButtonLink href={hrefForActivity(result.activityId)} variant="secondary">
           Open this ride
         </ButtonLink>
+        {sendRide === undefined ? null : <SendRide port={sendRide} id={result.activityId} />}
       </div>
       <p className="oyl-visually-hidden" role="status">
         {announced}

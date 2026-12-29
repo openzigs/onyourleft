@@ -120,6 +120,7 @@ import { EndRideQuestion } from '../ride/EndRideQuestion';
 import { useRideBack } from '../shell/ride-back';
 import { WorkoutGraph } from '../workout/WorkoutGraph';
 import { RideResultCard } from '../ride/RideResultCard';
+import type { SendRidePort } from '../send-ride/send-ride-port';
 import { ThresholdOffer } from '../ride/ThresholdOffer';
 import { rideResultOf, type SavedRide } from '../ride/ride-result';
 import { useRideScreenLock, useRideSnapshot } from '../ride/useRideController';
@@ -196,6 +197,8 @@ export interface RideViewProps {
    * the accessibility suite, where the screen simply may dim.
    */
   readonly screenLock?: ScreenLockSource | undefined;
+  /** *Send to Strava* on the card a saved ride shows (#5064). */
+  readonly sendRide?: SendRidePort | undefined;
 }
 
 export function RideView({
@@ -205,6 +208,7 @@ export function RideView({
   sidePairing,
   query,
   screenLock,
+  sendRide,
 }: RideViewProps): JSX.Element {
   if (controller === undefined) {
     return (
@@ -226,6 +230,7 @@ export function RideView({
       sidePairing={sidePairing}
       query={query}
       screenLock={screenLock}
+      sendRide={sendRide}
     />
   );
 }
@@ -256,6 +261,7 @@ function LiveRide({
   sidePairing,
   query,
   screenLock,
+  sendRide,
 }: {
   readonly controller: RideController;
   readonly workouts: WorkoutPort | undefined;
@@ -263,6 +269,7 @@ function LiveRide({
   readonly sidePairing: SidePairingPort | undefined;
   readonly query: string | undefined;
   readonly screenLock: ScreenLockSource | undefined;
+  readonly sendRide: SendRidePort | undefined;
 }): JSX.Element {
   const snapshot = useRideSnapshot(controller);
   // #3830: the screen stays on for the ride, paused included, and through its
@@ -609,6 +616,7 @@ function LiveRide({
           // D3, #3835: a test with no estimate brings the screen's one primary;
           // D2, #3834: so does an estimate, until it is answered.
           offerLeads={offerLeads(cardRide, snapshot.thresholdOffer, analysis)}
+          sendRide={sendRide}
           controller={controller}
           snapshot={snapshot}
           zoom={zoom}
@@ -1115,6 +1123,7 @@ function RideControls({
   touchLockHelp,
   thresholdOffer,
   offerLeads = false,
+  sendRide,
   workoutReady = false,
   workoutRuns = false,
 }: {
@@ -1138,6 +1147,8 @@ function RideControls({
    * screen's one primary, so the card's *Done* is drawn secondary (#668).
    */
   readonly offerLeads?: boolean | undefined;
+  /** *Send to Strava* on the saved ride's card (#5064). */
+  readonly sendRide?: SendRidePort | undefined;
   /**
    * #1433: the zoom, set at the END of the row the ride's own controls stand
    * in — beside them where the row has room, which on a landscape tablet it
@@ -1278,6 +1289,7 @@ function RideControls({
               controller.noteResultAnnounced();
             }}
             doneSecondary={offerLeads}
+            sendRide={sendRide}
             onDone={() => {
               controller.dismissResult();
               // The card goes; focus goes to the control it stood above,

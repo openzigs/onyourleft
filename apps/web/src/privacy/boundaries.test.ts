@@ -38,7 +38,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { decodeGpx, decodeGpxRoute } from '@onyourleft/fit';
+import { decodeFitActivity, decodeGpx, decodeGpxRoute } from '@onyourleft/fit';
 import {
   ATHLETE_A,
   createStoreHarness,
@@ -74,6 +74,7 @@ import { sharedTrack } from '../detail/privacy';
 import { routeShare } from '../routes/share';
 import { sharedRoomRoute } from '../rooms/share';
 import { exportActivity } from '../transfer/export-activity';
+import { exportSharedActivity } from '../transfer/export-shared';
 import { createInstancePort } from '../instance/instance-port';
 import { createRoutingPort } from '../instance/routing-port';
 import type { InstanceSend } from '../instance/instance-transport';
@@ -314,6 +315,16 @@ const BOUNDARIES: readonly Boundary[] = [
     // own ride and call it a privacy feature.
     direction: 'retained',
   },
+  {
+    module: 'transfer/export-shared.ts',
+    what: 'one ride as a FIT file for another service, saved on a press beside a link to that service’s upload page (#5064)',
+    // ⚠️ Departing, and the sibling of the entry above: the same writer, over
+    // the same ride, with what a zone covers taken out first (ADR 0004 E's
+    // third row). This app sends it nowhere — the rider hands the file over in
+    // their own browser — but it is made to be handed over, so the case below
+    // reads the file's own bytes for a point inside a zone.
+    direction: 'departing',
+  },
 ];
 
 const sourceRoot = new URL('../', import.meta.url);
@@ -486,6 +497,42 @@ describe('a departing payload carries no coordinate inside a privacy zone', () =
     expect((await insideZone(found, zone, ride.id, KEY)).map((each) => each.path)).toStrictEqual(
       [],
     );
+  });
+
+  it('a ride’s file for another service does not, in any field — #5064', async () => {
+    const harness = createStoreHarness();
+    try {
+      await seedAthletes(harness);
+      const ride = rideFor(ATHLETE_A, { hasPosition: true });
+      const streams = streamSetFor(ride, { sampleCount: SAMPLE_COUNT });
+      const zone = zoneOver(
+        (streams.channels.latitude ?? []).map((each, index) => ({
+          latitude: each ?? 0,
+          longitude: streams.channels.longitude?.[index] ?? 0,
+        })),
+      );
+      await harness.write(async (store) => {
+        await store.putActivity(ride);
+        await store.putStreamSet(streams);
+        await store.putPrivacyZone(zone);
+        await store.putTrimKey({
+          athleteId: ATHLETE_A,
+          key: KEY,
+          createdAt: unixSeconds(1_700_000_000),
+        });
+      });
+      const shared = await harness.read(async (store) =>
+        exportSharedActivity({ store, athleteId: ATHLETE_A, activityId: ride.id }),
+      );
+      const found = coordinatesIn(decodeFitActivity(shared.file.bytes));
+      expect(found.length).toBeGreaterThan(0);
+      expect(found.length).toBeLessThan(SAMPLE_COUNT);
+      expect((await insideZone(found, zone, ride.id, KEY)).map((each) => each.path)).toStrictEqual(
+        [],
+      );
+    } finally {
+      await harness.destroy();
+    }
   });
 
   it('a shared route does not, in any field', async () => {
