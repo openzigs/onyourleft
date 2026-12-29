@@ -22,9 +22,9 @@
  * made it, and {@link stand} is the one way from it to bones: each joint hangs
  * from its parent's, and the lowest of the soles is on the ground.
  *
- * Posing somebody who walks or stands makes no object and no array; a pose of
- * `gait.ts` is a small object a person a frame. Pure, and names no rendering
- * library.
+ * Posing somebody who walks, stands or looks round makes no object and no
+ * array; a pose of `gait.ts`, which a runner, a sitter and a greeting have, is a
+ * few small objects a person a frame. Pure, and names no rendering library.
  */
 
 import {

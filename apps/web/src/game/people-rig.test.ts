@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { GREETINGS, MOTIONS, gaitPose, isGait, type Motion } from './gait';
+import { GREETINGS, MOTIONS, gaitPose, isGait, type Greeting, type Motion } from './gait';
 import { PERSON_BONES, PersonKind, unpackVertex, type PersonVertex } from './people-body';
 import { CHUNK_PLACES, chunksOf } from './people-chunks';
 import { readPeopleFile, type PeopleFileBody } from './people-file';
@@ -486,6 +486,48 @@ describe('they walk by the library’s own movements — #5034', () => {
     }
   });
 
+  it('carries a greeting’s arms with the chest, as the idle leans and turns it — #5035', () => {
+    for (const person of PEOPLE) {
+      /** Where a hand is from its shoulder, along the axes of the chest; and as the world has it. */
+      const held = (greeting: Greeting, clock: number, side: 'L' | 'R') => {
+        const { joint, point } = posed(person, { ...doing(greeting, 0.3), clock }, FLAT);
+        const chest = PERSON_BONE_NAMES.indexOf('Spine2');
+        const [shoulder, hand] = [joint(`${side} UpperArm`), joint(`${side} Hand`)];
+        const arm = hand.map((value, axis) => value - (shoulder[axis] ?? 0));
+        const middle = point(chest, [0, 0, 0]);
+        const along = (
+          [
+            [1, 0, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+          ] as const
+        ).map((axis) =>
+          point(chest, [...axis]).reduce(
+            (sum, value, at) => sum + (value - (middle[at] ?? 0)) * (arm[at] ?? 0),
+            0,
+          ),
+        );
+        return { arm, along };
+      };
+      const apart = (one: readonly number[], two: readonly number[]): number =>
+        Math.hypot(...one.map((value, axis) => value - (two[axis] ?? 0)));
+      for (const [greeting, side] of [
+        ['clap', 'L'],
+        ['clap', 'R'],
+        ['cheer', 'L'],
+        ['cheer', 'R'],
+      ] as const) {
+        const first = held(greeting, 0, side);
+        const others = [0.7, 1.4, 2.1, 2.8, 3.5].map((clock) => held(greeting, clock, side));
+        for (const { along } of others) {
+          expect(apart(along, first.along), `${person.name} ${greeting}`).toBeLessThan(1e-4);
+        }
+        // Non-vacuity: the chest does turn under them.
+        expect(Math.max(...others.map(({ arm }) => apart(arm, first.arm)))).toBeGreaterThan(0.002);
+      }
+    }
+  });
+
   it('turns the head to look, and the shoulders after it, and leaves the feet — #5035', () => {
     for (const person of PEOPLE) {
       for (const gait of ['stand', 'sit', 'wave'] as const) {
@@ -510,11 +552,22 @@ describe('they walk by the library’s own movements — #5034', () => {
 
   it('breathes when they sit, and idles no two standing in step for long — #5035', () => {
     const [person] = PEOPLE as [Person];
-    const chest = (gait: Motion, id: number, clock: number): number =>
-      posed(person, { ...doing(gait, 0), id, clock }, FLAT).joint('Neck')[2];
+    const neck = (gait: Motion, id: number, clock: number) =>
+      posed(person, { ...doing(gait, 0), id, clock }, FLAT).joint('Neck');
+    const chest = (gait: Motion, id: number, clock: number): number => neck(gait, id, clock)[2];
     const sits = Array.from({ length: 80 }, (_, at) => chest('sit', 7, at / 8));
     expect(spreadOf(sits)).toBeGreaterThan(0.004);
     expect(spreadOf(sits)).toBeLessThan(0.06);
+    // And their weight goes from one side to the other, slower than they breathe.
+    const leans = Array.from({ length: 80 }, (_, at) => neck('sit', 7, at / 8)[0]);
+    expect(spreadOf(leans)).toBeGreaterThan(0.01);
+    expect(spreadOf(leans)).toBeLessThan(0.06);
+    const turns = (values: readonly number[]): number =>
+      values.filter((value, at) => {
+        const [before = value, after = value] = [values[at - 1], values[at + 1]];
+        return (value - before) * (after - value) < 0;
+      }).length;
+    expect(turns(leans)).toBeLessThan(turns(sits));
     // How far apart two are goes on changing: their idles are not of one length.
     const clip = FILE.clips.find(({ build, travel }) => build === 'f' && travel === 0);
     const length = ((clip?.samples ?? 0) - 1) / (clip?.fps ?? 1);

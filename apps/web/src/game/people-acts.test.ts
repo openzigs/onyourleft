@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { northRoute } from './route-fixtures-testing';
 import { GREETINGS, type Motion } from './gait';
 import type { Person } from './people';
 import {
@@ -15,6 +16,9 @@ import {
   lookAbout,
   type Act,
 } from './people-acts';
+import { benchSitters, stillPeopleAt } from './still-people';
+import { streetsAt } from './streets';
+import { corridorOrigin } from './terrain';
 
 const FRAME = 1 / 30;
 
@@ -49,6 +53,47 @@ function idWhoWatches(watches: boolean): number {
   }
   throw new Error('nobody');
 }
+
+describe('who is remembered as whom — #5035', () => {
+  it('keeps two bench sitters apart whose street is cut in two, each looking as they would alone', () => {
+    const route = northRoute(6_000, () => 20);
+    const origin = corridorOrigin(route);
+    let twins = 0;
+    for (let seed = 0; seed < 12; seed += 1) {
+      const [village] = streetsAt(route, origin, seed, 0, route.totalDistance);
+      if (village === undefined) continue;
+      const cut = [(village.from + village.to) / 2];
+      const pieces = streetsAt(
+        route,
+        origin,
+        seed,
+        village.from,
+        village.to,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        cut,
+      );
+      const spots = benchSitters(pieces);
+      twins += spots.length - new Set(spots.map(({ hash }) => hash)).size;
+      const middle = { x: 0, z: spots.reduce((sum, { z }) => sum + z / spots.length, 0) };
+      const [together, alone] = [new PeopleActs(), spots.map(() => new PeopleActs())];
+      for (let clock = 100; clock < 102; clock += FRAME) {
+        const seen = spots.flatMap((spot) =>
+          stillPeopleAt([[spot]], { ...middle, seconds: clock }),
+        );
+        expect(seen.length).toBe(spots.length);
+        // The rider goes by them, so each turns another way.
+        const rider = { x: 0, z: middle.z + 8 * (clock - 101) };
+        const own = seen.map((person, at) => one(alone[at] as PeopleActs, person, rider));
+        expect(together.give(seen, rider, false)).toEqual(own);
+      }
+    }
+    // THE CONTROL: some of them are seeded alike.
+    expect(twins).toBeGreaterThan(0);
+  });
+});
 
 describe('a greeting is gone into and come out of — #5035', () => {
   it('raises the arms over a second of the ride’s clock, and lets them down again', () => {
