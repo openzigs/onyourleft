@@ -1199,7 +1199,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         grade to 0 % over about 100 m, at 1 % a second at most
                         and only ever toward flat; not on a loop or an
                         open-world view (`gradient.test.ts`,
-                        `trainer-wiring.test.tsx` §"#3345")
+                        `trainer-wiring.test.tsx` §"#3345").
+                        ⚠️ **The HUD's *Pause* eases the trainer to 0 %**
+                        (#5056, ADR 0126): `easeForPause`, on a timer of
+                        `GameView`'s because the frame loop is stopped, 2 % a
+                        second at most, and **nothing written on a flat road
+                        or a descent**, where 0 % is the heavier. The first
+                        sample after it walks the road back. A workout's
+                        pause is its own (`gradient-pause.test.ts`,
+                        `pause-eases-trainer-wiring.test.tsx`)
     src/game/trainer-port.ts
                         what the game may ask of a trainer, and the five things
                         it is told when it may not (#362). ⚠️ A `*-port.ts` on
