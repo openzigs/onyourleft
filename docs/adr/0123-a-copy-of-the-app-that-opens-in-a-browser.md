@@ -36,8 +36,7 @@ storage by its **origin**, so the address is part of where the rides are.
    page on the same origin could read the rides, and *clear this site's data* on one would delete
    the other's.
 3. **Set in one place: the Pages project's custom domain.** Nothing in this repository holds the
-   address or reads it: the build uses paths, the page uses its own origin, and the workflow is given a project's name by a
-   variable. The name is the maintainer's to choose.
+   address or reads it: the build uses paths, the page uses its own origin, and the project is named only in the maintainer's upload. The name is the maintainer's to choose.
 4. ⚠️ **`<project>.pages.dev` and each upload's own preview address are other origins**, and a ride
    recorded at one stays there. Riders are never given one, and the project's own is redirected to
    the real address before anybody is told of it ([`docs/web-app.md`](../web-app.md)).
@@ -92,26 +91,24 @@ for word, and a test compares the bytes both files make of committed textures. T
 Apache-2.0 and says at its head that it was changed (section 4(b)). The apps, the demo and an
 instance ship the file three vendors, unchanged.
 
-### D-5: a workflow started by hand publishes a tagged release
+### D-5: a workflow started by hand builds a tagged release, and the maintainer uploads it
 
 `.github/workflows/web-app-release.yml` runs from `main` only, on `workflow_dispatch` only. It takes
-a tag `vX.Y.Z` that is on `main` and names the version the app says it is there. One job builds, with
-no secret; another, in the environment `web-app`, holds the Cloudflare token and runs no code of this
-repository's. Being on the web is a decision each time, not something a tag does.
+a tag `vX.Y.Z` that is on `main` and names the version the app says it is there, builds it, and keeps the
+result as the run's artifact. The maintainer uploads that with one command, from their own computer
+(`docs/web-app.md`). Being on the web is a decision each time, not something a tag does.
 
-⚠️ **This is an exception to a standing rule, and the maintainer has to say so.** Section 5 of the
-hosted deploy rules (`docs/agents/instance.md`) says that *"no workflow gains a deploy credential of
-any kind, a deploy step or a hostname"*, and that it binds every change. It was written, on
-2026-12-04, for the server that holds riders' data. #5059, on 2026-12-29, asks for this workflow and
-for its secrets to be the maintainer's step, so the workflow is written, and it can do nothing until
-the maintainer makes the project, the token and the environment. The rule's text is not changed here.
+⚠️ **#5059 asks for a workflow that publishes, and this one stops short of that.** Section 5 of the hosted
+deploy rules (`docs/agents/instance.md`), decided by the maintainer on 2026-12-04, says that *"no workflow gains a deploy credential of
+any kind, a deploy step or a hostname"* and that it binds every change; `deploy.test.sh` enforces it
+and refuses a Cloudflare token by name. The rule was written for the server that holds riders' data,
+and this is a directory of files that are public already. But whoever holds the token can replace the page,
+and a replaced page could read the rides in any browser that opens it. Whether to make an exception is
+the maintainer's to say, not this ADR's to assume.
 
-The two cases differ: these are static files that are public in this repository, on a host that is
-never sent a ride. They are alike in one way that matters. Whoever holds the token can replace the
-page, and a replaced page could read the rides in any browser that opens it. So the token may publish Pages
-projects and nothing else, only a run from `main` can reach it, and the maintainer approves each run
-(`docs/web-app.md`). The alternative that needs no exception is for the maintainer to publish the
-workflow's artifact from their own computer.
+If they do: a second job, in an environment that only `main` can reach and that the maintainer
+approves each time, which checks out nothing, takes the artifact and holds a token for *Cloudflare Pages:
+Edit* and nothing else; and the exception written in section 5 and in the test, by name.
 
 ### D-6: a new version never changes the app under a ride
 
@@ -155,10 +152,9 @@ merged without the maintainer's approval.
    see these requests for up to 7 days, which is what the policy says of map tiles and is **not
    checked for a Pages project**. Recommended: approve the words, and check that figure in the
    dashboard before the first publication.
-3. **The token, and the exception to section 5 of the hosted deploy rules (D-5).** Recommended: yes to
-   both, and one sentence in that section naming this workflow. A Cloudflare token in the GitHub environment `web-app`, with
-   *Cloudflare Pages: Edit* and nothing else, reachable from `main` alone and only after the
-   maintainer approves the run (a required reviewer on that environment).
+3. **May the workflow upload as well, as an exception to section 5 of the hosted deploy rules (D-5)?**
+   Recommended: not for the first publications. Uploading by hand is one command, and no token that can replace the
+   page is kept anywhere. Make the exception later if it becomes a chore.
 4. **How many earlier releases to keep files for.** Recommended: the releases of the last 30 days.
    After a page has been open for longer than that its next view may not load, and it says so and offers a reload.
 5. **Is this page the one to send riders to before it has had a ride with a real trainer?**
@@ -173,7 +169,7 @@ merged without the maintainer's approval.
 - Each publication is larger than the release, by what earlier ones had: up to 127 MB for each, far
   less where the realistic set is unchanged, and far under 20,000 files.
 - A `three` that changes its transcoder stops this build until D-4's two places are looked at again.
-- Whoever holds the token or the Cloudflare account can replace the page that reads the rides. A
+- Whoever holds the Cloudflare account can replace the page that reads the rides. A
   store's review stands between that and the apps; nothing does here.
 
 ## What would make this ADR wrong

@@ -485,8 +485,8 @@ pnpm run build
 
 # The copy of the app that opens in a browser (#5059, ADR 0123): the product
 # build in the mode `web-app`, into `apps/web/web-app/dist/` with the host's
-# `_headers`. The browser gate builds it itself; `web-app-release.yml` publishes
-# it, by hand. `web-app:carry-over` adds an earlier build's files to a later one.
+# `_headers`. The browser gate builds it itself; `web-app-release.yml` builds
+# a release's, by hand. `web-app:carry-over` adds an earlier build's files to a later one.
 pnpm --filter @onyourleft/web run build:web-app
 pnpm --filter @onyourleft/web run web-app:carry-over -- --from <earlier> --into <later>
 

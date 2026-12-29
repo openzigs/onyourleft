@@ -2688,11 +2688,11 @@ Pages URL.
 copy release`** ([#5059](https://github.com/openzigs/onyourleft/issues/5059),
 [ADR 0123](../adr/0123-a-copy-of-the-app-that-opens-in-a-browser.md) D-5) — on `workflow_dispatch`
 from `main` only, it builds a tagged release's browser copy, adds the files earlier releases' open
-pages may still ask for, and uploads it to a Cloudflare Pages project. ⚠️ **It has no pull-request
-trigger and no tag trigger, on purpose**: a release is on the web when the maintainer puts it there. The
-`build` job holds `contents: read` and no secret; only `publish`, in the environment `web-app`, holds the
-Cloudflare token, and it checks out nothing. It is not a required check and **has never run**;
-`tools/web-app/web-app-release.test.ts` holds its trigger, runners, pins and secrets, and runs its
+pages may still ask for, and keeps it as the run's artifact. ⚠️ **It uploads nothing and holds no
+secret**: [`instance.md`](instance.md) section 5 lets no workflow hold a deploy credential, and
+`deploy.test.sh` refuses this one by name. The maintainer uploads the artifact. It has no pull-request
+trigger and no tag trigger, on purpose. It is not a required check and **has never run**;
+`tools/web-app/web-app-release.test.ts` holds its trigger, runner, pins and lack of secrets, and runs its
 input check over a repository of its own. [`docs/web-app.md`](../web-app.md) is the maintainer's page.
 
 [`.github/workflows/roadmap.yml`](../../.github/workflows/roadmap.yml) — **`Roadmap board sync`**

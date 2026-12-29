@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * The workflow that publishes the browser copy, read as text — #5059, ADR 0123
+ * The workflow that builds a release's browser copy, read as text — #5059, ADR 0123
  * D-5 — and its input check, run in a shell over a repository made here.
  *
  * It runs by hand, after review, and is never a required check, so nothing in a
  * pull request would see it rot. ⚠️ What this does NOT claim: that anything was
- * published. The maintainer settles that by running it (`docs/web-app.md`).
+ * built by it. The maintainer settles that by running it (`docs/web-app.md`).
  */
 
 import { spawnSync } from 'node:child_process';
@@ -22,15 +22,6 @@ const WORKFLOW = readFileSync(join(ROOT, '.github', 'workflows', 'web-app-releas
 const CODE = WORKFLOW.split('\n')
   .filter((line) => !line.trimStart().startsWith('#'))
   .join('\n');
-
-/** The lines of one job, from its key to the next one's. */
-function job(name: string): string {
-  const lines = CODE.split('\n');
-  const start = lines.indexOf(`  ${name}:`);
-  expect(start, `web-app-release.yml has no job ${name}`).toBeGreaterThanOrEqual(0);
-  const end = lines.findIndex((line, index) => index > start && /^ {2}\S/.test(line));
-  return lines.slice(start, end === -1 ? lines.length : end).join('\n');
-}
 
 /** The script of the step called `name`. */
 function script(name: string): string {
@@ -52,35 +43,16 @@ describe('web-app-release.yml — #5059', () => {
   it('runs on the standard runner, with every action pinned to a commit', () => {
     expect([...CODE.matchAll(/runs-on: (\S+)/g)].map((match) => match[1])).toStrictEqual([
       'ubuntu-latest',
-      'ubuntu-latest',
     ]);
     const uses = [...CODE.matchAll(/uses: (\S+)/g)].map((match) => match[1]);
-    expect(uses).toHaveLength(5);
+    expect(uses).toHaveLength(3);
     for (const reference of uses) expect(reference).toMatch(/@[0-9a-f]{40}$/);
-    // And the tool the token is handed to is one version, not whichever is newest.
-    expect(job('publish')).toMatch(/wranglerVersion: \d+\.\d+\.\d+$/m);
   });
 
-  it('holds the token in the job that runs no repository code, and nothing may write', () => {
+  it('holds no credential, reaches no host, and may write nothing', () => {
     expect(CODE.match(/permissions:/g)).toHaveLength(1);
     expect(CODE).toMatch(/^permissions:\n {2}contents: read\n/m);
-    const publish = job('publish');
-    expect(publish).toMatch(/^ {4}environment: web-app$/m);
-    expect(publish).toMatch(/^ {4}needs: build$/m);
-    expect(publish).not.toMatch(/actions\/checkout|pnpm|node /);
-    expect(publish.match(/secrets\.\w+/g)).toStrictEqual([
-      'secrets.CLOUDFLARE_API_TOKEN',
-      'secrets.CLOUDFLARE_ACCOUNT_ID',
-    ]);
-    expect(job('build')).not.toMatch(/secrets\.|vars\.|environment:/);
-  });
-
-  it('names no host, project or address of the maintainer’s', () => {
-    expect(publishedNames()).toStrictEqual(['${{ vars.OYL_WEB_APP_PROJECT }}']);
-    expect(CODE).not.toMatch(/https?:\/\//);
-    function publishedNames(): string[] {
-      return [...CODE.matchAll(/--project-name=(\$\{\{[^}]*\}\}|\S+)/g)].map((m) => String(m[1]));
-    }
+    expect(CODE).not.toMatch(/secrets\.|vars\.|environment:|id-token|https?:\/\/|wrangler/);
   });
 
   it('passes each input as an environment variable, never into a script', () => {
@@ -92,7 +64,6 @@ describe('web-app-release.yml — #5059', () => {
     for (const name of [
       'Check the releases named',
       'Build each release, and keep the earlier ones’ files',
-      'Check that the host applies the headers',
     ]) {
       expect(script(name), name).not.toContain('${{');
     }
