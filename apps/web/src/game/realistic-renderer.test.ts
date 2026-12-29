@@ -1852,6 +1852,7 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
    */
   function keepingLoaders(): {
     readonly loaders: RealisticLoaders;
+    readonly asked: readonly string[];
     readonly made: Map<string, Record<string, unknown>>;
     readonly released: Map<string, number>;
   } {
@@ -1859,6 +1860,7 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     const made = new Map<string, Record<string, unknown>>();
     const released = new Map<string, number>();
     return {
+      asked: reading.asked,
       made,
       released,
       loaders: {
@@ -1923,6 +1925,21 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
     // Evicted from the GPU: the world a view would draw lets its textures go.
     evictRealisticWorldFromGpu();
     for (const url of crag) expect(second.released.get(url), url).toBe(1);
+  });
+
+  it('lets go of the bicycle’s six maps when a view leaves the realistic world, and keeps the world to be drawn again — #5037', async () => {
+    const reading = keepingLoaders();
+    await expect(loadRealisticWorld(reading.loaders)).resolves.toEqual({ loaded: true });
+    const maps = Object.values(realisticBicycleMaps(AERO_BIKE_DEFAULT_SCHEME)).map(realisticUrl);
+    expect(maps).toHaveLength(6);
+    for (const url of maps) expect(reading.released.get(url), url).toBeUndefined();
+    const asked = reading.asked.length;
+    evictRealisticWorldFromGpu();
+    for (const url of maps) expect(reading.released.get(url), url).toBe(1);
+    // A view that steps back up draws this same world, and three uploads each
+    // map again when it does: nothing is downloaded for it.
+    expect(realisticWorldLoaded()).toBe(true);
+    expect(reading.asked).toHaveLength(asked);
   });
 
   it('says it was offline when the browser says so, which is the fallback D-7 names', async () => {

@@ -25,7 +25,9 @@ import {
   AERO_RING_TEETH,
   aeroBikePart,
   jockeyRatio,
-  SPOKE_BLUR_COVER,
+  DISC_BLURRED_GREY,
+  SPOKE_HAZE_GREY,
+  SWEPT_COVER_GLSL,
   type AeroBikePart,
 } from './aero-bike';
 import { committedBicycle } from './aero-bike-testing';
@@ -232,7 +234,7 @@ describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
       vertexShader:
         '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <uv_vertex>\n#include <beginnormal_vertex>\n#include <begin_vertex>\n#include <color_vertex>\n#include <project_vertex>\n#include <fog_vertex>\n}',
       fragmentShader:
-        '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <emissivemap_fragment>\n#include <lights_fragment_end>\n#include <opaque_fragment>\n#include <fog_fragment>\n}',
+        '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\n#include <emissivemap_fragment>\n#include <lights_fragment_end>\n#include <opaque_fragment>\n#include <fog_fragment>\n}',
       uniforms: {},
     };
     (material as { onBeforeCompile: (shader: object, renderer: object) => void }).onBeforeCompile(
@@ -309,11 +311,28 @@ describe('the realistic bicycle’s moving parts — #4944, #5037', () => {
       `float pairs = oylRiderInstance.w * ${number(AERO_RING_TEETH / (4 * Math.PI))};`,
     );
     expect(vertex).toMatch(/#define uv oylUv\n#include <uv_vertex>\n#undef uv/);
-    // A spoke's paint thins as it spreads, down to the full blur's cover.
-    expect(fragment).toContain(
-      `float oylHaze = 1.0 / (1.0 + ${number(1 / SPOKE_BLUR_COVER - 1)} * vOylSpokeBlur);`,
+    // Where a place is on its wheel, before the wheel turns it.
+    const onWheel = vertex.indexOf(
+      'vOylOnWheel = vec4(transformed.x, transformed.yz - (oylFront ?',
     );
-    expect(fragment).toMatch(/if \(fract\(.*gl_FragCoord.* >= oylHaze\) discard;/);
+    expect(onWheel).toBeGreaterThan(0);
+    expect(onWheel).toBeLessThan(vertex.indexOf('transformed = oylMoved(transformed, 1.0);'));
+    const wheels = (['wheelR', 'wheelF', 'spokesR', 'spokesF'] as const)
+      .map((part) => `oylPart == ${String(aeroBikePart(part))}`)
+      .join(' || ');
+    expect(vertex).toContain(`vOylWheelBlur = ${wheels} ? oylBicycleStroke.z : 0.0;`);
+    // It is drawn in all of its pixels unblurred, and at the full blur in its cover.
+    expect(fragment).toContain(SWEPT_COVER_GLSL);
+    expect(fragment).toMatch(
+      /if \(oylCover < 1\.0 && fract\(.*gl_FragCoord.* >= oylCover \/ \(oylCover \+ \(1\.0 - oylCover\) \* vOylWheelBlur\)\) discard;/,
+    );
+    // The disc's holes run into its steel, and the blades into a haze that is not metal.
+    expect(fragment).toContain(
+      `diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(${number(DISC_BLURRED_GREY)}), oylHoles), vec3(${number(SPOKE_HAZE_GREY)}), oylHaze);`,
+    );
+    expect(fragment).toMatch(
+      /#include <metalnessmap_fragment>\n {2}metalnessFactor \*= 1\.0 - oylHaze;/,
+    );
 
     // The paint, which holds no wheel, is given nothing to turn but the bars.
     const paint = compiled(near.paint.material).vertex;

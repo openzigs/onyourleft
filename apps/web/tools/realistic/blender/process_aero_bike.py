@@ -632,19 +632,27 @@ PLACED = {}
 
 
 def fan_of(part, count):
-    """the angle each corner of a spoke opens by: half way to the next blade on its own side"""
+    """the angle each corner of a spoke opens by. At the rim, half way to the next blade on its own side. At the hub, to
+    the same place as its rim corner: the blade comes round to point at the hub, so that all of a side's together are a
+    whole ring. Left slanting as they are laced, they fold over beside the hub and leave holes there"""
     v = part["v"].reshape(count, -1, 3)
     half = v.shape[1] // 2
     hub = RA if part["name"].endswith(".R") else FA
+    angle = lambda r: math.atan2(-r[1], r[2])
+    turn = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
     out = []
     for blade in v:
-        ends = blade[:half].mean(0), blade[half:].mean(0)
-        for corner in range(2 * half):
-            r = blade[corner] - hub
-            middle = ends[corner // half] - hub
-            turn = math.atan2(-r[1], r[2]) - math.atan2(-middle[1], middle[2])
-            turn = (turn + math.pi) % (2 * math.pi) - math.pi
-            out.append(0.0 if abs(turn) < 1e-3 else math.copysign(2 * math.pi / count, turn))
+        inner, outer = blade[:half], blade[half:]
+        ends = []
+        for corner in outer:
+            off = turn(angle(corner - hub) - angle(outer.mean(0) - hub))
+            opened = 0.0 if abs(off) < 1e-3 else math.copysign(2 * math.pi / count, off)
+            ends.append(angle(corner - hub) + opened)
+        for corner in inner:
+            # The rim corner on the same edge of the blade; the levels do not number them alike.
+            away = np.linalg.norm(outer - outer.mean(0) - corner + inner.mean(0), axis=1)
+            out.append(turn(ends[int(away.argmin())] - angle(corner - hub)))
+        out += [turn(end - angle(corner - hub)) for end, corner in zip(ends, outer, strict=True)]
     return out
 
 

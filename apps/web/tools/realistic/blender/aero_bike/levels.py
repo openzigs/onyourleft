@@ -111,17 +111,18 @@ def ring(c, tag, level):
 
 
 def spokes(near):
-    """each blade as one flat strip with two faces"""
+    """each blade as one flat strip with two faces, each on corners of its own: of two faces on the same four, the file
+    holds one, and the blade is not there from the other side. The hub's corners first, then the rim's"""
     v = near["v"].reshape(-1, 8, 3)
     out, f, uv = [], [], []
+    c = near["uv"][0]
+    u = sorted({p[0] for p in c})
+    w = sorted({p[1] for p in c})
+    spot = [(u[0], w[0]), (u[1], w[0]), (u[1], w[1]), (u[0], w[1])]
     for k, blade in enumerate(v):
-        out += [blade[0], blade[2], blade[6], blade[4]]
-        for q in ((0, 1, 2, 3), (3, 2, 1, 0)):
-            f.append(tuple(k * 4 + i for i in q))
-            c = near["uv"][0]
-            u = sorted({p[0] for p in c})
-            w = sorted({p[1] for p in c})
-            uv.append([[(u[0], w[0]), (u[1], w[0]), (u[1], w[1]), (u[0], w[1])][i] for i in q])
+        out += [blade[i] for i in (0, 2, 0, 2, 6, 4, 6, 4)]
+        f += [tuple(k * 8 + i for i in q) for q in ((0, 1, 4, 5), (7, 6, 3, 2))]
+        uv += [spot, spot[::-1]]
     return P(near["name"], near["group"], "spoke", (np.array(out), f), uv, like="spokes.R", flat=1)
 
 

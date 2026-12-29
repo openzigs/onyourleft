@@ -99,7 +99,7 @@ function showOwnPlants(window: StoredWindow): void {
 }
 
 const FRAGMENT =
-  '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>\n}';
+  '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>\n}';
 const VERTEX =
   '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <begin_vertex>\n#include <defaultnormal_vertex>\n#include <uv_vertex>\n#include <fog_vertex>\n}';
 

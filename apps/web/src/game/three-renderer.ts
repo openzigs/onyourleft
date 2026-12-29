@@ -502,7 +502,9 @@ import {
   jockeyRatio,
   movedBikePoint,
   panelShare,
-  SPOKE_BLUR_COVER,
+  DISC_BLURRED_GREY,
+  SPOKE_HAZE_GREY,
+  SWEPT_COVER_GLSL,
   trackWheel,
   type AeroBikeMotion,
   type AeroBikePaint,
@@ -6273,9 +6275,12 @@ function steeringTurnGlsl(direction: Readonly<JointPoint>): string {
  * - **The chain** by sliding its picture along it, up to the two links the
  *   picture repeats by (`chainShift`, which the model's file states): no
  *   vertex of it moves.
- * - **The spokes** opened into an even haze as the wheel speeds up: each blade
+ * - **The spokes** opened into a haze as the wheel speeds up: each blade
  *   spreads to the next one on its side, and is drawn in as many fewer pixels
- *   as it is wider, on the same screen-space hash as the rider's fade.
+ *   as there is less of it round that circle (`aero-bike.ts` §`sweptCover`),
+ *   on the same screen-space hash as the rider's fade. The valve, the brake
+ *   disc's arms and its holes go with them: the wheel is held at speed, and
+ *   they would stand still in it.
  * - And the fade and the steer of {@link withRiderInstance}, which this
  *   stands in place of.
  */
@@ -6291,6 +6296,7 @@ function withMovingBicycle<M extends Material>(
   const is = (...parts: readonly AeroBikePart[]): string =>
     parts.map((part) => `oylPart == ${String(aeroBikePart(part))}`).join(' || ');
   const at = (y: number, z: number): string => glslPoint({ x: 0, y, z });
+  const hub = (z: number): string => `vec2(${glslFloat(WHEEL_RADIUS)}, ${glslFloat(z)})`;
   const jockey = (index: 0 | 1): string => {
     const [y, z] = shapes.jockeys[index];
     return at(y, z);
@@ -6308,7 +6314,8 @@ attribute vec3 ${BICYCLE_STROKE_ATTRIBUTE};
 attribute float ${BICYCLE_PART_ATTRIBUTE};
 attribute float ${SPOKE_FAN_ATTRIBUTE};
 varying float vOylRiderFade;
-varying float vOylSpokeBlur;
+varying float vOylWheelBlur;
+varying vec4 vOylOnWheel;
 ${steeringTurnGlsl(AERO_STEERING_AXIS.direction)}
 vec3 oylAbout(vec3 v, float angle) {
   float c = cos(angle);
@@ -6374,27 +6381,56 @@ objectNormal = oylMoved(objectNormal, 0.0);`,
       vertex,
       '#include <begin_vertex>',
       `#include <begin_vertex>
+{
+  int oylPart = int(${BICYCLE_PART_ATTRIBUTE} + 0.5);
+  bool oylFront = ${is('wheelF', 'spokesF')};
+  bool oylSpokes = ${is('spokesR', 'spokesF')};
+  vOylWheelBlur = ${is('wheelR', 'wheelF', 'spokesR', 'spokesF')} ? ${BICYCLE_STROKE_ATTRIBUTE}.z : 0.0;
+  vOylOnWheel = vec4(transformed.x, transformed.yz - (oylFront ? ${hub(AERO_FRONT_HUB_Z)} : ${hub(AERO_REAR_HUB_Z)}), (oylFront ? 1.0 : 0.0) + (oylSpokes ? 2.0 : 0.0));
+}
 transformed = oylMoved(transformed, 1.0);
-vOylRiderFade = ${RIDER_INSTANCE_ATTRIBUTE}.y;
-vOylSpokeBlur = ${BICYCLE_PART_ATTRIBUTE} > ${glslFloat(aeroBikePart('spokesR') - 0.5)} ? ${BICYCLE_STROKE_ATTRIBUTE}.z : 0.0;`,
+vOylRiderFade = ${RIDER_INSTANCE_ATTRIBUTE}.y;`,
       'vertex',
       spliced,
     );
-    shader.fragmentShader = replacedOrThrown(
-      replacedOrThrown(
-        shader.fragmentShader,
-        '#include <common>',
-        '#include <common>\nvarying float vOylRiderFade;\nvarying float vOylSpokeBlur;',
-        'fragment',
-        spliced,
-      ),
+    let fragment = replacedOrThrown(
+      shader.fragmentShader,
+      '#include <common>',
+      `#include <common>\nvarying float vOylRiderFade;\nvarying float vOylWheelBlur;\nvarying vec4 vOylOnWheel;\n${SWEPT_COVER_GLSL}`,
+      'fragment',
+      spliced,
+    );
+    fragment = replacedOrThrown(
+      fragment,
       '#include <clipping_planes_fragment>',
       /* glsl */ `#include <clipping_planes_fragment>
 ${riderFadeDiscard('vOylRiderFade')}
-  if (vOylSpokeBlur > 0.0) {
-    float oylHaze = 1.0 / (1.0 + ${glslFloat(1 / SPOKE_BLUR_COVER - 1)} * vOylSpokeBlur);
-    if (${RIDER_DITHER_GLSL} >= oylHaze) discard;
+  float oylOnSpokes = step(1.5, vOylOnWheel.w);
+  float oylOnFront = step(0.5, vOylOnWheel.w - 2.0 * oylOnSpokes);
+  float oylOut = length(vOylOnWheel.yz);
+  if (vOylWheelBlur > 0.0) {
+    float oylCover = oylSweptCover(oylOnSpokes, oylOnFront, vOylOnWheel.x, oylOut);
+    if (oylCover < 1.0 && ${RIDER_DITHER_GLSL} >= oylCover / (oylCover + (1.0 - oylCover) * vOylWheelBlur)) discard;
   }`,
+      'fragment',
+      spliced,
+    );
+    // What a turning wheel's picture runs together: the holes of its disc into
+    // the steel, and the dark blades into a haze of one soft grey.
+    fragment = replacedOrThrown(
+      fragment,
+      '#include <map_fragment>',
+      /* glsl */ `#include <map_fragment>
+  float oylHaze = vOylWheelBlur * oylOnSpokes;
+  float oylHoles = vOylWheelBlur * (1.0 - oylOnSpokes) * oylOnDisc(oylOnFront, vOylOnWheel.x, oylOut);
+  diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(${glslFloat(DISC_BLURRED_GREY)}), oylHoles), vec3(${glslFloat(SPOKE_HAZE_GREY)}), oylHaze);`,
+      'fragment',
+      spliced,
+    );
+    shader.fragmentShader = replacedOrThrown(
+      fragment,
+      '#include <metalnessmap_fragment>',
+      `#include <metalnessmap_fragment>\n  metalnessFactor *= 1.0 - oylHaze;`,
       'fragment',
       spliced,
     );
@@ -26180,15 +26216,13 @@ interface RealisticRiderPool {
  *
  * The body is MakeHuman's CC0 base mesh, rigged with its own default skeleton
  * and cut to 24 bones by `tools/realistic/blender/process_rider.py`. The
- * bicycle under it is **not downloaded**: on 2026-09-22 neither of the two
- * sources ADR 0026 D-4 names that state a licence per asset — Poly Haven's 521
- * models and ambientCG's — offered a bicycle at all, and a marketplace's label
- * is not a grant (#369). So it is `bicycle.ts`'s own parts drawn round and
- * spoked: tubes at the stylised radii, wheels with rims, tyres and spokes, drops,
- * a saddle, a crankset at the same angle. It is this repository's geometry, so
- * it has no licence surface and no `ASSETS.toml` row, and it is already right
- * about where the crank is — which #369 says a downloaded frame would have had
- * to be re-fitted to.
+ * bicycle under it is this repository's own model since #5037 (ADR 0122),
+ * `aero_bike.glb`, made from numbers by
+ * `tools/realistic/blender/process_aero_bike.py`: nothing is downloaded for it,
+ * and `ASSETS.toml` has a row for the model and for each of its maps. It was
+ * built from `bicycle.ts`'s own parts until then. The model is fitted to
+ * `bicycle.ts`'s joints, so it is right about where the crank is; what moves on
+ * it, and its own pedal width and steering axis, are `aero-bike.ts`'s.
  *
  * ## Posed from `bicycle.ts`, every frame — #349's rule survives
  *
@@ -26206,8 +26240,10 @@ interface RealisticRiderPool {
  * The pacer and the ghost wear the same body on the same bicycle, tinted by
  * {@link RIDER_TINTS} — the body through its own material's colour, the bicycle
  * and the helmet per instance. Eight draw calls for all three: three bodies
- * (a skinned mesh is not instanceable), the frame, the rubber and the metal,
- * the cranksets and the helmets.
+ * (a skinned mesh is not instanceable), the helmets, and two for each level of
+ * the bicycle that is drawn: its paint and its other parts
+ * ({@link realisticBicycleMeshes}). The rider's own is the near level and
+ * everybody else's the middle one.
  *
  * ## Dressed — #623
  *
@@ -37370,6 +37406,8 @@ export function evictRealisticWorldFromGpu(): void {
     maps.colour.dispose();
     maps.normal.dispose();
   }
+  // #5037: 6.7 MiB of the riders'.
+  for (const map of REALISTIC_BICYCLE_MAP_NAMES) world.bicycle.maps[map].dispose();
 }
 
 /**

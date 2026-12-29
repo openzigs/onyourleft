@@ -2030,8 +2030,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         numbers. ⚠️ Its steering axis and its pedals' width are
                         its own, not `bicycle.ts`'. From
                         `SPOKE_BLUR_FROM_RADIANS` a frame the spokes spread
-                        and thin, and at the full blur the wheel is held still, which is what stops them running
-                        backwards (`trackWheel`). A paint scheme is three maps
+                        into a haze, and at the full blur the wheel is held
+                        still, which is what stops them running backwards
+                        (`trackWheel`). ⚠️ So whatever is on a held wheel and
+                        is not round must thin with them: the valve and the
+                        disc's arms and holes do (`sweptCover`). Its metal
+                        mirrors the drawn ground's brightness, not the sky
+                        photograph's brown field (`rider-light.ts`
+                        §`mirroredGround`). A paint scheme is three maps
                         and a line of `AERO_BIKE_PAINT`. The shape is held by
                         `aero-bike.test.ts`, the rider's hands, feet, saddle
                         and knees by `aero-bike-contact.test.ts`, both on the

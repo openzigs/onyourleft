@@ -37,9 +37,7 @@
  *   SHAPES are built from numbers — a building's in `buildings.ts` since #500,
  *   with its doors and windows — because no source in D-4's list publishes a
  *   whole country building — see that table.
- * - {@link REALISTIC_RIDER} is the body; the bicycle under it is built in
- *   `three-renderer.ts` from `bicycle.ts`'s own parts, because no road bicycle
- *   whose own page states CC0 or CC-BY-4.0 was found (spike 0005).
+ * - {@link REALISTIC_RIDER} is the body.
  * - {@link REALISTIC_BICYCLE} is the bicycle under it since #5037: this
  *   repository's own model, in three paint schemes ({@link realisticBicycleMaps}).
  * - {@link REALISTIC_ROADSIDE_MODELS} are a street's lamp post and a

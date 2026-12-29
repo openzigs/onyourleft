@@ -210,8 +210,94 @@ export const SPOKE_BLUR_FROM_RADIANS = 0.06;
 export const SPOKE_BLUR_FULL_RADIANS = Math.PI / 24;
 /** The most the blur changes in one frame, so that one long frame does not flash it. */
 export const SPOKE_BLUR_STEP = 0.08;
-/** The share of its pixels a full blur is drawn in. */
-export const SPOKE_BLUR_COVER = 0.16;
+/**
+ * How many metres of each thing there are round a circle about the hub, which
+ * is what a turning wheel spreads evenly along that circle
+ * ({@link sweptCover}). The rear wheel has 24 spokes of 3.2 mm, 0.077 m. They
+ * are drawn as 0.2 m of {@link SPOKE_HAZE_GREY}: many faint pixels, where as
+ * few black ones as the blades have were a net of dots.
+ * A disc has six arms of about 6 mm, and a rim one valve.
+ */
+export const SWEPT_METRES = { spokes: 0.2, arms: 0.036, valve: 0.006 } as const;
+/** The linear grey of blurred spokes: about half as bright as the road on the side away from the sun. */
+export const SPOKE_HAZE_GREY = 0.14;
+/** The linear grey of a disc whose holes have blurred into it: a fifth of its ring is holes. */
+export const DISC_BLURRED_GREY = 0.4;
+/** A wheel's own rim is all further from its hub than this. Past the disc, only the valve is nearer. */
+export const AERO_RIM_INSIDE_METRES = 0.259;
+/** Each wheel's brake disc: how far to the rider's left it is, and how far out it goes. */
+export const AERO_DISCS = {
+  rear: { across: 0.0555, radius: 0.07 },
+  front: { across: 0.0345, radius: 0.08 },
+} as const;
+/** How deep a disc's ring is, and how far from its middle its arms begin: past the hub's own. */
+const DISC_RING_METRES = 0.014;
+const DISC_ARMS_FROM_METRES = 0.022;
+/** Half a disc's thickness, and the room its arms are told from the hub in. */
+const DISC_HALF_METRES = 0.0012;
+
+/**
+ * Whether a place on a wheel is on its brake disc's ring, `1` or `0`.
+ *
+ * @test-facing the shader says it again ({@link SWEPT_COVER_GLSL}):
+ * `aero-bike.test.ts` holds the two together, and this one to the model's file
+ */
+export function onDisc(front: boolean, across: number, radius: number): number {
+  const disc = front ? AERO_DISCS.front : AERO_DISCS.rear;
+  return Math.abs(across - disc.across) < DISC_HALF_METRES &&
+    radius > disc.radius - DISC_RING_METRES - 0.0005
+    ? 1
+    : 0;
+}
+
+/**
+ * The share of its pixels a place on a wheel is drawn in once the wheel is
+ * fully blurred: the metres there are of it round its circle, over the circle.
+ * So the spokes are a haze that thins from the hub to the rim, as a turning
+ * wheel's are, and the valve and the disc's arms, which are on the held wheel,
+ * do not stand still in it.
+ *
+ * The haze is in rings 5 mm wide, each up to 40 % thicker or thinner than the
+ * mean, in no order: whatever turns is drawn out along its circle, and without
+ * them the haze was an even gauze, which looked like a mesh and not like a
+ * wheel turning. A square gives the order, so that every GPU has the same one.
+ *
+ * @test-facing as {@link onDisc}
+ */
+export function sweptCover(
+  spokes: boolean,
+  front: boolean,
+  across: number,
+  radius: number,
+): number {
+  const round = 2 * Math.PI * radius;
+  if (spokes) {
+    const ring = Math.floor(radius * 200) ** 2 * 0.618034;
+    return Math.min(1, ((0.6 + 0.8 * (ring - Math.floor(ring))) * SWEPT_METRES.spokes) / round);
+  }
+  if (radius > 0.1 && radius < AERO_RIM_INSIDE_METRES) return SWEPT_METRES.valve / round;
+  const disc = front ? AERO_DISCS.front : AERO_DISCS.rear;
+  return Math.abs(across - disc.across) < DISC_HALF_METRES &&
+    radius > DISC_ARMS_FROM_METRES &&
+    onDisc(front, across, radius) === 0
+    ? SWEPT_METRES.arms / round
+    : 1;
+}
+
+/** {@link onDisc} and {@link sweptCover} in GLSL; `spokes` and `front` are 1 or 0. */
+export const SWEPT_COVER_GLSL = `float oylOnDisc(float front, float across, float radius) {
+  float disc = front > 0.5 ? ${String(AERO_DISCS.front.across)} : ${String(AERO_DISCS.rear.across)};
+  float ring = front > 0.5 ? ${String(AERO_DISCS.front.radius)} : ${String(AERO_DISCS.rear.radius)};
+  return abs(across - disc) < ${String(DISC_HALF_METRES)} && radius > ring - ${String(DISC_RING_METRES + 0.0005)} ? 1.0 : 0.0;
+}
+float oylSweptCover(float spokes, float front, float across, float radius) {
+  float circle = 6.283185307179586 * radius;
+  if (spokes > 0.5) return min(1.0, (0.6 + 0.8 * fract(floor(radius * 200.0) * floor(radius * 200.0) * 0.618034)) * ${String(SWEPT_METRES.spokes)} / circle);
+  if (radius > 0.1 && radius < ${String(AERO_RIM_INSIDE_METRES)}) return ${String(SWEPT_METRES.valve)} / circle;
+  float disc = front > 0.5 ? ${String(AERO_DISCS.front.across)} : ${String(AERO_DISCS.rear.across)};
+  if (abs(across - disc) < ${String(DISC_HALF_METRES)} && radius > ${String(DISC_ARMS_FROM_METRES)} && oylOnDisc(front, across, radius) < 0.5) return ${String(SWEPT_METRES.arms)} / circle;
+  return 1.0;
+}`;
 
 /** What {@link trackWheel} keeps between frames for one bicycle. */
 export interface WheelTracker {

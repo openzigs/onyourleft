@@ -28,6 +28,7 @@ import {
   foldSlope,
   groundBounce,
   HELMET_CREASE_RADIANS,
+  mirroredGround,
   RIDER_CLOTH_GLSL,
   RIDER_EDGE_GLSL,
   riderEdge,
@@ -89,6 +90,70 @@ describe('the light off the ground — #4644', () => {
     expect(bounceShare(0)).toBe(0.5);
     expect(bounceShare(1)).toBe(0);
     for (const up of [-1, -0.4, 0, 0.3, 1]) expect(drawn(up)).toBeCloseTo(bounceShare(up), 12);
+  });
+
+  describe('on metal, which has no colour of its own to give it back — #5037', () => {
+    const LOOK = { rough: 0.27, metal: 1, up: -0.4 };
+    /** A photograph's brown field, and a road and a verge that are not grey either. */
+    const FIELD = [0.12, 0.075, 0.045];
+    const BACK = [0.09, 0.085, 0.06];
+    const DFG = [0.9, 0.05];
+    const GREY = 0.5;
+
+    /** What a grey metal mirrors, run from the shader's own text. */
+    const mirrored = (look: Partial<typeof LOOK>, sheen = 1): readonly number[] => {
+      const { rough, metal, up } = { ...LOOK, ...look };
+      const block = /#ifdef USE_METALNESSMAP\n([\s\S]*?)#endif/.exec(RIDER_LIGHT_FRAGMENT)?.[1];
+      if (block === undefined) throw new Error('metal is told nothing of the ground');
+      const vec = (all: readonly number[]): string => `vec${String(all.length)}(${all.join(', ')})`;
+      const named = block
+        .replace('reflectedLight.indirectSpecular +=', 'found +=')
+        .replace(
+          /dot\( reflect\( - geometryViewDir, geometryNormal \), viewMatrix\[ 1 \]\.xyz \)/,
+          'up',
+        )
+        .replace(/material\.(\w+)(?!\w)(?:\.([xy]))?/g, (_, name: string, part?: string) =>
+          part === undefined ? name : `${name}.${part}`,
+        );
+      const program = new GlslProgram(`${RIDER_LIGHT_GLSL}
+const float up = ${String(up)};
+const float metalness = ${String(metal)};
+const float roughness = ${String(rough)};
+const vec3 diffuseColor = ${vec([GREY, GREY, GREY])};
+const vec2 dfg = ${vec(DFG)};
+const vec3 radiance = ${vec(FIELD)};
+const vec4 vOylRiderBounce = ${vec([...BACK, sheen])};
+vec3 mirrored() {
+  vec3 found = radiance * ${String((GREY * (DFG[0] ?? 0) + (DFG[1] ?? 0)) * metal * sheen)};
+  ${named}
+  return found;
+}`);
+      return program.call('mirrored') as readonly number[];
+    };
+
+    it('mirrors the drawn ground’s brightness below the horizon, and keeps the metal’s own hue', () => {
+      const share = GREY * 0.9 + 0.05;
+      const bright = luminance(BACK as unknown as readonly [number, number, number]) * share;
+      for (const sheen of [1, 0.6])
+        for (const each of mirrored({}, sheen)) expect(each).toBeCloseTo(bright, 12);
+      // The sky above it, and whatever is not metal, are as three had them.
+      mirrored({ up: 0.4 }).forEach((each, at) => {
+        expect(each).toBeCloseTo((FIELD[at] ?? 0) * share, 12);
+      });
+      for (const each of mirrored({ metal: 0 })) expect(each).toBe(0);
+    });
+
+    it('is half ground at the horizon, over a wider band the rougher the metal', () => {
+      const drawn = glslFunction(RIDER_LIGHT_GLSL, 'oylMirroredGround');
+      for (const rough of [0.05, 0.3, 0.7]) {
+        expect(mirroredGround(0, rough)).toBe(0.5);
+        for (const up of [-1, -0.1, -0.02, 0, 0.02, 0.1, 1])
+          expect(drawn(up, rough)).toBeCloseTo(mirroredGround(up, rough), 12);
+      }
+      expect(mirroredGround(-1, 0.7)).toBe(1);
+      expect(mirroredGround(1, 0.7)).toBe(0);
+      expect(mirroredGround(0.1, 0.7)).toBeGreaterThan(mirroredGround(0.1, 0.3));
+    });
   });
 
   it('knows the road under a rider as the photograph’s hue at the level road’s luminance', () => {
