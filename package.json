@@ -26,7 +26,7 @@
     "test:coverage:shard-2": "pnpm run test:coverage src/game/b src/game/d src/game/l --reporter=default --reporter=blob --outputFile.blob=coverage-blobs/coverage-2.json",
     "test:coverage:shard-3": "pnpm run test:coverage src/game/c src/game/e src/game/f src/game/g src/game/h src/game/m src/game/p src/game/r src/game/s src/game/t src/game/v src/game/w src/game/x src/game/y src/game/z --reporter=default --reporter=blob --outputFile.blob=coverage-blobs/coverage-3.json",
     "test:coverage:shard-4": "pnpm run test:coverage apps/web/ --exclude 'src/game/**' --reporter=default --reporter=blob --outputFile.blob=coverage-blobs/coverage-4.json",
-    "test:coverage:shard-5": "pnpm run test:coverage apps/instance/ apps/mobile/ packages/analysis/ packages/domain/ packages/fit/ packages/map-features/ packages/operate-text/ packages/physics/ packages/protocol/ packages/sensors/ packages/store/ --reporter=default --reporter=blob --outputFile.blob=coverage-blobs/coverage-5.json",
+    "test:coverage:shard-5": "pnpm run test:coverage apps/instance/ apps/map-host/ apps/mobile/ packages/analysis/ packages/domain/ packages/fit/ packages/map-features/ packages/operate-text/ packages/physics/ packages/protocol/ packages/sensors/ packages/store/ --reporter=default --reporter=blob --outputFile.blob=coverage-blobs/coverage-5.json",
     "test:coverage:merge": "vitest run --merge-reports=coverage-blobs --coverage",
     "test:uninstrumented": "vitest run apps/web/src/game/near-field.test.ts packages/fit/tools/fuzz/decode-fuzz.test.ts apps/web/src/game/realistic-textures.test.ts apps/web/tools/demo/preset-bake-archive.test.ts",
     "test:workflows": "vitest run apps/web/browser/nightly-split.test.ts apps/mobile/tools/ios-ci.test.mjs",
