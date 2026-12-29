@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { AERO_PEDAL_ACROSS_METRES } from './aero-bike';
+import { AERO_PEDAL_ACROSS_METRES, SPOKE_BLUR_FULL_RADIANS } from './aero-bike';
 import {
   bikeGap,
   bikeTriangles,
@@ -93,6 +93,7 @@ function posed(body: (typeof BODIES)[number], step: number): Posed {
   riders.group.updateMatrixWorld(true);
   const { parts, at } = riders.bicycleIn(0);
   const placed = parts.instanceMatrix.array;
+  const told = parts.geometry.getAttribute('oylRiderInstance');
   const stroke = parts.geometry.getAttribute('oylBicycleStroke');
   /** Out of the world: the bicycle's matrix is a turn and a move. */
   const inBicycle = (p: { x: number; y: number; z: number }): BikePoint => {
@@ -134,7 +135,8 @@ function posed(body: (typeof BODIES)[number], step: number): Posed {
     bicycle: bikeTriangles(shapes, {
       steer: 0,
       wheel: 0,
-      crank,
+      // What the bicycle was told, not what the body was: the two must agree.
+      crank: told.getW(at),
       pedals: [stroke.getX(at), stroke.getY(at)],
     }),
   };
@@ -231,5 +233,81 @@ describe.each(BODIES)('the %s rider on the road bike, all round a stroke — #50
     }
     // 14 mm at the least, his inner thigh as the other foot passes the top.
     expect(least).toBeGreaterThan(0.01);
+  });
+});
+
+describe('what the belt tells each bicycle it draws — #5037', () => {
+  const TURN = 2 * Math.PI;
+  /** How far `to` is on from `from`, the short way round. */
+  const on = (from: number, to: number): number => {
+    const by = (((to - from) % TURN) + TURN) % TURN;
+    return by > Math.PI ? by - TURN : by;
+  };
+  /** One frame of the rider, slot 0, and a scenery cyclist, slot 1, as their bicycles hold it. */
+  const frame = (wheelAngle: number, crankAngle: number) => {
+    const where = { y: 0, z: 0, headingX: 0, headingZ: 1, lean: 0, wheelAngle, crankAngle };
+    riders.place(
+      [{ ...where, kind: 'rider', x: 0, bodyLean: 0, pedalling: 1, rideSeconds: 0 }],
+      undefined,
+      [
+        {
+          ...where,
+          kind: 'oncoming',
+          x: 3,
+          lateral: 3,
+          along: 0,
+          look: { jersey: 0, shorts: 0, skin: 0, shoes: 0, hair: 0, frame: 0, helmet: 0 },
+        },
+      ],
+    );
+    return [0, 1].map((slot) => {
+      const { parts, at } = riders.bicycleIn(slot);
+      const told = parts.geometry.getAttribute('oylRiderInstance');
+      return {
+        wheel: told.getZ(at),
+        crank: told.getW(at),
+        blur: parts.geometry.getAttribute('oylBicycleStroke').getZ(at),
+      };
+    });
+  };
+
+  it('blurs a fast wheel’s spokes all the way and holds it still, and lets a slow one turn sharp again', () => {
+    const fast = 0.43;
+    const slow = 0.03;
+    expect(fast).toBeGreaterThan(SPOKE_BLUR_FULL_RADIANS);
+    let angle = 0;
+    const roll = (step: number) =>
+      Array.from({ length: 40 }, () => {
+        angle = (angle + step) % TURN;
+        return frame(angle, 0);
+      });
+    const standing = frame(angle, 0);
+    const sped = roll(fast);
+    const slowed = roll(slow);
+    for (const slot of [0, 1]) {
+      const of = (frames: typeof sped) =>
+        frames.map((each) => each[slot] ?? { wheel: NaN, blur: NaN });
+      expect(standing[slot]?.blur, `slot ${String(slot)}`).toBe(0);
+      const [first] = of(sped);
+      expect(first?.blur).toBeGreaterThan(0);
+      expect(first?.blur).toBeLessThan(1);
+      for (const [frames, blur, step] of [
+        [of(sped), 1, 0],
+        [of(slowed), 0, slow],
+      ] as const) {
+        const settled = frames.slice(-20);
+        for (const [index, each] of settled.entries()) {
+          expect(each.blur, `slot ${String(slot)}`).toBeCloseTo(blur, 6);
+          const before = settled[index - 1];
+          if (before !== undefined) expect(on(before.wheel, each.wheel)).toBeCloseTo(step, 5);
+        }
+      }
+    }
+  });
+
+  it('turns each bicycle’s cranks to its own rider’s angle, however many turns into the ride', () => {
+    for (const crank of [0, 1.1, 4, 1000 * TURN + 2]) {
+      for (const each of frame(0, crank)) expect(each.crank).toBeCloseTo(crank % TURN, 5);
+    }
   });
 });
