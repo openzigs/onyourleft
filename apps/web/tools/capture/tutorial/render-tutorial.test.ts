@@ -10,7 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { releaseVersion } from '../../app-version/app-version';
-import { madeFrom, renderTutorial, rideProblem, tutorialMp4Args } from './render-tutorial';
+import {
+  madeFrom,
+  renderTutorial,
+  rideProblem,
+  rideShape,
+  tutorialMp4Args,
+} from './render-tutorial';
+import { SHAPES } from './tutorial-args';
 import { planTutorial, type PlannedStep } from './tutorial-plan';
 import type { TutorialScript } from './tutorial-script';
 
@@ -40,6 +47,15 @@ const [ordinary, pausing, after] = planTutorial(
 ).scenes[0]?.steps as [PlannedStep, PlannedStep, PlannedStep];
 const STEPS = [ordinary, pausing, after];
 const lastOf = ({ first, frames }: PlannedStep): number => first + frames - 1;
+
+describe('what a ride scene is filmed on — #5011', () => {
+  it('is the film’s own shape, or its larger one where the scene asks and there is one', () => {
+    const { tablet, phone } = SHAPES;
+    expect(rideShape({}, tablet)).toEqual(tablet);
+    expect(rideShape({ larger: true }, tablet)).toEqual({ ...tablet, ratio: tablet.larger });
+    expect(rideShape({ larger: true }, phone)).toEqual(phone);
+  });
+});
 
 describe('a ride scene’s frame', () => {
   it('is a capture’s until a step has done something: the realistic world, drawn once', () => {

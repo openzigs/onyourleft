@@ -9,6 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { STALLING_CADENCE, watts } from '@onyourleft/domain';
 import { athleteId, recordingSessionId } from '@onyourleft/store';
 import { createIndoorBikeDataProfile, heartRateProfile } from '@onyourleft/sensors/protocol';
 import { createWebBluetoothTransport } from '@onyourleft/sensors/web-bluetooth';
@@ -61,6 +62,7 @@ function bench() {
       radio.change(change);
     },
     radio,
+    controller,
     snapshot: () => controller.getSnapshot(),
     askForControl: async () => {
       void controller.requestTrainerControl();
@@ -159,6 +161,72 @@ describe('pairing without hardware', () => {
       ['trainer', 'disconnected'],
       ['heart-rate', 'connected'],
     ]);
+  });
+});
+
+describe('the rider on the made-up trainer — #5011', () => {
+  /** What the power and cadence readings are, or the state they are in. */
+  const reads = (now: Snapshot): Record<string, number | string> =>
+    Object.fromEntries(
+      now.metrics
+        .filter(({ id }) => id === 'power' || id === 'cadence')
+        .map(({ id, state }) => [id, state.kind === 'live' ? state.value : state.kind]),
+    );
+
+  it('not pedalling yet, connected and sending nothing; then the readings come, and stop again', async () => {
+    const { change, pair, controller, snapshot } = bench();
+    change({ legs: 'still' });
+    expect(trainerOf(await pair('trainer'))).toMatchObject({ link: 'connected' });
+    expect(reads(snapshot())).toEqual({ power: 'waiting', cadence: 'waiting' });
+    change({ legs: 'steady' });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(reads(snapshot())['cadence']).toBeGreaterThan(80);
+    change({ legs: 'still' });
+    await vi.advanceTimersByTimeAsync(8000);
+    // As the Ride screen asks it to every second.
+    await controller.tickNow();
+    expect(reads(snapshot())).toEqual({ power: 'stale', cadence: 'stale' });
+    expect(trainerOf(snapshot())).toMatchObject({ link: 'connected' });
+  });
+
+  it('slows, below the cadence a held target is eased at', async () => {
+    const { change, pair, snapshot } = bench();
+    await pair('trainer');
+    change({ legs: 'slow' });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(reads(snapshot())['cadence']).toBeLessThan(STALLING_CADENCE);
+    // The strap’s change leaves the legs as they were.
+    change({ strap: 'ready' });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(reads(snapshot())['cadence']).toBeLessThan(STALLING_CADENCE);
+  });
+
+  it('rides the power the app holds it at, until it is let go', async () => {
+    const { pair, askForControl, controller, snapshot } = bench();
+    await pair('trainer');
+    expect(reads(snapshot())['power']).toBeGreaterThan(170);
+    await askForControl();
+    void controller.setTargetPower(watts(300));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(Math.abs(Number(reads(snapshot())['power']) - 300)).toBeLessThanOrEqual(3);
+    void controller.clearTargetPower();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(reads(snapshot())['power']).toBeLessThan(195);
+    expect(reads(snapshot())['power']).toBeGreaterThan(170);
+  });
+});
+
+describe('Bluetooth switched off — #5011', () => {
+  it('is what the app’s own check is told, and on again', async () => {
+    const { radio } = bench();
+    const available = () => radio.bluetooth.getAvailability?.();
+    expect(await available()).toBe(true);
+    radio.change({ radio: 'off' });
+    expect(await available()).toBe(false);
+    radio.change({ trainer: 'ready' });
+    expect(await available()).toBe(false);
+    radio.change({ radio: 'on' });
+    expect(await available()).toBe(true);
   });
 });
 

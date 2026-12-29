@@ -23,7 +23,8 @@
 import { refusedWords } from '../../../src/demo/caption-words';
 import type { CaptureScene } from '../../../src/game/capture-scene';
 import { matchHash } from '../../../src/shell/routes';
-import type { BluetoothChange } from './radio-bench';
+import type { CaptureRideScreen } from '../capture-device';
+import type { BluetoothChange, DeviceKey } from './radio-bench';
 import { instanceOnlyProblem } from '../video-script';
 import { cardButtons, cardWords, type Card } from './tutorial-cards';
 
@@ -59,6 +60,8 @@ export interface TutorialStep {
   readonly tap?: Control;
   /** Taps the box, then types over what is in it. */
   readonly type?: { readonly into: Control; readonly text: string };
+  /** Touches a list to choose from, which then holds the choice with exactly these words. */
+  readonly choose?: { readonly from: Control; readonly option: string };
   /** Scrolls until the control is in the middle of the screen, or as near as it goes. */
   readonly scroll?: Control;
   /** A change to the made-up trainer and strap; a menu scene's alone. */
@@ -75,6 +78,20 @@ export interface TutorialStep {
   readonly seconds?: number;
 }
 
+/**
+ * One thing done before a scene is filmed, by the app's own controls and as a
+ * touch does it: a screen opened, a control used, a change to the made-up
+ * devices, then `seconds` of the app's own clock let run. #5011.
+ */
+export interface BeforeStep extends Pick<TutorialStep, 'tap' | 'type' | 'choose' | 'bluetooth'> {
+  readonly open?: string;
+  /** Up to {@link BEFORE_MOST_SECONDS}: a ride has to have been ridden. */
+  readonly seconds?: number;
+}
+
+/** The longest one {@link BeforeStep} lets run: an hour. */
+export const BEFORE_MOST_SECONDS = 3600;
+
 export interface TutorialScene {
   /** Lowercase letters, digits and hyphens, unique in its tutorial. */
   readonly id: string;
@@ -87,13 +104,30 @@ export interface TutorialScene {
    * paired and forgotten on the Devices screen before the scene is filmed.
    * Absent, they are as the last menu scene left them.
    */
-  readonly paired?: readonly (keyof BluetoothChange)[];
+  readonly paired?: readonly DeviceKey[];
+  /** What is done before the scene's screen is opened, after the devices are {@link paired}. */
+  readonly before?: readonly BeforeStep[];
+  /**
+   * Filmed on a visit of its own, so that what is done in it, and before it, is
+   * in no other scene: a finished ride, shown before the first has been ridden.
+   */
+  readonly apart?: true;
   /** `phone`: the screen in the phone's own app, on a page of its own (`phone-app.ts`). */
   readonly app?: 'phone';
   /** The screen it opens, `#/devices`; absent, it goes on from the last menu scene. */
   readonly open?: string;
   /** A capture scene's ride (`src/game/capture-scene.ts`) in place of a menu, from `from` seconds into it. */
-  readonly ride?: { readonly capture: string; readonly from?: number };
+  readonly ride?: {
+    readonly capture: string;
+    readonly from?: number;
+    /** What the rider has chosen in Settings, Ride screen. Absent, a capture's own choices. */
+    readonly screen?: CaptureRideScreen;
+    /**
+     * Filmed on a larger tablet, where the shape has one: a panel tucks away only
+     * on a page taller than the usual one (`panel-tabs.ts` §`PANEL_TABS_MEDIA`).
+     */
+    readonly larger?: true;
+  };
   readonly steps: readonly TutorialStep[];
 }
 
@@ -147,7 +181,7 @@ export function tutorialLines(script: TutorialScript): string[] {
   return script.scenes.flatMap((scene) => scene.steps.flatMap((step) => step.say ?? []));
 }
 
-const ACTIONS = ['tap', 'type', 'scroll', 'bluetooth', 'press'] as const;
+const ACTIONS = ['tap', 'type', 'choose', 'scroll', 'bluetooth', 'press'] as const;
 
 /** The one thing `step` does after its lines, if anything. */
 export function actionOf(step: TutorialStep): (typeof ACTIONS)[number] | undefined {
@@ -199,6 +233,7 @@ export function tutorialProblems(
         problems.push(`${where}: the phone’s app has no made-up devices`);
       }
     }
+    problems.push(...beforeProblems(scene, where));
     if (scene.ride === undefined) {
       if (scene.open === undefined && !menu) {
         problems.push(`${where}: the first menu scene opens a screen`);
@@ -206,8 +241,9 @@ export function tutorialProblems(
       if (scene.open !== undefined && matchHash(scene.open).route.id === 'not-found') {
         problems.push(`${where}: the app has no screen at ${scene.open}`);
       }
-      // The phone's app is a page of its own, which no later scene goes on from.
-      menu ||= scene.app === undefined;
+      // The phone's app is a page of its own, which no later scene goes on from,
+      // and so is a visit apart.
+      menu ||= scene.app === undefined && scene.apart === undefined;
     } else {
       problems.push(...rideProblems(scene, where, rides));
     }
@@ -215,6 +251,35 @@ export function tutorialProblems(
       const at = `${where} step ${String(index + 1)}`;
       problems.push(...stepProblems(step, at, said));
       problems.push(...listProblems(step, scene.steps[index - 1], scene.steps[index + 1], at));
+    }
+  }
+  return problems;
+}
+
+/** What is done before a scene is done on the way to a screen it opens in the browser's app. */
+function beforeProblems(scene: TutorialScene, where: string): string[] {
+  const problems: string[] = [];
+  if (
+    (scene.before !== undefined || scene.apart === true) &&
+    (scene.open === undefined || scene.app !== undefined || scene.ride !== undefined)
+  ) {
+    problems.push(`${where}: something is done before a screen of the browser’s app opens`);
+  }
+  for (const [index, step] of (scene.before ?? []).entries()) {
+    const at = `${where} before ${String(index + 1)}`;
+    if ([step.open, step.tap, step.type, step.choose, step.bluetooth].filter(Boolean).length > 1) {
+      problems.push(`${at}: does one thing`);
+    }
+    if (step.open !== undefined && matchHash(step.open).route.id === 'not-found') {
+      problems.push(`${at}: the app has no screen at ${step.open}`);
+    }
+    if (
+      step.seconds !== undefined &&
+      !(Number.isInteger(step.seconds) && step.seconds > 0 && step.seconds <= BEFORE_MOST_SECONDS)
+    ) {
+      problems.push(
+        `${at}: runs a whole number of seconds up to ${String(BEFORE_MOST_SECONDS)}, not ${String(step.seconds)}`,
+      );
     }
   }
   return problems;
@@ -287,7 +352,7 @@ function stepProblems(
   if (step.type?.text === '') problems.push(`${where}: types nothing`);
   if (step.card !== undefined) {
     for (const words of cardWords(step.card)) said(`${where} card`, words);
-    if (step.tap ?? step.type ?? step.scroll) {
+    if (step.tap ?? step.type ?? step.choose ?? step.scroll) {
       problems.push(`${where}: touches the app behind a card`);
     }
     if (step.look !== undefined) {

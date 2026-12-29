@@ -11,6 +11,7 @@ import {
   LIST_CLOSE,
   LIST_EMPTY,
   MARK_WORDS,
+  SWITCH_WORDS,
   type Card,
 } from './tutorial-cards';
 
@@ -88,6 +89,29 @@ describe('a tutorial’s cards — #5010', () => {
     const credited = page({ kind: 'next', title: 'A' }).querySelector('.credits');
     expect(credited?.hasAttribute('data-keep')).toBe(true);
     expect(clip.querySelector('img')?.getAttribute('src')).toBe('data:picture');
+  });
+
+  it('has a switch that says whether it is on, and is pressed by what it is for — #5011', () => {
+    const settings = (on: boolean): Card => ({
+      kind: 'panel',
+      as: 'phone',
+      title: 'Settings',
+      toggle: { name: 'Blue & tooth', on },
+    });
+    for (const on of [true, false]) {
+      expect(pressable(settings(on))).toEqual(['Blue & tooth']);
+      expect(cardButtons(settings(on))).toEqual(['Blue & tooth']);
+      const drawn = page(settings(on)).querySelector('.toggle');
+      expect(drawn?.textContent).toBe(`Blue & tooth${on ? SWITCH_WORDS.on : SWITCH_WORDS.off}`);
+      expect(drawn?.classList.contains('on')).toBe(on);
+    }
+    expect(cardWords(settings(true))).toEqual(['Settings', 'Blue & tooth']);
+  });
+
+  it('ends a set’s last video with the credits and no next one — #5011', () => {
+    const text = page({ kind: 'end' }).textContent;
+    expect(text).toBe('Made by A & B');
+    expect(cardWords({ kind: 'end' })).toEqual([]);
   });
 
   it('refuses a clip with no picture', () => {

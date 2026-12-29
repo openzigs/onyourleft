@@ -14,6 +14,7 @@
  * | `panel` | a drawing of another screen: a system's question, a phone, another app |
  * | `marks` | names in a row, each ticked, crossed or neither yet |
  * | `next` | the closing card: the video to watch after this one |
+ * | `end` | the closing card of a set's last video, which names none (#5011) |
  *
  * ⚠️ **A drawing says that it is one** ({@link DRAWING}) and copies nobody's
  * window: the real list belongs to the browser and is never in the picture.
@@ -33,13 +34,16 @@ export type Card =
       readonly as: 'phone' | 'window';
       readonly title: string;
       readonly lines?: readonly string[];
+      /** #5011: a switch and what it is for, pressed by those words. */
+      readonly toggle?: { readonly name: string; readonly on: boolean };
       readonly button?: string;
     }
   | {
       readonly kind: 'marks';
       readonly items: readonly { readonly name: string; readonly mark?: 'yes' | 'no' }[];
     }
-  | { readonly kind: 'next'; readonly title: string };
+  | { readonly kind: 'next'; readonly title: string }
+  | { readonly kind: 'end' };
 
 /** Written on every drawing, so nobody looks for one in the app. */
 export const DRAWING = 'Drawing';
@@ -49,13 +53,16 @@ export const LIST_EMPTY = 'Nothing in the list yet';
 export const LIST_CLOSE = 'Close';
 /** What a mark means, in words beside it, never only a colour. */
 export const MARK_WORDS = { yes: 'Can pair', no: 'Cannot pair' } as const;
+/** What a drawn switch says of itself. */
+export const SWITCH_WORDS = { on: 'On', off: 'Off' } as const;
 /** Over the closing card's title. */
 export const NEXT = 'Next:';
 
 /** What can be pressed on `card`, by its words. */
 export function cardButtons(card: Card): string[] {
   if (card.kind === 'devices') return [...card.names, LIST_CLOSE];
-  return card.kind === 'panel' && card.button !== undefined ? [card.button] : [];
+  if (card.kind !== 'panel') return [];
+  return [card.toggle?.name, card.button].flatMap((words) => (words === undefined ? [] : [words]));
 }
 
 /** The words a script put on `card`. */
@@ -98,11 +105,21 @@ const MARK_LINES = { yes: 'M5 13l5 5L20 6', no: 'M6 6l12 12M18 6L6 18' } as cons
 const mark = (which: 'yes' | 'no'): string =>
   `<svg viewBox="0 0 24 24"><path d="${MARK_LINES[which]}"/></svg>`;
 
+/** A switch, which says in words as well as by its place whether it is on. */
+const toggle = ({ name, on }: { readonly name: string; readonly on: boolean }): string =>
+  `<div class="toggle ${on ? 'on' : 'off'}" data-press="${escaped(name)}">` +
+  `${words('name', name)}${words('means', on ? SWITCH_WORDS.on : SWITCH_WORDS.off)}` +
+  `${element('track', element('knob', ''))}</div>`;
+
 /** `card` as HTML, for {@link CARD_STYLE}. What no caption may cover has `data-keep`. */
 export function cardHtml(card: Card, parts: CardParts): string {
   const keep = (kind: string, inside: string): string =>
     `<div class="${kind}" data-keep>${inside}</div>`;
   const logo = `<img class="logo" src="${parts.logo}">`;
+  const credits =
+    parts.credits.length === 0
+      ? ''
+      : keep('credits', parts.credits.map((credit) => words('credit', credit)).join(''));
   switch (card.kind) {
     case 'clip':
       if (parts.picture === undefined) throw new Error(`tutorial: no picture of ${card.clip}`);
@@ -112,11 +129,10 @@ export function cardHtml(card: Card, parts: CardParts): string {
     case 'next':
       return element(
         'full',
-        keep('stack', logo + words('next', NEXT) + words('title', card.title)) +
-          (parts.credits.length === 0
-            ? ''
-            : keep('credits', parts.credits.map((credit) => words('credit', credit)).join(''))),
+        keep('stack', logo + words('next', NEXT) + words('title', card.title)) + credits,
       );
+    case 'end':
+      return element('full', keep('stack', logo) + credits);
     case 'devices':
       return element(
         'over',
@@ -138,6 +154,7 @@ export function cardHtml(card: Card, parts: CardParts): string {
           words('drawing', DRAWING) +
             words('heading', card.title) +
             (card.lines ?? []).map((line) => words('line', line)).join('') +
+            (card.toggle === undefined ? '' : toggle(card.toggle)) +
             (card.button === undefined ? '' : press('button', card.button)),
         ),
       );
@@ -197,6 +214,12 @@ export const CARD_STYLE = `
 .row { background: rgb(0 0 0 / 0.1); }
 .button { text-align: center; color: var(--oyl-color-hud-ink); background: var(--oyl-color-hud-surface); }
 .phone .button { margin-top: auto; }
+.toggle { display: flex; align-items: center; gap: 0.5em; margin-top: 1em; }
+.toggle .name { margin-right: auto; font-size: 1.1em; }
+.track { width: 3em; padding: 0.2em; border-radius: 2em; background: var(--oyl-color-hud-border); }
+.knob { width: 1.3em; height: 1.3em; border-radius: 50%; background: var(--oyl-color-hud-ink); }
+.on .track { background: var(--oyl-color-accent); }
+.on .knob { margin-left: auto; background: var(--oyl-color-hud-surface); }
 .quiet { align-self: flex-end; color: inherit; background: none; border: 0.08em solid currentcolor; }
 .marks { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.8em; }
 .item { display: flex; flex-direction: column; align-items: center; justify-content: center;

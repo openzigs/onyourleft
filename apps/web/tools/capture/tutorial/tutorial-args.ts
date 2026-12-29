@@ -3,7 +3,11 @@
 /** What `tutorial` is asked for — #5009. `tutorial.ts` is the command. */
 
 import { CONNECT_TUTORIAL } from './scripts/connect';
+import { FIRST_RIDE_TUTORIAL } from './scripts/first-ride';
+import { NO_POWER_TUTORIAL } from './scripts/no-power';
+import { RIDE_SCREEN_TUTORIAL } from './scripts/ride-screen';
 import { SAMPLE_TUTORIAL } from './scripts/sample';
+import { WORKOUTS_TUTORIAL } from './scripts/workouts';
 import type { TutorialScript } from './tutorial-script';
 
 /** A picture's size, and how many of its pixels are one of the page's, across. */
@@ -11,15 +15,17 @@ export interface Shape {
   readonly width: number;
   readonly height: number;
   readonly ratio: number;
+  /** #5011: the ratio for a ride filmed on a larger one (`TutorialScene.ride`), if there is one. */
+  readonly larger?: number;
 }
 
 /**
  * What a tutorial is filmed on. `tablet` is held sideways: a page 1280 wide,
- * as the app's own tablet is, in the shape a video is watched in. `phone` is
- * held upright: a page 432 × 768.
+ * as the app's own tablet is, in the shape a video is watched in; a larger one
+ * is a page 1536 wide. `phone` is held upright: a page 432 × 768.
  */
 export const SHAPES = {
-  tablet: { width: 1920, height: 1080, ratio: 1.5 },
+  tablet: { width: 1920, height: 1080, ratio: 1.5, larger: 1.25 },
   phone: { width: 1080, height: 1920, ratio: 2.5 },
 } as const satisfies Readonly<Record<string, Shape>>;
 
@@ -33,6 +39,10 @@ export interface TutorialRequest {
 /** The tutorials, by the name `--script` takes. */
 export const TUTORIALS: Readonly<Record<string, TutorialScript>> = {
   connect: CONNECT_TUTORIAL,
+  'first-ride': FIRST_RIDE_TUTORIAL,
+  'no-power': NO_POWER_TUTORIAL,
+  'ride-screen': RIDE_SCREEN_TUTORIAL,
+  workouts: WORKOUTS_TUTORIAL,
   sample: SAMPLE_TUTORIAL,
 };
 
