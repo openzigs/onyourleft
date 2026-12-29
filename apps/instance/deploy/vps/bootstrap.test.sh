@@ -19,6 +19,14 @@
 # built from the same rules; ${S}/ufw-status-drop, when it holds a pattern,
 # leaves matching lines out (a rule ufw has but has not loaded).
 #
+# The fake box can have an OLD SSHD, as a stock Ubuntu 24.04 image did (#5069):
+# ${S}/old-sshd holds the pid of a real process of the suite's, which `ss`
+# shows listening on port 22 while it lives (as sshd, or as the name in
+# ${S}/old-sshd-name), and while it does no unit can bind the port and nobody
+# gets a host key. systemctl ends it when it stops ssh.service, but only while
+# ssh.service reads as active: ${S}/alias-loses-sshd makes `enable
+# ssh.service` lose that state, as the real one can.
+#
 # The login records are binary, as on a box: fixed-width records padded with
 # NUL bytes (utmp_record, lastlog_record below).
 #
@@ -58,7 +66,7 @@ out=""
 code=0
 
 cleanup() { [ -n "${tmp}" ] && rm -rf "${tmp}"; }
-trap cleanup EXIT
+trap 'end_stand_ins 2> /dev/null; cleanup' EXIT
 
 ok() {
   pass=$((pass + 1))
@@ -97,6 +105,7 @@ setting() { sed "s|^$2=.*|$2=$3|" "${R}$1" > "${R}$1.new" && mv "${R}$1.new" "${
 # a moment the family had no cap.
 # (grep -c exits 1 when it counts none: the change itself still worked.)
 cap_count() { grep -c -- '--comment onyourleft-connection-cap' "${f}" >> "${S}/${0##*/}-cap-counts" || :; }
+old_sshd() { [ -e "${S}/old-sshd" ] && kill -0 "$(cat "${S}/old-sshd")" 2> /dev/null; }
 case "${0##*/}" in
   id)
     case "$1" in
@@ -152,10 +161,38 @@ case "${0##*/}" in
       list-unit-files) e="$(unit_field "$3" 2)"; [ -z "${e}" ] || printf '%s %s\n' "$3" "${e}" ;;
       enable)
         log "$@"
+        # ${S}/<unit>-no-<verb>: that verb fails for that unit (#5069).
+        [ -e "${S}/$2-no-enable" ] && exit 1
+        # ${S}/hup-on-enable: the session that runs bootstrap.sh drops here.
+        [ "$2" = ssh.service ] && [ -e "${S}/hup-on-enable" ] && kill -HUP "${PPID}"
         if [ "$2" = --now ]; then unit_set "$3" enabled active; else unit_set "$2" enabled ""; fi
+        [ "$2" = ssh.service ] && [ -e "${S}/alias-loses-sshd" ] && unit_set ssh.service "" inactive
+        true
         ;;
-      disable) log "$@"; unit_set "$3" disabled inactive ;;
-      start) log "$@"; unit_set "$2" "" active ;;
+      disable)
+        log "$@"
+        if [ "$2" = --now ]; then
+          unit_set "$3" disabled inactive
+          [ ! -e "${S}/$3-no-disable" ]
+        else
+          unit_set "$2" disabled ""
+        fi
+        ;;
+      stop)
+        log "$@"
+        if [ "$2" = ssh.service ] && [ "$(unit_field "$2" 3)" = active ] && old_sshd; then
+          kill "$(cat "${S}/old-sshd")"
+        fi
+        unit_set "$2" "" inactive
+        ;;
+      start)
+        log "$@"
+        # ${S}/hup-on-start: or here.
+        [ -e "${S}/hup-on-start" ] && kill -HUP "${PPID}"
+        case "$2" in ssh.*) old_sshd && exit 1 ;; esac
+        [ -e "${S}/$2-no-start" ] && exit 1
+        unit_set "$2" "" active
+        ;;
       restart | daemon-reload)
         log "$@"
         # The connection cap's unit runs the script bootstrap.sh wrote, with
@@ -225,7 +262,29 @@ case "${0##*/}" in
         ;;
     esac
     ;;
-  sshd) [ ! -e "${S}/sshd-invalid" ] ;;
+  # sshd -t refuses to run without its privilege separation directory (#5069).
+  sshd) [ ! -e "${S}/sshd-invalid" ] && [ -d "${R}/run/sshd" ] ;;
+  # A host key from whatever unit runs, unless the old sshd holds the port.
+  # ${S}/no-key-from: a unit or an address that never gives one.
+  # ${S}/banner-only-from: a unit whose sshd greets, then hangs up. As a newer
+  # OpenSSH's, the greeting is a comment on stdout, with or without a key.
+  # ${S}/keyscan-drops: how many tries sshd turns away first.
+  ssh-keyscan)
+    old_sshd && exit 1
+    drops="$(cat "${S}/keyscan-drops" 2> /dev/null || printf 0)"
+    if [ "${drops}" -gt 0 ]; then
+      printf '%s\n' "$((drops - 1))" > "${S}/keyscan-drops"
+      exit 1
+    fi
+    unit=''
+    for u in ssh.socket ssh.service; do [ "$(unit_field "${u}" 3)" = active ] && unit="${u}"; done
+    [ -n "${unit}" ] || exit 1
+    grep -qxF -e "${unit}" -e "$(last "$@")" "${S}/no-key-from" 2> /dev/null && exit 1
+    printf '# %s:22 SSH-2.0-OpenSSH_10.3\n' "$(last "$@")"
+    grep -qxF -e "${unit}" "${S}/banner-only-from" 2> /dev/null && exit 0
+    printf '%s ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample\n' "$(last "$@")"
+    ;;
+  sleep) ;;
   # `ssh -Q kex`: the key exchanges this OpenSSH knows (#3902).
   # ${S}/no-ssh: no ssh client on the box (#3919), as the shell answers one.
   ssh)
@@ -313,7 +372,12 @@ case "${0##*/}" in
           printf 'Status: inactive\n'
         fi
         ;;
-      default) log "$@"; setting /etc/default/ufw DEFAULT_INPUT_POLICY '"DROP"' ;;
+      default)
+        # ${S}/term-on-ufw: somebody stops the run here, after the sshd step.
+        [ -e "${S}/term-on-ufw" ] && kill -TERM "${PPID}"
+        log "$@"
+        setting /etc/default/ufw DEFAULT_INPUT_POLICY '"DROP"'
+        ;;
       logging) log "$@"; setting /etc/ufw/ufw.conf LOGLEVEL "$2" ;;
       enable) log "$@"; setting /etc/ufw/ufw.conf ENABLED yes ;;
       delete)
@@ -330,13 +394,25 @@ case "${0##*/}" in
     esac
     ;;
   ip) ;;
-  ss) cat "${S}/tcp" ;;
+  ss)
+    case "$1" in
+      *l*)
+        if old_sshd; then
+          for a in 0.0.0.0 '[::]'; do
+            printf 'LISTEN 0 4096 %s:22 %s:* users:(("%s",pid=%s,fd=3))\n' "${a}" "${a}" \
+              "$(cat "${S}/old-sshd-name" 2> /dev/null || printf sshd)" "$(cat "${S}/old-sshd")"
+          done
+        fi
+        ;;
+      *) cat "${S}/tcp" ;;
+    esac
+    ;;
 esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
   for name in id getent dpkg dpkg-query apt-get curl gpg systemctl sshd ssh tailscale loginctl passwd \
-    swapon swapoff sysctl journalctl ufw ip ss iptables ip6tables; do
+    swapon swapoff sysctl journalctl ufw ip ss iptables ip6tables ssh-keyscan sleep; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -1019,6 +1095,156 @@ run_bootstrap
 check "no ssh client: FAIL that names it, no drop-in, ufw untouched" \
   '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- the ssh client is not installed or could not list its key exchanges (ssh -Q kex): install openssh-client; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
 
+# --- an old sshd that systemd has lost (#5069) ---------------------------------
+
+# stand_in [trap]: a process of the suite's own that stands in for an sshd; its
+# pid. With `trap` it ignores TERM. Started from a subshell, so that bash says
+# nothing when it is killed.
+stand_ins=""
+stand_in() {
+  if [ "${1:-}" = trap ]; then
+    (bash -c 'trap "" TERM; while :; do sleep 1; done' > /dev/null 2>&1 & printf '%s' "$!")
+  else
+    (sleep 300 > /dev/null 2>&1 & printf '%s' "$!")
+  fi
+}
+end_stand_ins() {
+  local p
+  for p in ${stand_ins}; do kill -KILL "${p}" 2> /dev/null; done
+  stand_ins=""
+}
+alive() { kill -0 "$1" 2> /dev/null; }
+unit_is() { grep -qx "$1" "${S}/units"; }
+sshd_unit_dropin() { cat "${ROOT}/etc/systemd/system/ssh.service.d/50-onyourleft.conf" 2> /dev/null; }
+# as_found: sshd runs from ssh.socket again, with neither file of this script.
+as_found() {
+  unit_is "ssh.socket enabled active" && grep -q "^ssh.service disabled " "${S}/units" \
+    && [ -z "$(sshd_dropin)" ] && [ -z "$(sshd_unit_dropin)" ]
+}
+# reloads_first <how many>: this run started ssh.service so many times, each
+# right after a daemon-reload and a stop. Without the reload systemd starts it
+# with the settings it read before the file changed.
+reloads_first() {
+  tail -n +"$((before_actions + 1))" "${S}/actions" | awk -v want="$1" '
+    $0 == "systemctl start ssh.service" {
+      n++
+      if (b != "systemctl daemon-reload" || a != "systemctl stop ssh.service") bad = 1
+    }
+    { b = a; a = $0 }
+    END { exit bad || n != want }'
+}
+ANSWERS_AGAIN='; the previous arrangement is back, and sshd answers'
+
+new_box
+: > "${S}/alias-loses-sshd"
+old="$(stand_in)"
+open_session="$(stand_in)"
+stand_ins="${old} ${open_session}"
+printf '%s\n' "${old}" > "${S}/old-sshd"
+run_bootstrap
+check "systemd lost the old sshd: it is ended, the new one starts, and the run passes" \
+  '[ "${code}" -eq 0 ] && ! alive "${old}" && unit_is "ssh.service enabled active" && unit_is "ssh.socket disabled inactive" && grep -qx "PASS sshd hardened (changed)" <<< "${out}"'
+check "systemd lost the old sshd: an sshd that listens on nothing, an open session, is left alone" 'alive "${open_session}"'
+end_stand_ins
+
+new_box
+: > "${S}/alias-loses-sshd"
+old="$(stand_in trap)"
+stand_ins="${old}"
+printf '%s\n' "${old}" > "${S}/old-sshd"
+sleep 0.3
+run_bootstrap
+check "an old sshd that ignores TERM is killed" '[ "${code}" -eq 0 ] && ! alive "${old}"'
+end_stand_ins
+
+new_box
+old="$(stand_in)"
+stand_ins="${old}"
+printf 'other\n' > "${S}/old-sshd-name"
+: > "${S}/alias-loses-sshd"
+printf '%s\n' "${old}" > "${S}/old-sshd"
+run_bootstrap
+check "another program on port 22 is not ended; FAIL says no login works and names both ways back" \
+  '[ "${code}" -ne 0 ] && alive "${old}" && grep -qx "FAIL sshd hardened -- sshd did not answer after the restart, and the previous arrangement does not answer either" <<< "${out}" && grep -q "^bootstrap: no new SSH login works. .*restart the box from the provider.*console with the break-glass password" <<< "${out}" && pass_or_fail_only && no_values'
+end_stand_ins
+
+# The new arrangement does not work: what the box had comes back.
+for fault in ssh.service-no-start no-key-from banner-only-from; do
+  new_box
+  printf 'ssh.service\n' > "${S}/${fault}"
+  run_bootstrap
+  check "sshd does not answer after the restart (${fault}): the socket and the files are put back, FAIL, ufw untouched" \
+    '[ "${code}" -ne 0 ] && grep -qxF "FAIL sshd hardened -- sshd did not answer after the restart${ANSWERS_AGAIN}" <<< "${out}" && as_found && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
+done
+
+new_box
+: > "${S}/ssh.service-no-enable"
+run_bootstrap
+check "ssh.service cannot be enabled: the socket and the files are put back, and FAIL" \
+  '[ "${code}" -ne 0 ] && grep -qxF "FAIL sshd hardened -- could not enable ssh.service${ANSWERS_AGAIN}" <<< "${out}" && as_found'
+
+new_box
+: > "${S}/ssh.socket-no-disable"
+run_bootstrap
+check "ssh.socket cannot be disabled: the socket and the files are put back, and FAIL" \
+  '[ "${code}" -ne 0 ] && grep -qxF "FAIL sshd hardened -- could not disable ssh.socket${ANSWERS_AGAIN}" <<< "${out}" && as_found'
+
+# The move to the tailnet only: a box whose sshd answers on every address, and
+# not at the tailnet one.
+new_box
+rm "${S}/sessions/3"
+run_bootstrap
+everywhere="$(sshd_dropin)"
+session 3 "${TS4}"
+printf '%s\n' "${TS4}" > "${S}/no-key-from"
+before_actions="$(wc -l < "${S}/actions")"
+run_bootstrap
+check "sshd does not answer at the tailnet address: it stays on every address, and public 22 stays open" \
+  '[ "${code}" -ne 0 ] && grep -qxF "FAIL sshd hardened -- sshd did not answer after the restart${ANSWERS_AGAIN}" <<< "${out}" && [ -n "${everywhere}" ] && [ "$(sshd_dropin)" = "${everywhere}" ] && [ -n "$(sshd_unit_dropin)" ] && unit_is "ssh.service enabled active" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+# ssh.service was enabled already, so nothing else in the run reloads systemd.
+check "sshd does not answer at the tailnet address: systemd reads the new settings, then the old ones, before each start" \
+  'reloads_first 2'
+
+new_box
+printf '9\n' > "${S}/keyscan-drops"
+run_bootstrap
+check "sshd turns nine tries away (scanners) and answers the tenth: no FAIL" '[ "${code}" -eq 0 ]'
+
+new_box
+: > "${S}/hup-on-start"
+run_bootstrap
+check "the session drops while sshd restarts: the run goes on to its end" \
+  '[ "${code}" -eq 0 ] && unit_is "ssh.service enabled active"'
+
+new_box
+: > "${S}/hup-on-enable"
+run_bootstrap
+check "the session drops when ssh.socket is off and sshd is not started yet: the run goes on to its end" \
+  '[ "${code}" -eq 0 ] && unit_is "ssh.service enabled active"'
+
+new_box
+: > "${S}/ssh.service-no-enable"
+: > "${S}/hup-on-start"
+run_bootstrap
+check "the session drops while the previous arrangement is put back: it is put back, and FAIL" \
+  '[ "${code}" -ne 0 ] && grep -qxF "FAIL sshd hardened -- could not enable ssh.service${ANSWERS_AGAIN}" <<< "${out}" && as_found'
+
+# TERM, not HUP: a suite started with HUP ignored cannot get it back.
+new_box
+: > "${S}/term-on-ufw"
+run_bootstrap
+check "a signal after the sshd step ends the run again" \
+  '[ "${code}" -eq 143 ] && grep -q "^PASS sshd hardened" <<< "${out}" && ! grep -q "^PASS ufw" <<< "${out}"'
+
+# Every file is right and sshd is down, as a run that was cut short left it.
+new_box
+run_bootstrap
+awk '$1 == "ssh.service" { $3 = "inactive" } { print }' "${S}/units" > "${S}/units.new" && mv "${S}/units.new" "${S}/units"
+rm -r "${ROOT}/run/sshd"
+run_bootstrap
+check "nothing to change and no sshd answering: it is started, and the step says it changed the box" \
+  '[ "${code}" -eq 0 ] && unit_is "ssh.service enabled active" && grep -qx "PASS sshd hardened (changed)" <<< "${out}"'
+
 new_box
 touch "${S}/sshd-invalid"
 run_bootstrap
@@ -1120,7 +1346,7 @@ rm -f "${ROOT}/var/lib/onyourleft/bootstrap-window"
 before_actions="$(wc -l < "${S}/actions")"
 run_bootstrap
 check "the state file is lost: public 22 stays closed and sshd stays on the tailnet" \
-  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! grep -q "^ufw allow 22/tcp" <<< "$(tail -n +"$((before_actions + 1))" "${S}/actions")" && grep -qx "ListenAddress ${TS4}" <<< "$(sshd_dropin)" && ! grep -q "^systemctl restart ssh" <<< "$(tail -n +"$((before_actions + 1))" "${S}/actions")"'
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! grep -q "^ufw allow 22/tcp" <<< "$(tail -n +"$((before_actions + 1))" "${S}/actions")" && grep -qx "ListenAddress ${TS4}" <<< "$(sshd_dropin)" && ! grep -qE "^systemctl (re)?start ssh" <<< "$(tail -n +"$((before_actions + 1))" "${S}/actions")"'
 check "the state file is lost: it is written back, and the logs are purged again" \
   '[ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
 

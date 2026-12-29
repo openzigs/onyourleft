@@ -136,7 +136,9 @@ What it does, in short (the script's header says why for each):
   (`/usr/sbin/ip6tables-nft`), then reboot. Caddy also closes a connection that sends no request
   header within 10 seconds;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
-- hardens sshd: keys only, no root login, only the ops user;
+- hardens sshd: keys only, no root login, only the ops user. It runs sshd as `ssh.service` instead of from
+  Ubuntu's `ssh.socket`, ends an old sshd that still holds port 22, and keeps open sessions. Then it asks
+  the new sshd for its host key, and if none comes it puts the previous arrangement back;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
   incoming, allow 80/tcp and 443/tcp, allow 22/tcp **only on the tailnet**, logging off. It compares
   rules by what they mean, not by how ufw words them, and never deletes the tailnet SSH rule;
@@ -189,6 +191,27 @@ From then on the bootstrap ends with `PASS bootstrap window closed`, and a run c
 run that finds an address in `auth.log` or the login records purges them again. The state file
 (`/var/lib/onyourleft/bootstrap-window`) is not the only record of the window: if it is lost, a run
 that finds sshd on the tailnet and no public 22 rule keeps the window closed.
+
+### 3.2 If the sshd step fails
+
+When the new sshd does not answer, the `FAIL sshd hardened` line ends in one of two ways
+([#5069](https://github.com/openzigs/onyourleft/issues/5069)):
+
+- **`the previous arrangement is back, and sshd answers`.** You can still log in. Prove it from a second
+  terminal before you close the first, read `sudo journalctl -u ssh.service -n 50`, and run the bootstrap
+  again.
+- **`the previous arrangement does not answer either`.** No new SSH login works, on the public address
+  or over the tailnet: a connection opens and is dropped at once, or is refused. **Keep your open
+  session.** The journal shows why; `Bind to port 22 ... Address already in use` and `Missing privilege
+  separation directory: /run/sshd` mean an old sshd still holds the port.
+
+A bootstrap from before #5069 could leave a stock Ubuntu 24.04 box that way with no warning but
+`ssh.service did not restart`. With no session open, there are two ways back in:
+
+1. **Restart the box from the provider's website.** sshd then starts alone, with the same configuration.
+   Log in and run the bootstrap again.
+2. **The provider's web console**, as the ops user with the break-glass password (section 3.1, step 2).
+   Run the bootstrap again there: it ends the old sshd and starts the new one.
 
 ## 4. Run the checklist
 
