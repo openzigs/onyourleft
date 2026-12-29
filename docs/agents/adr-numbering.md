@@ -12,11 +12,16 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0124 is [ADR 0124](../adr/0124-a-hard-daily-ceiling-on-map-requests.md)**,
+  given to [#5060](https://github.com/openzigs/onyourleft/issues/5060) on 2026-12-29: a Worker on the
+  free plan in front of the map host, so that a day's requests have a ceiling. **Proposed**. It
+  supersedes ADR 0010 D-1 in part, which gained one dated `## Amendments` pointer. 0123 is claimed by
+  [#5059](https://github.com/openzigs/onyourleft/issues/5059). The next free number is **0125**.
   ⚠️ **0122 is [ADR 0122](../adr/0122-a-road-bike-modelled-by-a-script-here-with-maps-baked-from-it.md)**,
   taken by [#5037](https://github.com/openzigs/onyourleft/issues/5037) on 2026-12-28: the realistic
   world's road bike is modelled by a script here, with maps baked from it. **Accepted** on
   2026-12-29, as an ordinary technical decision. It supersedes one sentence of ADR 0049 D-8; ADR 0049 gained
-  one dated `## Amendments` pointer. The next free number is **0123**.
+  one dated `## Amendments` pointer. The next free number was then 0123.
   ⚠️ **0121 is [ADR 0121](../adr/0121-microsofts-rocketbox-people-and-movements-beside-the-road.md)**,
   taken by [#5034](https://github.com/openzigs/onyourleft/issues/5034) on 2026-12-28: Microsoft's
   Rocketbox people, and their movements, beside the realistic road. **Accepted** by the

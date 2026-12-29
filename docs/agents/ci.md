@@ -3843,6 +3843,10 @@ has 499 (#4736 added two, 3 470 in all) and `browser-4` has 590: 3 473. The demo
 `browser-3` with no spec that reaches the ride harness, and the `game` run still follows its part
 (`nightly-split.test.ts` holds both, as before).
 
+**The map host's spec is in `browser-6`** ([#5060](https://github.com/openzigs/onyourleft/issues/5060)):
+`map-host`, five cases, 29 s alone in one worker on a Mac, 17 s of it one ride. **Not read on a
+runner.**
+
 **The tutorial film's cases are two files, in two parts.** On an EPYC 7763, the `chromium` run of
 `browser-6` took 426 to 450 s in six queue runs of 2026-12-27 and -28 without `tutorial` (#5009),
 and 522 s in the one with it (run 52391478399), 106 s of that being its seven cases. `browser-2`
