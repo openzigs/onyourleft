@@ -217,7 +217,8 @@ describe('where the chooser offers a group ride — #3303', () => {
       expect(root.textContent).not.toContain('The group cannot.');
       // #5057: and says so, and why, where its switch would be.
       const company = (root as Element).querySelector('.oyl-chooser__company');
-      expect(company?.textContent).toContain(why);
+      // In the live region, which is there on every card, so choosing this one says it.
+      expect(company?.querySelector('[role="status"]')?.textContent).toBe(why);
       // The pacer is still offered on a level, and on neither of the others.
       expect(company?.textContent?.includes('Ride against a pacer')).toBe(route === LEVEL);
       await pressRide(root);

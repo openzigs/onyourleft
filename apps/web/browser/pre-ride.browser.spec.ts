@@ -1031,6 +1031,7 @@ async function readRaceSwitch(
  * about 1200 px under the fold, below every route card. Turning one on in the other's
  * place moves *Ride* nowhere; and under *Ride*, where the loadout is not beside
  * the cards, a 48 px button leads to that one's settings and brings them into view.
+ * On a loop, what a lap race does to them is said in the same one line.
  */
 test.describe('#5057 — the pacer and the group are chosen before Ride', () => {
   const readCompany = (page: Page) =>
@@ -1114,6 +1115,29 @@ test.describe('#5057 — the pacer and the group are chosen before Ride', () => 
       await toSettings.click();
       await expect(page.getByRole('group', { name: 'The group', exact: true })).toBeFocused();
       await expect(page.getByRole('heading', { name: 'The group' })).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  for (const viewport of CHOOSER_VIEWPORTS) {
+    test(`a lap race says it has no pacer, in the same line, and Ride does not move — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openChooser(page, viewport, 'chooser', 'promise', '&lap=riding');
+      const line = page.locator('.oyl-chooser__company-line');
+      const rideTop = async (): Promise<number> => {
+        const seen = await readCompany(page);
+        return seen.rideTop + seen.scrollY;
+      };
+      const pacer = page.getByRole('switch', { name: 'Ride against a pacer' });
+      await pacer.click();
+      const before = await rideTop();
+      await page.getByRole('switch', { name: 'Ride a lap race' }).click();
+      await expect(line).toHaveText('No pacer in a lap race. It stays on for your other rides.');
+      await expect(pacer).toBeChecked();
+      expect(await rideTop()).toBeCloseTo(before, 0);
+      await page.getByRole('switch', { name: 'Ride with a group' }).click();
+      await expect(line).toHaveText('The group has replaced the pacer and the lap race.');
+      expect(await rideTop()).toBeCloseTo(before, 0);
     });
   }
 });

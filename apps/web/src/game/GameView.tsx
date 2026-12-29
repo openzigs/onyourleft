@@ -2164,9 +2164,10 @@ function GameScreen({
     [changePacer],
   );
   /**
-   * The AI pacer — #2712: whether the rider switched it on (per ride, like
-   * the pacer), and what the instance last said of it for this rider. Read
-   * by {@link begin} through the ref, at the press.
+   * The AI pacer — #2712: whether the rider switched it on, and what the
+   * instance last said of it for this rider. Read by {@link begin} through the
+   * ref, at the press. Per ride, unlike the pacer, which the device keeps
+   * (#5057): this switch asks the rider's instance for something.
    */
   const [withAiPacer, setWithAiPacer] = useState(false);
   const [aiPacerStatus, setAiPacerStatus] = useState<PacerStatus | 'asking' | undefined>();
@@ -2208,8 +2209,8 @@ function GameScreen({
   const pacerDoingRef = useRef<PacerDoing | undefined>(undefined);
   /**
    * Whether the rider switched on a Delivery round in the chooser — #1818.
-   * Per ride, like the pacer. The chooser asks for it only with the realistic
-   * world chosen (DL6): hidden, the switch asks for nothing.
+   * Per ride: a game is a choice about this one. The chooser asks for it only
+   * with the realistic world chosen (DL6): hidden, the switch asks for nothing.
    */
   const [withDelivery, setWithDelivery] = useState(() => played === 'delivery');
   /**
@@ -2437,8 +2438,8 @@ function GameScreen({
   /**
    * Where the rider said their hands are — #365.
    *
-   * ⚠️ **Per ride rather than on the athlete row**, like the pacer and the
-   * wind beside it and unlike the weight. A rider changes position half a dozen
+   * ⚠️ **Per ride rather than on the athlete row**, like the wind beside it
+   * and unlike the weight, or the pacer the device keeps (#5057). A rider changes position half a dozen
    * times in an hour and picks a different one for a hilly route than for a
    * flat one; a stored preference would be a setting they had to remember to
    * change. It is also the cheaper answer honestly: persisting it is a store

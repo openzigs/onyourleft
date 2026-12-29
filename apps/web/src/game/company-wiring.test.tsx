@@ -12,14 +12,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { watts } from '@onyourleft/domain';
+import { circuitRouteId } from '@onyourleft/store';
 
 import { mount, queryAll, settle, typeInto, type Mounted } from '../testing/mount';
 
 import { GameView, type GamePort } from './GameView';
-import { GROUP_RIDE_STORAGE_KEY } from './group-ride/choice';
+import { GROUP_RIDE_STORAGE_KEY, GROUP_RIDE_UNAVAILABLE_TEXT } from './group-ride/choice';
 import { circuitRoute, northRoute } from './route-fixtures-testing';
+import { SOLO_DRAFT_STORAGE_KEY } from './solo-draft-preference';
 import { COMPANY_TEXT, type RidableRoute } from './StageChooser';
 import { NO_GAME_TRAINER, type GameTrainerPort } from './trainer-port';
+import { writeRealisticWorldChoice } from './world-preference';
 
 const ROAD: RidableRoute = {
   id: 'road',
@@ -34,11 +37,21 @@ const LOOP: RidableRoute = {
   attempts: 0,
 };
 
+const CIRCUIT: RidableRoute = {
+  id: circuitRouteId('fixture'),
+  name: 'Fixture Circuit',
+  profile: circuitRoute(40, () => 0),
+  attempts: 0,
+};
+
 const PACER = 'Ride against a pacer';
 const GROUP = 'Ride with a group';
+const RACE = 'Ride a lap race';
+const ROUND = 'Ride a Delivery round';
 
 const port: GamePort = {
   listRoutes: () => Promise.resolve([LOOP, ROAD]),
+  listCircuits: () => Promise.resolve([CIRCUIT]),
   loadGhost: () => Promise.resolve(undefined),
   readSensors: () => ({
     rider: { power: watts(0), live: false, paired: false },
@@ -59,7 +72,15 @@ const HELD_BY_A_WORKOUT: GameTrainerPort = {
 
 let mounted: Mounted | undefined;
 
+/** jsdom has no `scrollIntoView`, so what a case puts there is taken away again. */
+const ownScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+
 afterEach(() => {
+  if (ownScrollIntoView === undefined) {
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  } else {
+    Object.defineProperty(Element.prototype, 'scrollIntoView', ownScrollIntoView);
+  }
   mounted?.unmount();
   mounted = undefined;
   localStorage.clear();
@@ -91,6 +112,14 @@ const button = (words: string): HTMLButtonElement | undefined =>
   queryAll<HTMLButtonElement>(document, 'button').find((each) => each.textContent === words);
 
 const line = (): string => document.querySelector('.oyl-chooser__company-line')?.textContent ?? '';
+const region = (): Element | null =>
+  document.querySelector('.oyl-chooser__company-line [role="status"]');
+const describedBy = (control: Element): string =>
+  document.getElementById(control.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
+const card = (route: RidableRoute): HTMLInputElement | undefined =>
+  queryAll<HTMLInputElement>(document, '.oyl-chooser__radio').find(
+    (each) => each.value === route.id,
+  );
 const intensity = (): HTMLInputElement =>
   document.querySelector('#oyl-game-pacer-intensity') as HTMLInputElement;
 
@@ -107,7 +136,7 @@ describe('the pacer and the group, before Ride — #5057', () => {
 
   it('each turned on in the other’s place turns it off, and the line under them says which', async () => {
     await visit();
-    const said = document.querySelector('.oyl-chooser__company-line [role="status"]');
+    const said = region();
     expect(line()).toBe(COMPANY_TEXT.either);
     await press(toggle(PACER));
     // Nothing was replaced, so the rule still stands there.
@@ -119,7 +148,7 @@ describe('the pacer and the group, before Ride — #5057', () => {
     expect([toggle(PACER).checked, toggle(GROUP).checked]).toEqual([true, false]);
     expect(line()).toBe(COMPANY_TEXT.replaced.pacer);
     // The one live region throughout: one that arrived with its words is not announced.
-    expect(document.querySelector('.oyl-chooser__company-line [role="status"]')).toBe(said);
+    expect(region()).toBe(said);
     await press(toggle(PACER));
     expect(line()).toBe(COMPANY_TEXT.either);
   });
@@ -129,8 +158,99 @@ describe('the pacer and the group, before Ride — #5057', () => {
     await press(toggle(PACER));
     await press(toggle(GROUP));
     expect(line()).toBe(COMPANY_TEXT.replaced.group);
-    await press(toggle('Ride a lap race'));
+    await press(toggle(RACE));
     expect(toggle(GROUP).checked).toBe(false);
+    expect(line()).toBe(COMPANY_TEXT.either);
+  });
+
+  it('says a lap race has no pacer while the pacer’s switch is on, and keeps the pacer', async () => {
+    await visit();
+    const said = region();
+    await press(toggle(PACER));
+    await press(toggle(RACE));
+    expect(line()).toBe(COMPANY_TEXT.pacerNotInRace);
+    expect(region()).toBe(said);
+    expect(toggle(PACER).checked).toBe(true);
+    expect(describedBy(toggle(PACER))).toBe(COMPANY_TEXT.pacerNotInRace);
+    // Either switch last: with the pacer off there is nothing to say of it.
+    await press(toggle(PACER));
+    expect(line()).toBe(COMPANY_TEXT.either);
+    await press(toggle(PACER));
+    expect(line()).toBe(COMPANY_TEXT.pacerNotInRace);
+    // The race is not ridden on a road that is no loop, so there the pacer is.
+    await press(card(ROAD));
+    expect(line()).toBe(COMPANY_TEXT.either);
+    await press(card(LOOP));
+    expect(line()).toBe(COMPANY_TEXT.pacerNotInRace);
+    await press(toggle(RACE));
+    expect(line()).toBe(COMPANY_TEXT.either);
+    // The rider's kept pacer is not touched by one ride that was a race.
+    await press(toggle(RACE));
+    await visit();
+    expect([toggle(PACER).checked, toggle(RACE).checked]).toEqual([true, false]);
+  });
+
+  it('says it beside the reason there is no group, where the group is not offered', async () => {
+    localStorage.setItem(SOLO_DRAFT_STORAGE_KEY, 'off');
+    await visit();
+    await press(toggle(PACER));
+    await press(toggle(RACE));
+    expect(toggle(GROUP).disabled).toBe(true);
+    expect(region()?.textContent).toBe(
+      `${COMPANY_TEXT.pacerNotInRace} ${GROUP_RIDE_UNAVAILABLE_TEXT['draft-off']}`,
+    );
+    expect(describedBy(toggle(PACER))).toContain(COMPANY_TEXT.pacerNotInRace);
+  });
+
+  it('says the group replaced a lap race, and the pacer with it where it was on', async () => {
+    await visit();
+    const said = region();
+    await press(toggle(RACE));
+    await press(toggle(GROUP));
+    expect(toggle(RACE).checked).toBe(false);
+    expect(line()).toBe('The group has replaced the lap race on this ride.');
+    await press(toggle(PACER));
+    expect(line()).toBe(COMPANY_TEXT.replaced.pacer);
+    await press(toggle(RACE));
+    await press(toggle(GROUP));
+    expect([toggle(RACE).checked, toggle(PACER).checked]).toEqual([false, false]);
+    expect(line()).toBe('The group has replaced the pacer and the lap race.');
+    expect(region()).toBe(said);
+  });
+
+  it('says nothing of a lap race this road was never going to ride', async () => {
+    await visit();
+    await press(toggle(RACE));
+    await press(card(ROAD));
+    await press(toggle(GROUP));
+    expect(line()).toBe(COMPANY_TEXT.either);
+  });
+
+  it('says the group replaced a Delivery round, and the pacer with it where it was on', async () => {
+    writeRealisticWorldChoice(localStorage, true);
+    await visit();
+    await press(toggle(ROUND));
+    await press(toggle(GROUP));
+    expect(toggle(ROUND).checked).toBe(false);
+    expect(line()).toBe('The group has replaced the Delivery round on this ride.');
+    await press(toggle(PACER));
+    await press(toggle(ROUND));
+    // A round is ridden with the pacer, so nothing is said of it.
+    expect(line()).toBe(COMPANY_TEXT.replaced.pacer);
+    await press(toggle(GROUP));
+    expect(line()).toBe('The group has replaced the pacer and the Delivery round.');
+  });
+
+  it('says why neither is on a built-in circuit in the live region that was there before', async () => {
+    const root = await visit();
+    const said = region();
+    expect(said).not.toBeNull();
+    await press(card(CIRCUIT));
+    expect(root.querySelectorAll('.oyl-chooser__company input')).toHaveLength(0);
+    expect(region()?.textContent).toBe(COMPANY_TEXT.missing.circuit);
+    expect(region()).toBe(said);
+    await press(card(LOOP));
+    expect(region()).toBe(said);
     expect(line()).toBe(COMPANY_TEXT.either);
   });
 
@@ -140,14 +260,16 @@ describe('the pacer and the group, before Ride — #5057', () => {
     Element.prototype.scrollIntoView = scrolled;
     expect(root.querySelector('.oyl-chooser__to-settings')).toBeNull();
     await press(toggle(PACER));
+    const pacerSettings = root.querySelector('.oyl-game__pacer');
+    expect(pacerSettings).not.toBeNull();
     await press(button(COMPANY_TEXT.pacerSettings));
-    expect(document.activeElement).toBe(root.querySelector('.oyl-game__pacer'));
+    expect(document.activeElement).toBe(pacerSettings);
     await press(toggle(GROUP));
     expect(button(COMPANY_TEXT.pacerSettings)).toBeUndefined();
     await press(button(COMPANY_TEXT.groupSettings));
     expect(document.activeElement).toBe(root.querySelector('.oyl-game__group-ride'));
     expect(scrolled.mock.contexts).toEqual([
-      root.querySelector('.oyl-game__pacer') ?? scrolled.mock.contexts[0],
+      pacerSettings,
       root.querySelector('.oyl-game__group-ride'),
     ]);
   });
@@ -210,7 +332,7 @@ describe('the pacer on the next visit — #5057', () => {
     await press(toggle(PACER));
     globalThis.location.hash = '#/game?play=lap-race';
     await visit();
-    expect(toggle('Ride a lap race').checked).toBe(true);
+    expect(toggle(RACE).checked).toBe(true);
     expect(toggle(PACER).checked).toBe(false);
     globalThis.location.hash = '';
     await visit();

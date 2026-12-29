@@ -1400,6 +1400,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
           pacerOn={pacerOn}
           onPacer={props.onPacer}
           group={groupRide}
+          game={raceOnPanel ? 'lap-race' : deliveryOffer?.chosen === true ? 'round' : undefined}
         />
         {notices.length === 0 ? undefined : <div className="oyl-chooser__notices">{notices}</div>}
         <div className="oyl-chooser__go">
@@ -3020,6 +3021,9 @@ function LapRaceControl(props: {
 /** The kinds of card a group ride is not offered on; on the first two, nor is a pacer (#5057). */
 type CompanyMissing = 'circuit' | 'open-world' | 'level';
 
+/** The game this ride is, where it is one: it and a group turn each other off. */
+type CompanyGame = 'lap-race' | 'round';
+
 /**
  * The words round the pacer's and the group's switches — #5057.
  * ⚠️ **Draft wording for the owner's approval.**
@@ -3031,6 +3035,17 @@ export const COMPANY_TEXT = {
     pacer: 'The pacer has replaced the group on this ride.',
     group: 'The group has replaced the pacer on this ride.',
   },
+  /** A game the group turned off, on its own or with a pacer that was on beside it. */
+  groupReplacedGame: {
+    'lap-race': 'The group has replaced the lap race on this ride.',
+    round: 'The group has replaced the Delivery round on this ride.',
+  } satisfies Readonly<Record<CompanyGame, string>>,
+  groupReplacedBoth: {
+    'lap-race': 'The group has replaced the pacer and the lap race.',
+    round: 'The group has replaced the pacer and the Delivery round.',
+  } satisfies Readonly<Record<CompanyGame, string>>,
+  // #1971: a race's own bots are the field. The switch is the rider's kept choice, so it stays.
+  pacerNotInRace: 'No pacer in a lap race. It stays on for your other rides.',
   missing: {
     // ADR 0064 D-8.1: a circuit is raced alone against bots, and only that.
     circuit: 'No pacer or group ride on a built-in circuit: it is always a lap race against bots.',
@@ -3099,7 +3114,14 @@ const GROUP_RIDE_CHOICE_TEXT = {
  * One or the other (`GameView` §`choosePacer`, §`chooseGroup`), and the line
  * under them says so: before a press as a rule, and after one that turned the
  * other off, as what it did. It is a live region that is there from the start,
- * so the change is announced, and it describes both switches.
+ * so the change is announced, and it describes both switches. ⚠️ The one
+ * region is drawn on EVERY card, with words or without, so that choosing a
+ * card that takes the switches away is announced too.
+ *
+ * It also says what else a press changed: a lap race or a Delivery round that
+ * the group turned off, and that a lap race is ridden without the pacer whose
+ * switch is still on. That switch is the rider's kept choice, so one race does
+ * not turn it off.
  *
  * ⚠️ **Where one is not offered, the line says so and why.** On a built-in
  * circuit and in the open world neither is, so there is a sentence and no
@@ -3113,75 +3135,98 @@ function CompanyControl(props: {
   readonly onPacer: (value: boolean) => void;
   /** The group on offer, or `undefined` where there is none. */
   readonly group: GroupRideOffer | undefined;
+  /** The game this ride is as the setup stands, or `undefined` for a ride with none. */
+  readonly game: CompanyGame | undefined;
 }): JSX.Element {
-  const { missing, group, pacerOn } = props;
-  /** Which one the last press switched on in the other's place. */
-  const [replacer, setReplacer] = useState<'pacer' | 'group' | undefined>(undefined);
-  if (missing === 'circuit' || missing === 'open-world') {
-    return <p className="oyl-chooser__company">{COMPANY_TEXT.missing[missing]}</p>;
-  }
+  const { missing, group, pacerOn, game } = props;
+  /** Which one the last press switched on in another's place, and what it then said. */
+  const [replacement, setReplacement] = useState<
+    { readonly by: 'pacer' | 'group'; readonly said: string } | undefined
+  >(undefined);
+  const neither = missing === 'circuit' || missing === 'open-world';
   const groupOffered = group !== undefined && group.unavailable === undefined;
   const groupOn = groupOffered && group.chosen;
   const replaced =
-    (replacer === 'pacer' && pacerOn) || (replacer === 'group' && groupOn) ? replacer : undefined;
-  const line =
+    replacement !== undefined && (replacement.by === 'pacer' ? pacerOn : groupOn)
+      ? replacement.said
+      : undefined;
+  const noPacerInRace = pacerOn && game === 'lap-race' ? COMPANY_TEXT.pacerNotInRace : undefined;
+  /** Why there is no group here, where there is a reason to give. */
+  const noGroup =
     missing !== undefined
       ? COMPANY_TEXT.missing[missing]
-      : group === undefined
+      : group?.unavailable === undefined
         ? undefined
-        : group.unavailable !== undefined
-          ? GROUP_RIDE_UNAVAILABLE_TEXT[group.unavailable]
-          : replaced === undefined
-            ? COMPANY_TEXT.either
-            : COMPANY_TEXT.replaced[replaced];
+        : GROUP_RIDE_UNAVAILABLE_TEXT[group.unavailable];
+  const line =
+    [noPacerInRace, noGroup].filter((each) => each !== undefined).join(' ') ||
+    (group === undefined ? undefined : (replaced ?? COMPANY_TEXT.either));
   const describedBy = line === undefined ? undefined : COMPANY_LINE_ID;
+  /** What the group's switch says it replaced, or `undefined` where that is nothing. */
+  const groupReplaces = (): string | undefined => {
+    if (game !== undefined) {
+      return pacerOn ? COMPANY_TEXT.groupReplacedBoth[game] : COMPANY_TEXT.groupReplacedGame[game];
+    }
+    return pacerOn ? COMPANY_TEXT.replaced.group : undefined;
+  };
+  const replace = (by: 'pacer' | 'group', said: string | undefined): void => {
+    setReplacement(said === undefined ? undefined : { by, said });
+  };
   return (
-    <div className="oyl-chooser__company" role="group" aria-label={COMPANY_TEXT.name}>
-      <div className="oyl-chooser__company-switches">
-        <label>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={pacerOn}
-            // The reason a group is not offered is not about the pacer.
-            aria-describedby={groupOffered ? describedBy : undefined}
-            onChange={(event) => {
-              setReplacer(event.target.checked && groupOn ? 'pacer' : undefined);
-              props.onPacer(event.target.checked);
-            }}
-          />
-          Ride against a pacer
-        </label>
-        {group === undefined ? null : (
+    <div
+      className="oyl-chooser__company"
+      {...(neither ? {} : { role: 'group', 'aria-label': COMPANY_TEXT.name })}
+    >
+      {neither ? null : (
+        <div className="oyl-chooser__company-switches">
           <label>
             <input
               type="checkbox"
               role="switch"
-              checked={groupOn}
-              disabled={!groupOffered}
-              aria-describedby={describedBy}
+              checked={pacerOn}
+              // The reason a group is not offered is not about the pacer.
+              aria-describedby={
+                groupOffered || noPacerInRace !== undefined ? describedBy : undefined
+              }
               onChange={(event) => {
-                setReplacer(event.target.checked && pacerOn ? 'group' : undefined);
-                group.onChoose(event.target.checked);
+                replace(
+                  'pacer',
+                  event.target.checked && groupOn ? COMPANY_TEXT.replaced.pacer : undefined,
+                );
+                props.onPacer(event.target.checked);
               }}
             />
-            {GROUP_RIDE_CHOICE_TEXT.label}
+            Ride against a pacer
           </label>
-        )}
-      </div>
-      {line === undefined ? null : (
-        <p className="oyl-chooser__company-line">
-          <span id={COMPANY_LINE_ID} role="status">
-            {line}
-          </span>
-          {group?.unavailable === 'draft-off' ? (
-            <>
-              {' '}
-              <a href={hrefForSettingsGroup('games-and-world')}>{COMPANY_TEXT.draftSetting}</a>
-            </>
-          ) : null}
-        </p>
+          {group === undefined ? null : (
+            <label>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={groupOn}
+                disabled={!groupOffered}
+                aria-describedby={describedBy}
+                onChange={(event) => {
+                  replace('group', event.target.checked ? groupReplaces() : undefined);
+                  group.onChoose(event.target.checked);
+                }}
+              />
+              {GROUP_RIDE_CHOICE_TEXT.label}
+            </label>
+          )}
+        </div>
       )}
+      <p className="oyl-chooser__company-line">
+        <span id={COMPANY_LINE_ID} role="status">
+          {line}
+        </span>
+        {group?.unavailable === 'draft-off' ? (
+          <>
+            {' '}
+            <a href={hrefForSettingsGroup('games-and-world')}>{COMPANY_TEXT.draftSetting}</a>
+          </>
+        ) : null}
+      </p>
     </div>
   );
 }

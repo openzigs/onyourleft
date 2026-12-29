@@ -1351,7 +1351,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         asked for by the chooser (`StageChooser.tsx`
                         §`CompanyControl`, *Ride with a group* above *Ride*
                         beside the pacer since #5057, where turning one on
-                        says it replaced the other; and §`GroupRideSettings`
+                        says what it replaced (the other, or a lap race or a
+                        round), and a race says it has no pacer while the
+                        pacer's switch stays on; and §`GroupRideSettings`
                         in *Your ride*: an average speed in the
                         rider's units and 3 to 7 bots, kept on the device by
                         `choice.ts`; one mode a ride, so it and the pacer,
