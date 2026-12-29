@@ -30,8 +30,16 @@
  *   riders stopped at one moment do not all come back at another.
  * - **Any other answer**, a 404 included, opens it.
  *
+ * The gate itself keeps that time, and stops the request when it is up: most
+ * readers have no limit of their own, and the one let through after a pause
+ * holds up all the others. A request that waits for it leaves when its own
+ * caller gives it up.
+ *
  * A failure while the device says it is offline is not the host's and counts
- * for nothing: nothing was sent.
+ * for nothing: nothing was sent. ⚠️ The Android shell's WebView says it is
+ * online with no network at all (`map/online.ts`), so there a lost connection
+ * is taken for a failing host: the rider is told, and once the network is back
+ * the map waits out what is left of the pause ({@link LONGEST_PAUSE_MS}).
  *
  * Nothing here makes a request, reads a clock but the one it is given, or is
  * kept past the page. No message names the host, a tile or a place (ADR 0004 D).
@@ -59,7 +67,7 @@ export const FAILURES_BEFORE_PAUSE = 3;
 /** How long a request that failed waits before its second try; twice this before its third and last. */
 export const RETRY_AFTER_MS = 500;
 
-/** A request given up on after this long without an answer is a failure; sooner, it says nothing. */
+/** A request with no answer after this long is stopped, and is a failure. One its caller gives up on sooner says nothing. */
 export const NO_ANSWER_MS = 10_000;
 
 /** Thrown instead of making a request while the gate is closed. */
@@ -78,14 +86,18 @@ export interface MapHostGate {
    * Runs `run`, which makes one request, unless the gate is closed; and again
    * if the host failed to answer it, at most {@link FAILURES_BEFORE_PAUSE} times.
    *
+   * @param run is handed the signal its request must stop on: `signal`'s
+   * abort, for as long as the answer is read, and the gate's own time limit.
    * @param statusOf the HTTP status in what `run` resolved or rejected with;
    * `undefined` for a rejection that carries none, which is no answer at all.
+   * @param within how long `run` may take, where that is more than an answer's beginning.
    * @throws {MapHostPaused} with nothing sent, while the gate is closed.
    */
   ask<T>(
-    run: () => Promise<T>,
+    run: (signal: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
     statusOf?: (outcome: unknown) => number | undefined,
+    within?: number,
   ): Promise<T>;
   /** Whether a request made now would be turned away here: for an engine that makes its own. */
   readonly closed: boolean;
@@ -119,6 +131,8 @@ export interface MapHostsOptions {
   readonly random?: () => number;
   readonly online?: () => boolean;
   readonly wait?: (ms: number) => Promise<void>;
+  /** Calls `late` once `ms` have passed, unless what it returns is called first. */
+  readonly after?: (ms: number, late: () => void) => () => void;
 }
 
 /** What one try came to. */
@@ -138,6 +152,25 @@ const answerStatus = (outcome: unknown): number | undefined =>
     ? outcome.status
     : undefined;
 
+/** Settles with `work`, which never rejects, or rejects as soon as `signal` aborts. */
+function unlessGivenUp(work: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) return work;
+  return new Promise((resolve, reject) => {
+    const leave = (): void => {
+      reject(signal.reason as Error);
+    };
+    if (signal.aborted) {
+      leave();
+      return;
+    }
+    signal.addEventListener('abort', leave, { once: true });
+    void work.then(() => {
+      signal.removeEventListener('abort', leave);
+      resolve();
+    });
+  });
+}
+
 /** What an HTTP status says about the host. */
 function verdictOf(status: number): MapHostTrouble | 'answered' {
   if (status === 403 || status === 429) return 'refused';
@@ -154,6 +187,14 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
       new Promise((resolve) => {
         setTimeout(resolve, ms);
       }));
+  const after =
+    options.after ??
+    ((ms: number, late: () => void): (() => void) => {
+      const timer = setTimeout(late, ms);
+      return () => {
+        clearTimeout(timer);
+      };
+    });
 
   let state: NoticeState = 'none';
   const listeners = new Set<() => void>();
@@ -191,21 +232,42 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
     };
 
     const once = async <T>(
-      run: () => Promise<T>,
+      run: (signal: AbortSignal) => Promise<T>,
       signal: AbortSignal | undefined,
       statusOf: (outcome: unknown) => number | undefined,
+      within: number,
     ): Promise<Tried<T>> => {
       const asked = pauses;
-      const from = now();
+      // Not `AbortSignal.any`, which iOS has only from 17.4 and the app runs from 17.0.
+      const request = new AbortController();
+      const giveUp = (): void => {
+        request.abort(signal?.reason);
+      };
+      // Left in place once there is an answer: its body may still be on its way.
+      if (signal?.aborted === true) giveUp();
+      else signal?.addEventListener('abort', giveUp, { once: true });
+      let silent = false;
+      let answered = (): void => undefined;
+      const silence = new Promise<never>((_, reject) => {
+        answered = after(within, () => {
+          silent = true;
+          reject(new DOMException('The map host did not answer in time.', 'TimeoutError'));
+        });
+      });
       let tried: Tried<T>;
       try {
-        const value = await run();
+        const value = await Promise.race([run(request.signal), silence]);
         tried = { verdict: verdictOf(statusOf(value) ?? 200), value };
       } catch (error) {
-        const status = statusOf(error);
-        const gaveUp = signal?.aborted === true && now() - from < NO_ANSWER_MS;
-        const silence = gaveUp || !online() ? 'nothing' : 'failing';
-        tried = { verdict: status === undefined ? silence : verdictOf(status), error };
+        const status = silent ? undefined : statusOf(error);
+        const nothing = (!silent && signal?.aborted === true) || !online();
+        const verdict = nothing ? 'nothing' : 'failing';
+        tried = { verdict: status === undefined ? verdict : verdictOf(status), error };
+        // Neither a silent request nor an answer refused half read is left to arrive.
+        signal?.removeEventListener('abort', giveUp);
+        request.abort();
+      } finally {
+        answered();
       }
       heard(tried.verdict, asked);
       return tried;
@@ -217,7 +279,7 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
         if (now() < until) throw new MapHostPaused();
         if (pauses === 0) return once(...request);
         if (probe === undefined) break;
-        await probe;
+        await unlessGivenUp(probe, request[1]);
       }
       const first = once(...request);
       probe = first.then(() => undefined);
@@ -229,9 +291,9 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
     };
 
     return {
-      ask: async (run, signal, statusOf = answerStatus) => {
+      ask: async (run, signal, statusOf = answerStatus, within = NO_ANSWER_MS) => {
         for (let tries = 1; ; tries += 1) {
-          const tried = await turn(run, signal, statusOf);
+          const tried = await turn(run, signal, statusOf, within);
           const last = tries === FAILURES_BEFORE_PAUSE || signal?.aborted === true;
           if (tried.verdict !== 'failing' || pauses > 0 || last) {
             if ('error' in tried) throw tried.error;

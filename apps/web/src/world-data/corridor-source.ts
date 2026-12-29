@@ -103,15 +103,9 @@ export function archiveSource(url: string, hosts: MapHosts = mapHosts): Source {
       });
       let response: Response;
       try {
-        response = await hosts.gate(url).ask(
-          () =>
-            fetch(url, {
-              headers,
-              credentials: 'omit',
-              ...(signal === undefined ? {} : { signal }),
-            }),
-          signal,
-        );
+        response = await hosts
+          .gate(url)
+          .ask((stop) => fetch(url, { headers, credentials: 'omit', signal: stop }), signal);
       } catch (error) {
         if (signal?.aborted === true) throw corridorError({ kind: 'aborted' });
         if (error instanceof MapHostPaused) throw corridorError({ kind: 'paused' });

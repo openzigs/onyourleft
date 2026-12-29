@@ -27,12 +27,15 @@ interface Clocked {
   readonly set: (state: { online: boolean }) => void;
   /** Every wait between two tries of one request, in order. */
   readonly waits: number[];
+  /** How many time limits are still running. */
+  readonly running: () => number;
 }
 
 function clocked(random = 0): Clocked {
   let now = 1_000_000;
   let online = true;
   const waits: number[] = [];
+  const timers = new Set<{ readonly at: number; readonly late: () => void }>();
   const hosts = createMapHosts({
     now: () => now,
     random: () => random,
@@ -41,13 +44,24 @@ function clocked(random = 0): Clocked {
       waits.push(ms);
       return Promise.resolve();
     },
+    after: (ms, late) => {
+      const timer = { at: now + ms, late };
+      timers.add(timer);
+      return () => {
+        timers.delete(timer);
+      };
+    },
   });
   return {
     hosts,
     waits,
+    running: () => timers.size,
     gate: hosts.gate(URL_),
     pass: (ms) => {
       now += ms;
+      for (const timer of [...timers]) {
+        if (timer.at <= now && timers.delete(timer)) timer.late();
+      }
     },
     set: (state) => {
       online = state.online;
@@ -182,6 +196,124 @@ describe('a request the host fails to answer', () => {
     });
     await map.ask(gate, stop.signal);
     expect(map.asked).toBe(1);
+  });
+});
+
+/** A request that is never answered, whatever is done to stop it. */
+const never = (): Promise<Response> => new Promise(() => undefined);
+
+/** Lets everything that can go on without the clock go on. */
+const settle = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+describe('a host that takes a request and says nothing', () => {
+  it('is left alone after ten seconds, though no caller ever gives up, and the rider is told', async () => {
+    const { gate, hosts, pass } = clocked();
+    const tiles = host(never);
+    const asks = Array.from({ length: 50 }, () => tiles.ask(gate));
+    pass(NO_ANSWER_MS - 1);
+    await settle();
+    expect(gate.closed).toBe(false);
+    pass(1);
+    const outcomes = await Promise.all(asks);
+    expect(outcomes.every((each) => each instanceof Error)).toBe(true);
+    expect(gate.closed).toBe(true);
+    expect(hosts.notice.state()).toBe('due');
+    expect(tiles.asked).toBe(50);
+  });
+
+  it('holds up those who wait for the trial ten seconds and no more', async () => {
+    const { gate, pass } = clocked();
+    const tiles = host(() => Promise.resolve(new Response(null, { status: 429 })));
+    await tiles.ask(gate);
+    tiles.answer = never;
+    pass(FIRST_PAUSE_MS);
+    const trial = tiles.ask(gate);
+    const waiting = tiles.ask(gate);
+    pass(NO_ANSWER_MS);
+    expect(await trial).toMatchObject({ name: 'TimeoutError' });
+    expect(await waiting).toBeInstanceOf(MapHostPaused);
+    expect(tiles.asked).toBe(2);
+    // The second pause, twice the first, and then it is asked again.
+    pass(2 * FIRST_PAUSE_MS - 1);
+    expect(gate.closed).toBe(true);
+    pass(1);
+    tiles.answer = fine;
+    expect(await tiles.ask(gate)).toBeInstanceOf(Response);
+  });
+
+  it('does not keep a waiting request whose caller gives it up, before or while it waits', async () => {
+    const { gate, pass } = clocked();
+    const tiles = host(() => Promise.resolve(new Response(null, { status: 429 })));
+    await tiles.ask(gate);
+    tiles.answer = never;
+    pass(FIRST_PAUSE_MS);
+    void tiles.ask(gate);
+    const left = new AbortController();
+    left.abort();
+    expect(await tiles.ask(gate, left.signal)).toBe(left.signal.reason);
+    const leaves = new AbortController();
+    const waiting = tiles.ask(gate, leaves.signal);
+    leaves.abort();
+    expect(await waiting).toBe(leaves.signal.reason);
+    // Only the refused one and the trial were ever sent.
+    expect(tiles.asked).toBe(2);
+  });
+});
+
+describe('the signal a request is handed', () => {
+  /** Asks once, and gives what `run` was handed. */
+  const handed = async (
+    gate: MapHostGate,
+    answer: () => Promise<Response>,
+    signal?: AbortSignal,
+  ): Promise<{ readonly stop: AbortSignal; readonly outcome: Promise<unknown> }> => {
+    let stop: AbortSignal | undefined;
+    const outcome = gate
+      .ask((given) => {
+        stop = given;
+        return answer();
+      }, signal)
+      .catch((error: unknown) => error);
+    await settle();
+    if (stop === undefined) throw new Error('nothing was sent');
+    return { stop, outcome };
+  };
+
+  it('stops the request when its time is up', async () => {
+    const { gate, pass } = clocked();
+    const { stop } = await handed(gate, never);
+    expect(stop.aborted).toBe(false);
+    pass(NO_ANSWER_MS);
+    await settle();
+    expect(stop.aborted).toBe(true);
+  });
+
+  it('follows the caller’s, and goes on doing so while an answer’s body arrives', async () => {
+    const { gate, pass, running } = clocked();
+    const caller = new AbortController();
+    const { stop, outcome } = await handed(gate, fine, caller.signal);
+    expect(await outcome).toBeInstanceOf(Response);
+    // Its beginning came in time, so the limit no longer applies.
+    expect(running()).toBe(0);
+    pass(NO_ANSWER_MS);
+    expect(stop.aborted).toBe(false);
+    caller.abort();
+    expect(stop.aborted).toBe(true);
+    expect(stop.reason).toBe(caller.signal.reason);
+  });
+
+  it('is already stopped for a caller that had given up', async () => {
+    const { gate } = clocked();
+    const { stop } = await handed(gate, fine, AbortSignal.abort());
+    expect(stop.aborted).toBe(true);
+  });
+
+  it('stops an answer whose reader refused it half read', async () => {
+    const { gate } = clocked();
+    const { stop } = await handed(gate, () =>
+      Promise.reject(Object.assign(new Error('a whole file'), { status: 200 })),
+    );
+    expect(stop.aborted).toBe(true);
   });
 });
 

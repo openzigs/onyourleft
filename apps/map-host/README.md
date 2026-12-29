@@ -13,7 +13,9 @@ Rides carry on, and the app says so once.
 - **Look at what else runs Workers in the account** (_Workers & Pages_). Every Worker, and every
   Pages site that runs Functions, spends the same 100,000 and stops with the maps. Plain Pages files
   do not count. If something there must never stop, put it or this in a second account first.
-- **Stay on the Workers Free plan.** On the Paid plan there is no daily stop, and so no ceiling.
+- **Stay on the Workers Free plan.** The Paid plan has no daily stop. It can be given a monthly
+  spending limit, which is looser and does not cover the bucket's own charges (ADR 0124, _What to do
+  as the app grows_).
 
 ## Put it in place
 

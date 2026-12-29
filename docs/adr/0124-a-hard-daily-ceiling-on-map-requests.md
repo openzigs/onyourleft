@@ -72,7 +72,9 @@ domain. **The route fails closed**: past the allowance Cloudflare answers with i
 never the bucket. Fail _open_, the other setting, sends the request to the bucket to be billed, so it
 is no ceiling at all. The route is made by hand, because no configuration file can state its mode.
 
-The account stays on the Workers **Free** plan. The Paid plan has no daily stop.
+The account stays on the Workers **Free** plan. The Paid plan has no daily stop. It can be given a
+[spending limit](https://developers.cloudflare.com/workers/platform/spend-management/) (read
+2026-12-29), which is looser: see _What to do as the app grows_.
 
 ### D-2 — What the Worker answers
 
@@ -111,7 +113,9 @@ One gate per host, `apps/web/src/map/map-host.ts`, which the map, the towns, the
 router all go through.
 
 1. **A 403 or a 429 closes it at once.** A server error, a network failure or ten seconds of silence is
-   tried at most three times, half a second and then a second apart, and then closes it. An error 1027
+   tried at most three times, half a second and then a second apart, and then closes it. The gate
+   keeps those ten seconds itself and stops the request. The ride map's reader reports a read only when
+   all of it is in, so its reads get one second more for every 8 KB they ask for. An error 1027
    page has no CORS header, so a browser shows the app a network failure; both forms are tested.
 2. **While it is closed nothing is asked.** After a minute one request is let through as a trial. If it
    fails, the pause doubles, up to 30 minutes for a refusal and 5 for a failure, each made longer
@@ -120,7 +124,11 @@ router all go through.
 4. **The rider is told once**, in the ride's own message place or at the top of the page, and not again
    until the app is started again.
 5. A route's read that was cut short is ridden and not kept, so the next ride reads it again.
-6. An app with no network at all is not a host refusing. It says what it always said.
+6. An app whose device says it has no network is not a host refusing. It says what it always said.
+   **On Android this does not hold**: the app's WebView says it is online with no network at all
+   (validation 0002, Part P), so a lost connection is taken there for a failing host. The rider is told
+   the map isn't available, and after the network is back the map can wait out the rest of a pause:
+   5 minutes and the random half at most. The ride goes on.
 
 Apps already installed do not have this. They ask as they do now, get the same bytes from the same
 addresses, and at the ceiling draw what they draw today when the host cannot be reached.
@@ -155,7 +163,15 @@ release checklist gains one line: the Worker's log is still off.
 
 Ordinary days past 50 000 are the time to choose, not the day the maps stop. In order of cost: a
 second free account for the maps alone; the Workers Paid plan, $5 a month with 10 million requests
-and **no** ceiling, with a cache (D-3) and a rate limit; fewer requests per map in the app.
+and no daily ceiling, with a spending limit, a cache (D-3) and a rate limit; fewer requests per map in
+the app.
+
+A Workers spending limit refuses new requests, with error 1103, once the month's Worker charges reach
+an amount the maintainer sets. A refused request does not reach the bucket, so with this Worker in
+front it holds the reads down too. It is not the ceiling chosen here, for three reasons Cloudflare's
+page gives: it covers the Workers' own charges and not R2's; it is _"not an exact maximum bill"_,
+because blocking takes time; and once reached it lasts until the next billing period, not until
+midnight.
 
 ### What was considered and not chosen
 
@@ -163,7 +179,8 @@ and **no** ceiling, with a cache (D-3) and a rate limit; fewer requests per map 
 - **A cache rule on the custom domain.** The archives are larger than the cache's largest object.
 - **The free plan's one rate-limiting rule.** It counts each address over 10 seconds, so it slows one
   script and is no daily ceiling. Q-3 is whether to add it.
-- **The Workers Paid plan now.** It costs money and removes the stop.
+- **The Workers Paid plan now, with a spending limit.** It costs money, and swaps a daily stop for a
+  looser monthly one.
 - **A signed or secret address.** The apps are open source and installed copies cannot learn it.
 
 ## Not established

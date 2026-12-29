@@ -154,15 +154,9 @@ export function terrainRangeSource(url: string, hosts: MapHosts = mapHosts): Sou
       });
       let response: Response;
       try {
-        response = await hosts.gate(url).ask(
-          () =>
-            fetch(url, {
-              headers,
-              credentials: 'omit',
-              ...(signal === undefined ? {} : { signal }),
-            }),
-          signal,
-        );
+        response = await hosts
+          .gate(url)
+          .ask((stop) => fetch(url, { headers, credentials: 'omit', signal: stop }), signal);
       } catch (error) {
         if (signal?.aborted === true) throw new TerrainError({ kind: 'aborted' });
         throw new TerrainError({ kind: error instanceof MapHostPaused ? 'paused' : 'network' });

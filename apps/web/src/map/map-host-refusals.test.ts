@@ -29,12 +29,13 @@ import {
 } from '../terrain/terrain-testing';
 import { buildArchive } from '../world-data/archive-testing';
 import { corridorArchive } from '../world-data/corridor-source';
-import { archiveProtocol } from './archive-reader';
+import { archiveProtocol, SLOWEST_READ } from './archive-reader';
 import {
   createMapHosts,
   FAILURES_BEFORE_PAUSE,
   FIRST_PAUSE_MS,
   LONGEST_PAUSE_MS,
+  NO_ANSWER_MS,
   type MapHosts,
 } from './map-host';
 import { REFUSALS } from './map-host-testing';
@@ -227,6 +228,71 @@ describe.each(REFUSALS)('$name', ({ answer, atOnce }) => {
     await expect(load(`pmtiles://${BASEMAP}`, 'json')).resolves.toBeDefined();
     const drawn = await view();
     expect(drawn.every((each) => each.status === 'fulfilled')).toBe(true);
+  });
+});
+
+describe('a host that takes a request and says nothing', () => {
+  /** How long each request was given, and the signal its `fetch` carried. */
+  let limits: number[] = [];
+  let signals: (AbortSignal | null | undefined)[] = [];
+
+  beforeEach(() => {
+    limits = [];
+    signals = [];
+    hosts = createMapHosts({
+      now: () => now,
+      random: () => 0,
+      online: () => true,
+      wait: () => Promise.resolve(),
+      after: (ms, late) => {
+        limits.push(ms);
+        const timer = setTimeout(late, 0);
+        return () => {
+          clearTimeout(timer);
+        };
+      },
+    });
+    // As `fetch` is: it settles only when it is stopped.
+    vi.stubGlobal('fetch', (_: string, init: RequestInit) => {
+      signals.push(init.signal);
+      return new Promise((__, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('stopped', 'AbortError'));
+        });
+      });
+    });
+  });
+
+  it.each<[string, () => Promise<unknown>, number]>([
+    [
+      'a route’s corridor',
+      () =>
+        corridorArchive({ archiveUrl: BASEMAP, attribution: '' }, hosts).open(
+          new AbortController().signal,
+        ),
+      NO_ANSWER_MS,
+    ],
+    [
+      'the ground’s heights',
+      () => terrainArchive({ archiveUrl: TERRAIN }, hosts).tile(FIXTURE_HEIGHT_TILE),
+      NO_ANSWER_MS,
+    ],
+    [
+      // Its reader reports the whole read, here the 16 KB an archive opens with.
+      'the ride map',
+      () =>
+        archiveProtocol(hosts)(
+          { url: `pmtiles://${BASEMAP}`, type: 'json' },
+          new AbortController(),
+        ),
+      NO_ANSWER_MS + 16_384 / SLOWEST_READ,
+    ],
+  ])('%s: it is stopped each time, and then the host is left alone', async (_, read, limit) => {
+    await expect(read()).rejects.toThrow();
+    expect(limits).toStrictEqual(Array.from({ length: FAILURES_BEFORE_PAUSE }, () => limit));
+    expect(signals.map((signal) => signal?.aborted)).toStrictEqual([true, true, true]);
+    expect(hosts.gate(BASEMAP).closed).toBe(true);
+    expect(hosts.notice.state()).toBe('due');
   });
 });
 
