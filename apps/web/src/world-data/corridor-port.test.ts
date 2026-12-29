@@ -68,6 +68,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  corridorError,
   CORRIDOR_HALF_WIDTH_METRES,
   CORRIDOR_READER_VERSION,
   packCorridorFeatures,
@@ -1065,6 +1066,67 @@ describe('offline', () => {
     const port = portOver(freshStore(), source, on());
     expect(await load(port, fresh)).toStrictEqual({ kind: 'unavailable', why: 'offline' });
     expect((await load(port, kept)).kind).toBe('ready');
+  });
+});
+
+describe('a map host that refuses — #5060', () => {
+  /** `source`, whose requests from the `from`th on fail as `failure`. */
+  function refusingFrom(source: CountingSource, from: number, failure: () => Error) {
+    const real = source.getBytes.bind(source);
+    const host = { refusing: true };
+    source.getBytes = (offset, length, ...rest) => {
+      if (host.refusing && source.calls.length >= from) {
+        source.calls.push({ offset, length });
+        return Promise.reject(failure());
+      }
+      return real(offset, length, ...rest);
+    };
+    return host;
+  }
+
+  const FAILURES = [
+    { name: 'refused', failure: () => corridorError({ kind: 'http', status: 429 }) },
+    { name: 'not asked', failure: () => corridorError({ kind: 'paused' }) },
+    { name: 'not reached', failure: () => corridorError({ kind: 'network' }) },
+  ];
+
+  it.each(FAILURES)(
+    'does not keep a corridor with a tile $name, so the holes are not in the route for good',
+    async ({ failure }) => {
+      const route = await savedRoute();
+      const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
+      const host = refusingFrom(source, 4, failure);
+      const cut = await load(portOver(freshStore(), source, on()), route);
+      // This ride has what arrived.
+      expect(featuresOf(cut).buildings.length).toBeGreaterThan(0);
+      expect(await freshStore().getWorldCorridor(ATHLETE_A, route.id)).toBeUndefined();
+
+      host.refusing = false;
+      const whole = await load(portOver(freshStore(), source, on()), route);
+      expect(featuresOf(whole).buildings.length).toBeGreaterThan(featuresOf(cut).buildings.length);
+      const kept = await freshStore().getWorldCorridor(ATHLETE_A, route.id);
+      expect(kept?.tiles.some((tile) => tile.state === 'refused')).toBe(false);
+    },
+  );
+
+  it('is not this device being offline: the route’s map could not be read', async () => {
+    const route = await savedRoute();
+    const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
+    for (const from of [0, 3]) {
+      refusingFrom(source, from, () => corridorError({ kind: 'http', status: 429 }));
+      expect(await load(portOver(freshStore(), source, on()), route)).toStrictEqual({
+        kind: 'unavailable',
+        why: 'refused',
+      });
+    }
+  });
+
+  it('leaves a corridor already kept as it is, and rides it', async () => {
+    const route = await savedRoute();
+    const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
+    await load(portOver(freshStore(), source, on()), route);
+    refusingFrom(source, 0, () => corridorError({ kind: 'http', status: 429 }));
+    expect((await load(portOver(freshStore(), source, on()), route)).kind).toBe('ready');
   });
 });
 

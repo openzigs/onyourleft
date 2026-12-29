@@ -6,7 +6,8 @@
  * The same seam as `packages/sensors`: `src/` names no platform API and
  * `web-bluetooth/` is the one place a `BluetoothDevice` exists. Here, every
  * module in `map/` but `maplibre.ts` is written against these interfaces, and
- * `maplibre.ts` is the one place `maplibre-gl` and `pmtiles` are named.
+ * `maplibre.ts` is the one place `maplibre-gl` is named, and `archive-reader.ts`
+ * beside it the map's one naming of `pmtiles`.
  *
  * ## Why a seam rather than a browser test
  *

@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/** The map host's gate — #5060, ADR 0124 D-4. */
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  createMapHosts,
+  FAILURES_BEFORE_PAUSE,
+  FIRST_PAUSE_MS,
+  LONGEST_PAUSE_MS,
+  MapHostPaused,
+  NO_ANSWER_MS,
+  PAUSE_SPREAD,
+  RETRY_AFTER_MS,
+  type MapHostGate,
+  type MapHosts,
+} from './map-host';
+import { REFUSALS } from './map-host-testing';
+
+const URL_ = 'https://tiles.example.org/basemap.pmtiles';
+
+interface Clocked {
+  readonly hosts: MapHosts;
+  readonly gate: MapHostGate;
+  readonly pass: (ms: number) => void;
+  readonly set: (state: { online: boolean }) => void;
+  /** Every wait between two tries of one request, in order. */
+  readonly waits: number[];
+}
+
+function clocked(random = 0): Clocked {
+  let now = 1_000_000;
+  let online = true;
+  const waits: number[] = [];
+  const hosts = createMapHosts({
+    now: () => now,
+    random: () => random,
+    online: () => online,
+    wait: (ms) => {
+      waits.push(ms);
+      return Promise.resolve();
+    },
+  });
+  return {
+    hosts,
+    waits,
+    gate: hosts.gate(URL_),
+    pass: (ms) => {
+      now += ms;
+    },
+    set: (state) => {
+      online = state.online;
+    },
+  };
+}
+
+/** A host that counts what it is asked, and answers as told. */
+function host(answer: () => Promise<Response>) {
+  const it_ = { asked: 0, answer };
+  const ask = (gate: MapHostGate, signal?: AbortSignal): Promise<unknown> =>
+    gate
+      .ask(() => {
+        it_.asked += 1;
+        return it_.answer();
+      }, signal)
+      .catch((error: unknown) => error);
+  return Object.assign(it_, { ask });
+}
+
+const fine = (): Promise<Response> => Promise.resolve(new Response(null, { status: 206 }));
+
+describe.each(REFUSALS)('$name', ({ answer, atOnce }) => {
+  it('closes the gate, and nothing more is sent however often it is asked', async () => {
+    const { gate } = clocked();
+    const tiles = host(answer);
+    for (let tile = 0; tile < 600; tile += 1) await tiles.ask(gate);
+    expect(tiles.asked).toBe(atOnce ? 1 : FAILURES_BEFORE_PAUSE);
+    expect(gate.closed).toBe(true);
+    expect(await tiles.ask(gate)).toBeInstanceOf(MapHostPaused);
+  });
+
+  it('is asked once after each pause, and each pause is twice the last up to its limit', async () => {
+    const { gate, pass } = clocked();
+    const tiles = host(answer);
+    for (let tile = 0; tile < 10; tile += 1) await tiles.ask(gate);
+    const first = tiles.asked;
+    const longest = LONGEST_PAUSE_MS[atOnce ? 'refused' : 'failing'];
+    for (let pause = 0; pause < 8; pause += 1) {
+      const length = Math.min(FIRST_PAUSE_MS * 2 ** pause, longest);
+      pass(length - 1);
+      await tiles.ask(gate);
+      expect(tiles.asked, `before pause ${String(pause)} ends`).toBe(first + pause);
+      pass(1);
+      await Promise.all(Array.from({ length: 20 }, () => tiles.ask(gate)));
+      expect(tiles.asked, `after pause ${String(pause)}`).toBe(first + pause + 1);
+    }
+  });
+
+  it('opens again on the first answer, and those who waited for it are let through', async () => {
+    const { gate, pass } = clocked();
+    const tiles = host(answer);
+    for (let tile = 0; tile < 10; tile += 1) await tiles.ask(gate);
+    tiles.answer = fine;
+    tiles.asked = 0;
+    pass(FIRST_PAUSE_MS);
+    const answers = await Promise.all(Array.from({ length: 20 }, () => tiles.ask(gate)));
+    expect(answers.every((each) => each instanceof Response)).toBe(true);
+    expect(tiles.asked).toBe(20);
+    // And a later refusal starts from the shortest pause again.
+    tiles.answer = answer;
+    for (let tile = 0; tile < 10; tile += 1) await tiles.ask(gate);
+    pass(FIRST_PAUSE_MS);
+    expect(gate.closed).toBe(false);
+  });
+
+  it('makes the rider’s sentence due once, and never again', async () => {
+    const { gate, hosts, pass } = clocked();
+    const tiles = host(answer);
+    let changes = 0;
+    hosts.notice.subscribe(() => {
+      changes += 1;
+    });
+    expect(hosts.notice.state()).toBe('none');
+    for (let tile = 0; tile < 10; tile += 1) await tiles.ask(gate);
+    expect(hosts.notice.state()).toBe('due');
+    hosts.notice.claim('ride');
+    hosts.notice.claim('shell');
+    expect(hosts.notice.state()).toBe('ride');
+    hosts.notice.dismiss();
+    for (let pause = 0; pause < 5; pause += 1) {
+      pass(LONGEST_PAUSE_MS.refused);
+      await tiles.ask(gate);
+    }
+    hosts.notice.claim('shell');
+    expect(hosts.notice.state()).toBe('said');
+    expect(changes).toBe(3);
+  });
+});
+
+describe('a request the host fails to answer', () => {
+  it('is made again after half a second and after one, and then the host is left alone', async () => {
+    const { gate, hosts, waits } = clocked();
+    const map = host(() => Promise.reject(new TypeError('Failed to fetch')));
+    expect(await map.ask(gate)).toBeInstanceOf(TypeError);
+    expect(map.asked).toBe(FAILURES_BEFORE_PAUSE);
+    expect(waits).toStrictEqual([RETRY_AFTER_MS, 2 * RETRY_AFTER_MS]);
+    // The one request the ride map opens with is enough for the rider to be told.
+    expect(hosts.notice.state()).toBe('due');
+  });
+
+  it('is answered by its second try when one moment was lost, and nobody is told', async () => {
+    const { gate, hosts } = clocked();
+    const map = host(() =>
+      map.asked === 1 ? Promise.resolve(new Response(null, { status: 503 })) : fine(),
+    );
+    expect(((await map.ask(gate)) as Response).status).toBe(206);
+    expect(map.asked).toBe(2);
+    expect(hosts.notice.state()).toBe('none');
+  });
+
+  it('is tried three times at most, though others are answered between its tries', async () => {
+    const { gate } = clocked();
+    const map = host(async () => {
+      await gate.ask(fine);
+      throw new TypeError('Failed to fetch');
+    });
+    for (let tile = 1; tile <= 5; tile += 1) {
+      await map.ask(gate);
+      expect(map.asked).toBe(tile * FAILURES_BEFORE_PAUSE);
+    }
+    expect(gate.closed).toBe(false);
+  });
+
+  it('is not made again once it was given up on', async () => {
+    const { gate, pass } = clocked();
+    const stop = new AbortController();
+    const map = host(() => {
+      pass(NO_ANSWER_MS);
+      stop.abort();
+      return Promise.reject(new DOMException('stopped', 'AbortError'));
+    });
+    await map.ask(gate, stop.signal);
+    expect(map.asked).toBe(1);
+  });
+});
+
+describe('what is not a refusal', () => {
+  it.each([200, 206, 304, 404, 416])('HTTP %i never closes it', async (status) => {
+    const { gate, hosts } = clocked();
+    const tiles = host(() => Promise.resolve(new Response(null, { status })));
+    for (let tile = 0; tile < 50; tile += 1) await tiles.ask(gate);
+    expect(tiles.asked).toBe(50);
+    expect(hosts.notice.state()).toBe('none');
+  });
+
+  it('a device that says it is offline is not told the map is unavailable', async () => {
+    const { gate, hosts, set } = clocked();
+    set({ online: false });
+    const tiles = host(() => Promise.reject(new TypeError('Failed to fetch')));
+    for (let tile = 0; tile < 50; tile += 1) await tiles.ask(gate);
+    gate.found('failing');
+    expect(gate.closed).toBe(false);
+    expect(hosts.notice.state()).toBe('none');
+  });
+
+  it('a request given up on early says nothing; one left unanswered is a failure', async () => {
+    const { gate, pass } = clocked();
+    const gaveUp = async (after: number): Promise<void> => {
+      const stop = new AbortController();
+      await host(() => {
+        pass(after);
+        stop.abort();
+        return Promise.reject(new DOMException('stopped', 'AbortError'));
+      }).ask(gate, stop.signal);
+    };
+    for (let tile = 0; tile < 50; tile += 1) await gaveUp(NO_ANSWER_MS - 1);
+    expect(gate.closed).toBe(false);
+    for (let tile = 0; tile < FAILURES_BEFORE_PAUSE; tile += 1) await gaveUp(NO_ANSWER_MS);
+    expect(gate.closed).toBe(true);
+  });
+});
+
+describe('the pause', () => {
+  it('is drawn longer at random, so riders stopped together do not all come back together', async () => {
+    const { gate, pass } = clocked(1);
+    await host(() => Promise.resolve(new Response(null, { status: 429 }))).ask(gate);
+    pass(FIRST_PAUSE_MS * (1 + PAUSE_SPREAD) - 1);
+    expect(gate.closed).toBe(true);
+    pass(1);
+    expect(gate.closed).toBe(false);
+  });
+
+  it('is not lengthened by the requests already on their way when it began', async () => {
+    const { gate, pass } = clocked();
+    const tiles = host(() => Promise.resolve(new Response(null, { status: 429 })));
+    await Promise.all([tiles.ask(gate), tiles.ask(gate), tiles.ask(gate), tiles.ask(gate)]);
+    expect(tiles.asked).toBe(4);
+    pass(FIRST_PAUSE_MS);
+    expect(gate.closed).toBe(false);
+  });
+
+  it('lets the next request through when the one tried was given up on', async () => {
+    const { gate, pass } = clocked();
+    await host(() => Promise.resolve(new Response(null, { status: 429 }))).ask(gate);
+    pass(FIRST_PAUSE_MS);
+    const stop = new AbortController();
+    stop.abort();
+    const early = host(() => Promise.reject(new DOMException('stopped', 'AbortError')));
+    const next = host(fine);
+    const [, answered] = await Promise.all([early.ask(gate, stop.signal), next.ask(gate)]);
+    expect(answered).toBeInstanceOf(Response);
+    expect(next.asked).toBe(1);
+  });
+
+  it('is one host’s: every address on it shares it, and another host’s is its own', async () => {
+    const { hosts } = clocked();
+    await host(() => Promise.resolve(new Response(null, { status: 429 }))).ask(hosts.gate(URL_));
+    expect(hosts.gate('https://tiles.example.org/terrain.pmtiles').closed).toBe(true);
+    expect(hosts.gate('https://other.example.org/basemap.pmtiles').closed).toBe(false);
+  });
+
+  it('is begun by an engine that makes its own requests, once a pause', () => {
+    const { gate, pass } = clocked();
+    gate.found('failing');
+    gate.found('failing');
+    expect(gate.closed).toBe(true);
+    pass(FIRST_PAUSE_MS);
+    expect(gate.closed).toBe(false);
+  });
+
+  it('names no address in what it throws (ADR 0004 D)', () => {
+    expect(new MapHostPaused().message).not.toMatch(/https?:|tiles\.|\d/);
+  });
+});

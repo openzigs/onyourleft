@@ -5,8 +5,8 @@
  * #1539, the static half of ADR 0032 D-4 item 2 (the network half is
  * `browser/game.browser.spec.ts` §"#1539 corridor read").
  *
- * `pmtiles` is imported under `apps/web/src/` by `map/maplibre.ts` (the ride
- * map), by `world-data/corridor-source.ts` (the corridor read) and, since
+ * `pmtiles` is imported under `apps/web/src/` by `map/archive-reader.ts` (the ride
+ * map, since #5060), by `world-data/corridor-source.ts` (the corridor read) and, since
  * #2013, by `terrain/terrain-source.ts` (a drawn route's heights, from the
  * terrain archive `terrain/config.ts` resolves), and by
  * nothing else — never by anything under `game/`, which names no network at
@@ -28,7 +28,7 @@ const SOURCE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 /** The modules permitted to import `pmtiles`, by path relative to `apps/web/src`. */
 const PMTILES_IMPORTERS = [
-  join('map', 'maplibre.ts'),
+  join('map', 'archive-reader.ts'),
   join('terrain', 'terrain-source.ts'),
   join('world-data', 'corridor-source.ts'),
 ];
@@ -117,7 +117,7 @@ describe('the corridor read is handed readBasemapConfig’s archiveUrl and holds
     expect(source).not.toMatch(/['"`]https?:/);
     expect(source).not.toMatch(/['"`]\/\//);
     // The one URL it reads from is the configuration's.
-    expect(source).toMatch(/archiveSource\(config\.archiveUrl\)/);
+    expect(source).toMatch(/archiveSource\(config\.archiveUrl, hosts\)/);
   });
 
   it('is built in main.tsx from the configured basemap and the one reader', () => {

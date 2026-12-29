@@ -357,6 +357,7 @@ describe('describeCorridorFailure names no place (ADR 0004 D)', () => {
     { kind: 'timeout' },
     { kind: 'aborted' },
     { kind: 'network' },
+    { kind: 'paused' },
     { kind: 'store', name: 'StoreReferentialError' },
   ];
   const places = [

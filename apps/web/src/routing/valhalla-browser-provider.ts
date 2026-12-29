@@ -82,6 +82,7 @@ import {
   type RoutingProvider,
 } from '@onyourleft/domain';
 
+import { mapHosts, type MapHosts, type MapHostTrouble } from '../map/map-host';
 import type { RoutingGraphConfig } from './browser-graph';
 import { FreehandFallback } from './draft';
 import { reachesItsWaypoints } from './reach';
@@ -191,6 +192,8 @@ export interface BrowserProviderOptions {
   readonly mapTilesOn: () => boolean;
   readonly createRouter?: CreateBrowserRouter;
   readonly legTimeoutMs?: number;
+  /** The map host's gate (#5060): this page's one unless a test hands in another. */
+  readonly hosts?: MapHosts;
 }
 
 /**
@@ -215,6 +218,7 @@ export const loadBrowserRouter: CreateBrowserRouter = async (graph) => {
 export function valhallaBrowserProvider(options: BrowserProviderOptions): BrowserRoutingProvider {
   const create = options.createRouter ?? loadBrowserRouter;
   const legTimeoutMs = options.legTimeoutMs ?? LEG_TIMEOUT_MS;
+  const host = (options.hosts ?? mapHosts).gate(options.graph.manifestUrl);
   let router: Promise<BrowserRouter> | undefined;
   // Bumped by every release (see the header); a leg carries the one it was asked in.
   let generation = 0;
@@ -240,15 +244,19 @@ export function valhallaBrowserProvider(options: BrowserProviderOptions): Browse
       throw new RoutingError('invalid-request', 'a route needs at least two waypoints');
     }
     if (!options.mapTilesOn()) throw new FreehandFallback(TILES_OFF_TEXT);
+    // #5060: the host refused a little while ago, so this leg asks it nothing.
+    if (host.closed) throw new FreehandFallback(NOT_LOADED_TEXT);
     router ??= create(options.graph).catch((error: unknown) => {
       // A failed start is not remembered: the next leg tries again.
       router = undefined;
       throw error;
     });
     let result: BrowserRouteResult;
+    let asking = false;
     try {
       const engine = await router;
       if (stale(asked)) throw new RoutingError('unavailable', RELEASED_TEXT, leg);
+      asking = true;
       result = await engine.route(
         {
           costing: 'bicycle',
@@ -263,6 +271,9 @@ export function valhallaBrowserProvider(options: BrowserProviderOptions): Browse
         { signal: AbortSignal.timeout(legTimeoutMs) },
       );
     } catch (error) {
+      // An engine that did not load came from this app's own address, not the map host.
+      const trouble = asking ? hostTrouble(error) : undefined;
+      if (trouble !== undefined) host.found(trouble);
       // Our own refusal of a closed planner's leg passes through; the SDK's is translated.
       throw error instanceof RoutingError ? error : refusal(error, leg);
     }
@@ -309,6 +320,23 @@ function sdkCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
   const code = (error as { code?: unknown }).code;
   return typeof code === 'string' ? code : undefined;
+}
+
+/**
+ * What a refused leg says about the map host, if anything (#5060). The SDK
+ * makes its own requests, in its own worker, and says `ACCESS_DENIED` for a
+ * 401 or a 403 and `NETWORK` for a 429, a 5xx or no answer, once it has tried
+ * three times (`valhalla-browser` 0.2.1).
+ */
+export function hostTrouble(error: unknown): MapHostTrouble | undefined {
+  switch (sdkCode(error)) {
+    case 'ACCESS_DENIED':
+      return 'refused';
+    case 'NETWORK':
+      return 'failing';
+    default:
+      return undefined;
+  }
 }
 
 /** What the planner is told when the SDK refuses a leg. Never the SDK's own message. */

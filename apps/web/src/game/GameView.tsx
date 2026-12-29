@@ -329,6 +329,8 @@ import {
   type JunctionAnnounced,
 } from './hud/junction-text';
 import { OSM_ATTRIBUTION } from '../map/basemap';
+import type { MapHostNotice } from '../map/map-host';
+import { MAP_NOTICE_LABEL, RIDE_MAP_NOTICE_TEXT, useRideMapNotice } from '../map/MapHostNotice';
 import { cornerCredit, HEIGHTS_UNAVAILABLE_NOTICE } from './open-world/heights-text';
 import {
   prepareLateScenery,
@@ -1009,6 +1011,8 @@ export interface GameViewProps {
    * attack and holds every grade written equal.
    */
   readonly tactics?: ModelTacticsPort | undefined;
+  /** That the map host refuses this app (#5060): said once, on the HUD when a ride has the screen. */
+  readonly mapNotice?: MapHostNotice | undefined;
 }
 
 type Phase = 'choosing' | 'riding' | 'paused';
@@ -5461,6 +5465,12 @@ function GameScreen({
   const onTheStage = phase !== 'choosing' && chosen !== undefined && state !== undefined;
   // #4362: and the loading screen a realistic ride waits on, which is the stage's.
   const immersed = onTheStage || worldLoading !== undefined;
+  // #5060: the map host refuses. @see map/MapHostNotice.tsx
+  const mapNoticeShown = useRideMapNotice(
+    props.mapNotice,
+    { riding: onTheStage, elapsed: state?.elapsed ?? 0, seconds: STANDING_NOTICE_SECONDS },
+    setAnnouncement,
+  );
   const onImmersive = props.onImmersive;
   useEffect(() => {
     if (!immersed || onImmersive === undefined) {
@@ -9104,6 +9114,13 @@ function GameScreen({
           heightsUnknown ? (
             <StatusMessage key="heights" tone="warning" label={HEIGHTS_UNAVAILABLE_NOTICE.label}>
               {HEIGHTS_UNAVAILABLE_NOTICE.text}
+            </StatusMessage>
+          ) : undefined,
+          // #5060, ADR 0124 D-4: the map host refuses, on the world notice's
+          // rule below. Not `live`: the HUD's one region said it.
+          mapNoticeShown ? (
+            <StatusMessage key="map-host" tone="info" label={MAP_NOTICE_LABEL}>
+              {RIDE_MAP_NOTICE_TEXT}
             </StatusMessage>
           ) : undefined,
           // #475, ADR 0026 D-7's "and says so". For STANDING_NOTICE_SECONDS of

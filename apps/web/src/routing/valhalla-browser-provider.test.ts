@@ -9,6 +9,7 @@ import {
 } from '@onyourleft/domain';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createMapHosts, FIRST_PAUSE_MS } from '../map/map-host';
 import {
   addWaypoint,
   emptyDraft,
@@ -533,6 +534,56 @@ describe('what a refused leg becomes (#2734)', () => {
       failure: { message: OUTSIDE_GRAPH_TEXT, retryable: true },
     });
     expect(settled.legs[0]?.shape).toHaveLength(2);
+  });
+});
+
+describe('when the map host refuses (#5060)', () => {
+  const LEG_REQUEST = {
+    waypoints: [{ position: at(0.05, 0.05) }, { position: at(0.06, 0.06) }],
+    preferences: RIDING_DEFAULTS,
+  };
+
+  it.each([
+    ['a 403', 'ACCESS_DENIED'],
+    ['a 429, the daily limit’s page or a dead host, once the SDK has tried three times', 'NETWORK'],
+  ])('%s: the leg is straight and says why, and the next legs ask nothing', async (_, code) => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    const real = engine.answer;
+    engine.answer = () => Promise.reject(sdkError(code));
+    for (let edit = 0; edit < 20; edit += 1) {
+      await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NOT_LOADED_TEXT);
+    }
+    expect(engine.requests).toHaveLength(1);
+    expect(hosts.notice.state()).toBe('due');
+
+    now += FIRST_PAUSE_MS;
+    engine.answer = real;
+    await expect(provider.route(LEG_REQUEST)).resolves.toHaveLength(1);
+  });
+
+  it('is not blamed for a leg with no path, nor for an engine that did not load', async () => {
+    const engine = fakeEngine();
+    const hosts = createMapHosts({ online: () => true });
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    engine.failCreate = sdkError('NETWORK');
+    await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NOT_LOADED_TEXT);
+    engine.failCreate = undefined;
+    engine.answer = () => Promise.reject(sdkError('NO_ROUTE'));
+    await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NO_PATH_TEXT);
+    expect(hosts.gate(GRAPH.manifestUrl).closed).toBe(false);
   });
 });
 

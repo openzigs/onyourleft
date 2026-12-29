@@ -12,6 +12,7 @@ import { flatHeightTile, residentialBlockTile } from '@onyourleft/map-features/t
 import { Compression } from 'pmtiles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createMapHosts } from '../map/map-host';
 import { buildArchive, countingSource } from '../world-data/archive-testing';
 import {
   boundedTerrainDecompress,
@@ -174,6 +175,10 @@ describe('boundedTerrainDecompress', () => {
 });
 
 describe('terrainRangeSource: the one fetch', () => {
+  /** Through a gate of its own: one case's refusals must not close the next one's (#5060). */
+  const rangeSource = () =>
+    terrainRangeSource(URL_, createMapHosts({ wait: () => Promise.resolve() }));
+
   const URL_ = 'https://tiles.example.org/terrain-us.pmtiles';
 
   function respond(status: number, body: Uint8Array, headers: Record<string, string> = {}) {
@@ -190,7 +195,7 @@ describe('terrainRangeSource: the one fetch', () => {
 
   it('asks for a byte range of the configured URL, with no credential and nothing else', async () => {
     const calls = respond(206, new Uint8Array(10), { etag: '"e"' });
-    const answer = await terrainRangeSource(URL_).getBytes(100, 10);
+    const answer = await rangeSource().getBytes(100, 10);
     expect(calls).toHaveLength(1);
     // The one file, never a `z/x/y` URL and never a query.
     expect(calls[0]?.url).toBe(URL_);
@@ -227,7 +232,7 @@ describe('terrainRangeSource: the one fetch', () => {
         ),
       ),
     );
-    expect(await failureOf(terrainRangeSource(URL_).getBytes(0, 10))).toStrictEqual({
+    expect(await failureOf(rangeSource().getBytes(0, 10))).toStrictEqual({
       kind: 'not-a-range',
     });
     expect(pulled).toBeLessThan(5);
@@ -235,28 +240,28 @@ describe('terrainRangeSource: the one fetch', () => {
 
   it('reads a small archive sent whole', async () => {
     respond(200, new Uint8Array(8), { 'content-length': '8' });
-    const answer = await terrainRangeSource(URL_).getBytes(0, 10);
+    const answer = await rangeSource().getBytes(0, 10);
     expect(answer.data.byteLength).toBe(8);
   });
 
   it('refuses a body longer than the range it asked for', async () => {
     respond(206, new Uint8Array(11));
-    expect(await failureOf(terrainRangeSource(URL_).getBytes(0, 10))).toStrictEqual({
+    expect(await failureOf(rangeSource().getBytes(0, 10))).toStrictEqual({
       kind: 'not-a-range',
     });
   });
 
   it('never asks for more than a tile may be, whatever a directory says', async () => {
     const calls = respond(206, new Uint8Array(1));
-    expect(await failureOf(terrainRangeSource(URL_).getBytes(0, MAX_TILE_BYTES + 1))).toStrictEqual(
-      { kind: 'not-a-range' },
-    );
+    expect(await failureOf(rangeSource().getBytes(0, MAX_TILE_BYTES + 1))).toStrictEqual({
+      kind: 'not-a-range',
+    });
     expect(calls).toHaveLength(0);
   });
 
   it('reports the host’s status, a refused connection and a stopped read', async () => {
     respond(503, new Uint8Array(0));
-    expect(await failureOf(terrainRangeSource(URL_).getBytes(0, 10))).toStrictEqual({
+    expect(await failureOf(rangeSource().getBytes(0, 10))).toStrictEqual({
       kind: 'http',
       status: 503,
     });
@@ -264,23 +269,23 @@ describe('terrainRangeSource: the one fetch', () => {
       'fetch',
       vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
     );
-    expect(await failureOf(terrainRangeSource(URL_).getBytes(0, 10))).toStrictEqual({
+    expect(await failureOf(rangeSource().getBytes(0, 10))).toStrictEqual({
       kind: 'network',
     });
     const stop = new AbortController();
     stop.abort();
-    expect(await failureOf(terrainRangeSource(URL_).getBytes(0, 10, stop.signal))).toStrictEqual({
+    expect(await failureOf(rangeSource().getBytes(0, 10, stop.signal))).toStrictEqual({
       kind: 'aborted',
     });
   });
 
   it('refuses a file replaced mid-read, and ignores a weak etag', async () => {
     respond(206, new Uint8Array(10), { etag: '"second"' });
-    expect(
-      await failureOf(terrainRangeSource(URL_).getBytes(0, 10, undefined, '"first"')),
-    ).toStrictEqual({ kind: 'changed' });
+    expect(await failureOf(rangeSource().getBytes(0, 10, undefined, '"first"'))).toStrictEqual({
+      kind: 'changed',
+    });
     respond(206, new Uint8Array(10), { etag: 'W/"second"' });
-    const answer = await terrainRangeSource(URL_).getBytes(0, 10, undefined, '"first"');
+    const answer = await rangeSource().getBytes(0, 10, undefined, '"first"');
     expect(answer.etag).toBeUndefined();
   });
 });
@@ -289,6 +294,7 @@ describe('a failure’s words', () => {
   const failures: TerrainFailure[] = [
     { kind: 'aborted' },
     { kind: 'network' },
+    { kind: 'paused' },
     { kind: 'http', status: 503 },
     { kind: 'not-a-range' },
     { kind: 'changed' },

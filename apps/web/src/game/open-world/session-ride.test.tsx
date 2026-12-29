@@ -28,12 +28,16 @@ import {
   type RouteProfile,
 } from '@onyourleft/domain';
 
+import { createMapHosts } from '../../map/map-host';
+import { REFUSALS } from '../../map/map-host-testing';
+import { RIDE_MAP_NOTICE_TEXT } from '../../map/MapHostNotice';
+import { terrainArchive } from '../../terrain/terrain-source';
 import { mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { countingSource, type CountingSource } from '../../world-data/archive-testing';
-import { corridorArchiveFrom } from '../../world-data/corridor-source';
+import { corridorArchive, corridorArchiveFrom } from '../../world-data/corridor-source';
 import { hrefForGameRoute } from '../../shell/routes';
 import { endRideAnswer } from '../end-ride-testing';
-import { GameView, type GamePort, type RidableRoute } from '../GameView';
+import { GameView, STANDING_NOTICE_SECONDS, type GamePort, type RidableRoute } from '../GameView';
 import type { GameRenderer } from '../port';
 import type { SceneInput } from '../scene';
 import { createOpenWorldEntry, type OpenWorldEntry } from './entry';
@@ -49,6 +53,9 @@ import {
 } from './fixture-testing';
 import { createOpenWorldSession } from './session';
 import { lazyOpenWorldSessions } from './session-lazy';
+
+const BASEMAP_URL = 'https://tiles.example.invalid/basemap.pmtiles';
+const TERRAIN_URL = 'https://tiles.example.invalid/terrain.pmtiles';
 
 const inputs: SceneInput[] = [];
 
@@ -95,6 +102,7 @@ afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 async function pump(count: number): Promise<void> {
@@ -224,6 +232,93 @@ describe('an open-world ride through the game screen — #2896', () => {
     } as GeographicPosition;
     expect(distanceBetween(positionAlong(last.profile, ridden), expected)).toBeLessThan(2);
   });
+
+  it.each(REFUSALS)(
+    'rides on when the map host turns it away part way ($name), says so once, and hardly asks — #5060',
+    async ({ answer }) => {
+      const archive = await openWorldFixtureArchive();
+      const hosts = createMapHosts({
+        now: () => nowMs,
+        random: () => 0,
+        online: () => true,
+        wait: () => Promise.resolve(),
+      });
+      // A crossing's random wait is on the real clock, which this ride is not.
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      let refusing = false;
+      let asked = 0;
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+        // The heights are refused from the first ask, which a ride keeps
+        // making; the streets once it is on its way.
+        if (refusing || url === TERRAIN_URL) {
+          asked += 1;
+          return answer();
+        }
+        const range = (new Headers(init.headers).get('range') ?? '').replace('bytes=', '');
+        const [from, to] = range.split('-').map(Number) as [number, number];
+        return Promise.resolve(
+          new Response(archive.slice(from, to + 1) as BodyInit, { status: 206 }),
+        );
+      });
+      const entry = createOpenWorldEntry();
+      entry.hand(fixtureStart(START_COLUMN, START_ROW));
+      const port: GamePort = {
+        ...openWorldPort(entry, countingSource(archive)),
+        openWorld: lazyOpenWorldSessions(
+          { entry, basemap: () => undefined, mapTilesOn: () => true },
+          () =>
+            Promise.resolve((start) =>
+              createOpenWorldSession({
+                start,
+                archive: corridorArchive({ archiveUrl: BASEMAP_URL, attribution: '' }, hosts),
+                terrain: terrainArchive({ archiveUrl: TERRAIN_URL }, hosts),
+                mapTilesOn: () => true,
+                yieldToIdle: () => Promise.resolve(),
+              }),
+            ),
+        ),
+      };
+      mounted = await mount(
+        <GameView
+          port={port}
+          renderer={() => Promise.resolve(capturingRenderer())}
+          now={() => nowMs}
+          mapNotice={hosts.notice}
+        />,
+      );
+      await until(() => rideButton()?.textContent === 'Ride Open world');
+      refusing = true;
+      await act(async () => {
+        rideButton()?.click();
+        await Promise.resolve();
+      });
+      await settle();
+      let shown = 0;
+      let before = 0;
+      const ridden = (): number => inputs[inputs.length - 1]?.state.ride.distance ?? 0;
+      let total = 0;
+      for (let frames = 0; frames < 800 && total < 2_500; frames += 1) {
+        await pump(1);
+        // A frame a second, and every one of them moves the rider on.
+        const on = ridden() - before;
+        if (frames > 5) expect(on).not.toBe(0);
+        // The road rolls on behind the rider, and the distance along it with it.
+        total += Math.max(0, on);
+        before = ridden();
+        const shownIn = queryAll(mounted.container, '.oyl-status').filter((status) =>
+          (status.textContent ?? '').includes(RIDE_MAP_NOTICE_TEXT),
+        );
+        expect(shownIn.length).toBeLessThanOrEqual(1);
+        shown += shownIn.length;
+      }
+      expect(total).toBeGreaterThanOrEqual(2_500);
+      expect(asked).toBeGreaterThan(0);
+      expect(asked).toBeLessThan(12);
+      expect(shown).toBeGreaterThan(5);
+      expect(shown).toBeLessThanOrEqual(STANDING_NOTICE_SECONDS + 1);
+      expect(hosts.notice.state()).toBe('said');
+    },
+  );
 
   it('keeps the session through the ride and stops it when the ride ends', async () => {
     const source = countingSource(await openWorldFixtureArchive());
