@@ -9,16 +9,22 @@
  * what the next control shows.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { watts } from '@onyourleft/domain';
-import { circuitRouteId } from '@onyourleft/store';
+import { circuitRouteId, levelRouteId } from '@onyourleft/store';
 
 import { mount, queryAll, settle, typeInto, type Mounted } from '../testing/mount';
 
+import { parseLevelFile } from './delivery/levels/level-file';
 import { GameView, type GamePort } from './GameView';
 import { GROUP_RIDE_STORAGE_KEY, GROUP_RIDE_UNAVAILABLE_TEXT } from './group-ride/choice';
 import { circuitRoute, northRoute } from './route-fixtures-testing';
+import { SHIPPED_LEVELS } from './shipped-levels';
 import { SOLO_DRAFT_STORAGE_KEY } from './solo-draft-preference';
 import { COMPANY_TEXT, type RidableRoute } from './StageChooser';
 import { NO_GAME_TRAINER, type GameTrainerPort } from './trainer-port';
@@ -44,6 +50,21 @@ const CIRCUIT: RidableRoute = {
   attempts: 0,
 };
 
+const LEVEL = {
+  ...parseLevelFile(
+    JSON.parse(
+      readFileSync(
+        join(
+          dirname(fileURLToPath(import.meta.url)),
+          'delivery/levels/fixtures/fixture-level.json',
+        ),
+        'utf8',
+      ),
+    ),
+  ),
+  id: SHIPPED_LEVELS.list()[0]?.id ?? '',
+};
+
 const PACER = 'Ride against a pacer';
 const GROUP = 'Ride with a group';
 const RACE = 'Ride a lap race';
@@ -52,6 +73,8 @@ const ROUND = 'Ride a Delivery round';
 const port: GamePort = {
   listRoutes: () => Promise.resolve([LOOP, ROAD]),
   listCircuits: () => Promise.resolve([CIRCUIT]),
+  listDeliveryLevels: () => Promise.resolve(SHIPPED_LEVELS.list()),
+  loadDeliveryLevel: (id) => Promise.resolve(id === LEVEL.id ? LEVEL : undefined),
   loadGhost: () => Promise.resolve(undefined),
   readSensors: () => ({
     rider: { power: watts(0), live: false, paired: false },
@@ -160,7 +183,86 @@ describe('the pacer and the group, before Ride — #5057', () => {
     expect(line()).toBe(COMPANY_TEXT.replaced.group);
     await press(toggle(RACE));
     expect(toggle(GROUP).checked).toBe(false);
+    expect(line()).toBe('The lap race has replaced the group on this ride.');
+    await press(toggle(RACE));
     expect(line()).toBe(COMPANY_TEXT.either);
+  });
+
+  it('says a Delivery round replaced the group, until the round is off', async () => {
+    writeRealisticWorldChoice(localStorage, true);
+    await visit();
+    const said = region();
+    await press(toggle(GROUP));
+    await press(toggle(ROUND));
+    expect(toggle(GROUP).checked).toBe(false);
+    expect(line()).toBe('The Delivery round has replaced the group on this ride.');
+    expect(region()).toBe(said);
+    await press(toggle(ROUND));
+    expect(line()).toBe(COMPANY_TEXT.either);
+  });
+
+  it('says nothing of a group that a lap race or a round did not turn off', async () => {
+    writeRealisticWorldChoice(localStorage, true);
+    await visit();
+    await press(toggle(RACE));
+    expect(line()).toBe(COMPANY_TEXT.either);
+    // The race it was beside is gone, and there was no group.
+    await press(toggle(ROUND));
+    expect(line()).toBe(COMPANY_TEXT.either);
+    // Nor of one an earlier game turned off, once that game is on a second time.
+    await press(toggle(GROUP));
+    await press(toggle(RACE));
+    await press(toggle(ROUND));
+    expect(line()).toBe(COMPANY_TEXT.either);
+    await press(toggle(RACE));
+    expect(line()).toBe(COMPANY_TEXT.either);
+  });
+
+  it('forgets what was replaced once another road is chosen, and does not say it again', async () => {
+    await visit();
+    for (const [first, second, said] of [
+      [RACE, GROUP, 'The group has replaced the lap race on this ride.'],
+      [GROUP, RACE, 'The lap race has replaced the group on this ride.'],
+      [PACER, GROUP, COMPANY_TEXT.replaced.group],
+    ] as const) {
+      for (const elsewhere of [ROAD, CIRCUIT]) {
+        for (const each of [PACER, GROUP, RACE]) {
+          if (toggle(each).checked) await press(toggle(each));
+        }
+        await press(toggle(first));
+        await press(toggle(second));
+        expect(line()).toBe(said);
+        await press(card(elsewhere));
+        expect(line()).not.toBe(said);
+        await press(card(LOOP));
+        expect(line()).toBe(COMPANY_TEXT.either);
+      }
+    }
+  });
+
+  it('lets a lap race ride with a number no pacer rides at, and refuses it wherever a pacer rides', async () => {
+    const root = await visit();
+    const ride = (): string | null | undefined =>
+      queryAll<HTMLButtonElement>(root, '.oyl-chooser__go button')[0]?.getAttribute(
+        'aria-disabled',
+      );
+    await press(toggle(PACER));
+    await typeInto(intensity(), '250');
+    expect(ride()).toBe('true');
+    await press(toggle(RACE));
+    expect(line()).toBe(COMPANY_TEXT.pacerNotInRace);
+    expect(ride()).not.toBe('true');
+    expect(root.querySelector('.oyl-game__problem')).toBeNull();
+    expect(button(COMPANY_TEXT.pacerSettings)).toBeUndefined();
+    // No race on a road that is no loop: the pacer rides, and its number is refused.
+    await press(card(ROAD));
+    expect(ride()).toBe('true');
+    expect(intensity().value).toBe('250');
+    await press(card(LOOP));
+    expect(ride()).not.toBe('true');
+    await press(toggle(RACE));
+    expect(ride()).toBe('true');
+    expect(root.querySelector('.oyl-chooser__to-settings .oyl-game__problem')).not.toBeNull();
   });
 
   it('says a lap race has no pacer while the pacer’s switch is on, and keeps the pacer', async () => {
@@ -337,5 +439,54 @@ describe('the pacer on the next visit — #5057', () => {
     globalThis.location.hash = '';
     await visit();
     expect(toggle(PACER).checked).toBe(true);
+  });
+});
+
+describe('the group kept on, on the next visit — #5057', () => {
+  const kept = (): unknown =>
+    (JSON.parse(localStorage.getItem(GROUP_RIDE_STORAGE_KEY) ?? '{}') as { on?: unknown }).on;
+
+  it('is still on after one lap race or one Delivery round, as the pacer is', async () => {
+    writeRealisticWorldChoice(localStorage, true);
+    for (const game of [RACE, ROUND]) {
+      localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
+      await visit();
+      await press(toggle(GROUP));
+      await press(toggle(game));
+      expect(toggle(GROUP).checked, game).toBe(false);
+      await visit();
+      expect([toggle(GROUP).checked, toggle(game).checked], game).toEqual([true, false]);
+    }
+  });
+
+  it('is off once the rider turned it off, or a pacer on in its place, after a race as before one', async () => {
+    await visit();
+    await press(toggle(GROUP));
+    await press(toggle(RACE));
+    // The pacer is the rider's choice for their other rides, and the line says so.
+    await press(toggle(PACER));
+    expect(line()).toBe(COMPANY_TEXT.pacerNotInRace);
+    await visit();
+    expect([toggle(PACER).checked, toggle(GROUP).checked]).toEqual([true, false]);
+    await press(toggle(GROUP));
+    await press(toggle(GROUP));
+    await visit();
+    expect(toggle(GROUP).checked).toBe(false);
+  });
+
+  it('is not touched by the pacer turned on where no group is offered: a Delivery level', async () => {
+    for (const play of ['', '&play=delivery']) {
+      localStorage.setItem(
+        GROUP_RIDE_STORAGE_KEY,
+        JSON.stringify({ on: true, targetSpeed: 30 / 3.6, bots: 5 }),
+      );
+      globalThis.location.hash = `#/game?route=${levelRouteId(LEVEL.id)}${play}`;
+      await visit();
+      await press(button('All ride options'));
+      expect(line(), play).toBe(COMPANY_TEXT.missing.level);
+      await press(toggle(PACER));
+      expect(toggle(PACER).checked).toBe(true);
+      expect(kept(), play).toBe(true);
+    }
   });
 });

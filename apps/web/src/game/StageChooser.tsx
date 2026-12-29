@@ -823,7 +823,8 @@ interface RoutePickerProps {
   /** Why the last press found no other rider's ghost, and so did not start (#331). */
   readonly riderGhostProblem?: string | undefined;
   readonly withPacer: boolean;
-  readonly onPacer: (value: boolean) => void;
+  /** `groupOffered`: whether the group's switch stood beside the pacer's, there to be turned. */
+  readonly onPacer: (value: boolean, groupOffered: boolean) => void;
   readonly intensity: string;
   readonly onIntensity: (value: string) => void;
   readonly choice: PacerChoice;
@@ -1042,6 +1043,8 @@ export function routeFacts(profile: RouteProfile, units: UnitSystem): string {
 export function RoutePicker(props: RoutePickerProps): JSX.Element {
   const ids = useId();
   const companySettingsRef = useRef<HTMLDivElement>(null);
+  /** What the last press turned off for what it turned on (#5057). @see CompanyControl */
+  const [replacement, setReplacement] = useState<Replacement | undefined>(undefined);
   if (props.routes === undefined) {
     return <p>Loading your routes…</p>;
   }
@@ -1130,9 +1133,6 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // no ghost, pacer, round or race is offered on it, and nor is a preview,
   // which plays a saved route.
   const onOpenWorld = isOpenWorldRouteId(chosen.id);
-  // A circuit's loadout has no pacer, so the pacer's box cannot refuse its
-  // ride, and nor can it the open world's.
-  const pacerRefused = !onCircuit && !onOpenWorld && props.choice.problem !== undefined;
   const windRefused = props.air.problem !== undefined;
   const headingId = `${ids}-heading`;
   // #2362: a built-in level is chosen, which rides in the realistic world
@@ -1144,6 +1144,10 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // group the setup cannot make blocks the ride as a pacer's does: a ride that
   // quietly had no group in it would be #237's defect again.
   // #5057: where it is not offered, the chooser says so and why.
+  // #2362: a press on a built-in level is always a Delivery round, so no race is offered on one.
+  const raceOffered = props.lapRace !== undefined && !onLevel && !onOpenWorld;
+  /** Whether *Ride* rides a lap race: every circuit, and a loop with the race's switch on. */
+  const racing = raceOffered && chosen.profile.loop && (onCircuit || props.lapRace.chosen);
   const companyMissing = onCircuit
     ? 'circuit'
     : onOpenWorld
@@ -1153,6 +1157,10 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
         : undefined;
   const groupRide = companyMissing === undefined ? props.groupRide : undefined;
   const pacerOn = !onCircuit && !onOpenWorld && props.withPacer;
+  // A pacer's box can refuse only a ride the pacer is in: none on a circuit or
+  // in the open world, and none in a lap race (#1971), which says so (#5057).
+  const pacerRides = pacerOn && !racing;
+  const pacerRefused = pacerRides && props.choice.problem !== undefined;
   const groupOn = groupRide?.unavailable === undefined && groupRide?.chosen === true;
   const groupRefused = groupRide?.asked.problem !== undefined;
   // #3614: the group's plan is being made. *Ride* is busy, described by the
@@ -1178,6 +1186,26 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
     : props.worldChosen || onLevel
       ? props.delivery
       : undefined;
+  /** The game this ride is, where it is one: a race and a round turn each other off. */
+  const game: CompanyGame | undefined = racing
+    ? 'lap-race'
+    : deliveryOffer?.chosen === true
+      ? 'round'
+      : undefined;
+  // #5057: a press is about the road it was made on, so another road forgets it.
+  if (replacement !== undefined && replacement.route !== chosen.id) setReplacement(undefined);
+  /** A game's switch pressed: it turns the group off, and the line under the group's switch says so. */
+  const chooseGame = (by: CompanyGame, value: boolean, choose: (value: boolean) => void): void => {
+    setReplacement((last) =>
+      value && groupOn
+        ? { by, said: COMPANY_TEXT.gameReplacedGroup[by], route: chosen.id }
+        : // A pacer on in the group's place still is; what a game did is over.
+          last?.by === 'pacer'
+          ? last
+          : undefined,
+    );
+    choose(value);
+  };
   /**
    * A ride on a route that is not a built-in circuit, with `group`: *Ride*'s
    * own press, and the first-ride walkthrough's (#3425), which is the same
@@ -1295,14 +1323,21 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
       </StatusMessage>
     ),
   ].filter((each) => each !== undefined);
-  // #2362: a press on a built-in level is always a Delivery round, so no race is offered on one.
+  const raceOffer = raceOffered ? props.lapRace : undefined;
   const lapRace =
-    props.lapRace === undefined || onLevel || onOpenWorld ? undefined : (
-      <LapRaceControl offer={props.lapRace} route={chosen} builtIn={onCircuit} idPrefix={ids} />
+    raceOffer === undefined ? undefined : (
+      <LapRaceControl
+        offer={{
+          ...raceOffer,
+          onChoose: (value) => {
+            chooseGame('lap-race', value, raceOffer.onChoose);
+          },
+        }}
+        route={chosen}
+        builtIn={onCircuit}
+        idPrefix={ids}
+      />
     );
-  // #3647: the bot paragraph is behind the ⓘ while the race's pace chips are on the panel.
-  const raceOnPanel =
-    lapRace !== undefined && chosen.profile.loop && (onCircuit || props.lapRace?.chosen === true);
   // #3647: *Preview without a trainer* plays a saved route, so not a circuit or the open world.
   const preview =
     props.onPreview === undefined || onCircuit || onOpenWorld || onPreset ? null : (
@@ -1400,7 +1435,11 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
           pacerOn={pacerOn}
           onPacer={props.onPacer}
           group={groupRide}
-          game={raceOnPanel ? 'lap-race' : deliveryOffer?.chosen === true ? 'round' : undefined}
+          game={game}
+          replacement={replacement}
+          onReplace={(by, said) => {
+            setReplacement(said === undefined ? undefined : { by, said, route: chosen.id });
+          }}
         />
         {notices.length === 0 ? undefined : <div className="oyl-chooser__notices">{notices}</div>}
         <div className="oyl-chooser__go">
@@ -1500,10 +1539,11 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
           #5057: the switches are above *Ride* and their settings are in *Your
           ride*, which on a phone is under every route card. So with one on,
           what refuses it and the way to its settings are here, under *Ride*,
-          where they move nothing #940 measures. `theme.css` draws none of it
+          where they move nothing #940 measures. Not for a pacer a lap race
+          leaves out: nothing about it is in that ride. `theme.css` draws none of it
           where the loadout stands beside the cards.
         */}
-        {pacerOn || groupOn ? (
+        {pacerRides || groupOn ? (
           <div className="oyl-chooser__to-settings">
             {pacerRefused || groupRefused ? (
               <p className="oyl-game__problem tw:m-0">
@@ -1571,7 +1611,8 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
       />
       <div className="oyl-chooser__loadout tw:relative tw:mb-md tw:bg-surface-raised tw:rounded-card">
         <h3 className="oyl-chooser__loadout-title tw:mt-0">Your ride</h3>
-        <LoadoutHelp lapRace={raceOnPanel} />
+        {/* #3647: the bot paragraph is behind the ⓘ while the race's pace chips are on the panel. */}
+        <LoadoutHelp lapRace={racing} />
         {/*
           #1970: on a loop the race comes FIRST in the loadout, so on a
           1280×800 tablet its switch is on the screen under Ride without a
@@ -1594,9 +1635,10 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
         {onOpenWorld ? <p className="tw:mt-0">{OPEN_WORLD_ALONE_TEXT}</p> : null}
         {/*
           #5057: what the pacer or the group rides at, whichever is on, ahead
-          of the switches a rider may leave alone.
+          of the switches a rider may leave alone. No pacer's in a lap race,
+          which is ridden without it: its number is kept, and refuses nothing.
         */}
-        {pacerOn ? (
+        {pacerRides ? (
           <PacerSettings
             settingsRef={companySettingsRef}
             intensity={props.intensity}
@@ -1642,7 +1684,12 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
         )}
         {deliveryOffer === undefined || onCircuit || onOpenWorld ? null : (
           <DeliveryControl
-            offer={deliveryOffer}
+            offer={{
+              ...deliveryOffer,
+              onChoose: (value) => {
+                chooseGame('round', value, deliveryOffer.onChoose);
+              },
+            }}
             onLevel={onLevel}
             level={onLevel ? props.level : undefined}
             // #2294: said beside the switch too, for the route chosen.
@@ -3024,9 +3071,17 @@ type CompanyMissing = 'circuit' | 'open-world' | 'level';
 /** The game this ride is, where it is one: it and a group turn each other off. */
 type CompanyGame = 'lap-race' | 'round';
 
+/** What a press turned on in another's place, and the sentence that says so (#5057). */
+interface Replacement {
+  readonly by: 'pacer' | 'group' | CompanyGame;
+  readonly said: string;
+  /** The road it was pressed on. The sentence is about a ride of that road and no other. */
+  readonly route: string;
+}
+
 /**
- * The words round the pacer's and the group's switches — #5057.
- * ⚠️ **Draft wording for the owner's approval.**
+ * The words round the pacer's and the group's switches — #5057. Approved by
+ * the maintainer, 2026-12-29: a changed or new sentence here needs their word.
  */
 export const COMPANY_TEXT = {
   name: 'Who you ride with',
@@ -3043,6 +3098,11 @@ export const COMPANY_TEXT = {
   groupReplacedBoth: {
     'lap-race': 'The group has replaced the pacer and the lap race.',
     round: 'The group has replaced the pacer and the Delivery round.',
+  } satisfies Readonly<Record<CompanyGame, string>>,
+  /** The other way round: a game that turned the group off. */
+  gameReplacedGroup: {
+    'lap-race': 'The lap race has replaced the group on this ride.',
+    round: 'The Delivery round has replaced the group on this ride.',
   } satisfies Readonly<Record<CompanyGame, string>>,
   // #1971: a race's own bots are the field. The switch is the rider's kept choice, so it stays.
   pacerNotInRace: 'No pacer in a lap race. It stays on for your other rides.',
@@ -3119,9 +3179,10 @@ const GROUP_RIDE_CHOICE_TEXT = {
  * card that takes the switches away is announced too.
  *
  * It also says what else a press changed: a lap race or a Delivery round that
- * the group turned off, and that a lap race is ridden without the pacer whose
- * switch is still on. That switch is the rider's kept choice, so one race does
- * not turn it off.
+ * the group turned off, or that turned the group off, and that a lap race is
+ * ridden without the pacer whose switch is still on. Both are the rider's kept
+ * choices, so one race or round changes neither for the next visit. Another
+ * road forgets the press (`RoutePicker`).
  *
  * ⚠️ **Where one is not offered, the line says so and why.** On a built-in
  * circuit and in the open world neither is, so there is a sentence and no
@@ -3132,24 +3193,22 @@ const GROUP_RIDE_CHOICE_TEXT = {
 function CompanyControl(props: {
   readonly missing: CompanyMissing | undefined;
   readonly pacerOn: boolean;
-  readonly onPacer: (value: boolean) => void;
+  readonly onPacer: (value: boolean, groupOffered: boolean) => void;
   /** The group on offer, or `undefined` where there is none. */
   readonly group: GroupRideOffer | undefined;
   /** The game this ride is as the setup stands, or `undefined` for a ride with none. */
   readonly game: CompanyGame | undefined;
+  /**
+   * What the last press on this road replaced, whichever switch it was on. The
+   * press that turns that switch off again clears it.
+   */
+  readonly replacement: Replacement | undefined;
+  readonly onReplace: (by: 'pacer' | 'group', said: string | undefined) => void;
 }): JSX.Element {
-  const { missing, group, pacerOn, game } = props;
-  /** Which one the last press switched on in another's place, and what it then said. */
-  const [replacement, setReplacement] = useState<
-    { readonly by: 'pacer' | 'group'; readonly said: string } | undefined
-  >(undefined);
+  const { missing, group, pacerOn, game, replacement } = props;
   const neither = missing === 'circuit' || missing === 'open-world';
   const groupOffered = group !== undefined && group.unavailable === undefined;
   const groupOn = groupOffered && group.chosen;
-  const replaced =
-    replacement !== undefined && (replacement.by === 'pacer' ? pacerOn : groupOn)
-      ? replacement.said
-      : undefined;
   const noPacerInRace = pacerOn && game === 'lap-race' ? COMPANY_TEXT.pacerNotInRace : undefined;
   /** Why there is no group here, where there is a reason to give. */
   const noGroup =
@@ -3160,7 +3219,7 @@ function CompanyControl(props: {
         : GROUP_RIDE_UNAVAILABLE_TEXT[group.unavailable];
   const line =
     [noPacerInRace, noGroup].filter((each) => each !== undefined).join(' ') ||
-    (group === undefined ? undefined : (replaced ?? COMPANY_TEXT.either));
+    (group === undefined ? undefined : (replacement?.said ?? COMPANY_TEXT.either));
   const describedBy = line === undefined ? undefined : COMPANY_LINE_ID;
   /** What the group's switch says it replaced, or `undefined` where that is nothing. */
   const groupReplaces = (): string | undefined => {
@@ -3168,9 +3227,6 @@ function CompanyControl(props: {
       return pacerOn ? COMPANY_TEXT.groupReplacedBoth[game] : COMPANY_TEXT.groupReplacedGame[game];
     }
     return pacerOn ? COMPANY_TEXT.replaced.group : undefined;
-  };
-  const replace = (by: 'pacer' | 'group', said: string | undefined): void => {
-    setReplacement(said === undefined ? undefined : { by, said });
   };
   return (
     <div
@@ -3189,11 +3245,11 @@ function CompanyControl(props: {
                 groupOffered || noPacerInRace !== undefined ? describedBy : undefined
               }
               onChange={(event) => {
-                replace(
+                props.onReplace(
                   'pacer',
                   event.target.checked && groupOn ? COMPANY_TEXT.replaced.pacer : undefined,
                 );
-                props.onPacer(event.target.checked);
+                props.onPacer(event.target.checked, groupOffered);
               }}
             />
             Ride against a pacer
@@ -3207,7 +3263,7 @@ function CompanyControl(props: {
                 disabled={!groupOffered}
                 aria-describedby={describedBy}
                 onChange={(event) => {
-                  replace('group', event.target.checked ? groupReplaces() : undefined);
+                  props.onReplace('group', event.target.checked ? groupReplaces() : undefined);
                   group.onChoose(event.target.checked);
                 }}
               />

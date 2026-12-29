@@ -459,7 +459,6 @@ import {
   readGroupRideKept,
   writeGroupRideKept,
   type GroupRideChoice,
-  type GroupRideUnavailable,
 } from './group-ride/choice';
 import { GroupPlanner, groupPlanner } from './group-ride/plan-solve';
 import type { GroupRideSuggestPort } from './group-ride/suggest-port';
@@ -2283,6 +2282,12 @@ function GameScreen({
     };
   });
   const groupSetupRef = useRef(groupSetup);
+  /**
+   * The group's switch as the device keeps it, which this screen's can differ
+   * from: a game turns the group off for one ride and leaves this alone (#5057).
+   */
+  const groupKeptOnRef = useRef<boolean | undefined>(undefined);
+  groupKeptOnRef.current ??= readGroupRideKept(keptStorage()).on;
   /** The rider's units now, for a speed typed after they changed. */
   const unitsOfGroupRef = useRef(units);
   unitsOfGroupRef.current = units;
@@ -2299,6 +2304,7 @@ function GameScreen({
       readonly riderPullSeconds?: number;
     }) => {
       const before = groupSetupRef.current;
+      const keptOn = change.on ?? groupKeptOnRef.current ?? before.on;
       const speed = change.speed ?? before.speed;
       const next = {
         on: change.on ?? before.on,
@@ -2315,6 +2321,7 @@ function GameScreen({
       };
       if (
         next.on === before.on &&
+        keptOn === groupKeptOnRef.current &&
         next.speed === before.speed &&
         next.bots === before.bots &&
         next.kind === before.kind &&
@@ -2327,54 +2334,55 @@ function GameScreen({
       }
       groupSetupRef.current = next;
       setGroupSetup(next);
-      writeGroupRideKept(keptStorage(), next);
+      groupKeptOnRef.current = keptOn;
+      writeGroupRideKept(keptStorage(), { ...next, on: keptOn });
     },
     [keptStorage],
   );
-  /** Why the picker last drew the group as not offered, or `undefined` where it was offered. */
-  const groupUnavailableRef = useRef<GroupRideUnavailable | undefined>(undefined);
   /**
-   * The group switched off by another mode going on — one mode a ride. Where
-   * the group is offered the rider sees it go off, and the device keeps that.
-   * Where it is not (a workout, the draft off), the rider never saw it on: it
-   * goes off on this screen only and **the device keeps the rider's setting**
-   * (#3369), as a course opened for a game leaves it.
+   * The group switched off by another mode going on — one mode a ride: on this
+   * screen only, and **the device keeps the rider's setting**, as a course
+   * opened for a game leaves it. One lap race or one round is a choice about
+   * one ride, so it does not undo a group kept on, as it does not a pacer
+   * (#5057); and where the group is not offered the rider never saw it on
+   * (#3369).
    */
-  const groupOffForAnother = useCallback(() => {
-    if (groupUnavailableRef.current === undefined) {
-      changeGroup({ on: false });
-      return;
-    }
+  const groupOffThisRide = useCallback(() => {
     const next = { ...groupSetupRef.current, on: false };
     groupSetupRef.current = next;
     setGroupSetup(next);
-  }, [changeGroup]);
+  }, []);
   const chooseDelivery = useCallback(
     (value: boolean) => {
       setWithDelivery(value);
       if (value) {
         setWithLapRace(false);
-        groupOffForAnother();
+        groupOffThisRide();
       }
     },
-    [groupOffForAnother],
+    [groupOffThisRide],
   );
   const chooseLapRace = useCallback(
     (value: boolean) => {
       setWithLapRace(value);
       if (value) {
         setWithDelivery(false);
-        groupOffForAnother();
+        groupOffThisRide();
       }
     },
-    [groupOffForAnother],
+    [groupOffThisRide],
   );
   const choosePacer = useCallback(
-    (value: boolean) => {
+    (value: boolean, groupOffered: boolean) => {
       changePacer({ on: value });
-      if (value) groupOffForAnother();
+      if (!value) return;
+      // The pacer is kept, so in the group's place it is kept there too. Where
+      // no group was offered (a workout, the draft off, a Delivery level) the
+      // rider chose nothing about the group, and the device keeps it (#3369).
+      if (groupOffered) changeGroup({ on: false });
+      else groupOffThisRide();
     },
-    [changePacer, groupOffForAnother],
+    [changeGroup, changePacer, groupOffThisRide],
   );
   const chooseGroup = useCallback(
     (value: boolean) => {
@@ -7963,13 +7971,11 @@ function GameScreen({
     // #3303, ADR 0101 D-1: whether a group ride is offered is read here, as
     // the trainer notice is: a workout started on the Ride screen, or the
     // draft switched off in Settings, is seen at once. A loop is offered one
-    // (#3369). Kept for the other modes' switches, which leave the device's
-    // setting alone while the group is not offered.
+    // (#3369).
     const groupUnavailable = groupRideUnavailable(
       trainerNow?.kind === 'workout',
       readSoloDraftChoice(deviceStorage()),
     );
-    groupUnavailableRef.current = groupUnavailable;
     return (
       <>
         {rideEnded === undefined ? null : <RideEndedNotice ended={rideEnded} />}

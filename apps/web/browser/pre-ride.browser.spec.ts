@@ -1119,7 +1119,7 @@ test.describe('#5057 — the pacer and the group are chosen before Ride', () => 
   }
 
   for (const viewport of CHOOSER_VIEWPORTS) {
-    test(`a lap race says it has no pacer, in the same line, and Ride does not move — ${viewport.name}`, async ({
+    test(`a lap race and the pacer or the group, each said in the same line, and Ride does not move — ${viewport.name}`, async ({
       page,
     }) => {
       await openChooser(page, viewport, 'chooser', 'promise', '&lap=riding');
@@ -1137,6 +1137,9 @@ test.describe('#5057 — the pacer and the group are chosen before Ride', () => 
       expect(await rideTop()).toBeCloseTo(before, 0);
       await page.getByRole('switch', { name: 'Ride with a group' }).click();
       await expect(line).toHaveText('The group has replaced the pacer and the lap race.');
+      expect(await rideTop()).toBeCloseTo(before, 0);
+      await page.getByRole('switch', { name: 'Ride a lap race' }).click();
+      await expect(line).toHaveText('The lap race has replaced the group on this ride.');
       expect(await rideTop()).toBeCloseTo(before, 0);
     });
   }
