@@ -1434,13 +1434,14 @@ describe('TransferView — what it may say about another platform', () => {
     expect(reset).toEqual([undefined]);
   });
 
-  it('tells the shell what the kit colour has become, and the store holds none after — #623', async () => {
+  it('tells the shell what the kit colour and the bicycle’s paint have become, and the store holds neither after — #623, #5046', async () => {
     // The erase takes the colour with the row (`AthleteRecord.kitColour`), and
     // the shell must follow the disk rather than dress the next ride in it.
     const port = await openPort();
     await (harness ?? never()).write(async (store) => {
       await store.putActivity(rideFor(ATHLETE_A, { name: 'Last one' }));
       await store.setAthleteKitColour(ATHLETE_A, 'magenta');
+      await store.setAthleteBicyclePaint(ATHLETE_A, 'black-green');
     });
     expect(
       await (harness ?? never()).write(
@@ -1449,12 +1450,16 @@ describe('TransferView — what it may say about another platform', () => {
     ).toBe('magenta');
 
     const reset: (string | undefined)[] = [];
+    const repainted: (string | undefined)[] = [];
     mounted = await mount(
       <TransferView
         selection="erase"
         port={port}
         onKitColourReset={(kitColour) => {
           reset.push(kitColour);
+        }}
+        onBicyclePaintReset={(paint) => {
+          repainted.push(paint);
         }}
       />,
     );
@@ -1474,9 +1479,15 @@ describe('TransferView — what it may say about another platform', () => {
     );
 
     expect(reset).toEqual([undefined]);
+    expect(repainted).toEqual([undefined]);
     expect(
       await (harness ?? never()).write(
         async (store) => (await store.getAthlete(ATHLETE_A))?.kitColour,
+      ),
+    ).toBeUndefined();
+    expect(
+      await (harness ?? never()).write(
+        async (store) => (await store.getAthlete(ATHLETE_A))?.bicyclePaint,
       ),
     ).toBeUndefined();
   });

@@ -36,6 +36,8 @@ import {
   type RoutePoint,
 } from '@onyourleft/domain';
 
+import type { BicyclePaint } from '@onyourleft/store';
+
 import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
 import { committedBicycleScene } from './aero-bike-testing';
@@ -508,6 +510,70 @@ describe('two realistic rides in one mount — #475’s review', () => {
     expect(loaders.released).toBe(0);
     expect(told[1]?.at(-1)).toEqual(REALISTIC_LADDER[0]);
     expect(mounted.container.textContent).not.toContain('not kept on this device');
+  });
+});
+
+describe('the bicycle’s paint, ride by ride — #5046', () => {
+  /** The paint files asked for, by their letter and what they hold, since `from`. */
+  const paints = (loaders: { readonly asked: readonly string[] }, from = 0): readonly string[] =>
+    loaders.asked
+      .slice(from)
+      .flatMap((url) => /aero_bike_paint_([a-c]_\w+?)_1024/.exec(url)?.[1] ?? [])
+      .sort();
+
+  it('fetches the chosen paint alone with the world, and only the maps that differ for a later ride', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    const ride = async (paint: BicyclePaint | undefined): Promise<readonly string[]> => {
+      const from = loaders.asked.length;
+      await expect(renderer.loadRealisticWorldPainted(paint, undefined, loaders)).resolves.toEqual({
+        loaded: true,
+      });
+      return paints(loaders, from);
+    };
+    expect(await ride('white-green')).toEqual(['a_orm', 'c_color']);
+    expect(await ride('white-green')).toEqual([]);
+    expect(await ride('black-green')).toEqual(['b_color', 'b_orm']);
+    // A rider whose row is erased is back in green and white.
+    expect(await ride(undefined)).toEqual(['a_color', 'a_orm']);
+    // The two gloss paints share a surface, which is not fetched again.
+    expect(await ride('white-green')).toEqual(['c_color']);
+    expect(loadsOf(loaders)).toBe(1);
+    // Two maps let go of, then two, then one, and nothing else of the world.
+    expect(loaders.released).toBe(5);
+  });
+
+  it('is handed on by the renderer the ride is given', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    await renderer.loadRealisticWorldPainted('black-green', undefined, loaders);
+    // Already black, so the product's own loaders are asked for nothing.
+    await expect(
+      renderer.threeGameRenderer.loadRealisticWorld(undefined, 'black-green'),
+    ).resolves.toEqual({ loaded: true });
+    const from = loaders.asked.length;
+    // What the last ride asked for is what a world loaded again is painted in.
+    await renderer.loadRealisticWorld(loaders);
+    expect(paints(loaders, from)).toEqual(['b_color', 'b_orm']);
+  });
+
+  it('is the paint of the ride that joined a load begun in another — and not of the one that left', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    loaders.hold = true;
+    const first = renderer.loadRealisticWorldPainted('green-white', undefined, loaders);
+    const second = renderer.loadRealisticWorldPainted('black-green', undefined, loaders);
+    await letGo(loaders);
+    await settledWhen(() => loaders.held.length > 0, 'the second ride’s paint being asked for');
+    await letGo(loaders);
+    await expect(first).resolves.toEqual({ loaded: true });
+    await expect(second).resolves.toEqual({ loaded: true });
+    expect(loadsOf(loaders)).toBe(1);
+    expect(paints(loaders)).toEqual(['a_color', 'a_orm', 'b_color', 'b_orm']);
+    // Already black: nothing is asked for.
+    loaders.hold = false;
+    await renderer.loadRealisticWorldPainted('black-green', undefined, loaders);
+    expect(paints(loaders)).toHaveLength(4);
   });
 });
 

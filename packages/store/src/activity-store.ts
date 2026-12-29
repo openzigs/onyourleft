@@ -179,6 +179,7 @@ import {
   RIDDEN_BLOCKS_LIMIT,
   WORLD_CORRIDOR_FEATURES_LIMIT_BYTES,
 } from './records';
+import { parseBicyclePaint, type BicyclePaint } from './bicycle-paint';
 import { parseKitColour, type KitColour } from './kit-colour';
 import { parseRiderBody, type RiderBody } from './rider-body';
 import { parseMaskedWords } from '@onyourleft/analysis';
@@ -893,6 +894,33 @@ export class ActivityStore {
       const updated: AthleteRecord = {
         ...fromPersistedAthlete(row),
         kitColour: parseKitColour(kitColour),
+      };
+      await this.#athletes.put(toPersistedAthlete(updated));
+      return updated;
+    });
+  }
+
+  /**
+   * Replaces the paint of the athlete's bicycle in the realistic world,
+   * leaving every other field alone (#5046). {@link setAthleteKitColour}'s
+   * shape and its reasons: one of a fixed set, so there is no "clear it" case,
+   * and what is written is always a paint's key.
+   *
+   * @returns the stored record, or `undefined` if there is no such athlete —
+   * which is not an error, for {@link setAthleteThresholds}' reason.
+   */
+  async setAthleteBicyclePaint(
+    id: AthleteId,
+    bicyclePaint: BicyclePaint,
+  ): Promise<AthleteRecord | undefined> {
+    return this.#db.transaction('rw', [this.#athletes], async () => {
+      const row = await this.#athletes.get(id);
+      if (row === undefined) {
+        return undefined;
+      }
+      const updated: AthleteRecord = {
+        ...fromPersistedAthlete(row),
+        bicyclePaint: parseBicyclePaint(bicyclePaint),
       };
       await this.#athletes.put(toPersistedAthlete(updated));
       return updated;

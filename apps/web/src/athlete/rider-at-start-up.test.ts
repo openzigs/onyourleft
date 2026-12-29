@@ -53,6 +53,12 @@ describe('main.tsx hands the shell the rider’s one choice at start-up (#2839, 
     expect(main).toMatch(/async function render\(athlete: AthleteRecord \| undefined\)/);
   });
 
+  it('and the paint of their bicycle off the same row, undefaulted — #5046', () => {
+    expect(main).toContain(
+      '{...(athlete?.bicyclePaint === undefined ? {} : { bicyclePaint: athlete.bicyclePaint })}',
+    );
+  });
+
   it('which, for a row with only the calorie sex, is that sex — where the look alone is nothing', async () => {
     const athlete = await startUpRowWithOnlyTheCalorieSex();
     expect(athlete.riderBody).toBeUndefined();

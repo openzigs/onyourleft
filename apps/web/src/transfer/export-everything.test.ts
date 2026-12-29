@@ -628,6 +628,15 @@ describe('the manifest names its fields rather than spreading the row', () => {
     expect(athlete['kitColour']).toBe('magenta');
   });
 
+  it('carries the paint of the bicycle the rider chose, and none for one who never chose — #5046', async () => {
+    await seedLibrary(1);
+    const paint = async (): Promise<unknown> =>
+      (manifestOf((await runExport()).files)['athlete'] as Record<string, unknown>)['bicyclePaint'];
+    expect(await paint()).toBeUndefined();
+    await harness.write(async (store) => store.setAthleteBicyclePaint(ATHLETE_A, 'black-green'));
+    expect(await paint()).toBe('black-green');
+  });
+
   it('carries the sex and year of birth the rider entered — #2432', async () => {
     await seedLibrary(1);
     await harness.write(async (store) => {
