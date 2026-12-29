@@ -9,10 +9,9 @@
  *
  * One function, {@link gaitPose}, from a gait and a phase of its cycle to the
  * angles of each joint the MakeHuman body's skeleton bends, in radians, and
- * how far the body is lifted clear of the ground. The renderer poses the body
- * from it at `people-body.ts` §`PHASES` phases a gait and bakes the result into a
- * vertex-animation texture (`three-renderer.ts` §`PeopleBelt`), so nothing
- * here runs per frame.
+ * how far the body is lifted clear of the ground. `people-rig.ts`
+ * §`posePerson` poses each person in view from it every frame. Until #5034
+ * the renderer baked twenty phases of it into a texture as a ride began.
  *
  * A cycle is one STRIDE — two steps. Phase 0 is the LEFT foot's contact with
  * the ground; the right leg and arm are the left's half a cycle on, which is
@@ -54,7 +53,7 @@
 /** A walk or a run. #3285's still poses are §"Still poses", after {@link STRIDE_PER_HEIGHT}. */
 export type Gait = 'walk' | 'run';
 
-/** Every {@link Gait}, in the order the animation texture holds them. */
+/** Every {@link Gait}. */
 export const GAITS: readonly Gait[] = ['walk', 'run'];
 
 /** The angles of one side's joints, in radians. */
@@ -195,13 +194,12 @@ export const STRIDE_PER_HEIGHT: Readonly<Record<Gait, number>> = { walk: 0.8, ru
  *
  * A person who is not going anywhere: standing with a small idle sway,
  * sitting, and clapping. Written in code as the gaits are (the owner's ruling
- * of 2026-10-24), on the same joints, and baked into the same animation
- * texture after the gaits (`people-body.ts` §`PHASES`), each at **two**
- * phases. The shader blends phase 0 into phase ½ and back, so a pose whose
- * phase runs on with the clock rocks between its two rows: a stander's weight
- * shifting, a spectator's hands meeting and parting.
+ * of 2026-10-24), on the same joints. A pose is **two** positions, at phase 0
+ * and phase ½, blended there and back, so one whose phase runs on with the
+ * clock rocks between them: a stander's weight shifting, a spectator's hands
+ * meeting and parting.
  *
- * A sitter's phase is not a clock. It says how far between its two rows the
+ * A sitter's phase is not a clock. It says how far between its two positions the
  * pose is ({@link sitBlend}): a deep seat, the thigh level, for the tallest,
  * and a perch on the seat's front, the thigh sloping down to a vertical shin,
  * for the shortest — so every sitter's feet are on the pavement and their
@@ -213,13 +211,17 @@ export const STRIDE_PER_HEIGHT: Readonly<Record<Gait, number>> = { walk: 0.8, ru
 /** A pose that stays where it is: standing, sitting or clapping. */
 export type StillPose = 'stand' | 'sit' | 'clap';
 
-/** Every {@link StillPose}, in the order the animation texture holds them after the {@link GAITS}. */
+/** Every {@link StillPose}. */
 export const STILL_POSES: readonly StillPose[] = ['stand', 'sit', 'clap'];
 
 /** A gait or a still pose: what one instance of the people's draw is doing. */
 export type Motion = Gait | StillPose;
 
-/** Every {@link Motion}, in the animation texture's order: the gaits, then the still poses. */
+/**
+ * Every {@link Motion}: the gaits, then the still poses.
+ *
+ * @test-facing every one of them is posed and put on the ground by `people-rig.test.ts`
+ */
 export const MOTIONS: readonly Motion[] = [...GAITS, ...STILL_POSES];
 
 /** Whether `motion` is a gait — a walk or a run — rather than a still pose. */
@@ -228,9 +230,8 @@ export function isGait(motion: Motion): motion is Gait {
 }
 
 /**
- * How far between a still pose's two rows `phase` is: 0 at phase 0, 1 at
- * phase ½, and back to 0 at 1 — what the shader's blend of a two-row pose
- * draws.
+ * How far between a still pose's two positions `phase` is: 0 at phase 0, 1 at
+ * phase ½, and back to 0 at 1.
  */
 export function stillBlend(phase: number): number {
   const at = wrappedPhase(phase);
@@ -249,7 +250,7 @@ export function stillBlend(phase: number): number {
 export const BODY_SHARE = { ankle: 0.039, shank: 0.246, thigh: 0.245, under: 0.035 } as const;
 
 /**
- * A sitter's two rows, as the hip's flexion in degrees with the shin held
+ * A sitter's two positions, as the hip's flexion in degrees with the shin held
  * vertical (the knee bent as far as the hip): **90**, the thigh level, a deep
  * seat; and **70**, the thigh sloping down, perched on the seat's front.
  */
@@ -357,9 +358,4 @@ export function stillPose(pose: StillPose, phase: number): GaitPose {
     pelvisTurn: pose === 'stand' ? (1 - 2 * blend) * 1.5 * DEGREE : 0,
     lift: 0,
   };
-}
-
-/** The pose of any {@link Motion} at `phase`: {@link gaitPose} or {@link stillPose}. */
-export function motionPose(motion: Motion, phase: number): GaitPose {
-  return isGait(motion) ? gaitPose(motion, phase) : stillPose(motion, phase);
 }

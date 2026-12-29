@@ -10,8 +10,10 @@ import {
   PEOPLE_NEAR_MAX,
   PERSON_CLEARANCE_METRES,
   PERSON_HALF_WIDTH_METRES,
+  idOn,
   peopleAt,
   personLook,
+  streetWalks,
   walkLine,
   type PeopleOptions,
   type Person,
@@ -157,6 +159,41 @@ describe('sitters on the benches — #3285', () => {
       expect(bench).toBeDefined();
       expect(person.y).toBe(bench.y);
     }
+  });
+
+  it('gives nobody the id of anybody else in a village cut in two, though its pieces are seeded alike — #5034', () => {
+    let [sitting, walking] = [0, 0];
+    const seeds = Array.from({ length: 12 }, (_, seed) => seed);
+    for (const seed of seeds) {
+      const [village] = streetsAt(FARMLAND, origin, seed, 0, FARMLAND.totalDistance);
+      if (village === undefined) continue;
+      const cut = [(village.from + village.to) / 2];
+      const pieces = streetsAt(
+        FARMLAND,
+        origin,
+        seed,
+        village.from,
+        village.to,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        cut,
+      ).filter(({ wrappedSite }) => wrappedSite === village.wrappedSite);
+      expect(pieces.length).toBe(2);
+      const sitters = benchSitters(pieces);
+      const lines = pieces.flatMap((piece) => streetWalks(piece, () => 9));
+      const ids = [
+        ...sitters.map(({ place, hash }) => idOn(place, hash)),
+        ...lines.map(({ place, key }) => idOn(place, key)),
+      ];
+      expect(new Set(ids).size).toBe(ids.length);
+      sitting += sitters.length - new Set(sitters.map(({ hash }) => hash)).size;
+      walking += lines.length - new Set(lines.map(({ key }) => key)).size;
+    }
+    // THE CONTROL: by their seeds alone, some on both pieces were the same.
+    expect(sitting).toBeGreaterThan(0);
+    expect(walking).toBeGreaterThan(0);
   });
 
   it('puts two sitters on one bench a seat apart, never on top of each other', () => {
@@ -371,12 +408,15 @@ describe('the budget, and the same people every time — #3285', () => {
   };
   const still = (count: number, from: number): Person[] =>
     Array.from({ length: count }, (_, at) => ({
+      id: at + 1,
       x: 5,
       y: 0,
       z: from + at,
       yaw: 0,
       gait: 'stand',
       phase: 0,
+      pace: 0,
+      clock: 0,
       height: 1.7,
       look: personLook(at),
       distance: 0,
@@ -418,9 +458,8 @@ describe('the budget, and the same people every time — #3285', () => {
       (person) => person.on === 'spectator',
     );
     expect(still.length).toBeGreaterThan(0);
-    // Their clothes are their own, and not all one person's.
-    const tops = new Set(still.map((person) => person.look.top));
-    expect(tops.size).toBeGreaterThan(1);
+    // Who they are is their own, and not all one person.
+    expect(new Set(still.map((person) => person.look.pick)).size).toBe(still.length);
     // A second later the same people, where they were, in a pose of the clock.
     const later = frameAt(north, 0, 31).people;
     const there = [...(later?.near ?? []), ...(later?.far ?? [])].filter(

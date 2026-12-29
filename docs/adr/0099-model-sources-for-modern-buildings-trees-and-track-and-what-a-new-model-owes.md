@@ -380,3 +380,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   2026-11-29 on pull request [#3527](https://github.com/openzigs/onyourleft/pull/3527) (#3475). The
   row's licence, its other uses and its rules are unchanged, and the amendment of 2026-11-28 above
   is read with ADR 0107.
+- **2026-12-28** — **D-2's two licences have one exception, by another ADR.** [ADR 0121](0121-microsofts-rocketbox-people-and-movements-beside-the-road.md)
+  D-1 (**Accepted** 2026-12-29) admits one library of people and their
+  movements under `MIT`. D-2 stands for every other model.
+  ([#5034](https://github.com/openzigs/onyourleft/issues/5034))

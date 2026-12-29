@@ -34,14 +34,17 @@ import { expect, type Page } from '@playwright/test';
 import type { RungCost } from './realistic-harness';
 
 /**
- * How many times each rung's frame is drawn before it is counted: enough for
- * rung 4 to have shed its full meshes in a ride that stands still
- * (`tree-levels.ts`): twelve frames until the clock is seen to stand, a second
- * (30) for a middle mesh to come free, then two hand-overs of
- * `REALISTIC_TREE_LEVELS.handOverFrames` (40), one tree's and the next's. The
- * mapped buildings' refill a reach change asks for has run long before.
+ * How many times each rung's frame is drawn before it is counted. The rungs
+ * above 4 shed no tree's mesh, so what they draw is settled in a hand-over of
+ * `REALISTIC_TREE_LEVELS.handOverFrames` (40): the walk drew all six 130 times
+ * and took the village's case to within seconds of its 150 s (#5034). Rungs 4
+ * and 5 are drawn enough for rung 4 to have shed its full meshes in a ride that
+ * stands still (`tree-levels.ts`): twelve frames until the clock is seen to
+ * stand, a second (30) for a middle mesh to come free, then two hand-overs, one
+ * tree's and the next's. The mapped buildings' refill a reach change asks for
+ * has run long before.
  */
-const FRAMES_A_RUNG = 130;
+const FRAMES_A_RUNG: readonly number[] = [50, 50, 50, 50, 130, 130];
 
 /**
  * How many rungs the realistic ladder has — `quality.ts` §`REALISTIC_LADDER`,

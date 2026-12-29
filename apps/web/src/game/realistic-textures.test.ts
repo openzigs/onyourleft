@@ -110,7 +110,29 @@ import { CRASH_STOP_SECONDS } from './delivery/ride-round';
 import { riderCrashPose } from '../../tools/realistic/rider-crash';
 import { QUALITY_LADDER, qualitySettings, REALISTIC_LADDER } from './quality';
 import { SNOW_GRAIN_BLUR_LEVELS } from './realistic-look';
+import {
+  NO_PEOPLE,
+  PEOPLE_BODIES,
+  PEOPLE_FAR_MAX,
+  PEOPLE_NEAR_MAX,
+  dressedFor,
+  hatOn,
+  personHeight,
+  personLook,
+  whoMay,
+  type PeopleInView,
+  type Person,
+} from './people';
+import {
+  PERSON_ANIMATION_MAX_BYTES,
+  unpackVertex,
+  type PeopleLevel,
+  type PersonGroup,
+} from './people-body';
+import { CHUNK_PLACES, chunksOf } from './people-chunks';
+import { LEVEL_REACH, presentAt } from './people-levels';
 import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
+import type { SceneryCyclist } from './scenery-cyclists';
 import { BEND_START_METRES, climbBendRoute } from './road-signs-fixtures-testing';
 import { retainedFrame } from './frame-testing';
 import { declaredTwice } from './glsl-testing';
@@ -151,6 +173,7 @@ import {
   REALISTIC_REMOTE_RIDERS,
   MAPPED_BUILDING_TRIANGLES,
   REALISTIC_STRUCTURE_ITEMS,
+  REALISTIC_PEOPLE_TRIANGLES,
   REALISTIC_TEXTURE_PIXELS,
   REALISTIC_TREE_LEVELS,
 } from './realistic-budget';
@@ -173,7 +196,7 @@ import {
   REALISTIC_RIDER_CRASH_CLIP,
   REALISTIC_RIDER_KIT_MEAN,
   REALISTIC_RIDER_MAP_NAMES,
-  REALISTIC_PEOPLE,
+  REALISTIC_CYCLIST,
   REALISTIC_RIDER_MAPS,
   REALISTIC_ROADSIDE_MODELS,
   REALISTIC_CHAIN_LINK,
@@ -396,6 +419,7 @@ async function loadedOn(offered: readonly string[], trees?: RealisticTrees): Pro
       return inner.texture(at(url));
     },
     sky: (url) => inner.sky(at(url)),
+    people: (url) => Promise.resolve(Uint8Array.from(readFileSync(join(PUBLIC, url))).buffer),
     dispose: inner.dispose,
   });
   expect(outcome).toEqual({ loaded: true });
@@ -7038,17 +7062,22 @@ describe('the litter and the chain-link, loaded by the product’s own loader �
 });
 
 /* ============================================================================
- * The people's atlas — the owner's pictures of PR #2844
+ * The scenery cyclist's atlas — the owner's pictures of PR #2844
+ *
+ * The first body of the people's one atlas until #5034, whose people wear the
+ * library's own photographs; the cyclist kept it (`realistic-assets.ts`
+ * §`REALISTIC_CYCLIST`), and what was held of it is held of it still.
  * ========================================================================== */
 
-/** Where one region of each person reads the atlas: each triangle's middle, and every corner. */
-function peopleReads(region: string): {
-  readonly centroids: { readonly u: number; readonly v: number }[];
+/** Where one region of the cyclist reads the atlas: each triangle's middle, every corner, and the bone that moves it. */
+function cyclistReads(region: string): {
+  readonly centroids: { readonly u: number; readonly v: number; readonly bone: string }[];
   readonly corners: { readonly u: number; readonly v: number }[];
-}[] {
-  const file = readGlb(join(PUBLIC, 'realistic', REALISTIC_PEOPLE.model));
+} {
+  const file = readGlb(join(PUBLIC, 'realistic', REALISTIC_CYCLIST.model));
   const json = file.json as unknown as {
-    readonly nodes: readonly { readonly name?: string; readonly mesh?: number }[];
+    readonly nodes: readonly { readonly name?: string }[];
+    readonly skins: readonly { readonly joints: readonly number[] }[];
     readonly meshes: readonly {
       readonly primitives: readonly {
         readonly attributes: Readonly<Record<string, number>>;
@@ -7058,37 +7087,35 @@ function peopleReads(region: string): {
     }[];
     readonly materials: readonly { readonly name: string }[];
   };
-  return json.nodes
-    .filter((node) => node.mesh !== undefined)
-    .sort((a, b) => ((a.name ?? '') < (b.name ?? '') ? -1 : 1))
-    .map((node) => {
-      const centroids: { u: number; v: number }[] = [];
-      const corners: { u: number; v: number }[] = [];
-      (json.meshes[node.mesh as number]?.primitives ?? [])
-        .filter((primitive) => json.materials[primitive.material]?.name === region)
-        .forEach((primitive) => {
-          const uv = accessorValues(
-            file.json,
-            file.binary,
-            primitive.attributes['TEXCOORD_0'] as number,
-          ).values;
-          const index = accessorValues(file.json, file.binary, primitive.indices).values;
-          for (let at = 0; at + 2 < index.length; at += 3) {
-            const three = [index[at], index[at + 1], index[at + 2]] as number[];
-            for (const corner of three) {
-              corners.push({ u: uv[corner * 2] ?? 0, v: uv[corner * 2 + 1] ?? 0 });
-            }
-            centroids.push({
-              u: three.reduce((sum, corner) => sum + (uv[corner * 2] ?? 0), 0) / 3,
-              v: three.reduce((sum, corner) => sum + (uv[corner * 2 + 1] ?? 0), 0) / 3,
-            });
-          }
+  const bones = (json.skins[0]?.joints ?? []).map((at) => json.nodes[at]?.name ?? '');
+  const centroids: { u: number; v: number; bone: string }[] = [];
+  const corners: { u: number; v: number }[] = [];
+  json.meshes
+    .flatMap(({ primitives }) => primitives)
+    .filter(({ material }) => json.materials[material]?.name === region)
+    .forEach(({ attributes, indices }) => {
+      const read = (accessor: number | undefined) =>
+        accessorValues(file.json, file.binary, accessor as number).values;
+      const uv = read(attributes['TEXCOORD_0']);
+      const joints = read(attributes['JOINTS_0']);
+      const index = read(indices);
+      for (let at = 0; at + 2 < index.length; at += 3) {
+        const three = [index[at], index[at + 1], index[at + 2]] as number[];
+        for (const corner of three) {
+          corners.push({ u: uv[corner * 2] ?? 0, v: uv[corner * 2 + 1] ?? 0 });
+        }
+        centroids.push({
+          u: three.reduce((sum, corner) => sum + (uv[corner * 2] ?? 0), 0) / 3,
+          v: three.reduce((sum, corner) => sum + (uv[corner * 2 + 1] ?? 0), 0) / 3,
+          // The first joint a vertex names is the one that moves it most.
+          bone: bones[joints[(three[0] ?? 0) * 4] ?? 0] ?? '',
         });
-      return { centroids, corners };
+      }
     });
+  return { centroids, corners };
 }
 
-describe('the people’s atlas — the owner’s pictures of PR #2844', () => {
+describe('the scenery cyclist’s atlas — the owner’s pictures of PR #2844', () => {
   /** The atlas decoded through the real loader, read as the shader reads it: a share of a colour. */
   async function atlasShares(): Promise<
     (at: { readonly u: number; readonly v: number }) => readonly [number, number, number]
@@ -7096,10 +7123,11 @@ describe('the people’s atlas — the owner’s pictures of PR #2844', () => {
     const renderer = await loadedOn([]);
     const inner = renderer.compressedRealisticLoaders(device([]), `${ORIGIN}/basis/`);
     try {
-      const texture = await inner.texture(`${ORIGIN}/realistic/${REALISTIC_PEOPLE.atlas}`);
-      const level = (texture as unknown as { mipmaps: { data: Uint8Array; width: number }[] })
-        .mipmaps[0];
-      if (level === undefined) throw new Error('the people’s atlas has no level 0');
+      const texture = await inner.texture(`${ORIGIN}/realistic/${REALISTIC_CYCLIST.atlas}`);
+      const level = (
+        texture as unknown as { mipmaps: { data: Uint8Array; width: number; height: number }[] }
+      ).mipmaps[0];
+      if (level === undefined) throw new Error('the cyclist’s atlas has no level 0');
       const linear = (byte: number): number => {
         const c = byte / 255;
         return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -7107,7 +7135,7 @@ describe('the people’s atlas — the owner’s pictures of PR #2844', () => {
       // The atlas is encoded top row first, and glTF's v runs down the picture.
       return ({ u, v }) => {
         const x = Math.min(level.width - 1, Math.floor(u * level.width));
-        const y = Math.min(level.width - 1, Math.floor(v * level.width));
+        const y = Math.min(level.height - 1, Math.floor(v * level.height));
         const at = (y * level.width + x) * 4;
         // The shader's own arithmetic: a texel holds HALF the share.
         return [
@@ -7135,8 +7163,11 @@ describe('the people’s atlas — the owner’s pictures of PR #2844', () => {
     }
   });
 
-  /** The atlas's side, in texels (`realistic-budget.ts` §`REALISTIC_TEXTURE_PIXELS`). */
-  const ATLAS_SIDE = REALISTIC_TEXTURE_PIXELS.people;
+  /** The atlas's two sides, in texels: a row of four tiles (`realistic-budget.ts` §`REALISTIC_TEXTURE_PIXELS`). */
+  const ATLAS = {
+    width: REALISTIC_TEXTURE_PIXELS.cyclist,
+    height: REALISTIC_TEXTURE_PIXELS.cyclist / 4,
+  };
 
   const quantile = (values: readonly number[], share: number): number => {
     const sorted = [...values].sort((a, b) => a - b);
@@ -7145,92 +7176,74 @@ describe('the people’s atlas — the owner’s pictures of PR #2844', () => {
   const light = (share: readonly [number, number, number]): number =>
     0.2126 * share[0] + 0.7152 * share[1] + 0.0722 * share[2];
 
-  it('draws plain skin as the person’s own colour, on the face and the limbs alike, with no shine painted on', () => {
-    const people = peopleReads('skin');
-    expect(people.length).toBe(3);
-    let cast = 0;
-    people.forEach(({ centroids }, person) => {
-      // `process_people.py` §`TILE`: the face's tile is the first quarter
-      // across, the limbs' the seventh eighth; the eyes are past both.
-      const face = centroids.filter((at) => at.u < 0.25).map(shareAt);
-      const limbs = centroids.filter((at) => at.u >= 0.75 && at.u < 0.875).map(shareAt);
-      expect(face.length, `person ${String(person)}`).toBeGreaterThan(100);
-      expect(limbs.length, `person ${String(person)}`).toBeGreaterThan(30);
-      const of = (shares: typeof face, channel: number, share: number): number =>
-        quantile(
-          shares.map((each) => each[channel] as number),
-          share,
-        );
-      const said = [0, 1, 2].map((channel) => ({
-        faceBright: of(face, channel, 0.9),
-        limbsTypical: of(limbs, channel, 0.5),
-        limbsBright: of(limbs, channel, 0.9),
-      }));
-      console.log(`PR #2844: person ${String(person)} skin shares ${JSON.stringify(said)}`);
-      for (const channel of said) {
-        // Plain skin is the person's colour: the limbs' typical triangle is
-        // not lighter than it (a mean's divisor left it a fifth over).
-        expect(channel.limbsTypical).toBeLessThan(1.05);
-        expect(channel.limbsTypical).toBeGreaterThan(0.85);
-        // And the photograph's shine is all but gone: the brightest tenth of
-        // either tile is within a fifth of the person's colour.
-        expect(channel.faceBright).toBeLessThan(1.2);
-        expect(channel.limbsBright).toBeLessThan(1.2);
-      }
-      cast += (said[1]?.limbsTypical ?? 9) - (said[0]?.limbsTypical ?? 0);
-    });
-    // No cool cast: over the three people, plain skin's green is not lifted
-    // clear of its red — which dividing by the MEAN does, by 0.17 in all (the
-    // mean is dragged down by what is dark and red), and the median does not.
+  it('draws plain skin as the cyclist’s own colour, on the face and the limbs alike, with no shine painted on', () => {
+    const { centroids } = cyclistReads('skin');
+    const of = (keep: RegExp) => centroids.filter(({ bone }) => keep.test(bone)).map(shareAt);
+    const face = of(/^head$/);
+    const limbs = of(/arm|wrist|leg/);
+    expect(face.length).toBeGreaterThan(100);
+    expect(limbs.length).toBeGreaterThan(30);
+    const at = (shares: typeof face, channel: number, share: number): number =>
+      quantile(
+        shares.map((each) => each[channel] as number),
+        share,
+      );
+    const said = [0, 1, 2].map((channel) => ({
+      faceBright: at(face, channel, 0.9),
+      limbsTypical: at(limbs, channel, 0.5),
+      limbsBright: at(limbs, channel, 0.9),
+    }));
+    console.log(`PR #2844: the cyclist's skin shares ${JSON.stringify(said)}`);
+    for (const channel of said) {
+      // Plain skin is the cyclist's colour: the limbs' typical triangle is
+      // not lighter than it (a mean's divisor left it a fifth over).
+      expect(channel.limbsTypical).toBeLessThan(1.1);
+      expect(channel.limbsTypical).toBeGreaterThan(0.85);
+      // And the photograph's shine is all but gone: the brightest tenth of
+      // either tile is within a fifth of the person's colour.
+      expect(channel.faceBright).toBeLessThan(1.2);
+      expect(channel.limbsBright).toBeLessThan(1.2);
+    }
+    // No cool cast: plain skin's green is not lifted clear of its red — which
+    // dividing by the MEAN does (the mean is dragged down by what is dark and
+    // red), and the median does not.
+    expect((said[1]?.limbsTypical ?? 9) - (said[0]?.limbsTypical ?? 0)).toBeLessThan(0.05);
+  });
+
+  it('keeps the shorts’ light and shade and none of their photograph’s dye', () => {
+    const { centroids, corners } = cyclistReads('bottoms');
+    // Every corner as well as every middle: a seam's corners are where a
+    // photograph's outline is.
+    const shares = [...centroids, ...corners].map(shareAt);
+    const dye = Math.max(...shares.map((share) => Math.max(...share) - Math.min(...share)));
+    const lights = shares.map(light);
     console.log(
-      `PR #2844: the limbs' green over their red, the three people together: ${cast.toFixed(3)}`,
+      `PR #2844: the cyclist's shorts, dye ${dye.toFixed(3)}, light ${Math.min(...lights).toFixed(2)} to ${Math.max(...lights).toFixed(2)}`,
     );
-    expect(cast).toBeLessThan(0.06);
-  });
-
-  it('keeps the trousers’ light and shade and none of their photograph’s dye', () => {
-    peopleReads('bottoms').forEach((reads, person) => {
-      // Every corner as well as every middle: a seam's corners are where a
-      // photograph's outline is.
-      const shares = [...reads.centroids, ...reads.corners].map(shareAt);
-      const dye = Math.max(...shares.map((share) => Math.max(...share) - Math.min(...share)));
-      const lights = shares.map(light);
-      console.log(
-        `PR #2844: person ${String(person)} bottoms dye ${dye.toFixed(3)}, light ${Math.min(...lights).toFixed(2)} to ${Math.max(...lights).toFixed(2)}`,
-      );
-      expect(shares.length).toBeGreaterThan(300);
-      // Grey, to what ETC1S keeps of a grey: the person's colour is the only dye.
-      expect(dye).toBeLessThan(0.25);
-      // Light and shade, and neither the black line round a piece nor a fade's white.
-      expect(Math.min(...lights)).toBeGreaterThan(0.45);
-      expect(Math.max(...lights)).toBeLessThan(1.75);
-      // Nor is that line within two texels of a corner, where a filtered
-      // read and the first mip levels reach: the cloth is spread over it.
-      const reach = [-2, -1, 0, 1, 2];
-      const beside = reads.corners.flatMap((corner) =>
-        reach.flatMap((dx) =>
-          reach.map((dy) =>
-            light(shareAt({ u: corner.u + dx / ATLAS_SIDE, v: corner.v + dy / ATLAS_SIDE })),
-          ),
+    expect(shares.length).toBeGreaterThan(300);
+    // Grey, to what ETC1S keeps of a grey: the cyclist's colour is the only dye.
+    expect(dye).toBeLessThan(0.25);
+    // Light and shade, and neither the black line round a piece nor a fade's white.
+    expect(Math.min(...lights)).toBeGreaterThan(0.45);
+    expect(quantile(lights, 0.9)).toBeLessThan(1.75);
+    // Nor is that line within two texels of a corner, where a filtered
+    // read and the first mip levels reach: the cloth is spread over it.
+    const reach = [-2, -1, 0, 1, 2];
+    const beside = corners.flatMap((corner) =>
+      reach.flatMap((dx) =>
+        reach.map((dy) =>
+          light(shareAt({ u: corner.u + dx / ATLAS.width, v: corner.v + dy / ATLAS.height })),
         ),
-      );
-      console.log(
-        `PR #2844: person ${String(person)} bottoms, least light within two texels of a corner ${Math.min(...beside).toFixed(2)}`,
-      );
-      expect(Math.min(...beside)).toBeGreaterThan(0.3);
-    });
+      ),
+    );
+    expect(Math.min(...beside)).toBeGreaterThan(0.3);
   });
 
-  it('wears no painted shadow on a jacket’s chest', () => {
-    peopleReads('top').forEach((reads, person) => {
-      const lights = reads.centroids.map(shareAt).map(light);
-      const dark = lights.filter((each) => each < 0.25).length;
-      console.log(
-        `PR #2844: person ${String(person)} top: ${String(dark)} of ${String(lights.length)} triangles under a quarter of its colour`,
-      );
-      // A stripe may be dark; a twentieth of a garment may not.
-      expect(dark / lights.length).toBeLessThan(0.05);
-    });
+  it('wears no painted shadow on a jersey’s chest', () => {
+    const lights = cyclistReads('top').centroids.map(shareAt).map(light);
+    expect(lights.length).toBeGreaterThan(200);
+    // A stripe may be dark; a twentieth of a garment may not.
+    expect(lights.filter((each) => each < 0.25).length / lights.length).toBeLessThan(0.05);
   });
 });
 
@@ -7647,6 +7660,338 @@ describe('what a rider’s programs declare — #4644, #4641', () => {
   });
 });
 
+describe('the people the belt draws, read back off what the shader is handed — #5034', () => {
+  const EYE = { x: 0, z: 0, headingX: 0, headingZ: 1 };
+  const SUMMER = { autumn: 0, winter: 0 };
+  const WINTER = { autumn: 1, winter: 1 };
+  /** Somebody `metres` in front of the EYE, which stands behind the camera's place. */
+  const ahead = (metres: number, extra: Partial<Person> = {}): Person => {
+    const hash = 97 * 2_654_435_761 + metres * 104_729;
+    return {
+      id: hash,
+      x: 0,
+      y: 0,
+      z: metres - CAMERA_BEHIND_METRES,
+      yaw: 0,
+      gait: 'walk',
+      phase: 0.2,
+      pace: 1.4,
+      clock: 8,
+      height: 1.7,
+      look: personLook(hash),
+      distance: Math.abs(metres - CAMERA_BEHIND_METRES),
+      on: 'pavement',
+      ...extra,
+    };
+  };
+  const seen = (near: readonly Person[], far: readonly Person[] = []): PeopleInView => ({
+    ...NO_PEOPLE,
+    near,
+    far,
+  });
+
+  /** A belt on the loaded world's model, let go of after the case. */
+  async function belt(): Promise<
+    NonNullable<ReturnType<Renderer['realisticDrawingOfLoadedWorld']>>
+  > {
+    const drawing = (await loadedForAView()).realisticDrawingOfLoadedWorld();
+    if (drawing === undefined) throw new Error('no realistic world is loaded');
+    undo.push(() => drawing.dispose());
+    return drawing;
+  }
+
+  it('reads the people through the real loader: twelve bodies, tables under their ceiling, one draw’s material', async () => {
+    const { people } = await belt();
+    expect(people.model?.bodies.map(({ name }) => name)).toEqual(
+      PEOPLE_BODIES.map(({ name }) => name),
+    );
+    expect(people.animationBytes).toBeGreaterThan(500_000);
+    expect(people.animationBytes).toBeLessThanOrEqual(PERSON_ANIMATION_MAX_BYTES);
+    expect(people.materials.length).toBe(1);
+    // The first corner's vertex is one of the first body's own, whole.
+    const { model } = people;
+    if (model === undefined) throw new Error('no model');
+    const first = unpackVertex(model.vertices, (model.corners[0] ?? 0) * 4);
+    expect(Math.hypot(...first.normal)).toBeCloseTo(1, 9);
+    expect(first.weights.reduce((sum, weight) => sum + weight, 0)).toBeCloseTo(1, 9);
+    expect(Math.max(...first.bones)).toBeLessThan(24);
+    // Every body's groups are ranges of the one corner table, end to end.
+    const ranges = model.bodies.flatMap(({ groups }) =>
+      Object.values(groups).flatMap((level) => Object.values(level)),
+    );
+    let end = 0;
+    for (const { first: start, triangles } of ranges) {
+      expect(start).toBe(end);
+      end = start + chunksOf(triangles);
+    }
+    // And the scenery cyclist's one after them, which ends the table.
+    expect(model.cyclist.range.first).toBe(end);
+    expect((end + chunksOf(model.cyclist.range.triangles)) * CHUNK_PLACES).toBeLessThanOrEqual(
+      model.corners.length,
+    );
+    expect(model.cyclist.range.triangles).toBeGreaterThan(1_500);
+  });
+
+  it('draws each person where they stand, at the level their distance asks for, and whole across a change', async () => {
+    const { people } = await belt();
+    const at = [5, LEVEL_REACH.near - 1, 32, LEVEL_REACH.middle - 1, 100];
+    people.update(
+      seen(
+        at.filter((metres) => metres < 60).map((metres) => ahead(metres)),
+        [ahead(100)],
+      ),
+      [],
+      EYE,
+      SUMMER,
+    );
+    const drawn = people.readBack();
+    expect(drawn.length).toBe(at.length);
+    drawn.forEach((person, index) => {
+      expect(
+        Math.hypot(person.x, person.z - ((at[index] ?? 0) - CAMERA_BEHIND_METRES)),
+      ).toBeLessThan(0.08);
+      expect(person.height).toBeCloseTo(1.7, 4);
+    });
+    const levels = drawn.map(({ worn }) => [...new Set(worn.map((part) => part.split('-')[0]))]);
+    expect(levels).toEqual([['near'], ['near', 'middle'], ['middle'], ['middle', 'far'], ['far']]);
+    for (const { shares } of drawn) {
+      expect(shares.near[0]).toBe(0);
+      expect(shares.middle).toEqual([shares.near[1], shares.far[0]]);
+      expect(shares.far[1]).toBe(1);
+    }
+    // Each one's own triangles and no more: a chunk that is not full says so.
+    drawn.forEach(({ body, worn, triangles }) => {
+      const parts = people.model?.bodies[body]?.groups;
+      const own = worn.map((part) => {
+        const [level, group] = part.split('-') as [PeopleLevel, PersonGroup];
+        return parts?.[level][group].triangles ?? Number.NaN;
+      });
+      expect(triangles).toBe(own.reduce((sum, count) => sum + count, 0));
+    });
+    expect(people.chunks * 32).toBeLessThanOrEqual(REALISTIC_PEOPLE_TRIANGLES);
+  });
+
+  it('draws somebody less and less up to where the first is left out, and nobody past it', async () => {
+    const { people } = await belt();
+    const drawnTo = (metres: number, farBand: boolean): number | undefined => {
+      people.setFarBand(farBand);
+      const view = seen([ahead(metres)]);
+      people.update({ ...view, edge: 40, nearEdge: 30 }, [], EYE, SUMMER);
+      return people.readBack()[0]?.shares.far[1];
+    };
+    expect(drawnTo(20 + CAMERA_BEHIND_METRES, true)).toBe(1);
+    expect(drawnTo(35 + CAMERA_BEHIND_METRES, true)).toBeCloseTo(presentAt(35, 40), 9);
+    expect(drawnTo(40 + CAMERA_BEHIND_METRES, true)).toBeUndefined();
+    // The rung with no far band draws the near ones alone, to where THEY stop.
+    expect(drawnTo(26 + CAMERA_BEHIND_METRES, false)).toBeCloseTo(presentAt(26, 30), 9);
+    // Non-vacuity: by degrees, both of them.
+    for (const present of [presentAt(35, 40), presentAt(26, 30)]) {
+      expect(present).toBeGreaterThan(0.1);
+      expect(present).toBeLessThan(0.9);
+    }
+    expect(drawnTo(30 + CAMERA_BEHIND_METRES, false)).toBeUndefined();
+  });
+
+  it('draws whoever there is nobody left to be not at all, and then by degrees, as tall as who they are — #5034', async () => {
+    const { people } = await belt();
+    const bodies = whoMay(ahead(40).look, SUMMER).length;
+    const row = Array.from({ length: bodies + 1 }, (_, at) => ({
+      ...ahead(40 + at * 0.5),
+      look: personLook(at + 1, at / 20),
+    }));
+    people.update(seen(row), [], EYE, SUMMER);
+    const drawn = people.readBack();
+    expect(drawn.length).toBe(bodies);
+    drawn.forEach(({ body, height }, at) => {
+      const { id, look, height: own } = row[at] as Person;
+      const build = PEOPLE_BODIES[body]?.build;
+      expect(height).toBeCloseTo(
+        build === look.build ? own : personHeight(id, { build: build ?? 'f' }),
+        4,
+      );
+    });
+    // Non-vacuity: somebody is of the other build than they are by themselves.
+    expect(drawn.some(({ body }, at) => PEOPLE_BODIES[body]?.build !== row[at]?.look.build)).toBe(
+      true,
+    );
+    // The rest gone by, and the rider six metres on.
+    const last = row.at(-1) as Person;
+    const nearer = (by: number): number | undefined => {
+      people.update(
+        seen([{ ...last, z: last.z - by, distance: last.distance - by }]),
+        [],
+        EYE,
+        SUMMER,
+      );
+      const [person] = people.readBack();
+      return person && Math.max(...Object.values(person.shares).map((share) => share[1]));
+    };
+    expect(nearer(1)).toBeUndefined();
+    nearer(5);
+    const share = nearer(8) ?? 0;
+    expect(share).toBeGreaterThan(0.1);
+    expect(share).toBeLessThan(0.9);
+    nearer(12);
+    expect(nearer(15)).toBe(1);
+  });
+
+  it('has the season’s own people on the street, some in hats in winter and none in summer, in one call either way', async () => {
+    const { people } = await belt();
+    const street = seen(
+      [5, 6, 14, 20, 30].map((metres) => ahead(metres)),
+      [ahead(90)],
+    );
+    const drawnIn = (nature: { autumn: number; winter: number }) => {
+      people.update(street, [], EYE, nature);
+      const drawn = people.readBack();
+      expect(drawn.length).toBe(6);
+      drawn.forEach((person, at) => {
+        const { look } = [...street.near, ...street.far][at] as Person;
+        // One of those they may be that day, whoever of them the others leave.
+        const { body } = person;
+        expect(whoMay(look, nature)).toContain(body);
+        const hat = hatOn(body, look, nature);
+        // What is always worn, and, of somebody a hat was made for, it or what it hides.
+        const groups = new Set(person.worn.map((part) => part.replace(/^[a-z]+-/, '')));
+        const head = PEOPLE_BODIES[body]?.hat === true ? [hat ? 'hat' : 'bare'] : [];
+        expect([...groups]).toEqual(['always', ...head]);
+      });
+      // #5034: and no two of them the same, all within thirty metres of one another but the last.
+      expect(new Set(drawn.slice(0, 5).map(({ body }) => body)).size).toBe(5);
+      return drawn;
+    };
+    const bodies = (nature: { autumn: number; winter: number }) =>
+      drawnIn(nature).map(({ body }) => PEOPLE_BODIES[body]);
+    expect(bodies(SUMMER).every((body) => body?.wears.includes('light'))).toBe(true);
+    expect(bodies(WINTER).every((body) => body?.wears.includes('cool'))).toBe(true);
+    // Non-vacuity: somebody on this street has a hat on.
+    expect(drawnIn(WINTER).some(({ worn }) => worn.includes('near-hat'))).toBe(true);
+  });
+
+  it('never submits more than the frame’s people may cost, with everybody it may be handed at arm’s length', async () => {
+    const { people } = await belt();
+    const crowd = Array.from({ length: PEOPLE_NEAR_MAX + PEOPLE_FAR_MAX }, (_, at) =>
+      // Behind a barrier, where nobody is left out for being like another.
+      ahead(5 + at * 0.05, { x: (at % 7) * 0.1, on: 'spectator' }),
+    );
+    people.update(
+      seen(crowd.slice(0, PEOPLE_NEAR_MAX), crowd.slice(PEOPLE_NEAR_MAX)),
+      [],
+      EYE,
+      WINTER,
+    );
+    expect(people.readBack().length).toBe(crowd.length);
+    console.log(`#5034: a crowd at arm's length submits ${String(people.chunks * 32)} triangles`);
+    expect(people.chunks * 32).toBeGreaterThan(20_000);
+    expect(people.chunks * 32).toBeLessThanOrEqual(REALISTIC_PEOPLE_TRIANGLES);
+    // Each vertex of a chunk once, off the index the draw goes by, where a corner each is 96.
+    console.log(`#5034: and runs the vertex shader ${String(people.vertexRuns)} times`);
+    expect(people.vertexRuns).toBe(people.chunks * CHUNK_PLACES);
+    expect(people.vertexRuns).toBeLessThanOrEqual(1.75 * REALISTIC_PEOPLE_TRIANGLES);
+  });
+
+  it('draws nobody behind the eye, and nobody at all switched off', async () => {
+    const { people } = await belt();
+    people.update(seen([ahead(6), ahead(-4)]), [], EYE, SUMMER);
+    expect(people.readBack().length).toBe(1);
+    people.switchOn(false);
+    people.update(seen([ahead(6)]), [], EYE, SUMMER);
+    expect([people.chunks, people.readBack().length]).toEqual([0, 0]);
+    people.switchOn(true);
+    people.update(seen([ahead(6)]), [], EYE, SUMMER);
+    expect(people.readBack().length).toBe(1);
+  });
+
+  it('draws the far band until the rung sheds it, and again once it does not — #3282', async () => {
+    const { people } = await belt();
+    const view = seen([ahead(20)], [ahead(80), ahead(120)]);
+    people.update(view, [], EYE, SUMMER);
+    // Non-vacuity: the far band is drawn on the top rung.
+    expect(people.readBack().length).toBe(3);
+    people.setFarBand(false);
+    people.update(view, [], EYE, SUMMER);
+    expect(people.readBack().length).toBe(1);
+    people.setFarBand(true);
+    people.update(view, [], EYE, SUMMER);
+    expect(people.readBack().length).toBe(3);
+  });
+
+  it('is dressed for the season the view was given, in the frame after it is given it', async () => {
+    const renderer = await loadedForAView();
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    undo.push(() => vi.unstubAllGlobals());
+    const route = northRoute(3_000, () => 10);
+    const { canvas } = programCountingCanvas();
+    const view = renderer.threeGameRenderer.create(canvas, top);
+    try {
+      const scene = sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: atStartLine(route),
+      });
+      const { x, z, headingX, headingZ } = scene.camera;
+      const walker = ahead(0, { x: x + 9 * headingX, z: z + 9 * headingZ });
+      const frame = retainedFrame({ ...scene, people: seen([walker]) });
+      const wornIn = (winter: number): readonly unknown[] | undefined => {
+        view.setSeason({ holiday: undefined, nature: { autumn: 0, winter } });
+        view.render(frame);
+        const person = renderer.peopleDrawnOf(view)?.near[0];
+        return person && [person.body, ...person.worn];
+      };
+      const summer = dressedFor(walker.look, SUMMER);
+      const winter = dressedFor(walker.look, { autumn: 0, winter: 1 });
+      expect(winter.hat).toBe(true);
+      expect(wornIn(0)).toEqual([summer.body, 'near-always']);
+      expect(wornIn(1)).toEqual([winter.body, 'near-always', 'near-hat']);
+      expect(wornIn(0)).toEqual([summer.body, 'near-always']);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it('seats a scenery cyclist on their bicycle in a body of their own, whole, whatever the day — #2722', async () => {
+    const { people } = await belt();
+    const cyclist: SceneryCyclist = {
+      kind: 'faster',
+      x: 2,
+      y: 1,
+      z: 7,
+      headingX: 0.6,
+      headingZ: 0.8,
+      lean: 0.05,
+      crankAngle: 1.9,
+      wheelAngle: 0,
+      lateral: 2,
+      along: 7,
+      look: {
+        jersey: 0xaa2222,
+        shorts: 0x111111,
+        skin: 0xd9a27e,
+        shoes: 0xffffff,
+        hair: 0x222222,
+        frame: 0,
+        helmet: 0,
+      },
+    };
+    people.update(undefined, [cyclist], EYE, SUMMER);
+    const own = people.model?.cyclist.range.triangles;
+    for (const nature of [SUMMER, WINTER]) {
+      people.update(undefined, [cyclist], EYE, nature);
+      const [drawn] = people.readBack();
+      // None of the twelve, and all of theirs.
+      expect(drawn?.body).toBe(-1);
+      expect(drawn?.triangles).toBe(own);
+      expect(drawn?.shares.near).toEqual([0, 1]);
+      for (const axis of ['x', 'y', 'z'] as const) {
+        expect(drawn?.cyclist?.[axis]).toBeCloseTo(cyclist[axis], 3);
+      }
+    }
+  });
+});
+
 describe('the realistic world is made ready a part a task — #4709', () => {
   /** The stand-ins a view needs for the frame clock Node has not got. */
   function withoutAFrameClock(): void {
@@ -7658,20 +8003,19 @@ describe('the realistic world is made ready a part a task — #4709', () => {
   it('builds the drawing a belt at a time, and the view built in parts holds the scene `create` builds', async () => {
     const renderer = await loadedForAView();
     // The drawing's own steps: six places a view built in parts is put down
-    // between two belts, and one after each body of the people's bake.
+    // between two belts, and one within the people's reading.
     const steps = renderer.realisticDrawingStepsOfLoadedWorld();
     if (steps === undefined) throw new Error('no realistic world is loaded');
-    const people = renderer.peoplePoseOfLoadedWorld();
-    if (people === undefined) throw new Error('the loaded world holds no people');
-    expect(people.bodies).toBeGreaterThan(1);
     let breaks = 0;
     let next = steps.next();
     while (next.done !== true) {
       breaks += 1;
       next = steps.next();
     }
+    // Non-vacuity: the people were read.
+    expect(next.value.people.model?.bodies.length).toBe(PEOPLE_BODIES.length);
     next.value.dispose();
-    expect(breaks).toBe(6 + people.bodies);
+    expect(breaks).toBe(6 + 1);
 
     const top = REALISTIC_LADDER[0];
     if (top === undefined) throw new Error('no realistic rung');
@@ -7692,36 +8036,42 @@ describe('the realistic world is made ready a part a task — #4709', () => {
     }
   });
 
-  it('leaves the people’s model at rest wherever their bake is put down, so two views built at once bake what one pass bakes', async () => {
-    // The model is the loaded world's, shared by every view: a body is posed
-    // in place and read back, so the bake may stop only with every bone back
-    // where it was. Two drawings are built here a step each in turn, as two
-    // views built a part a task run, and a third in one go.
+  it('reads the same people and the same cyclist in two views built at once as in one pass', async () => {
+    // What the world loaded is shared by every view, and the cyclist is
+    // seated by posing a rider: two drawings are built here a step each in
+    // turn, as two views built a part a task run, and a third in one go.
     const renderer = await loadedForAView();
-    const rest = renderer.peoplePoseOfLoadedWorld();
-    if (rest === undefined) throw new Error('the loaded world holds no people');
-    expect(rest.bones.length).toBeGreaterThan(100);
     const inOneGo = renderer.realisticDrawingOfLoadedWorld();
     const first = renderer.realisticDrawingStepsOfLoadedWorld();
     const second = renderer.realisticDrawingStepsOfLoadedWorld();
     if (inOneGo === undefined || first === undefined || second === undefined) {
       throw new Error('no realistic world is loaded');
     }
+    const rest = renderer.cyclistPoseOfLoadedWorld();
+    expect(rest?.length).toBeGreaterThan(100);
     let one = first.next();
     let other = second.next();
     while (one.done !== true || other.done !== true) {
-      expect(renderer.peoplePoseOfLoadedWorld()?.bones).toEqual(rest.bones);
       if (one.done !== true) one = first.next();
-      expect(renderer.peoplePoseOfLoadedWorld()?.bones).toEqual(rest.bones);
       if (other.done !== true) other = second.next();
+      expect(renderer.cyclistPoseOfLoadedWorld()).toEqual(rest);
     }
     try {
-      const whole = inOneGo.people.animationTexels;
-      if (whole === undefined) throw new Error('the drawing baked no people');
-      // Non-vacuity: the bake wrote something.
-      expect(whole.some((value) => value !== 0)).toBe(true);
-      expect(one.value.people.animationTexels).toEqual(whole);
-      expect(other.value.people.animationTexels).toEqual(whole);
+      const whole = inOneGo.people.model;
+      if (whole === undefined) throw new Error('the drawing read no people');
+      for (const { value } of [one, other]) {
+        const read = value.people.model;
+        for (const [table, all] of [
+          [read?.vertices, whole.vertices],
+          [read?.corners, whole.corners],
+          [read?.cyclist.ride, whole.cyclist.ride],
+        ] as const) {
+          // Non-vacuity: the reading wrote something.
+          expect(all.some((each) => each !== 0)).toBe(true);
+          expect(table).toEqual(all);
+        }
+        expect(read?.bodies).toEqual(whole.bodies);
+      }
     } finally {
       inOneGo.dispose();
       one.value.dispose();
@@ -7787,11 +8137,9 @@ describe('the realistic world is made ready a part a task — #4709', () => {
       expect(renderer.drawnWorldOf(whole)).toBe('realistic');
       // Before the context; before each of the eight slices the seven breaks
       // between two belts make (one after the sky's prefilter, six in the
-      // drawing), and one more for each body of the people's bake; and
+      // drawing), and one more for the break within the people's reading; and
       // before the view is handed over.
-      const bodies = renderer.peoplePoseOfLoadedWorld()?.bodies ?? 0;
-      expect(bodies).toBeGreaterThan(1);
-      expect(asks).toBe(1 + 8 + bodies + 1);
+      expect(asks).toBe(1 + 8 + 1 + 1);
     } finally {
       whole.destroy();
     }

@@ -81,6 +81,7 @@ import {
   REALISTIC_STRUCTURE_SURFACES,
   REALISTIC_WORDMARK,
   REALISTIC_HOUSE_ATLAS,
+  REALISTIC_CYCLIST,
   REALISTIC_PEOPLE,
   REALISTIC_ROADSIDE_MODEL_NAMES,
   REALISTIC_ROADSIDE_MODELS,
@@ -163,18 +164,23 @@ import {
   type GrownSubject,
 } from './draw-grown-maps';
 
-/** The licences a realistic asset may carry: the two ADR 0026 D-4 admits under `apps/`. */
-export type KeptLicence = 'CC0-1.0' | 'CC-BY-4.0';
+/**
+ * The licences a realistic asset may carry: the two ADR 0026 D-4 admits under
+ * `apps/`, and `MIT` for the one library of people ADR 0121 D-1 admits — no
+ * other source of files is under it (`admitted-sources.test.ts`).
+ */
+export type KeptLicence = 'CC0-1.0' | 'CC-BY-4.0' | 'MIT';
 
-/** One row of ADR 0049 D-10's **In** table, or of a superseding ADR's addition to it (ADR 0085, ADR 0099). */
+/** One row of ADR 0049 D-10's **In** table, or of a superseding ADR's addition to it (ADR 0085, ADR 0099, ADR 0121). */
 export interface AdmittedSource {
   /** The source, as the ADR's table names it. */
   readonly name: string;
   /**
-   * The licence its row states. `MIT` is a GENERATOR's own licence, never an
-   * asset's: what a generator writes is this repository's (ADR 0049 D-1).
+   * The licence its row states. A GENERATOR's `MIT` is its own and not its
+   * output's, which is this repository's (ADR 0049 D-1); the people's library
+   * is the one source of FILES under it (ADR 0121 D-1).
    */
-  readonly licence: KeptLicence | 'MIT';
+  readonly licence: KeptLicence;
   /** The decision that admits it. */
   readonly decidedBy: string;
   /**
@@ -222,6 +228,14 @@ export const QUATERNIUS_KIT_PAGES: readonly string[] = [
   'https://quaternius.com/packs/simplebuildings.html',
   'https://quaternius.com/packs/ultimatetexturedbuildings.html',
 ];
+
+/**
+ * Microsoft's Rocketbox library at the one commit it was read at — #5034, ADR
+ * 0121 D-1. ⚠️ **Never cloned**: the repository is four gigabytes, and
+ * {@link ROCKETBOX_FILES} names the ones that are read.
+ */
+export const ROCKETBOX_COMMIT = '0943055db6ec570bcef9f2c8b41c9e5467c808f9';
+const ROCKETBOX_RAW = `https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/${ROCKETBOX_COMMIT}`;
 
 /**
  * Every source a realistic asset may come from — ADR 0049 D-10's **In** table,
@@ -371,6 +385,15 @@ export const ADMITTED_SOURCES: readonly AdmittedSource[] = [
     decidedBy: 'ADR 0099 D-1',
     kind: 'files',
     prefixes: [],
+  },
+  {
+    // #5034: the people beside the road, and how they move. The one commit
+    // that was read, and nothing else of the library's repository.
+    name: 'Microsoft’s Rocketbox library',
+    licence: 'MIT',
+    decidedBy: 'ADR 0121 D-1',
+    kind: 'files',
+    prefixes: [`${ROCKETBOX_RAW}/`],
   },
 ];
 
@@ -1947,7 +1970,7 @@ export function downtownKitFiles(pieces: readonly KitPiece[] = KIT_PIECES): read
 }
 
 /**
- * What the people on the pavements wear — the owner's request of 2026-11-18,
+ * What a scenery cyclist wears — the owner's request of 2026-11-18,
  * under ADR 0026's amendment of the same date: garments, shoes and hair out
  * of MakeHuman's own CC0 system assets pack, the archive the rider's skin and
  * eyebrow already come from ({@link SYSTEM_ASSETS_ARCHIVE}), each on its own
@@ -1961,37 +1984,89 @@ export function downtownKitFiles(pieces: readonly KitPiece[] = KIT_PIECES): read
  * shirt, and `blender/process_people.py` §`PAINT_OVER` paints it out before
  * anything reads the picture (ADR 0049 D-6).
  */
-export const PEOPLE_GARMENTS: readonly { readonly type: string; readonly name: string }[] = [
+export const CYCLIST_GARMENTS: readonly { readonly type: string; readonly name: string }[] = [
   { type: 'clothes', name: 'male_casualsuit06' },
-  { type: 'clothes', name: 'female_elegantsuit01' },
-  { type: 'clothes', name: 'male_casualsuit05' },
-  { type: 'clothes', name: 'shoes05' },
-  { type: 'clothes', name: 'shoes01' },
   { type: 'clothes', name: 'shoes02' },
   { type: 'hair', name: 'short02' },
-  { type: 'hair', name: 'ponytail01' },
-  { type: 'hair', name: 'short01' },
 ];
 
-/** The people's second skin, beside the rider's `young_caucasian_male`: the same pack's, for the woman. */
-export const PEOPLE_SECOND_SKIN = {
-  name: 'young_caucasian_female',
-  picture: 'young_lightskinned_female_diffuse.png',
+/** The script that makes the scenery cyclist, and what its run is asked for. */
+export const CYCLIST_SCRIPT = 'blender/process_people.py';
+/** How many triangles it is cut to: **1 800**, inside `people-body.ts` §`CYCLIST_BODY_MAX_TRIANGLES`. */
+export const CYCLIST_TRIANGLES = 1_800;
+/** How wide its atlas is, in pixels; it is a quarter as tall. */
+export const CYCLIST_ATLAS_PIXELS = 1024;
+/** The picture `process_people.py` writes beside its GLB, before `encode-ktx2.ts`. */
+export const CYCLIST_ATLAS_MADE = 'cyclist_atlas.png';
+
+/** The two scripts that make the people: the first reads the library in Blender, the second packs it. */
+export const ROCKETBOX_SCRIPT = 'blender/process_rocketbox.py';
+export const ROCKETBOX_PACK_SCRIPT = 'rocketbox-people.ts';
+/** What the first writes: the arrays the second packs, and the three pictures. */
+export const ROCKETBOX_MADE = {
+  arrays: 'people_arrays.json',
+  heads: 'people_heads.png',
+  bodies: 'people_bodies.png',
+  normals: 'people_normals.png',
 } as const;
 
-/** The script that makes the people, and what its run is asked for. */
-export const PEOPLE_SCRIPT = 'blender/process_people.py';
-/**
- * How many triangles each person is cut to: **1 800**, inside
- * `people-body.ts` §`PERSON_MAX_TRIANGLES` (2 000), which leaves three of
- * them room in the people's animation texture
- * (`people-body.ts` §`PERSON_ANIMATION_MAX_BYTES`).
- */
-export const PEOPLE_TRIANGLES = 1_800;
-/** The side of the people's atlas, in pixels. */
-export const PEOPLE_ATLAS_PIXELS = 1024;
-/** The picture `process_people.py` writes beside its GLB, before `encode-ktx2.ts`. */
-export const PEOPLE_ATLAS_MADE = 'people_atlas.png';
+/** Whom the people's files credit: MIT asks for this notice wherever they go (ADR 0121 D-4). */
+export const ROCKETBOX_CREDIT = {
+  creator: 'Microsoft — the Rocketbox avatar library, Copyright (c) 2020 Microsoft',
+  url: 'https://github.com/microsoft/Microsoft-Rocketbox',
+} as const;
+
+/** The twelve people: where the library keeps each, and its pictures beside the head's and the body's. */
+const ROCKETBOX_PEOPLE: readonly {
+  readonly at: string;
+  readonly prefix: string;
+  readonly also?: readonly string[];
+}[] = [
+  { at: 'Adults/Female_Adult_04', prefix: 'f004', also: ['opacity_color'] },
+  { at: 'Adults/Female_Adult_06', prefix: 'f202', also: ['opacity_color'] },
+  { at: 'Adults/Female_Adult_14', prefix: 'f017', also: ['opacity_color'] },
+  { at: 'Adults/Female_Adult_15', prefix: 'f018', also: ['opacity_color'] },
+  { at: 'Adults/Female_Party_02', prefix: 'f022', also: ['opacity_color'] },
+  { at: 'Professions/Sports_Female_02', prefix: 'f013', also: ['opacity_color'] },
+  {
+    at: 'Professions/Business_Female_02',
+    prefix: 'f015',
+    also: ['opacity_color', 'glasses_opacity_color'],
+  },
+  { at: 'Adults/Male_Adult_05', prefix: 'm009', also: ['opacity_color'] },
+  { at: 'Adults/Male_Adult_12', prefix: 'm007' },
+  { at: 'Adults/Male_Adult_18', prefix: 'm023' },
+  { at: 'Professions/Sports_Male_04', prefix: 'm026' },
+  { at: 'Professions/Business_Male_07', prefix: 'm018' },
+];
+
+/** The library's movements: seven walks and an idle each. */
+const ROCKETBOX_CLIPS: readonly string[] = [
+  'xy/f_walk_neutral',
+  'xy/f_walk_neutral_01',
+  'xy/f_walk_stroll_01',
+  'xy/f_walk_slow_01',
+  'xy/m_walk_neutral',
+  'xy/m_walk_neutral_01',
+  'xy/m_walk_slow_01',
+  'static/f_idle_neutral_01',
+  'static/m_idle_neutral_01',
+];
+
+/** Every file of the library that is read, by its own path there. */
+export const ROCKETBOX_FILES: readonly string[] = [
+  'LICENSE.md',
+  ...ROCKETBOX_PEOPLE.flatMap(({ at, prefix, also = [] }) => [
+    `Assets/Avatars/${at}/Export/${at.split('/')[1] ?? ''}.fbx`,
+    ...['head_color', 'head_normal', 'body_color', 'body_normal', ...also].map(
+      (picture) => `Assets/Avatars/${at}/Textures/${prefix}_${picture}.tga`,
+    ),
+  ]),
+  ...ROCKETBOX_CLIPS.map((clip) => {
+    const [kind = '', name = ''] = clip.split('/');
+    return `Assets/Animations/all_animations_max_motextr_${kind}/${name}.max.fbx`;
+  }),
+];
 
 /**
  * Every upstream input. Why each one, briefly — `docs/spikes/0005` has the
@@ -2016,6 +2091,8 @@ export const PEOPLE_ATLAS_MADE = 'people_atlas.png';
  * - `makehuman` — the rider's body: base mesh, default skeleton and weights,
  *   CC0 since September 2020, stated in the repository's own asset licence
  *   and again in the mesh file's header.
+ * - `microsoft-rocketbox` — the people beside the road (#5034, ADR 0121):
+ *   twelve of the library's avatars and nine of its movements, MIT.
  * - {@link STRUCTURE_TEXTURES} — the structures' surfaces (#475, ADR 0026
  *   D-12 layer 3). ⚠️ **Surfaces, not buildings**: no source in D-4's list
  *   publishes a whole country building — Poly Haven's `buildings` category,
@@ -2356,12 +2433,8 @@ export const SOURCES: readonly AssetSource[] = [
           asset: { type: 'eyebrows', name: 'eyebrow001' },
           mustContain: MAKEHUMAN_CC0_HEADER,
         },
-        // The people's skin, garments and hair (PEOPLE_GARMENTS), each on its own row.
-        {
-          path: `skins/${PEOPLE_SECOND_SKIN.name}/${PEOPLE_SECOND_SKIN.picture}`,
-          asset: { type: 'skins', name: PEOPLE_SECOND_SKIN.name },
-        },
-        ...PEOPLE_GARMENTS.flatMap(({ type, name }) => [
+        // The scenery cyclist's garments and hair, each on its own row.
+        ...CYCLIST_GARMENTS.flatMap(({ type, name }) => [
           {
             path: `${type}/${name}/${name}.obj`,
             asset: { type, name },
@@ -2376,7 +2449,24 @@ export const SOURCES: readonly AssetSource[] = [
         ]),
       ],
     },
-  }, // #1585: the house models, placed by the owner (HOUSE_MODEL_SOURCES).
+  },
+  // #5034: the people beside the road, and how they move (ADR 0121).
+  {
+    id: 'microsoft-rocketbox',
+    licencePage: `${ROCKETBOX_RAW}/LICENSE.md`,
+    licencePhrase: 'Permission is hereby granted, free of charge, to any person obtaining a copy',
+    licence: 'MIT',
+    author: 'Microsoft',
+    origin: {
+      from: 'urls',
+      files: ROCKETBOX_FILES.map((path) => ({
+        path,
+        url: `${ROCKETBOX_RAW}/${path}`,
+        ...(path === 'LICENSE.md' ? { mustContain: 'Copyright (c) 2020 Microsoft' } : {}),
+      })),
+    },
+  },
+  // #1585: the house models, placed by the owner (HOUSE_MODEL_SOURCES).
   ...HOUSE_MODEL_SOURCES.map(houseModel),
   // #1274: the roadside models.
   ...REALISTIC_ROADSIDE_MODEL_NAMES.map((model) =>
@@ -2636,6 +2726,9 @@ export const KTX2_SCRIPT = 'encode-ktx2.ts';
 /** Where the pipeline's scripts are, relative to the repository — what a row's `script` begins with. */
 export const PIPELINE_DIRECTORY = 'apps/web/tools/realistic/';
 
+/** What was done to every colour picture of the people, in words. */
+const ROCKETBOX_PICTURE_WORDS = `made in the same run by ${PIPELINE_DIRECTORY}${ROCKETBOX_SCRIPT}: what none of a person's faces uses filled with the nearest colour one does, then averaged down in linear light`;
+
 /** The encoder's script as a two-step row's `modified` names it — #618's review. */
 export const KTX2_SCRIPT_PATH = `${PIPELINE_DIRECTORY}${KTX2_SCRIPT}`;
 
@@ -2752,6 +2845,13 @@ export type OutputRecipe =
        * handed to the run after {@link pose}.
        */
       readonly crash?: true;
+      /**
+       * #5034: {@link made} is the people's arrays, which
+       * {@link ROCKETBOX_PACK_SCRIPT} cuts and packs into the shipped file; or
+       * {@link made} ships with its triangles in the order they are drawn in
+       * (`arrange-triangles.ts`).
+       */
+      readonly packs?: 'people' | 'chunks';
     }
   /**
    * One level of a GENERATED tree — #1283, ADR 0049 D-1: `generated-trees.ts`
@@ -2992,10 +3092,11 @@ export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, n
     triangles: 8994,
     crashMoments: 96,
   },
-  // The people (PR #2844): the thigh's faces dropped under the one skirt, and
-  // the vertices the fingers' curl moved, over all three. A run that found a
-  // different hem, or curled other hands, is not this one.
-  [REALISTIC_PEOPLE.model]: { underSkirtFacesDropped: 179, fingerVerticesCurled: 9036 },
+  // #5034: a run that left a maker's mark on somebody has to fail and not ship
+  // it (ADR 0121 D-4): eighteen places, in the colour and in the relief.
+  [REALISTIC_PEOPLE.people]: { marksPaintedOut: 36 },
+  // The scenery cyclist (PR #2844): the vertices the fingers' curl moved.
+  [REALISTIC_CYCLIST.model]: { fingerVerticesCurled: 3012 },
   // #2847: the cars. A run that split a wheel off differently, read another
   // texel as paint, or took another body, is not this one.
   // #3334: the downtown kit's pieces. A run that kept an inside face, lost a
@@ -3293,26 +3394,62 @@ export const OUTPUTS: readonly OutputSpec[] = [
     },
     modified: `the female rider (#2839): the body mesh only, in an athletic, lean build — MakeHuman’s own macro targets at the female end of its gender slider, with its default age and ethnic mix, muscle at 70 % and weight at 30 % — and her figure: MakeHuman’s own breast targets at its breast size slider’s 65 % and firmness slider’s 60 %, by its own arithmetic, and its own shape targets for narrower shoulders, waist and neck, wider hips and a softer jaw and brow, at the shares in ${RIDER_KIT} — its skeleton reduced from 163 bones to 24 with each dropped bone’s weights merged into its nearest kept ancestor, smooth-shaded, each foot below the ankle drawn out onto its own convex hull as a cycling shoe, collapse-decimated to what a modelled helmet, glasses, eyes and hair leave of 8 996 triangles, with texture coordinates and tangents and no colour of its own — and the fingers of each hand closed round the brake hood (#2839) by MakeHuman's own finger bones and weights, after the bakes; and the helmet, glasses and an eyeball in each socket (${String(RIDER_EYE_TRIANGLES)} triangles) built round this head’s own vertices exactly as the rider’s are, and her hair — a ponytail laid down the back of the neck from under the helmet’s back rim, and a band under the rim — from the numbers in ${RIDER_KIT} — one mesh coloured per vertex; in its rest pose; and one animation, crash (#2493), posed from the moments in ${RIDER_CRASH} on the riding joints read by ${RIDER_CRASH_POSE}, as the rider’s is. It carries no map: it wears the rider’s three at MakeHuman’s own texture coordinates. The clip is this repository's own work, derived from no other product or motion capture, and dedicated CC0-1.0 as the kit is`,
   },
-  // The people on the pavements (the owner's request of 2026-11-18): three
-  // dressed bodies in one GLB, and the one atlas they wear.
+  // The scenery cyclist (the owner's request of 2026-11-18, the first of
+  // #2844's three): one dressed body, and the atlas it wears.
   {
-    file: REALISTIC_PEOPLE.model,
+    file: REALISTIC_CYCLIST.model,
     from: 'makehuman',
     recipe: {
       how: 'blender',
-      script: PEOPLE_SCRIPT,
-      args: [String(PEOPLE_TRIANGLES), String(PEOPLE_ATLAS_PIXELS), PEOPLE_ATLAS_MADE],
+      script: CYCLIST_SCRIPT,
+      args: [String(CYCLIST_TRIANGLES), String(CYCLIST_ATLAS_PIXELS), CYCLIST_ATLAS_MADE],
+      packs: 'chunks',
       alsoReads: ['makehuman-system-assets'],
       alsoWrites: [
         {
-          file: REALISTIC_PEOPLE.atlas,
-          made: PEOPLE_ATLAS_MADE,
-          ktx2: { encoding: 'colour', origin: 'top-left' },
-          modified: `the people's one atlas, made in the same run by ${PIPELINE_DIRECTORY}${PEOPLE_SCRIPT}: for each of the three people a row of tiles — MakeHuman's CC0 system skins young_caucasian_male and young_caucasian_female (the face in one tile, the neck, arms and legs in another), the garments' and shoes' own photographs (male_casualsuit06, female_elegantsuit01, male_casualsuit05; shoes05, shoes01, shoes02), the hair's (short02, ponytail01, short01) and eyebrow001 — each cropped to what its faces use, box-filtered down to its tile, cut to the texels its faces cover and DIVIDED by a colour of its own and halved, so it holds the weave, the features and the strands as a share of a colour the renderer supplies — a garment's, a shoe's and the hair's by its mean; the skin's two tiles each by its median, the photograph's plain skin, with what is brighter than that (the shine the photograph was lit with) raised to 0.35; the bottoms by their median luminance alone, raised to 0.4, so a pair of trousers keeps its light and shade and none of its photograph's dye; and in a garment's or a shoe's tile neither the line its photograph draws round each piece nor a painted shadow is read, the cloth beside it spread over both; the hair's and the brows' own opacity in alpha, everything else opaque; the eyes and the scalp one flat tone each. MakeHuman's own wordmark, which male_casualsuit06 prints on its chest, back and sleeve, is painted out before the picture is read, and no photograph's corner (which carries its publisher's address) is inside a tile`,
+          file: REALISTIC_CYCLIST.atlas,
+          made: CYCLIST_ATLAS_MADE,
+          ktx2: { encoding: 'colour-alpha', origin: 'top-left' },
+          modified: `the scenery cyclist's one atlas, made in the same run by ${PIPELINE_DIRECTORY}${CYCLIST_SCRIPT}: MakeHuman's CC0 system skin young_caucasian_male (the face in one tile, the neck, arms and legs in another), the garments' and shoes' own photographs (male_casualsuit06, shoes02), the hair's (short02) and eyebrow001 — each cropped to what its faces use, box-filtered down to its tile, cut to the texels its faces cover and DIVIDED by a colour of its own and halved, so it holds the weave, the features and the strands as a share of a colour the renderer supplies — a garment's, a shoe's and the hair's by its mean; the skin's two tiles each by its median, the photograph's plain skin, with what is brighter than that (the shine the photograph was lit with) raised to 0.35; the bottoms by their median luminance alone, raised to 0.4, so a pair of trousers keeps its light and shade and none of its photograph's dye; and in a garment's or a shoe's tile neither the line its photograph draws round each piece nor a painted shadow is read, the cloth beside it spread over both; the hair's and the brows' own opacity in alpha, everything else opaque; the eyes and the scalp one flat tone each. MakeHuman's own wordmark, which male_casualsuit06 prints on its chest, back and sleeve, is painted out before the picture is read, and no photograph's corner (which carries its publisher's address) is inside a tile`,
         },
       ],
     },
-    modified: `three people for the pavements, each MakeHuman's base mesh in a build of its own — MakeHuman’s own macro targets at its default age and ethnic mix: the rider's own build (gender 50 %, muscle 85 %, weight 25 %), a woman (gender 0 %, muscle 50 %, weight 50 %) and a man (gender 100 %, muscle 50 %, weight 50 %) — dressed in MakeHuman's own CC0 garments, shoes, hair and eyebrows, each fitted through its own .mhclo as MakeHuman fits a proxy (a weighted mean of three base vertices and an offset scaled by the body) and skinned by the same three vertices' weights; the base vertices each garment hides dropped, and under the woman's skirt every face of the thigh that reaches above its hem; each finger curled in the rest mesh, by MakeHuman's own finger bones and weights, into a relaxed hand before those bones are dropped; the eyes the base mesh's own eye helpers; the head under the hair drawn as hair; the skeleton reduced from 163 bones to the rider's 24 with each dropped bone’s weights merged into its nearest kept ancestor; each part (head, limbs, top, bottoms, shoes, hair) collapse-decimated to its share of ${String(PEOPLE_TRIANGLES)} triangles a person, and its texture coordinates moved into the people's atlas; three skinned meshes in the rest pose, a primitive a region (skin, top, bottoms, shoes, hair), with no picture and no colour of their own. Nobody is posed here: src/game/three-renderer.ts poses each from src/game/gait.ts when a ride begins`,
+    modified: `the body on a scenery cyclist's bicycle: MakeHuman's base mesh in the rider's own build — MakeHuman’s own macro targets at its default age and ethnic mix, gender 50 %, muscle 85 %, weight 25 % — dressed in MakeHuman's own CC0 garments, shoes, hair and eyebrows, each fitted through its own .mhclo as MakeHuman fits a proxy (a weighted mean of three base vertices and an offset scaled by the body) and skinned by the same three vertices' weights; the base vertices each garment hides dropped; each finger curled in the rest mesh, by MakeHuman's own finger bones and weights, into a relaxed hand before those bones are dropped; the eyes the base mesh's own eye helpers; the head under the hair drawn as hair; the skeleton reduced from 163 bones to the rider's 24 with each dropped bone’s weights merged into its nearest kept ancestor; each part (head, limbs, top, bottoms, shoes, hair) collapse-decimated to its share of ${String(CYCLIST_TRIANGLES)} triangles, and its texture coordinates moved into its atlas; one skinned mesh in the rest pose, a primitive a region (skin, top, bottoms, shoes, hair), with no picture and no colour of its own. It is not posed here: src/game/three-renderer.ts seats it from src/game/bicycle.ts`,
+  },
+  // #5034: the people beside the road — twelve bodies, their walks and idles
+  // in one file, and the three pictures they wear.
+  {
+    file: REALISTIC_PEOPLE.people,
+    from: 'microsoft-rocketbox',
+    credit: ROCKETBOX_CREDIT,
+    recipe: {
+      how: 'blender',
+      script: ROCKETBOX_SCRIPT,
+      args: [ROCKETBOX_MADE.heads, ROCKETBOX_MADE.bodies, ROCKETBOX_MADE.normals],
+      made: ROCKETBOX_MADE.arrays,
+      packs: 'people',
+      alsoWrites: [
+        {
+          file: REALISTIC_PEOPLE.heads,
+          made: ROCKETBOX_MADE.heads,
+          ktx2: { encoding: 'colour-alpha', origin: 'top-left' },
+          modified: `the twelve people's heads and four of their hair's cards, a 512 px tile each, ${ROCKETBOX_PICTURE_WORDS}; a card of hair keeps the library's own opacity in alpha, with its colour spread under all that is see-through, and one headscarf's fringe is hemmed`,
+        },
+        {
+          file: REALISTIC_PEOPLE.bodies,
+          made: ROCKETBOX_MADE.bodies,
+          ktx2: { encoding: 'colour-alpha', origin: 'top-left' },
+          modified: `the twelve people's bodies and the rest of their hair's cards, a 512 px tile each, ${ROCKETBOX_PICTURE_WORDS}; the makers' marks painted out first — the stitching across two pairs of back pockets, a faint print on a T-shirt, the lettering and shapes on one pair of shoes and under its soles, the flame on another, and a tattoo — with the cloth's or skin's own colour round each and its grain put back; and one pair of glasses' frames in a corner of its wearer's tile`,
+        },
+        {
+          file: REALISTIC_PEOPLE.normals,
+          made: ROCKETBOX_MADE.normals,
+          ktx2: { encoding: 'normal', origin: 'top-left' },
+          modified: `the twelve people's normal maps, heads then bodies, a 256 px tile each: the marks painted out of the colour painted out of these too, what no face uses filled with the nearest that one does, averaged down and made unit length again`,
+        },
+      ],
+    },
+    modified: `twelve of the library's avatars and nine of its movements (seven walks, two idles), read by ${PIPELINE_DIRECTORY}${ROCKETBOX_SCRIPT} and cut and packed by ${PIPELINE_DIRECTORY}${ROCKETBOX_PACK_SCRIPT} into this repository's own binary layout (src/game/people-file.ts). The bodies: in metres; 28 bones kept, the fingers' and the face's merged into their nearest; the resting face eased by the library's own face bones, a millimetre or two at the mouth, the brow and the lids; the eyelashes, two wisps of one woman's hair and the lining of one pair of shorts left out; three skirts weighted across both legs, with the leg inside each dropped or drawn in; each cut to three levels of detail — by meshoptimizer, and the two farther ones by ${PIPELINE_DIRECTORY}cut-figure.ts — and a hat and a scarf knitted by the same script round the heads and collars of four of them, which is this repository's own work. The movements: each bone's turn from rest, a walk's distance taken out of it, its arms brought nearer the sides and their swing shortened, an idle thinned to ten samples a second and its end blended into its beginning`,
   },
   // #2485: the pack's rider — the bake half of #681. The same body, cut to
   // about 2 000 triangles, and its vertices posed at every phase of a crank
@@ -4155,11 +4292,13 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
   const origin =
     source.id === 'makehuman'
       ? 'MakeHuman'
-      : from?.from === 'ambientcg'
-        ? 'ambientCG'
-        : placedFrom !== undefined
-          ? `${placedFrom.host} (${placedFrom.downloadedBy === undefined ? 'the owner’s download' : `downloaded by ${placedFrom.downloadedBy}`}, #${String(placedFrom.issue)})`
-          : 'Poly Haven';
+      : source.id === 'microsoft-rocketbox'
+        ? `Microsoft’s Rocketbox library (https://github.com/microsoft/Microsoft-Rocketbox) at commit ${ROCKETBOX_COMMIT}`
+        : from?.from === 'ambientcg'
+          ? 'ambientCG'
+          : placedFrom !== undefined
+            ? `${placedFrom.host} (${placedFrom.downloadedBy === undefined ? 'the owner’s download' : `downloaded by ${placedFrom.downloadedBy}`}, #${String(placedFrom.issue)})`
+            : 'Poly Haven';
   const by =
     source.technique === undefined
       ? source.authors

@@ -57,6 +57,8 @@ import {
   REALISTIC_ROADSIDE_MODELS,
   REALISTIC_BARE_TREES,
   REALISTIC_CHAIN_LINK,
+  REALISTIC_CYCLIST,
+  REALISTIC_PEOPLE,
   REALISTIC_DOWNTOWN_KIT,
   REALISTIC_HOUSE_ATLAS,
   REALISTIC_HOUSE_MODEL_IDS,
@@ -199,6 +201,14 @@ const buildBytesOf = (paths: readonly string[]): number =>
 /** Whether a set of files is inside {@link REALISTIC_BUILD_BYTES}. */
 const fitsTheBuildCeiling = (paths: readonly string[]): boolean =>
   buildBytesOf(paths) <= REALISTIC_BUILD_BYTES;
+
+/** #5034: every picture the people beside the road and the scenery cyclist wear. */
+const PEOPLE_PICTURES = [
+  REALISTIC_PEOPLE.heads,
+  REALISTIC_PEOPLE.bodies,
+  REALISTIC_PEOPLE.normals,
+  REALISTIC_CYCLIST.atlas,
+] as const;
 
 const riderTriangles = modelFacts(at(REALISTIC_RIDER)).triangles;
 
@@ -915,7 +925,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(3 * REALISTIC_PARKED_CAR_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
     // One call of their own, and none on the village's frozen frame, which has no car.
     expect(REALISTIC_PARKED_CAR_DRAW_CALLS).toBe(1);
@@ -984,7 +994,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(fullest + REALISTIC_ROAD_SIGN_TRIANGLES).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1054,7 +1064,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_GUARD_RAIL_TRIANGLES).toBeGreaterThan(1_000);
     // No ceiling was raised to make the room, triangles or calls.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1129,7 +1139,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room, and one call of its own.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_FIELD_LIFE_DRAW_CALLS).toBe(1);
   });
 
@@ -1229,7 +1239,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room: the wooded frame's, the
     // village's freeze and the frame's triangles are what they were.
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(43);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(42);
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
   });
 
@@ -1533,9 +1543,13 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       | 'house-models'
       | 'downtown-kit'
       | 'bare-trees'
-      | 'grown';
+      | 'grown'
+      | 'people';
     readonly facts: Ktx2Facts;
   }[] => [
+    // #5034: the people's three pictures and the scenery cyclist's, which every
+    // load holds. ⚠️ Until #5034 the people's one atlas was not counted here.
+    ...PEOPLE_PICTURES.map((file) => ({ role: 'people' as const, facts: fileKtx2Facts(at(file)) })),
     // #3322: the grown species' leaf atlas and barks, which every load holds.
     ...grownMapFiles().map((file) => ({ role: 'grown' as const, facts: fileKtx2Facts(at(file)) })),
     // #3353: the house models' one atlas (#1585) and the downtown kit's (#3334), each held to
@@ -1652,7 +1666,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       ) +
       skyBytes() +
       REALISTIC_RIDER_SILHOUETTE_BYTES +
-      // #1541: the people's animation texture, made at load at its own ceiling.
+      // #1541: the people's three tables, made at load at their own ceiling.
       PERSON_ANIMATION_MAX_BYTES +
       // #4642: the ground cover's picture, painted at load at its own ceiling.
       REALISTIC_GROUND_COVER_BYTES +
@@ -1700,12 +1714,13 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // Each step toward generated asks for less: smaller maps and smaller strips.
     expect(generated).toBeLessThan(scannedFirs);
     // #3353: the 78.40 MiB priced no building atlas, so they are taken off to compare like with like.
-    // #4860: nor any tree with its leaves down, which every set holds. #5002: and it
+    // #4860: nor any tree with its leaves down, which every set holds, #5034: nor anybody
+    // beside the road. #5002: and it
     // priced one distant picture a species, so the second and third broadleaf's go too.
     // #5037: and the road bike's maps are no tree's, and are twenty times what the bicycle's were.
     const unpriced = [
       ...textures('scanned-conifers').filter((each) =>
-        ['house-models', 'downtown-kit', 'bare-trees', 'bicycle'].includes(each.role),
+        ['house-models', 'downtown-kit', 'bare-trees', 'people', 'bicycle'].includes(each.role),
       ),
       ...REALISTIC_BROADLEAVES.generated
         .filter(({ name }) => !name.endsWith('_a'))
@@ -1751,12 +1766,12 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       0,
     );
     // The same set as three decoded it before #618, RGBA8: the "before".
-    // #3353: the two building atlases did not exist then, so they are left out of it, and out of
-    // the total it is compared with below: like with like.
-    const isBuildingAtlas = (each: (typeof all)[number]): boolean =>
-      each.role === 'house-models' || each.role === 'downtown-kit';
+    // #3353: the two building atlases did not exist then, nor #5034's people, so they are left
+    // out of it, and out of the total it is compared with below: like with like.
+    const isNewer = (each: (typeof all)[number]): boolean =>
+      each.role === 'house-models' || each.role === 'downtown-kit' || each.role === 'people';
     const decoded = all
-      .filter((each) => !isBuildingAtlas(each))
+      .filter((each) => !isNewer(each))
       .reduce(
         (sum, { facts }) =>
           sum + estimatedTextureBytes({ ...facts, bytesPerTexel: 4, mipmapped: true }),
@@ -1772,7 +1787,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     });
     expect(banners).toBeLessThanOrEqual(2 ** 20);
     // #626: and the riders' silhouette, made at runtime at its own ceiling.
-    // #1541: and the people's animation texture, made at load at its own ceiling.
+    // #1541: and the people's three tables, made at load at their own ceiling.
     // #4682: and the window of shade, drawn while the ride runs, at its own
     // ceiling (ADR 0117 D-5.5: counted against this budget).
     expect(shadeWindowBytes()).toBeLessThanOrEqual(REALISTIC_SHADE_WINDOW_BYTES);
@@ -1810,6 +1825,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         `the chain-link's wire (#1274) ${mib(sum((each) => each.role === 'chain-link'))}, ` +
         `the house models' atlas (#1585) ${mib(sum((each) => each.role === 'house-models'))}, ` +
         `the downtown kit's atlas (#3334) ${mib(sum((each) => each.role === 'downtown-kit'))}, ` +
+        `the people and the scenery cyclist (#5034) ${mib(sum((each) => each.role === 'people'))}, ` +
         `the grown species' maps (#3322) ${(sum((each) => each.role === 'grown') / 2 ** 20).toFixed(2)}; ` +
         `the banners (#679) ${mib(banners)}; the sky alone ${mib(skyBytes())}`,
     );
@@ -1826,13 +1842,20 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(sum((each) => each.role === 'downtown-kit')).toBe(
       estimatedTextureBytes({ width: 2048, height: 2048, bytesPerTexel: 0.5, mipmapped: true }),
     );
+    // #5034: the people's two pictures of 2048² with an alpha, their relief at 2048 by 768,
+    // and the scenery cyclist's 1024 by 256.
+    expect(sum((each) => each.role === 'people')).toBe(
+      2 * estimatedTextureBytes({ width: 2048, height: 2048, bytesPerTexel: 1, mipmapped: true }) +
+        estimatedTextureBytes({ width: 2048, height: 768, bytesPerTexel: 1, mipmapped: true }) +
+        estimatedTextureBytes({ width: 1024, height: 256, bytesPerTexel: 1, mipmapped: true }),
+    );
     // #618's criterion: it FALLS, from the ~159 MiB the RGBA8 set is estimated at, the
-    // building atlases on neither side; its floor is 155. #3559: three 0.187's environment
+    // building atlases and the people on neither side; its floor is 155. #3559: three 0.187's environment
     // map is 8 MiB smaller than 0.185's (a mipmapped cube, not a cube-UV atlas), on both
     // sides, which is why the "before" is no longer the ~167 MiB #618 measured.
-    const atlasBytes = sum(isBuildingAtlas);
+    const newerBytes = sum(isNewer);
     expect(before).toBeGreaterThan(155 * 2 ** 20);
-    expect(total - atlasBytes).toBeLessThan(before - 60 * 2 ** 20);
+    expect(total - newerBytes).toBeLessThan(before - 60 * 2 ** 20);
     // ⚠️ Non-vacuity: the set is real, so the estimate is a real fraction of
     // the ceiling rather than a rounding error under it.
     expect(total).toBeGreaterThan(REALISTIC_TEXTURE_MEMORY_BYTES / 4);

@@ -10,7 +10,6 @@ import {
   STRIDE_PER_HEIGHT,
   gaitPose,
   isGait,
-  motionPose,
   sitBlend,
   sitSeatShare,
   stillBlend,
@@ -163,13 +162,10 @@ describe('a parametric gait — #1541, the owner’s ruling of 2026-10-24', () =
 });
 
 describe('still poses — #3285, written in code as the gaits are', () => {
-  it('holds the texture’s order: the gaits, then standing, sitting and clapping', () => {
+  it('is the gaits, then standing, sitting and clapping', () => {
     expect(MOTIONS).toEqual(['walk', 'run', 'stand', 'sit', 'clap']);
     expect(STILL_POSES.some(isGait)).toBe(false);
     expect(GAITS.every(isGait)).toBe(true);
-    // A gait is posed by its gait, a still pose by its own.
-    expect(motionPose('walk', 0.3)).toEqual(gaitPose('walk', 0.3));
-    expect(motionPose('sit', 0.2)).toEqual(stillPose('sit', 0.2));
   });
 
   it('blends a still pose to its second row at phase ½ and back, as the shader does', () => {
