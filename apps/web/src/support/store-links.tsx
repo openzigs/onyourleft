@@ -2,8 +2,8 @@
 
 /**
  * Where the two apps are, for a rider whose browser cannot reach a trainer —
- * #5059. The addresses `README.md` gives; `store-links.test.tsx` holds the two
- * together. Said only in a browser: the apps never show this.
+ * #5059. The addresses `README.md` gives; `BrowserCopyNotice.a11y.test.tsx` holds
+ * the two together. Said only in a browser: the apps never show this.
  */
 
 import type { JSX } from 'react';

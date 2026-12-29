@@ -87,11 +87,11 @@ describe('which files are named by their contents — #5059', () => {
 });
 
 describe('what the host would refuse — #5059', () => {
-  it('names a file over the size it takes, and one kept for a year under a lasting name', () => {
+  it('names a file over the size it takes, and one kept for a day under a lasting name', () => {
     const directory = output(['index.html', 'assets/a-12345678.js', 'assets/plain.js', 'big.wasm']);
     expect(filesUnder(directory)).toHaveLength(4);
     expect(outputFindings(directory, () => 1)).toEqual([
-      expect.stringMatching(/^assets\/plain\.js would be kept for a year/),
+      expect.stringMatching(/^assets\/plain\.js would be kept for a day/),
     ]);
     expect(
       outputFindings(directory, (path) => (path.endsWith('.wasm') ? FILE_SIZE_LIMIT + 1 : 1)),

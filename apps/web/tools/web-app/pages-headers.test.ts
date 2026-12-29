@@ -8,7 +8,7 @@ import { contentSecurityPolicy, headersFile, headersFor, parseHeaders } from './
 
 const FILE = headersFile({
   scriptHashes: ["'sha256-theme'"],
-  forEver: ['assets/', 'realistic/0123456789ab/'],
+  byContents: ['assets/', 'realistic/0123456789ab/'],
 });
 const headers = (path: string): Record<string, string> => headersFor(parseHeaders(FILE), path);
 
@@ -42,15 +42,22 @@ describe('the browser copy’s headers — #5059', () => {
     }
   });
 
-  it('keeps for ever only what is named by its contents, and says one thing about each', () => {
+  it('keeps a day only what is named by its contents, and says one thing about each', () => {
     const cache = (path: string): string | undefined => headers(path)['cache-control'];
-    expect(cache('/assets/a-12345678.js')).toBe('public, max-age=31536000, immutable');
-    expect(cache('/realistic/0123456789ab/sky.hdr')).toBe('public, max-age=31536000, immutable');
+    expect(cache('/assets/a-12345678.js')).toBe('public, max-age=86400');
+    expect(cache('/realistic/0123456789ab/sky.hdr')).toBe('public, max-age=86400');
     // The document and the worker are how a new version is found at all.
     expect(cache('/')).toBe('no-cache, no-transform');
     expect(cache('/sw.js')).toBe('no-cache, no-transform');
     expect(cache('/manifest.webmanifest')).toBeUndefined();
     expect(cache('/realistic/other.hdr')).toBeUndefined();
+  });
+
+  it('lets a file that was missing be found within a day of being put back', () => {
+    // The rule is by path, so the 404 of a file that is not there may carry it.
+    const cache = headers('/assets/gone-12345678.js')['cache-control'] ?? '';
+    expect(Number(/max-age=(\d+)/.exec(cache)?.[1])).toBeLessThanOrEqual(86_400);
+    expect(cache).not.toContain('immutable');
   });
 
   it('refuses Bluetooth and the camera to nobody, and what the app never uses to everybody', () => {
@@ -61,10 +68,10 @@ describe('the browser copy’s headers — #5059', () => {
   });
 
   it('refuses a line or a file longer than Pages reads', () => {
-    const forEver = ['assets/'];
-    expect(() => headersFile({ scriptHashes: ['x'.repeat(2_000)], forEver })).toThrow(/2000/);
+    const byContents = ['assets/'];
+    expect(() => headersFile({ scriptHashes: ['x'.repeat(2_000)], byContents })).toThrow(/2000/);
     expect(() =>
-      headersFile({ scriptHashes: [], forEver: Array.from({ length: 100 }, () => 'a/') }),
+      headersFile({ scriptHashes: [], byContents: Array.from({ length: 100 }, () => 'a/') }),
     ).toThrow(/103 rules/);
   });
 });

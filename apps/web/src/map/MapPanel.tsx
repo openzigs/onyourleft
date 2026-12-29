@@ -344,12 +344,15 @@ export const MAP_OFFLINE_TEXT =
 
 /**
  * What the panel says when the basemap could not be loaded (#5059): the tile
- * host limits this visitor, or did not answer. Whatever the line is, because
- * nothing else on any of the pages needs the map.
+ * host limits this visitor, or did not answer. Whatever the line is.
+ *
+ * ⚠️ It does not say that the rest of the page works: the planner's place
+ * search looks only through places the map has loaded, and an open-world ride
+ * does not start without it. Draft wording for the owner.
  */
 export const MAP_NOT_LOADED_TEXT =
-  'The map could not be loaded, so some or all of it is missing. Everything else here still ' +
-  'works. To try again, close the app and open it again later.';
+  'The map could not be loaded, so some or all of it is missing. To try again, close the app and ' +
+  'open it again later.';
 
 /** The buttons an explorable map is moved with (#2003), in the order they are read. */
 const MOVES: readonly { readonly label: string; readonly move: (view: MapView) => void }[] = [

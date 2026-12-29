@@ -16,7 +16,11 @@ import { athleteId } from '@onyourleft/store';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
 import { stubAnalysis } from '../analysis/testing';
+import type { InstancePort } from '../instance/instance-port';
+import { scriptedInstance } from '../instance/testing';
 import { AppShell } from '../shell/AppShell';
+import { lateSlot, loadOnce } from '../shell/late-slot';
+import { viewsAlsoWaitFor } from '../shell/lazy-view';
 import { mount, settle, type Mounted } from '../testing/mount';
 
 import {
@@ -43,12 +47,17 @@ const BLUETOOTH: BluetoothPort = {
 };
 
 /** Home, in a build of `channel`, in a browser with Bluetooth or without. */
-async function home(channel: string, bluetooth: BluetoothPort | undefined): Promise<string> {
+async function home(
+  channel: string,
+  bluetooth: BluetoothPort | undefined,
+  instance?: InstancePort,
+): Promise<string> {
   vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', channel);
   mounted = await mount(
     <AppShell
       capabilities={{ bluetooth, secureContext: true }}
       analysis={stubAnalysis(athleteId('athlete-a'), [])}
+      instance={instance}
     />,
   );
   await settle();
@@ -83,17 +92,76 @@ describe('Home in the copy that opens in a browser — #5059', () => {
   it('says nothing about Bluetooth in a browser that has it, and still says where the rides are', async () => {
     const text = await home('web', BLUETOOTH);
     expect(text).not.toContain(NO_TRAINER_LABEL);
-    expect(text).toContain(RIDES_IN_THIS_BROWSER);
+    expect(text).toContain(RIDES_IN_THIS_BROWSER.none);
     expect(hrefs()).toEqual(['#/transfer/selected/everything']);
     const kept = document.querySelector('.oyl-home > [data-oyl-kept-visible]');
     expect(kept?.textContent).toContain('deletes them');
+  });
+
+  it('does not tell a rider with an instance that only this browser has a ride they sync', async () => {
+    const text = await home('web', BLUETOOTH, scriptedInstance({ connected: true }).port);
+    expect(text).toContain(
+      'Rides you record here are kept in this browser, on this device, and a ride you sync is ' +
+        'also kept on your instance. Clearing this browser’s browsing data deletes them from this ' +
+        'browser.',
+    );
+    expect(text).not.toContain('any other browser');
+  });
+
+  it('says nothing is copied where no instance is connected', async () => {
+    const text = await home('web', BLUETOOTH, scriptedInstance({ connected: false }).port);
+    expect(text).toContain(RIDES_IN_THIS_BROWSER.none);
+  });
+
+  it('claims neither way until the instance has answered', async () => {
+    const { port } = scriptedInstance({ connected: true });
+    const text = await home('web', BLUETOOTH, {
+      ...port,
+      current: () => new Promise(() => undefined),
+    });
+    expect(text).toContain(RIDES_IN_THIS_BROWSER.unknown);
+    expect(text).not.toMatch(/any other browser|your instance/);
+  });
+
+  it('waits for the instance port, which arrives after Home is drawn, before it reads it', async () => {
+    const slot = lateSlot<InstancePort>('instance');
+    let arrive = (): void => undefined;
+    const stop = viewsAlsoWaitFor(
+      loadOnce(async () => {
+        await new Promise<void>((resolve) => {
+          arrive = resolve;
+        });
+        slot.fill(scriptedInstance({ connected: true }).port);
+      }),
+    );
+    try {
+      expect(await home('web', BLUETOOTH, slot.port)).toContain(RIDES_IN_THIS_BROWSER.unknown);
+      arrive();
+      await settle();
+      await settle();
+      expect(document.querySelector('main')?.textContent).toContain(
+        RIDES_IN_THIS_BROWSER.connected,
+      );
+    } finally {
+      stop();
+    }
+  });
+
+  it('claims neither way, and is still drawn, when the port never arrives', async () => {
+    const stop = viewsAlsoWaitFor(() => Promise.reject(new Error('the chunk did not load')));
+    try {
+      const text = await home('web', BLUETOOTH, lateSlot<InstancePort>('instance').port);
+      expect(text).toContain(RIDES_IN_THIS_BROWSER.unknown);
+    } finally {
+      stop();
+    }
   });
 
   it('says neither in any other build', async () => {
     for (const channel of ['', 'play', 'app-store']) {
       const text = await home(channel, undefined);
       expect(text, channel).not.toContain(NO_TRAINER_LABEL);
-      expect(text, channel).not.toContain(RIDES_IN_THIS_BROWSER);
+      expect(text, channel).not.toContain('Rides you record here');
       mounted?.unmount();
       mounted = undefined;
     }

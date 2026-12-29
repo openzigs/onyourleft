@@ -140,6 +140,8 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
     const missing = await request.get(`${server.origin}/assets/gone-12345678.js`);
     expect(missing.status()).toBe(404);
     expect(await missing.text()).toContain('Page not found');
+    // Sent with the 404 too, so it is short: the file may be put back.
+    expect(missing.headers()['cache-control']).toBe('public, max-age=86400');
   });
 
   test('starts a preview ride in a browser with no Bluetooth, and breaks no rule of the policy', async ({

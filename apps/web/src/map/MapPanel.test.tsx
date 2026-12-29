@@ -619,6 +619,13 @@ describe('the route planner’s map — #2006', () => {
 });
 
 describe('#5059 — a basemap that could not be loaded is said', () => {
+  it('does not promise the rest of the page, which the planner’s search and the start picker break', () => {
+    expect(MAP_NOT_LOADED_TEXT).toBe(
+      'The map could not be loaded, so some or all of it is missing. To try again, close the app ' +
+        'and open it again later.',
+    );
+  });
+
   const said = (): string | undefined =>
     document.querySelector('.oyl-map__load')?.textContent ?? undefined;
   const direct: MapEditing = {

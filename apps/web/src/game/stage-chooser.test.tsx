@@ -677,7 +677,7 @@ describe('#2294 — what each route card says it holds for a Delivery round', ()
       ],
       [
         { kind: 'unread', state: { kind: 'unavailable', why: 'offline' } },
-        'its map cannot be read while this device is offline',
+        'its map could not be loaded',
       ],
       [
         { kind: 'unread', state: { kind: 'unavailable', why: 'outside-coverage' } },

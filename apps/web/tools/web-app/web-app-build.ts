@@ -175,11 +175,11 @@ export function outputFindings(outDir: string, sizeOf: (path: string) => number)
   if (files.length > FILE_LIMIT) {
     findings.push(`${String(files.length)} files, over the host's ${String(FILE_LIMIT)}`);
   }
-  // Each file kept for ever has to be one whose name changes with its bytes.
+  // Each file kept without asking has to be one whose name changes with its bytes.
   findings.push(
     ...files
       .filter((name) => name.startsWith('assets/') && !namedByContents(name))
-      .map((name) => `${name} would be kept for a year, and its name is not made from its bytes`),
+      .map((name) => `${name} would be kept for a day, and its name is not made from its bytes`),
   );
   return findings;
 }
@@ -257,7 +257,7 @@ export function webApp({ root, outDirectory, sizeOf }: WebAppOptions): Plugin {
             scriptHashes: [...html.matchAll(INLINE_SCRIPT)].map((match) =>
               scriptHash(match[1] ?? ''),
             ),
-            forEver: ['assets/', ...moved],
+            byContents: ['assets/', ...moved],
           }),
         );
         writeFileSync(join(outDir, '404.html'), NOT_FOUND_PAGE);

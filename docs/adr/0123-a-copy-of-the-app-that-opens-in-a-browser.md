@@ -80,7 +80,9 @@ thousand first visits a month. The headers decide it on their own.
 - **`Permissions-Policy`** refuses geolocation, the microphone, payment, USB, serial, HID and MIDI,
   which the app never asks for. Bluetooth and the camera are left to the page's own prompt.
 - **`Referrer-Policy: no-referrer`**, so neither the tile host nor an instance is told the page.
-- **`Cache-Control`**: a year for files whose name changes with their bytes; `no-cache` for the document and
+- **`Cache-Control`**: a day for files whose name changes with their bytes, and not a year, because a rule
+  matches a path and a missing file's 404 may carry it too (not documented by Cloudflare, not checked): a
+  file put back is then found within the day. `no-cache` for the document and
   the service worker, which is how a new version is found. `no-transform` on both, so that the host
   does not write a script of its own into the page.
 
@@ -197,7 +199,7 @@ request answered 429:
 
 | Where | Requests | What the rider is told |
 |---|---|---|
-| A map on a page | 1, and none more when it is moved or the page is opened again, until the app is reloaded | Under the map: *"The map could not be loaded, so some or all of it is missing. Everything else here still works. To try again, close the app and open it again later."* New with this ADR; before it, the map was empty and nothing was said |
+| A map on a page | 1, and none more when it is moved or the page is opened again, until the app is reloaded | Under the map: *"The map could not be loaded, so some or all of it is missing. To try again, close the app and open it again later."* New with this ADR; before it, the map was empty and nothing was said |
 | A leg drawn on that map | 3, and none more in the next 8 s | The leg is a straight line, and says that the road map could not be loaded |
 | A built-in route, chosen and ridden | 1 | *"Towns from map data: the map could not be loaded, so this ride is without them"*, and the ride starts |
 | An open-world ride | 2 | *"The map round that start could not be read. Check the connection and choose the start again."* It needs the map, so it does not start |

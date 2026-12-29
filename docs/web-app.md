@@ -22,8 +22,11 @@ it is. **Nothing is published until the steps below are done**, and only the mai
    see its requests for: the policy says up to 7 days.
 7. **Decide on a limit at the map host**, `tiles.openzigs.com`: a Cloudflare rate limiting rule for one visitor.
    Its reads are counted and its cache absorbs none of them today (ADR 0123 D-9). Leave room for a rider: one
-   route took 111 requests in a few seconds, and an open-world start 59. A rider who meets the limit is
-   told that the map could not be loaded, and rides on.
+   route took 111 requests in a few seconds, and an open-world start 59. A rider already over the limit is told
+   that the map could not be loaded, and can still ride, except in the open world, which needs the map.
+   ⚠️ **A limit reached part-way through is not said on the ride screen** (ADR 0123 D-9). In a route's map it
+   leaves gaps that stay, because that route is not read again. Settle
+   [#5076](https://github.com/openzigs/onyourleft/issues/5076) before you set a limit.
 
 There is no secret to add to this repository. The workflow builds and does not upload, because no
 workflow here may hold a deploy credential (`docs/agents/instance.md`, section 5). ADR 0123 D-5 asks

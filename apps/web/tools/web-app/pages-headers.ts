@@ -18,8 +18,14 @@
  *   (#1683). `transcoder-without-eval.ts` is what makes that possible.
  */
 
-/** A file whose name changes with its bytes, so a browser may keep it for ever. */
-const FOR_EVER = 'public, max-age=31536000, immutable';
+/**
+ * A file whose name changes with its bytes. A browser could keep one for ever,
+ * and is told a day: ⚠️ a rule matches a path and not an answer, so a file that
+ * is missing may be sent this with its 404 (Cloudflare does not document it).
+ * For a year, a page would go on finding the file gone after it was put back.
+ * Past the day an unchanged file is a 304, which costs nothing.
+ */
+const A_DAY = 'public, max-age=86400';
 
 /**
  * The document and the worker: asked about every time, and never rewritten on
@@ -66,11 +72,11 @@ export interface HeadersOptions {
   /** `scriptHash` of each inline script in the document. */
   readonly scriptHashes: readonly string[];
   /** The directories whose files are named by their contents, each ending in `/`. */
-  readonly forEver: readonly string[];
+  readonly byContents: readonly string[];
 }
 
 /** The `_headers` file. */
-export function headersFile({ scriptHashes, forEver }: HeadersOptions): string {
+export function headersFile({ scriptHashes, byContents }: HeadersOptions): string {
   const rules: [path: string, headers: Record<string, string>][] = [
     [
       '/*',
@@ -86,9 +92,9 @@ export function headersFile({ scriptHashes, forEver }: HeadersOptions): string {
     // Pages answers `/index.html` with a redirect to `/`, so this is the document.
     ['/', { 'Cache-Control': ASK_EVERY_TIME }],
     ['/sw.js', { 'Cache-Control': ASK_EVERY_TIME }],
-    ...forEver.map((directory): [string, Record<string, string>] => [
+    ...byContents.map((directory): [string, Record<string, string>] => [
       `/${directory}*`,
-      { 'Cache-Control': FOR_EVER },
+      { 'Cache-Control': A_DAY },
     ]),
   ];
   const lines = rules.flatMap(([path, headers]) => [

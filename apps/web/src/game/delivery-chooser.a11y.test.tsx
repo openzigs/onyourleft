@@ -173,7 +173,7 @@ describe('#2294 — each route card says what it holds for a round', () => {
         <GameView
           port={{
             ...PORT,
-            // The device is offline and keeps no corridor: the route cannot hold a round.
+            // Nothing came from the map host and no corridor is kept: the route cannot hold a round.
             loadWorldCorridor: () => Promise.resolve({ kind: 'unavailable', why: 'offline' }),
           }}
           renderer={() => Promise.resolve(RENDERER)}
@@ -183,8 +183,7 @@ describe('#2294 — each route card says what it holds for a round', () => {
     await settle();
     await click(deliverySwitch());
     await settle();
-    const reason =
-      'No Delivery round on this route: its map cannot be read while this device is offline';
+    const reason = 'No Delivery round on this route: its map could not be loaded';
     const radio = document.querySelector<HTMLInputElement>(
       '.oyl-chooser__card input[type="radio"]',
     );
