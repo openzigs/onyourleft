@@ -80,11 +80,13 @@ describe('a tutorial’s cards — #5010', () => {
   });
 
   it('keeps a caption off everything but a clip', () => {
-    for (const card of [list(), panel, { kind: 'title' }, { kind: 'next', title: 'A' }] as Card[]) {
+    for (const card of [list(), panel, { kind: 'title' }] as Card[]) {
       expect(page(card).querySelectorAll('[data-keep]')).toHaveLength(1);
     }
     const clip = page({ kind: 'clip', clip: 'hello' });
     expect(clip.querySelector('[data-keep]')).toBeNull();
+    const credited = page({ kind: 'next', title: 'A' }).querySelector('.credits');
+    expect(credited?.hasAttribute('data-keep')).toBe(true);
     expect(clip.querySelector('img')?.getAttribute('src')).toBe('data:picture');
   });
 

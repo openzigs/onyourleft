@@ -27,9 +27,10 @@ import { BLUETOOTH_WHY, LOOK_FOR_DEVICES } from '../src/support/bluetooth-ask';
 import type { ClipFrame } from '../tools/capture/tutorial/footage';
 import { STRAP_NAME, TRAINER_NAME } from '../tools/capture/tutorial/radio-bench';
 import { filmTutorial } from '../tools/capture/tutorial/render-tutorial';
+import { CONNECT_TUTORIAL } from '../tools/capture/tutorial/scripts/connect';
 import { SHAPES, type ShapeName } from '../tools/capture/tutorial/tutorial-args';
 import { inPicture, lookBox, ZOOM } from '../tools/capture/tutorial/tutorial-camera';
-import { union, type Box } from '../tools/capture/caption-layout';
+import { intersects, union, type Box } from '../tools/capture/caption-layout';
 import {
   CAMERA_SECONDS,
   planTutorial,
@@ -47,12 +48,12 @@ const DIST = fileURLToPath(new URL('../dist', import.meta.url));
 /** Frames a second: enough for each step to happen, and few enough to be quick. */
 const FPS = 2;
 
-const planOf = (scenes: readonly TutorialScene[]): TutorialPlan => {
+const planOf = (scenes: readonly TutorialScene[], fps: number): TutorialPlan => {
   const script = { id: 'check', title: 'A check', scenes };
   return planTutorial(
     script,
     tutorialLines(script).map(() => 1),
-    FPS,
+    fps,
   );
 };
 
@@ -70,8 +71,9 @@ async function film(
   shape: ShapeName = 'tablet',
   look?: (page: Page, frame: number) => Promise<void>,
   clip?: ClipFrame,
+  fps = FPS,
 ): Promise<Filmed> {
-  const plan = planOf(scenes);
+  const plan = planOf(scenes, fps);
   const shown: string[] = [];
   const pictures: Buffer[] = [];
   await filmTutorial(plan, SHAPES[shape], {
@@ -125,6 +127,22 @@ function colours(
 
 /** The app's accent, which the ring and a step's number are drawn in. */
 const ACCENT = [0xaf, 0xf1, 0x3c, 255];
+
+/**
+ * One picture of one colour, for every frame of a clip: the footage is on nobody's
+ * machine but the maker's. As large as a real one: a small one is drawn soft at its edge.
+ */
+async function plainClip(page: Page, colour: string): Promise<ClipFrame> {
+  const picture = await page.evaluate((fill) => {
+    const canvas = document.createElement('canvas');
+    Object.assign(canvas, { width: 1920, height: 1080 });
+    const context = canvas.getContext('2d');
+    if (context) context.fillStyle = fill;
+    context?.fillRect(0, 0, 1920, 1080);
+    return canvas.toDataURL('image/png').split(',')[1] ?? '';
+  }, colour);
+  return () => Buffer.from(picture, 'base64');
+}
 
 const PAIR_TRAINER = { button: 'Pair a smart trainer', nth: 0 };
 const devices = (steps: readonly TutorialStep[]): TutorialScene => ({
@@ -380,6 +398,106 @@ test.describe('a tutorial’s film — #5009', () => {
     const given = await colours(page, pictures[(after?.first ?? 0) + 1], corners);
     expect(given).not.toContainEqual([40, 0, 90, 255]);
     expect(given).not.toContainEqual([0, 0, 200, 255]);
+  });
+
+  test('opens tutorial 1 on the host, whole, and brings its title in over the screen before it', async ({
+    page,
+  }) => {
+    // Enough frames a second for a fade to have one part of the way.
+    const fps = 5;
+    const opacity: number[] = [];
+    const { plan, pictures, shown } = await film(
+      CONNECT_TUTORIAL.scenes.slice(0, 2),
+      'tablet',
+      async (filmed) => {
+        opacity.push(
+          await filmed.evaluate(() =>
+            Number(window.__oylTutorial?.root.getElementById('card-over')?.style.opacity),
+          ),
+        );
+      },
+      await plainClip(page, 'rgb(200 0 90)'),
+      fps,
+    );
+    const { width, height } = SHAPES.tablet;
+    const across = [0.02, 0.25, 0.5, 0.75, 0.98];
+    const grid = across.flatMap((x) => across.map((y) => ({ x: x * width, y: y * height })));
+    expect(await colours(page, pictures[0], grid)).toEqual(grid.map(() => [200, 0, 90, 255]));
+
+    const title = plan.scenes[1]?.first ?? 0;
+    expect(opacity[title]).toBeGreaterThan(0);
+    expect(opacity[title]).toBeLessThan(1);
+    expect(shown[title - 1]).toContain(`${TRAINER_NAME}: Connected`);
+    expect(shown[title]).toBe(shown[title - 1]);
+  });
+
+  const LONG = `Next, ${'let us take it for a ride, '.repeat(3)}`.trim();
+  const NEXT_RIDE = CONNECT_TUTORIAL.scenes.at(-1)?.steps.at(-1)?.say?.[0] ?? '';
+  const closingOn = (line: string): TutorialScene =>
+    devices([
+      { card: { kind: 'clip', clip: 'hello' }, seconds: 0.5 },
+      { card: { kind: 'next', title: 'Your first ride' }, say: [line], seconds: 3 },
+    ]);
+  for (const [shape, line] of [
+    ['tablet', NEXT_RIDE],
+    ['phone', NEXT_RIDE],
+    ['phone', LONG],
+  ] as const) {
+    test(`keeps the closing card’s credits clear of its caption on a ${shape}, under a line of ${String(line.length)}`, async ({
+      page,
+    }) => {
+      interface Closing {
+        readonly caption: Box;
+        readonly up: string;
+        readonly credits: readonly (Box & { readonly text: string })[];
+      }
+      const drawn: Closing[] = [];
+      const { plan } = await film(
+        [closingOn(line)],
+        shape,
+        async (filmed) => {
+          drawn.push(
+            await filmed.evaluate(() => {
+              const root = window.__oylTutorial?.root;
+              const boxOf = (part: Element | null | undefined) => {
+                const { x = 0, y = 0, width = 0, height = 0 } = part?.getBoundingClientRect() ?? {};
+                return { x, y, width, height };
+              };
+              const caption = root?.getElementById('caption');
+              return {
+                caption: boxOf(caption),
+                up: caption?.style.opacity === '1' ? caption.textContent : '',
+                credits: [...(root?.querySelectorAll('#card-over .credit') ?? [])].map((part) => ({
+                  ...boxOf(part),
+                  text: part.textContent,
+                })),
+              };
+            }),
+          );
+        },
+        await plainClip(page, 'rgb(200 0 90)'),
+      );
+      const closing = plan.scenes[0]?.steps[1];
+      const { caption, up, credits } = drawn[(closing?.act ?? 0) - 1] ?? {};
+      expect(up).toBe(line);
+      expect(credits?.map(({ text }) => text)).toEqual(plan.credits.map(({ text }) => text));
+      const { width, height, ratio } = SHAPES[shape];
+      for (const credit of credits ?? []) {
+        expect(credit.width).toBeGreaterThan(0);
+        expect(credit.x + credit.width).toBeLessThanOrEqual(width / ratio);
+        expect(credit.y + credit.height).toBeLessThanOrEqual(height / ratio);
+        expect(caption && intersects(credit, caption)).toBe(false);
+        // At the foot, where every caption is, not sent above the card.
+        expect(caption?.y).toBeGreaterThan(credit.y);
+      }
+    });
+  }
+
+  test('stops, naming the line, rather than cover the credits', async ({ page }) => {
+    const clip = await plainClip(page, 'rgb(200 0 90)');
+    await expect(film([closingOn(LONG)], 'tablet', undefined, clip)).rejects.toThrow(
+      /there is no room for it clear of what it is about/u,
+    );
   });
 
   test('shows the step’s number and name clear of a card, and rings two controls as one and the part of a card that is pressed', async ({

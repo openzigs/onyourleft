@@ -80,6 +80,7 @@ import {
   sheetFrames,
   TOUCH_SECONDS,
   tutorialChapters,
+  tutorialCredits,
   tutorialSrt,
   tutorialTranscript,
   type PlannedScene,
@@ -284,8 +285,8 @@ async function filmScene(
       card.kind === 'clip' && options.clip !== undefined
         ? dataUrl('image/png', options.clip(card.clip, frame))
         : undefined;
-    const { title, credits } = plan;
-    return { html: cardHtml(card, { title, credits, logo, picture }), opacity };
+    const credits = plan.credits.map(({ text }) => text);
+    return { html: cardHtml(card, { title: plan.title, credits, logo, picture }), opacity };
   };
   /** Where on the page the part of the card this step presses is, once it is drawn. */
   let pressed: Box | undefined;
@@ -825,28 +826,27 @@ export async function renderTutorial(
     throw new Error('tutorial: the script shows the host, and there is no footage to cut her from');
   }
   const clips = wanted.length > 0 ? options.footage?.(wanted, request.fps, shape) : undefined;
-
-  mkdirSync(options.out, { recursive: true });
   const file = (extension: string): string =>
     join(options.out, tutorialName(script.id, request, extension));
   const mp4 = file('.mp4');
   const partial = partialName(mp4);
   const track = file('.partial.wav');
-  writeFileSync(
-    track,
-    wavFile(
-      narrationTrack(
-        plan.lines.flatMap(({ at }, index) => {
-          const sound = sounds[index];
-          return sound === undefined ? [] : [{ at, sound }];
-        }),
-        plan.seconds,
-      ),
-    ),
-  );
-  const encoder = startEncoder(ffmpeg, tutorialMp4Args(request.fps, partial));
   let frames = 0;
   try {
+    mkdirSync(options.out, { recursive: true });
+    writeFileSync(
+      track,
+      wavFile(
+        narrationTrack(
+          plan.lines.flatMap(({ at }, index) => {
+            const sound = sounds[index];
+            return sound === undefined ? [] : [{ at, sound }];
+          }),
+          plan.seconds,
+        ),
+      ),
+    );
+    const encoder = startEncoder(ffmpeg, tutorialMp4Args(request.fps, partial));
     await encodeInto(encoder, () =>
       filmTutorial(plan, shape, {
         dist: options.dist,
@@ -880,7 +880,7 @@ export async function renderTutorial(
   writeFileSync(result.chapters, tutorialChapters(plan));
   writeFileSync(
     result.about,
-    `${JSON.stringify({ title: script.title, madeFrom: from, seconds: plan.seconds, ...request, credits: plan.credits }, null, 2)}\n`,
+    `${JSON.stringify({ title: script.title, madeFrom: from, seconds: plan.seconds, ...request, credits: tutorialCredits(plan) }, null, 2)}\n`,
   );
   const sheet = spawnSync(ffmpeg, sheetArgs(mp4, sheetFrames(plan), shape, result.sheet), {
     encoding: 'utf8',

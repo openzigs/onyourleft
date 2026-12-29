@@ -74,8 +74,7 @@ export const CONNECT_TUTORIAL: TutorialScript = {
     },
     {
       id: 'wake',
-      open: '#/',
-      paired: [],
+      // No screen of its own: the title comes in over the one before it.
       steps: [
         {
           card: { kind: 'title' },
@@ -87,6 +86,8 @@ export const CONNECT_TUTORIAL: TutorialScript = {
       id: 'menu',
       chapter: 'Open Devices',
       step: 1,
+      open: '#/',
+      paired: [],
       steps: [
         {
           say: ['Then open More, and tap Devices.'],

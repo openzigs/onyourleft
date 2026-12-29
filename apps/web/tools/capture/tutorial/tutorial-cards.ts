@@ -113,7 +113,9 @@ export function cardHtml(card: Card, parts: CardParts): string {
       return element(
         'full',
         keep('stack', logo + words('next', NEXT) + words('title', card.title)) +
-          element('credits', parts.credits.map((credit) => words('credit', credit)).join('')),
+          (parts.credits.length === 0
+            ? ''
+            : keep('credits', parts.credits.map((credit) => words('credit', credit)).join(''))),
       );
     case 'devices':
       return element(
@@ -180,6 +182,8 @@ export const CARD_STYLE = `
   text-wrap: balance; border-left: 0.16em solid var(--oyl-color-accent); }
 .next { margin-top: 1em; margin-bottom: -0.6em; font-size: 1.2em; color: var(--oyl-color-accent); }
 .credits { position: absolute; left: 1.6em; right: 1.6em; bottom: 3.8em; text-align: center; }
+/* Upright, a caption is up to three lines, and begins further up. */
+@media (orientation: portrait) { .credits { bottom: 7em; } }
 .credit { font-size: 0.55em; font-weight: 600; color: var(--oyl-color-hud-ink-muted); }
 .window, .phone { display: flex; flex-direction: column; gap: 0.6em; width: 15em; max-width: 100%;
   padding: 1em; background: var(--oyl-color-hud-ink); color: var(--oyl-color-hud-surface);

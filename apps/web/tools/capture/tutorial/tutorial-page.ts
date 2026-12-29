@@ -322,10 +322,24 @@ export async function drawCards({
     }
   }
   const upper = layers[1];
+  // The least box round everything of the card that is to be kept clear.
+  const kept = [...(upper?.querySelectorAll('[data-keep]') ?? [])].map((part) =>
+    part.getBoundingClientRect(),
+  );
+  const [left, top] = [
+    Math.min(...kept.map((box) => box.left)),
+    Math.min(...kept.map((box) => box.top)),
+  ];
+  const keep = {
+    x: left,
+    y: top,
+    width: Math.max(...kept.map((box) => box.right)) - left,
+    height: Math.max(...kept.map((box) => box.bottom)) - top,
+  };
   const pressed = [...(upper?.querySelectorAll<HTMLElement>('[data-press]') ?? [])].find(
     (part) => part.dataset['press'] === press,
   );
-  return { keep: boxOf(upper?.querySelector('[data-keep]')), press: boxOf(pressed) };
+  return { keep: kept.length === 0 ? undefined : keep, press: boxOf(pressed) };
 }
 
 /** In the page: how many times the app has changed what it shows. */

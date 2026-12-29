@@ -43,11 +43,20 @@ export const CLIPS = {
 
 export type ClipName = keyof typeof CLIPS;
 
-/** Who is owed a credit wherever the host is seen, in the film's own words for it. */
-export const HOST_CREDITS = [
-  'Zigs: Rain Rig (CC) Blender Foundation | studio.blender.org, changed.',
-  'Map data © OpenStreetMap contributors',
-] as const;
+/** Whose work is in a video: the words for the closing card, and the licence's address for its description. */
+export interface Credit {
+  readonly text: string;
+  readonly licence?: string;
+}
+
+/** Who is owed a credit wherever the host is seen. */
+export const HOST_CREDITS: readonly Credit[] = [
+  {
+    text: 'Zigs: Rain Rig (CC BY 4.0) Blender Foundation | studio.blender.org, changed.',
+    licence: 'https://creativecommons.org/licenses/by/4.0/',
+  },
+  { text: 'Map data © OpenStreetMap contributors' },
+];
 
 /** A clip that is to be shown, and for how many frames from its start. */
 export interface ClipWanted {

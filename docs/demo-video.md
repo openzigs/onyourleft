@@ -788,8 +788,13 @@ the look every tutorial shares: change it there, and make the videos again, neve
 | `marks`, with `items` | names in a row, each ticked, crossed or not yet marked |
 | `next`, with `title` | the closing card, which names the next video and credits the host |
 
-A card fades in over what was there. One that follows another of its kind changes at once, as a screen
-does. A drawing says *Drawing* on it and copies no real window, app or logo.
+A card fades in over what was there; on the video's first frame it is whole, as nothing was. One that
+follows another of its kind changes at once, as a screen does. A drawing says *Drawing* on it and
+copies no real window, app or logo.
+
+⚠️ A scene's first card comes in over the screen that scene opens. To bring one in over the screen
+before, leave out its scene's `open`, as `connect`'s title does. A step with a `card` has no `look`:
+put it in the step after.
 
 **`press`** touches the part of the step's card with exactly those words. A `devices` card comes in
 the step after the tap on *Pair*. The app is then really waiting for a device, and goes on when
@@ -859,8 +864,8 @@ Her mouth was animated for the film's words. `hello` opens on *"Hi, I'm Zigs."*,
 `scripts/connect.ts` has the two steps to copy.
 
 ⚠️ **She is credited wherever she is seen.** The rig she was made from is CC BY 4.0, and the park
-behind her is drawn from OpenStreetMap. The closing card says so, and the video's description must
-too: the words are in `….about.json`.
+behind her is drawn from OpenStreetMap. The closing card says so, and no caption covers it. The
+video's description must too, with the licence's address: the words are in `….about.json`.
 
 ### How it is filmed
 

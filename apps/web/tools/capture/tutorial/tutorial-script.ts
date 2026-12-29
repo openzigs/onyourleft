@@ -54,7 +54,7 @@ export type Look =
 export interface TutorialStep {
   /** Spoken in turn; each line is one caption. */
   readonly say?: readonly string[];
-  /** From the start of the step until another `look`, or the next scene that opens a screen. */
+  /** From the start of the step until another `look`, or the next scene that opens a screen. Not in a step with a {@link card}. */
   readonly look?: Look;
   readonly tap?: Control;
   /** Taps the box, then types over what is in it. */
@@ -289,6 +289,9 @@ function stepProblems(
     for (const words of cardWords(step.card)) said(`${where} card`, words);
     if (step.tap ?? step.type ?? step.scroll) {
       problems.push(`${where}: touches the app behind a card`);
+    }
+    if (step.look !== undefined) {
+      problems.push(`${where}: looks at the app behind a card: do it in the step after`);
     }
   }
   if (step.press !== undefined) {

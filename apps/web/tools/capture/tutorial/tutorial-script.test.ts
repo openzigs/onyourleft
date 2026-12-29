@@ -208,7 +208,16 @@ describe('a card, and what may be done with it — #5010', () => {
   it('has the part that is pressed, and no touch of the app behind it', () => {
     expect(found([TAP, list('Demo strap')])).toMatch(/no one “Demo strap” to press/u);
     expect(found([{ press: 'Close' }])).toMatch(/no one “Close” to press/u);
-    expect(found([{ ...TAP, card: { kind: 'title' } }])).toMatch(/behind a card/u);
+    expect(found([{ ...TAP, card: { kind: 'title' } }])).toMatch(/touches the app behind a card/u);
+  });
+
+  it('is not up while the picture is sent to a control or to the whole screen behind it', () => {
+    for (const look of [{ at: { button: 'Pair' } }, 'whole'] as const) {
+      expect(found([{ look, card: { kind: 'title' } }])).toMatch(
+        /two step 1: looks at the app behind a card/u,
+      );
+      expect(found([{ look }, { card: { kind: 'title' } }])).toBe('');
+    }
   });
 
   it('is a list only where a tap has just asked for one, and goes when it is answered', () => {

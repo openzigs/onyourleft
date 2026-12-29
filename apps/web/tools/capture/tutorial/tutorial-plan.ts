@@ -15,7 +15,7 @@
  */
 
 import { chapterListProblems, chapterTime, srtTime, type Chapter } from '../video-script';
-import { HOST_CREDITS, type ClipWanted } from './footage';
+import { HOST_CREDITS, type ClipWanted, type Credit } from './footage';
 import type { Card } from './tutorial-cards';
 import {
   actionOf,
@@ -96,7 +96,7 @@ export interface PlannedScene {
 export interface TutorialPlan {
   readonly title: string;
   /** Whose work is in the video, beyond the project's own: none where the host is not seen. */
-  readonly credits: readonly string[];
+  readonly credits: readonly Credit[];
   readonly fps: number;
   readonly frames: number;
   readonly seconds: number;
@@ -281,7 +281,8 @@ export interface ShownCard {
 /**
  * What is over the app on `frame` of `step`, the lower first. A card comes in
  * over what was there and goes the same way; one drawing after another of its
- * kind is the same thing changed, so it changes at once.
+ * kind is the same thing changed, so it changes at once. The video opens on its
+ * first card, if it opens on one: there was nothing before it.
  */
 export function cardsAt(
   { card, cardBefore, first }: PlannedStep,
@@ -293,7 +294,7 @@ export function cardsAt(
     opacity,
     frame: frame - since,
   });
-  const share = comeIn(frame - first, fps);
+  const share = first === 0 ? 1 : comeIn(frame - first, fps);
   if (card === undefined) {
     return cardBefore === undefined || share >= 1 ? [] : [at(cardBefore, 1 - share)];
   }
@@ -334,6 +335,11 @@ export function opensList({ steps }: PlannedScene, step: PlannedStep): boolean {
 /** The line whose caption is up at `second` of the video. */
 export function lineAt(plan: TutorialPlan, second: number): PlannedLine | undefined {
   return plan.lines.findLast((line) => second >= line.at && second < line.until);
+}
+
+/** The credits a video's description must carry, each with its licence's address. */
+export function tutorialCredits({ credits }: TutorialPlan): string[] {
+  return credits.map(({ text, licence }) => (licence === undefined ? text : `${text} ${licence}`));
 }
 
 /** Every line as SubRip text. */

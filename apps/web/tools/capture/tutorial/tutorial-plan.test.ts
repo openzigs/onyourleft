@@ -18,6 +18,7 @@ import {
   sheetFrames,
   TOUCH_SECONDS,
   tutorialChapters,
+  tutorialCredits,
   tutorialSrt,
   tutorialTranscript,
 } from './tutorial-plan';
@@ -203,6 +204,11 @@ describe('the cards — #5010', () => {
     expect(clipsWanted(PLAN)).toEqual([]);
   });
 
+  it('opens the video on its first card, whole from the first frame', () => {
+    expect(wait.first).toBe(0);
+    expect(cardsAt(wait, 0, FPS)).toEqual([{ card: HELLO, opacity: 1, frame: 0 }]);
+  });
+
   it('brings a card in over what was there, and lets it go the same way', () => {
     const [shown] = steps(title);
     if (!shown) throw new Error('no plan');
@@ -244,8 +250,14 @@ describe('the cards — #5010', () => {
   });
 
   it('credits the host where she is seen, and nobody where she is not', () => {
-    expect(plan.credits.join()).toContain('Rain Rig (CC) Blender Foundation');
-    expect(PLAN.credits).toEqual([]);
+    expect(plan.credits[0]?.text).toBe(
+      'Zigs: Rain Rig (CC BY 4.0) Blender Foundation | studio.blender.org, changed.',
+    );
+    expect(tutorialCredits(plan)).toEqual([
+      'Zigs: Rain Rig (CC BY 4.0) Blender Foundation | studio.blender.org, changed. https://creativecommons.org/licenses/by/4.0/',
+      'Map data © OpenStreetMap contributors',
+    ]);
+    expect(tutorialCredits(PLAN)).toEqual([]);
   });
 
   it('looks over one frame of every step, with its caption up where it has one', () => {
