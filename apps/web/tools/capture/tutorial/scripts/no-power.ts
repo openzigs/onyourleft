@@ -19,6 +19,7 @@ const HELLO: Card = { kind: 'clip', clip: 'hello' };
 const POWER: Look = { at: { css: '.oyl-metric', nth: 0 }, zoom: 2 };
 const PAIR_TRAINER = { button: 'Pair a smart trainer' };
 const PAIR_CADENCE = { button: 'Pair a speed or cadence sensor' };
+const CHECK_AGAIN = { button: 'Check again for Bluetooth support' };
 const ASK = { button: 'Ask the trainer for control' };
 
 /** A device's own settings, drawn: no real one's look. */
@@ -136,6 +137,8 @@ export const NO_POWER_TUTORIAL: TutorialScript = {
           press: 'Bluetooth',
         },
         { card: settings(true), bluetooth: { radio: 'on' }, seconds: 1.2 },
+        // The app keeps its answer until it is asked again.
+        { look: { at: CHECK_AGAIN }, tap: CHECK_AGAIN, seconds: 2.5 },
       ],
     },
     {
