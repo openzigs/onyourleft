@@ -75,8 +75,9 @@ gains:
   `https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/` followed by that commit, so a later
   state of the library is refused before a request is made.
 - **Twelve people**: Female_Adult_04, 06, 14 and 15, Female_Party_02, Sports_Female_02,
-  Business_Female_02, Male_Adult_05, 12 and 18, Sports_Male_04 and Business_Male_07. A thirteenth is a
-  pull request that names it, looks at its textures (D-4) and shows its face, and not a new ADR.
+  Business_Female_02, Male_Adult_05, 12 and 18, Sports_Male_04 and Business_Male_07. A thirteenth
+  needs the maintainer's yes first, then a pull request that names it, looks at its textures (D-4) and
+  shows its face. It needs no new ADR.
 - **The rider's own body does not change**, and neither does a scenery cyclist's: they stay
   MakeHuman's, in the rider's build and skeleton.
 - The stylised world does not change.
