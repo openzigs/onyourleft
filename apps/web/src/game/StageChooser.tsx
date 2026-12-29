@@ -2185,7 +2185,7 @@ function CircuitCards(props: {
 export const PRESET_ROUTES_TEXT = {
   heading: 'Famous roads',
   lead:
-    'Real roads in the United States, to ride on your own. They are in the app, so they ' +
+    'Real roads in the United States. They are in the app, so they ' +
     'need no account and no connection.',
   flat: 'Flat or rolling',
   climbs: 'Climbs',

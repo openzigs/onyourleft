@@ -210,8 +210,10 @@ describe('#940 — the order of the notices and Ride', () => {
       return index;
     };
     const order = [
-      at('Realistic world'),
+      // #5057: ahead of the pacer's and the group's switches, and of every control.
       at(NOTICES.releaseNotice),
+      at('Ride against a pacer'),
+      at('Realistic world'),
       at(NOTICES.trainerNotice),
       at(NOTICES.trainerPromise),
       at(ride.textContent ?? ''),
