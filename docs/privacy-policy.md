@@ -376,8 +376,8 @@ visits ask for little.
 **Your rides are in that browser only.** They are kept in its storage for this one site, on that
 device. Another browser does not have them, and neither do we. Clearing that browser's browsing data
 deletes them. The app asks the browser not to remove them when the device is short of space; the
-browser may refuse, and Settings says which it answered. To keep a copy, use Files, *Take everything
-with you*, or sync them with an instance.
+browser may refuse, and Settings says which it answered. To keep a copy, use **Files → Take everything
+with you**, or sync them with an instance.
 
 ## An instance you connect to
 
