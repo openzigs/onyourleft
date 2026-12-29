@@ -15,7 +15,4 @@
 # made in a pull request and reviewed as one; the box reads it from the tag it
 # last verified, so a new fingerprint takes effect only after a tag signed by
 # the OLD key has brought it.
-#
-# Until the owner commits it, the line below is a placeholder, and deploy.sh
-# refuses every tag (FAIL trust anchor).
-<the owner's release-signing key fingerprint>
+304E D90D 826C 2076 9B7E 7219 F089 B6AF DD51 0D4C
