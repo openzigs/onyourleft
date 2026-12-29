@@ -698,6 +698,8 @@ pnpm --filter @onyourleft/web run tutorial -- --script connect
 ```
 
 `connect` is tutorial 1, *Connect your trainer and sensors* (#5010), and the look of all of them.
+`first-ride`, `no-power`, `ride-screen` and `workouts` are tutorials 2, 3, 4 and 6 (#5011). Each
+script's words are the maintainer's approved ones, and a test beside it holds them.
 
 This builds the app into `apps/web/capture/dist/app` and writes to
 `apps/web/capture/dist/tutorials`:
@@ -753,6 +755,8 @@ is steps:
   or a scene that opens a screen. `zoom` is 1 to 3; it goes no nearer than leaves the control room.
 - **`tap`**, **`type`** (`{ into, text }`, over what the box holds) and **`scroll`** (to a control)
   are real touches, key presses and scrolls. `seconds` is the least a step takes.
+- **`choose`** (`{ from, option }`) touches a list and leaves the choice with exactly those words in
+  it. The list a browser opens is a window of the browser's, so it is never in the picture.
 - **A control** is named by the exact words on it: `button`, `link`, `field` (its label), `heading`
   or `text`, with `nth`, from 0, where two have the same words. `css` is for a part with none.
 - **`open`** is the screen's address. On a phone Settings opens on its list, so name the group:
@@ -761,13 +765,22 @@ is steps:
 - **`look: { at, and }`** puts one ring round two controls side by side.
 - **`paired: ['trainer', 'strap']`**, beside `open`, is which made-up devices are already paired when
   the screen opens. They are paired and forgotten by the app's own buttons, off the film.
+- **`before`**, beside `open`, is what is done off the film before the screen opens, after the devices
+  are paired: a list of screens opened (`open`), controls used (`tap`, `type`, `choose`) and
+  `bluetooth` changes, each with the whole `seconds` of the app's clock to let run after it, up to an
+  hour. So a scene can start 20 minutes into a ride, or at the end of a workout.
+- **`apart: true`**, beside `open`, films the scene on a visit of its own. Nothing done in it is in
+  any other scene, so a finished ride can be shown before the first has been ridden.
 - **`app: 'phone'`**, beside `open`, films the screen in the phone's app instead of a browser's, on a
   page of its own (`tutorial/phone-app.ts`). There is no phone behind it: what the app asks the phone
   is never answered, so a scene goes as far as Android's own question and no further.
 - **`step: 1`**, beside `chapter`, shows that number and the chapter's name in the corner until the
   next chapter.
 - **`ride: { capture, from }`**, in place of `open`, films a capture scene's ride (above) from that
-  many seconds in. A ride on the map is refused, and so is `bluetooth` in a ride.
+  many seconds in. A ride on the map is refused, and so is `bluetooth` in a ride. `screen` in it is
+  what the rider chose in Settings, Ride screen (`capture-device.ts` §`CaptureRideScreen`), and
+  `larger: true` films it on a larger tablet, 1536 pixels of page across: a panel tucks away only on
+  a page taller than the usual one.
 
 The render stops, naming the scene, on a control that is not there, is there twice, or is out of the
 picture or under something, so a tutorial whose button was renamed is not made. It also stops on an
@@ -784,7 +797,7 @@ the look every tutorial shares: change it there, and make the videos again, neve
 | `clip` | the host, from the film's footage: see "The host" |
 | `title` | the logo and the tutorial's title |
 | `devices`, with `names` | our own drawing of the list a browser or a phone opens |
-| `panel`, `as` a `phone` or a `window` | a drawing of another screen: a system's question, another app |
+| `panel`, `as` a `phone` or a `window` | a drawing of another screen: a system's question, another app. `toggle` is a switch on it, pressed by its name |
 | `marks`, with `items` | names in a row, each ticked, crossed or not yet marked |
 | `next`, with `title` | the closing card, which names the next video and credits the host |
 
@@ -821,6 +834,11 @@ screen are what a rider would read. A step sets either:
 | `refused` | it is chosen, and the connection does not come up |
 | `held` (trainer) | it connects and sends power, and another app has control of it |
 | `lost` | its link drops, and stays down until it is `ready` |
+
+`bluetooth` also takes `radio`, `on` or `off`, which is Bluetooth itself, and `legs`, how the rider on
+the trainer pedals: `steady`, as they start; `slow`, too slow for a held target, so the app eases it;
+or `still`, not pedalling, when the trainer stays connected and sends nothing. Once the app has the
+trainer hold a target, the power it sends is that target's.
 
 ⚠️ The browser's own list of devices is a window of the browser's and not of the page, so it is never
 in the picture: a tap on *Pair* picks the device at once, unless the next step draws a `devices` card.
@@ -861,7 +879,8 @@ It is only read, and ⚠️ no part of it is ever committed. No new animation is
 
 Her mouth was animated for the film's words. `hello` opens on *"Hi, I'm Zigs."*, so a greeting is
 *"Hi, it's Zigs."*, begun 0.9 s into the clip, and the picture goes from her as the line ends.
-`scripts/connect.ts` has the two steps to copy.
+`scripts/connect.ts` has the two steps to copy. `bye` is the part of the same wave in which her mouth
+is closed, there and back for as long as its card is up: nothing is said over it.
 
 ⚠️ **She is credited wherever she is seen.** The rig she was made from is CC BY 4.0, and the park
 behind her is drawn from OpenStreetMap. The closing card says so, and no caption covers it. The
@@ -876,6 +895,6 @@ page drawn larger, so its words stay sharp and the app is never laid out again. 
 shows the same words, numbers and places on every frame of every run; some edges may be drawn a
 shade differently.
 
-Not made yet: choosing from a list, picking a file, and a screen that needs a server.
-`browser/tutorial.browser.spec.ts` and `browser/tutorial-cards.browser.spec.ts` film short scripts in
-the browser gate, with no voice and no video file.
+Not made yet: picking a file, and a screen that needs a server. `browser/tutorial.browser.spec.ts`,
+`browser/tutorial-cards.browser.spec.ts` and `browser/tutorial-scenes.browser.spec.ts` film short
+scripts in the browser gate, with no voice, no ride and no video file.

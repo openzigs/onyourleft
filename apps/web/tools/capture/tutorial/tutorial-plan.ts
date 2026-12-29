@@ -110,6 +110,7 @@ export interface TutorialPlan {
 export function actionSeconds(step: TutorialStep): number {
   switch (actionOf(step)) {
     case 'tap':
+    case 'choose':
     case 'press':
       return TOUCH_SECONDS;
     case 'type':
