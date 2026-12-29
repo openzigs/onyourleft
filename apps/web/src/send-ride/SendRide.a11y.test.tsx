@@ -27,7 +27,7 @@ import '../shell/lazy/ride';
 import { activateWithKeyboard, mount, queryAll, settledWhen, type Mounted } from '../testing/mount';
 
 import { NOT_SAVED_TEXT, OPEN_UPLOAD_PAGE_LABEL, SEND_RIDE_LABEL } from './send-ride';
-import type { SavedTo } from './send-ride-port';
+import type { SavedTo } from '../transfer/store-port';
 import { recordingSendRidePort, seedRideFromHome } from './testing';
 
 const CAPABILITIES = { bluetooth: undefined, secureContext: true } as const;

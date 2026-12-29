@@ -11,17 +11,7 @@
 import type { AthleteId } from '@onyourleft/store';
 
 import type { SharedExportStore } from '../transfer/export-shared';
-import type { DownloadableFile } from '../transfer/store-port';
-
-/**
- * Where a file went.
- *
- * - `downloads`: handed to the browser, which saves it where it saves
- *   everything. A page is told no more than that.
- * - `chosen`: written to the place the rider chose on the system's save screen.
- * - `cancelled`: the rider left that screen without choosing one.
- */
-export type SavedTo = 'downloads' | 'chosen' | 'cancelled';
+import type { DownloadableFile, SavedTo } from '../transfer/store-port';
 
 export interface SendRidePort {
   readonly athleteId: AthleteId;

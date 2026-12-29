@@ -155,6 +155,14 @@ const BOUNDARIES: readonly Boundary[] = [
     direction: 'retained',
   },
   {
+    module: 'transfer/export-archive.ts',
+    what: 'the same files as export-everything.ts in one .zip, which an app saves where the rider chooses (#5068)',
+    // The rider's own copy, whole: `export-archive.test.ts` holds each file in
+    // it to the bytes a browser downloads. The app's own copy is in a private
+    // folder until it is saved, and is deleted however the save ends.
+    direction: 'retained',
+  },
+  {
     module: 'camera/analysis-transport.ts',
     what: "one picture and a fixed question, sent to the rider's own computer on a press (#387)",
     // ⚠️ Departing, and the first departing boundary that crosses a network.

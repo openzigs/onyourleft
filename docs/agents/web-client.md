@@ -873,7 +873,14 @@ apps/                 AGPL-3.0-or-later, without exception
                         and what it cannot reach
                         `export-shared.ts` is the same ride for somebody else
                         (#5064): the privacy zones' parts, and what measures
-                        them, taken out first
+                        them, taken out first. ⚠️ Every file a screen saves goes
+                        through `save-file.ts` (#5068): a `download` link in a
+                        browser, the system's save screen in the apps, which
+                        ignore such a link in silence. *Saved* may be said only
+                        of what it answers, and `save-file-callers.test.ts`
+                        fails a screen that makes a link of its own.
+                        `export-archive.ts` and `zip.ts` are *Export everything*
+                        in the apps: one `.zip`, written as it is made
     src/send-ride/      *Send to Strava* (#5064, ADR 0125): the file is saved,
                         then one constant address opens in the rider's browser;
                         the app itself sends nothing

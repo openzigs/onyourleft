@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **The one way a file leaves this client for the rider's disk** — #5068.
+ *
+ * - **In a browser** it is the `download` anchor of `browser.ts`, as it always
+ *   was. A page is told no more than that the browser has the file.
+ * - **In the Android and iOS apps** that anchor does nothing and says nothing,
+ *   and until #5068 five screens answered *Saved* over it. There a file goes
+ *   through the shell's `SaveFile` plugin (`apps/mobile/src/save-file/`): the
+ *   system's own save screen, which answers whether the file was written.
+ *
+ * ⚠️ **A plugin that fails is a file that was not saved**, never a quiet fall
+ * back to an anchor that saves nothing. And `chosen` is the only answer an app
+ * may call *saved*.
+ *
+ * `save-file-callers.test.ts` fails when any other module makes a `download`
+ * link of its own.
+ */
+
+import type * as Mobile from '@onyourleft/mobile';
+
+import type { StatusTone } from '../design/StatusMessage';
+import { platformCapacitor, shellKind, type CapacitorGlobal } from '../support/capacitor';
+
+import { saveWithAnchor } from './browser';
+import type { AppFile, DownloadableFile, SavedTo, SaveFile } from './store-port';
+
+/** What saving in a shell needs of `@onyourleft/mobile`: named as a type, loaded by an `import()`. */
+export type ShellSaveModule = Pick<
+  typeof Mobile,
+  'capacitorSaveFilePlugin' | 'openShellFile' | 'saveFileInShell'
+>;
+
+const loadShellSave = async (): Promise<ShellSaveModule> => import('@onyourleft/mobile');
+
+export interface FileSaver {
+  readonly save: SaveFile;
+  /**
+   * Start a file that is written in parts and saved once, or `undefined` in a
+   * browser, where each file is a download of its own.
+   */
+  readonly openFile?: ((fileName: string) => Promise<AppFile>) | undefined;
+}
+
+export function platformFileSaver(
+  capacitor: CapacitorGlobal | undefined = platformCapacitor(),
+  load: () => Promise<ShellSaveModule> = loadShellSave,
+): FileSaver {
+  if (shellKind(capacitor) === undefined) {
+    return {
+      save: (file) => {
+        saveWithAnchor(file);
+        return Promise.resolve('downloads');
+      },
+    };
+  }
+  return {
+    save: async (file) => {
+      const mobile = await load();
+      const saved = await mobile.saveFileInShell(
+        mobile.capacitorSaveFilePlugin(),
+        file.fileName,
+        file.bytes,
+      );
+      return saved ? 'chosen' : 'cancelled';
+    },
+    openFile: async (fileName) => {
+      const mobile = await load();
+      const file = await mobile.openShellFile(mobile.capacitorSaveFilePlugin(), fileName);
+      return {
+        append: async (bytes) => file.append(bytes),
+        discard: async () => file.discard(),
+        save: async () => {
+          // A long archive outlasts a rider's patience, and Android opens no
+          // screen for an app that is not on the display.
+          await pageShown();
+          return (await file.finish()) ? 'chosen' : 'cancelled';
+        },
+      };
+    },
+  };
+}
+
+/** Settles once this page is on the display. */
+async function pageShown(): Promise<void> {
+  if (document.visibilityState !== 'hidden') return;
+  await new Promise<void>((resolve) => {
+    const shown = (): void => {
+      if (document.visibilityState === 'hidden') return;
+      document.removeEventListener('visibilitychange', shown);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', shown);
+  });
+}
+
+/** How a save ended: {@link SavedTo}, or `failed` for one that was rejected. */
+export type SaveOutcome = SavedTo | 'failed';
+
+/** Save `file`, and never throw: a file that was not saved is an answer, not a fault. */
+export async function trySave(save: SaveFile, file: DownloadableFile): Promise<SaveOutcome> {
+  try {
+    return await save(file);
+  } catch {
+    return 'failed';
+  }
+}
+
+/** Said in the apps, where the rider chose the folder. */
+export const FILE_SAVED_TEXT = 'The file was saved in the folder you chose.';
+
+/** What a screen says of a save. Drawn by `SaveMessage.tsx`. */
+export interface SaveSaid {
+  readonly tone: StatusTone;
+  readonly text: string;
+  /** The word before it, where the tone's own would be wrong: `info`'s is only *Note*. */
+  readonly label?: string;
+}
+
+const NOT_SAVED: Readonly<Record<'cancelled' | 'failed', SaveSaid>> = {
+  cancelled: { tone: 'info', label: 'Not saved', text: 'The file was not saved.' },
+  failed: {
+    tone: 'warning',
+    label: 'Not saved',
+    text:
+      'The file was not saved. This device could not write it. Check that it has free space, ' +
+      'then try again.',
+  },
+};
+
+/**
+ * What to say of `how` a save ended. `words` are the screen's own for a file
+ * that went out: `chosen` is an app's, which knows it was saved, and `downloads`
+ * a browser's, which does not.
+ */
+export function saidOf(
+  how: SaveOutcome,
+  words: Readonly<Record<'chosen' | 'downloads', string>>,
+  tone: StatusTone = 'success',
+): SaveSaid {
+  return how === 'cancelled' || how === 'failed' ? NOT_SAVED[how] : { tone, text: words[how] };
+}

@@ -20,9 +20,9 @@ import {
   type StoreHarness,
 } from '@onyourleft/store/testing';
 
-import type { DownloadableFile } from '../transfer/store-port';
+import type { DownloadableFile, SavedTo } from '../transfer/store-port';
 
-import type { SavedTo, SendRidePort } from './send-ride-port';
+import type { SendRidePort } from './send-ride-port';
 
 export interface SeededRide {
   readonly ride: NewActivity;

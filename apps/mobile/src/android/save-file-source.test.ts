@@ -31,22 +31,32 @@ const adapter = readFileSync(join(import.meta.dirname, '../save-file/save-file.t
 const registeredName = /registerPlugin<SaveFilePlugin>\('(\w+)'\)/.exec(adapter)?.[1];
 
 describe('SaveFilePlugin.java (#5064)', () => {
-  it('is the plugin the web side registers, by name, with the one method it calls', () => {
+  it('is the plugin the web side registers, by name, with the four methods it calls', () => {
     expect(registeredName).toBe('SaveFile');
     expect(plugin).toContain(`@CapacitorPlugin(name = "${registeredName ?? ''}")`);
-    expect(plugin.match(/@PluginMethod/g)).toHaveLength(1);
-    expect(plugin).toMatch(/@PluginMethod\s+public void save\(PluginCall call\)/);
-    expect(plugin.match(/call\.getString\("\w+"\)/g)).toStrictEqual([
+    expect(
+      [...plugin.matchAll(/@PluginMethod\s+public void (\w+)\(PluginCall call\)/g)].map(
+        (each) => each[1],
+      ),
+    ).toStrictEqual(['begin', 'append', 'discard', 'finish']);
+    expect(plugin.match(/@PluginMethod/g)).toHaveLength(4);
+    expect([...new Set(plugin.match(/call\.getString\("\w+"\)/g))]).toStrictEqual([
       'call.getString("name")',
+      'call.getString("id")',
       'call.getString("data")',
     ]);
   });
 
   it('asks the system for one document, and the app for no storage permission', () => {
-    expect(plugin).toContain('new ActivityResultContracts.CreateDocument(ANY_FILE)');
-    expect(plugin).toContain('chooser.launch(name)');
+    expect(plugin).toContain('extends ActivityResultContracts.CreateDocument');
+    expect(plugin).toContain('chooser.launch(part.name)');
     expect(permissions).toContain('android.permission.BLUETOOTH_CONNECT');
     expect(permissions.filter((each) => /STORAGE|READ_MEDIA/.test(each ?? ''))).toStrictEqual([]);
+  });
+
+  it('asks for the type Android gives the name’s own extension, so it adds none of its own — #5068', () => {
+    expect(plugin).toContain('getMimeTypeFromExtension(extension)');
+    expect(plugin).toContain('.setType(known == null ? ANY_FILE : known)');
   });
 
   it('keeps the ride’s bytes out of the activity’s saved state, which cannot hold them', () => {
@@ -57,16 +67,45 @@ describe('SaveFilePlugin.java (#5064)', () => {
     );
   });
 
+  it('holds no whole file in memory: a part is written as it comes, and copied a piece at a time — #5068', () => {
+    expect(plugin).toContain('part.out.write(Base64.decode(data, Base64.DEFAULT));');
+    expect(plugin).toContain('out.write(some, 0, count);');
+    expect(plugin).not.toMatch(/readAllBytes|ByteArrayOutputStream|byte\[\] contents/);
+  });
+
+  it('keeps no copy of its own: not after a save, a failure or a rider who left, nor from a last run — #5068', () => {
+    const chosen = plugin.slice(plugin.indexOf('void chosen('), plugin.indexOf('void write('));
+    expect(chosen).toMatch(/if \(place == null\) \{\s*if \(file != null\) file\.delete\(\);/);
+    expect(chosen).toMatch(/finally \{\s*file\.delete\(\);/);
+    expect(plugin.slice(plugin.indexOf('void discard(PluginCall'))).toMatch(
+      /close\(part\);\s*part\.file\.delete\(\);/,
+    );
+    expect(plugin.slice(plugin.indexOf('void load()'), plugin.indexOf('File folder()'))).toContain(
+      'for (File each : left) each.delete();',
+    );
+    expect(plugin).toContain('new File(getContext().getCacheDir(), FOLDER)');
+  });
+
+  it('waits for the bytes to be on the disk before it says saved — #5068', () => {
+    expect(plugin).toContain('Os.fsync(out.getFD());');
+    expect(plugin).toMatch(/if \(failed\.errno != OsConstants\.EINVAL\) throw new IOException\(/);
+    expect(plugin).toContain(
+      'if (out instanceof FileOutputStream) settle((FileOutputStream) out);',
+    );
+  });
+
   it('says it was saved only after the write, and rejects one that failed', () => {
-    const wrote = plugin.indexOf('write(place, bytes);');
-    const failed = plugin.indexOf('call.reject("The file could not be written")');
+    const wrote = plugin.indexOf('write(place, file);');
+    const failed = plugin.indexOf('call.reject("The file could not be written")', wrote);
     const saved = plugin.indexOf('put("saved", true)');
     expect(wrote).toBeGreaterThan(0);
     expect(failed).toBeGreaterThan(wrote);
     expect(saved).toBeGreaterThan(failed);
     expect(plugin.match(/put\("saved", true\)/g)).toHaveLength(1);
     // A rider who left is answered, and nothing is written for them.
-    expect(plugin).toMatch(/if \(place == null\) \{[^}]*put\("saved", false\)/);
+    expect(plugin).toMatch(
+      /if \(place == null\) \{[^}]*\{\s*call\.resolve\([^;]*put\("saved", false\)/,
+    );
   });
 
   it('empties a file the rider chose to replace, so no end of another ride is left in it', () => {
@@ -80,7 +119,7 @@ describe('SaveFilePlugin.java (#5064)', () => {
     // Asked before the write, because opening the file empties it.
     const asked = plugin.indexOf('boolean empty = isEmpty(place);');
     expect(asked).toBeGreaterThan(0);
-    expect(asked).toBeLessThan(plugin.indexOf('write(place, bytes);'));
+    expect(asked).toBeLessThan(plugin.indexOf('write(place, file);'));
     const deletes = plugin.match(/.*\bdiscard\(place\);/g)?.map((each) => each.trim());
     expect(deletes).toStrictEqual(['if (empty) discard(place);', 'if (empty) discard(place);']);
     expect(plugin.match(/deleteDocument\(/g)).toHaveLength(1);
@@ -92,7 +131,11 @@ describe('SaveFilePlugin.java (#5064)', () => {
   });
 
   it('answers no path: a page learns only whether the file was saved', () => {
-    expect(plugin.match(/\.put\("(\w+)"/g)).toStrictEqual(['.put("saved"', '.put("saved"']);
-    expect(plugin).not.toMatch(/getPath|toString\(\)|getMessage/);
+    expect(plugin.match(/\.put\("(\w+)"/g)).toStrictEqual([
+      '.put("id"',
+      '.put("saved"',
+      '.put("saved"',
+    ]);
+    expect(plugin).not.toMatch(/getPath|getAbsolutePath|place\.toString|getMessage/);
   });
 });

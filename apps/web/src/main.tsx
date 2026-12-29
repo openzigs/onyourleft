@@ -130,7 +130,8 @@ import { platformStorage, requestPersistenceOnce } from './support/persistent-st
 import type { ShellSupportPort } from './support/shell-support-port';
 import { sendRidePlatform } from './send-ride/platform';
 import type { SendRidePort } from './send-ride/send-ride-port';
-import { saveWithAnchor, webCryptoDigest } from './transfer/browser';
+import { webCryptoDigest } from './transfer/browser';
+import { platformFileSaver } from './transfer/save-file';
 import { browserDraftStorage } from './routing/draft-storage';
 import {
   ensureLocalAthlete,
@@ -1162,7 +1163,8 @@ function buildTransferPort(
     now: () => unixSeconds(Math.floor(Date.now() / 1000)),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     digest: webCryptoDigest,
-    save: saveWithAnchor,
+    // #5068: a browser's download, or the app's save screen and one archive.
+    ...platformFileSaver(),
     drafts: browserDraftStorage(typeof localStorage === 'undefined' ? undefined : localStorage),
     theme: themeEraser(window),
     retiredHostedKey: retiredHostedKeyEraser(deviceRetiredKeyStorage()),

@@ -8,7 +8,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CapacitorGlobal } from '../support/capacitor';
 import * as browser from '../transfer/browser';
 
-import { sendRidePlatform, type PageWindow, type ShellSaveModule } from './platform';
+import type { ShellSaveModule } from '../transfer/save-file';
+
+import { sendRidePlatform, type PageWindow } from './platform';
 
 const FILE = {
   fileName: 'Tuesday.fit',
@@ -52,7 +54,13 @@ function shellSave(save: () => Promise<boolean>): {
     saves,
     load: () =>
       Promise.resolve({
-        capacitorSaveFilePlugin: () => ({ save: () => Promise.resolve({ saved: true }) }),
+        capacitorSaveFilePlugin: () => ({
+          begin: () => Promise.reject(new Error('never')),
+          append: () => Promise.reject(new Error('never')),
+          finish: () => Promise.reject(new Error('never')),
+          discard: () => Promise.reject(new Error('never')),
+        }),
+        openShellFile: () => Promise.reject(new Error('never')),
         saveFileInShell: (_plugin, name, bytes) => {
           saves.push([name, bytes]);
           return save();

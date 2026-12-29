@@ -6,11 +6,7 @@
  *
  * ## Saving
  *
- * A browser takes a `download` anchor (`transfer/browser.ts`). A native shell's
- * WebView does nothing with one and says nothing, so there the file goes through
- * the shell's `SaveFile` plugin, the system's own save screen
- * (`apps/mobile/src/save-file/`). A plugin that fails is a file that was not
- * saved, never a quiet fall back to an anchor that saves nothing.
+ * `transfer/save-file.ts`, which every file this client saves goes through.
  *
  * ## Opening
  *
@@ -28,47 +24,30 @@
  *   iOS opens none once the press is over, and the save screen comes in between.
  */
 
-import type * as Mobile from '@onyourleft/mobile';
-
 import { platformCapacitor, shellKind, type CapacitorGlobal } from '../support/capacitor';
-import { saveWithAnchor } from '../transfer/browser';
+import { platformFileSaver, type ShellSaveModule } from '../transfer/save-file';
 
 import type { SendRidePort } from './send-ride-port';
-
-/** What saving in a shell needs of `@onyourleft/mobile`: named as a type, loaded by an `import()`. */
-export type ShellSaveModule = Pick<typeof Mobile, 'capacitorSaveFilePlugin' | 'saveFileInShell'>;
-
-const loadShellSave = async (): Promise<ShellSaveModule> => import('@onyourleft/mobile');
 
 /** The window this page may open or point elsewhere. */
 export type PageWindow = Pick<Window, 'open'> & { readonly location: Pick<Location, 'assign'> };
 
 export function sendRidePlatform(
   capacitor: CapacitorGlobal | undefined = platformCapacitor(),
-  load: () => Promise<ShellSaveModule> = loadShellSave,
+  load?: () => Promise<ShellSaveModule>,
   page: PageWindow = window,
 ): Pick<SendRidePort, 'save' | 'openPage'> {
+  const { save } = platformFileSaver(capacitor, load);
   if (shellKind(capacitor) === undefined) {
     return {
-      save: (file) => {
-        saveWithAnchor(file);
-        return Promise.resolve('downloads');
-      },
+      save,
       openPage: (address) => {
         page.open(address, '_blank', 'noopener,noreferrer');
       },
     };
   }
   return {
-    save: async (file) => {
-      const mobile = await load();
-      const saved = await mobile.saveFileInShell(
-        mobile.capacitorSaveFilePlugin(),
-        file.fileName,
-        file.bytes,
-      );
-      return saved ? 'chosen' : 'cancelled';
-    },
+    save,
     openPage: (address) => {
       page.location.assign(address);
     },

@@ -93,7 +93,10 @@
  * deliberate asymmetry with {@link ExportedActivity}, which does return its
  * bytes: one ride fits in memory and a caller wants it there.
  *
- * ⚠️ **That is a claim about this function and not about the tab**, and the
+ * In the Android and iOS apps the sink is one archive written in parts (#5068,
+ * `export-archive.ts`), so there it is true of the app as well.
+ *
+ * ⚠️ **In a browser it is a claim about this function and not about the tab**, and the
  * first version of this comment overreached by saying "peak memory is one
  * ride". `main.tsx`'s `saveWithAnchor` creates an object URL per file and
  * revokes it on a timer, so a bulk run holds every blob alive until those
@@ -454,6 +457,11 @@ export interface AccountExportReport {
    * leaving the extra files in the download folder unexplained.
    */
   readonly signedRecords: number;
+  /**
+   * The kept pictures: how many this device holds and how many went, as the
+   * manifest's `camera` says — #5068. Fewer went is a copy that is not whole.
+   */
+  readonly pictures: { readonly kept: number; readonly written: number };
   /**
    * What to pass as `after` to continue, or `undefined` when the library ended
    * inside this run.
@@ -858,11 +866,20 @@ export async function exportEverything(
   // with one name. In a single-ride export the browser suffixes the second and
   // nobody minds; in an archive it makes the manifest's index ambiguous, which
   // is the one thing the index exists not to be.
-  const used = new Map<string, number>();
+  //
+  // ⚠️ **Against the names given, and not only the stems seen** — #5068. A ride
+  // the rider called "Morning ride (2)" and a second "Morning ride" both came
+  // out as `Morning ride (2)`, and in one archive the second would replace the
+  // first as it is unpacked. Compared as a disk that ignores case compares, for
+  // the same reason.
+  const used = new Set<string>();
   const uniqueName = (stem: string): string => {
-    const seen = used.get(stem) ?? 0;
-    used.set(stem, seen + 1);
-    return seen === 0 ? `${stem}.${format}` : `${stem} (${String(seen + 1)}).${format}`;
+    let name = stem;
+    for (let next = 2; used.has(name.normalize('NFC').toLowerCase()); next += 1) {
+      name = `${stem} (${String(next)})`;
+    }
+    used.add(name.normalize('NFC').toLowerCase());
+    return `${name}.${format}`;
   };
 
   for (const summary of wanted) {
@@ -1104,6 +1121,7 @@ export async function exportEverything(
     failed: outcomes.filter((each) => each.kind === 'failed').length,
     cancelled,
     signedRecords: outcomes.filter((each) => each.signedRecord !== undefined).length,
+    pictures: { kept: keptCameraFrames, written: cameraFiles.length },
     // More to do when the library ran past the limit **or** when this run was
     // stopped part-way. Both mean "there is more of your history than this
     // archive holds", which is the only thing the sentence claims.

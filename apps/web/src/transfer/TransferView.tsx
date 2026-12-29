@@ -66,6 +66,7 @@ import { KeptVisible } from '../design/KeptVisible';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage, statusSurfaceClass, type StatusTone } from '../design/StatusMessage';
 import { rideTitle } from '../library/ride-title';
+import { formatTimeOfDay } from '../format';
 import { useUnits } from '../units/context';
 import { formatDistance, measurementText, shownDistance } from '../units/format';
 
@@ -79,6 +80,9 @@ import {
   type ImportProgress,
   type ImportSource,
 } from './import-batch';
+import { exportArchive } from './export-archive';
+import { saidOf, trySave, type SaveSaid } from './save-file';
+import { SaveMessage } from './SaveMessage';
 import type { TransferPort } from './store-port';
 import {
   MANIFEST_FILE_NAME,
@@ -105,11 +109,15 @@ import { courseOffers, routeFromImportedFile, type CourseOffer } from './route-f
 import {
   ERASE_CANNOT_REACH,
   ERASE_CONFIRMATION,
+  ERASE_COPY_SETTLED_LABEL,
+  ERASE_NO_COPY_TEXT,
   ERASE_REFUSAL_TEXT,
   ERASE_REMOVES,
+  eraseCopySavedText,
   eraseDecision,
   eraseDevice,
   eraseSentence,
+  type CopyState,
   type EraseRefusal,
 } from './erase-device';
 
@@ -283,6 +291,12 @@ export function TransferView({
   const storeChanged = useCallback(() => {
     setStoreRevision((previous) => previous + 1);
   }, []);
+  // #5068: what *Erase this device* may rest on. A ride written since is not in
+  // the copy, so the store changing forgets it.
+  const [archive, setArchive] = useState<ArchiveState>(NO_ARCHIVE);
+  useEffect(() => {
+    setArchive((known) => ({ ...known, savedAt: undefined }));
+  }, [storeRevision]);
   const two = useTwoPanes();
   const route = routeById('transfer');
   // At two panes with nothing chosen, Import is beside the list (#3648).
@@ -337,6 +351,8 @@ export function TransferView({
           port={port}
           storeRevision={storeRevision}
           onStoreChanged={storeChanged}
+          archive={archive}
+          onArchive={setArchive}
           query={query}
           {...(onUnitsReset === undefined ? {} : { onUnitsReset })}
           {...(onMassReset === undefined ? {} : { onMassReset })}
@@ -390,6 +406,19 @@ export function TransferView({
   );
 }
 
+/**
+ * What this page knows of *Export everything* in the apps — #5068. In a browser
+ * it never changes: a page is not told whether a download was saved.
+ */
+interface ArchiveState {
+  /** Its file is being made, or the save screen is open for it. */
+  readonly running: boolean;
+  /** When the system said that a COMPLETE copy was written. */
+  readonly savedAt?: Date | undefined;
+}
+
+const NO_ARCHIVE: ArchiveState = { running: false };
+
 /** The jobs kept mounted once opened — #3648. @see TransferView */
 const KEPT_MOUNTED: readonly FileJobId[] = ['import', 'everything'];
 
@@ -407,6 +436,8 @@ function FileJobBody({
   port,
   storeRevision,
   onStoreChanged,
+  archive,
+  onArchive,
   query,
   onUnitsReset,
   onMassReset,
@@ -418,6 +449,8 @@ function FileJobBody({
   readonly chosen: boolean;
   readonly storeRevision: number;
   readonly onStoreChanged: () => void;
+  readonly archive: ArchiveState;
+  readonly onArchive: (archive: ArchiveState) => void;
 }): JSX.Element {
   const focusable: HeadingFocus = chosen ? { id: SELECTED_HEADING_ID, tabIndex: -1 } : {};
   const heading = <h2 {...focusable}>{job.label}</h2>;
@@ -476,7 +509,7 @@ function FileJobBody({
               This needs the same local store the import does, so it is unavailable here too.
             </p>
           ) : (
-            <TakeEverythingPanel port={port} storeRevision={storeRevision} />
+            <TakeEverythingPanel port={port} storeRevision={storeRevision} onArchive={onArchive} />
           )}
         </>
       );
@@ -491,6 +524,7 @@ function FileJobBody({
       ) : (
         <ErasePanel
           port={port}
+          archive={archive}
           focusable={focusable}
           {...(onUnitsReset === undefined ? {} : { onUnitsReset })}
           {...(onMassReset === undefined ? {} : { onMassReset })}
@@ -976,7 +1010,8 @@ function ExportPanel({
   const [selected, setSelected] = useState<string>('');
   const applied = useRef<string | undefined>(undefined);
   const [format, setFormat] = useState<ActivityFileFormat>('fit');
-  const [message, setMessage] = useState<{ tone: StatusTone; text: string } | undefined>(undefined);
+  const [message, setMessage] = useState<SaveSaid | undefined>(undefined);
+  const [saving, setSaving] = useState(false);
   const units = useUnits();
 
   // ⚠️ `storeRevision` is a dependency and not an unused prop: `port` is built
@@ -1001,9 +1036,10 @@ function ExportPanel({
   }, [load]);
 
   async function run(): Promise<void> {
-    if (selected === '') {
+    if (selected === '' || saving) {
       return;
     }
+    setSaving(true);
     try {
       const { file, lost } = await exportActivity({
         store: port.store,
@@ -1011,7 +1047,7 @@ function ExportPanel({
         activityId: selected as ActivityId,
         format,
       });
-      port.save(file);
+      const how = await trySave(port.save, file);
       // #162. The file saved either way — the encoder's contract is bytes plus
       // faults, and a lossy file is still a file the rider asked for. What
       // changes is that they are told, in the same place they are told it
@@ -1021,13 +1057,20 @@ function ExportPanel({
       // rider skimming for the green line is exactly the person who needs to
       // notice. `lost` is empty on a clean export, so this is not an
       // always-on caveat.
+      //
+      // #5068: and *saved* only of a file that was. In an app that is what the
+      // system's own save screen answered.
+      const short =
+        lost.length === 0 ? '.' : `, but not everything fitted in the file — ${lost.join('; ')}.`;
       setMessage(
-        lost.length === 0
-          ? { tone: 'success', text: `Saved ${file.fileName}.` }
-          : {
-              tone: 'warning',
-              text: `Saved ${file.fileName}, but not everything fitted in the file — ${lost.join('; ')}.`,
-            },
+        saidOf(
+          how,
+          {
+            chosen: `This ride was saved in the folder you chose${short}`,
+            downloads: `Saved ${file.fileName}${short}`,
+          },
+          lost.length === 0 ? 'success' : 'warning',
+        ),
       );
     } catch (error: unknown) {
       setMessage({
@@ -1037,6 +1080,8 @@ function ExportPanel({
             ? `That ride was not exported — ${error.message}.`
             : 'That ride was not exported, and the reason was not one this screen knows about.',
       });
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1093,6 +1138,7 @@ function ExportPanel({
 
         <Button
           variant="secondary"
+          unavailable={saving}
           onClick={() => {
             void run();
           }}
@@ -1107,11 +1153,7 @@ function ExportPanel({
           {`This format cannot carry: ${lossy.join(', ')}. The stored ride keeps them.`}
         </p>
       )}
-      {message === undefined ? null : (
-        <StatusMessage tone={message.tone} live>
-          {message.text}
-        </StatusMessage>
-      )}
+      <SaveMessage said={message} />
     </>
   );
 }
@@ -1130,14 +1172,30 @@ function ExportPanel({
  * ADR 0004 exists to protect. A rider about to put that in a cloud folder is
  * owed the sentence before they press the button, not a caveat underneath the
  * result.
+ *
+ * **In the apps it is one file, saved once** (#5068, `export-archive.ts`): a
+ * save screen for every ride is not usable. There *saved*, the cursor and what
+ * the erase may rest on all wait for the system to say the file was written.
  */
 function TakeEverythingPanel({
   port,
   storeRevision,
+  onArchive,
 }: {
   readonly port: TransferPort;
   readonly storeRevision: number;
+  readonly onArchive: (archive: ArchiveState) => void;
 }): JSX.Element {
+  const { openFile } = port;
+  /** What an app's export ended as, in place of `report`. */
+  const [archived, setArchived] = useState<SaveSaid | undefined>(undefined);
+  /** The file is made and the system's save screen is open for it. */
+  const [choosing, setChoosing] = useState(false);
+  /**
+   * Whether every file of this export so far was whole. A library in two files
+   * is a complete copy only when both are.
+   */
+  const whole = useRef(true);
   const [format, setFormat] = useState<ActivityFileFormat>('fit');
   const [progress, setProgress] = useState<AccountExportProgress | undefined>(undefined);
   const [report, setReport] = useState<AccountExportReport | undefined>(undefined);
@@ -1167,6 +1225,15 @@ function TakeEverythingPanel({
   const [resumedRun, setResumedRun] = useState(false);
   const cancel = useRef<AbortController | undefined>(undefined);
 
+  // An app's export ends with its screen. Nothing would be left to say how it
+  // ended, and *Erase* on a later visit could not know that it was running.
+  useEffect(
+    () => () => {
+      if (openFile !== undefined) cancel.current?.abort();
+    },
+    [openFile],
+  );
+
   // Reset when something else on the page writes a ride, so a report cannot
   // outlive the library it describes — the same reason the panel above takes
   // `storeRevision`.
@@ -1181,7 +1248,51 @@ function TakeEverythingPanel({
     setProgress(undefined);
     setResumeFrom(undefined);
     setResumedRun(false);
+    setArchived(undefined);
   }, [storeRevision]);
+
+  /** One file of everything, for an app. A rejection is a file that was not saved. */
+  async function runArchive(
+    open: NonNullable<TransferPort['openFile']>,
+    signal: AbortSignal,
+    resumed: boolean,
+  ): Promise<void> {
+    onArchive({ running: true });
+    if (!resumed) whole.current = true;
+    let savedAt: Date | undefined;
+    try {
+      const ended = await exportArchive({
+        store: port.store,
+        athleteId: port.athleteId,
+        format,
+        signal,
+        openFile: open,
+        onProgress: setProgress,
+        onReady: () => {
+          setChoosing(true);
+        },
+        ...(resumeFrom === undefined ? {} : { after: resumeFrom }),
+      });
+      if (ended.kind !== 'saved') {
+        setArchived(ARCHIVE_NOT_SAVED[ended.kind]);
+        return;
+      }
+      // ⚠️ Only here: a cursor moved for a file nobody has would leave its rides
+      // out of the next one.
+      setResumeFrom(ended.report.continueAfter);
+      whole.current &&= isWhole(ended.report);
+      if (whole.current && ended.report.continueAfter === undefined) savedAt = new Date();
+      setArchived({
+        tone: isWhole(ended.report) ? 'success' : 'warning',
+        text: archiveSentence(ended.report, resumed),
+      });
+    } catch {
+      setArchived(ARCHIVE_NOT_SAVED.failed);
+    } finally {
+      setChoosing(false);
+      onArchive({ running: false, savedAt });
+    }
+  }
 
   async function run(): Promise<void> {
     const controller = new AbortController();
@@ -1189,19 +1300,25 @@ function TakeEverythingPanel({
     setRunning(true);
     setReport(undefined);
     setFailed(false);
+    setArchived(undefined);
+    setProgress(undefined);
     // Read once, here: `resumeFrom` is cleared below on a finished library, and
     // the sentence has to say whether *this* run was a continuation rather than
     // what the panel offers next.
     const resumed = resumeFrom !== undefined;
     setResumedRun(resumed);
     try {
+      if (openFile !== undefined) {
+        await runArchive(openFile, controller.signal, resumed);
+        return;
+      }
       const finished = await exportEverything({
         store: port.store,
         athleteId: port.athleteId,
         format,
         signal: controller.signal,
-        onFile: (file) => {
-          port.save(file);
+        onFile: async (file) => {
+          await port.save(file);
         },
         onProgress: setProgress,
         ...(resumeFrom === undefined ? {} : { after: resumeFrom }),
@@ -1240,6 +1357,11 @@ function TakeEverythingPanel({
         That is what makes it a complete copy, and it is why it deserves the same care as the rides
         themselves. Your private key is never written to any of it.
       </p>
+      {openFile === undefined ? null : (
+        <p className="oyl-muted" data-oyl-kept-visible="">
+          {ARCHIVE_IS_ONE_FILE_TEXT}
+        </p>
+      )}
       <div className="oyl-transfer__form">
         <label htmlFor="oyl-everything-format">Format</label>
         <select
@@ -1263,6 +1385,7 @@ function TakeEverythingPanel({
             setResumeFrom(undefined);
             setResumedRun(false);
             setReport(undefined);
+            setArchived(undefined);
           }}
         >
           {FORMATS.map((option) => (
@@ -1280,7 +1403,7 @@ function TakeEverythingPanel({
         >
           {resumeFrom === undefined ? 'Export everything' : 'Continue export'}
         </Button>
-        {running ? (
+        {running && !choosing ? (
           <Button
             variant="secondary"
             onClick={() => {
@@ -1301,17 +1424,24 @@ function TakeEverythingPanel({
               setResumeFrom(undefined);
               setResumedRun(false);
               setReport(undefined);
+              setArchived(undefined);
             }}
           >
             Start over
           </Button>
         ) : null}
       </div>
-      {running && progress !== undefined ? (
+      {running && openFile !== undefined ? (
+        <StatusMessage tone="info" live>
+          {choosing ? ARCHIVE_READY_TEXT : archiveProgressText(progress)}
+        </StatusMessage>
+      ) : null}
+      {running && openFile === undefined && progress !== undefined ? (
         <StatusMessage tone="info" live>
           {`Exported ${String(progress.completed)} of ${String(progress.total)}.`}
         </StatusMessage>
       ) : null}
+      <SaveMessage said={archived} />
       {failed ? (
         <StatusMessage tone="warning" live>
           The export stopped before it finished. Anything already saved is on your machine; run it
@@ -1325,6 +1455,67 @@ function TakeEverythingPanel({
       )}
     </>
   );
+}
+
+/** Beside what the archive carries, in the apps — #5068. */
+export const ARCHIVE_IS_ONE_FILE_TEXT =
+  'It is all saved as one .zip file, in a folder you choose when it is ready. To import a ride ' +
+  'from it later, open the .zip file first and import the file inside.';
+
+/** While the system's save screen is open. */
+export const ARCHIVE_READY_TEXT =
+  'Your file is ready. Choose where to save it. Nothing is saved until you do.';
+
+/** While the file is being made. */
+export function archiveProgressText(progress: AccountExportProgress | undefined): string {
+  return progress === undefined
+    ? 'Making your file. Nothing is saved yet.'
+    : `Making your file: ${String(progress.completed)} of ${String(progress.total)} rides. Nothing is saved yet.`;
+}
+
+/** Every way an app's export of everything ends with no file. */
+export const ARCHIVE_NOT_SAVED: Readonly<Record<'cancelled' | 'stopped' | 'failed', SaveSaid>> = {
+  cancelled: {
+    tone: 'warning',
+    label: 'Not saved',
+    text: 'You left without saving the file, so there is no copy. Export again to get one.',
+  },
+  stopped: {
+    tone: 'warning',
+    label: 'Not saved',
+    text: 'You stopped the export, so there is no copy. Export again to get one.',
+  },
+  failed: {
+    tone: 'warning',
+    label: 'Not saved',
+    text:
+      'The file could not be saved, so there is no copy. Check that this device has free space, ' +
+      'then export again.',
+  },
+};
+
+/** Whether nothing was left out of this run's file but the rides still to come. */
+function isWhole(report: AccountExportReport): boolean {
+  return report.failed === 0 && report.pictures.written === report.pictures.kept;
+}
+
+/** What a saved archive is said to hold, and what it does not. */
+export function archiveSentence(report: AccountExportReport, resumed = false): string {
+  const count = (many: number, one: string): string =>
+    `${String(many)} ${one}${many === 1 ? '' : 's'}`;
+  const missing = report.pictures.kept - report.pictures.written;
+  return [
+    `One file with ${count(report.exported, resumed ? 'more ride' : 'ride')} was saved in the folder you chose.`,
+    ...(report.failed === 0
+      ? []
+      : [`${count(report.failed, 'ride')} could not be put in it, and the file says which.`]),
+    ...(missing === 0 ? [] : [`${count(missing, 'picture')} you kept did not fit in it.`]),
+    ...(report.continueAfter === undefined
+      ? resumed
+        ? ['That is the end of your library.']
+        : []
+      : ['There are more rides. Press Continue export to save them in another file.']),
+  ].join(' ');
 }
 
 /**
@@ -1386,6 +1577,7 @@ export function everythingSentence(report: AccountExportReport, resumed = false)
  */
 function ErasePanel({
   port,
+  archive,
   focusable,
   storeRevision,
   onStoreChanged,
@@ -1396,6 +1588,8 @@ function ErasePanel({
   onRiderBodyReset,
 }: {
   readonly port: TransferPort;
+  /** What the apps know of a copy of what is about to go — #5068. */
+  readonly archive: ArchiveState;
   /** The job's heading's focus target while the job is chosen. @see FileJobBody */
   readonly focusable: HeadingFocus;
   readonly storeRevision: number;
@@ -1412,6 +1606,16 @@ function ErasePanel({
   const [holds, setHolds] = useState(false);
   const [done, setDone] = useState<string | undefined>(undefined);
   const [refused, setRefused] = useState<EraseRefusal | undefined>(undefined);
+  /** The rider says that they have a copy, or want none. */
+  const [settled, setSettled] = useState(false);
+  const inApp = port.openFile !== undefined;
+  const copy: CopyState = !inApp
+    ? 'settled'
+    : archive.running
+      ? 'exporting'
+      : archive.savedAt !== undefined || settled
+        ? 'settled'
+        : 'unknown';
 
   useEffect(() => {
     let live = true;
@@ -1443,7 +1647,7 @@ function ErasePanel({
   }, [port, storeRevision]);
 
   async function run(): Promise<void> {
-    const decision = eraseDecision(typed, holds);
+    const decision = eraseDecision(typed, holds, copy);
     if (!decision.ready) {
       setRefused(decision.refusal);
       return;
@@ -1465,6 +1669,7 @@ function ErasePanel({
       });
       setDone(eraseSentence(outcome));
       setTyped('');
+      setSettled(false);
       setHolds(false);
       // ⚠️ After the erase succeeded, never before, and never on the failure
       // path below: the units on screen must follow the row that is actually
@@ -1551,7 +1756,28 @@ function ErasePanel({
               identity.
             </strong>
           </p>
+          {inApp ? (
+            <p>
+              {archive.savedAt === undefined
+                ? ERASE_NO_COPY_TEXT
+                : eraseCopySavedText(formatTimeOfDay(archive.savedAt))}
+            </p>
+          ) : null}
         </KeptVisible>
+        {inApp && archive.savedAt === undefined ? (
+          <p>
+            <label>
+              <input
+                type="checkbox"
+                checked={settled}
+                onChange={(event) => {
+                  setSettled(event.target.checked);
+                }}
+              />{' '}
+              {ERASE_COPY_SETTLED_LABEL}
+            </label>
+          </p>
+        ) : null}
         <div className="oyl-transfer__form">
           <label htmlFor="oyl-erase-confirm">{`Type “${ERASE_CONFIRMATION}” to confirm`}</label>
           <input

@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * Everything in one file, saved once — #5068. Over a real store, through the
+ * real shell code and a scripted plugin, and read back from the file that ended
+ * on the rider's disk.
+ */
+
+import { seconds, unixSeconds } from '@onyourleft/domain';
+import { activityId } from '@onyourleft/store';
+import {
+  ATHLETE_A,
+  cameraFrameFor,
+  createStoreHarness,
+  resetFixtureIds,
+  rideFor,
+  seedAthletes,
+  streamSetFor,
+  type StoreHarness,
+} from '@onyourleft/store/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { scriptedAppFiles, type AppFiles } from '../testing/app-files';
+import { unzip } from '../testing/unzip';
+
+import { webCryptoDigest } from './browser';
+import {
+  archiveFileName,
+  exportArchive,
+  type ArchiveOptions,
+  type ArchiveOutcome,
+} from './export-archive';
+import { exportEverything, MANIFEST_FILE_NAME } from './export-everything';
+import type { ActivityFileFormat } from './file-format';
+import { importActivityFiles } from './import-batch';
+import type { DownloadableFile } from './store-port';
+
+const MADE = new Date(2026, 11, 9, 8, 30);
+
+let harness: StoreHarness;
+
+beforeEach(async () => {
+  // The save screen waits for the page to be on the display. No jsdom here: a
+  // picture read back from its store is not a `Uint8Array` of that realm.
+  vi.stubGlobal('document', { visibilityState: 'visible' });
+  resetFixtureIds();
+  harness = createStoreHarness();
+  await seedAthletes(harness);
+});
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await harness.destroy();
+});
+
+/** Rides with these names, a day apart, 60 samples each. */
+async function seed(names: readonly string[]): Promise<void> {
+  await harness.write(async (store) => {
+    for (const [index, name] of names.entries()) {
+      const ride = rideFor(ATHLETE_A, {
+        name,
+        hasPosition: true,
+        startedAt: unixSeconds(1_700_000_000 + index * 86_400),
+        elapsedTime: seconds(60),
+        movingTime: seconds(60),
+      });
+      await store.putActivity(ride);
+      await store.putStreamSet(streamSetFor(ride, { sampleCount: 60 }));
+    }
+  });
+}
+
+async function archive(
+  app: AppFiles,
+  options: Partial<ArchiveOptions> = {},
+): Promise<ArchiveOutcome> {
+  return harness.read(async (store) =>
+    exportArchive({
+      store,
+      athleteId: ATHLETE_A,
+      format: 'gpx',
+      openFile: app.saver.openFile,
+      signal: new AbortController().signal,
+      onReady: () => undefined,
+      now: () => MADE,
+      ...options,
+    }),
+  );
+}
+
+/** The files a browser downloads for the same library. */
+async function downloads(format: ActivityFileFormat): Promise<readonly DownloadableFile[]> {
+  const files: DownloadableFile[] = [];
+  await harness.read(async (store) =>
+    exportEverything({
+      store,
+      athleteId: ATHLETE_A,
+      format,
+      onFile: (file) => {
+        files.push(file);
+      },
+    }),
+  );
+  return files;
+}
+
+const inside = (app: AppFiles, index = 0): readonly string[] =>
+  unzip(app.saved[index]?.bytes ?? new Uint8Array()).map((each) => each.name);
+
+/** A manifest's own time is the moment it was made, so that line is not compared. */
+const settled = (name: string, bytes: Uint8Array): string =>
+  Buffer.from(bytes)
+    .toString('latin1')
+    .replace(name === MANIFEST_FILE_NAME ? /"exportedAt": \d+/ : /$^/, '');
+
+describe('one archive, saved once — #5068', () => {
+  it('opens one save screen, for one file that holds what a browser downloads, byte for byte', async () => {
+    await seed(['Morning ride', 'Morning ride', 'Hill']);
+    const app = scriptedAppFiles();
+    const ended = await archive(app);
+    expect(ended).toMatchObject({ kind: 'saved', report: { exported: 3, failed: 0 } });
+    expect(app.screens).toStrictEqual(['on-your-left-2026-12-09.zip']);
+    expect(app.saved).toHaveLength(1);
+    expect(app.held()).toBe(0);
+
+    const files = await downloads('gpx');
+    const read = unzip(app.saved[0]?.bytes ?? new Uint8Array());
+    expect(read.map((each) => each.name)).toStrictEqual(files.map((each) => each.fileName));
+    expect(read.map((each) => settled(each.name, each.bytes))).toStrictEqual(
+      files.map((each) => settled(each.fileName, each.bytes)),
+    );
+  });
+
+  it.each(['fit', 'gpx', 'tcx'] as const)(
+    'holds .%s files that this app’s own import reads, once each is out of it',
+    async (format) => {
+      await seed(['One', 'Two']);
+      const app = scriptedAppFiles();
+      await archive(app, { format });
+      const rides = unzip(app.saved[0]?.bytes ?? new Uint8Array()).filter((each) =>
+        each.name.endsWith(`.${format}`),
+      );
+      expect(rides).toHaveLength(2);
+
+      const other = createStoreHarness();
+      try {
+        await seedAthletes(other);
+        const report = await other.write(async (store) => {
+          let next = 0;
+          return importActivityFiles({
+            sources: rides.map(({ name, bytes }) => ({
+              fileName: name,
+              byteLength: bytes.length,
+              bytes: () => Promise.resolve(bytes),
+            })),
+            store,
+            athleteId: ATHLETE_A,
+            newActivityId: () => activityId(`back-${String((next += 1))}`),
+            now: () => unixSeconds(1_760_000_000),
+            digest: webCryptoDigest,
+            timeZone: 'Europe/London',
+          });
+        });
+        expect(report.outcomes.map((each) => each.kind)).toStrictEqual(['imported', 'imported']);
+        const back = await other.read(async (store) =>
+          store.getStreamSet(ATHLETE_A, activityId('back-1')),
+        );
+        expect(back?.sampleCount).toBe(60);
+        expect(back?.channels.latitude?.[30]).toBeDefined();
+      } finally {
+        await other.destroy();
+      }
+    },
+  );
+
+  it('gives two rides one name each, though one is named like the other’s copy', async () => {
+    // Unpacked, a second file of one name replaces the first: a ride lost.
+    await seed(['Loop (2)', 'Loop', 'loop', 'LOOP (2)']);
+    const app = scriptedAppFiles();
+    await archive(app);
+    const rides = inside(app).filter((each) => each.endsWith('.gpx'));
+    expect(rides).toHaveLength(4);
+    expect(new Set(rides.map((each) => each.toLowerCase())).size).toBe(4);
+    expect(rides.slice(0, 2)).toStrictEqual(['Loop (2).gpx', 'Loop.gpx']);
+  });
+
+  it('hands each ride over before it reads the next, and no large part', async () => {
+    await seed(['One', 'Two', 'Three']);
+    const did: string[] = [];
+    const app = scriptedAppFiles(undefined, {
+      append: () => {
+        if (did.at(-1) !== 'part') did.push('part');
+        return Promise.resolve();
+      },
+    });
+    await harness.read(async (store) =>
+      exportArchive({
+        store: new Proxy(store, {
+          get: (target, key) => {
+            const value: unknown = Reflect.get(target, key);
+            if (typeof value !== 'function') return value;
+            return (...given: unknown[]): unknown => {
+              if (key === 'getStreamSet') did.push('read');
+              return (value as (...all: unknown[]) => unknown).apply(target, given);
+            };
+          },
+        }),
+        athleteId: ATHLETE_A,
+        format: 'tcx',
+        openFile: app.saver.openFile,
+        signal: new AbortController().signal,
+        onReady: () => did.push('ready'),
+        now: () => MADE,
+      }),
+    );
+    expect(did).toStrictEqual(['read', 'part', 'read', 'part', 'read', 'part', 'ready']);
+    // Half a megabyte, in base64.
+    expect(Math.max(...app.parts)).toBeLessThanOrEqual(Math.ceil((512 * 1024) / 3) * 4);
+  });
+
+  it('says that the save screen is coming only once the file is whole', async () => {
+    await seed(['One']);
+    const said: string[] = [];
+    const app = scriptedAppFiles(() => {
+      said.push('screen');
+      return 'choose';
+    });
+    await archive(app, { onReady: () => said.push('ready') });
+    expect(said).toStrictEqual(['ready', 'screen']);
+  });
+
+  it('calls it by the day it was made', () => {
+    expect(archiveFileName(MADE)).toBe('on-your-left-2026-12-09.zip');
+  });
+});
+
+describe('a file that was not saved is not called saved — #5068', () => {
+  it('when the rider leaves the save screen', async () => {
+    await seed(['One']);
+    const app = scriptedAppFiles(() => 'leave');
+    expect(await archive(app)).toStrictEqual({ kind: 'cancelled' });
+    expect(app.saved).toStrictEqual([]);
+    expect(app.held()).toBe(0);
+  });
+
+  it('when the write fails there', async () => {
+    await seed(['One']);
+    const app = scriptedAppFiles(() => 'fail');
+    await expect(archive(app)).rejects.toThrow();
+    expect(app.saved).toStrictEqual([]);
+  });
+
+  it('when a part cannot be written, and the shell keeps no copy', async () => {
+    await seed(['One', 'Two']);
+    const app = scriptedAppFiles(undefined, {
+      append: () => Promise.reject(new Error('No space')),
+    });
+    await expect(archive(app)).rejects.toThrow('No space');
+    expect(app.screens).toStrictEqual([]);
+    expect(app.held()).toBe(0);
+  });
+
+  it('when the rider stops it: no save screen opens, and the shell keeps no copy', async () => {
+    await seed(['One', 'Two']);
+    const app = scriptedAppFiles();
+    const stop = new AbortController();
+    const ended = await archive(app, {
+      signal: stop.signal,
+      onProgress: () => {
+        stop.abort();
+      },
+    });
+    expect(ended).toStrictEqual({ kind: 'stopped' });
+    expect(app.screens).toStrictEqual([]);
+    expect(app.held()).toBe(0);
+  });
+});
+
+describe('a library too large for one file — #5068', () => {
+  it('goes on in the next one from the ride it stopped at, and every file opens', async () => {
+    await seed(['One', 'Two', 'Three']);
+    const app = scriptedAppFiles();
+    // Full after its first ride.
+    const first = await archive(app, { stopAt: 1 });
+    if (first.kind !== 'saved') throw new Error('not saved');
+    expect(first.report.exported).toBe(1);
+    expect(first.report.continueAfter).toBeDefined();
+    const second = await archive(app, { after: first.report.continueAfter });
+    if (second.kind !== 'saved') throw new Error('not saved');
+    expect(second.report.continueAfter).toBeUndefined();
+    const rides = (index: number): readonly string[] =>
+      inside(app, index).filter((each) => each !== MANIFEST_FILE_NAME);
+    expect([rides(0), rides(1)]).toStrictEqual([['One.gpx'], ['Two.gpx', 'Three.gpx']]);
+    // Each file has its own list of what is in it.
+    expect(inside(app, 0)).toContain(MANIFEST_FILE_NAME);
+    expect(inside(app, 1)).toContain(MANIFEST_FILE_NAME);
+  });
+
+  it('takes more rides than one press in a browser does', async () => {
+    await seed(['One']);
+    const app = scriptedAppFiles();
+    let asked: number | undefined;
+    await harness.read(async (store) =>
+      exportArchive({
+        store: new Proxy(store, {
+          get: (target, key) => {
+            const value: unknown = Reflect.get(target, key);
+            if (typeof value !== 'function') return value;
+            return (...given: unknown[]): unknown => {
+              if (key === 'listActivitySummaries') {
+                asked = (given[1] as { readonly limit: number }).limit;
+              }
+              return (value as (...all: unknown[]) => unknown).apply(target, given);
+            };
+          },
+        }),
+        athleteId: ATHLETE_A,
+        format: 'gpx',
+        openFile: app.saver.openFile,
+        signal: new AbortController().signal,
+        onReady: () => undefined,
+      }),
+    );
+    expect(asked).toBe(20_001);
+  });
+
+  it('counts the pictures it left out', async () => {
+    await seed(['One', 'Two']);
+    await harness.write(async (store) => store.putCameraFrame(cameraFrameFor(ATHLETE_A)));
+    const whole = await archive(scriptedAppFiles());
+    expect(whole).toMatchObject({ report: { pictures: { kept: 1, written: 1 } } });
+    const full = await archive(scriptedAppFiles(), { stopAt: 1 });
+    expect(full).toMatchObject({ report: { pictures: { kept: 1, written: 0 } } });
+  });
+});
