@@ -10,21 +10,21 @@ submission, #1780) and stand on their own: nothing in §1 to §11 applies to the
 
 ⚠️ **This table used to open "nothing in this document has been executed", and a
 reader who remembers that sentence is reading the old file.** The pipeline has
-been run, and 0.9.0 has been published with it (§8). The table says what is
-still outstanding.
+been run, and 0.9.0 and 0.10.0 have been published with it (§8). The table says
+what is still outstanding.
 
 | Piece | State |
 | --- | --- |
 | `REL001` — no committed key material | **Enforced and tested.** `scripts/check-repo-rules.sh`, six fixtures, runs on every pull request |
 | `REL002` — target API floor | **Enforced and tested.** Eleven fixtures. ⚠️ Since #95 it reads **every** Gradle file under `android/`, not `variables.gradle` alone — §7 says what it used to miss |
-| `.github/workflows/release.yml` | **Run, and green.** Two `workflow_dispatch` runs on 2026-09-16 assembled a **signed release APK** on a GitHub-hosted runner — [35160018484](https://github.com/openzigs/onyourleft/actions/runs/35160018484) and, with the verification step below, [35162828363](https://github.com/openzigs/onyourleft/actions/runs/35162828363) — and a third on 2026-09-17, after §10's alias migration, did the same on `main`: [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600). **Run on a tag once**, `v0.9.0` on 2026-11-26: [45838994420](https://github.com/openzigs/onyourleft/actions/runs/45838994420), which published the GitHub Release (§8) |
+| `.github/workflows/release.yml` | **Run, and green.** Two `workflow_dispatch` runs on 2026-09-16 assembled a **signed release APK** on a GitHub-hosted runner — [35160018484](https://github.com/openzigs/onyourleft/actions/runs/35160018484) and, with the verification step below, [35162828363](https://github.com/openzigs/onyourleft/actions/runs/35162828363) — and a third on 2026-09-17, after §10's alias migration, did the same on `main`: [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600). **Run on a tag twice**, `v0.9.0` on 2026-11-26: [45838994420](https://github.com/openzigs/onyourleft/actions/runs/45838994420), and `v0.10.0` on 2026-12-29: [52534572589](https://github.com/openzigs/onyourleft/actions/runs/52534572589). Each published its GitHub Release (§8) |
 | The signing key | **In CI secrets, and used.** Nothing about the key is in this repository, which is `REL001`'s whole job |
 | The key alias | **A repository VARIABLE, set, and the secret deleted** — both on 2026-09-17. `release.yml` stopped reading `secrets.ANDROID_KEY_ALIAS` in [#338](https://github.com/openzigs/onyourleft/issues/338) — a secret's value is redacted from every log line that contains it and that one was the word `upload`. A `workflow_dispatch` run on `main` after the change, [35213089600](https://github.com/openzigs/onyourleft/actions/runs/35213089600), signed and verified with the same certificate as before. ⚠️ **This row used to say the variable was "not set yet" and that "the next release run fails"; a reader who remembers that is reading the old file** (corrected 2026-09-30, #955). §9 is why, §10 is the procedure and its results |
 | The App Bundle (`.aab`) Play needs | **Built, signed with the upload key, verified, and kept as the `android-aab` workflow artefact** ([#958](https://github.com/openzigs/onyourleft/issues/958)). Never uploaded to Play from CI, and never a GitHub Release asset. §11 |
-| The Play account decision | **Taken, 2026-09-30**: an **organization** account under Zylos Labs LLC, D-U-N-S verified, so the 12-tester closed test does not apply. §3. The app is on Google Play since 0.9.0 (§8); §11 lists what was entered and what 0.10.0 still needs |
+| The Play account decision | **Taken, 2026-09-30**: an **organization** account under Zylos Labs LLC, D-U-N-S verified, so the 12-tester closed test does not apply. §3. The app is on Google Play since 0.9.0 (§8); §11 lists what was entered and what is not recorded |
 | A published privacy policy | **Written and linked.** [`docs/privacy-policy.md`](../../docs/privacy-policy.md), reachable from the app's About page. §4 |
-| The Health apps declaration | ⚠️ **Not recorded.** Google [requires it](https://support.google.com/googleplay/android-developer/answer/14738291) of every app published on Play, and 0.9.0 is published, but the public listing does not show it and nothing here says it was filed. The owner confirms it in Play Console (§11) |
-| The Data Safety form | **Filed, for 0.9.0.** [Play's page for the app](https://play.google.com/store/apps/datasafety?id=dev.openzigs.onyourleft), read 2026-12-24, shows the answers `src/android/data-safety.ts` held at the tag `v0.9.0`. **0.10.0 changes them**, and §11 lists what to re-enter. That the app does not read the **device's** own location is asserted against the merged manifest. §4 |
+| The Health apps declaration | ⚠️ **Not recorded.** Google [requires it](https://support.google.com/googleplay/android-developer/answer/14738291) of every app published on Play, and 0.9.0 and 0.10.0 are published, but the public listing does not show it and nothing here says it was filed. The owner confirms it in Play Console (§11) |
+| The Data Safety form | **Filed, for 0.9.0 and again for 0.10.0.** [Play's page for the app](https://play.google.com/store/apps/datasafety?id=dev.openzigs.onyourleft), read 2026-12-24, shows the answers `src/android/data-safety.ts` held at the tag `v0.9.0`; read again 2026-12-29, it also shows **Email address**, which 0.10.0 added. §11 lists what the page cannot show. That the app does not read the **device's** own location is asserted against the merged manifest. §4 |
 | A signed build installed on a device | **Done**, 2026-11-25: the APK of a dispatch run, installed and launched on a phone (recorded on #95) |
 
 docs/agents/commands.md §4a's rule — that a documented command nobody has run is the most
@@ -447,7 +447,8 @@ In the Cloudflare dashboard, for the zone and the R2 bucket serving
    ⚠️ The `.gph` paths in the result are places somebody drew a route. Do not
    paste them into the release's notes, an issue or a pull request.
 
-Record the date and who checked in the release's notes.
+Record the date and who checked in the release's notes. Last done on 2026-12-28,
+before `v0.10.0`.
 
 ⚠️ **A tag is when this is checked, not the only time it has to be true.** The
 filed answers describe every build already installed, so a plan change or a
@@ -489,10 +490,12 @@ A TestFlight build off a tag is not stopped: its run shows a warning. Trial runs
 **To cut a release:** push a `v*` tag, **after the step above**. The same job runs, and the GitHub Release
 step publishes the APK as a release asset — the AGPL-native distribution path,
 independent of any store (#95's sixth criterion), and the one §5 says is under
-threat. Done once, for `v0.9.0` on 2026-11-26: run
+threat. Done twice, each with `app-release.apk`: for `v0.9.0` on 2026-11-26, run
 [45838994420](https://github.com/openzigs/onyourleft/actions/runs/45838994420)
-published [the release](https://github.com/openzigs/onyourleft/releases/tag/v0.9.0)
-with `app-release.apk`.
+published [the release](https://github.com/openzigs/onyourleft/releases/tag/v0.9.0),
+and for `v0.10.0` on 2026-12-29, run
+[52534572589](https://github.com/openzigs/onyourleft/actions/runs/52534572589)
+published [its own](https://github.com/openzigs/onyourleft/releases/tag/v0.10.0).
 
 ### The version, and the first tag ([#3221](https://github.com/openzigs/onyourleft/issues/3221))
 
@@ -750,10 +753,10 @@ operator (#3515), and moved the contact address to the one above.
 
 ### What the owner enters in Play Console (no pull request)
 
-**0.9.0 is published** (§8). A ticked line is one that
+**0.9.0 and 0.10.0 are published** (§8). A ticked line is one that
 [the public listing](https://play.google.com/store/apps/details?id=dev.openzigs.onyourleft)
-shows, read on 2026-12-24. An unticked line is one 0.10.0 still needs, or one the
-listing cannot show and nothing here records: ⚠️ **unticked there means not
+shows, read on 2026-12-24, before 0.10.0. An unticked line is one the listing
+cannot show, at least in part, and nothing here records: ⚠️ **unticked there means not
 recorded, not "not done"**, and the owner confirms it in Play Console.
 
 - [x] Create the app: name _On Your Left_, default language, **app** (not game), **free**.
@@ -781,13 +784,15 @@ recorded, not "not done"**, and the owner confirms it in Play Console.
       hand:
       - **Email address** is now collected: optional, not shared, for *Account
         management* ([#3754](https://github.com/openzigs/onyourleft/issues/3754)).
-        The listing does not declare it yet.
+        **Entered**: the listing shows it so, read on 2026-12-29.
       - **The deletion contact** is now privacy@openzigs.com, `DELETION_REQUEST_EMAIL`
         ([#4078](https://github.com/openzigs/onyourleft/issues/4078)).
       - **Approximate location**: the answers are the same, but the explanation
         (the `why`) now also covers following roads on a drawn route (#2734). It
         already covered a drawn route's heights at `v0.9.0` (#2013), and whether
         that was entered, as the owner ruled on 2026-11-24, is not recorded.
+
+      The listing shows neither the contact nor the explanation.
 - [ ] Data Safety, account deletion: the app lets a rider create an account (on
       an instance), so answer that it does, and paste `ACCOUNT_DELETION_URL`
       from `apps/web/src/privacy/policy.ts` into the delete-account URL field,
@@ -892,9 +897,10 @@ France controls the import and supply of encryption products itself, through ANS
 so; "secure communications" is one of the categories it names. **Not researched**: whether an app
 whose only encryption is the operating system's owes ANSSI a declaration of its own, apart from
 anything App Store Connect asks for. On answer 2 Apple asks for no French document. **0.9.0 is not on
-the French App Store**: on 2026-12-24 its page there answered 404, while the German one opened. Until
-the owner rules, leave France out of the App Store's availability for 0.10.0 too, or take the ruling
-first. TestFlight testing (#1779) is not an App Store release in France and does not wait on it.
+the French App Store**: on 2026-12-24 its page there answered 404, while the German one opened. **Nor
+is 0.10.0**: on 2026-12-29 the same two pages answered the same, and App Store Connect showed France,
+and mainland China, as *Not Available*. Until the owner rules, keep France out. TestFlight testing
+(#1779) is not an App Store release in France and does not wait on it.
 
 ### When to answer again
 
@@ -919,14 +925,16 @@ recommended, with the uncertain rows (Coarse Location, Health, Photos or Videos)
 rather than under-declared; each row records the date and where it was given. Nothing tracks, and
 every collected type is *Linked to You* for *App Functionality*.
 
-**The label is entered, for 0.9.0**: the
+**The label is entered, but for Email Address**: the
 [App Store listing](https://apps.apple.com/app/on-your-left-cycling/id6840628303), read on
-2026-12-24, shows the types these rows gave for it. ⚠️ **0.10.0 adds one more, Email Address.** Its
-row was corrected on 2026-12-11, after 0.9.0 was submitted
+2026-12-24, shows the types these rows gave for 0.9.0. App Store Connect, read on 2026-12-29, lists
+the same nine: Name, Health, Fitness, Precise Location, Coarse Location, Photos or Videos, Other
+User Content, User ID and Device ID. ⚠️ **Email Address is not there: 0.10.0 went out without it.**
+Its row was corrected on 2026-12-11, after 0.9.0 was submitted
 ([#3754](https://github.com/openzigs/onyourleft/issues/3754)). The iOS app hides the instance
-(`IOS_OFFERED`), so no rider can enter an address there yet, in 0.9.0 or since; the row is declared
-with the others (§15). The owner adds it in App Store Connect as its row gives it, and the row stays
-`to confirm` until then.
+(`IOS_OFFERED`), so no rider can enter an address there yet, in 0.9.0 or 0.10.0; the row is declared
+with the others (§15). The owner still has to add it in App Store Connect as its row gives it, and
+the row stays `to confirm` until then.
 
 ## 14. iOS: building, signing and uploading in CI ([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779))
 
@@ -1071,13 +1079,13 @@ an issue or in a pull request.
 | The allow-list against a real distribution signature | **Done** by the same run: it printed `application-identifier`, `beta-reports-active`, `com.apple.developer.team-identifier` and `get-task-allow`, all in the list |
 | The build number's derivation | **Tested in the merge queue, on every change** by `src/ios/release-pipeline.test.ts`: the step executed for consecutive runs, re-runs and refused inputs, and the archive and read-back given its output |
 | The derived build number in a signed app | **Done**: run 3, [46546166275](https://github.com/openzigs/onyourleft/actions/runs/46546166275) (2026-12-01), read back `CFBundleVersion` 301 |
-| The upload to App Store Connect | **Done**, three times, all 0.9.0: build 301 by run 3 (channel `testflight`), 402 by run 4, [46902944602](https://github.com/openzigs/onyourleft/actions/runs/46902944602) (2026-12-02), and 501 by run 5, [48150910216](https://github.com/openzigs/onyourleft/actions/runs/48150910216) (2026-12-08), both `app-store`. 0.9.0 was published from build 501 (§15) |
+| The upload to App Store Connect | **Done**, six times. 0.9.0: build 301 by run 3 (channel `testflight`), 402 by run 4, [46902944602](https://github.com/openzigs/onyourleft/actions/runs/46902944602) (2026-12-02), and 501 by run 5, [48150910216](https://github.com/openzigs/onyourleft/actions/runs/48150910216) (2026-12-08), both `app-store`. 0.10.0, all on 2026-12-28 and `app-store`: 601 by run 6, [52204997961](https://github.com/openzigs/onyourleft/actions/runs/52204997961), 704 by run 7, [52302862068](https://github.com/openzigs/onyourleft/actions/runs/52302862068), and 804 by run 8, [52335070153](https://github.com/openzigs/onyourleft/actions/runs/52335070153). 0.9.0 was published from build 501 and 0.10.0 from build 804 (§15) |
 | A CI build installed from TestFlight | ⚠️ **Not recorded.** #1779 is closed, and neither it nor this file says that a build was installed from TestFlight or passed Beta App Review |
 
 ⚠️ **The key's role is Admin, and must stay so.** Run 1 used a key with the **App Manager** role and
 failed with "Cloud signing permission error", as developers report ([Apple Developer Forums thread
 698117](https://developer.apple.com/forums/thread/698117); no Apple answer there). An **Admin** key
-replaced it in the same three secrets on 2026-11-30 (#1778), and runs 2 to 5 have signed. The
+replaced it in the same three secrets on 2026-11-30 (#1778), and runs 2 to 8 have signed. The
 export step turns that error into an annotation.
 
 ⚠️ **The build number.** `CURRENT_PROJECT_VERSION` is `1`, and build 1 of 0.9.0 was uploaded from a
@@ -1092,25 +1100,25 @@ rules, to §4's word lists, to the source link ADR 0025 D-7 requires, to `Info.p
 modes and to the controls the notes quote. Everything else here is entered by the owner in App Store
 Connect.
 
-**0.9.0 is on the App Store** since 2026-12-14
+**0.10.0 is on the App Store** since 2026-12-29, and 0.9.0 was from 2026-12-14
 ([listing](https://apps.apple.com/app/on-your-left-cycling/id6840628303)). #1780 holds the record of
-its submission. The two checklists below were written for that submission and are not ticked off
-here; read them again for 0.10.0, which has not been submitted.
+0.9.0's submission. The two checklists below were written for that submission and are not ticked off
+here; read them again for the next release.
 
 ### What has and has not been done
 
 | Piece | State |
 | --- | --- |
-| Listing text and review notes | **Written and tested**, `APP_STORE.md`, and since 2026-12-01 naming no feature the iOS app hides. **Entered**, for 0.9.0 |
+| Listing text and review notes | **Written and tested**, `APP_STORE.md`, and since 2026-12-01 naming no feature the iOS app hides. **Entered**, for 0.9.0 and for 0.10.0, whose listing shows `APP_STORE.md`'s description, read on 2026-12-29 |
 | Unready features hidden on iOS | **Done** (#1780's pull request, the ruling of 2026-12-01): the side camera, the rider's own computer, and the instance with everything that needs one (`apps/web/src/shell/offered.ts`) |
-| Screenshots | **Submitted** with 0.9.0, and not committed. The owner approved the Home screenshots from the iOS Simulator, at both sizes, on 2026-11-30 (#1780) |
-| App Privacy label | **Answered** (§13) and **entered**: the listing shows a label |
+| Screenshots | **Submitted** with 0.9.0, and not committed. The owner approved the Home screenshots from the iOS Simulator, at both sizes, on 2026-11-30 (#1780). The 0.10.0 listing shows 7 for iPhone and 8 for iPad, read on 2026-12-29 |
+| App Privacy label | **Answered** (§13) and **entered**, but for Email Address (§13): the listing shows a label |
 | Export compliance | **Answered** (§12), and `ITSAppUsesNonExemptEncryption` is in `Info.plist` |
 | DSA trader status | **Declared** by the organisation in App Store Connect on 2026-11-29, Active for the EU storefronts ([#1750](https://github.com/openzigs/onyourleft/issues/1750)) |
 | Counsel on ADR 0025's permission | **Answered** 2026-11-29: fine as written, external TestFlight included (#1750, D-5) |
 | Age rating | **Entered**: the listing says 9+, with *Contests* Infrequent, as the owner ruled (below) |
 | A build in TestFlight | **Uploaded**, 2026-12-01: 0.9.0 build 301 ([#1779](https://github.com/openzigs/onyourleft/issues/1779)). An install from TestFlight is not recorded (§14) |
-| The submission | **Made, for 0.9.0.** App Review rejected it on 2026-12-08, for guidelines 2.1(a) and 5.1.1(ii) ([#3989](https://github.com/openzigs/onyourleft/issues/3989)). It was resubmitted the same day with build 501, and published on 2026-12-14. **0.10.0 is not submitted** |
+| The submission | **Made, for 0.9.0.** App Review rejected it on 2026-12-08, for guidelines 2.1(a) and 5.1.1(ii) ([#3989](https://github.com/openzigs/onyourleft/issues/3989)). It was resubmitted the same day with build 501, and published on 2026-12-14. **Made, for 0.10.0**, with build 804: approved, and released by hand on 2026-12-29 |
 
 ### What must be true before it is submitted
 
