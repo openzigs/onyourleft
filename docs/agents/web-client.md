@@ -266,6 +266,8 @@ apps/                 AGPL-3.0-or-later, without exception
                         Since #623 also `kit-colour-port.ts`, the write of the
                         rider's kit colour — a KEY into `game/bicycle.ts`
                         §`KIT_PALETTE`, stored on the athlete row
+                        Since #5046 also `bicycle-paint-port.ts`, the write of
+                        the paint of the rider's bicycle in the realistic world
                         Since #2839 also `rider-body-port.ts`, the write of
                         the rider's one Female / Male choice — since the
                         owner's ruling of 2026-11-20 both the rider drawn

@@ -1,4 +1,4 @@
-# ADR 0123: The HUD's Pause eases the trainer to a flat road, and Resume walks the hill back
+# ADR 0126: The HUD's Pause eases the trainer to a flat road, and Resume walks the hill back
 
 - **Status**: **Proposed**, 2026-12-29, on the maintainer's request of that day in
   [#5056](https://github.com/openzigs/onyourleft/issues/5056). D-1 to D-4 are what the issue asks
@@ -7,7 +7,11 @@
 - **Deciders**: **the maintainer**, for what a pause and a resume do. **The author** chose the rates,
   within #5056's *"the existing bounded, ramped gradient path"*
 - **Issue**: [#5056](https://github.com/openzigs/onyourleft/issues/5056)
-- **Number**: **0123**, the next free one in the three numbering records on 2026-12-29
+- **Number**: **0126**. The three numbering records gave 0123 as the next free number on 2026-12-29,
+  and this record was first written as 0123. Three other pull requests were opened the same day:
+  0123 stays with [#5059](https://github.com/openzigs/onyourleft/issues/5059), 0124 with
+  [#5060](https://github.com/openzigs/onyourleft/issues/5060) and 0125 with
+  [#5064](https://github.com/openzigs/onyourleft/issues/5064)
 - **Supersedes in part**:
   [ADR 0087](0087-the-open-world-rides-ground-and-grade-come-from-real-heights.md) D-5, its title and
   no more: *"The grade comes from the road, and from nothing else"*. While the rider's own *Pause*

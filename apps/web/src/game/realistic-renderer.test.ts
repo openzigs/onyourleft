@@ -131,6 +131,7 @@ import {
   isConstructedMaterial,
   evictRealisticWorldFromGpu,
   loadRealisticWorld,
+  loadRealisticWorldPainted,
   materialLayers,
   PAVEMENT_COLOUR,
   PavementBelt,
@@ -145,7 +146,6 @@ import {
   readsTextureLodBias,
   realisticBicycleMeshes,
   SCATTER_INSTANCE_CAPACITY,
-  setRealisticBicycleScheme,
   setRealisticTints,
   setRealisticTrees,
   treeCanBeSeen,
@@ -1836,11 +1836,11 @@ describe('loading the realistic world — ADR 0026 D-7', () => {
       expect(outcome).toMatchObject({ loaded: false });
       expect(outcome.loaded ? '' : outcome.detail).toContain(missing);
     }
-    // #5046's own choice, one scheme's paint in place of the other's.
-    setRealisticBicycleScheme('black-green');
+    // #5046: a whole world loaded again keeps the paint the last ride asked for.
+    await loadRealisticWorldPainted('black-green', undefined, loaders());
     const black = loaders();
     await expect(loadRealisticWorld(black)).resolves.toEqual({ loaded: true });
-    setRealisticBicycleScheme(AERO_BIKE_DEFAULT_SCHEME);
+    await loadRealisticWorldPainted(undefined, undefined, loaders());
     const paint = black.asked.filter((url) => url.includes('aero_bike_paint_'));
     expect(paint).toContain(realisticUrl('aero_bike_paint_b_color_1024.ktx2'));
     expect(paint).not.toContain(realisticUrl('aero_bike_paint_a_color_1024.ktx2'));

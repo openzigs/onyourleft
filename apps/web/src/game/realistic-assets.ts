@@ -58,7 +58,7 @@
 
 import { isNativeShell, platformCapacitor } from '../support/capacitor';
 
-import type { RiderBody } from '@onyourleft/store';
+import type { BicyclePaint, RiderBody } from '@onyourleft/store';
 
 import type { BuildingRole, BuiltKind } from './buildings';
 import { GROWN_BARK_NAMES, type GrownBark } from './grown-maps';
@@ -807,18 +807,38 @@ export type RealisticBicycleMap = (typeof REALISTIC_BICYCLE_MAP_NAMES)[number];
 /**
  * The three paint schemes the road bike ships with (the maintainer's ruling of
  * 2026-12-28): one shape and one set of coordinates, and per scheme only the
- * paint's colour map and its roughness. #5046 lets a rider choose.
+ * paint's colour map and its roughness. Since #5046 the rider chooses one, kept
+ * on their athlete row under the same key.
  */
-export const AERO_BIKE_SCHEMES = ['green-white', 'black-green', 'white-green'] as const;
+export const AERO_BIKE_SCHEMES = [
+  'green-white',
+  'black-green',
+  'white-green',
+] as const satisfies readonly BicyclePaint[];
 export type AeroBikeScheme = (typeof AERO_BIKE_SCHEMES)[number];
-/** What every bicycle wears until a rider can choose. */
+/**
+ * What a rider who never chose rides: the store's `DEFAULT_BICYCLE_PAINT`, which
+ * Settings marks as chosen. ⚠️ **Restated, not imported**: a value from the store
+ * brings its database into the demo page, whose build refuses it
+ * (`tools/demo/forbidden-modules.ts`). `aero-bike.test.ts` holds this and
+ * {@link bicycleSchemeFor} to the store's.
+ */
 export const AERO_BIKE_DEFAULT_SCHEME: AeroBikeScheme = 'green-white';
+
+/**
+ * The scheme a rider's choice names — #5046: the default for a rider who never
+ * chose, and for anything that is not a scheme's key, whatever the type says.
+ * The value came off an athlete row, and it picks which files are fetched.
+ */
+export function bicycleSchemeFor(chosen: BicyclePaint | undefined): AeroBikeScheme {
+  return AERO_BIKE_SCHEMES.find((scheme) => scheme === chosen) ?? AERO_BIKE_DEFAULT_SCHEME;
+}
 
 /**
  * The files one paint scheme's bicycle wears — #5037. The model, its picture
  * coordinates and four of the six maps are one set for every scheme; a scheme
  * is its paint's colour, and gloss or matt. All three schemes ship and a ride
- * loads one, so a new choice (#5046) is another call of this.
+ * holds one (`three-renderer.ts` §`loadRealisticWorldPainted`).
  */
 export function realisticBicycleMaps(
   scheme: AeroBikeScheme,
@@ -1088,27 +1108,43 @@ export const REALISTIC_DELIVERY_CAR_BODIES = ['saloon', 'hatchback', 'wagon'] as
 export const REALISTIC_FIELD_LIFE = 'field_life.glb';
 
 /**
- * The people on the pavements — the owner's request of 2026-11-18 ("can we
- * use a real model for the pedestrian"): MakeHuman's CC0 base mesh in three
- * builds, each dressed in MakeHuman's own CC0 clothes, shoes and hair by
- * `tools/realistic/blender/process_people.py`.
+ * The people beside the road — #5034, ADR 0121: twelve adults of Microsoft's
+ * Rocketbox library (MIT), cut down and packed by
+ * `tools/realistic/blender/process_rocketbox.py` and
+ * `tools/realistic/rocketbox-people.ts`.
  *
- * - `model` — three skinned meshes, `person-a` to `person-c`, each under its
- *   own skeleton of the rider's 24 bones and each a primitive a region,
- *   named by the region (`people-body.ts` §`PersonRegion`). `person-a` is the
- *   rider's own build, so a scenery cyclist is that body seated by the
- *   rider's skeleton.
- * - `atlas` — one picture for all three: each garment's photograph, the face
- *   and the hair, every part DIVIDED by its own mean colour and halved, so
- *   the renderer multiplies it by the person's seeded colours
- *   (`people.ts` §`personLook`) and a street is not three outfits repeated.
- *   Its alpha is the hair's and the brows' cut-out; everything else is opaque.
+ * - `people` — `people-file.ts`: every body's vertices and triangles at three
+ *   levels of detail as the renderer's tables hold them, each one's skeleton,
+ *   and the library's own walks and idles.
+ * - `heads` and `bodies` — their own pictures, a 512 px tile each, and the
+ *   cards of their hair with its opacity.
+ * - `normals` — the relief of both, a 256 px tile each.
  *
  * `three-renderer.ts` §`PeopleBelt` draws them, all in one instanced call.
  */
 export const REALISTIC_PEOPLE = {
-  model: 'people.glb',
-  atlas: 'people_atlas_1024.ktx2',
+  people: 'people.bin',
+  heads: 'people_heads_2048.ktx2',
+  bodies: 'people_bodies_2048.ktx2',
+  normals: 'people_normals_2048.ktx2',
+} as const;
+
+/**
+ * The body on a scenery cyclist's bicycle — #2722: MakeHuman's CC0 base mesh
+ * in the RIDER's own build, dressed in MakeHuman's own CC0 clothes, shoes and
+ * hair by `tools/realistic/blender/process_people.py`, because the rider's
+ * skeleton is what seats it. It was the first of three people beside the road
+ * until #5034.
+ *
+ * - `model` — one body under the rider's 24 bones, a primitive a part, named
+ *   for it (`people-body.ts` §`cyclistPartNamed`).
+ * - `atlas` — each garment's photograph, the face and the hair, every part
+ *   DIVIDED by its own mean colour and halved, so the renderer multiplies in
+ *   the colours of the cyclist's kit. Its alpha is the hair's and the brows'.
+ */
+export const REALISTIC_CYCLIST = {
+  model: 'cyclist.glb',
+  atlas: 'cyclist_atlas_1024.ktx2',
 } as const;
 
 /**
@@ -1168,8 +1204,9 @@ export function realisticFiles(): readonly string[] {
     REALISTIC_CHAIN_LINK.wire,
     REALISTIC_DELIVERY_CAR,
     REALISTIC_DELIVERY_CAR_ATLAS,
-    REALISTIC_PEOPLE.model,
-    REALISTIC_PEOPLE.atlas,
+    ...Object.values(REALISTIC_PEOPLE),
+    REALISTIC_CYCLIST.model,
+    REALISTIC_CYCLIST.atlas,
     REALISTIC_FIELD_LIFE,
   ];
 }

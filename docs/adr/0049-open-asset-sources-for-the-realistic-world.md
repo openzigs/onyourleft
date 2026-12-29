@@ -472,6 +472,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   a ruling of their own; a generated tree is still held to `realistic-budget.ts` like any other;
   and no source is admitted or barred by this entry.
   ([#1293](https://github.com/openzigs/onyourleft/issues/1293))
+- **2026-12-28** — **One row is added to D-10's In table by another ADR.** [ADR 0121](0121-microsofts-rocketbox-people-and-movements-beside-the-road.md)
+  D-1 (**Accepted** 2026-12-29) admits Microsoft's Rocketbox library,
+  `MIT`, at one commit, for the people beside the realistic road and their movements. For that library
+  alone it supersedes D-9's *"an asset is `CC0-1.0` or `CC-BY-4.0`"*. The **Out** table stands, Mixamo in
+  it, and D-11 holds.
+  ([#5034](https://github.com/openzigs/onyourleft/issues/5034))
 - **2026-12-28** — **The bicycle is modelled by a script here, and D-8's parametric one is the
   stylised world's alone.** [ADR 0122](0122-a-road-bike-modelled-by-a-script-here-with-maps-baked-from-it.md),
   Accepted 2026-12-29, supersedes D-8's sentence *"#369's parametric bicycle stands, and #624 improves its surfaces"*.

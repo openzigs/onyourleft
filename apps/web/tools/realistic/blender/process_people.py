@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-The people on the pavements: MakeHuman's CC0 base mesh in three builds, each
-dressed in MakeHuman's own CC0 clothes, shoes and hair, rigged with MakeHuman's
-default skeleton and cut down for a phone -- the owner's request of 2026-11-18
-("can we use a real model for the pedestrian").
+The body on a scenery cyclist's bicycle: MakeHuman's CC0 base mesh in the
+rider's own build, dressed in MakeHuman's own CC0 clothes, shoes and hair,
+rigged with MakeHuman's default skeleton and cut down for a phone -- the
+owner's request of 2026-11-18. It was the first of three people on the
+pavements until #5034, whose people are Microsoft's (`process_rocketbox.py`);
+this one stays, because a scenery cyclist is seated by the realistic rider's
+own skeleton, which fits a body whose joints are where the rider's are.
 
 Run by `process-assets.ts`, never by hand:
 
@@ -27,7 +30,7 @@ PEOPLE below:
    mesh holds it is flat and spread.
 2. Build the joints from `default.mhskel`, reduced to KEEP -- the rider's own
    set, by the same names, which is what `three-renderer.ts` section
-   PeopleBelt poses a walk, a run and a ride with -- and merge the weights of
+   PeopleBelt seats it by -- and merge the weights of
    every dropped bone into its nearest kept ancestor.
 3. FIT each garment: a `.mhclo` gives every vertex of its OBJ as a weighted
    mean of three base vertices plus an offset scaled by the body's own size,
@@ -39,7 +42,7 @@ PEOPLE below:
 4. Split what is left into PARTS -- the head and neck, the limbs, the top,
    the bottoms, the shoes, the hair and the eyes (the base mesh's own eye
    helpers, drawn dark) -- and give each its REGION, the five
-   `people-body.ts` section PersonRegion names. A garment's connected pieces
+   `people-body.ts` section PersonKind names. A garment's connected pieces
    that reach below the knee, or hang from below the hips as a skirt does,
    are bottoms; the rest are top. Hair is cards, so the head under it (THE
    SCALP) is drawn as hair too, and the brows are MakeHuman's own cards.
@@ -95,7 +98,7 @@ SYSTEM_DIR = args[6]
 UNIT = 0.1
 
 # The rider's own kept bones (`process_rider.py` section KEEP), by the same
-# names: `three-renderer.ts` poses a person by them.
+# names: `three-renderer.ts` seats this body by them.
 KEEP = [
     "root",
     "spine05", "spine04", "spine03", "spine02", "spine01",
@@ -107,46 +110,28 @@ KEEP = [
 ]
 ETHNIC = ("african", "asian", "caucasian")
 
-# The people. MakeHuman's macro sliders, 0 to 1; age and the ethnic mix are
+# The one body. MakeHuman's macro sliders, 0 to 1; age and the ethnic mix are
 # MakeHuman's own defaults, as the rider's are. Each garment is a directory of
 # the system assets pack and the file name its files share.
 #
-# ⚠️ The FIRST is the rider's own build (`process_rider.py` section BUILD), to
-# the digit: a scenery cyclist is this person seated by the realistic rider's
+# ⚠️ It is the rider's own build (`process_rider.py` section BUILD), to the
+# digit: a scenery cyclist is this body seated by the realistic rider's
 # skeleton (`three-renderer.ts` section PeopleBelt), which only fits a body
 # whose joints are where the rider's are.
 PEOPLE = [
     {
-        "name": "person-a",
+        "name": "cyclist",
         "build": {"gender": 0.5, "muscle": 0.85, "weight": 0.25},
         "skin": ("skins/young_caucasian_male", "young_lightskinned_male_diffuse.png"),
         "clothes": ("clothes/male_casualsuit06", "male_casualsuit06"),
-        "shoes": ("clothes/shoes05", "shoes05"),
-        "hair": ("hair/short02", "short02"),
-        "brows": ("eyebrows/eyebrow001", "eyebrow001"),
-    },
-    {
-        "name": "person-b",
-        "build": {"gender": 0.0, "muscle": 0.5, "weight": 0.5},
-        "skin": ("skins/young_caucasian_female", "young_lightskinned_female_diffuse.png"),
-        "clothes": ("clothes/female_elegantsuit01", "female_elegantsuit01"),
-        "shoes": ("clothes/shoes01", "shoes01"),
-        "hair": ("hair/ponytail01", "ponytail01"),
-        "brows": ("eyebrows/eyebrow001", "eyebrow001"),
-    },
-    {
-        "name": "person-c",
-        "build": {"gender": 1.0, "muscle": 0.5, "weight": 0.5},
-        "skin": ("skins/young_caucasian_male", "young_lightskinned_male_diffuse.png"),
-        "clothes": ("clothes/male_casualsuit05", "male_casualsuit05"),
         "shoes": ("clothes/shoes02", "shoes02"),
-        "hair": ("hair/short01", "short01"),
+        "hair": ("hair/short02", "short02"),
         "brows": ("eyebrows/eyebrow001", "eyebrow001"),
     },
 ]
 
 # The parts a person is cut into, each one's region (`people-body.ts` section
-# PersonRegion, by name) and how much a square metre of it weighs when the
+# PersonKind, by name) and how much a square metre of it weighs when the
 # triangles are shared out: the face is what a rider looks at.
 PARTS = ["head", "limbs", "top", "bottoms", "shoes", "hair", "brows", "eyes"]
 REGION = {
@@ -168,8 +153,8 @@ FIXED_TRIS = {"eyes": 24, "brows": 24}
 # collar leaves of the chest, in one piece so no seam opens at the throat.
 HEAD_BONES = ("head", "neck01", "spine", "clavicle", "root")
 
-# The atlas: a row a person, a quarter of its side tall, each part's tile as
-# (column, row, side) in sixteenths of the atlas's side.
+# The atlas: four times as wide as it is tall, each part's tile as
+# (column, row, side) in sixteenths of its width.
 TILE = {
     "head": (0, 0, 4), "top": (4, 0, 4), "bottoms": (8, 0, 4),
     "hair": (12, 0, 2), "limbs": (12, 2, 2), "shoes": (14, 0, 2), "eyes": (14, 2, 1), "brows": (15, 2, 1), "scalp": (14, 3, 1),
@@ -543,7 +528,7 @@ MATERIALS = {}
 for region in ("skin", "top", "bottoms", "shoes", "hair"):
     MATERIALS[region] = bpy.data.materials.new(region)
 
-atlas = np.zeros((ATLAS, ATLAS, 4), dtype=np.float64)
+atlas = np.zeros((ATLAS // 4, ATLAS, 4), dtype=np.float64)
 atlas[:, :, :3] = 0.5
 atlas[:, :, 3] = 1.0
 report = {
@@ -812,7 +797,7 @@ for row, person in enumerate(PEOPLE):
             atlas[y0 : y0 + side, x0 : x0 + side, :3] = srgb_of(np.array(FLAT_SHARE[name] / 2))
             for face in faces:
                 for corner in face:
-                    corner[1] = ((x0 + side / 2) / ATLAS, (y0 + side / 2) / ATLAS)
+                    corner[1] = ((x0 + side / 2) / ATLAS, (y0 + side / 2) / (ATLAS // 4))
             tiles[name] = {"at": [x0, y0, side]}
             continue
         source = read_image(picture)
@@ -906,7 +891,7 @@ for row, person in enumerate(PEOPLE):
         for face in faces:
             for corner in face:
                 at = into_tile(corner[1])
-                corner[1] = ((x0 + at[0]) / ATLAS, (y0 + at[1]) / ATLAS)
+                corner[1] = ((x0 + at[0]) / ATLAS, (y0 + at[1]) / (ATLAS // 4))
         tiles[name] = {"at": [x0, y0, side], "meanLinear": [round(float(value), 6) for value in mean]}
     objects = {}
     for part in PARTS:
@@ -992,10 +977,7 @@ bpy.ops.export_scene.gltf(
     use_selection=True,
     export_skins=True,
     export_animations=False,
-    # No normals: the renderer makes each posed phase's from its triangles
-    # (`people-body.ts` section vertexNormals), and a file's would only
-    # repeat a vertex along every crease.
-    export_normals=False,
+    export_normals=True,
     export_tangents=False,
     export_image_format="NONE",
     export_yup=True,

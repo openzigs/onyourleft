@@ -49,8 +49,6 @@ import {
 } from './quality';
 import { FIRST_CLIMB_WAIT_MS, LATE_BLOCK_FRAMES, LATE_WINDOW_FRAMES } from './late-frames';
 import { MAPPED_BUILDING_REACH_METRES } from './realistic-budget';
-import type { PeopleInView, Person } from './people';
-import { PeopleBelt } from './three-renderer';
 
 const HOT: QualitySample = { frameMs: FRAME_MS_REDUCE_ABOVE + 5 };
 const COOL: QualitySample = { frameMs: FRAME_MS_RESTORE_BELOW - 10 };
@@ -472,37 +470,5 @@ describe('every belt the renderer draws reads its rung, or says why none sheds i
       'scenery.parkedCars',
       'water',
     ]);
-  });
-});
-
-describe('the far band of people, on a rung that draws it — #3282', () => {
-  const person = (z: number, distance: number): Person => ({
-    x: 0,
-    y: 0,
-    z,
-    yaw: 0,
-    gait: 'walk',
-    phase: 0,
-    height: 1.7,
-    look: { skin: 0, top: 0, bottoms: 0, shoes: 0, hair: 0, build: 0.5 },
-    distance,
-    on: 'pavement',
-  });
-  const view: PeopleInView = { near: [], far: [person(80, 80), person(120, 120)] };
-
-  it('draws the impostors until the rung sheds them, and again once it does not', () => {
-    const belt = new PeopleBelt(undefined, undefined);
-    belt.update(view);
-    // Non-vacuity: the far band is drawn on the top rung.
-    expect(belt.impostors.count).toBe(2);
-    expect(belt.impostors.visible).toBe(true);
-    belt.setFarBand(false);
-    belt.update(view);
-    expect(belt.impostors.count).toBe(0);
-    expect(belt.impostors.visible).toBe(false);
-    belt.setFarBand(true);
-    belt.update(view);
-    expect(belt.impostors.count).toBe(2);
-    belt.dispose();
   });
 });

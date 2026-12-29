@@ -237,8 +237,8 @@ export const FRAMES: readonly number[] = [
 /** Helmets, sRGB. */
 export const HELMETS: readonly number[] = [0xf8f9fa, 0x111111, 0xd62828, 0x1d3557, 0xfcbf49];
 
-/** Skin, sRGB: `people.ts`' spread. */
-const SKIN: readonly number[] = [
+/** Skin, sRGB, from the lightest to the deepest. `people-body.test.ts` holds how each is lit. */
+export const SKIN: readonly number[] = [
   0xf1c6a6, 0xe0ac8a, 0xc68863, 0xa86b4a, 0x8a5536, 0x6b3f28, 0x4f2e1e,
 ];
 

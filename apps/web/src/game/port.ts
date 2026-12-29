@@ -38,7 +38,7 @@
 import type { Billboard } from './billboards';
 import type { DressingPiece } from './course-dressing';
 import type { PlacedStand } from './gantry';
-import type { KitColour, RiderBody } from '@onyourleft/store';
+import type { BicyclePaint, KitColour, RiderBody } from '@onyourleft/store';
 
 import type { FootwayPiece } from './footway-surfaces';
 import type { HorizonRelief, TerrainMesh } from './landform';
@@ -597,8 +597,8 @@ export interface SceneFrame {
   /**
    * The people in view — #1541 (`people.ts`): on the village streets'
    * pavements and front paths and the corridor's mapped footways, never on
-   * the carriageway; the nearest as bodies (`three-renderer.ts`
-   * §`PeopleBelt`, one draw), the farther as impostors (one more). Drawn in
+   * the carriageway; all in one draw (`three-renderer.ts` §`PeopleBelt`),
+   * dressed for the season the view was given (`setSeason`) — #5034. Drawn in
    * the realistic world only. Absent, or empty, where the rung draws nobody.
    */
   readonly people?: PeopleInView | undefined;
@@ -1157,6 +1157,9 @@ export interface GameRenderer {
    *   the loading screen. Once no ride waits, the load's requests still in
    *   flight are aborted and nothing of it is kept. A caller with no signal
    *   waits for the load to end.
+   * @param paint #5046: the paint the rider chose for their bicycle, which the
+   *   world wears once this answers, whether it loaded now or for an earlier
+   *   ride. `undefined`, and anything that is no paint's key, is the default.
    */
-  loadRealisticWorld(signal?: AbortSignal): Promise<RealisticWorldOutcome>;
+  loadRealisticWorld(signal?: AbortSignal, paint?: BicyclePaint): Promise<RealisticWorldOutcome>;
 }

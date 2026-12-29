@@ -49,6 +49,7 @@
  * | `staleUnitsStoreFactory` | *wrong layer* — the narrow write computed the row and returned it without persisting it | the call answers with a row saying `imperial`, and a fresh connection still says metric |
  * | `roundedMassStoreFactory` | *wrong layer* — a layer above tidied a mass to a whole kilogram on its way in | the row comes back with a mass, a plausible one, and a pound reading that is no longer what the rider typed |
  * | `misfiledKitColourStoreFactory` | *wrong storage* — the right table and the right row, under a key the reader does not use | the call answers with the chosen colour, and a fresh connection reads the house kit |
+ * | `unwrittenBicyclePaintStoreFactory` | *wrong layer* — the narrow write returned the row it computed and never put it (#5046) | the call answers with the chosen paint, and a fresh connection reads a rider who never chose |
  * | `lookOnlyRiderStoreFactory` | *wrong layer* — the rider's one Female / Male choice written to the look and not to the calorie estimate's sex (#2839, the owner's ruling of 2026-11-20) | the call answers with both fields as chosen and the game draws the chosen rider, and a fresh connection's **calorie sex is still the old word** |
  * | `lastWordDroppedStoreFactory` | *wrong layer* — a layer above dropped the last entry of the rider's masked-word list on its way in | the call answers with the whole list, and a fresh connection reads one word short — the one the rider typed last, which is then sent to a hosted model unmasked |
 | `survivingFrameStoreFactory` | *wrong time* — a **delete** that reports how many it removed and removes nothing | the erase says "2 pictures removed", and a fresh connection still has both |
@@ -139,6 +140,7 @@ function bindStore(real: ActivityStore): PersistentStore {
     setAthleteUnits: async (id, units) => real.setAthleteUnits(id, units),
     setAthleteMass: async (id, mass) => real.setAthleteMass(id, mass),
     setAthleteKitColour: async (id, colour) => real.setAthleteKitColour(id, colour),
+    setAthleteBicyclePaint: async (id, paint) => real.setAthleteBicyclePaint(id, paint),
     setAthleteRider: async (id, rider) => real.setAthleteRider(id, rider),
     setAthleteBirthYear: async (id, year) => real.setAthleteBirthYear(id, year),
     setAthleteMaskedWords: async (id, words) => real.setAthleteMaskedWords(id, words),
@@ -1112,6 +1114,33 @@ export function misfiledKitColourStoreFactory(): StoreFactory {
             }
           });
           return { ...existing, kitColour };
+        },
+      };
+    },
+    destroy: async (name) => {
+      await deleteActivityStore(name);
+    },
+  };
+}
+
+/**
+ * A repository whose bicycle paint **is answered and never written** — #5046,
+ * `staleUnitsStoreFactory`'s shape. Settings says "Saved", the shell rides in
+ * the paint for the rest of the visit, and the next start is green and white.
+ *
+ * ⚠️ **The assertion it calibrates must choose a paint that is not the
+ * default**, or the lost write and a correct one read alike. The red/green
+ * pair is in `activity-store.bicycle-paint.test.ts`.
+ */
+export function unwrittenBicyclePaintStoreFactory(): StoreFactory {
+  return {
+    open(name: string): PersistentStore {
+      const real = openActivityStore(name);
+      return {
+        ...bindStore(real),
+        setAthleteBicyclePaint: async (id, bicyclePaint) => {
+          const existing = await real.getAthlete(id);
+          return existing === undefined ? undefined : { ...existing, bicyclePaint };
         },
       };
     },

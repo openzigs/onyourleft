@@ -473,10 +473,10 @@ MOVE_CLONE="${CLONE}" expect_refused 'a tag that does not point at the commit ch
   'tag -- it does not point at the commit checked out' 0.2.0
 
 new_clone
-cp "${HERE}/release-key-fingerprint.txt" "${CLONE}/apps/instance/deploy/vps/release-key-fingerprint.txt"
+printf '# No key yet.\n<the owner'"'"'s release-signing key fingerprint>\n' > "${CLONE}/apps/instance/deploy/vps/release-key-fingerprint.txt"
 fixture_git -C "${CLONE}" commit --quiet -am placeholder && fixture_git -C "${CLONE}" push --quiet origin main
 ORIGIN_BEFORE="$(git -C "${ORIGIN}" for-each-ref --format='%(refname) %(objectname)')"
-expect_refused 'the committed placeholder anchor refuses every release' 'trust anchor --' 0.2.0
+expect_refused 'a placeholder anchor refuses every release' 'trust anchor --' 0.2.0
 fixture_git -C "${CLONE}" reset --quiet --hard HEAD~1 && fixture_git -C "${CLONE}" push --quiet --force origin main
 
 new_clone

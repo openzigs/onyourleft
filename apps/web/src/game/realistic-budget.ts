@@ -109,10 +109,13 @@ export const REALISTIC_TEXTURE_CEILING_PIXELS = 2048;
  *   at 1K and raise {@link REALISTIC_BUILD_BYTES} rather than take them to
  *   `structure`'s 512. A town's wall fills more of the screen than a
  *   farmstead's, for longer, and is seen from the road at a few metres.
- * - `people` 1024 — the owner's request of 2026-11-18: the one atlas every
- *   person wears (`realistic-assets.ts` §`REALISTIC_PEOPLE`), a row of tiles
- *   a person, the face and each garment 256 px. A person is drawn from 4 m
- *   and more, where a face is under a hundred pixels tall.
+ * - `people` 2048 — #5034: the heads, the bodies and the relief of the twelve
+ *   people beside the road (`realistic-assets.ts` §`REALISTIC_PEOPLE`), a face
+ *   and a body 512 px each and their relief at 256, so that a face holds up at
+ *   3 m. The library's own are 2048 px a face and a body: sixteen times the
+ *   memory, for texels no ride brings near enough to see.
+ * - `cyclist` 1024 — the scenery cyclist's one atlas (§`REALISTIC_CYCLIST`),
+ *   the first row of what every person wore until #5034.
  *
  * @test-facing held by `realistic-budget.test.ts`, which reads every committed
  * realistic file back off disk against it; the renderer spends it only on the
@@ -127,7 +130,8 @@ export const REALISTIC_TEXTURE_PIXELS = {
   bicycle: 1024,
   rider: 1024,
   town: 1024,
-  people: 1024,
+  people: 2048,
+  cyclist: 1024,
 } as const;
 
 /**
@@ -782,6 +786,12 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * in the pinned Chromium: 43 calls and 161 164 triangles on the hold. The
  * ruling has the number follow a saving down in the same pull request.
  *
+ * ⚠️ **43 → 42 with #5034**, which draws everybody beside the road in one
+ * call where the bodies and the flat pictures beyond them were two
+ * (`three-renderer.ts` §`PeopleBelt`). Measured 2026-12-28 in the pinned
+ * Chromium: 42 calls and 155 622 triangles on the hold. The ruling has the
+ * number follow a saving down in the same pull request.
+ *
  * ⚠️ **Not the village's real ceiling.** The tablet pair (#733 / #1537)
  * decides that when the device checks resume; the call count does not depend
  * on the GPU, so the pinned Chromium counts what the tablet would.
@@ -789,7 +799,7 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * @test-facing held by `realistic-town.browser.spec.ts` §"#1689", which counts the
  * frame at the WebGL entry points
  */
-export const REALISTIC_VILLAGE_DRAW_CALLS = 43;
+export const REALISTIC_VILLAGE_DRAW_CALLS = 42;
 
 /**
  * The most draw calls the owner's page may make on its village frame **while
@@ -802,7 +812,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 43;
  * ⚠️ **It applies only while Delivery runs** — owner ruling DL6b of
  * 2026-10-27 on the epic #1803, recorded as ADR 0059 D-3. A frame carrying no
  * round (`port.ts` §`SceneFrame.delivery` absent, every ordinary ride) is held
- * to the frozen 43, which this does not raise and does not replace:
+ * to the frozen 42, which this does not raise and does not replace:
  * {@link villageDrawCallCeiling} is the one place the choice is made. The
  * owner accepts the cost in dropped frames on the tablet for Delivery only,
  * while #1523 holds its GPU at its ceiling; that is why this is a second
@@ -836,6 +846,10 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 43;
  * three on top, unmoved. Measured 2026-12-27 in the pinned Chromium: 46
  * calls and 198 784 triangles with 20 of each piece.
  *
+ * ⚠️ **46 → 45 with #5034**: the frozen frame's own 43 → 42, and the belt's
+ * three on top, unmoved. Measured 2026-12-28 in the pinned Chromium: 45
+ * calls and 193 242 triangles with 20 of each piece.
+ *
  * ⚠️ **The call count is the desktop half.** It does not depend on the GPU,
  * so the pinned Chromium counts what the tablet would; what the three calls
  * COST there — frames over 20 ms, the GPU's frequency — is #1815's tablet
@@ -846,7 +860,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 43;
  * `realistic-budget-village.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const DELIVERY_VILLAGE_DRAW_CALLS = 46;
+export const DELIVERY_VILLAGE_DRAW_CALLS = 45;
 
 /**
  * The most triangles a Delivery village frame may submit — #2362, round 6 of
@@ -928,8 +942,12 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * eight on top, unmoved. Measured 2026-12-27 in the pinned Chromium: 51
  * calls and 183 566 triangles.
  *
+ * ⚠️ **51 → 50 with #5034**: the frozen frame's own 43 → 42, and the race's
+ * eight on top, unmoved. Measured 2026-12-28 in the pinned Chromium: 50
+ * calls and 177 834 triangles.
+ *
  * ⚠️ **A third village ceiling, not a reuse.** {@link REALISTIC_VILLAGE_DRAW_CALLS}
- * stays frozen at 43 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 46;
+ * stays frozen at 42 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 45;
  * this neither reuses nor changes either, and it is never the stylised
  * world's {@link LAP_RACE_SCENE_DRAW_CALLS}. It applies only while a
  * realistic frame carries a lap race (`port.ts` §`SceneFrame.lapRace`);
@@ -964,7 +982,7 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * `realistic-budget-lap-race.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const LAP_RACE_VILLAGE_DRAW_CALLS = 51;
+export const LAP_RACE_VILLAGE_DRAW_CALLS = 50;
 
 /**
  * Which village ceiling a frame is held to — #1815, DL6b: the Delivery
@@ -1006,8 +1024,8 @@ export const STYLISED_SCENE_DRAW_CALLS = 11;
  * ⚠️ **The stylised world's, not the village's.** ADR 0060 D-14 Q5 chose the
  * stylised world first, so the ceiling sits beside that world's own budget,
  * {@link STYLISED_SCENE_DRAW_CALLS}, as Delivery's sits beside the village's.
- * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 43 and
- * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 46: this neither reuses nor
+ * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 42 and
+ * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 45: this neither reuses nor
  * changes either, and {@link villageDrawCallCeiling} never returns it.
  *
  * ⚠️ **It applies only while a frame carries a lap race**
@@ -2062,11 +2080,11 @@ export const REALISTIC_WINTER_LIGHTS_TRIANGLES = 8_000;
 
 /**
  * The most triangles the people may add to a realistic frame — #1541:
- * **32 000**, sixteen bodies (`people.ts` §`PEOPLE_NEAR_MAX`) of at most
- * 2 000 each (`people-body.ts` §`PERSON_MAX_TRIANGLES`), in one draw call —
- * since the owner's request of 2026-11-18 three different MODELS in that one
- * call, each instance submitting the largest's triangles, 1 800 at most;
- * the impostors beyond add two triangles each, at most 64, in one more.
+ * **32 000**, everybody `people.ts` lets into view, in one draw call. Until
+ * #5034 sixteen bodies of 2 000 at most, and a flat figure of two triangles
+ * for each one beyond; since then everybody at one of three levels of
+ * detail or between two, each level given only where the frame has room for it
+ * (`people-levels.ts` §`PEOPLE_ROOM_TRIANGLES`, which is this figure).
  *
  * ⚠️ **Outside {@link REALISTIC_FRAME_TRIANGLES}, and NOT by that
  * constant's own rule**: people are drawn in the realistic world only. It is
@@ -2074,7 +2092,7 @@ export const REALISTIC_WINTER_LIGHTS_TRIANGLES = 8_000;
  * row, within this issue's stated budget" — and validation 0002 Part AJ is
  * the tablet's measurement of whether the frame has room for it. If it has
  * not, `quality.ts` §`QualitySettings.people` goes to 0 on the top rung until
- * it has. Their animation and slot textures are 1 MiB at most together, made
+ * it has. Their three tables are 1 MiB at most together, made
  * at load and in no committed file (`people-body.ts`
  * §`PERSON_ANIMATION_MAX_BYTES`), and `realistic-budget.test.ts` adds it to
  * the texture estimate beside their committed atlas.
@@ -2558,9 +2576,18 @@ export const REALISTIC_SHADE_WINDOW_BYTES = 4 * MEBIBYTE;
  * Since PR #2844's polish they are 243 932 and 126 304 — **370 236**, 20 809
  * fewer: an atlas with no dye in its trousers and no outline round a garment's
  * pieces is a smaller one — so the set is 48 527 306, 755 766 under.
- * The model ships without normals and the atlas at 1024 px, which is as
+ * The model shipped without normals and the atlas at 1024 px, which is as
  * small as three dressed people were made; the APK carries the same bytes
  * more, and a browser's first download does not move.
+ *
+ * ## Twelve Rocketbox people, inside the 100 MiB below — #5034
+ *
+ * `people.bin` (930 364), its three pictures (709 196, 774 362 and
+ * 1 314 052) and the scenery cyclist's own two files (93 484 and 46 582) are
+ * **3 868 040** bytes where the three people's two were 370 236: 3 497 804
+ * more. The set with its transcoder is **60 936 269**, 43 921 331 under. The
+ * APK carries the same bytes more, and a browser's first download does not
+ * move: the files are outside the precache.
  *
  * ## The female rider, inside the same 47 MiB — #2839
  *

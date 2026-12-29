@@ -50,6 +50,7 @@ import {
 
 import {
   DEFAULT_UNIT_SYSTEM,
+  type BicyclePaint,
   type KitColour,
   type RiderBody,
   type UnitSystem,
@@ -72,6 +73,7 @@ import type { StatementsPort } from '../instance/statements-port';
 import type { BlocksPort } from '../instance/blocks-port';
 import { UnitsProvider } from '../units/context';
 import type { UnitsPort } from '../units/store-port';
+import type { AthleteBicyclePaintPort } from '../athlete/bicycle-paint-port';
 import type { AthleteKitColourPort } from '../athlete/kit-colour-port';
 import type { AthleteRiderBodyPort } from '../athlete/rider-body-port';
 import type { MaskedWordsPort } from '../athlete/masked-words-port';
@@ -631,6 +633,11 @@ export interface AppShellProps {
    */
   readonly athleteKit?: AthleteKitColourPort | undefined;
   /**
+   * The settings screen's write of the paint of the rider's bicycle (#5046),
+   * with a port of its own and no choice without one, as the kit's.
+   */
+  readonly athleteBicycle?: AthleteBicyclePaintPort | undefined;
+  /**
    * The settings screen's write of which rider is drawn (#2839). A port of its
    * own for the reason `athlete/rider-body-port.ts` gives, optional like every
    * other port here, and the choice is absent without one, as the kit's is.
@@ -704,6 +711,13 @@ export interface AppShellProps {
    */
   readonly kitColour?: KitColour | undefined;
   /**
+   * The paint of the rider's bicycle, read from the athlete row at start-up
+   * (#5046). The initial value only, and undefaulted, for {@link kitColour}'s
+   * reason: `game/realistic-assets.ts` §`bicycleSchemeFor` is the one place a
+   * missing one becomes the default.
+   */
+  readonly bicyclePaint?: BicyclePaint | undefined;
+  /**
    * Which rider is drawn, read from the athlete row at start-up (#2839). The
    * initial value only, and undefaulted, for {@link kitColour}'s reason:
    * `game/rider-body.ts` §`riderBodyFor` is the one place a missing one
@@ -749,6 +763,9 @@ function viewFor(
     /** #2839: which rider is drawn, live, and its setter — the colour's shape. */
     readonly body: RiderBody | undefined;
     readonly onBodyChange: (body: RiderBody | undefined) => void;
+    /** #5046: the paint of the rider's bicycle, live, and its setter. */
+    readonly paint: BicyclePaint | undefined;
+    readonly onPaintChange: (paint: BicyclePaint | undefined) => void;
   },
   onLevelChosen: (chosen: boolean) => void,
   onDeliverySetup: (focused: boolean) => void,
@@ -904,6 +921,8 @@ function viewFor(
           kitColour={kit.colour}
           // #2839: the live value likewise.
           riderBody={kit.body}
+          // #5046: and the bicycle's paint.
+          bicyclePaint={kit.paint}
           // #423. A ride takes the screen over; this is how the shell hears.
           onImmersive={onImmersive}
           // #2362: a built-in level's card chosen, for the line under the title.
@@ -1006,6 +1025,8 @@ function viewFor(
           // #623, the same argument again: the recreated row carries no kit
           // colour, and `undefined` is what the game should then be told.
           onKitColourReset={kit.onChange}
+          // #5046, and no chosen paint.
+          onBicyclePaintReset={kit.onPaintChange}
           // #2839, the same again: a recreated row carries no chosen rider.
           onRiderBodyReset={kit.onBodyChange}
         />
@@ -1024,6 +1045,9 @@ function viewFor(
           {...(props.athleteKit === undefined ? {} : { kit: props.athleteKit })}
           kitColour={kit.colour}
           onKitColourChange={kit.onChange}
+          {...(props.athleteBicycle === undefined ? {} : { bicycle: props.athleteBicycle })}
+          bicyclePaint={kit.paint}
+          onBicyclePaintChange={kit.onPaintChange}
           {...(props.athleteRider === undefined ? {} : { rider: props.athleteRider })}
           riderBody={kit.body}
           onRiderBodyChange={kit.onBodyChange}
@@ -1187,6 +1211,8 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
   const [riderMass, setRiderMass] = useState<Kilograms | undefined>(props.riderMass);
   // #623. Seeded from the prop and then owned here, undefaulted, like the mass.
   const [kitColour, setKitColour] = useState<KitColour | undefined>(props.kitColour);
+  // #5046. The bicycle's paint: seeded from the prop and owned here likewise.
+  const [bicyclePaint, setBicyclePaint] = useState<BicyclePaint | undefined>(props.bicyclePaint);
   // #2839. Which rider is drawn: seeded from the prop and owned here likewise.
   const [riderBody, setRiderBody] = useState<RiderBody | undefined>(props.riderBody);
   /**
@@ -1379,6 +1405,8 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
                       onChange: setKitColour,
                       body: riderBody,
                       onBodyChange: setRiderBody,
+                      paint: bicyclePaint,
+                      onPaintChange: setBicyclePaint,
                     },
                     setLevelChosen,
                     setDeliverySetup,
