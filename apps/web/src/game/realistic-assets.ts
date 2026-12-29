@@ -58,12 +58,7 @@
 
 import { isNativeShell, platformCapacitor } from '../support/capacitor';
 
-import {
-  DEFAULT_BICYCLE_PAINT,
-  parseBicyclePaint,
-  type BicyclePaint,
-  type RiderBody,
-} from '@onyourleft/store';
+import type { BicyclePaint, RiderBody } from '@onyourleft/store';
 
 import type { BuildingRole, BuiltKind } from './buildings';
 import { GROWN_BARK_NAMES, type GrownBark } from './grown-maps';
@@ -821,17 +816,22 @@ export const AERO_BIKE_SCHEMES = [
   'white-green',
 ] as const satisfies readonly BicyclePaint[];
 export type AeroBikeScheme = (typeof AERO_BIKE_SCHEMES)[number];
-/** What a rider who never chose rides: the store's default, which Settings marks as chosen. */
-export const AERO_BIKE_DEFAULT_SCHEME: AeroBikeScheme = DEFAULT_BICYCLE_PAINT;
+/**
+ * What a rider who never chose rides: the store's `DEFAULT_BICYCLE_PAINT`, which
+ * Settings marks as chosen. ⚠️ **Restated, not imported**: a value from the store
+ * brings its database into the demo page, whose build refuses it
+ * (`tools/demo/forbidden-modules.ts`). `aero-bike.test.ts` holds this and
+ * {@link bicycleSchemeFor} to the store's.
+ */
+export const AERO_BIKE_DEFAULT_SCHEME: AeroBikeScheme = 'green-white';
 
 /**
  * The scheme a rider's choice names — #5046: the default for a rider who never
  * chose, and for anything that is not a scheme's key, whatever the type says.
- * The value came off an athlete row, and it picks which files are fetched. Read
- * by the store's own parser, so a ride and Settings cannot answer differently.
+ * The value came off an athlete row, and it picks which files are fetched.
  */
 export function bicycleSchemeFor(chosen: BicyclePaint | undefined): AeroBikeScheme {
-  return parseBicyclePaint(chosen);
+  return AERO_BIKE_SCHEMES.find((scheme) => scheme === chosen) ?? AERO_BIKE_DEFAULT_SCHEME;
 }
 
 /**
