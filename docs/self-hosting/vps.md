@@ -760,7 +760,7 @@ by mistake, and a server fix that cannot wait needs no app version.
    | Tool | What it does in a deploy |
    | --- | --- |
    | `trivy` | Scans the images for known security holes (CVEs). The deploy stops on one the gate does not allow. |
-   | `cosign` | Checks the signatures on the base images and on their security documents, against Docker's public key committed in this repository. |
+   | `cosign` | Checks the signature on the image the server runs on (and, for restic, on the compiler image too) and on its security documents, against Docker's public key committed in this repository. |
    | `regctl` | Lists and fetches those security documents from the image registry, for `cosign` and `trivy` to use. |
    | `jq`, `python3`, `zstd` | Read the JSON the others print, and look inside the built image's layers. |
 

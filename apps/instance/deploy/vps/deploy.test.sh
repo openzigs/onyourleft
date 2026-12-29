@@ -451,6 +451,11 @@ if grep -qxE '[0-9A-F]{40}|[0-9A-F]{64}' <<< "${anchor_lines}" && [ "$(grep -c '
 else
   bad 'the committed anchor holds exactly one key fingerprint'
 fi
+# And through deploy.sh's own parser: past the trust anchor, to the signature.
+new_box
+cp "${HERE}/release-key-fingerprint.txt" "${BOX}/apps/instance/deploy/vps/release-key-fingerprint.txt"
+expect_refused 'the committed anchor is read as one key, which did not sign the fixture tag' \
+  'signature -- the tag is not signed by the pinned release key' hosted-v1.0.0
 
 new_box
 printf '%s\n%s\n' "${PINNED}" "${OTHER}" > "${BOX}/apps/instance/deploy/vps/release-key-fingerprint.txt"
