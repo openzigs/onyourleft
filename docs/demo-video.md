@@ -877,5 +877,5 @@ shows the same words, numbers and places on every frame of every run; some edges
 shade differently.
 
 Not made yet: choosing from a list, picking a file, and a screen that needs a server.
-`browser/tutorial.browser.spec.ts` films short scripts in the browser gate, with no voice and no
-video file.
+`browser/tutorial.browser.spec.ts` and `browser/tutorial-cards.browser.spec.ts` film short scripts in
+the browser gate, with no voice and no video file.
