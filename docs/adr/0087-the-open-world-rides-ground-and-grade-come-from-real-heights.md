@@ -364,3 +364,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   deadband. What the rider sees and the distance ridden are unchanged: only the trainer write is
   walked and capped. D-3's height-step row stays at 4 m (40 % over a 10 m sample): it decides which
   tile heights are believed at all, and a grade it lets through is still clamped and walked.
+- **2026-12-29** — **D-5's title is no longer the whole of it: while the rider's own *Pause* holds a
+  ride, the grade sent does not come from the road.** [ADR 0126](0126-the-huds-pause-eases-the-trainer-to-a-flat-road.md),
+  Accepted that day, eases the trainer to 0 % through this ADR's walk, never to a heavier grade, and
+  walks the road back on *Resume* at the rate the ride started at, which is D-6.4's 1 % a second on a
+  road with real heights. D-5's rule that no game event sets resistance stands, and so does the rest
+  of D-6. ([#5056](https://github.com/openzigs/onyourleft/issues/5056))

@@ -12,12 +12,18 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0126 is [ADR 0126](../adr/0126-the-huds-pause-eases-the-trainer-to-a-flat-road.md)**,
+  taken by [#5056](https://github.com/openzigs/onyourleft/issues/5056) on 2026-12-29: the HUD's
+  *Pause* eases the trainer to a flat road, and *Resume* walks the hill back. **Accepted** by the
+  maintainer the same day. It
+  supersedes ADR 0087 D-5's title in part; ADR 0087 gained one dated `## Amendments` pointer. ⚠️ 0123
+  and 0124 are not free: they are claimed by the open pull requests for
+  [#5059](https://github.com/openzigs/onyourleft/issues/5059) and
+  [#5060](https://github.com/openzigs/onyourleft/issues/5060). The next free number is **0127**.
   ⚠️ **0125 is [ADR 0125](../adr/0125-a-button-may-name-the-service-a-ride-is-saved-for.md)**,
   taken by [#5064](https://github.com/openzigs/onyourleft/issues/5064) on 2026-12-29: a button may
   name the service a ride's file is saved for. **Proposed.** It would supersede ADR 0009 L1 and R3 in
-  part; ADR 0009 gained one dated `## Amendments` pointer. ⚠️ 0123, 0124 and
-  0126 are not free: open pull requests have them, #5065, #5073 and #5061 in that order. The next
-  free number is **0127**.
+  part; ADR 0009 gained one dated `## Amendments` pointer.
   ⚠️ **0122 is [ADR 0122](../adr/0122-a-road-bike-modelled-by-a-script-here-with-maps-baked-from-it.md)**,
   taken by [#5037](https://github.com/openzigs/onyourleft/issues/5037) on 2026-12-28: the realistic
   world's road bike is modelled by a script here, with maps baked from it. **Accepted** on
