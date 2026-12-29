@@ -19,11 +19,14 @@
  *   {@link FORESEEN_SECONDS} after it, by where each is walking and where
  *   they turn.
  * - **Nobody becomes somebody else.** Who a person is, is settled when they
- *   come into view and kept while they are in it.
+ *   come into view and kept while they are in it, however far one frame takes
+ *   the rider: a frame that is late is no other place. Where the ride IS
+ *   somewhere else, a restart or another part of the route, nobody is in both
+ *   views, and everybody is cast anew.
  * - **Somebody there is nobody left to be is not drawn**, until there is: then
  *   they fade in over some metres as the rider comes on, as everybody does at
  *   the edge of who is drawn ({@link CastPerson.present}), or not at all if
- *   the rider is near by then.
+ *   the rider is near by then. As much of them as has been there, stays.
  *
  * Two kinds are let be. A cold day has one person dressed to run, so runners
  * are never left out. And a crowd behind a gantry's barriers is a crowd: more
@@ -49,9 +52,6 @@ export const FORESEEN_SECONDS = 25;
 /** Somebody let in late fades in over this much of the rider's way to them, metres. */
 const LATE_METRES = 12;
 
-/** Further than this in one frame, metres, and the view has cut to somewhere else (`people-levels.ts`). */
-const CUT_METRES = 5;
-
 /** Somebody to be cast: a person, and how far from the eye they count as. */
 export interface CastWanted {
   readonly person: Person;
@@ -69,11 +69,12 @@ export interface CastPerson {
 interface Held {
   /** Nobody, while there is nobody for them to be. */
   readonly body: number | undefined;
-  readonly metres: number;
   /** What day they are dressed for: on another they are somebody else. */
   readonly wear: Wear;
   /** How far off they were when they were let in, where that was late. */
   readonly late: number | undefined;
+  /** The most of them there has been. @see CastPerson.present */
+  readonly present: number;
 }
 
 /** Seconds between the moments two walks are compared at. */
@@ -136,22 +137,20 @@ export class PeopleCast {
       if (held.body === undefined) return;
       (person.on === 'spectator' ? crowd : street).push({ person, body: held.body });
     };
-    const waiting: { readonly person: Person; readonly held: Held; readonly before: boolean }[] =
-      [];
+    const waiting: (CastWanted & { readonly wear: Wear; readonly before: boolean })[] = [];
     for (const { person, metres } of people) {
       const was = last.get(person.id);
       const wear = wearOn(person.look, nature);
-      const same = was?.wear === wear && Math.abs(was.metres - metres) <= CUT_METRES;
-      if (same && was.body !== undefined) cast(person, { ...was, metres });
-      else {
-        const held = { body: undefined, metres, wear, late: undefined };
-        waiting.push({ person, held, before: same });
-      }
+      const before = was?.wear === wear;
+      if (before && was.body !== undefined) {
+        const { late, present } = was;
+        const come = late === undefined ? 1 : Math.min(1, (late - metres) / LATE_METRES);
+        cast(person, { ...was, present: Math.max(present, come) });
+      } else waiting.push({ person, metres, wear, before });
     }
     // The nearest first: those who are seen best have the most to choose from.
-    waiting.sort((a, b) => a.held.metres - b.held.metres);
-    for (const { person, held, before } of waiting) {
-      const { metres } = held;
+    waiting.sort((a, b) => a.metres - b.metres);
+    for (const { person, metres, wear, before } of waiting) {
       const bodies = whoMay(person.look, nature);
       const free = (body: number): boolean =>
         !street.some((other) => other.body === body && meet(person, other.person));
@@ -161,16 +160,17 @@ export class PeopleCast {
           : (bodies.find(free) ?? (person.look.out === 'runs' ? bodies[0] : undefined));
       // Too near by now to fade in before the rider is beside them.
       const missed = before && metres < SOLID_METRES + LATE_METRES;
-      cast(person, missed ? held : { ...held, body, late: before ? metres : undefined });
+      cast(person, {
+        body: missed ? undefined : body,
+        wear,
+        late: before ? metres : undefined,
+        present: before ? 0 : 1,
+      });
     }
     this.#held = now;
-    return people.map(({ person, metres }) => {
-      const { body, late } = now.get(person.id) as Held;
-      if (body === undefined) return undefined;
-      return {
-        body,
-        present: late === undefined ? 1 : Math.min(1, Math.max(0, (late - metres) / LATE_METRES)),
-      };
+    return people.map(({ person }) => {
+      const { body, present } = now.get(person.id) as Held;
+      return body === undefined ? undefined : { body, present };
     });
   }
 }
