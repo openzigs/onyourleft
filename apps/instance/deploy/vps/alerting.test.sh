@@ -182,6 +182,17 @@ families() {
   awk '/^--- call$/ { if (n++) printf "%s ", f; f = "any" } /^-[46]$/ { f = $0 } END { if (n) printf "%s", f }' \
     "${F}/curl-calls" 2> /dev/null
 }
+# unbounded_retries: how many calls retry without a --retry-max-time of 20
+# seconds or less. The fake never waits, but the real curl sleeps through a
+# 429's whole Retry-After, which for a used-up daily quota can be hours.
+unbounded_retries() {
+  awk 'function done() { if (retry && !(bound > 0 && bound <= 20)) n++; retry = 0; bound = 0 }
+    /^--- call$/ { done() }
+    was == "--retry-max-time" { bound = $0 + 0 }
+    $0 == "--retry" { retry = 1 }
+    { was = $0 }
+    END { done(); print n + 0 }' "${F}/curl-calls"
+}
 calls() {
   if [ -f "${F}/curl-calls" ]; then grep -c '^--- call$' "${F}/curl-calls"; else printf '0'; fi
 }
@@ -471,6 +482,12 @@ if [ "$(families)" = '-4 -6' ] && [ "$(grep -cxF "${NTFY_URL}" <<< "$(sent)")" =
   ok "daily-check: the alert goes over IPv4 first, and over IPv6 when that is refused"
 else
   bad "daily-check: the alert goes over IPv4 first, and over IPv6 when that is refused"
+fi
+if [ "$(calls)" = 2 ] && [ "$(unbounded_retries)" = 0 ]; then
+  ok "daily-check: a refusal that says to come back tomorrow does not hold up the IPv6 try"
+else
+  out="$(sent)"
+  bad "daily-check: a refusal that says to come back tomorrow does not hold up the IPv6 try"
 fi
 
 new_case

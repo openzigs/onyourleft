@@ -499,13 +499,16 @@ vps_ping() {
 # provider can put many customers' servers in one /64, so a neighbour can have
 # used it up. curl left alone prefers IPv6. IPv6 is tried when IPv4 fails.
 # login-push.sh does the same by itself: it reads no other file.
+# --retry-max-time is what bounds the retries: ntfy's 429 for a used-up quota
+# can carry a Retry-After of hours, which curl's --retry sleeps through and
+# --max-time does not cap. curl gives up at once on a wait past the bound.
 vps_ntfy_push() {
   local config family
   config="$(vps_url_config "$1")" || return 1
   for family in -4 -6; do
     printf '%s\n' "${config}" |
-      curl "${family}" -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 -o /dev/null \
-        -H "Title: $2" -H 'Priority: high' -H 'Tags: warning' --data-raw "$3" --config - > /dev/null 2>&1 &&
+      curl "${family}" -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 --retry-max-time 20 \
+        -o /dev/null -H "Title: $2" -H 'Priority: high' -H 'Tags: warning' --data-raw "$3" --config - > /dev/null 2>&1 &&
       return 0
   done
   return 1
