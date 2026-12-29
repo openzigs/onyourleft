@@ -44,7 +44,7 @@ storage by its **origin**, so the address is part of where the rides are.
 
 ### D-2: the host is Cloudflare Pages, on its free plan
 
-Read on 2026-12-29. The build is 122 MB in about 465 files, its largest 13.8 MB.
+Read on 2026-12-29. The build is 127 MB in about 470 files, its largest 13.8 MB.
 
 | | Cloudflare Pages, free | GitHub Pages |
 |---|---|---|
@@ -99,11 +99,19 @@ a tag `vX.Y.Z` that is on `main` and names the version the app says it is there.
 no secret; another, in the environment `web-app`, holds the Cloudflare token and runs no code of this
 repository's. Being on the web is a decision each time, not something a tag does.
 
-⚠️ **The hosted instance's rules** (`docs/agents/instance.md`, *Hosted deploy rules*), which let no
-workflow hold a deploy credential, **are about a server that holds riders' data**. This is a directory of
-files that are public in this repository, on a host that never has a ride. The token can replace the page, though, and a replaced
-page could read the rides in a browser that opens it. So it may do that and nothing else (`docs/web-app.md`),
-and only a run from `main` can reach it.
+⚠️ **This is an exception to a standing rule, and the maintainer has to say so.** Section 5 of the
+hosted deploy rules (`docs/agents/instance.md`) says that *"no workflow gains a deploy credential of
+any kind, a deploy step or a hostname"*, and that it binds every change. It was written, on
+2026-12-04, for the server that holds riders' data. #5059, on 2026-12-29, asks for this workflow and
+for its secrets to be the maintainer's step, so the workflow is written, and it can do nothing until
+the maintainer makes the project, the token and the environment. The rule's text is not changed here.
+
+The two cases differ: these are static files that are public in this repository, on a host that is
+never sent a ride. They are alike in one way that matters. Whoever holds the token can replace the
+page, and a replaced page could read the rides in any browser that opens it. So the token may publish Pages
+projects and nothing else, only a run from `main` can reach it, and the maintainer approves each run
+(`docs/web-app.md`). The alternative that needs no exception is for the maintainer to publish the
+workflow's artifact from their own computer.
 
 ### D-6: a new version never changes the app under a ride
 
@@ -147,7 +155,8 @@ merged without the maintainer's approval.
    see these requests for up to 7 days, which is what the policy says of map tiles and is **not
    checked for a Pages project**. Recommended: approve the words, and check that figure in the
    dashboard before the first publication.
-3. **The token.** Recommended: yes to a Cloudflare token in the GitHub environment `web-app`, with
+3. **The token, and the exception to section 5 of the hosted deploy rules (D-5).** Recommended: yes to
+   both, and one sentence in that section naming this workflow. A Cloudflare token in the GitHub environment `web-app`, with
    *Cloudflare Pages: Edit* and nothing else, reachable from `main` alone and only after the
    maintainer approves the run (a required reviewer on that environment).
 4. **How many earlier releases to keep files for.** Recommended: the releases of the last 30 days.
@@ -161,7 +170,7 @@ merged without the maintainer's approval.
 - The address can never move. That is the largest cost, and it starts with the first rider.
 - Every rider's rides are one *clear browsing data* from gone, on a platform where people do that. The page says so.
 - A fourth build to keep working. It is the product build in a mode, and the browser gate builds and rides it.
-- Each publication is larger than the release, by what earlier ones had: up to 122 MB for each, far
+- Each publication is larger than the release, by what earlier ones had: up to 127 MB for each, far
   less where the realistic set is unchanged, and far under 20,000 files.
 - A `three` that changes its transcoder stops this build until D-4's two places are looked at again.
 - Whoever holds the token or the Cloudflare account can replace the page that reads the rides. A

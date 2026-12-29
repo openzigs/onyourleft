@@ -18,9 +18,11 @@
 # every action pinned to a full commit SHA, and each input reaches a script as
 # an environment variable, never pasted into it.
 #
-# This is not the hosted instance (docs/agents/instance.md, "Hosted deploy
-# rules"): that is a server holding riders' data, which no workflow may reach.
-# This is a directory of static files that are already public in this repository.
+# ⚠️ `publish` holds a deploy credential, which section 5 of the hosted deploy
+# rules (docs/agents/instance.md) forbids a workflow. #5059 asks for this one;
+# ADR 0123 D-5 puts the exception to the maintainer, and until they make the
+# environment and its token it can publish nothing. It must never reach the
+# hosted instance.
 
 name: Browser copy release
 
@@ -93,7 +95,7 @@ jobs:
           done
 
       - name: Set up Node
-        #   gh api repos/actions/setup-node/git/ref/tags/v7.1.0 --jq .object.sha
+        #   gh api repos/actions/setup-node/git/ref/tags/v7.2.0 --jq .object.sha
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
