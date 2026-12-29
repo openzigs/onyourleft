@@ -71,19 +71,28 @@ describe('nobody is met twice on one street — #5034', () => {
   const origin = corridorOrigin(profile);
   const PACE = 8;
 
-  /** Who is in view as the village street is ridden, both its pavements, each two fifths of a second. */
-  function ride(clock: number): readonly (readonly CastWanted[])[] {
+  const EVERY = Array.from(
+    { length: Math.ceil(460 / (PACE * 0.4)) },
+    (_, at) => 640 + at * PACE * 0.4,
+  );
+
+  /** Who is in view at each of `alongs` of the village street, both its pavements: each two fifths of a second. */
+  function ride(
+    clock: number,
+    alongs: readonly number[] = EVERY,
+    pace = PACE,
+  ): readonly (readonly CastWanted[])[] {
     const start = atStartLine(profile);
     const views: CastWanted[][] = [];
-    for (let along = 640; along < 1_100; along += PACE * 0.4) {
+    for (const along of alongs) {
       const { camera, people = NO_PEOPLE } = sceneFrame({
         profile,
         origin,
         state: {
           ...start,
           ride: { ...start.ride, distance: metres(along) },
-          elapsed: seconds(clock + along / PACE),
-          ridden: seconds(clock + along / PACE),
+          elapsed: seconds(clock + along / pace),
+          ridden: seconds(clock + along / pace),
         },
         people: PEOPLE_NEAR_MAX,
       });
@@ -169,6 +178,69 @@ describe('nobody is met twice on one street — #5034', () => {
       }
     },
   );
+
+  // A frame that is late moves the rider as far as the ride went on for: 5.6 m, 6.4 m and 11.2 m.
+  it.each([
+    [14, 0.4],
+    [8, 0.8],
+    [14, 0.8],
+  ])(
+    'changes nobody in view where a ride at %d m/s stalls for %d s, and stands nobody new near by',
+    (pace, stall) => {
+      const alongs: number[] = [];
+      for (let along = 640, at = 0; along < 940; at += 1) {
+        alongs.push(along);
+        along += pace * (at % 12 === 11 ? stall : 0.25);
+      }
+      const views = ride(0, alongs, pace);
+      for (const nature of [SUMMER, WINTER]) {
+        const cast = new PeopleCast();
+        let last = new Map<number, { body: number | undefined; present: number }>();
+        let [kept, leftOut] = [0, 0];
+        views.forEach((people, frame) => {
+          const gone = (alongs[frame] as number) - (alongs[frame - 1] ?? 640);
+          const given = cast.give(people, nature);
+          const now: typeof last = new Map();
+          people.forEach(({ person }, at) => {
+            const { body, present } = given[at] ?? { body: undefined, present: 0 };
+            now.set(person.id, { body, present });
+            const was = last.get(person.id);
+            if (was === undefined) return;
+            if (was.body === undefined) {
+              leftOut += 1;
+              // Whoever was not there begins from nothing.
+              expect(present, `frame ${String(frame)}`).toBe(0);
+              return;
+            }
+            kept += 1;
+            expect(body, `frame ${String(frame)}`).toBe(was.body);
+            // And comes no faster than the rider and they do: they walk under 4 m/s.
+            expect(present - was.present).toBeLessThanOrEqual((gone + 4 * (gone / pace)) / 12);
+            expect(present).toBeGreaterThanOrEqual(was.present);
+          });
+          last = now;
+        });
+        expect(kept).toBeGreaterThan(500);
+        expect(leftOut).toBeGreaterThan(50);
+      }
+    },
+  );
+
+  it('is cast anew where the ride is somewhere else: further along, and back at its start', () => {
+    const views = ride(0, [712, 720, 900, 720]);
+    const cast = new PeopleCast();
+    views.forEach((people, at) => {
+      const given = cast.give(people, SUMMER);
+      if (at < 2) return;
+      // Nobody is in both views, so nobody is held to who was in the last one.
+      const before = new Set((views[at - 1] ?? []).map(({ person }) => person.id));
+      expect(people.filter(({ person }) => before.has(person.id))).toEqual([]);
+      expect(people.length).toBeGreaterThan(5);
+      expect(given).toEqual(new PeopleCast().give(people, SUMMER));
+      // And they are there at once: there is nothing for them to fade in from.
+      for (const who of given) expect(who?.present ?? 1).toBe(1);
+    });
+  });
 });
 
 describe('who somebody is among the others — #5034', () => {
@@ -237,12 +309,37 @@ describe('who somebody is among the others — #5034', () => {
     expect(new PeopleCast().give(wanted([last]), SUMMER)[0]?.present).toBe(1);
   });
 
+  it('keeps as much of somebody let in late as there has been, though they walk away', () => {
+    const people = oneTooMany(SUMMER, 60);
+    const last = people.at(-1) as Person;
+    for (const [nearest, there] of [
+      [40, 1],
+      [last.z - 6, 0.5],
+    ] as const) {
+      const cast = new PeopleCast();
+      bodiesOf(cast, people);
+      const share = (z: number) =>
+        cast.give(wanted([{ ...last, z }]), SUMMER)[0]?.present ?? Number.NaN;
+      expect(share(last.z)).toBe(0);
+      expect(share(nearest)).toBe(there);
+      // The rider has stopped, and they walk off, past where they were let in.
+      for (let z = nearest; z < last.z + 20; z += 2) expect(share(z), String(z)).toBe(there);
+      // And on, once they are nearer than they had been.
+      expect(share(SOLID_METRES)).toBe(1);
+    }
+  });
+
   it('does not begin to draw somebody the rider is already beside', () => {
     const cast = new PeopleCast();
     const people = oneTooMany(SUMMER, SOLID_METRES);
     const last = people.at(-1) as Person;
     expect(bodiesOf(cast, people).at(-1)).toBeUndefined();
     expect(bodiesOf(cast, [last], SUMMER, 1)).toEqual([undefined]);
+    // Nor where one frame has taken the rider from far off to beside them.
+    const stalled = new PeopleCast();
+    const off = oneTooMany(SUMMER, 60);
+    expect(bodiesOf(stalled, off).at(-1)).toBeUndefined();
+    expect(bodiesOf(stalled, [off.at(-1) as Person], SUMMER, 40)).toEqual([undefined]);
   });
 
   it('is somebody else on another kind of day, at once', () => {
