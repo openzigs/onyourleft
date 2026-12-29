@@ -473,7 +473,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   and no source is admitted or barred by this entry.
   ([#1293](https://github.com/openzigs/onyourleft/issues/1293))
 - **2026-12-28** — **One row is added to D-10's In table by another ADR.** [ADR 0121](0121-microsofts-rocketbox-people-and-movements-beside-the-road.md)
-  D-1 (**Proposed**; the maintainer approved the source that day) admits Microsoft's Rocketbox library,
+  D-1 (**Accepted** 2026-12-29) admits Microsoft's Rocketbox library,
   `MIT`, at one commit, for the people beside the realistic road and their movements. For that library
   alone it supersedes D-9's *"an asset is `CC0-1.0` or `CC-BY-4.0`"*. The **Out** table stands, Mixamo in
   it, and D-11 holds.
