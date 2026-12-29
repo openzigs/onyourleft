@@ -22,6 +22,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { PUBLISHED_BASEMAP_URL } from '../src/map/basemap';
 import { MAP_NOT_LOADED_TEXT } from '../src/map/MapPanel';
 import { APP_STORE_URL, GOOGLE_PLAY_URL } from '../src/support/store-links';
+import { hrefFor, routeById } from '../src/shell/routes';
 import { carryOver } from '../tools/web-app/carry-over';
 import { filesUnder, namedByContents } from '../tools/web-app/web-app-build';
 
@@ -30,6 +31,7 @@ import { webAppServer, type WebAppServer } from './web-app-server';
 const WEB = fileURLToPath(new URL('..', import.meta.url));
 const OUTPUT = join(WEB, 'web-app', 'dist');
 const TILES = new URL(PUBLISHED_BASEMAP_URL).origin;
+const INSTANCE = routeById('instance');
 
 let scratch: string;
 let first: string;
@@ -160,7 +162,16 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
         const page = await context.newPage();
         await page.goto(`${server.origin}/#/about`);
         const statuses = await page.evaluate(
-          (paths) => Promise.all(paths.map(async (path) => (await fetch(path)).status)),
+          // The whole body, not only its headers: a file still on its way when the
+          // page closes is not kept, and the next visit rightly asks for it again.
+          (paths) =>
+            Promise.all(
+              paths.map(async (path) => {
+                const response = await fetch(path);
+                await response.arrayBuffer();
+                return response.status;
+              }),
+            ),
           files,
         );
         expect(statuses).toEqual(files.map(() => 200));
@@ -274,6 +285,28 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
     ).toHaveAttribute('href', new RegExp(`/tree/v${version.replaceAll('.', '\\.')}$`));
     await page.getByRole('link', { name: 'Credits', exact: true }).first().click();
     await expect(page.locator('main')).toContainText('OpenStreetMap contributors');
+  });
+
+  test('offers no server: About says so, a typed Instance address does too, and none is asked', async ({
+    page,
+  }) => {
+    const elsewhere: string[] = [];
+    page.on('request', (request) => {
+      if (/^http/.test(request.url()) && !request.url().startsWith(server.origin)) {
+        elsewhere.push(request.url());
+      }
+    });
+    const why =
+      'This copy in a browser cannot connect to a server, so riding with other people is not offered here.';
+    await page.goto(`${server.origin}/${hrefFor(routeById('about'))}`);
+    await expect(page.locator('main')).toContainText(why);
+    await page.goto(`${server.origin}/${hrefFor(INSTANCE)}`);
+    await expect(page.locator('h1')).toHaveText(INSTANCE.title);
+    await expect(page.locator('main')).toContainText(why);
+    await page.goto(`${server.origin}/#/more`);
+    await expect(page.locator('main').getByRole('link', { name: 'Settings' })).toBeVisible();
+    await expect(page.locator(`a[href="${hrefFor(INSTANCE)}"]`)).toHaveCount(0);
+    expect(elsewhere).toEqual([]);
   });
 
   test('runs the realistic world’s texture transcoder in a worker, which the vendored one cannot', async ({

@@ -48,7 +48,9 @@ export function contentSecurityPolicy(scriptHashes: readonly string[]): string {
     "img-src 'self' blob: data:",
     "media-src 'self' blob:",
     "font-src 'self'",
-    "connect-src 'self' https: http: wss: ws: blob: data:",
+    // The map's host, and a rider's own computer on their network, which looks at the
+    // camera's pictures. No socket: only a room has one, and this copy offers no instance.
+    "connect-src 'self' https: http: blob: data:",
     "worker-src 'self' blob:",
     "manifest-src 'self'",
     "object-src 'none'",

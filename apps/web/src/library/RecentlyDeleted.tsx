@@ -10,7 +10,7 @@ import { ConfirmDialog } from '../design/ConfirmDialog';
 import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { formatStartedAt } from '../format';
-import { syncOffered } from '../support/release-channel';
+import { inBrowserCopy } from '../support/release-channel';
 import { rideTitle } from './ride-title';
 import type { LibraryPort } from './store-port';
 
@@ -43,11 +43,11 @@ export interface RecentlyDeletedProps {
 export const RECENTLY_DELETED_TEXT =
   'A deleted ride stays here for 30 days, then it is removed for good. While it is here it is not in your activities or totals, and it is not synced, raced, matched to segments or included in an export.';
 
-/** {@link RECENTLY_DELETED_TEXT}, which in a copy that cannot sync (#5059) names no sync. */
+/** {@link RECENTLY_DELETED_TEXT}, which in the copy that opens in a browser (#5059) names no sync. */
 export function recentlyDeletedText(): string {
-  return syncOffered()
-    ? RECENTLY_DELETED_TEXT
-    : RECENTLY_DELETED_TEXT.replace('not synced, raced', 'not raced');
+  return inBrowserCopy()
+    ? RECENTLY_DELETED_TEXT.replace('not synced, raced', 'not raced')
+    : RECENTLY_DELETED_TEXT;
 }
 
 /** Said when the list could not be read. */

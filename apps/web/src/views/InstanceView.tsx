@@ -44,9 +44,8 @@ import { ListDetail, SELECTED_HEADING_ID, useTwoPanes } from '../shell/ListDetai
 import { hrefFor, hrefForInstanceSection, INSTANCE_ROUTE, routeById } from '../shell/routes';
 import { InstanceDevices } from './InstanceDevices';
 import { CHANGE_NAME_TEXT, InstanceNamePanel } from './InstanceName';
-import { CANNOT_SYNC_TEXT, syncOffered } from '../support/release-channel';
 import { ConnectFlow } from './ConnectFlow';
-import { CARD_MEANS, InstanceKeys } from './InstanceKeys';
+import { InstanceKeys } from './InstanceKeys';
 import { OWNER_CLAIM_TEXT } from './OwnerClaim';
 import { RecoverAccount } from './RecoverAccount';
 import { RecoveryAddressesPanel, RecoveryNudge } from './RecoveryAddresses';
@@ -55,7 +54,6 @@ import { SyncPanel } from './SyncPanel';
 import {
   ALL_INSTANCE_SECTIONS_TEXT,
   INSTANCE_SECTIONS,
-  sectionsWithoutSync,
   INSTANCE_SECTIONS_LABEL,
   NO_INSTANCE_SECTION_HEADING,
   NO_INSTANCE_SECTION_TEXT,
@@ -104,10 +102,6 @@ export { RECOVERY_CODES_LEAD } from './RecoveryCodes';
  * write-up line).
  */
 
-/** What a sync sends, which a copy that cannot sync leaves out (#5059). */
-const RECEIVES_A_SYNC =
-  'Only if you sync with it, which needs the server’s card: your rides, whole, with their positions and heart rate, their write-ups and side-camera reports, a summary of each, your goals, notes and documents, your saved workouts and your workout goals. They are sealed on this device for the server alone, and stay on this device too. Nothing is synced until you press Sync now.';
-
 /**
  * What an instance receives from this app. Kept visible. ⚠️ Since #778's
  * second pass it names a private room (#784, #785) and sync (#1195) too — a
@@ -123,7 +117,7 @@ export const INSTANCE_RECEIVES: readonly string[] = [
   // #3742: the one email address the app asks for, and only if the rider gives it.
   'Only if you add one: an email address to recover your account by, sealed, which the server keeps with your account and mails a code to.',
   'Only if you make or join a private room: the route of a room you make, the code you type to join one, your power and cadence while you ride in it, the weight you declare once as you join, and a race’s result.',
-  RECEIVES_A_SYNC,
+  'Only if you sync with it, which needs the server’s card: your rides, whole, with their positions and heart rate, their write-ups and side-camera reports, a summary of each, your goals, notes and documents, your saved workouts and your workout goals. They are sealed on this device for the server alone, and stay on this device too. Nothing is synced until you press Sync now.',
   'Only if you ask it for one: a ride’s numbers for a write-up, sealed, and — if you store your own key for a hosted service there and agree to it — that key, sealed, and your list of words to mask, and your privacy zones: their names, where they are and how large. Only if you switch them on: a summary of each block you have ridden, for a re-plan during the ride, and the side camera’s pictures, both sealed.',
 ];
 
@@ -139,22 +133,6 @@ export const INSTANCE_RECEIVES_SUMMARY =
   'device type, and, if the server asks you to sign up, the username, email address, 18-or-over ' +
   'confirmation and health-data consent you give; your rides and anything else go only when you ' +
   'choose to send them.';
-
-/**
- * `text`, or in a copy that cannot sync (#5059) `text` with `sync` out of it —
- * so that the two are one sentence, and a reworded one that no longer holds
- * `sync` fails `no-sync-in-this-copy.a11y.test.tsx`.
- */
-function unlessNoSync(text: string, sync: string, instead = ''): string {
-  return syncOffered() ? text : text.replace(sync, instead);
-}
-
-function receivesSummary(): string {
-  return unlessNoSync(
-    INSTANCE_RECEIVES_SUMMARY,
-    '; your rides and anything else go only when you choose to send them',
-  );
-}
 
 /**
  * Who holds it. Kept visible once connected. ⚠️ Since #4015 it names the
@@ -266,24 +244,14 @@ function ReceivesList(): JSX.Element {
   return (
     <>
       <ul>
-        {INSTANCE_RECEIVES.filter((each) => syncOffered() || each !== RECEIVES_A_SYNC).map(
-          (sentence) => (
-            <li key={sentence}>{sentence}</li>
-          ),
-        )}
+        {INSTANCE_RECEIVES.map((sentence) => (
+          <li key={sentence}>{sentence}</li>
+        ))}
       </ul>
-      <p>
-        {unlessNoSync(
-          INSTANCE_BELONGS_TO_ITS_OPERATOR,
-          ' invitation only, for adults in the United States, and the project can read what you sync to it.',
-          ' invitation only, for adults in the United States.',
-        )}
-      </p>
+      <p>{INSTANCE_BELONGS_TO_ITS_OPERATOR}</p>
       <p>{PUBLIC_ROOMS_ADULTS_ONLY}</p>
       <p>{VOICE_CHAT_IS_DISCORD}</p>
-      <p>
-        {unlessNoSync(ONE_RIDER_PER_INSTALL, 'every ride, sync and room', 'every ride and room')}
-      </p>
+      <p>{ONE_RIDER_PER_INSTALL}</p>
     </>
   );
 }
@@ -293,7 +261,7 @@ function Receives(): JSX.Element {
   return (
     <KeptVisible>
       <h2>{INSTANCE_RECEIVES_LEAD}</h2>
-      <p>{receivesSummary()}</p>
+      <p>{INSTANCE_RECEIVES_SUMMARY}</p>
       <ReceivesList />
     </KeptVisible>
   );
@@ -311,7 +279,7 @@ function ReceivesBeforeConnect(): JSX.Element {
   return (
     <div>
       <KeptVisible>
-        <p>{receivesSummary()}</p>
+        <p>{INSTANCE_RECEIVES_SUMMARY}</p>
       </KeptVisible>
       <details className="oyl-details">
         <summary>{INSTANCE_RECEIVES_LEAD}</summary>
@@ -672,9 +640,7 @@ export function InstanceView({
    * the instance once, on arrival, as it did on the one page — choosing a
    * section asks the instance nothing.
    */
-  const listed = (
-    syncOffered() ? INSTANCE_SECTIONS : sectionsWithoutSync(CANNOT_SYNC_TEXT, CARD_MEANS)
-  ).filter((section) => {
+  const listed = INSTANCE_SECTIONS.filter((section) => {
     switch (section.id) {
       case 'sync':
         return sync !== undefined;

@@ -29,7 +29,7 @@ import {
   RIDER_TEXT_DISCLOSURE_ID,
   RiderTextDisclosure,
 } from '../../rider-text/RiderTextDisclosure';
-import { goalsWords } from '../../rider-text/words';
+import { GOALS_WORDS } from '../../rider-text/words';
 import type { SettingsViewProps } from '../SettingsView';
 import { useInstanceState } from './ServerAndStorageGroup';
 
@@ -70,7 +70,7 @@ export function AiAnalysisGroup({
         kind="goal"
         textKey={GOALS_KEY}
         maximum={MAXIMUM_GOALS_CHARACTERS}
-        words={goalsWords()}
+        words={GOALS_WORDS}
         headingLevel={3}
         disclosure="above"
       />

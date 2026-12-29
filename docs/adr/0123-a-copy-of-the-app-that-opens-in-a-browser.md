@@ -10,7 +10,9 @@
 - **Number**: **0123**, the next free number in the three numbering records on 2026-12-29
 - **Supersedes**: nothing
 - **Relates to**: [ADR 0036](0036-a-self-hostable-instance-server-now.md) D-3 (nothing starts to need an instance)
-  and D-7 (no paid service); [ADR 0024](0024-offline-and-caching-posture.md) and
+  and D-7 (no paid service);
+  [ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-11 (which copies of the app are
+  offered encrypted features); [ADR 0024](0024-offline-and-caching-posture.md) and
   [ADR 0027](0027-a-tab-left-behind-by-another-tabs-update.md) (the service worker and updates);
   [ADR 0003](0003-platform-support-matrix.md) D-7 (what a browser without Bluetooth is told);
   [ADR 0026](0026-realistic-game-world.md) D-7 (what is not precached);
@@ -69,9 +71,10 @@ thousand first visits a month. The headers decide it on their own.
 - **`script-src 'self' 'wasm-unsafe-eval'` and one hash.** Scripts of this origin; WebAssembly, for the
   textures, the pose model and the router; and the inline script that picks the palette before the
   first paint, by the hash of its text, worked out from the page that was built.
-- **`connect-src` names schemes, not hosts**: `https:`, `http:`, `wss:` and `ws:`. A rider types
-  their instance's address, and their side camera computer's, which may be a plain `http:` address
-  on their own network. A list of hosts would break both. ⚠️ So this header does **not** say where the
+- **`connect-src` names schemes, not hosts**: `https:` and `http:`. A rider types
+  the address of the computer that looks at their camera's pictures, which may be a plain `http:` address
+  on their own network, and a list of hosts would break that. There is no `wss:` or `ws:`, because only a
+  room opens a socket and this copy offers none (D-7). ⚠️ So this header does **not** say where the
   app may send things. `no-network.test.ts` does, in the code, and it is unchanged.
 - **`worker-src 'self' blob:`**, because the texture loader starts its workers from text it holds.
 - **`style-src 'unsafe-inline'`**, because the dialog component writes a `<style>` while one is open.
@@ -79,7 +82,7 @@ thousand first visits a month. The headers decide it on their own.
   is in nobody's frame and holds none. A frame could lay a page of its own over a control that sets a trainer's resistance.
 - **`Permissions-Policy`** refuses geolocation, the microphone, payment, USB, serial, HID and MIDI,
   which the app never asks for. Bluetooth and the camera are left to the page's own prompt.
-- **`Referrer-Policy: no-referrer`**, so neither the tile host nor an instance is told the page.
+- **`Referrer-Policy: no-referrer`**, so the tile host is not told the page.
 - **`Cache-Control`**: a day for files whose name changes with their bytes, those of `assets/`, `light/`,
   `routing/` and `pose/` and the two sets of D-6, and not a year, because a rule
   matches a path and a missing file's 404 may carry it too (not documented by Cloudflare, not checked): a
@@ -140,11 +143,28 @@ Edit* and nothing else; and the exception written in section 5 and in the test, 
 ### D-7: what the page tells a rider
 
 In this copy alone, Home says that rides are kept in this browser and copied to no other, and that
-clearing its browsing data deletes them, with the way to a copy. It says the same with an instance
-connected, because **this copy cannot sync**: a page loaded from a website is offered no encrypted
-feature ([ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-11), and sync is one.
+clearing its browsing data deletes them, with the way to a copy.
 Home also says, in a browser with no Bluetooth, that it cannot reach a trainer, what does work, and where the two apps are. The browser is asked to keep the storage, as it
 already was (ADR 0024 D-5). About says which copy it is and its version, and links that version's source.
+
+**This copy offers no instance, and makes no request to one.** A page loaded from a website is offered
+no encrypted feature ([ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-11), and an
+instance that holds keys signs a rider in only by an encrypted request. Every instance set up the documented way
+holds keys, and so does the project's own, so this copy could sign in to none of them, and rooms, sync,
+invitations and write-ups would each be refused after the rider had typed an address. So:
+
+- `shell/offered.ts` offers no instance in this copy, as it does on iOS: the Instance, Moderation and Operate
+  screens, rooms, AI analysis and their settings and links are not there, and the address of one of those screens
+  says why not. The side camera stays, because it needs no instance. About says: *"This copy in a browser cannot
+  connect to a server, so riding with other people is not offered here."*
+- `instance/instance-transport.ts`, the one module that reaches an instance, refuses in this copy before it
+  sends a request or opens a socket. `no-server-in-this-copy.a11y.test.tsx` holds that, and reads every screen
+  of this copy for a word that points at a server.
+
+Nothing that works with no instance is lost. To offer it later, a decision must first supersede or narrow ADR 0047
+D-11 for a page at our own address. Then the entry in `offered.ts`, the refusal in `instance-transport.ts`, the
+socket schemes of D-3 and the words above change:
+[#5094](https://github.com/openzigs/onyourleft/issues/5094).
 
 ### D-8: what the host sees, and the privacy policy
 
@@ -251,6 +271,9 @@ Both were read in the code and not measured.
    After a page has been open for longer than that its next view may not load, and it says so and offers a reload.
 5. **Is this page the one to send riders to before it has had a ride with a real trainer?**
    Recommended: no. Publish it, ride it once at the real address, then link it.
+6. **May this copy go out with no server (D-7)?** Recommended: yes. Riding alone, the trainer and every ride kept
+   here work without one, and the page says so. Whether a page at our address may ever use the encrypted features is a
+   decision on ADR 0047 D-11, and waits in [#5094](https://github.com/openzigs/onyourleft/issues/5094).
 
 ## Consequences
 
@@ -259,7 +282,7 @@ Both were read in the code and not measured.
 - Each first ride of a mapped route is some tens of counted reads at the map host, and nothing there
   absorbs a repeat (D-9).
 - Every rider's rides are one *clear browsing data* from gone, on a platform where people do that. The page says so.
-  This copy cannot sync (D-7), so an export is the only second copy.
+  This copy connects to no instance (D-7), so an export is the only second copy.
 - A fourth build to keep working. It is the product build in a mode, and the browser gate builds and rides it.
 - Each publication is larger than the release, by what earlier ones had: up to 127 MB for each, far
   less where the realistic set is unchanged, and far under 20,000 files.

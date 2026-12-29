@@ -27,7 +27,6 @@ import { Button } from '../design/Button';
 import { FileDrop } from '../design/FileDrop';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
-import { syncOffered } from '../support/release-channel';
 import { RIDER_TEXT_NO_STORE } from './RiderTextBox';
 import {
   RIDER_TEXT_DISCLOSURE_ID,
@@ -64,8 +63,7 @@ export function documentAdded(name: string): string {
 
 /** Said once a document is removed. */
 export function documentRemoved(name: string): string {
-  const removed = `Removed “${name}”.`;
-  return syncOffered() ? `${removed} It is removed from your instance at the next sync.` : removed;
+  return `Removed “${name}”. It is removed from your instance at the next sync.`;
 }
 
 /**

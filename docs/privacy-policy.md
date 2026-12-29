@@ -363,7 +363,7 @@ own computer, which travels unencrypted when your computer's address starts with
 ## The app as a web page
 
 The same app opens in a browser, at an address of this project's, with nothing to install. All of
-this policy covers it. Two things are different from the Android and iOS apps.
+this policy covers it. Three things are different from the Android and iOS apps.
 
 **The page has a host.** Cloudflare serves the app's own files for us: its code, pictures and sounds.
 For each file your browser asks for, Cloudflare sees your IP address, the time, your browser type and
@@ -389,8 +389,10 @@ little.
 device. Another browser does not have them, and neither do we. Clearing that browser's browsing data
 deletes them. The app asks the browser not to remove them when the device is short of space; the
 browser may refuse, and Settings says which it answered. To keep a copy, use **Files → Take everything
-with you**. This copy cannot sync your rides with an instance: only the Android app can, or a copy
-of the web app loaded from your own computer.
+with you**.
+
+**This copy cannot connect to an instance**, and sends nothing to one. What this policy says about an
+instance does not apply to it.
 
 ## An instance you connect to
 

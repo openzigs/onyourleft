@@ -28,9 +28,11 @@ describe('the browser copy’s headers — #5059', () => {
     expect(directive(policy, 'frame-ancestors')).toBe("'none'");
   });
 
-  it('lets a rider reach the instance they typed, on a private address as well', () => {
+  it('lets a rider reach their own computer on a private address, and opens no room’s socket', () => {
     const allowed = directive(contentSecurityPolicy([]), 'connect-src')?.split(' ');
-    expect(allowed).toEqual(expect.arrayContaining(["'self'", 'https:', 'wss:', 'http:', 'ws:']));
+    expect(allowed).toEqual(expect.arrayContaining(["'self'", 'https:', 'http:']));
+    expect(allowed).not.toContain('wss:');
+    expect(allowed).not.toContain('ws:');
   });
 
   it('sends the policy with every file, the worker and a script among them', () => {

@@ -75,7 +75,7 @@ import {
   SELECTED_HEADING_ID,
 } from '../shell/ListDetail';
 import { hrefFor, hrefForSelection, routeById } from '../shell/routes';
-import { syncOffered } from '../support/release-channel';
+import { inBrowserCopy } from '../support/release-channel';
 import { BuiltInDetail, BuiltInWorkouts, ClearBuiltInFilters } from './BuiltInWorkouts';
 
 /**
@@ -862,7 +862,7 @@ export function WorkoutsView({
           {shown.kind === 'missing'
             ? 'No workout with that address is saved on this device. It may have been deleted, ' +
               'or it may be saved only on another of your devices' +
-              (syncOffered() ? ', and not yet brought here by a sync with your instance.' : '.')
+              (inBrowserCopy() ? '.' : ', and not yet brought here by a sync with your instance.')
             : 'It is stored on this device and could not be read back. Reload the page to try ' +
               'again.'}
         </p>

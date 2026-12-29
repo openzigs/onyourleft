@@ -21,7 +21,7 @@ import { orderedRows, PAGE_SIZE, rowFor, type LibraryRow } from '../library/rows
 import type { LibraryPort } from '../library/store-port';
 import { ListDetail, SELECTED_HEADING_ID } from '../shell/ListDetail';
 import { hrefFor, hrefForFileJob, hrefForSelection, routeById } from '../shell/routes';
-import { syncOffered } from '../support/release-channel';
+import { inBrowserCopy } from '../support/release-channel';
 import type { InstancePort } from '../instance/instance-port';
 import { ActivityDetailView, type ActivityDetailViewProps } from './ActivityDetailView';
 import { useInstanceKnown, whereRidesAreText } from './where-rides-are';
@@ -627,7 +627,7 @@ export function ActivitiesView({
             <p>
               No ride with that address is stored on this device. It may have been deleted, or it
               may be saved only on another of your devices
-              {syncOffered() ? ', and not yet brought here by a sync with your instance.' : '.'}
+              {inBrowserCopy() ? '.' : ', and not yet brought here by a sync with your instance.'}
             </p>
           </>
         ) : (

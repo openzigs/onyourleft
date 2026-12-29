@@ -104,6 +104,7 @@ import {
 import { courseOffers, routeFromImportedFile, type CourseOffer } from './route-from-import';
 import {
   ERASE_CANNOT_REACH,
+  eraseCannotReach,
   ERASE_CONFIRMATION,
   ERASE_REFUSAL_TEXT,
   ERASE_REMOVES,
@@ -1535,7 +1536,7 @@ function ErasePanel({
           </p>
           <p className="oyl-muted">What this cannot reach:</p>
           <ul>
-            {ERASE_CANNOT_REACH.map((line) => (
+            {eraseCannotReach().map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>

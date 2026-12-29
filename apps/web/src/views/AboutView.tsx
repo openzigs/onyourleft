@@ -7,13 +7,11 @@ import { APP_VERSION } from '../instance/app-version';
 import type { InstancePort } from '../instance/instance-port';
 import { PRIVACY_POLICY_URL, SOURCE_CODE_URL } from '../privacy/policy';
 import { MAX_DATA_LOSS_SECONDS } from '../recording/recorder';
-import { useOffered } from '../shell/offered';
+import { NO_SERVER_IN_BROWSER_COPY_TEXT, useOffered } from '../shell/offered';
 import { hrefFor, routeById } from '../shell/routes';
 import {
   buildReleaseChannel,
-  CANNOT_SYNC_TEXT,
   releaseChannelText,
-  syncOffered,
   type ReleaseChannel,
 } from '../support/release-channel';
 import { InstancePages } from './InstancePages';
@@ -110,6 +108,13 @@ export const ABOUT_PRIVACY_WITHOUT_INSTANCE =
   'Nothing is sent to us. There are no analytics, and the app sends your rides, your heart rate ' +
   'or your position nowhere.';
 
+/** The one thing the app can send with no instance: said wherever the camera is offered. */
+const ABOUT_CAMERA_PICTURES =
+  'The one other thing it can send is a picture from the camera, to a computer of your own on ' +
+  'your own network — and only if you set that computer up on the Camera page, switch it on, and ' +
+  'press the button that sends the picture. A side camera’s pictures go there too, as they are ' +
+  'taken, only if you also switch that on.';
+
 export function AboutView({
   instance,
   nativeShell = false,
@@ -142,18 +147,7 @@ export function AboutView({
       <div className="oyl-sections">
         <div>
           <h2>Where your data lives</h2>
-          {offered.instance && !syncOffered() ? (
-            <>
-              {/* #5059: this copy cannot sync, and the server this project runs takes no
-                rider from it, so neither is offered here. ⚠️ Draft wording for the owner. */}
-              <p>
-                On this device. You need no account and no server: rides are recorded, stored and
-                read back locally. Rides leave this device only when you export them yourself. That
-                is a deliberate choice rather than a missing feature.
-              </p>
-              <p>{CANNOT_SYNC_TEXT}</p>
-            </>
-          ) : offered.instance ? (
+          {offered.instance ? (
             <>
               {/* #4015: it said "there is no account to create and no server to sign
                 in to unless…", which read as if no server existed, and named neither
@@ -175,7 +169,10 @@ export function AboutView({
               </p>
             </>
           ) : (
-            <p>{ABOUT_DATA_WITHOUT_INSTANCE}</p>
+            <>
+              <p>{ABOUT_DATA_WITHOUT_INSTANCE}</p>
+              {releaseChannel === 'web' ? <p>{NO_SERVER_IN_BROWSER_COPY_TEXT}</p> : null}
+            </>
           )}
           <p>
             Your data is local, and so is the app. The first visit needs a connection, because that
@@ -250,11 +247,7 @@ export function AboutView({
               <p>
                 Nothing is sent to us unless you connect to this project&rsquo;s instance. There are
                 no analytics, and the app sends your rides, your heart rate or your position nowhere
-                {syncOffered() ? ' unless you connect to an instance, as described below' : ''}. The
-                one other thing it can send is a picture from the camera, to a computer of your own
-                on your own network — and only if you set that computer up on the Camera page,
-                switch it on, and press the button that sends the picture. A side camera&rsquo;s
-                pictures go there too, as they are taken, only if you also switch that on.
+                unless you connect to an instance, as described below. {ABOUT_CAMERA_PICTURES}
               </p>
               {/* #777, #778: an instance is the one other place something goes, and only
                 when the rider connects. ⚠️ Draft wording awaiting the owner's approval
@@ -271,19 +264,16 @@ export function AboutView({
               <p>
                 A private room you make or join sends that instance the route of a room you make,
                 your power and cadence while you ride, the weight you declare as you join, and a
-                race&rsquo;s result.
-                {syncOffered() ? (
-                  <>
-                    {' '}
-                    Syncing with it sends your rides, whole, with their positions and heart rate (a
-                    ride&rsquo;s name and date go with it), and what else goes with them, sealed on
-                    this device for that instance alone; they stay on this device too.
-                  </>
-                ) : null}
+                race&rsquo;s result. Syncing with it sends your rides, whole, with their positions
+                and heart rate (a ride&rsquo;s name and date go with it), and what else goes with
+                them, sealed on this device for that instance alone; they stay on this device too.
               </p>
             </>
           ) : (
-            <p>{ABOUT_PRIVACY_WITHOUT_INSTANCE}</p>
+            <p>
+              {ABOUT_PRIVACY_WITHOUT_INSTANCE}
+              {offered.sideCamera ? ` ${ABOUT_CAMERA_PICTURES}` : ''}
+            </p>
           )}
           <p>
             {/* target="_blank" so that following it inside the Android shell hands

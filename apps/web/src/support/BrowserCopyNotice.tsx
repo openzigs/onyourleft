@@ -34,11 +34,7 @@ export const NO_TRAINER_STILL_WORKS =
   'Here you can still plan routes, build workouts, preview a ride without a trainer, and read, ' +
   'import and export your rides.';
 
-/**
- * One sentence, whether or not an instance is connected: this copy cannot sync
- * a ride. `instance/instance-pin.ts` §`sealedBuildOffered` refuses every page
- * loaded from a website (ADR 0047 D-11), and sync asks it first.
- */
+/** This copy offers no instance (`shell/offered.ts`), so no ride here has a second copy. */
 export const RIDES_IN_THIS_BROWSER =
   'Rides you record here are kept in this browser, on this device. They are not copied to any ' +
   'other browser, and clearing this browser’s browsing data deletes them.';

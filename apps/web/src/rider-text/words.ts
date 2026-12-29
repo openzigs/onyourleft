@@ -2,7 +2,7 @@
 
 /** The words of the two boxes of the rider's own text (#836): the goals, and a ride's note. */
 
-import { syncOffered } from '../support/release-channel';
+import { inBrowserCopy } from '../support/release-channel';
 
 import type { RiderTextBoxWords } from './RiderTextBox';
 
@@ -24,12 +24,7 @@ export const NOTE_WORDS: RiderTextBoxWords = {
   save: 'Save note',
 };
 
-/** {@link GOALS_WORDS}, or in a copy that cannot sync (#5059) without what a sync would do. */
-export function goalsWords(): RiderTextBoxWords {
-  return syncOffered() ? GOALS_WORDS : { ...GOALS_WORDS, saved: 'Saved.', cleared: 'Cleared.' };
-}
-
-/** {@link NOTE_WORDS}, likewise. */
+/** {@link NOTE_WORDS}, which in the copy that opens in a browser (#5059) name no instance. */
 export function noteWords(): RiderTextBoxWords {
-  return syncOffered() ? NOTE_WORDS : { ...NOTE_WORDS, cleared: 'Cleared.' };
+  return inBrowserCopy() ? { ...NOTE_WORDS, cleared: 'Cleared.' } : NOTE_WORDS;
 }

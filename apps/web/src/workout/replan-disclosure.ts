@@ -69,8 +69,6 @@
  * It names no vendor and no model (ADR 0031 D-4).
  */
 
-import { syncOffered } from '../support/release-channel';
-
 /** The switch's label: the owner's name for the feature (Q10). */
 export const REPLAN_SWITCH_LABEL = 'Re-plan during the ride';
 
@@ -130,14 +128,10 @@ const WHAT_IS_NEVER_SENT =
   'so that only your instance can open it.';
 
 /** Who answers, what the model may look up (`replan-tools.ts`), and that it goes no further. */
-const whoIsAsked = (): string =>
+const WHO_IS_ASKED =
   'Your instance asks a model on its own machine or its own private network whether to suggest one change to the blocks ' +
-  'you have not ridden yet. ' +
-  (syncOffered()
-    ? 'The model may look up what you wrote about your goals and the ' +
-      'blocks of your saved workouts, if you synced them. '
-    : '') +
-  'It answers with one change from a fixed ' +
+  'you have not ridden yet. The model may look up what you wrote about your goals and the ' +
+  'blocks of your saved workouts, if you synced them. It answers with one change from a fixed ' +
   'list, or none: never with words, and never with a number of watts. None of it is sent on to ' +
   "a hosted service: this app asks only for the model on your instance's own machine or its own private network, " +
   'whatever key you stored there.';
@@ -155,13 +149,10 @@ const WHO_DECIDES =
   `the one you are riding, and you can press '${REPLAN_KEEP_BUTTON}' before then. You can ` +
   'switch re-plans off while the workout runs, and nothing more is sent for that workout.';
 
-const whatIsKept = (): string =>
+const WHAT_IS_KEPT =
   'Your instance keeps each request and its answer for 7 days. This device keeps each change it ' +
-  'accepted or refused with the ride, and puts them in your account export.' +
-  (syncOffered()
-    ? ' When you sync, they go with the ride to your instance, sealed, and to your other ' +
-      'devices that sync with it.'
-    : '');
+  'accepted or refused with the ride, and puts them in your account export. When you sync, ' +
+  'they go with the ride to your instance, sealed, and to your other devices that sync with it.';
 
 const NOT_NEEDED =
   'You do not need this. The workout and a heart-rate hold work without it, and without an ' +
@@ -182,9 +173,9 @@ export function replanDisclosure(): ReplanDisclosure {
       WHAT_IS_SENT,
       `${THE_BLOCKS} ${THE_GOALS}`,
       WHAT_IS_NEVER_SENT,
-      whoIsAsked(),
+      WHO_IS_ASKED,
       WHO_DECIDES,
-      whatIsKept(),
+      WHAT_IS_KEPT,
     ],
     notNeeded: NOT_NEEDED,
     offUntilOn: OFF_UNTIL_ON,

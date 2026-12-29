@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/// <reference types="vite/client" />
+// The line above: `apps/mobile` reaches this file through `shell/offered.ts`, and
+// its own TypeScript project does not know the bundler's environment.
 
 /**
  * Which channel this copy of the app came from — #1745, and the iOS app's
@@ -63,20 +66,14 @@ export function buildReleaseChannel(): ReleaseChannel | undefined {
 }
 
 /**
- * Whether this copy can sync rides with an instance — #5059: every copy but the
- * one that opens in a browser, which is offered no encrypted feature (ADR 0047
- * D-11, `instance/instance-pin.ts` §`sealedBuildOffered`), and sync is one.
- *
- * ⚠️ **Asked where a sentence speaks of a sync**, as it is drawn, so that this
- * copy never says a server has, or will have, a rider's rides. A new such
- * sentence asks it too: `no-sync-in-this-copy.a11y.test.tsx` reads every screen.
+ * Whether this is the copy that opens in a browser — #5059. It offers no
+ * instance (`shell/offered.ts`, ADR 0123 D-7), and the few sentences of the
+ * screens it does have that would speak of one ask this as they are drawn;
+ * `no-server-in-this-copy.a11y.test.tsx` reads every screen for the next.
  */
-export function syncOffered(): boolean {
-  return buildReleaseChannel() !== 'web';
+export function inBrowserCopy(): boolean {
+  return buildReleaseChannel() === 'web';
 }
-
-/** What that copy says of it, where it says anything: the privacy policy's own words. */
-export const CANNOT_SYNC_TEXT = 'This copy cannot sync your rides with an instance.';
 
 const SWITCHING =
   'Moving from one to the other means uninstalling this app first, and uninstalling deletes the ' +

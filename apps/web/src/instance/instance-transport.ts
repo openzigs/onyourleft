@@ -165,6 +165,8 @@ import {
 
 import { readHybridState, writeHybridState, type ProbeBackoff } from './hybrid-sealing';
 
+import { inBrowserCopy } from '../support/release-channel';
+
 import { instanceAddress } from './address';
 
 /** How long one request may take before the app stops waiting. */
@@ -301,8 +303,21 @@ function isPlainPath(path: string): boolean {
     .every((segment) => segment !== '.' && segment !== '..');
 }
 
+/**
+ * ⚠️ **The copy that opens in a browser makes no instance request at all**
+ * (#5059, ADR 0123 D-7). `shell/offered.ts` hides every screen that would ask
+ * for one; this is what makes it true whatever a screen does, because the two
+ * primitives below are the only ones this client reaches an instance with.
+ */
+function refuseInBrowserCopy(): void {
+  if (inBrowserCopy()) throw new InstanceUnreachableError('refused-address');
+}
+
 /** The platform's own `fetch`: the ONE this client calls an instance with. */
-const platformSend: InstanceSend = async (url, init) => fetch(url, init);
+const platformSend: InstanceSend = async (url, init) => {
+  refuseInBrowserCopy();
+  return fetch(url, init);
+};
 
 /**
  * The transport to one instance. Throws {@link InstanceUnreachableError} at
@@ -414,6 +429,7 @@ const UNSUPPORTED_DATA = 1003;
 const OPEN = 1;
 
 const platformSocket: OpenInstanceSocket = (url, events) => {
+  refuseInBrowserCopy();
   const socket = new WebSocket(url);
   let closed = false;
   socket.addEventListener('open', () => {

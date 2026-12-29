@@ -5,7 +5,7 @@
 import type { JSX } from 'react';
 
 import { KeptVisible } from '../design/KeptVisible';
-import { syncOffered } from '../support/release-channel';
+import { inBrowserCopy } from '../support/release-channel';
 import {
   RIDER_TEXT_DISCLOSURE_DETAIL,
   RIDER_TEXT_DISCLOSURE_LEAD,
@@ -40,14 +40,7 @@ export function RiderTextDisclosure({
   return (
     <KeptVisible id={id}>
       <p className="oyl-muted">
-        {/* #5059: a copy that cannot sync sends none of it, so it says where it is kept. */}
-        {syncOffered() ? (
-          <>
-            <strong>{RIDER_TEXT_DISCLOSURE_LEAD}</strong> {RIDER_TEXT_DISCLOSURE_DETAIL}
-          </>
-        ) : (
-          <strong>{RIDER_TEXT_KEPT_HERE}</strong>
-        )}
+        <strong>{RIDER_TEXT_DISCLOSURE_LEAD}</strong> {RIDER_TEXT_DISCLOSURE_DETAIL}
       </p>
       <p className="oyl-muted">{RIDER_TEXT_MODEL_WARNING}</p>
     </KeptVisible>
@@ -64,16 +57,22 @@ export function RiderTextDisclosure({
  * ({@link RiderTextDisclosure}).
  */
 export function RiderTextDisclosureBrief(): JSX.Element {
+  // #5059: no instance and no model reads it there, so where it is kept is all.
+  if (inBrowserCopy()) {
+    return (
+      <KeptVisible>
+        <p className="oyl-muted">{RIDER_TEXT_KEPT_HERE}</p>
+      </KeptVisible>
+    );
+  }
   return (
     <>
       <KeptVisible>
-        <p className="oyl-muted">
-          {syncOffered() ? RIDER_TEXT_DISCLOSURE_LEAD : RIDER_TEXT_KEPT_HERE}
-        </p>
+        <p className="oyl-muted">{RIDER_TEXT_DISCLOSURE_LEAD}</p>
       </KeptVisible>
       <details className="oyl-rider-text__how">
         <summary>{HOW_NOTES_ARE_USED}</summary>
-        {syncOffered() ? <p className="oyl-muted">{RIDER_TEXT_DISCLOSURE_DETAIL}</p> : null}
+        <p className="oyl-muted">{RIDER_TEXT_DISCLOSURE_DETAIL}</p>
         <p className="oyl-muted">{RIDER_TEXT_MODEL_WARNING}</p>
       </details>
     </>

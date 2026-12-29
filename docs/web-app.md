@@ -2,7 +2,8 @@
 
 The app is also a web page: open one address in Chrome or Edge on a computer, pair a trainer, ride.
 [ADR 0123](adr/0123-a-copy-of-the-app-that-opens-in-a-browser.md) says why it is built and hosted as
-it is. **Nothing is published until the steps below are done**, and only the maintainer can do them.
+it is. This copy connects to no server, so rooms, sync and AI analysis are not in it
+([#5094](https://github.com/openzigs/onyourleft/issues/5094)). **Nothing is published until the steps below are done**, and only the maintainer can do them.
 
 ## Once
 

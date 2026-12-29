@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 
 import type { InstancePort } from '../instance/instance-port';
 import { platformCapacitor, shellKind, type ShellKind } from '../support/capacitor';
-import { syncOffered } from '../support/release-channel';
 
 /**
  * Where a rider's rides are, said once for every screen that says it. #1438
@@ -53,15 +52,8 @@ export function whereRidesAreText(
   return `${lead} ${deletes} — export anything you want to keep.`;
 }
 
-/**
- * {@link InstanceKnown} for `port`, read once — #1438.
- *
- * ⚠️ `none` in the copy that opens in a browser, connected or not (#5059):
- * it is offered no sync (ADR 0047 D-11), so an instance has none of its rides
- * and nothing done here reaches one.
- */
-export function useInstanceKnown(offered: InstancePort | undefined): InstanceKnown {
-  const port = syncOffered() ? offered : undefined;
+/** {@link InstanceKnown} for `port`, read once — #1438. */
+export function useInstanceKnown(port: InstancePort | undefined): InstanceKnown {
   // Kept with the port it answered for, so a new port reads as unknown until it answers.
   const [answer, setAnswer] = useState<
     { readonly port: InstancePort; readonly known: InstanceKnown } | undefined

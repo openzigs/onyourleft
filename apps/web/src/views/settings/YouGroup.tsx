@@ -33,7 +33,7 @@ import { SectionHeading } from '../../design/SectionHelp';
 import { StatusMessage } from '../../design/StatusMessage';
 import { Stepper } from '../../design/Stepper';
 import type { StorageManagerLike } from '../../support/persistent-storage';
-import { syncOffered } from '../../support/release-channel';
+import { inBrowserCopy } from '../../support/release-channel';
 import { FIND_THRESHOLD_ROUTE, hrefFor, routeById } from '../../shell/routes';
 import { formatMass, massIn, massUnit, measurementText } from '../../units/format';
 import { KIT_PALETTE } from '../../game/bicycle';
@@ -108,10 +108,6 @@ export function assumedWeightStart(units: UnitSystem): number {
   return units === 'imperial' ? Math.round(shown / 5) * 5 : shown;
 }
 
-/** All but the last sentence below, which is what a copy that cannot sync says (#5059). */
-const WEIGHT_WITHOUT_A_SYNC =
-  'It is stored on this device with your rides. Joining a private room sends it to that room’s instance, and asking for a ride analysis sends it to the model you chose.';
-
 /**
  * Where the rider's weight goes — kept on the screen (#666).
  *
@@ -123,7 +119,11 @@ const WEIGHT_WITHOUT_A_SYNC =
  * the power per kilogram in the ride summary a sync pushes
  * (`ride-analysis/ride-summary.ts`). A fourth path is a fourth clause here.
  */
-export const WEIGHT_WHERE_IT_GOES = `${WEIGHT_WITHOUT_A_SYNC} A ride you sync with an instance carries your power per kilogram.`;
+export const WEIGHT_WHERE_IT_GOES =
+  'It is stored on this device with your rides. Joining a private room sends it to that room’s instance, and asking for a ride analysis sends it to the model you chose. A ride you sync with an instance carries your power per kilogram.';
+
+/** All of it that is so in the copy that opens in a browser, which sends it nowhere (#5059). */
+const WEIGHT_STAYS_HERE = 'It is stored on this device with your rides.';
 
 /**
  * What the one choice is for and where it is kept — the owner's ruling of
@@ -370,7 +370,7 @@ function WeightPanel({
         Your weight
       </SectionHeading>
       <KeptVisible>
-        <p className="oyl-muted">{syncOffered() ? WEIGHT_WHERE_IT_GOES : WEIGHT_WITHOUT_A_SYNC}</p>
+        <p className="oyl-muted">{inBrowserCopy() ? WEIGHT_STAYS_HERE : WEIGHT_WHERE_IT_GOES}</p>
       </KeptVisible>
 
       {port === undefined ? (
@@ -563,7 +563,8 @@ function RiderBodyPanel({
         <>
           <KeptVisible>
             <p className="oyl-muted">{RIDER_BODY_IS_ONE_CHOICE}</p>
-            <p className="oyl-muted">{RIDER_BODY_SEEN_IN_A_ROOM}</p>
+            {/* #5059: the copy that opens in a browser offers no room. */}
+            {inBrowserCopy() ? null : <p className="oyl-muted">{RIDER_BODY_SEEN_IN_A_ROOM}</p>}
           </KeptVisible>
           <fieldset className="oyl-segmented">
             <legend>Are you a female or a male rider?</legend>

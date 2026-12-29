@@ -145,15 +145,9 @@ import type { MenuSounds } from './menu-sounds';
 import type { OtherPlayer } from './other-player';
 import { OtherPlayerControls } from './OtherPlayerControls';
 import { useAndroidBack } from './android-back';
-import {
-  NOT_ON_IOS_YET_TEXT,
-  OfferedContext,
-  offeredOn,
-  routeOffered,
-  type Offered,
-} from './offered';
+import { notOfferedText, OfferedContext, offeredOn, routeOffered, type Offered } from './offered';
 import type { ShellKind } from '../support/capacitor';
-import { buildReleaseChannel } from '../support/release-channel';
+import { inBrowserCopy } from '../support/release-channel';
 import { rideBack, RideBackContext } from './ride-back';
 import { rideLeave, RideLeaveContext } from './ride-leave';
 import {
@@ -781,9 +775,7 @@ function viewFor(
           now={props.homeNow}
           battery={props.battery}
           browserCopy={
-            buildReleaseChannel() === 'web'
-              ? { bluetooth: props.capabilities.bluetooth !== undefined }
-              : undefined
+            inBrowserCopy() ? { bluetooth: props.capabilities.bluetooth !== undefined } : undefined
           }
         />
       );
@@ -1206,7 +1198,7 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
     ? match.route.id === MORE_ROUTE.id
       ? { ...match.route, summary: moreSummary(offered) }
       : match.route
-    : { ...match.route, summary: NOT_ON_IOS_YET_TEXT, help: undefined, notes: undefined };
+    : { ...match.route, summary: notOfferedText(), help: undefined, notes: undefined };
   // ⚠️ Seeded from the prop and then owned here. See `AppShellProps.units`.
   const [units, setUnits] = useState<UnitSystem>(props.units ?? DEFAULT_UNIT_SYSTEM);
   // ⚠️ Seeded from the prop and then owned here, like `units` — and **not**

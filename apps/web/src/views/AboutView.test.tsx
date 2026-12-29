@@ -373,16 +373,6 @@ describe('where the rides are, per platform and per instance — #1450', () => {
     });
   }
 
-  it('in the copy that opens in a browser, connected: nothing of a sync, which it cannot do — #5059', async () => {
-    vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', 'web');
-    try {
-      const { sentence } = await said(false, scriptedInstance({ connected: true }));
-      expect(sentence).toBe(BROWSER_ALONE);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
   it('counts a signed-out instance as one: the rides synced before are still there', async () => {
     const instance = scriptedInstance({
       connected: true,

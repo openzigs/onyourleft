@@ -16,7 +16,6 @@ import { athleteId } from '@onyourleft/store';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
 import { stubAnalysis } from '../analysis/testing';
-import { sealedBuildOffered } from '../instance/instance-pin';
 import type { InstancePort } from '../instance/instance-port';
 import { scriptedInstance } from '../instance/testing';
 import { AppShell } from '../shell/AppShell';
@@ -97,25 +96,18 @@ describe('Home in the copy that opens in a browser — #5059', () => {
     expect(kept?.textContent).toContain('deletes them');
   });
 
-  it('says the same with an instance connected, which this copy cannot sync with, and asks it nothing', async () => {
-    // ADR 0047 D-11: any address but the rider's own computer. If this is ever
-    // true, a ride here can have a second copy, and these words are wrong.
-    expect(sealedBuildOffered({ native: false, href: 'https://ride.example/' })).toBe(false);
+  it('asks a connected instance nothing, and the policy says that this copy connects to none', async () => {
     const { calls, port } = scriptedInstance({ connected: true });
     const text = await home('web', BLUETOOTH, port);
-    expect(text).toContain(
-      'Rides you record here are kept in this browser, on this device. They are not copied to any ' +
-        'other browser, and clearing this browser’s browsing data deletes them.',
-    );
-    expect(text).not.toMatch(/sync|your instance/);
+    expect(text).not.toMatch(/sync|instance/);
     expect(calls).toEqual([]);
-    // And the privacy policy, which names what a rider can do about a copy.
     const policy = readFileSync(
       join(import.meta.dirname, '../../../../docs/privacy-policy.md'),
       'utf8',
     ).replace(/\s+/g, ' ');
-    expect(policy).toContain('This copy cannot sync your rides with an instance');
-    expect(policy).not.toContain('or sync them with an instance');
+    expect(policy).toContain(
+      '**This copy cannot connect to an instance**, and sends nothing to one.',
+    );
   });
 
   it('says neither in any other build', async () => {

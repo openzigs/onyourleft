@@ -15,15 +15,19 @@
  *   instance (ADR 0046 D-1) and so goes with it: the write-up, AI bots, and
  *   the three Settings cards whose words only the analysis reads.
  *
- * Android and the browser offer everything, as before.
+ * Android and the browser offer everything, as before — except **the copy that
+ * opens in a browser** (#5059, ADR 0123 D-7), which offers no instance. It is
+ * offered no encrypted feature (ADR 0047 D-11), and a server that holds keys
+ * signs nobody in without one, so every feature of one would be refused after
+ * the rider had typed its address. It keeps the side camera, which needs none.
  *
  * ## Where it is decided
  *
  * Here, from the shell kind `main.tsx` reads from Capacitor
- * (`support/capacitor.ts` §`shellKind`). `AppShell` drops every port of a
+ * (`support/capacitor.ts` §`shellKind`) and the channel the build was made for. `AppShell` drops every port of a
  * feature that is not offered before any view sees it, takes the feature's
  * routes out of the navigation and the More menu, and answers a hidden route
- * opened directly with {@link NOT_ON_IOS_YET_TEXT}. A view that would
+ * opened directly with {@link notOfferedText}. A view that would
  * otherwise point at a hidden feature with no port to drop — a link, a card,
  * a sentence — reads {@link useOffered}.
  *
@@ -35,6 +39,7 @@
 import { createContext, useContext } from 'react';
 
 import type { ShellKind } from '../support/capacitor';
+import { inBrowserCopy } from '../support/release-channel';
 import type { RouteId } from './routes';
 
 /** The features a platform may lack. */
@@ -51,8 +56,15 @@ export const EVERYTHING_OFFERED: Offered = { sideCamera: true, instance: true };
 /** The iOS app, for the first App Store submission (#1780). */
 export const IOS_OFFERED: Offered = { sideCamera: false, instance: false };
 
-/** What the shell kind `main.tsx` read offers. `undefined` is a browser. */
+/** The copy that opens in a browser (#5059): no instance, and the side camera kept. */
+export const BROWSER_COPY_OFFERED: Offered = { sideCamera: true, instance: false };
+
+/**
+ * What this build offers, under the shell kind `main.tsx` read. `undefined` is
+ * a browser, and only the build knows whether that is the copy at our address.
+ */
 export function offeredOn(kind: ShellKind | undefined): Offered {
+  if (inBrowserCopy()) return BROWSER_COPY_OFFERED;
   return kind === 'ios' ? IOS_OFFERED : EVERYTHING_OFFERED;
 }
 
@@ -77,6 +89,18 @@ export function routeOffered(id: RouteId, offered: Offered): boolean {
  */
 export const NOT_ON_IOS_YET_TEXT =
   'This is not in the iOS app yet. It is coming in a later version.';
+
+/**
+ * Why the copy that opens in a browser has no server — #5059: said on About,
+ * and by a hidden route's address. ⚠️ Draft wording for the owner.
+ */
+export const NO_SERVER_IN_BROWSER_COPY_TEXT =
+  'This copy in a browser cannot connect to a server, so riding with other people is not offered here.';
+
+/** What a hidden route says in this build. */
+export function notOfferedText(): string {
+  return inBrowserCopy() ? NO_SERVER_IN_BROWSER_COPY_TEXT : NOT_ON_IOS_YET_TEXT;
+}
 
 /** What `AppShell` offers the views under it. Everything, outside the shell. */
 export const OfferedContext = createContext<Offered>(EVERYTHING_OFFERED);

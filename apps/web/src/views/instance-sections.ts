@@ -71,22 +71,6 @@ export const INSTANCE_SECTIONS: readonly InstanceSection[] = [
 ];
 
 /**
- * The same rows in a copy that cannot sync (#5059): the Sync row says so, and
- * its section says why; the card's says what a card is, in the words its own
- * section opens with. Handed in, since this module imports nothing.
- */
-export function sectionsWithoutSync(
-  cannotSync: string,
-  whatACardIs: string,
-): readonly InstanceSection[] {
-  const lines: Partial<Record<InstanceSectionId, string>> = { sync: cannotSync, card: whatACardIs };
-  return INSTANCE_SECTIONS.map((section) => ({
-    ...section,
-    line: lines[section.id] ?? section.line,
-  }));
-}
-
-/**
  * The Your devices row's line while there are account changes not yet read
  * (#1208's notices): a security notice, said in the row so that it is read
  * with the row, and not by colour alone.
