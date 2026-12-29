@@ -1268,7 +1268,8 @@ addresses. `check.sh --inside` fails if one is installed or running.
   `sudo`. Not `su`, cron or the console (#3856): SSH over the tailnet is the only way onto the box and
   `sudo` the only way up from the ops user, and both push. `su` to root needs root's password, which
   Ubuntu's image locks and this guide never sets. The message is one of two fixed sentences: **no username, address, host name or command**. It is
-  `optional`, so a push that fails never blocks a login, and it waits at most five seconds for ntfy.
+  `optional`, so a push that fails never blocks a login, and it waits at most five seconds for ntfy,
+  over IPv4 first (section 7.4).
   It runs as root, and Ubuntu's sshd stack loads each user's `~/.pam_environment` (`pam_env.so
   user_readenv=1`), so a user could set any variable in the hook's environment. So `alerting.sh`
   puts its line **first** in each stack, above `pam_env`, with `type=open_session`, so it never runs
@@ -1294,7 +1295,8 @@ the stack.
 
 To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack's Prometheus data source
 (its settings page shows it), then use **Alerting > Alert rules > Import** in the stack. Point the rules'
-notification policy at an email contact point and an ntfy one.
+notification policy at an email contact point and an ntfy one. The email one must work: ntfy can refuse
+Grafana's messages (section 7.4).
 
 - **The two mail rules need a mailer** (#3856). `oyl-mail-failed` and `oyl-mail-budget-refused` read
   series that the instance writes only once email is set up (section 5.5). Until then they alert on no
@@ -1333,8 +1335,10 @@ first start):
    daily check's one failure for them would hide every other. Then run `alerting.sh`. It copies the scripts to `/usr/local/lib/onyourleft/` (root's: PAM and the timers
    never run the checkout, which the ops user can write), hooks the push into PAM, turns the two timers
    on, makes `secrets-alloy/` and its files Alloy's (uid 473, mode 0400) with a copy of the instance's
-   metrics token, and checks the two root-only files. It prints `PASS`/`FAIL` lines and nothing else, and
-   a second run changes nothing:
+   metrics token, and checks the two root-only files. Then it sends **one test push**, "On Your Left: a
+   test", and FAILs if ntfy does not take it (section 7.4). Look for it on your phone: `PASS` says that
+   ntfy took it, not that your phone got it. It prints `PASS`/`FAIL` lines and nothing else, and a second
+   run changes nothing, though it sends the test push again:
 
    ```bash
    sudo bash apps/instance/deploy/vps/alerting.sh
@@ -1350,7 +1354,28 @@ Run `alerting.sh` again whenever the instance makes a new metrics token: Alloy r
 
 **Run `alerting.sh` again after every deploy and rollback.** PAM and the timers run root's copies of the
 scripts in `/usr/local/lib/onyourleft/`. `deploy.sh` runs as you and cannot write those copies, so until
-`alerting.sh` runs they are the previous tag's. A run that finds them current changes nothing.
+`alerting.sh` runs they are the previous tag's. A run that finds them current changes nothing, and still
+sends its test push.
+
+### 7.4 ntfy's free quota, and why email must work
+
+ntfy.sh's free plan takes a limited number of messages a day and answers the rest with HTTP 429
+([#5070](https://github.com/openzigs/onyourleft/issues/5070)). It counts them **per network address, not
+per topic**: over IPv4 each address has its own quota, and over IPv6 a whole prefix shares one (a /64,
+by [ntfy's default](https://docs.ntfy.sh/config/)). A provider can give your box one IPv6 address inside
+a prefix it shares with other customers, so a neighbour can use up the day's messages before your box
+has sent any.
+
+- **From the box**, `login-push.sh`, `daily-check.sh` and `alerting.sh` send over IPv4 first, whose
+  address is the box's own, and over IPv6 only when that fails.
+- A login push that is refused prints nothing, on purpose, so that it never blocks a login. The test push
+  of `alerting.sh` is where you see it. `FAIL a test push taken by ntfy` means that the topic file is
+  empty or not an `https` URL, that the box cannot reach ntfy, or that both quotas are used up. The
+  quota comes back within a day.
+- **From Grafana, assume the same limit.** Its contact points send from addresses that Grafana Cloud's
+  customers share, so another customer can use up that quota too, and nothing on the box can change it.
+  **Email is the contact point that must work**: point every rule at it, and treat ntfy as the faster
+  extra.
 
 ## 8. The off-box backup and the restore drill
 
