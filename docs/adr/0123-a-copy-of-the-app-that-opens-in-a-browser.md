@@ -154,10 +154,15 @@ each says something:
 | Asked for | What it shows |
 |---|---|
 | `light/<route>/…`, a stretch at a time | Which built-in route is ridden, when, and roughly how far along. Also whether its trees are bare, which the date says already |
-| `realistic/…/rider_female.glb` | That a ride draws the female rider: usually the rider's own choice in Settings, which is also the sex their calories are worked out with; or a bot, or another rider, beside them |
 | `realistic/…/aero_bike_paint_a`, `_b` or `_c` | The bicycle paint chosen in Settings |
 | The rest of `realistic/`, `pose/`, `routing/` | That the realistic world, the side camera's analysis or a route that follows roads is used |
 | `assets/…`, until the service worker has its copy, or where the browser allows none | Which parts of the app are opened |
+
+**The rider drawn is not among them.** One choice in Settings sets the rider and the sex that calories
+are worked out with, and that stays on the device (the maintainer's ruling of 2026-11-20). The realistic world
+brings `rider.glb` for everybody. In this copy alone each ride in it also asks for `rider_female.glb`
+at its start, whoever it draws, and a ride that draws her never asks again. It costs a rider who does not
+draw her one file of 464 KB, beside a world of about 33 MB. The ride does not wait for the file and rides on without it.
 
 A file a browser asked for within the day is not asked for again (D-3). No ride, place on the earth or
 heart rate is in any of them, no form is posted, and the app sets no cookie. The policy's words for it are in this ADR's pull request, and are not

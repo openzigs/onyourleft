@@ -371,8 +371,6 @@ the file's name. **Some names show what you do in the app or what you chose:**
 - **Which built-in route you ride, when, and roughly how far along it you are.** Some built-in routes
   have light of their own for the realistic world, and the app asks for it a stretch at a time as you
   ride.
-- **Whether a ride draws the female rider.** That usually means you chose her in Settings, where one
-  choice sets both the rider you are drawn as and the sex the app works out calories with.
 - **The paint on your bicycle**, which you choose in Settings.
 - **That you use one of three things**: the realistic world, the side camera's analysis in this
   browser, or routes that follow roads. The app asks for the files of each when you use it.

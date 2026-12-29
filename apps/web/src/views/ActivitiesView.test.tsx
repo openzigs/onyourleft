@@ -1205,6 +1205,20 @@ describe('#1438 — the footer says where the rides are, per platform and per in
     expect(footer()).toBe(BROWSER_WITH_INSTANCE);
   });
 
+  it('in the copy that opens in a browser, connected: nothing of a sync, which it cannot do — #5059', async () => {
+    vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', 'web');
+    try {
+      const instance = scriptedInstance({ connected: true });
+      mounted = await mount(
+        <ActivitiesView library={stubLibrary(OWNER, [])} instance={instance.port} />,
+      );
+      await settle();
+      expect(footer()).toBe(BROWSER_ALONE);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('in a browser with an instance port but no connection: as with none', async () => {
     const instance = scriptedInstance({ connected: false });
     mounted = await mount(
@@ -1330,6 +1344,15 @@ describe('#1450 — the delete dialog says where else the ride is, per platform 
     expect(said).toHaveLength(1);
     return said[0]!;
   }
+
+  it('in the copy that opens in a browser, connected: nothing about an instance — #5059', async () => {
+    vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', 'web');
+    try {
+      expect(await dialogSays({ instance: scriptedInstance({ connected: true }) })).toBe(ALONE);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   for (const nativeShell of [false, true]) {
     const where = nativeShell ? 'in the app' : 'in a browser';
