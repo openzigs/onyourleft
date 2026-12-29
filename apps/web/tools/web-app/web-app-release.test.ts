@@ -167,7 +167,7 @@ describe('which releases it takes — #5059', () => {
     const run = spawnSync('bash', ['-c', script('Check the releases named')], {
       cwd: repository,
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, TAG: tag, PREVIOUS: previous },
+      env: { ...process.env, TAG: tag, PREVIOUS: previous },
     });
     expect(run.stderr).toBe('');
     expect(run.status === 0).toBe(run.stdout === '');
