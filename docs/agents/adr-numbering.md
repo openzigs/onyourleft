@@ -12,11 +12,12 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
-  ⚠️ **0121 is [ADR 0121](../adr/0121-a-road-bike-modelled-by-a-script-here-with-maps-baked-from-it.md)**,
+  ⚠️ **0122 is [ADR 0122](../adr/0122-a-road-bike-modelled-by-a-script-here-with-maps-baked-from-it.md)**,
   taken by [#5037](https://github.com/openzigs/onyourleft/issues/5037) on 2026-12-28: the realistic
   world's road bike is modelled by a script here, with maps baked from it. **Proposed**, with three
   questions for the owner in its D-5. It supersedes one sentence of ADR 0049 D-8; ADR 0049 gained
-  one dated `## Amendments` pointer. The next free number is **0122**.
+  one dated `## Amendments` pointer. The next free number is **0123**:
+  0121 is claimed by the open pull request for [#5034](https://github.com/openzigs/onyourleft/issues/5034).
   ⚠️ **0120 is [ADR 0120](../adr/0120-the-ios-app-pairs-sensors-from-its-own-list-again.md)**,
   taken by [#5031](https://github.com/openzigs/onyourleft/issues/5031) on 2026-12-28: the iOS app
   pairs sensors from its own list again, with Apple's accessory sheet switched off. **Accepted** by

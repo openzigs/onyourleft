@@ -165,7 +165,7 @@ apps/                 AGPL-3.0-or-later, without exception
                         `inputsha256` is the digest of the pixels drawn, which
                         `provenance.test.ts` redraws in CI. Since #5037 it
                         MODELS the realistic road bike and bakes its nine maps
-                        (`process_aero_bike.py` and `aero_bike/`, ADR 0121,
+                        (`process_aero_bike.py` and `aero_bike/`, ADR 0122,
                         about six minutes a run); those rows' digest is of the
                         script and its modules, so an edited number is red in
                         CI until the files are made again

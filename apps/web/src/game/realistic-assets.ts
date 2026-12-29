@@ -787,7 +787,7 @@ export const RIDER_PACK_TRIANGLES = 2_000;
 export const RIDER_PACK_PHASES = 32;
 
 /**
- * The road bike every rider in the realistic world is on — #5037, ADR 0121:
+ * The road bike every rider in the realistic world is on — #5037, ADR 0122:
  * modelled by `tools/realistic/blender/process_aero_bike.py` from numbers, at
  * three levels of detail, and read by `three-renderer.ts` §`aeroBikeShapesOf`.
  */

@@ -1,4 +1,4 @@
-# ADR 0121: The realistic world's road bike is modelled by a script here, with maps baked from it
+# ADR 0122: The realistic world's road bike is modelled by a script here, with maps baked from it
 
 - **Status**: **Proposed, 2026-12-28.** The maintainer approved the shape and the three paint schemes
   on [#5037](https://github.com/openzigs/onyourleft/issues/5037) that day; D-5's three questions
@@ -6,8 +6,9 @@
 - **Date**: 2026-12-28
 - **Deciders**: **the owner**, for D-5. The author wrote D-1 to D-4 to carry #5037 out
 - **Issue**: [#5037](https://github.com/openzigs/onyourleft/issues/5037)
-- **Number**: **0121**, the next free number in the three numbering records on 2026-12-28; no open
-  pull request adds an ADR with that number
+- **Number**: **0122**. The three numbering records gave 0121 as the next free number on 2026-12-28,
+  and the open pull request for [#5034](https://github.com/openzigs/onyourleft/issues/5034),
+  opened first, had taken it
 - **Supersedes in part**: [ADR 0049](0049-open-asset-sources-for-the-realistic-world.md) D-8, one
   sentence of it: *"#369's parametric bicycle stands, and #624 improves its surfaces."* The rest of
   D-8, that no bicycle is downloaded, stands, and so does its row in D-10's *Out* table. ADR 0049

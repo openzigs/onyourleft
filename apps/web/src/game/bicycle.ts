@@ -26,7 +26,7 @@
  * | | the stylised rider | the realistic rider (#369) |
  * |---|---|---|
  * | body | these parts, as solids | MakeHuman's CC0 base mesh, rigged, cut to 24 bones (`tools/realistic/blender/process_rider.py`) |
- * | bicycle | these parts, as solids — a race bike with a drop bar since #369 | since #5037 a road bike modelled for it by a script here (`aero-bike.ts`, ADR 0121) |
+ * | bicycle | these parts, as solids — a race bike with a drop bar since #369 | since #5037 a road bike modelled for it by a script here (`aero-bike.ts`, ADR 0122) |
  * | legs | {@link legBones}, as instanced tubes | {@link riderJoints} — the same solve — with each bone of the body aimed at it every frame |
  * | where it ships | every rung | the realistic rungs, which a rider reaches only by choosing the realistic world (#475) |
  *

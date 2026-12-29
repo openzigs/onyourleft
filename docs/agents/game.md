@@ -2023,7 +2023,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `wheels-turn.test.ts`, and on the screen by the
                         nightly `game.browser.spec.ts` §"#4944"
     src/game/aero-bike.ts
-                        the realistic world's road bike (#5037, ADR 0121):
+                        the realistic world's road bike (#5037, ADR 0122):
                         what each part of `aero_bike.glb` moves with, and by
                         how much, once here and said again in the shader
                         (`three-renderer.ts` §`withMovingBicycle`) from these
