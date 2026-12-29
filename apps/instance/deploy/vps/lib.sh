@@ -466,13 +466,12 @@ vps_restic() {
   docker compose --project-directory "${here}" -f "${here}/restic.compose.yaml" run --rm -T restic "$@"
 }
 
-# vps_ping <file>: GET the URL the file holds (a healthchecks.io ping), and
-# true when it answered 2xx. The URL is a secret of the deployment: it goes to
-# curl on its standard input, as curl configuration, so it is never in a
-# process's arguments, and nothing of it is printed. A file that is missing,
-# or holds anything but one https URL with no quote, backslash or space, is a
-# failure and nothing is sent.
-vps_ping() {
+# vps_url_config <file>: the URL the file holds, as curl configuration. The
+# URL is a secret of the deployment: it goes to curl on its standard input,
+# so it is never in a process's arguments. False, and nothing printed, when
+# the file is missing or holds anything but one https URL with no quote,
+# backslash or space.
+vps_url_config() {
   local url
   [ -f "$1" ] || return 1
   url="$(head -n 1 "$1" 2> /dev/null | tr -d '\r')"
@@ -481,8 +480,35 @@ vps_ping() {
     *) return 1 ;;
   esac
   case "${url}" in *'"'* | *\\* | *' '*) return 1 ;; esac
-  printf 'url = "%s"\n' "${url}" |
+  printf 'url = "%s"\n' "${url}"
+}
+
+# vps_ping <file>: GET the URL the file holds (a healthchecks.io ping), and
+# true when it answered 2xx. Nothing of the URL is printed; without one
+# (vps_url_config) it is a failure and nothing is sent.
+vps_ping() {
+  local config
+  config="$(vps_url_config "$1")" || return 1
+  printf '%s\n' "${config}" |
     curl -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 -o /dev/null --config - > /dev/null 2>&1
+}
+
+# vps_ntfy_push <file> <title> <message>: push to the ntfy topic whose URL the
+# file holds, and true when ntfy took it. Over IPv4 first (#5070): ntfy.sh
+# counts its free daily quota per IPv4 address, but per /64 over IPv6, and a
+# provider can put many customers' servers in one /64, so a neighbour can have
+# used it up. curl left alone prefers IPv6. IPv6 is tried when IPv4 fails.
+# login-push.sh does the same by itself: it reads no other file.
+vps_ntfy_push() {
+  local config family
+  config="$(vps_url_config "$1")" || return 1
+  for family in -4 -6; do
+    printf '%s\n' "${config}" |
+      curl "${family}" -fsS --proto '=https' --tlsv1.2 --max-time 10 --retry 3 -o /dev/null \
+        -H "Title: $2" -H 'Priority: high' -H 'Tags: warning' --data-raw "$3" --config - > /dev/null 2>&1 &&
+      return 0
+  done
+  return 1
 }
 
 # vps_snapshot_epoch <name>: when the backup service took a local snapshot,

@@ -40,7 +40,9 @@
 # mode 0600 (sshd and sudo run their session stacks as root). Missing or not
 # https: no push, and nothing printed. curl's own errors go nowhere: they name
 # the host and the address it dialled. A slow ntfy holds the login up for at
-# most five seconds.
+# most five seconds: three over IPv4, then, only if that failed, two over IPv6.
+# IPv4 first, because ntfy.sh's free quota over IPv6 is shared with a
+# provider's other customers (#5070; vps_ntfy_push in lib.sh says why).
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -63,7 +65,9 @@ cr="$(printf '\r')"
 url="${url%"${cr}"}"
 case "${url}" in https://?*) ;; *) exit 0 ;; esac
 
-/usr/bin/env -i PATH="${PATH}" curl -q -fsS --proto '=https' --tlsv1.2 --max-time 5 -o /dev/null \
+set -- -fsS --proto '=https' --tlsv1.2 -o /dev/null \
   -H 'Title: On Your Left: a login' -H 'Priority: high' -H 'Tags: warning' \
-  --data-raw "${message}" "${url}" > /dev/null 2>&1
+  --data-raw "${message}" "${url}"
+/usr/bin/env -i PATH="${PATH}" curl -q -4 --max-time 3 "$@" > /dev/null 2>&1 && exit 0
+/usr/bin/env -i PATH="${PATH}" curl -q -6 --max-time 2 "$@" > /dev/null 2>&1
 exit 0

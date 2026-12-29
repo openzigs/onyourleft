@@ -70,8 +70,12 @@ case "$(basename "$0")" in
     {
       printf '%s\n' "--- call"
       printf '%s\n' "$@"
+      # A URL given on standard input, as curl configuration (lib.sh).
+      case " $* " in *' --config - '*) sed -n 's/^url = "\(.*\)"$/\1/p' ;; esac
     } >> "${F}/curl-calls"
     [ -f "${F}/curl-fails" ] && exit 7
+    # ${F}/curl-fails-4: ntfy refuses this address family (#5070).
+    case " $* " in *' -4 '*) [ -f "${F}/curl-fails-4" ] && exit 22 ;; esac
     exit 0
     ;;
   systemctl)
@@ -173,6 +177,11 @@ run() {
 
 # sent: what the fake curl was given, every call, every argument.
 sent() { cat "${F}/curl-calls" 2> /dev/null; }
+# families: the address family of each call, in order; `any` for one that names none.
+families() {
+  awk '/^--- call$/ { if (n++) printf "%s ", f; f = "any" } /^-[46]$/ { f = $0 } END { if (n) printf "%s", f }' \
+    "${F}/curl-calls" 2> /dev/null
+}
 calls() {
   if [ -f "${F}/curl-calls" ]; then grep -c '^--- call$' "${F}/curl-calls"; else printf '0'; fi
 }
@@ -279,7 +288,7 @@ new_case
 with_topic
 : > "${F}/curl-fails"
 hook sshd open_session
-if [ "${code}" -eq 0 ] && [ -z "${out}${err}" ] && [ "$(calls)" = 1 ]; then
+if [ "${code}" -eq 0 ] && [ -z "${out}${err}" ] && [ "$(calls)" = 2 ]; then
   ok "login-push: a push that fails prints nothing and lets the login go on"
 else
   bad "login-push: a push that fails prints nothing and lets the login go on"
@@ -292,6 +301,32 @@ if grep -qx -- '--max-time' <<< "$(sent)" && grep -qx -- "--proto" <<< "$(sent)"
   ok "login-push: the push is bounded in time and https only"
 else
   bad "login-push: the push is bounded in time and https only"
+fi
+if [ "$(families)" = -4 ]; then
+  ok "login-push: the push goes over IPv4, and once ntfy has taken it, not again"
+else
+  out="$(families)"
+  bad "login-push: the push goes over IPv4, and once ntfy has taken it, not again"
+fi
+
+# Refused over IPv4: the same push over IPv6, and both inside five seconds.
+new_case
+with_topic
+: > "${F}/curl-fails-4"
+hook sshd open_session
+bound="$(awk 'was { t += $0; was = 0 } $0 == "--max-time" { was = 1 } END { print t }' "${F}/curl-calls")"
+if [ "${code}" -eq 0 ] && [ -z "${out}${err}" ] && [ "$(families)" = '-4 -6' ] \
+  && [ "$(grep -cxF "${NTFY_URL}" <<< "$(sent)") $(grep -cxF 'An SSH session opened on the box.' <<< "$(sent)")" = '2 2' ]; then
+  ok "login-push: refused over IPv4, the same push is tried over IPv6"
+else
+  out="$(sent)"
+  bad "login-push: refused over IPv4, the same push is tried over IPv6"
+fi
+if [ "$(grep -cx -- --max-time "${F}/curl-calls")" = 2 ] && [ "${bound}" -le 5 ]; then
+  ok "login-push: both tries together hold a login up for five seconds at most"
+else
+  out="${bound}"
+  bad "login-push: both tries together hold a login up for five seconds at most"
 fi
 
 # What a user's ~/.pam_environment can put in the hook's environment when the
@@ -423,6 +458,31 @@ if [ "${code}" -ne 0 ] && [ "$(calls)" = 1 ] && grep -qxF "${NTFY_URL}" <<< "$(s
   ok "daily-check: a FAIL pushes a generic alert, names no check, and does not ping"
 else
   bad "daily-check: a FAIL pushes a generic alert, names no check, and does not ping"
+fi
+
+new_case
+with_topic
+with_ping
+: > "${F}/curl-fails-4"
+stand_in_check 1 'FAIL inside: swap off'
+run bash "${DEPLOY}/daily-check.sh"
+if [ "$(families)" = '-4 -6' ] && [ "$(grep -cxF "${NTFY_URL}" <<< "$(sent)")" = 2 ] \
+  && grep -q '^FAIL daily check: a check failed; alert pushed$' <<< "${out}"; then
+  ok "daily-check: the alert goes over IPv4 first, and over IPv6 when that is refused"
+else
+  bad "daily-check: the alert goes over IPv4 first, and over IPv6 when that is refused"
+fi
+
+new_case
+with_topic
+with_ping
+: > "${F}/curl-fails"
+stand_in_check 1 'FAIL inside: swap off'
+run bash "${DEPLOY}/daily-check.sh"
+if [ "${code}" -ne 0 ] && grep -q '^FAIL daily check: a check failed; the alert did not go through$' <<< "${out}"; then
+  ok "daily-check: an alert refused over both says it did not go through"
+else
+  bad "daily-check: an alert refused over both says it did not go through"
 fi
 
 new_case
@@ -671,7 +731,7 @@ new_install() {
 }
 
 STEPS=("preflight" "scripts installed" "login and sudo pushes hooked into PAM" "timers on"
-  "ntfy and healthchecks URLs in root-only files" "host metrics folder" "Alloy's secrets in place")
+  "ntfy and healthchecks URLs in root-only files" "a test push taken by ntfy" "host metrics folder" "Alloy's secrets in place")
 
 # install_expect <case> <changed: yes|no> <FAIL step...>
 install_expect() {
@@ -719,6 +779,13 @@ new_install
 run bash "${DEPLOY}/alerting.sh"
 install_expect "alerting: a first run puts everything in place" yes
 first="${out}"
+if [ "$(families)" = -4 ] && grep -qxF "${NTFY_URL}" <<< "$(sent)" && grep -qxF 'Title: On Your Left: a test' <<< "$(sent)" \
+  && ! grep -qF "${PING_URL}" <<< "$(sent)" && no_leak "alerting: the test push" "$(sent)"; then
+  ok "alerting: one test push to the topic, over IPv4"
+else
+  out="$(sent)"
+  bad "alerting: one test push to the topic, over IPv4"
+fi
 PAM_LINE='session optional pam_exec.so quiet seteuid type=open_session /usr/local/lib/onyourleft/login-push.sh'
 # What the first version of alerting.sh appended, at the end of each stack.
 OLD_PAM_LINE='session optional pam_exec.so quiet /usr/local/lib/onyourleft/login-push.sh'
@@ -790,6 +857,11 @@ fi
 : > "${F}/systemctl-calls"
 run bash "${DEPLOY}/alerting.sh"
 install_expect "alerting: a second run changes nothing" no
+if [ "$(families)" = '-4 -4' ]; then
+  ok "alerting: a second run sends its own test push"
+else
+  bad "alerting: a second run sends its own test push"
+fi
 if [ "$(grep -cxF "${PAM_LINE}" "${ROOT}/etc/pam.d/sshd")" = 1 ] && ! grep -q 'daemon-reload\|^enable' "${F}/systemctl-calls"; then
   ok "alerting: a second run adds no PAM line and reloads nothing"
 else
@@ -848,7 +920,22 @@ install_expect "alerting: no ping URL is a FAIL" yes "ntfy and healthchecks URLs
 new_install
 : > "${ROOT}/etc/onyourleft/ntfy-url"
 run bash "${DEPLOY}/alerting.sh"
-install_expect "alerting: an empty topic file is a FAIL" yes "ntfy and healthchecks URLs in root-only files"
+install_expect "alerting: an empty topic file is a FAIL" yes "ntfy and healthchecks URLs in root-only files" "a test push taken by ntfy"
+if [ "$(calls)" = 0 ]; then
+  ok "alerting: with no topic, nothing is sent"
+else
+  bad "alerting: with no topic, nothing is sent"
+fi
+
+new_install
+: > "${F}/curl-fails-4"
+run bash "${DEPLOY}/alerting.sh"
+install_expect "alerting: a test push refused over IPv4 and taken over IPv6 is a PASS" yes
+
+new_install
+: > "${F}/curl-fails"
+run bash "${DEPLOY}/alerting.sh"
+install_expect "alerting: a test push refused over both is a FAIL" yes "a test push taken by ntfy"
 
 new_install
 rm -f "${DEPLOY}/secrets-alloy/remote-write-token"
