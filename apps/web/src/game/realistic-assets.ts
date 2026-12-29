@@ -57,6 +57,7 @@
  */
 
 import { isNativeShell, platformCapacitor } from '../support/capacitor';
+import { realisticDirectory } from '../support/versioned-files';
 
 import type { RiderBody } from '@onyourleft/store';
 
@@ -73,7 +74,7 @@ export const REALISTIC_DIRECTORY = 'realistic/';
  * The URL one realistic file is served at, under whatever base the build has.
  */
 export function realisticUrl(file: string): string {
-  return `${import.meta.env.BASE_URL}${REALISTIC_DIRECTORY}${file}`;
+  return `${import.meta.env.BASE_URL}${realisticDirectory(REALISTIC_DIRECTORY)}${file}`;
 }
 
 /**

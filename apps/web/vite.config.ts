@@ -33,6 +33,7 @@ import { basisTranscoder } from './tools/basis/transcoder-plugin';
 import { poseRuntime, poseRuntimeLoader } from './tools/pose/pose-runtime-plugin';
 import { assetFileName, chunkFileName } from './tools/routing/runtime-assets';
 import { themeSelection } from './tools/theme/theme-selection-plugin';
+import { webApp } from './tools/web-app/web-app-build';
 import { cacheVersion, precacheEntries, type PrecacheFile } from './tools/precache/precache';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -44,6 +45,8 @@ const OUT_DIRECTORY = join(ROOT, 'dist');
  * prune (`scripts/check-repo-rules.sh` §`GENERATED`) cover it.
  */
 const CAPTURE_OUT_DIRECTORY = join(ROOT, 'capture', 'dist', 'app');
+/** #5059: where `build:web-app` writes the browser copy, never `dist`, which the apps package. */
+const WEB_APP_OUT_DIRECTORY = join(ROOT, 'web-app', 'dist');
 const WORKER_ENTRY = join(ROOT, 'src/offline/sw.ts');
 
 function sha256(input: string | Uint8Array): string {
@@ -232,6 +235,12 @@ export default defineConfig({
     captureStaysOut(),
     // #3153: and the capture tool's build is never written to `dist`, Capacitor's `webDir`.
     captureOutDir(CAPTURE_OUT_DIRECTORY),
+    // #5059, ADR 0123: `--mode web-app`, the browser copy's build, and nothing in any other.
+    webApp({
+      root: ROOT,
+      outDirectory: WEB_APP_OUT_DIRECTORY,
+      sizeOf: (path) => statSync(path).size,
+    }),
     // #2361, ADR 0065 D-3.2: no built-in Delivery level over 2 MiB, and not 8 MiB of them.
     levelSizes(join(ROOT, 'src/game/delivery/levels/data')),
   ],

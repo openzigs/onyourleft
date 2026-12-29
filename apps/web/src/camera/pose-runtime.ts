@@ -60,18 +60,20 @@
  * asserts that no request left the page's own origin. Its control runs the same
  * page with the fence taken out, and there the log IS posted to that address,
  * so it is the fence, and nothing else, that stops it: this app declares no
- * Content-Security-Policy (ADR 0097 D-7).
+ * Content-Security-Policy (ADR 0097 D-7), and the one the browser copy is served
+ * with (ADR 0123 D-3) admits any `https:` address, for a rider's own instance.
  */
 
+import { poseDirectory } from '../support/versioned-files';
+
 import type { SidePoseOutcome } from './side-analysis-port';
-import { POSE_DIRECTORY } from './pose-files';
 import { sidePoseFromModel } from './pose-landmarks';
 
 export { POSE_DIRECTORY, POSE_MODEL_FILE, POSE_RUNTIME_WASM_FILE } from './pose-files';
 
 /** A pose file's URL, under `base` — `import.meta.env.BASE_URL` in production. */
 export function poseAssetUrl(file: string, base: string, origin: string): string {
-  return new URL(`${base}${POSE_DIRECTORY}${file}`, origin).href;
+  return new URL(`${base}${poseDirectory()}${file}`, origin).href;
 }
 
 /** Whether `url`, read against `origin`, is on `origin`. Anything unparsable is not. */

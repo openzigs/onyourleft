@@ -427,6 +427,10 @@
  * ⚠️ **Edited by #4699, with the wording the owner approved**: the same
  * line on both walks, which said that every ride has the two. A ride with no
  * workout on the Ride screen has neither, and none of these sounds.
+ *
+ * ⚠️ **Edited by #5059, awaiting the owner's approval of its wording**, on
+ * Devices on both walks: one line REWORDED, because it had become false (it said
+ * the native apps were planned), and one added, which links both.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

@@ -3,6 +3,7 @@
 import type { JSX } from 'react';
 
 import { FullLogo } from '../brand/Brand';
+import { APP_VERSION } from '../instance/app-version';
 import type { InstancePort } from '../instance/instance-port';
 import { PRIVACY_POLICY_URL, SOURCE_CODE_URL } from '../privacy/policy';
 import { MAX_DATA_LOSS_SECONDS } from '../recording/recorder';
@@ -86,7 +87,8 @@ import { useInstanceKnown, whereRidesAreText } from './where-rides-are';
  * TestFlight in the iOS app — read from the build
  * (`support/release-channel.ts`), and says the two cannot update each other
  * and that switching means an uninstall that deletes the rides on the device.
- * A browser has neither channel, so it is not shown there.
+ * A browser has neither channel, so it is not shown there — except in the copy
+ * that opens in a browser (#5059), which is a release of its own.
  */
 /**
  * Where the data lives, where no instance is offered — #1780, the iOS app's
@@ -175,10 +177,25 @@ export function AboutView({
           <p>{whereRidesAreText(nativeShell, instanceKnown)}</p>
         </div>
 
-        {nativeShell ? (
+        {nativeShell || releaseChannel === 'web' ? (
           <div>
             <h2>Which copy of the app this is</h2>
             <p>{releaseChannelText(releaseChannel, undefined, offered.instance)}</p>
+            {/* #5059: a web page has no store listing to say which version it is,
+              and AGPL-3.0 section 6 is about THIS version's source. */}
+            {releaseChannel === 'web' && APP_VERSION !== undefined ? (
+              <p>
+                It is version {APP_VERSION}.{' '}
+                <a
+                  href={`${SOURCE_CODE_URL}/tree/v${APP_VERSION}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Get this version&rsquo;s source code
+                </a>{' '}
+                (opens in a new tab).
+              </p>
+            ) : null}
           </div>
         ) : null}
 

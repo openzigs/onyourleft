@@ -151,6 +151,7 @@ import {
   type Offered,
 } from './offered';
 import type { ShellKind } from '../support/capacitor';
+import { buildReleaseChannel } from '../support/release-channel';
 import { rideBack, RideBackContext } from './ride-back';
 import { rideLeave, RideLeaveContext } from './ride-leave';
 import {
@@ -762,6 +763,11 @@ function viewFor(
           routes={props.routes}
           now={props.homeNow}
           battery={props.battery}
+          browserCopy={
+            buildReleaseChannel() === 'web'
+              ? { bluetooth: props.capabilities.bluetooth !== undefined }
+              : undefined
+          }
         />
       );
     case 'ride':

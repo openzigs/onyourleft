@@ -865,6 +865,7 @@ import {
 } from './realistic-budget';
 import type { GuardRailPart } from './roadside-safety';
 import { MAXIMUM_DRAWN_SET } from '../net/interest';
+import { realisticDirectory } from '../support/versioned-files';
 import {
   FOLIAGE_TINT,
   MASONRY_TINT,
@@ -10328,7 +10329,7 @@ function probedCompressionExtensions(): CompressionExtensions {
  */
 export function compressedRealisticLoaders(
   extensions: CompressionExtensions,
-  transcoderPath: string = `${import.meta.env.BASE_URL}${REALISTIC_TRANSCODER_DIRECTORY}`,
+  transcoderPath: string = `${import.meta.env.BASE_URL}${realisticDirectory(REALISTIC_TRANSCODER_DIRECTORY)}`,
 ): RealisticLoaders & { readonly dispose: () => void; readonly abort: () => void } {
   // #1683: a transcoder that cannot start fails the load instead of hanging it.
   // `KTX2Loader` reads its worker's source off this static, which three's

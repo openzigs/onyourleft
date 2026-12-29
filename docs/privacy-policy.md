@@ -1,8 +1,8 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-24.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-29.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
-web client they are built from. It is the policy linked from the app's About page and from its
+web client they are built from, including the copy this project offers as a web page. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
 
 ## The short version
@@ -22,6 +22,12 @@ it, and it is not linked to your rides or to any account. You can turn map tiles
 and then no request is made and there is nothing to record. Apart from that map request,
 **on its own the app uploads nothing** — not a ride, not a heart rate, not a position, not a crash
 report, not a page view.
+
+**If you use the app as a web page**, at this project's own address, the page itself comes from
+Cloudflare, which hosts it for us. As with any web page, the host sees your IP address, the time, your
+browser type and which of the app's files your browser asked for. No ride, heart rate or position is
+sent to it. Your rides are kept in that browser, and we have no copy. See **The app as a web page**
+below.
 
 **If you connect the app to an instance.** An instance is a server that lets riders ride together.
 You choose whether to connect, and to which one: nothing is sent to any instance until you choose
@@ -228,6 +234,8 @@ the way** — `https://`, `wss://`, or an encrypted WebRTC link — **except** a
 own computer, which travels unencrypted when your computer's address starts with `http://` (see
 **Pictures sent to your own computer** below).
 
+- **The app's own files, if you use it as a web page.** Your browser asks our host for them. See
+  **The app as a web page** below. The Android and iOS apps hold theirs already and ask for none.
 - **A file you export.** FIT, GPX, TCX, a workout, or a whole-account export. It goes wherever you
   put it and it is then out of the app's hands.
 - **A route you choose to share.** A copy, trimmed by your privacy zones.
@@ -349,6 +357,27 @@ own computer, which travels unencrypted when your computer's address starts with
   reading the file's index the app requests no tiles at all. A build of the app can be pointed at another tile
   host — the map and the game's towns both read from it — or at none, in which case the game draws
   the world it always has.
+
+## The app as a web page
+
+The same app opens in a browser, at an address of this project's, with nothing to install. All of
+this policy covers it. Two things are different from the Android and iOS apps.
+
+**The page has a host.** Cloudflare serves the app's own files for us: its code, pictures and sounds.
+For each file your browser asks for, Cloudflare sees your IP address, the time, your browser type and
+the file's name. A few names say what you opened: riding a built-in route, for example, asks for that
+route's own light, a stretch at a time. None says anything about you or a ride of yours. **The app
+sends its host no ride, position or heart rate and nothing you type**, and it sets no cookie.
+Cloudflare keeps a record of these requests that our Cloudflare account can see for up to 7 days, as
+it does for the map. We do not use it and we do not share it, and it is not linked to your rides or
+to any account. After the first visit your browser keeps its own copy of most of the app, and most
+visits ask for little.
+
+**Your rides are in that browser only.** They are kept in its storage for this one site, on that
+device. Another browser does not have them, and neither do we. Clearing that browser's browsing data
+deletes them. The app asks the browser not to remove them when the device is short of space; the
+browser may refuse, and Settings says which it answered. To keep a copy, use Files, *Take everything
+with you*, or sync them with an instance.
 
 ## An instance you connect to
 
@@ -1096,7 +1125,8 @@ side camera's picture itself, in the Android app. What is different on an iPhone
   instance** above). Nothing is transmitted to us or to anybody else except
   the pictures you choose to send to your own computer, what you send to an instance you choose to
   connect to — the side camera's pictures among it only if you switched that on — what that
-  instance sends on to a service you agreed to, and the map tile requests described above, whose
+  instance sends on to a service you agreed to, and the map tile requests described above and, if you
+  use the app as a web page, the requests for its own files, whose
   record our Cloudflare account can see for up to 7 days and which we neither use nor share.
 - No tracking across apps or sites.
 
@@ -1132,7 +1162,8 @@ or worked out for you — what you synced, the searchable copy it keeps for the 
 analyses it wrote, any key of yours it holds, your agreement to a service, and your list of words
 to mask, and your privacy zones (their names, where they are and how large) — which is a copy that instance holds and which you erase
 from the Instance screen before you erase this device, or ask its operator to erase (see **Deleting
-what an instance holds**), and Cloudflare's record of recent map requests —
+what an instance holds**), and Cloudflare's record of recent map requests
+and, if you use the app as a web page, of recent requests for its own files —
 your IP address, the time, and your device or browser type — which we cannot delete on request and
 which ages out of what our Cloudflare account can see after 7 days.
 
@@ -1152,7 +1183,8 @@ to appeal a refusal.
 ## Children
 
 The app is not directed at children. On its own it collects nothing from anybody, including them,
-beyond the map tile requests described above, which you can turn off. Public rooms on an instance
+beyond the map tile requests described above, which you can turn off, and, where the app is used as a
+web page, the requests for its own files. Public rooms on an instance
 are for adults aged 18 or over only, as described under **An instance you connect to**, and the
 project's hosted instance is for adults aged 18 or over only, as described under **The project's
 hosted instance**.

@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The copy that opens in a browser, as its host will serve it — #5059, ADR 0123.
+ *
+ * `vite build --mode web-app` is run here, twice: the second build differs by a
+ * statement at the top of every chunk, so every name changes, as it does between
+ * two releases. Both are served by `web-app-server.ts`, under the `_headers`
+ * the build itself wrote. What that server cannot say is that Cloudflare does
+ * what Cloudflare documents; `docs/web-app.md` has the check for after the
+ * first publication.
+ */
+
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { expect, test, type Page } from '@playwright/test';
+
+import { PUBLISHED_BASEMAP_URL } from '../src/map/basemap';
+import { APP_STORE_URL, GOOGLE_PLAY_URL } from '../src/support/store-links';
+import { carryOver } from '../tools/web-app/carry-over';
+
+import { webAppServer, type WebAppServer } from './web-app-server';
+
+const WEB = fileURLToPath(new URL('..', import.meta.url));
+const OUTPUT = join(WEB, 'web-app', 'dist');
+const TILES = new URL(PUBLISHED_BASEMAP_URL).origin;
+
+let scratch: string;
+let first: string;
+let next: string;
+let server: WebAppServer;
+
+/** Build the browser copy into `scratch`, with `banner` at the top of every chunk (code: the minifier drops a comment). */
+function build(name: string, banner: string): string {
+  const options = {
+    mode: 'web-app',
+    logLevel: 'error',
+    build: { rolldownOptions: { output: { banner } } },
+  };
+  const run = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', `await (await import('vite')).build(${JSON.stringify(options)})`],
+    { cwd: WEB, encoding: 'utf8' },
+  );
+  expect(run.status, run.stderr).toBe(0);
+  const to = join(scratch, name);
+  // A copy where the scratch directory is another filesystem.
+  try {
+    renameSync(OUTPUT, to);
+  } catch {
+    cpSync(OUTPUT, to, { recursive: true });
+  }
+  return to;
+}
+
+test.beforeAll(async () => {
+  scratch = mkdtempSync(join(tmpdir(), 'oyl-web-app-'));
+  first = build('first', 'globalThis.oylRelease=1;');
+  next = build('next', 'globalThis.oylRelease=2;');
+  server = await webAppServer(first);
+});
+
+test.afterAll(async () => {
+  await server.close();
+  rmSync(scratch, { recursive: true, force: true });
+});
+
+test.beforeEach(({ page }) => {
+  server.serve(first);
+  // No tile is fetched from the internet by a gate; whether one was ASKED for is read.
+  return page.route(`${TILES}/**`, (route) => route.abort());
+});
+
+/** Record every policy violation a page sees, from before its first script. */
+async function watchPolicy(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { violations: string[] }).violations = seen;
+    document.addEventListener('securitypolicyviolation', (event) => {
+      seen.push(`${event.effectiveDirective} ${event.blockedURI} ${event.sourceFile}`);
+    });
+  });
+  // A worker's violation is reported to the worker; its console line reaches the page's.
+  const said: string[] = [];
+  page.on('console', (message) => {
+    if (/Content Security Policy/i.test(message.text())) said.push(message.text());
+  });
+  return async () => [
+    ...(await page.evaluate(() => (window as unknown as { violations: string[] }).violations)),
+    ...said,
+  ];
+}
+
+/** A browser as Safari and Firefox are to this app: no Web Bluetooth at all. */
+async function withoutBluetooth(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'bluetooth', { get: () => undefined });
+  });
+}
+
+/** Start *Preview Morning Round* from its own address, and wait for its world to be drawn. */
+async function previewMorningRound(page: Page): Promise<void> {
+  const advanced = page.locator('details[data-oyl-advanced="pre-ride"]');
+  await expect(advanced).toBeAttached();
+  if ((await advanced.getAttribute('open')) === null) await advanced.locator('> summary').click();
+  await page.getByRole('button', { name: 'Preview Morning Round' }).click();
+  await expect(page.locator('.oyl-hud__simulated')).toBeVisible();
+  // The renderer resizes the canvas from its 300×150 default once it has made a view.
+  const canvas = page.locator('canvas.oyl-game__world');
+  await expect
+    .poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.width))
+    .toBeGreaterThan(300);
+}
+
+const MORNING_ROUND = `#/game?route=${encodeURIComponent('level:morning-round')}`;
+
+test.describe('the browser copy under its host’s headers — #5059', () => {
+  test('sends the policy with the document, the worker and a script, and never serves _headers', async ({
+    request,
+  }) => {
+    const script = readdirSync(join(first, 'assets')).find((name) => name.endsWith('.js')) ?? '';
+    for (const path of ['/', '/sw.js', `/assets/${script}`]) {
+      const response = await request.get(`${server.origin}${path}`);
+      expect(response.status(), path).toBe(200);
+      const policy = response.headers()['content-security-policy'];
+      expect(policy, path).toContain("script-src 'self' 'wasm-unsafe-eval' 'sha256-");
+      expect(policy, path).not.toContain("'unsafe-eval'");
+    }
+    expect((await request.get(`${server.origin}/_headers`)).status()).toBe(404);
+    const missing = await request.get(`${server.origin}/assets/gone-12345678.js`);
+    expect(missing.status()).toBe(404);
+    expect(await missing.text()).toContain('Page not found');
+  });
+
+  test('starts a preview ride in a browser with no Bluetooth, and breaks no rule of the policy', async ({
+    page,
+  }) => {
+    const violations = await watchPolicy(page);
+    await withoutBluetooth(page);
+    await page.goto(`${server.origin}/`);
+    const home = page.locator('main');
+    await expect(home).toContainText('This browser cannot connect to a trainer');
+    await expect(home).toContainText('preview a ride without a trainer');
+    await expect(home.getByRole('link', { name: 'App Store' })).toHaveAttribute(
+      'href',
+      APP_STORE_URL,
+    );
+    await expect(home.getByRole('link', { name: 'Google Play' })).toHaveAttribute(
+      'href',
+      GOOGLE_PLAY_URL,
+    );
+    // The theme script is inline, and allowed by its hash alone.
+    await expect(page.locator('html')).toHaveAttribute('data-theme', /^(?:light|dark)$/);
+
+    await page.goto(`${server.origin}/${MORNING_ROUND}`);
+    await previewMorningRound(page);
+    expect(await violations()).toEqual([]);
+    expect(server.missing()).toEqual([]);
+  });
+
+  test('draws the planner’s map, asks the tile host for it, and credits it', async ({ page }) => {
+    const violations = await watchPolicy(page);
+    const asked: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().startsWith(TILES)) asked.push(request.url());
+    });
+    await page.goto(`${server.origin}/#/routes/new`);
+    await expect(page.locator('canvas.maplibregl-canvas')).toBeVisible();
+    await expect.poll(() => asked.length).toBeGreaterThan(0);
+    await expect(page.locator('main')).toContainText('OpenStreetMap');
+    expect(await violations()).toEqual([]);
+  });
+
+  test('says which version it is, where its source is and who made the map', async ({ page }) => {
+    await page.goto(`${server.origin}/#/about`);
+    const { version } = JSON.parse(
+      readFileSync(join(WEB, '..', 'mobile', 'package.json'), 'utf8'),
+    ) as { version: string };
+    await expect(
+      page.getByRole('link', { name: 'Get this version’s source code' }),
+    ).toHaveAttribute('href', new RegExp(`/tree/v${version.replaceAll('.', '\\.')}$`));
+    await page.getByRole('link', { name: 'Credits', exact: true }).first().click();
+    await expect(page.locator('main')).toContainText('OpenStreetMap contributors');
+  });
+
+  test('runs the realistic world’s texture transcoder in a worker, which the vendored one cannot', async ({
+    page,
+  }) => {
+    await page.goto(`${server.origin}/`);
+    const digest = readdirSync(join(first, 'realistic')).find((name) =>
+      /^[0-9a-f]{12}$/.test(name),
+    );
+    const vendored = readFileSync(
+      fileURLToPath(import.meta.resolve('three/examples/jsm/libs/basis/basis_transcoder.js')),
+      'utf8',
+    );
+    /** What `KTX2Loader` does: the transcoder's text in a blob worker, handed the `.wasm`. */
+    const start = (own: string | undefined): Promise<string> =>
+      page.evaluate(
+        async ({ base, text }) => {
+          const script = text ?? (await (await fetch(`${base}basis_transcoder.js`)).text());
+          const wasm = await (await fetch(`${base}basis_transcoder.wasm`)).arrayBuffer();
+          const body = `${script}
+            onmessage = async ({ data }) => {
+              try {
+                const basis = await BASIS({ wasmBinary: data });
+                basis.initializeBasis();
+                postMessage('started ' + typeof basis.KTX2File);
+              } catch (error) { postMessage('refused ' + error); }
+            };`;
+          const url = URL.createObjectURL(new Blob([body], { type: 'application/javascript' }));
+          const worker = new Worker(url);
+          return new Promise<string>((resolve) => {
+            worker.onmessage = ({ data }) => {
+              resolve(String(data));
+            };
+            worker.onerror = (event) => {
+              resolve(`error ${event.message}`);
+            };
+            worker.postMessage(wasm);
+          });
+        },
+        { base: `/realistic/${digest ?? 'none'}/basis/`, text: own },
+      );
+    expect(await start(undefined)).toBe('started function');
+    expect(await start(vendored)).toMatch(/^refused EvalError/);
+  });
+
+  test('asks the browser to keep the rides, and says on Home where they are', async ({ page }) => {
+    await page.addInitScript(() => {
+      const asked = { count: 0 };
+      (window as unknown as { asked: typeof asked }).asked = asked;
+      navigator.storage.persist = () => {
+        asked.count += 1;
+        return Promise.resolve(true);
+      };
+    });
+    await page.goto(`${server.origin}/`);
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as unknown as { asked: { count: number } }).asked.count),
+      )
+      .toBe(1);
+    const told = page.locator('.oyl-home > .oyl-status', { hasText: 'kept in this browser' });
+    await expect(told).toContainText('clearing this browser’s browsing data deletes them');
+    await told.getByRole('link', { name: 'Take everything with you' }).click();
+    await expect(page.locator('main')).toContainText('Take everything with you');
+  });
+
+  test('installs through the host’s redirect, and starts with the network off under the same policy', async ({
+    page,
+    context,
+  }) => {
+    await page.goto(`${server.origin}/`);
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    await context.setOffline(true);
+    const reloaded = await page.reload();
+    expect(reloaded?.fromServiceWorker()).toBe(true);
+    expect(reloaded?.headers()['content-security-policy']).toContain("'wasm-unsafe-eval'");
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  });
+});
+
+test.describe('a release published while a page is open — #5059', () => {
+  // The case with no worker to answer: a first visit, whose install has not finished.
+  test.use({ serviceWorkers: 'block' });
+
+  /** The app open on the first release, then `site` published. */
+  async function openThenPublish(page: Page, site: string): Promise<void> {
+    await page.goto(`${server.origin}/`);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    server.serve(site);
+    await page.evaluate((hash) => {
+      location.hash = hash;
+    }, MORNING_ROUND);
+  }
+
+  test('a page of the release before it starts a ride from the files kept for it', async ({
+    page,
+  }) => {
+    const site = join(scratch, 'kept');
+    cpSync(next, site, { recursive: true });
+    expect(carryOver(first, site).length).toBeGreaterThan(100);
+    await openThenPublish(page, site);
+    await previewMorningRound(page);
+    expect(server.missing()).toEqual([]);
+    // And the next start is the new release.
+    const entry = (html: string): string => /src="(\/assets\/index-[^"]+)"/.exec(html)?.[1] ?? html;
+    await page.reload();
+    expect(entry(await page.content())).toBe(entry(readFileSync(join(next, 'index.html'), 'utf8')));
+    expect(entry(await page.content())).not.toBe(
+      entry(readFileSync(join(first, 'index.html'), 'utf8')),
+    );
+  });
+
+  test('control: without them its next view cannot be loaded', async ({ page }) => {
+    await openThenPublish(page, next);
+    await expect
+      .poll(() => server.missing().filter((path) => path.startsWith('/assets/')))
+      .not.toEqual([]);
+    await expect(page.locator('.oyl-hud__simulated')).toHaveCount(0);
+  });
+});
