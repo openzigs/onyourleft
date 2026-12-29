@@ -42,6 +42,7 @@ import {
   isCircuitRouteId,
   isLevelRouteId,
   isPresetRouteId,
+  type BicyclePaint,
   type KitColour,
   type RiderBody,
 } from '@onyourleft/store';
@@ -829,6 +830,13 @@ export interface GameViewProps {
    * {@link kitColour}'s reason.
    */
   readonly riderBody?: RiderBody | undefined;
+  /**
+   * The paint of the rider's bicycle in the realistic world, from the athlete
+   * row (#5046). `undefined` is a rider who has never chosen, who rides the
+   * default by `realistic-assets.ts` §`bicycleSchemeFor`. A prop from the
+   * shell's live value, for {@link kitColour}'s reason.
+   */
+  readonly bicyclePaint?: BicyclePaint | undefined;
   /**
    * The trainer this ride may send the road to — #362.
    *
@@ -4502,7 +4510,7 @@ function GameScreen({
             // when no other ride waits on them (#4375); *Start in the simple
             // world* does not, and that world is kept for the visit.
             if (worldWaitRef.current !== files) return;
-            const outcome = await renderer.loadRealisticWorld(leave.signal);
+            const outcome = await renderer.loadRealisticWorld(leave.signal, props.bicyclePaint);
             // PR #4402's review: left, or started in the simple world, while
             // the world arrived — this run's screen is gone, and the offer
             // below must not land on a later ride's.
@@ -5370,6 +5378,7 @@ function GameScreen({
       props.riderMass,
       props.kitColour,
       props.riderBody,
+      props.bicyclePaint,
       props.today,
       props.trainer,
       props.room,

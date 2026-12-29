@@ -154,6 +154,11 @@ export {
 export type { KitColour } from './kit-colour';
 export { DEFAULT_KIT_COLOUR, isKitColour, KIT_COLOURS, parseKitColour } from './kit-colour';
 
+// --- The rider's bicycle paint (#5046) ---------------------------------------
+
+export type { BicyclePaint } from './bicycle-paint';
+export { BICYCLE_PAINTS, DEFAULT_BICYCLE_PAINT, parseBicyclePaint } from './bicycle-paint';
+
 // --- Which rider is drawn (#2839) -------------------------------------------
 
 export type { RiderBody } from './rider-body';

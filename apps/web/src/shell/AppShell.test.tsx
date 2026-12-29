@@ -30,6 +30,7 @@ import {
   type StoreHarness,
 } from '@onyourleft/store/testing';
 
+import type { AthleteBicyclePaintPort } from '../athlete/bicycle-paint-port';
 import type { AthleteKitColourPort } from '../athlete/kit-colour-port';
 import type { AthleteRiderBodyPort } from '../athlete/rider-body-port';
 import type { CalorieInputsPort } from '../athlete/calorie-inputs-port';
@@ -49,6 +50,7 @@ import {
   mount,
   readsSettled,
   settle,
+  settledWhen,
   typeInto,
   type Mounted,
 } from '../testing/mount';
@@ -59,6 +61,7 @@ import { KIT_SAVED, MASS_CLEARED, MASS_SAVED, RIDER_BODY_SAVED } from '../views/
 import { OSM_ATTRIBUTION } from '../map/basemap';
 import { stubMapPort } from '../map/testing';
 import { routeStub, stubRouteId } from '../routes/testing';
+import { REALISTIC_WORLD_STORAGE_KEY } from '../game/world-preference';
 import { DRAFT_STORAGE_KEY } from '../routing/draft-storage';
 import { viewAround } from '../routing/map-edit';
 
@@ -1029,6 +1032,125 @@ describe('the kit colour reaches the ride (#623)', () => {
     expect(handed.every((chosen) => chosen === 'magenta')).toBe(true);
     shell.unmount();
     vi.unstubAllGlobals();
+  });
+});
+
+/**
+ * The paint of the rider's bicycle, from the settings screen to the disk,
+ * through a restart, to the realistic world's load — #5046. The port is the
+ * REAL store read back on a fresh connection, and the ride is one the rider
+ * chose the realistic world for, so a prop dropped anywhere between is red.
+ */
+describe('the bicycle’s paint reaches the ride (#5046)', () => {
+  let harness: StoreHarness | undefined;
+  let shell: Mounted | undefined;
+
+  afterEach(async () => {
+    shell?.unmount();
+    shell = undefined;
+    await harness?.destroy();
+    harness = undefined;
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it('loads the world in the paint chosen in Settings, on this visit and after a restart', async () => {
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
+    const store = (harness = createStoreHarness());
+    await seedAthletes(store);
+    const asked: unknown[] = [];
+    const renderer: GameRenderer = {
+      loadRealisticWorld: (_signal, paint) => {
+        asked.push(paint);
+        return Promise.resolve({ loaded: false, offline: false, detail: 'a test has no world' });
+      },
+      create: () => ({
+        hasContext: false,
+        prepare: () => Promise.resolve(),
+        render: () => undefined,
+        setQuality: () => undefined,
+        setRiderKit: () => undefined,
+        setSeason: () => undefined,
+        resize: () => undefined,
+        destroy: () => undefined,
+      }),
+    };
+    const route: RidableRoute = {
+      id: 'route-1',
+      name: 'Flat',
+      profile: routeProfile(
+        [0, 1, 2].map((index) => ({
+          position: geographicPosition(
+            degreesLatitude(51.5 + (index * 500) / 111_320),
+            degreesLongitude(-0.12),
+          ),
+          elevation: altitudeMetres(0),
+        })),
+      ),
+      attempts: 0,
+    };
+    const game: GamePort = {
+      listRoutes: () => Promise.resolve([route]),
+      loadGhost: () => Promise.resolve(undefined),
+      readSensors: () => ({
+        rider: { power: watts(200), live: true, paired: true },
+        cadence: { value: 85, live: true, paired: true },
+        heartRate: { value: 140, live: true, paired: true },
+      }),
+    };
+    const write = vi.fn<AthleteBicyclePaintPort['store']['setAthleteBicyclePaint']>(
+      async (id, paint) => store.write(async (fresh) => fresh.setAthleteBicyclePaint(id, paint)),
+    );
+    /** A start of the app, given the row as `main.tsx` gives it. */
+    const start = async (hash: string): Promise<void> => {
+      shell?.unmount();
+      globalThis.location.hash = hash;
+      const row = await store.read(async (fresh) => fresh.getAthlete(ATHLETE_A));
+      shell = await mount(
+        <AppShell
+          capabilities={NO_BLUETOOTH}
+          game={game}
+          gameRenderer={() => Promise.resolve(renderer)}
+          athleteBicycle={{ athleteId: ATHLETE_A, store: { setAthleteBicyclePaint: write } }}
+          bicyclePaint={row?.bicyclePaint}
+        />,
+      );
+      await settle();
+    };
+    const ride = async (): Promise<void> => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find((each) =>
+        (each.textContent ?? '').startsWith('Ride '),
+      );
+      const before = asked.length;
+      await act(async () => {
+        button?.click();
+        await Promise.resolve();
+      });
+      await settledWhen(() => asked.length > before, 'the ride asking for its world');
+    };
+
+    await start('#/settings/selected/you');
+    expect(document.querySelector<HTMLInputElement>('#oyl-bicycle-green-white')?.checked).toBe(
+      true,
+    );
+    await act(async () => {
+      document.querySelector<HTMLInputElement>('#oyl-bicycle-black-green')?.click();
+      await Promise.resolve();
+    });
+    await readsSettled(write);
+    expect(document.querySelector<HTMLInputElement>('#oyl-bicycle-black-green')?.checked).toBe(
+      true,
+    );
+    globalThis.location.hash = '#/game';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await settle();
+    await ride();
+
+    await start('#/game');
+    await ride();
+    expect(asked).toEqual(['black-green', 'black-green']);
   });
 });
 

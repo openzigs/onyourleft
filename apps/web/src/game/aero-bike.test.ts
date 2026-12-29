@@ -6,6 +6,12 @@
  * Where the rider touches it is `aero-bike-contact.test.ts`'s.
  */
 
+import {
+  BICYCLE_PAINTS,
+  DEFAULT_BICYCLE_PAINT,
+  parseBicyclePaint,
+  type BicyclePaint,
+} from '@onyourleft/store';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import {
@@ -50,7 +56,7 @@ import {
   WHEEL_RADIUS,
 } from './bicycle';
 import { GlslProgram } from './glsl-program-testing';
-import { AERO_BIKE_DEFAULT_SCHEME, AERO_BIKE_SCHEMES } from './realistic-assets';
+import { AERO_BIKE_DEFAULT_SCHEME, AERO_BIKE_SCHEMES, bicycleSchemeFor } from './realistic-assets';
 import { AERO_BIKE_TRIANGLES } from './realistic-budget';
 import * as renderer from './three-renderer';
 import type { AeroBikeShapes } from './three-renderer';
@@ -330,6 +336,15 @@ describe('its three paint schemes — #5037', () => {
     expect(AERO_BIKE_SCHEMES.filter((each) => AERO_BIKE_PAINT[each].coat === 0)).toEqual([
       'black-green',
     ]);
+  });
+
+  it('rides the paint Settings marks, for every stored value and for none — #5046', () => {
+    expect(AERO_BIKE_DEFAULT_SCHEME).toBe(DEFAULT_BICYCLE_PAINT);
+    expect([...AERO_BIKE_SCHEMES].sort()).toEqual([...BICYCLE_PAINTS].sort());
+    const strangers = [undefined, '', 'pink', 'GREEN-WHITE'] as (BicyclePaint | undefined)[];
+    for (const stored of [...BICYCLE_PAINTS, ...strangers]) {
+      expect(bicycleSchemeFor(stored), String(stored)).toBe(parseBicyclePaint(stored));
+    }
   });
 });
 

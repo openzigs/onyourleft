@@ -427,6 +427,10 @@
  * ⚠️ **Edited by #4699, with the wording the owner approved**: the same
  * line on both walks, which said that every ride has the two. A ride with no
  * workout on the Ride screen has neither, and none of these sounds.
+ *
+ * ⚠️ **Edited by #5046, awaiting the owner's approval of its wording**, on
+ * Settings on both walks: You's own line now ends "kit and bicycle", and the
+ * walk, which has no store, gains the three lines the bicycle's paint says there.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

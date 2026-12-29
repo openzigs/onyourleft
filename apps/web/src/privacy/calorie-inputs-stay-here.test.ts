@@ -81,6 +81,7 @@ describe('the calorie inputs stay on the device (#2432)', () => {
       await store.putStreamSet(streamSetFor(ride, { sampleCount: 60 }));
       await store.setAthleteRider(ATHLETE_A, 'female');
       await store.setAthleteBirthYear(ATHLETE_A, 1985);
+      await store.setAthleteBicyclePaint(ATHLETE_A, 'black-green');
     });
 
     const input = await harness.read(async (store) =>
@@ -93,6 +94,8 @@ describe('the calorie inputs stay on the device (#2432)', () => {
     expect(sent).not.toContain('riderBody');
     expect(sent).not.toContain('female');
     expect(sent).not.toContain('1985');
+    // #5046: nor the paint of the rider's bicycle.
+    expect(sent).not.toMatch(/bicyclePaint|black-green/);
   });
 
   it('how the threshold was set is in no ride-analysis input, though the threshold is — #3689', async () => {
@@ -125,6 +128,21 @@ describe('the calorie inputs stay on the device (#2432)', () => {
       }
     }
     expect(offenders).toStrictEqual([]);
+  });
+
+  it('nor is the paint of the rider’s bicycle, which no room is told — #5046', () => {
+    // Telling a room would be a change to its protocol, and an issue of its own.
+    const paint = /bicycle_?paint/i;
+    const named = [...BODY_ROOTS, ...PASS_THROUGH.map((name) => join(HERE, '..', name))]
+      .flatMap((root) => [...sources(root)])
+      .filter((file) => paint.test(readFileSync(file, 'utf8')));
+    expect(named.map((file) => relative(HERE, file))).toStrictEqual([]);
+    // And the control: the game's one use of it, which is the renderer's load.
+    const game = readFileSync(join(HERE, '..', 'game', 'GameView.tsx'), 'utf8');
+    expect(paint.test(game)).toBe(true);
+    expect(game.match(/\w+\([^()]*props\.bicyclePaint[^()]*\)/g)).toStrictEqual([
+      'loadRealisticWorld(leave.signal, props.bicyclePaint)',
+    ]);
   });
 
   it('every module that reaches an instance or a room is under a root the scan reads', () => {

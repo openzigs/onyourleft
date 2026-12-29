@@ -36,6 +36,7 @@ import type { StorageManagerLike } from '../../support/persistent-storage';
 import { FIND_THRESHOLD_ROUTE, hrefFor, routeById } from '../../shell/routes';
 import { formatMass, massIn, massUnit, measurementText } from '../../units/format';
 import { KIT_PALETTE } from '../../game/bicycle';
+import { BicyclePanel } from './BicyclePanel';
 import { type PanelMessage } from './shared';
 import type { SettingsViewProps } from '../SettingsView';
 
@@ -753,7 +754,7 @@ function WeightField({
   );
 }
 
-/** What the You group is handed: every port and value its five sections read. */
+/** What the You group is handed: every port and value its sections read. */
 export type YouGroupProps = Pick<
   SettingsViewProps,
   | 'port'
@@ -765,13 +766,16 @@ export type YouGroupProps = Pick<
   | 'kit'
   | 'kitColour'
   | 'onKitColourChange'
+  | 'bicycle'
+  | 'bicyclePaint'
+  | 'onBicyclePaintChange'
   | 'rider'
   | 'riderBody'
   | 'onRiderBodyChange'
   | 'calorieInputs'
 >;
 
-/** Settings → You: Units, Your weight, Your rider, the calorie estimate's inputs, Your kit. */
+/** Settings → You: Units, Your weight, Your rider, the calorie estimate's inputs, Your kit, Your bicycle. */
 export function YouGroup({
   port,
   units,
@@ -782,6 +786,9 @@ export function YouGroup({
   kit,
   kitColour,
   onKitColourChange,
+  bicycle,
+  bicyclePaint,
+  onBicyclePaintChange,
   rider,
   riderBody,
   onRiderBodyChange,
@@ -940,6 +947,13 @@ export function YouGroup({
         {...(kit === undefined ? {} : { port: kit })}
         {...(kitColour === undefined ? {} : { kitColour })}
         {...(onKitColourChange === undefined ? {} : { onKitColourChange })}
+      />
+
+      {/* #5046. Beside the kit: the bicycle under it. */}
+      <BicyclePanel
+        port={bicycle}
+        bicyclePaint={bicyclePaint}
+        onBicyclePaintChange={onBicyclePaintChange}
       />
 
       {/* #3645: riders look for their thresholds here; they are set on Analysis. */}

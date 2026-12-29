@@ -68,7 +68,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
   {
     id: 'you',
     label: () => 'You',
-    line: () => 'Units, your weight, your rider, year of birth and kit.',
+    line: () => 'Units, your weight, your rider, year of birth, kit and bicycle.',
     offered: always,
     keptVisible: [
       WEIGHT_WHERE_IT_GOES,

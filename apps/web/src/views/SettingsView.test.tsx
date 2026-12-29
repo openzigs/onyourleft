@@ -15,11 +15,17 @@
  *   separate label that could drift from it.
  */
 
-import type { AthleteId, AthleteRecord, KitColour, UnitSystem } from '@onyourleft/store';
+import type {
+  AthleteId,
+  AthleteRecord,
+  BicyclePaint,
+  KitColour,
+  UnitSystem,
+} from '@onyourleft/store';
 import { KIT_COLOURS } from '@onyourleft/store';
 import { athleteId } from '@onyourleft/store';
 import { act } from 'react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { kilograms, KILOGRAMS_PER_POUND } from '@onyourleft/domain';
 
@@ -72,7 +78,9 @@ import {
   assumedWeightStart,
 } from './SettingsView';
 import { hrefFor, routeById } from '../shell/routes';
+import type { AthleteBicyclePaintPort } from '../athlete/bicycle-paint-port';
 import type { AthleteKitColourPort } from '../athlete/kit-colour-port';
+import { BICYCLE_WORDS } from './settings/BicyclePanel';
 import { EVERYTHING_OFFERED } from '../shell/offered';
 import { SETTINGS_GROUP_IDS, SETTINGS_GROUPS, type SettingsGroupId } from './settings/groups';
 import { KIT_PALETTE } from '../game/bicycle';
@@ -2658,6 +2666,104 @@ describe('appearance — #672', () => {
   });
 });
 
+/** The paint of the rider's bicycle — #5046, shaped as the kit colour's panel above. */
+describe('the bicycle’s paint — #5046', () => {
+  const told: (BicyclePaint | undefined)[] = [];
+  beforeEach(() => {
+    told.length = 0;
+  });
+
+  /** A port that answers as told, `lands` being what the row then holds. */
+  function port(
+    writes: BicyclePaint[],
+    answer: (asked: BicyclePaint) => Promise<BicyclePaint | undefined>,
+  ): AthleteBicyclePaintPort {
+    return {
+      athleteId: OWNER,
+      store: {
+        setAthleteBicyclePaint: async (id, asked) => {
+          writes.push(asked);
+          const lands = await answer(asked);
+          return lands === undefined
+            ? undefined
+            : { id, displayName: 'You', createdAt: 0 as never, bicyclePaint: lands };
+        },
+      },
+    };
+  }
+
+  async function panel(
+    bicycle: AthleteBicyclePaintPort | undefined,
+    bicyclePaint?: BicyclePaint,
+    press?: BicyclePaint,
+  ): Promise<{ readonly checked: readonly string[]; readonly text: string }> {
+    const mounted = await mount(
+      <SettingsView
+        selection="you"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+        bicycle={bicycle}
+        bicyclePaint={bicyclePaint}
+        onBicyclePaintChange={(chosen) => {
+          told.push(chosen);
+        }}
+      />,
+    );
+    const radios = queryAll<HTMLInputElement>(mounted.container, 'input[name="oyl-bicycle"]');
+    if (press !== undefined) {
+      await act(async () => {
+        radios.find((radio) => radio.value === press)?.click();
+        await Promise.resolve();
+      });
+      await settle();
+    }
+    const seen = {
+      checked: radios.filter((radio) => radio.checked).map((radio) => radio.value),
+      text:
+        mounted.container.querySelector('[aria-labelledby="oyl-bicycle-heading"]')?.textContent ??
+        '',
+    };
+    mounted.unmount();
+    return seen;
+  }
+
+  const lands = (asked: BicyclePaint): Promise<BicyclePaint> => Promise.resolve(asked);
+
+  it('shows green and white for a rider who never chose or whose row says something unknown, and the choice otherwise', async () => {
+    expect((await panel(port([], lands))).checked).toEqual(['green-white']);
+    expect((await panel(port([], lands), 'pink' as never)).checked).toEqual(['green-white']);
+    expect((await panel(port([], lands), 'black-green')).checked).toEqual(['black-green']);
+  });
+
+  it('writes the choice, tells the shell what landed, and says it was saved', async () => {
+    const writes: BicyclePaint[] = [];
+    const landed = port(writes, () => Promise.resolve('white-green'));
+    expect((await panel(landed, undefined, 'black-green')).text).toContain(BICYCLE_WORDS.saved);
+    expect(writes).toEqual(['black-green']);
+    // What the row holds, not what was pressed.
+    expect(told).toEqual(['white-green']);
+  });
+
+  it('tells the shell nothing, and the rider why, when the store wrote nothing or failed', async () => {
+    const nobody = port([], () => Promise.resolve(undefined));
+    const nowhere = (await panel(nobody, undefined, 'black-green')).text;
+    expect(nowhere).toContain(BICYCLE_WORDS.failed(BICYCLE_WORDS.noAthlete));
+    const full = port([], () => Promise.reject(new Error('the disk is full')));
+    const failed = (await panel(full, undefined, 'white-green')).text;
+    expect(failed).toContain(BICYCLE_WORDS.failed('the disk is full'));
+    for (const text of [nowhere, failed]) expect(text).not.toContain(BICYCLE_WORDS.saved);
+    expect(told).toEqual([]);
+  });
+
+  it('offers no choice with no store to keep it in, and says which bicycle that is', async () => {
+    const { checked, text } = await panel(undefined, 'black-green');
+    expect(checked).toEqual([]);
+    expect(text).toContain(BICYCLE_WORDS.noStore);
+    expect(text).not.toContain(BICYCLE_WORDS.legend);
+  });
+});
+
 describe('the groups — #3642', () => {
   /** The chosen group's title, and the `h3` of every section inside it, in order. */
   async function group(id: SettingsGroupId): Promise<{ title: string; sections: string[] }> {
@@ -2694,6 +2800,7 @@ describe('the groups — #3642', () => {
         'Your rider',
         'Calorie estimate from heart rate',
         'Your kit',
+        'Your bicycle',
         'Your thresholds',
       ],
       // #3644: "Sounds" is "Ride sounds", not to be read as the menus'.

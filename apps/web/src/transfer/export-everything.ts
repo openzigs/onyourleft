@@ -588,6 +588,8 @@ export function accountManifest(input: {
         readonly units?: string | undefined;
         /** #623's kit colour: a palette key, on the athlete for ADR 0020 D-2's reason. */
         readonly kitColour?: string | undefined;
+        /** #5046's bicycle paint: a key, carried as `kitColour` is. */
+        readonly bicyclePaint?: string | undefined;
         /** #2839: which rider is drawn, one of two words, carried as stored beside `calorieSex`. */
         readonly riderBody?: string | undefined;
       }
@@ -655,6 +657,8 @@ export function accountManifest(input: {
       // athlete for the reason `units` is, and named here for the reason every
       // field is.
       kitColour: input.athlete?.kitColour,
+      // #5046. The paint of the rider's bicycle, a key, for `kitColour`'s reason.
+      bicyclePaint: input.athlete?.bicyclePaint,
       // #2839. Which rider is drawn — on the athlete and named here for
       // `kitColour`'s reason. Since the owner's ruling of 2026-11-20 one
       // choice writes it and `calorieSex` together, but the export carries
