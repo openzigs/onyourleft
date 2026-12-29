@@ -193,7 +193,7 @@ describe('what is done before a scene is filmed — #5011', () => {
     expect(found({ before })).toBe('');
     expect(found({ apart: true })).toBe('');
     for (const elsewhere of [
-      { open: undefined, ride: { capture: 'route-hud' } },
+      { ride: { capture: 'route-hud' } },
       { app: 'phone' as const },
       { open: undefined },
     ]) {

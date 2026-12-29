@@ -96,16 +96,16 @@ describe('a tutorial’s cards — #5010', () => {
       kind: 'panel',
       as: 'phone',
       title: 'Settings',
-      toggle: { name: 'Blue & tooth', on },
+      toggle: { name: 'A "switch"', on },
     });
     for (const on of [true, false]) {
-      expect(pressable(settings(on))).toEqual(['Blue & tooth']);
-      expect(cardButtons(settings(on))).toEqual(['Blue & tooth']);
+      expect(pressable(settings(on))).toEqual(['A "switch"']);
+      expect(cardButtons(settings(on))).toEqual(['A "switch"']);
       const drawn = page(settings(on)).querySelector('.toggle');
-      expect(drawn?.textContent).toBe(`Blue & tooth${on ? SWITCH_WORDS.on : SWITCH_WORDS.off}`);
+      expect(drawn?.textContent).toBe(`A "switch"${on ? SWITCH_WORDS.on : SWITCH_WORDS.off}`);
       expect(drawn?.classList.contains('on')).toBe(on);
     }
-    expect(cardWords(settings(true))).toEqual(['Settings', 'Blue & tooth']);
+    expect(cardWords(settings(true))).toEqual(['Settings', 'A "switch"']);
   });
 
   it('ends a set’s last video with the credits and no next one — #5011', () => {
