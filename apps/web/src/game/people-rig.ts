@@ -22,7 +22,9 @@
  * made it, and {@link stand} is the one way from it to bones: each joint hangs
  * from its parent's, and the lowest of the soles is on the ground.
  *
- * It allocates nothing a frame. Pure, and names no rendering library.
+ * Posing somebody who walks or stands makes no object and no array; a pose of
+ * `gait.ts` is a small object a person a frame. Pure, and names no rendering
+ * library.
  */
 
 import {
@@ -284,16 +286,23 @@ export function walkFor(
 ): PeopleClip | undefined {
   let best: PeopleClip | undefined;
   let least = Number.POSITIVE_INFINITY;
-  clips.forEach((clip, at) => {
-    if (clip.build !== build || clip.travel <= 0) return;
+  for (let at = 0; at < clips.length; at += 1) {
+    const clip = clips[at] as PeopleClip;
+    if (clip.build !== build || clip.travel <= 0) continue;
     const own = (clip.travel * scale) / secondsOf(clip);
     const cost = Math.abs(Math.log(pace / own)) + OWN_WALK * uniformFrom(id, 40 + at);
     if (cost < least) {
       least = cost;
       best = clip;
     }
-  });
+  }
   return best;
+}
+
+/** The idle of a build, if there is one. */
+function idleFor(clips: readonly PeopleClip[], build: PersonBuild): PeopleClip | undefined {
+  for (const clip of clips) if (clip.build === build && clip.travel === 0) return clip;
+  return undefined;
 }
 
 const wrapped = (value: number): number => value - Math.floor(value);
@@ -543,7 +552,7 @@ function take(
     }
   }
   if (doing.gait === 'stand' || isGreeting(doing.gait)) {
-    const clip = clips.find(({ build, travel }) => build === rig.build && travel === 0);
+    const clip = idleFor(clips, rig.build);
     if (clip !== undefined) {
       // Each a little faster or slower than the next, so that two never keep step.
       const own = 1 + OWN_IDLE * (2 * uniformFrom(doing.id, 38) - 1);

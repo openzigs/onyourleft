@@ -205,6 +205,8 @@ export interface WalkLine {
   readonly people: number;
   /** The seed of its people. */
   readonly key: number;
+  /** What street it is on, where it is on one. @see idOn */
+  readonly place?: number;
   readonly minX: number;
   readonly maxX: number;
   readonly minZ: number;
@@ -258,6 +260,10 @@ export interface Person {
   readonly look: PersonLook;
   /** How far from the rider, in plan. */
   readonly distance: number;
+  /** Metres they have yet to go before they turn back; nothing for somebody who is not walking. */
+  readonly turnsIn?: number;
+  /** Which side of the road they are beside: 1 the right. Not known away from any road. */
+  readonly side?: 1 | -1;
   /**
    * #2728: what they walk on — a village's pavement or front path, whose `y`
    * is that street's own drawn top, or a mapped footway, whose `y` is the
@@ -442,28 +448,54 @@ const WHO = new Map<string, readonly number[]>(
   ),
 );
 
+/** How cold it is, 0 to 1: autumn's chill, or how near the day is to the last leaf's. */
+function coldOf({ autumn, winter }: Nature): { readonly frost: number; readonly chill: number } {
+  const frost = Math.min(1, winter / BARE_FROM_WINTER);
+  return { frost, chill: Math.max(frost, autumn * AUTUMN_CHILL) };
+}
+
 /**
- * Who somebody is on a day of a route's {@link Nature} — #5034, the season
- * the trees are drawn in: everybody one of the people dressed for the cold by
- * the day the last leaf is down (`bare-trees.ts` §`BARE_FROM_WINTER`), nobody
- * in summer, and between the two each when it is cold enough for them; and
- * those a hat was made for in one when winter is colder still. `body` is a place
- * in {@link PEOPLE_BODIES}.
+ * What somebody is dressed for on a day of a route's {@link Nature} — #5034,
+ * the season the trees are drawn in: everybody for the cold by the day the
+ * last leaf is down (`bare-trees.ts` §`BARE_FROM_WINTER`), nobody in summer,
+ * and between the two each when it is cold enough for them.
+ */
+export function wearOn(look: PersonLook, nature: Nature): Wear {
+  return coldOf(nature).chill > look.hardy ? 'cool' : 'light';
+}
+
+/** Whether whoever is `body` has a hat on: one was made for them, and winter is colder still. */
+export function hatOn(body: number, look: PersonLook, nature: Nature): boolean {
+  return PEOPLE_BODIES[body]?.hat === true && coldOf(nature).frost > look.hardy + HAT_AFTER_JACKET;
+}
+
+/**
+ * Everybody somebody may be on that day, places in {@link PEOPLE_BODIES}: who
+ * they are by themselves first, then the others of their build, then the rest.
+ * `people-cast.ts` takes the first who is not on the street already.
+ */
+export function whoMay(look: PersonLook, nature: Nature): readonly number[] {
+  const wear = wearOn(look, nature);
+  const other = look.build === 'f' ? 'm' : 'f';
+  const ordered = [look.build, other].flatMap((build) => {
+    const list = WHO.get(`${wear} ${build} ${look.out}`) as readonly number[];
+    const first = list.indexOf(pick(list, look.pick));
+    return [...list.slice(first), ...list.slice(0, first)];
+  });
+  return [...new Set(ordered)];
+}
+
+/**
+ * Who somebody is on that day with nobody else about: a place in {@link PEOPLE_BODIES}.
+ *
+ * @test-facing the belt asks for the others they may be too, `people-cast.ts`
  */
 export function dressedFor(
   look: PersonLook,
-  { autumn, winter }: Nature,
+  nature: Nature,
 ): { readonly body: number; readonly hat: boolean } {
-  const frost = Math.min(1, winter / BARE_FROM_WINTER);
-  const chill = Math.max(frost, autumn * AUTUMN_CHILL);
-  const body = pick(
-    WHO.get(`${chill > look.hardy ? 'cool' : 'light'} ${look.build} ${look.out}`) as number[],
-    look.pick,
-  );
-  return {
-    body,
-    hat: PEOPLE_BODIES[body]?.hat === true && frost > look.hardy + HAT_AFTER_JACKET,
-  };
+  const [body] = whoMay(look, nature) as [number];
+  return { body, hat: hatOn(body, look, nature) };
 }
 
 /** The most houses a village's street has: every plot on both sides but its crossroads'. */
@@ -715,6 +747,16 @@ function lineOf(kept: readonly number[], kind: WalkKind, perMetre: number, key: 
 /** The pavements' and front paths' lines of each street, once a street and rule. */
 const streetLines = new WeakMap<VillageStreet, Map<boolean, readonly WalkLine[]>>();
 
+/**
+ * A person's {@link Person.id}: their own hash, and the {@link VillageStreet.place}
+ * of the street they are on. The pieces of a cut street, and the streets on two
+ * ways out of a junction, are seeded alike, and nobody on one is somebody on
+ * the other: who they are and what they were doing is remembered by this.
+ */
+export function idOn(place: number | undefined, hash: number): number {
+  return place === undefined ? hash : slotHash(hash, place, 0x5034);
+}
+
 /** A village street's lines. @see the header */
 export function streetWalks(
   street: VillageStreet,
@@ -753,8 +795,9 @@ export function streetWalks(
       ),
     );
   });
-  byRule.set(rule, lines);
-  return lines;
+  const placed = lines.map((line) => ({ ...line, place: street.place }));
+  byRule.set(rule, placed);
+  return placed;
 }
 
 /**
@@ -1107,6 +1150,8 @@ export interface PeopleOptions {
    * the road by the same rule.
    */
   readonly still?: readonly Person[];
+  /** Which side of the road `(x, z)` is beside, where it is beside one. @see Person.side */
+  readonly side?: (x: number, z: number) => 1 | -1 | undefined;
 }
 
 /** One person's seeded draw: start, speed, gait, height, look. */
@@ -1216,7 +1261,7 @@ export function peopleAt(lines: readonly WalkLine[], options: PeopleOptions): Pe
       }
       const sign = outward ? 1 : -1;
       found.push({
-        id: walker.hash,
+        id: idOn(line.place, walker.hash),
         x: at.x,
         y: at.y,
         z: at.z,
@@ -1230,6 +1275,7 @@ export function peopleAt(lines: readonly WalkLine[], options: PeopleOptions): Pe
         height: walker.height,
         look: walker.look,
         distance,
+        turnsIn: outward ? line.length - s : s,
         on: line.kind,
       });
     }
@@ -1250,9 +1296,13 @@ export function peopleAt(lines: readonly WalkLine[], options: PeopleOptions): Pe
   const within = found.findIndex((person) => person.distance > PEOPLE_NEAR_METRES);
   const count = Math.min(most, within === -1 ? found.length : within);
   const all = count + PEOPLE_FAR_MAX;
+  const drawn = found.slice(0, all).map((person) => {
+    const side = options.side?.(person.x, person.z);
+    return side === undefined ? person : { ...person, side };
+  });
   return {
-    near: found.slice(0, count),
-    far: found.slice(count, all),
+    near: drawn.slice(0, count),
+    far: drawn.slice(count),
     edge: found[all]?.distance ?? PEOPLE_FAR_METRES,
     nearEdge: Math.min(PEOPLE_NEAR_METRES, found[count]?.distance ?? PEOPLE_NEAR_METRES),
   };

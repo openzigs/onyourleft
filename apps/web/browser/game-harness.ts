@@ -126,7 +126,12 @@ import {
   type CorridorOrigin,
 } from '../src/game/terrain';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from '../src/game/road-grid';
-import { NO_PEOPLE, PEOPLE_NEAR_MAX, PERSON_HALF_WIDTH_METRES } from '../src/game/people';
+import {
+  NO_PEOPLE,
+  PEOPLE_NEAR_MAX,
+  PERSON_HALF_WIDTH_METRES,
+  type Person,
+} from '../src/game/people';
 import { CLEAR_METRES, cyclistsInReach, townAt } from '../src/game/scenery-cyclists';
 import { NO_URBAN_CLASS } from '../src/game/urban-class';
 import { pavementSides } from '../src/game/footways';
@@ -4274,8 +4279,20 @@ function peopleProbe(
       drawn: [drawn?.near.length ?? 0, drawn?.far.length ?? 0],
     };
   };
-  const ruled = drawnAt(frameAt(worst(false), false));
-  const control = drawnAt(frameAt(worst(true), true));
+  // #5034: as a crowd, whom nobody is left out of for being like another, so that
+  // the one nearest the road is drawn: where people are is the rule's either way.
+  const crowd = (frame: SceneFrame): SceneFrame => {
+    const all = (people: readonly Person[] = []) =>
+      people.map((person): Person => ({ ...person, on: 'spectator' }));
+    return frame.people === undefined
+      ? frame
+      : {
+          ...frame,
+          people: { ...frame.people, near: all(frame.people.near), far: all(frame.people.far) },
+        };
+  };
+  const ruled = drawnAt(crowd(frameAt(worst(false), false)));
+  const control = drawnAt(crowd(frameAt(worst(true), true)));
 
   // A second with people near and far both in view, for the calls and the pixels.
   let busy = frameAt(0, false);

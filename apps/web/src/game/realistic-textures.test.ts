@@ -114,7 +114,10 @@ import {
   PEOPLE_FAR_MAX,
   PEOPLE_NEAR_MAX,
   dressedFor,
+  hatOn,
+  personHeight,
   personLook,
+  whoMay,
   type PeopleInView,
   type Person,
 } from './people';
@@ -124,6 +127,7 @@ import {
   type PeopleLevel,
   type PersonGroup,
 } from './people-body';
+import { CHUNK_PLACES, chunksOf } from './people-chunks';
 import { LEVEL_REACH, presentAt } from './people-levels';
 import { northRoute, plannerCornerRoute } from './route-fixtures-testing';
 import type { SceneryCyclist } from './scenery-cyclists';
@@ -7807,11 +7811,13 @@ describe('the people the belt draws, read back off what the shader is handed —
     let end = 0;
     for (const { first: start, triangles } of ranges) {
       expect(start).toBe(end);
-      end = start + triangles;
+      end = start + chunksOf(triangles);
     }
     // And the scenery cyclist's one after them, which ends the table.
     expect(model.cyclist.range.first).toBe(end);
-    expect((end + model.cyclist.range.triangles) * 3).toBeLessThanOrEqual(model.corners.length);
+    expect((end + chunksOf(model.cyclist.range.triangles)) * CHUNK_PLACES).toBeLessThanOrEqual(
+      model.corners.length,
+    );
     expect(model.cyclist.range.triangles).toBeGreaterThan(1_500);
   });
 
@@ -7875,6 +7881,49 @@ describe('the people the belt draws, read back off what the shader is handed —
     expect(drawnTo(30 + CAMERA_BEHIND_METRES, false)).toBeUndefined();
   });
 
+  it('draws whoever there is nobody left to be not at all, and then by degrees, as tall as who they are — #5034', async () => {
+    const { people } = await belt();
+    const bodies = whoMay(ahead(40).look, SUMMER).length;
+    const row = Array.from({ length: bodies + 1 }, (_, at) => ({
+      ...ahead(40 + at * 0.5),
+      look: personLook(at + 1, at / 20),
+    }));
+    people.update(seen(row), [], EYE, SUMMER);
+    const drawn = people.readBack();
+    expect(drawn.length).toBe(bodies);
+    drawn.forEach(({ body, height }, at) => {
+      const { id, look, height: own } = row[at] as Person;
+      const build = PEOPLE_BODIES[body]?.build;
+      expect(height).toBeCloseTo(
+        build === look.build ? own : personHeight(id, { build: build ?? 'f' }),
+        4,
+      );
+    });
+    // Non-vacuity: somebody is of the other build than they are by themselves.
+    expect(drawn.some(({ body }, at) => PEOPLE_BODIES[body]?.build !== row[at]?.look.build)).toBe(
+      true,
+    );
+    // The rest gone by, and the rider six metres on.
+    const last = row.at(-1) as Person;
+    const nearer = (by: number): number | undefined => {
+      people.update(
+        seen([{ ...last, z: last.z - by, distance: last.distance - by }]),
+        [],
+        EYE,
+        SUMMER,
+      );
+      const [person] = people.readBack();
+      return person && Math.max(...Object.values(person.shares).map((share) => share[1]));
+    };
+    expect(nearer(1)).toBeUndefined();
+    nearer(5);
+    const share = nearer(8) ?? 0;
+    expect(share).toBeGreaterThan(0.1);
+    expect(share).toBeLessThan(0.9);
+    nearer(12);
+    expect(nearer(15)).toBe(1);
+  });
+
   it('has the season’s own people on the street, some in hats in winter and none in summer, in one call either way', async () => {
     const { people } = await belt();
     const street = seen(
@@ -7887,13 +7936,17 @@ describe('the people the belt draws, read back off what the shader is handed —
       expect(drawn.length).toBe(6);
       drawn.forEach((person, at) => {
         const { look } = [...street.near, ...street.far][at] as Person;
-        const { body, hat } = dressedFor(look, nature);
-        expect(person.body).toBe(body);
+        // One of those they may be that day, whoever of them the others leave.
+        const { body } = person;
+        expect(whoMay(look, nature)).toContain(body);
+        const hat = hatOn(body, look, nature);
         // What is always worn, and, of somebody a hat was made for, it or what it hides.
         const groups = new Set(person.worn.map((part) => part.replace(/^[a-z]+-/, '')));
         const head = PEOPLE_BODIES[body]?.hat === true ? [hat ? 'hat' : 'bare'] : [];
         expect([...groups]).toEqual(['always', ...head]);
       });
+      // #5034: and no two of them the same, all within thirty metres of one another but the last.
+      expect(new Set(drawn.slice(0, 5).map(({ body }) => body)).size).toBe(5);
       return drawn;
     };
     const bodies = (nature: { autumn: number; winter: number }) =>
@@ -7907,7 +7960,8 @@ describe('the people the belt draws, read back off what the shader is handed —
   it('never submits more than the frame’s people may cost, with everybody it may be handed at arm’s length', async () => {
     const { people } = await belt();
     const crowd = Array.from({ length: PEOPLE_NEAR_MAX + PEOPLE_FAR_MAX }, (_, at) =>
-      ahead(5 + at * 0.05, { x: (at % 7) * 0.1 }),
+      // Behind a barrier, where nobody is left out for being like another.
+      ahead(5 + at * 0.05, { x: (at % 7) * 0.1, on: 'spectator' }),
     );
     people.update(
       seen(crowd.slice(0, PEOPLE_NEAR_MAX), crowd.slice(PEOPLE_NEAR_MAX)),
@@ -7919,6 +7973,10 @@ describe('the people the belt draws, read back off what the shader is handed —
     console.log(`#5034: a crowd at arm's length submits ${String(people.chunks * 32)} triangles`);
     expect(people.chunks * 32).toBeGreaterThan(20_000);
     expect(people.chunks * 32).toBeLessThanOrEqual(REALISTIC_PEOPLE_TRIANGLES);
+    // Each vertex of a chunk once, off the index the draw goes by, where a corner each is 96.
+    console.log(`#5034: and runs the vertex shader ${String(people.vertexRuns)} times`);
+    expect(people.vertexRuns).toBe(people.chunks * CHUNK_PLACES);
+    expect(people.vertexRuns).toBeLessThanOrEqual(1.75 * REALISTIC_PEOPLE_TRIANGLES);
   });
 
   it('raises the hands of those who greet the rider, by degrees, and nobody’s under reduced motion — #5035', async () => {

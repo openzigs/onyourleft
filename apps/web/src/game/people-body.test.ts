@@ -38,6 +38,7 @@ import {
   type PersonGroup,
   type PersonVertex,
 } from './people-body';
+import { CHUNK_PLACES, chunksOf, drawnCorners } from './people-chunks';
 import { readPeopleFile, type PeopleFileBody } from './people-file';
 import { BUILD_HEIGHT, PEOPLE_BODIES, PEOPLE_FAR_MAX, PEOPLE_NEAR_MAX } from './people';
 import { PERSON_BONE_NAMES } from './people-rig';
@@ -70,9 +71,9 @@ interface Rigged {
 /** The vertices one group of a body draws at a level, one a corner, as the shader unpacks them. */
 function cornersOf(body: PeopleFileBody, level: PeopleLevel, group: PersonGroup): PersonVertex[] {
   const { first, triangles } = body.groups[level][group];
-  return [...FILE.corners.subarray(first * 3, (first + triangles) * 3)].map((vertex) =>
-    unpackVertex(FILE.vertices, vertex * 4),
-  );
+  return drawnCorners(
+    FILE.corners.subarray(first * CHUNK_PLACES, (first + chunksOf(triangles)) * CHUNK_PLACES),
+  ).map((vertex) => unpackVertex(FILE.vertices, vertex * 4));
 }
 
 /** The bone that moves a vertex most. */
@@ -131,17 +132,44 @@ describe('the people the file holds — #5034, ADR 0121', () => {
     expect(cyclist.corners / 3).toBeGreaterThan(1_500);
     expect(cyclist.corners / 3).toBeLessThanOrEqual(CYCLIST_BODY_MAX_TRIANGLES);
     const vertices = FILE.vertices.length / 4 + cyclist.vertices;
-    const corners = FILE.corners.length + cyclist.corners;
+    const corners = FILE.corners.length + chunksOf(cyclist.corners / 3) * CHUNK_PLACES;
     const rows = PEOPLE_NEAR_MAX + PEOPLE_FAR_MAX + SCENERY_CYCLISTS_MAX;
     const bytes = peopleTableBytes(vertices, corners, rows);
     expect(bytes).toBeLessThanOrEqual(PERSON_ANIMATION_MAX_BYTES);
-    expect(bytes).toBeGreaterThan(0.9 * PERSON_ANIMATION_MAX_BYTES);
+    expect(bytes).toBeGreaterThan(0.8 * PERSON_ANIMATION_MAX_BYTES);
     // A corner is sixteen bits.
     expect(vertices).toBeLessThanOrEqual(0x10000);
     // THE CONTROL: baked, a texel of eight bytes a vertex a frame of one walk, they are six times over it.
     expect(vertices * 38 * 8).toBeGreaterThan(6 * PERSON_ANIMATION_MAX_BYTES);
     // And every corner names a vertex there is.
     expect(FILE.corners.reduce((a, b) => Math.max(a, b), 0)).toBe(FILE.vertices.length / 4 - 1);
+  });
+
+  it('shares a chunk’s vertices as far as one index for them all can, in no more chunks than are full', () => {
+    let [chunks, different, last] = [0, 0, 0];
+    for (const body of FILE.bodies) {
+      for (const level of PEOPLE_LEVELS) {
+        for (const { first, triangles } of Object.values(body.groups[level])) {
+          // End to end, each its own triangles and not one lost to the shape of a chunk.
+          expect(first, body.name).toBe(last);
+          last = first + chunksOf(triangles);
+          const own = FILE.corners.subarray(first * CHUNK_PLACES, last * CHUNK_PLACES);
+          expect(drawnCorners(own).length / 3, body.name).toBe(triangles);
+          for (let at = 0; at < own.length; at += CHUNK_PLACES) {
+            chunks += 1;
+            different += new Set(own.subarray(at, at + CHUNK_PLACES)).size;
+          }
+        }
+      }
+    }
+    expect(last * CHUNK_PLACES).toBe(FILE.corners.length);
+    console.log(
+      `#5034: ${String(chunks)} chunks run the vertex shader ${String(chunks * CHUNK_PLACES)} times, ` +
+        `${String(chunks * PEOPLE_CHUNK_TRIANGLES * 3)} without an index; ${(different / chunks).toFixed(1)} different vertices a chunk`,
+    );
+    // Few places of a chunk say a vertex over again: an index of these triangles spends little.
+    expect(CHUNK_PLACES * chunks).toBeLessThan(1.05 * different);
+    expect(CHUNK_PLACES).toBeLessThan(0.6 * 3 * PEOPLE_CHUNK_TRIANGLES);
   });
 
   it('spends a near body’s triangles on the face: more than on all its clothes', () => {

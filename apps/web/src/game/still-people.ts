@@ -51,6 +51,7 @@ import {
 } from './gantry';
 import {
   amongOthers,
+  idOn,
   PEOPLE_FAR_METRES,
   PERSON_HALF_WIDTH_METRES,
   personHeight,
@@ -139,6 +140,8 @@ export interface StillSpot {
   readonly height: number;
   readonly look: PersonLook;
   readonly hash: number;
+  /** What street they are on, where they are on one. @see idOn */
+  readonly place?: number;
   readonly on: StillPlace;
   readonly doing: StillDoing;
   /** A sitter's phase of the sit pose (`gait.ts` §`sitBlend`); 0 for anyone else. */
@@ -179,6 +182,7 @@ export function streetSitters(street: VillageStreet): readonly StillSpot[] {
         height,
         look,
         hash,
+        place: street.place,
         on: 'bench',
         doing: 'sit',
         phase: sitBlend(height, BENCH_SEAT_TOP_METRES),
@@ -372,7 +376,7 @@ export function stillPeopleAt(
       if (distance > PEOPLE_FAR_METRES) continue;
       const { gait, phase } = poseOf(spot, distance, options.seconds);
       found.push({
-        id: spot.hash,
+        id: idOn(spot.place, spot.hash),
         x: spot.x,
         y: spot.y,
         z: spot.z,

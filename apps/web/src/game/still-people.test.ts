@@ -10,8 +10,10 @@ import {
   PEOPLE_NEAR_MAX,
   PERSON_CLEARANCE_METRES,
   PERSON_HALF_WIDTH_METRES,
+  idOn,
   peopleAt,
   personLook,
+  streetWalks,
   walkLine,
   type PeopleOptions,
   type Person,
@@ -160,6 +162,41 @@ describe('sitters on the benches — #3285', () => {
       expect(bench).toBeDefined();
       expect(person.y).toBe(bench.y);
     }
+  });
+
+  it('gives nobody the id of anybody else in a village cut in two, though its pieces are seeded alike — #5034', () => {
+    let [sitting, walking] = [0, 0];
+    const seeds = Array.from({ length: 12 }, (_, seed) => seed);
+    for (const seed of seeds) {
+      const [village] = streetsAt(FARMLAND, origin, seed, 0, FARMLAND.totalDistance);
+      if (village === undefined) continue;
+      const cut = [(village.from + village.to) / 2];
+      const pieces = streetsAt(
+        FARMLAND,
+        origin,
+        seed,
+        village.from,
+        village.to,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        cut,
+      ).filter(({ wrappedSite }) => wrappedSite === village.wrappedSite);
+      expect(pieces.length).toBe(2);
+      const sitters = benchSitters(pieces);
+      const lines = pieces.flatMap((piece) => streetWalks(piece, () => 9));
+      const ids = [
+        ...sitters.map(({ place, hash }) => idOn(place, hash)),
+        ...lines.map(({ place, key }) => idOn(place, key)),
+      ];
+      expect(new Set(ids).size).toBe(ids.length);
+      sitting += sitters.length - new Set(sitters.map(({ hash }) => hash)).size;
+      walking += lines.length - new Set(lines.map(({ key }) => key)).size;
+    }
+    // THE CONTROL: by their seeds alone, some on both pieces were the same.
+    expect(sitting).toBeGreaterThan(0);
+    expect(walking).toBeGreaterThan(0);
   });
 
   it('puts two sitters on one bench a seat apart, never on top of each other', () => {

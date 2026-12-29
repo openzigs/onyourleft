@@ -13,11 +13,11 @@
  *
  * Thirteen bodies at three levels are many index buffers, and an instanced
  * draw has one. So the shared geometry holds no body at all: it is
- * {@link PEOPLE_CHUNK_TRIANGLES} triangles of numbered CORNERS, one instance
+ * {@link PEOPLE_CHUNK_TRIANGLES} triangles over numbered PLACES, one instance
  * draws one CHUNK of one group ({@link PersonGroup}), and the vertex shader
- * looks its corner up in the CORNER table and that vertex in the VERTEX table
- * ({@link packVertex}). A group's last chunk leaves its spare corners on one
- * point.
+ * looks its place up in the CORNER table and that vertex in the VERTEX table
+ * ({@link packVertex}). `people-chunks.ts` says how the triangles share the
+ * places; a group's last chunk leaves its spare ones on one point.
  *
  * The three levels of a person share their vertices: a farther level is made
  * of some of the nearer one's, so it costs its corners and nothing more.
@@ -82,7 +82,7 @@ export const PERSON_ANIMATION_MAX_BYTES = 1024 * 1024;
 
 /** Texels across the vertex table, each one vertex: four 32-bit whole numbers. */
 export const VERTEX_TABLE_WIDTH = 256;
-/** Texels across the corner table, each one corner: a 16-bit whole number, the vertex it is. */
+/** Texels across the corner table, each one place of a chunk: a 16-bit whole number, the vertex it is. */
 export const CORNER_TABLE_WIDTH = 1024;
 
 /**
