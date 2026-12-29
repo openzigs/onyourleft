@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { MOTIONS, gaitPose, isGait, type Motion } from './gait';
+import { GREETINGS, MOTIONS, gaitPose, isGait, type Greeting, type Motion } from './gait';
 import { PERSON_BONES, PersonKind, unpackVertex, type PersonVertex } from './people-body';
 import { CHUNK_PLACES, chunksOf } from './people-chunks';
 import { readPeopleFile, type PeopleFileBody } from './people-file';
@@ -113,6 +113,8 @@ function posed(
     },
   };
 }
+
+const SIDES = ['L', 'R'] as const;
 
 const spreadOf = (values: readonly number[]): number => Math.max(...values) - Math.min(...values);
 
@@ -393,6 +395,228 @@ describe('they walk by the library’s own movements — #5034', () => {
         }
       }
     }
+  });
+
+  it('meets a clapper’s palms before the chest, facing each other, and parts them again — #5035', () => {
+    for (const person of PEOPLE) {
+      const apart = (phase: number): number => {
+        const { joint } = posed(person, doing('clap', phase), FLAT);
+        const [left, right] = [joint('L Hand'), joint('R Hand')];
+        for (const hand of [left, right]) {
+          expect(hand[1], person.name).toBeGreaterThan(1.05);
+          expect(hand[1], person.name).toBeLessThan(1.45);
+          expect(hand[2], person.name).toBeGreaterThan(0.15);
+        }
+        // The fingers go on up and ahead beside the other hand's, and not through them.
+        const [one, two] = [joint('L Finger21'), joint('R Finger21')];
+        expect(one[0] - two[0], person.name).toBeGreaterThan(0);
+        expect(one[2] - left[2], person.name).toBeGreaterThan(0);
+        expect(two[2] - right[2], person.name).toBeGreaterThan(0);
+        return left[0] - right[0];
+      };
+      expect(apart(0.5), person.name).toBeGreaterThan(0.02);
+      expect(apart(0.5), person.name).toBeLessThan(0.1);
+      expect(apart(0) - apart(0.5), person.name).toBeGreaterThan(0.1);
+    }
+  });
+
+  it('waves with one hand, by the head, and cheers with both above it — #5035', () => {
+    for (const person of PEOPLE) {
+      const head = person.vertices.reduce((top, { place }) => Math.max(top, place[1]), 0);
+      const heights = (what: PersonDoing): readonly number[] => {
+        const { joint } = posed(person, what, { ...FLAT, height: person.body.height });
+        return [joint('L Hand')[1] / head, joint('R Hand')[1] / head].sort((a, b) => a - b);
+      };
+      const [hanging = 0, waving = 0] = heights(doing('wave', 0));
+      expect(hanging, person.name).toBeLessThan(0.55);
+      expect(waving, person.name).toBeGreaterThan(0.8);
+      expect(Math.min(...heights(doing('cheer', 0.5))), person.name).toBeGreaterThan(0.95);
+    }
+    // Some with the left and some with the right.
+    const [person] = PEOPLE as [Person];
+    const lefties = Array.from({ length: 20 }, (_, id) => {
+      const { joint } = posed(person, { ...doing('wave', 0), id }, FLAT);
+      return joint('L Hand')[1] > joint('R Hand')[1];
+    });
+    expect(new Set(lefties).size).toBe(2);
+  });
+
+  it('turns the palm of a hand that waves or cheers to the front — #5035', () => {
+    /** Which way a palm faces: across the fingers and the thumb. */
+    const palm = (person: Person, what: PersonDoing, side: 'L' | 'R'): readonly number[] => {
+      const { joint } = posed(person, what, FLAT);
+      const wrist = joint(`${side} Hand`);
+      const from = (bone: Bone) =>
+        joint(bone).map((value, axis) => value - (wrist[axis] ?? 0)) as [number, number, number];
+      const [[a, b, c], [d, e, f]] = [from(`${side} Finger2`), from(`${side} Finger0`)];
+      const across = [b * f - c * e, c * d - a * f, a * e - b * d];
+      const long = Math.hypot(...across) * (side === 'L' ? 1 : -1);
+      return across.map((value) => value / long);
+    };
+    for (const person of PEOPLE) {
+      const waved = new Set<string>();
+      for (let at = 0; at < 10; at += 1) {
+        // Some wave with the left and some with the right.
+        const wave = { ...doing('wave', at / 10), id: at };
+        const { joint } = posed(person, wave, FLAT);
+        const side = joint('L Hand')[1] > joint('R Hand')[1] ? 'L' : 'R';
+        waved.add(side);
+        expect(palm(person, wave, side)[2], `${person.name} waves, ${side}`).toBeGreaterThan(0.3);
+        for (const each of SIDES) {
+          expect(
+            palm(person, doing('cheer', at / 10), each)[2],
+            `${person.name} cheers, ${each}`,
+          ).toBeGreaterThan(0.3);
+        }
+      }
+      expect(waved.size).toBe(2);
+    }
+  });
+
+  it('goes into a greeting and out of it from the idle with no jump, the feet and the rest left to it — #5035', () => {
+    for (const person of PEOPLE) {
+      for (const greeting of GREETINGS) {
+        const at = (greet: number) =>
+          posed(person, { ...doing(greeting, 0.3), clock: 2, greet }, FLAT);
+        const idle = posed(person, { ...doing('stand', 0), clock: 2 }, FLAT);
+        const joints = ({ joint }: ReturnType<typeof at>) => PERSON_BONE_NAMES.map(joint);
+        // None of it, at nought.
+        joints(at(0)).forEach((place, bone) => {
+          place.forEach((value, axis) =>
+            expect(value).toBeCloseTo(joints(idle)[bone]?.[axis] ?? Number.NaN, 5),
+          );
+        });
+        // Next to none of it, near nought: the arm leaves from where the idle has it.
+        joints(at(0.02)).forEach((place, bone) => {
+          const from = joints(idle)[bone] ?? [];
+          expect(Math.hypot(...place.map((v, axis) => v - (from[axis] ?? 0)))).toBeLessThan(0.01);
+        });
+        // And a waver's other arm is the idle's all along.
+        if (greeting === 'wave') {
+          const still = SIDES.filter((side) =>
+            at(1)
+              .joint(`${side} Hand`)
+              .every((v, axis) => Math.abs(v - (idle.joint(`${side} Hand`)[axis] ?? 0)) < 1e-5),
+          );
+          expect(still.length, person.name).toBe(1);
+        }
+        let before = joints(at(0));
+        for (let greet = 0; greet <= 1.0001; greet += 1 / 27) {
+          const now = joints(at(Math.min(1, greet)));
+          now.forEach((place, bone) => {
+            const name = PERSON_BONE_NAMES[bone] ?? '';
+            const moved = Math.hypot(...place.map((v, axis) => v - (before[bone]?.[axis] ?? 0)));
+            // A thirtieth of a second of an arm that goes up in 0.9 s.
+            expect(moved, `${person.name} ${greeting} ${name} ${greet.toFixed(2)}`).toBeLessThan(
+              0.14,
+            );
+            if (!/Arm|Hand|Finger|Forearm/.test(name)) expect(moved).toBeLessThan(1e-5);
+          });
+          before = now;
+        }
+      }
+    }
+  });
+
+  it('carries a greeting’s arms with the chest, as the idle leans and turns it — #5035', () => {
+    for (const person of PEOPLE) {
+      /** Where a hand is from its shoulder, along the axes of the chest; and as the world has it. */
+      const held = (greeting: Greeting, clock: number, side: 'L' | 'R') => {
+        const { joint, point } = posed(person, { ...doing(greeting, 0.3), clock }, FLAT);
+        const chest = PERSON_BONE_NAMES.indexOf('Spine2');
+        const [shoulder, hand] = [joint(`${side} UpperArm`), joint(`${side} Hand`)];
+        const arm = hand.map((value, axis) => value - (shoulder[axis] ?? 0));
+        const middle = point(chest, [0, 0, 0]);
+        const along = (
+          [
+            [1, 0, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+          ] as const
+        ).map((axis) =>
+          point(chest, [...axis]).reduce(
+            (sum, value, at) => sum + (value - (middle[at] ?? 0)) * (arm[at] ?? 0),
+            0,
+          ),
+        );
+        return { arm, along };
+      };
+      const apart = (one: readonly number[], two: readonly number[]): number =>
+        Math.hypot(...one.map((value, axis) => value - (two[axis] ?? 0)));
+      for (const [greeting, side] of [
+        ['clap', 'L'],
+        ['clap', 'R'],
+        ['cheer', 'L'],
+        ['cheer', 'R'],
+      ] as const) {
+        const first = held(greeting, 0, side);
+        const others = [0.7, 1.4, 2.1, 2.8, 3.5].map((clock) => held(greeting, clock, side));
+        for (const { along } of others) {
+          expect(apart(along, first.along), `${person.name} ${greeting}`).toBeLessThan(1e-4);
+        }
+        // Non-vacuity: the chest does turn under them.
+        expect(Math.max(...others.map(({ arm }) => apart(arm, first.arm)))).toBeGreaterThan(0.002);
+      }
+    }
+  });
+
+  it('turns the head to look, and the shoulders after it, and leaves the feet — #5035', () => {
+    for (const person of PEOPLE) {
+      for (const gait of ['stand', 'sit', 'wave'] as const) {
+        const at = (gaze: number) => posed(person, { ...doing(gait, 0.1), gaze }, FLAT);
+        const nose = (gaze: number, bone: Bone): number => {
+          const one = PERSON_BONE_NAMES.indexOf(bone);
+          const [a, b] = [at(gaze).point(one, [0, 1.6, 0]), at(gaze).point(one, [0, 1.6, 1])];
+          return Math.atan2(b[0] - a[0], b[2] - a[2]);
+        };
+        // Toward their own left, which is +x of somebody who faces +z.
+        expect(nose(1, 'Head') - nose(0, 'Head'), person.name).toBeCloseTo(1, 1);
+        const chest = nose(1, 'Spine2') - nose(0, 'Spine2');
+        expect(chest, person.name).toBeGreaterThan(0.1);
+        expect(chest, person.name).toBeLessThan(0.3);
+        const foot = at(1).joint('L Foot');
+        at(0)
+          .joint('L Foot')
+          .forEach((value, axis) => expect(foot[axis]).toBeCloseTo(value, 5));
+      }
+    }
+  });
+
+  it('breathes when they sit, and idles no two standing in step for long — #5035', () => {
+    const [person] = PEOPLE as [Person];
+    const neck = (gait: Motion, id: number, clock: number) =>
+      posed(person, { ...doing(gait, 0), id, clock }, FLAT).joint('Neck');
+    const chest = (gait: Motion, id: number, clock: number): number => neck(gait, id, clock)[2];
+    const sits = Array.from({ length: 80 }, (_, at) => chest('sit', 7, at / 8));
+    expect(spreadOf(sits)).toBeGreaterThan(0.004);
+    expect(spreadOf(sits)).toBeLessThan(0.06);
+    // And their weight goes from one side to the other, slower than they breathe.
+    const leans = Array.from({ length: 80 }, (_, at) => neck('sit', 7, at / 8)[0]);
+    expect(spreadOf(leans)).toBeGreaterThan(0.01);
+    expect(spreadOf(leans)).toBeLessThan(0.06);
+    const turns = (values: readonly number[]): number =>
+      values.filter((value, at) => {
+        const [before = value, after = value] = [values[at - 1], values[at + 1]];
+        return (value - before) * (after - value) < 0;
+      }).length;
+    expect(turns(leans)).toBeLessThan(turns(sits));
+    // Two on one bench are at different points of both, and no two of them are as quick:
+    // three minutes of it, a quarter of a second at a time.
+    for (const axis of [0, 2] as const) {
+      const sitters = [1, 2, 3, 4].map((id) =>
+        Array.from({ length: 720 }, (_, at) => neck('sit', id, at / 4)[axis]),
+      );
+      const whole = spreadOf(sitters[0] ?? []);
+      expect(spreadOf(sitters.map(([first = 0]) => first))).toBeGreaterThan(whole / 4);
+      expect(new Set(sitters.map(turns)).size).toBeGreaterThan(2);
+    }
+    // How far apart two are goes on changing: their idles are not of one length.
+    const clip = FILE.clips.find(({ build, travel }) => build === 'f' && travel === 0);
+    const length = ((clip?.samples ?? 0) - 1) / (clip?.fps ?? 1);
+    const again = [1, 2, 3, 4, 5, 6].map((id) =>
+      Math.abs(chest('stand', id, 3) - chest('stand', id, 3 + length * 6)),
+    );
+    expect(Math.max(...again)).toBeGreaterThan(0.004);
   });
 
   it('hangs the arms of somebody standing by their side, which the rest pose holds out', () => {

@@ -4151,8 +4151,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         seen than `peopleAt` places.
                         `people-rig.ts` §`posePerson` poses everybody in view
                         on the CPU every frame — a walk by METRES gone, so no
-                        foot slides; the run, the sit and the clap are still
-                        `gait.ts`'s, for want of the library's. Which level is
+                        foot slides; the run, the sit and the greetings' arms
+                        are `gait.ts`'s, for want of the library's. Since
+                        #5035 those who stand and sit look about, most watch
+                        the rider by, and some clap, wave or cheer
+                        (`still-people.ts` §`greetingOf`: most of a gantry's
+                        spectators, one in eight outside a shop). How far
+                        into it each is, is `people-acts.ts` §`PeopleActs`,
+                        the one thing about people with a MEMORY: eased by
+                        the ride's clock, so nobody snaps; none of it under
+                        reduced motion. Which level is
                         `people-levels.ts`: ≤ `PEOPLE_ROOM_TRIANGLES`, a
                         change always over some metres, whole within
                         `SOLID_METRES`. Still ONE call for everybody near and

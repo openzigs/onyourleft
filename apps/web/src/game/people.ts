@@ -240,7 +240,7 @@ export interface Person {
   readonly z: number;
   /** Which way they face: three's yaw, so a body facing `+z` turns to face it. */
   readonly yaw: number;
-  /** #3285: a walk or a run, or a still pose — standing, sitting or clapping. */
+  /** #3285: a walk or a run, or a still pose — standing, sitting or greeting the rider. */
   readonly gait: Motion;
   /**
    * Where in their gait's cycle they are, `[0, 1)`; a still pose's phase is
