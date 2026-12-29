@@ -90,19 +90,22 @@ const renderer: GameRenderer = {
 };
 
 let nowMs = 0;
-let pending: FrameRequestCallback[] = [];
+/** The frames asked for and not cancelled: a cancelled one must not run, or a paused loop goes on. */
+let pending = new Map<number, FrameRequestCallback>();
+let frames = 0;
 let mounted: Mounted | undefined;
 
 beforeEach(() => {
   nowMs = 1_000_000;
-  pending = [];
+  pending = new Map();
   localStorage.clear();
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    pending.push(callback);
-    return pending.length;
+    frames += 1;
+    pending.set(frames, callback);
+    return frames;
   });
-  vi.stubGlobal('cancelAnimationFrame', () => undefined);
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => pending.delete(id));
 });
 
 afterEach(() => {
@@ -176,6 +179,15 @@ async function onTheBench() {
     refuseControl: () => {
       refuseControl = true;
     },
+    /** Every gradient since the last call, in order, to the hundredth sent. */
+    grades: () =>
+      written
+        .splice(0)
+        .filter((octets) => octets[0] === 0x11)
+        .map((octets) => {
+          const raw = (octets[3] ?? 0) | ((octets[4] ?? 0) << 8);
+          return (raw > 0x7fff ? raw - 0x1_0000 : raw) / 100;
+        }),
     /** Every command since the last call, in order. */
     told: () => written.splice(0).map(said),
   };
@@ -187,8 +199,8 @@ type Bench = Awaited<ReturnType<typeof onTheBench>>;
 async function rideFor(count: number, each?: () => Promise<void>): Promise<void> {
   for (let frame = 0; frame < count * FRAMES_PER_SECOND; frame += 1) {
     await each?.();
-    const due = pending;
-    pending = [];
+    const due = [...pending.values()];
+    pending = new Map();
     nowMs += FRAME_MS;
     await act(async () => {
       for (const callback of due) callback(nowMs);
@@ -458,6 +470,268 @@ describe('a refusal is said once for each step refused — the review of #5061',
     // Emptied first: a live region set to the text it already holds says nothing.
     expect(await saidOver(8)).toStrictEqual(['', REFUSED]);
     expect(bench.told()).toStrictEqual([]);
+  });
+
+  describe('while *End ride* is asking, its question keeps the HUD’s region', () => {
+    const asking = (): boolean => root().querySelector('[data-oyl-end-ride]') !== null;
+
+    /** Paused with one refusal said and the step after it on the trainer; the next is refused. */
+    async function aSecondRefusalAhead(): Promise<void> {
+      const refusing = { now: false };
+      const bench = await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      expect(await saidOver(3)).toStrictEqual([REFUSED]);
+      refusing.now = false;
+      let landed: string[] = [];
+      for (let quarter = 0; quarter < 20 && landed.length === 0; quarter += 1) {
+        await waitFor(0.25);
+        landed = bench.told();
+      }
+      expect(landed).toStrictEqual(['4 %']);
+      refusing.now = true;
+    }
+
+    it('through a first refusal, which is said once the question is closed', async () => {
+      const refusing = { now: false };
+      await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      await press(button('End ride'));
+      const question = announced();
+      expect(question).toMatch(/^End this ride\?/);
+      expect(await saidOver(6)).toStrictEqual([]);
+      expect(asking()).toBe(true);
+      await press(endRideAnswer(document, 'Keep riding'));
+      expect(await saidOver(6)).toStrictEqual([REFUSED]);
+    });
+
+    it('through a later refusal in the same words, which is said once the question is closed', async () => {
+      await aSecondRefusalAhead();
+      await press(button('End ride'));
+      expect(announced()).toMatch(/^End this ride\?/);
+      expect(await saidOver(8)).toStrictEqual([]);
+      await press(endRideAnswer(document, 'Keep riding'));
+      expect(await saidOver(6)).toStrictEqual([REFUSED]);
+    });
+
+    it('when it is opened in the quarter-second the region is empty', async () => {
+      await aSecondRefusalAhead();
+      for (let quarter = 0; quarter < 32 && announced() !== ''; quarter += 1) await waitFor(0.25);
+      expect(announced()).toBe('');
+      await press(button('End ride'));
+      expect(announced()).toMatch(/^End this ride\?/);
+      expect(await saidOver(6)).toStrictEqual([]);
+      await press(endRideAnswer(document, 'Keep riding'));
+      expect(await saidOver(6)).toStrictEqual([REFUSED]);
+    });
+
+    it('and a refusal still standing is said by the first frame after *Resume*', async () => {
+      const refusing = { now: false };
+      await pausedOver(refusing);
+      refusing.now = true;
+      await press(button('Pause'));
+      await press(button('End ride'));
+      const standing = (): boolean =>
+        queryAll(root(), '.oyl-status').some((each) =>
+          (each.textContent ?? '').includes('The trainer refused that gradient'),
+        );
+      for (let quarter = 0; quarter < 20 && !standing(); quarter += 1) await waitFor(0.25);
+      expect(standing()).toBe(true);
+      // Every write from here on lands, so nothing else would say it.
+      refusing.now = false;
+      await press(endRideAnswer(document, 'Keep riding'));
+      await press(button('Resume'));
+      await rideFor(0.25);
+      expect(announced()).toBe(REFUSED);
+    });
+
+    it('and the refusal is said on the ride when *Resume* follows at once', async () => {
+      await aSecondRefusalAhead();
+      await press(button('End ride'));
+      expect(await saidOver(8)).toStrictEqual([]);
+      await press(endRideAnswer(document, 'Keep riding'));
+      await press(button('Resume'));
+      await rideFor(4, () => {
+        vi.advanceTimersByTime(FRAME_MS);
+        return Promise.resolve();
+      });
+      expect(announced()).toBe(REFUSED);
+    });
+  });
+});
+
+describe('two writes are a second apart however the pauses fall — the re-review of #5061', () => {
+  /** A free ride in a room, on the 6 % climb. Its clock is the room's: a pause does not stop it. */
+  async function inARoom(): Promise<{ bench: Bench; each: () => Promise<void> }> {
+    const bench = await onTheBench();
+    const clock = new ManualClock();
+    const room = new ScriptedRoom();
+    await start(bench, CLIMB, {
+      room: roomPortOver(() => room.link(), { timers: clock, now: () => nowMs }),
+      roomId: 'room-1',
+      riderMass: kilograms(72),
+    });
+    room.accept();
+    room.welcome(0);
+    return { bench, each: () => clock.advance(FRAME_MS) };
+  }
+  async function alone(): Promise<{ bench: Bench; each: () => Promise<void> }> {
+    const bench = await onTheBench();
+    await start(bench, CLIMB);
+    return { bench, each: () => Promise.resolve() };
+  }
+
+  /** What was written, and at which second of the wall clock. */
+  function log(bench: Bench) {
+    const from = nowMs;
+    const writes: { readonly at: number; readonly grade: number }[] = [];
+    return {
+      writes,
+      note: () => {
+        for (const grade of bench.grades()) writes.push({ at: (nowMs - from) / 1000, grade });
+      },
+    };
+  }
+
+  /** The gaps between one write and the next, in seconds, that are under one. */
+  const tooClose = (writes: readonly { readonly at: number }[]): number[] =>
+    writes
+      .slice(1)
+      .map(({ at }, index) => at - (writes[index]?.at ?? 0))
+      .filter((gap) => gap < 1);
+
+  it('in a room, when *Resume* and *Pause* fall with no frame between them', async () => {
+    const { bench, each } = await inARoom();
+    await rideFor(15, each);
+    expect(bench.told().at(-1)).toBe('6 %');
+    const { writes, note } = log(bench);
+    await press(button('Pause'));
+    note();
+    for (let quarter = 0; quarter < 5; quarter += 1) {
+      await waitFor(0.25);
+      note();
+    }
+    await press(button('Resume'));
+    await press(button('Pause'));
+    note();
+    for (let quarter = 0; quarter < 4; quarter += 1) {
+      await waitFor(0.25);
+      note();
+    }
+    await press(button('Resume'));
+    for (let quarter = 0; quarter < 16; quarter += 1) {
+      await rideFor(0.25, each);
+      note();
+    }
+    expect(tooClose(writes)).toStrictEqual([]);
+    expect(writes.map(({ grade }) => Math.round(grade))).toStrictEqual([4, 2, 0, 2, 4, 6]);
+  });
+
+  it.each([
+    ['in a room', inARoom],
+    ['alone', alone],
+  ])('%s, when no frame has run for a while before *Pause*', async (_name, ride) => {
+    const { bench, each } = await ride();
+    await rideFor(15, each);
+    bench.told();
+    const { writes, note } = log(bench);
+    nowMs += 750;
+    await press(button('Pause'));
+    note();
+    await waitFor(0.25);
+    note();
+    await press(button('Resume'));
+    for (let quarter = 0; quarter < 8; quarter += 1) {
+      await rideFor(0.25, each);
+      note();
+    }
+    expect(writes.length).toBeGreaterThan(1);
+    expect(tooClose(writes)).toStrictEqual([]);
+  });
+
+  it('in a race held on its line, when *Pause* follows soon after a long pause', async () => {
+    const bench = await onTheBench();
+    const clock = new ManualClock();
+    const room = new ScriptedRoom();
+    await start(bench, CLIMB, {
+      room: roomPortOver(() => room.link(), { timers: clock, now: () => nowMs }),
+      roomId: 'room-1',
+      riderMass: kilograms(72),
+    });
+    room.accept();
+    room.welcome(0, 'race');
+    const each = (): Promise<void> => clock.advance(FRAME_MS);
+    await rideFor(15, each);
+    bench.told();
+    await press(button('Pause'));
+    await waitFor(60);
+    bench.told();
+    const { writes, note } = log(bench);
+    await press(button('Resume'));
+    for (let quarter = 0; quarter < 16 && writes.length === 0; quarter += 1) {
+      await rideFor(0.25, each);
+      note();
+    }
+    // The line's clock did not count the minute, and neither may this pause's.
+    await press(button('Pause'));
+    note();
+    for (let quarter = 0; quarter < 8; quarter += 1) {
+      await waitFor(0.25);
+      note();
+    }
+    expect(writes.map(({ grade }) => Math.round(grade))).toStrictEqual([2, 0]);
+    expect(tooClose(writes)).toStrictEqual([]);
+  });
+
+  it.each(
+    [1, 2, 3, 4, 5, 6].flatMap((seed) => [
+      { name: 'in a room', ride: inARoom, seed },
+      { name: 'alone', ride: alone, seed },
+    ]),
+  )('$name, over a random run of presses, frames and stalls ($seed)', async ({ ride, seed }) => {
+    let state = seed * 7919;
+    const below = (count: number): number => {
+      state = (state * 48_271) % 0x7fff_ffff;
+      return state % count;
+    };
+    const { bench, each } = await ride();
+    await rideFor(15, each);
+    let held = bench.grades().at(-1) ?? Number.NaN;
+    const { writes, note } = log(bench);
+    let paused = false;
+    const harder: number[] = [];
+    const steps: number[] = [];
+    const look = (whilePaused: boolean): void => {
+      const before = writes.length;
+      note();
+      for (const { grade } of writes.slice(before)) {
+        if (whilePaused && grade > held) harder.push(grade);
+        steps.push(Math.abs(grade - held));
+        held = grade;
+      }
+    };
+    for (let turn = 0; turn < 240; turn += 1) {
+      const what = below(10);
+      if (what < 4) {
+        await press(button(paused ? 'Resume' : 'Pause'));
+        paused = !paused;
+      } else if (what === 4) {
+        nowMs += FRAME_MS * (1 + below(3));
+      } else if (paused) {
+        await waitFor(0.25);
+      } else {
+        await rideFor(0.25, each);
+      }
+      look(paused);
+    }
+    expect(writes.length).toBeGreaterThan(10);
+    expect(tooClose(writes)).toStrictEqual([]);
+    expect(harder).toStrictEqual([]);
+    // A step of 2 %, and the hundredth the wire rounds each grade to.
+    expect(Math.max(...steps)).toBeLessThanOrEqual(2.01 + 1e-9);
+    // And never past the climb itself.
+    expect(Math.max(...writes.map(({ grade }) => grade))).toBeLessThanOrEqual(6.01);
   });
 });
 

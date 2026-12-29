@@ -14,7 +14,8 @@ It has the same authority as the root file. Where the text below says "this file
 
   ⚠️ **0126 is [ADR 0126](../adr/0126-the-huds-pause-eases-the-trainer-to-a-flat-road.md)**,
   taken by [#5056](https://github.com/openzigs/onyourleft/issues/5056) on 2026-12-29: the HUD's
-  *Pause* eases the trainer to a flat road, and *Resume* walks the hill back. **Proposed**. It
+  *Pause* eases the trainer to a flat road, and *Resume* walks the hill back. **Accepted** by the
+  maintainer the same day. It
   supersedes ADR 0087 D-5's title in part; ADR 0087 gained one dated `## Amendments` pointer. ⚠️ 0123,
   0124 and 0125 are not free: they are claimed by the open pull requests for
   [#5059](https://github.com/openzigs/onyourleft/issues/5059),

@@ -1,11 +1,11 @@
 # ADR 0126: The HUD's Pause eases the trainer to a flat road, and Resume walks the hill back
 
-- **Status**: **Proposed**, 2026-12-29, on the maintainer's request of that day in
-  [#5056](https://github.com/openzigs/onyourleft/issues/5056). D-1 to D-4 are what the issue asks
-  for. The two questions of D-5 are for the maintainer
+- **Status**: **Accepted**, 2026-12-29, by the maintainer, with both questions of D-5 answered as
+  recommended ([the decision](https://github.com/openzigs/onyourleft/issues/5056#issuecomment-8196599291)).
+  D-1 to D-4 are what [#5056](https://github.com/openzigs/onyourleft/issues/5056) asks for
 - **Date**: 2026-12-29
-- **Deciders**: **the maintainer**, for what a pause and a resume do. **The author** chose the rates,
-  within #5056's *"the existing bounded, ramped gradient path"*
+- **Deciders**: **the maintainer**, for what a pause and a resume do and for D-5. **The author**
+  proposed the rates, within #5056's *"the existing bounded, ramped gradient path"*
 - **Issue**: [#5056](https://github.com/openzigs/onyourleft/issues/5056)
 - **Number**: **0126**. The three numbering records gave 0123 as the next free number on 2026-12-29,
   and this record was first written as 0123. Three other pull requests were opened the same day:
@@ -69,14 +69,14 @@ write is one step from the grade last confirmed, and the rider is told, during t
 | The Ride screen's *Pause*, with no workout | Nothing, as before. No gradient is in force: leaving the game released the trainer. A game ride started over it follows the road |
 | The recorder's automatic pause, during a game ride | The road's grade where the rider stands, as before |
 
-### D-5 — For the maintainer
+### D-5 — The maintainer's two answers, 2026-12-29
 
-1. **The ease walks at 2 % a second.** The other rate the app has is 1 %, which takes 25 s from the
-   steepest grade. *Recommended:* 2 %.
+1. **The ease walks at 2 % a second at most.** The other rate the app has is 1 %, which takes 25 s
+   from the steepest grade. *Answered:* 2 %, as recommended.
 2. **The automatic pause is left alone.** It comes to a rider who has only stopped pedalling, and it
    ends when they pedal. If it eased the trainer, every stop on a climb would make the first seconds
-   after it easier than the climb is. #5056 asks for the rider's own press only. *Recommended:*
-   leave it.
+   after it easier than the climb is. #5056 asks for the rider's own press only. *Answered:* it leaves
+   the grade as it is, as recommended.
 
 ## Consequences
 

@@ -2837,6 +2837,9 @@ function GameScreen({
    * announcer produces a sentence, which is on very few frames by design.
    */
   const [announcement, setAnnouncement] = useState('');
+  /** What the region holds, for the pause's timer. */
+  const announcementRef = useRef(announcement);
+  announcementRef.current = announcement;
   /** The announcer's carry-over, threaded frame to frame. @see announce.ts */
   const announcerRef = useRef<AnnouncerState>(INITIAL_ANNOUNCER);
   /**
@@ -3559,6 +3562,18 @@ function GameScreen({
    * the wall, and "Go." is said at Go rather than a window later.
    */
   const heldOnLineMsRef = useRef(0);
+  /**
+   * The ride second the gradient session was last sampled on, and when that was
+   * by the wall clock — #5056. A pause carries the session's clock on from here,
+   * through any pause before it that no frame followed, so it is never behind a
+   * second the session has been on: behind, it would date a write too early,
+   * and the ride's clock would then let the next one out inside its second.
+   * Every sample overwrites it, whichever way the ride's clock went, so a pause
+   * is never ahead by an earlier one that a race's line did not count.
+   */
+  const gradientClockRef = useRef<{ readonly at: number; readonly ms: number } | undefined>(
+    undefined,
+  );
   /** The other riders the room's frames held at the last look (#784). */
   const ridersSeenRef = useRef<ReadonlySet<number> | undefined>(undefined);
   /**
@@ -4986,6 +5001,7 @@ function GameScreen({
       raceSaidRef.current = undefined;
       raceWentAtRef.current = undefined;
       heldOnLineMsRef.current = 0;
+      gradientClockRef.current = undefined;
       ridersSeenRef.current = undefined;
       inDraftRef.current = false;
       raceWattsRef.current = { wattSeconds: 0, seconds: 0 };
@@ -6677,6 +6693,8 @@ function GameScreen({
       // #4362: no grade reaches the trainer before a ride held for its world
       // has started — the safety half of "do not start the ride".
       if (!held) {
+        const rideSecond = simulation.state.elapsed + heldOnLineMsRef.current / 1000;
+        gradientClockRef.current = { at: rideSecond, ms: at };
         gradientRef.current?.sample(
           // 2026-12-15: every write is walked from the last at a rate per
           // second, and a race's rider held on the line is on no simulation
@@ -6685,7 +6703,7 @@ function GameScreen({
           // the line's grade goes on through the countdown, as it does for a
           // rider standing still on an ordinary ride, and a race still sends
           // the trainer an ordinary ride's writes.
-          seconds(simulation.state.elapsed + heldOnLineMsRef.current / 1000),
+          seconds(rideSecond),
           simulation.state.ride.distance,
           simulation.correcting || heightsUnknown,
         );
@@ -7731,49 +7749,57 @@ function GameScreen({
   // game's, so there is no session here and its own pause stands (#2667).
   useEffect(() => {
     const gradient = gradientRef.current;
-    const simulation = simulationRef.current;
-    if (phase !== 'paused' || gradient === undefined || simulation === undefined) return;
+    // The seconds the session is on, carried on by the wall clock. With none,
+    // no frame has sampled it, so it has sent nothing and there is nothing to ease.
+    const from = gradientClockRef.current;
+    if (phase !== 'paused' || gradient === undefined || from === undefined) return;
     const clock = props.now ?? (() => performance.now());
-    const pausedAt = clock();
-    // The seconds the loop's samples are on, carried on by the wall clock.
-    const rideSeconds = simulation.state.elapsed + heldOnLineMsRef.current / 1000;
     let shown = gradient.state();
     // The grade the trainer held when a refusal was last said. A refused step is
     // tried again from the grade held, so a refusal at another grade is a new one.
     let heldWhenSaid = shown.asked;
-    let sayAgain: string | undefined;
-    const ease = (): void => {
-      if (sayAgain !== undefined) {
-        setAnnouncement(sayAgain);
-        sayAgain = undefined;
+    /** A refusal the rider has still to hear. */
+    let owed: string | undefined;
+    // The HUD's region is one, and *End ride*'s question has it while it is
+    // open (`askToEnd`), so a refusal waits for the answer. The region sets its
+    // text in place, so a sentence it already holds is heard again only if it
+    // is emptied first, and filled on the next turn.
+    const sayOwed = (): void => {
+      if (owed === undefined || endAskRef.current !== undefined) return;
+      if (announcementRef.current === owed) {
+        setAnnouncement('');
+        return;
       }
+      setAnnouncement(owed);
+      owed = undefined;
+    };
+    const ease = (): void => {
+      sayOwed();
       // Read BEFORE the next write is offered: offering one clears the fault.
       const now = gradient.state();
       if (now.asked !== shown.asked || now.fault !== shown.fault) {
         shown = now;
         setPausedRoad(now);
         // The loop's announcer is stopped, so a refusal is said here, once —
-        // and once more if a write has landed since. The HUD's region sets its
-        // text in place, so the same sentence is heard again only if the region
-        // is emptied first and filled on the next turn.
-        if (now.fault !== undefined) {
-          const sentence = `Trainer: ${now.fault}`;
-          if (now.fault !== gradientFaultRef.current) {
-            gradientFaultRef.current = now.fault;
-            setAnnouncement(sentence);
-          } else if (now.asked !== heldWhenSaid) {
-            setAnnouncement('');
-            sayAgain = sentence;
-          }
+        // and once more if a write has landed since.
+        if (
+          now.fault !== undefined &&
+          (now.fault !== gradientFaultRef.current || now.asked !== heldWhenSaid)
+        ) {
+          gradientFaultRef.current = now.fault;
           heldWhenSaid = now.asked;
+          owed = `Trainer: ${now.fault}`;
+          sayOwed();
         }
       }
-      gradient.easeForPause(seconds(rideSeconds + (clock() - pausedAt) / 1000));
+      gradient.easeForPause(seconds(from.at + (clock() - from.ms) / 1000));
     };
     ease();
     const timer = setInterval(ease, PAUSE_EASE_TICK_MS);
     return () => {
       clearInterval(timer);
+      // Still unheard: the loop says it, on its first frame, if it still stands.
+      if (owed !== undefined) gradientFaultRef.current = undefined;
     };
   }, [phase, props.now]);
 
