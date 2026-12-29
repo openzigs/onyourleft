@@ -4136,44 +4136,62 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         they walked in the sky. Where each is
                         is a function of the ride's clock, seeded per line and
                         slot; density by village size and land use; runners
-                        only on paths and in parks. ≤ 16 bodies within 60 m,
-                        ≤ 32 impostors to 150 m. ⚠️ `SceneInput.people` is
+                        only on paths and in parks. ≤ 16 people within 60 m,
+                        ≤ 32 more to 150 m. ⚠️ `SceneInput.people` is
                         optional the UNSAFE way round (absent places nobody):
                         `realistic-choice.test.tsx` §"#1541" reads what
                         `GameView` asks for. `peopleOnTheRoad` is the browser
-                        gate's control. `gait.ts` is the parametric walk and
-                        run (the owner's ruling of 2026-10-24: no animation
-                        source). ⚠️ Since the owner's request of 2026-11-18
-                        the bodies are MODELS: `public/realistic/people.glb`
-                        and `people_atlas_1024.ktx2`, three people in
-                        MakeHuman's own CC0 clothes
-                        (`tools/realistic/blender/process_people.py`, ADR
-                        0026's amendment of that date), each ≤ 2 000
-                        triangles, the atlas a SHARE of each part's colour
-                        that a person's seeded colours multiply. Still ONE
-                        call for all three: the geometry is numbered corners,
-                        looked up per instance's body in a slot texture
-                        (`people-body.ts`, which also lays out the animation
-                        texture, ≤ 1 MiB with the slots);
-                        `three-renderer.ts` §`PeopleBelt` bakes and draws
-                        them, realistic top rung only
-                        (`QualitySettings.people`), in two calls.
-                        `levers=-people` on the owner's page is the tablet's
-                        cost pair (validation 0002 Part AJ). ⚠️ The bodies'
-                        geometry carries a `normal` attribute the shader never
-                        reads: without one, three compiles a standard material
-                        FLAT_SHADED and every triangle is lit as a facet
-                        (the owner's look of PR #1615). ⚠️ A skin TONE is not
-                        an albedo (PR #2844): both people materials give a
-                        region its colour through `PEOPLE_COLOUR_GLSL`, the
-                        skin's through `people-body.ts` §`skinAlbedo` —
-                        handed to the light as it stood, a face in the sun
-                        was bleached pale by the tone map. The atlas's skin
-                        is divided by its photograph's MEDIAN, its trousers
-                        keep no dye, a skirt has no thigh under it and the
-                        fingers are curled in the rest mesh — all in
-                        `process_people.py`; `gait.ts` §`LimbAngles.carry`
-                        turns a runner's arm in
+                        gate's control. ⚠️ Since #5034 the bodies are twelve
+                        of MICROSOFT'S ROCKETBOX avatars, walking and
+                        standing by that library's own movements (MIT, ADR
+                        0121; `REALISTIC_PEOPLE`: `people.bin` and three
+                        pictures). `process_rocketbox.py` reads the pinned
+                        FBX and paints out maker's marks,
+                        `tools/realistic/rocketbox-people.ts` cuts three
+                        levels and packs the file (`people-file.ts`). Who
+                        somebody is goes by the SEASON the trees are drawn in
+                        (`people.ts` §`PEOPLE_BODIES`, §`dressedFor`): what
+                        they wear is a photograph, not a colour, so a summer
+                        walker and a winter one are different people; the
+                        script-made hats and scarves are winter's alone.
+                        `people-cast.ts` keeps the same person from being
+                        twice on a street, on either pavement: somebody there
+                        is nobody left to be is NOT DRAWN, so fewer people are
+                        seen than `peopleAt` places.
+                        `people-rig.ts` §`posePerson` poses everybody in view
+                        on the CPU every frame — a walk by METRES gone, so no
+                        foot slides; the run, the sit and the greetings' arms
+                        are `gait.ts`'s, for want of the library's. Since
+                        #5035 those who stand and sit look about, most watch
+                        the rider by, and some clap, wave or cheer
+                        (`still-people.ts` §`greetingOf`: most of a gantry's
+                        spectators, one in eight outside a shop). How far
+                        into it each is, is `people-acts.ts` §`PeopleActs`,
+                        the one thing about people with a MEMORY: eased by
+                        the ride's clock, so nobody snaps; none of it under
+                        reduced motion. Which level is
+                        `people-levels.ts`: ≤ `PEOPLE_ROOM_TRIANGLES`, a
+                        change always over some metres, whole within
+                        `SOLID_METRES`. Still ONE call for everybody near and
+                        far, realistic top rung only
+                        (`QualitySettings.people`): an instance is a CHUNK of
+                        32 triangles, and the vertex shader looks each vertex
+                        up (`people-body.ts`; the tables ≤
+                        `PERSON_ANIMATION_MAX_BYTES`). ⚠️ All chunks share one
+                        INDEX, so each is cut to one shape, 56 vertices
+                        (`people-chunks.ts`), and the pipeline puts a body's
+                        triangles in the order that fits it
+                        (`tools/realistic/arrange-triangles.ts`): a body in
+                        any other order throws as it loads. `levers=-people` is the
+                        tablet's cost pair (validation 0002 Part AJ). ⚠️ The
+                        chunk's geometry carries a `normal` attribute the
+                        shader never reads: without one, three compiles a
+                        standard material FLAT_SHADED and every triangle is
+                        lit as a facet (the owner's look of PR #1615). ⚠️ A
+                        skin TONE is not an albedo (PR #2844): a scenery
+                        cyclist's goes through `people-body.ts`
+                        §`skinAlbedo`, and the photographed skins through its
+                        own correction in `PEOPLE_COLOUR_GLSL`
     src/game/scenery-cyclists.ts
                         other cyclists on the road (#2722) — oncoming, slower
                         (caught) and faster (overtaking), a few a ride, more on
@@ -4191,14 +4209,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         a group ride, `groupRide`, only the oncoming ones) AND
                         the rung draws people, never beside a ghost, room, race
                         or Delivery round; clear of every drawn rider (#4363).
-                        Drawn as instances: the
-                        people's FIRST body (the rider's own build, so the
+                        Drawn as instances: MakeHuman's body in the rider's own
+                        build (`REALISTIC_CYCLIST`, `process_people.py`; the
                         rider's skeleton fits it) seated by
-                        `RealisticRiderBelt` §`ridingPose` and baked into
-                        the people's texture
-                        (`people-body.ts` §`RIDE_PHASES`), on the
-                        cheaper of the riders' two bicycles — two calls where
-                        nobody else is on one
+                        `RealisticRiderBelt` §`ridingPose` at
+                        `three-renderer.ts` §`RIDE_PHASES`, in the people's
+                        tables and call, on the cheaper of the riders' two
+                        bicycles — no call of its body's own beside people,
+                        and two for the bicycles where nobody else is on one
     src/game/cross-streets.ts
                         cross streets (#1565) — a side road 60 m off the
                         route at each junction where a mapped street

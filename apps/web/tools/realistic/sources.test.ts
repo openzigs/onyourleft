@@ -53,6 +53,8 @@ import {
   shrubCutOutFile,
   safeRelativePath,
   shippedFiles,
+  ROCKETBOX_COMMIT,
+  ROCKETBOX_FILES,
   SOURCES,
   sourcesDigest,
   systemAssetVerdict,
@@ -61,10 +63,12 @@ import {
   TEXTURE_SCRIPT,
   TOWN_STRUCTURE_TEXTURES,
   type AssetSource,
+  type OutputSpec,
   type InputLock,
   type Ktx2Step,
 } from './sources';
 import { sameFiles } from './fetch-assets';
+import { SHIPPED_CLIPS } from './rocketbox-people';
 import {
   GENERATED_SPECIES,
   GENERATED_TREES,
@@ -77,6 +81,7 @@ import {
   REALISTIC_GROUND_COVER_ATLAS,
   REALISTIC_GROWN_LEAVES,
   REALISTIC_HOUSE_ATLAS,
+  REALISTIC_CYCLIST,
   REALISTIC_PEOPLE,
   REALISTIC_RIDER,
   REALISTIC_RIDER_FEMALE,
@@ -94,6 +99,7 @@ import {
 } from '../../src/game/realistic-assets';
 import { REALISTIC_TRIANGLES } from '../../src/game/realistic-budget';
 import { GROWN_NORMAL_LEAN } from '../../src/game/grown-trees';
+import { readPeopleFile } from '../../src/game/people-file';
 import { readGlb } from '../../src/game/model-bytes-testing';
 import { accessorValues } from '../../src/game/realistic-bytes-testing';
 import { OBSTACLE_KINDS } from '../../src/game/delivery/obstacles';
@@ -139,8 +145,14 @@ describe('what the pipeline keeps — #430, ADR 0026 D-4', () => {
     expect(licenceVerdict(mixamo, makeHuman.licencePhrase)).toMatchObject({ kept: false });
   });
 
-  it('keeps only CC0 and CC-BY-4.0, the two ADR 0026 D-4 admits under apps/', () => {
-    for (const source of SOURCES) expect(['CC0-1.0', 'CC-BY-4.0']).toContain(source.licence);
+  it('keeps only CC0 and CC-BY-4.0, the two ADR 0026 D-4 admits under apps/, and MIT for one library', () => {
+    // #5034: ADR 0121 D-1 admits Microsoft's Rocketbox library, and nothing else, under MIT.
+    for (const source of SOURCES) {
+      expect(
+        source.id === 'microsoft-rocketbox' ? ['MIT'] : ['CC0-1.0', 'CC-BY-4.0'],
+        source.id,
+      ).toContain(source.licence);
+    }
   });
 
   it('reads from the hosts ADR 0026 names, and no other', () => {
@@ -624,12 +636,14 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
         // #623: the rider's maps are read at the body's own glTF texture
         // coordinates, which `GLTFLoader` never flips, and `process_rider.py`
         // writes them top row first as those coordinates read them.
-        // The people's atlas likewise, at their GLB's own coordinates, and
+        // The scenery cyclist's atlas likewise, at their GLB's own coordinates, and
         // since #2847 the cars' atlas, at the cars' GLB's; since #3334 the
         // downtown kit's, at its pieces' GLB's.
         const glTF =
           output.file === REALISTIC_RIDER ||
-          output.file === REALISTIC_PEOPLE.model ||
+          output.file === REALISTIC_CYCLIST.model ||
+          // #5034: and the people's pictures, which the shader reads from the top.
+          output.file === REALISTIC_PEOPLE.people ||
           output.file === REALISTIC_DELIVERY_CAR ||
           output.file === REALISTIC_DOWNTOWN_KIT.model;
         for (const also of recipe.alsoWrites ?? []) {
@@ -647,13 +661,17 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
   it('ships every texture as KTX2 and the sky as the upstream HDR, nothing else verbatim', () => {
     const verbatim = OUTPUTS.filter((output) => output.recipe.how === 'verbatim');
     expect(verbatim.map((output) => output.file)).toEqual(['farm_field_2k.hdr']);
-    // #2485: the one file that is neither a model, the sky nor a picture is
-    // the pack's vertex-animation texture, which is numbers no encoder may round.
-    expect(shippedFiles().filter((file) => !/\.(?:glb|hdr|ktx2)$/.test(file))).toEqual([
-      REALISTIC_RIDER_PACK.vat,
-    ]);
+    // #2485: the pack's vertex-animation texture is numbers no encoder may
+    // round, and since #5034 the people's file is the renderer's own tables.
+    // Nothing else is neither a model, the sky nor a picture.
+    const tables = [REALISTIC_PEOPLE.people, REALISTIC_RIDER_PACK.vat];
+    expect(
+      shippedFiles()
+        .filter((file) => !/\.(?:glb|hdr|ktx2)$/.test(file))
+        .sort(),
+    ).toEqual(tables);
     const pictures = shippedFiles().filter(
-      (file) => !/\.(?:glb|hdr)$/.test(file) && file !== REALISTIC_RIDER_PACK.vat,
+      (file) => !/\.(?:glb|hdr)$/.test(file) && !tables.some((table) => table === file),
     );
     expect(pictures.length).toBeGreaterThanOrEqual(22);
     for (const file of pictures) expect(file).toMatch(/\.ktx2$/);
@@ -1038,8 +1056,9 @@ describe('what --check requires of a run’s report — #900 item 2', () => {
     const files = Object.keys(EXPECTED_REPORTS);
     // #2485: and the pack's rider, whose texture's shape is held too; #2495:
     // and the rider, whose eyes' cost is; and #2540's car, and since #2847
-    // the three cars that replaced it; and the people (PR #2844), whose skirt
-    // and hands a run must have found; #2839: and the female rider, held to
+    // the three cars that replaced it; and the scenery cyclist (PR #2844), whose
+    // hands a run must have found; and the people (#5034), whose makers' marks
+    // a run must have painted out; #2839: and the female rider, held to
     // the rider's own figures; #3334: and the downtown kit, whose pieces and
     // their triangles a run must have made; #3286: and the field life's shapes;
     // #4642: and the ground cover's atlas, whose layout a run must have made;
@@ -1051,7 +1070,8 @@ describe('what --check requires of a run’s report — #900 item 2', () => {
         REALISTIC_DELIVERY_CAR,
         REALISTIC_FIELD_LIFE,
         REALISTIC_DOWNTOWN_KIT.model,
-        REALISTIC_PEOPLE.model,
+        REALISTIC_CYCLIST.model,
+        REALISTIC_PEOPLE.people,
         REALISTIC_RIDER,
         REALISTIC_RIDER_FEMALE,
         REALISTIC_RIDER_PACK.lod,
@@ -1712,5 +1732,48 @@ describe('the field life: modelled here — #3286, and #4387 since the owner’s
         )
         .digest('hex'),
     );
+  });
+});
+
+describe('the people of Microsoft’s Rocketbox library — #5034, ADR 0121', () => {
+  const source = SOURCES.find(({ id }) => id === 'microsoft-rocketbox') as AssetSource;
+  const output = OUTPUTS.find(({ file }) => file === REALISTIC_PEOPLE.people) as OutputSpec;
+
+  it('reads twelve people and nine movements at one commit, and nothing else of the library', () => {
+    expect(ROCKETBOX_FILES.filter((path) => /^Assets\/Avatars\/.*\.fbx$/.test(path))).toHaveLength(
+      12,
+    );
+    expect(ROCKETBOX_FILES.filter((path) => path.startsWith('Assets/Animations/'))).toHaveLength(9);
+    // ADR 0121 D-5: adults.
+    expect(ROCKETBOX_FILES.filter((path) => /child/i.test(path))).toEqual([]);
+    if (source.origin.from !== 'urls') throw new Error(source.origin.from);
+    for (const { path, url } of source.origin.files) {
+      expect(url).toBe(
+        `https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/${ROCKETBOX_COMMIT}/${path}`,
+      );
+    }
+  });
+
+  it('ships every clip it reads, and every person', () => {
+    const read = ROCKETBOX_FILES.flatMap(
+      (path) => /motextr_\w+\/(\w+)\.max\.fbx$/.exec(path)?.[1] ?? [],
+    );
+    expect(read.sort()).toEqual([...SHIPPED_CLIPS].sort());
+    const people = ROCKETBOX_FILES.flatMap((path) => /Export\/(\w+)\.fbx$/.exec(path)?.[1] ?? []);
+    const shipped = readFileSync(
+      fileURLToPath(new URL(`../../public/realistic/${REALISTIC_PEOPLE.people}`, import.meta.url)),
+    );
+    const bytes = Uint8Array.from(shipped).buffer;
+    expect(
+      readPeopleFile(bytes)
+        .bodies.map(({ name }) => name)
+        .sort(),
+    ).toEqual(people.sort());
+  });
+
+  it('credits Microsoft, by its own copyright line, in all four files’ rows', () => {
+    const files = shippedFiles().filter((file) => file.startsWith('people'));
+    expect(files.sort()).toEqual(Object.values(REALISTIC_PEOPLE).sort());
+    expect(output.credit?.creator).toContain('Copyright (c) 2020 Microsoft');
   });
 });

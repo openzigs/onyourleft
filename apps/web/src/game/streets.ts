@@ -165,7 +165,7 @@
  * Pure, and names no rendering library.
  */
 
-import { distanceOnRoute, type RouteProfile } from '@onyourleft/domain';
+import { distanceOnRoute, metres, positionAt, type RouteProfile } from '@onyourleft/domain';
 
 import { DOOR_FLIGHT_METRES, frontDoorOf, isBuiltKind, type BuiltKind } from './buildings';
 import {
@@ -190,9 +190,11 @@ import {
   type HouseFloor,
   type Plot,
 } from './settlements';
+import { slotHash } from './seeded';
 import {
   drawnElevationAt,
   drawnRoadFrame,
+  localGroundPosition,
   ROAD_WIDTH_METRES,
   type CorridorOrigin,
 } from './terrain';
@@ -626,6 +628,12 @@ export interface VillageStreet {
    * piece's index, so the two never share one.
    */
   readonly wrappedSite: number;
+  /**
+   * #5034: where it lies, as a number: no two streets', nor two pieces of one,
+   * are the same (@see placeOf), which {@link wrappedSite} does not say of the
+   * pieces of a cut street, nor of the streets on two ways out of a junction.
+   */
+  readonly place: number;
   /** Where its pavements start and end, on the odometer of the lap they were found on. */
   readonly from: number;
   readonly to: number;
@@ -1188,6 +1196,7 @@ function cityStreetOf(
   if (mesh.triangles === 0) return null;
   return {
     wrappedSite: -1 - piece,
+    place: placeOf(profile, origin, start),
     from: start,
     to: end,
     pavement: mesh.done(),
@@ -1198,6 +1207,21 @@ function cityStreetOf(
     walkAlongs: walks.alongs,
     anchors: [],
   };
+}
+
+/** How far past a cut a piece's own way is told by, metres: **20**, past the corner of any that turn there. */
+const PAST_THE_CORNER_METRES = 20;
+
+/**
+ * {@link VillageStreet.place}: the metre of ground the ROUTE's own line crosses
+ * `along` it — not the drawn road's, which rounds a corner another way when a
+ * choice is made, nor the odometer, which an open-world view moves on.
+ */
+function placeOf(profile: RouteProfile, origin: CorridorOrigin, along: number): number {
+  const on = Math.min(profile.totalDistance, Math.max(0, along));
+  const { x, z } = localGroundPosition(origin, positionAt(profile, metres(on)));
+  // Off the half, so a place on whole metres is not between two of them.
+  return slotHash(0x5034, Math.floor(x + 0.37), Math.floor(z + 0.37));
 }
 
 /** The street of the village at `site` (unwrapped `index`), or `null` if it has no pavement. */
@@ -1338,6 +1362,11 @@ function streetOf(
   const anchors = villageAnchors(profile, origin, seed, site, doors, furniture, land);
   return {
     wrappedSite,
+    place: placeOf(
+      profile,
+      origin,
+      Math.max(clip.from + PAST_THE_CORNER_METRES, site.centre - lap - site.half),
+    ),
     from,
     to,
     pavement: mesh.done(),

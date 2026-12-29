@@ -9,10 +9,9 @@
  *
  * One function, {@link gaitPose}, from a gait and a phase of its cycle to the
  * angles of each joint the MakeHuman body's skeleton bends, in radians, and
- * how far the body is lifted clear of the ground. The renderer poses the body
- * from it at `people-body.ts` §`PHASES` phases a gait and bakes the result into a
- * vertex-animation texture (`three-renderer.ts` §`PeopleBelt`), so nothing
- * here runs per frame.
+ * how far the body is lifted clear of the ground. `people-rig.ts`
+ * §`posePerson` poses each person in view from it every frame. Until #5034
+ * the renderer baked twenty phases of it into a texture as a ride began.
  *
  * A cycle is one STRIDE — two steps. Phase 0 is the LEFT foot's contact with
  * the ground; the right leg and arm are the left's half a cycle on, which is
@@ -54,7 +53,7 @@
 /** A walk or a run. #3285's still poses are §"Still poses", after {@link STRIDE_PER_HEIGHT}. */
 export type Gait = 'walk' | 'run';
 
-/** Every {@link Gait}, in the order the animation texture holds them. */
+/** Every {@link Gait}. */
 export const GAITS: readonly Gait[] = ['walk', 'run'];
 
 /** The angles of one side's joints, in radians. */
@@ -74,6 +73,14 @@ export interface LimbAngles {
    * and hand IN, across the front of the body. Never negative.
    */
   readonly carry: number;
+  /** #5035: the whole arm lifted out to its side, from hanging. 0 where not said. */
+  readonly raise?: number;
+  /** The forearm lifted further the same way, up beside the head. */
+  readonly fold?: number;
+  /** The forearm and hand turned about their own length: positive brings a lifted hand's palm to the front. */
+  readonly twist?: number;
+  /** The hand turned back out from where `carry` took it, about the upper arm: a clap's palms, to each other. */
+  readonly open?: number;
 }
 
 /** A whole body's pose at one phase of a gait. */
@@ -194,14 +201,14 @@ export const STRIDE_PER_HEIGHT: Readonly<Record<Gait, number>> = { walk: 0.8, ru
  * ## Still poses — #3285
  *
  * A person who is not going anywhere: standing with a small idle sway,
- * sitting, and clapping. Written in code as the gaits are (the owner's ruling
- * of 2026-10-24), on the same joints, and baked into the same animation
- * texture after the gaits (`people-body.ts` §`PHASES`), each at **two**
- * phases. The shader blends phase 0 into phase ½ and back, so a pose whose
- * phase runs on with the clock rocks between its two rows: a stander's weight
- * shifting, a spectator's hands meeting and parting.
+ * sitting, and — #5035, over the library's idle — clapping, waving and
+ * cheering. Written in code as the gaits are (the owner's ruling
+ * of 2026-10-24), on the same joints. A pose is **two** positions, at phase 0
+ * and phase ½, blended there and back, so one whose phase runs on with the
+ * clock rocks between them: a stander's weight shifting, a spectator's hands
+ * meeting and parting.
  *
- * A sitter's phase is not a clock. It says how far between its two rows the
+ * A sitter's phase is not a clock. It says how far between its two positions the
  * pose is ({@link sitBlend}): a deep seat, the thigh level, for the tallest,
  * and a perch on the seat's front, the thigh sloping down to a vertical shin,
  * for the shortest — so every sitter's feet are on the pavement and their
@@ -210,16 +217,26 @@ export const STRIDE_PER_HEIGHT: Readonly<Record<Gait, number>> = { walk: 0.8, ru
  * No pose depicts harm, and none is a real person's.
  */
 
-/** A pose that stays where it is: standing, sitting or clapping. */
-export type StillPose = 'stand' | 'sit' | 'clap';
+/** What somebody's arms do as the rider comes by — #5035. The rest of them stands as it stood. */
+export type Greeting = 'clap' | 'wave' | 'cheer';
 
-/** Every {@link StillPose}, in the order the animation texture holds them after the {@link GAITS}. */
-export const STILL_POSES: readonly StillPose[] = ['stand', 'sit', 'clap'];
+/** Every {@link Greeting}. */
+export const GREETINGS: readonly Greeting[] = ['clap', 'wave', 'cheer'];
+
+/** A pose that stays where it is: standing, sitting, or greeting the rider. */
+export type StillPose = 'stand' | 'sit' | Greeting;
+
+/** Every {@link StillPose}. */
+export const STILL_POSES: readonly StillPose[] = ['stand', 'sit', ...GREETINGS];
 
 /** A gait or a still pose: what one instance of the people's draw is doing. */
 export type Motion = Gait | StillPose;
 
-/** Every {@link Motion}, in the animation texture's order: the gaits, then the still poses. */
+/**
+ * Every {@link Motion}: the gaits, then the still poses.
+ *
+ * @test-facing every one of them is posed and put on the ground by `people-rig.test.ts`
+ */
 export const MOTIONS: readonly Motion[] = [...GAITS, ...STILL_POSES];
 
 /** Whether `motion` is a gait — a walk or a run — rather than a still pose. */
@@ -227,10 +244,14 @@ export function isGait(motion: Motion): motion is Gait {
   return motion === 'walk' || motion === 'run';
 }
 
+/** Whether `motion` is a {@link Greeting}. */
+export function isGreeting(motion: Motion): motion is Greeting {
+  return (GREETINGS as readonly Motion[]).includes(motion);
+}
+
 /**
- * How far between a still pose's two rows `phase` is: 0 at phase 0, 1 at
- * phase ½, and back to 0 at 1 — what the shader's blend of a two-row pose
- * draws.
+ * How far between a still pose's two positions `phase` is: 0 at phase 0, 1 at
+ * phase ½, and back to 0 at 1.
  */
 export function stillBlend(phase: number): number {
   const at = wrappedPhase(phase);
@@ -249,7 +270,7 @@ export function stillBlend(phase: number): number {
 export const BODY_SHARE = { ankle: 0.039, shank: 0.246, thigh: 0.245, under: 0.035 } as const;
 
 /**
- * A sitter's two rows, as the hip's flexion in degrees with the shin held
+ * A sitter's two positions, as the hip's flexion in degrees with the shin held
  * vertical (the knee bent as far as the hip): **90**, the thigh level, a deep
  * seat; and **70**, the thigh sloping down, perched on the seat's front.
  */
@@ -298,8 +319,47 @@ export function sitBlend(height: number, seat: number): number {
 /** How a stander's weight shifts: the hip, degrees, either way. */
 const STAND_SWAY_DEGREES = 2;
 
-/** How far a clapper's upper arm turns in with the hands apart and together, degrees. */
-const CLAP_CARRY_DEGREES = [25, 55] as const;
+/** How far short of meeting a clapper's hands are, apart and together, as their upper arms' turn in, degrees. */
+const CLAP_CARRY_DEGREES = [-26, 0] as const;
+
+/** A waver's lifted arm: out to the side, its forearm up beside the head and swung there and back, degrees. */
+const WAVE_DEGREES = { raise: 64, fold: 104, swing: 16, twist: 80 } as const;
+
+/** A cheerer's two arms, down and up, degrees. */
+const CHEER_DEGREES = { raise: [118, 146], fold: [44, 20], twist: 60 } as const;
+
+/** An arm that hangs. */
+const HANGING = {
+  shoulder: 0,
+  elbow: 12 * DEGREE,
+  carry: WALK_CARRY_DEGREES * DEGREE,
+  raise: 0,
+  fold: 0,
+  twist: 0,
+} as const;
+
+/**
+ * One arm of a greeting, `far` of the way up from hanging — #5035, by its
+ * angles and not between two turned arms, so that it goes up in front of or
+ * beside the body as an arm does, whichever way round is shorter.
+ */
+export function greetingArm(
+  arm: LimbAngles,
+  far: number,
+): Omit<LimbAngles, 'hip' | 'knee' | 'ankle'> {
+  const at = (from: number, to: number): number => from + (to - from) * far;
+  // The elbow leads: an arm is folded on its way up, and not swung out straight.
+  const led = 1 - (1 - far) ** 2;
+  return {
+    shoulder: at(HANGING.shoulder, arm.shoulder),
+    elbow: at(HANGING.elbow, arm.elbow),
+    carry: at(HANGING.carry, arm.carry),
+    raise: at(0, arm.raise ?? 0),
+    fold: led * (arm.fold ?? 0),
+    twist: at(0, arm.twist ?? 0),
+    open: at(0, arm.open ?? 0),
+  };
+}
 
 function stillLimbs(
   pose: StillPose,
@@ -320,17 +380,48 @@ function stillLimbs(
     return { left: limb, right: limb };
   }
   if (pose === 'clap') {
-    // Forearms raised before the chest, turned in until the hands meet.
+    // Forearms raised before the chest, turned in until the hands meet: how
+    // far that is, is each body's own (`people-rig.ts` §`PersonRig.meet`).
     const carry = CLAP_CARRY_DEGREES[0] + (CLAP_CARRY_DEGREES[1] - CLAP_CARRY_DEGREES[0]) * blend;
     const limb: LimbAngles = {
       hip: 0,
       knee: 3 * DEGREE,
       ankle: 0,
-      shoulder: 45 * DEGREE,
-      elbow: 95 * DEGREE,
+      shoulder: 33 * DEGREE,
+      elbow: 86 * DEGREE,
       carry: carry * DEGREE,
     };
     return { left: limb, right: limb };
+  }
+  const legs = { hip: 0, knee: 3 * DEGREE, ankle: 0 } as const;
+  if (pose === 'wave') {
+    // Back and forth evenly, as a hand is, not from stop to stop.
+    const swing = WAVE_DEGREES.swing * Math.sin(2 * Math.PI * phase);
+    const arm: LimbAngles = {
+      ...legs,
+      ...HANGING,
+      elbow: 0,
+      carry: 0,
+      raise: WAVE_DEGREES.raise * DEGREE,
+      fold: (WAVE_DEGREES.fold + swing) * DEGREE,
+      twist: WAVE_DEGREES.twist * DEGREE,
+    };
+    return { left: { ...legs, ...HANGING }, right: arm };
+  }
+  if (pose === 'cheer') {
+    const up = (1 - Math.cos(2 * Math.PI * phase)) / 2;
+    const between = ([down, high]: readonly [number, number]): number =>
+      (down + (high - down) * up) * DEGREE;
+    const arm: LimbAngles = {
+      ...legs,
+      ...HANGING,
+      elbow: 0,
+      carry: 0,
+      raise: between(CHEER_DEGREES.raise),
+      fold: between(CHEER_DEGREES.fold),
+      twist: CHEER_DEGREES.twist * DEGREE,
+    };
+    return { left: arm, right: arm };
   }
   // Standing: the weight on one leg and then the other, the arms hanging.
   const shift = STAND_SWAY_DEGREES * (1 - 2 * blend);
@@ -357,9 +448,4 @@ export function stillPose(pose: StillPose, phase: number): GaitPose {
     pelvisTurn: pose === 'stand' ? (1 - 2 * blend) * 1.5 * DEGREE : 0,
     lift: 0,
   };
-}
-
-/** The pose of any {@link Motion} at `phase`: {@link gaitPose} or {@link stillPose}. */
-export function motionPose(motion: Motion, phase: number): GaitPose {
-  return isGait(motion) ? gaitPose(motion, phase) : stillPose(motion, phase);
 }

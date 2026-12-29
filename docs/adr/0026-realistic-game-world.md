@@ -730,3 +730,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   its refreshes came late and also where that is under the same 45 ms, as on a 90 or 120 Hz display;
   and the minute of smooth riding a climb waits for is a minute ridden. Nothing else in this ADR's
   decisions changes.
+- **2026-12-28** — **The people beside the road come from another source.** [ADR 0121](0121-microsofts-rocketbox-people-and-movements-beside-the-road.md)
+  (**Accepted** 2026-12-29) admits Microsoft's Rocketbox library, `MIT`,
+  for the people beside the realistic road and their movements, superseding D-4's list in part. What was
+  `people.glb` is that library's people, packed by this repository. The rider's body and a scenery
+  cyclist's stay MakeHuman's, and D-3, D-5 and D-6 hold.
+  ([#5034](https://github.com/openzigs/onyourleft/issues/5034))

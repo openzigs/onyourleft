@@ -63,6 +63,20 @@ const ADR_0099 = readFileSync(
   'utf8',
 );
 
+/**
+ * #5034: ADR 0121, which adds Microsoft's Rocketbox library after ADR 0099's
+ * two rows: the one source of FILES under MIT.
+ */
+const ADR_0121 = readFileSync(
+  join(
+    REPOSITORY,
+    'docs',
+    'adr',
+    '0121-microsofts-rocketbox-people-and-movements-beside-the-road.md',
+  ),
+  'utf8',
+);
+
 /** A cell as the code writes it: no emphasis, no code marks, one kind of apostrophe. */
 function plain(cell: string): string {
   return cell
@@ -84,10 +98,15 @@ function rowsOfD1(adr: string): readonly (readonly string[])[] {
 
 /**
  * D-10's In table, then ADR 0085 D-1's row (#2847), then ADR 0099 D-1's two
- * (#3250): the whole In list.
+ * (#3250), then ADR 0121 D-1's (#5034): the whole In list.
  */
 function admittedRows(): readonly (readonly string[])[] {
-  return [...rowsAfter('**In**'), ...rowsOfD1(ADR_0085), ...rowsOfD1(ADR_0099)];
+  return [
+    ...rowsAfter('**In**'),
+    ...rowsOfD1(ADR_0085),
+    ...rowsOfD1(ADR_0099),
+    ...rowsOfD1(ADR_0121),
+  ];
 }
 
 /** The body rows of the first Markdown table in `text`. */
@@ -164,10 +183,14 @@ describe('the lists are ADR 0049 D-10’s tables, row for row — #1275', () => 
     expect(ADMITTED_SOURCES.filter((source) => barred.has(source.name))).toEqual([]);
   });
 
-  it('keeps MIT for a generator alone: a downloaded file is CC0-1.0 or CC-BY-4.0', () => {
-    for (const source of ADMITTED_SOURCES) {
-      expect(source.licence === 'MIT', source.name).toBe(source.kind === 'generator');
-    }
+  it('keeps MIT for a generator and the one library of people: any other file is CC0-1.0 or CC-BY-4.0', () => {
+    expect(
+      ADMITTED_SOURCES.filter(({ licence }) => licence === 'MIT').map(({ name }) => name),
+    ).toEqual(['EZ-Tree’s output', 'Microsoft’s Rocketbox library']);
+    // ADR 0121 D-1: and only the pipeline's own entry for it is read under it.
+    expect(SOURCES.filter(({ licence }) => licence === 'MIT').map(({ id }) => id)).toEqual([
+      'microsoft-rocketbox',
+    ]);
     expect(ADMITTED_SOURCES.filter((source) => source.kind === 'generator')).toHaveLength(1);
   });
 });
@@ -241,6 +264,10 @@ describe('what the lists decide about a URL — ADR 0049 D-11', () => {
         'https://quaternius.itch.io/',
       ],
       'An individual model under CC0-1.0': [],
+      // #5034, ADR 0121 D-1: one commit of the library, and no other.
+      'Microsoft’s Rocketbox library': [
+        'https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/0943055db6ec570bcef9f2c8b41c9e5467c808f9/',
+      ],
     });
   });
 
@@ -278,11 +305,13 @@ describe('what the lists decide about a URL — ADR 0049 D-11', () => {
     // and since #2847 GGBotNet's PSX Style Cars (ADR 0085), whose cars
     // replaced #2540's Kenney sedan — and nothing ADR 0049 admits is adopted
     // by #1275. Six since #3334, which adopts one Quaternius kit, the
-    // Downtown City MegaKit (ADR 0099 D-1).
+    // Downtown City MegaKit (ADR 0099 D-1), and seven since #5034, the people
+    // beside the road (ADR 0121 D-1).
     expect([...new Set([...owners.values()].flatMap((names) => [...names]))].sort()).toEqual([
       'An individual model under CC-BY-4.0',
       'GGBotNet’s PSX Style Cars',
       'MakeHuman’s own files',
+      'Microsoft’s Rocketbox library',
       'Poly Haven',
       'Quaternius, a kit whose own page states CC0',
       'ambientCG',
@@ -290,6 +319,7 @@ describe('what the lists decide about a URL — ADR 0049 D-11', () => {
     expect(owners.get('quaternius-downtown-city-megakit')).toEqual(
       new Set(['Quaternius, a kit whose own page states CC0']),
     );
+    expect(owners.get('microsoft-rocketbox')).toEqual(new Set(['Microsoft’s Rocketbox library']));
     expect(owners.get('ggbot-psx-style-cars')).toEqual(new Set(['GGBotNet’s PSX Style Cars']));
     expect(owners.get('rva_duplex_02a')).toEqual(new Set(['An individual model under CC-BY-4.0']));
     expect(owners.get('Rock026')).toEqual(new Set(['ambientCG']));
@@ -319,6 +349,9 @@ describe('what the lists decide about a URL — ADR 0049 D-11', () => {
   });
 
   it.each([
+    // ADR 0121 D-1: one commit of the library of people, not whatever it holds later.
+    'https://raw.githubusercontent.com/microsoft/Microsoft-Rocketbox/master/LICENSE.md',
+    'https://raw.githubusercontent.com/microsoft/Something-Else/0943055db6ec570bcef9f2c8b41c9e5467c808f9/LICENSE.md',
     // ADR 0049 D-7: not now.
     'https://www.cgbookcase.com/textures/bark-01',
     'https://www.texturecan.com/details/1/',
@@ -556,15 +589,16 @@ describe('what a generated tree may wear — ADR 0049 D-1 and its amendment of 2
     );
     expect(body).toContain('repository are **not** taken.');
     // And the ruling added no source: D-10's In table names what it named,
-    // since #2847 ADR 0085 adds its one row after it, and since #3250 ADR 0099
-    // adds its two after that.
+    // since #2847 ADR 0085 adds its one row after it, since #3250 ADR 0099 adds
+    // its two after that, and since #5034 ADR 0121 its one.
     expect(admittedRows().map(([name]) => name)).toEqual(
       ADMITTED_SOURCES.map((source) => plain(source.name)),
     );
-    expect(ADMITTED_SOURCES.slice(-3).map((source) => source.decidedBy)).toEqual([
+    expect(ADMITTED_SOURCES.slice(-4).map((source) => source.decidedBy)).toEqual([
       'ADR 0085 D-1',
       'ADR 0099 D-1',
       'ADR 0099 D-1',
+      'ADR 0121 D-1',
     ]);
   });
 

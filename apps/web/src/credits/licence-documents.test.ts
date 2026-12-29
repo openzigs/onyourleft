@@ -35,14 +35,15 @@ describe('loadShippedLicence (#1744)', () => {
     expect([...READABLE_LICENCES].sort()).toEqual(Object.keys(SHIPPED_LICENCE_TEXTS).sort());
   });
 
-  it('reads the right text for each licence, not one for both', async () => {
+  it('reads the right text for each licence, not one for all', async () => {
     expect(await loadShippedLicence('Apache-2.0')).toMatch(
       /^\s*Apache License\s+Version 2\.0, January 2004/,
     );
     expect(await loadShippedLicence('OFL-1.1')).toContain('SIL OPEN FONT LICENSE');
+    expect(await loadShippedLicence('MIT')).toContain('Copyright (c) 2020 Microsoft');
   });
 
   it('rejects a licence it ships no copy of', async () => {
-    await expect(loadShippedLicence('MIT')).rejects.toThrow('ships no copy of the MIT licence');
+    await expect(loadShippedLicence('ISC')).rejects.toThrow('ships no copy of the ISC licence');
   });
 });

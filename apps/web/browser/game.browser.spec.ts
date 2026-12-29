@@ -80,6 +80,7 @@ import {
   MAPPED_BUILDING_DRAW_CALLS,
   MAPPED_BUILDING_MAX,
   REALISTIC_GANTRY_TRIANGLES,
+  REALISTIC_PEOPLE_TRIANGLES,
   REALISTIC_REMOTE_RIDERS,
   REALISTIC_REMOTE_TRIANGLES,
   REALISTIC_SCENERY_CYCLIST_TRIANGLES,
@@ -91,7 +92,7 @@ import { SHADE_PIECES } from '../src/game/shade-window';
 import { MAXIMUM_DRAWN_SET } from '../src/net/interest';
 import { SIDE_ROAD_FRAME_TRIANGLES } from '../src/game/cross-streets';
 import { FURNITURE_SURFACES } from '../src/game/streets';
-import { PERSON_ANIMATION_MAX_BYTES, PERSON_MAX_TRIANGLES } from '../src/game/people-body';
+import { PEOPLE_BODY_COUNT, PERSON_ANIMATION_MAX_BYTES } from '../src/game/people-body';
 import { SURFACE_WEAR_ALLOWANCE, WORN_ROAD_CONTRAST_FLOOR } from '../src/game/road-wear';
 
 import { NIGHTLY } from './nightly';
@@ -4680,15 +4681,15 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(apart(leftProcedural, leftOff)).toBeGreaterThan(8);
   });
 
-  test('#1541 people: never inside the carriageway, and with the rule off a shoulder is; in at most two draw calls', async ({
+  test('#1541 people: never inside the carriageway, and with the rule off a shoulder is; in one draw call', async ({
     harnessRun,
   }, testInfo) => {
     const { people } = await realistic(harnessRun);
     const measured =
-      `clearance ${people.clearance.toFixed(2)} m with the rule (${people.drawn.join(' bodies, ')} impostors), ` +
-      `${people.clearanceOff.toFixed(2)} m without (${people.drawnOff.join(' bodies, ')} impostors); ` +
-      `${String(people.drawCalls)} draw calls; ${String(people.triangles)} triangles a body; ` +
-      `${String(people.animationBytes)} bytes of animation; pixels changed: body ${String(people.bodyPixels)}, impostor ${String(people.impostorPixels)}; ` +
+      `clearance ${people.clearance.toFixed(2)} m with the rule (${people.drawn.join(' near, ')} far), ` +
+      `${people.clearanceOff.toFixed(2)} m without (${people.drawnOff.join(' near, ')} far); ` +
+      `${String(people.drawCalls)} draw calls; ${String(people.triangles)} triangles; ` +
+      `${String(people.animationBytes)} bytes of tables; pixels changed: near ${String(people.bodyPixels)}, far ${String(people.farPixels)}; ` +
       `${String(people.bodies)} bodies in the model, ${String(people.bodiesWorn)} of them worn by the people drawn near`;
     testInfo.annotations.push({ type: 'people', description: measured });
     console.log(`people — ${measured}`);
@@ -4698,19 +4699,19 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(people.clearance).toBeGreaterThanOrEqual(0);
     // The control: with the rule off, the kerbside sidewalk puts one over it.
     expect(people.clearanceOff).toBeLessThan(0);
-    // The budget: one call for the bodies and one for the impostors.
-    expect(people.drawCalls).toBe(2);
+    // The budget: one call for everybody, near and far — #5034; two until then.
+    expect(people.drawCalls).toBe(1);
     expect(people.triangles).toBeGreaterThan(0);
-    expect(people.triangles).toBeLessThanOrEqual(PERSON_MAX_TRIANGLES);
+    expect(people.triangles).toBeLessThanOrEqual(REALISTIC_PEOPLE_TRIANGLES);
     expect(people.animationBytes).toBeGreaterThan(0);
     expect(people.animationBytes).toBeLessThanOrEqual(PERSON_ANIMATION_MAX_BYTES);
     // What is drawn is a person, where `people.ts` put them, near and far.
     expect(people.bodyPixels).toBeGreaterThan(10);
-    expect(people.impostorPixels).toBeGreaterThan(0);
+    expect(people.farPixels).toBeGreaterThan(0);
     // The owner's request of 2026-11-18: the bodies are models, more than
     // one of them, and a street's people are not one of them repeated — all
     // still inside the one call counted above.
-    expect(people.bodies).toBeGreaterThanOrEqual(2);
+    expect(people.bodies).toBe(PEOPLE_BODY_COUNT);
     expect(people.bodiesWorn).toBeGreaterThanOrEqual(2);
   });
 
@@ -4726,7 +4727,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(people.bodyFragments).toBeGreaterThan(0);
     expect(people.bodyFragmentsSpliced).toBe(people.bodyFragments);
     // The owner's look of PR #1615: a flat body lights every triangle as a
-    // facet, whatever normals the animation texture holds.
+    // facet, whatever normals the vertex table holds.
     expect(people.bodyFragmentsFlat).toBe(0);
   });
 

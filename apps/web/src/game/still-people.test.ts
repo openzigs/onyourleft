@@ -3,15 +3,17 @@
 import { metres, seconds, type RouteProfile } from '@onyourleft/domain';
 import { describe, expect, it } from 'vitest';
 
-import { sitSeatShare } from './gait';
+import { isGreeting, sitSeatShare } from './gait';
 import { BARRIER_OFFSET_METRES, BARRIER_THICKNESS_METRES, type PlacedStand } from './gantry';
 import {
   PEOPLE_FAR_MAX,
   PEOPLE_NEAR_MAX,
   PERSON_CLEARANCE_METRES,
   PERSON_HALF_WIDTH_METRES,
+  idOn,
   peopleAt,
   personLook,
+  streetWalks,
   walkLine,
   type PeopleOptions,
   type Person,
@@ -24,14 +26,17 @@ import type { FootprintPlan } from './footprint-buildings';
 import { mappedBuildingsOf } from './mapped-buildings';
 import { sceneFrame } from './scene';
 import { APRON } from './shop-aprons';
+import { slotHash } from './seeded';
 import { atStartLine } from './simulation';
 import {
+  GREETING_SHARE,
+  GREET_METRES,
   SHOP_GROUP_MOST,
   SHOP_KERB_CLEAR_METRES,
   SHOP_OUT_METRES,
-  SPECTATOR_CLAP_METRES,
   benchSitters,
   gantrySpectators,
+  greetingOf,
   shopStanders,
   stillPeopleAt,
   type ShopFrontPlan,
@@ -159,6 +164,41 @@ describe('sitters on the benches — #3285', () => {
     }
   });
 
+  it('gives nobody the id of anybody else in a village cut in two, though its pieces are seeded alike — #5034', () => {
+    let [sitting, walking] = [0, 0];
+    const seeds = Array.from({ length: 12 }, (_, seed) => seed);
+    for (const seed of seeds) {
+      const [village] = streetsAt(FARMLAND, origin, seed, 0, FARMLAND.totalDistance);
+      if (village === undefined) continue;
+      const cut = [(village.from + village.to) / 2];
+      const pieces = streetsAt(
+        FARMLAND,
+        origin,
+        seed,
+        village.from,
+        village.to,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        cut,
+      ).filter(({ wrappedSite }) => wrappedSite === village.wrappedSite);
+      expect(pieces.length).toBe(2);
+      const sitters = benchSitters(pieces);
+      const lines = pieces.flatMap((piece) => streetWalks(piece, () => 9));
+      const ids = [
+        ...sitters.map(({ place, hash }) => idOn(place, hash)),
+        ...lines.map(({ place, key }) => idOn(place, key)),
+      ];
+      expect(new Set(ids).size).toBe(ids.length);
+      sitting += sitters.length - new Set(sitters.map(({ hash }) => hash)).size;
+      walking += lines.length - new Set(lines.map(({ key }) => key)).size;
+    }
+    // THE CONTROL: by their seeds alone, some on both pieces were the same.
+    expect(sitting).toBeGreaterThan(0);
+    expect(walking).toBeGreaterThan(0);
+  });
+
   it('puts two sitters on one bench a seat apart, never on top of each other', () => {
     for (const bench of benches) {
       const on = sitters.filter((sitter) => Math.hypot(sitter.x - bench.x, sitter.z - bench.z) < 1);
@@ -207,7 +247,7 @@ describe('spectators at a gantry — #3285', () => {
     expect(gantrySpectators([...gantries, ...gantries])).toEqual(once);
   });
 
-  it('faces them to the road, and claps only some of them, only while the rider is near', () => {
+  it('faces them to the road, and most of them greet the rider, only while they are near', () => {
     const frame = frameAt(north, 0, 30);
     const line = frame.lines.find((each) => each.stand.kind === 'gantry') as PlacedStand;
     const spectators = gantrySpectators(frame.lines);
@@ -219,12 +259,11 @@ describe('spectators at a gantry — #3285', () => {
       expect(side * (-line.headingZ * facingX + line.headingX * facingZ)).toBeLessThan(-0.9);
     }
     const near = stillPeopleAt([spectators], { x: line.x, z: line.z, seconds: 12 });
-    const clapping = near.filter((person) => person.gait === 'clap');
-    expect(clapping.length).toBeGreaterThan(0);
-    expect(clapping.length).toBeLessThan(near.length);
-    for (const person of clapping)
-      expect(person.distance).toBeLessThanOrEqual(SPECTATOR_CLAP_METRES);
-    // The rider 100 m on: everybody still there, nobody clapping.
+    const greeting = near.filter((person) => isGreeting(person.gait));
+    expect(greeting.length).toBeGreaterThan(0);
+    expect(greeting.length).toBeLessThan(near.length);
+    for (const person of greeting) expect(person.distance).toBeLessThanOrEqual(GREET_METRES[1]);
+    // The rider 100 m on: everybody still there, nobody greeting.
     const far = stillPeopleAt([spectators], {
       x: line.x + line.headingX * 100,
       z: line.z + line.headingZ * 100,
@@ -248,6 +287,41 @@ describe('spectators at a gantry — #3285', () => {
       expect(distanceToDrawnRoad(north, origin, person.x, person.z, 30)).toBeGreaterThan(
         BARRIER_BACK + PERSON_HALF_WIDTH_METRES,
       );
+    }
+  });
+});
+
+describe('who greets the rider, and how — #5035', () => {
+  const kinds = (on: 'bench' | 'spectator' | 'shop-front', distance: number): string[] =>
+    Array.from(
+      { length: 4_000 },
+      (_, at) => greetingOf(on, slotHash(at, 5, 35), distance) ?? 'none',
+    );
+  const share = (list: readonly string[], kind: string): number =>
+    list.filter((each) => each === kind).length / list.length;
+
+  it('is most of a course’s spectators in three ways, one in eight outside a shop, and nobody on a bench', () => {
+    for (const on of ['bench', 'spectator', 'shop-front'] as const) {
+      const near = kinds(on, 10);
+      for (const [kind, wanted] of Object.entries(GREETING_SHARE[on]))
+        expect(Math.abs(share(near, kind) - wanted), `${on} ${kind}`).toBeLessThan(0.03);
+    }
+    expect(1 - share(kinds('spectator', 10), 'none')).toBeGreaterThan(0.7);
+    expect(1 - share(kinds('shop-front', 10), 'none')).toBeLessThan(0.2);
+    expect(share(kinds('bench', 1), 'none')).toBe(1);
+  });
+
+  it('does not begin as one: each at a distance of their own', () => {
+    const doing = (distance: number): number => 1 - share(kinds('spectator', distance), 'none');
+    expect(doing(GREET_METRES[1] + 0.1)).toBe(0);
+    expect(doing(30)).toBeGreaterThan(0.1);
+    expect(doing(26)).toBeGreaterThan(doing(30) + 0.1);
+    expect(doing(20)).toBeGreaterThan(doing(26) + 0.1);
+    // And once begun, the same greeting all the way by.
+    for (let hash = 1; hash < 200; hash += 1) {
+      const last = greetingOf('spectator', hash, 5);
+      for (const distance of [17, 12, 8])
+        expect(greetingOf('spectator', hash, distance)).toBe(last);
     }
   });
 });
@@ -371,12 +445,15 @@ describe('the budget, and the same people every time — #3285', () => {
   };
   const still = (count: number, from: number): Person[] =>
     Array.from({ length: count }, (_, at) => ({
+      id: at + 1,
       x: 5,
       y: 0,
       z: from + at,
       yaw: 0,
       gait: 'stand',
       phase: 0,
+      pace: 0,
+      clock: 0,
       height: 1.7,
       look: personLook(at),
       distance: 0,
@@ -418,9 +495,8 @@ describe('the budget, and the same people every time — #3285', () => {
       (person) => person.on === 'spectator',
     );
     expect(still.length).toBeGreaterThan(0);
-    // Their clothes are their own, and not all one person's.
-    const tops = new Set(still.map((person) => person.look.top));
-    expect(tops.size).toBeGreaterThan(1);
+    // Who they are is their own, and not all one person.
+    expect(new Set(still.map((person) => person.look.pick)).size).toBe(still.length);
     // A second later the same people, where they were, in a pose of the clock.
     const later = frameAt(north, 0, 31).people;
     const there = [...(later?.near ?? []), ...(later?.far ?? [])].filter(

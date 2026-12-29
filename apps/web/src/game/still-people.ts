@@ -12,8 +12,9 @@
  * ## Seeded and pure
  *
  * Every choice — who sits on which bench, how many stand behind a barrier
- * piece, who claps — is drawn from `seeded.ts` by the place itself: a bench by
- * its street and its place among the street's benches, a spectator by their
+ * piece, who greets the rider and how — is drawn from `seeded.ts` by the
+ * place itself: a bench by its street and its place among the street's
+ * benches, a spectator by their
  * line's route distance and the barrier piece, a stander by their shop front's
  * place. So the same ride and seed give the same people in the same poses,
  * whatever was drawn before. Their clothes are `people.ts` §`personLook`'s.
@@ -29,18 +30,19 @@
  *   never between the barrier and the road ({@link SPECTATOR_BEHIND_METRES}
  *   past the barrier's back face, and a person's half-width) — in a small
  *   group, facing the road, on the drawn road's own frame at their piece
- *   (`gantry.ts` §`PlacedStand.boxes`). Some clap while the rider is within
- *   {@link SPECTATOR_CLAP_METRES}.
+ *   (`gantry.ts` §`PlacedStand.boxes`). Most clap, wave or cheer as
+ *   the rider comes by ({@link greetingOf}, #5035).
  * - **A stander** is on a shop's apron (`shop-aprons.ts`, #2848) — the paving
  *   between its front and the kerb — a little out from the wall. A front with
  *   an awning, which every café has (`footprint-buildings.ts`), is busier.
+ *   Now and then one waves.
  *
  * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message.
  *
  * Pure, and names no rendering library.
  */
 
-import { sitBlend, wrappedPhase, type Motion } from './gait';
+import { GREETINGS, sitBlend, wrappedPhase, type Greeting, type Motion } from './gait';
 import {
   BARRIER_LENGTH_METRES,
   BARRIER_THICKNESS_METRES,
@@ -48,11 +50,14 @@ import {
   type PlacedStand,
 } from './gantry';
 import {
+  amongOthers,
+  idOn,
   PEOPLE_FAR_METRES,
   PERSON_HALF_WIDTH_METRES,
-  PERSON_HEIGHT,
+  personHeight,
   personLook,
   type Person,
+  type PersonLook,
   type StillPlace,
 } from './people';
 import { slotHash, uniformFrom } from './seeded';
@@ -80,14 +85,24 @@ export const SPECTATOR_SPACING_METRES = 0.7;
  */
 export const SPECTATOR_BEHIND_METRES = [0.2, 1.4] as const;
 
-/** How near the rider a spectator claps, in metres: **30**. */
-export const SPECTATOR_CLAP_METRES = 30;
+/**
+ * How near the rider is when somebody begins to greet them, in metres —
+ * #5035: **18** to **34**, each their own, so that a group does not start as
+ * one. Farther off, a raised arm is a pixel or two.
+ */
+export const GREET_METRES = [18, 34] as const;
 
-/** The share of spectators who clap while the rider is near: **0.6**; the rest stand and watch. */
-export const SPECTATOR_CLAP_SHARE = 0.6;
-
-/** Claps a second: **2**, a clap a cycle of the clap pose. */
-export const CLAPS_PER_SECOND = 2;
+/**
+ * The share of each kind of still person who greets the rider in each way —
+ * #5035. **78 %** of the spectators a course draws do something, most of them
+ * clap; of the people outside a shop **one in eight** waves; nobody on a
+ * bench gets up. The rest watch, or look about (`people-acts.ts`).
+ */
+export const GREETING_SHARE: Readonly<Record<StillPlace, Readonly<Record<Greeting, number>>>> = {
+  spectator: { clap: 0.42, wave: 0.18, cheer: 0.18 },
+  'shop-front': { clap: 0, wave: 0.12, cheer: 0 },
+  bench: { clap: 0, wave: 0, cheer: 0 },
+};
 
 /** How long a stander's weight takes to shift and shift back, in seconds: **4**. */
 export const STAND_SWAY_SECONDS = 4;
@@ -111,8 +126,8 @@ export const SHOP_OUT_METRES = [0.6, 1.2] as const;
 /** How far a stander stays from an apron's kerb line, in metres: **0.5**. */
 export const SHOP_KERB_CLEAR_METRES = 0.5;
 
-/** What a still person is doing: sitting, standing, or clapping while the rider is near. */
-export type StillDoing = 'sit' | 'stand' | 'cheer';
+/** What a still person is doing, until the rider comes by. */
+export type StillDoing = 'sit' | 'stand';
 
 /** One still person, placed once: everything but their pose at a second. */
 export interface StillSpot {
@@ -123,15 +138,14 @@ export interface StillSpot {
   /** Which way they face: three's yaw, as `people.ts` §`Person.yaw`. */
   readonly yaw: number;
   readonly height: number;
+  readonly look: PersonLook;
   readonly hash: number;
+  /** What street they are on, where they are on one. @see idOn */
+  readonly place?: number;
   readonly on: StillPlace;
   readonly doing: StillDoing;
   /** A sitter's phase of the sit pose (`gait.ts` §`sitBlend`); 0 for anyone else. */
   readonly phase: number;
-}
-
-function heightOf(hash: number): number {
-  return PERSON_HEIGHT[0] + (PERSON_HEIGHT[1] - PERSON_HEIGHT[0]) * uniformFrom(hash, 3);
 }
 
 /** The benches' sitters of each street, once a street. */
@@ -156,7 +170,8 @@ export function streetSitters(street: VillageStreet): readonly StillSpot[] {
     const cos = Math.cos(item.rotation);
     places.forEach((along, at) => {
       const hash = slotHash(seed, at, 0x51);
-      const height = heightOf(hash);
+      const look = personLook(hash, amongOthers(street.wrappedSite, bench * 2 + at), 'sits');
+      const height = personHeight(hash, look);
       const back = BENCH_SITTER_PLACES.back;
       spots.push({
         // The bench's own frame turned by its yaw, as three turns it.
@@ -165,7 +180,9 @@ export function streetSitters(street: VillageStreet): readonly StillSpot[] {
         z: item.z - along * sin + back * cos,
         yaw: item.rotation,
         height,
+        look,
         hash,
+        place: street.place,
         on: 'bench',
         doing: 'sit',
         phase: sitBlend(height, BENCH_SEAT_TOP_METRES),
@@ -223,15 +240,17 @@ export function gantrySpectators(lines: readonly PlacedStand[]): readonly StillS
         const point = onPiece(box, across, along);
         // Facing the road: back along the normal, turned a little either way.
         const turn = (uniformFrom(hash, 6) - 0.5) * 0.6;
+        const look = personLook(hash, amongOthers(lineSeed, spots.length));
         spots.push({
           x: point.x,
           y: box.y,
           z: point.z,
           yaw: Math.atan2(side * box.headingZ, -side * box.headingX) + turn,
-          height: heightOf(hash),
+          height: personHeight(hash, look),
+          look,
           hash,
           on: 'spectator',
-          doing: 'cheer',
+          doing: 'stand',
           phase: 0,
         });
       }
@@ -290,13 +309,15 @@ export function shopStanders(plans: readonly ShopFrontPlan[]): readonly StillSpo
       const reach = Math.min(out, depth - SHOP_KERB_CLEAR_METRES);
       if (!(reach >= PERSON_HALF_WIDTH_METRES)) continue;
       const turn = (uniformFrom(hash, 6) - 0.5) * 1.2;
+      const look = personLook(hash, amongOthers(0x3285, spots.length));
       spots.push({
         x: wx + (ox / depth) * reach,
         y: 0,
         z: wz + (oz / depth) * reach,
         // Facing out from the wall, toward the road, turned a little either way.
         yaw: Math.atan2(ox, oz) + turn,
-        height: heightOf(hash),
+        height: personHeight(hash, look),
+        look,
         hash,
         on: 'shop-front',
         doing: 'stand',
@@ -315,22 +336,34 @@ export interface StillOptions {
   readonly seconds: number;
 }
 
+/** How somebody standing at `hash` on `on` greets a rider `distance` metres away, or `undefined`: they do not, or not yet. */
+export function greetingOf(on: StillPlace, hash: number, distance: number): Greeting | undefined {
+  const from = GREET_METRES[0] + (GREET_METRES[1] - GREET_METRES[0]) * uniformFrom(hash, 10);
+  if (distance > from) return undefined;
+  const share = GREETING_SHARE[on];
+  let left = uniformFrom(hash, 9);
+  return GREETINGS.find((greeting) => (left -= share[greeting]) < 0);
+}
+
 /** What one still person is doing at the clock, and where in its pose. */
-function poseOf(spot: StillSpot, near: boolean, seconds: number): { gait: Motion; phase: number } {
+function poseOf(
+  spot: StillSpot,
+  distance: number,
+  seconds: number,
+): { gait: Motion; phase: number } {
   if (spot.doing === 'sit') return { gait: 'sit', phase: spot.phase };
-  const offset = uniformFrom(spot.hash, 8);
-  if (spot.doing === 'cheer' && near && uniformFrom(spot.hash, 9) < SPECTATOR_CLAP_SHARE) {
-    return { gait: 'clap', phase: wrappedPhase(seconds * CLAPS_PER_SECOND + offset) };
-  }
-  return { gait: 'stand', phase: wrappedPhase(seconds / STAND_SWAY_SECONDS + offset) };
+  return {
+    gait: greetingOf(spot.on, spot.hash, distance) ?? 'stand',
+    phase: wrappedPhase(seconds / STAND_SWAY_SECONDS + uniformFrom(spot.hash, 8)),
+  };
 }
 
 /**
  * Every spot of `lists` within `people.ts` §`PEOPLE_FAR_METRES` of the rider,
  * as the person a frame draws at `options.seconds`: a sitter sitting, a
- * stander swaying, and a spectator clapping while the rider is within
- * {@link SPECTATOR_CLAP_METRES} — if they are one who claps — and watching
- * otherwise. Their look is seeded by the spot.
+ * stander standing, and whoever greets the rider at it from where they begin
+ * ({@link greetingOf}); how far into it they are is `people-acts.ts`'s. Their
+ * look is seeded by the spot.
  */
 export function stillPeopleAt(
   lists: readonly (readonly StillSpot[])[],
@@ -341,16 +374,19 @@ export function stillPeopleAt(
     for (const spot of spots) {
       const distance = Math.hypot(spot.x - options.x, spot.z - options.z);
       if (distance > PEOPLE_FAR_METRES) continue;
-      const { gait, phase } = poseOf(spot, distance <= SPECTATOR_CLAP_METRES, options.seconds);
+      const { gait, phase } = poseOf(spot, distance, options.seconds);
       found.push({
+        id: idOn(spot.place, spot.hash),
         x: spot.x,
         y: spot.y,
         z: spot.z,
         yaw: spot.yaw,
         gait,
         phase,
+        pace: 0,
+        clock: options.seconds,
         height: spot.height,
-        look: personLook(spot.hash),
+        look: spot.look,
         distance,
         on: spot.on,
       });

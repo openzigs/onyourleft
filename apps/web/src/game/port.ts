@@ -597,8 +597,8 @@ export interface SceneFrame {
   /**
    * The people in view — #1541 (`people.ts`): on the village streets'
    * pavements and front paths and the corridor's mapped footways, never on
-   * the carriageway; the nearest as bodies (`three-renderer.ts`
-   * §`PeopleBelt`, one draw), the farther as impostors (one more). Drawn in
+   * the carriageway; all in one draw (`three-renderer.ts` §`PeopleBelt`),
+   * dressed for the season the view was given (`setSeason`) — #5034. Drawn in
    * the realistic world only. Absent, or empty, where the rung draws nobody.
    */
   readonly people?: PeopleInView | undefined;
