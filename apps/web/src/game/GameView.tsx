@@ -7738,16 +7738,34 @@ function GameScreen({
     // The seconds the loop's samples are on, carried on by the wall clock.
     const rideSeconds = simulation.state.elapsed + heldOnLineMsRef.current / 1000;
     let shown = gradient.state();
+    // The grade the trainer held when a refusal was last said. A refused step is
+    // tried again from the grade held, so a refusal at another grade is a new one.
+    let heldWhenSaid = shown.asked;
+    let sayAgain: string | undefined;
     const ease = (): void => {
+      if (sayAgain !== undefined) {
+        setAnnouncement(sayAgain);
+        sayAgain = undefined;
+      }
       // Read BEFORE the next write is offered: offering one clears the fault.
       const now = gradient.state();
       if (now.asked !== shown.asked || now.fault !== shown.fault) {
         shown = now;
         setPausedRoad(now);
-        // The loop's announcer is stopped, so a refusal is said here, once.
-        if (now.fault !== undefined && now.fault !== gradientFaultRef.current) {
-          gradientFaultRef.current = now.fault;
-          setAnnouncement(`Trainer: ${now.fault}`);
+        // The loop's announcer is stopped, so a refusal is said here, once —
+        // and once more if a write has landed since. The HUD's region sets its
+        // text in place, so the same sentence is heard again only if the region
+        // is emptied first and filled on the next turn.
+        if (now.fault !== undefined) {
+          const sentence = `Trainer: ${now.fault}`;
+          if (now.fault !== gradientFaultRef.current) {
+            gradientFaultRef.current = now.fault;
+            setAnnouncement(sentence);
+          } else if (now.asked !== heldWhenSaid) {
+            setAnnouncement('');
+            sayAgain = sentence;
+          }
+          heldWhenSaid = now.asked;
         }
       }
       gradient.easeForPause(seconds(rideSeconds + (clock() - pausedAt) / 1000));

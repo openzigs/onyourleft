@@ -2,7 +2,7 @@
 
 /**
  * **What a trainer is told while the rider's own *Pause* holds the ride, and
- * after *Resume*** — #5056, ADR 0123. Each case asserts every command, in
+ * after *Resume*** — #5056, ADR 0126. Each case asserts every command, in
  * order, and when it was made: `gradient.ts` §`easeForPause` and the first
  * samples after it, against a control point that keeps what it is told.
  *

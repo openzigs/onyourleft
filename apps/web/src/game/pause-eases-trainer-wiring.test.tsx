@@ -3,7 +3,7 @@
 
 /**
  * **The HUD's *Pause* on a climb eases the trainer, and *Resume* brings the
- * climb back a step at a time** — #5056, ADR 0123.
+ * climb back a step at a time** — #5056, ADR 0126.
  *
  * Every case rides the production path: the real `GameView`, picker, *Ride*
  * press and HUD, `gameTrainerPortOver` over the real ride controller, and the
@@ -369,6 +369,95 @@ describe('the HUD’s Pause on a climb eases the trainer to a flat road — #505
     await press(button('Resume'));
     await rideFor(4);
     expect(bench.told()).toStrictEqual(['2 %', 'ask for control']);
+  });
+});
+
+describe('a refusal is said once for each step refused — the review of #5061', () => {
+  /** A trainer that answers each gradient half a second late, and refuses the ones it is told to. */
+  function slowTrainer(bench: Bench, refuses: () => boolean): GameViewProps['trainer'] {
+    const port = gameTrainerPortOver(bench.controller);
+    return {
+      ...port,
+      readTrainer: () => {
+        const found = port.readTrainer();
+        const { control } = found;
+        if (found.kind !== 'ready' || control === undefined) return found;
+        return {
+          ...found,
+          control: {
+            letGo: () => control.letGo(),
+            setSimulationParameters: async (parameters) => {
+              const refused = refuses();
+              const due = nowMs + 2 * FRAME_MS;
+              await new Promise<void>((resolve) => {
+                const timer = setInterval(() => {
+                  if (nowMs < due) return;
+                  clearInterval(timer);
+                  resolve();
+                }, FRAME_MS);
+              });
+              if (refused) throw new Error('not now');
+              await control.setSimulationParameters(parameters);
+            },
+          },
+        };
+      },
+    };
+  }
+
+  /** The region's text at each change of it, over `count` seconds of a pause. */
+  async function saidOver(count: number): Promise<string[]> {
+    const heard: string[] = [];
+    let last = announced();
+    for (let quarter = 0; quarter < count * FRAMES_PER_SECOND; quarter += 1) {
+      await waitFor(1 / FRAMES_PER_SECOND);
+      if (announced() !== last) heard.push((last = announced()));
+    }
+    return heard;
+  }
+
+  const REFUSED = 'Trainer: The trainer refused that gradient. The next one will be sent again.';
+
+  /** Paused on the 6 % climb, over a trainer whose answers `refusing.now` decides. */
+  async function pausedOver(refusing: { now: boolean }): Promise<Bench> {
+    const bench = await onTheBench();
+    await start(bench, CLIMB, { trainer: slowTrainer(bench, () => refusing.now) });
+    // The slow answers need the timers as well as the frames.
+    await rideFor(20, () => {
+      vi.advanceTimersByTime(FRAME_MS);
+      return Promise.resolve();
+    });
+    expect(bench.told().at(-1)).toBe('6 %');
+    return bench;
+  }
+
+  it('says it once while the same step goes on being refused', async () => {
+    const refusing = { now: false };
+    await pausedOver(refusing);
+    refusing.now = true;
+    await press(button('Pause'));
+    expect(await saidOver(12)).toStrictEqual([REFUSED]);
+  });
+
+  it('says it again, in the same words, when a later step is refused after one has landed', async () => {
+    const refusing = { now: false };
+    const bench = await pausedOver(refusing);
+    refusing.now = true;
+    await press(button('Pause'));
+    expect(await saidOver(3)).toStrictEqual([REFUSED]);
+    expect(bench.told()).toStrictEqual([]);
+
+    refusing.now = false;
+    let landed: string[] = [];
+    for (let quarter = 0; quarter < 20 && landed.length === 0; quarter += 1) {
+      await waitFor(0.25);
+      landed = bench.told();
+    }
+    expect(landed).toStrictEqual(['4 %']);
+    refusing.now = true;
+    // Emptied first: a live region set to the text it already holds says nothing.
+    expect(await saidOver(8)).toStrictEqual(['', REFUSED]);
+    expect(bench.told()).toStrictEqual([]);
   });
 });
 

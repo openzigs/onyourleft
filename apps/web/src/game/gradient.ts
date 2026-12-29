@@ -123,7 +123,7 @@
  *
  * FTMS parameters persist, so until #5056 a rider who pressed *Pause* on a
  * climb rested against the climb. {@link GradientSession.easeForPause} walks
- * the grade in force to 0 % (ADR 0123), one step a write by the domain's
+ * the grade in force to 0 % (ADR 0126), one step a write by the domain's
  * `limitGradeChange`, and writes **nothing** where that grade is already flat
  * or a descent: 0 % there would be the heavier of the two. Control is kept.
  * The first sample after the pause walks back up from the grade the trainer
@@ -509,8 +509,16 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
     changed();
   };
 
-  /** Whether a write interval has passed since the last write, on a clock that may have come back behind it. */
-  const mayWriteAt = (last: { readonly grade: number; readonly at: number }, at: number) => {
+  /**
+   * Whether a write interval has passed since `last`, the write {@link sent}
+   * holds. ⚠️ **Not a pure check**: on a clock that came back behind that
+   * write it rewrites {@link sent} as made at `at` and answers no, so the
+   * interval is counted from here. That only ever delays a write.
+   */
+  const rebaseAndMayWriteAt = (
+    last: { readonly grade: number; readonly at: number },
+    at: number,
+  ) => {
     if (last.at > at) sent = { grade: last.grade, at };
     return at - last.at >= SIMULATION_SETPOINT_INTERVAL_SECONDS;
   };
@@ -521,7 +529,7 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
     easeForPause(at: Seconds): void {
       if (stopped || writer.busy() || sent === undefined) return;
       // Flat is an ease only from a climb: on a descent it is the harder one.
-      if (!(sent.grade > 0) || !mayWriteAt(sent, at)) return;
+      if (!(sent.grade > 0) || !rebaseAndMayWriteAt(sent, at)) return;
       easedForPause = true;
       fault = undefined;
       // Walked here and not by `send`, whose cut would be owed as a correction.
@@ -556,7 +564,7 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       // whose rides start at the gentler rate, back at that rate.
       if (easedForPause) {
         if (sent !== undefined) {
-          if (!mayWriteAt(sent, at)) return;
+          if (!rebaseAndMayWriteAt(sent, at)) return;
           driver.restart(held(sent.grade, sent.at));
           if (options.walkFrom !== undefined) owed = true;
         }
