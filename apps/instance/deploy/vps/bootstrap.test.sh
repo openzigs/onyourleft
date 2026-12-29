@@ -993,6 +993,13 @@ run_bootstrap
 check "the password is set: the next run closes the window" \
   '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
 
+# A cloud image's own sudoers rule (#5067).
+new_box
+printf '    (ALL) NOPASSWD: ALL\n' >> "${S}/sudo-l"
+run_bootstrap
+check "sudo asks the ops user for no password: FAIL naming the guide, and the window still closes" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL sudo asks the ops user for a password" <<< "${out}" && grep -q "^bootstrap: a sudoers rule .*docs/self-hosting/vps.md section 3.1, step 2" <<< "${out}" && grep -qx "PASS bootstrap window closed" <<< "${out}" && pass_or_fail_only && no_values'
+
 new_box
 printf 'allow 443/udp\nallow OpenSSH\nallow 22\n' > "${S}/ufw-rules"
 run_bootstrap
@@ -1022,13 +1029,6 @@ touch "${S}/no-ssh"
 run_bootstrap
 check "no ssh client: FAIL that names it, no drop-in, ufw untouched" \
   '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- the ssh client is not installed or could not list its key exchanges (ssh -Q kex): install openssh-client; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
-
-# A cloud image's own sudoers rule (#5067).
-new_box
-printf '    (ALL) NOPASSWD: ALL\n' >> "${S}/sudo-l"
-run_bootstrap
-check "sudo asks the ops user for no password: FAIL naming the guide, and the window still closes" \
-  '[ "${code}" -ne 0 ] && grep -qx "FAIL sudo asks the ops user for a password" <<< "${out}" && grep -q "^bootstrap: a sudoers rule .*docs/self-hosting/vps.md section 3.1, step 2" <<< "${out}" && grep -qx "PASS bootstrap window closed" <<< "${out}" && pass_or_fail_only && no_values'
 
 new_box
 touch "${S}/sshd-invalid"
