@@ -754,6 +754,20 @@ by mistake, and a server fix that cannot wait needs no app version.
    without them. `deploy.sh` runs under `sudo` (section 6.2), which replaces your `PATH` with that
    one, so a tool in your own `~/bin` is not found.
 
+   What each is for. They run only during a deploy (and restic's image build, section 8.3), and none of
+   them needs an account of its own:
+
+   | Tool | What it does in a deploy |
+   | --- | --- |
+   | `trivy` | Scans the images for known security holes (CVEs). The deploy stops on one the gate does not allow. |
+   | `cosign` | Checks the signatures on the base images and on their security documents, against Docker's public key committed in this repository. |
+   | `regctl` | Lists and fetches those security documents from the image registry, for `cosign` and `trivy` to use. |
+   | `jq`, `python3`, `zstd` | Read the JSON the others print, and look inside the built image's layers. |
+
+   Take `trivy`, `cosign` and `regctl` from their projects' own GitHub releases, at the versions
+   `.github/workflows/scan-instance-image.yml` installs, and check each file against the SHA-256 in that
+   workflow before you install it: those are the versions this repository's own scan runs with.
+
 Sign each release on your own computer with `git tag -s hosted-v<version> <commit on main>` and push
 the tag, or let `oyl-release` do both and the deploy (section 6.4).
 

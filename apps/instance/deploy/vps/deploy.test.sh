@@ -440,8 +440,17 @@ for name in hosted-v01.0.0 hosted-v1.00.0 hosted-v1.0 hosted-v1.0.0- hosted-v1.0
 done
 
 new_box
-cp "${HERE}/release-key-fingerprint.txt" "${BOX}/apps/instance/deploy/vps/release-key-fingerprint.txt"
-expect_refused 'the committed placeholder anchor refuses every tag' 'trust anchor --' hosted-v1.0.0
+printf '# No key yet.\n<the owner'"'"'s release-signing key fingerprint>\n' > "${BOX}/apps/instance/deploy/vps/release-key-fingerprint.txt"
+expect_refused 'a placeholder anchor refuses every tag' 'trust anchor --' hosted-v1.0.0
+
+# The committed anchor is the owner's real key: one line that is not a
+# comment, 40 hex digits (64 for a v5 or v6 key) once its spaces are gone.
+anchor_lines="$(grep -v '^#' "${HERE}/release-key-fingerprint.txt" | tr -d ' ')"
+if grep -qxE '[0-9A-F]{40}|[0-9A-F]{64}' <<< "${anchor_lines}" && [ "$(grep -c '' <<< "${anchor_lines}")" -eq 1 ]; then
+  ok 'the committed anchor holds exactly one key fingerprint'
+else
+  bad 'the committed anchor holds exactly one key fingerprint'
+fi
 
 new_box
 printf '%s\n%s\n' "${PINNED}" "${OTHER}" > "${BOX}/apps/instance/deploy/vps/release-key-fingerprint.txt"
