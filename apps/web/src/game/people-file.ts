@@ -23,7 +23,7 @@ import type { PeopleLevel, PersonGroup } from './people-body';
 /** Which of the library's two skeletons somebody has. */
 export type PersonBuild = 'f' | 'm';
 
-/** Where a group of a body is in the corner table: its first triangle, and how many. */
+/** Where a group of a body is in the corner table: its first chunk (`people-chunks.ts`), and its triangles. */
 export interface PeopleGroupRange {
   readonly first: number;
   readonly triangles: number;
@@ -69,7 +69,7 @@ export interface PeopleFile {
   readonly clips: readonly PeopleClip[];
   /** `people-body.ts` §`packVertex`, four numbers a vertex. */
   readonly vertices: Uint32Array;
-  /** The vertex each corner is, three a triangle. */
+  /** The vertex each place of each chunk is: `people-chunks.ts` §`chunkPlaces`. */
   readonly corners: Uint16Array;
 }
 

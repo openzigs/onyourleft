@@ -2797,9 +2797,11 @@ export type OutputRecipe =
       readonly crash?: true;
       /**
        * #5034: {@link made} is the people's arrays, which
-       * {@link ROCKETBOX_PACK_SCRIPT} cuts and packs into the shipped file.
+       * {@link ROCKETBOX_PACK_SCRIPT} cuts and packs into the shipped file; or
+       * {@link made} ships with its triangles in the order they are drawn in
+       * (`arrange-triangles.ts`).
        */
-      readonly packs?: 'people';
+      readonly packs?: 'people' | 'chunks';
     }
   /**
    * One level of a GENERATED tree — #1283, ADR 0049 D-1: `generated-trees.ts`
@@ -3353,6 +3355,7 @@ export const OUTPUTS: readonly OutputSpec[] = [
       how: 'blender',
       script: CYCLIST_SCRIPT,
       args: [String(CYCLIST_TRIANGLES), String(CYCLIST_ATLAS_PIXELS), CYCLIST_ATLAS_MADE],
+      packs: 'chunks',
       alsoReads: ['makehuman-system-assets'],
       alsoWrites: [
         {

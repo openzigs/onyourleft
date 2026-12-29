@@ -576,6 +576,8 @@ import {
   type PeopleLevel,
   type PersonGroup,
 } from './people-body';
+import { PeopleCast } from './people-cast';
+import { CHUNK_INDEX, CHUNK_PLACES, chunkPlaces, chunksOf, drawnCorners } from './people-chunks';
 import {
   readPeopleFile,
   type PeopleClip,
@@ -596,7 +598,8 @@ import {
   PEOPLE_BODIES,
   PEOPLE_FAR_MAX,
   PEOPLE_NEAR_MAX,
-  dressedFor,
+  hatOn,
+  personHeight,
   type PeopleInView,
 } from './people';
 import { SCENERY_CYCLISTS_MAX, type SceneryCyclist } from './scenery-cyclists';
@@ -27700,7 +27703,8 @@ function cyclistMatrix(
  * holds two tables as the GPU takes them ({@link readPeopleSteps}), and every
  * frame each person's bones are posed on the CPU into a row of a third. An
  * instance is a CHUNK of a person's triangles and no body: the vertex shader
- * finds its corner's vertex and moves it by its three bones, so twelve
+ * finds its place's vertex, once for all the triangles that share it
+ * (`people-chunks.ts`), and moves it by its three bones, so twelve
  * different people at three levels are one call. The three tables together are
  * {@link PeopleBelt.animationBytes}, under `people-body.ts`
  * §`PERSON_ANIMATION_MAX_BYTES`.
@@ -27717,7 +27721,8 @@ function cyclistMatrix(
  * ## Their clothes
  *
  * The library's own pictures: who somebody is, is what they wear, and who
- * they are goes by the route's season (`people.ts` §`dressedFor`), the one the
+ * they are goes by the route's season and who else is on the street
+ * (`people-cast.ts`), and the season is the one the
  * trees are drawn in. Only a winter hat and scarf, which this project's own
  * script made, take a colour of the person's own.
  *
@@ -27743,9 +27748,10 @@ export class PeopleBelt {
   readonly #poses: DataTexture | undefined;
   /** Every row's numbers: what {@link #poses} uploads. */
   readonly #rows = new Float32Array(POSE_TABLE_WIDTH * PEOPLE_ROWS * 4);
-  /** Per chunk: its person's row and how many triangles, the first of them, and which share of the pixels. */
+  /** Per chunk: its person's row, where its places begin in the corner table, and which share of the pixels. */
   readonly #chunks = new InstancedBufferAttribute(new Float32Array(PEOPLE_CHUNKS * 4), 4);
   readonly #levels = new PeopleLevels();
+  readonly #cast = new PeopleCast();
   readonly #matrix = new Matrix4();
   readonly #ride = new Matrix4();
   readonly #position = new Vector3();
@@ -27849,11 +27855,18 @@ export class PeopleBelt {
     let chunks = 0;
     if (this.drawing && model !== undefined) {
       const { near, far, edge, nearEdge } = people ?? NO_PEOPLE;
-      const seen = (this.#farBand ? [...near, ...far] : near).flatMap((person) => {
-        const eye = eyeDistance(person, camera);
+      const ahead = (this.#farBand ? [...near, ...far] : near).flatMap((person) => {
+        const { metres, behind } = eyeDistance(person, camera);
         const present = presentAt(person.distance, this.#farBand ? edge : nearEdge);
-        if (eye.behind || present <= 0) return [];
-        const { body, hat } = dressedFor(person.look, nature);
+        return behind || present <= 0 ? [] : [{ person, metres, present }];
+      });
+      const cast = this.#cast.give(ahead, nature);
+      const seen = ahead.flatMap(({ person, metres, present: inside }, at) => {
+        const who = cast[at];
+        const present = Math.min(inside, who?.present ?? 0);
+        if (who === undefined || present <= 0) return [];
+        const { body } = who;
+        const hat = hatOn(body, person.look, nature);
         const { groups } = model.bodies[body] as PeopleModelBody;
         const worn = ['always', hat ? 'hat' : 'bare'] as const;
         const triangles = (level: PeopleLevel): number =>
@@ -27865,7 +27878,7 @@ export class PeopleBelt {
             body,
             worn,
             id: person.id,
-            metres: eye.metres,
+            metres,
             triangles: {
               near: triangles('near'),
               middle: triangles('middle'),
@@ -27877,7 +27890,12 @@ export class PeopleBelt {
       this.#levels.give(seen, PEOPLE_ROOM_TRIANGLES).forEach((given, row) => {
         const { person, present, body, worn } = seen[row] as (typeof seen)[number];
         const { rig, groups } = model.bodies[body] as PeopleModelBody;
-        posePerson(rig, model.clips, person, person, this.#rows, row * POSE_TABLE_WIDTH * 4);
+        // As tall as they were seeded to be, or as whoever they are here would be.
+        const place =
+          rig.build === person.look.build
+            ? person
+            : { ...person, height: personHeight(person.id, rig) };
+        posePerson(rig, model.clips, person, place, this.#rows, row * POSE_TABLE_WIDTH * 4);
         this.#colour(row, person.look);
         const shares = sharesPresent(given, present);
         this.#drawn.push({ body, shares });
@@ -27940,14 +27958,12 @@ export class PeopleBelt {
     { first: start, triangles }: PeopleGroupRange,
     [from, to]: readonly [number, number],
   ): number {
-    let chunk = first;
-    if (to <= from) return chunk;
-    for (let at = 0; at < triangles; at += PEOPLE_CHUNK_TRIANGLES) {
-      const count = Math.min(PEOPLE_CHUNK_TRIANGLES, triangles - at);
-      this.#chunks.setXYZW(chunk, row + PEOPLE_ROWS * count, start + at, from, to);
-      chunk += 1;
+    if (to <= from) return first;
+    const chunks = chunksOf(triangles);
+    for (let at = 0; at < chunks; at += 1) {
+      this.#chunks.setXYZW(first + at, row, (start + at) * CHUNK_PLACES, from, to);
     }
-    return chunk;
+    return first + chunks;
   }
 
   /** How many instances the last frame drew: a chunk each. */
@@ -27955,16 +27971,28 @@ export class PeopleBelt {
     return this.#mesh.visible ? this.#mesh.geometry.instanceCount : 0;
   }
 
+  /**
+   * How many times the last frame ran the vertex shader, read off the index it
+   * drew by: each vertex of an instance once. Nothing without one: a chunk's
+   * places are not its triangles' corners.
+   *
+   * @test-facing no ceiling on triangles or calls sees it (#5034)
+   */
+  get vertexRuns(): number {
+    const { index } = this.#mesh.geometry;
+    return this.chunks * new Set(index?.array).size;
+  }
+
   /** Who the last frame drew, read back off the rows the shader is handed. @see peopleDrawnOf */
   readBack(): readonly PersonDrawn[] {
     const model = this.#model;
     if (model === undefined || !this.#mesh.visible) return [];
     const chunks = Array.from({ length: this.chunks }, (_, chunk) => {
-      const triangles = Math.floor(this.#chunks.getX(chunk) / PEOPLE_ROWS);
+      const place = this.#chunks.getY(chunk);
       return {
-        row: this.#chunks.getX(chunk) - triangles * PEOPLE_ROWS,
-        triangles,
-        first: this.#chunks.getY(chunk),
+        row: this.#chunks.getX(chunk),
+        triangles: drawnCorners(model.corners.subarray(place, place + CHUNK_PLACES)).length / 3,
+        first: place / CHUNK_PLACES,
       };
     });
     return this.#drawn.map(({ body, shares, cyclist }, row) => {
@@ -27977,7 +28005,8 @@ export class PeopleBelt {
           PERSON_GROUPS.filter((group) => {
             const range = groups[level][group];
             return own.some(
-              ({ first }) => first >= range.first && first < range.first + range.triangles,
+              ({ first }) =>
+                first >= range.first && first < range.first + chunksOf(range.triangles),
             );
           }).map((group) => `${level}-${group}` as const),
         );
@@ -28016,7 +28045,7 @@ const PEOPLE_ROWS = PEOPLE_NEAR_MAX + PEOPLE_FAR_MAX + SCENERY_CYCLISTS_MAX;
 
 /** Triangles as they are submitted: whole chunks. */
 function wholeChunks(triangles: number): number {
-  return Math.ceil(triangles / PEOPLE_CHUNK_TRIANGLES) * PEOPLE_CHUNK_TRIANGLES;
+  return chunksOf(triangles) * PEOPLE_CHUNK_TRIANGLES;
 }
 
 /** The most chunks a frame can ask for: the people's room, and every scenery cyclist. */
@@ -28114,9 +28143,12 @@ function rideMatrix(ride: Float32Array, phase: number, bone: number, into: Matri
   return into;
 }
 
-/** The geometry every instance shares: a chunk's numbered corners, and no body. */
+/**
+ * The geometry every instance shares: a chunk's numbered places, how its
+ * triangles share them (`people-chunks.ts` §`CHUNK_INDEX`), and no body.
+ */
 function chunkGeometry(): InstancedBufferGeometry {
-  const count = PEOPLE_CHUNK_TRIANGLES * 3;
+  const count = CHUNK_PLACES;
   const corner = new Float32Array(count);
   const place = new Float32Array(count * 3);
   const normal = new Float32Array(count * 3);
@@ -28127,6 +28159,7 @@ function chunkGeometry(): InstancedBufferGeometry {
   const geometry = new InstancedBufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(place, 3));
   geometry.setAttribute('oylCorner', new BufferAttribute(corner, 1));
+  geometry.setIndex([...CHUNK_INDEX]);
   // ⚠️ A `normal` attribute, though the shader reads the table's normals
   // instead: a standard material over a geometry with none is compiled
   // FLAT_SHADED by three, whose fragment then takes each triangle's own normal
@@ -28231,6 +28264,7 @@ function* readPeopleSteps(
     };
   });
   const seated = cyclistVertices(cyclist, file.vertices.length / 4);
+  const places = chunkPlaces(seated.corners);
   if ((file.vertices.length + seated.vertices.length) / 4 > 0x10000) {
     throw new Error('the people have more vertices than a corner can name');
   }
@@ -28265,17 +28299,13 @@ function* readPeopleSteps(
     (file.vertices.length + seated.vertices.length) / 4,
     VERTEX_TABLE_WIDTH,
   );
-  const cornerRows = tableRows(file.corners.length + seated.corners.length, CORNER_TABLE_WIDTH);
+  const cornerRows = tableRows(file.corners.length + places.length, CORNER_TABLE_WIDTH);
   const vertices = table(
     new Uint32Array(VERTEX_TABLE_WIDTH * vertexRows * 4),
     file.vertices,
     seated.vertices,
   );
-  const corners = table(
-    new Uint16Array(CORNER_TABLE_WIDTH * cornerRows),
-    file.corners,
-    seated.corners,
-  );
+  const corners = table(new Uint16Array(CORNER_TABLE_WIDTH * cornerRows), file.corners, places);
   return {
     bodies,
     clips: file.clips,
@@ -28298,7 +28328,7 @@ function* readPeopleSteps(
       'R16UI',
     ),
     cyclist: {
-      range: { first: file.corners.length / 3, triangles: seated.corners.length / 3 },
+      range: { first: file.corners.length / CHUNK_PLACES, triangles: seated.corners.length / 3 },
       bones,
       ride: seat,
     },
@@ -28497,7 +28527,6 @@ function peopleMaterial(
     new MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0, side: DoubleSide }),
   );
   const spliced = "#1541's people";
-  const rows = `${String(PEOPLE_ROWS)}.0`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms['oylVertices'] = { value: model.vertexTable };
     shader.uniforms['oylCorners'] = { value: model.cornerTable };
@@ -28536,11 +28565,8 @@ mat4 oylBoneOf(int row, uint bone) {
         ),
         '#include <beginnormal_vertex>',
         /* glsl */ `
-float oylTriangles = floor((oylChunk.x + 0.5) / ${rows});
-int oylRow = int(oylChunk.x - oylTriangles * ${rows} + 0.5);
-// A chunk that is not full leaves its spare corners on its first.
-float oylSpare = step(oylTriangles * 3.0 - 0.5, oylCorner);
-int oylAtCorner = int(oylChunk.y + 0.5) * 3 + int(mix(oylCorner, 0.0, oylSpare) + 0.5);
+int oylRow = int(oylChunk.x + 0.5);
+int oylAtCorner = int(oylChunk.y + oylCorner + 0.5);
 int oylVertex = int(texelFetch(oylCorners,
   ivec2(oylAtCorner % ${String(CORNER_TABLE_WIDTH)}, oylAtCorner / ${String(CORNER_TABLE_WIDTH)}), 0).r);
 uvec4 oylKept = texelFetch(oylVertices,
@@ -36139,8 +36165,8 @@ interface RealisticBelts {
  * #5034) and the structures' pieces (135 ms) the most of it. A ride's view is now built with
  * a task break at each `yield` (`viewInParts`); everything else runs these
  * steps to their end in one go ({@link finished}), so both build the same
- * drawing. The people's reading has breaks of its own, one after each body
- * ({@link readPeopleSteps}).
+ * drawing. The people's reading has a break of its own, between the cyclist's
+ * vertices and the tables ({@link readPeopleSteps}).
  *
  * ⚠️ **The order is the constructor's, and is not to be changed for a better
  * break.** Three numbers every mesh and material as it is made, and draws in
@@ -36213,7 +36239,7 @@ function* realisticDrawingSteps(
   );
   yield undefined;
   // #2722: the scenery cyclists' bodies seated by the riders' own pose.
-  // #4709: read a body a step, here where the belt's constructor baked them
+  // #4709: read in two steps, here where the belt's constructor baked them
   // in one, so that everything is still made in the order it was.
   const model =
     world.people === undefined

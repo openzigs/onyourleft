@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 import { MOTIONS, gaitPose, isGait, type Motion } from './gait';
 import { PERSON_BONES, PersonKind, unpackVertex, type PersonVertex } from './people-body';
+import { CHUNK_PLACES, chunksOf } from './people-chunks';
 import { readPeopleFile, type PeopleFileBody } from './people-file';
 import { BUILD_HEIGHT, PEOPLE_BODIES, RUN_SPEED, WALK_SPEED } from './people';
 import {
@@ -46,7 +47,9 @@ interface Person {
 
 const PEOPLE: readonly Person[] = FILE.bodies.map((body) => {
   const { first, triangles } = body.groups.near.always;
-  const own = new Set(FILE.corners.subarray(first * 3, (first + triangles) * 3));
+  const own = new Set(
+    FILE.corners.subarray(first * CHUNK_PLACES, (first + chunksOf(triangles)) * CHUNK_PLACES),
+  );
   return {
     name: body.name,
     body,

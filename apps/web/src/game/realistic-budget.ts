@@ -2567,10 +2567,10 @@ export const REALISTIC_SHADE_WINDOW_BYTES = 4 * MEBIBYTE;
  *
  * ## Twelve Rocketbox people, inside the 100 MiB below — #5034
  *
- * `people.bin` (1 077 132), its three pictures (709 196, 774 362 and
+ * `people.bin` (930 364), its three pictures (709 196, 774 362 and
  * 1 314 052) and the scenery cyclist's own two files (93 484 and 46 582) are
- * **4 014 808** bytes where the three people's two were 370 236: 3 644 572
- * more. The set with its transcoder is **61 083 037**, 43 774 563 under. The
+ * **3 868 040** bytes where the three people's two were 370 236: 3 497 804
+ * more. The set with its transcoder is **60 936 269**, 43 921 331 under. The
  * APK carries the same bytes more, and a browser's first download does not
  * move: the files are outside the precache.
  *

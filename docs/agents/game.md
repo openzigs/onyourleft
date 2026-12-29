@@ -4120,6 +4120,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         they wear is a photograph, not a colour, so a summer
                         walker and a winter one are different people; the
                         script-made hats and scarves are winter's alone.
+                        `people-cast.ts` keeps the same person from being
+                        twice on a street, on either pavement: somebody there
+                        is nobody left to be is NOT DRAWN, so fewer people are
+                        seen than `peopleAt` places.
                         `people-rig.ts` §`posePerson` poses everybody in view
                         on the CPU every frame — a walk by METRES gone, so no
                         foot slides; the run, the sit and the clap are still
@@ -4129,9 +4133,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `SOLID_METRES`. Still ONE call for everybody near and
                         far, realistic top rung only
                         (`QualitySettings.people`): an instance is a CHUNK of
-                        32 triangles, and the vertex shader looks each corner
+                        32 triangles, and the vertex shader looks each vertex
                         up (`people-body.ts`; the tables ≤
-                        `PERSON_ANIMATION_MAX_BYTES`). `levers=-people` is the
+                        `PERSON_ANIMATION_MAX_BYTES`). ⚠️ All chunks share one
+                        INDEX, so each is cut to one shape, 56 vertices
+                        (`people-chunks.ts`), and the pipeline puts a body's
+                        triangles in the order that fits it
+                        (`tools/realistic/arrange-triangles.ts`): a body in
+                        any other order throws as it loads. `levers=-people` is the
                         tablet's cost pair (validation 0002 Part AJ). ⚠️ The
                         chunk's geometry carries a `normal` attribute the
                         shader never reads: without one, three compiles a

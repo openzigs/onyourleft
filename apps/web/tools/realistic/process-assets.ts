@@ -115,6 +115,7 @@ import { loadEzTree, stageGeneratedLevel, type EzTreeModule } from './ez-tree';
 import { LOCK, RAW } from './fetch-assets';
 import { packPose } from './rider-pack';
 import { riderCrashPose } from './rider-crash';
+import { arrangedModel } from './arrange-model';
 import { rocketboxPeople, type RocketboxArrays } from './rocketbox-people';
 import {
   GENERATED_TREES,
@@ -330,6 +331,9 @@ async function make(
     // #5034: what the run read, cut to its levels and packed.
     const arrays = JSON.parse(readFileSync(join(stage, made), 'utf8')) as RocketboxArrays;
     writeFileSync(join(into, output.file), (await rocketboxPeople(arrays)).bytes);
+  } else if (recipe.packs === 'chunks') {
+    const model = arrangedModel(new Uint8Array(readFileSync(join(stage, made))));
+    writeFileSync(join(into, output.file), model);
   } else if (recipe.ktx2 !== undefined) {
     encodeKtx2(recipe.ktx2, join(stage, made), join(into, output.file));
   } else if (recipe.images === 'ktx2') {

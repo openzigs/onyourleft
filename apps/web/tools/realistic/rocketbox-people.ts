@@ -22,6 +22,8 @@
  * 4. Lights a card of hair as the round head it lies on.
  * 5. Knits a hat and a scarf round those who wear one in winter ({@link HATS}):
  *    a shell over that person's own head, and a ring over their own collar.
+ * 6. Puts each group's triangles in the order that shares the most of the
+ *    vertex shader's work (`arrange-triangles.ts`).
  *
  * And for each movement: every bone's turn as a turn from rest, the wide swing
  * of the arms brought in ({@link ARMS}), an idle closed into a loop.
@@ -38,6 +40,8 @@ import {
   type PersonGroup,
 } from '../../src/game/people-body';
 import { PERSON_BONE_NAMES, PERSON_PARENTS } from '../../src/game/people-rig';
+import { CHUNK_PLACES, chunkPlaces } from '../../src/game/people-chunks';
+import { arrangedTriangles } from './arrange-triangles';
 import { cutFigure } from './cut-figure';
 import {
   writePeopleFile,
@@ -820,8 +824,11 @@ function bodyOf(
     }
     groups[level] = {} as Record<PersonGroup, PeopleGroupRange>;
     for (const group of ['always', 'bare', 'hat'] as const) {
-      groups[level][group] = { first: corners.length / 3, triangles: drawn[group].length / 3 };
-      for (const vertex of drawn[group]) {
+      groups[level][group] = {
+        first: corners.length / CHUNK_PLACES,
+        triangles: drawn[group].length / 3,
+      };
+      const numbered = drawn[group].map((vertex) => {
         let number = kept.get(vertex);
         if (number === undefined) {
           number = base + kept.size;
@@ -847,8 +854,9 @@ function bodyOf(
           );
           vertices.push(...packed);
         }
-        corners.push(number);
-      }
+        return number;
+      });
+      corners.push(...chunkPlaces(arrangedTriangles(numbered)));
     }
     triangles[level] =
       groups[level].always.triangles +
