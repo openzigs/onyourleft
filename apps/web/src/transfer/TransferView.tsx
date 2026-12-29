@@ -53,12 +53,10 @@ import {
   StoreConflictError,
   type ActivityId,
   type ActivitySummary,
-  type AthleteHoldings,
   type BicyclePaint,
   type KitColour,
   type RiderBody,
   type UnitSystem,
-  type WriteCondition,
 } from '@onyourleft/store';
 import type { Kilograms } from '@onyourleft/domain';
 
@@ -1782,7 +1780,7 @@ function ErasePanel({
     try {
       // #5068: the copy is compared with the device at the moment it is relied
       // on, and what was compared once more as it is removed.
-      let copy: WriteCondition<AthleteHoldings> | undefined;
+      let copy: ReturnType<typeof stillHolds> | undefined;
       if (archive.saved !== undefined) {
         const held = await heldInCopy(port, archive.saved.carried);
         if (held === undefined) {
