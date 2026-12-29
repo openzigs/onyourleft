@@ -284,7 +284,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
-import type { KitColour, RiderBody } from '@onyourleft/store';
+import type { BicyclePaint, KitColour, RiderBody } from '@onyourleft/store';
 
 import {
   AWNING_PAINTS,
@@ -669,6 +669,7 @@ import {
   type RoadsideModel,
   type StructureSurface,
   AERO_BIKE_DEFAULT_SCHEME,
+  bicycleSchemeFor,
   AERO_BIKE_SCHEMES,
   type AeroBikeScheme,
 } from './realistic-assets';
@@ -9846,8 +9847,8 @@ interface RealisticWorld {
   readonly otherBodies: Map<RiderBody, Promise<Object3D>>;
   /** The rider's kit, skin and relief — #623. */
   readonly rider: RealisticRiderMaps;
-  /** The road bike and its scheme's maps — #5037. */
-  readonly bicycle: RealisticBicycle;
+  /** The road bike and its scheme's maps — #5037. Replaced by {@link repaintRealisticBicycle}. */
+  bicycle: RealisticBicycle;
   /**
    * The gantries' lettering — #679: one byte of coverage a texel, from the
    * app's own glyph range. Absent where the loaders read no glyphs.
@@ -11075,10 +11076,7 @@ async function loadEveryRealisticFile(
     }
     const worn = {} as Record<RealisticBicycleMap, Texture>;
     for (const each of bicycleMaps) {
-      const map = await each.texture;
-      if (each.map.endsWith('Colour')) map.colorSpace = SRGBColorSpace;
-      map.minFilter = LinearMipmapLinearFilter;
-      worn[each.map] = map;
+      worn[each.map] = asBicycleMap(each.map, await each.texture);
     }
     const bicycle: RealisticBicycle = {
       shapes: aeroBikeShapesOf(await bicycleScene, bicycleScheme),
@@ -11346,18 +11344,105 @@ export function setRealisticTrees(trees: RealisticTrees): void {
   realisticTrees = trees;
 }
 
-/** Which paint the next realistic load's bicycle wears. @see setRealisticBicycleScheme */
+/** Which paint the last ride asked for, and so the next load's. @see loadRealisticWorldPainted */
 let realisticBicycleScheme: AeroBikeScheme = AERO_BIKE_DEFAULT_SCHEME;
 
 /**
- * Chooses the paint scheme the NEXT realistic load's bicycle wears — #5037.
- * Every scheme's files ship, and a load fetches one scheme's.
- *
- * @unwired no page offers the choice until #5046. Until then the browser
- * harness's pictures and `realistic-textures.test.ts` are what reach it
+ * {@link loadRealisticWorldOnce}, with the bicycle in the paint this ride's
+ * rider chose — #5046. A load fetches that paint alone; a world loaded for an
+ * earlier ride, or by a load this ride joined, is repainted before this
+ * answers. So the view built after it has the paint in its first frame.
  */
-export function setRealisticBicycleScheme(scheme: AeroBikeScheme): void {
+export async function loadRealisticWorldPainted(
+  paint: BicyclePaint | undefined,
+  signal?: AbortSignal,
+  loaders?: RealisticLoaders,
+): Promise<RealisticWorldOutcome> {
+  const scheme = bicycleSchemeFor(paint);
   realisticBicycleScheme = scheme;
+  const outcome = await loadRealisticWorldOnce(loaders, signal);
+  if (outcome.loaded) await repaintRealisticBicycle(scheme, loaders);
+  return outcome;
+}
+
+/**
+ * How long a ride whose world is already loaded waits for a new paint: **5 s**,
+ * well inside the 20 s after which the loading screen offers the simple world.
+ */
+export const REPAINT_LIMIT_MS = 5_000;
+
+/**
+ * Puts the loaded world's bicycle in another paint — #5046: fetches the one or
+ * two maps that differ, swaps them in and lets the old ones go, so that one
+ * scheme is held and never two. The model and the other maps are one set.
+ *
+ * ⚠️ **A paint that cannot be fetched leaves the bicycle in the one it has**,
+ * and the next ride asks again: the world is loaded, and a colour is not worth
+ * refusing the ride it. So does one that has not come within
+ * {@link REPAINT_LIMIT_MS}: arriving later it is let go of, because the ride's
+ * view is drawing the maps it would replace. ⚠️ **Not aborted when the ride leaves**, unlike the
+ * world's own load: it is under half a megabyte, and an aborted request fails
+ * a next ride's that three has joined to it. Of two at once the last one asked
+ * for wins.
+ */
+async function repaintRealisticBicycle(
+  scheme: AeroBikeScheme,
+  loaders: RealisticLoaders = productRealisticLoaders(),
+): Promise<void> {
+  const world = realisticWorld;
+  if (world === undefined || world.bicycle.scheme === scheme) return;
+  const worn = world.bicycle;
+  const files = realisticBicycleMaps(scheme);
+  const had = realisticBicycleMaps(worn.scheme);
+  const changed = REALISTIC_BICYCLE_MAP_NAMES.filter((map) => files[map] !== had[map]);
+  const maps: Partial<Record<RealisticBicycleMap, Texture>> = {};
+  let late = false;
+  const repainted = Promise.allSettled(
+    changed.map(async (map) => {
+      const loaded = await started(() => loaders.texture(realisticUrl(files[map])));
+      maps[map] = asBicycleMap(map, loaded);
+    }),
+  ).then((settled) => {
+    loaders.dispose?.();
+    if (
+      late ||
+      settled.some((each) => each.status === 'rejected') ||
+      realisticBicycleScheme !== scheme ||
+      realisticWorld !== world ||
+      world.bicycle !== worn
+    ) {
+      for (const map of Object.values(maps)) map.dispose();
+      return;
+    }
+    const { far } = worn.shapes;
+    world.bicycle = {
+      shapes: { ...worn.shapes, far: worn.shapes.farIn(scheme) },
+      maps: { ...worn.maps, ...maps },
+      scheme,
+    };
+    for (const map of changed) worn.maps[map].dispose();
+    far.bicycle.dispose();
+    far.cranks.dispose();
+  });
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  const outOfTime = new Promise<void>((resolve) => {
+    limit = setTimeout(() => {
+      late = true;
+      resolve();
+    }, REPAINT_LIMIT_MS);
+  });
+  try {
+    await Promise.race([repainted, outOfTime]);
+  } finally {
+    clearTimeout(limit);
+  }
+}
+
+/** One of the bicycle's maps, told how it is read. */
+function asBicycleMap(name: RealisticBicycleMap, map: Texture): Texture {
+  if (name.endsWith('Colour')) map.colorSpace = SRGBColorSpace;
+  map.minFilter = LinearMipmapLinearFilter;
+  return map;
 }
 
 /** Whether the next realistic load reads the roadside models. @see setRealisticRoadside */
@@ -29304,6 +29389,8 @@ export interface AeroBikeShapes {
     /** Its paint's base colour, linear, which a rider's tint takes the place of. */
     readonly base: readonly [number, number, number];
   };
+  /** `far` made again in another paint, from the file's own colours — #5046. */
+  readonly farIn: (scheme: AeroBikeScheme) => AeroBikeShapes['far'];
   /** How far the chain's picture coordinates move for the two links it repeats by. */
   readonly chainShift: readonly [number, number];
   /** The two small chain wheels' middles, upper then lower, `[y, z]`. */
@@ -29355,10 +29442,13 @@ export function aeroBikeShapesOf(scene: Object3D, scheme: AeroBikeScheme): AeroB
   const stated = named('near-parts').userData;
   const jockeys = stated['jockeys'] as unknown;
   if (!Array.isArray(jockeys)) throw new Error('the road bike does not say where its chain runs');
+  const farthest = named('far').geometry;
+  const farIn = (wanted: AeroBikeScheme): AeroBikeShapes['far'] => farBicycleOf(farthest, wanted);
   return {
     near: level('near'),
     mid: level('mid'),
-    far: farBicycleOf(named('far').geometry, scheme),
+    far: farIn(scheme),
+    farIn,
     chainShift: pairOf(stated['chainShift']),
     jockeys: [pairOf(jockeys[0]), pairOf(jockeys[1])],
   };
@@ -42523,8 +42613,9 @@ export const threeGameRenderer: GameRenderer = {
   createInParts: viewInParts,
   // #475: the one way the shipped app reaches the realistic world, and only
   // for a rider who chose it. @see GameRenderer.loadRealisticWorld
+  // #5046: in the paint they chose, whichever ride of the visit loaded it.
   // ⚠️ Through `loadRealisticWorldOnce`, never the raw loader: a second
   // realistic ride in one visit must reuse the world, not replace it under a
   // view that is drawing it — #475's review.
-  loadRealisticWorld: (signal) => loadRealisticWorldOnce(undefined, signal),
+  loadRealisticWorld: (signal, paint) => loadRealisticWorldPainted(paint, signal),
 };

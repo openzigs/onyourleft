@@ -431,6 +431,10 @@
  * ⚠️ **Edited by #5059, awaiting the owner's approval of its wording**, on
  * Devices on both walks: one line REWORDED, because it had become false (it said
  * the native apps were planned), and one added, which links both.
+ *
+ * ⚠️ **Edited by #5046, awaiting the owner's approval of its wording**, on
+ * Settings on both walks: You's own line now ends "kit and bicycle", and the
+ * walk, which has no store, gains the three lines the bicycle's paint says there.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

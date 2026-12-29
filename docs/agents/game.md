@@ -2043,7 +2043,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         mirrors the drawn ground's brightness, not the sky
                         photograph's brown field (`rider-light.ts`
                         §`mirroredGround`). A paint scheme is three maps
-                        and a line of `AERO_BIKE_PAINT`. The shape is held by
+                        and a line of `AERO_BIKE_PAINT`. Since #5046 the rider
+                        chooses one in Settings, a KEY on their athlete row
+                        (`packages/store/src/bicycle-paint.ts`), and it goes to
+                        the world's load, not to a view: `three-renderer.ts`
+                        §`loadRealisticWorldPainted` repaints a world an
+                        earlier ride loaded, and holds one scheme's maps.
+                        ⚠️ Everybody untinted wears it, a room's riders with
+                        the rider, and no room is told it
+                        (`privacy/calorie-inputs-stay-here.test.ts`). The
+                        shape is held by
                         `aero-bike.test.ts`, the rider's hands, feet, saddle
                         and knees by `aero-bike-contact.test.ts`, both on the
                         committed file through the product's own loader
