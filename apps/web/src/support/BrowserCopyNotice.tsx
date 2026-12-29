@@ -11,20 +11,16 @@
  * - **whether it can reach a trainer at all**, before they walk to the bike.
  *   Devices has said it since #48; somebody who never opens Devices does not
  *   read it there;
- * - **where the rides are**. Nothing has a copy but this browser and, for a
- *   rider who has one, the instance they sync to; and "clear browsing data" is
- *   a thing people do.
+ * - **where the rides are**. Nothing here has a copy but this browser, and
+ *   "clear browsing data" is a thing people do.
  *
  * ⚠️ **Draft wording for the owner**, all of it.
  */
 
-import { useEffect, useState, type JSX } from 'react';
+import type { JSX } from 'react';
 
 import { StatusMessage } from '../design/StatusMessage';
-import type { InstancePort } from '../instance/instance-port';
-import { latePortsArrived } from '../shell/lazy-view';
 import { hrefFor, hrefForFileJob, routeById } from '../shell/routes';
-import { useInstanceKnown, type InstanceKnown } from '../views/where-rides-are';
 
 import { StoreLinks } from './store-links';
 
@@ -39,22 +35,13 @@ export const NO_TRAINER_STILL_WORKS =
   'import and export your rides.';
 
 /**
- * Where the rides are, by whether this browser has an instance
- * (`views/where-rides-are.ts` §`InstanceKnown`). `none` says what happens to a
- * ride now and not that nothing else has one: a rider who synced and then
- * disconnected is `none` too. `unknown` claims neither way.
+ * One sentence, whether or not an instance is connected: this copy cannot sync
+ * a ride. `instance/instance-pin.ts` §`sealedBuildOffered` refuses every page
+ * loaded from a website (ADR 0047 D-11), and sync asks it first.
  */
-export const RIDES_IN_THIS_BROWSER: Readonly<Record<InstanceKnown, string>> = {
-  none:
-    'Rides you record here are kept in this browser, on this device. They are not copied to any ' +
-    'other browser, and clearing this browser’s browsing data deletes them.',
-  connected:
-    'Rides you record here are kept in this browser, on this device, and a ride you sync is also ' +
-    'kept on your instance. Clearing this browser’s browsing data deletes them from this browser.',
-  unknown:
-    'Rides you record here are kept in this browser, on this device. Clearing this browser’s ' +
-    'browsing data deletes them from this browser.',
-};
+export const RIDES_IN_THIS_BROWSER =
+  'Rides you record here are kept in this browser, on this device. They are not copied to any ' +
+  'other browser, and clearing this browser’s browsing data deletes them.';
 
 /** Shown where the browser has no Bluetooth for a page: Home's first line. */
 export function NoTrainerNotice(): JSX.Element {
@@ -66,39 +53,12 @@ export function NoTrainerNotice(): JSX.Element {
   );
 }
 
-/**
- * {@link InstanceKnown} for a port that may still be a stand-in. ⚠️ Home is
- * drawn before the code that builds the port has arrived, and reading it then
- * throws (`shell/late-slot.ts`), which would leave no page at all.
- */
-function useInstanceKnownLate(instance: InstancePort | undefined): InstanceKnown {
-  const [arrived, setArrived] = useState(false);
-  useEffect(() => {
-    let live = true;
-    latePortsArrived().then(
-      () => {
-        if (live) setArrived(true);
-      },
-      // Deliberate: it did not come, so the notice goes on claiming neither way.
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  const known = useInstanceKnown(arrived ? instance : undefined);
-  return instance !== undefined && !arrived ? 'unknown' : known;
-}
-
 /** Where the rides are, and the way to a copy of them: Home's last line. */
-export function RidesInThisBrowser(props: {
-  readonly instance: InstancePort | undefined;
-}): JSX.Element {
-  const instanceKnown = useInstanceKnownLate(props.instance);
+export function RidesInThisBrowser(): JSX.Element {
   return (
     <StatusMessage tone="info" label="Your rides" kept>
-      {RIDES_IN_THIS_BROWSER[instanceKnown]}{' '}
-      <a href={hrefForFileJob('everything')}>Take everything with you</a> saves a copy as a file.
+      {RIDES_IN_THIS_BROWSER} <a href={hrefForFileJob('everything')}>Take everything with you</a>{' '}
+      saves a copy as a file.
     </StatusMessage>
   );
 }

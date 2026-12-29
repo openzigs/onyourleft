@@ -120,15 +120,6 @@ export function viewsAlsoWaitFor(load: () => Promise<unknown>): () => void {
   };
 }
 
-/**
- * Resolves once a port `main.tsx` handed over as a stand-in may be read — #5059,
- * for Home, which is not a lazily loaded view and so waits for nothing itself.
- * Rejects where a group's load would; asking again asks again.
- */
-export async function latePortsArrived(): Promise<void> {
-  await Promise.all([...alsoAwaited].map(async (each) => each()));
-}
-
 export function viewGroup<M>(importer: () => Promise<M>): ViewGroup<M> {
   let pending: Promise<M> | undefined;
   let module: M | undefined;

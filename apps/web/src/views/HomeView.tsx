@@ -133,7 +133,6 @@ import {
   mayBatteryBeRead,
   useBatteryLevels,
 } from '../ride/battery-level';
-import type { InstancePort } from '../instance/instance-port';
 import type { BatteryLevelPort } from '../ride/battery-port';
 import type { PairedSensor, PairingRole, RideController } from '../ride/controller';
 import type { RideMetricId } from '../ride/metrics';
@@ -174,11 +173,10 @@ export interface HomeViewProps {
   readonly battery?: BatteryLevelPort | undefined;
   /**
    * Set in the copy that opens in a browser, and nowhere else — #5059: whether
-   * this browser can reach a trainer, and the instance rides may be synced to.
-   * `support/BrowserCopyNotice.tsx` says what is shown for each.
+   * this browser can reach a trainer. `support/BrowserCopyNotice.tsx` says what
+   * is shown for it.
    */
-  readonly browserCopy?:
-    { readonly bluetooth: boolean; readonly instance: InstancePort | undefined } | undefined;
+  readonly browserCopy?: { readonly bluetooth: boolean } | undefined;
 }
 
 const wallClock = (): UnixSeconds => unixSeconds(Math.floor(Date.now() / 1000));
@@ -268,9 +266,7 @@ export function HomeView(props: HomeViewProps): JSX.Element {
             }}
           />
         )}
-        {props.browserCopy === undefined ? null : (
-          <RidesInThisBrowser instance={props.browserCopy.instance} />
-        )}
+        {props.browserCopy === undefined ? null : <RidesInThisBrowser />}
       </div>
     </div>
   );

@@ -12,9 +12,7 @@
  * ⚠️ **Read before it is filled, it throws {@link LatePortNotArrived}.** Nothing
  * may read one before then, and `main.tsx` is what makes that true: every view
  * that reads one is in a lazily loaded group, and every group's load waits for
- * the same chunk (`shell/lazy-view.tsx` §`viewsAlsoWaitFor`). Home is not, and
- * the one thing on it that reads one waits for `latePortsArrived` there
- * (`support/BrowserCopyNotice.tsx`, #5059). A throw is the
+ * the same chunk (`shell/lazy-view.tsx` §`viewsAlsoWaitFor`). A throw is the
  * right answer to a read that breaks that rule — a stand-in that answered
  * `undefined` or `false` would tell a rider they were not connected when they
  * were. The one read that does not throw is `then`, answered `undefined` until

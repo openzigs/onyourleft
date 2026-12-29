@@ -16,11 +16,10 @@ import { athleteId } from '@onyourleft/store';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
 import { stubAnalysis } from '../analysis/testing';
+import { sealedBuildOffered } from '../instance/instance-pin';
 import type { InstancePort } from '../instance/instance-port';
 import { scriptedInstance } from '../instance/testing';
 import { AppShell } from '../shell/AppShell';
-import { lateSlot, loadOnce } from '../shell/late-slot';
-import { viewsAlsoWaitFor } from '../shell/lazy-view';
 import { mount, settle, type Mounted } from '../testing/mount';
 
 import {
@@ -92,76 +91,38 @@ describe('Home in the copy that opens in a browser — #5059', () => {
   it('says nothing about Bluetooth in a browser that has it, and still says where the rides are', async () => {
     const text = await home('web', BLUETOOTH);
     expect(text).not.toContain(NO_TRAINER_LABEL);
-    expect(text).toContain(RIDES_IN_THIS_BROWSER.none);
+    expect(text).toContain(RIDES_IN_THIS_BROWSER);
     expect(hrefs()).toEqual(['#/transfer/selected/everything']);
     const kept = document.querySelector('.oyl-home > [data-oyl-kept-visible]');
     expect(kept?.textContent).toContain('deletes them');
   });
 
-  it('does not tell a rider with an instance that only this browser has a ride they sync', async () => {
-    const text = await home('web', BLUETOOTH, scriptedInstance({ connected: true }).port);
+  it('says the same with an instance connected, which this copy cannot sync with, and asks it nothing', async () => {
+    // ADR 0047 D-11: any address but the rider's own computer. If this is ever
+    // true, a ride here can have a second copy, and these words are wrong.
+    expect(sealedBuildOffered({ native: false, href: 'https://ride.example/' })).toBe(false);
+    const { calls, port } = scriptedInstance({ connected: true });
+    const text = await home('web', BLUETOOTH, port);
     expect(text).toContain(
-      'Rides you record here are kept in this browser, on this device, and a ride you sync is ' +
-        'also kept on your instance. Clearing this browser’s browsing data deletes them from this ' +
-        'browser.',
+      'Rides you record here are kept in this browser, on this device. They are not copied to any ' +
+        'other browser, and clearing this browser’s browsing data deletes them.',
     );
-    expect(text).not.toContain('any other browser');
-  });
-
-  it('says nothing is copied where no instance is connected', async () => {
-    const text = await home('web', BLUETOOTH, scriptedInstance({ connected: false }).port);
-    expect(text).toContain(RIDES_IN_THIS_BROWSER.none);
-  });
-
-  it('claims neither way until the instance has answered', async () => {
-    const { port } = scriptedInstance({ connected: true });
-    const text = await home('web', BLUETOOTH, {
-      ...port,
-      current: () => new Promise(() => undefined),
-    });
-    expect(text).toContain(RIDES_IN_THIS_BROWSER.unknown);
-    expect(text).not.toMatch(/any other browser|your instance/);
-  });
-
-  it('waits for the instance port, which arrives after Home is drawn, before it reads it', async () => {
-    const slot = lateSlot<InstancePort>('instance');
-    let arrive = (): void => undefined;
-    const stop = viewsAlsoWaitFor(
-      loadOnce(async () => {
-        await new Promise<void>((resolve) => {
-          arrive = resolve;
-        });
-        slot.fill(scriptedInstance({ connected: true }).port);
-      }),
-    );
-    try {
-      expect(await home('web', BLUETOOTH, slot.port)).toContain(RIDES_IN_THIS_BROWSER.unknown);
-      arrive();
-      await settle();
-      await settle();
-      expect(document.querySelector('main')?.textContent).toContain(
-        RIDES_IN_THIS_BROWSER.connected,
-      );
-    } finally {
-      stop();
-    }
-  });
-
-  it('claims neither way, and is still drawn, when the port never arrives', async () => {
-    const stop = viewsAlsoWaitFor(() => Promise.reject(new Error('the chunk did not load')));
-    try {
-      const text = await home('web', BLUETOOTH, lateSlot<InstancePort>('instance').port);
-      expect(text).toContain(RIDES_IN_THIS_BROWSER.unknown);
-    } finally {
-      stop();
-    }
+    expect(text).not.toMatch(/sync|your instance/);
+    expect(calls).toEqual([]);
+    // And the privacy policy, which names what a rider can do about a copy.
+    const policy = readFileSync(
+      join(import.meta.dirname, '../../../../docs/privacy-policy.md'),
+      'utf8',
+    ).replace(/\s+/g, ' ');
+    expect(policy).toContain('This copy cannot sync your rides with an instance');
+    expect(policy).not.toContain('or sync them with an instance');
   });
 
   it('says neither in any other build', async () => {
     for (const channel of ['', 'play', 'app-store']) {
       const text = await home(channel, undefined);
       expect(text, channel).not.toContain(NO_TRAINER_LABEL);
-      expect(text, channel).not.toContain('Rides you record here');
+      expect(text, channel).not.toContain(RIDES_IN_THIS_BROWSER);
       mounted?.unmount();
       mounted = undefined;
     }

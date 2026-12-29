@@ -138,15 +138,28 @@ Edit* and nothing else; and the exception written in section 5 and in the test, 
 
 ### D-7: what the page tells a rider
 
-In this copy alone, Home says that rides are in this browser only and that clearing its browsing data
-deletes them, with the way to a copy; and, in a browser with no Bluetooth, that it cannot reach a
-trainer, what does work, and where the two apps are. The browser is asked to keep the storage, as it
+In this copy alone, Home says that rides are kept in this browser and copied to no other, and that
+clearing its browsing data deletes them, with the way to a copy. It says the same with an instance
+connected, because **this copy cannot sync**: a page loaded from a website is offered no encrypted
+feature ([ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-11), and sync is one.
+Home also says, in a browser with no Bluetooth, that it cannot reach a trainer, what does work, and where the two apps are. The browser is asked to keep the storage, as it
 already was (ADR 0024 D-5). About says which copy it is and its version, and links that version's source.
 
 ### D-8: what the host sees, and the privacy policy
 
 Cloudflare answers each request for a file, so it sees an IP address, the time, the browser's type
-and the file's name. A few names say something: a built-in route's stored light is fetched a stretch at a time. No ride, position or
+and the file's name. Most files come once, in a set that is the same for everybody. These do not, and
+each says something:
+
+| Asked for | What it shows |
+|---|---|
+| `light/<route>/…`, a stretch at a time | Which built-in route is ridden, when, and roughly how far along. Also whether its trees are bare, which the date says already |
+| `realistic/…/rider_female.glb` | That a ride draws the female rider: usually the rider's own choice in Settings, which is also the sex their calories are worked out with; or a bot, or another rider, beside them |
+| `realistic/…/aero_bike_paint_a`, `_b` or `_c` | The bicycle paint chosen in Settings |
+| The rest of `realistic/`, `pose/`, `routing/` | That the realistic world, the side camera's analysis or a route that follows roads is used |
+| `assets/…`, until the service worker has its copy, or where the browser allows none | Which parts of the app are opened |
+
+A file a browser asked for within the day is not asked for again (D-3). No ride, place on the earth or
 heart rate is in any of them, no form is posted, and the app sets no cookie. The policy's words for it are in this ADR's pull request, and are not
 merged without the maintainer's approval.
 
@@ -235,6 +248,7 @@ Both were read in the code and not measured.
 - Each first ride of a mapped route is some tens of counted reads at the map host, and nothing there
   absorbs a repeat (D-9).
 - Every rider's rides are one *clear browsing data* from gone, on a platform where people do that. The page says so.
+  This copy cannot sync (D-7), so an export is the only second copy.
 - A fourth build to keep working. It is the product build in a mode, and the browser gate builds and rides it.
 - Each publication is larger than the release, by what earlier ones had: up to 127 MB for each, far
   less where the realistic set is unchanged, and far under 20,000 files.

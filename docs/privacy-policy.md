@@ -25,9 +25,10 @@ report, not a page view.
 
 **If you use the app as a web page**, at this project's own address, the page itself comes from
 Cloudflare, which hosts it for us. As with any web page, the host sees your IP address, the time, your
-browser type and which of the app's files your browser asked for. No ride, heart rate or position is
-sent to it. Your rides are kept in that browser, and we have no copy. See **The app as a web page**
-below.
+browser type and which of the app's files your browser asked for. Some of those files show what you do
+in the app, such as which built-in route you ride. Your recorded rides, your heart rate and where you
+are are never sent to it. Your rides are kept in that browser, and we have no copy. See **The app as a
+web page** below.
 
 **If you connect the app to an instance.** An instance is a server that lets riders ride together.
 You choose whether to connect, and to which one: nothing is sent to any instance until you choose
@@ -365,19 +366,31 @@ this policy covers it. Two things are different from the Android and iOS apps.
 
 **The page has a host.** Cloudflare serves the app's own files for us: its code, pictures and sounds.
 For each file your browser asks for, Cloudflare sees your IP address, the time, your browser type and
-the file's name. A few names say what you opened: riding a built-in route, for example, asks for that
-route's own light, a stretch at a time. None says anything about you or a ride of yours. **The app
-sends its host no ride, position or heart rate and nothing you type**, and it sets no cookie.
-Cloudflare keeps a record of these requests that our Cloudflare account can see for up to 7 days, as
-it does for the map. We do not use it and we do not share it, and it is not linked to your rides or
-to any account. After the first visit your browser keeps its own copy of most of the app, and most
-visits ask for little.
+the file's name. **Some names show what you do in the app or what you chose:**
+
+- **Which built-in route you ride, when, and roughly how far along it you are.** Some built-in routes
+  have light of their own for the realistic world, and the app asks for it a stretch at a time as you
+  ride.
+- **Whether a ride draws the female rider.** That usually means you chose her in Settings, where one
+  choice sets both the rider you are drawn as and the sex the app works out calories with.
+- **The paint on your bicycle**, which you choose in Settings.
+- **That you use one of three things**: the realistic world, the side camera's analysis in this
+  browser, or routes that follow roads. The app asks for the files of each when you use it.
+- **Which parts of the app you open**, until your browser has a copy of its own.
+
+No name holds anything you typed, where you are, or a number from a sensor. **The app never sends its
+host a ride you recorded, your heart rate or where you are**, and it sets no cookie. Cloudflare keeps
+a record of these requests that our Cloudflare account can see for up to 7 days, as it does for the
+map. We do not use it and we do not share it, and it is not linked to your rides or to any account.
+After the first visit your browser keeps its own copy of most of the app, and most visits ask for
+little.
 
 **Your rides are in that browser only.** They are kept in its storage for this one site, on that
 device. Another browser does not have them, and neither do we. Clearing that browser's browsing data
 deletes them. The app asks the browser not to remove them when the device is short of space; the
 browser may refuse, and Settings says which it answered. To keep a copy, use **Files → Take everything
-with you**, or sync them with an instance.
+with you**. This copy cannot sync your rides with an instance: only the Android and iOS apps can, or a
+copy of the web app loaded from your own computer.
 
 ## An instance you connect to
 

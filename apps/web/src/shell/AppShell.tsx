@@ -782,10 +782,7 @@ function viewFor(
           battery={props.battery}
           browserCopy={
             buildReleaseChannel() === 'web'
-              ? {
-                  bluetooth: props.capabilities.bluetooth !== undefined,
-                  instance: props.instance,
-                }
+              ? { bluetooth: props.capabilities.bluetooth !== undefined }
               : undefined
           }
         />
