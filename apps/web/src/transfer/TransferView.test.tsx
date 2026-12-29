@@ -114,7 +114,10 @@ async function openPort(): Promise<TransferPort> {
     now: () => unixSeconds(1_760_000_000),
     timeZone: 'Europe/London',
     digest: webCryptoDigest,
-    save: (file) => saved.push(file),
+    save: (file) => {
+      saved.push(file);
+      return Promise.resolve('downloads');
+    },
     drafts: { forget: () => forgotten.push('draft') },
     theme: { forget: () => forgotten.push('theme') },
     retiredHostedKey: { forget: () => forgotten.push('retired-hosted-key') },
@@ -1110,6 +1113,7 @@ describe('TransferView — what it may say about another platform', () => {
           stopOnNextFile = false;
           buttonNamed('Stop').click();
         }
+        return Promise.resolve('downloads');
       },
     };
 
@@ -1173,6 +1177,7 @@ describe('TransferView — what it may say about another platform', () => {
           stopOnNextFile = false;
           buttonNamed('Stop').click();
         }
+        return Promise.resolve('downloads');
       },
     };
     mounted = await mount(<TransferView selection="everything" port={stopping} />);
@@ -1222,6 +1227,7 @@ describe('TransferView — what it may say about another platform', () => {
           stopOnNextFile = false;
           buttonNamed('Stop').click();
         }
+        return Promise.resolve('downloads');
       },
     };
     mounted = await mount(<TransferView selection="everything" port={stopping} />);
@@ -1668,6 +1674,7 @@ describe('everythingSentence', () => {
     failed: 0,
     cancelled: 0,
     signedRecords: 0,
+    pictures: { kept: 0, written: 0 },
     continueAfter: undefined,
   };
 

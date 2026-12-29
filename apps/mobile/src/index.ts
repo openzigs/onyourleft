@@ -77,6 +77,8 @@ export {
   copySensitive,
 } from './sensitive-clipboard/sensitive-clipboard';
 export type { SensitiveClipboardPlugin } from './sensitive-clipboard/sensitive-clipboard';
+export { capacitorSaveFilePlugin, openShellFile, saveFileInShell } from './save-file/save-file';
+export type { SaveFilePlugin, ShellFile } from './save-file/save-file';
 export {
   capacitorOtherPlayer,
   capacitorOtherPlayerPlugin,

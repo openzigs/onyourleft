@@ -259,7 +259,21 @@ export const ERASE_CANNOT_REACH: readonly string[] = [
 ];
 
 /** The reason an erase is refused, or `undefined` when it is not. */
-export type EraseRefusal = 'not-confirmed' | 'nothing-to-erase' | 'failed';
+export type EraseRefusal =
+  'not-confirmed' | 'nothing-to-erase' | 'export-running' | 'copy-not-settled' | 'failed';
+
+/**
+ * What an app knows about a copy of what is about to go — #5068.
+ *
+ * - `exporting`: *Export everything* is still making or saving its file.
+ * - `unknown`: no export of everything has been confirmed as saved, and the
+ *   rider has not said that they have a copy or want none.
+ * - `settled`: one or the other.
+ *
+ * ⚠️ A browser is never told whether a download was saved, so there it is
+ * always `settled` and the erase asks what it always asked.
+ */
+export type CopyState = 'exporting' | 'unknown' | 'settled';
 
 /** Whether an erase may go ahead, and why not when it may not. */
 export interface EraseDecision {
@@ -274,21 +288,57 @@ export interface EraseDecision {
  * it and a comparison that rejected them would be pedantry rather than safety.
  * Nothing else is accepted: a prefix, a suffix or an empty box is not
  * confirmation.
+ *
+ * ⚠️ **In the apps an erase never rests on an export nobody confirmed** — #5068.
+ * Until then an app said *Saved* over a file that was never written, and a rider
+ * who believed it and erased lost their only copy.
  */
-export function eraseDecision(typed: string, holds: boolean): EraseDecision {
+export function eraseDecision(
+  typed: string,
+  holds: boolean,
+  copy: CopyState = 'settled',
+): EraseDecision {
   if (!holds) {
     return { ready: false, refusal: 'nothing-to-erase' };
+  }
+  if (copy === 'exporting') {
+    return { ready: false, refusal: 'export-running' };
   }
   if (typed.trim().toLowerCase() !== ERASE_CONFIRMATION) {
     return { ready: false, refusal: 'not-confirmed' };
   }
+  if (copy === 'unknown') {
+    return { ready: false, refusal: 'copy-not-settled' };
+  }
   return { ready: true, refusal: undefined };
+}
+
+/**
+ * What *Erase this device* says about a copy, in the apps — #5068. ⚠️ The second
+ * sentence is for a rider who exported with a version that said *Saved* and
+ * saved nothing: 0.10.0 and every one before it.
+ */
+export const ERASE_NO_COPY_TEXT =
+  'Export everything has not saved a complete copy since you opened Files. ' +
+  'Older versions of this app could say that an export was saved when it was not, so check that ' +
+  'you can find the file.';
+
+/** The box a rider without a confirmed copy ticks before the erase. */
+export const ERASE_COPY_SETTLED_LABEL = 'I have a copy of my rides, or I do not want one';
+
+/** Said instead once *Export everything* has saved a complete copy. */
+export function eraseCopySavedText(time: string): string {
+  return `Export everything saved a complete copy at ${time}, in the folder you chose.`;
 }
 
 /** What to tell a rider whose erase was refused. One sentence each. */
 export const ERASE_REFUSAL_TEXT: Readonly<Record<EraseRefusal, string>> = {
   'not-confirmed': `Type ${ERASE_CONFIRMATION} exactly, to confirm.`,
   'nothing-to-erase': 'There is nothing on this device to erase.',
+  'export-running':
+    'Nothing was erased. An export is still running. Wait until it is saved, or stop it.',
+  'copy-not-settled':
+    'Nothing was erased. Tick the box first, to say that you have a copy or do not want one.',
   failed:
     'Nothing was erased — the device refused. Your data is still here, which is the safe way for ' +
     'this to fail.',

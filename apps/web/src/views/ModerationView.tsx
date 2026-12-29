@@ -31,6 +31,7 @@ import {
   MAXIMUM_STATEMENT_GROUND,
 } from '../instance/moderation-port';
 import { hrefFor, routeById, type ModerationSection } from '../shell/routes';
+import { SaveText } from '../transfer/SaveMessage';
 
 /**
  * An address safe to put in a `mailto:` link: nothing in it can add a
@@ -902,15 +903,9 @@ export const RECORD_TEXT = {
 
 /** Saving the record of every notice and appeal (#912). */
 function RecordExport({ port }: { readonly port: ModerationPort }): JSX.Element {
-  const [href, setHref] = useState<string | undefined>(undefined);
+  const [copy, setCopy] = useState<string | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(
-    () => () => {
-      if (href !== undefined) URL.revokeObjectURL(href);
-    },
-    [href],
-  );
   return (
     <section className="oyl-panel" aria-labelledby="oyl-moderation-record">
       <SectionHeading level={2} id="oyl-moderation-record" help={<p>{RECORD_TEXT.help}</p>}>
@@ -925,22 +920,14 @@ function RecordExport({ port }: { readonly port: ModerationPort }): JSX.Element 
           void port.exportRecord().then((text) => {
             setBusy(false);
             setFailed(text === undefined);
-            setHref(
-              text === undefined
-                ? undefined
-                : URL.createObjectURL(new Blob([text], { type: 'application/json' })),
-            );
+            setCopy(text);
           });
         }}
       >
         {RECORD_TEXT.save}
       </Button>
-      {href === undefined ? null : (
-        <p>
-          <a href={href} download={RECORD_TEXT.file}>
-            {RECORD_TEXT.link}
-          </a>
-        </p>
+      {copy === undefined ? null : (
+        <SaveText text={copy} fileName={RECORD_TEXT.file} label={RECORD_TEXT.link} />
       )}
       {failed ? (
         <StatusMessage tone="warning" label="Not saved" live>

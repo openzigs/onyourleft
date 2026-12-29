@@ -231,11 +231,37 @@ export interface TransferStore {
   ): Promise<ActivitySummary[]>;
 }
 
-/** A file this client hands to the browser to save. */
+/** A file for the rider to save. @see SaveFile */
 export interface DownloadableFile {
   readonly fileName: string;
   readonly bytes: Uint8Array;
   readonly mediaType: string;
+}
+
+/**
+ * Where a file went.
+ *
+ * - `downloads`: handed to the browser, which saves it where it saves
+ *   everything. A page is told no more than that.
+ * - `chosen`: written to the place the rider chose on the system's save screen,
+ *   in the apps. ⚠️ The one answer an app may call *saved* (#5068).
+ * - `cancelled`: the rider left that screen without choosing one.
+ */
+export type SavedTo = 'downloads' | 'chosen' | 'cancelled';
+
+/** Save a file. A rejection is a file that was not saved. @see `save-file.ts` */
+export type SaveFile = (file: DownloadableFile) => Promise<SavedTo>;
+
+/**
+ * A file being written in parts by one of the apps, and saved once — #5068.
+ * It ends with `save`, whatever that answers, or with `discard`.
+ */
+export interface AppFile {
+  readonly append: (bytes: Uint8Array) => Promise<void>;
+  /** Open the system's save screen for it. */
+  readonly save: () => Promise<SavedTo>;
+  /** Give it up. Nothing is saved. */
+  readonly discard: () => Promise<void>;
 }
 
 /**
@@ -269,7 +295,8 @@ export interface TransferPort {
   /** SHA-256 of a file's bytes, lowercase hex. @see webCryptoDigest */
   digest(bytes: Uint8Array): Promise<string>;
   /**
-   * Hands a file to the browser to save.
+   * Saves a file: the browser's download, or an app's save screen
+   * (`save-file.ts`). A screen says *saved* only of what this answers (#5068).
    *
    * ⚠️ Declared as a **property with a function type**, not as a method. Method
    * syntax makes the parameter bivariant and makes the reference unbound, so
@@ -278,7 +305,14 @@ export interface TransferPort {
    * routes screen needed the same downloader. A property type is both stricter
    * and passable.
    */
-  readonly save: (file: DownloadableFile) => void;
+  readonly save: SaveFile;
+  /**
+   * Starts one file written in parts, in the Android and iOS apps — #5068.
+   * `undefined` in a browser. ⚠️ Its presence is what makes *Export everything*
+   * one archive, and what makes *Erase* ask for a copy first: both are about a
+   * file the page can know was saved, which a browser never tells it.
+   */
+  readonly openFile?: ((fileName: string) => Promise<AppFile>) | undefined;
   /**
    * The half-drawn route in `localStorage`, so an erase can forget it.
    *
