@@ -856,6 +856,47 @@ describe('a view keeps the other riders in the bodies they are drawn in — #500
     }
   });
 
+  it('leaves none of those hazes behind in the simple world — #5037', async () => {
+    // The mesh stays on the scene when the realistic drawing is disposed of, and
+    // nothing places it again: hazes left in it would hang there for the ride.
+    await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const simple = QUALITY_LADDER[0];
+    const top = REALISTIC_LADDER[0];
+    if (simple === undefined || top === undefined) throw new Error('no rung');
+    const route = northRoute(3_000, () => 0);
+    const bare = retainedFrame(
+      sceneFrame({
+        profile: route,
+        origin: corridorOrigin(route),
+        state: atStartLine(route),
+        riderDistance: 500,
+      }),
+    );
+    const placed = vi.spyOn(RiderSilhouetteBelt.prototype, 'place');
+    const view = threeGameRenderer.create(programCountingCanvas().canvas, top);
+    const render = (step: number): void => {
+      view.render({
+        ...bare,
+        markers: bare.markers.map((marker) => ({ ...marker, wheelAngle: 0.44 * step })),
+      });
+    };
+    try {
+      for (let step = 0; step <= 20; step += 1) render(step);
+      const { mesh } = placed.mock.contexts[0] as RiderSilhouetteBelt;
+      const drawn = (): boolean => mesh.parent !== null && mesh.visible && mesh.count > 0;
+      expect(drawn()).toBe(true);
+      view.setQuality(simple);
+      render(21);
+      expect(drawnWorldOf(view)).toBe('stylised');
+      expect(drawn()).toBe(false);
+    } finally {
+      view.destroy();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('draws the realistic body in the share the stand-in leaves, where the stand-in is and as large, and eases no posture from one rider into the next', async () => {
     await expect(loadRealisticWorld(loaders())).resolves.toEqual({ loaded: true });
     const riders = realisticRidersOfLoadedWorld();

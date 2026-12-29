@@ -1,10 +1,13 @@
 # ADR 0122: The realistic world's road bike is modelled by a script here, with maps baked from it
 
-- **Status**: **Proposed, 2026-12-28.** The maintainer approved the shape and the three paint schemes
-  on [#5037](https://github.com/openzigs/onyourleft/issues/5037) that day; D-5's three questions
-  are open
+- **Status**: **Accepted, 2026-12-29.** The maintainer approved the shape and the three paint schemes
+  on [#5037](https://github.com/openzigs/onyourleft/issues/5037) on 2026-12-28. The rest, D-5's three
+  points, was accepted by the session that carried #5037 out, as an ordinary technical decision,
+  under the owner's ruling of 2026-12-22 that ordinary technical ADRs may be accepted that way
 - **Date**: 2026-12-28
-- **Deciders**: **the owner**, for D-5. The author wrote D-1 to D-4 to carry #5037 out
+- **Deciders**: **the maintainer**, for the shape and the paint schemes. **The session**, for D-5,
+  under that ruling: the owner did not answer its points in person. The author wrote D-1 to D-4 to
+  carry #5037 out
 - **Issue**: [#5037](https://github.com/openzigs/onyourleft/issues/5037)
 - **Number**: **0122**. The three numbering records gave 0121 as the next free number on 2026-12-28,
   and the open pull request for [#5034](https://github.com/openzigs/onyourleft/issues/5034),
@@ -65,17 +68,19 @@ The stylised world draws it, unchanged. It is also still where the realistic rid
 pedals are placed from, with two differences the model asks for: the pedals' centres are 102 mm
 from the middle, and the steering axis is 47 mm further back.
 
-### D-5 — Questions for the owner
+### D-5 — The three points, answered
 
-1. **Is this decision accepted?** Recommended: yes.
+Answered on 2026-12-29 by the session, under the ruling the Status names.
+
+1. **Is this decision accepted?** **Yes.**
 2. **Two ceilings of the bicycle's own rise.** Texture memory goes from 2 MiB to 7 MiB (a ride's six
    maps are 6.7 MiB) and build from 0.5 MiB to 4 MiB (nine maps, 3.0 MiB). No whole-world ceiling
    moves: triangles, draw calls, texture memory and the build are inside the ones there were.
-   Recommended: yes.
-3. **Does it hold the frame rate on the tablet?** Not measured. ADR 0099 D-4 asks for a measurement
+   **Yes, both.**
+3. **Does it hold the frame rate on the tablet?** **Not measured yet.** A moving ride on the tablet is
+   measured before the release that carries the bicycle. ADR 0099 D-4 asks for a measurement
    before a whole-world ceiling rises, and none does; but the gloss paint is a second highlight on
-   every pixel of the frame and fork, which the bicycle before did not have. Recommended: measure a
-   moving ride before the release that carries it. The matt scheme does not pay for the coat, and
+   every pixel of the frame and fork, which the bicycle before did not have. The matt scheme does not pay for the coat, and
    taking the coat off the other two is one line.
 
 ## Consequences
