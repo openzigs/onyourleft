@@ -4,9 +4,10 @@
  * A `.zip` written a file at a time — #5068.
  *
  * *Export everything* saves one file in the apps, and iOS and Android both open
- * a `.zip` with nothing installed. No dependency of this client writes one, and
- * the part of the format this needs is three fixed records, so it is written
- * here (PKWARE's APPNOTE.TXT 6.3, §4.3.7, §4.3.12 and §4.3.16).
+ * a `.zip` with nothing installed. None of this client's own dependencies writes
+ * one (`fflate` is here only inside `pmtiles`), and the part of the format this
+ * needs is three fixed records, so it is written here (PKWARE's APPNOTE.TXT
+ * 6.3, §4.3.7, §4.3.12 and §4.3.16).
  *
  * **Nothing is held but the list of what went in**: each file's bytes go to
  * `append` before the next is asked for, and the directory at the end is some
