@@ -3844,7 +3844,7 @@ has 499 (#4736 added two, 3 470 in all) and `browser-4` has 590: 3 473. The demo
 (`nightly-split.test.ts` holds both, as before).
 
 **The map host's spec is in `browser-6`** ([#5060](https://github.com/openzigs/onyourleft/issues/5060)):
-`map-host`, five cases, 29 s alone in one worker on a Mac, 17 s of it one ride. **Not read on a
+`map-host`, five cases, 15 s alone in one worker on a Mac. **Not read on a
 runner.**
 
 **The tutorial film's cases are two files, in two parts.** On an EPYC 7763, the `chromium` run of

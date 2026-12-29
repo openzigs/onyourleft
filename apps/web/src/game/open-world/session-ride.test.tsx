@@ -248,8 +248,9 @@ describe('an open-world ride through the game screen — #2896', () => {
       let refusing = false;
       let asked = 0;
       vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
-        // The heights are refused from the first ask, which a ride keeps
-        // making; the streets once it is on its way.
+        // The heights are refused from the first ask, and it is they a ride of
+        // this length keeps asking for: 97 times in it, before #5060. Its next
+        // streets are further on: `map/map-host-refusals.test.ts` rides to them.
         if (refusing || url === TERRAIN_URL) {
           asked += 1;
           return answer();
@@ -294,24 +295,19 @@ describe('an open-world ride through the game screen — #2896', () => {
       });
       await settle();
       let shown = 0;
-      let before = 0;
       const ridden = (): number => inputs[inputs.length - 1]?.state.ride.distance ?? 0;
-      let total = 0;
-      for (let frames = 0; frames < 800 && total < 2_500; frames += 1) {
+      for (let frames = 0; frames < 400 && ridden() < 900; frames += 1) {
+        const before = ridden();
         await pump(1);
         // A frame a second, and every one of them moves the rider on.
-        const on = ridden() - before;
-        if (frames > 5) expect(on).not.toBe(0);
-        // The road rolls on behind the rider, and the distance along it with it.
-        total += Math.max(0, on);
-        before = ridden();
+        if (frames > 5) expect(ridden()).toBeGreaterThan(before);
         const shownIn = queryAll(mounted.container, '.oyl-status').filter((status) =>
           (status.textContent ?? '').includes(RIDE_MAP_NOTICE_TEXT),
         );
         expect(shownIn.length).toBeLessThanOrEqual(1);
         shown += shownIn.length;
       }
-      expect(total).toBeGreaterThanOrEqual(2_500);
+      expect(ridden()).toBeGreaterThanOrEqual(900);
       expect(asked).toBeGreaterThan(0);
       expect(asked).toBeLessThan(12);
       expect(shown).toBeGreaterThan(5);
