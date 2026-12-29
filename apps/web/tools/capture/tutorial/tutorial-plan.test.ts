@@ -4,18 +4,26 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CAMERA_SECONDS,
+  cardsAt,
+  clipsWanted,
+  FADE_SECONDS,
   HOLD_SECONDS,
   KEY_SECONDS,
   lineAt,
+  opensList,
   planChapters,
   planProblems,
   planTutorial,
+  REST_SECONDS,
+  sheetFrames,
   TOUCH_SECONDS,
+  tutorialAbout,
   tutorialChapters,
   tutorialSrt,
   tutorialTranscript,
 } from './tutorial-plan';
-import type { TutorialScript } from './tutorial-script';
+import type { Card } from './tutorial-cards';
+import type { TutorialScene, TutorialScript } from './tutorial-script';
 
 const SCRIPT: TutorialScript = {
   id: 'check',
@@ -134,5 +142,145 @@ describe('what is written beside the video, from the one plan', () => {
     expect(planProblems(SCRIPT, short).join()).toMatch(/2 chapters, and YouTube reads 3/u);
     const long = planTutorial(SCRIPT, [2, 1.5, 1.23, 300], FPS);
     expect(planProblems(SCRIPT, long).join()).toMatch(/over the 300/u);
+  });
+});
+
+const HELLO: Card = { kind: 'clip', clip: 'hello' };
+const LIST: Card = { kind: 'devices', names: ['Demo trainer'] };
+const TITLE: Card = { kind: 'title' };
+const panel = (title: string): Card => ({ kind: 'panel', as: 'phone', title });
+const cardPlan = (scenes: readonly TutorialScene[]) => {
+  const script = { id: 'check', title: 'A check', scenes };
+  const lines = scenes.flatMap(({ steps }) => steps.flatMap(({ say }) => say ?? []));
+  return planTutorial(
+    script,
+    lines.map(() => 1.37),
+    FPS,
+  );
+};
+
+describe('the cards — #5010', () => {
+  const plan = cardPlan([
+    {
+      id: 'hello',
+      chapter: 'Hello',
+      open: '#/devices',
+      steps: [{ card: HELLO, seconds: 0.6 }, { card: HELLO, say: ['Hi.'] }, { say: ['The app.'] }],
+    },
+    { id: 'title', steps: [{ card: TITLE, say: ['A title.'] }] },
+    {
+      id: 'pair',
+      chapter: 'Pair',
+      step: 1,
+      steps: [
+        { tap: { button: 'Pair' } },
+        { card: LIST, press: 'Demo trainer' },
+        { card: panel('One') },
+        { card: panel('Two') },
+      ],
+    },
+    { id: 'more', steps: [{ seconds: 1 }] },
+  ]);
+  const [hello, title, pair, more] = plan.scenes;
+  const steps = (scene: typeof hello) => scene?.steps ?? [];
+  const [wait, greet, app] = steps(hello);
+  const [tap, list, one, two] = steps(pair);
+  if (!wait || !greet || !app || !tap || !list || !one || !two) throw new Error('no plan');
+  const end = (step: typeof greet): number => step.first + step.frames;
+
+  it('leaves the host as her line ends, its caption with her, the clip running on from step to step', () => {
+    const [line] = greet.lines;
+    expect(end(greet) / FPS - (line?.at ?? 0) - (line?.seconds ?? 0)).toBeLessThan(1.5 / FPS);
+    expect(line?.until).toBeCloseTo(end(greet) / FPS, 5);
+    expect(cardsAt(greet, greet.first, FPS)).toEqual([
+      { card: HELLO, opacity: 1, frame: wait.frames },
+    ]);
+  });
+
+  it('asks the footage for the frames it shows, the last as the picture goes from her', () => {
+    const [wanted] = clipsWanted(plan);
+    expect(wanted?.clip).toBe('hello');
+    expect(wanted?.frames).toBe(end(greet) + FADE_SECONDS * FPS - 1);
+    expect(clipsWanted(PLAN)).toEqual([]);
+  });
+
+  it('opens the video on its first card, whole from the first frame', () => {
+    expect(wait.first).toBe(0);
+    expect(cardsAt(wait, 0, FPS)).toEqual([{ card: HELLO, opacity: 1, frame: 0 }]);
+  });
+
+  it('brings a card in over what was there, and lets it go the same way', () => {
+    const [shown] = steps(title);
+    if (!shown) throw new Error('no plan');
+    const [first] = cardsAt(shown, shown.first, FPS);
+    expect(first?.opacity).toBeGreaterThan(0);
+    expect(first?.opacity).toBeLessThan(0.5);
+    expect(cardsAt(shown, end(shown) - 1, FPS)).toMatchObject([{ card: TITLE, opacity: 1 }]);
+    // The app, from the title: going, then gone.
+    expect(cardsAt(tap, tap.first, FPS)[0]?.opacity).toBeGreaterThan(0.5);
+    expect(cardsAt(tap, tap.first + FADE_SECONDS * FPS, FPS)).toEqual([]);
+    // One card over another of another kind; one of the same kind is changed at once.
+    expect(cardsAt(one, one.first, FPS)).toMatchObject([
+      { card: LIST, opacity: 1 },
+      { card: panel('One') },
+    ]);
+    expect(cardsAt(two, two.first, FPS)).toEqual([{ card: panel('Two'), opacity: 1, frame: 0 }]);
+  });
+
+  it('shows the list as soon as the tap has asked for it, and lets it be read before it is pressed', () => {
+    expect((end(tap) - tap.act) / FPS).toBeCloseTo(TOUCH_SECONDS + REST_SECONDS, 1);
+    expect((list.act - list.first) / FPS).toBeCloseTo(CAMERA_SECONDS, 1);
+    if (!pair) throw new Error('no plan');
+    expect(opensList(pair, tap)).toBe(true);
+    expect(opensList(pair, list)).toBe(false);
+    expect(opensList(pair, one)).toBe(false);
+  });
+
+  it('waits for a whole second before a chapter and at the end, and nowhere else', () => {
+    expect((title?.first ?? 0) % FPS).not.toBe(0);
+    expect((pair?.first ?? 1) % FPS).toBe(0);
+    expect(plan.frames % FPS).toBe(0);
+  });
+
+  it('keeps a step’s number and name up until the next chapter', () => {
+    expect(hello?.stepName).toBeUndefined();
+    expect(pair?.stepName).toEqual({ number: 1, title: 'Pair' });
+    expect(more?.stepName).toEqual({ number: 1, title: 'Pair' });
+    expect(PLAN.scenes.every(({ stepName }) => stepName === undefined)).toBe(true);
+  });
+
+  it('credits the host where she is seen, and nobody where she is not', () => {
+    expect(plan.credits[0]?.text).toBe(
+      'Zigs: Rain Rig (CC BY 4.0) Blender Foundation | studio.blender.org, changed.',
+    );
+    expect(PLAN.credits).toEqual([]);
+  });
+
+  it('writes about.json with the credits as lines to paste, the licence’s address in hers', () => {
+    const request = { shape: 'tablet', fps: FPS } as const;
+    expect(JSON.parse(tutorialAbout(plan, request, 'On Your Left 1.2.3 (abc1234)'))).toEqual({
+      title: 'A check',
+      madeFrom: 'On Your Left 1.2.3 (abc1234)',
+      seconds: plan.seconds,
+      shape: 'tablet',
+      fps: FPS,
+      credits: [
+        'Zigs: Rain Rig (CC BY 4.0) Blender Foundation | studio.blender.org, changed. https://creativecommons.org/licenses/by/4.0/',
+        'Map data © OpenStreetMap contributors',
+      ],
+    });
+    expect(JSON.parse(tutorialAbout(PLAN, request, 'x'))).toMatchObject({ credits: [] });
+  });
+
+  it('looks over one frame of every step, with its caption up where it has one', () => {
+    const frames = sheetFrames(plan);
+    const all = plan.scenes.flatMap((scene) => scene.steps);
+    expect(frames).toHaveLength(all.length);
+    all.forEach((step, index) => {
+      const frame = frames[index] ?? -1;
+      expect(frame).toBeGreaterThanOrEqual(step.first);
+      expect(frame).toBeLessThan(end(step));
+      expect(lineAt(plan, frame / FPS)?.text).toBe(step.lines.at(-1)?.text);
+    });
   });
 });

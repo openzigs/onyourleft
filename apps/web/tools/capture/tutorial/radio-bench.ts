@@ -17,7 +17,10 @@
  *
  * ⚠️ The browser's own list of devices is the browser's window and not the
  * page's, so no film of the page can show it: a press of *Pair* picks the
- * made-up device at once, or fails as {@link DeviceState} says.
+ * made-up device at once, or fails as {@link DeviceState} says. Where a tutorial
+ * draws a list of its own in its place (`tutorial-cards.ts`), the app is kept
+ * waiting as the browser would keep it, from {@link CaptureRadio.openList} until
+ * {@link CaptureRadio.closeList} (#5010).
  */
 
 import {
@@ -64,6 +67,14 @@ export interface BluetoothChange {
 export interface CaptureRadio {
   readonly bluetooth: BluetoothPort;
   change(change: BluetoothChange): void;
+  /** The next press of *Pair* waits for {@link closeList}. */
+  openList(): void;
+  /**
+   * The device called `name` is chosen from the list the app is waiting on, or
+   * with none, the list is closed. Throws where the app is not waiting, or asked
+   * for another kind of device.
+   */
+  closeList(name?: string): void;
   /** One turn of the made-up devices' clock, {@link TICK_MS} of it. */
   tick(): void;
 }
@@ -101,6 +112,8 @@ export function strapReading(n: number): Uint8Array {
 }
 
 type DeviceKey = keyof BluetoothChange;
+
+const NAMES: Readonly<Record<DeviceKey, string>> = { trainer: TRAINER_NAME, strap: STRAP_NAME };
 
 /** The made-up devices over the scripted stack; nothing moves until {@link CaptureRadio.tick}. */
 export function createCaptureRadio(): CaptureRadio {
@@ -149,6 +162,10 @@ export function createCaptureRadio(): CaptureRadio {
   let answered = 0;
   /** When the connection now being refused was first seen, in ticks. */
   let refusing: number | undefined;
+  /** Whether the next request waits for the drawn list, and the one that is waiting. */
+  let listed = false;
+  let waiting:
+    { readonly key: DeviceKey | undefined; readonly close: (chosen: boolean) => void } | undefined;
 
   /** Which made-up device a request for `options` is after, if either. */
   const wanted = (
@@ -190,9 +207,15 @@ export function createCaptureRadio(): CaptureRadio {
   return {
     bluetooth: {
       ...bluetooth,
-      requestDevice: (options) => {
+      requestDevice: async (options) => {
         const key = wanted(options);
-        const asked = key === undefined ? 'not-listed' : state[key];
+        const chosen =
+          !listed ||
+          (await new Promise<boolean>((close) => {
+            listed = false;
+            waiting = { key, close };
+          }));
+        const asked = key === undefined || !chosen ? 'not-listed' : state[key];
         if (asked === 'blocked') {
           bench.setChooser({ kind: 'fail', error: domError('NotAllowedError') });
         } else if (asked === 'not-listed' || asked === 'lost') {
@@ -204,6 +227,18 @@ export function createCaptureRadio(): CaptureRadio {
         else bench.release('connect');
         return bluetooth.requestDevice(options);
       },
+    },
+    openList: () => {
+      listed = true;
+    },
+    closeList: (name) => {
+      if (waiting === undefined) throw new Error('tutorial: the app is not choosing a device');
+      const { key, close } = waiting;
+      if (name !== undefined && (key === undefined || NAMES[key] !== name)) {
+        throw new Error(`tutorial: the app did not ask for ${name}`);
+      }
+      waiting = undefined;
+      close(name !== undefined);
     },
     change: (change) => {
       for (const key of ['trainer', 'strap'] as const) {

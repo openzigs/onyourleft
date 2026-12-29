@@ -5,7 +5,7 @@
  * helmet with a green band round its lower edge, and a green bicycle. Colours
  * alone, over the app's own models and maps; the cuffs of the jersey are white
  * in those already. The film's alone: a ride draws the rider in the kit they
- * chose, on a pale bicycle. Read by `three-renderer.ts` in the capture build,
+ * chose, on the scheme a ride loads. Read by `three-renderer.ts` in the capture build,
  * for a shot with a camera of its own, and by nothing else.
  *
  * Pure: no three, no DOM.

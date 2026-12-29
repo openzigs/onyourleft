@@ -26,14 +26,15 @@
  * | | the stylised rider | the realistic rider (#369) |
  * |---|---|---|
  * | body | these parts, as solids | MakeHuman's CC0 base mesh, rigged, cut to 24 bones (`tools/realistic/blender/process_rider.py`) |
- * | bicycle | these parts, as solids — a race bike with a drop bar since #369 | **these parts**, drawn round and spoked by `three-renderer.ts` §`RealisticRiderBelt` |
+ * | bicycle | these parts, as solids — a race bike with a drop bar since #369 | since #5037 a road bike modelled for it by a script here (`aero-bike.ts`, ADR 0122) |
  * | legs | {@link legBones}, as instanced tubes | {@link riderJoints} — the same solve — with each bone of the body aimed at it every frame |
  * | where it ships | every rung | the realistic rungs, which a rider reaches only by choosing the realistic world (#475) |
  *
- * ⚠️ **The bicycle is these numbers in both worlds, and since #369 it is a
- * RACE bicycle: a drop bar, built here, in the one place that also decides
- * where the hands go.** That is a finding rather than a shortcut, and the
- * search that produced it is written out below so that nobody runs it again.
+ * ⚠️ **Since #369 the bicycle is a RACE bicycle: a drop bar, built here, in
+ * the one place that also decides where the hands go**, in both worlds: the
+ * road bike is modelled to these grips, saddle and cranks. That no bicycle was
+ * downloaded is a finding rather than a shortcut, and the search that produced
+ * it is written out below so that nobody runs it again.
  *
  * ### What was searched for a road bicycle, on 2026-09-22, and what each
  * source's licence actually said
@@ -79,7 +80,7 @@
  *      keeps Kenney's alone. Each fails in a different world and neither
  *      fits either.
  *    - **budget.** The genuinely realistic ones run 149 535 to 454 503 faces
- *      against `realistic-budget.ts` §`REALISTIC_BICYCLE_TRIANGLES`' 12 000 —
+ *      against `realistic-budget.ts` §`AERO_BIKE_TRIANGLES`' 12 000 —
  *      a 12× to 38× decimation of an object that is mostly thin tubes and
  *      spokes, which is where a decimator does its worst work.
  * 4. ⚠️ **And none of them can be fetched at all from a machine with no
@@ -438,11 +439,6 @@ export type RiderSolid =
       readonly start: number;
       /** How far it sweeps from there. */
       readonly sweep: number;
-      /**
-       * #3211: built from fewer pieces, for a bar nobody is near enough to
-       * count the sides of. @see RIDER_STAND_IN_BICYCLE_PARTS
-       */
-      readonly coarse?: true | undefined;
     }
   | { readonly shape: 'ball'; readonly radius: number }
   /**
@@ -1399,28 +1395,6 @@ function tubeBuilt(made: RiderPart, how: { readonly sides: number } | 'open'): R
 }
 
 /**
- * A stand-in's bicycle — #3211: {@link RIDER_BICYCLE_PARTS}, every part where
- * it is, built from fewer triangles. A tube's two ends are left off, since
- * each is inside a joint, and a bar's bend is turned from fewer pieces.
- *
- * ⚠️ **This is what pays for the stand-in's body.** A realistic frame's remote
- * riders are priced at the stylised rider's triangles
- * (`realistic-budget.ts` §`REALISTIC_REMOTE_STYLISED_RIDERS`) and that sum has
- * no room left, so a rounder trunk has to be paid for out of the same rider.
- * The two bends alone were 240 of a rider's triangles, on a curve of 6.5 cm
- * radius that the realistic world shows from metres behind.
- * `three-renderer.test.ts` §"#3211" holds the whole stand-in to the stylised
- * rider's count, mesh by mesh, and this bicycle to the stylised one's extent.
- */
-export const RIDER_STAND_IN_BICYCLE_PARTS: readonly RiderPart[] = RIDER_BICYCLE_PARTS.map((each) =>
-  each.solid.shape === 'tube'
-    ? tubeBuilt(each, 'open')
-    : each.solid.shape === 'bend'
-      ? { ...each, solid: { ...each.solid, coarse: true } }
-      : each,
-);
-
-/**
  * A stand-in's upper body — #3211: a trunk turned from an outline (the hips
  * in the shorts, the back and shoulders in the jersey, a bare neck), arms
  * bent at the elbow with bare forearms, and a helmet longer than it is wide.
@@ -1434,8 +1408,9 @@ export const RIDER_STAND_IN_BICYCLE_PARTS: readonly RiderPart[] = RIDER_BICYCLE_
  * {@link RIDER_HALF_WIDTH_METRES} describe the rider's own avatar and what is
  * sized from it, and no stand-in is that.
  *
- * ⚠️ **Paid for by {@link RIDER_STAND_IN_BICYCLE_PARTS}**: the whole stand-in
- * submits no more triangles than the stylised rider it replaces.
+ * ⚠️ **Paid for by its bicycle**, which since #5037 is the far level of the
+ * realistic road bike (`realistic-budget.ts` §`AERO_BIKE_TRIANGLES`): the whole
+ * stand-in submits no more triangles than the stylised rider it replaces.
  */
 function standInParts(shoulderAcross: number): RiderPart[] {
   // The shoulders reach past the arms, so an arm's open end is inside them.
@@ -1584,7 +1559,8 @@ export function steerAngle(yawRate: number, speed: number): number {
  * Where `point`, in the bicycle's frame, is drawn with the bars turned by
  * `steer` — #2494: turned about {@link STEERING_AXIS} by that angle (a
  * right-handed turn about the axis pointing down the head tube, so a positive
- * steer takes the front to the rider's right). Written into `into`, which is
+ * steer takes the front to the rider's right), or about `about` where a
+ * bicycle's own is elsewhere: `aero-bike.ts`'. Written into `into`, which is
  * returned; allocates nothing. The renderer's vertex shader turns the front's
  * vertices by exactly this, and the realistic rider's grips by this.
  */
@@ -1592,8 +1568,9 @@ export function steeredPoint(
   point: { readonly x: number; readonly y: number; readonly z: number },
   steer: number,
   into: { x: number; y: number; z: number },
+  about: { readonly point: JointPoint; readonly direction: JointPoint } = STEERING_AXIS,
 ): { x: number; y: number; z: number } {
-  const { point: on, direction: axis } = STEERING_AXIS;
+  const { point: on, direction: axis } = about;
   const x = point.x - on.x;
   const y = point.y - on.y;
   const z = point.z - on.z;

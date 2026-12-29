@@ -192,6 +192,7 @@ import {
   MeshBasicMaterial,
   MeshDepthMaterial,
   MeshLambertMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   NearestFilter,
   NoBlending,
@@ -454,12 +455,12 @@ import {
   HOUSE_KIT,
   PACER_KIT,
   CRANK_AXIS_Z,
+  CRANK_LENGTH_METRES,
   FOOT_BALL_SHARE,
   FOOT_TOE_DOWN_RADIANS,
   LEG_BONE_COUNT,
   LIMB_RADIUS_METRES,
   RIDER_BICYCLE_PARTS,
-  RIDER_STAND_IN_BICYCLE_PARTS,
   RIDER_STAND_IN_PARTS_BY_BODY,
   RIDER_UPPER_BODY_PARTS_BY_BODY,
   STAND_IN_LEGS,
@@ -495,17 +496,30 @@ import {
   type StrokeTracker,
 } from './posture';
 import {
-  cassetteUv,
-  chainringUv,
-  HUB_RADIUS_METRES,
-  HUB_WIDTH_METRES,
-  paintUv,
-  PLAIN_METAL_UV,
-  PLAIN_RUBBER_UV,
-  tapeUv,
-  tyreUv,
-  type Uv,
-} from './bicycle-surfaces';
+  AERO_BIKE_PAINT,
+  AERO_BIKE_PARTS,
+  AERO_CRANK_REST_RADIANS,
+  AERO_FRONT_HUB_Z,
+  AERO_PEDAL_ACROSS_METRES,
+  AERO_REAR_HUB_Z,
+  AERO_RING_TEETH,
+  AERO_STEERING_AXIS,
+  aeroBikePart,
+  emptyWheelTracker,
+  jockeyRatio,
+  movedBikePoint,
+  panelShare,
+  AERO_SWEPT,
+  DISC_BLURRED,
+  DISC_OCCLUSION_GLSL,
+  WHEEL_HAZE_GLSL,
+  WHEEL_HAZE_RADIUS_METRES,
+  trackWheel,
+  type AeroBikeMotion,
+  type AeroBikePaint,
+  type AeroBikePart,
+  type WheelTracker,
+} from './aero-bike';
 import {
   DAY_RIM,
   DUSK_RIM,
@@ -607,8 +621,9 @@ import { SCENERY_CYCLISTS_MAX, type SceneryCyclist } from './scenery-cyclists';
 import {
   isRealisticVegetation,
   PHOTOGRAPHIC_STRUCTURE_SURFACES,
-  REALISTIC_BICYCLE_MAPS,
+  REALISTIC_BICYCLE,
   REALISTIC_BICYCLE_MAP_NAMES,
+  realisticBicycleMaps,
   REALISTIC_RIDER,
   REALISTIC_RIDER_BODIES,
   REALISTIC_RIDER_CRASH_CLIP,
@@ -653,6 +668,9 @@ import {
   type RealisticWorldOutcome,
   type RoadsideModel,
   type StructureSurface,
+  AERO_BIKE_DEFAULT_SCHEME,
+  AERO_BIKE_SCHEMES,
+  type AeroBikeScheme,
 } from './realistic-assets';
 import { LITTER_CAPACITY, LITTER_KINDS, litterOf, type LitterKind } from './litter';
 import { REALISTIC_TRANSCODER_DIRECTORY } from './transcoder-files';
@@ -1304,13 +1322,14 @@ import { dressingParts, type DressingPiece } from './course-dressing';
  * and put a sorted object into a scene that has none. A desaturated grey reads
  * as a ghost at every distance measured and costs nothing.
  */
+const UNTINTED = 0xffffff;
 const RIDER_TINTS: Record<RiderMarker['kind'], number> = {
-  rider: 0xffffff,
+  rider: UNTINTED,
   bot: 0xc2410c,
   ghost: 0x64748b,
   // #783: another real rider in a room wears the blue kit untinted — a rider
   // in blue, where the pacer is orange over it and the ghost is grey.
-  remote: 0xffffff,
+  remote: UNTINTED,
 };
 
 /**
@@ -4501,12 +4520,16 @@ export class RiderBelt {
   /**
    * The bicycle and the upper bodies each world draws — #3211: the stylised
    * world's own, and the realistic world's stand-ins (`bicycle.ts`
-   * §`RIDER_STAND_IN_PARTS_BY_BODY`, §`RIDER_STAND_IN_BICYCLE_PARTS`), shaped
+   * §`RIDER_STAND_IN_PARTS_BY_BODY`, on #5037's far road bike), shaped
    * and dressed as the realistic body beside them is. The three meshes wear
    * one set or the other, so a world costs no draw call the other does not;
    * each set shares its mesh's per-instance channels.
    */
-  readonly #shapes: Readonly<Record<QualitySettings['world'], RiderShapes>>;
+  #shapes: Readonly<Record<QualitySettings['world'], RiderShapes>>;
+  /** The far road bike the realistic shapes ride, once a realistic world has one. @see setWorld */
+  #far: AeroBikeShapes['far'] | undefined;
+  /** Its paint's base colour, sRGB: what an untinted stand-in's frame is. */
+  #farPaint = UNTINTED;
   /** The rung's shading. @see setShading */
   #shading: QualitySettings['shading'] = 'lit';
   /**
@@ -4599,8 +4622,8 @@ export class RiderBelt {
     withKitPerInstance(this.#materials.flat);
     // #2494: the bars turned by each rider's steer, the arms' hands with them;
     // #2596: and every part of a rider faded by its instance.
-    withRiderInstance(this.#materials.lit, true);
-    withRiderInstance(this.#materials.flat, true);
+    withRiderInstance(this.#materials.lit, STEERING_AXIS);
+    withRiderInstance(this.#materials.flat, STEERING_AXIS);
     // #3408: and each bicycle's rear light, red at dusk.
     withDuskGlow(this.#materials.lit, 'oylTailLampGlow');
     withDuskGlow(this.#materials.flat, 'oylTailLampGlow');
@@ -4660,13 +4683,22 @@ export class RiderBelt {
     this.#shapes = {
       stylised: {
         bicycle: this.#bodies.geometry,
+        cranks: this.#cranksets.geometry,
         male: this.#torsos.geometry,
         female: this.#femaleTorsos.geometry,
       },
+      // #5037: on the stylised bicycle until {@link setWorld} is given the realistic world's.
       realistic: {
-        bicycle: standInGeometry(RIDER_STAND_IN_BICYCLE_PARTS, this.#bodies.geometry),
-        male: standInGeometry(RIDER_STAND_IN_PARTS_BY_BODY.male, this.#torsos.geometry),
-        female: standInGeometry(RIDER_STAND_IN_PARTS_BY_BODY.female, this.#femaleTorsos.geometry),
+        bicycle: this.#bodies.geometry,
+        cranks: this.#cranksets.geometry,
+        male: standInGeometry(
+          mergedParts(RIDER_STAND_IN_PARTS_BY_BODY.male),
+          this.#torsos.geometry,
+        ),
+        female: standInGeometry(
+          mergedParts(RIDER_STAND_IN_PARTS_BY_BODY.female),
+          this.#femaleTorsos.geometry,
+        ),
       },
     };
     this.#group.visible = false;
@@ -4859,8 +4891,28 @@ export class RiderBelt {
    * Which world's light the riders are drawn in — #3176. The realistic world
    * lights them as it lights its other primitives (@see #physical); an unlit
    * rung's flat material is the same in both.
+   *
+   * @param far the realistic world's far road bike — #5037. The stand-ins
+   *   ride a copy of it from here on.
    */
-  setWorld(world: QualitySettings['world']): void {
+  setWorld(world: QualitySettings['world'], far?: AeroBikeShapes['far']): void {
+    if (far !== undefined && far !== this.#far) {
+      const { stylised, realistic } = this.#shapes;
+      if (this.#far !== undefined) {
+        realistic.bicycle.dispose();
+        realistic.cranks.dispose();
+      }
+      this.#far = far;
+      this.#farPaint = this.#tint.setRGB(...far.base).getHex();
+      this.#shapes = {
+        stylised,
+        realistic: {
+          ...realistic,
+          bicycle: standInGeometry(far.bicycle.clone(), stylised.bicycle),
+          cranks: standInGeometry(far.cranks.clone(), stylised.cranks),
+        },
+      };
+    }
     if (world !== this.#world) {
       // #3211: a stand-in's legs are another girth, so every leg is posed afresh.
       this.#posed.fill(Number.NaN);
@@ -4869,6 +4921,7 @@ export class RiderBelt {
     // #3211: and shaped and dressed as the realistic body beside them is.
     const shapes = this.#shapes[world];
     this.#bodies.geometry = shapes.bicycle;
+    this.#cranksets.geometry = shapes.cranks;
     this.#torsos.geometry = shapes.male;
     this.#femaleTorsos.geometry = shapes.female;
     this.#mount();
@@ -4920,8 +4973,8 @@ export class RiderBelt {
       mesh.dispose();
     }
     // #3211: and the shapes of the world the belt is not drawn in.
-    for (const { bicycle, male, female } of Object.values(this.#shapes)) {
-      for (const geometry of [bicycle, male, female]) geometry.dispose();
+    for (const { bicycle, cranks, male, female } of Object.values(this.#shapes)) {
+      for (const geometry of [bicycle, cranks, male, female]) geometry.dispose();
     }
     // Both of each pair, for the reason `ScatterBelt.dispose` gives: only one
     // of the two is mounted, and the other would leak.
@@ -4970,6 +5023,17 @@ export class RiderBelt {
     }
     // #3211: a stand-in's thighs are in the shorts and its shins bare.
     const standIn = this.#world === 'realistic';
+    // #5037: its paint is its own green, or under a tint the tint alone.
+    if (standIn) {
+      const own = RIDER_TINTS[marker.kind] === UNTINTED;
+      writeKitChannel(
+        this.#bodies,
+        KIT_JERSEY_ATTRIBUTE,
+        slot,
+        own ? this.#farPaint : UNTINTED,
+        this.#tint,
+      );
+    }
     // #3214: and its skin is this rider's own tone, which no tint reaches —
     // in the upper body's limb channel, which a stand-in's has no other use
     // for (@see KIT_SKIN), and a bare shin's.
@@ -5342,6 +5406,20 @@ function contactShadowGeometry(): BufferGeometry {
  * up the heights that could have cast onto it (`rider-silhouette.ts`
  * §`silhouetteCoverage` is the same arithmetic in TypeScript). The ghost
  * casts none (`contact-shadow.ts` §`CASTS_CONTACT_SHADOW`).
+ *
+ * ## And the haze of their wheels, in the same draw — #5037
+ *
+ * A fast wheel's dark spokes are a haze that hides some of what is behind it
+ * (`aero-bike.ts` §`wheelHaze`): black at an alpha, with no depth write,
+ * drawn after everything solid, which is what this draw already is. So a
+ * blurred wheel is one more instance of the one square, stood up at its hub,
+ * and costs two triangles and no draw call. The village frames have no call
+ * to spare (`realistic-budget.ts` §`REALISTIC_VILLAGE_DRAW_CALLS`). It was
+ * dithered in the bicycle's own opaque mesh first, and at a few metres that
+ * was a net of black dots.
+ *
+ * The hazes come first in the mesh, so that a frame which draws no
+ * silhouettes ({@link setShown}) still draws them.
  */
 export class RiderSilhouetteBelt {
   readonly #day: SilhouettePicture;
@@ -5372,6 +5450,8 @@ export class RiderSilhouetteBelt {
   readonly #up = new Vector3(0, 1, 0);
   readonly #unit = new Vector3(1, 1, 1);
   #shown = false;
+  /** How many of the mesh's instances, its first, are wheels' hazes. */
+  #hazes = 0;
 
   constructor(silhouettes: RiderSilhouettes) {
     this.#day = silhouettePicture(silhouettes.day);
@@ -5409,6 +5489,9 @@ export class RiderSilhouetteBelt {
         fragmentShader: SILHOUETTE_FRAGMENT,
         transparent: true,
         depthWrite: false,
+        // #5037: a wheel's haze is seen from both sides, in the one pass a
+        // `ShaderMaterial` draws its two sides in.
+        side: DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -4,
@@ -5422,11 +5505,14 @@ export class RiderSilhouetteBelt {
       new BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1]), 3),
     );
     geometry.setIndex([0, 2, 1, 0, 3, 2]);
+    // Every rider's silhouette, and the hazes of both wheels of every realistic bicycle.
+    const slots = STYLISED_RIDER_SLOTS + 2 * REALISTIC_RIDER_INSTANCES;
     // #2596: the third is how much of the rider casting it is faded out.
-    this.#throws = new InstancedBufferAttribute(new Float32Array(STYLISED_RIDER_SLOTS * 3), 3);
+    // #5037: the fourth is how much of a wheel's haze is drawn, 0 for a silhouette.
+    this.#throws = new InstancedBufferAttribute(new Float32Array(slots * 4), 4);
     this.#throws.setUsage(DynamicDrawUsage);
     geometry.setAttribute('oylThrow', this.#throws);
-    this.#mesh = new InstancedMesh(geometry, this.#material, STYLISED_RIDER_SLOTS);
+    this.#mesh = new InstancedMesh(geometry, this.#material, slots);
     this.#mesh.instanceMatrix.setUsage(DynamicDrawUsage);
     this.#mesh.count = 0;
     this.#mesh.frustumCulled = false;
@@ -5447,13 +5533,22 @@ export class RiderSilhouetteBelt {
     return material === this.#material;
   }
 
-  /** Whether the silhouettes are drawn at all. */
+  /** Whether the silhouettes are drawn at all. The wheels' hazes are, either way. */
   setShown(on: boolean): void {
     this.#shown = on;
-    if (!on) {
-      this.#mesh.count = 0;
-      this.#mesh.visible = false;
-    }
+    if (!on) this.#draw(this.#hazes);
+  }
+
+  /** Draws nothing until the next {@link place}: the riders are not on the frame. */
+  clear(): void {
+    this.setShown(false);
+    this.#hazes = 0;
+    this.#draw(0);
+  }
+
+  #draw(count: number): void {
+    this.#mesh.count = count;
+    this.#mesh.visible = count > 0;
   }
 
   /**
@@ -5504,14 +5599,22 @@ export class RiderSilhouetteBelt {
    * One silhouette per rider who casts one, under this frame's sun, as light
    * as the rider is faded out (#2596): none for a rider faded out entirely.
    * Allocates nothing.
+   *
+   * @param wheels gives each blurred wheel of the frame's bicycles, where it
+   * is and how much of its haze to draw. @see RealisticRiderBelt.eachHaze
    */
-  place(markers: readonly RiderMarker[], sun: SunStyle, fade?: RiderFadeLine): void {
-    if (!this.#shown) {
-      return;
-    }
-    let slot = 0;
+  place(
+    markers: readonly RiderMarker[],
+    sun: SunStyle,
+    fade?: RiderFadeLine,
+    wheels?: (haze: (wheel: Matrix4, share: number) => void) => void,
+  ): void {
+    this.#hazes = 0;
+    wheels?.(this.#haze);
+    let slot = this.#hazes;
+    const last = slot + (this.#shown ? STYLISED_RIDER_SLOTS : 0);
     for (const marker of markers) {
-      if (slot >= STYLISED_RIDER_SLOTS) {
+      if (slot >= last) {
         break;
       }
       const faded = riderFaded(marker, fade);
@@ -5521,14 +5624,20 @@ export class RiderSilhouetteBelt {
       this.#position.set(marker.x, marker.y + CONTACT_SHADOW_LIFT_METRES, marker.z);
       this.#turn.setFromAxisAngle(this.#up, Math.atan2(marker.headingX, marker.headingZ));
       this.#mesh.setMatrixAt(slot, this.#matrix.compose(this.#position, this.#turn, this.#unit));
-      this.#throws.setXYZ(slot, this.#throw.x, this.#throw.z, faded);
+      this.#throws.setXYZW(slot, this.#throw.x, this.#throw.z, faded, 0);
       slot += 1;
     }
-    this.#mesh.count = slot;
+    this.#draw(slot);
     this.#mesh.instanceMatrix.needsUpdate = true;
     this.#throws.needsUpdate = true;
-    this.#mesh.visible = slot > 0;
   }
+
+  readonly #haze = (wheel: Matrix4, share: number): void => {
+    if (share <= 0) return;
+    this.#mesh.setMatrixAt(this.#hazes, wheel);
+    this.#throws.setXYZW(this.#hazes, 0, 0, 0, share);
+    this.#hazes += 1;
+  };
 
   dispose(): void {
     this.#mesh.geometry.dispose();
@@ -5586,7 +5695,7 @@ function silhouettePicture(silhouette: RiderSilhouette): SilhouettePicture {
  * @see RiderSilhouetteBelt
  */
 const SILHOUETTE_VERTEX = /* glsl */ `
-attribute vec3 oylThrow;
+attribute vec4 oylThrow;
 uniform vec4 oylBounds;
 uniform vec2 oylRim;
 uniform vec3 oylReads;
@@ -5603,10 +5712,16 @@ varying float vOylOften;
 varying vec2 vOylLow;
 varying vec2 vOylHigh;
 varying vec2 vOylEnds;
+varying vec3 vOylHaze;
 ${LIGHT_UNIFORMS_GLSL}
 ${LIGHT_NEAR_GLSL}
 ${RIDER_EDGE_GLSL}
 void main() {
+  vOylHaze = vec3((2.0 * position.xz - 1.0) * ${glslFloat(WHEEL_HAZE_RADIUS_METRES)}, oylThrow.w);
+  if (oylThrow.w > 0.0) {
+    gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, vOylHaze.xy, 1.0);
+    return;
+  }
   vOylFaded = oylThrow.z;
   float margin = ${glslFloat(SILHOUETTE_MARGIN_METRES)};
   float topAcross = oylBounds.z * oylThrow.x;
@@ -5681,8 +5796,14 @@ varying float vOylOften;
 varying vec2 vOylLow;
 varying vec2 vOylHigh;
 varying vec2 vOylEnds;
+varying vec3 vOylHaze;
 ${CONTACT_GLSL}
+${WHEEL_HAZE_GLSL}
 void main() {
+  if (vOylHaze.z > 0.0) {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, vOylHaze.z * oylWheelHaze(length(vOylHaze.xy)));
+    return;
+  }
   float height = oylBounds.z;
   float reach = oylBounds.w;
   float low = max(max(0.0, vOylLow.x), max(vOylLow.y, vOylEnds.x));
@@ -6064,19 +6185,22 @@ const STEER_ATTRIBUTE = 'oylSteer';
  * The instance attribute every rider mesh carries — one vertex attribute slot:
  * `.x` how far the rider's bars are turned, in radians (#2494), and `.y` how
  * much of the rider is faded out (#2596, `rider-fade.ts` §`riderFaded`). A
- * `vec2`, but on the realistic bicycle's rubber and metal a `vec3`, with `.z`
- * how far the wheels have turned (#4944). A mesh without it reads noughts:
- * bars straight, drawn whole, wheels as they were built.
+ * `vec2`, but on the realistic bicycle a `vec4`, with `.z` how far its wheels
+ * are drawn turned (#4944) and `.w` how far its cranks are (#5037). A mesh
+ * without it reads noughts: bars straight, drawn whole.
  */
 const RIDER_INSTANCE_ATTRIBUTE = 'oylRiderInstance';
 /**
- * The vertex attribute that says which wheel of the realistic bicycle a vertex
- * is part of — #4944: how far ahead of the bicycle's own origin that wheel's
- * hub is, in metres, and nought for a part that is no wheel's (neither hub is
- * at nought). Both hubs are at `bicycle.ts` §`WHEEL_RADIUS`'s height, which is
- * the rest of the axle {@link withRiderInstance} turns the vertex about.
+ * What the realistic bicycle's moving parts read beside
+ * {@link RIDER_INSTANCE_ATTRIBUTE} — #5037, three numbers a bicycle: how far
+ * its left and its right pedal are tipped toe-down, and how far its spokes are
+ * blurred (`aero-bike.ts` §`trackWheel`).
  */
-const WHEEL_HUB_ATTRIBUTE = 'oylWheelHub';
+const BICYCLE_STROKE_ATTRIBUTE = 'oylBicycleStroke';
+/** What a vertex of the realistic bicycle moves with: its place in `aero-bike.ts` §`AERO_BIKE_PARTS`. */
+const BICYCLE_PART_ATTRIBUTE = 'oylBicyclePart';
+/** What a fast wheel does to the piece a vertex is of: `aero-bike.ts` §`AERO_SWEPT`. */
+const BICYCLE_SWEPT_ATTRIBUTE = 'oylBicycleSwept';
 
 /**
  * The fade of #2596 in GLSL: a fragment is kept only where the screen-space
@@ -6094,14 +6218,18 @@ const WHEEL_HUB_ATTRIBUTE = 'oylWheelHub';
 function riderFadeDiscard(fade: string): string {
   return /* glsl */ `
   if (${fade} != 0.0) {
-    float oylRiderDither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float oylRiderDither = ${RIDER_DITHER_GLSL};
     if (oylRiderDither < ${fade}) discard;
     if (${fade} < 0.0 && oylRiderDither >= -(${fade})) discard;
   }
 `;
 }
 
-/** The materials {@link withRiderInstance} has taught. */
+/** The screen-space hash of {@link riderFadeDiscard}, `0` to `1`. */
+const RIDER_DITHER_GLSL =
+  'fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))';
+
+/** The materials {@link withRiderInstance} and {@link withMovingBicycle} have taught. */
 const RIDER_FADE_TAUGHT = new WeakSet<Material>();
 
 /**
@@ -6123,33 +6251,27 @@ export function fadesRiders(material: Material): boolean {
  *
  * - **The fade** (#2596), always: the instance's `.y` handed to the fragment,
  *   which discards that share of its pixels ({@link riderFadeDiscard}).
- * - **The steer** (#2494), when `steering`: every vertex turned about
- *   `bicycle.ts` §`STEERING_AXIS` by its own {@link STEER_ATTRIBUTE} times its
- *   instance's `.x`, before the instance's matrix places it —
+ * - **The steer** (#2494), when `steering`: every vertex turned about that
+ *   axis (`bicycle.ts` §`STEERING_AXIS`, or in the realistic world
+ *   `aero-bike.ts` §`AERO_STEERING_AXIS`) by its own {@link STEER_ATTRIBUTE}
+ *   times its instance's `.x`, before the instance's matrix places it —
  *   `bicycle.ts` §`steeredPoint`'s Rodrigues turn, written once more in GLSL,
  *   and its normal with it. So the bars turn with no draw call added. A
  *   geometry without the attributes reads them as nought (WebGL's default for
  *   an attribute with no array) and is drawn as it was: the cranks and the
  *   legs share a material with the frame.
- * - **The wheels** (#4944), when `rolling`: the instance attribute is a `vec3`
- *   here, and every vertex of a wheel ({@link WHEEL_HUB_ATTRIBUTE}) is turned
- *   about its own axle by the instance's `.z`, its normal with it — `+Y`
- *   toward `+Z`, as the cranks turn — and only THEN steered, so the front
- *   wheel turns about the axle the bars have turned. On the realistic
- *   bicycle's rubber and metal alone. The cranks share the metal and say
- *   neither which wheel nor how far, so they read noughts and stay.
  *
  * Chained after whatever patch the material already had. Idempotent.
  */
-function withRiderInstance<M extends Material>(material: M, steering: boolean, rolling = false): M {
+function withRiderInstance<M extends Material>(
+  material: M,
+  steering: typeof STEERING_AXIS | typeof AERO_STEERING_AXIS | false,
+): M {
   if (RIDER_FADE_TAUGHT.has(material)) return material;
   RIDER_FADE_TAUGHT.add(material);
   const earlier = material.onBeforeCompile.bind(material);
   const earlierKey = material.customProgramCacheKey();
   const spliced = steering ? "#2494's steering" : "#2596's rider fade";
-  const { point, direction } = STEERING_AXIS;
-  const vector = (each: { x: number; y: number; z: number }): string =>
-    `vec3(${[each.x, each.y, each.z].map((value) => value.toFixed(9)).join(', ')})`;
   const steer = `${STEER_ATTRIBUTE} * ${RIDER_INSTANCE_ATTRIBUTE}.x`;
   material.onBeforeCompile = (shader, renderer) => {
     earlier(shader, renderer);
@@ -6157,32 +6279,13 @@ function withRiderInstance<M extends Material>(material: M, steering: boolean, r
       shader.vertexShader,
       '#include <common>',
       /* glsl */ `#include <common>
-attribute ${rolling ? 'vec3' : 'vec2'} ${RIDER_INSTANCE_ATTRIBUTE};
+attribute vec2 ${RIDER_INSTANCE_ATTRIBUTE};
 varying float vOylRiderFade;
-${
-  steering
-    ? `attribute float ${STEER_ATTRIBUTE};
-vec3 oylTurned(vec3 v, float angle) {
-  vec3 k = ${vector(direction)};
-  float c = cos(angle);
-  return v * c + cross(k, v) * sin(angle) + k * dot(k, v) * (1.0 - c);
-}`
-    : ''
-}${
-        rolling
-          ? `
-attribute float ${WHEEL_HUB_ATTRIBUTE};
-vec3 oylRolled(vec3 v) {
-  float c = cos(${RIDER_INSTANCE_ATTRIBUTE}.z);
-  float s = sin(${RIDER_INSTANCE_ATTRIBUTE}.z);
-  return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
-}`
-          : ''
-      }`,
+${steering === false ? '' : `attribute float ${STEER_ATTRIBUTE};\n${steeringTurnGlsl(steering.direction)}`}`,
       'vertex',
       spliced,
     );
-    if (steering) {
+    if (steering !== false) {
       vertex = replacedOrThrown(
         vertex,
         '#include <beginnormal_vertex>',
@@ -6192,34 +6295,15 @@ objectNormal = oylTurned(objectNormal, ${steer});`,
         spliced,
       );
     }
-    if (rolling) {
-      // After the steer's splice, so in the shader before it: rolled, then steered.
-      vertex = replacedOrThrown(
-        vertex,
-        '#include <beginnormal_vertex>',
-        `#include <beginnormal_vertex>
-if (${WHEEL_HUB_ATTRIBUTE} != 0.0) objectNormal = oylRolled(objectNormal);`,
-        'vertex',
-        spliced,
-      );
-    }
     shader.vertexShader = replacedOrThrown(
       vertex,
       '#include <begin_vertex>',
       `#include <begin_vertex>
 vOylRiderFade = ${RIDER_INSTANCE_ATTRIBUTE}.y;${
-        rolling
-          ? `
-if (${WHEEL_HUB_ATTRIBUTE} != 0.0) {
-  vec3 oylAxle = vec3(0.0, ${glslFloat(WHEEL_RADIUS)}, ${WHEEL_HUB_ATTRIBUTE});
-  transformed = oylAxle + oylRolled(transformed - oylAxle);
-}`
-          : ''
-      }${
-        steering
-          ? `
-transformed = ${vector(point)} + oylTurned(transformed - ${vector(point)}, ${steer});`
-          : ''
+        steering === false
+          ? ''
+          : `
+transformed = ${glslPoint(steering.point)} + oylTurned(transformed - ${glslPoint(steering.point)}, ${steer});`
       }`,
       'vertex',
       spliced,
@@ -6239,22 +6323,230 @@ transformed = ${vector(point)} + oylTurned(transformed - ${vector(point)}, ${ste
     );
   };
   material.customProgramCacheKey = () =>
-    `${earlierKey}+${steering ? 'oyl-steering' : 'oyl-rider-fade'}${rolling ? '+oyl-rolling' : ''}`;
+    `${earlierKey}+${steering === false ? 'oyl-rider-fade' : `oyl-steering@${steering.point.z.toFixed(4)}`}`;
+  return material;
+}
+
+/** A point of the bicycle's frame as GLSL writes it. */
+function glslPoint(each: Readonly<JointPoint>): string {
+  return `vec3(${[each.x, each.y, each.z].map((value) => value.toFixed(9)).join(', ')})`;
+}
+
+/** `oylTurned`: a turn about a steering axis's direction, `bicycle.ts` §`steeredPoint`'s Rodrigues. */
+function steeringTurnGlsl(direction: Readonly<JointPoint>): string {
+  return /* glsl */ `vec3 oylTurned(vec3 v, float angle) {
+  vec3 k = ${glslPoint(direction)};
+  float c = cos(angle);
+  return v * c + cross(k, v) * sin(angle) + k * dot(k, v) * (1.0 - c);
+}`;
+}
+
+/**
+ * Teaches the realistic bicycle's parts to move — #5037, in one mesh and so
+ * one draw call: what each vertex moves with ({@link BICYCLE_PART_ATTRIBUTE})
+ * is turned as `aero-bike.ts` §`movedBikePoint` says, before its instance's
+ * matrix places it, its normal with it.
+ *
+ * - **The wheels** (#4944) about their hubs, and only then steered.
+ * - **The cranks** about the bottom bracket, each **pedal** carried round by
+ *   its crank and kept at the tilt of the foot on it, and the two small chain
+ *   wheels by the ring's teeth over their own.
+ * - **The chain** by sliding its picture along it, up to the two links the
+ *   picture repeats by (`chainShift`, which the model's file states): no
+ *   vertex of it moves.
+ * - **What a fast wheel sweeps away** (`aero-bike.ts` §`AERO_SWEPT`): the
+ *   spokes, the valve and the disc's arms are dissolved as the wheel blurs, on
+ *   the same screen-space hash as the rider's fade, and none of them is left
+ *   at the full blur, where the wheel is held and they would stand still.
+ *   {@link RiderSilhouetteBelt} draws the haze they leave.
+ * - And the fade and the steer of {@link withRiderInstance}, which this
+ *   stands in place of.
+ */
+function withMovingBicycle<M extends Material>(
+  material: M,
+  shapes: Pick<AeroBikeShapes, 'chainShift' | 'jockeys'>,
+): M {
+  if (RIDER_FADE_TAUGHT.has(material)) return material;
+  RIDER_FADE_TAUGHT.add(material);
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const spliced = "#5037's moving bicycle";
+  const is = (...parts: readonly AeroBikePart[]): string =>
+    parts.map((part) => `oylPart == ${String(aeroBikePart(part))}`).join(' || ');
+  const at = (y: number, z: number): string => glslPoint({ x: 0, y, z });
+  const sweptAs = (what: 'gone' | 'ring'): string =>
+    `(int(${BICYCLE_SWEPT_ATTRIBUTE} + 0.5) == ${String(AERO_SWEPT[what])} ? 1.0 : 0.0)`;
+  const jockey = (index: 0 | 1): string => {
+    const [y, z] = shapes.jockeys[index];
+    return at(y, z);
+  };
+  const turnOf = (point: string, angle: string): string =>
+    `v = ${point} * p + oylAbout(v - ${point} * p, ${angle});`;
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    let vertex = replacedOrThrown(
+      shader.vertexShader,
+      '#include <common>',
+      /* glsl */ `#include <common>
+attribute vec4 ${RIDER_INSTANCE_ATTRIBUTE};
+attribute vec3 ${BICYCLE_STROKE_ATTRIBUTE};
+attribute float ${BICYCLE_PART_ATTRIBUTE};
+attribute float ${BICYCLE_SWEPT_ATTRIBUTE};
+varying float vOylRiderFade;
+varying vec2 vOylSwept;
+${steeringTurnGlsl(AERO_STEERING_AXIS.direction)}
+vec3 oylAbout(vec3 v, float angle) {
+  float c = cos(angle);
+  float s = sin(angle);
+  return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c);
+}
+// A point where p is 1, and a direction, which no middle moves, where it is 0.
+vec3 oylMoved(vec3 v, float p) {
+  int oylPart = int(${BICYCLE_PART_ATTRIBUTE} + 0.5);
+  float wheel = ${RIDER_INSTANCE_ATTRIBUTE}.z;
+  float crank = ${RIDER_INSTANCE_ATTRIBUTE}.w + ${glslFloat(AERO_CRANK_REST_RADIANS)};
+  if (${is('wheelR', 'spokesR')}) {
+    ${turnOf(at(WHEEL_RADIUS, AERO_REAR_HUB_Z), 'wheel')}
+  } else if (${is('wheelF', 'spokesF')}) {
+    ${turnOf(at(WHEEL_RADIUS, AERO_FRONT_HUB_Z), 'wheel')}
+  } else if (${is('crank')}) {
+    ${turnOf(at(CRANK_AXIS_Y, CRANK_AXIS_Z), 'crank')}
+  } else if (${is('pedalL', 'pedalR')}) {
+    bool left = ${is('pedalL')};
+    vec3 arm = vec3(0.0, 0.0, left ? ${glslFloat(-CRANK_LENGTH_METRES)} : ${glslFloat(CRANK_LENGTH_METRES)});
+    vec3 middle = ${at(CRANK_AXIS_Y, CRANK_AXIS_Z)} * p;
+    float tilt = left ? ${BICYCLE_STROKE_ATTRIBUTE}.x : ${BICYCLE_STROKE_ATTRIBUTE}.y;
+    v = middle + oylAbout(arm, crank) * p + oylAbout(v - middle - arm * p, tilt);
+  } else if (${is('jockey0')}) {
+    ${turnOf(jockey(0), `crank * ${glslFloat(jockeyRatio(0))}`)}
+  } else if (${is('jockey1')}) {
+    ${turnOf(jockey(1), `crank * ${glslFloat(jockeyRatio(1))}`)}
+  }
+  if (${is('steer', 'wheelF', 'spokesF')}) {
+    vec3 on = ${glslPoint(AERO_STEERING_AXIS.point)} * p;
+    v = on + oylTurned(v - on, ${RIDER_INSTANCE_ATTRIBUTE}.x);
+  }
+  return v;
+}`,
+      'vertex',
+      spliced,
+    );
+    // Every map's coordinates are made from `uv`, so the chain's are moved in
+    // the one place they are read. The matrices are three's, untouched.
+    vertex = replacedOrThrown(
+      vertex,
+      '#include <uv_vertex>',
+      /* glsl */ `vec2 oylUv = uv;
+if (int(${BICYCLE_PART_ATTRIBUTE} + 0.5) == ${String(aeroBikePart('chain'))}) {
+  float pairs = ${RIDER_INSTANCE_ATTRIBUTE}.w * ${glslFloat(AERO_RING_TEETH / (4 * Math.PI))};
+  oylUv += vec2(${shapes.chainShift.map((each) => each.toFixed(9)).join(', ')}) * (1.0 - fract(pairs));
+}
+#define uv oylUv
+#include <uv_vertex>
+#undef uv`,
+      'vertex',
+      spliced,
+    );
+    vertex = replacedOrThrown(
+      vertex,
+      '#include <beginnormal_vertex>',
+      `#include <beginnormal_vertex>
+objectNormal = oylMoved(objectNormal, 0.0);`,
+      'vertex',
+      spliced,
+    );
+    shader.vertexShader = replacedOrThrown(
+      vertex,
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+vOylSwept = ${BICYCLE_STROKE_ATTRIBUTE}.z * vec2(${sweptAs('gone')}, ${sweptAs('ring')});
+transformed = oylMoved(transformed, 1.0);
+vOylRiderFade = ${RIDER_INSTANCE_ATTRIBUTE}.y;`,
+      'vertex',
+      spliced,
+    );
+    let fragment = replacedOrThrown(
+      shader.fragmentShader,
+      '#include <common>',
+      `#include <common>\nvarying float vOylRiderFade;\nvarying vec2 vOylSwept;`,
+      'fragment',
+      spliced,
+    );
+    fragment = replacedOrThrown(
+      fragment,
+      '#include <clipping_planes_fragment>',
+      /* glsl */ `#include <clipping_planes_fragment>
+${riderFadeDiscard('vOylRiderFade')}
+  if (${RIDER_DITHER_GLSL} < vOylSwept.x) discard;`,
+      'fragment',
+      spliced,
+    );
+    // The holes of a turning disc run into its steel.
+    for (const [chunk, value, blurred] of [
+      ['#include <map_fragment>', 'diffuseColor.rgb', `vec3(${glslFloat(DISC_BLURRED.grey)})`],
+      ['#include <roughnessmap_fragment>', 'roughnessFactor', glslFloat(DISC_BLURRED.roughness)],
+      ['#include <metalnessmap_fragment>', 'metalnessFactor', glslFloat(DISC_BLURRED.metalness)],
+    ] as const) {
+      fragment = replacedOrThrown(
+        fragment,
+        chunk,
+        `${chunk}\n  ${value} = mix(${value}, ${blurred}, vOylSwept.y);`,
+        'fragment',
+        spliced,
+      );
+    }
+    // Its baked occlusion too, which left each hole a darker dot on the steel.
+    shader.fragmentShader = replacedOrThrown(
+      fragment,
+      '#include <aomap_fragment>',
+      DISC_OCCLUSION_GLSL,
+      'fragment',
+      spliced,
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}+oyl-moving-bicycle`;
+  return material;
+}
+
+/**
+ * Paints a TINTED rider's bicycle in the rider's own colour — #5037. An
+ * instance colour multiplies a map, and the pacer's orange times the paint's
+ * deep green is black; so where an instance has a tint, the scheme's base
+ * colour becomes the tint and its panels stay (`aero-bike.ts` §`panelShare`,
+ * said again in GLSL). An instance with none, which is the rider's own bicycle
+ * and a room's riders', wears the paint as it is.
+ */
+function withRepaint<M extends Material>(material: M, paint: AeroBikePaint): M {
+  const earlier = material.onBeforeCompile.bind(material);
+  const earlierKey = material.customProgramCacheKey();
+  const colour = (each: readonly [number, number, number]): string =>
+    glslPoint({ x: each[0], y: each[1], z: each[2] });
+  material.onBeforeCompile = (shader, renderer) => {
+    earlier(shader, renderer);
+    shader.fragmentShader = replacedOrThrown(
+      shader.fragmentShader,
+      '#include <color_fragment>',
+      /* glsl */ `#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
+if (min(vColor.r, min(vColor.g, vColor.b)) < 0.999) {
+  vec3 oylAcross = ${colour(paint.panel)} - ${colour(paint.base)};
+  float oylPanel = clamp(dot(diffuseColor.rgb - ${colour(paint.base)}, oylAcross) / dot(oylAcross, oylAcross), 0.0, 1.0);
+  diffuseColor.rgb = mix(vColor.rgb, ${colour(paint.panel)}, oylPanel);
+}
+#endif`,
+      'fragment',
+      "#5037's repaint",
+    );
+  };
+  material.customProgramCacheKey = () => `${earlierKey}+oyl-repaint`;
   return material;
 }
 
 /**
  * Gives an instanced rider mesh its per-instance {@link RIDER_INSTANCE_ATTRIBUTE},
- * every instance straight and whole — #2494, #2596 — and, where it has wheels
- * that turn, a third number for how far they have (#4944).
+ * every instance straight and whole — #2494, #2596.
  */
-function riderInstanceChannels(
-  mesh: InstancedMesh,
-  capacity: number,
-  rolling = false,
-): InstancedMesh {
-  const size = rolling ? 3 : 2;
-  const channels = new InstancedBufferAttribute(new Float32Array(capacity * size), size);
+function riderInstanceChannels(mesh: InstancedMesh, capacity: number): InstancedMesh {
+  const channels = new InstancedBufferAttribute(new Float32Array(capacity * 2), 2);
   channels.setUsage(DynamicDrawUsage);
   mesh.geometry.setAttribute(RIDER_INSTANCE_ATTRIBUTE, channels);
   return mesh;
@@ -6273,19 +6565,6 @@ function steerInstance(mesh: InstancedMesh, slot: number, steer: number): void {
     InstancedBufferAttribute | undefined;
   if (held === undefined || held.getX(slot) === Math.fround(steer)) return;
   held.setX(slot, steer);
-  held.needsUpdate = true;
-}
-
-/**
- * Sets how far one instance's wheels have turned — #4944, on a mesh made with
- * `rolling`; only a change marks the buffer for upload, as
- * {@link steerInstance}, so riders standing still upload nothing.
- * @see riderInstanceChannels
- */
-function rollInstance(mesh: InstancedMesh, slot: number, angle: number): void {
-  const held = mesh.geometry.getAttribute(RIDER_INSTANCE_ATTRIBUTE) as InstancedBufferAttribute;
-  if (held.getZ(slot) === Math.fround(angle)) return;
-  held.setZ(slot, angle);
   held.needsUpdate = true;
 }
 
@@ -6322,14 +6601,9 @@ function solidGeometry(solid: RiderPart['solid']): BufferGeometry {
       // is for. Folding it into the part's `roll` would apply it last, after
       // the yaw that stands the arc up, and spin the bar out of the bicycle's
       // plane entirely.
-      // #3211: a stand-in's bar is three sides round and six pieces along.
-      return new TorusGeometry(
-        solid.radius,
-        solid.thickness,
-        solid.coarse === true ? 3 : 5,
-        solid.coarse === true ? 6 : 12,
-        solid.sweep,
-      ).rotateZ(solid.start);
+      return new TorusGeometry(solid.radius, solid.thickness, 5, 12, solid.sweep).rotateZ(
+        solid.start,
+      );
     case 'ball':
       return new SphereGeometry(solid.radius, 8, 6);
     case 'lathe':
@@ -6405,17 +6679,17 @@ const STAND_IN_LEG_KITS: readonly RiderKit[] = STAND_IN_LEGS.map(({ colour }) =>
  */
 export interface RiderShapes {
   readonly bicycle: BufferGeometry;
+  readonly cranks: BufferGeometry;
   readonly male: BufferGeometry;
   readonly female: BufferGeometry;
 }
 
 /**
- * A stand-in's `parts` as one geometry — #3211 — carrying the per-instance
- * channels `stylised` already has (the kit, the steer and the fade), so the
- * mesh that swaps between the two writes one set of buffers whichever it wears.
+ * A stand-in's own shape — #3211 — carrying the per-instance channels
+ * `stylised` already has (the kit, the steer and the fade), so the mesh that
+ * swaps between the two writes one set of buffers whichever it wears.
  */
-function standInGeometry(parts: readonly RiderPart[], stylised: BufferGeometry): BufferGeometry {
-  const geometry = mergedParts(parts);
+function standInGeometry(geometry: BufferGeometry, stylised: BufferGeometry): BufferGeometry {
   for (const name of [RIDER_INSTANCE_ATTRIBUTE, KIT_JERSEY_ATTRIBUTE, KIT_LIMB_ATTRIBUTE]) {
     geometry.setAttribute(name, stylised.getAttribute(name));
   }
@@ -6741,7 +7015,7 @@ function physicalRiderMaterial(): MeshStandardMaterial {
   // #3408: and the rear light, as the stylised pair glow.
   // #4644: and lit by where the rider is, as the bodies beside them are.
   return withDuskGlow(
-    withRiderShade(withAtmosphere(withRiderInstance(material, true))),
+    withRiderShade(withAtmosphere(withRiderInstance(material, AERO_STEERING_AXIS))),
     'oylTailLampGlow',
   );
 }
@@ -9571,8 +9845,8 @@ interface RealisticWorld {
   readonly otherBodies: Map<RiderBody, Promise<Object3D>>;
   /** The rider's kit, skin and relief — #623. */
   readonly rider: RealisticRiderMaps;
-  /** The bicycle's four drawn maps — #624. */
-  readonly bicycle: RealisticBicycleMaps;
+  /** The road bike and its scheme's maps — #5037. */
+  readonly bicycle: RealisticBicycle;
   /**
    * The gantries' lettering — #679: one byte of coverage a texel, from the
    * app's own glyph range. Absent where the loaders read no glyphs.
@@ -10320,7 +10594,7 @@ export function realisticTextureReport(): readonly RealisticTextureReport[] {
     add(maps.colour, 'structure', surface);
     add(maps.normal, 'structure', surface);
   }
-  for (const map of REALISTIC_BICYCLE_MAP_NAMES) add(world.bicycle[map], 'bicycle');
+  for (const map of REALISTIC_BICYCLE_MAP_NAMES) add(world.bicycle.maps[map], 'bicycle');
   for (const map of REALISTIC_RIDER_MAP_NAMES) add(world.rider[map], 'rider');
   add(world.wordmark, 'wordmark');
   add(world.signs, 'signs');
@@ -10356,7 +10630,7 @@ export function uploadRealisticTexturesOf(view: GameView, textures?: readonly Te
       : [
           ...surfaceMapsOf(world),
           ...[...world.structures.values()].flatMap((maps) => [maps.colour, maps.normal]),
-          ...REALISTIC_BICYCLE_MAP_NAMES.map((map) => world.bicycle[map]),
+          ...REALISTIC_BICYCLE_MAP_NAMES.map((map) => world.bicycle.maps[map]),
           ...REALISTIC_RIDER_MAP_NAMES.map((map) => world.rider[map]),
           world.wordmark,
           world.signs,
@@ -10506,10 +10780,13 @@ async function loadEveryRealisticFile(
       map,
       texture: texture(() => loaders.texture(realisticUrl(REALISTIC_RIDER_MAPS[map]))),
     }));
-    // #624: the bicycle's drawn maps, loaded and settled with everything else.
+    // #5037: the road bike and one scheme's maps, loaded and settled with everything else.
+    const bicycleScheme = realisticBicycleScheme;
+    const bicycleScene = model(() => loaders.model(realisticUrl(REALISTIC_BICYCLE)));
+    const bicycleFiles = realisticBicycleMaps(bicycleScheme);
     const bicycleMaps = REALISTIC_BICYCLE_MAP_NAMES.map((map) => ({
       map,
-      texture: texture(() => loaders.texture(realisticUrl(REALISTIC_BICYCLE_MAPS[map]))),
+      texture: texture(() => loaders.texture(realisticUrl(bicycleFiles[map]))),
     }));
     // #1585: the house models and their atlas, loaded and settled with everything else.
     const houseScenes = REALISTIC_HOUSE_MODEL_IDS.map((id) =>
@@ -10629,6 +10906,7 @@ async function loadEveryRealisticFile(
       grownLeaves?.normal,
       ...grownBarks.flatMap((each) => [each.colour, each.normal]),
       ...riderMaps.map((each) => each.texture),
+      bicycleScene,
       ...bicycleMaps.map((each) => each.texture),
       ...houseScenes,
       houseAtlas,
@@ -10794,16 +11072,18 @@ async function loadEveryRealisticFile(
       if (each.map === 'colour') map.colorSpace = SRGBColorSpace;
       riderTextures[each.map] = map;
     }
-    const bicycle = {} as Record<RealisticBicycleMap, Texture>;
+    const worn = {} as Record<RealisticBicycleMap, Texture>;
     for (const each of bicycleMaps) {
       const map = await each.texture;
-      // Along a part repeats; across a band never does (`bicycle-surfaces.ts`).
-      // The paint's map is one tile both ways.
-      map.wrapS = RepeatWrapping;
-      map.wrapT = each.map === 'paintRoughness' ? RepeatWrapping : ClampToEdgeWrapping;
+      if (each.map.endsWith('Colour')) map.colorSpace = SRGBColorSpace;
       map.minFilter = LinearMipmapLinearFilter;
-      bicycle[each.map] = map;
+      worn[each.map] = map;
     }
+    const bicycle: RealisticBicycle = {
+      shapes: aeroBikeShapesOf(await bicycleScene, bicycleScheme),
+      maps: worn,
+      scheme: bicycleScheme,
+    };
     skyTexture.mapping = EquirectangularReflectionMapping;
     await rested();
     // #4710: the photograph's own trees cut out of it, before anything reads
@@ -11065,6 +11345,20 @@ export function setRealisticTrees(trees: RealisticTrees): void {
   realisticTrees = trees;
 }
 
+/** Which paint the next realistic load's bicycle wears. @see setRealisticBicycleScheme */
+let realisticBicycleScheme: AeroBikeScheme = AERO_BIKE_DEFAULT_SCHEME;
+
+/**
+ * Chooses the paint scheme the NEXT realistic load's bicycle wears — #5037.
+ * Every scheme's files ship, and a load fetches one scheme's.
+ *
+ * @unwired no page offers the choice until #5046. Until then the browser
+ * harness's pictures and `realistic-textures.test.ts` are what reach it
+ */
+export function setRealisticBicycleScheme(scheme: AeroBikeScheme): void {
+  realisticBicycleScheme = scheme;
+}
+
 /** Whether the next realistic load reads the roadside models. @see setRealisticRoadside */
 let realisticRoadside = true;
 
@@ -11320,7 +11614,8 @@ function releaseRealisticWorld(world: RealisticWorld): void {
     maps.colour.dispose();
     maps.normal.dispose();
   }
-  for (const map of REALISTIC_BICYCLE_MAP_NAMES) world.bicycle[map].dispose();
+  for (const map of REALISTIC_BICYCLE_MAP_NAMES) world.bicycle.maps[map].dispose();
+  disposeAeroBike(world.bicycle.shapes);
   for (const map of REALISTIC_RIDER_MAP_NAMES) world.rider[map].dispose();
   releaseLoadedScene(world.body);
   // #2839: and any other body that was loaded for it, once it has arrived.
@@ -26017,15 +26312,13 @@ interface RealisticRiderPool {
  *
  * The body is MakeHuman's CC0 base mesh, rigged with its own default skeleton
  * and cut to 24 bones by `tools/realistic/blender/process_rider.py`. The
- * bicycle under it is **not downloaded**: on 2026-09-22 neither of the two
- * sources ADR 0026 D-4 names that state a licence per asset — Poly Haven's 521
- * models and ambientCG's — offered a bicycle at all, and a marketplace's label
- * is not a grant (#369). So it is `bicycle.ts`'s own parts drawn round and
- * spoked: tubes at the stylised radii, wheels with rims, tyres and spokes, drops,
- * a saddle, a crankset at the same angle. It is this repository's geometry, so
- * it has no licence surface and no `ASSETS.toml` row, and it is already right
- * about where the crank is — which #369 says a downloaded frame would have had
- * to be re-fitted to.
+ * bicycle under it is this repository's own model since #5037 (ADR 0122),
+ * `aero_bike.glb`, made from numbers by
+ * `tools/realistic/blender/process_aero_bike.py`: nothing is downloaded for it,
+ * and `ASSETS.toml` has a row for the model and for each of its maps. It was
+ * built from `bicycle.ts`'s own parts until then. The model is fitted to
+ * `bicycle.ts`'s joints, so it is right about where the crank is; what moves on
+ * it, and its own pedal width and steering axis, are `aero-bike.ts`'s.
  *
  * ## Posed from `bicycle.ts`, every frame — #349's rule survives
  *
@@ -26043,8 +26336,10 @@ interface RealisticRiderPool {
  * The pacer and the ghost wear the same body on the same bicycle, tinted by
  * {@link RIDER_TINTS} — the body through its own material's colour, the bicycle
  * and the helmet per instance. Eight draw calls for all three: three bodies
- * (a skinned mesh is not instanceable), the frame, the rubber and the metal,
- * the cranksets and the helmets.
+ * (a skinned mesh is not instanceable), the helmets, and two for each level of
+ * the bicycle that is drawn: its paint and its other parts
+ * ({@link realisticBicycleMeshes}). The rider's own is the near level and
+ * everybody else's the middle one.
  *
  * ## Dressed — #623
  *
@@ -26101,20 +26396,29 @@ export class RealisticRiderBelt {
   readonly #dressed: RealisticRiderMaps;
   /** A matrix that draws nothing: a slot's helmet in the pool it does not wear. */
   readonly #nowhere = new Matrix4().makeScale(0, 0, 0);
-  readonly #frame: InstancedMesh;
-  readonly #rubber: InstancedMesh;
-  readonly #metal: InstancedMesh;
-  readonly #cranks: InstancedMesh;
+  /** The bicycles at each level — #5037. @see AeroBikeShapes */
+  readonly #bicycles: Readonly<Record<BicycleLevel, BicycleMeshes>>;
+  /** Where a wheel is. @see eachHaze */
+  readonly #wheel = new Matrix4();
+  /** How many bicycles this frame has at each level. */
+  readonly #ridden: Record<BicycleLevel, number> = { near: 0, mid: 0 };
+  /** Whether any of them is more than wholly faded out. @see #fadeBicycle */
+  readonly #seen: Record<BicycleLevel, boolean> = { near: false, mid: false };
+  /** Where each slot's bicycle is drawn: its level, and its instance there. */
+  readonly #bicycleOf: { level: BicycleLevel; at: number }[] = Array.from(
+    { length: REALISTIC_RIDER_INSTANCES },
+    () => ({ level: 'mid', at: 0 }),
+  );
+  /** Each slot's wheels, so that fast ones blur and are held still — #5037. */
+  readonly #wheels = Array.from({ length: REALISTIC_RIDER_INSTANCES }, emptyWheelTracker);
+  readonly #jockeys: AeroBikeShapes['jockeys'];
   #helmets!: InstancedMesh;
   readonly #materials: readonly MeshStandardMaterial[];
-  /** The rubber's normal map, for {@link setTread}. */
-  readonly #treadMap: Texture;
   /** The body's scale: its rest leg, stretched to `bicycle.ts`'s thigh and shin. */
   #scale = 1;
   readonly #joints = emptyRiderJoints();
   readonly #tint = new Color();
   readonly #matrix = new Matrix4();
-  readonly #local = new Matrix4();
   #helmetLocal = new Matrix4();
   /**
    * 1 while the kit is drawn in one colour, its own mean — the browser gate's
@@ -26132,10 +26436,8 @@ export class RealisticRiderBelt {
   readonly #d = new Vector3();
   readonly #e = new Vector3();
   readonly #up = new Vector3(0, 1, 0);
-  readonly #acrossTheBicycle = new Vector3(1, 0, 0);
   readonly #alongTheBicycle = new Vector3(0, 0, 1);
   readonly #roll = new Quaternion();
-  readonly #unit = new Vector3(1, 1, 1);
   /** #625's scratch: the motion, the head held level, and a world turn. */
   readonly #motion = emptyRiderMotion();
   /** #1999's scratch: where this frame's body has its hips, shoulders and hands. */
@@ -26201,7 +26503,7 @@ export class RealisticRiderBelt {
    */
   constructor(
     body: Object3D,
-    maps: RealisticBicycleMaps,
+    bicycle: RealisticBicycle,
     dressed: RealisticRiderMaps,
     world: { readonly otherBodies: Map<RiderBody, Promise<Object3D>> },
   ) {
@@ -26223,19 +26525,15 @@ export class RealisticRiderBelt {
     );
     this.#helmetMaterial = helmetMaterial;
     this.#dressed = dressed;
-    const bicycle = realisticBicycleMeshes(maps, REALISTIC_RIDER_INSTANCES);
-    this.#frame = bicycle.frame;
-    this.#rubber = bicycle.rubber;
-    this.#metal = bicycle.metal;
-    this.#cranks = bicycle.cranks;
-    this.#treadMap = maps.rubberNormal;
-    const frameMaterial = bicycle.frame.material as MeshStandardMaterial;
-    const rubberMaterial = bicycle.rubber.material as MeshStandardMaterial;
-    const metalMaterial = bicycle.metal.material as MeshStandardMaterial;
-    this.#materials = [frameMaterial, rubberMaterial, metalMaterial, helmetMaterial];
-    for (const mesh of [this.#frame, this.#rubber, this.#metal, this.#cranks]) {
-      this.#group.add(mesh);
-    }
+    this.#bicycles = realisticBicycleMeshes(bicycle, REALISTIC_RIDER_INSTANCES);
+    this.#jockeys = bicycle.shapes.jockeys;
+    const { paint, parts } = this.#bicycles.near;
+    this.#materials = [
+      paint.material as MeshStandardMaterial,
+      parts.material as MeshStandardMaterial,
+      helmetMaterial,
+    ];
+    for (const mesh of this.#bicycleMeshes()) this.#group.add(mesh);
     this.addBody(REALISTIC_DEFAULT_BODY, body);
     this.#group.visible = false;
   }
@@ -26258,7 +26556,7 @@ export class RealisticRiderBelt {
     // The rider, the pacer, the ghost, and #783's nearest remote riders. @see RiderDetail
     const riders = REALISTIC_RIDER_SLOTS;
     // #2722: and the scenery cyclists' bicycles and helmets, instances of the
-    // same meshes — no draw call of their own. Their bodies are the people's.
+    // meshes the other riders are drawn with. Their bodies are the people's.
     const instances = REALISTIC_RIDER_INSTANCES;
     // Fresh per-body state, which the loop below fills exactly as it always did.
     this.#riders = [];
@@ -26477,9 +26775,117 @@ export class RealisticRiderBelt {
     return (this.#pools[REALISTIC_DEFAULT_BODY] as RealisticRiderPool).helmets;
   }
 
-  /** The bicycles' frames' one instanced mesh — #2722's read-back. */
-  get frames(): InstancedMesh {
-    return this.#frame;
+  /** Every mesh a bicycle is drawn with: both levels' paint and parts. */
+  #bicycleMeshes(): readonly InstancedMesh[] {
+    return BICYCLE_LEVELS.flatMap((level) => {
+      const { paint, parts } = this.#bicycles[level];
+      return [paint, parts];
+    });
+  }
+
+  /**
+   * How the bicycle in `slot` is drawn — #5037: which level of it, the two
+   * meshes it is an instance of, and which. For the tests' and the harness's
+   * read-back; a slot past the last frame's riders says what it last held.
+   */
+  bicycleIn(slot: number): BicycleMeshes & { readonly level: BicycleLevel; readonly at: number } {
+    const { level, at } = this.#bicycleOf[slot] as { level: BicycleLevel; at: number };
+    return { ...this.#bicycles[level], level, at };
+  }
+
+  /** Starts a frame with no bicycle on the road. */
+  #clearBicycles(): void {
+    for (const level of BICYCLE_LEVELS) {
+      this.#ridden[level] = 0;
+      this.#seen[level] = false;
+    }
+  }
+
+  /** Gives `slot` a bicycle at `level`, and places and tints both its meshes. */
+  #mountBicycle(
+    slot: number,
+    level: BicycleLevel,
+    world: Matrix4,
+    paint: Color,
+    parts: Color,
+  ): void {
+    const at = this.#ridden[level];
+    this.#ridden[level] = at + 1;
+    const held = this.#bicycleOf[slot] as { level: BicycleLevel; at: number };
+    held.level = level;
+    held.at = at;
+    const meshes = this.#bicycles[level];
+    meshes.paint.setMatrixAt(at, world);
+    meshes.parts.setMatrixAt(at, world);
+    meshes.paint.setColorAt(at, paint);
+    meshes.parts.setColorAt(at, parts);
+  }
+
+  /**
+   * Moves the bicycle in `slot` — #5037: its bars, its wheels as fast as they
+   * can be drawn ({@link trackWheel}), its cranks, and its pedals as the feet
+   * on them are tipped.
+   */
+  #moveBicycle(
+    slot: number,
+    steer: number,
+    wheel: number,
+    crank: number,
+    left: number,
+    right: number,
+  ): void {
+    const { level, at } = this.#bicycleOf[slot] as { level: BicycleLevel; at: number };
+    const meshes = this.#bicycles[level];
+    const wheels = this.#wheels[slot] as WheelTracker;
+    const drawn = trackWheel(wheels, wheel);
+    tellBicycle(meshes, RIDER_INSTANCE_ATTRIBUTE, at, 0, steer);
+    tellBicycle(meshes, RIDER_INSTANCE_ATTRIBUTE, at, 2, drawn);
+    // Wrapped to one turn, on which the chain's picture and the small wheels'
+    // teeth meet themselves: a ride's whole count of turns is more than a
+    // GPU's float holds to a tooth.
+    const turn = 2 * Math.PI;
+    tellBicycle(meshes, RIDER_INSTANCE_ATTRIBUTE, at, 3, ((crank % turn) + turn) % turn);
+    tellBicycle(meshes, BICYCLE_STROKE_ATTRIBUTE, at, 0, left);
+    tellBicycle(meshes, BICYCLE_STROKE_ATTRIBUTE, at, 1, right);
+    tellBicycle(meshes, BICYCLE_STROKE_ATTRIBUTE, at, 2, wheels.blur);
+  }
+
+  /** How much of the bicycle in `slot` is faded out — #2596. A level with nobody else at it is then not drawn. */
+  #fadeBicycle(slot: number, faded: number): void {
+    const { level, at } = this.#bicycleOf[slot] as { level: BicycleLevel; at: number };
+    tellBicycle(this.#bicycles[level], RIDER_INSTANCE_ATTRIBUTE, at, 1, faded);
+    if (faded < 1) this.#seen[level] = true;
+  }
+
+  /**
+   * Gives `haze` each blurred wheel of the last frame's bicycles — #5037: its
+   * hub's own frame in the world, its axle along `x` and the front one's
+   * turned with the bars, and how much of its haze is drawn, which goes with
+   * a fading rider. The one matrix is used again for the next.
+   */
+  eachHaze(haze: (wheel: Matrix4, share: number) => void): void {
+    if (!this.#shown) return;
+    for (const level of BICYCLE_LEVELS) {
+      const { parts } = this.#bicycles[level];
+      const told = parts.geometry.getAttribute(RIDER_INSTANCE_ATTRIBUTE);
+      const stroke = parts.geometry.getAttribute(BICYCLE_STROKE_ATTRIBUTE);
+      for (let at = 0; at < this.#ridden[level]; at += 1) {
+        const share = stroke.getZ(at) * (1 - told.getY(at));
+        if (share <= 0) continue;
+        parts.getMatrixAt(at, this.#matrix);
+        haze(
+          this.#wheel.makeTranslation(0, WHEEL_RADIUS, AERO_REAR_HUB_Z).premultiply(this.#matrix),
+          share,
+        );
+        const { point, direction } = AERO_STEERING_AXIS;
+        this.#a.set(direction.x, direction.y, direction.z);
+        this.#b.set(-point.x, WHEEL_RADIUS - point.y, AERO_FRONT_HUB_Z - point.z);
+        this.#wheel.makeRotationAxis(this.#a, told.getX(at));
+        this.#b.applyMatrix4(this.#wheel);
+        this.#wheel.setPosition(this.#b.x + point.x, this.#b.y + point.y, this.#b.z + point.z);
+        haze(this.#wheel.premultiply(this.#matrix), share);
+      }
+    }
   }
 
   /** Which of the bicycles' instances the last frame's scenery cyclists are — #2722. */
@@ -26511,6 +26917,7 @@ export class RealisticRiderBelt {
       crankAngle: Math.PI / 2,
     };
     this.#use(REALISTIC_DEFAULT_BODY);
+    this.#clearBicycles();
     this.#placeOne(0, level);
     const rider = this.#riders[0] as RealisticRiderSlot;
     rider.root.updateMatrixWorld(true);
@@ -26530,13 +26937,28 @@ export class RealisticRiderBelt {
     pushed(body.geometry, (index) =>
       body.getVertexPosition(index, vertex).applyMatrix4(body.matrixWorld),
     );
-    // The bicycle's meshes, the crankset and the helmet, as slot 0 draws them.
-    for (const mesh of [this.#frame, this.#rubber, this.#metal, this.#cranks, this.#helmets]) {
+    // The bicycle's meshes and the helmet, as slot 0 draws them: the parts
+    // that move, moved as the shader moves them.
+    const { paint, parts } = this.bicycleIn(0);
+    const still: AeroBikeMotion = {
+      steer: 0,
+      wheel: 0,
+      crank: rider.angle,
+      pedals: [FOOT_TOE_DOWN_RADIANS, FOOT_TOE_DOWN_RADIANS],
+    };
+    const kinds = parts.geometry.getAttribute(BICYCLE_PART_ATTRIBUTE);
+    for (const mesh of [paint, parts, this.#helmets]) {
       mesh.getMatrixAt(0, this.#matrix);
       const at = mesh.geometry.getAttribute('position');
-      pushed(mesh.geometry, (index) =>
-        vertex.fromBufferAttribute(at, index).applyMatrix4(this.#matrix),
-      );
+      pushed(mesh.geometry, (index) => {
+        vertex.fromBufferAttribute(at, index);
+        if (mesh === parts) {
+          const part = AERO_BIKE_PARTS[Math.round(kinds.getX(index))] as AeroBikePart;
+          const { x, y, z } = movedBikePoint(part, vertex, still, this.#jockeys);
+          vertex.set(x, y, z);
+        }
+        return vertex.applyMatrix4(this.#matrix);
+      });
     }
     rider.root.visible = false;
     const triangles = new Float32Array(corners);
@@ -26615,15 +27037,6 @@ export class RealisticRiderBelt {
     this.#kits = kitsWith(kit);
   }
 
-  /** Whether the rubber wears its normal map — #624's control. @see bicycleTreadOf */
-  setTread(on: boolean): void {
-    const rubber = this.#rubber.material as MeshStandardMaterial;
-    const wanted = on ? this.#treadMap : null;
-    if (rubber.normalMap === wanted) return;
-    rubber.normalMap = wanted;
-    rubber.needsUpdate = true;
-  }
-
   /**
    * This frame's riders, posed from their own crank angles, each but the
    * rider's own faded by how near it is drawn to `fade` (#2596), and since
@@ -26639,6 +27052,7 @@ export class RealisticRiderBelt {
   ): void {
     if (!this.#shown) return;
     const pools = this.#everyPool();
+    this.#clearBicycles();
     let slot = 0;
     // #2839: how many riders each body's pool drew this frame.
     const worn = new Map<RealisticRiderPool, number>();
@@ -26673,10 +27087,15 @@ export class RealisticRiderBelt {
       slot += 1;
     }
     this.#cyclistSlots = { first, count: slot - first };
-    for (const mesh of [this.#frame, this.#rubber, this.#metal, this.#cranks]) {
-      mesh.count = slot;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
+    for (const level of BICYCLE_LEVELS) {
+      const { paint, parts } = this.#bicycles[level];
+      for (const mesh of [paint, parts]) {
+        mesh.count = this.#ridden[level];
+        // No draw call for a level nobody is seen at: a rider alone costs two.
+        mesh.visible = this.#seen[level];
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor !== null) mesh.instanceColor.needsUpdate = true;
+      }
     }
     for (const pool of pools) {
       const mesh = pool.helmets;
@@ -26715,6 +27134,7 @@ export class RealisticRiderBelt {
       crankAngle,
     };
     this.#use(REALISTIC_DEFAULT_BODY);
+    this.#clearBicycles();
     this.#placeOne(0, seated);
     const rider = this.#riders[0] as RealisticRiderSlot;
     rider.root.updateMatrixWorld(true);
@@ -26737,38 +27157,32 @@ export class RealisticRiderBelt {
       this.#cyclistTurn,
       this.#roll,
     );
-    for (const mesh of [this.#frame, this.#rubber, this.#metal]) {
-      mesh.setMatrixAt(slot, world);
-      mesh.setColorAt(
-        slot,
-        mesh === this.#frame ? this.#cyclistTint.setHex(cyclist.look.frame) : this.#white,
-      );
-      steerInstance(mesh, slot, 0);
-    }
-    this.#rollWheels(slot, cyclist.wheelAngle);
-    this.#a.set(0, CRANK_AXIS_Y, CRANK_AXIS_Z);
-    this.#turn.setFromAxisAngle(this.#acrossTheBicycle, cyclist.crankAngle);
-    this.#local.compose(this.#a, this.#turn, this.#unit);
-    this.#cranks.setMatrixAt(slot, this.#matrix.multiplyMatrices(world, this.#local));
-    this.#cranks.setColorAt(slot, this.#white);
+    this.#mountBicycle(
+      slot,
+      'mid',
+      world,
+      this.#cyclistTint.setHex(cyclist.look.frame),
+      this.#white,
+    );
+    this.#moveBicycle(
+      slot,
+      0,
+      cyclist.wheelAngle,
+      cyclist.crankAngle,
+      FOOT_TOE_DOWN_RADIANS,
+      FOOT_TOE_DOWN_RADIANS,
+    );
     this.#helmets.setMatrixAt(slot, this.#matrix.multiplyMatrices(world, this.#cyclistHelmet));
     this.#helmets.setColorAt(slot, this.#cyclistTint.setHex(cyclist.look.helmet));
     // #2596: a slot a faded rider held last frame is unfaded for a cyclist.
-    for (const mesh of [this.#frame, this.#rubber, this.#metal, this.#cranks, this.#helmets]) {
-      fadeInstance(mesh, slot, 0);
-    }
+    this.#fadeBicycle(slot, 0);
+    fadeInstance(this.#helmets, slot, 0);
   }
 
   dispose(): void {
     this.#disposed = true;
     const pools = this.#everyPool();
-    for (const mesh of [
-      this.#frame,
-      this.#rubber,
-      this.#metal,
-      this.#cranks,
-      ...pools.map((pool) => pool.helmets),
-    ]) {
+    for (const mesh of [...this.#bicycleMeshes(), ...pools.map((pool) => pool.helmets)]) {
       mesh.geometry.dispose();
       mesh.dispose();
     }
@@ -26790,15 +27204,8 @@ export class RealisticRiderBelt {
     const rider = this.#riders[slot] as RealisticRiderSlot;
     rider.fade.value = faded;
     rider.body.visible = faded < 1;
-    for (const mesh of [this.#frame, this.#rubber, this.#metal, this.#cranks, this.#helmets]) {
-      fadeInstance(mesh, slot, faded);
-    }
-  }
-
-  /** Both wheels of the bicycle in `slot`, turned by `angle` — #4944: the tyres in the rubber, the rest in the metal. */
-  #rollWheels(slot: number, angle: number): void {
-    rollInstance(this.#rubber, slot, angle);
-    rollInstance(this.#metal, slot, angle);
+    this.#fadeBicycle(slot, faded);
+    fadeInstance(this.#helmets, slot, faded);
   }
 
   #placeOne(slot: number, marker: RiderMarker): void {
@@ -26858,28 +27265,26 @@ export class RealisticRiderBelt {
     // #2493: a Delivery crash, the body's own part of it, on top of the roll.
     if (marker.crash !== undefined) this.#crashPose(rider, marker.crash);
     const world = rider.root.matrixWorld;
-    for (const mesh of [this.#frame, this.#rubber, this.#metal]) {
-      mesh.setMatrixAt(slot, world);
-      mesh.setColorAt(slot, tint);
-      // #2494: the fork, the front wheel and the bar turned by this steer.
-      steerInstance(mesh, slot, marker.steer ?? 0);
-    }
+    let paint = tint;
     // #4971: ⚠️ the capture build's alone, for a shot with a camera of its own.
     if (import.meta.env.MODE === CAPTURE_MODE && captureShot() !== undefined) {
       if (marker.kind === 'rider') {
         rider.kit.value.setHex(FILM_KIT.jersey);
-        // Over the paint's own colour, which an instance's multiplies.
-        const paint = (this.#frame.material as MeshStandardMaterial).color;
-        const { r, g, b } = new Color(FILM_KIT.bicycle);
-        this.#frame.setColorAt(slot, new Color(r / paint.r, g / paint.g, b / paint.b));
+        paint = new Color(FILM_KIT.bicycle);
       }
     }
-    this.#rollWheels(slot, marker.wheelAngle ?? 0);
-    this.#a.set(0, CRANK_AXIS_Y, CRANK_AXIS_Z);
-    this.#turn.setFromAxisAngle(this.#acrossTheBicycle, rider.angle);
-    this.#local.compose(this.#a, this.#turn, this.#unit);
-    this.#cranks.setMatrixAt(slot, this.#matrix.multiplyMatrices(world, this.#local));
-    this.#cranks.setColorAt(slot, tint);
+    // #5037: the rider's own bicycle near, and everybody else's a third of it.
+    this.#mountBicycle(slot, marker.kind === 'rider' ? 'near' : 'mid', world, paint, tint);
+    this.#moveBicycle(
+      slot,
+      // #2494: the fork, the front wheel and the bars turned by this steer.
+      marker.steer ?? 0,
+      marker.wheelAngle ?? 0,
+      rider.angle,
+      // Each pedal as `#pose` tips the foot on it.
+      FOOT_TOE_DOWN_RADIANS - motion.ankle[0],
+      FOOT_TOE_DOWN_RADIANS - motion.ankle[1],
+    );
     const head = boneOf(rider.bones, 'head');
     this.#helmets.setMatrixAt(
       slot,
@@ -27011,14 +27416,14 @@ export class RealisticRiderBelt {
       // turned to: `bicycle.ts` §`steeredPoint`, the turn the shader gives
       // the bar itself, so the hand stays on it.
       const held = joints.grip[index];
-      const steered = steeredPoint(held, steer, this.#steeredGrip);
+      const steered = steeredPoint(held, steer, this.#steeredGrip, AERO_STEERING_AXIS);
       const grip = toWorld(steered, this.#b);
       const upper = this.#length(rider, limb.upperArm, limb.forearm);
       const fore = this.#length(rider, limb.forearm, limb.wrist);
       this.#handTip.x = held.x;
       this.#handTip.y = held.y - Math.sin(stance.handDown);
       this.#handTip.z = held.z + Math.cos(stance.handDown);
-      steeredPoint(this.#handTip, steer, this.#handTip);
+      steeredPoint(this.#handTip, steer, this.#handTip, AERO_STEERING_AXIS);
       const along = this.#handWanted
         .set(this.#handTip.x - steered.x, this.#handTip.y - steered.y, this.#handTip.z - steered.z)
         .transformDirection(rider.root.matrixWorld);
@@ -27080,6 +27485,9 @@ export class RealisticRiderBelt {
         .setFromAxisAngle(across, FOOT_TOE_DOWN_RADIANS - motion.ankle[index])
         .multiply(this.#footStood[index]);
       const hip = boneOf(rider.bones, limb.thigh).getWorldPosition(this.#a);
+      // #5037: on this bicycle's own pedal, which is further out than the
+      // stylised one's.
+      joints.foot[index].x = (index === 0 ? 1 : -1) * AERO_PEDAL_ACROSS_METRES;
       const ankle = toWorld(joints.foot[index], this.#b).sub(
         this.#ballNow.copy(this.#footBall[index]).applyQuaternion(footTurned),
       );
@@ -27444,7 +27852,7 @@ function twoBoneJoint(
 }
 
 /**
- * The realistic bicycle's four maps, as loaded — #624. @see REALISTIC_BICYCLE_MAPS
+ * The realistic bicycle's six maps, as loaded, in one scheme — #5037. @see realisticBicycleMaps
  */
 export type RealisticBicycleMaps = Readonly<Record<RealisticBicycleMap, Texture>>;
 
@@ -28763,15 +29171,18 @@ export function sceneryCyclistsDrawnOf(view: GameView):
     const place = new Vector3().setFromMatrixPosition(matrix);
     return { x: place.x, y: place.y, z: place.z };
   };
-  const frames = riders.frames;
   const bikes = riders.cyclistSlots;
+  const bicycle = (slot: number): DrawnPoint3 | undefined => {
+    const { paint, at: instance } = riders.bicycleIn(slot);
+    return paint.visible && instance < paint.count ? at(paint, instance) : undefined;
+  };
   return {
-    bicycles:
-      frames.visible && frames.count >= bikes.first + bikes.count
-        ? [...Array(bikes.count).keys()].map((index) => at(frames, bikes.first + index))
-        : [],
+    bicycles: [...Array(bikes.count).keys()].flatMap((index) => {
+      const place = bicycle(bikes.first + index);
+      return place === undefined ? [] : [place];
+    }),
     bodies: people.readBack().flatMap(({ cyclist }) => cyclist ?? []),
-    rider: frames.visible && frames.count > 0 && bikes.first > 0 ? at(frames, 0) : undefined,
+    rider: bikes.first > 0 ? bicycle(0) : undefined,
   };
 }
 
@@ -28869,99 +29280,276 @@ export function riderKitOf(view: GameView, on: boolean): void {
   if (view instanceof ThreeGameView) view.riderKit(on);
 }
 
-/**
- * How strongly the bicycle's normal maps bend the light: **1**, as drawn.
- *
- * The maps are drawn from height fields in metres at the parts' own sizes
- * (`tools/realistic/draw-bicycle-maps.ts`), so a groove's walls already lean
- * as a 0.6 mm groove's do and there is nothing to exaggerate. The browser gate
- * holds the tyre's read-back between a floor and a ceiling
- * (`game.browser.spec.ts` §"#624"), so doubling this or halving it is red.
- */
-const BICYCLE_NORMAL_SCALE = 1;
+/** The levels of the realistic bicycle its riders' own belt draws. @see AeroBikeShapes */
+type BicycleLevel = 'near' | 'mid';
+const BICYCLE_LEVELS: readonly BicycleLevel[] = ['near', 'mid'];
 
 /**
- * The realistic bicycle's meshes — the paint, the rubber and the metal, and
- * the cranks in the metal — each wearing a material this file constructs
- * (ADR 0026 D-11), empty and tinted per instance for {@link RIDER_TINTS}.
+ * The realistic road bike as its file states it — #5037, `aero_bike.glb`
+ * (`tools/realistic/blender/process_aero_bike.py`): three levels of one shape,
+ * in the bicycle's own frame.
  *
- * ## #624: surfaces on the same geometry, in the same three materials
+ * - `near`, the rider's own, and `mid`, every other rider's in the realistic
+ *   body: the frame and fork in their paint, and every other part.
+ * - `far`, a stand-in's: one vertex-coloured shape, and its cranks apart, as
+ *   {@link RiderBelt} turns them.
+ */
+export interface AeroBikeShapes {
+  readonly near: AeroBikeLevel;
+  readonly mid: AeroBikeLevel;
+  readonly far: {
+    readonly bicycle: BufferGeometry;
+    readonly cranks: BufferGeometry;
+    /** Its paint's base colour, linear, which a rider's tint takes the place of. */
+    readonly base: readonly [number, number, number];
+  };
+  /** How far the chain's picture coordinates move for the two links it repeats by. */
+  readonly chainShift: readonly [number, number];
+  /** The two small chain wheels' middles, upper then lower, `[y, z]`. */
+  readonly jockeys: readonly [readonly [number, number], readonly [number, number]];
+}
+
+export interface AeroBikeLevel {
+  readonly paint: BufferGeometry;
+  readonly parts: BufferGeometry;
+}
+
+/** One pair of numbers a model's node states about itself. */
+function pairOf(value: unknown): readonly [number, number] {
+  if (!Array.isArray(value) || value.length !== 2 || !value.every((each) => Number.isFinite(each)))
+    throw new Error('the road bike states a pair of numbers that is not one');
+  return [Number(value[0]), Number(value[1])];
+}
+
+/**
+ * Reads the road bike off its loaded file — #5037 — and makes of its `_PART`
+ * what each of the renderer's materials reads. A file with a node missing is
+ * refused, so that a rider is never drawn on half a bicycle.
+ */
+export function aeroBikeShapesOf(scene: Object3D, scheme: AeroBikeScheme): AeroBikeShapes {
+  const named = (name: string): Mesh => {
+    const found = scene.getObjectByName(name) as Partial<Mesh> | undefined;
+    if (found?.isMesh !== true) throw new Error(`the road bike's file has no ${name}`);
+    return found as Mesh;
+  };
+  const partOf = (geometry: BufferGeometry): ((at: number) => AeroBikePart) => {
+    const parts = geometry.getAttribute('_part');
+    return (at) => AERO_BIKE_PARTS[Math.round(parts.getX(at))] as AeroBikePart;
+  };
+  const level = (name: BicycleLevel): AeroBikeLevel => {
+    const paint = named(`${name}-paint`).geometry.clone();
+    const painted = partOf(paint);
+    steersWhere(paint, (at) => painted(at) === 'steer');
+    const parts = named(`${name}-parts`).geometry.clone();
+    const part = partOf(parts);
+    parts.setAttribute(BICYCLE_PART_ATTRIBUTE, parts.getAttribute('_part'));
+    parts.setAttribute(BICYCLE_SWEPT_ATTRIBUTE, parts.getAttribute('_swept'));
+    // #3408: the lamp on the seat post is the rear light, on the face it shows behind.
+    const normal = parts.getAttribute('normal');
+    markDuskLit(parts, (at) => part(at) === 'lamp' && normal.getZ(at) < -0.3);
+    for (const geometry of [paint, parts])
+      for (const file of ['_part', '_swept']) geometry.deleteAttribute(file);
+    return { paint, parts };
+  };
+  const stated = named('near-parts').userData;
+  const jockeys = stated['jockeys'] as unknown;
+  if (!Array.isArray(jockeys)) throw new Error('the road bike does not say where its chain runs');
+  return {
+    near: level('near'),
+    mid: level('mid'),
+    far: farBicycleOf(named('far').geometry, scheme),
+    chainShift: pairOf(stated['chainShift']),
+    jockeys: [pairOf(jockeys[0]), pairOf(jockeys[1])],
+  };
+}
+
+/** Marks the vertices that turn wholly with the bars. @see STEER_ATTRIBUTE */
+function steersWhere(geometry: BufferGeometry, turns: (at: number) => boolean): void {
+  const weights = new Float32Array(geometry.getAttribute('position').count);
+  for (let at = 0; at < weights.length; at += 1) weights[at] = turns(at) ? 1 : 0;
+  geometry.setAttribute(STEER_ATTRIBUTE, new BufferAttribute(weights, 1));
+}
+
+/**
+ * The far road bike as a stand-in's belt draws it: a colour a vertex, in the
+ * attributes the belt's other shapes carry, and the cranks apart, about the
+ * bottom bracket and at `bicycle.ts`' angle 0. Its paint is marked as the
+ * near one's is repainted ({@link withRepaint}): the base colour as the kit's
+ * jersey, which the belt writes a rider, and the panels as never tinted.
+ */
+function farBicycleOf(source: BufferGeometry, scheme: AeroBikeScheme): AeroBikeShapes['far'] {
+  const flat = source.toNonIndexed();
+  const parts = flat.getAttribute('_part');
+  const painted = flat.getAttribute('_paint');
+  const colours = flat.getAttribute(`_color_${'abc'[AERO_BIKE_SCHEMES.indexOf(scheme)] ?? 'a'}`);
+  const position = flat.getAttribute('position');
+  const normal = flat.getAttribute('normal');
+  const paint = AERO_BIKE_PAINT[scheme];
+  const only = (wanted: (part: AeroBikePart) => boolean): BufferGeometry => {
+    const kept = Array.from({ length: position.count }, (_, at) => at).filter((at) =>
+      wanted(AERO_BIKE_PARTS[Math.round(parts.getX(at))] as AeroBikePart),
+    );
+    const three = (from: {
+      getX(at: number): number;
+      getY(at: number): number;
+      getZ(at: number): number;
+    }) =>
+      new BufferAttribute(
+        new Float32Array(kept.flatMap((at) => [from.getX(at), from.getY(at), from.getZ(at)])),
+        3,
+      );
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', three(position));
+    geometry.setAttribute('normal', three(normal));
+    geometry.setAttribute('color', three(colours));
+    const roles = kept.map((at) => {
+      if (painted.getX(at) < 0.5) return KIT_NONE;
+      const colour = [colours.getX(at), colours.getY(at), colours.getZ(at)] as const;
+      return panelShare(paint, colour) > 0.5 ? KIT_BARE : KIT_JERSEY;
+    });
+    geometry.setAttribute(KIT_ROLE_ATTRIBUTE, new BufferAttribute(new Float32Array(roles), 1));
+    steersWhere(geometry, (at) => {
+      const part = AERO_BIKE_PARTS[Math.round(parts.getX(kept[at] as number))];
+      return part === 'steer' || part === 'wheelF';
+    });
+    // #3408: from this far the rear light is the saddle's own back, of three
+    // corners a triangle: a lamp on the post would be a pixel.
+    const back = (at: number): boolean =>
+      position.getY(kept[at] as number) > 0.9 && position.getZ(kept[at] as number) < -0.4;
+    return markDuskLit(geometry, (at) => {
+      const first = at - (at % 3);
+      return [first, first + 1, first + 2].every(back);
+    });
+  };
+  const turning = (part: AeroBikePart): boolean =>
+    part === 'crank' || part === 'pedalL' || part === 'pedalR';
+  const bicycle = only((part) => !turning(part));
+  const cranks = only(turning)
+    .translate(0, -CRANK_AXIS_Y, -CRANK_AXIS_Z)
+    .rotateX(AERO_CRANK_REST_RADIANS);
+  flat.dispose();
+  return { bicycle, cranks, base: paint.base };
+}
+
+/** What a realistic rider's bicycle is drawn from: the file's shapes and the scheme's maps. */
+export interface RealisticBicycle {
+  readonly shapes: AeroBikeShapes;
+  readonly maps: RealisticBicycleMaps;
+  readonly scheme: AeroBikeScheme;
+}
+
+/** One level of the bicycle, drawn: two draw calls, which share what a bicycle is told. */
+interface BicycleMeshes {
+  readonly paint: InstancedMesh;
+  readonly parts: InstancedMesh;
+}
+
+/**
+ * The realistic bicycle's meshes — #5037: at each level the paint and every
+ * other part, each wearing a material this file constructs (ADR 0026 D-11),
+ * empty and tinted per instance for {@link RIDER_TINTS}. One pair of materials
+ * and one pair of programs for both levels, so a level costs its geometry and
+ * its two draw calls, and nothing where no bicycle is at it.
  *
- * - **the paint** keeps its colour and metalness and takes its roughness from
- *   `paintRoughness` — a clear coat's gloss with a faint mottle. ⚠️ **Not
- *   `MeshPhysicalMaterial`**, whose clear-coat term is a second specular lobe
- *   on every fragment the frame covers; #616's row has not shown it free.
- * - **the rubber** takes `rubberNormal`: tread and sidewall on the tyres,
- *   tape on the bar, the flat bead under the saddle.
- * - **the metal** takes `metalNormal` and `metalRoughness`: teeth and chain on
- *   the chainring, the cassette on the rear hub, plain metal everywhere else
- *   at the roughness it had before, 0.3.
+ * ⚠️ **The paint is a `MeshPhysicalMaterial`** for its gloss coat, which is a
+ * second specular lobe on every fragment the frame and fork cover. Until
+ * #5037 the paint did without one for that cost. The matt scheme has no coat
+ * and does not pay it. The coat has the paint's own normal map: without the
+ * bumps its gloss showed the flat sides of the model.
  *
- * No colour map: a per-instance tint multiplies the material's colour, and a
- * normal or roughness map touches neither, which is what keeps #368's three
- * bicycles apart exactly as before. The meshes are the three they were, so
- * the draw calls are too.
+ * The maps are glTF's, whose picture coordinates run downward, so the normals'
+ * green is turned over, as three's own loader does for a model with no tangents.
  */
 export function realisticBicycleMeshes(
-  maps: RealisticBicycleMaps,
+  { shapes, maps, scheme }: RealisticBicycle,
   capacity: number,
-): {
-  readonly frame: InstancedMesh;
-  readonly rubber: InstancedMesh;
-  readonly metal: InstancedMesh;
-  readonly cranks: InstancedMesh;
-} {
-  const bike = realisticBicycle();
-  const bent = new Vector2(BICYCLE_NORMAL_SCALE, BICYCLE_NORMAL_SCALE);
-  const frameMaterial = withAtmosphere(
-    constructed(
-      new MeshStandardMaterial({
-        color: RIDER_PALETTE.frame,
-        // The map holds the roughness itself; the factor multiplies it.
-        roughness: 1,
-        roughnessMap: maps.paintRoughness,
-        metalness: 0.3,
-      }),
-    ),
-  );
-  const rubberMaterial = withAtmosphere(
-    constructed(
-      new MeshStandardMaterial({
-        color: RIDER_PALETTE.tyre,
-        roughness: 0.85,
-        metalness: 0,
-        normalMap: maps.rubberNormal,
-        normalScale: bent,
-      }),
-    ),
-  );
-  const metalMaterial = withAtmosphere(
-    constructed(
-      new MeshStandardMaterial({
-        color: 0xb8b8bc,
-        roughness: 1,
-        roughnessMap: maps.metalRoughness,
-        metalness: 0.9,
-        normalMap: maps.metalNormal,
-        normalScale: bent.clone(),
-      }),
-    ),
-  );
-  // #2494: the fork, the front wheel and the bar turned by each rider's steer.
-  // #2596: and every part of a rider faded by its instance, the cranks too.
-  for (const material of [frameMaterial, rubberMaterial, metalMaterial]) {
-    // #4644: and lit by where the rider is. #4944: the rubber's and the
-    // metal's wheels turned by how far each rider has ridden.
-    withRiderShade(withRiderInstance(material, true, material !== frameMaterial));
-  }
-  // #3408: the saddle's back is the rear light, and the saddle is rubber.
-  withDuskGlow(rubberMaterial, 'oylTailLampGlow');
-  return {
-    frame: riderInstanceChannels(tintable(bike.frame, frameMaterial, capacity), capacity),
-    rubber: riderInstanceChannels(tintable(bike.rubber, rubberMaterial, capacity), capacity, true),
-    metal: riderInstanceChannels(tintable(bike.metal, metalMaterial, capacity), capacity, true),
-    cranks: riderInstanceChannels(tintable(realisticCrankset(), metalMaterial, capacity), capacity),
+): Readonly<Record<BicycleLevel, BicycleMeshes>> {
+  const down = new Vector2(1, -1);
+  const paint = AERO_BIKE_PAINT[scheme];
+  const painted = {
+    map: maps.paintColour,
+    normalMap: maps.paintNormal,
+    normalScale: down,
+    roughnessMap: maps.paintSurface,
+    aoMap: maps.paintSurface,
+    roughness: 1,
+    metalness: 0,
   };
+  const paintMaterial = withRepaint(
+    withAtmosphere(
+      constructed(
+        paint.coat === 0
+          ? new MeshStandardMaterial(painted)
+          : new MeshPhysicalMaterial({
+              ...painted,
+              clearcoat: 1,
+              clearcoatRoughness: 0.1,
+              clearcoatNormalMap: maps.paintNormal,
+              clearcoatNormalScale: down.clone(),
+            }),
+      ),
+    ),
+    paint,
+  );
+  const partsMaterial = withAtmosphere(
+    constructed(
+      new MeshStandardMaterial({
+        map: maps.partsColour,
+        normalMap: maps.partsNormal,
+        normalScale: down.clone(),
+        roughnessMap: maps.partsSurface,
+        metalnessMap: maps.partsSurface,
+        aoMap: maps.partsSurface,
+        roughness: 1,
+        metalness: 1,
+      }),
+    ),
+  );
+  // #2494, #2596: steered and faded by each rider; #4644: lit by where they are.
+  withRiderShade(withRiderInstance(paintMaterial, AERO_STEERING_AXIS));
+  withRiderShade(withMovingBicycle(partsMaterial, shapes));
+  // #3408: the lamp on the seat post is the rear light.
+  withDuskGlow(partsMaterial, 'oylTailLampGlow');
+  const level = (name: BicycleLevel): BicycleMeshes => {
+    const { paint: frame, parts } = shapes[name];
+    const meshes = {
+      paint: tintable(frame.clone(), paintMaterial, capacity),
+      parts: tintable(parts.clone(), partsMaterial, capacity),
+    };
+    // One set of buffers a level: both meshes read what a bicycle is told.
+    const told = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
+    const stroke = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
+    for (const each of [told, stroke]) each.setUsage(DynamicDrawUsage);
+    for (const mesh of [meshes.paint, meshes.parts]) {
+      mesh.geometry.setAttribute(RIDER_INSTANCE_ATTRIBUTE, told);
+      mesh.visible = false;
+    }
+    meshes.parts.geometry.setAttribute(BICYCLE_STROKE_ATTRIBUTE, stroke);
+    return meshes;
+  };
+  return { near: level('near'), mid: level('mid') };
+}
+
+/** Writes one number a bicycle is told; only a change marks the buffer for upload. @see steerInstance */
+function tellBicycle(
+  { parts }: BicycleMeshes,
+  name: typeof RIDER_INSTANCE_ATTRIBUTE | typeof BICYCLE_STROKE_ATTRIBUTE,
+  slot: number,
+  channel: number,
+  value: number,
+): void {
+  const held = parts.geometry.getAttribute(name) as InstancedBufferAttribute;
+  const index = slot * held.itemSize + channel;
+  if (held.array[index] === Math.fround(value)) return;
+  held.array[index] = value;
+  held.needsUpdate = true;
+}
+
+/** Releases a road bike's shapes. @see releaseRealisticWorld */
+function disposeAeroBike({ near, mid, far }: AeroBikeShapes): void {
+  for (const each of [near.paint, near.parts, mid.paint, mid.parts, far.bicycle, far.cranks]) {
+    each.dispose();
+  }
 }
 
 /** An instanced mesh with a per-instance tint, empty. @see RiderBelt */
@@ -28978,337 +29566,6 @@ function tintable(geometry: BufferGeometry, material: Material, capacity: number
 }
 
 /**
- * Which of the two merges a part drawn in one piece belongs in — #369.
- *
- * Bar tape, a saddle and a tyre are rubber; a frame tube is not. The test is
- * the part's own **colour**, which is the one place `bicycle.ts` already states
- * that difference: `RIDER_PALETTE.tyre` is documented there as *"tyres, saddle
- * and cranks"*, and the bar joined it when #369 taped it.
- *
- * ⚠️ **It was `part.name === 'handlebar'`, then briefly
- * `part.name.startsWith('bar ')`, and both were the wrong kind of test.** The
- * first was a whole-bar match that matched nothing the moment the bar became
- * four parts; the second was stringly-typed dispatch on a field `RiderPart`
- * documents as being for failure messages, and it left the `bend` branch
- * stating "the bar is rubber" a *second* time, unconditionally — two
- * statements of one fact in the change whose thesis was that there should be
- * one. `bicycle.test.ts` §"tapes the bar, which is what puts it in the
- * renderer's rubber" holds the bar to that colour, so the dispatch and its
- * premise now fail together.
- *
- * ⚠️ **Which geometry gets which material is still NOT asserted in a
- * browser**, and #369 measured that rather than assuming it: sorting every
- * part into `frame` leaves all 1 221 tests in `src/game` green. The browser
- * gate's ADR 0026 D-11 assertion covers the material *class* on each mesh and
- * says nothing about which parts landed in which merge. It is a look, and this
- * repository has no look gate (ADR 0009 forbids deriving one from another
- * product).
- */
-function softly(
-  part: RiderPart,
-  frame: BufferGeometry[],
-  rubber: BufferGeometry[],
-): BufferGeometry[] {
-  return part.colour === RIDER_PALETTE.tyre ? rubber : frame;
-}
-
-/** A tube part's two ends, in the bicycle's own frame. */
-function placedPart(geometry: BufferGeometry, part: RiderPart): BufferGeometry {
-  return geometry
-    .rotateX(part.pitch)
-    .rotateY(part.yaw)
-    .rotateZ(part.roll)
-    .translate(part.x, part.y, part.z);
-}
-
-/**
- * Rewrites a built part's texture coordinates, vertex by vertex, from what
- * three gave it and where the vertex is — #624. Called BEFORE the part is
- * turned and moved, so `x`, `y` and `z` are the part's own, and on a
- * primitive whose `uv` is three's: `u` along a torus's ring or round a
- * cylinder, `v` round a torus's section or up a cylinder.
- */
-function withUvs(
-  geometry: BufferGeometry,
-  place: (u: number, v: number, x: number, y: number, z: number) => Uv,
-): BufferGeometry {
-  const uv = geometry.getAttribute('uv');
-  const position = geometry.getAttribute('position');
-  for (let at = 0; at < uv.count; at += 1) {
-    const [u, v] = place(
-      uv.getX(at),
-      uv.getY(at),
-      position.getX(at),
-      position.getY(at),
-      position.getZ(at),
-    );
-    uv.setXY(at, u, v);
-  }
-  return geometry;
-}
-
-/** Every vertex of a part at one point of a map: a part with nothing drawn on it. */
-function uniformUv(geometry: BufferGeometry, at: Uv): BufferGeometry {
-  return withUvs(geometry, () => at);
-}
-
-/**
- * The realistic bicycle: `bicycle.ts`'s parts, drawn round — frame, rubber
- * and metal, one merged geometry each.
- *
- * ## Texture coordinates — #624
- *
- * Every part carries a `uv`, made from the same numbers that build it:
- * `bicycle-surfaces.ts` says where on its material's map each kind of part
- * samples, and this gives each vertex its place — along a tyre by the fraction
- * of its circumference and round it by the fraction of its section, along a
- * taped bar or a painted tube in METRES of its own length, across the rear hub
- * by where the vertex is. Texture coordinates add no triangle: the counts
- * `realisticBicycleTriangles` reads are the ones #506 summed.
- */
-function realisticBicycle(): {
-  readonly frame: BufferGeometry;
-  readonly rubber: BufferGeometry;
-  readonly metal: BufferGeometry;
-} {
-  const frame: BufferGeometry[] = [];
-  const rubber: BufferGeometry[] = [];
-  const metal: BufferGeometry[] = [];
-  for (const part of RIDER_BICYCLE_PARTS) {
-    const solid = part.solid;
-    // #2494: how many pieces each list held before this part's.
-    const before = [frame.length, rubber.length, metal.length];
-    if (solid.shape === 'ring') {
-      // A wheel in the bicycle's YZ plane at its hub: tyre, rim, hub, spokes.
-      const radius = solid.radius + solid.thickness;
-      const tyre = solid.thickness;
-      // #624: the tread's circumference, so the tyre carries a whole number of
-      // tread tiles round it.
-      const circumference = 2 * Math.PI * radius;
-      rubber.push(
-        withUvs(new TorusGeometry(radius - tyre, tyre, 10, 48), (u, v) =>
-          tyreUv(u, v, circumference),
-        )
-          .rotateY(Math.PI / 2)
-          .translate(0, part.y, part.z),
-      );
-      // The wheel the chain drives is the one behind the bottom bracket, and
-      // its hub carries the cassette on the drive side, `+x`, where the
-      // chainring is (`bicycle.ts` §`RIDER_CRANK_PARTS`).
-      const driven = part.z < CRANK_AXIS_Z;
-      const hub = new CylinderGeometry(HUB_RADIUS_METRES, HUB_RADIUS_METRES, HUB_WIDTH_METRES, 10);
-      metal.push(
-        uniformUv(new TorusGeometry(radius - tyre * 2.2, tyre * 0.45, 6, 48), PLAIN_METAL_UV)
-          .rotateY(Math.PI / 2)
-          .translate(0, part.y, part.z),
-        (driven
-          ? // A quarter turn about `+Z` takes the cylinder's `+y` to `−x`, so
-            // across it from the far side to the drive side is `−y`.
-            withUvs(hub, (u, _v, _x, y) => cassetteUv(u, 0.5 - y / HUB_WIDTH_METRES))
-          : uniformUv(hub, PLAIN_METAL_UV)
-        )
-          .rotateZ(Math.PI / 2)
-          .translate(0, part.y, part.z),
-      );
-      const spokes = 20;
-      const length = radius - tyre * 2.2;
-      for (let spoke = 0; spoke < spokes; spoke += 1) {
-        metal.push(
-          uniformUv(new CylinderGeometry(0.0015, 0.0015, length, 3), PLAIN_METAL_UV)
-            .translate(0, length / 2, 0)
-            .rotateX((spoke / spokes) * Math.PI * 2)
-            .translate(spoke % 2 === 0 ? 0.02 : -0.02, part.y, part.z),
-        );
-      }
-    } else if (solid.shape === 'tube') {
-      const into = softly(part, frame, rubber);
-      const length = solid.length;
-      // three's cylinder: `u` round it, `v` up it from its foot. #2849: a dark
-      // tube that does not turn with the bars is the seat post, which is not
-      // taped: the rubber's flat bead, as the saddle.
-      const taped = into === rubber && part.steers !== undefined;
-      const uvs =
-        into === rubber
-          ? taped
-            ? (u: number, v: number): Uv => tapeUv(v * length, u)
-            : (): Uv => PLAIN_RUBBER_UV
-          : (u: number, v: number): Uv => paintUv(u, v * length);
-      into.push(
-        placedPart(
-          withUvs(
-            // #2849: twelve sides, unless the part names its own (the seat post's six).
-            new CylinderGeometry(solid.radius, solid.radius, solid.length, solid.sides ?? 12),
-            uvs,
-          ),
-          part,
-        ),
-      );
-    } else if (solid.shape === 'bend') {
-      // ⚠️ **The drops come from `bicycle.ts` since #369, and a reviewer who
-      // remembers a `TorusGeometry(0.07, 0.012, 8, 16, Math.PI)` written out
-      // here is reading the old file.** They were four literals in this
-      // function while the hands were placed from two more in `bicycle.ts`,
-      // which is why the two never met.
-      const into = softly(part, frame, rubber);
-      const arc = solid.radius * solid.sweep;
-      // three's torus: `u` along the arc, `v` round its section.
-      const uvs =
-        into === rubber
-          ? (u: number, v: number): Uv => tapeUv(u * arc, v)
-          : (u: number, v: number): Uv => paintUv(v, u * arc);
-      into.push(
-        placedPart(
-          withUvs(
-            new TorusGeometry(solid.radius, solid.thickness, 8, 16, solid.sweep),
-            uvs,
-          ).rotateZ(solid.start),
-          part,
-        ),
-      );
-    } else if (solid.shape === 'box') {
-      // The saddle and, since PR #2116, the two brake hoods: nothing drawn on
-      // them, so the rubber's flat bead.
-      const into = softly(part, frame, rubber);
-      into.push(
-        placedPart(
-          // #3408: the saddle's back is the rear light, marked before it is placed.
-          markTailLamp(
-            uniformUv(
-              new BoxGeometry(solid.width * 0.8, solid.height, solid.depth),
-              into === rubber ? PLAIN_RUBBER_UV : paintUv(0.5, 0),
-            ),
-            part,
-          ),
-          part,
-        ),
-      );
-    } else if (solid.shape === 'ball') {
-      // Only the helmet is a ball and the filter above dropped it, so this is
-      // unreachable — and it is spelled out rather than left to the `else`
-      // below, which is what makes that `else` a `never`.
-      throw new Error('the realistic bicycle has no ball to draw');
-    } else if (solid.shape === 'lathe' || solid.shape === 'ellipsoid') {
-      // #3211: a stand-in's trunk and helmet, which no bicycle is built from.
-      throw new Error(`the realistic bicycle has no ${solid.shape} to draw`);
-    } else {
-      // ⚠️ **A shape this chain does not know is a COMPILE error, since #369's
-      // review.** It used to fall out of an `if`/`else if` chain in silence, so
-      // #369's `bend` would have left the realistic bicycle with no drops at
-      // all and every gate green — the defect shape this repository keeps
-      // finding. A `throw` alone moves that to run time, where `solidGeometry`
-      // §`switch` catches the same mistake at the typechecker; the narrowing
-      // above is what buys the same answer here. A sixth `RiderSolid` fails to
-      // assign on the line below, before any test runs.
-      const unreachable: never = solid;
-      throw new Error(`the realistic bicycle cannot draw a ${JSON.stringify(unreachable)}`);
-    }
-    // #2494: every piece this part added — a wheel's tyre, rim, hub and
-    // spokes, or one tube — turns with the bars if the part does. Only whole
-    // parts steer on the bicycle, so where the piece now is does not matter.
-    for (const [index, list] of [frame, rubber, metal].entries()) {
-      for (const piece of list.slice(before[index])) {
-        markSteering(piece, part);
-        // #4944: and turns about its hub if it is a wheel's.
-        markWheel(piece, solid.shape === 'ring' ? part.z : 0);
-      }
-    }
-  }
-  return {
-    frame: merged(frame, ['uv', STEER_ATTRIBUTE]),
-    // #3408: the rubber wears the rear light's glow, so every piece of it says
-    // whether it is lit; only the saddle's back is.
-    rubber: merged(
-      rubber.map((piece) => (piece.hasAttribute(DUSK_LIT_ATTRIBUTE) ? piece : markDuskLit(piece))),
-      ['uv', STEER_ATTRIBUTE, WHEEL_HUB_ATTRIBUTE, DUSK_LIT_ATTRIBUTE],
-    ),
-    metal: merged(metal, ['uv', STEER_ATTRIBUTE, WHEEL_HUB_ATTRIBUTE]),
-  };
-}
-
-/** Says which wheel every vertex of a piece is part of — #4944. @see WHEEL_HUB_ATTRIBUTE */
-function markWheel(geometry: BufferGeometry, hubZ: number): BufferGeometry {
-  const hubs = new Float32Array(geometry.getAttribute('position').count).fill(hubZ);
-  geometry.setAttribute(WHEEL_HUB_ATTRIBUTE, new BufferAttribute(hubs, 1));
-  return geometry;
-}
-
-/** The realistic crankset, in the bottom bracket's own frame. */
-function realisticCrankset(): BufferGeometry {
-  const parts: BufferGeometry[] = [];
-  for (const part of RIDER_CRANK_PARTS) {
-    const solid = part.solid;
-    if (solid.shape === 'ring') {
-      // #624: the teeth and the chain, round the ring and round its section.
-      parts.push(
-        withUvs(new TorusGeometry(solid.radius, solid.thickness / 2, 6, 40), chainringUv)
-          .rotateY(Math.PI / 2)
-          .translate(part.x, part.y, part.z),
-      );
-    } else if (solid.shape === 'box') {
-      parts.push(
-        placedPart(
-          uniformUv(new BoxGeometry(solid.width, solid.height, solid.depth), PLAIN_METAL_UV),
-          part,
-        ),
-      );
-    } else {
-      // ⚠️ **The same refusal as `realisticBicycle` above, for the same
-      // reason.** This chain kept the silent skip after #369 fixed its
-      // neighbour, in the very change that added a fifth shape to the
-      // vocabulary both of them read — so a `bend` or a `tube` added to
-      // `RIDER_CRANK_PARTS` would have drawn nothing here, with every gate
-      // green, which is the defect that had just been fixed one function up.
-      // Measured: a `tube` crank part is `Error: the realistic crankset cannot
-      // draw a tube` with this branch and a silently missing spider without it.
-      // There is no `never` to take — `ring` and `box` are two of five, and the
-      // other three are legitimately not crank parts.
-      throw new Error(`the realistic crankset cannot draw a ${solid.shape}`);
-    }
-  }
-  return merged(parts, ['uv']);
-}
-
-/**
- * How many triangles the realistic bicycle and crankset have — what
- * `realistic-budget.ts` §`REALISTIC_BICYCLE_TRIANGLES` holds them to.
- *
- * ⚠️ **This tag said `three-renderer.test.ts` until #369's review and the
- * reader has always been `realistic-renderer.test.ts`** — a reviewer who
- * remembers the old filename is reading the old file, and one who remembers
- * #369's first pass claiming *"NOTHING DID"* is reading a **retracted** one.
- * That claim was false and it was measured false: the assertion has been in
- * `realistic-renderer.test.ts` §"the realistic bicycle — #369" since
- * `fcc4a67`, the very commit that created this export, and it is *stronger*
- * than the duplicate #369 briefly added beside it. Applying #369's own M9
- * (`spokes = 20` → `900`) to `b4f789a`, with no part of #369 present, is red:
- * `expected 26332 to be less than or equal to 12000` at
- * `realistic-renderer.test.ts:923`.
- *
- * ⚠️ **The real defect is the misdirection, and it is worth keeping.** A
- * `@test-facing` tag is trusted twice over and only one of the two is
- * mechanical: `check:wiring` holds the exemption on any gate file *naming the
- * identifier* (`WIRE004`, §`identifiersIn`) and never reads the filename in
- * the tag at all — so a tag pointing at the wrong file costs nothing there and
- * costs a **human** the answer to "is this asserted anywhere?". Grep the
- * symbol across the tree and mutate on the base commit before writing a
- * `⚠️ nothing held this` here; the check is two minutes and the claim, once
- * committed, is read as settled fact for years.
- *
- * @test-facing: `realistic-renderer.test.ts` §"the realistic bicycle — #369"
- * holds the geometry this file builds to the budget, since it is built here
- * rather than read off a file.
- */
-export function realisticBicycleTriangles(): number {
-  const bike = realisticBicycle();
-  const crank = realisticCrankset();
-  const count = (geometry: BufferGeometry): number =>
-    (geometry.getIndex()?.count ?? geometry.getAttribute('position').count) / 3;
-  const total = count(bike.frame) + count(bike.rubber) + count(bike.metal) + count(crank);
-  for (const geometry of [bike.frame, bike.rubber, bike.metal, crank]) geometry.dispose();
-  return total;
-}
-
-/**
  * The triangles ONE stylised rider submits — its bicycle and body, upper body,
  * crankset and six leg segments (#2849's feet among them) — #783, for `realistic-budget.ts`
  * §`REALISTIC_REMOTE_STYLISED_RIDERS`' arithmetic, which draws remote riders
@@ -29322,13 +29579,11 @@ export function stylisedRiderTriangles(): number {
   const count = (geometry: BufferGeometry): number =>
     (geometry.getIndex()?.count ?? geometry.getAttribute('position').count) / 3;
   const total =
-    // #2839: a rider wears one upper body; the budget prices the heavier,
-    // #3211: in whichever world's shapes are the heavier.
-    Math.max(
-      ...Object.values(belt.shapes).map(
-        (shapes) => count(shapes.bicycle) + Math.max(count(shapes.male), count(shapes.female)),
-      ),
-    ) +
+    // #2839: a rider wears one upper body; the budget prices the heavier. A
+    // stand-in on the far road bike is held to this by `three-renderer.test.ts`
+    // §"#3211": it needs a loaded world, and this does not.
+    count(belt.shapes.stylised.bicycle) +
+    Math.max(count(belt.shapes.stylised.male), count(belt.shapes.stylised.female)) +
     count(cranksets.geometry) +
     count(limbs.geometry) * LEG_BONE_COUNT;
   belt.dispose();
@@ -36630,7 +36885,7 @@ class RealisticDrawing {
     this.decorations.setShown(on);
     this.villageHouses.setShown(on);
     // #626: shown only by the view, on a rung that grounds riders by contact.
-    if (!on) this.shadows.setShown(false);
+    if (!on) this.shadows.clear();
   }
 
   /**
@@ -37246,6 +37501,8 @@ export function evictRealisticWorldFromGpu(): void {
     maps.colour.dispose();
     maps.normal.dispose();
   }
+  // #5037: 6.7 MiB of the riders'.
+  for (const map of REALISTIC_BICYCLE_MAP_NAMES) world.bicycle.maps[map].dispose();
 }
 
 /**
@@ -38290,20 +38547,6 @@ export function waterFresnelOf(view: GameView, held: number | undefined): void {
  */
 export function waterReflectsOf(view: GameView): boolean {
   return view instanceof ThreeGameView && view.waterReflects;
-}
-
-/**
- * Takes the realistic bicycle's rubber normal map off, or puts it back — #624.
- * The browser gate's control: with the tread off, the front tyre must read
- * back flatter than the floor the product's tread is held above, or the
- * variance the gate measured was the tyre's curve and the light rather than
- * the tread.
- *
- * @test-facing the browser gate's control switch, read by `game-harness.ts`;
- * the product never takes the tread off.
- */
-export function bicycleTreadOf(view: GameView, on: boolean): void {
-  if (view instanceof ThreeGameView) view.bicycleTread(on);
 }
 
 /**
@@ -40770,7 +41013,7 @@ class ThreeGameView implements GameView {
     // with none. @see #updateMarkers
     this.#riders.setShown(true);
     // #3176: and lit by the realistic world's light there, which has no ambient lamp.
-    this.#riders.setWorld(world);
+    this.#riders.setWorld(world, realistic ? loaded?.bicycle.shapes.far : undefined);
     this.#skyDome.mesh.visible = !realistic;
     this.#realistic?.setShown(realistic);
     this.#realistic?.grounding.setShown(realistic && this.#groundBlobsShown);
@@ -40824,11 +41067,6 @@ class ThreeGameView implements GameView {
   /** @see horizonFromSkyOf */
   horizonFromSky(on: boolean): void {
     this.#horizonFromSky = on;
-  }
-
-  /** @see bicycleTreadOf */
-  bicycleTread(on: boolean): void {
-    this.#realistic?.riders.setTread(on);
   }
 
   /**
@@ -41509,7 +41747,10 @@ class ThreeGameView implements GameView {
     // #2596: a faded rider's shadow fades with it.
     const fade = this.#fadesRiders(frame) ? this.#fadeLine : undefined;
     this.#contactShadows.place(frame.markers, frame.world.sun, fade);
-    this.#realistic?.shadows.place(frame.markers, frame.world.sun, fade);
+    const realistic = this.#realistic;
+    realistic?.shadows.place(frame.markers, frame.world.sun, fade, (haze) => {
+      realistic.riders.eachHaze(haze);
+    });
     if (this.#riderShadows === 'map') {
       const pose = frame.camera;
       this.#lighting.aimShadowAt(pose.x, pose.y, pose.z, frame.world.sun);

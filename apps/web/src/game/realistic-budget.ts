@@ -94,10 +94,10 @@ export const REALISTIC_TEXTURE_CEILING_PIXELS = 2048;
  *   about a tenth of the screen's height, and 512 px over Poly Haven's 2 m
  *   repeat is 4 mm a texel, which is finer than the tablet can show there.
  *   Chosen, like every figure here, not measured on a device.
- * - `bicycle` 256 — #624: the realistic bicycle's drawn maps. A tyre at the
- *   chase camera is a dozen pixels across on the tablet, and a 256-texel tile
- *   of tread is 0.6 mm a texel; the maps are drawn at this size and never
- *   downsized, because there is no source larger than they are.
+ * - `bicycle` 1024 — #5037: the road bike's maps, two sets of them, over all
+ *   of its paint and over all of the rest. A bicycle is two metres long and
+ *   both halves are on one map, so a texel is 2 to 3 mm; the pipeline bakes at
+ *   2048 and halves. 256 until then, for #624's four drawn tiles.
  * - `rider` 1024 — #623: the rider's kit, relief and occlusion maps, over the
  *   whole body's texture coordinates. The torso is about 600 texels round,
  *   under 2 mm a texel, which is finer than the chase camera shows; 1024 is
@@ -127,7 +127,7 @@ export const REALISTIC_TEXTURE_PIXELS = {
   model: 512,
   impostor: 2048,
   structure: 512,
-  bicycle: 256,
+  bicycle: 1024,
   rider: 1024,
   town: 1024,
   people: 2048,
@@ -488,20 +488,27 @@ export const REALISTIC_TRIANGLES: Readonly<
 };
 
 /**
- * The most triangles the bicycle `three-renderer.ts` builds under the realistic
- * rider may have. It is this repository's own geometry, built from
- * `bicycle.ts`'s parts, so its count is asserted against the geometry the
- * renderer actually builds rather than read off a file.
+ * The most triangles the road bike may have at each of its levels — #5037, the
+ * committed `aero_bike.glb`, whose pipeline stops over any of the three:
  *
- * ⚠️ **A ceiling on the bicycle, and since #506 NOT a term of the frame's
- * sum**: {@link REALISTIC_FRAME_TRIANGLES}' test counts the bicycle as built
- * (5 308 today), as it counts every other asset. @see REALISTIC_STRUCTURE_ITEMS
+ * - `near`, **12 000**: the rider's own, which the camera follows. The ceiling
+ *   the bicycle has had since #369; the maintainer approved the shape at it on
+ *   2026-12-28. Until #5037 the bicycle was 5 356 triangles.
+ * - `mid`, **3 690**: every other rider's in the realistic body. This one PAYS
+ *   for the near one: the fullest frame draws four of them, and had 16
+ *   triangles left with five bicycles of 5 356. 4 × (5 356 − 3 690) is what the
+ *   near one's 6 644 more take, so no frame's ceiling moves.
+ * - `far`, **684**: a stand-in's ({@link REALISTIC_REMOTE_STYLISED_RIDERS}),
+ *   cranks included, which is what its shapes had until now: 516 and 168.
  *
- * @test-facing held by `realistic-renderer.test.ts` §"the realistic bicycle —
- * #369", which holds the geometry the renderer builds to it (until #506 the
- * frame sum in `realistic-budget.test.ts` read it too)
+ * ⚠️ **Ceilings on the model, and since #506 NOT terms of the frame's sum**:
+ * {@link REALISTIC_FRAME_TRIANGLES}' test counts the bicycles as built, as it
+ * counts every other asset. @see REALISTIC_STRUCTURE_ITEMS
+ *
+ * @test-facing held by `realistic-budget.test.ts` §"#5037", and read by the
+ * pipeline (`tools/realistic/sources.ts`), which stops over any of them
  */
-export const REALISTIC_BICYCLE_TRIANGLES = 12_000;
+export const AERO_BIKE_TRIANGLES = { near: 12_000, mid: 3_690, far: 684 } as const;
 
 /**
  * The most triangles a tree or a bush GROWN in code may have, at each level —
@@ -1135,7 +1142,7 @@ export const HARD_SWAP_TREE_LEVELS: TreeLevels = {
  *   or two up the road; the stylised world keeps its 240.
  *
  * ⚠️ **The riders' bicycle is counted as built, not at its ceiling**, and that
- * moved with this: the frame sum read {@link REALISTIC_BICYCLE_TRIANGLES}'
+ * moved with this: the frame sum read the bicycle's ceiling of
  * 12 000 where every other term was the committed or built asset, which
  * overstated three bicycles by 20 076. The ceiling still holds the bicycle
  * (`realistic-renderer.test.ts`); the frame counts what is drawn, so a bicycle
@@ -1447,7 +1454,7 @@ export const REALISTIC_REMOTE_STYLISED_RIDERS = 23;
 
 /**
  * What a room's remote riders may add to a realistic frame, in triangles —
- * #783: **64 226**, all that the worst frame above leaves under
+ * #783: **64 226** when it was set, all that the worst frame above leaves under
  * {@link REALISTIC_FRAME_TRIANGLES} (the first two rows of
  * {@link REALISTIC_REMOTE_STYLISED_RIDERS}' table). The rule spends 57 604 of
  * it at most; the browser gate counts what a frame with a full room actually
@@ -1474,10 +1481,15 @@ export const REALISTIC_REMOTE_STYLISED_RIDERS = 23;
  * call is added: the feet are instances of the legs' mesh and the post is in
  * the bicycle's merged geometry.
  *
+ * **63 194** since #5037, lowered by the 2 × (5 356 − 3 690) triangles that two
+ * remote riders on the road bike's cheaper level no longer draw. The rider's
+ * own bicycle takes them ({@link AERO_BIKE_TRIANGLES}): left here, they would
+ * have been counted twice.
+ *
  * @test-facing held by `realistic-budget.test.ts` §"#783" and
  * `game.browser.spec.ts` §"#783"
  */
-export const REALISTIC_REMOTE_TRIANGLES = 66_526;
+export const REALISTIC_REMOTE_TRIANGLES = 63_194;
 
 /**
  * The most triangles a realistic frame may submit: **300 000**, about 1.2 times
@@ -2094,11 +2106,13 @@ export const REALISTIC_PEOPLE_TRIANGLES = 32_000;
  * The most triangles the scenery cyclists may add to a realistic frame —
  * #2722: **25 000**, for `scenery-cyclists.ts` §`SCENERY_CYCLISTS_MAX` (3) of
  * them, each the people's cut body (`people-body.ts` §`PERSON_MAX_TRIANGLES`,
- * 2 000 at most) on the realistic bicycle with its crankset and helmet:
- * 8 056 a cyclist, counted at the WebGL entry points in the pinned Chromium
- * on 2026-11-16, so 24 168 for three. They are instances of meshes the frame
- * already draws — the people's bodies and the riders' bicycles — so beside
- * people they add triangles and no draw call.
+ * 2 000 at most) on the road bike's `mid` level with a helmet: 8 056
+ * a cyclist on the bicycle before #5037, counted at the WebGL entry points in
+ * the pinned Chromium on 2026-11-16, so 24 168 for three, and 6 078 counted
+ * the same way on 2026-12-28, so 18 234. They are instances of meshes the realistic world has —
+ * the people's bodies and the other riders' bicycles — so beside people and
+ * another rider they add triangles and no draw call, and beside a rider alone
+ * the two calls of that level of bicycle.
  *
  * ⚠️ **Outside {@link REALISTIC_FRAME_TRIANGLES}, as the people are**, and
  * drawn only where the people are: on the top realistic rung (`quality.ts`
@@ -2253,25 +2267,26 @@ export const DEVICE_BYTES_PER_TEXEL = {
 } as const;
 
 /**
- * What the realistic bicycle's surfaces may add — #624's own ceiling, inside
+ * What the road bike's maps may add — #5037, inside
  * {@link REALISTIC_TEXTURE_MEMORY_BYTES} and {@link REALISTIC_BUILD_BYTES}:
- * **2 MiB** of texture memory as the tablet is handed it, and **0.5 MiB** of
- * build. What the four maps spend is 283 989 bytes estimated — three 256²
- * UASTC maps at a byte a texel and a 128² one, each a third again for its
- * mipmaps — and about 35 KB of KTX2 in the build; `realistic-budget.test.ts`
- * reads both off the committed files and prints them.
+ * **7 MiB** of texture memory as the tablet is handed it, and **4 MiB** of
+ * build. A ride loads one paint scheme, six maps of 1024²: two ETC1S colour
+ * maps at half a byte a texel and four UASTC maps (each mesh's normals, and
+ * its shade, roughness and metal) at a byte, each a third again for its
+ * mipmaps, which is 6.7 MiB. The build holds all three schemes, nine maps,
+ * about 3.0 MiB; the model beside them is 0.8 MiB.
  *
- * ⚠️ **No triangles and no draw calls**: the maps go on the three meshes the
- * bicycle already was, so the frame's triangle sum and #506's 1 350 spare are
- * unchanged.
+ * ⚠️ **Both rose with #5037, from #624's 2 MiB and 0.5 MiB**: the bicycle
+ * before was plain colours and four drawn tiles of 256², and this one is
+ * painted. The two ceilings they sit inside did not move.
  *
  * @test-facing held by `realistic-budget.test.ts`, which reads the committed
  * bicycle maps back off disk against it; the renderer spends it only on the
  * realistic path
  */
 export const REALISTIC_BICYCLE_SURFACES = {
-  textureBytes: 2 * MEBIBYTE,
-  buildBytes: MEBIBYTE / 2,
+  textureBytes: 7 * MEBIBYTE,
+  buildBytes: 4 * MEBIBYTE,
 } as const;
 
 /**
