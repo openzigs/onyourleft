@@ -30,11 +30,11 @@ Android, iPhone and iPad, and in Chrome or Edge on your computer.
 
 ## Status
 
-In active development and used on real rides. The first release, **0.9.0**, is out:
+In active development and used on real rides. The newest release, **0.10.0**, is out:
 
 - **Android**: on [Google Play](https://play.google.com/store/apps/details?id=dev.openzigs.onyourleft),
   or as a direct download, the APK on the
-  [v0.9.0 GitHub release](https://github.com/openzigs/onyourleft/releases/tag/v0.9.0).
+  [v0.10.0 GitHub release](https://github.com/openzigs/onyourleft/releases/tag/v0.10.0).
 - **iPhone and iPad**, with iOS 17 or later: on the
   [App Store](https://apps.apple.com/app/on-your-left-cycling/id6840628303).
 

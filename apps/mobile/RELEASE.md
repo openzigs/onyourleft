@@ -496,12 +496,12 @@ with `app-release.apk`.
 
 ### The version, and the first tag ([#3221](https://github.com/openzigs/onyourleft/issues/3221))
 
-**0.9.0 has been published** (owner ruling 2026-11-25: 0.9.0, not 1.0.0): the
+**0.9.0 was published first** (owner ruling 2026-11-25: 0.9.0, not 1.0.0): the
 tag `v0.9.0` and its GitHub Release on 2026-11-26, Google Play with
-`versionCode` 1, and the App Store on 2026-12-14 (§15). The repository now says
-**0.10.0** with `versionCode` 2
-([#4809](https://github.com/openzigs/onyourleft/issues/4809)). Those are the
-numbers only: 0.10.0 has no tag, no release build and no store submission yet.
+`versionCode` 1, and the App Store on 2026-12-14 (§15). **0.10.0**, with
+`versionCode` 2 ([#4809](https://github.com/openzigs/onyourleft/issues/4809)),
+was published on 2026-12-29: Google Play, the App Store, and the tag `v0.10.0`
+with its GitHub Release. The next release needs both numbers raised.
 
 The version is stated four times and the tag is a fifth statement of it:
 `versionName` in `apps/mobile/android/app/build.gradle`, `version` in
@@ -516,7 +516,7 @@ maintainer, not by a pull request.
 `versionCode` is a different number with a different rule: Play refuses an
 upload whose code it has already seen, so **every later Play upload needs
 `versionCode` raised by one**, whether or not `versionName` changed. Play has
-seen `1`, with 0.9.0, so it is `2` for 0.10.0. Raise it in the same pull request
+seen `1`, with 0.9.0, and `2`, with 0.10.0. Raise it in the same pull request
 that changes `versionName`, and add the pair as a new row of `VERSION_CODES` in
 `src/android/release-pipeline.test.ts`: the test fails when `build.gradle` is not
 the last row, or when a row repeats or lowers a code. ⚠️ That list is the only
