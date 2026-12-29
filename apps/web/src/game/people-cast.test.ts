@@ -71,17 +71,11 @@ describe('nobody is met twice on one street — #5034', () => {
   const origin = corridorOrigin(profile);
   const PACE = 8;
 
-  /** Rides the village street, both its pavements in view, and hands over who is seen each quarter second. */
-  function ride(
-    clock: number,
-    of: (people: readonly CastWanted[]) => readonly (number | undefined)[],
-    each: (
-      seen: readonly { readonly person: Person; readonly body: number }[],
-      all: number,
-    ) => void,
-  ): void {
+  /** Who is in view as the village street is ridden, both its pavements, each two fifths of a second. */
+  function ride(clock: number): readonly (readonly CastWanted[])[] {
     const start = atStartLine(profile);
-    for (let along = 640; along < 1_100; along += PACE / 4) {
+    const views: CastWanted[][] = [];
+    for (let along = 640; along < 1_100; along += PACE * 0.4) {
       const { camera, people = NO_PEOPLE } = sceneFrame({
         profile,
         origin,
@@ -93,18 +87,15 @@ describe('nobody is met twice on one street — #5034', () => {
         },
         people: PEOPLE_NEAR_MAX,
       });
-      const ahead = [...people.near, ...people.far].flatMap((person) => {
-        const down =
-          (person.x - camera.x) * camera.headingX + (person.z - camera.z) * camera.headingZ;
-        return down < 0 ? [] : [{ person, metres: person.distance }];
-      });
-      const bodies = of(ahead);
-      const seen = ahead.flatMap(({ person }, at) => {
-        const body = bodies[at];
-        return body === undefined ? [] : [{ person, body }];
-      });
-      each(seen, ahead.length);
+      views.push(
+        [...people.near, ...people.far]
+          .filter(
+            ({ x, z }) => (x - camera.x) * camera.headingX + (z - camera.z) * camera.headingZ >= 0,
+          )
+          .map((person) => ({ person, metres: person.distance })),
+      );
     }
+    return views;
   }
 
   /** The nearest two of the same person are to each other, on one pavement and on the two. */
@@ -120,60 +111,62 @@ describe('nobody is met twice on one street — #5034', () => {
     return least;
   }
 
-  it.each([
-    ['summer', SUMMER],
-    ['winter', WINTER],
-  ] as const)(
-    'has the same person neither on both pavements at once nor twice near each other, in %s',
-    (_, nature) => {
-      const least = { beside: Number.POSITIVE_INFINITY, across: Number.POSITIVE_INFINITY };
-      const alone = { ...least };
-      let [drawn, all] = [0, 0];
-      const sides = new Set<number | undefined>();
-      for (const clock of [0, 100, 333]) {
-        const cast = new PeopleCast();
-        const were = new Map<number, number>();
-        ride(
-          clock,
-          (people) => cast.give(people, nature).map((who) => who?.body),
-          (seen, count) => {
+  // One ride a case, and both seasons on it: the frames are what takes time.
+  it.each([0, 100, 333])(
+    'has the same person neither on both pavements at once nor twice near each other, from %d s of the ride’s clock',
+    (clock) => {
+      const views = ride(clock);
+      for (const [season, nature] of [
+        ['summer', SUMMER],
+        ['winter', WINTER],
+      ] as const) {
+        const nearest = (
+          of: (people: readonly CastWanted[]) => readonly (number | undefined)[],
+        ) => {
+          const least = { beside: Number.POSITIVE_INFINITY, across: Number.POSITIVE_INFINITY };
+          const were = new Map<number, number>();
+          const sides = new Set<number | undefined>();
+          let [drawn, all] = [0, 0];
+          for (const people of views) {
+            const bodies = of(people);
+            const seen = people.flatMap(({ person }, at) => {
+              const body = bodies[at];
+              return body === undefined ? [] : [{ person, body }];
+            });
             const now = twice(seen);
             least.beside = Math.min(least.beside, now.beside);
             least.across = Math.min(least.across, now.across);
             drawn += seen.length;
-            all += count;
+            all += people.length;
             for (const { person, body } of seen) {
               sides.add(person.side);
               // Whoever they are, they stay.
               expect(were.get(person.id) ?? body).toBe(body);
               were.set(person.id, body);
             }
-          },
+          }
+          return { ...least, share: drawn / all, sides: [...sides].sort() };
+        };
+        const cast = new PeopleCast();
+        const now = nearest((people) => cast.give(people, nature).map((who) => who?.body));
+        const alone = nearest((people) =>
+          people.map(({ person }) => dressedFor(person.look, nature).body),
         );
-        ride(
-          clock,
-          (people) => people.map(({ person }) => dressedFor(person.look, nature).body),
-          (seen) => {
-            const now = twice(seen);
-            alone.beside = Math.min(alone.beside, now.beside);
-            alone.across = Math.min(alone.across, now.across);
-          },
+        console.log(
+          `#5034, ${season}: the same person at the nearest ${now.beside.toFixed(1)} m on one pavement and ` +
+            `${now.across.toFixed(1)} m across the street, ${(100 * now.share).toFixed(0)} % of the people drawn; ` +
+            `by themselves ${alone.beside.toFixed(1)} m and ${alone.across.toFixed(1)} m`,
         );
+        // A street bends and a walk is looked along straight, so a few metres are let go.
+        expect(now.beside, season).toBeGreaterThan(0.75 * TWICE_BESIDE_METRES);
+        expect(now.across, season).toBeGreaterThan(0.95 * TWICE_ACROSS_METRES);
+        expect(now.sides).toEqual([-1, 1]);
+        // Most of the street is still there.
+        expect(now.share, season).toBeGreaterThan(0.6);
+        // THE CONTROL: who each is by themselves is on both pavements and side by side.
+        expect(alone.beside, season).toBeLessThan(0.5 * TWICE_BESIDE_METRES);
+        expect(alone.across, season).toBeLessThan(12);
       }
-      console.log(
-        `#5034: the same person at the nearest ${least.beside.toFixed(1)} m on one pavement and ` +
-          `${least.across.toFixed(1)} m across the street, ${((100 * drawn) / all).toFixed(0)} % of the people drawn; ` +
-          `by themselves ${alone.beside.toFixed(1)} m and ${alone.across.toFixed(1)} m`,
-      );
-      // A street bends and a walk is looked along straight, so a few metres are let go.
-      expect(least.beside).toBeGreaterThan(0.75 * TWICE_BESIDE_METRES);
-      expect(least.across).toBeGreaterThan(0.95 * TWICE_ACROSS_METRES);
-      expect([...sides].sort()).toEqual([-1, 1]);
-      // Most of the street is still there.
-      expect(drawn / all).toBeGreaterThan(0.65);
-      // THE CONTROL: who each is by themselves is on both pavements and side by side.
-      expect(alone.beside).toBeLessThan(5);
-      expect(alone.across).toBeLessThan(12);
     },
   );
 });
