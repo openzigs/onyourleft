@@ -207,9 +207,28 @@ export function bounceShare(up: number): number {
   return 0.5 - 0.5 * up;
 }
 
+/**
+ * How much of what a metal mirrors is the ground, 0 to 1: its mirror looks
+ * `up` of straight up, −1 to 1, and is as wide as it is rough. Half of it is
+ * ground where it looks at the horizon.
+ *
+ * ⚠️ **Metal needs this and paint does not** (#5037). A metal has no diffuse
+ * colour, so the ground's light above never reached one: it mirrored the sky
+ * photograph's own field, whose light is three parts red to one of blue, and
+ * the brake disc, whose colour is a neutral grey, was drawn rusty brown.
+ *
+ * @test-facing the shader's arithmetic written again, so `rider-light.test.ts` holds {@link RIDER_LIGHT_GLSL} to it; the product runs the GLSL.
+ */
+export function mirroredGround(up: number, roughness: number): number {
+  return Math.min(1, Math.max(0, 0.5 - (0.5 * up) / (roughness * roughness + 0.05)));
+}
+
 /** What a rider's fragment shader declares. */
 export const RIDER_LIGHT_GLSL = `float oylBounceShare( float up ) {
 	return 0.5 - 0.5 * up;
+}
+float oylMirroredGround( float up, float roughness ) {
+	return min( 1.0, max( 0.0, 0.5 - 0.5 * up / ( roughness * roughness + 0.05 ) ) );
 }`;
 
 export const RIDER_LIGHT_FRAGMENT_PARS = `varying vec4 vOylRiderLight;
@@ -221,11 +240,20 @@ ${RIDER_LIGHT_GLSL}`;
  * it and before the occlusion map: the sun's and the sky's cut by the shade
  * over that vertex, and the ground's own light added to the sky's, so the
  * occlusion map darkens both. `viewMatrix[ 1 ]` is straight up in the view.
+ *
+ * And, on the one material with a map of its metal, the bicycle's parts, the
+ * ground a metal mirrors is as bright as the one drawn, and not the
+ * photograph's ({@link mirroredGround}), by the share of its colour three
+ * mirrors with. Only its brightness: the grass's own colour made steel olive.
  */
 export const RIDER_LIGHT_FRAGMENT = `reflectedLight.directDiffuse *= vOylRiderLight.w;
 reflectedLight.directSpecular *= vOylRiderLight.w;
 reflectedLight.indirectDiffuse = reflectedLight.indirectDiffuse * vOylRiderLight.rgb + material.diffuseContribution * vOylRiderBounce.rgb * oylBounceShare( dot( normal, viewMatrix[ 1 ].xyz ) );
-reflectedLight.indirectSpecular *= vOylRiderBounce.w;`;
+reflectedLight.indirectSpecular *= vOylRiderBounce.w;
+#ifdef USE_METALNESSMAP
+	float oylOfGround = material.metalness * oylMirroredGround( dot( reflect( - geometryViewDir, geometryNormal ), viewMatrix[ 1 ].xyz ), material.roughness );
+	reflectedLight.indirectSpecular += oylOfGround * ( material.diffuseColor * material.dfg.x + material.dfg.y ) * ( vec3( dot( vOylRiderBounce.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ) - radiance * vOylRiderBounce.w );
+#endif`;
 
 /* ============================================================================
  * THE RIDER'S OWN SHADOW

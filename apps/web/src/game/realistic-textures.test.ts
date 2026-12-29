@@ -40,6 +40,8 @@ import { KIT_COLOURS } from '@onyourleft/store';
 import { TRANSCODER_FILES, transcoderSource } from '../../tools/basis/transcoder-plugin';
 
 import {
+  CRANK_AXIS_Y,
+  CRANK_AXIS_Z,
   emptyRiderJoints,
   handPosition,
   MAXIMUM_STEER_RADIANS,
@@ -47,13 +49,13 @@ import {
   steeredPoint,
   KIT_PALETTE,
   PACER_KIT,
-  RIDER_BICYCLE_PARTS,
-  RIDER_CRANK_PARTS,
   RIDER_HALF_WIDTH_METRES,
   BREATH_SECONDS,
+  WHEEL_RADIUS,
   type RiderKit,
-  type RiderPart,
 } from './bicycle';
+import { AERO_PEDAL_ACROSS_METRES, AERO_REAR_HUB_Z, AERO_STEERING_AXIS } from './aero-bike';
+import { AS_MODELLED, bikeGap, bikeTriangles, committedBicycle } from './aero-bike-testing';
 import { FILM_KIT } from './film-kit';
 import { FILM_GAZE_RADIANS, FILM_MOUTH_CORNER } from './film-pose';
 import { CAPTURE_SHOT_KEY, type CaptureFilmTarget } from './capture-film';
@@ -468,7 +470,7 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
     const worn = report.filter((texture) => texture.role !== 'sky');
     // Non-vacuity: the whole set — two maps a surface (#627's verge and rock
     // and #1274's crag among them: ten), twenty structure maps (#1548 added six),
-    // the bicycle's four (#624), four impostors and every map inside a tree,
+    // one scheme of the bicycle's six (#5037), four impostors and every map inside a tree,
     // shrub and rock — ONCE PER IMAGE, read off the committed files: a fir's
     // live and dead branches are two textures over one image, which three
     // uploads once.
@@ -560,13 +562,15 @@ describe('the realistic textures stay compressed on the GPU — #618', () => {
     for (const texture of worn.filter((each) => each.role === 'impostor')) {
       expect(texture.format).toBe('ETC2 RGBA');
     }
-    // #624: the bicycle's maps are all data a shader reads raw — two normal
-    // maps and two roughness maps — so all four are UASTC, so ASTC, and small.
+    // #5037: the bicycle's two colour maps are ETC2; its normals, and its
+    // shade, roughness and metal, are data a shader reads raw, so ASTC.
     const bicycle = worn.filter((each) => each.role === 'bicycle');
-    expect(bicycle).toHaveLength(REALISTIC_BICYCLE_MAP_NAMES.length);
+    expect(bicycle.map((each) => each.format).sort()).toEqual([
+      ...Array.from({ length: 4 }, () => 'ASTC 4x4'),
+      ...Array.from({ length: 2 }, () => 'ETC2 RGB'),
+    ]);
     for (const texture of bicycle) {
-      expect(texture.format, JSON.stringify(texture)).toBe('ASTC 4x4');
-      expect(texture.width, JSON.stringify(texture)).toBeLessThanOrEqual(256);
+      expect(texture.width, JSON.stringify(texture)).toBeLessThanOrEqual(1024);
     }
     // #623: the rider's kit is colour, so ETC2; its relief and its
     // occlusion/roughness/mask are data a shader reads raw, so ASTC.
@@ -747,7 +751,7 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
       Object.fromEntries(names.map((name) => [name, { isTexture: true, name }]));
     const riders = new renderer.RealisticRiderBelt(
       male,
-      maps(REALISTIC_BICYCLE_MAP_NAMES) as never,
+      await committedBicycle(renderer),
       maps(REALISTIC_RIDER_MAP_NAMES) as never,
       // A world of its own, with no other body asked for yet.
       { otherBodies: new Map() },
@@ -920,12 +924,10 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
         const { riders, female } = await belt();
         riders.addBody('female', female);
         riders.place([marker('rider', 0, 'female'), marker('bot', 10)]);
-        const paint = (
-          riders.frames.material as unknown as { color: Record<'r' | 'g' | 'b', number> }
-        ).color;
+        // #5037: what its paint is repainted in, which is the drawn colour.
         const bicycles = [0, 1].map((slot) => {
-          const [r, g, b] = triple(riders.frames.instanceColor?.array ?? [], slot);
-          return [r * paint.r, g * paint.g, b * paint.b] as Triple;
+          const { paint, at } = riders.bicycleIn(slot);
+          return triple(paint.instanceColor?.array ?? [], at);
         });
         const jerseys = [riders.kitColoursOf('female')[0], riders.kitColoursOf('male')[1]].map(
           (kit) => kit?.getHex(),
@@ -1086,20 +1088,11 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
         wheelAngle,
         look: { frame: 0x1a1a1a, helmet: 0x111111 },
       }) as never;
-    const channels = (index: number) =>
-      (
-        riders.group.children[index] as unknown as {
-          geometry: {
-            getAttribute: (name: string) => {
-              readonly itemSize: number;
-              readonly version: number;
-              getZ: (at: number) => number;
-            };
-          };
-        }
-      ).geometry.getAttribute('oylRiderInstance');
-    // The belt adds the frame, the rubber, the metal and the cranks, in that order.
-    const [frame, rubber, metal] = [channels(0), channels(1), channels(2)];
+    const told = (slot: number) => {
+      const { parts, at: instance } = riders.bicycleIn(slot);
+      const channel = parts.geometry.getAttribute('oylRiderInstance');
+      return { wheel: channel.getZ(instance), channel };
+    };
     const drawnMeshes = (): number => drawn(riders).length;
     const wheels = [0.5, 1.25, 2, 3.75, 5.5];
     const field = (): void => {
@@ -1111,21 +1104,23 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
     };
     field();
     const meshes = drawnMeshes();
-    for (const channel of [rubber, metal]) {
-      expect(wheels.map((_, slot) => channel.getZ(slot))).toEqual(wheels);
-    }
-    // The paint has no wheel, and carries no third number to upload.
-    expect(frame.itemSize).toBe(2);
-    const uploaded = [rubber.version, metal.version];
+    expect(wheels.map((_, slot) => told(slot).wheel)).toEqual(wheels);
+    // The rider's own near, everybody else a cheaper one: two buffers, no more.
+    const buffers = [told(0).channel, told(1).channel] as unknown as { version: number }[];
+    expect(wheels.map((_, slot) => riders.bicycleIn(slot).level)).toEqual([
+      'near',
+      ...Array.from({ length: 4 }, () => 'mid'),
+    ]);
+    const uploaded = buffers.map((each) => each.version);
     field();
-    expect([rubber.version, metal.version]).toEqual(uploaded);
+    expect(buffers.map((each) => each.version)).toEqual(uploaded);
     // A marker that says nothing draws them as built; so does a slot it takes over.
     riders.place([at('rider', 0), at('bot', 3), at('ghost', -3), at('remote', 6)], undefined, [
       cyclist(0),
     ]);
-    for (const channel of [rubber, metal]) {
-      expect(wheels.map((_, slot) => channel.getZ(slot))).toEqual([0, 0, 0, 0, 0]);
-      expect(channel.version).toBeGreaterThan(uploaded[0] ?? Number.NaN);
+    expect(wheels.map((_, slot) => told(slot).wheel)).toEqual([0, 0, 0, 0, 0]);
+    for (const [index, each] of buffers.entries()) {
+      expect(each.version).toBeGreaterThan(uploaded[index] ?? Number.NaN);
     }
     // No mesh more or fewer, turned or not: no draw call of their own.
     expect(drawnMeshes()).toBe(meshes);
@@ -1309,7 +1304,7 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
    * `extras`, the vertex at each of MakeHuman's fingertip joints. This reads
    * those names from the file, poses each body on the hoods through the
    * product's own belt — cranks level, skinned by three — and measures each
-   * fingertip off the hood box `bicycle.ts` draws.
+   * fingertip off the road bike's drawn bars, hoods and levers (#5037).
    *
    * A hand is 8 cm across and a hood 2.5 cm, so the index and little fingers
    * close round it either side and their tips cannot all be on it. What is
@@ -1318,8 +1313,8 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
    * {@link FINGERS_MEAN_REACH}, and none further than
    * {@link FINGERS_FURTHEST}. The same pipeline with the fingers left open put
    * her left middle fingertip 4.4 cm off, the ring 5.0 cm and the four's mean
-   * 4.6 cm; closed, the middle is 0.2 cm (his 0.6 cm), the ring on the hood
-   * and the four's mean 1.1 cm (his 1.3 cm). The thumb is
+   * 4.6 cm, from the box a hood was then; closed, on the drawn hood, the middle
+   * is 0.5 cm (his 1.2 cm) and the ring 0.4 cm (his 0.3 cm). The thumb is
    * not held: closed or open it lies 5 to 7 cm off, inside the bar's bend.
    *
    * Review 5975483536: the tips were once named off their fingers, the
@@ -1330,7 +1325,8 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
    * neighbouring tips are 2.1 to 2.5 cm apart in the closed hand.
    */
   const TIPS_APART = 0.01;
-  const ON_THE_HOOD = 0.01;
+  // 12 mm since #5037: the drawn hood is slimmer than the box this measured before.
+  const ON_THE_HOOD = 0.012;
   const FINGERS_MEAN_REACH = 0.025;
   const FINGERS_FURTHEST = 0.05;
   it('closes each hand’s fingertips round its brake hood, for both bodies — the owner’s ruling of 2026-11-18', async () => {
@@ -1353,22 +1349,16 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
           (m[column * 4 + 2] ?? 0) * (d[2] ?? 0),
       );
     };
-    // How far a point is outside a hood's box: into the box's own frame (a
-    // turn of `pitch` about `+X`), then past its half-extents.
-    const offHood = (point: readonly number[], side: 1 | -1): number => {
-      const hood = RIDER_BICYCLE_PARTS.find((part) => part.name === `bar hood ${String(side)}`);
-      if (hood?.solid.shape !== 'box') throw new Error(`no hood ${String(side)}`);
-      const dx = (point[0] ?? 0) - hood.x;
-      const dy = (point[1] ?? 0) - hood.y;
-      const dz = (point[2] ?? 0) - hood.z;
-      const c = Math.cos(hood.pitch);
-      const s = Math.sin(hood.pitch);
-      const local = [dx, dy * c + dz * s, -dy * s + dz * c];
-      const half = [hood.solid.width / 2, hood.solid.height / 2, hood.solid.depth / 2];
-      return Math.hypot(
-        ...local.map((value, axis) => Math.max(0, Math.abs(value) - (half[axis] ?? 0))),
-      );
-    };
+    // How far a point is from the drawn bars, hoods and levers — #5037.
+    const { shapes } = await committedBicycle((await models()).renderer);
+    const bars = bikeGap(
+      bikeTriangles(shapes, { steer: 0, wheel: 0, crank: 0, pedals: [0, 0] }).filter(
+        ({ part, corners }) => part === 'steer' && corners.every(([, y]) => y > 0.8),
+      ),
+      0.06,
+    )();
+    const offBars = (point: readonly number[]): number =>
+      bars(point as [number, number, number]).metres;
     const lines: string[] = [];
     for (const [body, slot] of [
       ['female', 0],
@@ -1387,7 +1377,7 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
           if (tip.side !== side) continue;
           skinned.getVertexPosition(tip.vertex, vertex).applyMatrix4(skinned.matrixWorld);
           points.push(inBicycle(vertex));
-          off.set(tip.finger, offHood(inBicycle(vertex), side === 'L' ? 1 : -1));
+          off.set(tip.finger, offBars(inBicycle(vertex)));
         }
         // The five named tips are five fingers' tips, not one finger's twice.
         let nearest = Number.POSITIVE_INFINITY;
@@ -1474,10 +1464,11 @@ describe('the realistic world draws the rider each athlete chose — #2839', () 
       const world = { otherBodies: new Map<string, unknown>() };
       const maps = (names: readonly string[]): Record<string, unknown> =>
         Object.fromEntries(names.map((name) => [name, { isTexture: true, name }]));
+      const bicycle = await committedBicycle(renderer);
       const ride = (): Belt =>
         new renderer.RealisticRiderBelt(
           male,
-          maps(REALISTIC_BICYCLE_MAP_NAMES) as never,
+          bicycle,
           maps(REALISTIC_RIDER_MAP_NAMES) as never,
           world as never,
         );
@@ -1786,11 +1777,16 @@ describe('the dressed rider — #623', () => {
       if (mesh.isMesh !== true) return;
       meshes += 1;
       expect(renderer.isConstructedMaterial(mesh.material as never), mesh.name).toBe(true);
-      expect((mesh.material as { type: string }).type, mesh.name).toBe('MeshStandardMaterial');
+      // #5037: the bicycle's gloss paint alone has a clear coat over it.
+      const paint = [riders.group.children[0], riders.group.children[2]] as unknown[];
+      expect((mesh.material as { type: string }).type, mesh.name).toBe(
+        paint.includes(node) ? 'MeshPhysicalMaterial' : 'MeshStandardMaterial',
+      );
       // The file's own helmet is not drawn a second time beside the instanced one.
       expect(mesh.name === 'helmet' && node !== (riders.helmets as unknown), mesh.name).toBe(false);
     });
-    // Three bodies, and the frame, rubber, metal, cranks and helmets: eight draws, as before —
+    // Three bodies, a paint and a parts mesh for each of the bicycle's two levels, and the
+    // helmets: eight meshes, as before —
     // and #783's two remote bodies, each hidden (so not drawn) on a frame with no room.
     expect(meshes).toBe(8 + REALISTIC_REMOTE_RIDERS);
     for (const body of bodies) {
@@ -2249,7 +2245,8 @@ describe('the realistic rider moves like a rider — #625', () => {
             // The pedal in the bicycle's frame, the ball in the world's: the
             // rider is at the origin facing +Z, and a still bicycle is upright.
             if (pedalling === 0) {
-              furthest = Math.max(furthest, distance(ball, [pedal.x, pedal.y, pedal.z]));
+              const across = index === 0 ? AERO_PEDAL_ACROSS_METRES : -AERO_PEDAL_ACROSS_METRES;
+              furthest = Math.max(furthest, distance(ball, [across, pedal.y, pedal.z]));
             }
             const ankle = at(pose, index === 0 ? 'footL' : 'footR');
             lowestAnkle = Math.min(lowestAnkle, (ankle[1] ?? 0) - ball[1]);
@@ -3394,15 +3391,14 @@ describe('the realistic rider moves like a rider — #625', () => {
      * #2505: the second pass, from the screenshot review of #2501. Landed and
      * down — 0.45 s to 1.2 s — the body is drawn as `RealisticRiderBelt` draws
      * it, every vertex skinned by three as the GPU skins it, and read back in
-     * the bicycle's own frame against the bicycle's own solids
-     * (`bicycle.ts` §`RIDER_BICYCLE_PARTS`, and §`RIDER_CRANK_PARTS` where the
-     * belt turned the cranks). A tube is its capsule; a box the capsule round
-     * its longest side, so a little fatter than the box; a wheel its tyre and
-     * the disc of its spokes, as thick as its tyre.
+     * the bicycle's own frame against the road bike's own triangles (#5037),
+     * its cranks where the belt turned them and each wheel a disc.
      */
     describe('keeps the body clear of the bicycle, out of the road, and lets it settle — #2505', () => {
       /** The least gap the body keeps from every part of the bicycle. */
       const LEAST_GAP_METRES = 0.03;
+      /** How far from the bicycle a gap is measured: past this it is only clear. */
+      const REACH_METRES = 0.06;
       /** How far a body lying on the road may press into it: flesh, not a limb through it. */
       const DEEPEST_METRES = 0.045;
       /** Landed to down, every twentieth of a second: a blend that swings through between three instants is seen. */
@@ -3414,109 +3410,30 @@ describe('the realistic rider moves like a rider — #625', () => {
       const LOW_ARM = ['upperarm01R', 'lowerarm01R', 'wristR'];
 
       type Point = readonly [number, number, number];
-      type Solid =
-        | { readonly name: string; readonly a: Point; readonly b: Point; readonly radius: number }
-        | {
-            readonly name: string;
-            readonly centre: Point;
-            readonly axis: Point;
-            readonly radius: number;
-            readonly thickness: number;
-          };
       const minus = (p: Point, q: Point): Point => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
       const dot = (p: Point, q: Point): number => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
       const length = (p: Point): number => Math.sqrt(dot(p, p));
 
-      /** A point of a part, in the part's own frame, placed as `placedPart` places it. */
-      const placed = (part: RiderPart, [x, y, z]: Point): Point => {
-        const [cx, sx] = [Math.cos(part.pitch), Math.sin(part.pitch)];
-        const [y1, z1] = [cx * y - sx * z, sx * y + cx * z];
-        const [cy, sy] = [Math.cos(part.yaw), Math.sin(part.yaw)];
-        const [x2, z2] = [cy * x + sy * z1, -sy * x + cy * z1];
-        const [cz, sz] = [Math.cos(part.roll), Math.sin(part.roll)];
-        return [cz * x2 - sz * y1 + part.x, sz * x2 + cz * y1 + part.y, z2 + part.z];
-      };
-      /** The solids one part is, through `place` from the bicycle's model frame to its own. */
-      const solidsOf = (part: RiderPart, place: (p: Point) => Point): Solid[] => {
-        const solid = part.solid;
-        const put = (p: Point): Point => place(placed(part, p));
-        if (solid.shape === 'ring') {
-          const centre = put([0, 0, 0]);
-          const axis = minus(put([0, 0, 1]), centre);
-          return [
-            { name: part.name, centre, axis, radius: solid.radius, thickness: solid.thickness },
-          ];
-        }
-        if (solid.shape === 'tube') {
-          const half = solid.length / 2;
-          return [
-            { name: part.name, a: put([0, -half, 0]), b: put([0, half, 0]), radius: solid.radius },
-          ];
-        }
-        if (solid.shape === 'box') {
-          const sides = [solid.width, solid.height, solid.depth];
-          const longest = sides.indexOf(Math.max(...sides));
-          const [p, q] = sides.filter((_, index) => index !== longest) as [number, number];
-          const radius = Math.hypot(p / 2, q / 2);
-          const end = [0, 0, 0];
-          end[longest] = Math.max(0, (sides[longest] as number) / 2 - radius);
-          const [ex, ey, ez] = end as [number, number, number];
-          return [{ name: part.name, a: put([-ex, -ey, -ez]), b: put([ex, ey, ez]), radius }];
-        }
-        if (solid.shape === 'bend') {
-          const points = Array.from({ length: 13 }, (_, step): Point => {
-            const angle = solid.start + (solid.sweep * step) / 12;
-            return put([solid.radius * Math.cos(angle), solid.radius * Math.sin(angle), 0]);
-          });
-          return points.slice(1).map((b, step) => ({
-            name: part.name,
-            a: points[step] as Point,
-            b,
-            radius: solid.thickness,
-          }));
-        }
-        throw new Error(`a ${solid.shape} on the bicycle is not measured`);
-      };
-      /** Every solid of the first rider's bicycle, in its own frame, the cranks as drawn. */
-      const bicycleSolids = (riders: Riders): Solid[] => {
-        const cranks = riders.group.children[3];
-        if (cranks === undefined || !('instanceMatrix' in cranks)) throw new Error('no cranks');
-        const m = (cranks as { instanceMatrix: { array: ArrayLike<number> } }).instanceMatrix.array;
-        const crankToWorld = ([x, y, z]: Point): readonly number[] =>
-          [0, 1, 2].map(
-            (row) =>
-              (m[row] ?? 0) * x +
-              (m[4 + row] ?? 0) * y +
-              (m[8 + row] ?? 0) * z +
-              (m[12 + row] ?? 0),
-          );
-        const crankToBicycle = (p: Point): Point => inBicycle(riders, crankToWorld(p)) as Point;
-        return [
-          ...RIDER_BICYCLE_PARTS.flatMap((part) => solidsOf(part, (p) => p)),
-          ...RIDER_CRANK_PARTS.flatMap((part) => solidsOf(part, crankToBicycle)),
-        ];
-      };
-      /** How far a point is from a solid's surface: negative inside it. */
-      const gap = (p: Point, solid: Solid): number => {
-        if ('a' in solid) {
-          const ab = minus(solid.b, solid.a);
-          const t = Math.min(
-            1,
-            Math.max(0, dot(minus(p, solid.a), ab) / Math.max(dot(ab, ab), 1e-12)),
-          );
-          return (
-            length(
-              minus(p, [solid.a[0] + t * ab[0], solid.a[1] + t * ab[1], solid.a[2] + t * ab[2]]),
-            ) - solid.radius
-          );
-        }
-        const q = minus(p, solid.centre);
-        const axial = dot(q, solid.axis);
-        const radial = length(
-          minus(q, [axial * solid.axis[0], axial * solid.axis[1], axial * solid.axis[2]]),
-        );
-        const tyre = Math.hypot(radial - solid.radius, axial) - solid.thickness;
-        return radial <= solid.radius ? Math.min(tyre, Math.abs(axial) - solid.thickness) : tyre;
+      let gapWhen: ReturnType<typeof bikeGap>;
+      beforeAll(async () => {
+        const { shapes } = await committedBicycle(renderer);
+        gapWhen = bikeGap(bikeTriangles(shapes, AS_MODELLED), REACH_METRES, true);
+      });
+      /**
+       * How far a point is from the first rider's bicycle as it is drawn, up
+       * to {@link REACH_METRES}: its bars, cranks and pedals where the belt
+       * turned them, and each wheel a disc, the same however far it has rolled.
+       */
+      const bicycleGap = (riders: Riders): ReturnType<typeof gapWhen> => {
+        const { parts, at: instance } = riders.bicycleIn(0);
+        const told = parts.geometry.getAttribute('oylRiderInstance');
+        const stroke = parts.geometry.getAttribute('oylBicycleStroke');
+        return gapWhen({
+          steer: told.getX(instance),
+          wheel: 0,
+          crank: told.getW(instance),
+          pedals: [stroke.getX(instance), stroke.getY(instance)],
+        });
       };
       /** The drawn body's vertices in the world, each one's heaviest bone, and its triangles. */
       const bodyNow = (
@@ -3598,20 +3515,19 @@ describe('the realistic rider moves like a rider — #625', () => {
         for (const side of [1, -1] as const) {
           for (const seconds of LYING_SECONDS) {
             drawn(riders, crashMarker(seconds, side));
-            const solids = bicycleSolids(riders);
-            // Non-vacuity: both wheels, the frame's tubes and the cranks.
-            expect(solids.length).toBeGreaterThan(40);
+            const gap = bicycleGap(riders);
+            // Non-vacuity: the cranks' axle and a hub are in it.
+            expect(gap([0, CRANK_AXIS_Y, CRANK_AXIS_Z]).metres).toBeLessThan(LEAST_GAP_METRES);
+            expect(gap([0, WHEEL_RADIUS, AERO_REAR_HUB_Z]).metres).toBeLessThan(0);
             const { points, heaviest } = bodyNow(riders);
             let worst = Infinity;
             let where = '';
             points.forEach((point, vertex) => {
               const inFrame = inBicycle(riders, point) as Point;
-              for (const solid of solids) {
-                const each = gap(inFrame, solid);
-                if (each < worst) {
-                  worst = each;
-                  where = `${heaviest[vertex] ?? ''} against the ${solid.name}`;
-                }
+              const each = gap(inFrame);
+              if (each.metres < worst) {
+                worst = each.metres;
+                where = `${heaviest[vertex] ?? ''} against the ${each.part}`;
               }
             });
             lines.push(
@@ -3839,8 +3755,7 @@ describe('the realistic rider moves like a rider — #625', () => {
           body: 'male' | 'female',
           hands: 'with' | 'without' | 'arms' | 'wristL' | 'wristR',
         ): { worst: number; where: string } => {
-          const solids = bicycleSolids(riders);
-          expect(solids.length).toBeGreaterThan(40);
+          const gap = bicycleGap(riders);
           const { points, heaviest } = bodyNow(riders, body);
           let worst = Infinity;
           let where = '';
@@ -3849,12 +3764,10 @@ describe('the realistic rider moves like a rider — #625', () => {
             if (hands === 'arms' && !ARMS.includes(heaviest[vertex] ?? '')) return;
             if ((hands === 'wristL' || hands === 'wristR') && heaviest[vertex] !== hands) return;
             const inFrame = inBicycle(riders, point) as Point;
-            for (const solid of solids) {
-              const each = gap(inFrame, solid);
-              if (each < worst) {
-                worst = each;
-                where = `${heaviest[vertex] ?? ''} against the ${solid.name}`;
-              }
+            const each = gap(inFrame);
+            if (each.metres < worst) {
+              worst = each.metres;
+              where = `${heaviest[vertex] ?? ''} against the ${each.part}`;
             }
           });
           return { worst, where };
@@ -4175,6 +4088,10 @@ describe('the realistic rider moves like a rider — #625', () => {
     if (riders === undefined) throw new Error('no world');
     const bend = RIDER_HALF_WIDTH_METRES;
     const hoods = handPosition('hoods');
+    // #5037: about the road bike's own steering axis, as its bars turn.
+    type Turning = Parameters<typeof steeredPoint>[0];
+    const turned = (point: Turning, steer: number): Turning =>
+      steeredPoint(point, steer, { x: 0, y: 0, z: 0 }, AERO_STEERING_AXIS);
     /** The hands, in the bicycle's frame, with the bars turned by `steer`. */
     const handsAt = (steer: number): readonly (readonly number[])[] => {
       const marker = {
@@ -4223,23 +4140,18 @@ describe('the realistic rider moves like a rider — #625', () => {
     for (const steer of [MAXIMUM_STEER_RADIANS, -MAXIMUM_STEER_RADIANS / 2]) {
       const hands = handsAt(steer);
       for (const [index, side] of [1, -1].entries()) {
-        const grip = steeredPoint({ x: side * bend, y: hoods.y, z: hoods.z }, steer, {
-          x: 0,
-          y: 0,
-          z: 0,
-        });
+        const grip = turned({ x: side * bend, y: hoods.y, z: hoods.z }, steer);
         const hand = hands[index] ?? [];
         worst = Math.max(worst, distance(hand, [grip.x, grip.y, grip.z]));
         moved = Math.max(moved, distance(hand, straight[index] ?? []));
       }
-      // The frame, the rubber and the metal are told the same steer, for the shader.
-      for (const mesh of riders.group.children.slice(0, 3)) {
-        const steered = (
-          mesh as unknown as {
-            geometry: { getAttribute: (name: string) => { getX: (at: number) => number } };
-          }
-        ).geometry.getAttribute('oylRiderInstance');
-        expect(steered.getX(0)).toBeCloseTo(steer, 6);
+      // The paint and the parts are told the same steer, for the shader.
+      const bicycle = riders.bicycleIn(0);
+      for (const mesh of [bicycle.paint, bicycle.parts]) {
+        expect(mesh.geometry.getAttribute('oylRiderInstance').getX(bicycle.at)).toBeCloseTo(
+          steer,
+          6,
+        );
       }
     }
     // The hand's own line turns with the bars, by what the shader gives the
@@ -4252,11 +4164,10 @@ describe('the realistic rider moves like a rider — #625', () => {
       const turnedLines = lineYawsAt(steer);
       for (const [index, side] of [1, -1].entries()) {
         const held = { x: side * bend, y: hoods.y, z: hoods.z };
-        const grip = steeredPoint(held, steer, { x: 0, y: 0, z: 0 });
-        const tip = steeredPoint(
+        const grip = turned(held, steer);
+        const tip = turned(
           { x: held.x, y: held.y - Math.sin(down), z: held.z + Math.cos(down) },
           steer,
-          { x: 0, y: 0, z: 0 },
         );
         const expected = Math.atan2(tip.x - grip.x, tip.z - grip.z);
         const measured = (turnedLines[index] ?? 0) - (lines[index] ?? 0);
@@ -7716,8 +7627,8 @@ describe('what a rider’s programs declare — #4644, #4641', () => {
       );
       const riders = sources().filter((text) => text.includes('vOylRiderLight'));
       const vertices = riders.filter((text) => text.includes('vOylRiderLight = vec4('));
-      // The body, the bicycle's three, the helmet, the people and the stylised rider.
-      expect(new Set(vertices).size).toBeGreaterThanOrEqual(7);
+      // The body, the bicycle's two, the helmet, the people and the stylised rider.
+      expect(new Set(vertices).size).toBeGreaterThanOrEqual(6);
       expect(riders.length).toBe(2 * vertices.length);
       for (const text of riders) {
         expect(declaredTwice(text)).toEqual([]);

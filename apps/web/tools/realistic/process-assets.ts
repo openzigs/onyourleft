@@ -32,11 +32,12 @@
  * step or the upstream wrote — `encode-ktx2.ts` is that step. Any other
  * version is refused, for Blender's reason.
  *
- * ## Some maps are drawn, not downloaded — #624
+ * ## Some files are modelled or drawn here, not downloaded
  *
- * The realistic bicycle's four maps have no upstream: `draw-bicycle-maps.ts`
- * draws them from arithmetic, this writes each as a PNG into the scratch
- * stage, and the pinned `ktx` encodes it like any other picture.
+ * The field life and the road bike have no upstream: their scripts model them
+ * from numbers, and the road bike's bakes its nine maps in the same run
+ * (#5037, a recipe's `alsoWrites`), each a PNG in the scratch stage that the
+ * pinned `ktx` encodes like any other picture.
  *
  * ## The rider reads a second source and a drawn mark — #623
  *
@@ -97,11 +98,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { committedJerseyMark } from '../brand/jersey-mark';
-import { encodePng } from '../icons/generate-icons';
 
 import { committedWordmark, encodeRgbaPng, rgbaDigest } from '../brand/game-wordmark';
 
-import { drawBicycleMap, pixelDigest } from './draw-bicycle-maps';
 import { bareTreesDigest, drawBareTrees } from './draw-bare-trees';
 import { drawSignAtlas, signAtlasDigest } from './draw-sign-atlas';
 import { drawGrownMap, grownMapDigest } from './draw-grown-maps';
@@ -239,16 +238,6 @@ function make(
     encodeKtx2(recipe.ktx2, join(RAW, output.from, recipe.file), join(into, output.file));
     return undefined;
   }
-  if (recipe.how === 'drawn') {
-    // #624: drawn here, written as a PNG into the scratch stage, and encoded.
-    // The PNG's own bytes are never compared — zlib's may drift — only the
-    // KTX2 the encoder makes of its pixels, and those pixels' digest.
-    const drawn = drawBicycleMap(recipe.map);
-    const picture = join(stage, `${output.file}.png`);
-    writeFileSync(picture, encodePng(drawn.size, drawn.pixels));
-    encodeKtx2(recipe.ktx2, picture, join(into, output.file));
-    return { pixels: pixelDigest(drawn) };
-  }
   if (recipe.how === 'signs') {
     // #3279: the road signs' atlas, the drawn maps' shape, in RGBA.
     const atlas = drawSignAtlas();
@@ -284,6 +273,10 @@ function make(
     const report = join(stage, `${output.file}.report.json`);
     blender(recipe.script, [join(stage, output.file), report, ...recipe.args]);
     copyFileSync(join(stage, output.file), join(into, output.file));
+    // #5037: and the maps the same run baked.
+    for (const also of recipe.alsoWrites ?? []) {
+      encodeKtx2(also.ktx2, join(stage, also.made), join(into, also.file));
+    }
     return JSON.parse(readFileSync(report, 'utf8')) as unknown;
   }
   if (recipe.how === 'wordmark') {

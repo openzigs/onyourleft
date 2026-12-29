@@ -81,6 +81,7 @@ import {
   REALISTIC_RIDER,
   REALISTIC_RIDER_FEMALE,
   REALISTIC_DELIVERY_CAR,
+  REALISTIC_BICYCLE,
   REALISTIC_FIELD_LIFE,
   REALISTIC_DELIVERY_CAR_ATLAS,
   REALISTIC_DOWNTOWN_KIT,
@@ -371,11 +372,7 @@ describe('the pipeline’s own table', () => {
   it('makes every shipped file from a source it names — or draws it, and says so (#624)', () => {
     const ids = new Set(SOURCES.map((source) => source.id));
     for (const output of OUTPUTS) {
-      if (output.recipe.how === 'drawn') {
-        expect(output.from, output.file).toBe(DRAWN_FROM);
-        continue;
-      }
-      // #3279: the road signs' atlas is drawn here too.
+      // #3279: the road signs' atlas is drawn here, from arithmetic.
       if (output.recipe.how === 'signs') {
         expect(output.from, output.file).toBe(DRAWN_FROM);
         continue;
@@ -417,10 +414,9 @@ describe('the pipeline’s own table', () => {
     expect(OUTPUTS.filter((output) => output.recipe.how === 'generated')).toHaveLength(
       GENERATED_TREES.length * 2,
     );
-    // Non-vacuity: the four bicycle maps, and only they, are drawn.
-    expect(OUTPUTS.filter((output) => output.recipe.how === 'drawn')).toHaveLength(4);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'wordmark')).toHaveLength(1);
-    expect(OUTPUTS.filter((output) => output.recipe.how === 'modelled')).toHaveLength(1);
+    // The field life, and #5037's road bike, whose run bakes its maps.
+    expect(OUTPUTS.filter((output) => output.recipe.how === 'modelled')).toHaveLength(2);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'signs')).toHaveLength(1);
     expect(OUTPUTS.filter((output) => output.recipe.how === 'bare-trees')).toHaveLength(1);
     // #3322: the leaf atlas's two maps and four barks' two each.
@@ -597,10 +593,20 @@ describe('the KTX2 step — #618, ADR 0026 D-8', () => {
           output.file === REALISTIC_CHAIN_LINK.wire ? 'top-left' : 'bottom-left',
         );
       }
-      // #624: a drawn map is drawn the way its coordinates read it, row 0 at
-      // v = 0, and never went through TextureLoader — so it is not flipped.
-      if (recipe.how === 'drawn') expect(recipe.ktx2.origin, output.file).toBe('top-left');
-      // #3279: and so is the signs' atlas, whose cells the shader reads by row from the top.
+      // #5037: the road bike's maps are read at its GLB's own coordinates, which are not flipped.
+      if (recipe.how === 'modelled') {
+        for (const map of recipe.alsoWrites ?? []) {
+          expect(map.ktx2.origin, map.file).toBe('top-left');
+          expect(map.ktx2.encoding, map.file).toBe(
+            map.file.includes('_normal_')
+              ? 'normal'
+              : map.file.includes('_orm_')
+                ? 'data'
+                : 'colour',
+          );
+        }
+      }
+      // #3279: nor is the signs' atlas, whose cells the shader reads by row from the top.
       if (recipe.how === 'signs') expect(recipe.ktx2.origin, output.file).toBe('top-left');
       // #4860: and the bare broadleaves', a species a row from the top.
       if (recipe.how === 'bare-trees') expect(recipe.ktx2.origin, output.file).toBe('top-left');
@@ -1036,9 +1042,11 @@ describe('what --check requires of a run’s report — #900 item 2', () => {
     // and hands a run must have found; #2839: and the female rider, held to
     // the rider's own figures; #3334: and the downtown kit, whose pieces and
     // their triangles a run must have made; #3286: and the field life's shapes;
-    // #4642: and the ground cover's atlas, whose layout a run must have made.
+    // #4642: and the ground cover's atlas, whose layout a run must have made;
+    // #5037: and the road bike, whose levels a run must have cut to their ceilings.
     expect(files.sort()).toEqual(
       [
+        REALISTIC_BICYCLE,
         REALISTIC_GROUND_COVER_ATLAS,
         REALISTIC_DELIVERY_CAR,
         REALISTIC_FIELD_LIFE,

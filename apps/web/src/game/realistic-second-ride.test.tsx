@@ -38,10 +38,11 @@ import {
 
 import { mount, queryAll, settle, settledWhen, type Mounted } from '../testing/mount';
 
+import { committedBicycleScene } from './aero-bike-testing';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer } from './port';
 import { REALISTIC_LADDER, type QualitySettings } from './quality';
-import { REALISTIC_SKY, realisticUrl } from './realistic-assets';
+import { REALISTIC_BICYCLE, REALISTIC_SKY, realisticUrl } from './realistic-assets';
 import { halfToFloat, photographSkyline, type SkyPixels } from './realistic-light';
 import type * as Renderer from './three-renderer';
 import { REALISTIC_WORLD_STORAGE_KEY } from './world-preference';
@@ -52,8 +53,13 @@ type RendererModule = typeof Renderer;
 /** A fresh copy of the renderer module, holding no realistic world. */
 async function freshRenderer(): Promise<RendererModule> {
   vi.resetModules();
-  return import('./three-renderer');
+  const renderer = await import('./three-renderer');
+  bicycle ??= await committedBicycleScene(renderer);
+  return renderer;
 }
+
+/** The road bike's own file (#5037): a load refuses one with a part missing, so no box stands in for it. */
+let bicycle: Awaited<ReturnType<typeof committedBicycleScene>> | undefined;
 
 const IDENTITY = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 
@@ -159,7 +165,8 @@ function loadersFor(renderer: RendererModule): Renderer.RealisticLoaders & {
   return Object.assign(state, {
     sky: (url: string) => answer(url, sky) as never,
     texture: (url: string) => answer(url, () => texture(url)) as never,
-    model: (url: string) => answer(url, scene) as never,
+    model: (url: string) =>
+      answer(url, () => (url === realisticUrl(REALISTIC_BICYCLE) ? bicycle : scene())) as never,
     abort: () => {
       state.aborted += 1;
     },
