@@ -105,6 +105,7 @@ import {
   RealisticRiderBelt,
   RealisticVegetationBelt,
   realisticVegetationOfLoadedWorld,
+  REPAINT_LIMIT_MS,
   RiderBelt,
   RiderSilhouetteBelt,
   riderSilhouettesOf,
@@ -1947,12 +1948,22 @@ describe('the bicycle wears the paint chosen for it from a view’s first frame 
     released: number;
   }
 
+  interface KeptLoaders extends RealisticLoaders {
+    readonly bicycle: Kept[];
+    /** How many times what the loaders hold — the product's transcoder workers — was let go of. */
+    disposed: number;
+  }
+
   /** {@link loaders}, keeping every map of the bicycle's and whether it was let go of. */
-  function kept(fail?: string): RealisticLoaders & { readonly bicycle: Kept[] } {
+  function kept(fail?: string): KeptLoaders {
     const bicycle: Kept[] = [];
-    return {
+    const own: KeptLoaders = {
       ...loaders(),
       bicycle,
+      disposed: 0,
+      dispose: () => {
+        own.disposed += 1;
+      },
       texture: async (url) => {
         // A task later, as a file is: so that two asks are in flight together.
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1967,6 +1978,7 @@ describe('the bicycle wears the paint chosen for it from a view’s first frame 
         }) as never;
       },
     };
+    return own;
   }
 
   /** A world of this test's own, its bicycle in green and white, and what loaded it. */
@@ -2121,6 +2133,7 @@ describe('the bicycle wears the paint chosen for it from a view’s first frame 
     expect(lost.bicycle).toEqual([
       { url: realisticUrl('aero_bike_paint_b_color_1024.ktx2'), released: 1 },
     ]);
+    expect(lost.disposed).toBe(1);
     expect(drawnNow('green-white')).toMatchObject(FILES['green-white']);
     expect(own.bicycle.every((map) => map.released === 0)).toBe(true);
     await loadRealisticWorldPainted('black-green', undefined, own);
@@ -2135,5 +2148,82 @@ describe('the bicycle wears the paint chosen for it from a view’s first frame 
     ]);
     expect(drawnNow('white-green')).toMatchObject(FILES['white-green']);
     expect(own.bicycle.filter((map) => map.released === 0)).toHaveLength(6);
+  });
+
+  it('holds one set of maps when two rides ask for the same paint at once', async () => {
+    const own = await world();
+    await Promise.all([
+      loadRealisticWorldPainted('black-green', undefined, own),
+      loadRealisticWorldPainted('black-green', undefined, own),
+    ]);
+    // Non-vacuity: both asked, so each of the two maps came twice.
+    expect(own.bicycle.filter(({ url }) => url.includes('paint_b_'))).toHaveLength(4);
+    expect(drawnNow('black-green')).toMatchObject(FILES['black-green']);
+    const held = own.bicycle.filter((map) => map.released === 0).map((map) => map.url);
+    expect(held.sort()).toEqual(
+      Object.values(realisticBicycleMaps('black-green')).map(realisticUrl).sort(),
+    );
+  });
+
+  it('lets go of the loaders of each repaint, and of the far shapes in the old paint', async () => {
+    const own = await world();
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const top = REALISTIC_LADDER[0];
+    if (top === undefined) throw new Error('no realistic rung');
+    const given = vi.spyOn(RiderBelt.prototype, 'setWorld');
+    try {
+      threeGameRenderer.create(programCountingCanvas().canvas, top).destroy();
+      const far = given.mock.calls.at(-1)?.[1];
+      if (far === undefined) throw new Error('the view was given no far bicycle');
+      const bicycle = vi.spyOn(far.bicycle, 'dispose');
+      const cranks = vi.spyOn(far.cranks, 'dispose');
+      const before = own.disposed;
+      await loadRealisticWorldPainted('white-green', undefined, own);
+      expect(own.disposed - before).toBe(1);
+      expect(bicycle).toHaveBeenCalledTimes(1);
+      expect(cranks).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('rides in the paint it has when the new one stalls, and never swaps a late one in', async () => {
+    const own = await world();
+    const stalled = kept();
+    let arrive = (): void => undefined;
+    const arrived = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    const slow: RealisticLoaders = {
+      ...stalled,
+      texture: async (url) => {
+        await arrived;
+        return stalled.texture(url);
+      },
+    };
+    vi.useFakeTimers();
+    try {
+      let answered = false;
+      const ride = loadRealisticWorldPainted('black-green', undefined, slow).then((outcome) => {
+        answered = true;
+        return outcome;
+      });
+      await vi.advanceTimersByTimeAsync(REPAINT_LIMIT_MS - 1);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(answered).toBe(true);
+      await expect(ride).resolves.toEqual({ loaded: true });
+      expect(stalled.disposed).toBe(0);
+      arrive();
+      await vi.advanceTimersByTimeAsync(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    // Both came, both were let go of, and the bicycle under the ride's view is untouched.
+    expect(stalled.bicycle.map((map) => map.released)).toEqual([1, 1]);
+    expect(stalled.disposed).toBe(1);
+    expect(drawnNow('green-white')).toMatchObject(FILES['green-white']);
+    expect(own.bicycle.every((map) => map.released === 0)).toBe(true);
   });
 });

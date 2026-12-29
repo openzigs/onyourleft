@@ -33,6 +33,13 @@ const PORT: AthleteBicyclePaintPort = {
   },
 };
 
+/** Each paint's two colours, the frame's then its panels', as literals: the conversion is under test too. */
+const SWATCHES: Readonly<Record<BicyclePaint, readonly [string, string]>> = {
+  'green-white': ['rgb(12, 66, 48)', 'rgb(229, 229, 226)'],
+  'black-green': ['rgb(35, 35, 36)', 'rgb(24, 150, 92)'],
+  'white-green': ['rgb(229, 229, 226)', 'rgb(24, 150, 92)'],
+};
+
 function expectClean(where: string): void {
   const violations = auditAccessibility(document);
   expect(violations.length === 0 ? '' : `${where}\n${formatViolations(violations)}`).toBe('');
@@ -55,6 +62,14 @@ describe('Settings with a port for the bicycle’s paint — #5046', () => {
     expect(radios.map(accessibleName)).toEqual(
       BICYCLE_PAINTS.map((paint: BicyclePaint) => BICYCLE_WORDS.names[paint]),
     );
+    for (const radio of radios) {
+      const swatch = radio.closest('label')?.querySelector('.oyl-bicycle__swatch');
+      expect(swatch?.getAttribute('aria-hidden')).toBe('true');
+      expect(
+        [...(swatch?.children ?? [])].map((half) => getComputedStyle(half).backgroundColor),
+        radio.value,
+      ).toEqual(SWATCHES[radio.value as BicyclePaint]);
+    }
     const group = radios[0]?.closest('fieldset');
     expect(group?.querySelector('legend')?.textContent).toBe(BICYCLE_WORDS.legend);
     const described = document.getElementById(group?.getAttribute('aria-describedby') ?? '');

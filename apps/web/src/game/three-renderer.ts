@@ -11318,13 +11318,21 @@ export async function loadRealisticWorldPainted(
 }
 
 /**
+ * How long a ride whose world is already loaded waits for a new paint: **5 s**,
+ * well inside the 20 s after which the loading screen offers the simple world.
+ */
+export const REPAINT_LIMIT_MS = 5_000;
+
+/**
  * Puts the loaded world's bicycle in another paint — #5046: fetches the one or
  * two maps that differ, swaps them in and lets the old ones go, so that one
  * scheme is held and never two. The model and the other maps are one set.
  *
  * ⚠️ **A paint that cannot be fetched leaves the bicycle in the one it has**,
  * and the next ride asks again: the world is loaded, and a colour is not worth
- * refusing the ride it. ⚠️ **Not aborted when the ride leaves**, unlike the
+ * refusing the ride it. So does one that has not come within
+ * {@link REPAINT_LIMIT_MS}: arriving later it is let go of, because the ride's
+ * view is drawing the maps it would replace. ⚠️ **Not aborted when the ride leaves**, unlike the
  * world's own load: it is under half a megabyte, and an aborted request fails
  * a next ride's that three has joined to it. Of two at once the last one asked
  * for wins.
@@ -11340,31 +11348,46 @@ async function repaintRealisticBicycle(
   const had = realisticBicycleMaps(worn.scheme);
   const changed = REALISTIC_BICYCLE_MAP_NAMES.filter((map) => files[map] !== had[map]);
   const maps: Partial<Record<RealisticBicycleMap, Texture>> = {};
-  const settled = await Promise.allSettled(
+  let late = false;
+  const repainted = Promise.allSettled(
     changed.map(async (map) => {
       const loaded = await started(() => loaders.texture(realisticUrl(files[map])));
       maps[map] = asBicycleMap(map, loaded);
     }),
-  );
-  loaders.dispose?.();
-  if (
-    settled.some((each) => each.status === 'rejected') ||
-    realisticBicycleScheme !== scheme ||
-    realisticWorld !== world ||
-    world.bicycle !== worn
-  ) {
-    for (const map of Object.values(maps)) map.dispose();
-    return;
+  ).then((settled) => {
+    loaders.dispose?.();
+    if (
+      late ||
+      settled.some((each) => each.status === 'rejected') ||
+      realisticBicycleScheme !== scheme ||
+      realisticWorld !== world ||
+      world.bicycle !== worn
+    ) {
+      for (const map of Object.values(maps)) map.dispose();
+      return;
+    }
+    const { far } = worn.shapes;
+    world.bicycle = {
+      shapes: { ...worn.shapes, far: worn.shapes.farIn(scheme) },
+      maps: { ...worn.maps, ...maps },
+      scheme,
+    };
+    for (const map of changed) worn.maps[map].dispose();
+    far.bicycle.dispose();
+    far.cranks.dispose();
+  });
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  const outOfTime = new Promise<void>((resolve) => {
+    limit = setTimeout(() => {
+      late = true;
+      resolve();
+    }, REPAINT_LIMIT_MS);
+  });
+  try {
+    await Promise.race([repainted, outOfTime]);
+  } finally {
+    clearTimeout(limit);
   }
-  const { far } = worn.shapes;
-  world.bicycle = {
-    shapes: { ...worn.shapes, far: worn.shapes.farIn(scheme) },
-    maps: { ...worn.maps, ...maps },
-    scheme,
-  };
-  for (const map of changed) worn.maps[map].dispose();
-  far.bicycle.dispose();
-  far.cranks.dispose();
 }
 
 /** One of the bicycle's maps, told how it is read. */
