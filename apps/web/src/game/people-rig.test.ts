@@ -441,6 +441,38 @@ describe('they walk by the library’s own movements — #5034', () => {
     expect(new Set(lefties).size).toBe(2);
   });
 
+  it('turns the palm of a hand that waves or cheers to the front — #5035', () => {
+    /** Which way a palm faces: across the fingers and the thumb. */
+    const palm = (person: Person, what: PersonDoing, side: 'L' | 'R'): readonly number[] => {
+      const { joint } = posed(person, what, FLAT);
+      const wrist = joint(`${side} Hand`);
+      const from = (bone: Bone) =>
+        joint(bone).map((value, axis) => value - (wrist[axis] ?? 0)) as [number, number, number];
+      const [[a, b, c], [d, e, f]] = [from(`${side} Finger2`), from(`${side} Finger0`)];
+      const across = [b * f - c * e, c * d - a * f, a * e - b * d];
+      const long = Math.hypot(...across) * (side === 'L' ? 1 : -1);
+      return across.map((value) => value / long);
+    };
+    for (const person of PEOPLE) {
+      const waved = new Set<string>();
+      for (let at = 0; at < 10; at += 1) {
+        // Some wave with the left and some with the right.
+        const wave = { ...doing('wave', at / 10), id: at };
+        const { joint } = posed(person, wave, FLAT);
+        const side = joint('L Hand')[1] > joint('R Hand')[1] ? 'L' : 'R';
+        waved.add(side);
+        expect(palm(person, wave, side)[2], `${person.name} waves, ${side}`).toBeGreaterThan(0.3);
+        for (const each of SIDES) {
+          expect(
+            palm(person, doing('cheer', at / 10), each)[2],
+            `${person.name} cheers, ${each}`,
+          ).toBeGreaterThan(0.3);
+        }
+      }
+      expect(waved.size).toBe(2);
+    }
+  });
+
   it('goes into a greeting and out of it from the idle with no jump, the feet and the rest left to it — #5035', () => {
     for (const person of PEOPLE) {
       for (const greeting of GREETINGS) {
@@ -568,6 +600,16 @@ describe('they walk by the library’s own movements — #5034', () => {
         return (value - before) * (after - value) < 0;
       }).length;
     expect(turns(leans)).toBeLessThan(turns(sits));
+    // Two on one bench are at different points of both, and no two of them are as quick:
+    // three minutes of it, a quarter of a second at a time.
+    for (const axis of [0, 2] as const) {
+      const sitters = [1, 2, 3, 4].map((id) =>
+        Array.from({ length: 720 }, (_, at) => neck('sit', id, at / 4)[axis]),
+      );
+      const whole = spreadOf(sitters[0] ?? []);
+      expect(spreadOf(sitters.map(([first = 0]) => first))).toBeGreaterThan(whole / 4);
+      expect(new Set(sitters.map(turns)).size).toBeGreaterThan(2);
+    }
     // How far apart two are goes on changing: their idles are not of one length.
     const clip = FILE.clips.find(({ build, travel }) => build === 'f' && travel === 0);
     const length = ((clip?.samples ?? 0) - 1) / (clip?.fps ?? 1);
