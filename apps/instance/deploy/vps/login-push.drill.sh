@@ -72,6 +72,8 @@ chmod 600 /etc/onyourleft/ntfy-url /etc/onyourleft/healthchecks-url
 sed -i 's/^session[[:space:]]\+required[[:space:]]\+pam_loginuid\.so/session optional pam_loginuid.so/' /etc/pam.d/sshd
 
 installed="$(bash /work/alerting.sh 2>&1)"
+# alerting.sh's own test push (#5070) is not the hook's: only what follows counts.
+rm -f /var/log/curl-calls
 for step in 'scripts installed' 'login and sudo pushes hooked into PAM'; do
   if grep -q "^PASS ${step}" <<< "${installed}"; then pass "alerting.sh: ${step}"; else fail "alerting.sh: ${step}"; fi
 done

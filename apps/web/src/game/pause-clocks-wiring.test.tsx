@@ -31,6 +31,13 @@
  * activity the store kept, and each export imported again — and the paused
  * ride must say what the straight one says, except *Elapsed*, which is wall
  * time from the start and honestly carries the pause.
+ *
+ * ⚠️ **The game's own clock stands still through that pause**, so the ease the
+ * HUD's *Pause* gives the trainer (#5056) is never due in it: each write costs
+ * the simulated machine a second of the recording, and the two rides would no
+ * longer be the same one. What the pause writes is
+ * `pause-eases-trainer-wiring.test.tsx`; what is held here is that pausing the
+ * RECORDING writes nothing. A workout's pause below runs that clock.
  */
 
 import { act } from 'react';
@@ -127,6 +134,7 @@ beforeEach(() => {
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
@@ -373,7 +381,7 @@ function ridden(paused: boolean): Promise<Ridden> {
 }
 
 describe('a pause on the HUD pauses the ride — #2656', () => {
-  it('holds Moving still through the pause while Elapsed goes on, and sends the trainer nothing', async () => {
+  it('holds Moving still through the pause while Elapsed goes on, and the recording’s pause writes nothing', async () => {
     const { duringPause } = await ridden(true);
     if (duringPause === undefined) throw new Error('the ride was not paused');
     expect(duringPause.to.moving).toBe(duringPause.from.moving);
@@ -385,7 +393,7 @@ describe('a pause on the HUD pauses the ride — #2656', () => {
     // Nor do the paused seconds' zeros reach the averages as they arrive.
     expect(duringPause.to.averagePower).toBe(duringPause.from.averagePower);
     expect(duringPause.to.distance).toBe(duringPause.from.distance);
-    // The trainer: nothing written while paused, as before #2656.
+    // The recording's pause wrote the trainer nothing, as before #2656.
     expect(duringPause.writes).toBe(0);
   });
 
@@ -433,7 +441,7 @@ describe('a pause on the HUD pauses the ride — #2656', () => {
     expect(paused.exported.fit.movingTime).toBe(straight.exported.fit.movingTime);
   });
 
-  it('sends the trainer what the straight ride sends it, and nothing for the pause', async () => {
+  it('sends the trainer what the straight ride sends it, and nothing for the recording’s pause', async () => {
     const straight = await ridden(false);
     const paused = await ridden(true);
     expect(straight.written.length).toBeGreaterThan(1);
@@ -556,6 +564,7 @@ async function workoutRide(pausedBy: PausedBy): Promise<WorkoutRidden> {
 
   const inGame = pausedBy !== 'ride-screen';
   if (inGame) {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     mounted = await mount(
       <GameView
         port={{
@@ -583,6 +592,20 @@ async function workoutRide(pausedBy: PausedBy): Promise<WorkoutRidden> {
     await act(async () => {
       bench.advance(seconds(1));
       await controller.tick(bench.now);
+    });
+  };
+  /**
+   * A second of the pause: the game's clock and its timers too, so that the
+   * ease #5056 gives a trainer the GAME drives would be written here if it
+   * reached one a workout drives.
+   */
+  const pausedSecond = async (): Promise<void> => {
+    await second();
+    if (!inGame) return;
+    nowMs += 1_000;
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+      await Promise.resolve();
     });
   };
   let ridden = 0;
@@ -614,7 +637,7 @@ async function workoutRide(pausedBy: PausedBy): Promise<WorkoutRidden> {
     // The first second still pedalling, as a rider presses Pause before they
     // stop: the ease that comes in it is the pause's, as a stall rescue
     // (#585) eases a rider at 0 rpm too, and nothing else is.
-    await second();
+    await pausedSecond();
     eased = written.slice(atPause);
     // Then off the bike: no watts, no cadence, and the flywheel still turning.
     bench.rider.set({
@@ -622,7 +645,7 @@ async function workoutRide(pausedBy: PausedBy): Promise<WorkoutRidden> {
       cadence: revolutionsPerMinute(0),
       speed: metresPerSecond(3),
     });
-    for (let each = 1; each < PAUSED_SECONDS; each += 1) await second();
+    for (let each = 1; each < PAUSED_SECONDS; each += 1) await pausedSecond();
     await settle();
     if (from !== undefined) duringPause = { from, to: hudFigures() };
     const atResume = written.length;

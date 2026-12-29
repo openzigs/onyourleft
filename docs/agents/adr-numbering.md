@@ -12,10 +12,18 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0126 is [ADR 0126](../adr/0126-the-huds-pause-eases-the-trainer-to-a-flat-road.md)**,
+  taken by [#5056](https://github.com/openzigs/onyourleft/issues/5056) on 2026-12-29: the HUD's
+  *Pause* eases the trainer to a flat road, and *Resume* walks the hill back. **Accepted** by the
+  maintainer the same day. It
+  supersedes ADR 0087 D-5's title in part; ADR 0087 gained one dated `## Amendments` pointer. ⚠️ 0124
+  and 0125 are not free: they are claimed by the open pull requests for
+  [#5060](https://github.com/openzigs/onyourleft/issues/5060) and
+  [#5064](https://github.com/openzigs/onyourleft/issues/5064). The next free number is **0127**.
   ⚠️ **0123 is [ADR 0123](../adr/0123-a-copy-of-the-app-that-opens-in-a-browser.md)**,
   taken by [#5059](https://github.com/openzigs/onyourleft/issues/5059) on 2026-12-29: a full copy of
   the app opens in a browser, at a permanent address on Cloudflare Pages. **Proposed**, awaiting the
-  maintainer. It supersedes nothing. The next free number is **0124**.
+  maintainer. It supersedes nothing.
   ⚠️ **0122 is [ADR 0122](../adr/0122-a-road-bike-modelled-by-a-script-here-with-maps-baked-from-it.md)**,
   taken by [#5037](https://github.com/openzigs/onyourleft/issues/5037) on 2026-12-28: the realistic
   world's road bike is modelled by a script here, with maps baked from it. **Accepted** on
