@@ -129,8 +129,8 @@ router all go through.
 3. **The ride goes on**, with the scenery the app draws without map data, and any town already read.
 4. **The rider is told once**, in the ride's own message place or at the top of the page, and not again
    until the app is started again.
-5. A route's read that was cut short, by a refusal, a lost connection or a tile that took too long, is
-   ridden and not kept. The chooser says that some of the map could not be loaded, and the next time the
+5. A route's read that was cut short is ridden and not kept: by a refusal, a lost connection, a tile
+   that took too long, or an answer that was not the bytes asked for. The chooser says that some of the map could not be loaded, and the next time the
    route is chosen it is read again.
 6. An app whose device says it has no network is not a host refusing. It says what it always said.
    **On Android this does not hold**: the app's WebView says it is online with no network at all

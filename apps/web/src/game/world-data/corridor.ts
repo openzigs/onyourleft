@@ -132,7 +132,11 @@ export type CorridorState =
       /** Some of its tiles could not be loaded (#5076): ridden, not kept, and read again. */
       readonly partial?: true;
     }
-  | { readonly kind: 'unavailable'; readonly why: 'offline' | 'outside-coverage' | 'refused' };
+  | {
+      readonly kind: 'unavailable';
+      /** `partial`: what arrived holds no map, and some of its tiles could not be loaded (#5076). */
+      readonly why: 'offline' | 'outside-coverage' | 'refused' | 'partial';
+    };
 
 /**
  * A corridor's street — #3245, ADR 0100: a {@link StreetFeature}
@@ -327,6 +331,24 @@ function turnedAway(failure: CorridorFailure): boolean {
   return failure.kind === 'http' || failure.kind === 'paused';
 }
 
+/**
+ * Whether a tile is missing for the moment's sake, and not for what the archive
+ * holds there: asked for again, it may come (#5060).
+ */
+function mayComeYet(failure: CorridorFailure): boolean {
+  switch (failure.kind) {
+    case 'http':
+    case 'paused':
+    case 'network':
+    case 'timeout':
+    case 'changed':
+    case 'not-a-range':
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** An `Error` carrying a {@link CorridorFailure} — what a {@link CorridorArchive} throws. */
 export function corridorError(failure: CorridorFailure): Error {
   return new Error(describeCorridorFailure(failure), { cause: failure });
@@ -334,17 +356,19 @@ export function corridorError(failure: CorridorFailure): Error {
 
 // --- The chooser's line ---------------------------------------------------
 
+const PARTLY_LOADED_TEXT = 'Towns from map data: some of the map could not be loaded';
+
 /** The one line the stage chooser shows. It names no place (#1539 behaviour 5). */
 export function corridorStateText(state: CorridorState): string {
   switch (state.kind) {
     case 'ready':
-      return state.partial === true
-        ? 'Towns from map data: some of the map could not be loaded'
-        : 'Towns from map data: ready';
+      return state.partial === true ? PARTLY_LOADED_TEXT : 'Towns from map data: ready';
     case 'reading':
       return `Towns from map data: reading (${String(state.done)} of ${String(state.of)})`;
     case 'unavailable':
-      return 'Towns from map data: not available for this route';
+      return state.why === 'partial'
+        ? PARTLY_LOADED_TEXT
+        : 'Towns from map data: not available for this route';
     case 'off':
       switch (state.why) {
         case 'map-tiles-off':
@@ -536,8 +560,9 @@ export type CorridorRead =
       readonly tileStreets: readonly TileStreets[];
       /**
        * Whether a tile is missing because the host refused it, could not be
-       * reached or was too slow with it (#5060), and not for what it held: such
-       * a read is ridden, and is not the last word on the route.
+       * reached, was too slow with it or gave something else (#5060), and not
+       * for what it held: such a read is ridden, and is not the last word on
+       * the route.
        */
       readonly cutShort: boolean;
     }
@@ -675,8 +700,7 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
             ? { kind: 'timeout' as const }
             : failureOf(error);
         refusedByHost ||= turnedAway(failure);
-        cutShort ||=
-          turnedAway(failure) || failure.kind === 'network' || failure.kind === 'timeout';
+        cutShort ||= mayComeYet(failure);
         log(describeCorridorFailure(failure));
       } finally {
         own.done();

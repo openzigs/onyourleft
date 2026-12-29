@@ -137,8 +137,17 @@ describe('a byte range of an archive', () => {
     expect((await answer.arrayBuffer()).byteLength).toBe(10);
   });
 
-  it('past the end is 416', async () => {
-    expect((await ask(bucket(), BASEMAP, { range: 'bytes=100001-100002' })).status).toBe(416);
+  it('past the end is 416, and says nothing of the range', async () => {
+    const answer = await ask(bucket(), BASEMAP, { range: 'bytes=100001-100002' });
+    expect(answer.status).toBe(416);
+    expect(await answer.text()).not.toMatch(/\d/);
+    expect(JSON.stringify([...answer.headers])).not.toMatch(/10000/);
+  });
+
+  it('it does not answer is refused in the same words whatever was asked', async () => {
+    const words = async (range: string): Promise<string> =>
+      (await ask(bucket(), BASEMAP, { range })).text();
+    expect(await words('bytes=71717-')).toBe(await words('bytes=9-0'));
   });
 
   it('already held by the browser is 304 with no body, and a condition that fails is 412', async () => {
@@ -169,6 +178,7 @@ describe('what no app asks for never reaches the bucket', () => {
     ['two ranges at once', BASEMAP, { range: 'bytes=0-1,5-6' }, 'GET', 416],
     ['a backwards range', BASEMAP, { range: 'bytes=9-0' }, 'GET', 416],
     ['another unit', BASEMAP, { range: 'tiles=0-9' }, 'GET', 416],
+    ['a routing file by a range it cannot read', MANIFEST, { range: 'bytes=5-' }, 'GET', 416],
     ['a file it does not know', 'other.pmtiles', { range: 'bytes=0-9' }, 'GET', 404],
     ['a file it does not know, by HEAD', 'other.pmtiles', {}, 'HEAD', 404],
     ['the bare address', '', {}, 'GET', 404],

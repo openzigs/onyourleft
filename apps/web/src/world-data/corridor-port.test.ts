@@ -1090,6 +1090,8 @@ describe('a map host that refuses — #5060', () => {
     { name: 'not asked', failure: () => corridorError({ kind: 'paused' }) },
     { name: 'not reached', failure: () => corridorError({ kind: 'network' }) },
     { name: 'too slow', failure: () => corridorError({ kind: 'timeout' }) },
+    { name: 'of another archive', failure: () => corridorError({ kind: 'changed' }) },
+    { name: 'not the range', failure: () => corridorError({ kind: 'not-a-range' }) },
   ];
 
   it.each(FAILURES)(
@@ -1139,6 +1141,20 @@ describe('a map host that refuses — #5060', () => {
       'Towns from map data: ready',
     );
     expect(source.calls).toStrictEqual([]);
+  });
+
+  it('with nothing but empty tiles before the refusal, is a map partly loaded and not a route without one', async () => {
+    const route = await savedRoute();
+    // The archive holds the last tile alone: what arrives first is that there is none here.
+    const covered = corridorTiles(route.profile, 0);
+    const source = countingSource(await buildArchive({ tiles: covered.slice(-1) }));
+    refusingFrom(source, 2, () => corridorError({ kind: 'http', status: 429 }));
+    const state = await load(portOver(freshStore(), source, on()), route);
+    expect(state).toStrictEqual({ kind: 'unavailable', why: 'partial' });
+    expect(corridorStateText(state)).toBe(
+      'Towns from map data: some of the map could not be loaded',
+    );
+    expect(await freshStore().getWorldCorridor(ATHLETE_A, route.id)).toBeUndefined();
   });
 
   it('is not this device being offline: the route’s map could not be read', async () => {

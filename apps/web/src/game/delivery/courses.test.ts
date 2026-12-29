@@ -293,6 +293,53 @@ describe('#2294 — counting each saved route in turn', () => {
   });
 });
 
+describe('a corridor some of whose tiles could not be loaded — #5076', () => {
+  /** One route counted twice with one memory: first from `partial`, then from the whole town. */
+  const countTwice = async (
+    partial: WorldCorridor,
+    whole: WorldCorridor,
+    profile: RouteProfile,
+  ) => {
+    const known = new WeakMap<RouteProfile, number>();
+    const states: CorridorState[] = [
+      { kind: 'ready', corridor: partial, partial: true },
+      { kind: 'ready', corridor: whole },
+    ];
+    const answers: CourseCount[] = [];
+    for (const state of states) {
+      await countCourses(
+        [routeOf('town', profile)],
+        () => Promise.resolve(state),
+        new AbortController().signal,
+        (_, count) => answers.push(count),
+        known,
+      );
+    }
+    return answers;
+  };
+
+  it('is not called a route with no house, and is counted again', async () => {
+    const town = deliveryTown('town', { lastAlong: 300 });
+    const holed: WorldCorridor = { ...town.corridor, buildings: [] };
+    expect(await countTwice(holed, town.corridor, town.profile)).toEqual([
+      { kind: 'unread', state: { kind: 'unavailable', why: 'partial' } },
+      { kind: 'counted', houses: 3 },
+    ]);
+  });
+
+  it('that still holds a round is counted, and the count is not remembered', async () => {
+    const whole = deliveryTown('town');
+    const part = deliveryTown('town', { lastAlong: 300 });
+    const [first, second] = await countTwice(part.corridor, whole.corridor, whole.profile);
+    expect(first).toEqual({ kind: 'counted', houses: 3 });
+    expect(second).toEqual({
+      kind: 'counted',
+      houses: roundHousesOn(whole.corridor, whole.profile),
+    });
+    expect(second).not.toEqual(first);
+  });
+});
+
 describe('the chooser’s restatement of a count', () => {
   it('is the same type as CourseCount, so the two cannot drift apart', () => {
     // Each assignment fails typecheck if the two types stop agreeing.

@@ -594,6 +594,32 @@ describe('the pause', () => {
     expect(gate.closed).toBe(false);
   });
 
+  it.each([
+    [429, true],
+    [206, false],
+  ])(
+    'is decided by the one request let through (%i), whatever an engine finds meanwhile',
+    async (status, closed) => {
+      const { gate, pass } = clocked();
+      gate.found('refused');
+      pass(FIRST_PAUSE_MS);
+      let answer: (response: Response) => void = () => undefined;
+      const trial = gate.ask(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          }),
+      );
+      // A leg begun before the trial, answered from what the browser held.
+      gate.found('answered');
+      answer(new Response(null, { status }));
+      await trial;
+      expect(gate.closed).toBe(closed);
+      if (closed) pass(2 * FIRST_PAUSE_MS - 1);
+      expect(gate.closed).toBe(closed);
+    },
+  );
+
   it('names no address in what it throws (ADR 0004 D)', () => {
     expect(new MapHostPaused().message).not.toMatch(/https?:|tiles\.|\d/);
   });

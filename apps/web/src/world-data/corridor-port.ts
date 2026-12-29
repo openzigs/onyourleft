@@ -295,7 +295,9 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
     // good: this ride has what arrived, and the next choice reads the rest.
     if (read.cutShort) {
       const state = await fromRecord(route, made);
-      return state.kind === 'ready' ? { ...state, partial: true } : state;
+      return state.kind === 'ready'
+        ? { ...state, partial: true }
+        : { kind: 'unavailable', why: 'partial' };
     }
     try {
       await options.store.putWorldCorridor(made);

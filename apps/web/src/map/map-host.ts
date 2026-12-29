@@ -352,8 +352,9 @@ export function createMapHosts(options: MapHostsOptions = {}): MapHosts {
       },
       found: (verdict) => {
         if (now() < until) return;
-        if (verdict === 'answered') heard(verdict, pauses);
-        else if (online()) close(verdict);
+        // What the one request let through finds is what counts, once it is out.
+        if (verdict === 'answered' && probe === undefined) heard(verdict, pauses);
+        if (verdict !== 'answered' && online()) close(verdict);
       },
     };
   };

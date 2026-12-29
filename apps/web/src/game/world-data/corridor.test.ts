@@ -52,6 +52,7 @@ import {
   CORRIDOR_CONCURRENCY,
   CORRIDOR_HALF_WIDTH_METRES,
   CORRIDOR_MAX_TILES,
+  corridorError,
   corridorStateText,
   corridorFeaturesOfPacked,
   coveredLookup,
@@ -307,6 +308,38 @@ describe('readCorridorTiles', () => {
     expect(await cutShortBy(Uint8Array.of(0xff))).toBe(false);
   });
 
+  it.each<[string, CorridorFailure, boolean]>([
+    ['an archive replaced during the read', { kind: 'changed' }, true],
+    ['an answer that is not the range asked for', { kind: 'not-a-range' }, true],
+    ['a refusal', { kind: 'http', status: 429 }, true],
+    ['a tile too large to read', { kind: 'too-large', limit: 1 }, false],
+    ['a compression it does not read', { kind: 'compression' }, false],
+  ])(
+    '%s decides whether the read is cut short, whatever fails after it',
+    async (_, failure, cutShort) => {
+      const plan = planCorridor(route, []) as CorridorPlan;
+      const [first, second] = plan.requestable.map(tileKey);
+      const memory = memoryArchive((tile) =>
+        tileKey(tile) === second ? Uint8Array.of(0xff) : sidewalkTile(),
+      );
+      const real = memory.archive.tile.bind(memory.archive);
+      // The last tile fails for its content too, after everything else has settled.
+      const last = tileKey(plan.requestable.at(-1) as TileId);
+      const outcome = await read(plan, {
+        ...memory.archive,
+        tile: (tile, signal) => {
+          if (tileKey(tile) === first) return Promise.reject(corridorError(failure));
+          if (tileKey(tile) === last) {
+            return Promise.reject(corridorError({ kind: 'too-large', limit: 1 }));
+          }
+          return real(tile, signal);
+        },
+      });
+      if (outcome.kind !== 'read') throw new Error(outcome.kind);
+      expect(outcome.cutShort).toBe(cutShort);
+    },
+  );
+
   it('is offline when not one tile arrives, and when the archive cannot be opened', async () => {
     const plan = planCorridor(route, []) as CorridorPlan;
     expect((await read(plan, memoryArchive(() => 'throw').archive)).kind).toBe('offline');
@@ -401,6 +434,10 @@ describe('the chooser’s line', () => {
       [
         { kind: 'unavailable', why: 'outside-coverage' },
         'Towns from map data: not available for this route',
+      ],
+      [
+        { kind: 'unavailable', why: 'partial' },
+        'Towns from map data: some of the map could not be loaded',
       ],
       [
         { kind: 'off', why: 'map-tiles-off' },

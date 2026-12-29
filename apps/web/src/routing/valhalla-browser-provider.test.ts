@@ -628,6 +628,60 @@ describe('when the map host refuses (#5060)', () => {
     else expect(outcome).toHaveLength(1);
   });
 
+  it('is not said to have answered a leg that failed for another reason', async () => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const gate = hosts.gate(GRAPH.manifestUrl);
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    gate.found('refused');
+    now += FIRST_PAUSE_MS;
+    engine.answer = () => Promise.reject(sdkError('NO_ROUTE'));
+    await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NO_PATH_TEXT);
+    gate.found('refused');
+    // The second pause running, so twice the first.
+    now += 2 * FIRST_PAUSE_MS - 1;
+    expect(gate.closed).toBe(true);
+  });
+
+  it('a planner closed while its leg waits for another reader loads no engine', async () => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const gate = hosts.gate(GRAPH.manifestUrl);
+    let created = 0;
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: () => {
+        created += 1;
+        return engine.createRouter();
+      },
+      hosts,
+    });
+    gate.found('refused');
+    now += FIRST_PAUSE_MS;
+    let answer: (response: Response) => void = () => undefined;
+    const trial = gate.ask(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const leg = provider.route(LEG_REQUEST).catch((error: unknown) => error);
+    await new Promise((done) => setTimeout(done, 0));
+    provider.release();
+    answer(new Response(null, { status: 206 }));
+    await trial;
+    expect(await leg).toMatchObject({ message: RELEASED_TEXT });
+    expect(created).toBe(0);
+  });
+
   it('is not blamed for a leg with no path, nor for an engine that did not load', async () => {
     const engine = fakeEngine();
     const hosts = createMapHosts({ online: () => true });

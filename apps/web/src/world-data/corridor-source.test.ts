@@ -242,7 +242,8 @@ describe('archiveSource: the one fetch', () => {
     const refused = await source()
       .getBytes(0, MAX_TILE_BYTES + 1)
       .catch((e: unknown) => e);
-    expect(failureOf(refused)).toStrictEqual({ kind: 'not-a-range' });
+    // The archive's own fault, not the host's: asked again, it would be the same.
+    expect(failureOf(refused)).toStrictEqual({ kind: 'too-large', limit: MAX_TILE_BYTES });
     expect(calls).toHaveLength(0);
   });
 
