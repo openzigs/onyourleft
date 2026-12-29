@@ -3855,7 +3855,7 @@ has 499 (#4736 added two, 3 470 in all) and `browser-4` has 590: 3 473. The demo
 (`nightly-split.test.ts` holds both, as before).
 
 **The browser copy's spec is in `browser-4`** ([#5059](https://github.com/openzigs/onyourleft/issues/5059)):
-`web-app`, nine cases, 15 s alone on a Mac, two builds of the app among it. It sorts last, so it
+`web-app`, ten cases, 25 s alone on a Mac, two builds of the app among it. It sorts last, so it
 starts when a worker comes free. **Not read on a runner**: `browser-4` was at 69 % of its stop on the
 EPYC 7763, and 45 to 75 s more in one of its three workers is an estimate.
 

@@ -1020,6 +1020,56 @@ test.describe('the place names and the view the map reports — #4014', () => {
   });
 });
 
+/**
+ * What `web-app.browser.spec.ts` cannot say, since every request is refused
+ * there: a host that answers the archive's header and then refuses its tiles.
+ */
+test.describe('a basemap whose host refuses some of it — #5059', () => {
+  const failed = (page: import('@playwright/test').Page): Promise<boolean[] | undefined> =>
+    page.evaluate(() => window.__oylMapFailed);
+
+  test('is said to have failed until a tile arrives for a later move, and asks once a tile', async ({
+    page,
+  }) => {
+    // The first tile alone, then every one, then none.
+    let refuse: 'first' | 'all' | 'none' = 'first';
+    const tiles: string[] = [];
+    await page.route(FIXTURE_URL, async (route) => {
+      const range = (await route.request().headerValue('range')) ?? '';
+      if (range.startsWith('bytes=0-')) return route.continue();
+      tiles.push(range);
+      if (refuse === 'none' || (refuse === 'first' && tiles.length > 1)) return route.continue();
+      return route.fulfill({ status: 429 });
+    });
+    await page.goto(`/?archive=${encodeURIComponent(FIXTURE_URL)}&explorable`);
+    // The rest of the view draws, and one tile of it is still missing.
+    expect((await mapLoad(page)).painted).toBe(true);
+    expect(await failed(page)).toEqual([true]);
+    // Left alone for a while, it asks for nothing again.
+    const once = tiles.length;
+    expect(once).toBeGreaterThan(1);
+    await page.waitForTimeout(2000);
+    expect(tiles).toHaveLength(once);
+    expect(await failed(page)).toEqual([true]);
+
+    // A move that is refused as well is not said twice, and not taken back.
+    refuse = 'all';
+    await page.evaluate(() => window.__oylMapMove?.('zoom out'));
+    await expect.poll(() => tiles.length).toBeGreaterThan(once);
+    expect(await failed(page)).toEqual([true]);
+
+    refuse = 'none';
+    await page.evaluate(() => window.__oylMapMove?.('zoom out'));
+    await expect.poll(() => failed(page)).toEqual([true, false]);
+  });
+
+  test('control: a map that loads says nothing of the kind', async ({ page }) => {
+    await page.goto(`/?archive=${encodeURIComponent(FIXTURE_URL)}&explorable`);
+    expect((await mapLoad(page)).painted).toBe(true);
+    expect(await failed(page)).toEqual([]);
+  });
+});
+
 test.describe('a hosted archive, rendered and timed over the internet', () => {
   test.skip(
     hosted === undefined,

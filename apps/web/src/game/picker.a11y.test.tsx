@@ -538,7 +538,9 @@ describe('the corridor’s line is announced politely, once — #1539', () => {
     await settle();
     settleWith({ kind: 'unavailable', why: 'offline' });
     await settle();
-    expect(statusOf()?.textContent).toBe('Towns from map data: not available for this route');
+    expect(statusOf()?.textContent).toBe(
+      'Towns from map data: the map could not be loaded, so this ride is without them',
+    );
     expect(statusOf()?.getAttribute('aria-live')).not.toBe('assertive');
     const violations = auditAccessibility(document);
     expect(violations, formatViolations(violations)).toEqual([]);

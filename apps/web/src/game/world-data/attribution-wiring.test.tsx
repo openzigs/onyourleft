@@ -231,7 +231,7 @@ describe('the OpenStreetMap credit on the ride screen — #1552', () => {
 
   for (const [state, said] of [
     [{ kind: 'unavailable', why: 'outside-coverage' }, 'Towns from map data: not available'],
-    [{ kind: 'unavailable', why: 'offline' }, 'Towns from map data: not available'],
+    [{ kind: 'unavailable', why: 'offline' }, 'Towns from map data: the map could not be loaded'],
     [{ kind: 'off', why: 'map-tiles-off' }, 'Towns from map data: off'],
     [{ kind: 'off', why: 'no-archive' }, 'Towns from map data: off'],
   ] as const) {

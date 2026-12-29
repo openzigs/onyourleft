@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 
 import { PUBLISHED_BASEMAP_URL } from '../src/map/basemap';
+import { MAP_NOT_LOADED_TEXT } from '../src/map/MapPanel';
 import { APP_STORE_URL, GOOGLE_PLAY_URL } from '../src/support/store-links';
 import { carryOver } from '../tools/web-app/carry-over';
 
@@ -102,6 +103,15 @@ async function withoutBluetooth(page: Page): Promise<void> {
   });
 }
 
+/** Wait for a ride's world to be drawn. */
+async function drawn(page: Page): Promise<void> {
+  // The renderer resizes the canvas from its 300×150 default once it has made a view.
+  const canvas = page.locator('canvas.oyl-game__world');
+  await expect
+    .poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.width))
+    .toBeGreaterThan(300);
+}
+
 /** Start *Preview Morning Round* from its own address, and wait for its world to be drawn. */
 async function previewMorningRound(page: Page): Promise<void> {
   const advanced = page.locator('details[data-oyl-advanced="pre-ride"]');
@@ -109,11 +119,7 @@ async function previewMorningRound(page: Page): Promise<void> {
   if ((await advanced.getAttribute('open')) === null) await advanced.locator('> summary').click();
   await page.getByRole('button', { name: 'Preview Morning Round' }).click();
   await expect(page.locator('.oyl-hud__simulated')).toBeVisible();
-  // The renderer resizes the canvas from its 300×150 default once it has made a view.
-  const canvas = page.locator('canvas.oyl-game__world');
-  await expect
-    .poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.width))
-    .toBeGreaterThan(300);
+  await drawn(page);
 }
 
 const MORNING_ROUND = `#/game?route=${encodeURIComponent('level:morning-round')}`;
@@ -173,6 +179,44 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
     await expect.poll(() => asked.length).toBeGreaterThan(0);
     await expect(page.locator('main')).toContainText('OpenStreetMap');
     expect(await violations()).toEqual([]);
+  });
+
+  test('says the map could not be loaded when its host limits the visitor, asks once, and rides on', async ({
+    page,
+  }) => {
+    const asked: string[] = [];
+    // Registered after the `beforeEach`'s, so it answers first.
+    await page.route(`${TILES}/**`, (route) => {
+      asked.push(route.request().url());
+      return route.fulfill({
+        status: 429,
+        headers: { 'access-control-allow-origin': '*', 'retry-after': '1' },
+      });
+    });
+    await page.goto(`${server.origin}/#/routes/new`);
+    const notice = page.locator('.oyl-map__load');
+    await expect(notice).toHaveText(MAP_NOT_LOADED_TEXT);
+    // Moving the map, and longer than `retry-after` says, asks for nothing more.
+    for (const name of ['Zoom in', 'Move east', 'Zoom out']) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await page.waitForTimeout(700);
+    }
+    await expect(notice).toHaveText(MAP_NOT_LOADED_TEXT);
+    expect(asked).toEqual([PUBLISHED_BASEMAP_URL]);
+
+    // A mapped route: its own one request, the words, and the ride all the same.
+    // A small window: the gate's renderer draws on the processor.
+    asked.length = 0;
+    await page.setViewportSize({ width: 640, height: 400 });
+    await page.goto(`${server.origin}/#/game?route=${encodeURIComponent('preset:brasstown-bald')}`);
+    await expect(page.locator('.oyl-chooser__corridor')).toContainText(
+      'the map could not be loaded, so this ride is without them',
+    );
+    // A built-in route has no preview, so it is ridden, with no trainer paired.
+    await page.getByRole('button', { name: /^Ride / }).click();
+    await expect(page.getByRole('region', { name: 'Ride metrics' })).toBeVisible();
+    await drawn(page);
+    expect(asked).toEqual([PUBLISHED_BASEMAP_URL]);
   });
 
   test('says which version it is, where its source is and who made the map', async ({ page }) => {

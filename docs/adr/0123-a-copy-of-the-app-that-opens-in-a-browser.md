@@ -1,11 +1,11 @@
 # ADR 0123: A full copy of the app opens in a browser, at a permanent address on Cloudflare Pages
 
 - **Status**: **Proposed, 2026-12-29.** That there is to be a public copy was decided by the
-  maintainer on 2026-12-29, on [#5059](https://github.com/openzigs/onyourleft/issues/5059). D-1 to
-  D-8 are proposed. [The questions](#questions-for-the-maintainer) say which need an answer, with a
+  maintainer on 2026-12-29, on [#5059](https://github.com/openzigs/onyourleft/issues/5059), and so was
+  its address (D-1.1). The rest of D-1 to D-9 is proposed. [The questions](#questions-for-the-maintainer) say which need an answer, with a
   recommendation for each
 - **Date**: 2026-12-29
-- **Deciders**: **the maintainer**, for there being a copy. The rest awaits them
+- **Deciders**: **the maintainer**, for there being a copy and for its address. The rest awaits them
 - **Issue**: [#5059](https://github.com/openzigs/onyourleft/issues/5059)
 - **Number**: **0123**, the next free number in the three numbering records on 2026-12-29
 - **Supersedes**: nothing
@@ -29,14 +29,17 @@ storage by its **origin**, so the address is part of where the rides are.
 
 ### D-1: the address is permanent, is the app's alone, and is set in one place
 
-1. **One origin, for good.** Moving the copy to another address would leave every rider's rides at the
+1. **One origin, for good: `https://onyourleft.openzigs.com`.** Decided by the maintainer on 2026-12-29
+   ([#5059](https://github.com/openzigs/onyourleft/issues/5059#issuecomment-8188267367)), in place of
+   `ride.openzigs.com`, which they had named earlier that day. Moving the copy to another address would leave every rider's rides at the
    old one, where the new page cannot read them. An address that has been published is not changed; if it ever
    must be, the old one keeps serving the app, with a way to export.
 2. **Shared with nothing.** Not with the demo, not with the website, not under a path of either. A
    page on the same origin could read the rides, and *clear this site's data* on one would delete
    the other's.
 3. **Set in one place: the Pages project's custom domain.** Nothing in this repository holds the
-   address or reads it: the build uses paths, the page uses its own origin, and the project is named only in the maintainer's upload. The name is the maintainer's to choose.
+   address or reads it: the build uses paths, the page uses its own origin, and the project is named only in the maintainer's upload. The address is written down here and in
+   [`docs/web-app.md`](../web-app.md), for people.
 4. ⚠️ **`<project>.pages.dev` and each upload's own preview address are other origins**, and a ride
    recorded at one stays there. Riders are never given one, and the project's own is redirected to
    the real address before anybody is told of it ([`docs/web-app.md`](../web-app.md)).
@@ -145,6 +148,69 @@ and the file's name. A few names say something: a built-in route's stored light 
 heart rate is in any of them, no form is posted, and the app sets no cookie. The policy's words for it are in this ADR's pull request, and are not
 merged without the maintainer's approval.
 
+### D-9: what the map host is asked, and what a refusal does
+
+The maintainer asked for this on #5059: *"Costs must not be able to run away."* The map host is
+`tiles.openzigs.com`, an R2 bucket behind Cloudflare. It is not the page's host, and unlike the
+page's files (D-2) its reads are counted: free to 10 million a month, then $0.36 a million
+([`docs/cost-model.md`](../cost-model.md)). Egress is free.
+
+**What asks it, and how often.** Measured on 2026-12-29: this build, served under its own headers, in
+Chromium on a Mac, against the real host. One run, so read these as sizes and not as limits.
+
+| What the rider does | Requests | Size |
+|---|---|---|
+| Opens the route planner | 4 | 117 KB |
+| Zooms the planner in four times, then moves it three times | 14 | 581 KB |
+| Draws a leg by hand, for its heights | 10 | 425 KB |
+| Chooses a built-in route for the first time: its map, for the realistic world | 10 to 111, by route (Central Park loop 16, Kancamagus Highway 111) | 36 to 917 KB |
+| Rides that route, for 40 s | **0** | |
+| Chooses it again | **0**: its map is kept in the browser's storage | |
+| Starts an open-world ride | 59 in the first 25 s | 1.1 MB |
+
+- **A route ride asks for nothing while it is ridden.** Its map is read before it, at most 600 tiles
+  however long the route, four at a time (ADR 0054). A read still running when the ride starts runs on.
+- **An open-world ride asks as it goes**: new blocks on entering one, at most 20 tiles, and none that
+  it has kept from an earlier ride (ADR 0090). This was read in the code and not measured.
+- A leg that follows roads also reads the road graph's files. That was not measured.
+- With *Map tiles* off in Settings, none of this is asked.
+
+**What the caches absorb.**
+
+- **The host's: nothing today.** Asked twice for the same range, the map, the heights and the road
+  graph's manifest each answered `cf-cache-status: DYNAMIC` both times. So every request that leaves
+  the browser is a counted read.
+- **The browser's: some.** The two archives are sent with no `Cache-Control`, so what is kept is the
+  browser's guess: the planner opened again took 2 of its 4 answers from the disk. ⚠️ **On Windows, count
+  on none for the maps on a page**: there `pmtiles` asks Chrome and Edge not to store its answers
+  (`FetchSource`, 4.5.0; read, not measured).
+- **The app's own storage: all of a route's map**, and an open-world ride's blocks, until browsing
+  data is cleared.
+
+At 111 requests, the most a built-in route took, 10 million is about 90,000 first rides a month.
+**What the app cannot bound is somebody who asks on purpose**, since the archives are public. Only a
+limit at the host can, which is why the next part matters. Setting one is the maintainer's
+([`docs/web-app.md`](../web-app.md)).
+
+**If the host limits a visitor, the app says so, rides on and does not ask in a loop.** With every
+request answered 429:
+
+| Where | Requests | What the rider is told |
+|---|---|---|
+| A map on a page | 1, and none more when it is moved or the page is opened again, until the app is reloaded | Under the map: *"The map could not be loaded, so some or all of it is missing. Everything else here still works. To try again, close the app and open it again later."* New with this ADR; before it, the map was empty and nothing was said |
+| A leg drawn on that map | 3, and none more in the next 8 s | The leg is a straight line, and says that the road map could not be loaded |
+| A built-in route, chosen and ridden | 1 | *"Towns from map data: the map could not be loaded, so this ride is without them"*, and the ride starts |
+| An open-world ride | 2 | *"The map round that start could not be read. Check the connection and choose the start again."* It needs the map, so it does not start |
+
+`web-app.browser.spec.ts` holds the first and the third to those words and counts. A limit that sends no
+cross-origin header reaches the app as a failed connection, and is treated the same.
+
+⚠️ **Two cases are not said on the ride screen.** If the limit begins part-way through reading a
+route's map, the tiles that came are used and kept, the others are the ordinary drawn scenery, and
+that route is not read again. If it begins during an open-world ride, the ride goes on over what it
+holds, and a block read in part is asked for again at most twice, at later crossings (ADR 0090).
+Both were read in the code and not measured.
+
 ## Questions for the maintainer
 
 1. **The host: Cloudflare Pages?** Recommended: yes (D-2).
@@ -164,6 +230,8 @@ merged without the maintainer's approval.
 
 - A rider at a computer opens an address, pairs a trainer and rides. No account, no install.
 - The address can never move. That is the largest cost, and it starts with the first rider.
+- Each first ride of a mapped route is some tens of counted reads at the map host, and nothing there
+  absorbs a repeat (D-9).
 - Every rider's rides are one *clear browsing data* from gone, on a platform where people do that. The page says so.
 - A fourth build to keep working. It is the product build in a mode, and the browser gate builds and rides it.
 - Each publication is larger than the release, by what earlier ones had: up to 127 MB for each, far

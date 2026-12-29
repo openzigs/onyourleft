@@ -87,6 +87,22 @@ jobs:
           for tag in ${previous[@]+"${previous[@]}"}; do
             if [ "$tag" = "$TAG" ]; then refuse "$TAG cannot come before itself"; fi
           done
+          # The app refuses a database a newer build wrote (packages/store,
+          # `assertNotDowngraded`), so going back to a release whose schema is
+          # older would keep riders from their rides until a newer one is out.
+          schema() {
+            git show "refs/tags/$1:packages/store/src/schema.ts" |
+              sed -n 's/^export const SCHEMA_VERSION = \([0-9][0-9]*\);$/\1/p'
+          }
+          ours=$(schema "$TAG")
+          if [ -z "$ours" ]; then refuse "$TAG does not say which database schema it has"; fi
+          for tag in ${previous[@]+"${previous[@]}"}; do
+            theirs=$(schema "$tag")
+            if [ -z "$theirs" ]; then refuse "$tag does not say which database schema it has"; fi
+            if [ "$ours" -lt "$theirs" ]; then
+              refuse "$TAG has database schema $ours and $tag has $theirs: a browser that opened $tag could not open its rides in $TAG"
+            fi
+          done
 
       - name: Set up Node
         #   gh api repos/actions/setup-node/git/ref/tags/v7.2.0 --jq .object.sha

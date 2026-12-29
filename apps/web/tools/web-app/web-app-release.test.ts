@@ -105,8 +105,13 @@ describe('which releases it takes — #5059', () => {
     );
     expect(run.status, run.stderr).toBe(0);
   };
-  /** A commit whose app is `version`, tagged `tag`. */
-  const release = (version: string, tag: string): void => {
+  /** A commit whose app is `version` with database schema `schema`, tagged `tag`. */
+  const release = (version: string, tag: string, schema = '22'): void => {
+    mkdirSync(join(repository, 'packages', 'store', 'src'), { recursive: true });
+    writeFileSync(
+      join(repository, 'packages', 'store', 'src', 'schema.ts'),
+      `/** The version. */\nexport const SCHEMA_VERSION = ${schema};\n`,
+    );
     mkdirSync(join(repository, 'apps', 'mobile'), { recursive: true });
     writeFileSync(
       join(repository, 'apps', 'mobile', 'package.json'),
@@ -124,6 +129,8 @@ describe('which releases it takes — #5059', () => {
     release('1.1.0', 'v1.1.0');
     release('1.2.0', 'v1.2.0');
     release('1.2.0', 'v9.9.9');
+    release('1.3.0', 'v1.3.0', '24');
+    release('1.4.0', 'v1.4.0', 'next()');
     git('tag', 'demo-2026-01-01');
     git('checkout', '--quiet', '-b', 'aside');
     release('2.0.0', 'v2.0.0');
@@ -149,6 +156,22 @@ describe('which releases it takes — #5059', () => {
     expect(said('v1.2.0', 'none')).toBe('');
     expect(said('v1.2.0', 'v1.1.0')).toBe('');
     expect(said('v1.2.0', 'v1.1.0 v1.0.0')).toBe('');
+  });
+
+  it('goes back only to a release that can open what the newer one wrote', () => {
+    expect(said('v1.1.0', 'v1.2.0')).toBe('');
+    expect(said('v1.3.0', 'v1.2.0 v1.1.0')).toBe('');
+    expect(said('v1.2.0', 'v1.3.0')).toMatch(
+      /v1\.2\.0 has database schema 22 and v1\.3\.0 has 24: .* could not open its rides/,
+    );
+    expect(said('v1.2.0', 'v1.1.0 v1.3.0')).toMatch(/v1\.3\.0 has 24/);
+    expect(said('v1.4.0', 'none')).toMatch(/v1\.4\.0 does not say which database schema/);
+    expect(said('v1.3.0', 'v1.4.0')).toMatch(/v1\.4\.0 does not say which database schema/);
+  });
+
+  it('reads the schema where this repository keeps it', () => {
+    const schema = readFileSync(join(ROOT, 'packages', 'store', 'src', 'schema.ts'), 'utf8');
+    expect(schema.match(/^export const SCHEMA_VERSION = \d+;$/gm)).toHaveLength(1);
   });
 
   it('refuses anything else, and says what', () => {

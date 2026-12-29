@@ -9085,6 +9085,11 @@ select.oyl-input {
   padding: var(--oyl-space-xs) var(--oyl-space-sm);
 }
 
+/* #5059: with nothing to say it takes no room, and no gap in a parent that has one. */
+.oyl-map__load:empty {
+  position: absolute;
+}
+
 .oyl-map--direct {
   height: clamp(
     20rem,

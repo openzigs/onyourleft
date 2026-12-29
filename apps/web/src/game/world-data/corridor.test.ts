@@ -381,7 +381,7 @@ describe('the chooser’s line', () => {
       [{ kind: 'reading', done: 12, of: 40 }, 'Towns from map data: reading (12 of 40)'],
       [
         { kind: 'unavailable', why: 'offline' },
-        'Towns from map data: not available for this route',
+        'Towns from map data: the map could not be loaded, so this ride is without them',
       ],
       [
         { kind: 'unavailable', why: 'outside-coverage' },

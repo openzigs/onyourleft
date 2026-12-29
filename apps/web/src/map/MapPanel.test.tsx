@@ -26,7 +26,7 @@ import {
   type BasemapConfig,
   type BasemapStyle,
 } from './basemap';
-import { MAP_OFFLINE_TEXT, MapPanel, type MapEditing } from './MapPanel';
+import { MAP_NOT_LOADED_TEXT, MAP_OFFLINE_TEXT, MapPanel, type MapEditing } from './MapPanel';
 import type { MapView, MapWaypoint } from './port';
 import { countingMutationObservers, stubMapPort, type StubMapPort } from './testing';
 import { trackGeometry, type TrackGeometry } from './track';
@@ -615,6 +615,48 @@ describe('the route planner’s map — #2006', () => {
     await settle();
     expect(port.created[0]?.options.editable).toBeUndefined();
     expect(port.created[0]?.fits).toEqual([true]);
+  });
+});
+
+describe('#5059 — a basemap that could not be loaded is said', () => {
+  const said = (): string | undefined =>
+    document.querySelector('.oyl-map__load')?.textContent ?? undefined;
+  const direct: MapEditing = {
+    waypoints: [],
+    pointer: { tap: () => undefined, moveWaypoint: () => undefined, dragLine: () => undefined },
+    emptyView: { west: -105, south: 39.7, east: -104.9, north: 39.8 },
+    direct: { actions: [] },
+  };
+
+  it.each([
+    ['a ride’s', {}],
+    ['a saved route’s', { subject: 'route', explorable: true, coverage: US_BASEMAP_COVERAGE }],
+    ['the start picker’s', { subject: 'start', editing: direct }],
+  ] as const)('says so under %s map, politely, and stops when tiles arrive', async (_, props) => {
+    const port = stubMapPort();
+    mounted = await mount(<MapPanel port={port} basemap={BASEMAP} track={aTrack()} {...props} />);
+    await settle();
+    const made = port.created[0];
+    if (made?.basemapFailed === undefined) throw new Error('the panel is not listening');
+    // There before it has anything to say, so that the words are announced.
+    expect(document.querySelector('.oyl-map__load')?.getAttribute('aria-live')).toBe('polite');
+    expect(said()).toBe('');
+    // The credit is still the first thing after the map.
+    expect(document.querySelector('.oyl-map__load')?.previousElementSibling?.className).toBe(
+      'oyl-map__attribution',
+    );
+    await act(async () => {
+      made.basemapFailed?.(true);
+      await Promise.resolve();
+    });
+    expect(said()).toBe(MAP_NOT_LOADED_TEXT);
+    await act(async () => {
+      made.basemapFailed?.(false);
+      await Promise.resolve();
+    });
+    expect(said()).toBe('');
+    // A sentence is not a rebuild, which would ask the host again.
+    expect(port.created).toHaveLength(1);
   });
 });
 

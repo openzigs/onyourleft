@@ -328,7 +328,10 @@ export function corridorStateText(state: CorridorState): string {
     case 'reading':
       return `Towns from map data: reading (${String(state.done)} of ${String(state.of)})`;
     case 'unavailable':
-      return 'Towns from map data: not available for this route';
+      // #5059: nothing came from the host, which may be limiting this visitor.
+      return state.why === 'offline'
+        ? 'Towns from map data: the map could not be loaded, so this ride is without them'
+        : 'Towns from map data: not available for this route';
     case 'off':
       switch (state.why) {
         case 'map-tiles-off':
