@@ -71,7 +71,7 @@ const PERMISSIONS = ['geolocation', 'microphone', 'payment', 'usb', 'serial', 'h
 export interface HeadersOptions {
   /** `scriptHash` of each inline script in the document. */
   readonly scriptHashes: readonly string[];
-  /** The directories whose files are named by their contents, each ending in `/`. */
+  /** What is named by its contents: a directory, ending in `/`, or one file. */
   readonly byContents: readonly string[];
 }
 
@@ -92,8 +92,8 @@ export function headersFile({ scriptHashes, byContents }: HeadersOptions): strin
     // Pages answers `/index.html` with a redirect to `/`, so this is the document.
     ['/', { 'Cache-Control': ASK_EVERY_TIME }],
     ['/sw.js', { 'Cache-Control': ASK_EVERY_TIME }],
-    ...byContents.map((directory): [string, Record<string, string>] => [
-      `/${directory}*`,
+    ...byContents.map((name): [string, Record<string, string>] => [
+      name.endsWith('/') ? `/${name}*` : `/${name}`,
       { 'Cache-Control': A_DAY },
     ]),
   ];

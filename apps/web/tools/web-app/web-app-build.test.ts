@@ -5,16 +5,19 @@
  * in a browser, under its own headers, by `browser/web-app.browser.spec.ts`.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { contrastRatio } from '../../src/design/contrast';
+
 import {
   FILE_SIZE_LIMIT,
   filesUnder,
   namedByContents,
+  NOT_FOUND_PAGE,
   outputFindings,
   setDigest,
   webApp,
@@ -93,9 +96,65 @@ describe('what the host would refuse — #5059', () => {
     expect(outputFindings(directory, () => 1)).toEqual([
       expect.stringMatching(/^assets\/plain\.js would be kept for a day/),
     ]);
+    // A stored light under a lasting name would hide its next one for a day; its licence may.
+    const light = output([
+      'light/a/0_0.0123456789ab.light',
+      'light/a/0_1.light',
+      'light/a/LICENCE.txt',
+    ]);
+    expect(outputFindings(light, () => 1)).toEqual([
+      expect.stringMatching(/^light\/a\/0_1\.light would be kept for a day/),
+    ]);
     expect(
       outputFindings(directory, (path) => (path.endsWith('.wasm') ? FILE_SIZE_LIMIT + 1 : 1)),
     ).toContain("big.wasm is over the host's 25 MiB for one file");
+  });
+});
+
+describe('the not-found page — #5059', () => {
+  const theme = readFileSync(
+    join(import.meta.dirname, '..', '..', 'src', 'design', 'theme.css'),
+    'utf8',
+  );
+  const dark = theme.slice(theme.indexOf(":root[data-theme='dark'] {"));
+  /** A colour of the app's dark palette. */
+  const token = (name: string): string =>
+    new RegExp(`--oyl-color-${name}: (#[0-9a-f]{6});`).exec(dark)?.[1] ?? `no ${name}`;
+  /** A colour the page's own style gives. */
+  const used = (selector: string, property: string): string =>
+    new RegExp(`\\n\\s*${selector} \\{[^}]*\\b${property}:[^;]*?(#[0-9a-f]{6})`).exec(
+      NOT_FOUND_PAGE,
+    )?.[1] ?? `${selector} has no ${property}`;
+
+  it('is in the app’s dark colours, and each can be read on its ground', () => {
+    const ground = used('body', 'background');
+    expect(ground).toBe(token('canvas'));
+    for (const [selector, property, name, least] of [
+      ['body', 'color', 'ink', 4.5],
+      ['a', 'color', 'link', 4.5],
+      ['a:visited', 'color', 'link-visited', 4.5],
+      ['a:focus-visible', 'outline', 'focus', 3],
+    ] as const) {
+      const colour = used(selector, property);
+      expect(colour, selector).toBe(token(name));
+      expect(contrastRatio(colour, ground), selector).toBeGreaterThanOrEqual(least);
+    }
+  });
+
+  it('runs nothing and asks for nothing, and says what it said', () => {
+    expect(NOT_FOUND_PAGE).not.toMatch(/<script|<img|@import|url\(|\ssrc=/);
+    // The one address it names that is not the link: an icon, so that none is asked for.
+    expect([...NOT_FOUND_PAGE.matchAll(/href="([^"]*)"/g)].map((match) => match[1])).toEqual([
+      'data:,',
+      '/',
+    ]);
+    const body = NOT_FOUND_PAGE.slice(NOT_FOUND_PAGE.indexOf('<body>'));
+    expect(
+      body
+        .replace(/<[^>]*>/g, ' ')
+        .trim()
+        .split(/\s{2,}/),
+    ).toEqual(['Page not found', 'Open On Your Left']);
   });
 });
 

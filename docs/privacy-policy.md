@@ -352,7 +352,8 @@ own computer, which travels unencrypted when your computer's address starts with
   your device: it is not in an export, not synced, and not sent to an instance, and it is erased
   with the rest of your data. With map tiles off an open-world ride cannot start, and asks for nothing.
   Indoor rides, the map drawn during a game ride, and every game ride but an open-world one request
-  nothing while you ride. The tiles cover the
+  nothing from the map host while you ride. If you use the app as a web page, a ride can still ask the page's own
+  host for the app's files (see **The app as a web page** below). The tiles cover the
   contiguous United States; elsewhere the map shows your line on a plain background, the game draws
   its towns without map data, and after
   reading the file's index the app requests no tiles at all. A build of the app can be pointed at another tile
@@ -378,8 +379,9 @@ the file's name. **Some names show what you do in the app or what you chose:**
 
 No name holds anything you typed, where you are, or a number from a sensor. **The app never sends its
 host a ride you recorded, your heart rate or where you are**, and it sets no cookie. Cloudflare keeps
-a record of these requests that our Cloudflare account can see for up to 7 days, as it does for the
-map. We do not use it and we do not share it, and it is not linked to your rides or to any account.
+a record of these requests that our Cloudflare account can see: your IP address, the time, your
+browser type and the file's name. Cloudflare decides how long it is kept, and we cannot delete it on
+request. We do not use it and we do not share it, and it is not linked to your rides or to any account.
 After the first visit your browser keeps its own copy of most of the app, and most visits ask for
 little.
 
@@ -387,8 +389,8 @@ little.
 device. Another browser does not have them, and neither do we. Clearing that browser's browsing data
 deletes them. The app asks the browser not to remove them when the device is short of space; the
 browser may refuse, and Settings says which it answered. To keep a copy, use **Files → Take everything
-with you**. This copy cannot sync your rides with an instance: only the Android and iOS apps can, or a
-copy of the web app loaded from your own computer.
+with you**. This copy cannot sync your rides with an instance: only the Android app can, or a copy
+of the web app loaded from your own computer.
 
 ## An instance you connect to
 
@@ -1136,9 +1138,9 @@ side camera's picture itself, in the Android app. What is different on an iPhone
   instance** above). Nothing is transmitted to us or to anybody else except
   the pictures you choose to send to your own computer, what you send to an instance you choose to
   connect to — the side camera's pictures among it only if you switched that on — what that
-  instance sends on to a service you agreed to, and the map tile requests described above and, if you
-  use the app as a web page, the requests for its own files, whose
-  record our Cloudflare account can see for up to 7 days and which we neither use nor share.
+  instance sends on to a service you agreed to, and the map tile requests described above, whose
+  record our Cloudflare account can see for up to 7 days and which we neither use nor share; and, if you
+  use the app as a web page, the requests for its own files, whose record we neither use nor share.
 - No tracking across apps or sites.
 
 ## Deleting your data
@@ -1173,10 +1175,11 @@ or worked out for you — what you synced, the searchable copy it keeps for the 
 analyses it wrote, any key of yours it holds, your agreement to a service, and your list of words
 to mask, and your privacy zones (their names, where they are and how large) — which is a copy that instance holds and which you erase
 from the Instance screen before you erase this device, or ask its operator to erase (see **Deleting
-what an instance holds**), and Cloudflare's record of recent map requests
-and, if you use the app as a web page, of recent requests for its own files —
+what an instance holds**), and Cloudflare's record of recent map requests —
 your IP address, the time, and your device or browser type — which we cannot delete on request and
-which ages out of what our Cloudflare account can see after 7 days.
+which ages out of what our Cloudflare account can see after 7 days; and, if you use the app as a web page,
+its record of requests for the app's own files, which holds each file's name as well and which we
+cannot delete on request.
 
 **Asking us to delete what we hold.** What this project holds about you is your account on the
 project's own instance or on its hosted instance, if you connected to either: its device keys, your name there and any earlier

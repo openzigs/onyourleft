@@ -2338,6 +2338,34 @@ describe('which rider body a ride draws, and what the host is asked for — #505
     }
   });
 
+  it('lets go of the address it reads her from, whether or not the model can be made', async () => {
+    const made = vi.spyOn(URL, 'createObjectURL');
+    const released = vi.spyOn(URL, 'revokeObjectURL');
+    try {
+      for (const readable of [true, false]) {
+        made.mockClear();
+        released.mockClear();
+        const { host, ride, settled } = await visit('web');
+        if (!readable) host.answer = () => Promise.resolve(new Response('not a model'));
+        const { riders } = await ride('female');
+        await vi.waitFor(() => {
+          expect(host.parsed).toBeGreaterThan(0);
+        });
+        await settled();
+        expect(riders.hasBody('female')).toBe(readable);
+        riders.dispose();
+        const addresses = made.mock.results.map((result) => result.value as string);
+        expect(addresses.length).toBeGreaterThan(0);
+        expect(released.mock.calls.map(([address]) => address)).toEqual(
+          expect.arrayContaining(addresses),
+        );
+      }
+    } finally {
+      made.mockRestore();
+      released.mockRestore();
+    }
+  });
+
   it('draws her in a later ride of a visit that did not, and asks the host for nothing', async () => {
     const { host, ride } = await visit('web');
     (await ride('male')).riders.dispose();

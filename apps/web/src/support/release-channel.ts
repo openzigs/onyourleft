@@ -62,6 +62,22 @@ export function buildReleaseChannel(): ReleaseChannel | undefined {
   });
 }
 
+/**
+ * Whether this copy can sync rides with an instance — #5059: every copy but the
+ * one that opens in a browser, which is offered no encrypted feature (ADR 0047
+ * D-11, `instance/instance-pin.ts` §`sealedBuildOffered`), and sync is one.
+ *
+ * ⚠️ **Asked where a sentence speaks of a sync**, as it is drawn, so that this
+ * copy never says a server has, or will have, a rider's rides. A new such
+ * sentence asks it too: `no-sync-in-this-copy.a11y.test.tsx` reads every screen.
+ */
+export function syncOffered(): boolean {
+  return buildReleaseChannel() !== 'web';
+}
+
+/** What that copy says of it, where it says anything: the privacy policy's own words. */
+export const CANNOT_SYNC_TEXT = 'This copy cannot sync your rides with an instance.';
+
 const SWITCHING =
   'Moving from one to the other means uninstalling this app first, and uninstalling deletes the ' +
   'rides on this device — export them, or sync them with an instance, before you switch.';

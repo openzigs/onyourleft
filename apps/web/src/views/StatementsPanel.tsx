@@ -5,6 +5,7 @@ import { usePanelHeading } from '../design/panel-heading';
 
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
+import { syncOffered } from '../support/release-channel';
 import { ERASE_ACCOUNT_TEXT, EraseAccountControl } from './EraseAccount';
 import {
   MAXIMUM_APPEAL_GROUNDS,
@@ -59,8 +60,12 @@ export const CONFLICT_TEXT =
   'This decision was taken by the moderator in a matter that involves them. They declare that ' +
   'conflict of interest here, and the decision is logged.';
 
-export const NOTHING_DELETED_TEXT =
-  'Nothing was deleted: your rides are still on this device, and on the instance.';
+/** What a decision left alone. In a copy that cannot sync (#5059), of this device only. */
+export function nothingDeletedText(): string {
+  return syncOffered()
+    ? 'Nothing was deleted: your rides are still on this device, and on the instance.'
+    : 'Nothing was deleted: your rides are still on this device.';
+}
 
 export const COURT_TEXT =
   'You can also take the decision to a court under the law of your country. Out-of-court ' +
@@ -199,7 +204,7 @@ function OneStatement({
         {statement.endsAt === null
           ? 'It has no end date.'
           : `It ends on ${when(statement.endsAt)}.`}{' '}
-        It applies everywhere on this instance. {NOTHING_DELETED_TEXT}
+        It applies everywhere on this instance. {nothingDeletedText()}
       </p>
       <p className="oyl-moderation__quoted">Why: {statement.facts}</p>
       <p>

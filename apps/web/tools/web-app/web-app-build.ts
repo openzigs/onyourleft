@@ -154,8 +154,40 @@ export const NOT_FOUND_PAGE = `<!doctype html>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark" />
     <title>Page not found – On Your Left</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body {
+        margin: 0;
+        padding: 1.5rem;
+        background: #101215;
+        color: #edeef1;
+        font-family: system-ui, sans-serif;
+        line-height: 1.5;
+      }
+      h1 {
+        margin: 0 0 1rem;
+        font-size: 1.953125rem;
+        line-height: 1.2;
+      }
+      p {
+        margin: 0;
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 48px;
+        color: #aade5b;
+      }
+      a:visited {
+        color: #c5acf2;
+      }
+      a:focus-visible {
+        outline: 3px solid #aff13c;
+        outline-offset: 2px;
+      }
+    </style>
   </head>
   <body>
     <main>
@@ -165,6 +197,9 @@ export const NOT_FOUND_PAGE = `<!doctype html>
   </body>
 </html>
 `;
+
+/** The directories of files named by their contents, kept a day without asking (ADR 0123 D-3). */
+const KEPT_A_DAY = ['assets/', 'light/'];
 
 /** What the host would refuse or this build would get wrong; empty when there is nothing. */
 export function outputFindings(outDir: string, sizeOf: (path: string) => number): string[] {
@@ -178,7 +213,9 @@ export function outputFindings(outDir: string, sizeOf: (path: string) => number)
   // Each file kept without asking has to be one whose name changes with its bytes.
   findings.push(
     ...files
-      .filter((name) => name.startsWith('assets/') && !namedByContents(name))
+      .filter((name) => KEPT_A_DAY.some((directory) => name.startsWith(directory)))
+      // The licence beside a route's light is for a reader, and the app never asks for it.
+      .filter((name) => !namedByContents(name) && !/^light\/[^/]+\/LICENCE\.txt$/.test(name))
       .map((name) => `${name} would be kept for a day, and its name is not made from its bytes`),
   );
   return findings;
@@ -257,7 +294,14 @@ export function webApp({ root, outDirectory, sizeOf }: WebAppOptions): Plugin {
             scriptHashes: [...html.matchAll(INLINE_SCRIPT)].map((match) =>
               scriptHash(match[1] ?? ''),
             ),
-            byContents: ['assets/', ...moved],
+            byContents: [
+              ...KEPT_A_DAY,
+              ...moved,
+              // Beside a file that keeps its name, so each is said by itself.
+              ...filesUnder(outDir).filter(
+                (name) => /^(?:routing|pose)\/[^/]+$/.test(name) && namedByContents(name),
+              ),
+            ],
           }),
         );
         writeFileSync(join(outDir, '404.html'), NOT_FOUND_PAGE);

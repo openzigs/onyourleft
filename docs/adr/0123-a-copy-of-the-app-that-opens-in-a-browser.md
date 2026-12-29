@@ -80,7 +80,8 @@ thousand first visits a month. The headers decide it on their own.
 - **`Permissions-Policy`** refuses geolocation, the microphone, payment, USB, serial, HID and MIDI,
   which the app never asks for. Bluetooth and the camera are left to the page's own prompt.
 - **`Referrer-Policy: no-referrer`**, so neither the tile host nor an instance is told the page.
-- **`Cache-Control`**: a day for files whose name changes with their bytes, and not a year, because a rule
+- **`Cache-Control`**: a day for files whose name changes with their bytes, those of `assets/`, `light/`,
+  `routing/` and `pose/` and the two sets of D-6, and not a year, because a rule
   matches a path and a missing file's 404 may carry it too (not documented by Cloudflare, not checked): a
   file put back is then found within the day. `no-cache` for the document and
   the service worker, which is how a new version is found. `no-transform` on both, so that the host
@@ -164,7 +165,12 @@ brings `rider.glb` for everybody. In this copy alone each ride in it also asks f
 at its start, whoever it draws, and a ride that draws her never asks again. It costs a rider who does not
 draw her one file of 464 KB, beside a world of about 33 MB. The ride does not wait for the file and rides on without it.
 
-A file a browser asked for within the day is not asked for again (D-3). No ride, place on the earth or
+Every file in the table is named by its contents, so a browser that still has it does not ask for it again
+within the day (D-3): on 2026-12-29 a second ride of the Central Park loop asked for none of its light. **The
+exceptions are the document and the service worker**, which are asked about at every visit, the document until the
+service worker holds its copy. A file with a lasting name, such as an icon or a sound, is
+asked about in the same way until then. A browser may
+drop a file sooner, to make room. No ride, place on the earth or
 heart rate is in any of them, no form is posted, and the app sets no cookie. The policy's words for it are in this ADR's pull request, and are not
 merged without the maintainer's approval.
 
@@ -235,9 +241,9 @@ Both were read in the code and not measured.
 
 1. **The host: Cloudflare Pages?** Recommended: yes (D-2).
 2. **The two draft paragraphs of the privacy policy**, and the sentence that our Cloudflare account can
-   see these requests for up to 7 days, which is what the policy says of map tiles and is **not
-   checked for a Pages project**. Recommended: approve the words, and check that figure in the
-   dashboard before the first publication.
+   see these requests. It gives no figure for how long, unlike the one for map tiles: Cloudflare documents
+   none for a Pages project. Recommended: approve the words, and look in the dashboard before the first
+   publication.
 3. **May the workflow upload as well, as an exception to section 5 of the hosted deploy rules (D-5)?**
    Recommended: not for the first publications. Uploading by hand is one command, and no token that can replace the
    page is kept anywhere. Make the exception later if it becomes a chore.

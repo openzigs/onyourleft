@@ -6,6 +6,7 @@ import { usePanelHeading } from '../design/panel-heading';
 import { Button } from '../design/Button';
 import { ConfirmDialog } from '../design/ConfirmDialog';
 import { StatusMessage } from '../design/StatusMessage';
+import { syncOffered } from '../support/release-channel';
 import type { ZoneSweep } from '../instance/leaderboard-port';
 import type { SyncReport } from '../instance/sync';
 import {
@@ -365,7 +366,11 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
     <section className="oyl-panel" aria-labelledby={heading.id}>
       <h2 {...heading}>{SYNC_HEADING}</h2>
       {availability.kind === 'closed' ? (
-        <StatusMessage tone="warning" label="Sync needs the card">
+        <StatusMessage
+          tone="warning"
+          // #5059: no card opens it in a copy that cannot sync.
+          label={syncOffered() ? 'Sync needs the card' : 'Not synced'}
+        >
           {availability.text}
         </StatusMessage>
       ) : (

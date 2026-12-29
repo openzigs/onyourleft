@@ -19,7 +19,7 @@ it is. **Nothing is published until the steps below are done**, and only the mai
 5. **Leave Web Analytics off** for the project, and add no feature that writes a script into the page. The page's
    policy blocks one, and the privacy policy says there are no analytics.
 6. **Approve the privacy policy's words** for this copy, and check in the dashboard how long the account can
-   see its requests for: the policy says up to 7 days.
+   see its requests for: the policy gives no figure, because Cloudflare documents none for a Pages project.
 7. **Decide on a limit at the map host**, `tiles.openzigs.com`: a Cloudflare rate limiting rule for one visitor.
    Its reads are counted and its cache absorbs none of them today (ADR 0123 D-9). Leave room for a rider: one
    route took 111 requests in a few seconds, and an open-world start 59. A rider already over the limit is told

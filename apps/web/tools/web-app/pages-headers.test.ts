@@ -8,7 +8,7 @@ import { contentSecurityPolicy, headersFile, headersFor, parseHeaders } from './
 
 const FILE = headersFile({
   scriptHashes: ["'sha256-theme'"],
-  byContents: ['assets/', 'realistic/0123456789ab/'],
+  byContents: ['assets/', 'realistic/0123456789ab/', 'routing/worker-12345678.js'],
 });
 const headers = (path: string): Record<string, string> => headersFor(parseHeaders(FILE), path);
 
@@ -46,6 +46,9 @@ describe('the browser copy’s headers — #5059', () => {
     const cache = (path: string): string | undefined => headers(path)['cache-control'];
     expect(cache('/assets/a-12345678.js')).toBe('public, max-age=86400');
     expect(cache('/realistic/0123456789ab/sky.hdr')).toBe('public, max-age=86400');
+    expect(cache('/routing/worker-12345678.js')).toBe('public, max-age=86400');
+    expect(cache('/routing/worker-12345678.js.txt')).toBeUndefined();
+    expect(cache('/routing/third-party.txt')).toBeUndefined();
     // The document and the worker are how a new version is found at all.
     expect(cache('/')).toBe('no-cache, no-transform');
     expect(cache('/sw.js')).toBe('no-cache, no-transform');

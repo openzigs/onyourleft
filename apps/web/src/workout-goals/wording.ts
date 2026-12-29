@@ -14,6 +14,8 @@
 
 import type { WorkoutSessionType } from '@onyourleft/domain';
 
+import { syncOffered } from '../support/release-channel';
+
 /** The section's heading. */
 export const WORKOUT_GOALS_HEADING = 'Workout goals';
 
@@ -32,6 +34,11 @@ export const WORKOUT_GOALS_KEPT_VISIBLE: readonly string[] = [
 
 /** The two sentences as the screen shows them. */
 export const WORKOUT_GOALS_SYNC_TEXT = WORKOUT_GOALS_KEPT_VISIBLE.join(' ');
+
+/** The first alone, in a copy that cannot sync — #5059. */
+export function workoutGoalsKeptText(): string {
+  return syncOffered() ? WORKOUT_GOALS_SYNC_TEXT : (WORKOUT_GOALS_KEPT_VISIBLE[0] ?? '');
+}
 
 /** The ⓘ's longer explanation. */
 export const WORKOUT_GOALS_HELP: readonly string[] = [

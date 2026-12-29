@@ -2,6 +2,8 @@
 
 /** The words of the two boxes of the rider's own text (#836): the goals, and a ride's note. */
 
+import { syncOffered } from '../support/release-channel';
+
 import type { RiderTextBoxWords } from './RiderTextBox';
 
 /** The goals, on the Settings screen. */
@@ -21,3 +23,13 @@ export const NOTE_WORDS: RiderTextBoxWords = {
   cleared: 'Cleared. The note is removed from your instance at the next sync.',
   save: 'Save note',
 };
+
+/** {@link GOALS_WORDS}, or in a copy that cannot sync (#5059) without what a sync would do. */
+export function goalsWords(): RiderTextBoxWords {
+  return syncOffered() ? GOALS_WORDS : { ...GOALS_WORDS, saved: 'Saved.', cleared: 'Cleared.' };
+}
+
+/** {@link NOTE_WORDS}, likewise. */
+export function noteWords(): RiderTextBoxWords {
+  return syncOffered() ? NOTE_WORDS : { ...NOTE_WORDS, cleared: 'Cleared.' };
+}

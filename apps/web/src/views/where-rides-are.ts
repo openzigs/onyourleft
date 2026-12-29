@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 
 import type { InstancePort } from '../instance/instance-port';
 import { platformCapacitor, shellKind, type ShellKind } from '../support/capacitor';
-import { buildReleaseChannel } from '../support/release-channel';
+import { syncOffered } from '../support/release-channel';
 
 /**
  * Where a rider's rides are, said once for every screen that says it. #1438
@@ -61,7 +61,7 @@ export function whereRidesAreText(
  * and nothing done here reaches one.
  */
 export function useInstanceKnown(offered: InstancePort | undefined): InstanceKnown {
-  const port = buildReleaseChannel() === 'web' ? undefined : offered;
+  const port = syncOffered() ? offered : undefined;
   // Kept with the port it answered for, so a new port reads as unknown until it answers.
   const [answer, setAnswer] = useState<
     { readonly port: InstancePort; readonly known: InstanceKnown } | undefined

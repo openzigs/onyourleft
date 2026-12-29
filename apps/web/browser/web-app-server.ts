@@ -34,6 +34,8 @@ export interface WebAppServer {
   readonly origin: string;
   /** Replace the site with the build in `directory`. */
   serve(directory: string): void;
+  /** Every path asked for since the site was last replaced. */
+  asked(): readonly string[];
   /** Every path answered with a 404 since the site was last replaced. */
   missing(): readonly string[];
   close(): Promise<void>;
@@ -42,6 +44,7 @@ export interface WebAppServer {
 export async function webAppServer(first: string): Promise<WebAppServer> {
   let directory = first;
   let missed: string[] = [];
+  let asked: string[] = [];
   const answer = (response: ServerResponse, status: number, file: string, path: string): void => {
     const rules = parseHeaders(readFileSync(join(directory, '_headers'), 'utf8'));
     response.writeHead(status, {
@@ -54,6 +57,7 @@ export async function webAppServer(first: string): Promise<WebAppServer> {
   };
   const server = createServer((request, response) => {
     const path = decodeURIComponent(new URL(request.url ?? '/', 'http://host').pathname);
+    asked.push(path);
     if (path.endsWith('.html')) {
       response.writeHead(308, { location: path.replace(/(?:\/index)?\.html$/, '') || '/' }).end();
       return;
@@ -72,7 +76,9 @@ export async function webAppServer(first: string): Promise<WebAppServer> {
     serve(next) {
       directory = next;
       missed = [];
+      asked = [];
     },
+    asked: () => asked,
     missing: () => missed,
     close: () =>
       new Promise((resolve) => {

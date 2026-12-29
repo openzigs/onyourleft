@@ -23,6 +23,7 @@ import { PUBLISHED_BASEMAP_URL } from '../src/map/basemap';
 import { MAP_NOT_LOADED_TEXT } from '../src/map/MapPanel';
 import { APP_STORE_URL, GOOGLE_PLAY_URL } from '../src/support/store-links';
 import { carryOver } from '../tools/web-app/carry-over';
+import { filesUnder, namedByContents } from '../tools/web-app/web-app-build';
 
 import { webAppServer, type WebAppServer } from './web-app-server';
 
@@ -142,6 +143,48 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
     expect(await missing.text()).toContain('Page not found');
     // Sent with the 404 too, so it is short: the file may be put back.
     expect(missing.headers()['cache-control']).toBe('public, max-age=86400');
+  });
+
+  // ADR 0123 D-8. A context of its own: a route handler turns the browser's HTTP cache off.
+  test('asks once in a day for each file named by its contents, and at every visit for the page', async ({
+    browser,
+  }) => {
+    const named = filesUnder(first).filter(namedByContents);
+    const one = (directory: string): string =>
+      `/${named.find((name) => name.startsWith(directory) && !name.endsWith('.txt')) ?? directory}`;
+    const files = ['light/', 'routing/', 'pose/pose-worker', 'realistic/', 'assets/'].map(one);
+    // No service worker, which would answer for the last of them.
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    try {
+      for (let visit = 0; visit < 2; visit += 1) {
+        const page = await context.newPage();
+        await page.goto(`${server.origin}/#/about`);
+        const statuses = await page.evaluate(
+          (paths) => Promise.all(paths.map(async (path) => (await fetch(path)).status)),
+          files,
+        );
+        expect(statuses).toEqual(files.map(() => 200));
+        await page.close();
+      }
+    } finally {
+      await context.close();
+    }
+    const times = (path: string): number => server.asked().filter((each) => each === path).length;
+    for (const path of files) expect(times(path), path).toBe(1);
+    expect(times('/')).toBe(2);
+  });
+
+  test('draws the not-found page in the app’s dark look, and asks for nothing else', async ({
+    page,
+  }) => {
+    const violations = await watchPolicy(page);
+    await page.goto(`${server.origin}/nothing-here`);
+    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 18, 21)');
+    const link = page.getByRole('link', { name: 'Open On Your Left' });
+    expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(48);
+    expect(await violations()).toEqual([]);
+    expect(server.asked()).toEqual(['/nothing-here']);
   });
 
   test('starts a preview ride in a browser with no Bluetooth, and breaks no rule of the policy', async ({
