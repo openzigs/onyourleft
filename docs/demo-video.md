@@ -693,19 +693,23 @@ by one command:
 
 ```sh
 export OYL_VOICE_HOME=<the voice's directory>
-pnpm --filter @onyourleft/web run tutorial -- --script sample
+export OYL_FOOTAGE_HOME=<the film footage's directory>   # only for a script that shows the host
+pnpm --filter @onyourleft/web run tutorial -- --script connect
 ```
+
+`connect` is tutorial 1, *Connect your trainer and sensors* (#5010), and the look of all of them.
 
 This builds the app into `apps/web/capture/dist/app` and writes to
 `apps/web/capture/dist/tutorials`:
 
 | File | What it is |
 |---|---|
-| `sample-tablet-30fps.mp4` | the finished video: H.264 at 1920×1080, the voice at −16 LUFS, captions in the picture |
+| `connect-tablet-30fps.mp4` | the finished video: H.264 at 1920×1080, the voice at −16 LUFS, captions in the picture |
 | `….srt` | the captions |
 | `….transcript.txt` | everything that is said, by chapter |
 | `….chapters.txt` | the chapters, for a video's description |
-| `….about.json` | its title, length and shape, and the app it was made from |
+| `….about.json` | its title, length and shape, the app it was made from, and the credits its description must carry |
+| `….sheet.jpg` | one frame of every step, for looking it over |
 
 The app's version and commit are in the video's own comment too, with `-dirty` where the tree had
 changes: make a tutorial that is to be published from a clean checkout. Never commit a video.
@@ -754,6 +758,14 @@ is steps:
 - **`open`** is the screen's address. On a phone Settings opens on its list, so name the group:
   `#/settings/selected/you`. A scene without `open` goes on from the last.
 - **`bluetooth`** changes the made-up devices: see below.
+- **`look: { at, and }`** puts one ring round two controls side by side.
+- **`paired: ['trainer', 'strap']`**, beside `open`, is which made-up devices are already paired when
+  the screen opens. They are paired and forgotten by the app's own buttons, off the film.
+- **`app: 'phone'`**, beside `open`, films the screen in the phone's app instead of a browser's, on a
+  page of its own (`tutorial/phone-app.ts`). There is no phone behind it: what the app asks the phone
+  is never answered, so a scene goes as far as Android's own question and no further.
+- **`step: 1`**, beside `chapter`, shows that number and the chapter's name in the corner until the
+  next chapter.
 - **`ride: { capture, from }`**, in place of `open`, films a capture scene's ride (above) from that
   many seconds in. A ride on the map is refused, and so is `bluetooth` in a ride.
 
@@ -762,9 +774,37 @@ picture or under something, so a tutorial whose button was renamed is not made. 
 error in the app, a caption with no room, chapters YouTube would not read (three or more, each ten
 seconds or longer, the first at 0:00), and five minutes.
 
+### The cards: what is not the app
+
+A step's `card` is drawn over the app while the step lasts (`tutorial/tutorial-cards.ts`). ⚠️ It is
+the look every tutorial shares: change it there, and make the videos again, never in one script.
+
+| `kind` | What it draws |
+|---|---|
+| `clip` | the host, from the film's footage: see "The host" |
+| `title` | the logo and the tutorial's title |
+| `devices`, with `names` | our own drawing of the list a browser or a phone opens |
+| `panel`, `as` a `phone` or a `window` | a drawing of another screen: a system's question, another app |
+| `marks`, with `items` | names in a row, each ticked, crossed or not yet marked |
+| `next`, with `title` | the closing card, which names the next video and credits the host |
+
+A card fades in over what was there; on the video's first frame it is whole, as nothing was. One that
+follows another of its kind changes at once, as a screen does. A drawing says *Drawing* on it and
+copies no real window, app or logo.
+
+⚠️ A scene's first card comes in over the screen that scene opens. To bring one in over the screen
+before, leave out its scene's `open`, as `connect`'s title does. A step with a `card` has no `look`:
+put it in the step after.
+
+**`press`** touches the part of the step's card with exactly those words. A `devices` card comes in
+the step after the tap on *Pair*. The app is then really waiting for a device, and goes on when
+`press` chooses one by its name, or `'Close'` chooses none.
+
 **Words.** `video` is the tutorial's number in the epic's table. *AI* and *instance* are refused, as
 in the feature tour, but for videos 16 (both) and 17 (*instance*), which are about them
-(`tutorial-script.ts` §`MAY_NAME`). Trademarks and other apps' names are refused in all of them.
+(`tutorial-script.ts` §`MAY_NAME`). *Chrome*, *Edge*, *Safari* and *Firefox* are refused but for
+video 1, which says which of them can pair. Trademarks and other apps' names are refused in all of
+them. A card's words are held to the same rules.
 
 ### The trainer and strap that are not there
 
@@ -783,8 +823,7 @@ screen are what a rider would read. A step sets either:
 | `lost` | its link drops, and stays down until it is `ready` |
 
 ⚠️ The browser's own list of devices is a window of the browser's and not of the page, so it is never
-in the picture: a tap on *Pair* picks the device at once. A script has to say what the rider will see
-there.
+in the picture: a tap on *Pair* picks the device at once, unless the next step draws a `devices` card.
 
 They are in no build of the app. The tool hands them to the browser as text, and
 `capture-stays-out.ts` fails a build that carries `oyl-capture-radio:`, which begins their ids.
@@ -814,6 +853,20 @@ repository, and must hold:
 None of these is a dependency of a package here, and none ships: they run on the machine that makes
 the video, and only the sound leaves it.
 
+### The host
+
+Zigs is cut from the demo film's finished footage, which is not in the repository. The directory
+`OYL_FOOTAGE_HOME` names must hold the clips `tutorial/footage.ts` §`CLIPS` lists: `hello.mov` today.
+It is only read, and ⚠️ no part of it is ever committed. No new animation is made for a tutorial.
+
+Her mouth was animated for the film's words. `hello` opens on *"Hi, I'm Zigs."*, so a greeting is
+*"Hi, it's Zigs."*, begun 0.9 s into the clip, and the picture goes from her as the line ends.
+`scripts/connect.ts` has the two steps to copy.
+
+⚠️ **She is credited wherever she is seen.** The rig she was made from is CC BY 4.0, and the park
+behind her is drawn from OpenStreetMap. The closing card says so, and no caption covers it. The
+video's description must too, with the licence's address: the words are in `….about.json`.
+
 ### How it is filmed
 
 `tutorial/render-tutorial.ts` films one visit to the built app, on the stepped clock above, with
@@ -824,5 +877,5 @@ shows the same words, numbers and places on every frame of every run; some edges
 shade differently.
 
 Not made yet: choosing from a list, picking a file, and a screen that needs a server.
-`browser/tutorial.browser.spec.ts` films short scripts in the browser gate, with no voice and no
-video file.
+`browser/tutorial.browser.spec.ts` and `browser/tutorial-cards.browser.spec.ts` film short scripts in
+the browser gate, with no voice and no video file.

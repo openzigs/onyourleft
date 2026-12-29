@@ -2,12 +2,15 @@
 
 /** What stops a tutorial, and what it says it was made from — #5009. The filming itself is `browser/tutorial.browser.spec.ts`'s. */
 
-import { describe, expect, it } from 'vitest';
-
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { describe, expect, it } from 'vitest';
+
 import { releaseVersion } from '../../app-version/app-version';
-import { madeFrom, renderTutorial, rideProblem } from './render-tutorial';
+import { madeFrom, renderTutorial, rideProblem, tutorialMp4Args } from './render-tutorial';
 import { planTutorial, type PlannedStep } from './tutorial-plan';
 import type { TutorialScript } from './tutorial-script';
 
@@ -71,6 +74,61 @@ describe('renderTutorial', () => {
     await expect(
       renderTutorial(script, { shape: 'tablet', fps: 30 }, { dist: 'none', out: 'none', speak }),
     ).rejects.toThrow(/may not be filmed:\ncheck scene one step 1.*only videos 16 and 17 may/u);
+  });
+
+  it('clears away the host’s cut frames when it fails before a frame is filmed', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'oyl-tutorial-test-'));
+    try {
+      const ffmpeg = join(home, 'ffmpeg.sh');
+      writeFileSync(ffmpeg, '#!/bin/sh\necho " V....D libx264 H.264"\n');
+      chmodSync(ffmpeg, 0o755);
+      const said = { say: ['A line.'], seconds: 10 };
+      const script: TutorialScript = {
+        id: 'check',
+        title: 'A check',
+        scenes: [
+          {
+            id: 'one',
+            chapter: 'One',
+            open: '#/devices',
+            steps: [{ card: { kind: 'clip', clip: 'hello' } }, said],
+          },
+          { id: 'two', chapter: 'Two', steps: [said] },
+          { id: 'three', chapter: 'Three', steps: [said] },
+        ],
+      };
+      let cut = 0;
+      let closed = 0;
+      const film = renderTutorial(
+        script,
+        { shape: 'tablet', fps: 30 },
+        {
+          dist: 'none',
+          // In a file, so the directory cannot be made.
+          out: join(ffmpeg, 'out'),
+          ffmpeg,
+          speak: (lines) => lines.map(() => ({ rate: 10, samples: new Int16Array(10) })),
+          footage: () => {
+            cut += 1;
+            return { frame: () => Buffer.alloc(0), close: () => (closed += 1) };
+          },
+        },
+      );
+      await expect(film).rejects.toThrow(/ENOTDIR/u);
+      expect([cut, closed]).toEqual([1, 1]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('writes the colours a large video is read in, and says so', () => {
+    const args = tutorialMp4Args(30, 'out.mp4');
+    expect(args.at(-1)).toBe('out.mp4');
+    const filter = args[args.indexOf('-vf') + 1];
+    expect(filter).toContain('out_range=limited:out_color_matrix=bt709');
+    expect(filter).toContain(
+      'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
+    );
   });
 
   it('names the app’s release and the commit', () => {

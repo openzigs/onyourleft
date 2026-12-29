@@ -2013,15 +2013,40 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         marker and scenery cyclist carries how far they have
                         turned (`RiderMarker.wheelAngle`), the metres it has
                         been DRAWN going over the wheel's radius, and the
-                        rubber's and the metal's vertex shader turns each
+                        parts' vertex shader turns each
                         wheel about its hub before the bars steer it
-                        (`three-renderer.ts` §`withRiderInstance`, no draw
+                        (`three-renderer.ts` §`withMovingBicycle`, no draw
                         call). Read from distances that never step back at a
                         lap or a new open-world view
                         (`SceneInput.profileStartsAt`). The stylised wheels
                         have no spokes and stay still. Held by
                         `wheels-turn.test.ts`, and on the screen by the
                         nightly `game.browser.spec.ts` §"#4944"
+    src/game/aero-bike.ts
+                        the realistic world's road bike (#5037, ADR 0122):
+                        what each part of `aero_bike.glb` moves with, and by
+                        how much, once here and said again in the shader
+                        (`three-renderer.ts` §`withMovingBicycle`) from these
+                        numbers. ⚠️ Its steering axis and its pedals' width are
+                        its own, not `bicycle.ts`'. From
+                        `SPOKE_BLUR_FROM_RADIANS` a frame the spokes give way to
+                        a haze, and at the full blur the wheel is held
+                        still, which is what stops them running backwards
+                        (`trackWheel`). ⚠️ So whatever is on a held wheel and
+                        is not round must go with them, and the model marks it
+                        (`_SWEPT`, `AERO_SWEPT`): a new piece needs its mark.
+                        The haze (`wheelHaze`) is BLENDED, by
+                        `RiderSilhouetteBelt`, whose one draw also throws the
+                        riders' shadows, because the village frames have no
+                        draw call left; dithered, it was a net of dots.
+                        Its metal
+                        mirrors the drawn ground's brightness, not the sky
+                        photograph's brown field (`rider-light.ts`
+                        §`mirroredGround`). A paint scheme is three maps
+                        and a line of `AERO_BIKE_PAINT`. The shape is held by
+                        `aero-bike.test.ts`, the rider's hands, feet, saddle
+                        and knees by `aero-bike-contact.test.ts`, both on the
+                        committed file through the product's own loader
     src/game/gamepad-port.ts, src/game/delivery/gamepad-input.ts
                         a gamepad's throws and lane changes (#1821), through
                         the W3C Gamepad API: polled once a frame by
@@ -4172,8 +4197,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         rider's skeleton fits it) seated by
                         `RealisticRiderBelt` §`ridingPose` at
                         `three-renderer.ts` §`RIDE_PHASES`, in the people's
-                        tables and call, on the riders' bicycle meshes — no
-                        call of their own beside people
+                        tables and call, on the cheaper of the riders' two
+                        bicycles — no call of its body's own beside people,
+                        and two for the bicycles where nobody else is on one
     src/game/cross-streets.ts
                         cross streets (#1565) — a side road 60 m off the
                         route at each junction where a mapped street

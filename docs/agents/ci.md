@@ -3843,6 +3843,14 @@ has 499 (#4736 added two, 3 470 in all) and `browser-4` has 590: 3 473. The demo
 `browser-3` with no spec that reaches the ride harness, and the `game` run still follows its part
 (`nightly-split.test.ts` holds both, as before).
 
+**The tutorial film's cases are two files, in two parts.** On an EPYC 7763, the `chromium` run of
+`browser-6` took 426 to 450 s in six queue runs of 2026-12-27 and -28 without `tutorial` (#5009),
+and 522 s in the one with it (run 52391478399), 106 s of that being its seven cases. `browser-2`
+took 450 to 462 s in five runs. #5010's eleven cases are in a file of their own, `tutorial-cards`,
+in `browser-2`. **An estimate, not a reading**: 115 to 145 s for them on that CPU, scaled from a
+Mac, and so 520 to 575 s for the part, 72 to 80 % of its stop. All eighteen cases in either part
+would take it further. On the faster runners `browser-2` took 294 to 408 s without them.
+
 **Two lists were measured and dropped first**, each on the measuring branch described below:
 
 | Lists | Run | What went wrong |

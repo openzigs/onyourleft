@@ -2,6 +2,7 @@
 
 /** What `tutorial` is asked for — #5009. `tutorial.ts` is the command. */
 
+import { CONNECT_TUTORIAL } from './scripts/connect';
 import { SAMPLE_TUTORIAL } from './scripts/sample';
 import type { TutorialScript } from './tutorial-script';
 
@@ -31,6 +32,7 @@ export interface TutorialRequest {
 
 /** The tutorials, by the name `--script` takes. */
 export const TUTORIALS: Readonly<Record<string, TutorialScript>> = {
+  connect: CONNECT_TUTORIAL,
   sample: SAMPLE_TUTORIAL,
 };
 

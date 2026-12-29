@@ -22,14 +22,14 @@ import { describe, expect, it } from 'vitest';
 
 import { parseAssetManifest } from '../../src/credits/manifest';
 import {
-  REALISTIC_BICYCLE_MAPS,
-  REALISTIC_BICYCLE_MAP_NAMES,
+  REALISTIC_BICYCLE,
   REALISTIC_GROWN_BARK,
   REALISTIC_GROWN_LEAVES,
   REALISTIC_BARE_TREES,
   REALISTIC_SIGN_ATLAS,
   REALISTIC_WORDMARK,
   grownMapFiles,
+  realisticBicycleMapFiles,
   REALISTIC_BROADLEAVES,
 } from '../../src/game/realistic-assets';
 import { GROWN_BARK_NAMES, GROWN_BARK_PIXELS, GROWN_LEAF_ATLAS } from '../../src/game/grown-maps';
@@ -44,7 +44,6 @@ import {
   WORDMARK_WIDTH,
 } from '../brand/game-wordmark';
 
-import { drawBicycleMap, pixelDigest } from './draw-bicycle-maps';
 import { bareTreesDigest } from './draw-bare-trees';
 import { drawSignAtlas, signAtlasDigest } from './draw-sign-atlas';
 import { GENERATED_TREES, speciesOf } from './generated-trees';
@@ -52,7 +51,9 @@ import {
   AMBIENTCG_TECHNIQUES_KEPT,
   ambientCgArchive,
   assetRecord,
-  DRAW_SCRIPT,
+  BICYCLE_MODELLED_ON,
+  BICYCLE_MODULES,
+  BICYCLE_SCRIPT,
   DRAWN_TOOL,
   GENERATED_TOOL,
   GENERATED_TREE_SCRIPT,
@@ -62,6 +63,7 @@ import {
   inputDigest,
   KTX2_SCRIPT,
   KTX2_SCRIPT_PATH,
+  modelledDigest,
   OUTPUT_DIRECTORY,
   OUTPUTS,
   PINNED_BLENDER,
@@ -148,11 +150,9 @@ describe('the realistic files and the pipeline that makes them', () => {
   it('records a derived file’s input as the digest of what the lock downloaded', () => {
     // The one number in a derived row nothing else in CI recomputes.
     for (const output of OUTPUTS) {
-      // A drawn map has no download to digest: §"the bicycle's drawn maps";
-      // nor has the wordmark: §"the game's wordmark".
+      // The wordmark has no download to digest: §"the game's wordmark".
       if (
         output.recipe.how === 'verbatim' ||
-        output.recipe.how === 'drawn' ||
         // #3279: nor has the road signs' atlas: §"the road signs' atlas".
         output.recipe.how === 'signs' ||
         // #4860: nor has the bare broadleaves': §"the bare broadleaves' picture".
@@ -260,17 +260,15 @@ describe('the realistic files and the pipeline that makes them', () => {
           ? join('..', '..', '..', '..', WORDMARK_SCRIPT)
           : recipe.how === 'ktx2'
             ? KTX2_SCRIPT
-            : recipe.how === 'drawn'
-              ? DRAW_SCRIPT
-              : recipe.how === 'signs'
-                ? SIGN_ATLAS_SCRIPT
-                : recipe.how === 'bare-trees'
-                  ? BARE_TREES_SCRIPT
-                  : recipe.how === 'grown'
-                    ? GROWN_MAPS_SCRIPT
-                    : recipe.how === 'generated'
-                      ? GENERATED_TREE_SCRIPT
-                      : recipe.script;
+            : recipe.how === 'signs'
+              ? SIGN_ATLAS_SCRIPT
+              : recipe.how === 'bare-trees'
+                ? BARE_TREES_SCRIPT
+                : recipe.how === 'grown'
+                  ? GROWN_MAPS_SCRIPT
+                  : recipe.how === 'generated'
+                    ? GENERATED_TREE_SCRIPT
+                    : recipe.script;
       const script = readFileSync(join(REPOSITORY, 'apps/web/tools/realistic', name), 'utf8');
       expect(script.split('\n').slice(0, 5).join('\n'), name).toContain(
         'SPDX-License-Identifier: AGPL-3.0-or-later',
@@ -350,58 +348,46 @@ describe('the realistic files and the pipeline that makes them', () => {
   });
 });
 
-describe('the bicycle’s drawn maps — #624', () => {
+describe('the road bike — #5037', () => {
   const rowOf = (file: string): Readonly<Record<string, string | undefined>> =>
     (manifest.entries.find((each) => each.path === `${OUTPUT_DIRECTORY}/${file}`) ??
       {}) as Readonly<Record<string, string | undefined>>;
+  const files = [REALISTIC_BICYCLE, ...realisticBicycleMapFiles()];
 
-  it('records, as each map’s input, the digest of the pixels the drawing script draws TODAY', () => {
-    // The decoded-pixel comparison `tools/icons/generate-icons.test.ts` makes,
-    // one step earlier: the picture the encoder reads is redrawn here, in CI,
-    // and its digest must be the one the committed KTX2 was made from. A
-    // drawing changed without the maps being made again is red here; the
-    // KTX2 bytes themselves are `process-assets.ts --check`'s.
-    for (const map of REALISTIC_BICYCLE_MAP_NAMES) {
-      const row = rowOf(REALISTIC_BICYCLE_MAPS[map]);
-      expect(row['inputsha256'], map).toBe(pixelDigest(drawBicycleMap(map)));
-      expect(row['input'], map).toBe(`apps/web/tools/realistic/${DRAW_SCRIPT}#${map}`);
-      expect(row['script'], map).toBe(`apps/web/tools/realistic/${DRAW_SCRIPT}`);
-      expect(row['tool'], map).toBe(DRAWN_TOOL);
-      expect(row['licence'], map).toBe('CC0-1.0');
-      // It says what the encoder did, and names the encoder's script.
-      expect(row['modified'], map).toContain(KTX2_SCRIPT_PATH);
-      expect(row['modified'], map).toContain(PINNED_KTX);
+  it('records, for the model and each of its nine maps, the digest of the numbers it is made from TODAY', () => {
+    // The script and every module it reads: a tube moved without the files
+    // being made again is red here; the bytes are `process-assets.ts --check`'s.
+    const digest = modelledDigest(BICYCLE_SCRIPT, BICYCLE_MODULES);
+    // A module left out of the list would let its numbers move unseen.
+    const modules = readdirSync(join(REPOSITORY, 'apps/web/tools/realistic/blender/aero_bike'))
+      .filter((name) => name.endsWith('.py'))
+      .map((name) => `blender/aero_bike/${name}`);
+    expect([...BICYCLE_MODULES].sort()).toEqual(modules.sort());
+    expect(modelledDigest(BICYCLE_SCRIPT, BICYCLE_MODULES.slice(1))).not.toBe(digest);
+    expect(files).toHaveLength(10);
+    for (const file of files) {
+      const row = rowOf(file);
+      expect(row['inputsha256'], file).toBe(digest);
+      expect(row['script'], file).toBe(`apps/web/tools/realistic/${BICYCLE_SCRIPT}`);
+      expect(row['licence'], file).toBe('CC0-1.0');
+      expect(row['read'], file).toBe(BICYCLE_MODELLED_ON);
       // …and that nothing was fetched, traced or generated (ADR 0009, D-4).
-      expect(row['source'], map).toContain('Nothing was downloaded');
+      expect(row['source'], file).toContain('Nothing was downloaded');
+      if (file !== REALISTIC_BICYCLE) expect(row['tool'], file).toContain(PINNED_KTX);
     }
+    expect(rowOf(REALISTIC_BICYCLE)['modified']).toContain('no maker');
   });
 
-  it('commits each map at the size it is drawn, UASTC and linear, with its whole mipmap chain', () => {
-    for (const map of REALISTIC_BICYCLE_MAP_NAMES) {
-      const drawn = drawBicycleMap(map);
-      const facts = fileKtx2Facts(join(REPOSITORY, OUTPUT_DIRECTORY, REALISTIC_BICYCLE_MAPS[map]));
-      expect(facts, map).toMatchObject({
-        width: drawn.size,
-        height: drawn.size,
-        scheme: 'uastc',
-        transfer: 'linear',
-        levels: Math.log2(drawn.size) + 1,
+  it('commits each map at 1024 px, colour as colour and the rest linear, with its whole mipmap chain', () => {
+    for (const file of realisticBicycleMapFiles()) {
+      const colour = file.includes('_color_');
+      expect(fileKtx2Facts(join(REPOSITORY, OUTPUT_DIRECTORY, file)), file).toMatchObject({
+        width: 1024,
+        height: 1024,
+        scheme: colour ? 'etc1s' : 'uastc',
+        transfer: colour ? 'srgb' : 'linear',
+        levels: 11,
       });
-    }
-  });
-
-  it('is in no source and no lock: nothing was downloaded for it', () => {
-    for (const map of REALISTIC_BICYCLE_MAP_NAMES) {
-      const output = OUTPUTS.find((each) => each.file === REALISTIC_BICYCLE_MAPS[map]);
-      expect(output?.recipe.how, map).toBe('drawn');
-      expect(
-        SOURCES.map((source) => source.id),
-        map,
-      ).not.toContain(output?.from);
-      expect(
-        lock.sources.map((source) => source.id),
-        map,
-      ).not.toContain(output?.from);
     }
   });
 });

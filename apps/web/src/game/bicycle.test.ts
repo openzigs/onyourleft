@@ -65,7 +65,6 @@ import {
   RIDER_BODY_PARTS,
   RIDER_CRANK_PARTS,
   RIDER_PALETTE,
-  RIDER_STAND_IN_BICYCLE_PARTS,
   RIDER_STAND_IN_PARTS_BY_BODY,
   STAND_IN_LEGS,
   STAND_IN_PALETTE,
@@ -2011,37 +2010,6 @@ describe('#3211 — the realistic world’s stand-in rider', () => {
     expect(male.some((each) => each.name === 'ponytail')).toBe(false);
     // Four colours, each its own: a helmet lighter than the skin, shorts darker than the hair.
     expect(new Set(Object.values(STAND_IN_PALETTE)).size).toBe(4);
-  });
-
-  it('rides the stylised bicycle, part for part, built from fewer triangles', () => {
-    expect(RIDER_STAND_IN_BICYCLE_PARTS).toHaveLength(RIDER_BICYCLE_PARTS.length);
-    let opened = 0;
-    let coarsened = 0;
-    RIDER_STAND_IN_BICYCLE_PARTS.forEach((standIn, index) => {
-      const stylised = RIDER_BICYCLE_PARTS[index];
-      if (stylised === undefined) throw new Error('no part');
-      // The same part in the same place, colour and steer: only how it is built differs.
-      const { solid, ...placing } = standIn;
-      const { solid: was, ...placed } = stylised;
-      expect(placing, standIn.name).toEqual(placed);
-      if (solid.shape === 'tube') {
-        expect(solid, standIn.name).toEqual({ ...was, open: true });
-        opened += 1;
-      } else if (solid.shape === 'bend') {
-        expect(solid, standIn.name).toEqual({ ...was, coarse: true });
-        coarsened += 1;
-      } else {
-        expect(solid, standIn.name).toEqual(was);
-      }
-    });
-    // Not vacuous: the frame's tubes and both of the bar's bends.
-    expect(opened).toBeGreaterThan(10);
-    expect(coarsened).toBe(2);
-    // And the stylised world's own bicycle is built as it was.
-    for (const each of RIDER_BICYCLE_PARTS) {
-      expect(each.solid, each.name).not.toHaveProperty('open');
-      expect(each.solid, each.name).not.toHaveProperty('coarse');
-    }
   });
 
   it('gives each leg bone its dress in the order the bones are solved in', () => {

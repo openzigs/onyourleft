@@ -38,6 +38,8 @@ import {
   realisticBicycleMeshes,
   StoredWindow,
 } from './three-renderer';
+import * as renderer from './three-renderer';
+import { committedBicycle } from './aero-bike-testing';
 
 type Follow = StoredWindow['follow'];
 type WebGLRenderer = Parameters<Follow>[0];
@@ -97,7 +99,7 @@ function showOwnPlants(window: StoredWindow): void {
 }
 
 const FRAGMENT =
-  '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <fog_fragment>\n}';
+  '#include <common>\n#include <fog_pars_fragment>\nvoid main() {\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_end>\n#include <aomap_fragment>\n#include <fog_fragment>\n}';
 const VERTEX =
   '#include <common>\n#include <fog_pars_vertex>\nvoid main() {\n#include <begin_vertex>\n#include <defaultnormal_vertex>\n#include <uv_vertex>\n#include <fog_vertex>\n}';
 
@@ -284,22 +286,17 @@ describe('the programs that read it — #4641', () => {
     window.dispose();
   });
 
-  it('leaves a rider’s alone, which reads it itself: one that did both would not compile — #4644', () => {
-    const maps = {
-      paintRoughness: texture(),
-      rubberNormal: texture(),
-      metalNormal: texture(),
-      metalRoughness: texture(),
-    } as unknown as Parameters<typeof realisticBicycleMeshes>[0];
+  it('leaves a rider’s alone, which reads it itself: one that did both would not compile — #4644', async () => {
     const vertex = VERTEX.replace(
       '#include <uv_vertex>',
-      '#include <beginnormal_vertex>\n#include <color_vertex>\n#include <project_vertex>',
+      '#include <uv_vertex>\n#include <beginnormal_vertex>\n#include <color_vertex>\n#include <project_vertex>',
     );
     const fragment = FRAGMENT.replace(
       '#include <map_fragment>',
-      '#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <emissivemap_fragment>\n#include <opaque_fragment>',
+      '#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <color_fragment>\n#include <emissivemap_fragment>\n#include <opaque_fragment>',
     );
-    for (const { material } of Object.values(realisticBicycleMeshes(maps, 1))) {
+    const { near } = realisticBicycleMeshes(await committedBicycle(renderer), 1);
+    for (const { material } of [near.paint, near.parts]) {
       const {
         vertexShader,
         fragmentShader,
@@ -315,7 +312,10 @@ describe('the programs that read it — #4641', () => {
   });
 
   it('leaves a program with no lights of its own alone', () => {
-    const unlit = FRAGMENT.replace('#include <lights_fragment_end>\n', '');
+    const unlit = FRAGMENT.replace(
+      '#include <lights_fragment_end>\n#include <aomap_fragment>\n',
+      '',
+    );
     const { vertexShader } = compiled(standing(), VERTEX, unlit);
     expect(vertexShader).not.toContain('oylStoredAt');
   });

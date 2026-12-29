@@ -26,7 +26,7 @@ describe('tutorial’s arguments — #5009', () => {
   });
 
   it('refuses what it does not know, by what is wrong', () => {
-    expect(refused()).toMatch(/--script is one of sample/u);
+    expect(refused()).toMatch(/--script is one of connect, sample/u);
     expect(refused('--script', 'toString')).toMatch(/--script is one of/u);
     expect(refused('--script', 'sample', '--shape', 'watch')).toMatch(/tablet, phone, not watch/u);
     expect(refused('--script', 'sample', '--fps', '0')).toMatch(/--fps/u);
