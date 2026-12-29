@@ -800,7 +800,6 @@ the look every tutorial shares: change it there, and make the videos again, neve
 | `panel`, `as` a `phone` or a `window` | a drawing of another screen: a system's question, another app. `toggle` is a switch on it, pressed by its name |
 | `marks`, with `items` | names in a row, each ticked, crossed or not yet marked |
 | `next`, with `title` | the closing card, which names the next video and credits the host |
-| `end` | the closing card of a set's last video: the credits, and no next one |
 
 A card fades in over what was there; on the video's first frame it is whole, as nothing was. One that
 follows another of its kind changes at once, as a screen does. A drawing says *Drawing* on it and

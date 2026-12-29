@@ -14,7 +14,6 @@
  * | `panel` | a drawing of another screen: a system's question, a phone, another app |
  * | `marks` | names in a row, each ticked, crossed or neither yet |
  * | `next` | the closing card: the video to watch after this one |
- * | `end` | the closing card of a set's last video, which names none (#5011) |
  *
  * ⚠️ **A drawing says that it is one** ({@link DRAWING}) and copies nobody's
  * window: the real list belongs to the browser and is never in the picture.
@@ -42,8 +41,7 @@ export type Card =
       readonly kind: 'marks';
       readonly items: readonly { readonly name: string; readonly mark?: 'yes' | 'no' }[];
     }
-  | { readonly kind: 'next'; readonly title: string }
-  | { readonly kind: 'end' };
+  | { readonly kind: 'next'; readonly title: string };
 
 /** Written on every drawing, so nobody looks for one in the app. */
 export const DRAWING = 'Drawing';
@@ -131,8 +129,6 @@ export function cardHtml(card: Card, parts: CardParts): string {
         'full',
         keep('stack', logo + words('next', NEXT) + words('title', card.title)) + credits,
       );
-    case 'end':
-      return element('full', keep('stack', logo) + credits);
     case 'devices':
       return element(
         'over',

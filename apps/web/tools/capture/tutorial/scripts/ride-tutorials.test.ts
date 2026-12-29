@@ -102,7 +102,7 @@ const APPROVED: readonly {
       'Ease off':
         'Too much? Tap Pause, and the app eases your trainer to its lowest target. If your legs slow right down, the app eases the target for you. Pedal steadily, and it comes back.',
       'Stop when you like':
-        "To stop early, tap End workout and save. That ends the workout, asks your trainer to let go, and saves your ride. Slow down gently before you get off. Reached the end? Your ride is still recording, so tap Stop, then Save ride. Now try Easy spin. That's the last video in this set. Enjoy the ride!",
+        'To stop early, tap End workout and save. That ends the workout, asks your trainer to let go, and saves your ride. Slow down gently before you get off. Reached the end? Your ride is still recording, so tap Stop, then Save ride. Now try Easy spin. Next, ride with a pacer. Enjoy the ride!',
     },
   },
 ];
@@ -145,7 +145,7 @@ describe('tutorials 2, 3, 4 and 6 — #5011', () => {
       { kind: 'next', title: NO_POWER_TUTORIAL.title },
       { kind: 'next', title: RIDE_SCREEN_TUTORIAL.title },
       { kind: 'next', title: 'Why hills feel hard or easy' },
-      { kind: 'end' },
+      { kind: 'next', title: 'Ride with a pacer' },
     ]);
   });
 

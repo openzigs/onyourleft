@@ -108,12 +108,6 @@ describe('a tutorial’s cards — #5010', () => {
     expect(cardWords(settings(true))).toEqual(['Settings', 'A "switch"']);
   });
 
-  it('ends a set’s last video with the credits and no next one — #5011', () => {
-    const text = page({ kind: 'end' }).textContent;
-    expect(text).toBe('Made by A & B');
-    expect(cardWords({ kind: 'end' })).toEqual([]);
-  });
-
   it('refuses a clip with no picture', () => {
     expect(() =>
       cardHtml({ kind: 'clip', clip: 'hello' }, { ...PARTS, picture: undefined }),

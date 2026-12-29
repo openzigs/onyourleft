@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Tutorial 6, *Ride a workout* — #5011: the last of the set.
+ * Tutorial 6, *Ride a workout* — #5011.
  *
  * ⚠️ **The spoken words are the maintainer's, approved on 2026-12-29, and are
  * not to be changed**, not by a word: `ride-tutorials.test.ts` holds them.
@@ -227,9 +227,9 @@ export const WORKOUTS_TUTORIAL: TutorialScript = {
         { say: ['so tap Stop,'], look: { at: STOP }, tap: STOP },
         { say: ['then Save ride.'], look: { at: SAVE_RIDE }, tap: SAVE_RIDE },
         { say: ['Now try Easy spin.'], look: 'whole' },
-        { say: ["That's the last video in this set.", 'Enjoy the ride!'] },
+        { say: ['Next, ride with a pacer.', 'Enjoy the ride!'] },
         { card: { kind: 'clip', clip: 'bye' }, seconds: 2.8 },
-        { card: { kind: 'end' }, seconds: 4 },
+        { card: { kind: 'next', title: 'Ride with a pacer' }, seconds: 4 },
       ],
     },
   ],
