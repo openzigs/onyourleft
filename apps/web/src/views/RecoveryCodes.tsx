@@ -9,7 +9,14 @@ import { KeptVisible } from '../design/KeptVisible';
 import { StatusMessage } from '../design/StatusMessage';
 import { KEEP_CODES_ON_PAPER_TEXT, typedCode } from '../instance/recovery-review';
 import { platformCapacitor, shellKind, type CapacitorGlobal } from '../support/capacitor';
-import { platformFileSaver, trySave, type SaveOutcome } from '../transfer/save-file';
+import {
+  NOT_SAVED,
+  platformFileSaver,
+  trySave,
+  type SaveOutcome,
+  type SaveSaid,
+} from '../transfer/save-file';
+import { SaveMessage } from '../transfer/SaveMessage';
 import type { SaveFile } from '../transfer/store-port';
 
 /**
@@ -165,9 +172,7 @@ export function RecoveryCodesPanel({
   const headingId = 'oyl-instance-recovery';
   const typeBackId = useId();
   const [typed, setTyped] = useState('');
-  const [said, setSaid] = useState<
-    { readonly tone: 'success' | 'danger'; readonly text: string } | undefined
-  >(undefined);
+  const [said, setSaid] = useState<SaveSaid | undefined>(undefined);
   const [wrong, setWrong] = useState(false);
   const text = codesText(codes, origin);
   const share = out.share;
@@ -215,9 +220,11 @@ export function RecoveryCodesPanel({
           onClick={() => {
             void out.save(RECOVERY_CODES_TEXT.fileName, text).then((how) => {
               setSaid(
-                how === 'cancelled' || how === 'failed'
-                  ? { tone: 'danger', text: RECOVERY_CODES_TEXT.notSaved }
-                  : { tone: 'success', text: RECOVERY_CODES_TEXT.saved },
+                how === 'chosen' || how === 'downloads'
+                  ? { tone: 'success', text: RECOVERY_CODES_TEXT.saved }
+                  : how === 'unchecked'
+                    ? NOT_SAVED.unchecked
+                    : { tone: 'danger', text: RECOVERY_CODES_TEXT.notSaved },
               );
             });
           }}
@@ -239,11 +246,7 @@ export function RecoveryCodesPanel({
           </>
         )}
       </p>
-      {said === undefined ? null : (
-        <StatusMessage tone={said.tone} live>
-          {said.text}
-        </StatusMessage>
-      )}
+      <SaveMessage said={said} />
       <form
         className="oyl-connect__form"
         aria-labelledby={headingId}

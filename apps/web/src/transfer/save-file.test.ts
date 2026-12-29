@@ -60,6 +60,13 @@ describe.each(['android', 'ios'])('in the %s app', (platform) => {
     expect(link).not.toHaveBeenCalled();
   });
 
+  it('does not call a file saved that the system could not be asked for', async () => {
+    const app = scriptedAppFiles(() => 'unchecked', { platform });
+    expect(await trySave(app.saver.save, FILE)).toBe('unchecked');
+    const file = await app.saver.openFile('all.zip');
+    expect(await file.save()).toBe('unchecked');
+  });
+
   it('opens an archive’s save screen only while the app is on the display', async () => {
     const app = scriptedAppFiles(undefined, { platform });
     const file = await app.saver.openFile('all.zip');
@@ -91,5 +98,12 @@ describe('what is said of a save', () => {
       expect(said.text).toMatch(/^The file was not saved\./);
       expect(said.tone).not.toBe('success');
     }
+    expect(saidOf('unchecked', WORDS)).toStrictEqual({
+      tone: 'warning',
+      label: 'Not checked',
+      text:
+        'The file went to the place you chose, but this app could not check that all of it is ' +
+        'there. Open the file to make sure.',
+    });
   });
 });

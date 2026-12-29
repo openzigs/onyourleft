@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { openShellFile, PART_BYTES, saveFileInShell, type SaveFilePlugin } from './save-file';
 
-type Answer = { readonly saved: boolean };
+type Answer = { readonly saved: boolean; readonly unchecked?: boolean };
 
 /** A plugin that keeps files as the native ones do: by id, in the order the parts came. */
 function scripted(
@@ -14,16 +14,20 @@ function scripted(
   readonly plugin: SaveFilePlugin;
   readonly calls: string[];
   readonly parts: number[];
+  /** The size each save screen was asked for with. */
+  readonly sizes: number[];
   /** The files the save screen was opened for, as the system would write them. */
   readonly offered: { readonly name: string; readonly bytes: Uint8Array }[];
 } {
   const calls: string[] = [];
   const parts: number[] = [];
+  const sizes: number[] = [];
   const offered: { readonly name: string; readonly bytes: Uint8Array }[] = [];
   const open = new Map<string, { readonly name: string; data: number[] }>();
   return {
     calls,
     parts,
+    sizes,
     offered,
     plugin: {
       begin: ({ name }) => {
@@ -41,8 +45,9 @@ function scripted(
         if (file === undefined) throw new Error('No file');
         file.data = file.data.concat([...read].map((character) => character.charCodeAt(0)));
       },
-      finish: ({ id }) => {
+      finish: ({ id, size }) => {
         calls.push('finish');
+        sizes.push(size);
         const file = open.get(id);
         if (file === undefined) return Promise.reject(new Error('No file'));
         open.delete(id);
@@ -63,7 +68,7 @@ describe('a file saved through the shell’s own save screen — #5068', () => {
     const { plugin, offered, parts, calls } = scripted();
     // Longer than two parts, not a multiple of one, and holding every byte value.
     const bytes = Uint8Array.from({ length: 2 * PART_BYTES + 101 }, (_, index) => index % 251);
-    expect(await saveFileInShell(plugin, 'Tuesday.fit', bytes)).toBe(true);
+    expect(await saveFileInShell(plugin, 'Tuesday.fit', bytes)).toBe('saved');
     expect(offered).toHaveLength(1);
     expect(offered[0]?.name).toBe('Tuesday.fit');
     expect(Buffer.from(offered[0]?.bytes ?? []).equals(Buffer.from(bytes))).toBe(true);
@@ -79,12 +84,26 @@ describe('a file saved through the shell’s own save screen — #5068', () => {
 
   it('says so when the rider left without choosing a place', async () => {
     const { plugin } = scripted(() => Promise.resolve({ saved: false }));
-    expect(await saveFileInShell(plugin, 'a.fit', new Uint8Array(1))).toBe(false);
+    expect(await saveFileInShell(plugin, 'a.fit', new Uint8Array(1))).toBe('left');
   });
 
   it('counts an answer that does not say it was saved as not saved', async () => {
     const { plugin } = scripted(() => Promise.resolve({} as Answer));
-    expect(await saveFileInShell(plugin, 'a.fit', new Uint8Array(1))).toBe(false);
+    expect(await saveFileInShell(plugin, 'a.fit', new Uint8Array(1))).toBe('left');
+  });
+
+  it('passes on that the system took the file and could not be asked for all of it', async () => {
+    const { plugin } = scripted(() => Promise.resolve({ saved: true, unchecked: true }));
+    expect(await saveFileInShell(plugin, 'a.fit', new Uint8Array(1))).toBe('unchecked');
+  });
+
+  it('says how long the whole file is, so that a short copy is not offered — #5068', async () => {
+    const { plugin, sizes } = scripted();
+    const file = await openShellFile(plugin, 'all.zip');
+    await file.append(new Uint8Array(PART_BYTES + 3));
+    await file.append(new Uint8Array(4));
+    await file.finish();
+    expect(sizes).toStrictEqual([PART_BYTES + 7]);
   });
 
   it('passes a failed write on, for the page to say it was not saved', async () => {
@@ -116,13 +135,13 @@ describe('a file saved through the shell’s own save screen — #5068', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(calls.filter((each) => each === 'finish')).toHaveLength(1);
     answer({ saved: false });
-    expect(await one).toBe(false);
-    expect(await two).toBe(true);
+    expect(await one).toBe('left');
+    expect(await two).toBe('saved');
   });
 
   it('offers the next file though the last one failed — #5068', async () => {
     const broken = scripted(() => Promise.reject(new Error('No space')));
     await expect(saveFileInShell(broken.plugin, 'a.fit', new Uint8Array(1))).rejects.toThrow();
-    expect(await saveFileInShell(scripted().plugin, 'b.fit', new Uint8Array(1))).toBe(true);
+    expect(await saveFileInShell(scripted().plugin, 'b.fit', new Uint8Array(1))).toBe('saved');
   });
 });

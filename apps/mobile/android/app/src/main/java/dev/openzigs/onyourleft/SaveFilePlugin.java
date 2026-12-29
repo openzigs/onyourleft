@@ -226,7 +226,9 @@ public class SaveFilePlugin extends Plugin {
             call.reject("No file");
             return;
         }
-        if (!close(part)) {
+        // The page counts what it sent: a copy short of that is no file to offer. Not getLong, which
+        // answers null for a number that fits an int.
+        if (!close(part) || part.file.length() != call.getData().optLong("size", -1)) {
             part.file.delete();
             call.reject("The file could not be written");
             return;

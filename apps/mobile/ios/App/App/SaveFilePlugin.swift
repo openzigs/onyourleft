@@ -54,12 +54,12 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
     private final class Waiting {
         let call: CAPPluginCall
         let part: Part
-        let size: Int?
+        let size: Int
         let picker: UIViewController
         /// Whether the screen appeared at all.
         var shown = false
 
-        init(_ call: CAPPluginCall, _ part: Part, _ size: Int?, _ picker: UIViewController) {
+        init(_ call: CAPPluginCall, _ part: Part, _ size: Int, _ picker: UIViewController) {
             self.call = call
             self.part = part
             self.size = size
@@ -83,6 +83,9 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
     /// How long the app's copy outlives a screen that was left. The system may
     /// still be reading it, and is never told that nobody waits.
     private static let kept: TimeInterval = 120
+
+    /// The system took the file, and nobody saw it at its full size where it went.
+    private static let unchecked = ["saved": true, "unchecked": true]
 
     private static let folder = FileManager.default.temporaryDirectory
         .appendingPathComponent("save-file", isDirectory: true)
@@ -165,13 +168,18 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("The file could not be written")
             return
         }
-        let size = Self.size(of: part.file)
+        // The page counts what it sent: a copy short of that is no file to offer.
+        guard let size = call.getInt("size"), Self.size(of: part.file) == size else {
+            try? FileManager.default.removeItem(at: part.folder)
+            call.reject("The file could not be written")
+            return
+        }
         DispatchQueue.main.async {
             self.offer(part, of: size, for: call)
         }
     }
 
-    private func offer(_ part: Part, of size: Int?, for call: CAPPluginCall) {
+    private func offer(_ part: Part, of size: Int, for call: CAPPluginCall) {
         guard waiting == nil else {
             remove(part)
             call.reject("Another file is being saved")
@@ -218,10 +226,15 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
                 asked.call.reject("The file could not be written")
                 return
             }
-            // One that can be read there and is not the whole file is not a saved one.
+            // Saved is a file seen there at its full size. One that a cloud app says
+            // nothing of was taken, and that is all that is known.
             let scoped = place.startAccessingSecurityScopedResource()
             defer { if scoped { place.stopAccessingSecurityScopedResource() } }
-            if let written = Self.size(of: place), written != asked.size {
+            guard let written = Self.size(of: place) else {
+                asked.call.resolve(Self.unchecked)
+                return
+            }
+            if written != asked.size {
                 asked.call.reject("The file could not be written")
                 return
             }
@@ -230,7 +243,8 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// The screen has gone. ⚠️ That is not yet a rider who left. A pick that is
-    /// still to come wins, and so does a file that the system has taken.
+    /// still to come wins. And a file that the system has taken is not one that was
+    /// left, nor one seen where it went.
     private func gone(_ screen: UIViewController) {
         guard let asked = waiting, asked.picker === screen else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.grace) {
@@ -239,7 +253,7 @@ public class SaveFilePlugin: CAPPlugin, CAPBridgedPlugin {
             self.files.async {
                 let taken = !FileManager.default.fileExists(atPath: asked.part.file.path)
                 self.remove(asked.part, after: Self.kept)
-                asked.call.resolve(["saved": taken])
+                asked.call.resolve(taken ? Self.unchecked : ["saved": false])
             }
         }
     }

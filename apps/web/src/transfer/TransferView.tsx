@@ -50,12 +50,15 @@ import {
 
 import {
   riderChoiceOf,
+  StoreConflictError,
   type ActivityId,
   type ActivitySummary,
+  type AthleteHoldings,
   type BicyclePaint,
   type KitColour,
   type RiderBody,
   type UnitSystem,
+  type WriteCondition,
 } from '@onyourleft/store';
 import type { Kilograms } from '@onyourleft/domain';
 
@@ -72,7 +75,7 @@ import { formatDistance, measurementText, shownDistance } from '../units/format'
 
 import { ActivityExportError, exportActivity, lossyChannelNames } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
-import { everythingHeld } from './held';
+import { heldInCopy, stillHolds } from './held';
 import {
   FAILURE_SENTENCE,
   faultSentences,
@@ -82,7 +85,14 @@ import {
   type ImportSource,
 } from './import-batch';
 import { exportArchive } from './export-archive';
-import { failureOf, OLDER_FILE_TEXT, saidOf, trySave, type SaveSaid } from './save-file';
+import {
+  failureOf,
+  OLDER_FILE_TEXT,
+  saidOf,
+  trySave,
+  UNCHECKED_TEXT,
+  type SaveSaid,
+} from './save-file';
 import { SaveMessage } from './SaveMessage';
 import type { TransferPort } from './store-port';
 import {
@@ -111,7 +121,9 @@ import {
   ERASE_CANNOT_REACH,
   ERASE_CONFIRMATION,
   ERASE_COPY_SETTLED_LABEL,
+  COPY_NOT_CONFIRMED_TEXT,
   ERASE_NO_COPY_TEXT,
+  ERASE_NOT_IN_THE_COPY_TEXT,
   ERASE_REFUSAL_TEXT,
   ERASE_REMOVES,
   eraseCopySavedText,
@@ -147,7 +159,7 @@ export const FILE_JOB_KEPT_VISIBLE: Readonly<Record<FileJobId, readonly string[]
     'One file per ride plus',
     'which carries your thresholds, privacy zones, routes, workouts and the public half of this device’s signing key.',
     'The archive holds your real tracks and the centres of your privacy zones.',
-    'That is what makes it a complete copy, and it is why it deserves the same care as the rides themselves.',
+    'That is why it deserves the same care as the rides themselves.',
     'Your private key is never written to any of it.',
   ],
   erase: [
@@ -418,8 +430,8 @@ interface ArchiveState {
   /** Its file is being made, or the save screen is open for it. */
   readonly running: boolean;
   /**
-   * When the system said that a COMPLETE copy was written, and what is in it
-   * (`held.ts`). Erase asks the device again before it believes this.
+   * When the system said that a copy of all that `held.ts` compares was
+   * written, and what is in it. Erase asks the device again before it believes this.
    */
   readonly saved?: { readonly at: Date; readonly carried: ReadonlySet<string> } | undefined;
 }
@@ -1211,6 +1223,8 @@ function TakeEverythingPanel({
   const [choosing, setChoosing] = useState(false);
   /** What the files of this export hold between them, for a library in two. */
   const carried = useRef(new Set<string>());
+  /** Which file of this export is the next. */
+  const part = useRef(1);
   /** The revision now, for a run that began at an earlier one. */
   const revision = useRef(storeRevision);
   useEffect(() => {
@@ -1278,7 +1292,10 @@ function TakeEverythingPanel({
     resumed: boolean,
   ): Promise<void> {
     onArchive({ running: true });
-    if (!resumed) carried.current = new Set();
+    if (!resumed) {
+      carried.current = new Set();
+      part.current = 1;
+    }
     const began = revision.current;
     let saved: ArchiveState['saved'];
     try {
@@ -1288,13 +1305,14 @@ function TakeEverythingPanel({
         format,
         signal,
         openFile: open,
+        part: part.current,
         onProgress: setProgress,
         onReady: () => {
           setChoosing(true);
         },
         ...(resumeFrom === undefined ? {} : { after: resumeFrom }),
       });
-      if (ended.kind !== 'saved') {
+      if (ended.kind !== 'saved' && ended.kind !== 'unchecked') {
         setArchived(ARCHIVE_NOT_SAVED[ended.kind]);
         return;
       }
@@ -1305,15 +1323,18 @@ function TakeEverythingPanel({
       const stale = revision.current !== began;
       const report = stale ? { ...ended.report, continueAfter: undefined } : ended.report;
       setResumeFrom(report.continueAfter);
-      for (const mark of report.carried) carried.current.add(mark);
+      part.current += 1;
+      // One that nobody saw where it went is nothing for an erase to rest on.
+      const unchecked = ended.kind === 'unchecked';
+      if (!unchecked) for (const mark of report.carried) carried.current.add(mark);
       const current = !stale && (await holdsEverything(carried.current, port));
       if (current) saved = { at: new Date(), carried: carried.current };
       setArchived({
         tone:
-          isWhole(report, format) && (current || report.continueAfter !== undefined)
+          !unchecked && isWhole(report, format) && (current || report.continueAfter !== undefined)
             ? 'success'
             : 'warning',
-        text: archiveSentence(report, { format, resumed, current, stale }),
+        text: archiveSentence(report, { format, resumed, current, stale, unchecked }),
       });
     } catch (error) {
       setArchived(ARCHIVE_NOT_SAVED[failureOf(error)]);
@@ -1383,8 +1404,8 @@ function TakeEverythingPanel({
       </p>
       <p className="oyl-muted" data-oyl-kept-visible="">
         The archive holds your <strong>real</strong> tracks and the centres of your privacy zones.
-        That is what makes it a complete copy, and it is why it deserves the same care as the rides
-        themselves. Your private key is never written to any of it.
+        That is why it deserves the same care as the rides themselves. Your private key is never
+        written to any of it.
       </p>
       {openFile === undefined ? null : (
         <p className="oyl-muted" data-oyl-kept-visible="">
@@ -1535,7 +1556,7 @@ export const ARCHIVE_NOT_SAVED: Readonly<
 /** Whether `carried` is all that this device holds now. One that cannot be asked is a no. */
 async function holdsEverything(carried: ReadonlySet<string>, port: TransferPort): Promise<boolean> {
   try {
-    return (await everythingHeld(port.store, port.athleteId)).every((mark) => carried.has(mark));
+    return (await heldInCopy(port, carried)) !== undefined;
   } catch {
     return false;
   }
@@ -1567,6 +1588,7 @@ export function archiveSentence(
     resumed = false,
     current = true,
     stale = false,
+    unchecked = false,
   }: {
     readonly format?: ActivityFileFormat;
     /** An earlier file holds the rides before these. */
@@ -1575,6 +1597,8 @@ export function archiveSentence(
     readonly current?: boolean;
     /** Whether a ride was imported here while the file was made. */
     readonly stale?: boolean;
+    /** Whether the system took it and the app could not see all of it there. */
+    readonly unchecked?: boolean;
   } = {},
 ): string {
   const count = (many: number, one: string): string =>
@@ -1583,7 +1607,8 @@ export function archiveSentence(
   const more = report.continueAfter !== undefined;
   const lost = lostIn(report);
   return [
-    `One file with ${count(report.exported, resumed ? 'more ride' : 'ride')} was saved in the folder you chose.`,
+    `One file with ${count(report.exported, resumed ? 'more ride' : 'ride')} ` +
+      (unchecked ? UNCHECKED_TEXT : 'was saved in the folder you chose.'),
     ...(report.failed === 0
       ? []
       : [`${count(report.failed, 'ride')} could not be put in it, and the file says which.`]),
@@ -1591,8 +1616,8 @@ export function archiveSentence(
     ...(format === 'fit'
       ? []
       : [
-          `A ${format.toUpperCase()} file cannot carry ${lossyChannelNames(format).join(', ')}, ` +
-            'so this is not a complete copy. FIT keeps more.',
+          `A ${format.toUpperCase()} file cannot carry ${lossyChannelNames(format).join(', ')}. ` +
+            'FIT keeps more.',
         ]),
     ...(more
       ? [
@@ -1602,9 +1627,7 @@ export function archiveSentence(
       : [
           ...(missing === 0 ? [] : [`${count(missing, 'picture')} you kept did not fit in it.`]),
           ...(resumed && !stale ? ['That is the end of your library.'] : []),
-          ...(current || !isWhole(report, format)
-            ? []
-            : ['It is not a complete copy of what this device holds now.']),
+          ...(current || unchecked || !isWhole(report, format) ? [] : [COPY_NOT_CONFIRMED_TEXT]),
         ]),
   ].join(' ');
 }
@@ -1751,16 +1774,23 @@ function ErasePanel({
       return;
     }
     setRefused(undefined);
-    // #5068: the copy is compared with the device at the moment it is relied on.
-    if (inApp && archive.saved !== undefined) {
-      if (!(await holdsEverything(archive.saved.carried, port))) {
-        onArchive({ running: false });
-        setSettled(false);
-        setRefused('copy-out-of-date');
-        return;
-      }
-    }
+    const outOfDate = (): void => {
+      onArchive({ running: false });
+      setSettled(false);
+      setRefused('copy-out-of-date');
+    };
     try {
+      // #5068: the copy is compared with the device at the moment it is relied
+      // on, and what was compared once more as it is removed.
+      let copy: WriteCondition<AthleteHoldings> | undefined;
+      if (archive.saved !== undefined) {
+        const held = await heldInCopy(port, archive.saved.carried);
+        if (held === undefined) {
+          outOfDate();
+          return;
+        }
+        copy = stillHolds(held);
+      }
       const outcome = await eraseDevice(port.store, port.athleteId, {
         drafts: port.drafts,
         theme: port.theme,
@@ -1773,6 +1803,7 @@ function ErasePanel({
         changedWorkouts: port.changedWorkouts,
         restorationHold: port.restorationHold,
         athlete: port.athleteRow,
+        copy,
       });
       setDone(eraseSentence(outcome));
       setTyped('');
@@ -1799,7 +1830,11 @@ function ErasePanel({
       // offering rides that are no longer there, and a rider who presses Export
       // on one is told their own ride does not exist.
       onStoreChanged();
-    } catch {
+    } catch (error) {
+      if (error instanceof StoreConflictError) {
+        outOfDate();
+        return;
+      }
       // An erase that failed must not read as one that worked. It is the one
       // action here whose silent failure a rider would discover by finding
       // their history still on a device they thought they had wiped.
@@ -1870,6 +1905,7 @@ function ErasePanel({
                 : eraseCopySavedText(formatTimeOfDay(archive.saved.at))}
             </p>
           ) : null}
+          {archive.saved === undefined ? null : <p>{ERASE_NOT_IN_THE_COPY_TEXT}</p>}
         </KeptVisible>
         {inApp && archive.saved === undefined ? (
           <p>

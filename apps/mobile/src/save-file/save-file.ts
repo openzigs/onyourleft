@@ -22,7 +22,7 @@
  * `apps/web` depends on this package, and an import back would be a cycle.
  *
  * ⚠️ **It says whether the file was saved and never where.** The plugin answers
- * one boolean, so a page learns no path and no folder's name.
+ * in booleans, so a page learns no path and no folder's name.
  *
  * ## In parts
  *
@@ -55,8 +55,16 @@ export interface SaveFilePlugin {
    * that could not be written is a rejection, whose `code` is `OLDER_FILE` on
    * Android when a file the rider already had may be damaged. The app's own copy
    * is deleted after any answer.
+   *
+   * `size` is the whole file's, in bytes: a copy of the app's that is not that
+   * long is a rejection, and no screen opens for it. `unchecked` goes with
+   * `saved` on iOS, for a file that the system took and could not be seen at
+   * that size where it went.
    */
-  finish(options: { readonly id: string }): Promise<{ readonly saved: boolean }>;
+  finish(options: {
+    readonly id: string;
+    readonly size: number;
+  }): Promise<{ readonly saved: boolean; readonly unchecked?: boolean }>;
   /** Forget a file that is not to be saved. */
   discard(options: { readonly id: string }): Promise<void>;
 }
@@ -87,11 +95,14 @@ function base64Of(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** How a save screen ended. `left`: the rider chose no place. */
+export type ShellSaved = 'saved' | 'unchecked' | 'left';
+
 /** A file being handed to the shell in parts. */
 export interface ShellFile {
   append(bytes: Uint8Array): Promise<void>;
   /** Ask the rider where to save it, and whether they did. Nothing may follow. */
-  finish(): Promise<boolean>;
+  finish(): Promise<ShellSaved>;
   /** Give it up unsaved. Never rejects: there is nobody to tell. */
   discard(): Promise<void>;
 }
@@ -101,8 +112,10 @@ let lastScreen: Promise<unknown> = Promise.resolve();
 
 export async function openShellFile(plugin: SaveFilePlugin, name: string): Promise<ShellFile> {
   const { id } = await plugin.begin({ name });
+  let size = 0;
   return {
     append: async (bytes) => {
+      size += bytes.length;
       for (let at = 0; at < bytes.length; at += PART_BYTES) {
         await plugin.append({ id, data: base64Of(bytes.subarray(at, at + PART_BYTES)) });
       }
@@ -110,9 +123,11 @@ export async function openShellFile(plugin: SaveFilePlugin, name: string): Promi
     finish: async () => {
       // Another file's screen is waited for: the plugin would refuse this one,
       // and a whole archive would be thrown away for it.
-      const answer = lastScreen.then(async () => plugin.finish({ id }));
+      const answer = lastScreen.then(async () => plugin.finish({ id, size }));
       lastScreen = answer.catch(() => undefined);
-      return (await answer).saved === true;
+      const { saved, unchecked } = await answer;
+      if (saved !== true) return 'left';
+      return unchecked === true ? 'unchecked' : 'saved';
     },
     discard: async () => {
       await plugin.discard({ id }).catch(() => undefined);
@@ -129,7 +144,7 @@ export async function saveFileInShell(
   plugin: SaveFilePlugin,
   name: string,
   bytes: Uint8Array,
-): Promise<boolean> {
+): Promise<ShellSaved> {
   const file = await openShellFile(plugin, name);
   try {
     await file.append(bytes);

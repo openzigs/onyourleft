@@ -53,6 +53,26 @@ afterEach(async () => {
   await harness.destroy();
 });
 
+describe('the pictures an erase would take and an export carries — #5068', () => {
+  it('are all of them, less the snapshots of a ride in Recently deleted', async () => {
+    const ride = await seedRide(harness, ATHLETE_A);
+    const kept = cameraFrameFor(ATHLETE_A);
+    const snapshot = snapshotFor(ATHLETE_A, ride.id);
+    await harness.write(async (store) => {
+      await store.putCameraFrame(kept);
+      await store.putCameraFrame(snapshot);
+      await store.putCameraFrame(cameraFrameFor(ATHLETE_B));
+    });
+    const pictures = async (): Promise<readonly string[]> =>
+      harness.read(async (store) => [...(await store.readHoldings(ATHLETE_A)).pictures].sort());
+    expect(await pictures()).toStrictEqual([kept.id, snapshot.id].sort());
+    await harness.write(async (store) =>
+      store.moveActivityToRecentlyDeleted(ATHLETE_A, ride.id, ride.startedAt),
+    );
+    expect(await pictures()).toStrictEqual([kept.id]);
+  });
+});
+
 describe('keeping a picture', () => {
   it('survives a round trip, byte for byte', async () => {
     const frame = cameraFrameFor(ATHLETE_A);

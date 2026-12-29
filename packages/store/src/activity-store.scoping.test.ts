@@ -796,6 +796,21 @@ const PROBES: readonly ScopingProbe[] = [
     },
   },
   {
+    member: 'readHoldings',
+    leaks:
+      'every ride, route, workout, picture and unfinished recording on the device, in one read',
+    async run(store, mine, theirs) {
+      const held = await store.readHoldings(mine.owner);
+      everyRowBelongsTo(held.rides, mine.owner);
+      everyRowBelongsTo(held.routes, mine.owner);
+      everyRowBelongsTo(held.workouts, mine.owner);
+      everyRowBelongsTo(held.recordings.sessions, mine.owner);
+      expect(held.rides.map((row) => row.id)).toContain(mine.ride.id);
+      expect([...held.pictures].sort()).toStrictEqual([mine.frame.id, mine.snapshot.id].sort());
+      expect(held.pictures).not.toContain(theirs.frame.id);
+    },
+  },
+  {
     member: 'recoverRecording',
     leaks: "the samples inside another athlete's interrupted ride",
     async run(store, mine, theirs) {

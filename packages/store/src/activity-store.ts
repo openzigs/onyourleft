@@ -316,6 +316,19 @@ export interface WriteCondition<T> {
   readonly onlyIf: (held: T | undefined) => boolean;
 }
 
+/**
+ * What an athlete's own copy of this device has to hold before the device may
+ * be erased — #5068. Read whole by {@link ActivityStore.readHoldings}.
+ */
+export interface AthleteHoldings {
+  readonly rides: readonly ActivitySummary[];
+  readonly routes: readonly RouteRecord[];
+  readonly workouts: readonly WorkoutRecord[];
+  /** Every picture the export carries, by id. No picture is read. */
+  readonly pictures: readonly CameraFrameId[];
+  readonly recordings: RecordingSessionListing;
+}
+
 /** What `deleteAthlete` removed, so a caller can report it. */
 export interface AthleteDeletionCounts {
   readonly activities: number;
@@ -1181,14 +1194,62 @@ export class ActivityStore {
   }
 
   /**
+   * Everything of this athlete's that a copy of the device has to hold before
+   * an erase — #5068. One transaction, so it is one moment. ⚠️ And only reads
+   * of this database, so that {@link ActivityStore.deleteAthlete} can ask again
+   * inside its own.
+   */
+  async readHoldings(owner: AthleteId): Promise<AthleteHoldings> {
+    return this.#db.transaction(
+      'r',
+      [
+        this.#activities,
+        this.#routes,
+        this.#workouts,
+        this.#cameraFrames,
+        this.#recentlyDeleted,
+        this.#recordingSessions,
+      ],
+      async () => {
+        const pictures = new Set(
+          await this.#cameraFrames.where(INDEX.cameraFrameByAthlete).equals(owner).primaryKeys(),
+        );
+        // As `listCameraFrames` leaves them out: with their rides (#1063).
+        for (const ride of await this.#ridesInRecentlyDeleted(owner)) {
+          const away = this.#cameraFrames
+            .where(INDEX.cameraFrameByAthleteAndActivity)
+            .equals([owner, ride]);
+          for (const id of await away.primaryKeys()) pictures.delete(id);
+        }
+        return {
+          rides: await this.listActivitySummaries(owner),
+          routes: await this.listRoutes(owner),
+          workouts: await this.listWorkouts(owner),
+          pictures: [...pictures].map((id) => id as CameraFrameId),
+          recordings: await this.readRecordingSessions(owner),
+        };
+      },
+    );
+  }
+
+  /**
    * Deletes an athlete and everything that belongs to them. See the cascade
    * note at the top of this file.
    *
    * Deleting an athlete who does not exist removes nothing and returns zeroes
    * rather than throwing: erasure is idempotent, and a caller retrying after a
    * crash must not be told the retry failed.
+   *
+   * With a `condition`, only while it accepts what the athlete holds, read
+   * inside this delete's own transaction (#1263's rule, #5068). So nothing
+   * written after the caller looked can go with the rest.
+   *
+   * @throws {StoreConflictError} if `condition` refuses it. Nothing is removed.
    */
-  async deleteAthlete(id: AthleteId): Promise<AthleteDeletionCounts> {
+  async deleteAthlete(
+    id: AthleteId,
+    condition?: WriteCondition<AthleteHoldings>,
+  ): Promise<AthleteDeletionCounts> {
     return this.#db.transaction(
       'rw',
       [
@@ -1221,6 +1282,9 @@ export class ActivityStore {
         this.#trimKeys,
       ],
       async () => {
+        if (condition !== undefined && !condition.onlyIf(await this.readHoldings(id))) {
+          throw new StoreConflictError('what this athlete holds changed since it was read');
+        }
         // The signed records and the device key go with the athlete. The key is
         // the point: erasure that left it behind would leave the private half
         // of the athlete's identity on the device after they asked for

@@ -7,15 +7,17 @@
  */
 
 import { seconds, unixSeconds } from '@onyourleft/domain';
-import { activityId } from '@onyourleft/store';
+import { activityId, type AthleteHoldings } from '@onyourleft/store';
 import {
   ATHLETE_A,
   cameraFrameFor,
   createStoreHarness,
+  recordingFor,
   resetFixtureIds,
   rideFor,
   routeFor,
   seedAthletes,
+  seedEveryTable,
   streamSetFor,
   workoutFor,
   type PersistentStore,
@@ -33,9 +35,13 @@ import {
   type ArchiveOptions,
   type ArchiveOutcome,
 } from './export-archive';
-import { exportEverything, MANIFEST_FILE_NAME } from './export-everything';
+import {
+  ACCOUNT_EXPORT_FRAME_LIMIT,
+  exportEverything,
+  MANIFEST_FILE_NAME,
+} from './export-everything';
 import type { ActivityFileFormat } from './file-format';
-import { everythingHeld } from './held';
+import { heldInCopy, marksOf, stillHolds } from './held';
 import { importActivityFiles } from './import-batch';
 import type { DownloadableFile } from './store-port';
 
@@ -239,6 +245,8 @@ describe('one archive, saved once — #5068', () => {
 
   it('calls it by the day it was made', () => {
     expect(archiveFileName(MADE)).toBe('on-your-left-2026-12-09.zip');
+    expect(archiveFileName(MADE, 2)).toBe('on-your-left-2026-12-09-part-2.zip');
+    expect(archiveFileName(MADE, 13)).toBe('on-your-left-2026-12-09-part-13.zip');
   });
 });
 
@@ -344,7 +352,7 @@ describe('a library too large for one file — #5068', () => {
   it('carries every kept picture once the files of a library hold them all between them', async () => {
     await seed(['One', 'Two']);
     await harness.write(async (store) => store.putCameraFrame(cameraFrameFor(ATHLETE_A)));
-    const now = await harness.read(async (store) => everythingHeld(store, ATHLETE_A));
+    const now = await harness.read(async (store) => marksOf(await store.readHoldings(ATHLETE_A)));
     expect(now).toHaveLength(3);
     const first = await archive(scriptedAppFiles(), { format: 'fit', stopAt: 1 });
     const one = first.kind === 'saved' ? first.report : undefined;
@@ -356,6 +364,58 @@ describe('a library too large for one file — #5068', () => {
     });
     const two = second.kind === 'saved' ? second.report : undefined;
     expect(missing(now, [...(one?.carried ?? []), ...(two?.carried ?? [])])).toStrictEqual([]);
+  });
+
+  it('holds and lacks what Erase says that a copy does', async () => {
+    await seedEveryTable(harness, ATHLETE_A);
+    await harness.write(async (store) => store.setAthleteMaskedWords(ATHLETE_A, ['Zebedee']));
+    const app = scriptedAppFiles();
+    await archive(app, { format: 'fit' });
+    const files = unzip(app.saved[0]?.bytes ?? new Uint8Array());
+    const text = Buffer.concat(files.map((each) => each.bytes)).toString('utf8');
+    const manifest = JSON.parse(
+      Buffer.from(
+        files.find((each) => each.name === MANIFEST_FILE_NAME)?.bytes ?? new Uint8Array(),
+      ).toString('utf8'),
+    ) as {
+      readonly riderTexts: Readonly<Record<'goals' | 'rideNotes' | 'documents', unknown>>;
+      readonly activities: readonly { readonly fileName: string; readonly rideWriteUp: unknown }[];
+      readonly segments: readonly unknown[];
+      readonly privacyZones: readonly unknown[];
+    };
+    // `ERASE_NOT_IN_THE_COPY_TEXT`, clause by clause.
+    expect(files.map((each) => each.name)).not.toContain('Deleted.fit');
+    expect(manifest.activities).toHaveLength(1);
+    expect(text).not.toContain('Zebedee');
+    const efforts = await harness.read(async (store) => {
+      const [ride] = await store.listActivitySummaries(ATHLETE_A);
+      return ride === undefined ? [] : store.listActivityEfforts(ATHLETE_A, ride.id);
+    });
+    expect(efforts).toHaveLength(1);
+    for (const effort of efforts) expect(text).not.toContain(effort.id);
+    // And what is in it, as it was.
+    expect(manifest.riderTexts.goals).not.toBeNull();
+    expect(manifest.riderTexts.rideNotes).toHaveLength(1);
+    expect(manifest.riderTexts.documents).toHaveLength(1);
+    expect(manifest.activities[0]?.rideWriteUp).not.toBeNull();
+    expect(manifest.segments).toHaveLength(1);
+    expect(manifest.privacyZones).toHaveLength(1);
+  });
+
+  it('does not hold the picture after the last one that a file takes', async () => {
+    await harness.write(async (store) => {
+      for (let index = 0; index <= ACCOUNT_EXPORT_FRAME_LIMIT; index += 1)
+        await store.putCameraFrame(cameraFrameFor(ATHLETE_A));
+    });
+    const ended = await archive(scriptedAppFiles(), { format: 'fit' });
+    const carried = new Set(ended.kind === 'saved' ? ended.report.carried : []);
+    expect(carried.size).toBe(ACCOUNT_EXPORT_FRAME_LIMIT);
+    await harness.read(async (store) => {
+      const now = await marksOf(await store.readHoldings(ATHLETE_A));
+      expect(now).toHaveLength(ACCOUNT_EXPORT_FRAME_LIMIT + 1);
+      expect(missing(now, [...carried])).toHaveLength(1);
+      expect(await heldInCopy({ store, athleteId: ATHLETE_A }, carried)).toBeUndefined();
+    });
   });
 
   it('does not hold in full a ride that lost something in its file', async () => {
@@ -416,10 +476,29 @@ describe('a library too large for one file — #5068', () => {
     });
     const ended = await archive(scriptedAppFiles(), { format: 'fit' });
     const carried = ended.kind === 'saved' ? ended.report.carried : undefined;
-    const read = async (): Promise<readonly string[]> =>
-      harness.read(async (store) => everythingHeld(store, ATHLETE_A));
-    expect(missing(await read(), carried)).toStrictEqual([]);
+    const read = async (): Promise<AthleteHoldings> =>
+      harness.read(async (store) => store.readHoldings(ATHLETE_A));
+    const checked = await read();
+    expect(missing(await marksOf(checked), carried)).toStrictEqual([]);
+    expect(stillHolds(checked).onlyIf(await read())).toBe(true);
     await harness.write(write);
-    expect(missing(await read(), carried)).toHaveLength(1);
+    const now = await read();
+    expect(missing(await marksOf(now), carried)).toHaveLength(1);
+    // What the erase asks in its own transaction.
+    expect(stillHolds(checked).onlyIf(now)).toBe(false);
+  });
+
+  it('is asked in the erase of a recording begun since, and of nothing the app works out later', async () => {
+    await seed(['One']);
+    const read = async (): Promise<AthleteHoldings> =>
+      harness.read(async (store) => store.readHoldings(ATHLETE_A));
+    const checked = await read();
+    await harness.write(async (store) =>
+      store.setActivityRideFacts(ATHLETE_A, checked.rides[0]?.id ?? activityId('none'), {}),
+    );
+    expect(stillHolds(checked).onlyIf(await read())).toBe(true);
+    await harness.write(async (store) => store.putRecordingSession(recordingFor(ATHLETE_A)));
+    expect(stillHolds(checked).onlyIf(await read())).toBe(false);
+    expect(stillHolds(checked).onlyIf(undefined)).toBe(false);
   });
 });

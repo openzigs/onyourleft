@@ -37,8 +37,10 @@ import { unzip } from '../testing/unzip';
 
 import { webCryptoDigest } from './browser';
 import {
+  COPY_NOT_CONFIRMED_TEXT,
   ERASE_COPY_SETTLED_LABEL,
   ERASE_NO_COPY_TEXT,
+  ERASE_NOT_IN_THE_COPY_TEXT,
   ERASE_REFUSAL_TEXT,
   eraseDecision,
 } from './erase-device';
@@ -123,6 +125,7 @@ async function open(
   app: AppFiles,
   selection: FileJobId,
   names: readonly string[] = ['One', 'Two'],
+  more: Partial<TransferPort> = {},
 ): Promise<{ readonly port: TransferPort; readonly go: (to: FileJobId) => Promise<void> }> {
   const made = createStoreHarness();
   harness = made;
@@ -159,6 +162,7 @@ async function open(
     rememberedSensors: forget,
     changedWorkouts: forget,
     athleteRow: { id: ATHLETE_A, displayName: 'You', createdAt: unixSeconds(1_760_000_000) },
+    ...more,
   };
   // The heading and the landmark are the shell's.
   const page = (at: FileJobId): JSX.Element => (
@@ -231,6 +235,21 @@ describe('one ride, in an app — #5068', () => {
     await until(() => /saved/.test(screen()), 'an answer');
     expect(screen()).toContain('This ride was saved in the folder you chose.');
     expect(app.saved.map((each) => each.name)).toStrictEqual(['One.fit']);
+    audited();
+  });
+
+  it('is not called saved when the system could not be asked for it', async () => {
+    await open(
+      scriptedAppFiles(() => 'unchecked'),
+      'export',
+      ['One'],
+    );
+    await press('Export');
+    await until(() => screen().includes('could not check'), 'an answer');
+    expect(screen()).toContain(
+      'The file went to the place you chose, but this app could not check that all of it is there. Open the file to make sure.',
+    );
+    expect(screen()).not.toContain('was saved');
     audited();
   });
 
@@ -356,8 +375,7 @@ describe('what a saved archive is said to hold — #5068', () => {
         'and the file says which. 1 picture you kept did not fit in it.',
     );
     expect(archiveSentence(whole, { current: false })).toBe(
-      'One file with 3 rides was saved in the folder you chose. ' +
-        'It is not a complete copy of what this device holds now.',
+      'One file with 3 rides was saved in the folder you chose. ' + COPY_NOT_CONFIRMED_TEXT,
     );
   });
 
@@ -368,7 +386,7 @@ describe('what a saved archive is said to hold — #5068', () => {
     const sentence = archiveSentence(whole, { format });
     expect(sentence).toContain(said);
     for (const each of lossyChannelNames(format)) expect(sentence).toContain(each);
-    expect(sentence).toMatch(/, so this is not a complete copy\. FIT keeps more\.$/);
+    expect(sentence).toMatch(/\. FIT keeps more\.$/);
   });
 
   it('says what one ride lost in a format that holds the rest', () => {
@@ -377,6 +395,13 @@ describe('what a saved archive is said to hold — #5068', () => {
     const outcomes = [{ ...outcome, lost, reason: undefined, signedRecord: undefined }];
     expect(archiveSentence({ ...whole, outcomes })).toContain(
       'Not everything fitted in the ride files: a value this format cannot hold was left out.',
+    );
+  });
+
+  it('is not called saved when the system could not be asked for it', () => {
+    expect(archiveSentence(whole, { unchecked: true, current: false })).toBe(
+      'One file with 3 rides went to the place you chose, but this app could not check that all ' +
+        'of it is there. Open the file to make sure.',
     );
   });
 
@@ -449,14 +474,17 @@ describe('erase, in an app — #5068', () => {
     },
   );
 
-  it('says when a complete copy was saved, and then asks only for the phrase', async () => {
+  it('says what a saved copy holds and what it does not, and then asks only for the phrase', async () => {
     const { port, go } = await open(scriptedAppFiles(), 'everything');
     await press('Export everything');
     await until(() => screen().includes('was saved'), 'the end');
     await go('erase');
     expect(screen()).toMatch(
-      /Export everything saved a complete copy at \d+:\d\d.*, in the folder you chose\./,
+      /Export everything saved a copy of every ride on this device at \d+:\d\d.*, in the folder you chose\./,
     );
+    // Beside the button, and not behind the job's ⓘ.
+    expect(screen()).toContain(ERASE_NOT_IN_THE_COPY_TEXT);
+    expect(screen()).not.toMatch(/complete copy/);
     expect(box()).toBeUndefined();
     audited();
     await erase();
@@ -536,7 +564,7 @@ describe('erase, in an app — #5068', () => {
     await go('everything');
     await until(() => screen().includes('was saved'), 'the end');
     expect(screen()).toContain('One file with 2 rides was saved in the folder you chose.');
-    expect(screen()).toContain('It is not a complete copy of what this device holds now.');
+    expect(screen()).toContain(COPY_NOT_CONFIRMED_TEXT);
     await go('erase');
     expect(screen()).toContain(ERASE_NO_COPY_TEXT);
     await erase();
@@ -590,6 +618,154 @@ describe('erase, in an app — #5068', () => {
     expect(await held(port)).toBe(3);
   });
 
+  const startRecording = async (): Promise<void> => {
+    await harness?.write(async (store) =>
+      store.putRecordingSession({
+        id: recordingSessionId('riding'),
+        athleteId: ATHLETE_A,
+        startedAt: unixSeconds(1_760_000_000),
+        sampleInterval: seconds(1),
+        state: 'recording',
+        updatedAt: unixSeconds(1_760_000_000),
+        pauses: [],
+      }),
+    );
+  };
+  const putRide = async (name: string): Promise<void> => {
+    await harness?.write(async (store) => {
+      const ride = rideFor(ATHLETE_A, { name, hasPosition: true });
+      await store.putActivity(ride);
+      await store.putStreamSet(streamSetFor(ride, { sampleCount: 30 }));
+    });
+  };
+
+  /** Files, over a store that does this first each time everything is read for Erase. */
+  async function openOver(before: {
+    readHoldings?: () => Promise<void>;
+    deleteAthlete?: () => Promise<void>;
+  }): Promise<Awaited<ReturnType<typeof open>>> {
+    const opened = await open(scriptedAppFiles(), 'everything');
+    const { store } = opened.port;
+    const read = store.readHoldings.bind(store);
+    const remove = store.deleteAthlete.bind(store);
+    vi.spyOn(store, 'readHoldings').mockImplementation(async (owner) => {
+      await before.readHoldings?.();
+      return read(owner);
+    });
+    vi.spyOn(store, 'deleteAthlete').mockImplementation(async (owner, condition) => {
+      await before.deleteAthlete?.();
+      return remove(owner, condition);
+    });
+    return opened;
+  }
+
+  it('erases no ride written between the check and the erase', async () => {
+    let late = async (): Promise<void> => putRide('Late');
+    const { port, go } = await openOver({
+      deleteAthlete: async () => {
+        await late();
+        late = async () => Promise.resolve();
+      },
+    });
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    await go('erase');
+    expect(box()).toBeUndefined();
+    await erase();
+    await until(() => screen().includes('Nothing was erased'), 'the refusal');
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-out-of-date']);
+    expect(await held(port)).toBe(3);
+    expect(box()?.checked).toBe(false);
+  });
+
+  it('erases no snapshot that is still waiting for its ride', async () => {
+    let waitingNow = 0;
+    const forgotten = vi.fn();
+    const { port, go } = await open(scriptedAppFiles(), 'everything', undefined, {
+      heldSnapshots: { forget: forgotten, snapshotsWaiting: () => waitingNow },
+    });
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    await go('erase');
+    expect(box()).toBeUndefined();
+    waitingNow = 1;
+    await erase();
+    await until(() => screen().includes('Nothing was erased'), 'the refusal');
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-out-of-date']);
+    expect(forgotten).not.toHaveBeenCalled();
+    expect(await held(port)).toBe(2);
+  });
+
+  it('takes a device that cannot be read for one with no copy, and erases nothing of it', async () => {
+    let broken = true;
+    const { port, go } = await openOver({
+      readHoldings: async () => (broken ? Promise.reject(new Error('gone')) : Promise.resolve()),
+    });
+    await press('Export everything');
+    await until(() => screen().includes('was saved'), 'the end');
+    expect(screen()).toContain(COPY_NOT_CONFIRMED_TEXT);
+    broken = false;
+    await press('Export everything');
+    await until(() => !screen().includes(COPY_NOT_CONFIRMED_TEXT), 'the next');
+    await until(() => screen().includes('was saved'), 'the next end');
+    broken = true;
+    await go('erase');
+    expect(box()).toBeUndefined();
+    await erase();
+    await until(() => screen().includes('Nothing was erased'), 'the refusal');
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT.failed);
+    expect(await held(port)).toBe(2);
+  });
+
+  it('asks again though the box was ticked before the copy was saved', async () => {
+    const { app, answer } = waiting();
+    const { port, go } = await open(app, 'everything');
+    await press('Export everything');
+    await until(() => app.screens.length === 1, 'the save screen');
+    await go('erase');
+    box()?.click();
+    await settle();
+    expect(box()?.checked).toBe(true);
+    answer('choose');
+    await until(() => box() === undefined, 'the copy');
+    await putRide('Late');
+    await erase();
+    await until(() => screen().includes('Nothing was erased'), 'the refusal');
+    expect(box()?.checked).toBe(false);
+    await erase();
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-not-settled']);
+    expect(await held(port)).toBe(3);
+  });
+
+  it('does not rest on a file that the system took and could not be asked for', async () => {
+    const app = scriptedAppFiles(() => 'unchecked');
+    const { port, go } = await open(app, 'everything');
+    await press('Export everything');
+    await until(() => screen().includes('went to the place you chose'), 'the end');
+    expect(screen()).not.toContain('was saved');
+    audited();
+    await go('erase');
+    expect(screen()).toContain(ERASE_NO_COPY_TEXT);
+    await erase();
+    expect(screen()).toContain(ERASE_REFUSAL_TEXT['copy-not-settled']);
+    expect(await held(port)).toBe(2);
+  });
+
+  it('rests on no library whose first file could not be checked', async () => {
+    full.at = 1;
+    let screens = 0;
+    const app = scriptedAppFiles(() => ((screens += 1) === 1 ? 'unchecked' : 'choose'));
+    const { go } = await open(app, 'everything');
+    await press('Export everything');
+    await until(() => screen().includes('Press Continue export'), 'the first file');
+    await press('Continue export');
+    await until(() => screen().includes('the end of your library'), 'the second file');
+    expect(app.saved[1]?.name).toMatch(/-part-2\.zip$/);
+    expect(screen()).toContain(COPY_NOT_CONFIRMED_TEXT);
+    await go('erase');
+    expect(box()).toBeDefined();
+  });
+
   it.each([
     [
       'a ride',
@@ -608,20 +784,35 @@ describe('erase, in an app — #5068', () => {
         await store.putRoute(routeFor(ATHLETE_A));
       },
     ],
+    ['a recording in progress', startRecording],
     [
-      'a recording in progress',
+      'a recording this build cannot read',
       async () => {
-        await harness?.write(async (store) =>
-          store.putRecordingSession({
-            id: recordingSessionId('riding'),
-            athleteId: ATHLETE_A,
-            startedAt: unixSeconds(1_760_000_000),
-            sampleInterval: seconds(1),
-            state: 'recording',
-            updatedAt: unixSeconds(1_760_000_000),
-            pauses: [],
-          }),
-        );
+        await startRecording();
+        const database = await new Promise<IDBDatabase>((resolve, reject) => {
+          const opening = indexedDB.open(harness?.databaseName ?? '');
+          opening.onsuccess = () => {
+            resolve(opening.result);
+          };
+          opening.onerror = () => {
+            reject(new Error('could not open the database'));
+          };
+        });
+        await new Promise<void>((resolve, reject) => {
+          const transaction = database.transaction('recordingSessions', 'readwrite');
+          const table = transaction.objectStore('recordingSessions');
+          const reading = table.get('riding');
+          reading.onsuccess = () => {
+            table.put({ ...(reading.result as object), startedAt: 'zzzz' });
+          };
+          transaction.oncomplete = () => {
+            resolve();
+          };
+          transaction.onerror = () => {
+            reject(new Error('could not write the row'));
+          };
+        });
+        database.close();
       },
     ],
   ])('asks the device again when Erase is pressed: %s since the copy', async (_, write) => {
@@ -670,6 +861,10 @@ describe('erase, in an app — #5068', () => {
     await press('Continue export');
     await until(() => screen().includes('the end of your library'), 'the second file');
     expect([rides(app, 0), rides(app, 1)]).toStrictEqual([['One.fit'], ['Two.fit']]);
+    // Under one name, Replace on the second save screen would remove the first.
+    const [first = '', second = ''] = app.saved.map((each) => each.name);
+    expect(first).toMatch(/^on-your-left-\d{4}-\d\d-\d\d\.zip$/);
+    expect(second).toBe(first.replace('.zip', '-part-2.zip'));
     await go('erase');
     expect(box()).toBeUndefined();
     await erase();
@@ -685,7 +880,7 @@ describe('erase, in an app — #5068', () => {
     expect(screen()).toContain('1 ride could not be put in it');
     await press('Continue export');
     await until(() => screen().includes('the end of your library'), 'the second file');
-    expect(screen()).toContain('It is not a complete copy of what this device holds now.');
+    expect(screen()).toContain(COPY_NOT_CONFIRMED_TEXT);
     await go('erase');
     expect(screen()).toContain(ERASE_NO_COPY_TEXT);
     expect(box()).toBeDefined();
@@ -693,7 +888,7 @@ describe('erase, in an app — #5068', () => {
 
   it('counts only the files of this export: a new one starts from nothing', async () => {
     full.at = 1;
-    const { go } = await openTwo(['One', 'Two']);
+    const { app, go } = await openTwo(['One', 'Two']);
     await press('Export everything');
     await until(() => screen().includes('Press Continue export'), 'the first file');
     await press('Continue export');
@@ -701,6 +896,11 @@ describe('erase, in an app — #5068', () => {
     // Only the first of the two rides is in the file the rider saves now.
     await press('Export everything');
     await until(() => screen().includes('Press Continue export'), 'the first file again');
+    expect(app.saved.map((each) => /-part-\d/.exec(each.name)?.[0])).toStrictEqual([
+      undefined,
+      '-part-2',
+      undefined,
+    ]);
     await go('erase');
     expect(screen()).toContain(ERASE_NO_COPY_TEXT);
   });

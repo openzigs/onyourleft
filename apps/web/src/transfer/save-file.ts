@@ -26,6 +26,13 @@ import { platformCapacitor, shellKind, type CapacitorGlobal } from '../support/c
 import { saveWithAnchor } from './browser';
 import type { AppFile, DownloadableFile, SavedTo, SaveFile } from './store-port';
 
+/** What the shell's answers are called here. */
+const SHELL_SAID: Readonly<Record<Mobile.ShellSaved, SavedTo>> = {
+  saved: 'chosen',
+  unchecked: 'unchecked',
+  left: 'cancelled',
+};
+
 /** What saving in a shell needs of `@onyourleft/mobile`: named as a type, loaded by an `import()`. */
 export type ShellSaveModule = Pick<
   typeof Mobile,
@@ -58,12 +65,8 @@ export function platformFileSaver(
   return {
     save: async (file) => {
       const mobile = await load();
-      const saved = await mobile.saveFileInShell(
-        mobile.capacitorSaveFilePlugin(),
-        file.fileName,
-        file.bytes,
-      );
-      return saved ? 'chosen' : 'cancelled';
+      const plugin = mobile.capacitorSaveFilePlugin();
+      return SHELL_SAID[await mobile.saveFileInShell(plugin, file.fileName, file.bytes)];
     },
     openFile: async (fileName) => {
       const mobile = await load();
@@ -75,7 +78,7 @@ export function platformFileSaver(
           // A long archive outlasts a rider's patience, and Android opens no
           // screen for an app that is not on the display.
           await pageShown();
-          return (await file.finish()) ? 'chosen' : 'cancelled';
+          return SHELL_SAID[await file.finish()];
         },
       };
     },
@@ -136,7 +139,16 @@ export interface SaveSaid {
   readonly label?: string;
 }
 
-const NOT_SAVED: Readonly<Record<'cancelled' | 'failed' | 'damaged', SaveSaid>> = {
+/** Said of an `unchecked` one, after where it went. */
+export const UNCHECKED_TEXT =
+  'went to the place you chose, but this app could not check that all of it is there. Open the ' +
+  'file to make sure.';
+
+/** What is said of a file that no screen may call saved. */
+export const NOT_SAVED: Readonly<
+  Record<'unchecked' | 'cancelled' | 'failed' | 'damaged', SaveSaid>
+> = {
+  unchecked: { tone: 'warning', label: 'Not checked', text: `The file ${UNCHECKED_TEXT}` },
   cancelled: { tone: 'info', label: 'Not saved', text: 'The file was not saved.' },
   failed: {
     tone: 'warning',

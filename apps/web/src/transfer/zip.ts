@@ -61,7 +61,13 @@ async function deflated(bytes: Uint8Array): Promise<Uint8Array | undefined> {
     .write(bytes.slice())
     .then(async () => writer.close())
     .catch(() => undefined);
-  return new Uint8Array(await new Response(readable).arrayBuffer());
+  // Read by hand: a `Response` would do it, and only a transport names one here.
+  const reader = readable.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    chunks.push(next.value);
+  }
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
 /** Little-endian fields, each `[value, bytes]`, then `tail`. */

@@ -735,7 +735,24 @@ describe('recovery addresses — #3742', () => {
 });
 
 describe('the recovery codes’ file, in an app — #5068', () => {
-  it.each(['choose', 'leave', 'fail'] as const)(
+  it('says that it could not be checked, when the system does not answer for it', async () => {
+    const app = scriptedAppFiles(() => 'unchecked');
+    mounted = await mount(
+      <RecoveryCodesPanel
+        codes={CODES}
+        onDone={() => undefined}
+        out={browserCodesOut(appShell(), undefined, app.saver.save)}
+      />,
+    );
+    await pressNamed(RECOVERY_CODES_TEXT.save);
+    await settle();
+    await settle();
+    expect(text()).toContain('this app could not check that all of it is there');
+    expect(text()).not.toContain(RECOVERY_CODES_TEXT.saved);
+    expect(text()).not.toContain(RECOVERY_CODES_TEXT.notSaved);
+  });
+
+  it.each(['choose', 'leave', 'fail', 'damage'] as const)(
     'is called saved only when it was: %s',
     async (how) => {
       const app = scriptedAppFiles(() => how);

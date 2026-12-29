@@ -387,6 +387,11 @@
  * the parser's own under a Details toggle, both recorded. No other record
  * changes.
  *
+ * ⚠️ **Edited by #5068, awaiting the owner's approval of its wording**, on
+ * Files → Export everything on both walks: one line REWORDED, because it had
+ * become false. No export holds the rides in Recently deleted or a lap's
+ * figures, so it no longer says "a complete copy".
+ *
  * #4387: the Credits screen's two walks lose the field life's "Modified by
  * this app" line and its path. The cows and sheep in `field_life.glb` are
  * now modelled by this repository's pipeline, and the screen credits only
@@ -852,11 +857,14 @@ describe('#666 — every sentence a route rendered on main still renders on it',
    * button beside a ride still says "Export", but a device with no ride has
    * none); and the export job's "import one above", which was false once
    * Import was a job of its own beside it rather than a section above it.
+   * And one #5068 reworded since: no export is a complete copy.
    */
   const REWORDED_BY_3648: Readonly<Record<string, string>> = {
     Export: 'Export a ride',
     'Record one, or import one above, and it can be exported from here.':
       'Record one, or import one, and it can be exported from here.',
+    'That is what makes it a complete copy, and it is why it deserves the same care as the rides themselves.':
+      'That is why it deserves the same care as the rides themselves.',
   };
 
   for (const data of ['empty', 'populated'] as const) {

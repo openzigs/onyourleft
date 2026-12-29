@@ -110,6 +110,24 @@ describe('SaveFilePlugin.java (#5068)', () => {
     expect(plugin).not.toMatch(/readAllBytes|ByteArrayOutputStream|byte\[\] contents/);
   });
 
+  it('offers no copy that lacks a part: not one it could not add, close, or count in full — #5068', () => {
+    const failed =
+      /\{\s*part\.file\.delete\(\);\s*call\.reject\("The file could not be written"\);\s*return;\s*\}/;
+    const offer = method('void offer(');
+    expect(offer).toMatch(
+      new RegExp(
+        String.raw`if \(!close\(part\) \|\| part\.file\.length\(\) != call\.getData\(\)\.optLong\("size", -1\)\) ${failed.source}`,
+      ),
+    );
+    expect(offer.indexOf('optLong("size", -1)')).toBeLessThan(offer.indexOf('chooser.launch('));
+    expect(method('boolean close(')).toMatch(
+      /part\.out\.close\(\);\s*return true;\s*\} catch \(IOException failed\) \{\s*return false;/,
+    );
+    expect(method('void add(')).toMatch(
+      /catch \(IOException failed\) \{\s*call\.reject\("The file could not be written"\);\s*return;\s*\}\s*call\.resolve\(\);/,
+    );
+  });
+
   it('keeps no copy of its own: not after a save, a failure or a rider who left, nor from a last run — #5068', () => {
     expect(method('void chosen(')).toMatch(
       /if \(place == null\) \{\s*if \(file != null\) files\.execute\(file::delete\);/,

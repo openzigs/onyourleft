@@ -52,6 +52,8 @@ export const ARCHIVE_STOP_BYTES = 3 * 1024 ** 3;
 export type ArchiveOutcome =
   /** The system wrote the file. */
   | { readonly kind: 'saved'; readonly report: AccountExportReport }
+  /** The system took the file, and the app could not see all of it where it went. */
+  | { readonly kind: 'unchecked'; readonly report: AccountExportReport }
   /** The rider left the save screen: there is no file. */
   | { readonly kind: 'cancelled' }
   /** The rider stopped the export: there is no file. */
@@ -62,15 +64,21 @@ export interface ArchiveOptions extends Omit<AccountExportOptions, 'onFile' | 'l
   readonly signal: AbortSignal;
   /** Everything is in the file, and the system's save screen is about to open. */
   readonly onReady: () => void;
+  /** Which file of the library this is, from 1. */
+  readonly part?: number | undefined;
   readonly now?: (() => Date) | undefined;
   /** Smaller in a test, which cannot make three gigabytes. */
   readonly stopAt?: number | undefined;
 }
 
-/** What the file is called: the day it was made, as the rider's own clock has it. */
-export function archiveFileName(made: Date): string {
+/**
+ * What the file is called: the day it was made, as the rider's own clock has it.
+ * ⚠️ And its number after the first: two of one name, and *Replace* on the second
+ * save screen removes the first.
+ */
+export function archiveFileName(made: Date, part = 1): string {
   const two = (value: number): string => String(value).padStart(2, '0');
-  return `on-your-left-${String(made.getFullYear())}-${two(made.getMonth() + 1)}-${two(made.getDate())}.zip`;
+  return `on-your-left-${String(made.getFullYear())}-${two(made.getMonth() + 1)}-${two(made.getDate())}${part === 1 ? '' : `-part-${String(part)}`}.zip`;
 }
 
 /**
@@ -80,7 +88,7 @@ export function archiveFileName(made: Date): string {
 export async function exportArchive(options: ArchiveOptions): Promise<ArchiveOutcome> {
   const { openFile, onReady, signal, stopAt = ARCHIVE_STOP_BYTES } = options;
   const made = options.now?.() ?? new Date();
-  const file = await openFile(archiveFileName(made));
+  const file = await openFile(archiveFileName(made, options.part));
   const zip = zipWriter(file.append, made);
   // Its own signal: a full archive ends the run as a rider's Stop does, between
   // two rides, and leaves a cursor for the next file.
@@ -114,5 +122,7 @@ export async function exportArchive(options: ArchiveOptions): Promise<ArchiveOut
   }
   onReady();
   // Nothing to discard after this: the shell deletes its copy whatever it answers.
-  return (await file.save()) === 'chosen' ? { kind: 'saved', report } : { kind: 'cancelled' };
+  const how = await file.save();
+  if (how === 'unchecked') return { kind: how, report };
+  return how === 'chosen' ? { kind: 'saved', report } : { kind: 'cancelled' };
 }

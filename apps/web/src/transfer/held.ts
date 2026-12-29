@@ -8,41 +8,71 @@
  * say that: a ride can be imported, recorded or restored while the copy is
  * being made. So both sides are lists of marks, one for each ride, route,
  * workout and kept picture. `export-everything.ts` makes its list from the rows
- * it wrote, and {@link everythingHeld} is read when the rider presses Erase.
+ * it wrote, and {@link heldInCopy} is asked when the rider presses Erase. What it
+ * read is compared once more by the erase itself, in the one transaction that
+ * removes it ({@link stillHolds}), so a ride written in between stops the erase.
  *
  * A mark is of what the row says and not of its id alone, so an edit since the
  * copy is something that the copy does not hold.
  */
 
-import type { AthleteId } from '@onyourleft/store';
+import type { AthleteHoldings, WriteCondition } from '@onyourleft/store';
 
-import { ACCOUNT_EXPORT_FRAME_LIMIT, pictureMark, rideMark, rowMark } from './export-everything';
-import type { AccountStore, TransferStore } from './store-port';
+import { pictureMark, rideMark, rowMark } from './export-everything';
+import type { AccountStore, TransferPort } from './store-port';
+
+/** The recordings not yet saved as rides, which no export carries. */
+function unsaved({ sessions, unreadable }: AthleteHoldings['recordings']): readonly string[] {
+  return [...sessions.filter((recording) => recording.savedAs === undefined), ...unreadable].map(
+    (recording) => `recording ${String(recording.id)}`,
+  );
+}
+
+/** A mark for everything held: what an export could have carried, and what none does. */
+export async function marksOf(held: AthleteHoldings): Promise<readonly string[]> {
+  return [
+    ...held.rides.map(rideMark),
+    ...(await Promise.all([...held.routes, ...held.workouts].map(rowMark))),
+    ...held.pictures.map(pictureMark),
+    ...unsaved(held.recordings),
+  ];
+}
 
 /**
- * A mark for everything on this device that an erase would take and an export
- * could have carried, and one for each recording not yet saved as a ride, which
- * no export carries.
+ * What this device holds now, if `carried` is all of it.
+ *
+ * ⚠️ A side-camera snapshot still in memory is in no copy, and no transaction
+ * can see it. It is asked for last, with nothing awaited after it, and the
+ * erase forgets the snapshots before it waits for anything.
  */
-export async function everythingHeld(
-  store: TransferStore & AccountStore,
-  athleteId: AthleteId,
-): Promise<readonly string[]> {
-  const [rides, routes, workouts, pictures, recordings] = await Promise.all([
-    store.listActivitySummaries(athleteId),
-    store.listRoutes(athleteId),
-    store.listWorkouts(athleteId),
-    // One more than any copy holds: past that, how many more changes nothing.
-    store.listCameraFrames(athleteId, ACCOUNT_EXPORT_FRAME_LIMIT + 1),
-    store.readRecordingSessions(athleteId),
-  ]);
-  return [
-    ...rides.map(rideMark),
-    ...(await Promise.all([...routes, ...workouts].map(rowMark))),
-    ...pictures.map((picture) => pictureMark(picture.id)),
-    ...recordings.sessions
-      .filter((recording) => recording.savedAs === undefined)
-      .map((recording) => `recording ${recording.id}`),
-    ...recordings.unreadable.map((recording) => `recording ${String(recording.id)}`),
-  ];
+export async function heldInCopy(
+  {
+    store,
+    athleteId,
+    heldSnapshots,
+  }: {
+    readonly store: Pick<AccountStore, 'readHoldings'>;
+  } & Pick<TransferPort, 'athleteId' | 'heldSnapshots'>,
+  carried: ReadonlySet<string>,
+): Promise<AthleteHoldings | undefined> {
+  const held = await store.readHoldings(athleteId);
+  const whole = (await marksOf(held)).every((mark) => carried.has(mark));
+  return whole && (heldSnapshots?.snapshotsWaiting() ?? 0) === 0 ? held : undefined;
+}
+
+/**
+ * Whether the device still holds what was `checked`, for the erase to ask inside
+ * its own transaction. ⚠️ So with no digest, which a transaction does not wait
+ * for: the rows themselves are compared.
+ */
+export function stillHolds(checked: AthleteHoldings): WriteCondition<AthleteHoldings> {
+  const textOf = (held: AthleteHoldings): string =>
+    JSON.stringify([
+      held.rides.map(rideMark),
+      held.routes,
+      held.workouts,
+      held.pictures,
+      unsaved(held.recordings),
+    ]);
+  return { onlyIf: (now) => now !== undefined && textOf(now) === textOf(checked) };
 }

@@ -93,7 +93,7 @@ describe('SaveFilePlugin.swift answers the web side (#5068)', () => {
     // A pick that names no copy is a failure, not a rider who left; then a copy cut short.
     const none = picked.indexOf('guard let place else');
     const short = picked.indexOf('written != asked.size');
-    const saved = picked.indexOf('call.resolve(["saved": true])');
+    const saved = picked.lastIndexOf('call.resolve(["saved": true])');
     expect(none).toBeGreaterThan(0);
     expect(short).toBeGreaterThan(none);
     expect(saved).toBeGreaterThan(short);
@@ -101,10 +101,30 @@ describe('SaveFilePlugin.swift answers the web side (#5068)', () => {
       expect(end).toMatch(
         /\{\s*asked\.call\.reject\("The file could not be written"\)\s*return\s*\}/,
       );
-    expect(plugin.match(/"saved": true/g)).toHaveLength(1);
+    // One whose size the system does not say was taken, and is not called saved.
+    expect(picked).toMatch(
+      /guard let written = Self\.size\(of: place\) else \{\s*asked\.call\.resolve\(Self\.unchecked\)\s*return\s*\}\s*if written != asked\.size \{/,
+    );
+    expect(plugin).toContain('private static let unchecked = ["saved": true, "unchecked": true]');
+    expect(plugin.match(/"saved": true\]/g)).toHaveLength(1);
     expect(picked).not.toContain('"saved": false');
-    // Counted while the file is still there: the system takes it away.
-    expect(method('func close(')).toContain('let size = Self.size(of: part.file)');
+  });
+
+  it('offers no copy that lacks a part: not one it could not add, close, or count in full — #5068', () => {
+    const close = method('func close(');
+    const failed = String.raw`try\? FileManager\.default\.removeItem\(at: part\.folder\)\s*call\.reject\("The file could not be written"\)\s*return\s*\}`;
+    expect(close).toMatch(
+      new RegExp(String.raw`try part\.out\.close\(\)\s*\} catch \{\s*${failed}`),
+    );
+    expect(close).toMatch(
+      new RegExp(
+        String.raw`guard let size = call\.getInt\("size"\), Self\.size\(of: part\.file\) == size else \{\s*${failed}`,
+      ),
+    );
+    expect(close.indexOf('== size')).toBeLessThan(close.indexOf('self.offer('));
+    expect(method('func add(')).toMatch(
+      /try part\.out\.write\(contentsOf: data\)\s*\} catch \{\s*call\.reject\("The file could not be written"\)\s*return\s*\}\s*call\.resolve\(\)/,
+    );
   });
 
   it('lets a pick win over the screen having gone, and keeps the file the system may be reading — #5068', () => {
@@ -122,10 +142,15 @@ describe('SaveFilePlugin.swift answers the web side (#5068)', () => {
       /guard self\.waiting === asked else \{ return \}\s*self\.waiting = nil\s*self\.files\.async \{/,
     );
     expect(then).toContain('self.remove(asked.part, after: Self.kept)');
-    // A file the system took was saved, though it said that the rider cancelled.
+    // The system may take a file and say that the rider cancelled. Where it is
+    // now nobody can ask, so it is not called saved.
     expect(then).toMatch(
-      /let taken = !FileManager\.default\.fileExists\(atPath: asked\.part\.file\.path\)[\s\S]*resolve\(\["saved": taken\]\)/,
+      /let taken = !FileManager\.default\.fileExists\(atPath: asked\.part\.file\.path\)[\s\S]*resolve\(taken \? Self\.unchecked : \["saved": false\]\)/,
     );
+    // With no wait, a pick told after the screen has gone is a rider who left.
+    const grace = Number(/static let grace: TimeInterval = ([\d.]+)\n/.exec(plugin)?.[1]);
+    expect(grace).toBeGreaterThanOrEqual(2);
+    expect(grace).toBeLessThanOrEqual(5);
     // And a screen that answers late is not taken for the next one.
     for (const each of [gone, method('func picked(')])
       expect(each).toContain('guard let asked = waiting, asked.picker === screen else { return }');
