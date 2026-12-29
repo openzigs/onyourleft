@@ -19,10 +19,12 @@ const plugin = readFileSync(
   join(ANDROID, 'java/dev/openzigs/onyourleft/SaveFilePlugin.java'),
   'utf8',
 ).replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '');
-const manifest = readFileSync(join(ANDROID, 'AndroidManifest.xml'), 'utf8').replace(
-  /<!--[\s\S]*?-->/g,
-  '',
-);
+/** Every permission the manifest names in an element of its own, commented out or not. */
+const permissions = [
+  ...readFileSync(join(ANDROID, 'AndroidManifest.xml'), 'utf8').matchAll(
+    /<uses-permission\s[^>]*android:name="([^"]+)"/g,
+  ),
+].map((each) => each[1]);
 const adapter = readFileSync(join(import.meta.dirname, '../save-file/save-file.ts'), 'utf8');
 
 /** The name `save-file.ts` hands `registerPlugin`. */
@@ -43,7 +45,8 @@ describe('SaveFilePlugin.java (#5064)', () => {
   it('asks the system for one document, and the app for no storage permission', () => {
     expect(plugin).toContain('new ActivityResultContracts.CreateDocument(ANY_FILE)');
     expect(plugin).toContain('chooser.launch(name)');
-    expect(manifest).not.toMatch(/(READ|WRITE|MANAGE)_\w*STORAGE|READ_MEDIA/);
+    expect(permissions).toContain('android.permission.BLUETOOTH_CONNECT');
+    expect(permissions.filter((each) => /STORAGE|READ_MEDIA/.test(each ?? ''))).toStrictEqual([]);
   });
 
   it('keeps the ride’s bytes out of the activity’s saved state, which cannot hold them', () => {
