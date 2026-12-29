@@ -7928,7 +7928,7 @@ function riderPartOf(text: string): string | undefined {
   if (text.includes('uniform sampler2D oylSilhouette;')) return 'shadow';
   if (!text.includes('vOylRiderBounce')) return undefined;
   if (text.includes('attribute float oylFold;')) return 'body';
-  if (text.includes('uniform sampler2D oylAtlas;')) return 'people';
+  if (text.includes('uniform sampler2D oylHeads;')) return 'people';
   if (text.includes('attribute vec3 oylKitJersey;')) return 'stylised rider';
   const [rough, bent] = [
     text.includes('#define USE_ROUGHNESSMAP'),
