@@ -42,7 +42,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { Matrix4, Vector3 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { metres } from '@onyourleft/domain';
@@ -746,8 +745,9 @@ describe('a view keeps the other riders in the bodies they are drawn in — #500
     const riders = realisticRidersOfLoadedWorld();
     if (riders === undefined) throw new Error('no realistic world is loaded');
     const line = { eyeX: 0, eyeZ: -8, riderX: 0, riderZ: 0, alongX: 0, alongZ: 1 };
-    const given = (): readonly { at: Matrix4; share: number }[] => {
-      const found: { at: Matrix4; share: number }[] = [];
+    type Haze = Parameters<Parameters<RealisticRiderBelt['eachHaze']>[0]>;
+    const given = (): readonly { at: Haze[0]; share: number }[] => {
+      const found: { at: Haze[0]; share: number }[] = [];
       riders.eachHaze((wheel, share) => found.push({ at: wheel.clone(), share }));
       return found;
     };
@@ -773,7 +773,7 @@ describe('a view keeps the other riders in the bodies they are drawn in — #500
       expect(hazes.map(({ share }) => share)).toEqual([1, 1, 1, 1]);
       for (const slot of [0, 1]) {
         const { parts, at: instance } = riders.bicycleIn(slot);
-        const world = new Matrix4();
+        const world = parts.matrix.clone();
         parts.getMatrixAt(instance, world);
         const steer = parts.geometry.getAttribute('oylRiderInstance').getX(instance);
         // Not vacuous: the bars are turned.
@@ -782,7 +782,7 @@ describe('a view keeps the other riders in the bodies they are drawn in — #500
           [0, 'wheelR', AERO_REAR_HUB_Z],
           [1, 'wheelF', AERO_FRONT_HUB_Z],
         ] as const) {
-          const haze = hazes[2 * slot + index]?.at ?? new Matrix4();
+          const haze = hazes[2 * slot + index]?.at ?? parts.matrix.clone();
           // Points of the haze's own plane land where the wheel's own do.
           for (const [y, z] of [
             [0, 0],
@@ -794,8 +794,11 @@ describe('a view keeps the other riders in the bodies they are drawn in — #500
               { x: 0, y: WHEEL_RADIUS + y, z: hub + z },
               { steer, wheel: 0, crank: 0, pedals: [0, 0] },
             );
-            const expected = new Vector3(moved.x, moved.y, moved.z).applyMatrix4(world);
-            const got = new Vector3(0, y, z).applyMatrix4(haze);
+            const expected = parts.position
+              .clone()
+              .set(moved.x, moved.y, moved.z)
+              .applyMatrix4(world);
+            const got = parts.position.clone().set(0, y, z).applyMatrix4(haze);
             expect(got.distanceTo(expected), `${wheel} of ${String(slot)}`).toBeLessThan(1e-5);
           }
         }

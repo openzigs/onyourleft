@@ -227,6 +227,17 @@ export const AERO_SWEPT = { round: 0, gone: 1, ring: 2 } as const;
  * So a blurred disc is a satin grey that the light falls on.
  */
 export const DISC_BLURRED = { grey: 0.4, metalness: 0.6, roughness: 0.5 } as const;
+/**
+ * three's `<aomap_fragment>`, whose baked occlusion is not taken off a blurred
+ * disc (`vOylSwept.y`): it left each hole a darker dot on the steel. Here and
+ * not in `three-renderer.ts`, whose every capitalised light is one of its
+ * lamps (`three-seam.test.ts`).
+ */
+export const DISC_OCCLUSION_GLSL = `vec3 oylOpenDiffuse = reflectedLight.indirectDiffuse;
+  vec3 oylOpenSpecular = reflectedLight.indirectSpecular;
+  #include <aomap_fragment>
+  reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, oylOpenDiffuse, vOylSwept.y);
+  reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, oylOpenSpecular, vOylSwept.y);`;
 
 /** How far out a wheel's haze is drawn: a little into the rim, whose bore is 0.26 m, so that no gap shows. */
 export const WHEEL_HAZE_RADIUS_METRES = 0.264;

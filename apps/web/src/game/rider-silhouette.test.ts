@@ -6,7 +6,6 @@
  * committed body loads; these hold the pieces to shapes whose answer is known.
  */
 
-import { DoubleSide, Matrix4 } from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { WHEEL_HAZE_RADIUS_METRES, wheelHaze } from './aero-bike';
@@ -32,6 +31,9 @@ import {
   SILHOUETTE_UP_TEXELS,
   type RiderSilhouette,
 } from './rider-silhouette';
+
+/** three's `DoubleSide`: only `three-renderer.ts` may import it (`three-seam.test.ts`). */
+const DOUBLE_SIDE = 2;
 
 /** A flat, thin panel across nothing: `z` from `z0` to `z1`, `y` from 0 to `top`, at `x`. */
 function panel(z0: number, z1: number, top: number, x = 0): number[] {
@@ -543,12 +545,13 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
 
   it('draws a blurred wheel’s haze as one more instance of the same mesh, whether or not a silhouette is drawn — #5037', () => {
     const belt = new RiderSilhouetteBelt({ day: silhouette, dusk });
-    const wheels = [new Matrix4().makeTranslation(1, 2, 3), new Matrix4().makeTranslation(4, 5, 6)];
-    const both = (haze: (wheel: Matrix4, share: number) => void): void => {
-      haze(wheels[0] as Matrix4, 0.5);
+    const plain = belt.mesh.matrix.clone().identity();
+    const wheels = [plain.clone().makeTranslation(1, 2, 3), plain.clone().makeTranslation(4, 5, 6)];
+    const both = (haze: (wheel: typeof plain, share: number) => void): void => {
+      haze(wheels[0] ?? plain, 0.5);
       // One that is not blurred takes no instance.
-      haze(new Matrix4(), 0);
-      haze(wheels[1] as Matrix4, 1);
+      haze(plain, 0);
+      haze(wheels[1] ?? plain, 1);
     };
     const told = belt.mesh.geometry.getAttribute('oylThrow');
     const hazes = (): readonly number[] =>
@@ -586,7 +589,7 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
     // Two wheels of each realistic rider: the three, the room's two and the scenery's.
     expect(hazes).toBeGreaterThanOrEqual(2 * (3 + REALISTIC_REMOTE_RIDERS));
     belt.place(riders, sun, undefined, (haze) => {
-      for (let wheel = 0; wheel < hazes; wheel += 1) haze(new Matrix4(), 1);
+      for (let wheel = 0; wheel < hazes; wheel += 1) haze(belt.mesh.matrix, 1);
     });
     expect(belt.mesh.count).toBe(hazes + STYLISED_RIDER_SLOTS);
   });
@@ -600,7 +603,7 @@ float edgeOf(vec4 oylBounds, vec2 oylRim) {
       forceSinglePass: boolean;
     };
     // Two-sided in ONE pass: three draws a transparent two-sided mesh twice otherwise.
-    expect(material.side).toBe(DoubleSide);
+    expect(material.side).toBe(DOUBLE_SIDE);
     expect(material.forceSinglePass).toBe(true);
     const { vertexShader, fragmentShader } = material;
     const place = /vOylHaze = [^;]*;/.exec(vertexShader)?.[0] ?? '';

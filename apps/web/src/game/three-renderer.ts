@@ -504,6 +504,7 @@ import {
   panelShare,
   AERO_SWEPT,
   DISC_BLURRED,
+  DISC_OCCLUSION_GLSL,
   WHEEL_HAZE_GLSL,
   WHEEL_HAZE_RADIUS_METRES,
   trackWheel,
@@ -6462,14 +6463,14 @@ ${riderFadeDiscard('vOylRiderFade')}
     );
     // The holes of a turning disc run into its steel.
     for (const [chunk, value, blurred] of [
-      ['map_fragment', 'diffuseColor.rgb', `vec3(${glslFloat(DISC_BLURRED.grey)})`],
-      ['roughnessmap_fragment', 'roughnessFactor', glslFloat(DISC_BLURRED.roughness)],
-      ['metalnessmap_fragment', 'metalnessFactor', glslFloat(DISC_BLURRED.metalness)],
+      ['#include <map_fragment>', 'diffuseColor.rgb', `vec3(${glslFloat(DISC_BLURRED.grey)})`],
+      ['#include <roughnessmap_fragment>', 'roughnessFactor', glslFloat(DISC_BLURRED.roughness)],
+      ['#include <metalnessmap_fragment>', 'metalnessFactor', glslFloat(DISC_BLURRED.metalness)],
     ] as const) {
       fragment = replacedOrThrown(
         fragment,
-        `#include <${chunk}>`,
-        `#include <${chunk}>\n  ${value} = mix(${value}, ${blurred}, vOylSwept.y);`,
+        chunk,
+        `${chunk}\n  ${value} = mix(${value}, ${blurred}, vOylSwept.y);`,
         'fragment',
         spliced,
       );
@@ -6478,11 +6479,7 @@ ${riderFadeDiscard('vOylRiderFade')}
     shader.fragmentShader = replacedOrThrown(
       fragment,
       '#include <aomap_fragment>',
-      `vec3 oylOpenDiffuse = reflectedLight.indirectDiffuse;
-  vec3 oylOpenSpecular = reflectedLight.indirectSpecular;
-  #include <aomap_fragment>
-  reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, oylOpenDiffuse, vOylSwept.y);
-  reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, oylOpenSpecular, vOylSwept.y);`,
+      DISC_OCCLUSION_GLSL,
       'fragment',
       spliced,
     );
