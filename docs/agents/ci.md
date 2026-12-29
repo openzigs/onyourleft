@@ -3843,6 +3843,11 @@ has 499 (#4736 added two, 3 470 in all) and `browser-4` has 590: 3 473. The demo
 `browser-3` with no spec that reaches the ride harness, and the `game` run still follows its part
 (`nightly-split.test.ts` holds both, as before).
 
+`tutorial` (#5009) was put in `browser-6`, where it ran last and that part took 522 s on run
+52391478399. #5010 adds eleven cases to it, so it is in `browser-2` now, the part with the most room
+that is not one of the two above: 309 s on that run, and an estimated 480 to 530 s with the larger
+file, not yet measured in the queue.
+
 **Two lists were measured and dropped first**, each on the measuring branch described below:
 
 | Lists | Run | What went wrong |

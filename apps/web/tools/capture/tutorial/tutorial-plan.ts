@@ -16,6 +16,7 @@
 
 import { chapterListProblems, chapterTime, srtTime, type Chapter } from '../video-script';
 import { HOST_CREDITS, type ClipWanted, type Credit } from './footage';
+import type { TutorialRequest } from './tutorial-args';
 import type { Card } from './tutorial-cards';
 import {
   actionOf,
@@ -338,8 +339,15 @@ export function lineAt(plan: TutorialPlan, second: number): PlannedLine | undefi
 }
 
 /** The credits a video's description must carry, each with its licence's address. */
-export function tutorialCredits({ credits }: TutorialPlan): string[] {
+function tutorialCredits({ credits }: TutorialPlan): string[] {
   return credits.map(({ text, licence }) => (licence === undefined ? text : `${text} ${licence}`));
+}
+
+/** `about.json`: what the video is, the app it was made `from`, and the credits to paste under it. */
+export function tutorialAbout(plan: TutorialPlan, request: TutorialRequest, from: string): string {
+  const { title, seconds } = plan;
+  const about = { title, madeFrom: from, seconds, ...request, credits: tutorialCredits(plan) };
+  return `${JSON.stringify(about, null, 2)}\n`;
 }
 
 /** Every line as SubRip text. */

@@ -79,8 +79,8 @@ import {
   SCROLL_SECONDS,
   sheetFrames,
   TOUCH_SECONDS,
+  tutorialAbout,
   tutorialChapters,
-  tutorialCredits,
   tutorialSrt,
   tutorialTranscript,
   type PlannedScene,
@@ -878,10 +878,7 @@ export async function renderTutorial(
   writeFileSync(result.srt, tutorialSrt(plan));
   writeFileSync(result.transcript, tutorialTranscript(script, plan));
   writeFileSync(result.chapters, tutorialChapters(plan));
-  writeFileSync(
-    result.about,
-    `${JSON.stringify({ title: script.title, madeFrom: from, seconds: plan.seconds, ...request, credits: tutorialCredits(plan) }, null, 2)}\n`,
-  );
+  writeFileSync(result.about, tutorialAbout(plan, request, from));
   const sheet = spawnSync(ffmpeg, sheetArgs(mp4, sheetFrames(plan), shape, result.sheet), {
     encoding: 'utf8',
   });

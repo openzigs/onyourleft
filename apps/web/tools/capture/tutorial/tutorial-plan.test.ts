@@ -17,8 +17,8 @@ import {
   REST_SECONDS,
   sheetFrames,
   TOUCH_SECONDS,
+  tutorialAbout,
   tutorialChapters,
-  tutorialCredits,
   tutorialSrt,
   tutorialTranscript,
 } from './tutorial-plan';
@@ -253,11 +253,23 @@ describe('the cards — #5010', () => {
     expect(plan.credits[0]?.text).toBe(
       'Zigs: Rain Rig (CC BY 4.0) Blender Foundation | studio.blender.org, changed.',
     );
-    expect(tutorialCredits(plan)).toEqual([
-      'Zigs: Rain Rig (CC BY 4.0) Blender Foundation | studio.blender.org, changed. https://creativecommons.org/licenses/by/4.0/',
-      'Map data © OpenStreetMap contributors',
-    ]);
-    expect(tutorialCredits(PLAN)).toEqual([]);
+    expect(PLAN.credits).toEqual([]);
+  });
+
+  it('writes about.json with the credits as lines to paste, the licence’s address in hers', () => {
+    const request = { shape: 'tablet', fps: FPS } as const;
+    expect(JSON.parse(tutorialAbout(plan, request, 'On Your Left 1.2.3 (abc1234)'))).toEqual({
+      title: 'A check',
+      madeFrom: 'On Your Left 1.2.3 (abc1234)',
+      seconds: plan.seconds,
+      shape: 'tablet',
+      fps: FPS,
+      credits: [
+        'Zigs: Rain Rig (CC BY 4.0) Blender Foundation | studio.blender.org, changed. https://creativecommons.org/licenses/by/4.0/',
+        'Map data © OpenStreetMap contributors',
+      ],
+    });
+    expect(JSON.parse(tutorialAbout(PLAN, request, 'x'))).toMatchObject({ credits: [] });
   });
 
   it('looks over one frame of every step, with its caption up where it has one', () => {
