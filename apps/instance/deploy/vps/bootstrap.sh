@@ -15,10 +15,11 @@
 # What it does, in order:
 #
 #   1. Preflight: root, Ubuntu, the ops user exists with an authorized key and
-#      sudo, and is NOT in the `docker` group: that group is root without a
-#      password (a container can mount `/`), so a stolen SSH key alone would
-#      be root, with no sudo and no sudo push. It never creates the user,
-#      changes a group or touches a key.
+#      sudo, and is NOT in the `docker` or the `lxd` group: each is root
+#      without a password (a container can mount `/`), so a stolen SSH key
+#      alone would be root, with no sudo and no sudo push. `lxd` counts with no
+#      LXD on the box, because Ubuntu's lxd-installer installs it on demand. It
+#      never creates the user, changes a group or touches a key.
 #   2. The Docker and Tailscale apt repositories, each with its signing key
 #      PINNED BY FINGERPRINT: the downloaded key's fingerprint is compared with
 #      the constant below, and a mismatch stops the run with FAIL before the
@@ -47,10 +48,18 @@
 #      443/udp: no HTTP/3 in the beta); 22/tcp only on tailscale0; logging
 #      off. Rules are compared by what they mean, not by ufw's wording, and a
 #      rule that means one of the kept ones is never deleted.
-#   9. Break-glass: checks that the ops user has a password (the owner sets it
-#      at the provider's console and keeps it in the password manager). It
-#      never reads, sets or prints it, and SSH password auth stays off. The
+#   9. Break-glass: checks that the ops user has a password. The owner sets
+#      it as docs/self-hosting/vps.md section 3.1, step 2 says, and keeps it in
+#      the password manager: not at the provider's console, where a stock
+#      image's user cannot log in, its password being locked. The script never
+#      reads, sets or prints it, and SSH password auth stays off. The
 #      window does not close without it.
+#      Then it checks that sudo asks the ops user for that password (#5067): a
+#      cloud image's own rule lets its first user be root without one. It FAILs
+#      and never removes the rule. It can see that a password is set, not that
+#      the owner's copy of it works, and with a wrong one and no rule the box
+#      has no way to root. The guide has the owner remove it with a root shell
+#      open (docs/self-hosting/vps.md section 3.1).
 #  10. The bootstrap window. Until a login over the tailnet is proven, public
 #      port 22 stays open so the owner cannot be locked out. Once an ops-user
 #      session from a tailnet address exists, and `ufw status` shows the
@@ -154,7 +163,7 @@ window_state() { cat "${R}${STATE}" 2> /dev/null; }
 # --- 1. preflight ----------------------------------------------------------
 
 preflight() {
-  local entry home codename id
+  local entry home codename id group
   [ "$(id -u)" = 0 ] || stop "preflight" "run it as root (sudo)"
   case "${OPS_USER}" in
     '' | *[!a-z0-9_-]* | [!a-z_]*) stop "preflight" "set OYL_VPS_OPS_USER to the ops user's name" ;;
@@ -166,9 +175,11 @@ preflight() {
     *" sudo "*) ;;
     *) stop "preflight" "the ops user is not in the sudo group" ;;
   esac
-  case " $(id -nG "${OPS_USER}" 2> /dev/null) " in
-    *" docker "*) stop "preflight" "the ops user is in the docker group, which is root without a password; take it out (gpasswd -d)" ;;
-  esac
+  for group in docker lxd; do
+    case " $(id -nG "${OPS_USER}" 2> /dev/null) " in
+      *" ${group} "*) stop "preflight" "the ops user is in the ${group} group, which is root without a password; take it out (gpasswd -d)" ;;
+    esac
+  done
   id="$(sed -n 's/^ID=//p' "${R}/etc/os-release" 2> /dev/null | tr -d '"')"
   codename="$(sed -n 's/^VERSION_CODENAME=//p' "${R}/etc/os-release" 2> /dev/null | tr -d '"')"
   if [ "${id}" != ubuntu ] || [ -z "${codename}" ]; then stop "preflight" "not Ubuntu"; fi
@@ -883,8 +894,17 @@ break_glass() {
     break_glass_ok=1
     vps_pass "break-glass password set"
   else
-    printf 'bootstrap: set the ops user'"'"'s password at the provider'"'"'s console and keep it in the password manager\n' >&2
+    printf 'bootstrap: set the ops user'"'"'s password as docs/self-hosting/vps.md section 3.1, step 2 says, and keep it in the password manager\n' >&2
     vps_fail "break-glass password set"
+  fi
+}
+
+sudo_password() {
+  if vps_sudo_asks_password "${OPS_USER}"; then
+    vps_pass "sudo asks the ops user for a password"
+  else
+    printf 'bootstrap: a sudoers rule gives the ops user root without a password, or no rule gives it at all: docs/self-hosting/vps.md section 3.1, step 2\n' >&2
+    vps_fail "sudo asks the ops user for a password"
   fi
 }
 
@@ -1066,6 +1086,7 @@ recover_state
 sshd_step
 ufw_step
 break_glass
+sudo_password
 window
 
 [ "${vps_failures}" -eq 0 ]
