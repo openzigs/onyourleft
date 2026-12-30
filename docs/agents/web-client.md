@@ -871,6 +871,14 @@ apps/                 AGPL-3.0-or-later, without exception
                         run, and the key half that is never written; and the
                         erase that is its pair, whose two lists say what goes
                         and what it cannot reach
+                        ⚠️ Every file a screen saves goes through
+                        `save-file.ts` (#5068): a `download` link in a browser,
+                        the system's save screen in the apps, which ignore such
+                        a link in silence. *Saved* may be said only of what it
+                        answers, and `save-file-callers.test.ts` fails a screen
+                        that makes a link of its own. `export-archive.ts` and
+                        `zip.ts` are *Export everything* in the apps: one
+                        `.zip`, written as it is made
     src/ride-analysis/  what a model is sent about a saved ride (#809, epic
                         #795) — `input.ts`, a PURE function from a ride, its
                         streams, laps and route profile to at most eight

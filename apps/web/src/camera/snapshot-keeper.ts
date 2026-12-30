@@ -139,6 +139,8 @@ export function sideSnapshotKeeper(options: SnapshotKeeperOptions): SideSnapshot
    * erase reset to nought is the NEW generation's (#1063's review, round 2).
    */
   let generation = 0;
+  /** Snapshots of a saved ride whose writes have not all ended. */
+  let writing = 0;
   const notKeptListeners = new Set<() => void>();
   const notKeptChanged = (): void => {
     for (const listener of notKeptListeners) listener();
@@ -155,7 +157,10 @@ export function sideSnapshotKeeper(options: SnapshotKeeperOptions): SideSnapshot
     stage = 'none';
     recovered = false;
     if (savedAs !== undefined) {
-      void write(joining, savedAs);
+      writing += joining.length;
+      void write(joining, savedAs).then(() => {
+        writing -= joining.length;
+      });
     }
   };
 
@@ -288,6 +293,9 @@ export function sideSnapshotKeeper(options: SnapshotKeeperOptions): SideSnapshot
         notKept = 0;
         notKeptChanged();
       }
+    },
+    snapshotsWaiting(): number {
+      return setup.length + claimed.length + during.length + writing;
     },
     snapshotsNotKept(): number {
       return notKept;

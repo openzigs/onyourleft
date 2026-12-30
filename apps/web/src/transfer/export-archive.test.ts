@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * Everything in one file, saved once — #5068. Over a real store, through the
+ * real shell code and a scripted plugin, and read back from the file that ended
+ * on the rider's disk.
+ */
+
+import { seconds, unixSeconds } from '@onyourleft/domain';
+import { activityId, type AthleteHoldings } from '@onyourleft/store';
+import {
+  ATHLETE_A,
+  cameraFrameFor,
+  createStoreHarness,
+  recordingFor,
+  resetFixtureIds,
+  rideFor,
+  routeFor,
+  seedAthletes,
+  seedEveryTable,
+  streamSetFor,
+  workoutFor,
+  type PersistentStore,
+  type StoreHarness,
+} from '@onyourleft/store/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { scriptedAppFiles, type AppFiles } from '../testing/app-files';
+import { unzip } from '../testing/unzip';
+
+import { webCryptoDigest } from './browser';
+import {
+  archiveFileName,
+  exportArchive,
+  type ArchiveOptions,
+  type ArchiveOutcome,
+} from './export-archive';
+import {
+  ACCOUNT_EXPORT_FRAME_LIMIT,
+  exportEverything,
+  MANIFEST_FILE_NAME,
+} from './export-everything';
+import type { ActivityFileFormat } from './file-format';
+import { heldInCopy, marksOf, stillHolds } from './held';
+import { importActivityFiles } from './import-batch';
+import type { DownloadableFile } from './store-port';
+
+const MADE = new Date(2026, 11, 9, 8, 30);
+
+let harness: StoreHarness;
+
+beforeEach(async () => {
+  // The save screen waits for the page to be on the display. No jsdom here: a
+  // picture read back from its store is not a `Uint8Array` of that realm.
+  vi.stubGlobal('document', { visibilityState: 'visible' });
+  resetFixtureIds();
+  harness = createStoreHarness();
+  await seedAthletes(harness);
+});
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await harness.destroy();
+});
+
+/** Rides with these names, a day apart, 60 samples each. */
+async function seed(names: readonly string[]): Promise<void> {
+  await harness.write(async (store) => {
+    for (const [index, name] of names.entries()) {
+      const ride = rideFor(ATHLETE_A, {
+        name,
+        hasPosition: true,
+        startedAt: unixSeconds(1_700_000_000 + index * 86_400),
+        elapsedTime: seconds(60),
+        movingTime: seconds(60),
+      });
+      await store.putActivity(ride);
+      await store.putStreamSet(streamSetFor(ride, { sampleCount: 60 }));
+    }
+  });
+}
+
+async function archive(
+  app: AppFiles,
+  options: Partial<ArchiveOptions> = {},
+): Promise<ArchiveOutcome> {
+  return harness.read(async (store) =>
+    exportArchive({
+      store,
+      athleteId: ATHLETE_A,
+      format: 'gpx',
+      openFile: app.saver.openFile,
+      signal: new AbortController().signal,
+      onReady: () => undefined,
+      now: () => MADE,
+      ...options,
+    }),
+  );
+}
+
+/** Spoil the first row of a table that is this rider's, behind the store's back. */
+async function damageRow(table: string, damage: object, kind?: string): Promise<void> {
+  await harness.discard();
+  const done = async <T>(request: IDBRequest<T>): Promise<T> =>
+    new Promise((resolve, reject) => {
+      request.onsuccess = () => {
+        resolve(request.result);
+      };
+      request.onerror = () => {
+        reject(new Error('the database refused'));
+      };
+    });
+  const database = await done(indexedDB.open(harness.databaseName));
+  const rows = database.transaction(table, 'readwrite').objectStore(table);
+  const row = ((await done(rows.getAll())) as Record<string, unknown>[]).find(
+    (each) =>
+      (each['athleteId'] ?? each['createdBy']) === ATHLETE_A &&
+      (kind === undefined || each['kind'] === kind),
+  );
+  if (row === undefined) throw new Error(`no row in ${table}`);
+  await done(rows.put({ ...row, ...damage }));
+  database.close();
+}
+
+/** The files a browser downloads for the same library. */
+async function downloads(format: ActivityFileFormat): Promise<readonly DownloadableFile[]> {
+  const files: DownloadableFile[] = [];
+  await harness.read(async (store) =>
+    exportEverything({
+      store,
+      athleteId: ATHLETE_A,
+      format,
+      onFile: (file) => {
+        files.push(file);
+      },
+    }),
+  );
+  return files;
+}
+
+const inside = (app: AppFiles, index = 0): readonly string[] =>
+  unzip(app.saved[index]?.bytes ?? new Uint8Array()).map((each) => each.name);
+
+/** What the device holds and those files do not. */
+const missing = (now: readonly string[], carried: readonly string[] = []): readonly string[] =>
+  now.filter((each) => !carried.includes(each));
+
+/** A manifest's own time is the moment it was made, so that line is not compared. */
+const settled = (name: string, bytes: Uint8Array): string => {
+  const text = Buffer.from(bytes).toString('latin1');
+  return name === MANIFEST_FILE_NAME ? text.replace(/"exportedAt": \d+/, '') : text;
+};
+
+describe('one archive, saved once — #5068', () => {
+  it('opens one save screen, for one file that holds what a browser downloads, byte for byte', async () => {
+    await seed(['Morning ride', 'Morning ride', 'Hill']);
+    const app = scriptedAppFiles();
+    const ended = await archive(app);
+    expect(ended).toMatchObject({ kind: 'saved', report: { exported: 3, failed: 0 } });
+    expect(app.screens).toStrictEqual(['on-your-left-2026-12-09.zip']);
+    expect(app.saved).toHaveLength(1);
+    expect(app.held()).toBe(0);
+
+    const files = await downloads('gpx');
+    const read = unzip(app.saved[0]?.bytes ?? new Uint8Array());
+    expect(read.map((each) => each.name)).toStrictEqual(files.map((each) => each.fileName));
+    expect(read.map((each) => settled(each.name, each.bytes))).toStrictEqual(
+      files.map((each) => settled(each.fileName, each.bytes)),
+    );
+  });
+
+  it.each(['fit', 'gpx', 'tcx'] as const)(
+    'holds .%s files that this app’s own import reads, once each is out of it',
+    async (format) => {
+      await seed(['One', 'Two']);
+      const app = scriptedAppFiles();
+      await archive(app, { format });
+      const rides = unzip(app.saved[0]?.bytes ?? new Uint8Array()).filter((each) =>
+        each.name.endsWith(`.${format}`),
+      );
+      expect(rides).toHaveLength(2);
+
+      const other = createStoreHarness();
+      try {
+        await seedAthletes(other);
+        const report = await other.write(async (store) => {
+          let next = 0;
+          return importActivityFiles({
+            sources: rides.map(({ name, bytes }) => ({
+              fileName: name,
+              byteLength: bytes.length,
+              bytes: () => Promise.resolve(bytes),
+            })),
+            store,
+            athleteId: ATHLETE_A,
+            newActivityId: () => activityId(`back-${String((next += 1))}`),
+            now: () => unixSeconds(1_760_000_000),
+            digest: webCryptoDigest,
+            timeZone: 'Europe/London',
+          });
+        });
+        expect(report.outcomes.map((each) => each.kind)).toStrictEqual(['imported', 'imported']);
+        const back = await other.read(async (store) =>
+          store.getStreamSet(ATHLETE_A, activityId('back-1')),
+        );
+        expect(back?.sampleCount).toBe(60);
+        expect(back?.channels.latitude?.[30]).toBeDefined();
+      } finally {
+        await other.destroy();
+      }
+    },
+  );
+
+  it('gives two rides one name each, though one is named like the other’s copy', async () => {
+    // Unpacked, a second file of one name replaces the first: a ride lost.
+    await seed(['Loop (2)', 'Loop', 'loop', 'LOOP (2)']);
+    const app = scriptedAppFiles();
+    await archive(app);
+    const rides = inside(app).filter((each) => each.endsWith('.gpx'));
+    expect(rides).toHaveLength(4);
+    expect(new Set(rides.map((each) => each.toLowerCase())).size).toBe(4);
+    expect(rides.slice(0, 2)).toStrictEqual(['Loop (2).gpx', 'Loop.gpx']);
+  });
+
+  it('hands each ride over before it reads the next, and no large part', async () => {
+    await seed(['One', 'Two', 'Three']);
+    const did: string[] = [];
+    const app = scriptedAppFiles(undefined, {
+      append: () => {
+        if (did.at(-1) !== 'part') did.push('part');
+        return Promise.resolve();
+      },
+    });
+    await harness.read(async (store) =>
+      exportArchive({
+        store: new Proxy(store, {
+          get: (target, key) => {
+            const value: unknown = Reflect.get(target, key);
+            if (typeof value !== 'function') return value;
+            return (...given: unknown[]): unknown => {
+              if (key === 'getStreamSet') did.push('read');
+              return (value as (...all: unknown[]) => unknown).apply(target, given);
+            };
+          },
+        }),
+        athleteId: ATHLETE_A,
+        format: 'tcx',
+        openFile: app.saver.openFile,
+        signal: new AbortController().signal,
+        onReady: () => did.push('ready'),
+        now: () => MADE,
+      }),
+    );
+    expect(did).toStrictEqual(['read', 'part', 'read', 'part', 'read', 'part', 'ready']);
+    // Half a megabyte, in base64.
+    expect(Math.max(...app.parts)).toBeLessThanOrEqual(Math.ceil((512 * 1024) / 3) * 4);
+  });
+
+  it('says that the save screen is coming only once the file is whole', async () => {
+    await seed(['One']);
+    const said: string[] = [];
+    const app = scriptedAppFiles(() => {
+      said.push('screen');
+      return 'choose';
+    });
+    await archive(app, { onReady: () => said.push('ready') });
+    expect(said).toStrictEqual(['ready', 'screen']);
+  });
+
+  it('calls it by the day it was made', () => {
+    expect(archiveFileName(MADE)).toBe('on-your-left-2026-12-09.zip');
+    expect(archiveFileName(MADE, 2)).toBe('on-your-left-2026-12-09-part-2.zip');
+    expect(archiveFileName(MADE, 13)).toBe('on-your-left-2026-12-09-part-13.zip');
+  });
+});
+
+describe('a file that was not saved is not called saved — #5068', () => {
+  it('when the rider leaves the save screen', async () => {
+    await seed(['One']);
+    const app = scriptedAppFiles(() => 'leave');
+    expect(await archive(app)).toStrictEqual({ kind: 'cancelled' });
+    expect(app.saved).toStrictEqual([]);
+    expect(app.held()).toBe(0);
+  });
+
+  it('when the write fails there', async () => {
+    await seed(['One']);
+    const app = scriptedAppFiles(() => 'fail');
+    await expect(archive(app)).rejects.toThrow();
+    expect(app.saved).toStrictEqual([]);
+  });
+
+  it('when a part cannot be written, and the shell keeps no copy', async () => {
+    await seed(['One', 'Two']);
+    const app = scriptedAppFiles(undefined, {
+      append: () => Promise.reject(new Error('No space')),
+    });
+    await expect(archive(app)).rejects.toThrow('No space');
+    expect(app.screens).toStrictEqual([]);
+    expect(app.held()).toBe(0);
+  });
+
+  it('when the rider stops it: no save screen opens, and the shell keeps no copy', async () => {
+    await seed(['One', 'Two']);
+    const app = scriptedAppFiles();
+    const stop = new AbortController();
+    const ended = await archive(app, {
+      signal: stop.signal,
+      onProgress: () => {
+        stop.abort();
+      },
+    });
+    expect(ended).toStrictEqual({ kind: 'stopped' });
+    expect(app.screens).toStrictEqual([]);
+    expect(app.held()).toBe(0);
+  });
+});
+
+describe('a library too large for one file — #5068', () => {
+  it('goes on in the next one from the ride it stopped at, and every file opens', async () => {
+    await seed(['One', 'Two', 'Three']);
+    const app = scriptedAppFiles();
+    // Full after its first ride.
+    const first = await archive(app, { stopAt: 1 });
+    if (first.kind !== 'saved') throw new Error('not saved');
+    expect(first.report.exported).toBe(1);
+    expect(first.report.continueAfter).toBeDefined();
+    const second = await archive(app, { after: first.report.continueAfter });
+    if (second.kind !== 'saved') throw new Error('not saved');
+    expect(second.report.continueAfter).toBeUndefined();
+    const rides = (index: number): readonly string[] =>
+      inside(app, index).filter((each) => each !== MANIFEST_FILE_NAME);
+    expect([rides(0), rides(1)]).toStrictEqual([['One.gpx'], ['Two.gpx', 'Three.gpx']]);
+    // Each file has its own list of what is in it.
+    expect(inside(app, 0)).toContain(MANIFEST_FILE_NAME);
+    expect(inside(app, 1)).toContain(MANIFEST_FILE_NAME);
+  });
+
+  it('takes more rides than one press in a browser does', async () => {
+    await seed(['One']);
+    const app = scriptedAppFiles();
+    let asked: number | undefined;
+    await harness.read(async (store) =>
+      exportArchive({
+        store: new Proxy(store, {
+          get: (target, key) => {
+            const value: unknown = Reflect.get(target, key);
+            if (typeof value !== 'function') return value;
+            return (...given: unknown[]): unknown => {
+              if (key === 'listActivitySummaries') {
+                asked = (given[1] as { readonly limit: number }).limit;
+              }
+              return (value as (...all: unknown[]) => unknown).apply(target, given);
+            };
+          },
+        }),
+        athleteId: ATHLETE_A,
+        format: 'gpx',
+        openFile: app.saver.openFile,
+        signal: new AbortController().signal,
+        onReady: () => undefined,
+      }),
+    );
+    expect(asked).toBe(20_001);
+  });
+
+  it('counts the pictures it left out', async () => {
+    await seed(['One', 'Two']);
+    await harness.write(async (store) => store.putCameraFrame(cameraFrameFor(ATHLETE_A)));
+    const whole = await archive(scriptedAppFiles());
+    expect(whole).toMatchObject({ report: { pictures: { kept: 1, written: 1 } } });
+    const full = await archive(scriptedAppFiles(), { stopAt: 1 });
+    expect(full).toMatchObject({ report: { pictures: { kept: 1, written: 0 } } });
+  });
+
+  it('carries every kept picture once the files of a library hold them all between them', async () => {
+    await seed(['One', 'Two']);
+    await harness.write(async (store) => store.putCameraFrame(cameraFrameFor(ATHLETE_A)));
+    const now = await harness.read(async (store) => marksOf(await store.readHoldings(ATHLETE_A)));
+    expect(now).toHaveLength(3);
+    const first = await archive(scriptedAppFiles(), { format: 'fit', stopAt: 1 });
+    const one = first.kind === 'saved' ? first.report : undefined;
+    expect(one?.pictures).toStrictEqual({ kept: 1, written: 0 });
+    expect(missing(now, one?.carried)).toHaveLength(2);
+    const second = await archive(scriptedAppFiles(), {
+      format: 'fit',
+      after: one?.continueAfter,
+    });
+    const two = second.kind === 'saved' ? second.report : undefined;
+    expect(missing(now, [...(one?.carried ?? []), ...(two?.carried ?? [])])).toStrictEqual([]);
+  });
+
+  it.each([
+    ['a ride with a damaged date', 'activities', { startedAt: null }],
+    ['a route with a damaged date', 'routes', { createdAt: null }],
+    ['a workout with a damaged date', 'workouts', { createdAt: null }],
+    ['a segment with a damaged date', 'segments', { createdAt: null }],
+    ['a picture with a damaged date', 'cameraFrames', { capturedAt: null }],
+    ['a note', 'riderTexts', { text: 5 }, 'note'],
+    ['a document', 'riderTexts', { text: 5 }, 'document'],
+    ['the goals', 'riderTexts', { text: 5 }, 'goal'],
+    ['a write-up', 'rideWriteUps', { text: 5 }],
+    ['a side camera’s report', 'sideCameraReports', { summary: 5 }],
+    ['the workout goals', 'workoutGoals', { goals: 5 }],
+  ] as const)(
+    'does not hold a row that this build cannot read: %s',
+    async (_, table, damage, kind?: string) => {
+      await seedEveryTable(harness, ATHLETE_A);
+      await harness.write(async (store) => {
+        for (const recording of await store.listRecordingSessions(ATHLETE_A))
+          await store.deleteRecordingSession(ATHLETE_A, recording.id);
+      });
+      const heldNow = async (): Promise<AthleteHoldings | undefined> => {
+        const ended = await archive(scriptedAppFiles(), { format: 'fit' });
+        const carried = new Set(ended.kind === 'saved' ? ended.report.carried : []);
+        return harness.read(async (store) => heldInCopy({ store, athleteId: ATHLETE_A }, carried));
+      };
+      const whole = await heldNow();
+      expect(whole).toBeDefined();
+      await damageRow(table, damage, kind);
+      expect(await heldNow()).toBeUndefined();
+      // And one damaged between the check and the erase stops it as well.
+      const now = await harness.read(async (store) => store.readHoldings(ATHLETE_A));
+      if (whole !== undefined && table !== 'cameraFrames')
+        expect(stillHolds(whole).onlyIf(now)).toBe(false);
+    },
+  );
+
+  it('does not hold the picture after the last one that a file takes', async () => {
+    await harness.write(async (store) => {
+      for (let index = 0; index <= ACCOUNT_EXPORT_FRAME_LIMIT; index += 1)
+        await store.putCameraFrame(cameraFrameFor(ATHLETE_A));
+    });
+    const ended = await archive(scriptedAppFiles(), { format: 'fit' });
+    const carried = new Set(ended.kind === 'saved' ? ended.report.carried : []);
+    expect(carried.size).toBe(ACCOUNT_EXPORT_FRAME_LIMIT);
+    await harness.read(async (store) => {
+      const now = await marksOf(await store.readHoldings(ATHLETE_A));
+      expect(now).toHaveLength(ACCOUNT_EXPORT_FRAME_LIMIT + 1);
+      expect(missing(now, [...carried])).toHaveLength(1);
+      expect(await heldInCopy({ store, athleteId: ATHLETE_A }, carried)).toBeUndefined();
+    });
+  });
+
+  it('does not hold in full a ride that lost something in its file', async () => {
+    // 1970: a start that FIT has no instant for.
+    const ride = rideFor(ATHLETE_A, { startedAt: unixSeconds(1000) });
+    await harness.write(async (store) => {
+      await store.putActivity(ride);
+      await store.putStreamSet(streamSetFor(ride, { sampleCount: 60 }));
+    });
+    const ended = await archive(scriptedAppFiles(), { format: 'fit' });
+    const report = ended.kind === 'saved' ? ended.report : undefined;
+    expect(report?.outcomes[0]?.lost).not.toStrictEqual([]);
+    expect(report?.carried).toStrictEqual([]);
+  });
+
+  it.each([
+    [
+      'a picture, though as many are kept',
+      async (store: PersistentStore) => {
+        await store.deleteCameraFrames(ATHLETE_A);
+        await store.putCameraFrame(cameraFrameFor(ATHLETE_A));
+      },
+    ],
+    [
+      'a workout',
+      async (store: PersistentStore) => {
+        await store.putWorkout(workoutFor(ATHLETE_A));
+      },
+    ],
+    [
+      'an edit to a route',
+      async (store: PersistentStore) => {
+        const [route] = await store.listRoutes(ATHLETE_A);
+        if (route !== undefined) await store.putRoute({ ...route, name: 'Renamed' });
+      },
+    ],
+    [
+      'an edit to a workout',
+      async (store: PersistentStore) => {
+        const [workout] = await store.listWorkouts(ATHLETE_A);
+        if (workout !== undefined) await store.putWorkout({ ...workout, name: 'Renamed' });
+      },
+    ],
+    [
+      'an edit to a ride',
+      async (store: PersistentStore) => {
+        const [ride] = await store.listActivitySummaries(ATHLETE_A);
+        const row = ride && (await store.getActivity(ATHLETE_A, ride.id));
+        if (row !== undefined) await store.putActivity({ ...row, name: 'Renamed' });
+      },
+    ],
+  ] as const)('does not hold what was written since: %s', async (_, write) => {
+    await seed(['One']);
+    await harness.write(async (store) => {
+      await store.putCameraFrame(cameraFrameFor(ATHLETE_A));
+      await store.putRoute(routeFor(ATHLETE_A));
+      await store.putWorkout(workoutFor(ATHLETE_A));
+    });
+    const ended = await archive(scriptedAppFiles(), { format: 'fit' });
+    const carried = ended.kind === 'saved' ? ended.report.carried : undefined;
+    const read = async (): Promise<AthleteHoldings> =>
+      harness.read(async (store) => store.readHoldings(ATHLETE_A));
+    const checked = await read();
+    expect(missing(await marksOf(checked), carried)).toStrictEqual([]);
+    expect(stillHolds(checked).onlyIf(await read())).toBe(true);
+    await harness.write(write);
+    const now = await read();
+    expect(missing(await marksOf(now), carried)).toHaveLength(1);
+    // What the erase asks in its own transaction.
+    expect(stillHolds(checked).onlyIf(now)).toBe(false);
+  });
+
+  it('is asked in the erase of a recording begun since, and of nothing the app works out later', async () => {
+    await seed(['One']);
+    const read = async (): Promise<AthleteHoldings> =>
+      harness.read(async (store) => store.readHoldings(ATHLETE_A));
+    const checked = await read();
+    await harness.write(async (store) =>
+      store.setActivityRideFacts(ATHLETE_A, checked.rides[0]?.id ?? activityId('none'), {}),
+    );
+    expect(stillHolds(checked).onlyIf(await read())).toBe(true);
+    await harness.write(async (store) => store.putRecordingSession(recordingFor(ATHLETE_A)));
+    expect(stillHolds(checked).onlyIf(await read())).toBe(false);
+    expect(stillHolds(checked).onlyIf(undefined)).toBe(false);
+  });
+});

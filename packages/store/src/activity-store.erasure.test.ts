@@ -52,6 +52,8 @@
 import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import type { AthleteHoldings } from './activity-store';
+import { StoreConflictError } from './errors';
 import { SCHEMA_VERSIONS } from './schema';
 import {
   ATHLETE_A,
@@ -60,8 +62,10 @@ import {
   ATHLETES,
   createStoreHarness,
   resetFixtureIds,
+  rideFor,
   seedAthletes,
   seedEveryTable,
+  seedRide,
 } from './testing';
 import type { StoreHarness } from './testing';
 
@@ -224,6 +228,90 @@ describe('deleting an athlete leaves nothing of theirs in any table', () => {
         ).toBe(before.get(table)?.get(survivor) ?? 0);
       }
     }
+  });
+
+  it('erases nothing when the caller refuses what is held at that moment — #5068', async () => {
+    await harness.discard();
+    const before = await censusOf(harness.databaseName);
+    const checked = await harness.read(async (store) => store.readHoldings(ATHLETE_A));
+    // Written after the caller looked, and before the erase.
+    const late = await seedRide(harness, ATHLETE_A);
+    let seen: AthleteHoldings | undefined;
+    await expect(
+      harness.write(async (store) =>
+        store.deleteAthlete(ATHLETE_A, {
+          onlyIf: (held) => {
+            seen = held;
+            return held?.rides.length === checked.rides.length;
+          },
+        }),
+      ),
+    ).rejects.toThrow(StoreConflictError);
+    expect(seen?.rides.map((ride) => ride.id)).toContain(late.id);
+    await harness.discard();
+    const after = await censusOf(harness.databaseName);
+    for (const table of tablesInSchema())
+      expect(after.get(table)?.get(ATHLETE_A) ?? 0, table).toBeGreaterThanOrEqual(
+        before.get(table)?.get(ATHLETE_A) ?? 0,
+      );
+  });
+
+  it('asks its condition in the transaction that deletes, so no write comes between — #5068', async () => {
+    const other = createStoreHarness({ databaseName: harness.databaseName });
+    try {
+      const { rides } = await harness.read(async (store) => store.readHoldings(ATHLETE_A));
+      // Open before the race, so the write waits for nothing but the erase.
+      await other.read(async (store) => store.getAthlete(ATHLETE_A));
+      let late: Promise<string> | undefined;
+      await harness.write(async (store) => {
+        const erase = store.deleteAthlete(ATHLETE_A, {
+          onlyIf: (held) => held?.rides.length === rides.length,
+        });
+        late = other.write(async (second) =>
+          second.putActivity(rideFor(ATHLETE_A, { name: 'Late' })).then(
+            () => 'written',
+            () => 'refused',
+          ),
+        );
+        await erase;
+      });
+      // Its athlete has gone. Written, it would have gone with them, unseen.
+      expect(await late).toBe('refused');
+    } finally {
+      await other.discard();
+    }
+  });
+
+  it('erases when the caller accepts it, told every kind of thing a copy can hold — #5068', async () => {
+    const [listed, routes, workouts, pictures, recordings] = await harness.read(async (store) =>
+      Promise.all([
+        store.listActivitySummaries(ATHLETE_A),
+        store.listRoutes(ATHLETE_A),
+        store.listWorkouts(ATHLETE_A),
+        store.listCameraFrames(ATHLETE_A),
+        store.readRecordingSessions(ATHLETE_A),
+      ]),
+    );
+    let seen: AthleteHoldings | undefined;
+    const counts = await harness.write(async (store) =>
+      store.deleteAthlete(ATHLETE_A, {
+        onlyIf: (held) => {
+          seen = held;
+          return true;
+        },
+      }),
+    );
+    expect(counts.activities).toBeGreaterThan(0);
+    expect({ ...seen, pictures: [...(seen?.pictures ?? [])].sort() }).toStrictEqual({
+      rides: listed,
+      routes,
+      workouts,
+      pictures: pictures.map((picture) => picture.id).sort(),
+      recordings,
+      unlisted: [],
+    });
+    for (const rows of [listed, routes, workouts, pictures, recordings.sessions])
+      expect(rows.length).toBeGreaterThan(0);
   });
 
   it('is idempotent — a retry after a crash is not an error', async () => {

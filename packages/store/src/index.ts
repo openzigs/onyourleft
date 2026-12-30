@@ -19,6 +19,7 @@ export { ActivityStore, deleteActivityStore, openActivityStore } from './activit
 export type {
   ActivityOrder,
   AthleteDeletionCounts,
+  AthleteHoldings,
   ListActivitiesOptions,
   SortDirection,
   WriteCondition,

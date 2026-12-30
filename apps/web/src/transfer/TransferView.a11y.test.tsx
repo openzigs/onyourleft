@@ -88,7 +88,10 @@ async function openBusyScreen(): Promise<void> {
     now: () => unixSeconds(1_760_000_000),
     timeZone: 'Europe/London',
     digest: webCryptoDigest,
-    save: (file) => saved.push(file),
+    save: (file) => {
+      saved.push(file);
+      return Promise.resolve('downloads');
+    },
     drafts: { forget: () => forgotten.push('draft') },
     theme: { forget: () => forgotten.push('theme') },
     retiredHostedKey: { forget: () => forgotten.push('retired-hosted-key') },

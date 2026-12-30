@@ -9,7 +9,15 @@ import { KeptVisible } from '../design/KeptVisible';
 import { StatusMessage } from '../design/StatusMessage';
 import { KEEP_CODES_ON_PAPER_TEXT, typedCode } from '../instance/recovery-review';
 import { platformCapacitor, shellKind, type CapacitorGlobal } from '../support/capacitor';
-import { saveWithAnchor } from '../transfer/browser';
+import {
+  NOT_SAVED,
+  platformFileSaver,
+  trySave,
+  type SaveOutcome,
+  type SaveSaid,
+} from '../transfer/save-file';
+import { SaveMessage } from '../transfer/SaveMessage';
+import type { SaveFile } from '../transfer/store-port';
 
 /**
  * **The recovery codes, made hard to lose** — #3742.
@@ -53,6 +61,8 @@ export const RECOVERY_CODES_TEXT = {
     'This device would not copy them. Select them and copy them yourself, or write them down.',
   save: 'Save to a file',
   saved: 'Saved to a file. Move it somewhere away from this device.',
+  /** #5068: said for a save the rider left, and for one that failed. */
+  notSaved: 'The codes were not saved to a file. Try again, copy them, or write them down.',
   share: 'Share',
   typeBackLabel: 'Type one of the codes, to show you have kept them',
   typeBackWrong: 'That is not one of the codes above. Type one exactly as it is shown.',
@@ -67,7 +77,8 @@ export const RECOVERY_CODES_TEXT = {
 /** What the panel hands the platform: the codes as text, copied, saved or shared. */
 export interface CodesOut {
   copy(text: string): Promise<void>;
-  save(fileName: string, text: string): void;
+  /** How it ended. ⚠️ Only a file that was saved may be called so (#5068). */
+  save(fileName: string, text: string): Promise<SaveOutcome>;
   /** Absent where the platform cannot share. */
   share?: ((text: string) => Promise<void>) | undefined;
   /** True where a copy clears itself (the iOS shell, #3788), so the panel says so. */
@@ -87,8 +98,8 @@ export type ShellClipboardModule = Pick<
 const loadShellClipboard = async (): Promise<ShellClipboardModule> => import('@onyourleft/mobile');
 
 /**
- * The platform's own: the clipboard, a `download` anchor, and the share sheet
- * where there is one.
+ * The platform's own: the clipboard, a file saved as every other is
+ * (`transfer/save-file.ts`), and the share sheet where there is one.
  *
  * **Copy, inside a shell, is marked sensitive** — #3788. A browser's
  * `navigator.clipboard.writeText` cannot say the codes are a secret, so a
@@ -103,6 +114,7 @@ const loadShellClipboard = async (): Promise<ShellClipboardModule> => import('@o
 export function browserCodesOut(
   capacitor: CapacitorGlobal | undefined = platformCapacitor(),
   load: () => Promise<ShellClipboardModule> = loadShellClipboard,
+  save: SaveFile = platformFileSaver(capacitor).save,
 ): CodesOut {
   const nav = globalThis.navigator as Partial<Navigator> | undefined;
   const kind = shellKind(capacitor);
@@ -118,13 +130,12 @@ export function browserCodesOut(
       if (nav?.clipboard === undefined) throw new Error('no clipboard');
       await nav.clipboard.writeText(text);
     },
-    save: (fileName, text) => {
-      saveWithAnchor({
+    save: async (fileName, text) =>
+      trySave(save, {
         fileName,
         mediaType: 'text/plain;charset=utf-8',
         bytes: new TextEncoder().encode(text),
-      });
-    },
+      }),
     share:
       typeof nav?.share === 'function'
         ? async (text) => {
@@ -161,9 +172,7 @@ export function RecoveryCodesPanel({
   const headingId = 'oyl-instance-recovery';
   const typeBackId = useId();
   const [typed, setTyped] = useState('');
-  const [said, setSaid] = useState<
-    { readonly tone: 'success' | 'danger'; readonly text: string } | undefined
-  >(undefined);
+  const [said, setSaid] = useState<SaveSaid | undefined>(undefined);
   const [wrong, setWrong] = useState(false);
   const text = codesText(codes, origin);
   const share = out.share;
@@ -209,8 +218,15 @@ export function RecoveryCodesPanel({
         <Button
           variant="secondary"
           onClick={() => {
-            out.save(RECOVERY_CODES_TEXT.fileName, text);
-            setSaid({ tone: 'success', text: RECOVERY_CODES_TEXT.saved });
+            void out.save(RECOVERY_CODES_TEXT.fileName, text).then((how) => {
+              setSaid(
+                how === 'chosen' || how === 'downloads'
+                  ? { tone: 'success', text: RECOVERY_CODES_TEXT.saved }
+                  : how === 'unchecked'
+                    ? NOT_SAVED.unchecked
+                    : { tone: 'danger', text: RECOVERY_CODES_TEXT.notSaved },
+              );
+            });
           }}
         >
           {RECOVERY_CODES_TEXT.save}
@@ -230,11 +246,7 @@ export function RecoveryCodesPanel({
           </>
         )}
       </p>
-      {said === undefined ? null : (
-        <StatusMessage tone={said.tone} live>
-          {said.text}
-        </StatusMessage>
-      )}
+      <SaveMessage said={said} />
       <form
         className="oyl-connect__form"
         aria-labelledby={headingId}

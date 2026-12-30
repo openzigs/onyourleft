@@ -539,6 +539,9 @@ It has the same authority as the root file. Where the text below says "this file
 | What carries that cursor between presses, and why changing the format abandons it | `apps/web/src/transfer/TransferView.tsx` §`resumeFrom` |
 | What a rider is told before erasing a device, and why the signing key is named | `apps/web/src/transfer/erase-device.ts` §`ERASE_CANNOT_REACH`, [ADR 0014](../adr/0014-portable-identity.md) D-7 |
 | Why erasing needs a typed phrase rather than a second button | `apps/web/src/transfer/erase-device.ts` §`eraseDecision` |
+| How a file is saved in a browser and in each app, and who may say *Saved* | `apps/web/src/transfer/save-file.ts`, `apps/web/src/transfer/save-file-callers.test.ts` |
+| How the apps save everything in one file, how large it may grow, and what is held in memory | `apps/web/src/transfer/export-archive.ts`, `apps/web/src/transfer/zip.ts` |
+| What *Erase this device* rests on in the apps, and why a finished export is not enough | `apps/web/src/transfer/erase-device.ts` §`CopyState` |
 | What proves no store read crosses athletes, and how a new read is caught | `packages/store/src/activity-store.scoping.test.ts` |
 | What proves an erased athlete leaves no row behind, and why the table list is derived | `packages/store/src/activity-store.erasure.test.ts`, `packages/store/src/schema.ts` §`SCHEMA_VERSIONS` |
 | Why a CC-BY asset is admitted at all, what it obliges for ever, and why the credits screen is the gate rather than the manifest row | [ADR 0023](../adr/0023-cc-by-assets-and-attribution.md), `scripts/check-repo-rules.sh` §`ASSET_LICENCES_ATTRIBUTED`, [#358](https://github.com/openzigs/onyourleft/issues/358) |

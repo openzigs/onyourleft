@@ -456,7 +456,7 @@ function transferPort(store: ActivityStore): TransferPort {
     now: () => now,
     timeZone: 'UTC',
     digest: webCryptoDigest,
-    save: () => undefined,
+    save: () => Promise.resolve('downloads'),
     drafts: { forget: () => undefined },
     instance: { forget: () => undefined },
     instanceAnalysis: { forget: () => undefined },
