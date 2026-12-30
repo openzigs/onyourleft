@@ -748,7 +748,8 @@ new_install() {
 }
 
 STEPS=("preflight" "scripts installed" "login and sudo pushes hooked into PAM" "timers on"
-  "ntfy and healthchecks URLs in root-only files" "a test push taken by ntfy" "host metrics folder" "Alloy's secrets in place")
+  "ntfy and healthchecks URLs in root-only files" "a test push taken by ntfy"
+  "the instance pushes to the same topic" "host metrics folder" "Alloy's secrets in place")
 
 # install_expect <case> <changed: yes|no> <FAIL step...>
 install_expect() {
@@ -894,6 +895,79 @@ else
   bad "alerting: Alloy's copy follows the instance's token"
 fi
 
+# The instance's own copy of the topic (#5124): uid 1000's, 0600, the same
+# content, made outside the folder the container can write to.
+topic_problems() {
+  local problems="" copy="${DEPLOY}/secrets/ntfy-url"
+  { [ -f "${copy}" ] && [ ! -L "${copy}" ]; } || problems="${problems} not-a-file"
+  cmp -s "${ROOT}/etc/onyourleft/ntfy-url" "${copy}" || problems="${problems} content"
+  [ "$(mode_of "${copy}")" = 600 ] || problems="${problems} mode"
+  # The fake chown keeps an owner by path: the copy's, before it was renamed.
+  grep -qx 1000 "${F}/owners/"*_deploy_.ntfy-url.*_ntfy-url 2> /dev/null || problems="${problems} owner"
+  [ -z "$(find "${DEPLOY}" -name '.ntfy-url*')" ] || problems="${problems} temporary-left"
+  printf '%s' "${problems}"
+}
+
+new_install
+run bash "${DEPLOY}/alerting.sh"
+problems="$(topic_problems)"
+if [ -z "${problems}" ]; then
+  ok "alerting: the instance is given the topic, in a file only its user reads"
+else
+  out="${problems}"
+  bad "alerting: the instance is given the topic, in a file only its user reads"
+fi
+printf 'https://ntfy.example.org/another-your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url"
+run bash "${DEPLOY}/alerting.sh"
+install_expect "alerting: a new topic is copied again" yes
+problems="$(topic_problems)"
+if [ -z "${problems}" ]; then
+  ok "alerting: the instance's copy follows the topic"
+else
+  out="${problems}"
+  bad "alerting: the instance's copy follows the topic"
+fi
+chmod 644 "${DEPLOY}/secrets/ntfy-url"
+run bash "${DEPLOY}/alerting.sh"
+problems="$(topic_problems)"
+if [ -z "${problems}" ]; then
+  ok "alerting: a copy others could read is made again"
+else
+  out="${problems}"
+  bad "alerting: a copy others could read is made again"
+fi
+
+# What a compromised container could leave in the folder for root to follow.
+new_install
+printf 'a file of the host\n' > "${tmp}/host-file"
+ln -s "${tmp}/host-file" "${DEPLOY}/secrets/ntfy-url"
+run bash "${DEPLOY}/alerting.sh"
+problems="$(topic_problems)"
+[ "$(cat "${tmp}/host-file")" = 'a file of the host' ] || problems="${problems} followed"
+[ -z "$(owner_of "${tmp}/host-file")$(owner_of "${DEPLOY}/secrets/ntfy-url")" ] || problems="${problems} chown-by-that-name"
+if [ -z "${problems}" ]; then
+  ok "alerting: a link planted as the instance's copy is replaced, never followed"
+else
+  out="${problems}"
+  bad "alerting: a link planted as the instance's copy is replaced, never followed"
+fi
+new_install
+mkdir "${tmp}/host-folder"
+ln -s "${tmp}/host-folder" "${DEPLOY}/secrets/ntfy-url"
+run bash "${DEPLOY}/alerting.sh"
+problems="$(topic_problems)"
+[ -z "$(ls -A "${tmp}/host-folder")" ] || problems="${problems} written-into"
+if [ -z "${problems}" ]; then
+  ok "alerting: a link to a folder planted as the copy is replaced, and nothing is put in the folder"
+else
+  out="${problems}"
+  bad "alerting: a link to a folder planted as the copy is replaced, and nothing is put in the folder"
+fi
+new_install
+mkdir "${DEPLOY}/secrets/ntfy-url"
+run bash "${DEPLOY}/alerting.sh"
+install_expect "alerting: a folder in the copy's place is a FAIL" yes "the instance pushes to the same topic"
+
 # The first version of alerting.sh appended the hook at the end, below
 # pam_env. A box it ran on gets the line moved, not a second one.
 new_install
@@ -937,7 +1011,13 @@ install_expect "alerting: no ping URL is a FAIL" yes "ntfy and healthchecks URLs
 new_install
 : > "${ROOT}/etc/onyourleft/ntfy-url"
 run bash "${DEPLOY}/alerting.sh"
-install_expect "alerting: an empty topic file is a FAIL" yes "ntfy and healthchecks URLs in root-only files" "a test push taken by ntfy"
+install_expect "alerting: an empty topic file is a FAIL" yes "ntfy and healthchecks URLs in root-only files" "a test push taken by ntfy" \
+  "the instance pushes to the same topic"
+if [ ! -e "${DEPLOY}/secrets/ntfy-url" ]; then
+  ok "alerting: with no topic, the instance is given none"
+else
+  bad "alerting: with no topic, the instance is given none"
+fi
 if [ "$(calls)" = 0 ]; then
   ok "alerting: with no topic, nothing is sent"
 else

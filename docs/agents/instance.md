@@ -301,6 +301,15 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         Since #2651 Recent problems draws `GET
                         /v1/operate/logs` as given, escaped, with no
                         redaction of its own and no second source.
+                        Since #5124 `src/alerts/` pushes admin sign-ins,
+                        passkeys and new reports to the owner's ntfy topic,
+                        only with `ntfy-url` in the secrets folder. It POLLS
+                        the operator log and the queue
+                        (`SqlStore.alertActivity`, counts alone), so no
+                        action knows of it or waits. ⚠️ Every sentence is
+                        fixed in `alerts/phone-alerts.ts` and listed in
+                        `docs/self-hosting/vps.md` 7.5: never add a name, an
+                        id, a count, an address or a link to one.
                         Since #2783 `admin/qr.ts` draws the card and a
                         claim or invite code as one SVG QR (`uqr`, ADR
                         0037's 2026-11-18 row) and `pages.ts`

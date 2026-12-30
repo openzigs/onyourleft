@@ -1655,6 +1655,46 @@ export interface PendingOwnerClaim {
 }
 
 /**
+ * How far {@link SqlStore.alertActivity} has read (#5124): the newest id of
+ * each record it counts.
+ */
+export interface AlertMarks {
+  readonly operatorLogId: number;
+  readonly reportId: number;
+  readonly noticeId: number;
+}
+
+/**
+ * What has been recorded past a mark that the owner's phone is told of
+ * (#5124, `alerts/phone-alerts.ts`). ⚠️ Counts alone, and it stays so: a push
+ * goes to another company's server, so nothing that names a rider, a passkey
+ * or an address is read for it.
+ */
+export interface AlertActivity {
+  readonly marks: AlertMarks;
+  readonly adminSignIns: number;
+  readonly passkeysAdded: number;
+  readonly passkeysConfirmed: number;
+  /** Admin sign-ins refused, as the `admin_refused` entries count them (#2641). */
+  readonly refusedSignIns: number;
+  /** Reports waiting for a moderator, and notices, together. */
+  readonly reports: number;
+}
+
+/**
+ * The `admin_refused` kinds that are a sign-in refused. Not `step_up` and
+ * `csrf`, which a signed-in session is refused, nor `origin`, a form another
+ * site sent, which no code or passkey was tried with.
+ */
+const REFUSED_SIGN_IN_KINDS: ReadonlySet<string> = new Set([
+  'code',
+  'passkey',
+  'counter',
+  'address',
+  'rate_limited',
+]);
+
+/**
  * How many of each thing the instance holds, for the owner's Status (#2604).
  * Counts only: no name, id or row of anybody.
  */
@@ -3373,6 +3413,12 @@ export interface SqlStore {
   listPendingAthletes(): Promise<readonly AthleteRecord[]>;
   /** How many athletes are in each standing, rooms are open and jobs wait or run (#2604). Counts only. */
   operateCounts(): Promise<OperateCounts>;
+  /**
+   * What has been recorded since `after` that the owner's phone is told of
+   * (#5124): counts only, with where this read reached. With no `after`,
+   * where the records stand now and every count 0.
+   */
+  alertActivity(after: AlertMarks | undefined): Promise<AlertActivity>;
   /**
    * The analysis queue for the owner's Operate area (#2610): the counts by
    * status — ended ones since `since`, Unix milliseconds — the failures by
@@ -8698,6 +8744,63 @@ function storeOver(
           roomsOpen: open,
           analysis: { queued, running },
         };
+      }),
+
+    alertActivity: (after) =>
+      exclusive(async () => {
+        const newest = async (table: 'operator_log' | 'report' | 'notice'): Promise<number> => {
+          const read = await sql<{
+            id: number | null;
+          }>`select max(id) as id from ${sql.table(table)}`.execute(db);
+          return Number(read.rows[0]?.id ?? 0);
+        };
+        const marks: AlertMarks = {
+          operatorLogId: await newest('operator_log'),
+          reportId: await newest('report'),
+          noticeId: await newest('notice'),
+        };
+        const none = { adminSignIns: 0, passkeysAdded: 0, passkeysConfirmed: 0, refusedSignIns: 0 };
+        if (after === undefined) return { marks, ...none, reports: 0 };
+        // Each read is bounded by the mark above, so an entry another process
+        // writes between the two is the next read's and counted once.
+        const entries = await db
+          .selectFrom('operator_log')
+          .select(['action', 'detail'])
+          .where('id', '>', after.operatorLogId)
+          .where('id', '<=', marks.operatorLogId)
+          .where((row) =>
+            row.or([
+              row('action', '=', 'admin_refused'),
+              row.and([
+                row('outcome', '=', 'done'),
+                row('action', 'in', [
+                  'admin_sign_in',
+                  'admin_passkey_enrolled',
+                  'admin_passkey_confirmed',
+                ]),
+              ]),
+            ]),
+          )
+          .execute();
+        const counted = { ...none };
+        for (const { action, detail } of entries) {
+          if (action === 'admin_sign_in') counted.adminSignIns += 1;
+          else if (action === 'admin_passkey_enrolled') counted.passkeysAdded += 1;
+          else if (action === 'admin_passkey_confirmed') counted.passkeysConfirmed += 1;
+          else {
+            const [, kind = '', count = '0'] =
+              /^([a-z_]+),refused=([0-9]+)$/.exec(detail ?? '') ?? [];
+            if (REFUSED_SIGN_IN_KINDS.has(kind)) counted.refusedSignIns += Number(count);
+          }
+        }
+        // A report about nobody is stored closed and never reaches the queue
+        // ({@link SqlStore.putReport}'s `closedAs`), so it is not counted.
+        const filed = await sql<{ n: number }>`select
+          (select count(*) from report
+            where id > ${after.reportId} and id <= ${marks.reportId} and closed_at is null) +
+          (select count(*) from notice
+            where id > ${after.noticeId} and id <= ${marks.noticeId}) as n`.execute(db);
+        return { marks, ...counted, reports: Number(filed.rows[0]?.n ?? 0) };
       }),
 
     operateJobs: (ownerId, since, limit) =>

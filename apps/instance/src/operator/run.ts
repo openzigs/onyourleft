@@ -21,6 +21,7 @@ import {
   modelKeySet,
   modelKeyStatus,
   ownerClaimReset,
+  phoneAlertsTest,
   registrationMode,
   restore,
   riderTokensRevoke,
@@ -48,6 +49,7 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   admin-code   (a one-time code for the admin pages, valid 10 minutes)
   admin-passkeys list | revoke <id> | confirm <id>   (the owner's passkeys for the admin pages)
   owner-claim reset   (clear the owner the app claimed, so the instance can be claimed again)
+  phone-alerts test   (one test push to the owner's phone, to the topic in the secrets folder)
   rider-tokens revoke   (end every rider session and void every unused invite and link code: after a restore from a compromise)
   setup-code   (a code for the first-run setup page on this machine, valid 10 minutes)
   registration set approval|invite|open|closed | clear   (the mode a new rider meets; clear returns to .env)
@@ -84,7 +86,7 @@ export async function runCommand(
     readonly readStandardInput?: () => Promise<string>;
     /** What stops `backup-loop` (#2606): `cli.ts` aborts it on SIGTERM or SIGINT. */
     readonly signal?: AbortSignal;
-    /** `OYL_INSTANCE_SECRETS_DIR`: where `setup-code` writes its file (#2784). */
+    /** `OYL_INSTANCE_SECRETS_DIR`: where `setup-code` writes its file (#2784) and `phone-alerts` reads the topic (#5124). */
     readonly secretsDirectory?: string | undefined;
     /** `OYL_INSTANCE_ADMIN_LOOPBACK_PORT`: the setup page's port, for `setup-code` (#2784). */
     readonly loopbackPort?: string | undefined;
@@ -284,6 +286,11 @@ export async function runCommand(
           secretsDirectory: env.secretsDirectory,
           port: env.loopbackPort,
         });
+        break;
+      }
+      case 'phone-alerts': {
+        if (args.length !== 1 || args[0] !== 'test') throw new CommandError(USAGE);
+        report = await phoneAlertsTest({ secretsDirectory: env.secretsDirectory });
         break;
       }
       case 'rider-tokens': {

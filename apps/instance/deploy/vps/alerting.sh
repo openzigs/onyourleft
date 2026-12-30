@@ -48,6 +48,12 @@
 #  4a. One test push to the topic on every run, and a FAIL when ntfy does not
 #      take it (#5070). login-push.sh prints nothing when its push is refused,
 #      so this is where a topic that takes nothing is seen.
+#  4b. The instance's own copy of the topic, `secrets/ntfy-url` (#5124), uid
+#      1000 and 0600: with it the instance pushes what happens on its admin
+#      pages, and a new report (docs/self-hosting/vps.md section 7.5). The
+#      instance reads the file again for each check, so nothing is restarted.
+#      The container can write to that folder, so root writes nothing IN it:
+#      see instance_topic.
 #   5. Alloy's secrets, `secrets-alloy/` beside compose.yaml: uid 473 and
 #      0700, its files 0400. The instance's metrics token is copied in from
 #      `secrets/`; the Grafana Cloud token (`remote-write-token`, one that can
@@ -73,6 +79,7 @@ UNIT_DIR=/etc/systemd/system
 OWNER_FILES="/etc/onyourleft/ntfy-url /etc/onyourleft/healthchecks-url"
 HOST_METRICS_DIR=/var/lib/onyourleft/host-metrics
 ALLOY_UID=473
+INSTANCE_UID=1000
 ALLOY_SECRETS="${HERE}/secrets-alloy"
 INSTANCE_SECRETS="${HERE}/secrets"
 
@@ -275,6 +282,44 @@ test_push() {
   fi
 }
 
+# instance_topic: the topic's file copied into the instance's secrets folder.
+# That folder is uid 1000's and mounted writable in the instance, so whatever
+# is in it may have been put there by a compromised container: a link named
+# as the file would have a plain `cp` or `chown`, run by root, follow it to
+# any file on the host. So the copy is made whole in a folder of root's own
+# beside it, and then renamed over the name, which replaces a link and never
+# follows one. perl's rename and not `mv`, which moves INTO a folder, or a
+# link to one, of that name.
+instance_topic() {
+  local name="the instance pushes to the same topic" to="${INSTANCE_SECRETS}/ntfy-url" made
+  if [ ! -s "${R}/etc/onyourleft/ntfy-url" ]; then
+    vps_fail "${name}" "no topic URL yet"
+    return
+  fi
+  if [ ! -d "${INSTANCE_SECRETS}" ]; then
+    vps_fail "${name}" "no secrets/ folder yet; start the stack first"
+    return
+  fi
+  if [ ! -L "${to}" ] && cmp -s "${R}/etc/onyourleft/ntfy-url" "${to}" \
+    && [ "$(stat -c '%u %a' "${to}" 2> /dev/null)" = "${INSTANCE_UID} 600" ]; then
+    say_step "${name}"
+    return
+  fi
+  made="$(mktemp -d "${HERE}/.ntfy-url.XXXXXX")" || {
+    vps_fail "${name}" "could not make a folder to copy it in"
+    return
+  }
+  if (umask 077 && cp "${R}/etc/onyourleft/ntfy-url" "${made}/ntfy-url") \
+    && chmod 0600 "${made}/ntfy-url" && chown "${INSTANCE_UID}:${INSTANCE_UID}" "${made}/ntfy-url" \
+    && perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "${made}/ntfy-url" "${to}"; then
+    changed=1
+    say_step "${name}"
+  else
+    vps_fail "${name}" "could not copy the topic URL"
+  fi
+  rm -rf "${made}"
+}
+
 host_metrics_dir() {
   mkdir -p "${R}${HOST_METRICS_DIR}"
   if owned "${R}${HOST_METRICS_DIR}" 0 0755; then
@@ -330,6 +375,7 @@ pam
 timers
 owner_files
 test_push
+instance_topic
 host_metrics_dir
 alloy_secrets
 

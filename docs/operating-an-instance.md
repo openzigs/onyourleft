@@ -45,6 +45,7 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
 | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, mails the [daily budget](#email-recovery) refused before connecting, mails dropped because the mail queue was full (#3781), and recovery codes not mailed because one account reached its cap while the recovery share was under pressure (#3781). Alert on any failure, budget refusal, drop or cap |
+| `oyl_phone_alerts_sent_total`, `oyl_phone_alerts_failed_total` | with `OYL_INSTANCE_SECRETS_DIR` set only (#5124), and with no label at all: [pushes to your phone](#alerts-on-your-phone) that the push server took, and that it did not. Alert on any failure |
 
 ⚠️ **No label is ever an athlete id, a display name, a room id or a coordinate.** A label value is
 only a route pattern, a status, an error code or close reason, a worker's index or a quantile —
@@ -72,10 +73,31 @@ zero, #3991), an `analysis-job` that `failed`, the
 optional, so one never set is not a problem, #2859), `instance-keys` not `ready`, a
 `hosted-model-key` that is `no-secret` or `unreadable`, `voice` off for a reason other than
 `not-set`, a `room-socket-closed` for `room-lost`, and a `mail` that `failed` or was `refused` by the
-daily budget (#3734). Every other line, a `200` request included, is
+daily budget (#3734), and a `phone-alert` that `failed` (#5124). Every other line, a `200` request included, is
 not kept. They are **gone when the instance restarts**, and are never written to the database or a
 backup. Only the main process's lines are kept: a room worker writes its own to standard output, and
 `room-worker-died` is the main process's. Reading them is not an operator action and logs nothing.
+
+## Alerts on your phone
+
+Optional, and off until you give the instance a topic ([#5124](https://github.com/openzigs/onyourleft/issues/5124)).
+With one, it pushes a fixed sentence to your phone, through [ntfy](https://ntfy.sh) or an ntfy server of
+your own, when somebody signs in to the [admin pages](#admin-pages), a passkey for them is added or
+confirmed, several sign-ins to them are refused, or a new report or notice arrives. Every sentence and
+its limit is in [the VPS guide, 7.5](self-hosting/vps.md#75-what-the-instance-pushes). A push never
+holds a name, an account id, an address, a link or a word of a report.
+
+On a VPS, `alerting.sh` sets it up. On any other machine, make a topic with a long random name (**whoever
+knows it reads every push and can send their own**), subscribe your phone to it in the ntfy app, and
+write its `https` URL, alone on the first line, into the file `ntfy-url` in the instance's secrets folder,
+readable by the user the instance runs as. Then send a test:
+
+```bash
+docker compose exec instance node src/operator/cli.ts phone-alerts test
+```
+
+No restart is needed, then or after a new topic. Remove the file to turn the pushes off. With no file the
+instance contacts nobody for this.
 
 ## Behind Caddy on a VPS: the client's address and the logs
 
