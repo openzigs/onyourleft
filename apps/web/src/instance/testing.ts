@@ -1032,6 +1032,8 @@ export interface ScriptedOperate {
     saveIsLost: boolean;
     /** The backup records (#2607), NEWEST first, or `null` to answer them as unreadable. */
     backups: OperateBackup[] | null;
+    /** The deployment makes the off-box copy outside the instance (#5117). */
+    offBoxSeparate: boolean;
     /** When the waiting "back up now" was asked, or `null`. */
     pendingSince: string | null;
     /**
@@ -1367,6 +1369,7 @@ export function scriptedOperate(
     jobs: options.jobs === undefined ? SCRIPTED_JOBS : options.jobs,
     saveIsLost: false,
     backups: options.backups === null ? null : [...(options.backups ?? SCRIPTED_BACKUPS)],
+    offBoxSeparate: false,
     pendingSince: null,
     backUpNow: { kind: 'requested', requestedAt: '2026-11-14T21:00:00.000Z' },
     servesAtOnce: false,
@@ -1465,6 +1468,7 @@ export function scriptedOperate(
       return Promise.resolve({
         kind: 'backups',
         records: [...held.backups],
+        offBoxSeparate: held.offBoxSeparate,
         pendingSince: held.pendingSince,
       });
     },

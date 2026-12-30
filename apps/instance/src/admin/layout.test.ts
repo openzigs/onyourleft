@@ -187,7 +187,7 @@ describe('a change is drawn with the app’s button kinds; one hard to undo is d
 
   it('Backups: Back up now is the primary, under a heading of its own', () => {
     const html = backupsBody({
-      backups: { records: [], pendingSince: null },
+      backups: { records: [], offBoxSeparate: false, pendingSince: null },
       strength: 'passkey',
       csrf,
       notice: null,

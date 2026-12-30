@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -52,6 +52,7 @@ import { sealedAt } from '../sealed/sealed-testing.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import { migrateForDeploy } from '../store/serving.ts';
 import { registrationFixture } from '../store/testing/index.ts';
+import { backupsBody } from './pages.ts';
 import type { SecretFromFile } from './secrets.ts';
 import { localTimeText, SETUP_CODE_FILE, setupCodeFileText } from './setup-code.ts';
 import { SETUP_ROUTES } from './setup-routes.ts';
@@ -84,6 +85,8 @@ interface Settings {
   readonly origin?: string;
   readonly remotePath?: RemotePath;
   readonly tunnelReadyUrl?: string;
+  /** `OYL_INSTANCE_OFFBOX_SEPARATE` (#5117), as the VPS deployment's compose file sets it. */
+  readonly offBoxSeparate?: string;
 }
 
 interface World {
@@ -160,6 +163,7 @@ async function start(
       database: at.path,
       origin: at.origin,
       tunnelReadyUrl: at.settings.tunnelReadyUrl,
+      offBoxSeparate: at.settings.offBoxSeparate,
       roomWorkers: '1',
       adminPages: options.adminPages === true ? 'on' : 'off',
       // Any port, for the config to have one; the listener is asked for 0 below (#3015).
@@ -1784,13 +1788,14 @@ describe('the setup wizard’s snags from the trial of 2026-11-18 (#2858)', () =
   }
 
   /** One backup by the backup service's own loop, at `when`. */
-  async function backUp(at: World, when: Date): Promise<void> {
+  async function backUp(at: World, when: Date, copyTo?: string): Promise<void> {
     const stop = new AbortController();
     await backupLoop(
       { database: at.path, blobs: join(at.path, '..', 'blobs') },
       join(at.path, '..', 'backups-dir'),
       {
         intervalSeconds: 21_600,
+        ...(copyTo === undefined ? {} : { copyTo }),
         signal: stop.signal,
         now: () => when,
         wait: () => {
@@ -1801,6 +1806,92 @@ describe('the setup wizard’s snags from the trial of 2026-11-18 (#2858)', () =
       },
     );
   }
+
+  it('says a copy made outside the instance is made separately and how to check it, never that there is none or that it worked (#5117)', async () => {
+    const at = await world({ offBoxSeparate: 'on' });
+    const { browser } = await claimed(at);
+    await browser.post('/setup/next', { from: 'claim' });
+    for (const from of ['tailnet', 'passkey', 'secrets']) {
+      await browser.post('/setup/next', { from });
+    }
+    /** What must be on neither page: that there is no copy, that one failed, or that one worked. */
+    const claims =
+      /no place for the copy|this computer only|is not working|could not be copied|copied to the copy|Both folders|both folders/;
+
+    const before = (await browser.get('/setup/backups')).body;
+    expect(before).toContain(
+      '<p>No backup has run yet. Back up now to check that the folder works.</p>',
+    );
+    expect(before).not.toMatch(claims);
+
+    // The backup service's own run with no `--copy-to`, as the VPS compose file starts it.
+    await backUp(at, new Date());
+    const after = (await browser.get('/setup/backups')).body;
+    expect(after).toContain(
+      '<p class="notice">The last backup was saved on this computer. Any copy kept elsewhere is made separately and is not checked here.</p>',
+    );
+    expect(after).toContain('This page cannot see whether the copy kept elsewhere is set up');
+    expect(after).toContain('<pre class="copy"><code>sudo bash check.sh --inside</code></pre>');
+    expect(after).toContain('the server has no recent copy elsewhere that is known to work.');
+    expect(after).not.toMatch(claims);
+    // The home deployment's advice, and its second folder, are not this server's.
+    expect(after).not.toMatch(/USB|network share|OYL_OFFBOX_DIR/);
+
+    await browser.post('/setup/next', { from: 'backups' });
+    await browser.post('/setup/registration/mode', { mode: 'invite' });
+    for (const from of ['invite', 'ai']) await browser.post('/setup/next', { from });
+    const finish = (await browser.get('/setup/finish')).body;
+    expect(summaryOf(finish)).toContain(
+      'Backups: working on this computer. Any copy kept elsewhere is made separately and is not checked here. The Backups step says how to check it.',
+    );
+    expect(finish).not.toMatch(claims);
+  });
+
+  it('says on Finish that a copy the backup service failed to make is not working, with the copy said to be made separately (#5117)', async () => {
+    const at = await world({ offBoxSeparate: 'on' });
+    const { browser } = await claimed(at);
+    // A real run whose off-box folder cannot be made: a file is where its parent should be.
+    const file = join(at.path, '..', 'not-a-folder');
+    await writeFile(file, '');
+    await backUp(at, new Date(), join(file, 'off-box'));
+    for (const from of ['claim', 'tailnet', 'passkey', 'secrets', 'backups']) {
+      await browser.post('/setup/next', { from });
+    }
+    await browser.post('/setup/registration/mode', { mode: 'invite' });
+    for (const from of ['invite', 'ai']) await browser.post('/setup/next', { from });
+    const finish = (await browser.get('/setup/finish')).body;
+    expect(summaryOf(finish)).toContain(
+      'Backups: on this computer only. The copy kept elsewhere is not working.',
+    );
+    expect(finish).not.toContain('made separately');
+  });
+
+  it('still says a copy the backup service made, or failed to make, went as it went (#5117)', () => {
+    const drawn = (offBox: 'copied' | 'failed', offBoxSeparate: boolean): string =>
+      backupsBody(
+        {
+          last: {
+            at: '2026-12-30T10:00:00.000Z',
+            secondsAgo: 60,
+            outcome: 'done',
+            offBox,
+            beforeClaim: false,
+          },
+          offBoxSeparate,
+          waiting: false,
+          notice: null,
+        },
+        'a'.repeat(64),
+      );
+    for (const separate of [false, true]) {
+      expect(drawn('failed', separate)).toContain(
+        '<p class="warning">The last backup was saved on this computer, but it could not be copied',
+      );
+      expect(drawn('copied', separate)).toContain(
+        '<p class="notice" role="status">Both folders work',
+      );
+    }
+  });
 
   it('takes "Back up now" past the 15-minute gap while the newest backup predates the claim, and says it does not hold the account', async () => {
     const at = await world();

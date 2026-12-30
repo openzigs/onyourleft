@@ -9,6 +9,7 @@
  * The panel's re-read clock is a hand-turned one, so no case waits on time.
  */
 
+import { OFF_BOX_SEPARATE_TEXT } from '@onyourleft/operate-text';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -325,6 +326,38 @@ describe('Backups over a scripted instance — #2607', () => {
     expect(text()).not.toContain('a backup was missed');
   });
 
+  it('says the deployment makes the off-box copy itself and how to check it, over the real instance (#5117)', async () => {
+    const { owner, world } = await operatedWorld({ offBoxSeparate: true });
+    await writeBackups(world, [{ ...aSnapshot(world, 3600), offBox: 'not-configured' }]);
+    mounted = await mount(
+      <OperateBackupsPanel
+        timeZone="UTC"
+        port={createOperatePort(owner.dependencies)}
+        every={handClock().every}
+      />,
+    );
+    await until(() => rows().length > 0);
+    expect(rows()[0]).toContain('; any off-box copy is made separately. ');
+    expect(text()).toContain(OFF_BOX_SEPARATE_TEXT);
+    expect(text()).toContain('run sudo bash check.sh --inside on it');
+    expect(text()).not.toMatch(/no off-box copy is set up|off-box copy made/);
+  });
+
+  it('says there is no off-box copy, and nothing of one made elsewhere, on an instance whose service makes none (#5117)', async () => {
+    const { owner, world } = await operatedWorld();
+    await writeBackups(world, [{ ...aSnapshot(world, 3600), offBox: 'not-configured' }]);
+    mounted = await mount(
+      <OperateBackupsPanel
+        timeZone="UTC"
+        port={createOperatePort(owner.dependencies)}
+        every={handClock().every}
+      />,
+    );
+    await until(() => rows().length > 0);
+    expect(rows()[0]).toContain('; no off-box copy is set up. ');
+    expect(text()).not.toMatch(/made separately|check\.sh/);
+  });
+
   it('warns of a failed off-box copy and a failed run, and of none where all went well', async () => {
     mounted = await mount(
       <OperateBackupsPanel
@@ -399,6 +432,7 @@ describe('Backups over a scripted instance — #2607', () => {
     const waitingRead: OperateBackupsRead = {
       kind: 'backups',
       records: [newest, ...rest],
+      offBoxSeparate: false,
       pendingSince: '2026-11-14T20:00:00.000Z',
     };
     const answers: OperateBackupsRead[] = [

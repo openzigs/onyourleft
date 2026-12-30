@@ -357,19 +357,32 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
   '/setup/backups': [
     [
       'none yet',
-      step('backups', () => pages.backupsBody({ last: null, waiting: false, notice: null }, CSRF)),
+      step('backups', () =>
+        pages.backupsBody(
+          { last: null, offBoxSeparate: false, waiting: false, notice: null },
+          CSRF,
+        ),
+      ),
     ],
     [
       'copied',
       step('backups', () =>
-        pages.backupsBody({ last: record('copied'), waiting: false, notice: null }, CSRF),
+        pages.backupsBody(
+          { last: record('copied'), offBoxSeparate: false, waiting: false, notice: null },
+          CSRF,
+        ),
       ),
     ],
     [
       'copied before the claim (#2858)',
       step('backups', () =>
         pages.backupsBody(
-          { last: record('copied', 'done', true), waiting: false, notice: null },
+          {
+            last: record('copied', 'done', true),
+            offBoxSeparate: false,
+            waiting: false,
+            notice: null,
+          },
           CSRF,
         ),
       ),
@@ -377,19 +390,43 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     [
       'copy failed, too soon',
       step('backups', () =>
-        pages.backupsBody({ last: record('failed'), waiting: false, notice: 'too-soon' }, CSRF),
+        pages.backupsBody(
+          { last: record('failed'), offBoxSeparate: false, waiting: false, notice: 'too-soon' },
+          CSRF,
+        ),
       ),
     ],
     [
       'no off-box folder, waiting',
       step('backups', () =>
-        pages.backupsBody({ last: record('not-configured'), waiting: true, notice: 'asked' }, CSRF),
+        pages.backupsBody(
+          { last: record('not-configured'), offBoxSeparate: false, waiting: true, notice: 'asked' },
+          CSRF,
+        ),
+      ),
+    ],
+    [
+      'none yet, the copy made separately (#5117)',
+      step('backups', () =>
+        pages.backupsBody({ last: null, offBoxSeparate: true, waiting: false, notice: null }, CSRF),
+      ),
+    ],
+    [
+      'saved here, the copy made separately (#5117)',
+      step('backups', () =>
+        pages.backupsBody(
+          { last: record('not-configured'), offBoxSeparate: true, waiting: false, notice: null },
+          CSRF,
+        ),
       ),
     ],
     [
       'failed',
       step('backups', () =>
-        pages.backupsBody({ last: record(null, 'failed'), waiting: false, notice: null }, CSRF),
+        pages.backupsBody(
+          { last: record(null, 'failed'), offBoxSeparate: false, waiting: false, notice: null },
+          CSRF,
+        ),
       ),
     ],
   ],
@@ -721,7 +758,10 @@ describe('the setup’s progress bar (#2784)', () => {
     const doc = parse(
       pages.stepPage(
         frame('backups', 'registration'),
-        pages.backupsBody({ last: null, waiting: false, notice: null }, CSRF),
+        pages.backupsBody(
+          { last: null, offBoxSeparate: false, waiting: false, notice: null },
+          CSRF,
+        ),
         {
           next: true,
         },

@@ -418,9 +418,8 @@ or with a contact it does not take, and `deploy.sh` refuses each of them first (
 passed, the file **answers 404** (the instance keeps running and logs one line naming the variable).
 `check.sh --inside`, which the daily check runs, and `check.sh --outside` fail once 30 days or fewer
 are left, and `deploy.sh` refuses to deploy with a date that close: set a later time in `.env`, then
-start the instance again so it reads it, with `OYL_INSTANCE_IMAGE`
-in `.env` set to the image `.deployed` names: `sudo docker compose up -d instance`. Put the
-date in your calendar too.
+start the instance again so it reads it: `sudo docker compose up -d instance` (`deploy.sh` keeps
+`OYL_INSTANCE_IMAGE` in `.env` at the image that runs, section 6.2). Put the date in your calendar too.
 
 The instance believes the `X-Forwarded-For` header only from Caddy's two fixed addresses. Caddy writes
 that header itself and throws away any copy a client sent, so each rider keeps their own rate-limit
@@ -471,6 +470,17 @@ It also reads a connection only from the host's own end of the compose network (
 so no other container on the network reaches `/setup` before the setup is done (#3815). If you change
 the subnet, change the gateways and that variable with it, and deploy that change with the stack down
 (section 6.2, "A tag that changes the compose network").
+
+**What the Backups step shows here** ([#5117](https://github.com/openzigs/onyourleft/issues/5117)). The
+instance's own backup stays on the box; restic makes the copy off it (section 8) and tells the instance
+nothing. `compose.yaml` says so with `OYL_INSTANCE_OFFBOX_SEPARATE: 'on'`, so the step says that the last
+backup was saved on this computer, and that any copy kept elsewhere is made separately and is not checked
+there. That is what a working box shows: it is not a fault, and it is not proof that the off-box copy works
+either. The *Finish* step, the admin pages' and the app's **Status** and **Backups** say the same. To check
+the copy, run `sudo bash check.sh --inside` beside `compose.yaml` (section 4.2): the line `inside: the
+newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old` must start with
+`PASS`. Until section 8 is done it is a `FAIL`, and the box has no copy elsewhere. An app older than this
+change goes on saying "no off-box copy is set up"; update it.
 
 ### 5.4 Prove it: `smoke.sh`
 
@@ -585,10 +595,11 @@ never in the repository, an issue or a pull request.
    465 or 587. Keep `OYL_INSTANCE_MAIL_DAILY_BUDGET` under the provider's daily limit: empty is 80,
    under Resend's 100, and 80 a day for a month is under its 3,000. Then apply it, in
    `apps/instance/deploy/vps/`, and read the box back. `compose.yaml` takes the image from
-   `OYL_INSTANCE_IMAGE` in `.env`, and `deploy.sh` never writes it there, so first set it to the image
-   `.deployed` names (`sed -n 's/^image=//p' .deployed`). Empty, the command stops with `required
-   variable missing` and no mail setting is applied. Left at an older image, it recreates the instance
-   on that image against a database the newer one has already migrated.
+   `OYL_INSTANCE_IMAGE` in `.env`, which `deploy.sh` keeps at the image that runs (section 6.2). On a box
+   whose last deploy was made before it did
+   ([#5115](https://github.com/openzigs/onyourleft/issues/5115)), or whose last one printed `FAIL env`,
+   first set it to the image `.deployed` names (`sed -n 's/^image=//p' .deployed`): an older image there
+   recreates the instance on that image against a database the newer one has already migrated.
 
    ```bash
    sudo docker compose up -d --wait instance
@@ -1017,6 +1028,38 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    `secrets-alloy/` exists (section 7.3), Alloy is not started, and its `PASS` line says so.
 6. It records the tag, the image and the previous image in `.deployed`, which git ignores.
 
+Two more things are done as soon as an image is up and recorded, by a deploy, by the same tag again and
+by a rollback ([#5115](https://github.com/openzigs/onyourleft/issues/5115)). A `FAIL` in either does not
+stop the rest: **the release stays up**, step 5 still runs, and the run ends with a non-zero exit and
+`FAIL deploy -- the release is up and stays up`, or, when it was a rollback (`--rollback`, or a deploy that
+rolled back by itself), `FAIL rollback -- the release is up and stays up`. Fix what the line above it
+names, then deploy the running tag again. After a rollback to an image that came from no tag (section
+6.3) there is no tag to deploy again, so check it by hand instead: `OYL_INSTANCE_IMAGE` in `.env` is the
+image `.deployed` names, and where section 8.3's timers are installed,
+`sudo bash /usr/local/sbin/onyourleft-restic-guard` prints nothing.
+
+- **`.env` names the image that runs.** `deploy.sh` sets `OYL_INSTANCE_IMAGE` there, so a
+  `docker compose up` typed by hand never starts an older image, and `check.sh --inside` compares the
+  running images with the right one. The file is replaced whole, with its owner, its mode and every other
+  line kept. (An `.env` that is root's, as `restic.sh build` used to leave it, becomes yours, as the clone
+  is.) An `.env` that is a symbolic link is not replaced: that is a `FAIL env`, and `restic.sh build` refuses
+  one before it builds.
+- **The backup timers' guard is asked**, where section 8.3's timers are installed. That guard refuses to
+  run the clone as root when another group can write to what it reads, and under `sudo -g docker` the files
+  a checkout writes belong to the `docker` group. So `deploy.sh` never gives a group write to a file it
+  makes, whatever your umask, and takes the `docker` group's write away where an earlier deploy left it. If
+  the guard would still refuse, `FAIL backup timers` names the file now, rather than a missed ping hours
+  later.
+- **`FAIL clone` means someone else can write to what root reads in the clone**: others, or a group that is
+  neither the clone's own nor the one the deploy ran with. No deploy leaves that, so it is not put right
+  for you, with or without the timers. **Check the content of each file it names first**, `.env` by eye and
+  the rest with `git status` and `git diff` in the clone. For a folder, look for files in it you did not put
+  there. Only then take the write away, with `chmod go-w <path>`.
+
+The `deploy.sh` that runs is the one the *last* deploy brought. So the first deploy of a tag that carries
+this change still runs without it: **deploy that same tag once more** (`oyl-release --deploy <version>`),
+which rebuilds nothing, and both are put right.
+
 A tag whose commit `.deployed` already records as deployed is not built again, and `.deployed` stays
 as it was, so `--rollback` still goes back to the version before. `.deployed` is written before step 5,
 so a deploy whose last steps failed (Caddy did not reload, say) is recorded but not finished. Running
@@ -1058,8 +1101,9 @@ newest is hours old ([Backup](../operating-an-instance.md#backup)), and it stops
 keep a copy of the newest local snapshot somewhere else before going on.
 
 `down` keeps the volumes, and with no instance running the deploy's rooms check passes, so check the
-rooms list yourself first. On a box where `.deployed` records an image, `down` needs that image named,
-because the compose file refuses an empty `OYL_INSTANCE_IMAGE`: run
+rooms list yourself first. The compose file refuses an empty `OYL_INSTANCE_IMAGE`, and `deploy.sh` keeps
+it filled in in `.env`. Where `.deployed` records an image and `.env` still names none (a box last deployed
+before #5115), run
 `sudo env OYL_INSTANCE_IMAGE="$(sed -n 's/^image=//p' .deployed)" docker compose down`. On a box with no
 `.deployed`, use the plain `down` above, which takes the image from `.env` (section 5.1); do not pass an
 empty `env` override, which beats `.env` and makes `down` refuse.
@@ -1089,8 +1133,24 @@ Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.depl
 `.deployed` (`flock`, from util-linux, which Debian and Ubuntu install by default). A second run started
 while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
 that held it ends, however it ends: nothing `deploy.sh` starts is handed the lock. `deploy.sh` makes the
-lock file readable by its owner only. A lock file made by an earlier `deploy.sh` keeps the mode it was
+lock file readable by its owner only. `restic.sh build` (section 8.3) holds the same lock, so neither runs
+while the other does. A lock file made by an earlier `deploy.sh` keeps the mode it was
 made with until the next run, which makes it owner-only.
+
+**A `restic.sh build` that hangs refuses every deploy, and every rollback too**, with `FAIL lock`, for as
+long as it runs. When you need to roll back, do not wait for it: stop the build first, then roll back
+(section 6.3). Press Ctrl-C in the terminal it runs in. If that terminal is gone:
+
+```bash
+pgrep -af 'restic\.sh build'   # each line starts with a process ID
+sudo kill <process ID>         # each one it printed
+pgrep -af 'restic\.sh build'   # prints nothing once the build has stopped
+```
+
+If the last line still prints one after half a minute, use `sudo kill -KILL <process ID>`. Stopping a
+build is safe: `.env` keeps the restic image it named, the backups go on with it, and the lock goes with
+the run. Never remove `.deployed.lock` instead: that lets a second run start beside the one that hangs.
+Run `restic.sh build` again after the rollback.
 
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
 hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
@@ -1103,6 +1163,9 @@ output is lost when the connection drops.
 ```bash
 sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
 ```
+
+If it stops with `FAIL lock` because a `restic.sh build` is running or hangs, stop that build first
+(section 6.2), then roll back.
 
 This goes back to the previous image and the previous tag's checkout, and starts Alloy as a deploy
 does. It does not take `.deployed`'s
@@ -1197,7 +1260,11 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    without any hardening added to the script since. **A copy older than
    [#3896](https://github.com/openzigs/onyourleft/issues/3896) rewrites `.deployed` without `tagged=`**,
    which resets the no-tag latch: after it, a later rollback or deploy will take an image from no tag
-   as the way back again. Add `tagged=1` to `.deployed` by hand after it.
+   as the way back again. Add `tagged=1` to `.deployed` by hand after it. **A copy older than
+   [#5115](https://github.com/openzigs/onyourleft/issues/5115) leaves `.env` naming the newer image** while
+   the previous one runs, and a `docker compose up` by hand would then start the newer one and migrate the
+   database again. Set `OYL_INSTANCE_IMAGE` in `.env` by hand to the image `.deployed` names
+   (`sed -n 's/^image=//p' .deployed`).
 4. If step 3 refuses **before** it stops anything (a `FAIL rollback` line about the tag, the image or
    `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
    runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
@@ -1459,7 +1526,8 @@ has sent any.
 The `backup` service keeps a few local snapshots on the box (section 5). **restic** copies them off the
 box every 6 hours, encrypted on the box before anything leaves it, to a **Backblaze B2** bucket over B2's
 S3 API ([#3731](https://github.com/openzigs/onyourleft/issues/3731)). Once a month, a **restore drill**
-proves the copy gives back a working instance.
+proves the copy gives back a working instance. The instance does not see any of this: what its own pages
+say about the copy is in section 5.3.
 
 There are three places the data is, and they are kept apart:
 
@@ -1534,7 +1602,10 @@ master key, which never goes on the box:
    `listFiles`, `readFiles` and `writeFiles`: **no `deleteFiles`**, and nothing else either (no
    `writeBuckets`, which could shorten the lifecycle rule, and none of the retention capabilities).
    Without `deleteFiles` the key can hide a file but never delete one, so a stolen key cannot destroy
-   the history. `check.sh --inside` FAILs a key with any capability but those four.
+   the history. `check.sh --inside` FAILs a key with any capability but those four, or with more than one
+   bucket. It asks B2's own API, version 4, which is the one that answers for a key made now. `B2 refused
+   the sign-in: HTTP 401` there means the key in `secrets-restic/b2-credentials` is wrong or was deleted;
+   any other status is B2's or the check's own trouble, not the key's rights.
 4. The **drill's key**, for the monthly drill (8.5) on your own computer: the same bucket, with only
    `listBuckets`, `listFiles` and `readFiles`. It cannot write, hide or delete anything, and the drill
    needs no more, because it restores with `--no-lock`. **Never copy the box's key off the box.**
@@ -1593,7 +1664,9 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   binary copied onto the DHI `static` image, which has no shell. The build is held as the instance
   image's is: both base images (the Go compiler's and the final one) verified on the box, the build's
   provenance checked against the mirror's pins, and the image refused if a layer holds a setuid, setgid
-  or capability file or if its CVE scan fails. It writes
+  or capability file or if its CVE scan fails. A refused image is removed. One `build` runs at a time, and
+  never beside a `deploy.sh` ([#5110](https://github.com/openzigs/onyourleft/issues/5110)): the second
+  stops at once with a `FAIL` and changes nothing. It writes
   `OYL_RESTIC_IMAGE` into `.env`. A deploy does not rebuild it: `check.sh --inside` FAILs until `build`
   has run at the deployed commit, so a fix a deploy carries for restic reaches the backups.
 - **When `build` prints `FAIL CVE scan`**, the image it built is not used and `.env` keeps the restic
@@ -1626,7 +1699,10 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   writes a guard, `/usr/local/sbin/onyourleft-restic-guard`, which every timer runs first: it refuses to
   run the clone's `restic.sh` as root unless the clone, its `.git`, every folder from the clone down to
   the deploy folder, the scripts restic runs and `.env` are owned by root or by the clone's owner at
-  install time, and no one else can write to them.
+  install time, and no one else can write to them. `install-timers` runs it once itself, and its `FAIL`
+  names each path it refused, as every deploy's `FAIL backup timers` does (section 6.2). A guard written
+  before [#5115](https://github.com/openzigs/onyourleft/issues/5115) refuses the same things without
+  naming them: run `install-timers` again to replace it.
 - **A stopped backup service** is a `FAIL`, not a quiet copy of the same old data: `backup` refuses, and
   sends no ping, when the newest local snapshot is 7 hours old or more, and `check.sh --inside`'s age line
   checks the local snapshot as well as restic's. A local snapshot named 5 minutes or more ahead of the

@@ -39,7 +39,12 @@ const ANSWER: OperateStatusAnswer = {
     { holds: 'database', freeBytes: 412_000_000_000, totalBytes: 500_000_000_000, low: false },
     { holds: 'blobs', freeBytes: 20_000_000_000, totalBytes: 1_000_000_000_000, low: true },
   ],
-  lastBackup: { at: '2026-11-14T08:00:00.000Z', offBox: 'copied', intervalSeconds: 6 * HOUR },
+  lastBackup: {
+    at: '2026-11-14T08:00:00.000Z',
+    offBox: 'copied',
+    offBoxSeparate: false,
+    intervalSeconds: 6 * HOUR,
+  },
   tunnel: { state: 'ready', connections: 4 },
   counts: {
     athletes: { active: 3, pending: 1, suspended: 1 },
@@ -209,7 +214,7 @@ describe('the rows Status is built from', () => {
     const twice = 2 * 6 * HOUR;
     const backup = (secondsAgo: number) =>
       lastBackupRow(
-        { at: at(secondsAgo), offBox: 'failed', intervalSeconds: 6 * HOUR },
+        { at: at(secondsAgo), offBox: 'failed', offBoxSeparate: false, intervalSeconds: 6 * HOUR },
         NOW,
         'UTC',
       );
@@ -222,7 +227,12 @@ describe('the rows Status is built from', () => {
 
   it('reads a backup dated after now as just taken, never a negative age', () => {
     const row = lastBackupRow(
-      { at: '2026-11-14T21:05:00.000Z', offBox: 'not-configured', intervalSeconds: 0 },
+      {
+        at: '2026-11-14T21:05:00.000Z',
+        offBox: 'not-configured',
+        offBoxSeparate: false,
+        intervalSeconds: 0,
+      },
       NOW,
       'UTC',
     );
@@ -232,10 +242,36 @@ describe('the rows Status is built from', () => {
     expect(row.warning).toBeNull();
   });
 
+  it('says a copy made outside the instance is not checked here, never that there is none or that it worked (#5117)', () => {
+    const last = {
+      at: '2026-11-14T16:00:00.000Z',
+      offBox: 'not-configured',
+      offBoxSeparate: true,
+      intervalSeconds: 6 * HOUR,
+    } as const;
+    expect(lastBackupRow(last, NOW, 'UTC')).toEqual({
+      label: 'Last backup',
+      value:
+        '2026-11-14 16:00 UTC, 5 hours ago; any off-box copy is made separately and is not checked here. Backups says how to check it.',
+      code: false,
+      warning: null,
+    });
+    // A copy the backup service made itself is still said as it went, and a missed run is still a warning.
+    expect(lastBackupRow({ ...last, offBox: 'failed' }, NOW, 'UTC').value).toMatch(
+      /its off-box copy FAILED\.$/,
+    );
+    expect(lastBackupRow({ ...last, intervalSeconds: HOUR }, NOW, 'UTC').warning?.label).toBe(
+      'Stale',
+    );
+    // A backup never recorded claims nothing of a copy.
+    expect(lastBackupRow(null, NOW, 'UTC').value).toBe('not recorded');
+  });
+
   it('draws the last backup in the zone it is given, named (#2917)', () => {
     const backup = {
       at: '2026-11-14T16:00:00.000Z',
       offBox: 'copied',
+      offBoxSeparate: false,
       intervalSeconds: 6 * HOUR,
     } as const;
     expect(lastBackupRow(backup, NOW, 'America/New_York').value).toMatch(
