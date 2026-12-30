@@ -128,6 +128,13 @@ write_fakes() {
 F="${OYL_FAKE_FIX}"
 # The build's lock is fd 9 in restic.sh: nothing it starts may be given it.
 { : <&9; } 2> /dev/null && printf 'fd9-open %s\n' "$(basename "$0")" >> "${F}/fd9"
+# Nor a copy of it under another number, as bash 3.2 can make (#5159).
+file_id() { PATH="${OYL_FAKE_PATH}" stat -c '%d:%i' - 2> /dev/null || PATH="${OYL_FAKE_PATH}" stat -f '%d:%i'; }
+lock="${F%/*}/repo/apps/instance/deploy/vps/.deployed.lock"
+for fd in 10 11 12 13 14 15 16 17 18 19; do
+  [ -e "/dev/fd/${fd}" ] && [ -f "${lock}" ] || continue
+  [ "$(file_id <&"${fd}")" != "$(file_id < "${lock}")" ] || printf 'copy-open %s\n' "$(basename "$0")" >> "${F}/fd9"
+done
 case "$(basename "$0")" in
   docker)
     printf 'docker %s\n' "$*" >> "${F}/calls"
@@ -1342,6 +1349,57 @@ if [ "${code}" -eq 1 ] && ! grep -q 'image rm' <<< "$(calls)"; then
   ok "build: a refusal before the build removes no image"
 else
   bad "build: a refusal before the build removes no image"
+fi
+
+# --- the guide's own commands (#5159) ---------------------------------------------
+
+# Section 6.3 is followed from the clone's root: each `sed` that reads the
+# deploy's record there finds it.
+new_case
+mkdir -p "${F}/root/apps/instance/deploy/vps"
+printf 'tag=v2\ncommit=c2\nimage=i2\nprevious_tag=v1\nprevious_commit=c1\nprevious=i1\n' > "${F}/root/apps/instance/deploy/vps/.deployed"
+section="$(sed -n '/^### 6\.3 /,/^### 6\.4 /p' "${GUIDE}" | tr -s ' \n' '  ')"
+found=0
+empty=0
+while IFS= read -r command; do
+  [ -n "${command}" ] || continue
+  found=$((found + 1))
+  [ -n "$(cd "${F}/root" && bash -c "${command}" 2> /dev/null)" ] || empty=$((empty + 1))
+done <<< "$(grep -oE "sed -n 's/\^[a-z_]+=//p' [^])\`\" ]+" <<< "${section}")"
+if [ "${found}" -ge 3 ] && [ "${empty}" -eq 0 ]; then
+  ok "guide: each sed of section 6.3 reads .deployed from the clone's root"
+else
+  bad "guide: each sed of section 6.3 reads .deployed from the clone's root (${found} found, ${empty} print nothing)"
+fi
+
+# The comparison with a fresh clone: silent over what only a box has, and not
+# over a released file that differs or one that is not released.
+compare="$(sed -nE "s/^ *(diff -rq .*) \. <the clone's folder>\$/\\1/p" "${GUIDE}")"
+git clone -q "${REPO}" "${F}/fresh" 2> /dev/null
+mkdir "${V}/secrets" "${V}/secrets-alloy"
+printf 'not released\n' | tee "${V}/secrets/one" > "${V}/secrets-alloy/one"
+compared() { (cd "${F}/fresh" && bash -c "${compare} . \"\$1\"" _ "${REPO}" 2>&1); }
+same="$(compared)"
+status=$?
+if [ -n "${compare}" ] && [ "${status}" -eq 0 ] && [ -z "${same}" ]; then
+  ok "guide: the comparison says nothing of settings, secrets and the deploy's record"
+else
+  bad "guide: the comparison says nothing of settings, secrets and the deploy's record"
+fi
+printf '# changed\n' >> "${V}/restic.sh"
+: > "${V}/compose.override.yaml"
+if [ "$(compared | grep -cE 'restic\.sh differ$|^Only in .*: compose\.override\.yaml$')" = 2 ]; then
+  ok "guide: and names a file that differs and one that is not released"
+else
+  bad "guide: and names a file that differs and one that is not released"
+fi
+# No released file has a name the comparison leaves out.
+left_out="$(grep -oE -- '--exclude=[^ ]+' <<< "${compare}" | sed 's/^--exclude=//')"
+if [ -n "${left_out}" ] && released="$(git -C "${HERE}/../../../.." ls-files)" && [ -n "${released}" ] &&
+  ! tr / '\n' <<< "${released}" | grep -qxF "${left_out}"; then
+  ok "guide: and leaves out no released file"
+else
+  bad "guide: and leaves out no released file"
 fi
 
 # --- usage ------------------------------------------------------------------------

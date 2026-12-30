@@ -1054,7 +1054,8 @@ image `.deployed` names, and where section 8.3's timers are installed,
   neither the clone's own nor the one the deploy ran with. No deploy leaves that, so it is not put right
   for you, with or without the timers. **If it names `.git` or the clone's folder**, what git answers there
   may have been changed too, so before anything else do the first check of section 6.3, step 2, which reads
-  git's own files without git and then runs git so that it starts nothing they name. If it finds anything,
+  git's own files without git, runs git so that it starts nothing they name, and compares the files with the
+  released ones. If it finds anything,
   the files in this clone may not be yours: run no more git there, deploy nothing from it, and treat the box
   as compromised ([Runbooks](vps-runbooks.md#2-incident-the-box-may-be-compromised)).
   **Then check the content of each file it names**, `.env` by eye and the rest with these two, in the clone.
@@ -1268,11 +1269,24 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    - no replace refs: `git --no-pager for-each-ref refs/replace/` prints nothing;
    - no graft file: `git --no-pager rev-parse --git-path info/grafts` names a file that does not exist;
    - nothing in its configuration runs a program: `git --no-pager config --list --show-origin` (every
-     scope, `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `credential`,
-     `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
+     scope, `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `core.pager`,
+     `credential`, `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
      `gc.recentobjectshook`, `protocol.`, `alias.`, `uploadpack` or `receivepack` key. *copy*'s
      `deploy.sh` may predate the pinned verifier
-     ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these.
+     ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these;
+   - its files are the released ones. Compare them with a fresh clone, in a new folder only you can open.
+     `<tag>` is the tag this clone is on, as you know it from your own computer:
+
+     ```bash
+     cd "$(mktemp -d)" && git clone --depth 1 --branch <tag> https://github.com/openzigs/onyourleft.git fresh && cd fresh
+     git tag -v <tag>
+     diff -rq --no-dereference --exclude=.git --exclude=.env --exclude=.deployed --exclude=.deployed.lock --exclude=secrets --exclude=secrets-restic --exclude=secrets-alloy . <the clone's folder>
+     ```
+
+     `git tag -v` shows a line `tag <tag>` and a good signature by the release key's fingerprint, as your
+     own computer shows it. `diff` prints nothing, except `Only in` for a file or folder you put in the
+     clone yourself. It leaves out the names that only the box has: your settings, the secrets and the
+     deploy's record. Then go back to the clone (`cd <the clone's folder>`), and remove the new folder.
 
    Then check that the clone has no changes to tracked files: `git --no-pager
    -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no
@@ -1281,8 +1295,9 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    hosted-v<copy>^{commit}` print the same commits as on your computer, and the first is also the `previous_commit` in
    `apps/instance/deploy/vps/.deployed` (`sed -n 's/^previous_commit=//p'
    apps/instance/deploy/vps/.deployed`). If any of them differs, stop here. Then check out the commit
-   you verified, not the name: `git checkout --detach "hosted-v<copy>^{commit}"`, and check that
-   `git rev-parse HEAD` prints the commit you noted for *copy*. A local branch named for the tag would
+   you verified, not the name: `git --no-pager -c core.fsmonitor=false
+   -c core.hooksPath=/dev/null checkout --detach "hosted-v<copy>^{commit}"`, and check that
+   `git --no-pager rev-parse HEAD` prints the commit you noted for *copy*. A local branch named for the tag would
    otherwise win.
 3. Run that copy's rollback: `sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
    [--interrupt-rides]`. It verifies the previous tag against the old key, restores the pre-deploy
