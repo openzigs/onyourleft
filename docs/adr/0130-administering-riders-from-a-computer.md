@@ -120,9 +120,10 @@ These are requirements on every page and route this ADR adds, and 4 to 9 on the 
    record on every request, and not remembered from the sign-in.
 7. **The confirmed passkey must also have answered lately, in this session** (D-6). This too holds for all
    seven pages.
-8. **A page that names a rider is not opened from another site.** A `GET` of one is answered only when the
-   browser's `Sec-Fetch-Site` header says `same-origin` or `none`. Otherwise it is refused before anything
-   about a rider is read, logged or counted against a limit, and the session's idle clock is not restarted.
+8. **No signed-in page is opened from another site.** A signed-in `GET`, of a page that names a rider or of
+   any other, is answered only when the browser's `Sec-Fetch-Site` header says `same-origin` or `none`.
+   Otherwise it is refused before anything is read, logged or counted against a limit, and the session's
+   idle clock is not restarted. The six routes are not asked.
 9. **The admin listener has a host name of its own**, `<name>.localhost`, different on every instance (below).
 
 **How 8 works in practice.** Measured on 2026-12-30 with a throwaway page in Chromium 160, Firefox 162 and
@@ -134,11 +135,16 @@ WebKit 27.2 (Playwright's builds), on `localhost` and on a name under it:
 | A link or a form on the admin pages, and a reload of what it opened | `same-origin` | yes |
 | The redirect after a sign-in or a passkey check | `same-origin`, as the form that caused it | yes |
 | A redirect from a typed address | `none` | yes |
+| A link in another program on this computer, a mail program for one. Not measured: it is what the browsers' rule says | `none`, as for a typed address | yes |
 | A link or a script on any other site, another port of this computer included | `same-site` or `cross-site` | no |
 | No header at all: a browser too old to send it, or a program that is not a browser | absent | no |
 
-The refusal is one 403 page with a link to Status, so an owner who followed a link from a mail
-presses once more. A program can write any header it likes, so this check is about other *pages*. The
+The refusal is one 403 page with a link to Status, so an owner who followed a link from a mail presses once
+more. **`none` is not proof that the owner typed the address.** A link opened from another program, or an
+address that redirects to a page here, looks the same, so such a link can cause a look-up. It is logged as
+the owner's, and nobody but the owner sees the page. The server cannot tell it from a typed address, but it
+can tell both from a press on the pages themselves, so an entry for a look-up that came with `none` carries
+the word `outside` (D-6). A program can write any header it likes, so this check is about other *pages*. The
 session and the passkey are what stop a program.
 
 **The host name (9).** A browser sends a `localhost` cookie to every port of the computer, so on that name
@@ -159,17 +165,29 @@ open. It is not a secret, and never the instance's display name.
   revoked. The owner mints one code, adds a passkey at the new address and confirms it on the host, once.
 - `localhost:<port>/admin` answers 421 with the new address. The first-run setup stays on `localhost`,
   because it runs before there is an owner and shows no rider.
-- An instance restored from another's backup has the same name until its operator asks for a new one.
+- **The server holds to the name too**, and does not leave it to the browser. Each passkey's record has the
+  name it was made for. One made for another name is not offered at sign-in, at a read check or for a
+  change, and is refused if it answers.
+- **A new name comes only from a command on the host**, never from a page or a setting. It ends every
+  session on the admin listener, and the passkeys made for the old name stop working. An instance restored
+  from another's backup has the same name until its operator runs it.
+- **A cookie set for the parent, `localhost`, can reach the name in WebKit**: another local server set one
+  there, and it was sent to the admin pages. Chromium and Firefox did not send it. It cannot carry a session
+  it does not know, but it could stand in front of the real one. So a request that carries the admin
+  cookie's name twice has no session, and a test sets such a cookie and finds the sign-in page and no data.
+- **#5122's trial in Safari, Firefox and Edge also records**, on each system it is tried on, that the name
+  opens at all and that `Sec-Fetch-Site` is sent for it. Without that header no signed-in page opens (8).
 
 **The order of the checks.** The first that fails gives the answer, and nothing after it runs:
 
 1. **The listener's own refusal**: a main listener that serves no admin pages stops here.
 2. **`Host`**, before any cookie is read.
-3. The settings the pages need are there.
+3. **The settings the pages need** (503). With no origin set there is no `Host` to compare, so this comes
+   before 2.
 4. **The session**, unless the route is one of the six.
 5. **The listener again, the path and the method**: whether this listener has such a page.
 6. **Where the request came from**: for a `POST`, its size, its `Origin`, `Sec-Fetch-Site` and the form's
-   token; for a `GET` of a page that names a rider, `Sec-Fetch-Site`.
+   token; for a `GET`, `Sec-Fetch-Site`.
 7. **A code's session, or a passkey not confirmed.**
 8. **Freshness**: whether that passkey answered in this session in the last 15 minutes.
 9. **The limit.**
@@ -190,7 +208,7 @@ Then the log entry is written, and only then is anything about a rider read.
 | Any signed-in session | a page there is, with a method it does not take, `HEAD` included | 405, with the methods it takes |
 | Any signed-in session, with a form over the limit of 4 KiB | any form | 413, and nothing is changed |
 | Any signed-in session, with a missing or wrong form token, a wrong or missing `Origin`, or a `Sec-Fetch-Site` that is there and is not `same-origin` | any form | one 403 page: *"That form was not accepted"* |
-| Any signed-in session, with a `Sec-Fetch-Site` that is missing or is neither `same-origin` nor `none` | a `GET` of a page that names a rider | one 403 page: *"Open this page from the admin pages."* |
+| Any signed-in session, with a `Sec-Fetch-Site` that is missing or is neither `same-origin` nor `none` | a `GET` of any page | one 403 page, the same for every page: *"Open this page from the admin pages."* |
 | A code's session, or a passkey not confirmed, one that stopped being confirmed during the session included | a page that names a rider, on either listener | one 403 page: *"This page needs a confirmed passkey."* It is the same for every such page |
 | The owner, with a confirmed passkey that last answered in this session more than 15 minutes ago | the same | 403 with the page that asks for the passkey, the same for each. A form sent then has done nothing |
 | The owner, past a limit | the same | 429, with `Retry-After`. Nothing is read |
@@ -375,10 +393,12 @@ transaction. Rebuilding the table drops its triggers, so the migration recreates
 clock. So the daily sweep keeps the time of its last run in the database, and before it removes anything it
 compares. If the clock is **more than 7 days ahead of the last run, or behind it, the sweep removes
 nothing** from the operator log. It logs a problem line, Status says so, and it stays held until the
-operator runs one command on the host that shows both times and accepts the new one. No page can accept it.
-A server that was off for a week, or a restored backup, needs that command once, and until then keeps the
-log longer, never shorter. A smaller jump can remove entries at most a week early. Sign-in records and ended
-sessions are cleared by the clock alone: losing those early harms no record of what the owner did.
+operator runs one command on the host that shows both times and accepts the new one. **The command writes a
+log entry with both times.** No page can accept it. **The first sweep of all has no last run to compare
+with: it removes nothing and records the time.** A server that was off for a week, or a restored backup,
+needs that command once, and until then keeps the log longer, never shorter. A smaller jump can remove
+entries at most a week early. Sign-in records and ended sessions are cleared by the clock alone: losing
+those early harms no record of what the owner did.
 
 **The account an entry is about is plain text, not a foreign key**, and so is the passkey's id. An erasure
 deletes every row that refers to the account by a foreign key, so such a key would take the look-up entries
@@ -411,7 +431,8 @@ anything. This holds through a tunnel too, for the three that are served there.
 - **It is never accepted for a change, and a change's challenge is never accepted as a read check.** The two are
   kept as different purposes in the database, so one cannot be taken for the other.
 - **The page to go back to comes from the route table.** When a page asks for the passkey, the server notes
-  in the session which row of the table it was, and for one rider the account id the row had matched. The
+  in the session which row of the table it was, and for one rider the account id, **only if it has the shape of
+  an account id**. It is checked again before it is put in an address. The
   answer's own request names no page and no address, and one that does is refused. With nothing noted, the
   owner lands on Status. Filters and searches are not kept.
 
@@ -435,7 +456,8 @@ and to that device's key. It does what the rider's own *Revoke* does, in one tra
 from then on, its sessions end, the link codes it made are void, and an email address it added in the last
 week goes. The rider's own list of account changes says that the operator did it. **The account's last
 working device cannot be revoked here**, because the rider would be left with only a recovery code or a
-mailed code to get back in. The page says so and points to *Suspend*.
+mailed code to get back in. The devices that still work are counted inside the transaction that revokes, so two
+revocations at once cannot each see the other's device and leave none. The page says so and points to *Suspend*.
 
 **What a look-up writes.** The entry is written **before** the page is answered. If it cannot be
 written, the page is not shown.
@@ -450,11 +472,17 @@ written, the page is not shown.
 | Opens Audit | `audit_opened`: once for each admin session, so that reading the log does not fill it |
 | Suspends, lifts, ends sessions, revokes a device | `rider_suspended`, `rider_unsuspended`, `rider_sessions_ended`, `rider_device_revoked`: the account id, and for the last two the word chosen for why, with how many sessions ended. Not which device |
 
+An entry for a look-up also has the word `outside` when the browser said the page was not opened from the
+admin pages (D-2.8): typed, from a bookmark, or from a link in another program.
+
 **What an entry may hold**: the time, the source, the owner's account id, an action and an outcome from a
 closed list, closed words and counts, and two new fields: **the account the entry is about**, and, for an
 admin sign-in, **which passkey was used**, by the id the Passkeys page lists. **It never holds** a name, an
 email address, a search, an internet address, a country, a written reason or any other free text. A written
 reason goes in the moderation log, as today.
+
+**Who adds what to the log's table.** #5122 adds the passkey field, #5119 the account field, and #5123
+replaces the delete trigger. Each has its own migration, and each extends the test in D-2 for what it adds.
 
 **Who reads the two new fields.** The routes behind Audit and one rider's page read both, and the one behind
 Sign-ins the passkey. All three are in the admin listener's own table (D-2.3). **Nothing else returns
@@ -586,23 +614,25 @@ is there and on Audit, and nowhere else. If Q7 is not accepted, all of these are
 things. That answers #5119's question.
 
 **Phone alerts** (#5124) are fixed sentences or counts, never a name, an id, text, an address or a link.
-Because of that they are not a way round this section. **One is added here: when one admin session has read 200
-different riders**, on any of the seven pages, *"An admin session has now read 200 riders."* It is sent
-once for a session and stops nothing. It is for the owner whose session somebody else is using. The accounts are
-counted in memory and forgotten with the session.
+Because of that they are not a way round this section. **Three are added here: when one admin session has
+read 200, 1,000 and 5,000 different riders**, on any of the seven pages. Each is one fixed sentence: *"An
+admin session has now read 200 riders."*, *"… 1,000 riders."* and *"… 5,000 riders."* Each is sent once for
+a session and stops nothing. There are three so that a day of ordinary work, which may pass 200, does not
+use up the only warning. It is for the owner whose session somebody else is using. The accounts are counted
+in memory and forgotten with the session.
 
 ### D-8 — Threats considered
 
 | Threat | What stops it, and what is left |
 | --- | --- |
-| **A stolen admin cookie** | It cannot change anything or show an email address, as each needs the passkey again. It can read riders for as long as the last passkey check is fresh, 15 minutes at most, or for as long as the owner keeps renewing it, and never past the session's own 2 hours. Look-ups are logged and limited, and the phone is told at 200 riders. **What is left is that window** |
+| **A stolen admin cookie** | It cannot change anything or show an email address, as each needs the passkey again. It can read riders for as long as the last passkey check is fresh, 15 minutes at most, or for as long as the owner keeps renewing it, and never past the session's own 2 hours. Look-ups are logged and limited, and the phone is told at 200, 1,000 and 5,000 riders. **What is left is that window** |
 | **Another program on the operator's computer** | On `localhost` a browser sends a cookie to every port (ADR 0069 D-3). The pages' own host name ends that (D-2.9): another local server, or a second instance, is never sent it. A program that controls the browser itself can do what the owner can, and nothing here stops it |
 | **Another person at the operator's computer** | 15 minutes without use ends the session, and the passkey asks for a fingerprint or a PIN. *Sign out* is on every page. The guide says to close the private connection when finished |
 | **A hostile display name, reason or report text** | Text is always drawn as text: escaped by one function on the way out, never placed in a script, a style or a link's address. Control characters and characters that reverse the reading direction are shown as marks, so a name cannot disguise itself or its neighbour. The policy header forbids inline script. A test puts such text in every field |
 | **A misconfigured or altered proxy, on the hosted instance** | The main listener refuses by itself (D-2). The admin listener reads a connection only from the host's own end of the network (`OYL_INSTANCE_ADMIN_LOOPBACK_PEERS`), and closes one from the proxy or any other container unread |
 | **An altered tunnel, on a self-hosted instance** | The main listener has none of the four new pages. The admin listener refuses the tunnel's own address, which closes the direct path. ⚠️ **On Docker Desktop that is not enough.** Measured on 2026-11-15: through `host.docker.internal` the tunnel's container arrives from Docker's own gateway, exactly as the operator's browser does, and the listener cannot tell them apart. Linux Docker Engine was not measured. **So there the sign-in is the lock.** The operator's cookie is never sent to the tunnel's address, a passkey made for the admin listener's own name does not answer on another site, and one the operator has not confirmed on the host reads no page that names a rider (D-2.6). **What is left** is an operator who confirms a passkey that is not theirs, so the guide says to compare its id and time first. Whether to accept this is Q8 |
 | **A deputy** | Not an admin. Has no page, no route and no different answer |
-| **A malicious page the owner visits** | ADR 0069 D-4's three checks on every change: the form's own token, the exact origin, and the browser's own note of where a request came from. A look-up is a `GET`, or a `POST` for a search. Another site could never read the answer, and since D-2.8 it cannot cause the look-up either: nothing is read, logged or counted |
+| **A malicious page the owner visits** | ADR 0069 D-4's three checks on every change: the form's own token, the exact origin, and the browser's own note of where a request came from. A look-up is a `GET`, or a `POST` for a search. Another site could never read the answer, and since D-2.8 it cannot cause the look-up either: nothing is read, logged or counted. **What is left** is a link in another program, or an address that redirects here: it can make the owner's own browser open a page, which is logged as opened from outside. Nobody else reads anything |
 | **A copied backup** | It holds what the database holds: names, email addresses, 90 days of sign-ins, the logs, and the rides. The copy off the server is encrypted. A snapshot on the server's own disk is not. No session or code can be used from it, as only hashes are stored, and there is no address in it. This is a reason to keep sign-in records short, and it is a breach like any other (`docs/hosted/breach-notification.md`) |
 | **A clock set wrong** | The log is not cleared until the operator accepts the new time on the host (D-5) |
 | **The owner looking without a reason** | Look-ups are logged and the rider's page shows them. The owner holds the server, so this is a record and not a lock |
@@ -631,7 +661,7 @@ list in `docs/self-hosting/vps-runbooks.md` gains a line for it.
 | --- | --- | --- |
 | ADR 0069 **D-1** | a code session may *"read every page, and enrol one passkey"* | it reads only the pages that name no rider (D-2.5) |
 | ADR 0069 **D-1** and **D-4** | on the loopback listener the RP ID is `localhost`, and `Host` is exactly `localhost:<port>` | both are the instance's own name under `localhost` (D-2.9). D-3 names a host of that kind as the way to keep the cookie from other ports, and deferred it |
-| ADR 0069 **D-4** | *"A `GET` never changes anything"* | it still changes nothing a rider or the instance has, but a `GET` that looks riders up writes a log entry and uses up a limit. In exchange it is refused when another site caused it (D-2.8), which D-4 asks only of a `POST` |
+| ADR 0069 **D-4** | *"A `GET` never changes anything"* | it still changes nothing a rider or the instance has, but a `GET` that looks riders up writes a log entry and uses up a limit. In exchange a signed-in `GET` is refused when another site caused it (D-2.8), which D-4 asks only of a `POST` |
 | ADR 0069 **D-4** | *"With the script blocked, every page still reads"* | true of the pages that name no rider. The seven that do need a passkey answer, which needs the script |
 | ADR 0069 **D-4** | the step-up is *"bound to each change"* | there is a second kind, for reading, bound to `read` and to the session. The step-up for a change is as it was |
 | ADR 0069, the answer to **Q-C**, and its amendment of 2026-11-15 | *"A passkey enrolled through the tunnel can read but not change until"* the host confirms it, and one enrolled on the loopback listener is now held to the same | until then it reads only the pages that name no rider, on either listener (D-2.6) |
@@ -844,7 +874,7 @@ Each says what is built if this ADR is accepted and the question is not answered
 - Every look-up leaves an entry, and an entry holds an account id that outlives the account by up to
   3 years. The words say so.
 - The owner adds and confirms one new passkey, because the admin listener's address changes (D-2.9).
-- A page that names a rider does not open from a link on another site. One more press opens it.
+- No signed-in admin page opens from a link on another site. One more press opens it.
 - The owner is asked for the passkey more often, and on Accounts, Rooms and Log too. Those three no longer
   open with a code, with a passkey the host has not confirmed, or with the page's script blocked.
 - An operator who uses only the tunnel has to go to the server machine for these pages.
