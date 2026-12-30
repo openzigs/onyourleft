@@ -289,6 +289,14 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         and log source are its own. ⚠️ It grants nothing
                         the tunnel does not: Docker Desktop lets the tunnel
                         container reach it.
+                        Since #5122 (ADR 0130 D-2.2) `handler.ts`
+                        §`mainListenerServesAdmin` says which MAIN listener
+                        has the pages: not the hosted instance's
+                        (`OYL_INSTANCE_PROJECT_DOCUMENTS`), nor one behind a
+                        funnel. There `/admin` matches no route and is
+                        answered AS a missing one, never in front of the
+                        table. ⚠️ A new admin route is red in
+                        `admin/every-route.test.ts` until it has a decision.
                         Since #2645 the pages: the shell (`admin/pages.ts`),
                         Status and the operator log, each the route's answer
                         through that seam and never a store read, answered
@@ -599,8 +607,8 @@ value it is, not the value.
     for the bucket in a clone on the owner's computer, for the drill only.
   - **`secrets-alloy/`** (#3732, accepted by the owner on 2026-12-06): Alloy's remote-write token and
     its own copy of the instance's metrics token, uid 473 and files 0400, mounted on Alloy alone.
-  `check.sh --inside` holds the owner, modes and mounts of both. Any further exception is written here,
-  with its issue, and needs the owner's acceptance too.
+    `check.sh --inside` holds the owner, modes and mounts of both. Any further exception is written here,
+    with its issue, and needs the owner's acceptance too.
 - `.env` holds **no secret**. `.env.example` holds placeholders (root `CLAUDE.md` §7 on ignore rules).
 - MCP credentials go in **user-scope** configuration, never in a committed `.mcp.json`.
 

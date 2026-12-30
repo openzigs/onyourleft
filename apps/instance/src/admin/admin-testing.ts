@@ -383,12 +383,14 @@ export interface PasskeySession {
 /**
  * Through the real pages on `browser`'s listener: a one-time code from
  * `operator admin-code`, a passkey enrolled from its session, confirmed by
- * `operator admin-passkeys confirm` on the host, and a sign-in with it.
+ * `operator admin-passkeys confirm` on the host (unless `confirm` is false),
+ * and a sign-in with it.
  */
 export async function passkeySessionOn(
   browser: AdminBrowser,
   paths: DataPaths,
   now: () => Date,
+  { confirm = true }: { readonly confirm?: boolean } = {},
 ): Promise<PasskeySession> {
   const cookieFrom = (answer: Response): string => {
     const token = cookieOf(answer, browser.cookieName);
@@ -428,7 +430,7 @@ export async function passkeySessionOn(
     database.close();
   }
   if (id === undefined) throw new Error('the passkey was not kept');
-  await adminPasskeysConfirm(paths, id, now);
+  if (confirm) await adminPasskeysConfirm(paths, id, now);
   const options = (await (
     await browser.send('POST', '/admin/sign-in/passkey-options', { form: {} })
   ).json()) as CeremonyOptions;
