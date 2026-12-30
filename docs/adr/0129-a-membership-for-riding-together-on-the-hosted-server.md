@@ -8,9 +8,8 @@
   in the author's words. **The author** wrote the rest
 - **Issue**: [#5116](https://github.com/openzigs/onyourleft/issues/5116), under the hosted-service
   epic [#3504](https://github.com/openzigs/onyourleft/issues/3504)
-- **Number**: **0129**. 0127 is claimed by the open pull request
-  [#5112](https://github.com/openzigs/onyourleft/pull/5112) and 0128 by
-  [#5113](https://github.com/openzigs/onyourleft/pull/5113)
+- **Number**: **0129**. 0127 is [ADR 0127](0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md),
+  and 0128 is claimed by [#5113](https://github.com/openzigs/onyourleft/pull/5113)
 - **Supersedes in part, once accepted** (each then gains one dated `## Amendments` pointer,
   [ADR 0013](0013-adr-amendments.md); none is edited by this proposal). D-12 has the clauses:
   - [ADR 0106](0106-paying-for-the-hosted-service-a-fee-buys-service-never-code.md) **D-1.2, D-1.4,
@@ -29,7 +28,7 @@
 This is not legal or tax advice. No lawyer has read it.
 
 **Two words used here.** An **account** is a rider signed in to the hosted server. A **member** is an
-account with a paid membership or a free month. ADR 0128 uses *member* for the first; D-11 lists that.
+account with a paid membership or a free month. ADR 0128 uses both words the same way.
 
 ## Context
 
@@ -158,7 +157,9 @@ If any part ever works only on the hosted server, this ADR is wrong.
 
 **Sync stays free because it is what lets a rider leave.** Were it paid, a lapsed member's rides would be
 held behind a fee. It is also cheap: at the 173 KB an hour ADR 0105 assumes, a rider's 48 hours in a
-year are 8 MB. Seeing *Upcoming* costs nothing and is how somebody learns there is a ride tonight.
+year are 8 MB. Seeing *Upcoming* costs nothing and is how somebody learns there is a ride tonight. ADR 0128 D-16
+warns that an open list lets an account that cannot join read roughly how full an event is. The author
+accepts that: it is a rough size, with no names.
 
 **No paid storage** (Q6). ADR 0106 sold *higher limits*. At that same figure 2 GB holds about 11,600
 hours, so more of it would be a charge for nothing. Every account gets the same 2 GB and the same limit
@@ -170,9 +171,13 @@ on rides synced a month. *Higher limits* goes from what is sold.
    their write-ups stay. They can read, export and delete all of it, at any time, for nothing. The
    device keeps its own copy, as always (ADR 0036 D-3).
 2. **They lose** joining and planning, new results, comparing, and the AI allowance.
-3. **Sharing pauses both ways.** If they shared race times (ADR 0128 D-14), nobody sees theirs and they
-   see nobody's. It does not restart by itself: a returning member is asked. They can still turn it off
-   or delete a result while it is paused.
+3. **Race times they already share stay as they are** (Q12, ADR 0128 D-14 and D-16.3). Riders who could see
+   them still can. The rider sees nobody else's until they are a member again, and nothing new is added. They
+   can **stop sharing at any moment**, which clears the times for good, or delete a result. They are told so
+   when the membership or the free month ends. **Shared times are never hidden and shown again later**:
+   times that vanish and come back would tell other riders who stopped paying, and when. *Instead*: clear
+   them for good when a membership ends. That also tells others that something changed, though not what, and
+   a rider who comes back has lost them.
 4. **A payment that fails** keeps the membership through the provider's retries (ADR 0106 D-6.5).
 5. **Deleting the account cancels the membership first**, at the provider, then erases. If that
    cancellation cannot be made, the rider is told, the deletion still happens, and the cancellation is
@@ -368,7 +373,8 @@ member saves $13 and leaves the project about $6 less.
 - the free month and its count by address (D-7);
 - *"3 free write-ups … then a paid plan's 30 a month"* becomes the AI tier's. The free-write-up part was
   already moved to #3512 and #3513;
-- a lapsed plan keeps results and pauses sharing. *Lowers limits* now means D-3's table;
+- a lapsed plan keeps results, and leaves shared times as they are (D-4.3).
+  *Lowers limits* now means D-3's table;
 - the app has **no link to the account page**, and neither has any page the app opens (D-9);
 - off unless configured: a self-hosted server reads every rider as having everything (ADR 0106 D-7).
 
@@ -383,18 +389,20 @@ before the terms of sale promise them.**
 $4, $35, about $7 and about $60, not $3 and $25, with D-10's payer counts. It needs the tax assumption
 as an `inferred` input, a 15% store row, the free month, and D-8's $1.60 line. The AI rows wait on #3516.
 
-**ADR 0128's plan** (#5113; it is Proposed, so its own pull request changes, not this one):
+**ADR 0128's plan** (#5113; it is Proposed, so its own pull request changes, not this one). Its D-16 already
+has the one test, held by the server and off by default, with nothing hidden and shown again, and no seat
+taken. Still to settle there:
 
-- its word *member* becomes *a rider with an account* wherever it means that, D-2 and D-13 above all;
-- D-2.2, D-2.3 and Q3: *Join*, *I'm in* and planning also need a membership, **where the server is set
-  to ask for one**. The list and an event's page do not, and are read by any account;
+- **D-16.4 counts a second *Join* to the same ride as the same ride, with no limit.** D-4 here sets 10
+  minutes, for the always-on rides above all. The two must say the same;
+- D-16 leaves two things to this ADR: an account with no membership sees *Upcoming* (Q2), and a guest needs
+  none (D-5, Q3). So the test at *Join* must let a guest in;
 - D-3.8: *Home*'s card shows to an account with no membership, and its bright button is not *Join*;
-- D-5 and D-14: new results and both comparing reads need one, and both are refused for a lapsed member.
-  Reading, exporting and deleting one's own old results never do;
-- D-8: planning is for members, guests join by code, and a ride outlives its planner's membership;
-- D-13 needs the sentences in D-13 below;
-- build issues 1b, 1c, 1e, 1e2 and the results and comparing ones each gain the check and its test. **The
-  first part can ship in the beta with the check absent**, since everybody has everything until it ends.
+- D-16.7 says that the app has no price. Under option B that stops being true on iOS (Q1);
+- its D-13 has *"Joining needs a membership on this server."*, and D-13 below has other words for the same
+  moment. One of the two is used;
+- its build issues for joining, results and comparing each gain the test. **The first part can ship in the
+  beta with the answer always yes**, since everybody has everything until it ends.
 
 ### D-12 — Earlier decisions, clause by clause
 
@@ -471,7 +479,8 @@ website is not in this repository and needs the same reading.
 - *The beta test ends on {date}. After that, riding with others on this server is for members.*
 - *This is not available on iPhone or iPad on this server.*
 - *Your membership has ended. Your rides and results are still here, and you can export or delete them.*
-- *Sharing is paused while you are not a member. Nobody sees your times.*
+- *Race times you already share can still be seen by riders who share theirs. You can stop sharing at any
+  moment.* (Shown only to a rider who shares.)
 
 ## Consequences
 
@@ -514,6 +523,7 @@ enough.
 | **Q9** | The monthly spend ceiling once memberships are sold? | **Keep $20 until the AI tier opens, then raise it by a ruling to what the sold allowances need** | ADR 0105's $50 at once |
 | **Q10** | How long is the notice that ends the beta? | **60 days** | 30, or 90 |
 | **Q11** | The words in D-13? | **Approve as written** | Changes |
+| **Q12** | Race times a rider already shares, when their membership ends? | **They stay as they are, and the rider can stop sharing at any moment** | Clear them for good. Hiding them and showing them again later is not offered (ADR 0128 D-16.3) |
 
 Donations (ADR 0106 Q7) stay as they were: not decided, and none recommended.
 
@@ -537,6 +547,7 @@ Donations (ADR 0106 Q7) stay as they were: not decided, and none recommended.
 ## What would make this ADR wrong
 
 - **A rider cannot get their data out, or delete it, without paying.** Then D-4 is broken.
+- **Other riders can tell from the app who stopped paying.** Then D-4.3 is broken.
 - **A payment state ends a ride, or changes what a trainer holds.** Then D-4 is broken, and it is a safety
   matter too.
 - **Something works only on the hosted server.** Then it is sponsorware (D-2).
