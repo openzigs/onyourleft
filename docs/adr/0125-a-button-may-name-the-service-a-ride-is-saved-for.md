@@ -85,7 +85,7 @@ been made. No sentence in the app says that it will.
 
 ## What would make this wrong
 
-- The owner choosing other words for the button. D-1 is then rewritten before this is accepted.
+- The owner choosing other words for the button. D-1 then needs a decision that replaces it.
 - Strava's guidelines changing to forbid a plain-text reference.
 - #138 finding that Strava refuses these files. The button would then promise something useless, and
   should go until that is fixed.
