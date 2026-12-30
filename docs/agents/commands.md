@@ -175,7 +175,10 @@ bash scripts/with-box-git.test.sh
 # `systemctl`; restore-drill.sh with a fake `docker` that keeps the drill's
 # volumes as files, so a leftover one is seen. No B2, no network. CI's
 # `vps` shard runs both. The scripts themselves run only on the box and on
-# the owner's throwaway drill machine: docs/self-hosting/vps.md section 8.
+# the owner's throwaway drill machine: docs/self-hosting/vps.md section 8;
+# but scan-instance-image.yml runs `restic.sh build` to scan the image it
+# makes (#5099). OYL_TEST_RESTIC=<a restic 0.20 binary> runs both suites'
+# real-restic cases, which that workflow does with the one it built.
 bash apps/instance/deploy/vps/restic.test.sh
 bash apps/instance/deploy/vps/restore-drill.test.sh
 

@@ -16,7 +16,8 @@
 # One PASS or FAIL line per step on stdout, and nothing else there: no
 # repository, bucket, key, URL or snapshot id. restic's own output goes to
 # stderr, which the systemd journal on the box keeps, and is never quoted in a
-# pull request (the hosted deploy rules, section 6).
+# pull request (the hosted deploy rules, section 6). `build` sends the CVE
+# scan's findings there too.
 #
 # Every credential is a FILE in `secrets-restic/` beside this script (git
 # ignores it; REL003 refuses it), uid 1000, mode 0600:
@@ -376,7 +377,7 @@ set_env() {
 }
 
 build() {
-  local deployed head version sha base bases image document vex=()
+  local deployed head version sha base bases image candidate document vex=()
   # Only at the commit deploy.sh verified: its signed tag is the only way code
   # reaches the box, and that includes the Dockerfile this builds.
   deployed="$( [ -f "${HERE}/.deployed" ] && sed -n 's/^commit=//p' "${HERE}/.deployed" | head -n 1)"
@@ -417,21 +418,35 @@ build() {
   pass 'base image -- verified, and its VEX document kept'
 
   image="${IMAGE_REPOSITORY}:${head:0:12}"
+  # Built under a name of its own, and given the one `.env` may already hold
+  # (a second build at this commit) only when every check has passed, so the
+  # timers never run an image that was refused (#5099).
+  candidate="${image}-candidate"
   BUILDX_METADATA_PROVENANCE=max docker buildx build --quiet --load --metadata-file "${WORK}/metadata.json" \
-    -f "${DOCKERFILE}" -t "${image}" "${WORK}/context" > /dev/null 2>&1 ||
+    -f "${DOCKERFILE}" -t "${candidate}" "${WORK}/context" > /dev/null 2>&1 ||
     stop 'build -- the image did not build'
   bash "${ROOT}/scripts/check-build-provenance.sh" "${WORK}/metadata.json" > /dev/null 2>&1 ||
     stop 'build -- the build resolved an image that is not a verified Docker Hardened Image pin (scripts/check-build-provenance.sh)'
   pass 'build -- built, from verified Docker Hardened Image pins only'
+  # The image that was built is read, layer by layer, as deploy.sh reads the
+  # instance's (#4159, #5099).
+  bash "${ROOT}/scripts/check-image-layers.sh" "${candidate}" >&2 ||
+    stop 'image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file, or could not be read: not used'
+  pass 'image layers -- no env file, secret, setuid, setgid or capability file in any layer'
 
   for document in "${WORK}"/vex/*.vex.json; do
     [ -f "${document}" ] && vex+=(--vex "${document}")
   done
   [ "${#vex[@]}" -gt 0 ] || stop 'CVE scan -- no VEX document was kept for the base image'
-  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${image}" > /dev/null 2>&1 ||
-    stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run: not used'
+  # What the scan prints goes to stderr: on a refusal it names each CVE, its
+  # package and the version that fixes it, all public, and the operator needs
+  # them (#5099).
+  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${candidate}" >&2 ||
+    stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run (stderr says which): not used; docs/self-hosting/vps.md section 8.3 says what to do'
   pass 'CVE scan -- no critical or high CVE with a fix'
 
+  docker tag "${candidate}" "${image}" > /dev/null 2>&1 || stop 'build -- the checked image could not be named'
+  docker image rm "${candidate}" > /dev/null 2>&1 # The extra name only; the image stays.
   set_env OYL_RESTIC_IMAGE "${image}" || stop 'build -- could not write OYL_RESTIC_IMAGE into .env'
   pass 'build -- .env names the new image'
 }
