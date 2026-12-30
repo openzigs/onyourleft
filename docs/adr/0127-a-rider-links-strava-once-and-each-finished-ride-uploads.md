@@ -434,8 +434,8 @@ Nothing below is decided.
 > or an analysis. What Strava does with a ride is under Strava's own terms.
 >
 > **How it gets there.** Straight from this device to Strava. A small server of ours makes the link
-> and renews it. The link's keys and your internet address pass through it, and it keeps neither. It
-> never gets a ride.
+> and renews it. The link's keys, the first name on your Strava account and your internet address pass
+> through it, and it writes none of them down. It never gets a ride.
 >
 > **What we ask Strava for.** Permission to add rides. Strava's page says it also covers changing
 > them, because Strava has no smaller one. We do not ask to read your rides there.
@@ -474,9 +474,10 @@ Nothing below is decided.
 > your privacy zones. It goes straight from your device to Strava, which also sees your internet address.
 > From then on Strava holds that copy under its own terms and privacy policy, and you delete it there.
 >
-> To make the link and renew it, the app talks to a small server of ours. The keys Strava gives you, and
-> your internet address, pass through it. It writes neither down: it holds the address in memory
-> for at most an hour, to limit how many requests one address can make. It never receives a ride. Strava
+> To make the link and renew it, the app talks to a small server of ours. The keys Strava gives you,
+> the first name on your Strava account and your internet address pass through it. It writes none of them
+> down: it holds the address in memory for at most an hour, to limit how many requests one address can
+> make. The app shows you the name once, to check that it is your account, and keeps it nowhere. It never receives a ride. Strava
 > collects data about how this app uses its service.
 >
 > The keys are kept on this device. They are not in an export, are not synced, and are never used for
