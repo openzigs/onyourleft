@@ -566,32 +566,34 @@ vps_set_env() (
   # The x keeps a newline that ends a folder's name (#4258).
   here="$(/bin/pwd -P; printf x)"
   new="$(mktemp -d "./${base}.XXXXXX")" || exit 1
+  cd -P -- "${new}" 2> /dev/null || {
+    rmdir "${new}" 2> /dev/null
+    exit 1
+  }
+  # Somewhere else: nothing is written or removed there. 2700 is where the
+  # deploy folder is setgid, which Linux hands on.
+  [ "$(/bin/pwd -P; printf x)" = "${here%$'\n'x}/${new#./}"$'\n'x ] && [ -O . ] &&
+    [[ "$(vps_owner_mode .)" =~ \ 2?700$ ]] || exit 1
   status=1
-  if cd -P -- "${new}" 2> /dev/null; then
-    # 2700 where the deploy folder is setgid, which Linux hands on.
-    # shellcheck disable=SC2016 # awk's $0, not the shell's
-    # The value goes in the environment: awk reads escapes in a `-v`.
-    if [ "$(/bin/pwd -P; printf x)" = "${here%$'\n'x}/${new#./}"$'\n'x ] && [ -O . ] &&
-      [[ "$(vps_owner_mode .)" =~ \ 2?700$ ]] &&
-      SET_NAME="$2" SET_VALUE="$3" awk '
-        BEGIN { line = ENVIRON["SET_NAME"] "=" ENVIRON["SET_VALUE"]
-          sets = "^[[:space:]]*(export[[:space:]]+)?" ENVIRON["SET_NAME"] "[[:space:]]*[=:]" }
-        $0 ~ sets { if (!done) print line; done = 1; next }
-        { print }
-        END { if (!done) print line }' <&7 > new.env &&
-      { chown -h "${uid}:${gid}" new.env 2> /dev/null ||
-        { [ "${uid}" = 0 ] && chgrp -h "${folder_gid}" new.env 2> /dev/null; }; } &&
-      chmod "${mode}" new.env &&
-      # Never into a folder a link there leads to: GNU's -T, or a Mac's -h.
-      { mv -fT new.env "../${base}" 2> /dev/null || mv -fh new.env "../${base}" 2> /dev/null; }; then
-      status=0
-    else
-      rm -f new.env
-    fi
-    cd ..
+  # The value goes in the environment: awk reads escapes in a `-v`.
+  # shellcheck disable=SC2016 # awk's $0, not the shell's
+  if SET_NAME="$2" SET_VALUE="$3" awk '
+      BEGIN { line = ENVIRON["SET_NAME"] "=" ENVIRON["SET_VALUE"]
+        sets = "^[[:space:]]*(export[[:space:]]+)?" ENVIRON["SET_NAME"] "[[:space:]]*[=:]" }
+      $0 ~ sets { if (!done) print line; done = 1; next }
+      { print }
+      END { if (!done) print line }' <&7 > new.env &&
+    { chown -h "${uid}:${gid}" new.env 2> /dev/null ||
+      { [ "${uid}" = 0 ] && chgrp -h "${folder_gid}" new.env 2> /dev/null; }; } &&
+    chmod "${mode}" new.env &&
+    # Never into a folder a link there leads to: GNU's -T, or a Mac's -h.
+    { mv -fT new.env "../${base}" 2> /dev/null || mv -fh new.env "../${base}" 2> /dev/null; }; then
+    status=0
+  else
+    rm -f new.env
   fi
   # Empty by now, and rmdir takes nothing that is not.
-  rmdir "${new}" 2> /dev/null
+  cd .. && rmdir "${new}" 2> /dev/null
   exit "${status}"
 )
 

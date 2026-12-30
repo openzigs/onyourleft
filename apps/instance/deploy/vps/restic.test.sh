@@ -1096,12 +1096,13 @@ fi
 new_case
 mkdir "${F}/a-folder"
 chmod 700 "${F}/a-folder"
+: > "${F}/a-folder/new.env"
 before="$(cat "${V}/.env")"
 ln -s fake "${tmp}/bin/mktemp"
 run build
 rm "${tmp}/bin/mktemp"
 expect "build: nothing is written through a link in place of the new file's folder" 1 '^FAIL build -- could not write OYL_RESTIC_IMAGE into \.env$'
-if [ "$(cat "${V}/.env")" = "${before}" ] && ! grep -q '^chown' <<< "$(calls)" && [ -z "$(ls -A "${F}/a-folder")" ]; then
+if [ "$(cat "${V}/.env")" = "${before}" ] && ! grep -q '^chown' <<< "$(calls)" && [ "$(ls -A "${F}/a-folder")" = new.env ] && [ ! -s "${F}/a-folder/new.env" ]; then
   ok "build: and .env is as it was"
 else
   bad "build: and .env is as it was"
