@@ -536,8 +536,8 @@ not confirm and who would settle it.
 
 Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
 
-- **2026-12-29** — **[ADR 0125](0125-a-button-may-name-the-service-a-ride-is-saved-for.md) proposes to supersede L1's words
+- **2026-12-29** — **[ADR 0125](0125-a-button-may-name-the-service-a-ride-is-saved-for.md) supersedes L1's words
   *"or a UI label"* and R3's list of approved strings, for Strava alone**: one button on a saved ride,
   the link and the sentences that follow a press
-  ([#5064](https://github.com/openzigs/onyourleft/issues/5064)). Until it is accepted, this ADR holds
-  as written. Every other limb of L1, R3's four points and L2 to L5 stand either way.
+  ([#5064](https://github.com/openzigs/onyourleft/issues/5064)). Accepted 2026-12-30.
+  Every other limb of L1, R3's four points and L2 to L5 stand either way.

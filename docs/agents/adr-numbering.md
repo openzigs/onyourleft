@@ -20,7 +20,7 @@ It has the same authority as the root file. Where the text below says "this file
   The next free number is **0127**.
   ⚠️ **0125 is [ADR 0125](../adr/0125-a-button-may-name-the-service-a-ride-is-saved-for.md)**,
   taken by [#5064](https://github.com/openzigs/onyourleft/issues/5064) on 2026-12-29: a button may
-  name the service a ride's file is saved for. **Proposed.** It would supersede ADR 0009 L1 and R3 in
+  name the service a ride's file is saved for. **Accepted.** It supersedes ADR 0009 L1 and R3 in
   part; ADR 0009 gained one dated `## Amendments` pointer.
   ⚠️ **0123 is [ADR 0123](../adr/0123-a-copy-of-the-app-that-opens-in-a-browser.md)**,
   taken by [#5059](https://github.com/openzigs/onyourleft/issues/5059) on 2026-12-29: a full copy of

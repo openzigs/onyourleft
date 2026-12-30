@@ -1,8 +1,8 @@
 # ADR 0125: A button may name the service a ride's file is saved for
 
-- **Status**: **Proposed.** The owner asked for the button on 2026-12-29 (option C of
-  [#462](https://github.com/openzigs/onyourleft/issues/462), carried by #5064) and has not yet
-  approved its words, or this record. #5064 does not merge until they have
+- **Status**: **Accepted**, 2026-12-30. The owner asked for the button on 2026-12-29 (option C of
+  [#462](https://github.com/openzigs/onyourleft/issues/462), carried by #5064), and on 2026-12-30
+  approved its words, its pictures and Strava's name on it as a plain word
 - **Date**: 2026-12-29
 - **Deciders**: **the owner**, for having the button at all and for its words. The author wrote D-1
   to D-4 to carry #5064 out
