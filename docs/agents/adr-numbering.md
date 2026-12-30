@@ -12,12 +12,17 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0127 is [ADR 0127](../adr/0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md)**,
+  taken by [#5106](https://github.com/openzigs/onyourleft/issues/5106) on 2026-12-30: a rider links
+  Strava once, and each finished ride uploads by itself. **Proposed**, so nothing in it is in force,
+  and ADR 0009, ADR 0125 and ADR 0036 get their `## Amendments` pointers when it is accepted.
+  The next free number is **0128**.
   ⚠️ **0126 is [ADR 0126](../adr/0126-the-huds-pause-eases-the-trainer-to-a-flat-road.md)**,
   taken by [#5056](https://github.com/openzigs/onyourleft/issues/5056) on 2026-12-29: the HUD's
   *Pause* eases the trainer to a flat road, and *Resume* walks the hill back. **Accepted** by the
   maintainer the same day. It
   supersedes ADR 0087 D-5's title in part; ADR 0087 gained one dated `## Amendments` pointer.
-  The next free number is **0127**.
+  The next free number was then 0127.
   ⚠️ **0125 is [ADR 0125](../adr/0125-a-button-may-name-the-service-a-ride-is-saved-for.md)**,
   taken by [#5064](https://github.com/openzigs/onyourleft/issues/5064) on 2026-12-29: a button may
   name the service a ride's file is saved for. **Accepted.** It supersedes ADR 0009 L1 and R3 in
