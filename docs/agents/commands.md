@@ -175,7 +175,10 @@ bash scripts/with-box-git.test.sh
 # `systemctl`; restore-drill.sh with a fake `docker` that keeps the drill's
 # volumes as files, so a leftover one is seen. No B2, no network. CI's
 # `vps` shard runs both. The scripts themselves run only on the box and on
-# the owner's throwaway drill machine: docs/self-hosting/vps.md section 8.
+# the owner's throwaway drill machine: docs/self-hosting/vps.md section 8;
+# but scan-instance-image.yml runs `restic.sh build` to scan the image it
+# makes (#5099). OYL_TEST_RESTIC=<a restic 0.20 binary> runs both suites'
+# real-restic cases, which that workflow does with the one it built.
 bash apps/instance/deploy/vps/restic.test.sh
 bash apps/instance/deploy/vps/restore-drill.test.sh
 
@@ -1047,7 +1050,8 @@ bash scripts/make-instance-bundle.test.sh
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
 # --vex document clears, printing the counts and, when red, each finding's
 # CVE, package and fixed version (CVE001-002, #4039); --project-vex
-# passes the project's own apps/instance/deploy/instance.vex.json, refused
+# passes the project's own apps/instance/deploy/instance.vex.json (or, for the
+# off-box backup's image, restic.vex.json beside it: #5099), refused
 # unless every statement is a justified not_affected for a versioned package
 # URL (CVE003, #3934) and read once; it reads no .trivyignore, trivy.yaml or
 # TRIVY_* variable (#3944); it needs Trivy and

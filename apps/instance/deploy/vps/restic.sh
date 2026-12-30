@@ -16,7 +16,8 @@
 # One PASS or FAIL line per step on stdout, and nothing else there: no
 # repository, bucket, key, URL or snapshot id. restic's own output goes to
 # stderr, which the systemd journal on the box keeps, and is never quoted in a
-# pull request (the hosted deploy rules, section 6).
+# pull request (the hosted deploy rules, section 6). `build` sends the CVE
+# scan's findings there too.
 #
 # Every credential is a FILE in `secrets-restic/` beside this script (git
 # ignores it; REL003 refuses it), uid 1000, mode 0600:
@@ -423,13 +424,24 @@ build() {
   bash "${ROOT}/scripts/check-build-provenance.sh" "${WORK}/metadata.json" > /dev/null 2>&1 ||
     stop 'build -- the build resolved an image that is not a verified Docker Hardened Image pin (scripts/check-build-provenance.sh)'
   pass 'build -- built, from verified Docker Hardened Image pins only'
+  # The project's VEX statement for libc6 (restic.vex.json) rests on the image
+  # holding no setuid, setgid or capability file (LAYER004), so the image that
+  # was built is read for one before the scan is given the statement (#5099),
+  # as deploy.sh reads the instance's (#4159).
+  bash "${ROOT}/scripts/check-image-layers.sh" "${image}" >&2 ||
+    stop 'image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file, or could not be read: not used'
+  pass 'image layers -- no env file, secret, setuid, setgid or capability file in any layer'
 
   for document in "${WORK}"/vex/*.vex.json; do
     [ -f "${document}" ] && vex+=(--vex "${document}")
   done
   [ "${#vex[@]}" -gt 0 ] || stop 'CVE scan -- no VEX document was kept for the base image'
-  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${image}" > /dev/null 2>&1 ||
-    stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run: not used'
+  # The base's document, and the project's own for this image. What the scan
+  # prints goes to stderr: on a refusal it names each CVE, its package and the
+  # version that fixes it, all public, and the operator needs them (#5099).
+  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" \
+    --project-vex "${ROOT}/apps/instance/deploy/restic.vex.json" "${image}" >&2 ||
+    stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run (stderr says which): not used; docs/self-hosting/vps.md section 8.3 says what to do'
   pass 'CVE scan -- no critical or high CVE with a fix'
 
   set_env OYL_RESTIC_IMAGE "${image}" || stop 'build -- could not write OYL_RESTIC_IMAGE into .env'

@@ -1592,9 +1592,32 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   restic's signed source release, pinned by its SHA-256, on the mirrored DHI Go image, and the static
   binary copied onto the DHI `static` image, which has no shell. The build is held as the instance
   image's is: both base images (the Go compiler's and the final one) verified on the box, the build's
-  provenance checked against the mirror's pins, and the image refused if its CVE scan fails. It writes
+  provenance checked against the mirror's pins, and the image refused if a layer holds a setuid, setgid
+  or capability file or if its CVE scan fails. It writes
   `OYL_RESTIC_IMAGE` into `.env`. A deploy does not rebuild it: `check.sh --inside` FAILs until `build`
   has run at the deployed commit, so a fix a deploy carries for restic reaches the backups.
+- **When `build` prints `FAIL CVE scan`**, the image it built is not used and `.env` keeps the restic
+  image it named before, so on a box whose backups already run they go on with that one; a box that has
+  none yet has no off-box backup until this is fixed. The lines above the `FAIL` name each finding: the
+  CVE, the package, the version installed and the version that fixes it.
+  1. If they say `CVE001`, the scan did not run (`trivy` is missing, or could not fetch its database):
+     fix that and run `build` again.
+  2. If they say `CVE002`, there is nothing to change on the box, and nothing there skips the scan. The
+     fix is a commit to the repository, then a new signed tag (section 6), a deploy, and `build` again:
+     - `stdlib` is the Go compiler's: a newer `golang` image. `libc6`, or any other Debian package, is
+       the base's: a newer `static` image. The project's owner runs `mirror-base-image.yml` on `main`
+       with `dhi_images` (for example `golang:<version>-debian13-dev static:<date>-glibc-debian13`),
+       and the pull request pins the references it prints in `restic/Dockerfile`.
+     - a Go module (`golang.org/x/net`, for example) is restic's: a newer restic release that has the
+       fix, or, until there is one, the module's exact version and checksums in `restic/Dockerfile`,
+       where the ones there now say how they were verified.
+     - for a CVE whose code the image never runs, a dated `not_affected` statement with the evidence, for
+       that one package version, in `apps/instance/deploy/restic.vex.json`. Never a looser gate.
+  3. If they say `CVE003`, `restic.vex.json` itself was refused, which a pull request fixes too.
+
+  The repository scans this image as well, every day and on each change to it
+  (`.github/workflows/scan-instance-image.yml`, the `restic` job), so look at that job before a deploy:
+  if it is red on `main`, `build` will refuse on the box too.
 - **`install-timers`** writes three systemd timers and enables them: `backup` every 6 hours (a quarter
   past), `forget` half an hour after each backup, and `check` on Sunday at 04:45. The image has no
   shell, so the schedule is the host's, not a loop in a container. Each run pings its own

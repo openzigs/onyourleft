@@ -454,5 +454,10 @@ new_fixture
 run_scan --project-vex "${SCRIPT_DIR}/../apps/instance/deploy/instance.vex.json" img:t
 assert_exit "the instance's own VEX document is accepted" 0
 
+# And the off-box backup image's, which restic.sh build passes (#5099).
+new_fixture
+run_scan --project-vex "${SCRIPT_DIR}/../apps/instance/deploy/restic.vex.json" img:t
+assert_exit "the restic image's own VEX document is accepted" 0
+
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]
