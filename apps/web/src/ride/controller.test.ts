@@ -332,6 +332,9 @@ interface Bench {
    * A no-op when nothing is held.
    */
   readonly deliverHeldTargetAnswers: () => void;
+  /** Deliver, or lose for good, the gradient answers `holdSimulationAnswer` held back, in order. */
+  readonly deliverHeldSimulationAnswers: () => void;
+  readonly dropHeldSimulationAnswers: () => void;
   /**
    * Let the first `openTrainer` held by {@link BenchOptions.holdOpenTrainer}
    * answer (#713). A no-op when nothing is held.
@@ -458,6 +461,10 @@ interface BenchOptions {
    * the simulator, answering inside the write, never leaves open.
    */
   readonly holdTargetAnswer?: boolean;
+  /** The same for a Set Indoor Bike Simulation Parameters (`0x80 0x11 …`), until the test delivers or drops it. */
+  readonly holdSimulationAnswer?: boolean;
+  /** The page whose visibility says the app was hidden, as `main.tsx` hands in `document`. */
+  readonly page?: NonNullable<Parameters<typeof createRideController>[0]['page']>;
   /** Refuse every `0x05` below this many watts at the ATT layer — a refused ease (#567). */
   readonly refuseTargetsBelow?: number;
   /**
@@ -515,6 +522,7 @@ function benchWith(options: BenchOptions = {}): Bench {
   const statusListeners: Array<(value: DataView) => void> = [];
   const heldStopAnswers: Array<() => void> = [];
   const heldTargetAnswers: Array<() => void> = [];
+  const heldSimulationAnswers: Array<() => void> = [];
   const heldControlAnswers: Array<() => void> = [];
   let requestControlRefused = false;
   let heldByAnotherApp = options.controlHeldByAnotherApp === true;
@@ -576,6 +584,12 @@ function benchWith(options: BenchOptions = {}): Bench {
               }
               if (options.holdTargetAnswer === true && octets.getUint8(1) === 0x05) {
                 heldTargetAnswers.push(() => {
+                  listener(octets);
+                });
+                return;
+              }
+              if (options.holdSimulationAnswer === true && octets.getUint8(1) === SET_SIMULATION) {
+                heldSimulationAnswers.push(() => {
                   listener(octets);
                 });
                 return;
@@ -708,6 +722,7 @@ function benchWith(options: BenchOptions = {}): Bench {
       ? {}
       : { staleAfterSeconds: options.staleAfterSeconds }),
     ...(options.replan === undefined ? {} : { replan: options.replan }),
+    ...(options.page === undefined ? {} : { page: options.page }),
     ...(options.keepAlive === undefined ? {} : { keepAlive: options.keepAlive }),
     ...(options.notificationPermission === undefined
       ? {}
@@ -732,6 +747,14 @@ function benchWith(options: BenchOptions = {}): Bench {
       for (const deliver of heldTargetAnswers.splice(0)) {
         deliver();
       }
+    },
+    deliverHeldSimulationAnswers: () => {
+      for (const deliver of heldSimulationAnswers.splice(0)) {
+        deliver();
+      }
+    },
+    dropHeldSimulationAnswers: () => {
+      heldSimulationAnswers.splice(0);
     },
     answerOpenTrainer: () => {
       const answer = heldOpenTrainer;
@@ -2397,9 +2420,9 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
   // ⚠️ A Stop alone leaves the last setpoint applied on the measured trainer
   // (#372, #2348): a game ride ended on a climb kept its grade, and End ERG
   // kept its target. So every release writes an ease immediately before its
-  // Stop, chosen by what this app last wrote so that it never raises
-  // resistance: a flat road after a gradient, the machine's floor after an
-  // ERG target, nothing after nothing. Every assertion reads what the
+  // Stop, chosen by what this app last wrote so that it is an
+  // ease: a flat road after a gradient (walked up to after a descent, below),
+  // the machine's floor after an ERG target, nothing after nothing. Every assertion reads what the
   // simulated FTMS machine was sent, in order, and what it holds afterwards.
   const FLOOR = 30;
   const CLIMB = { grade: gradePercent(9) };
@@ -2459,10 +2482,20 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     const rig = await onAGrade(-5);
     const before = rig.written.length;
 
-    await rig.controller.simulationControl()?.letGo();
-    await flushMicrotasks(20);
+    const released = rig.controller.simulationControl()?.letGo();
+    for (let tick = 0; tick < 5; tick += 1) {
+      await ride(rig, 1);
+      await flushMicrotasks(20);
+    }
+    await released;
 
-    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    // −3 % and −1 % first: §"a release from a descent walks up to a flat road".
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([
+      SET_SIMULATION,
+      SET_SIMULATION,
+      SET_SIMULATION,
+      STOP_OR_PAUSE,
+    ]);
     expectAFlatRoad(rig);
     rig.controller.dispose();
   });
@@ -2991,6 +3024,537 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     expect(rig.written.slice(before)).toStrictEqual(FLOOR_THEN_STOP);
     expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
     rig.controller.dispose();
+  });
+});
+
+describe('a release from a descent walks up to a flat road before its Stop', () => {
+  // After a climb a flat road eases the rider. After a descent it is the
+  // HEAVIER of the two, so written at once it is a step up in resistance under
+  // somebody who may still be pedalling. So the release walks up to it at the
+  // rate every ride's gradient is walked at, on the controller's own tick, and
+  // only then sends the flat road and the Stop it always sent.
+  const GRADE = (write: readonly number[]): number => {
+    const raw = (write[3] ?? 0) | ((write[4] ?? 0) << 8);
+    return (raw > 0x7fff ? raw - 0x1_0000 : raw) / 100;
+  };
+  /** Each write as a rider would say it, in order. */
+  const said = (writes: readonly number[][]): string[] =>
+    writes.map((write) =>
+      write[0] === SET_SIMULATION
+        ? `${String(GRADE(write))} %`
+        : write[0] === STOP_OR_PAUSE
+          ? 'stop'
+          : write[0] === 0x05
+            ? `${String((write[1] ?? 0) + ((write[2] ?? 0) << 8))} W`
+            : write[0] === 0x00
+              ? 'ask for control'
+              : `op ${String(write[0])}`,
+    );
+  const ftms = (rig: Bench) => rig.bench.device(TRAINER).inspect().ftms;
+
+  /** A page a test hides, telling whoever listens. */
+  function pageOnScreen() {
+    const heard = new Set<() => void>();
+    const page = {
+      visibilityState: 'visible' as DocumentVisibilityState,
+      addEventListener: (_kind: string, listener: () => void) => void heard.add(listener),
+      removeEventListener: (_kind: string, listener: () => void) => void heard.delete(listener),
+    };
+    return {
+      page: page as unknown as NonNullable<BenchOptions['page']>,
+      hide: () => {
+        page.visibilityState = 'hidden';
+        for (const listener of [...heard]) listener();
+      },
+    };
+  }
+
+  /**
+   * The app's own clock, in whole seconds, moved by {@link second} alone. The
+   * bench's own moves a second on every write too, which is the simulator's
+   * way to deliver an answer and would make each step here look two apart. A
+   * workout is ridden on the bench's: its readings are timed by that one.
+   */
+  let clock = 0;
+  let onTheBenchsClock = false;
+
+  /** Riding, the trainer holding `grade` for the last `held` seconds. */
+  async function holding(
+    grade: number,
+    options: BenchOptions = {},
+    held = 5,
+    benchsClock = false,
+  ): Promise<Bench> {
+    onTheBenchsClock = benchsClock;
+    // Read by the frames sent while the bench is still being made, too.
+    const made: { bench?: SimulatorBench } = {};
+    const rig = benchWith({
+      ...options,
+      frameOffset: () => (made.bench === undefined || benchsClock ? 0 : clock - made.bench.now),
+      machine: { retainsTargetsThroughStop: true, ...options.machine },
+    });
+    made.bench = rig.bench;
+    clock = rig.bench.now;
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    const writing = rig.controller
+      .simulationControl()
+      ?.setSimulationParameters({ grade: gradePercent(grade) });
+    await flushMicrotasks(20);
+    rig.deliverHeldSimulationAnswers();
+    await writing;
+    expect(ftms(rig)?.simulation?.grade).toBe(grade);
+    await second(rig, held);
+    rig.written.splice(0);
+    return rig;
+  }
+  /** `count` seconds of the app's own clock, everything on the wire answered. */
+  async function second(rig: Bench, count = 1): Promise<void> {
+    for (let each = 0; each < count; each += 1) {
+      clock += 1;
+      rig.bench.advance(seconds(1));
+      await rig.controller.tick(onTheBenchsClock ? rig.bench.now : unixSeconds(clock));
+      await flushMicrotasks(30);
+    }
+  }
+  const letGo = async (rig: Bench): Promise<void> => {
+    void rig.controller
+      .simulationControl()
+      ?.letGo()
+      .catch(() => undefined);
+    await flushMicrotasks(30);
+  };
+
+  it('steps up at most 2 % a second, then the flat road and one Stop', async () => {
+    const rig = await holding(-10);
+
+    await letGo(rig);
+    expect(said(rig.written)).toStrictEqual(['-8 %']);
+    await second(rig);
+    expect(said(rig.written)).toStrictEqual(['-8 %', '-6 %']);
+    await second(rig, 10);
+
+    expect(said(rig.written)).toStrictEqual(['-8 %', '-6 %', '-4 %', '-2 %', '0 %', 'stop']);
+    expect(ftms(rig)?.simulation?.grade).toBe(0);
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+    expect(rig.controller.getSnapshot().trainer.lost).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('is flat and stopped in 13 seconds from the steepest grade the app sends', async () => {
+    const rig = await holding(-25);
+
+    await letGo(rig);
+    await second(rig, 11);
+    expect(said(rig.written).slice(-1)).toStrictEqual(['-1 %']);
+    await second(rig);
+
+    const grades = rig.written.filter((write) => write[0] === SET_SIMULATION).map(GRADE);
+    expect(grades).toHaveLength(13);
+    grades.forEach((grade, at) => {
+      expect(grade - (grades[at - 1] ?? -25)).toBeLessThanOrEqual(2);
+    });
+    expect(said(rig.written).slice(-2)).toStrictEqual(['0 %', 'stop']);
+    rig.controller.dispose();
+  });
+
+  it.each([9, 0.5, 0, -1.5, -2])(
+    'sends from a grade of %d exactly what it always sent, at once',
+    async (grade) => {
+      const rig = await holding(grade);
+
+      await letGo(rig);
+
+      expect(rig.written).toStrictEqual([
+        [SET_SIMULATION, 0, 0, 0, 0, 40, 51],
+        [STOP_OR_PAUSE, 0x01],
+      ]);
+      rig.controller.dispose();
+    },
+  );
+
+  it('makes a climb wait for nothing, not even the second after its last write', async () => {
+    const rig = await holding(9, {}, 0);
+
+    await letGo(rig);
+
+    expect(said(rig.written)).toStrictEqual(['0 %', 'stop']);
+    rig.controller.dispose();
+  });
+
+  it('waits out the second after the ride’s own last write before its first step', async () => {
+    const rig = await holding(-10, {}, 0);
+
+    await letGo(rig);
+    expect(rig.written).toStrictEqual([]);
+    await second(rig);
+
+    expect(said(rig.written)).toStrictEqual(['-8 %']);
+    rig.controller.dispose();
+  });
+
+  it('walks from the lowest grade the trainer may hold when its last write went unanswered', async () => {
+    const rig = await holding(-8, { manualTimeouts: true, holdSimulationAnswer: true });
+    const unanswered = rig.controller
+      .simulationControl()
+      ?.setSimulationParameters({ grade: gradePercent(-6) })
+      .catch(() => undefined);
+    await flushMicrotasks(20);
+    rig.fireTimeouts(5);
+    await unanswered;
+    await second(rig, 2);
+    rig.dropHeldSimulationAnswers();
+    rig.written.splice(0);
+
+    await letGo(rig);
+
+    // Not −4 %: on a trainer still at −8 % that would be a step of 4.
+    expect(said(rig.written)).toStrictEqual(['-6 %']);
+    rig.controller.dispose();
+  });
+
+  it('ends the ride at once: recorded, saved and stopped while the trainer still walks', async () => {
+    const rig = await holding(-10);
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+
+    expect(rig.controller.getSnapshot().phase).toBe('stopped');
+    expect(rig.controller.getSnapshot().stopping).toBe(false);
+    expect(said(rig.written)).not.toContain('stop');
+    await second(rig, 6);
+    expect(said(rig.written)).toStrictEqual(['-8 %', '-6 %', '-4 %', '-2 %', '0 %', 'stop']);
+    rig.controller.dispose();
+  });
+
+  it('discards a ride at once too', async () => {
+    const rig = await holding(-10);
+
+    rig.controller.armStop();
+    rig.controller.armDiscard();
+    await expect(rig.controller.confirmDiscard()).resolves.toBe(true);
+
+    expect(said(rig.written)).not.toContain('stop');
+    await second(rig, 6);
+    expect(said(rig.written).slice(-2)).toStrictEqual(['0 %', 'stop']);
+    rig.controller.dispose();
+  });
+
+  it('a second release during the walk joins it: one walk, one Stop', async () => {
+    const rig = await holding(-6);
+
+    await letGo(rig);
+    await letGo(rig);
+    await rig.controller.clearTargetPower();
+    await second(rig, 6);
+
+    expect(said(rig.written)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop']);
+    rig.controller.dispose();
+  });
+
+  it('a trainer being forgotten is walked up and stopped before it is let go', async () => {
+    const rig = await holding(-6);
+
+    const forgetting = rig.controller.unpair(TRAINER);
+    await flushMicrotasks(30);
+    expect(rig.controller.getSnapshot().sensors).toHaveLength(1);
+    await second(rig, 4);
+    await forgetting;
+
+    expect(said(rig.written)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop']);
+    expect(rig.controller.getSnapshot().sensors).toHaveLength(0);
+    rig.controller.dispose();
+  });
+
+  describe('a walk that cannot be finished ends as every release did: the flat road and the Stop, at once', () => {
+    it('the app hidden part-way', async () => {
+      const screen = pageOnScreen();
+      const rig = await holding(-10, { page: screen.page });
+      await letGo(rig);
+
+      screen.hide();
+      await flushMicrotasks(30);
+
+      expect(said(rig.written)).toStrictEqual(['-8 %', '0 %', 'stop']);
+      await second(rig, 5);
+      expect(rig.written).toHaveLength(3);
+      rig.controller.dispose();
+    });
+
+    it('the app already hidden when the ride ends', async () => {
+      const screen = pageOnScreen();
+      const rig = await holding(-10, { page: screen.page });
+      screen.hide();
+
+      await letGo(rig);
+
+      expect(said(rig.written)).toStrictEqual(['0 %', 'stop']);
+      rig.controller.dispose();
+    });
+
+    it('the controller disposed part-way, and disposed on the descent', async () => {
+      const partWay = await holding(-10);
+      await letGo(partWay);
+      partWay.controller.dispose();
+      await flushMicrotasks(30);
+      expect(said(partWay.written)).toStrictEqual(['-8 %', '0 %', 'stop']);
+
+      const onTheDescent = await holding(-10);
+      onTheDescent.controller.dispose();
+      await flushMicrotasks(30);
+      expect(said(onTheDescent.written)).toStrictEqual(['0 %', 'stop']);
+    });
+
+    it('a step the trainer does not answer within the release’s second', async () => {
+      const rig = await holding(-10, { manualTimeouts: true, holdSimulationAnswer: true });
+      await letGo(rig);
+      expect(said(rig.written)).toStrictEqual(['-8 %']);
+      expect(rig.armedTimeouts()).toStrictEqual([RELEASE_EASE_ANSWER_SECONDS]);
+      // Nothing more is offered while the step is unanswered.
+      await second(rig);
+      expect(rig.written).toHaveLength(1);
+
+      rig.fireTimeouts(RELEASE_EASE_ANSWER_SECONDS);
+      await flushMicrotasks(30);
+      rig.fireTimeouts(RELEASE_EASE_ANSWER_SECONDS);
+      await flushMicrotasks(30);
+
+      expect(said(rig.written)).toStrictEqual(['-8 %', '0 %', 'stop']);
+      expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+      rig.controller.dispose();
+    });
+
+    it('a clock that stops moving the walk on for longer than any walk takes', async () => {
+      const rig = await holding(-25);
+      await letGo(rig);
+
+      // The app's ticks come once in a long while: 21 s in one.
+      clock += 20;
+      await second(rig);
+
+      expect(said(rig.written)).toStrictEqual(['-23 %', '0 %', 'stop']);
+      rig.controller.dispose();
+    });
+  });
+
+  it('goes on walking, a second later, when the clock is put back', async () => {
+    const rig = await holding(-6);
+    await letGo(rig);
+    clock -= 3_600;
+
+    await second(rig);
+    expect(said(rig.written)).toStrictEqual(['-4 %']);
+    await second(rig, 3);
+
+    expect(said(rig.written)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop']);
+    rig.controller.dispose();
+  });
+
+  it('control taken part-way: the Stop is still sent, after one request, and no grade', async () => {
+    const rig = await holding(-10, { reacquireControl: true });
+    await letGo(rig);
+
+    rig.permissionLost();
+    await flushMicrotasks(60);
+    await second(rig, 3);
+
+    expect(said(rig.written)).toStrictEqual(['-8 %', 'ask for control', 'stop']);
+    // What the trainer holds now is not known, and the rider is told so.
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+    rig.controller.dispose();
+  });
+
+  it('that one request is one of the two the app may make by itself in a ride', async () => {
+    const rig = await holding(-10, { reacquireControl: true });
+    await letGo(rig);
+    rig.permissionLost();
+    await flushMicrotasks(60);
+    // The rider takes the trainer back and rides on, and it is taken twice more.
+    await rig.controller.requestTrainerControl();
+    await rig.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(1) });
+    rig.written.splice(0);
+    for (let taken = 0; taken < 2; taken += 1) {
+      rig.permissionLost();
+      await flushMicrotasks(60);
+    }
+
+    expect(said(rig.written)).toStrictEqual(['ask for control']);
+    expect(rig.controller.getSnapshot().trainer.hasControl).toBe(false);
+    rig.controller.dispose();
+  });
+
+  it('control taken part-way once the ride may ask for it no more: the Stop goes at the end of the ride', async () => {
+    const rig = await holding(-10, { reacquireControl: true });
+    for (let taken = 0; taken < 2; taken += 1) {
+      rig.permissionLost();
+      await flushMicrotasks(60);
+    }
+    await rig.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(-10) });
+    await second(rig, 2);
+    rig.written.splice(0);
+    await letGo(rig);
+
+    rig.permissionLost();
+    await flushMicrotasks(60);
+    await second(rig, 3);
+    expect(said(rig.written)).toStrictEqual(['-8 %']);
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    await flushMicrotasks(60);
+    expect(said(rig.written)).toStrictEqual(['-8 %', 'ask for control', 'stop']);
+    rig.controller.dispose();
+  });
+
+  it.each(['the ride ended', 'the ride still recording'])(
+    'the link dropped part-way, %s: said, and the Stop is sent once the trainer is back',
+    async (when) => {
+      const rig = await holding(-10);
+      const recording = when === 'the ride still recording';
+      const end = async (): Promise<void> => {
+        rig.controller.armStop();
+        await rig.controller.confirmStop();
+        await flushMicrotasks(60);
+      };
+      await (recording ? letGo(rig) : end());
+      await flushMicrotasks(30);
+
+      rig.bench.device(TRAINER).script({ kind: 'disconnect' });
+      await flushMicrotasks(30);
+      expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+      await second(rig, 3);
+      if (recording) await end();
+      expect(said(rig.written)).toStrictEqual(['-8 %']);
+
+      await rig.controller.unpair(TRAINER);
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(60);
+      expect(said(rig.written)).toStrictEqual(['-8 %', 'ask for control', 'stop']);
+      rig.controller.dispose();
+    },
+  );
+
+  describe('what is asked for during the walk waits for its Stop', () => {
+    it('the next game ride’s first gradient', async () => {
+      const rig = await holding(-6);
+      await letGo(rig);
+
+      const first = rig.controller
+        .simulationControl()
+        ?.setSimulationParameters({ grade: gradePercent(-2) });
+      await second(rig, 4);
+      await first;
+
+      expect(said(rig.written)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop', '-2 %']);
+      rig.controller.dispose();
+    });
+
+    it('a target set by hand, which reads as requested until then', async () => {
+      const rig = await holding(-6);
+      await letGo(rig);
+
+      const setting = rig.controller.setTargetPower(watts(150));
+      await flushMicrotasks(30);
+      expect(rig.controller.getSnapshot().trainer.requested).toBe(150);
+      await second(rig, 4);
+      await setting;
+
+      expect(said(rig.written)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop', '150 W']);
+      expect(rig.targetOnTheTrainer()).toBe(150);
+      rig.controller.dispose();
+    });
+
+    it('a workout’s first target, and a workout’s free stretch', async () => {
+      const workout = (block: WorkoutBlock) => ({
+        id: workoutId('w-after-descent'),
+        createdBy: ATHLETE_A,
+        name: 'After',
+        workout: { name: 'After', blocks: [block] },
+        createdAt: unixSeconds(1),
+        updatedAt: unixSeconds(1),
+      });
+      const steady = await holding(-6, {}, 5, true);
+      await letGo(steady);
+      steady.controller.startWorkout(
+        workout({ kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) }),
+        watts(250),
+      );
+      await second(steady, 5);
+      expect(said(steady.written).slice(0, 5)).toStrictEqual([
+        '-4 %',
+        '-2 %',
+        '0 %',
+        'stop',
+        '150 W',
+      ]);
+      steady.controller.dispose();
+
+      const free = await holding(-6, {}, 5, true);
+      await letGo(free);
+      free.controller.startWorkout(
+        workout({ kind: 'free-ride', seconds: seconds(600) }),
+        watts(250),
+      );
+      await second(free, 5);
+      expect(said(free.written).slice(0, 5)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop', '0 %']);
+      free.controller.dispose();
+    });
+
+    it('a workout replaced before its first target: nothing of the first one is written', async () => {
+      const block = (share: number, name: string) => ({
+        id: workoutId(name),
+        createdBy: ATHLETE_A,
+        name,
+        workout: {
+          name,
+          blocks: [
+            { kind: 'steady' as const, seconds: seconds(600), target: thresholdShare(share) },
+          ],
+        },
+        createdAt: unixSeconds(1),
+        updatedAt: unixSeconds(1),
+      });
+      const rig = await holding(-8, {}, 5, true);
+      await letGo(rig);
+      rig.controller.startWorkout(block(0.9, 'first'), watts(200));
+      // A tick, so the first one's 180 W is asked for, and is waiting.
+      await second(rig);
+      expect(said(rig.written)).toStrictEqual(['-6 %', '-4 %']);
+      rig.controller.startWorkout(block(0.5, 'second'), watts(200));
+      await second(rig, 5);
+
+      expect(said(rig.written).slice(0, 6)).toStrictEqual([
+        '-6 %',
+        '-4 %',
+        '-2 %',
+        '0 %',
+        'stop',
+        '100 W',
+      ]);
+      rig.controller.dispose();
+    });
+
+    it('and is never written when the ride that asked for it is let go first', async () => {
+      const rig = await holding(-6);
+      await letGo(rig);
+      const abandoned = rig.controller.setTargetPower(watts(150));
+      const gradient = rig.controller
+        .simulationControl()
+        ?.setSimulationParameters({ grade: gradePercent(2) });
+      const refused = expect(gradient).rejects.toMatchObject({ hold: 'let-go' });
+      await flushMicrotasks(10);
+
+      await letGo(rig);
+      await second(rig, 5);
+      await abandoned;
+      await refused;
+
+      expect(said(rig.written)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop']);
+      // The rider let it go: nothing was refused, and nothing says so.
+      expect(rig.controller.getSnapshot().trainer.refusal).toBeUndefined();
+      rig.controller.dispose();
+    });
   });
 });
 

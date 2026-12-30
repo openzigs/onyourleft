@@ -1111,7 +1111,8 @@ again, through one method, and the owner has **accepted end-of-ride retention** 
 the app can take control again — which it can. These steps record what a trainer does; they no longer
 expect it to let go. ⚠️ **The owner reversed that acceptance on 2026-12-15**: every release now writes
 an ease immediately before its Stop — a flat road after a gradient, the machine's floor after an ERG
-target, nothing after nothing — so a retaining trainer keeps the easy setting rather than the ride's
+target, nothing after nothing (and after a descent, where flat is the heavier road, `0x11` writes a
+second apart, each at most 2 % up from the one before, until that flat road) — so a retaining trainer keeps the easy setting rather than the ride's
 last climb or target.
 
 ⚠️ **Why L5 is a pedal-through test and not "turn the cranks by hand" — do not simplify it back.**

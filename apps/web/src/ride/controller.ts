@@ -38,8 +38,8 @@
  *    ⚠️ Since #372 every release — the end of a ride, of a workout, of manual
  *    ERG, of a game ride — goes through ONE function, {@link releaseTrainer},
  *    which eases the machine by what this app last wrote to it (a flat road
- *    after a gradient, its floor after an ERG target) and then sends an FTMS
- *    Stop. A release is not a loss and is not reported as
+ *    after a gradient, walked up to if that gradient was a descent, its floor
+ *    after an ERG target) and then sends an FTMS Stop. A release is not a loss and is not reported as
  *    one (no warning, and a workout ends rather than pausing), and nothing
  *    takes control back after one. ⚠️ PR #442 first made that release a Reset,
  *    which revoked control; a reviewer who remembers the screen returning to
@@ -76,7 +76,10 @@
 
 import {
   expandWorkout,
+  gradePercent,
   holdEligible,
+  limitGradeChange,
+  SIMULATION_SETPOINT_INTERVAL_SECONDS,
   TEST_OVER_REASON,
   MODEL_PACER_CODE_VERSION,
   MODEL_PACER_LOG_MOST,
@@ -1315,6 +1318,29 @@ const MAX_AUTOMATIC_REACQUISITIONS_PER_RIDE = 2;
 export const RELEASE_EASE_ANSWER_SECONDS: Seconds = seconds(1);
 
 /**
+ * The longest a release walks up from a descent before it stops walking and
+ * sends its flat road and its Stop — @see beginRelease. From the steepest
+ * grade this app sends, 25 % down, the walk is 13 writes a second apart, so
+ * this is reached only when the page's clock is hardly running.
+ */
+const RELEASE_WALK_LIMIT_SECONDS = 20;
+
+/**
+ * The least time between two steps of that walk: one write a second, less the
+ * jitter of a one-second browser interval. Held to the whole second, a tick a
+ * few milliseconds early would wait for the next one and the walk would take
+ * twice as long. The size of a step is bounded by the time that really passed,
+ * whatever this is.
+ */
+const RELEASE_STEP_SECONDS = 0.9 * SIMULATION_SETPOINT_INTERVAL_SECONDS;
+
+/**
+ * Why a write that waited for a release's walk is not made: the trainer was
+ * let go again before its turn came. For a log; `held-back.ts` words the hold.
+ */
+const LET_GO_BEFORE_ITS_TURN = 'the trainer was let go before this could be sent';
+
+/**
  * What a finished ride needs to become an activity — #14's fourth criterion,
  * and the "store it" in `CLAUDE.md` §1's description of the milestone.
  *
@@ -2101,7 +2127,24 @@ type ReleaseEase =
  * in `createRideController`: an ERG target at or above the machine's floor, or
  * a gradient.
  */
-type LastSetpoint = { readonly kind: 'erg' } | { readonly kind: 'gradient' };
+type LastSetpoint =
+  | { readonly kind: 'erg' }
+  /** The grade asked for, and when, on the controller's clock. */
+  | { readonly kind: 'gradient'; readonly grade: number; readonly at: number };
+
+/** A release walking up from a descent, before its Stop — @see beginRelease. */
+interface ReleaseWalk {
+  readonly client: TrainerControl;
+  /** When the release was asked for, on the controller's clock. */
+  begunAt: number;
+  /** The grade last asked for, and when: what the next step is walked from. */
+  grade: number;
+  at: number;
+  /** A step is on the wire, unanswered: nothing is offered behind it. */
+  stepping: boolean;
+  /** Stop walking, and send the release's own ease and its Stop now. */
+  readonly finish: () => void;
+}
 
 /** One sensor's next try at its link — #2669. @see SensorEntry.retry */
 interface ReconnectTry {
@@ -2284,6 +2327,13 @@ export function createRideController(options: RideControllerOptions): RideContro
   /** The release on the wire, if one is. @see releaseTrainer */
   let releasing: Promise<TrainerRelease> | undefined;
   /**
+   * The walk that release is still on, if it is one from a descent: its Stop is
+   * not sent yet. Always `undefined` when {@link releasing} is.
+   */
+  let releaseWalk: ReleaseWalk | undefined;
+  /** Counts releases asked for and writes waiting for one. @see onceReleased */
+  let releaseTurn = 0;
+  /**
    * Devices whose *Forget* is in progress — #659's review. The trainer's is
    * awaiting its release, so a second press must not start a second one, and
    * the game's gradient handle must stop writing: a gradient landing after the
@@ -2380,6 +2430,11 @@ export function createRideController(options: RideControllerOptions): RideContro
    */
   const mayReacquireControl = (): boolean => {
     if (holdsTrainerControlBack()) {
+      return false;
+    }
+    // Taken while a release was still walking (@see endTheWalkOnALoss): the
+    // Stop it owes asks for control itself, once.
+    if (stopOwedTo !== undefined && releasing !== undefined) {
       return false;
     }
     if (automaticReacquisitions >= MAX_AUTOMATIC_REACQUISITIONS_PER_RIDE) {
@@ -2586,25 +2641,50 @@ export function createRideController(options: RideControllerOptions): RideContro
     client: TrainerControl,
     floor: Watts,
   ): Pick<TrainerControl, 'setTargetPower'> => ({
-    setTargetPower: (target, procedure) => {
-      if (mustWaitForForget(client, { target, floor })) {
-        return Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET));
-      }
-      // ⚠️ The device is found NOW, not when the answer lands: a `dispose`
-      // empties the sensor map before its release's ease is answered, and
-      // the floor it wrote must still be what the device memory holds.
-      const id = deviceOf(client);
-      return remembering(id, { kind: 'erg' }, () => client.setTargetPower(target, procedure)).then(
-        (acknowledged) => {
+    setTargetPower: (target, procedure) =>
+      onceReleased(() => {
+        if (mustWaitForForget(client, { target, floor })) {
+          return Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET));
+        }
+        // ⚠️ The device is found NOW, not when the answer lands: a `dispose`
+        // empties the sensor map before its release's ease is answered, and
+        // the floor it wrote must still be what the device memory holds.
+        const id = deviceOf(client);
+        return remembering(id, { kind: 'erg' }, () =>
+          client.setTargetPower(target, procedure),
+        ).then((acknowledged) => {
           if (id !== undefined) {
             lastAcknowledgedTarget.set(id, acknowledged);
             options.trainerTargets?.remember(id, acknowledged, options.now());
           }
           return acknowledged;
-        },
-      );
-    },
+        });
+      }),
   });
+  /**
+   * Make `write` now — or, while a release is still walking up from a descent,
+   * once its Stop has been sent, so that nothing lands between the walk's
+   * steps and no Stop lands on top of what was asked for after it. By then the
+   * trainer is on a flat road, which is where a ride's first gradient is walked
+   * from.
+   *
+   * ⚠️ Whatever `write` checks, it checks when its turn comes and not when it
+   * was asked for. And it is not made at all if the trainer has been let go
+   * again meanwhile, or a newer write is waiting: a target written after the
+   * Stop its rider asked for would take the machine straight back.
+   */
+  const onceReleased = <T>(write: () => Promise<T>): Promise<T> => {
+    if (releaseWalk === undefined || releasing === undefined) {
+      return write();
+    }
+    releaseTurn += 1;
+    const turn = releaseTurn;
+    const itsTurn = (): Promise<T> =>
+      turn === releaseTurn
+        ? write()
+        : Promise.reject(new TargetHeldBack('let-go', LET_GO_BEFORE_ITS_TURN));
+    return releasing.then(itsTurn, itsTurn);
+  };
   /** The device a control client drives, while it is paired. */
   const deviceOf = (client: TrainerControl): DeviceId | undefined =>
     [...sensors.values()].find((entry) => entry.trainer?.control === client)?.device.identity.id;
@@ -2618,7 +2698,8 @@ export function createRideController(options: RideControllerOptions): RideContro
     parameters: SimulationParameters,
     procedure?: ProcedureOptions,
   ): Promise<void> => {
-    return remembering(deviceOf(client), { kind: 'gradient' }, () =>
+    const setpoint = { kind: 'gradient', grade: parameters.grade, at: options.now() } as const;
+    return remembering(deviceOf(client), setpoint, () =>
       client.setSimulationParameters(parameters, procedure),
     );
   };
@@ -2686,6 +2767,25 @@ export function createRideController(options: RideControllerOptions): RideContro
   /** What {@link lastSetpoint} says `id`'s trainer was last asked to hold. */
   const lastSetpointOf = (id: DeviceId): LastSetpoint | undefined =>
     lastSetpoint.get(id)?.at(-1)?.setpoint;
+  /**
+   * The descent `id`'s trainer was last asked to hold, or `undefined` when that
+   * was flat, a climb, an ERG target, or is not known. ⚠️ The LOWEST grade it
+   * may be on: a write it never answered may not have landed, and a walk up
+   * from the higher of the two would start with the step it is there to avoid.
+   */
+  const descentHeldBy = (
+    id: DeviceId | undefined,
+  ): { readonly grade: number; readonly at: number } | undefined => {
+    const last = id === undefined ? undefined : lastSetpointOf(id);
+    if (id === undefined || last?.kind !== 'gradient' || !(last.grade < 0)) {
+      return undefined;
+    }
+    let grade = last.grade;
+    for (const { setpoint } of lastSetpoint.get(id) ?? []) {
+      if (setpoint.kind === 'gradient' && setpoint.grade < grade) grade = setpoint.grade;
+    }
+    return { grade, at: last.at };
+  };
   /**
    * Forget what `id`'s trainer was asked to hold, because control or the link
    * went (`afterLoss`) or the trainer was let go. After a loss, a release that
@@ -3208,15 +3308,38 @@ export function createRideController(options: RideControllerOptions): RideContro
    * applied on the trainer measured (#372, #2348): a ramp test's top target,
    * a hand-set target after *End ERG*, a game ride's last climb. So before
    * the Stop this writes {@link releaseEaseFor}'s ease, chosen by what this
-   * app last asked the machine to hold so that it never RAISES resistance:
-   * a flat road after a gradient, the machine's floor after an ERG target
-   * (never above that target, never above {@link FLOOR_EASE_CEILING}), and
-   * nothing where this app wrote nothing. `stepDown` is a workout's floor,
-   * which its session hands in when it knows the machine holds more (#2348).
+   * app last asked the machine to hold: a flat road after a gradient, the
+   * machine's floor after an ERG target (never above that target, never above
+   * {@link FLOOR_EASE_CEILING}), and nothing where this app wrote nothing.
+   * `stepDown` is a workout's floor, which its session hands in when it knows
+   * the machine holds more (#2348).
    *
-   * The ease and the Stop are put on the control client's one queue in this
-   * call, in that order, behind whatever is already on it, so nothing can
-   * land between them. The ease waits {@link RELEASE_EASE_ANSWER_SECONDS} for
+   * ⚠️ **After a DESCENT the flat road is not an ease: it is the heavier of the
+   * two**, up to 25 % of grade heavier, and this comment once said a release
+   * never raises resistance. So where the machine holds less than flat the
+   * release first WALKS up, a step on each of the controller's ticks, by the
+   * one limit every ride's gradient and the HUD's *Pause* are walked by
+   * (`limitGradeChange`, 2 % a second), and only then writes the flat road and
+   * the Stop. Never past flat, and never a target power. From flat, a climb or
+   * an ERG target nothing is walked and nothing waits.
+   *
+   * The walk keeps nobody waiting: {@link stopTrainer} does not wait for it, so
+   * a ride is recorded and saved at once. A second release joins it, and a
+   * gradient or a target asked for meanwhile goes out after its Stop
+   * ({@link onceReleased}). ⚠️ **A walk that cannot go on is finished as every
+   * release was before there was one, the flat road and the Stop at once**: the
+   * page hidden (its timers may never run again), the controller disposed, a
+   * step refused or not answered in {@link RELEASE_EASE_ANSWER_SECONDS}, or
+   * {@link RELEASE_WALK_LIMIT_SECONDS} gone. That is a step up for a rider
+   * still pedalling, and it is preferred to a Stop alone: on the trainer
+   * measured a Stop leaves the descent applied, and the next ride's first
+   * gradient is walked from flat, so it would meet the whole step then. When
+   * control or the link goes there is nothing left to write with, and the
+   * trainer is owed its Stop (§`endTheWalkOnALoss`).
+   *
+   * The ease and the Stop are put on the control client's one queue in one
+   * synchronous run, in that order, behind whatever is already on it, so
+   * nothing can land between them. The ease waits {@link RELEASE_EASE_ANSWER_SECONDS} for
    * its answer, not the procedure timeout, so a machine that does not answer
    * holds the Stop back for about a second, not five. A floor the machine
    * REFUSES, on a machine that takes a flat road, is followed by a flat road
@@ -3253,9 +3376,138 @@ export function createRideController(options: RideControllerOptions): RideContro
     // stall rescue writing a 0x05 after the Stop would be taking the machine
     // back into ERG after the rider was told it had been let go.
     endManualErg();
+    // And whatever was waiting for its turn after a walk is not written.
+    releaseTurn += 1;
     if (releasing !== undefined) {
       return { stop: releasing, steppedDown: Promise.resolve(undefined) };
     }
+    const descent =
+      releaseEaseFor(client, stepDown)?.kind === 'flat'
+        ? descentHeldBy(deviceOf(client))
+        : undefined;
+    if (descent === undefined || disposed || options.page?.visibilityState === 'hidden') {
+      return easeAndStop(client, stepDown);
+    }
+    let resolve: (sent: ReturnType<typeof easeAndStop>) => void = () => undefined;
+    const sent = new Promise<ReturnType<typeof easeAndStop>>((settle) => {
+      resolve = settle;
+    });
+    const walk: ReleaseWalk = {
+      client,
+      begunAt: now(),
+      grade: descent.grade,
+      at: descent.at,
+      stepping: false,
+      finish: () => {
+        if (releaseWalk !== walk) {
+          return;
+        }
+        releaseWalk = undefined;
+        // Its own ease is chosen now, by what the machine holds now, and it
+        // puts its own promise on `releasing` in place of the walk's.
+        resolve(easeAndStop(client, stepDown));
+      },
+    };
+    releaseWalk = walk;
+    const stop = sent.then((release) => release.stop);
+    const steppedDown = sent.then((release) => release.steppedDown);
+    // Every caller handles what it is handed; these are for one that joined.
+    stop.catch(() => undefined);
+    releasing = stop;
+    walkTheRelease(walk.begunAt);
+    return { stop, steppedDown };
+  };
+  /**
+   * One step of a release's walk up from a descent — @see beginRelease. Called
+   * when the release begins and on every tick; does nothing with no walk, with
+   * a step unanswered, or inside a step's second.
+   */
+  const walkTheRelease = (at: number): void => {
+    const walk = releaseWalk;
+    if (walk === undefined) {
+      return;
+    }
+    if (at - walk.begunAt > RELEASE_WALK_LIMIT_SECONDS) {
+      walk.finish();
+      return;
+    }
+    if (at < walk.at) {
+      // A clock put back: counted from here, so the walk goes on.
+      walk.at = at;
+      walk.begunAt = Math.min(walk.begunAt, at);
+    }
+    if (walk.stepping || at - walk.at < RELEASE_STEP_SECONDS) {
+      return;
+    }
+    const grade = limitGradeChange(walk.grade, 0, at - walk.at);
+    // Half the wire's own hundredth of a percent is flat.
+    if (grade > -0.005) {
+      walk.finish();
+      return;
+    }
+    walk.grade = grade;
+    walk.at = at;
+    walk.stepping = true;
+    simulate(
+      walk.client,
+      { grade: gradePercent(grade) },
+      {
+        answerWithinSeconds: RELEASE_EASE_ANSWER_SECONDS,
+      },
+    ).then(
+      () => {
+        walk.stepping = false;
+      },
+      () => {
+        walk.finish();
+      },
+    );
+  };
+  /**
+   * Control or the link went while a release was still walking: nothing more can
+   * be written, so the release ends as one whose Stop did not land, and the
+   * trainer is owed that Stop as at the end of a ride whose control was taken
+   * (#4297, {@link payOwedStop}) — one Request Control and a Stop now, or when
+   * the trainer comes back. Never a grade: what it holds is not known then.
+   *
+   * With a ride still recording, that request is one of the few the app may
+   * make by itself in it (#4282), and with none left, or the link down, the
+   * Stop waits for the end of the ride, as every mid-ride loss does
+   * ({@link controlTakenDuringRide}).
+   */
+  const endTheWalkOnALoss = (
+    entry: SensorEntry,
+    client: TrainerControl,
+    reason: ControlLossReason,
+  ): void => {
+    const walk = releaseWalk;
+    if (walk === undefined || walk.client !== client) {
+      return;
+    }
+    const riding = rideInProgress(phase);
+    if (
+      riding &&
+      (reason === 'link-lost' || automaticReacquisitions >= MAX_AUTOMATIC_REACQUISITIONS_PER_RIDE)
+    ) {
+      walk.finish();
+      return;
+    }
+    if (riding) {
+      automaticReacquisitions += 1;
+    }
+    stopOwedTo = entry.device.identity.id;
+    walk.finish();
+    const pay = (): Promise<void> => payOwedStop(entry);
+    void releasing?.then(pay, pay);
+  };
+  /** The release itself: its ease and its Stop, on the wire now — @see beginRelease. */
+  const easeAndStop = (
+    client: TrainerControl,
+    stepDown: { readonly to: Watts; readonly floor: Watts } | undefined,
+  ): {
+    readonly stop: Promise<TrainerRelease>;
+    readonly steppedDown: Promise<boolean | undefined>;
+  } => {
     const procedure: ProcedureOptions = { answerWithinSeconds: RELEASE_EASE_ANSWER_SECONDS };
     const flatRoad = (): Promise<boolean> =>
       simulate(client, RELEASE_FLAT_ROAD, procedure).then(
@@ -3369,9 +3621,10 @@ export function createRideController(options: RideControllerOptions): RideContro
     return { stop: attempt, steppedDown };
   };
   /**
-   * What a release writes before its Stop — @see beginRelease. Chosen so the
-   * ease never raises resistance, by what this app last asked the machine to
-   * hold ({@link lastSetpoint}):
+   * What a release writes before its Stop — @see beginRelease. Chosen by what
+   * this app last asked the machine to hold ({@link lastSetpoint}), and so
+   * that it raises resistance after nothing but a descent, which the release
+   * has then walked up from:
    *
    * - **a gradient** (a game ride, a workout's free stretch, ERG switched off):
    *   a flat road. Nothing where the machine takes no gradient: none can
@@ -4119,6 +4372,7 @@ export function createRideController(options: RideControllerOptions): RideContro
             // is not known to be what this app last wrote, so a release eases
             // by nothing until this app writes again (@see lastSetpoint).
             forgetSetpoint(id, true);
+            endTheWalkOnALoss(entry, connection.control, reason);
             // ⚠️ The workout pauses and keeps everything, which is #14's
             // "a disconnect preserves rather than loses the session". It is
             // NOT ended: control lost is a thing a rider takes back, and a
@@ -5556,6 +5810,11 @@ export function createRideController(options: RideControllerOptions): RideContro
    */
   const onPageVisibility = (): void => {
     const page = options.page;
+    // A hidden page's timers may not run again, so a release still walking up
+    // from a descent sends its flat road and its Stop now (@see beginRelease).
+    if (page?.visibilityState === 'hidden') {
+      releaseWalk?.finish();
+    }
     if (page === undefined || (phase !== 'recording' && phase !== 'paused')) {
       return;
     }
@@ -6550,7 +6809,12 @@ export function createRideController(options: RideControllerOptions): RideContro
                   bound.current.control,
                   bound.current.powerRange.minimum,
                 ).setTargetPower(target),
-          stop: () => bound.current?.control.stop() ?? Promise.reject(unbound()),
+          // While a release is still walking up from a descent the Stop it is
+          // about to send is this one too.
+          stop: () =>
+            releaseWalk !== undefined
+              ? Promise.resolve()
+              : (bound.current?.control.stop() ?? Promise.reject(unbound())),
           // #2348: the step-down, when the session asks for one, is written
           // by the same release, immediately before its Stop.
           letGo: async (stepDownTo): Promise<WorkoutRelease> => {
@@ -6582,15 +6846,16 @@ export function createRideController(options: RideControllerOptions): RideContro
           // #3619: a free stretch's flat road, through the same rule as every
           // workout write (#721) — @see mustWaitForForget. Held back, the
           // session eases to the floor instead, which the rule lets through.
-          rideFlat: () => {
-            const to = bound.current;
-            if (to === undefined) {
-              return Promise.reject(unbound());
-            }
-            return mustWaitForForget(to.control, 'workout')
-              ? Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET))
-              : simulate(to.control, FLAT_ROAD);
-          },
+          rideFlat: () =>
+            onceReleased(() => {
+              const to = bound.current;
+              if (to === undefined) {
+                return Promise.reject(unbound());
+              }
+              return mustWaitForForget(to.control, 'workout')
+                ? Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET))
+                : simulate(to.control, FLAT_ROAD);
+            }),
         },
         // #441: what an ease writes — the machine's own reported minimum.
         powerFloor: connection.powerRange.minimum,
@@ -6859,7 +7124,11 @@ export function createRideController(options: RideControllerOptions): RideContro
         // and `ergRescue.pending` is what the screen says about it.
         const outcome = await manualErgFor(client, connection).set(target);
         if (outcome.kind === 'failed') {
-          refusal = describe(outcome.error);
+          // Let go before its turn came (@see onceReleased): the rider ended
+          // it, and nothing was refused.
+          if (!(outcome.error instanceof TargetHeldBack && outcome.error.hold === 'let-go')) {
+            refusal = describe(outcome.error);
+          }
         } else if (answersHeld(outcome)) {
           // #655: the press is answered. Nothing is written here — the writer
           // has already kept it as the pending target. Not a *Set* that was
@@ -6891,50 +7160,57 @@ export function createRideController(options: RideControllerOptions): RideContro
       }
       return {
         setSimulationParameters: (parameters) => {
-          // #695: after `dispose`, whose release outlives this call. Checked
-          // BEFORE `leaving`, because a dispose lets the trainer go through
-          // `letGoBeforeForgetting` too and nothing is being forgotten — the
-          // reason has to say what actually happened (#695's review).
-          if (disposed) {
-            return Promise.reject(new TargetHeldBack('let-go', RIDE_CONTROLLER_DISPOSED));
-          }
-          // #659's review: the trainer is being let go so it can be
-          // forgotten, and a gradient after that Stop would take it back.
-          if (leaving.has(client)) {
-            return Promise.reject(
-              new TargetHeldBack('letting-go-to-forget', TRAINER_BEING_FORGOTTEN),
-            );
-          }
-          // #732: Forget has finished, and the client this handle holds is
-          // closed. Unreachable while `GameView` stops its session before
-          // Forget can be pressed; typed so that it stays true if it is not.
-          if (detached.has(client)) {
-            return Promise.reject(new TargetHeldBack('disconnected', TRAINER_DETACHED));
-          }
-          // #4282: the one-writer rule, per write and not only when the
-          // handle was handed out above — a handle the game took before a
-          // workout began must not write under it, whatever routes the game.
-          if (workout !== undefined) {
-            return Promise.reject(new TargetHeldBack('workout-running', WORKOUT_OWNS_THE_TRAINER));
-          }
-          // #718's second review, #721 — @see mustWaitForForget. Per write,
-          // like a workout's targets, because the game holds this for the
-          // whole ride and a forget can begin during one.
-          if (mustWaitForForget(client, 'gradient')) {
-            return Promise.reject(new TargetHeldBack('forget-running', GRADIENT_WAITS_FOR_FORGET));
-          }
-          // #4551: as the client itself refuses one it holds no control for,
-          // because the rider has asked for none. Per write, for a handle taken
-          // before the owed Stop's grant landed.
-          if (grantedForTheOwedStop.has(client)) {
-            return Promise.reject(new SensorError('control-not-held', CONTROL_NOT_ASKED_FOR));
-          }
-          // #567: a gradient takes the machine out of ERG, so a hand-set
-          // target's rescue writing a 0x05 under a game ride would put it back.
-          endManualErg();
-          // #2348: a gradient replaces "eased off and released".
-          easedOffTo = undefined;
-          return simulate(client, parameters);
+          const write = (): Promise<void> => {
+            // #695: after `dispose`, whose release outlives this call. Checked
+            // BEFORE `leaving`, because a dispose lets the trainer go through
+            // `letGoBeforeForgetting` too and nothing is being forgotten — the
+            // reason has to say what actually happened (#695's review).
+            if (disposed) {
+              return Promise.reject(new TargetHeldBack('let-go', RIDE_CONTROLLER_DISPOSED));
+            }
+            // #659's review: the trainer is being let go so it can be
+            // forgotten, and a gradient after that Stop would take it back.
+            if (leaving.has(client)) {
+              return Promise.reject(
+                new TargetHeldBack('letting-go-to-forget', TRAINER_BEING_FORGOTTEN),
+              );
+            }
+            // #732: Forget has finished, and the client this handle holds is
+            // closed. Unreachable while `GameView` stops its session before
+            // Forget can be pressed; typed so that it stays true if it is not.
+            if (detached.has(client)) {
+              return Promise.reject(new TargetHeldBack('disconnected', TRAINER_DETACHED));
+            }
+            // #4282: the one-writer rule, per write and not only when the
+            // handle was handed out above — a handle the game took before a
+            // workout began must not write under it, whatever routes the game.
+            if (workout !== undefined) {
+              return Promise.reject(
+                new TargetHeldBack('workout-running', WORKOUT_OWNS_THE_TRAINER),
+              );
+            }
+            // #718's second review, #721 — @see mustWaitForForget. Per write,
+            // like a workout's targets, because the game holds this for the
+            // whole ride and a forget can begin during one.
+            if (mustWaitForForget(client, 'gradient')) {
+              return Promise.reject(
+                new TargetHeldBack('forget-running', GRADIENT_WAITS_FOR_FORGET),
+              );
+            }
+            // #4551: as the client itself refuses one it holds no control for,
+            // because the rider has asked for none. Per write, for a handle taken
+            // before the owed Stop's grant landed.
+            if (grantedForTheOwedStop.has(client)) {
+              return Promise.reject(new SensorError('control-not-held', CONTROL_NOT_ASKED_FOR));
+            }
+            // #567: a gradient takes the machine out of ERG, so a hand-set
+            // target's rescue writing a 0x05 under a game ride would put it back.
+            endManualErg();
+            // #2348: a gradient replaces "eased off and released".
+            easedOffTo = undefined;
+            return simulate(client, parameters);
+          };
+          return onceReleased(write);
         },
         letGo: () => releaseTrainer(client),
       };
@@ -6952,6 +7228,8 @@ export function createRideController(options: RideControllerOptions): RideContro
 
     async tick(at): Promise<void> {
       clock = at;
+      // Before anything is awaited: a slow store must not hold a step back.
+      walkTheRelease(at);
       if (recorder !== undefined && (phase === 'recording' || phase === 'paused')) {
         // D3, #3835: no tick for longer than a slow one is the app suspended,
         // whatever the page said. The controller's own ticks, never the
@@ -7077,6 +7355,8 @@ export function createRideController(options: RideControllerOptions): RideContro
         return;
       }
       disposed = true;
+      // No tick follows, so a release still walking is finished now.
+      releaseWalk?.finish();
       // #524: the controller that asked for the service is gone.
       syncKeepAlive();
       // #695: a held trainer is let go through the ONE release BEFORE anything
@@ -7167,14 +7447,22 @@ export function createRideController(options: RideControllerOptions): RideContro
    * workout in it stops — rather than sending a second one. That works because
    * `hasControl()` is still `true` while that Stop is queued, so this reaches
    * {@link releaseTrainer}, which returns the one in flight.
+   *
+   * ⚠️ Waits for the Stop, except behind a walk up from a descent.
    */
   async function stopTrainer(): Promise<void> {
     const client = control();
     if (client === undefined || !client.hasControl()) {
       return;
     }
+    const released = releaseTrainer(client);
+    if (releaseWalk !== undefined) {
+      // Walking up from a descent, for up to about 13 seconds: the ride's end
+      // waits for none of it, and what became of it is on `releaseFault`.
+      return;
+    }
     try {
-      await releaseTrainer(client);
+      await released;
     } catch {
       // Recorded on `releaseFault` by `releaseTrainer`.
     }
