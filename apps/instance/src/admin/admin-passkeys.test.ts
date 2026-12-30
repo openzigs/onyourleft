@@ -498,7 +498,7 @@ describe('a passkey sign-in, refused by name and changing nothing (#2642)', () =
     const page = await (
       await handler(adminRequest('GET', '/admin/passkeys', { cookie: await codeSession(world) }))
     ).text();
-    expect(page).toContain('Not usable at this address: it was added for old.example.');
+    expect(page).toContain('This passkey works only at the address it was made for, old.example.');
   });
 });
 
@@ -679,7 +679,7 @@ describe('the step-up every change needs (#2642, ADR 0069 D-4)', () => {
     const page = await (
       await handler(adminRequest('GET', '/admin/passkeys', { cookie: token }))
     ).text();
-    expect(page).toContain(`operator admin-passkeys confirm ${passkey.id}`);
+    expect(page).toContain(`node src/operator/cli.ts admin-passkeys confirm ${passkey.id}</code>`);
     const form = await stepUpWith(handler, token, owner, 'passkey_revoke', { id: passkey.id });
     expect((await revoke(world, token, passkey.id, form)).status).toBe(403);
     expect(await passkeysOf(world)).toHaveLength(1);

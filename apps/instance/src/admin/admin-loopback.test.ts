@@ -14,7 +14,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { sha256Hex } from '../auth/crypto.ts';
-import { TEST_ADMIN_HOST } from '../auth/identity-testing.ts';
+import { TEST_ADMIN_HOST, TEST_ADMIN_LABEL } from '../auth/identity-testing.ts';
 import { startModerationWorld, type ModerationWorld } from '../moderation/moderation-testing.ts';
 import { adminCode } from '../operator/commands.ts';
 import type { ClientInfo } from '../route-kit.ts';
@@ -157,7 +157,7 @@ describe('the loopback listener’s own origin, Host and cookie (#2643, ADR 0069
         ON_LOOPBACK,
       );
       expect(answer.status, host).toBe(421);
-      expect(await answer.text()).toContain(`${LOCAL}/admin`);
+      expect(await answer.text()).not.toContain(TEST_ADMIN_LABEL);
     }
     const code = await mint(world);
     for (const bent of [

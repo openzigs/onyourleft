@@ -39,6 +39,7 @@ import type { Caller } from '../auth/identity.ts';
 import type { RemotePath } from '../config.ts';
 import type { Resolver } from '../history/address.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
+import { expectStandalone } from '../admin/admin-testing.ts';
 import { testConfig } from '../instance-testing.ts';
 import {
   backupLoop,
@@ -971,16 +972,18 @@ describe('the first-run setup on a fresh install (#2784, ADR 0080)', () => {
     await expectAllNotFound(at.port);
     // #3015: the admin pages are told the port the listener holds, not the 0 it was asked for.
     expect((await register(at, owner)).status).toBe(200);
-    // `localhost` is the setup's: there the admin pages only say where they are (#5122).
+    // `localhost` is the setup's: there the admin pages only say how to learn their address (#5122).
     const moved = await send(at.port, 'GET', '/admin/sign-in', {
       host: `localhost:${String(at.port)}`,
     });
     expect(moved.status).toBe(421);
-    const address = /<a href="(http:\/\/(oyl-[a-z0-9]{8}\.localhost:\d+)\/admin)">/.exec(
-      moved.body,
-    );
-    expect(address?.[2]).toContain(`:${String(at.port)}`);
-    const signIn = await send(at.port, 'GET', '/admin/sign-in', { host: address?.[2] ?? '' });
+    const store = await openSqlStore(at.path);
+    const label = await store.adminHost().finally(() => store.close());
+    expect(label).toMatch(/^oyl-[a-z0-9]{8}$/);
+    expect(moved.body).not.toContain(label);
+    const signIn = await send(at.port, 'GET', '/admin/sign-in', {
+      host: `${String(label)}.localhost:${String(at.port)}`,
+    });
     expect(signIn.status).toBe(200);
   });
 
@@ -1044,6 +1047,8 @@ describe('the first-run setup on a fresh install (#2784, ADR 0080)', () => {
       });
       expect(rebound.status, route.path).toBe(421);
       expect(rebound.body).toContain(`http://localhost:${String(at.port)}/setup`);
+      // Its stylesheet is refused there too, so the page holds it (#5122).
+      await expectStandalone(String(rebound.headers['content-security-policy']), rebound.body);
     }
     // A page from this origin that the browser says is cross-site is refused (layer 3's second half).
     const crossSite = await send(
@@ -1672,6 +1677,32 @@ describe('the setup’s tailnet step (#2817, ADR 0079 D-2, D-8)', () => {
       '<p class="problem">The server’s keys could not be read, so it cannot draw a card',
     );
     expect(step.body).not.toContain('so a device on your tailnet can reach it');
+  });
+
+  it('tells the admin pages’ name to nobody before the instance is claimed (#5122)', async () => {
+    const at = await world();
+    const store = await openSqlStore(at.path);
+    await store.keepAdminHost('oyl-test1234', 1).finally(() => store.close());
+    const told = async (cookie?: string): Promise<void> => {
+      for (const { path } of SETUP_ROUTES) {
+        const answer = await send(at.port, 'GET', path, {
+          host: `localhost:${String(at.port)}`,
+          ...(cookie === undefined ? {} : { cookie: `${SETUP_COOKIE}=${cookie}` }),
+        });
+        expect(`${JSON.stringify(answer.headers)}${answer.body}`, path).not.toContain('oyl-test');
+      }
+    };
+    await told();
+    // Nor to a setup session, until there is an owner.
+    const browser = new Browser(at);
+    await browser.signIn(await codeInFile(at));
+    await told(browser.cookie);
+    // The control: claimed, the passkey step says it.
+    const claimedAt = await world();
+    const { browser: owner } = await claimed(claimedAt);
+    await owner.post('/setup/next', { from: 'claim' });
+    await owner.post('/setup/next', { from: 'tailnet' });
+    expect((await owner.get('/setup/passkey')).body).toMatch(/oyl-[a-z0-9]{8}\.localhost/);
   });
 
   it('is where an owner claimed outside the setup lands too, with the setup still at the claim', async () => {

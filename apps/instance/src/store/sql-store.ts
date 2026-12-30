@@ -1369,6 +1369,7 @@ export const OPERATOR_DETAILS: {
       // #5122: a passkey check for reading, which only a signed-in session can fail.
       'read_check',
       'read_check_counter',
+      'read_locked',
       'counter',
       'csrf',
       'origin',
@@ -1716,6 +1717,8 @@ export interface AlertActivity {
   readonly refusedAddresses: number;
   /** A passkey or a change that a signed-in admin session was refused, for whatever reason but its form token. */
   readonly refusedChanges: number;
+  /** A passkey check for reading refused because the passkey's signature counter did not rise (#5122). */
+  readonly copiedPasskeys: number;
   /** Reports waiting for a moderator: a rider's, or a room's flag. */
   readonly reports: number;
   /** Notices, which anybody can send. */
@@ -1725,21 +1728,26 @@ export interface AlertActivity {
 /**
  * What each `admin_refused` kind is counted as. Not `csrf` or `origin`: a
  * stale page's form and one another site sent, which no code or passkey was
- * tried with and no step-up asked for. Nor `read_check` (#5122): the push
- * says that a change was refused, and a check for reading is none.
+ * tried with and no step-up asked for. Nor `read_check` and `read_locked`
+ * (#5122): no change was refused, and the owner causes both by waiting. A
+ * reading check refused for the passkey's counter is told, apart from the
+ * changes, for a copied passkey is what it can mean.
  */
-const REFUSED_KINDS: ReadonlyMap<string, 'refusedSignIns' | 'refusedAddresses' | 'refusedChanges'> =
-  new Map([
-    ['code', 'refusedSignIns'],
-    ['passkey', 'refusedSignIns'],
-    ['counter', 'refusedSignIns'],
-    ['rate_limited', 'refusedSignIns'],
-    ['address', 'refusedAddresses'],
-    ['enrol', 'refusedChanges'],
-    ['step_up', 'refusedChanges'],
-    ['step_up_counter', 'refusedChanges'],
-    ['step_up_rate_limited', 'refusedChanges'],
-  ]);
+const REFUSED_KINDS: ReadonlyMap<
+  string,
+  'refusedSignIns' | 'refusedAddresses' | 'refusedChanges' | 'copiedPasskeys'
+> = new Map([
+  ['code', 'refusedSignIns'],
+  ['passkey', 'refusedSignIns'],
+  ['counter', 'refusedSignIns'],
+  ['rate_limited', 'refusedSignIns'],
+  ['address', 'refusedAddresses'],
+  ['enrol', 'refusedChanges'],
+  ['step_up', 'refusedChanges'],
+  ['step_up_counter', 'refusedChanges'],
+  ['step_up_rate_limited', 'refusedChanges'],
+  ['read_check_counter', 'copiedPasskeys'],
+]);
 
 /**
  * How many of each thing the instance holds, for the owner's Status (#2604).
@@ -3227,13 +3235,16 @@ export interface SqlStore {
   issueAdminChallenge(challenge: AdminChallengeRecord, at: number): Promise<void>;
   /**
    * Take a challenge, once (#2642): a sign-in's by its SHA-256, an
-   * enrolment's or a step-up's by its session. It is deleted whether or not
+   * enrolment's or a step-up's by its session, and a read check's by both, so
+   * an answer to one that was replaced takes nothing (#5122). It is deleted whether or not
    * it is still live, so a challenge is answered at most once even when the
    * answer is refused; `undefined` when there was none, or its end had come.
    */
   takeAdminChallenge(
     purpose: AdminChallengeRecord['purpose'],
-    key: { readonly challengeSha256: string } | { readonly sessionSha256: string },
+    key:
+      | { readonly challengeSha256: string }
+      | { readonly sessionSha256: string; readonly challengeSha256?: string },
     at: number,
   ): Promise<AdminChallengeRecord | undefined>;
   /** Every admin passkey, oldest first. */
@@ -8700,11 +8711,12 @@ function storeOver(
       exclusive(async () => {
         let query = db.deleteFrom('admin_challenge').where('purpose', '=', purpose);
         query =
-          'challengeSha256' in key
-            ? query
-                .where('challenge_sha256', '=', key.challengeSha256)
-                .where('session_sha256', 'is', null)
-            : query.where('session_sha256', '=', key.sessionSha256);
+          'sessionSha256' in key
+            ? query.where('session_sha256', '=', key.sessionSha256)
+            : query.where('session_sha256', 'is', null);
+        if (key.challengeSha256 !== undefined) {
+          query = query.where('challenge_sha256', '=', key.challengeSha256);
+        }
         const taken = await query.returningAll().executeTakeFirst();
         if (taken === undefined || taken.expires_at <= at) return undefined;
         return {
@@ -8969,6 +8981,7 @@ function storeOver(
           refusedSignIns: 0,
           refusedAddresses: 0,
           refusedChanges: 0,
+          copiedPasskeys: 0,
         };
         if (after === undefined) return { marks, ...none, reports: 0, notices: 0 };
         // Each read is bounded by the mark above, so an entry another process

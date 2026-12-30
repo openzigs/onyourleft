@@ -256,6 +256,7 @@ describe('one push (#5124)', () => {
       refusedSignIns: 0,
       refusedAddresses: 0,
       refusedChanges: 0,
+      copiedPasskeys: 0,
       reports: 0,
       notices: 0,
     };

@@ -821,7 +821,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
       const options = { cookie: everybody.sessions[where][by] };
       const csrf = await csrfOf(where, options);
       const before = everythingKept();
-      let refusal: Whole | undefined;
+      const refusals = new Map<string, Whole>();
       for (const route of ASKED) {
         if (route.decision.is === 'open' || !isHere(where, route)) continue;
         const { decision } = route;
@@ -834,10 +834,12 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
           ),
         );
         if (namesARider(route)) {
-          refusal ??= answer;
+          const refusal = refusals.get(route.method) ?? answer;
+          refusals.set(route.method, refusal);
           expect(answer.status, route.key).toBe(403);
           expect(answer.body, route.key).toContain(told);
-          // One page for them all: it says nothing of which was asked for.
+          // One page for every page, and one for every form, which may say that its change was not
+          // made: neither says which was asked for.
           expect(answer, route.key).toEqual(refusal);
           expect(seenAt(everybody.world.path), route.key).toEqual(seen);
         } else if (decision.is === 'page') {
@@ -849,7 +851,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
         }
         namesNobody(answer.body, route.key);
       }
-      expect(refusal).toBeDefined();
+      expect([...refusals.keys()].sort()).toEqual(['GET', 'POST']);
       expect(everythingKept()).toBe(before);
     },
   );

@@ -2327,7 +2327,7 @@ first asks for your passkey, which needs the page's one script.
 - **What protects it.** Every form carries the session's own token, and every `POST` must come from
   the instance's own page (`Origin` exactly `OYL_INSTANCE_ORIGIN`, and `Sec-Fetch-Site:
   same-origin` where the browser sends it), or it is refused and changes nothing. A request for
-  another host name is told which address to open. Every `/admin` answer carries a strict policy
+  another host name is told that the pages have an address of their own, and not which. Every `/admin` answer carries a strict policy
   (no inline script or style, never framed, never cached) and **no** `Access-Control-Allow-Origin`.
   The API never reads the cookie: a `/v1/*` request carrying it is answered exactly as without it,
   and a plaintext `/v1/operate/*` request is still refused `sealed_required`.
@@ -2345,7 +2345,8 @@ first asks for your passkey, which needs the page's one script.
   signed-in session's passkey it could not add (`enrol`), and its step-up, that step-up's counter or
   its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong form
   token; a foreign origin; a passkey check for reading that did not pass (`read_check`, and
-  `read_check_counter` for its signature counter)) with how many there were and no athlete, so a
+  `read_check_counter` for its signature counter); and a page that names a rider asked for with no
+  such check in the last 15 minutes, or without a confirmed passkey (`read_locked`)) with how many there were and no athlete, so a
   flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
   out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
   used, which is kept in the database and shown on no page. `migrate … down` refuses to undo
@@ -2360,14 +2361,16 @@ first asks for your passkey, which needs the page's one script.
 - **Turning it on.** Set `OYL_INSTANCE_ADMIN_LOOPBACK_PORT=8788` (with
   `OYL_INSTANCE_ADMIN_PAGES=on`). A second listener then serves `/admin`, and nothing else but the
   first-run setup, at the address that `operator admin-code` prints, which looks like
-  `http://oyl-abcd1234.localhost:8788/admin`. Each instance has its own, so another program on this
-  computer is never sent your sign-in. `localhost:8788/admin` shows you the right one. Every other
-  path there is `not_found`. The home compose file publishes it as `127.0.0.1:8788:8788`, on the
+  `http://oyl-abcd1234.localhost:8788/admin`. Each instance has its own. A browser does not
+  keep cookies apart by port, so the name is what keeps your sign-in from another program on this
+  computer, as long as that program does not know it. No page shows it to somebody who is not signed
+  in: `localhost:8788/admin` says only that the pages have an address of their own and which command
+  prints it. Every other path there is `not_found`, which a browser is shown as a page. The home compose file publishes it as `127.0.0.1:8788:8788`, on the
   host's loopback only and on the same port on both sides: the instance checks that `Host` is its
   own name, `oyl-` and eight letters and digits and `.localhost`, with the port it listens on, so a
   remapped port would be refused. Open it by that name, not as `127.0.0.1`: an IP address cannot be
-  a passkey's RP ID. `localhost` serves the first-run setup, and for `/admin` only tells you the
-  right address. With the variable empty, the instance listens on no second port. ⚠️ The compose
+  a passkey's RP ID. `localhost` serves the first-run setup, and for `/admin` only tells you how
+  to get the address. With the variable empty, the instance listens on no second port. ⚠️ The compose
   file's `ports:` line still publishes `127.0.0.1:8788` then, and Docker binds that host port
   anyway: a clash with another program fails `compose up`, and a connection to it is accepted and
   then reset rather than refused. Free the port or set the variable to another free one.
@@ -2377,14 +2380,14 @@ first asks for your passkey, which needs the page's one script.
   1. On the server machine, mint a code:
      `docker compose exec instance node src/operator/cli.ts admin-code`. It prints the code and, as
      `open`, the address.
-  2. Open that address in the browser you use for the admin pages, and sign in with the code. If you
-     open `localhost:8788/admin` from habit, the page shows the same address as a link.
+  2. Open that address in the browser you use for the admin pages, and sign in with the code. `localhost:8788/admin`
+     does not show it.
   3. On **Passkeys**, press **Add a passkey**. You are signed out.
   4. Confirm it on the server machine: `… cli.ts admin-passkeys list` shows each passkey's id and when
      it was added. Check that the newest is the one you just added, then run
      `… cli.ts admin-passkeys confirm <id>`.
   5. **Sign in with a passkey**. Accounts, Rooms and Log open, and changes can be made.
-  6. Revoke the old one: on **Passkeys**, where it is marked as made for another address, or with
+  6. Revoke the old one: on **Passkeys**, where it is marked as made for the old address, or with
      `… cli.ts admin-passkeys revoke <id>`.
 - **Another name.** An instance restored from another's backup has that one's name. If both are used
   from one computer, run `docker compose exec instance node src/operator/cli.ts admin-address new` on
@@ -2405,7 +2408,17 @@ first asks for your passkey, which needs the page's one script.
   added through the tunnel does. The tunnel container can reach this listener on Docker Desktop, and
   the owner accepted that, because the sign-in still stops it. The owner has not yet approved
   screenshots at the server machine and through the tunnel.
-- **Not measured.** Microsoft Edge, and a real passkey on this listener's own name, in any browser.
+- **Which browser.** Use **Google Chrome**. A name under `.localhost` needs no setup in Chrome, Edge or
+  Firefox: each takes it to this computer by itself. For a passkey on such a name:
+  - **Chrome and Edge**: Chromium, which both are built on, [allows a passkey on a page served from a
+    domain ending in `.localhost`](https://chromium.googlesource.com/chromium/src/+/main/content/browser/webauth/origins.md).
+    Tests of this repository add one and sign in with it in Chromium, with a software authenticator.
+  - **Firefox**: it opened the name and accepted it for a passkey (Firefox 162, Playwright's build), and
+    that build has no passkey to finish with.
+  - **Safari**: whether it opens the name depends on macOS. People report in [WebKit's
+    bug 160504](https://bugs.webkit.org/show_bug.cgi?id=160504) that it opens on macOS 26 and not on
+    macOS 15.7. Where the page does not open, or no passkey can be added, use Chrome.
+  - **Not tried**: a real passkey on this name in any browser, and Edge and Safari themselves.
 - **What it changes.** The listener marks its own requests as loopback; no header and no peer
   address can do that, so a request on the main listener is a tunnel request whatever it carries. It
   has its own origin (the instance's own name under `localhost`, with the port), its own session
@@ -2431,8 +2444,8 @@ first asks for your passkey, which needs the page's one script.
   apps/instance/tools/admin-cookie-probe.ts`, open `http://localhost:8788/set`, and add its line
   here.
 - ⚠️ **Other software on this machine.** Any page or program on the machine can reach port 8788. The
-  sign-in cookie is sent to this listener's own name and to no other, and every `POST` must come from
-  exactly that address. A program that copies the cookie can still read pages, and those that name a
+  sign-in cookie is sent to this listener's own name and to no other, whatever the port, so a program
+  that learns the name can be sent it. Every `POST` must come from exactly that address. A program that copies the cookie can still read pages, and those that name a
   rider for as long as your last passkey check is fresh.
 - ⚠️ **On Docker Desktop, the tunnel container can reach this listener.** This was measured on
   2026-11-15 with Docker 29.5.3 on macOS. A container on any compose network reaches a port

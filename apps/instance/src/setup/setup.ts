@@ -80,7 +80,7 @@ import {
   type EffectiveAnalysisSettings,
 } from '../analysis/settings.ts';
 import { adminCodeSha256 } from '../admin/code.ts';
-import { ADMIN_CONTENT_SECURITY_POLICY, adminResponse } from '../admin/headers.ts';
+import { adminResponse, inlineStylePolicy } from '../admin/headers.ts';
 import { adminAddress, adminHostLabel } from '../admin/host.ts';
 import { INVITE_LIFETIME_SECONDS, readableCode } from '../auth/identity.ts';
 import type { OwnerClaim } from '../auth/owner-claim.ts';
@@ -331,18 +331,19 @@ const ACTION_STEP: ReadonlyMap<string, SetupStep> = new Map([
 const iso = (seconds: number): string => new Date(seconds * 1000).toISOString();
 
 /**
- * The finished page's Content-Security-Policy: the admin pages' own, with
- * `style-src` allowing exactly the stylesheet that page carries inline, by
- * its SHA-256 — `/setup/setup.css` is gone by the time it is read (D-7).
+ * A page that carries its stylesheet inline, because `/setup/setup.css` cannot
+ * be fetched where it is shown: the finished page (D-7), and the one told to
+ * another address than the setup's own.
  */
-async function finishedPagePolicy(): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(FINISHED_PAGE_STYLE),
-  );
-  const hash = btoa(String.fromCharCode(...new Uint8Array(digest)));
-  return ADMIN_CONTENT_SECURITY_POLICY.replace("style-src 'self'", `style-src 'sha256-${hash}'`);
-}
+const standalonePage = async (
+  html: string,
+  status: number,
+  extra: Readonly<Record<string, string>> = {},
+): Promise<Response> =>
+  page(html, status, {
+    ...extra,
+    'content-security-policy': await inlineStylePolicy(FINISHED_PAGE_STYLE),
+  });
 
 /**
  * A claim code this setup showed and no tablet has scanned yet, held in
@@ -385,7 +386,7 @@ export function createExampleAddressSetup(options: {
     handle(request) {
       // The same address rule as the setup itself (D-1): one host, told to any other.
       if (request.headers.get('host') !== host) {
-        return Promise.resolve(page(wrongAddressPage(setupAddress(options.port)), 421));
+        return standalonePage(wrongAddressPage(setupAddress(options.port)), 421);
       }
       const route = new URL(request.url).pathname;
       if (route === '/setup/setup.css' && request.method === 'GET') {
@@ -1062,10 +1063,7 @@ export function createSetup(options: SetupOptions): Setup {
         await removeSetupCodeFile(options.secretsDirectory);
         if (!finished) return seeOther('/setup');
         shownClaim = undefined;
-        return page(finishedPage(options.name), 200, {
-          'set-cookie': CLEARED,
-          'content-security-policy': await finishedPagePolicy(),
-        });
+        return standalonePage(finishedPage(options.name), 200, { 'set-cookie': CLEARED });
       }
     }
   }
@@ -1082,13 +1080,11 @@ export function createSetup(options: SetupOptions): Setup {
           new URL(request.url).pathname === '/setup' &&
           !options.ownerKeyFromEnvironment;
         if (!finishedHere) return undefined;
-        return page(finishedPage(options.name), 404, {
-          'content-security-policy': await finishedPagePolicy(),
-        });
+        return standalonePage(finishedPage(options.name), 404);
       }
       // Against DNS rebinding, and the one address a passkey could use (D-1).
       if (request.headers.get('host') !== host) {
-        return page(wrongAddressPage(setupAddress(options.port)), 421);
+        return standalonePage(wrongAddressPage(setupAddress(options.port)), 421);
       }
       const url = new URL(request.url);
       const route = url.pathname;

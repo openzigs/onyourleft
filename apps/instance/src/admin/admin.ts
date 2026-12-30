@@ -167,11 +167,10 @@ import { emergencyKitText, EMERGENCY_KIT_FILE_NAME } from '../setup/emergency-ki
 import type { SecretFromFile } from '../setup/secrets.ts';
 import { ADMIN_LANDING, ADMIN_ROUTES, type AdminRoute } from './admin-routes.ts';
 import { adminCodeSha256 } from './code.ts';
-import { adminResponse } from './headers.ts';
+import { adminResponse, inlineStylePolicy } from './headers.ts';
 import { adminAddress, adminHostLabel } from './host.ts';
 import {
   accountsBody,
-  adminPage,
   analysisBody,
   backupsBody,
   keysBody,
@@ -181,16 +180,19 @@ import {
   logBody,
   NEEDS_PASSKEY_HEADING,
   needsPasskeyBody,
-  NOT_OPENED_HERE_BODY,
-  NOT_SIGNED_IN_BODY,
+  NOT_OPENED_HERE,
+  NOT_SIGNED_IN,
+  NOTHING_HERE,
   passkeysBody,
+  plainPage,
+  type PlainPage,
   READ_CHECK_HEADING,
   readCheckBody,
   readCheckRefusedBody,
   shellPage,
   signInPage,
   mainAddressLine,
-  wrongAddressBody,
+  WRONG_ADDRESS,
   statusBody,
   type AccountsNotice,
   type BackupRecordAnswer,
@@ -315,6 +317,8 @@ export type AdminRefusal =
   // And a passkey check for reading that did not pass (#5122).
   | 'read_check'
   | 'read_check_counter'
+  // Or a page that names a rider, asked for with no such check, or by no confirmed passkey.
+  | 'read_locked'
   // A form with no token of the session's, or from another site.
   | 'csrf'
   | 'origin';
@@ -412,13 +416,23 @@ export function isAdminPath(pathname: string): boolean {
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' } as const;
 
-function htmlAnswer(
-  title: string,
-  body: string,
+function plainAnswer(
+  page: PlainPage,
   status: number,
   extra: Readonly<Record<string, string>> = {},
 ): Response {
-  return adminResponse(adminPage(title, body), status, { ...HTML, ...extra });
+  return adminResponse(plainPage(page), status, { ...HTML, ...extra });
+}
+
+/** The policy of a page with the stylesheet in it: the same sheet each time, so hashed once. */
+const STANDALONE_POLICY = inlineStylePolicy(ADMIN_STYLE);
+
+/** {@link plainAnswer}, where `/admin/admin.css` is not to be had: at another address, or with no pages. */
+export async function standaloneAnswer(page: PlainPage, status: number): Promise<Response> {
+  return adminResponse(plainPage(page, true), status, {
+    ...HTML,
+    'content-security-policy': await STANDALONE_POLICY,
+  });
 }
 
 /** A ceremony's options, or its refusal, for the page's own script. */
@@ -429,10 +443,13 @@ const seeOther = (location: string, extra: Readonly<Record<string, string>> = {}
   adminResponse(null, 303, { location, ...extra });
 
 /** The page an `/admin` request that threw is answered with: no message, no stack. */
-export function adminInternalError(): Response {
-  return htmlAnswer(
-    'Something went wrong',
-    '<h1>Something went wrong</h1>\n<p>The instance could not answer this page. Nothing was changed. Try again.</p>',
+export function adminInternalError(): Promise<Response> {
+  return standaloneAnswer(
+    {
+      title: 'Something went wrong',
+      heading: 'Something went wrong',
+      text: '<p>The server could not finish this. Nothing was changed. Go back, and try again.</p>',
+    },
     500,
   );
 }
@@ -450,6 +467,15 @@ const UNAVAILABLE: Readonly<Record<Unavailable, string>> = {
   'no-owner':
     'No account holds the device key OYL_INSTANCE_OWNER_KEY names, or the one the owner’s claim recorded. Sign in to this instance once from the app on that device, then come back.',
 };
+
+const unavailable = (why: Unavailable): PlainPage => ({
+  title: 'Unavailable',
+  heading: 'The admin pages are unavailable',
+  text: `<p>${escapeHtml(UNAVAILABLE[why])}</p>`,
+});
+
+/** The next step of a page that has no nearer one. */
+const ADMIN_PAGES = { path: '/admin', label: 'Go to the admin pages' } as const;
 
 /** What a signed-in page calls the seam with. */
 interface PageCall {
@@ -1138,7 +1164,7 @@ export function createAdmin(options: AdminOptions): Admin {
   }
 
   /** Status: `GET /v1/operate/status`'s answer, drawn as operate-text's rows. */
-  async function statusPage(view: PageCall, shell: ShellView): Promise<string> {
+  async function statusPage(view: PageCall, shell: ShellView, address: string): Promise<string> {
     const answer = await read(view.seam, '/v1/operate/status', view.caller, view.client);
     const status =
       typeof answer === 'object' && answer !== null ? (answer as OperateStatusAnswer) : undefined;
@@ -1149,7 +1175,11 @@ export function createAdmin(options: AdminOptions): Admin {
       // An answer not in the route's shape is as good as none.
       body = statusBody(undefined, options.now());
     }
-    return shellPage(shell, 'Status', `${body}\n${mainAddressLine(options.mainServesAdmin)}`);
+    return shellPage(
+      shell,
+      'Status',
+      `${body}\n${mainAddressLine(options.mainServesAdmin, address)}`,
+    );
   }
 
   /** The operator log: one page of `GET /v1/operate/log`, newest first, older by the route's cursor. */
@@ -1301,16 +1331,23 @@ export function createAdmin(options: AdminOptions): Admin {
     }
 
     const notListed = (): Response =>
-      htmlAnswer(
-        'Not from here',
-        '<h1>Not signed in</h1>\n<p>This instance takes an admin sign-in through the tunnel only from the addresses its operator listed. Sign in on the server machine instead.</p>',
+      plainAnswer(
+        {
+          title: 'Not from here',
+          heading: 'Not signed in',
+          text: '<p>This instance takes an admin sign-in through the tunnel only from the addresses its operator listed. Sign in on the server machine instead.</p>',
+        },
         403,
       );
 
     const tooMany = (): Response =>
-      htmlAnswer(
-        'Too many attempts',
-        '<h1>Too many sign-in attempts</h1>\n<p>Wait a minute, then <a href="/admin/sign-in">try again</a>.</p>',
+      plainAnswer(
+        {
+          title: 'Too many attempts',
+          heading: 'Too many sign-in attempts',
+          text: '<p>Wait a minute, then try again.</p>',
+          next: { path: '/admin/sign-in', label: 'Go to the sign-in page' },
+        },
         429,
         { 'retry-after': '60' },
       );
@@ -1319,16 +1356,20 @@ export function createAdmin(options: AdminOptions): Admin {
       adminResponse(signInPage(options.name, notice), status, HTML);
 
     const refusedForm = (): Response =>
-      htmlAnswer(
-        'Not accepted',
-        '<h1>That form was not accepted</h1>\n<p>It did not come from this instance’s own admin page, so nothing was changed. <a href="/admin">Go back to the admin pages</a> and try again.</p>',
+      plainAnswer(
+        {
+          title: 'Not accepted',
+          heading: 'That form was not accepted',
+          text: '<p>It did not come from this instance’s own admin page, so nothing was changed. Go back to the admin pages and try again.</p>',
+          next: ADMIN_PAGES,
+        },
         403,
       );
 
     /** A form from somebody with no live session: one page, whatever was asked for. */
-    const signInFirst = (): Response => htmlAnswer('Not signed in', NOT_SIGNED_IN_BODY, 403);
+    const signInFirst = (): Response => plainAnswer(NOT_SIGNED_IN, 403);
 
-    const notOpenedHere = (): Response => htmlAnswer('Not opened', NOT_OPENED_HERE_BODY, 403);
+    const notOpenedHere = (): Response => plainAnswer(NOT_OPENED_HERE, 403);
 
     const nothingChanged = (
       status: number,
@@ -1338,9 +1379,13 @@ export function createAdmin(options: AdminOptions): Admin {
         what: 'the passkeys',
       },
     ): Response =>
-      htmlAnswer(
-        'Nothing changed',
-        `<h1>Nothing was changed</h1>\n<p>${escapeHtml(why)}</p>\n<p><a href="${back.path}">Go back to ${back.what}</a>.</p>`,
+      plainAnswer(
+        {
+          title: 'Nothing changed',
+          heading: 'Nothing was changed',
+          text: `<p>${escapeHtml(why)}</p>`,
+          next: { path: back.path, label: `Go back to ${back.what}` },
+        },
         status,
       );
 
@@ -1404,18 +1449,25 @@ export function createAdmin(options: AdminOptions): Admin {
     async function mayNotReadRiders(
       session: Session,
       row: AdminRoute,
+      form: boolean,
     ): Promise<Response | undefined> {
       if (!confirmed(session)) {
+        refuse('read_locked');
         return saying(session, NEEDS_PASSKEY_HEADING, () => needsPasskeyBody(), 403);
       }
       if (!fresh(session)) {
+        refuse('read_locked');
         await store.noteAdminReadPage(session.record.tokenSha256, row.page ?? row.path);
-        return saying(session, READ_CHECK_HEADING, readCheckBody, 403, true);
+        return saying(session, READ_CHECK_HEADING, (csrf) => readCheckBody(csrf, form), 403, true);
       }
       if (!reads.allow(session.record.tokenSha256)) {
-        return htmlAnswer(
-          'Too many pages',
-          '<h1>Too many pages at once</h1>\n<p>Nothing was read. Wait a minute, then try again.</p>',
+        return plainAnswer(
+          {
+            title: 'Too many pages',
+            heading: 'Too many pages at once',
+            text: '<p>Many pages that show information about riders were opened in a short time. Wait a minute, then try again.</p>',
+            next: { path: ADMIN_LANDING, label: 'Go to Status' },
+          },
           429,
           { 'retry-after': '60' },
         );
@@ -1453,7 +1505,8 @@ export function createAdmin(options: AdminOptions): Admin {
       if (path === '/admin/passkeys') return passkeysPage(owner, session);
       const shell = await shellOf(path, session);
       const view = { caller: callerOf(owner, session), client, seam };
-      if (path === '/admin/status') return adminResponse(await statusPage(view, shell), 200, HTML);
+      if (path === '/admin/status')
+        return adminResponse(await statusPage(view, shell, `${place.origin}/admin`), 200, HTML);
       if (path === '/admin/problems') {
         // #2651: `GET /v1/operate/logs`, read as the owner on every load; read-only.
         const problems = problemsOf(
@@ -2082,16 +2135,6 @@ export function createAdmin(options: AdminOptions): Admin {
         return saying(session, READ_CHECK_HEADING, readCheckRefusedBody, status, true);
       };
       const at = seconds();
-      // Taken, once, whatever the rest of the answer is.
-      const issued = await store.takeAdminChallenge(
-        'read',
-        { sessionSha256: session.record.tokenSha256 },
-        at,
-      );
-      if (!confirmed(session)) {
-        refuse('read_check');
-        return saying(session, NEEDS_PASSKEY_HEADING, () => needsPasskeyBody(), 403);
-      }
       const answers = [
         'csrf',
         'credential',
@@ -2103,11 +2146,27 @@ export function createAdmin(options: AdminOptions): Admin {
         search === '' && readCheckFields(form, answers) ? assertionFrom(form) : undefined;
       const challenge =
         assertion === undefined ? undefined : namedChallenge(assertion.response.clientDataJSON);
+      // Taken, once, whatever the rest of the answer is. ⚠️ By the challenge it answers: an older
+      // tab's answer, whose challenge a newer one replaced, leaves the newer tab's alone.
+      const issued =
+        challenge === undefined
+          ? undefined
+          : await store.takeAdminChallenge(
+              'read',
+              {
+                sessionSha256: session.record.tokenSha256,
+                challengeSha256: await sha256Hex(challenge),
+              },
+              at,
+            );
+      if (!confirmed(session)) {
+        refuse('read_check');
+        return saying(session, NEEDS_PASSKEY_HEADING, () => needsPasskeyBody(), 403);
+      }
       if (
         issued === undefined ||
         assertion === undefined ||
         challenge === undefined ||
-        (await sha256Hex(challenge)) !== issued.challengeSha256 ||
         assertion.credentialId !== session.record.passkey?.credentialId
       ) {
         return refusal(400);
@@ -2620,7 +2679,7 @@ export function createAdmin(options: AdminOptions): Admin {
     return async (request, body, client, seam) => {
       // Against DNS rebinding: the page is this listener's, or it is not served.
       if (request.headers.get('host') !== place.host) {
-        return htmlAnswer('Wrong address', wrongAddressBody(place.origin), 421);
+        return standaloneAnswer(WRONG_ADDRESS, 421);
       }
       const url = new URL(request.url);
       const path = url.pathname;
@@ -2642,22 +2701,26 @@ export function createAdmin(options: AdminOptions): Admin {
           const cookie = await presented(request);
           if (cookie !== undefined) await store.endAdminSession(cookie.sha);
         }
-        return htmlAnswer(
-          'Unavailable',
-          `<h1>The admin pages are unavailable</h1>\n<p>${escapeHtml(UNAVAILABLE[owner])}</p>`,
-          503,
-        );
+        return plainAnswer(unavailable(owner), 503);
       }
       const tooLarge = (): Response =>
-        htmlAnswer(
-          'Too large',
-          '<h1>That form was too large</h1>\n<p>Nothing was changed.</p>',
+        plainAnswer(
+          {
+            title: 'Too large',
+            heading: 'That form was too large',
+            text: '<p>Nothing was changed.</p>',
+            next: ADMIN_PAGES,
+          },
           413,
         );
       const notAllowed = (methods: readonly string[]): Response =>
-        htmlAnswer(
-          'Not allowed',
-          '<h1>Not allowed</h1>\n<p>This admin page does not take that request.</p>',
+        plainAnswer(
+          {
+            title: 'Not allowed',
+            heading: 'Not allowed',
+            text: '<p>This admin page does not take that request.</p>',
+            next: ADMIN_PAGES,
+          },
           405,
           { allow: methods.join(', ') },
         );
@@ -2696,9 +2759,13 @@ export function createAdmin(options: AdminOptions): Admin {
 
       if (row === undefined || (row.loopbackOnly === true && listener !== 'loopback')) {
         // #2781: a loopback-only path is, through the tunnel, a path with no route.
-        return htmlAnswer(
-          'Not found',
-          '<h1>Not found</h1>\n<p>There is no admin page at this address. <a href="/admin">Go to the admin pages</a>.</p>',
+        return plainAnswer(
+          {
+            title: 'Not found',
+            heading: 'There is no page here',
+            text: '<p>There is no admin page at this address.</p>',
+            next: ADMIN_PAGES,
+          },
           404,
         );
       }
@@ -2716,7 +2783,7 @@ export function createAdmin(options: AdminOptions): Admin {
         return notOpenedHere();
       }
       if (row.names === 'riders') {
-        const refusal = await mayNotReadRiders(session, row);
+        const refusal = await mayNotReadRiders(session, row, request.method === 'POST');
         if (refusal !== undefined) return refusal;
       }
       await used(session);
@@ -2782,11 +2849,7 @@ export function createAdmin(options: AdminOptions): Admin {
   return {
     async handle(request, body, client, seam) {
       if (expected === null) {
-        return htmlAnswer(
-          'Unavailable',
-          `<h1>The admin pages are unavailable</h1>\n<p>${escapeHtml(UNAVAILABLE.origin)}</p>`,
-          503,
-        );
+        return standaloneAnswer(unavailable('origin'), 503);
       }
       // The listener is the ADAPTER's word (`ClientInfo.listener`), never a
       // header's or a peer address's (ADR 0069 D-5).
@@ -2797,7 +2860,7 @@ export function createAdmin(options: AdminOptions): Admin {
             ? undefined
             : await loopbackNow(expected, options.loopbackPort);
       if (place === undefined) {
-        return htmlAnswer('Not found', '<h1>Not found</h1>', 404);
+        return standaloneAnswer(NOTHING_HERE, 404);
       }
       return place(request, body, client, seam);
     },

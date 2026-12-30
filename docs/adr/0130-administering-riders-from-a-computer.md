@@ -990,3 +990,20 @@ Answered by the maintainer on 2026-12-30, but for Q6. Q1 was the author's to set
 - A browser the operator needs in which a passkey does not work with a name under `localhost`.
 - DB-IP changing its licence or asking for an account. The file is then replaced or dropped, and the
   country is `unknown`.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-30** — **The 421 does not say the admin listener's name.** D-2.9 has
+  `localhost:<port>/admin` "answers 421 with the new address", and D-2's table has "one page with the
+  right address". What #5122 builds says that the admin pages have an address of their own and which command
+  prints it on the host (`operator admin-code`), and gives neither the name nor a link. A browser keeps
+  cookies apart by name and not by port, so the name is what keeps the sign-in from another program on the
+  owner's computer, and the 421 is answered to anybody. No other answer on the listener gives the name to a
+  request with no session, and a test asks for it. D-2.9's "It is not a secret" stands: nothing is let in for
+  knowing it. The owner still learns it from the command, from the setup's passkey step once they have
+  claimed the instance, and from Status. The answer is still one page, the same for every path, and no cookie
+  is read.

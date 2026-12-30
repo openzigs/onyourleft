@@ -25,6 +25,17 @@
 export const ADMIN_CONTENT_SECURITY_POLICY =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
+/**
+ * {@link ADMIN_CONTENT_SECURITY_POLICY} for a page that carries `style` inline
+ * because its stylesheet cannot be fetched where it is shown: `style-src`
+ * allows exactly that sheet, by its SHA-256, and nothing else.
+ */
+export async function inlineStylePolicy(style: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(style));
+  const hash = btoa(String.fromCharCode(...new Uint8Array(digest)));
+  return ADMIN_CONTENT_SECURITY_POLICY.replace("style-src 'self'", `style-src 'sha256-${hash}'`);
+}
+
 /** Every header an `/admin` response carries, besides its own type and any `location` or cookie. */
 export const ADMIN_HEADERS: Readonly<Record<string, string>> = {
   'content-security-policy': ADMIN_CONTENT_SECURITY_POLICY,

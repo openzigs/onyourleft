@@ -233,9 +233,19 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     instance = await testing.startAdminInstance({ loopback: true });
     const own = new URL(await instance.open());
     expect(own.hostname).toMatch(/^oyl-[a-z0-9]{8}\.localhost$/);
-    // Where a bookmark from before still points: it says where the pages are.
-    await page.goto(`${instance.origin}/admin`);
-    await page.getByRole('link', { name: `${own.origin}/admin` }).click();
+    // Where a bookmark from before still points, and a path that is nobody's: each says how to learn
+    // the address and not the address, drawn by the stylesheet it holds, which the policy lets in.
+    for (const [path, heading] of [
+      ['/admin', 'The admin pages have their own address'],
+      ['/nowhere', 'There is no page here'],
+    ] as const) {
+      await page.goto(`${instance.origin}${path}`);
+      await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+      await expect(page.getByText('admin-code')).toBeVisible();
+      expect(await page.content()).not.toContain(own.hostname);
+      await expect(page.locator('main .panel')).not.toHaveCSS('border-top-width', '0px');
+    }
+    await page.goto(`${own.origin}/admin`);
     await expect(page).toHaveURL(`${own.origin}/admin/sign-in`);
 
     const cdp = await page.context().newCDPSession(page);
@@ -246,7 +256,7 @@ test.describe('the admin passkeys, through Chromium’s virtual authenticator (#
     await expect(page).toHaveURL(`${own.origin}/admin/status`);
     await page.getByRole('link', { name: 'Rooms' }).click();
     await expect(page.getByText('This page needs a confirmed passkey.')).toBeVisible();
-    await page.getByRole('main').getByRole('link', { name: 'Passkeys' }).click();
+    await page.getByRole('link', { name: 'Go to Passkeys' }).click();
     await page.getByLabel('A name for this passkey').fill('Server machine');
     await page.getByRole('button', { name: 'Add a passkey' }).click();
     await expect(page.getByText('Your passkey was added')).toBeVisible();

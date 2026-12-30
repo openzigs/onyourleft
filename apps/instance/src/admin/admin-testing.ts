@@ -34,6 +34,7 @@ import {
   type Bend,
   type SoftwareAuthenticator,
 } from './webauthn-testing.ts';
+import { ADMIN_CONTENT_SECURITY_POLICY } from './headers.ts';
 
 /** The tunnel's hostname, as a browser names it in `Host`. */
 export const TEST_HOST = new URL(TEST_ORIGIN).host;
@@ -112,12 +113,28 @@ export async function signInWith(
   return token;
 }
 
+/**
+ * A page shown where the stylesheet cannot be fetched (#5122): it holds one
+ * sheet, its policy allows that sheet by its hash and no other style, and the
+ * rest of the policy is the admin pages' own.
+ */
+export async function expectStandalone(policy: string | null, html: string): Promise<void> {
+  expect(html).not.toContain('rel="stylesheet"');
+  const inline = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(([, sheet]) => sheet ?? '');
+  expect(inline).toHaveLength(1);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(inline[0]));
+  const hash = Buffer.from(digest).toString('base64');
+  expect(policy).toBe(
+    ADMIN_CONTENT_SECURITY_POLICY.replace("style-src 'self'", `style-src 'sha256-${hash}'`),
+  );
+}
+
 /** A form sent with no live session: one page that says so, with the way to sign in (#5122, ADR 0130 D-2). */
 export async function expectNotSignedIn(answer: Response, what?: string): Promise<void> {
   expect(answer.status, what).toBe(403);
   const page = await answer.text();
   expect(page, what).toContain('<h1>You are not signed in</h1>');
-  expect(page, what).toContain('<a href="/admin/sign-in">');
+  expect(page, what).toContain('<a href="/admin/sign-in" class="action">');
 }
 
 /** The synchronizer token the signed-in Status page's sign-out form carries. */

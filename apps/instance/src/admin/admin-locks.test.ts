@@ -165,7 +165,10 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
     for (const path of ['/admin/log', '/admin/rooms']) {
       const asks = await browser.send('GET', path, { cookie: session.token });
       expect(asks.status, path).toBe(403);
-      expect(await asks.text(), path).toContain('<h1>Use your passkey to go on</h1>');
+      const said = await asks.text();
+      expect(said, path).toContain('<h1>Use your passkey to go on</h1>');
+      // Nothing was sent, so nothing is said about a change.
+      expect(said, path).not.toContain('Your change');
     }
     const asked = await readOptions(browser, session.token);
     expect(asked.rpId).toBe(TEST_ADMIN_HOST);
@@ -215,7 +218,7 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
       fields,
     ).then(async (answer) => ({ status: answer.status, body: await answer.text() }));
     expect(approve.status).toBe(403);
-    expect(approve.body).toContain('Nothing was read, and nothing was changed.');
+    expect(approve.body).toContain('Your change was not made. Make it again after this check.');
     expect(approve.body).not.toContain('Waiting');
     expect(
       await made.freshRead(
@@ -273,7 +276,48 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
     await made.admin?.flushRefusals();
     expect(logOf(made, 'admin_refused').map(({ detail }) => detail)).toEqual([
       'read_check,refused=8',
+      'read_locked,refused=1',
     ]);
+  });
+
+  it('has one live challenge for a session: a newer tab’s replaces the older’s, whose answer does not cost it', async () => {
+    const made = await world();
+    const browser = onServer(made);
+    const session = await staleSession(made, browser);
+    const older = await readForm(browser, session);
+    const newer = await readForm(browser, session);
+    expect(inFile(made, "select purpose from admin_challenge where purpose = 'read'")).toHaveLength(
+      1,
+    );
+    const post = async (form: Record<string, string>) =>
+      (await browser.send('POST', '/admin/read-check', { cookie: session.token, form })).status;
+    expect(await post(older)).toBe(400);
+    expect(await opens(browser, session.token)).toBe(403);
+    expect(await post(newer)).toBe(303);
+    expect(await opens(browser, session.token)).toBe(200);
+    // Once only.
+    expect(await post(newer)).toBe(400);
+  });
+
+  it('counts a page about riders that was refused for want of a check, and tells the owner’s phone of none', async () => {
+    const made = await world();
+    const browser = onServer(made);
+    const session = await staleSession(made, browser);
+    const before = await made.freshRead((store) => store.alertActivity(undefined));
+    for (let i = 0; i < 3; i += 1) expect(await opens(browser, session.token)).toBe(403);
+    inFile(made, 'update admin_passkey set confirmed_at = null returning 1');
+    expect(await opens(browser, session.token)).toBe(403);
+    // A page that shows nothing about riders opens to both, and is counted for neither.
+    expect((await browser.send('GET', '/admin/status', { cookie: session.token })).status).toBe(
+      200,
+    );
+    await made.admin?.flushRefusals();
+    expect(logOf(made, 'admin_refused').map(({ detail }) => detail)).toEqual([
+      'read_locked,refused=4',
+    ]);
+    const { marks, ...since } = await made.freshRead((store) => store.alertActivity(before.marks));
+    expect(marks.operatorLogId).toBeGreaterThan(before.marks.operatorLogId);
+    expect(Object.values(since).every((count) => count === 0)).toBe(true);
   });
 
   it('is never taken for a change’s check, nor a change’s for it', async () => {
@@ -352,6 +396,7 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
     await made.admin?.flushRefusals();
     expect(logOf(made, 'admin_refused').map(({ detail }) => detail)).toEqual([
       'read_check_counter,refused=1',
+      'read_locked,refused=1',
     ]);
   });
 
@@ -461,13 +506,13 @@ describe('the admin listener’s own name (ADR 0130 D-2.9)', () => {
     expect(printed.open).toBe(`http://${one}.localhost:${String(PORT)}/admin`);
     // With no such listener there is no address to print.
     expect(await adminCode(paths(made), clockOf(made))).not.toHaveProperty('open');
-    // The running instance serves it there, and `localhost` only says so.
+    // The running instance serves it there, and `localhost` only says how to learn it.
     expect((await onServer(made, `${one}.localhost`).send('GET', '/admin/sign-in')).status).toBe(
       200,
     );
     const old = await onServer(made, 'localhost').send('GET', '/admin/log');
     expect(old.status).toBe(421);
-    expect(await old.text()).toContain(`<a href="${printed.open ?? ''}">`);
+    expect(await old.text()).not.toContain(one);
   });
 
   it('`admin-address new` gives another, ends that listener’s sessions and no other, and logs neither name', async () => {
@@ -538,7 +583,9 @@ describe('the admin listener’s own name (ADR 0130 D-2.9)', () => {
     const listed = await (
       await browser.send('GET', '/admin/passkeys', { cookie: session.token })
     ).text();
-    expect(listed).toContain('Not usable at this address: it was added for localhost.');
+    expect(listed).toContain(
+      'This passkey was made for the old address, localhost, and does not work here.',
+    );
     // And the old one is revoked from the page.
     const old = (await made.freshRead((store) => store.listAdminPasskeys())).find(
       ({ rpId }) => rpId === 'localhost',

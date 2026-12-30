@@ -347,7 +347,7 @@ export function passkeyStepHow(adminAddress: string): readonly SetupHowLine[] {
       commands: [SETUP_COMMANDS.adminCode],
     },
     {
-      text: 'On the Passkeys page, add a passkey. Until you confirm it, it reads only the pages that name no rider, and changes nothing: the first command shows its id, the second confirms it.',
+      text: 'On the Passkeys page, add a passkey. Until you confirm it, it cannot make changes, or open the pages that show information about riders: the first command shows its id, the second confirms it.',
       commands: [SETUP_COMMANDS.adminPasskeysList, SETUP_COMMANDS.adminPasskeysConfirm],
     },
   ];

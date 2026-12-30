@@ -94,6 +94,9 @@ interface PasskeysView {
   readonly labelLimit: number;
 }
 
+/** `apps/instance` §`admin/pages.ts` §`PlainPage` (#5122): drawn there, opaque here. */
+type PlainPage = Readonly<Record<string, unknown>>;
+
 /** `apps/instance` §`admin/pages.ts`, as far as it is used here. */
 interface AdminPages {
   shellPage(view: ShellView, heading: string, body: string, script?: boolean): string;
@@ -102,14 +105,15 @@ interface AdminPages {
     notice: 'code-refused' | 'passkey-refused' | 'enrolled' | null,
   ): string;
   passkeysBody(view: PasskeysView): string;
-  adminPage(title: string, body: string): string;
-  readonly NOT_SIGNED_IN_BODY: string;
-  readonly NOT_OPENED_HERE_BODY: string;
-  wrongAddressBody(origin: string): string;
+  plainPage(page: PlainPage, standalone?: boolean): string;
+  readonly NOT_SIGNED_IN: PlainPage;
+  readonly NOT_OPENED_HERE: PlainPage;
+  readonly NOTHING_HERE: PlainPage;
+  readonly WRONG_ADDRESS: PlainPage;
   readonly NEEDS_PASSKEY_HEADING: string;
   needsPasskeyBody(): string;
   readonly READ_CHECK_HEADING: string;
-  readCheckBody(csrf: string): string;
+  readCheckBody(csrf: string, form: boolean): string;
   readCheckRefusedBody(csrf: string): string;
   statusBody(status: OperateStatusAnswer | undefined, now: number): string;
   logBody(view: LogView): string;
@@ -909,7 +913,7 @@ const INSTEAD: readonly (readonly [string, boolean, () => string])[] = [
       pages.shellPage(
         shell('/admin/status', AWKWARD_NAME, 'passkey'),
         pages.READ_CHECK_HEADING,
-        pages.readCheckBody('a'.repeat(64)),
+        pages.readCheckBody('a'.repeat(64), true),
         true,
       ),
   ],
@@ -924,24 +928,13 @@ const INSTEAD: readonly (readonly [string, boolean, () => string])[] = [
         true,
       ),
   ],
+  ['a form with no session', false, () => pages.plainPage(pages.NOT_SIGNED_IN)],
+  ['a page opened from elsewhere', false, () => pages.plainPage(pages.NOT_OPENED_HERE)],
+  ['another address than the pages’ own', false, () => pages.plainPage(pages.WRONG_ADDRESS, true)],
   [
-    'a form with no session',
+    'a path the admin listener does not have',
     false,
-    () => pages.adminPage('Not signed in', pages.NOT_SIGNED_IN_BODY),
-  ],
-  [
-    'a page opened from elsewhere',
-    false,
-    () => pages.adminPage('Not opened', pages.NOT_OPENED_HERE_BODY),
-  ],
-  [
-    'another address than the pages’ own',
-    false,
-    () =>
-      pages.adminPage(
-        'Wrong address',
-        pages.wrongAddressBody('http://oyl-test1234.localhost:8788'),
-      ),
+    () => pages.plainPage(pages.NOTHING_HERE, true),
   ],
 ];
 
@@ -957,14 +950,18 @@ describe.each(INSTEAD)('in place of an admin page: %s (#5122)', (_state, scripte
       const violations = auditAccessibility(doc);
       expect(violations, formatViolations(violations)).toEqual([]);
       expect(doc.querySelectorAll('h1')).toHaveLength(1);
-      // There is always a way on: the form, or a link.
-      expect(doc.querySelectorAll('main a, main button').length).toBeGreaterThan(0);
+      // There is always a way on: the form, a link, or a command to run.
+      expect(doc.querySelectorAll('main a, main button, main code').length).toBeGreaterThan(0);
     }
   });
 
   it('no inline script or style, and the one script only where a passkey is asked for', () => {
     const html = render();
-    expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=/i);
+    // A page shown where the stylesheet cannot be fetched holds that sheet, and no other style.
+    const inline = [...parse(html).querySelectorAll('style')].map((each) => each.textContent);
+    const linked = parse(html).querySelectorAll('link[rel=stylesheet]').length;
+    expect(inline).toEqual(linked === 1 ? [] : [style.ADMIN_STYLE]);
+    expect(html).not.toMatch(/\sstyle=|\son[a-z]+=/i);
     expect(
       [...parse(html).querySelectorAll('script')].map((each) => each.getAttribute('src')),
     ).toEqual(scripted ? ['/admin/passkey.js'] : []);
