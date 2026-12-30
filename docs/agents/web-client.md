@@ -893,6 +893,12 @@ apps/                 AGPL-3.0-or-later, without exception
                         that makes a link of its own. `export-archive.ts` and
                         `zip.ts` are *Export everything* in the apps: one
                         `.zip`, written as it is made
+                        `export-shared.ts` is the same ride for somebody else
+                        (#5064): the privacy zones' parts, and what measures
+                        them, taken out first
+    src/send-ride/      *Send to Strava* (#5064, ADR 0125): the file is saved,
+                        then one constant address opens in the rider's browser;
+                        the app itself sends nothing
     src/ride-analysis/  what a model is sent about a saved ride (#809, epic
                         #795) — `input.ts`, a PURE function from a ride, its
                         streams, laps and route profile to at most eight

@@ -126,6 +126,8 @@ import type { SystemSettingsPort } from './support/system-settings-port';
 import { BROWSER_OTHER_PLAYER_CLOCK, OtherPlayer, otherPlayerOffered } from './shell/other-player';
 import { platformStorage, requestPersistenceOnce } from './support/persistent-storage';
 import type { ShellSupportPort } from './support/shell-support-port';
+import { pageOpener } from './send-ride/platform';
+import type { SendRidePort } from './send-ride/send-ride-port';
 import { webCryptoDigest } from './transfer/browser';
 import { platformFileSaver } from './transfer/save-file';
 import { browserDraftStorage } from './routing/draft-storage';
@@ -653,6 +655,18 @@ function buildLibraryPort(): LibraryPort {
  */
 function buildDetailPort(): DetailPort {
   return { store: localStore(), athleteId: LOCAL_ATHLETE };
+}
+
+/** *Send to Strava* (#5064): a trimmed copy of a ride, this platform's save, and its browser. */
+function buildSendRidePort(rideController: RideController | undefined): SendRidePort {
+  return {
+    store: localStore(),
+    athleteId: LOCAL_ATHLETE,
+    save: platformFileSaver().save,
+    rideInProgress: () =>
+      rideController !== undefined && rideInProgress(rideController.getSnapshot().phase),
+    openPage: pageOpener(),
+  };
 }
 
 /**
@@ -1763,6 +1777,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           transfer={buildTransferPort(worldCorridorPort, sideSnapshots, platform.restorationHold)}
           library={buildLibraryPort()}
           detail={buildDetailPort()}
+          sendRide={buildSendRidePort(rideController)}
           {...(instanceAnalysis === undefined ? {} : { instanceAnalysis })}
           analysis={buildAnalysisPort()}
           segments={buildSegmentPort()}

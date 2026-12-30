@@ -2345,8 +2345,8 @@ for (const [viewport, size] of [
  * heart rate and the longest game outcome sentence).
  *
  * It stands only on a STOPPED ride, so there is no ride control for it to
- * cover; what is held is that the rider can reach *Done*, the ride's page and
- * *Start a new ride* with no scrolling, each {@link FOLD_MARGIN_PIXELS} clear
+ * cover; what is held is that the rider can reach *Done*, the ride's page,
+ * *Send to Strava* (#5064) and *Start a new ride* with no scrolling, each {@link FOLD_MARGIN_PIXELS} clear
  * of the fold, and that no fact spills out of its track. The margins are
  * published at every tablet.
  */
@@ -2372,8 +2372,10 @@ for (const viewport of SAVED_CARD_VIEWPORTS) {
         return found!;
       };
       const done = named('Done');
+      const send = named('Send to Strava');
       const another = named('Start a new ride');
       const margins = {
+        send: foldMargin(send.box.bottom, viewport),
         done: foldMargin(done.box.bottom, viewport),
         link: foldMargin(card!.link.box.bottom, viewport),
         another: foldMargin(another.box.bottom, viewport),
@@ -2381,15 +2383,18 @@ for (const viewport of SAVED_CARD_VIEWPORTS) {
       };
       const note =
         `Done ${margins.done.toFixed(1)} px, ${card!.link.name} ${margins.link.toFixed(1)} px, ` +
+        `Send to Strava ${margins.send.toFixed(1)} px, ` +
         `Start a new ride ${margins.another.toFixed(1)} px, the card ${margins.card.toFixed(1)} px ` +
         `above the fold; spill ${String(card!.spill)} px`;
       testInfo.annotations.push({ type: '#1042', description: note });
       console.log(`#1042 — ${viewport.name} — ${note}`);
       expect(seen.scrollY).toBe(0);
-      for (const control of [done, another]) {
+      for (const control of [done, send, another]) {
         expect(onScreen(control, viewport), describeControl(control)).toBe(true);
       }
       expect(card!.link.onTop, note).toBe(true);
+      expect(margins.send, note).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
+      expect(send.box.height).toBeGreaterThanOrEqual(44);
       expect(margins.done, note).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
       expect(margins.link, note).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
       expect(margins.another, note).toBeGreaterThanOrEqual(FOLD_MARGIN_PIXELS);
@@ -2400,6 +2405,31 @@ for (const viewport of SAVED_CARD_VIEWPORTS) {
     });
   });
 }
+
+/**
+ * #5064 — what *Send to Strava* says is on the screen, above the navigation
+ * bar, on the phone where the button's row ends at the screen's edge. This
+ * page's port has no ride to read, so what it says is that nothing was saved:
+ * the case in which no page opens to show a rider that the press was heard.
+ */
+test('#5064 — a file that was not saved is said where the rider can see it — a phone — 390×844', async ({
+  page,
+}) => {
+  await open(page, { name: 'a phone — 390×844', width: 390, height: 844 }, '?ride=saved');
+  const button = page.getByRole('button', { name: 'Send to Strava' });
+  const message = page.locator('.oyl-send-ride__said');
+  // Drawn just above the bar, so that the line under it starts out of sight.
+  await button.evaluate((node) => {
+    node.scrollIntoView({ block: 'end' });
+  });
+  await button.click();
+  await expect(message).toContainText('The file was not saved');
+  const bar = await page.locator('.oyl-nav').boundingBox();
+  const box = await message.boundingBox();
+  expect(bar, 'no navigation bar').not.toBeNull();
+  expect(box!.y).toBeGreaterThan(0);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(bar!.y + 1);
+});
 
 /**
  * #1083 — the result card's readings fit their facts at a ten-hour ride.

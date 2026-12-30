@@ -152,6 +152,7 @@ import type { RideSnapshotsPort } from '../detail/ride-snapshots-port';
 import { RideWriteUpSection } from '../detail/RideWriteUpSection';
 import { RaceConsentSection } from '../detail/RaceConsentSection';
 import { RideActions } from '../detail/RideActions';
+import type { SendRidePort } from '../send-ride/send-ride-port';
 import { RouteFromRideSection } from '../detail/RouteFromRideSection';
 import type { InstancePort } from '../instance/instance-port';
 import type { LibraryPort } from '../library/store-port';
@@ -283,6 +284,8 @@ export interface ActivityDetailViewProps {
   readonly library?: LibraryPort | undefined;
   /** #4009: asked only whether this device has an instance, for the delete dialog's words. */
   readonly instance?: InstancePort | undefined;
+  /** The ride's *Send to Strava* (#5064), or `undefined` for a page without it. */
+  readonly sendRide?: SendRidePort | undefined;
   /**
    * #4009: after the page's delete — History's pane goes back to its list,
    * which it reads again. Left out, the page goes to the History list.
@@ -421,6 +424,7 @@ function OneRide({
   embedded = false,
   library,
   instance,
+  sendRide,
   onDeleted,
 }: ActivityDetailViewProps): JSX.Element {
   // #1780: the write-up and the race consent need an instance, not offered on iOS.
@@ -991,6 +995,7 @@ function OneRide({
         title={title}
         library={library}
         instance={instance}
+        sendRide={sendRide}
         onDeleted={onDeleted}
       />
 

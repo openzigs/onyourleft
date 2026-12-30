@@ -198,7 +198,7 @@ const MEDIA_TYPE: Readonly<Record<ActivityFileFormat, string>> = {
 };
 
 /** Why an export produced nothing. */
-export type ExportFaultCode = 'no-such-activity' | 'no-streams';
+export type ExportFaultCode = 'no-such-activity' | 'no-streams' | 'all-in-a-zone';
 
 export class ActivityExportError extends Error {
   readonly code: ExportFaultCode;
@@ -277,7 +277,27 @@ export interface ExportedActivity {
  * every reader accepts and no rider wants.
  */
 export async function exportActivity(options: ExportOptions): Promise<ExportedActivity> {
-  const { store, athleteId, activityId, format } = options;
+  return writeRideFile(await readStoredRide(options), options.format);
+}
+
+/** One ride as the store holds it: what a file is written from. */
+export interface StoredRide {
+  readonly activity: ActivityRecord;
+  readonly streams: StreamSet;
+  readonly laps: readonly LapRecord[];
+}
+
+/**
+ * The reads of an export, each scoped to the athlete asking.
+ *
+ * @throws {ActivityExportError} as {@link exportActivity} does.
+ */
+export async function readStoredRide(options: {
+  readonly store: Pick<TransferStore, 'getActivity' | 'getStreamSet' | 'listLaps'>;
+  readonly athleteId: AthleteId;
+  readonly activityId: ActivityId;
+}): Promise<StoredRide> {
+  const { store, athleteId, activityId } = options;
   const activity = await store.getActivity(athleteId, activityId);
   if (activity === undefined) {
     throw new ActivityExportError(
@@ -292,15 +312,24 @@ export async function exportActivity(options: ExportOptions): Promise<ExportedAc
       `“${activity.name}” has no stored samples, so there is nothing to write into a file`,
     );
   }
-
-  const points = pointsOf(streams);
   // #221. Read from the store rather than synthesised from the summary: a ride
   // that was recorded with splits had them destroyed by the erase and never
   // written to a file, so the responsible sequence — export everything, then
   // erase — lost them. Scoped on `athleteId`, not on `activity.athleteId`: the
   // ride is already known to be this athlete's, and reaching for the record's
   // own owner would be the shape that reads somebody else's rows.
-  const laps = splitsOf(await store.listLaps(athleteId, activityId), points, activity, streams);
+  return { activity, streams, laps: await store.listLaps(athleteId, activityId) };
+}
+
+/**
+ * Write `ride` as a file, exactly as it is given: whether it is the rider's own
+ * ride or a copy trimmed for somebody else (`export-shared.ts`) was decided
+ * before it got here.
+ */
+export function writeRideFile(ride: StoredRide, format: ActivityFileFormat): ExportedActivity {
+  const { activity, streams } = ride;
+  const points = pointsOf(streams);
+  const laps = splitsOf(ride.laps, points, activity, streams);
 
   // #162. The encoder's contract is deliberately *bytes plus faults*: the file
   // is still produced, and a caller that reads the faults can tell the rider

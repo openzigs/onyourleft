@@ -114,6 +114,8 @@ export interface ActivitiesViewProps {
    * to one — #1438: with one, a synced ride is not on this device alone.
    */
   readonly instance?: InstancePort | undefined;
+  /** The chosen ride's *Send to Strava* (#5064), as `ActivityDetailView`'s. */
+  readonly sendRide?: ActivityDetailViewProps['sendRide'];
   /**
    * #1439: what the ride's page reads, for the chosen ride in the detail pane
    * — the same props `ActivityDetailView` takes at `#/activities/<id>`.
@@ -219,6 +221,7 @@ export function ActivitiesView({
   selected,
   nativeShell = false,
   instance,
+  sendRide,
   detail,
   map,
   basemap,
@@ -613,6 +616,7 @@ export function ActivitiesView({
               // deleted at its foot.
               library={library}
               instance={instance}
+              sendRide={sendRide}
               onDeleted={() => {
                 setReloads((count) => count + 1);
                 window.location.hash = hrefFor(routeById('activities'));
