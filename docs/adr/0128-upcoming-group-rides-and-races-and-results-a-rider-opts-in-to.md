@@ -176,14 +176,16 @@ It would be a catalogue, which ADR 0115 warns of, and has to match each app vers
    an account also takes its seat in an event's room, which it does not do today.
 3. **In a race, a rider is *A rider* unless their name is on for that race** (Q15). It starts **off**, with
    one exception the rider chose: for a rider who shares race times (D-14), it starts **on** in each event
-   race. The race's page says so beside *I'm in*, the waiting area says it again, and both have one button
-   that turns it off. Nobody is named in the waiting area, so there is time to press it before anybody has
-   seen a name. Being on is read from that device's own setting, as D-5.4 reads its own.
-   **Any rider may turn it off at any moment**: before the race, during it, and for as long as its result
-   is kept. It takes effect at once, on the road and in the result, and for that race it stays off.
-   **Being unnamed stays ordinary**, which is what point 4 rests on: everybody starts with sharing off, so
-   nobody is named who did not ask to be; no screen says who shares; and a rider who does may be unnamed in
-   any race, without a reason. ⚠️ The more riders share, the thinner that is (point 4's own warning).
+   race. The words on the sharing switch say what that means: everybody in the race sees the name with the
+   rider's category, whether they share or not. The race's page says so beside *I'm in*, the waiting area
+   says it again, and both have one button that turns it off. Nobody is named in the waiting area, so there
+   is time to press it before anybody has seen a name. Being on is read from that device's own setting, as
+   D-5.4 reads its own. **Any rider may turn it off at any moment**: before the race, during it, and for as
+   long as its result is kept. It takes effect at once, on the road and in the result, and for that race it
+   stays off. **Being unnamed stays ordinary**, which is what point 4 rests on: everybody starts with
+   sharing off, so nobody is named who did not ask to be; no screen says who shares; and a rider who does
+   may be unnamed in any race, without a reason. ⚠️ The more riders share, the thinner that is (point 4's
+   own warning).
 4. **Nothing tells a rider that somebody blocked them, and a block tells the one who made it nothing.**
    What a rider can see is that a name is no longer there, and a name goes for ordinary reasons too.
    Today two riders with a block between them ride unnamed to each other, and where everybody else is
@@ -272,7 +274,11 @@ There are two different things, and they are kept apart.
 2. **The link** is empty at first. The rider's own app sets it when the ride syncs. It is a pair, the
    athlete and the ride, with a composite foreign key, so it can only ever name that athlete's own ride.
 3. **When it is written.** A race's, **when the race ends**, because how many finished is not known before;
-   a rider who finished and left gets theirs then too. A race that a restart ends first has no result
+   a rider who finished and left gets theirs then too. **One rider cannot hold it back**: a race ends when
+   nobody is still riding, and at the latest 30 minutes after the first rider of any category finishes, when
+   everybody still on the road is out of it (`apps/instance/src/room/core/room.ts:319`, `:1221`), and an event
+   race keeps that rule. ⚠️ Before anybody has finished there is no longest time. No row is waiting then, but
+   one rider who stays connected keeps that race's room open. A race that a restart ends first has no result
    (D-4.6) and so writes no row. A group ride has no finish, so its row is written when the rider leaves or
    the ride ends, if they rode for 10 minutes. The same holds for a pacer ride joined at any minute. **One
    sitting is one row**: a rider who drops out and joins the same ride again sends the row's id, and the
@@ -544,7 +550,9 @@ both are worked out on the device.
      **reads every byte written to the control point**, of any kind and from any code, from the first drop
      to the last rejoin, and no two change the slope faster than the correction's limit;
    - *(x)* a cancel, a restart, a rejoin the app gives up, and riding on alone mid-ride write what the
-     room-end gate allows, with the factor returning to 1;
+     room-end gate allows, with the factor returning to 1. For the rejoin given up, it is judged as *(ix)* is:
+     **every byte written to the control point is read, through the limiter**, from the drop until the rider
+     is riding on alone;
    - *(xi)* the factor at 1.25 with a room at the top of its allowance: every write is a slope of the
      course, through the same limiter;
    - *(xii)* a pause of 10 minutes and a resume write what the same pause writes in a solo ride;
@@ -712,7 +720,7 @@ Every new sentence, for approval. `{…}` is filled in.
 - *Share my race times* · *Off. Only you can see your results. When this is on, riders who raced with you,
   and share theirs, can see your name and time from planned races.* · *Turn on Keep my results first.*
 - *On. Riders who raced with you, and share theirs, can see your name and time. Your name is on at the start
-  of each planned race, and you can turn it off.*
+  of each planned race, where everybody in that race sees it with your category, and you can turn it off.*
 - *Not shared: your place, category, watts and heart rate, and any group ride or private race. From your
   times, somebody could still guess roughly how strong you are and what you weigh.*
 - *This starts with your next planned race. Races you have already finished are not shared.*
@@ -723,7 +731,8 @@ Every new sentence, for approval. `{…}` is filled in.
 - *Stop sharing this race* · *This race is not shared any more. It cannot be shared again.*
 - *Sharing was turned off because your server was put back from a backup. Check whom you have blocked
   before you turn it on again.*
-- *Compare with others* · *{time}* · *{place} of {n} in {category}* · *Riders who share their times* · *{time}
+- *Compare with others* · *{time}* · *{place} of {n} in {category}* (the reader's own
+  line only; no other rider's has a place or a category) · *Riders who share their times* · *{time}
   ahead of you* · *{time} behind you* · *Riders from every category, but only those who share. There may have
   been others between you.*
 - *Nobody to compare with* · *Only riders who were sharing their times when this race ended can appear
@@ -832,10 +841,16 @@ where a rider reads another rider's saved result**, so its two reads are written
      on and gets nothing from either read;
    - **the instance checks at every start**, for a database put back by hand. Each act that takes something
      out of view (point 7) raises a number that is kept in the database and in a small file beside it, which
-     no backup holds. At a start with the file missing, or with the database's number below the file's, both
-     reads are refused and the same values are cleared before any request is answered;
-   - ⚠️ a copy of the whole data folder, file and all, put back by hand passes that check. The operating
-     guide says to use `restore`.
+     no backup holds. **The file is written and flushed first, and then the database commits**, so a crash
+     between the two leaves the file ahead and clears sharing at the next start: the safe mistake. At a
+     start with the file missing, or with the database's number below the file's, both reads are refused and
+     the same values are cleared before any request is answered. **That clearing, and `restore`, end by
+     setting the database's number to the file's**, or by writing the file where there is none, so it
+     happens once and not at every start;
+   - ⚠️ a copy of the whole data folder, file and all, passes that check when it is put back. **The commonest is
+     a snapshot of the virtual machine or its volume.** The operating guide will say so, and to use `restore`;
+   - a rollback by `deploy.sh` is a restore, so **it clears every comparison too**. The operating guide will say
+     so beside the rollback.
 
    Old comparisons are lost by a restore, and that is the price. The app also asks again for *off* if that
    was the last thing its rider chose.
@@ -847,7 +862,8 @@ where a rider reads another rider's saved result**, so its two reads are written
 10. **Small groups.** In a race of two, a missing rider is known to be the other one. What is learned is that
     their time is not there, not why. A name off in a race stays off here for good.
 11. **Reports and blocks** work from these rows as from a race's result (#83). **A handle resolves only
-    through point 6's statement**, for a report and a block as for a read. Every handle, live, dead or made
+    through point 6's statement**, for a report and a block as for a read, but without D-16's test of the
+    reader's membership (D-16.5). Every handle, live, dead or made
     up, gets the same answer, in the same time, and costs the same allowance; the app shows the same words.
     A report keeps what the moderators need and the reporter is not told. **A block made here is listed and
     exported by its own block handle and the name shown, and never by an athlete's id**: any list of blocks
@@ -899,8 +915,10 @@ ADR designs no payment.** It fixes what must hold here, whatever 0129 decides:
    *Join* again to the same ride (D-9.2) are the same ride. The result of a race begun before the lapse is
    written, and read, as if nothing had happened. No payment state has any path to a trainer.
 5. **A rider's own results are never held back.** With no membership they can still read, export and delete
-   them, turn either switch off, turn a name off, withdraw a consent, block, report and erase the account. A
-   lapse deletes nothing.
+   them, turn either switch off, turn a name off, withdraw a consent, block, report and erase the account.
+   **A report or a block by handle (D-14.11) does not ask for the reader's membership**: it uses D-14.6's
+   statement without point 1's test, so somebody who saw a time before their membership ended can still act
+   on it. The answer is the same as ever. A lapse deletes nothing.
 6. **A lapse is not a suspension.** The two are separate states. What D-3.2, D-8.4 and D-14.4 do on a suspension
    does not happen on a lapse.
 7. **The app has no price, no plan and no payment link**, and *Join* starts no charge.
