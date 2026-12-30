@@ -210,8 +210,37 @@ describe('backup-loop: “back up now” (#2606)', () => {
     expect((status.body as { lastBackup: unknown }).lastBackup).toEqual({
       at: served?.at,
       offBox: 'not-configured',
+      offBoxSeparate: false,
       intervalSeconds: 3600,
     });
+  });
+
+  it('says a snapshot with no off-box copy is copied separately when the deployment makes the copy itself, to the owner alone (#5117)', async () => {
+    world = await startSoleModeratorWorld({ operateStatus: { offBoxSeparate: true } });
+    const on = world;
+    directory = await mkdtemp(join(tmpdir(), 'oyl-backup-loop-'));
+    const paths = { database: on.path, blobs: `${on.path}.blobs` };
+    await drive(on, paths, join(directory, 'backups'), 3600, () => Promise.resolve(true));
+
+    // The record keeps what the run did; the answer says who makes the copy.
+    const body = (await on.as(on.owner, 'GET', BACKUPS)).body as BackupBody & {
+      readonly offBoxSeparate: unknown;
+    };
+    expect(body.offBoxSeparate).toBe(true);
+    expect(body.backups[0]).toMatchObject({ outcome: 'done', offBox: 'not-configured' });
+    const status = await on.as(on.owner, 'GET', '/v1/operate/status');
+    expect((status.body as { lastBackup: unknown }).lastBackup).toMatchObject({
+      offBox: 'not-configured',
+      offBoxSeparate: true,
+    });
+
+    // An approved rider is answered as though neither route were there.
+    const rider = await on.rider('Rider');
+    for (const path of [BACKUPS, '/v1/operate/status']) {
+      const refused = await on.as(rider, 'GET', path);
+      expect(refused.status, path).toBe(404);
+      expect(JSON.stringify(refused.body), path).not.toMatch(/offBox|backup/i);
+    }
   });
 
   it('serves a request left waiting when the service stopped, once, after it starts again', async () => {

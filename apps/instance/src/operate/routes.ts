@@ -195,10 +195,16 @@ const statusSchema: Schema = {
         at: { type: 'string' },
         /** How its off-box copy went. */
         offBox: { type: 'string', enum: ['copied', 'failed', 'not-configured'] },
+        /**
+         * The off-box copy is made outside the instance (#5117,
+         * `OYL_INSTANCE_OFFBOX_SEPARATE`), which cannot see how it went: a
+         * `not-configured` beside it is not "there is none".
+         */
+        offBoxSeparate: { type: 'boolean' },
         /** The backup service's interval, in seconds. */
         intervalSeconds: count,
       },
-      required: ['at', 'offBox', 'intervalSeconds'],
+      required: ['at', 'offBox', 'offBoxSeparate', 'intervalSeconds'],
       additionalProperties: false,
     },
     tunnel: {
@@ -964,7 +970,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
     reaches: 'owner',
     admin: 'read',
     summary:
-      'The instance’s backups (#2606), read from the records the `backup` service writes — the instance never reads the backup folders: the newest 50, newest first, each with when it ran and its age, whether it made a snapshot (a failed run names its error, never its message), the snapshot directory’s name, its row and blob counts and database SHA-256 from its manifest, its size, how its off-box copy went, how many old snapshots it removed, the free space where snapshots and their off-box copies go, and the backup service’s interval (`null` for a one-off run); and the “back up now” still waiting, if any. No host path. Restore is not here: it stays on the CLI. Changes nothing, so it logs nothing. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.',
+      'The instance’s backups (#2606), read from the records the `backup` service writes — the instance never reads the backup folders: the newest 50, newest first, each with when it ran and its age, whether it made a snapshot (a failed run names its error, never its message), the snapshot directory’s name, its row and blob counts and database SHA-256 from its manifest, its size, how its off-box copy went, how many old snapshots it removed, the free space where snapshots and their off-box copies go, and the backup service’s interval (`null` for a one-off run); the “back up now” still waiting, if any; and whether the off-box copy is made outside the instance, which cannot see how it went (#5117). No host path. Restore is not here: it stays on the CLI. Changes nothing, so it logs nothing. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.',
     identity: true,
     operate: true,
     auth: 'session',
@@ -975,6 +981,8 @@ export const OPERATE_ROUTES: readonly Route[] = [
         type: 'object',
         properties: {
           backups: { type: 'array', items: backupRecordSchema },
+          /** The off-box copy is made outside the instance (#5117), which cannot see how it went. */
+          offBoxSeparate: { type: 'boolean' },
           /** The “back up now” still waiting: when it was asked, or `null`. */
           pending: {
             type: ['object', 'null'],
@@ -983,7 +991,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
             additionalProperties: false,
           },
         },
-        required: ['backups', 'pending'],
+        required: ['backups', 'offBoxSeparate', 'pending'],
         additionalProperties: false,
       },
     },
@@ -1007,6 +1015,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
           intervalSeconds: record.intervalSeconds,
           requested: record.requested,
         })),
+        offBoxSeparate: view.offBoxSeparate,
         pending: view.pendingSince === null ? null : { requestedAt: isoOf(view.pendingSince) },
       });
     },

@@ -13,6 +13,8 @@ import {
   NO_BACKUP_TEXT,
   NO_SNAPSHOT_TO_RESTORE_TEXT,
   OFF_BOX_FAILED_TEXT,
+  OFF_BOX_SEPARATE_CHECK,
+  OFF_BOX_SEPARATE_TEXT,
   RESTORE_HEADING,
   RESTORE_ONE_OFF_TEXT,
   RESTORE_PREFACE_TEXT,
@@ -111,12 +113,14 @@ function Line({ line }: { readonly line: OperateLine }): JSX.Element {
 
 function Row({
   backup,
+  offBoxSeparate,
   timeZone,
 }: {
   readonly backup: OperateBackup;
+  readonly offBoxSeparate: boolean;
   readonly timeZone: string;
 }): JSX.Element {
-  const { moment, rest } = backupLine(backup, timeZone);
+  const { moment, rest } = backupLine(backup, timeZone, offBoxSeparate);
   return (
     <li>
       <strong>{moment}</strong>
@@ -303,6 +307,14 @@ export function OperateBackupsPanel({
         </StatusMessage>
       )}
       <p>{BACKUPS_LIST_TEXT}</p>
+      {read.offBoxSeparate ? (
+        <>
+          <p>{OFF_BOX_SEPARATE_TEXT}</p>
+          <p className="oyl-muted">
+            <Line line={OFF_BOX_SEPARATE_CHECK} />
+          </p>
+        </>
+      ) : null}
       {newest !== undefined && staleInterval !== undefined ? (
         <StatusMessage tone="warning" label="Stale">
           {backupsStaleText(newest.ageSeconds, staleInterval)}
@@ -313,7 +325,12 @@ export function OperateBackupsPanel({
       ) : (
         <ol className="oyl-operate__backups">
           {read.records.map((backup) => (
-            <Row key={backup.id} backup={backup} timeZone={timeZone} />
+            <Row
+              key={backup.id}
+              backup={backup}
+              offBoxSeparate={read.offBoxSeparate}
+              timeZone={timeZone}
+            />
           ))}
         </ol>
       )}

@@ -222,6 +222,8 @@ export interface SetupOptions {
   readonly instanceKeys?: Pick<InstanceKeys, 'show' | 'served'>;
   /** The secrets read from the secrets folder: what the emergency kit holds. */
   readonly kitSecrets: readonly SecretFromFile[];
+  /** `OYL_INSTANCE_OFFBOX_SEPARATE` (#5117): the off-box copy is made outside the instance. */
+  readonly offBoxSeparate: boolean;
   /** `OYL_INSTANCE_REGISTRATION`, which the database's mode wins over (ADR 0080 D-6). */
   readonly environmentRegistration: RegistrationMode;
   /** `OYL_INSTANCE_SECRETS_DIR`: where the setup code's file is removed from. */
@@ -682,6 +684,7 @@ export function createSetup(options: SetupOptions): Setup {
                     offBox: newest.offBox,
                     beforeClaim: claimedAt !== undefined && newest.at < claimedAt,
                   },
+            offBoxSeparate: options.offBoxSeparate,
             waiting: pending !== undefined,
             notice: url.searchParams.has('too-soon')
               ? 'too-soon'
@@ -847,7 +850,9 @@ export function createSetup(options: SetupOptions): Setup {
             ? 'failed'
             : newest.offBox === 'copied'
               ? 'working'
-              : 'this-computer-only',
+              : newest.offBox === 'not-configured' && options.offBoxSeparate
+                ? 'copied-separately'
+                : 'this-computer-only',
       mode,
       invites: (state?.inviteMintedAt ?? null) === null ? 0 : 1,
       ai: model === null ? 'off' : 'on',

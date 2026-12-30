@@ -27,7 +27,11 @@ import { OperateBackupsPanel } from './OperateBackupsPanel';
 /** `apps/instance` §`admin/pages.ts`, as far as it is used here. */
 interface AdminPages {
   backupsBody(view: {
-    readonly backups: { readonly records: readonly unknown[]; readonly pendingSince: null };
+    readonly backups: {
+      readonly records: readonly unknown[];
+      readonly offBoxSeparate: boolean;
+      readonly pendingSince: null;
+    };
     readonly strength: 'code' | 'passkey';
     readonly csrf: string;
     readonly notice: null;
@@ -89,7 +93,11 @@ describe('the app’s Backups panel and the admin Backups page say the same thin
     );
 
     const html = pages.backupsBody({
-      backups: { records: SCRIPTED_BACKUPS.map(withFacts), pendingSince: null },
+      backups: {
+        records: SCRIPTED_BACKUPS.map(withFacts),
+        offBoxSeparate: false,
+        pendingSince: null,
+      },
       strength: 'code',
       csrf: 'a'.repeat(64),
       notice: null,
@@ -117,7 +125,7 @@ describe('the app’s Backups panel and the admin Backups page say the same thin
           labelsOutside: (() => {
             const shown = row.cloneNode(true) as HTMLTableRowElement;
             shown.querySelector('details')?.remove();
-            return backupFactRows(withFacts(SCRIPTED_BACKUPS[0]!))
+            return backupFactRows(withFacts(SCRIPTED_BACKUPS[0]!), false)
               .map((fact) => fact.label)
               .filter((label) => (shown.textContent ?? '').includes(label));
           })(),
@@ -128,7 +136,7 @@ describe('the app’s Backups panel and the admin Backups page say the same thin
       SCRIPTED_BACKUPS.map(withFacts).map((record) => ({
         open: false,
         summary: 'Details',
-        facts: backupFactRows(record).map((fact) => [fact.label, fact.value]),
+        facts: backupFactRows(record, false).map((fact) => [fact.label, fact.value]),
         labelsOutside: [],
       })),
     );

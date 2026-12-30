@@ -76,6 +76,38 @@ export const BACKUP_OFF_BOX_TEXT: Readonly<Record<OperateOffBox, string>> = {
 };
 
 /**
+ * In place of "no off-box copy is set up" where the copy is made outside the
+ * instance (#5117, `OYL_INSTANCE_OFFBOX_SEPARATE`): nothing tells the instance
+ * how it went, or whether this snapshot is in it, so neither is said.
+ */
+export const BACKUP_OFF_BOX_SEPARATE_TEXT = 'any off-box copy is made separately';
+
+/** What checks the VPS deployment's own off-box copy, in the folder that holds compose.yaml. */
+export const OFF_BOX_CHECK_COMMAND = 'sudo bash check.sh --inside';
+
+/** Above the list where the copy is made outside the instance (#5117): what the list cannot say. */
+export const OFF_BOX_SEPARATE_TEXT =
+  'On this server, any off-box copy is made separately, not by these backups. Nothing here can see ' +
+  'whether one is set up or worked, so check it yourself.';
+
+/**
+ * What a FAIL on that line means, and the section of `docs/self-hosting/vps.md`
+ * that sets the copy up. True of every FAIL `check.sh` prints there: never set
+ * up, too old, or the stack stopped.
+ */
+export const OFF_BOX_CHECK_FAIL_TEXT =
+  'If it starts with FAIL, the server has no recent copy elsewhere that is known to work. If it was ' +
+  'never set up, section 8 of the VPS guide, “The off-box backup and the restore drill”, does that.';
+
+/** And how to check it: the VPS deployment's command, or wherever else the copy is made. */
+export const OFF_BOX_SEPARATE_CHECK: OperateLine = [
+  'If the server was installed with the VPS guide, run ',
+  { code: OFF_BOX_CHECK_COMMAND },
+  ' on it, in the folder that holds compose.yaml. The line about the newest complete restic snapshot ' +
+    `must start with PASS. ${OFF_BOX_CHECK_FAIL_TEXT} If something else makes the copies, check them there.`,
+];
+
+/**
  * The warning the list is drawn with when the newest scheduled snapshot is
  * older than two of the backup service's intervals: at least one run was
  * missed.
@@ -126,11 +158,14 @@ export type OperateBackupLine =
  * A record's line in the list (moved by #2647): when it ran, drawn strong,
  * and the rest — its age, whether the owner asked for it or it was a one-off,
  * its size, rows, blobs and off-box copy, and its directory's name; or, for a
- * failed run, the error's code.
+ * failed run, the error's code. `offBoxSeparate` is the answer's: whether the
+ * off-box copy is made outside the instance (#5117). It changes only what a
+ * record with no copy of its own says.
  */
 export function backupLine(
   backup: OperateBackupLine,
   timeZone: string,
+  offBoxSeparate: boolean,
 ): {
   readonly moment: string;
   readonly rest: OperateLine;
@@ -142,10 +177,14 @@ export function backupLine(
   }
   const asked = backup.requested ? ', asked for from the app' : '';
   const oneOff = backup.intervalSeconds === null ? ', a one-off' : '';
+  const offBox =
+    offBoxSeparate && backup.offBox === 'not-configured'
+      ? BACKUP_OFF_BOX_SEPARATE_TEXT
+      : BACKUP_OFF_BOX_TEXT[backup.offBox];
   return {
     moment,
     rest: [
-      `, ${age}${asked}${oneOff}: ${bytesText(backup.sizeBytes)}, ${countText(backup.rows, 'row', 'rows')}, ${countText(backup.blobs, 'blob', 'blobs')}; ${BACKUP_OFF_BOX_TEXT[backup.offBox]}. `,
+      `, ${age}${asked}${oneOff}: ${bytesText(backup.sizeBytes)}, ${countText(backup.rows, 'row', 'rows')}, ${countText(backup.blobs, 'blob', 'blobs')}; ${offBox}. `,
       { code: backup.snapshot },
     ],
   };
@@ -197,8 +236,16 @@ export interface OperateBackupFacts {
   readonly intervalSeconds: number | null;
 }
 
-/** The facts of a record beyond its line, as rows: what the route answers and the line does not say. */
-export function backupFactRows(facts: OperateBackupFacts): readonly OperateRow[] {
+/**
+ * The facts of a record beyond its line, as rows: what the route answers and
+ * the line does not say. Where the off-box copy is made outside the instance
+ * (#5117) no free space is recorded for it, and that is not a gap: the row is
+ * left out.
+ */
+export function backupFactRows(
+  facts: OperateBackupFacts,
+  offBoxSeparate: boolean,
+): readonly OperateRow[] {
   const row = (label: string, value: string, code = false): OperateRow => ({
     label,
     value,
@@ -211,7 +258,9 @@ export function backupFactRows(facts: OperateBackupFacts): readonly OperateRow[]
     ...(facts.databaseSha256 === null ? [] : [row('Database SHA-256', facts.databaseSha256, true)]),
     row('Old snapshots removed', facts.removed === null ? 'not recorded' : String(facts.removed)),
     row('Where snapshots go', free(facts.freeBytes.backups)),
-    row('Where off-box copies go', free(facts.freeBytes.offBox)),
+    ...(offBoxSeparate && facts.freeBytes.offBox === null
+      ? []
+      : [row('Where off-box copies go', free(facts.freeBytes.offBox))]),
     row(
       'Backup interval',
       facts.intervalSeconds === null

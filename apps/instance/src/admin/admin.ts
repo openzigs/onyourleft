@@ -571,9 +571,14 @@ const OFF_BOX: readonly unknown[] = ['copied', 'failed', 'not-configured'];
  * for an answer not in that shape, which the page says it could not read.
  */
 function backupsOf(answer: unknown): BackupsView['backups'] {
-  const body = (answer ?? {}) as { backups?: unknown; pending?: unknown };
+  const body = (answer ?? {}) as {
+    backups?: unknown;
+    offBoxSeparate?: unknown;
+    pending?: unknown;
+  };
   const pending = body.pending as { requestedAt?: unknown } | null | undefined;
   if (!Array.isArray(body.backups) || pending === undefined) return undefined;
+  if (typeof body.offBoxSeparate !== 'boolean') return undefined;
   if (pending !== null && typeof pending.requestedAt !== 'string') return undefined;
   const records: BackupRecordAnswer[] = [];
   for (const each of body.backups) {
@@ -623,7 +628,11 @@ function backupsOf(answer: unknown): BackupsView['backups'] {
       return undefined;
     }
   }
-  return { records, pendingSince: pending === null ? null : (pending.requestedAt as string) };
+  return {
+    records,
+    offBoxSeparate: body.offBoxSeparate,
+    pendingSince: pending === null ? null : (pending.requestedAt as string),
+  };
 }
 
 /** The rooms' route (#2649): the Rooms page reads it, and ends a room at `{roomId}/end`. */

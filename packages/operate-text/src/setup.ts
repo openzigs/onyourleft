@@ -19,6 +19,7 @@
  */
 
 import type { OperateGpuFit } from './analysis';
+import { OFF_BOX_CHECK_COMMAND, OFF_BOX_CHECK_FAIL_TEXT } from './backups';
 import { bytesText, durationText } from './words';
 
 /** The wizard's steps, in order: `apps/instance`'s `SETUP_STEPS`, which its tests hold this to. */
@@ -389,6 +390,23 @@ export const BACKUPS_LAST_COPY_FAILED_TEXT =
   'The last backup was saved on this computer, but it could not be copied to the copy kept elsewhere. Check that drive or share is plugged in and can be written to, then back up again.';
 export const BACKUPS_LAST_NOT_CONFIGURED_TEXT =
   'The last backup was saved on this computer only: no place for the copy kept elsewhere has been set.';
+/**
+ * The words of a server whose copy kept elsewhere is made outside the
+ * instance (#5117, `OYL_INSTANCE_OFFBOX_SEPARATE`), as the VPS guide's is.
+ * Nothing tells the instance how that copy went, so none of them says it
+ * worked, nor that there is one, nor that there is none: a new VPS runs the
+ * setup before its off-box backup exists.
+ */
+export const BACKUPS_STEP_SEPARATE_LEAD =
+  'Every six hours the server saves a backup in a folder on this computer. If this computer fails, only a copy kept elsewhere survives. Any copy kept elsewhere is made separately and is not checked here.';
+export const BACKUPS_FOLDER_TEXT =
+  'This page cannot choose the folder: it is set when the server is installed. It checks that the folder works.';
+export const OFFBOX_SEPARATE_CHECK_TEXT =
+  'This page cannot see whether the copy kept elsewhere is set up or working. Check it yourself: the steps for people comfortable with the command line, below, say how.';
+export const BACKUPS_NONE_YET_SEPARATE_TEXT =
+  'No backup has run yet. Back up now to check that the folder works.';
+export const BACKUPS_LAST_SEPARATE_TEXT =
+  'The last backup was saved on this computer. Any copy kept elsewhere is made separately and is not checked here.';
 export const BACKUPS_LAST_FAILED_TEXT =
   'The last backup failed: it could not be saved on this computer.';
 /** Before {@link ranAgoText}: "The last backup ran 14 minutes ago." */
@@ -413,6 +431,27 @@ export const BACKUPS_EXPERT_LINES: readonly SetupHowLine[] = [
   },
   {
     text: 'To change one, edit its line in .env and run the deploy again: the backup service is started with them.',
+    commands: [],
+  },
+  {
+    text: 'To check the backup service is running, run this beside compose.yaml:',
+    commands: [SETUP_COMMANDS.backupStatus],
+  },
+];
+
+/** The command-line details where the copy is made separately (#5117): how to check it comes first. */
+export const BACKUPS_SEPARATE_EXPERT_LINES: readonly SetupHowLine[] = [
+  {
+    text: 'If this server was installed with the VPS guide, restic makes any copy kept elsewhere, on its own timers. To check it, run this beside compose.yaml. The line about the newest complete restic snapshot must start with PASS:',
+    commands: [OFF_BOX_CHECK_COMMAND],
+  },
+  { text: OFF_BOX_CHECK_FAIL_TEXT, commands: [] },
+  {
+    text: 'If something else makes the copy, check it there: when it last ran, and that it did not fail.',
+    commands: [],
+  },
+  {
+    text: 'The folder on this computer is OYL_BACKUP_DIR in .env. To change it, edit its line and run the deploy again: the backup service is started with it.',
     commands: [],
   },
   {
@@ -598,8 +637,8 @@ export interface SetupSummary {
   readonly ownerClaimed: boolean;
   /** The kit, in this setup: downloaded, not, or there is none to download. */
   readonly kit: 'downloaded' | 'not-downloaded' | 'none';
-  /** The newest backup: both folders worked, this computer only, failed, or none yet. */
-  readonly backups: 'working' | 'this-computer-only' | 'failed' | 'none-yet';
+  /** The newest backup: both folders worked, this computer only, copied separately (#5117), failed, or none yet. */
+  readonly backups: 'working' | 'this-computer-only' | 'copied-separately' | 'failed' | 'none-yet';
   readonly mode: 'open' | 'approval' | 'invite' | 'closed';
   /** Invites this setup made. */
   readonly invites: number;
@@ -623,6 +662,8 @@ export function setupSummaryLines(summary: SetupSummary): readonly string[] {
       working: 'Backups: working, on this computer and in the copy kept elsewhere.',
       'this-computer-only':
         'Backups: on this computer only. The copy kept elsewhere is not working.',
+      'copied-separately':
+        'Backups: working on this computer. Any copy kept elsewhere is made separately and is not checked here. The Backups step says how to check it.',
       failed: 'Backups: not working. The last backup failed.',
       'none-yet': 'Backups: not checked yet. No backup has run.',
     }[summary.backups],

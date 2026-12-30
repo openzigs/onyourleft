@@ -472,6 +472,17 @@ so no other container on the network reaches `/setup` before the setup is done (
 the subnet, change the gateways and that variable with it, and deploy that change with the stack down
 (section 6.2, "A tag that changes the compose network").
 
+**What the Backups step shows here** ([#5117](https://github.com/openzigs/onyourleft/issues/5117)). The
+instance's own backup stays on the box; restic makes the copy off it (section 8) and tells the instance
+nothing. `compose.yaml` says so with `OYL_INSTANCE_OFFBOX_SEPARATE: 'on'`, so the step says that the last
+backup was saved on this computer, and that any copy kept elsewhere is made separately and is not checked
+there. That is what a working box shows: it is not a fault, and it is not proof that the off-box copy works
+either. The *Finish* step, the admin pages' and the app's **Status** and **Backups** say the same. To check
+the copy, run `sudo bash check.sh --inside` beside `compose.yaml` (section 4.2): the line `inside: the
+newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old` must start with
+`PASS`. Until section 8 is done it is a `FAIL`, and the box has no copy elsewhere. An app older than this
+change goes on saying "no off-box copy is set up"; update it.
+
 ### 5.4 Prove it: `smoke.sh`
 
 `apps/instance/deploy/vps/smoke.sh` brings the same compose file and Caddyfile up under a project of its
@@ -1459,7 +1470,8 @@ has sent any.
 The `backup` service keeps a few local snapshots on the box (section 5). **restic** copies them off the
 box every 6 hours, encrypted on the box before anything leaves it, to a **Backblaze B2** bucket over B2's
 S3 API ([#3731](https://github.com/openzigs/onyourleft/issues/3731)). Once a month, a **restore drill**
-proves the copy gives back a working instance.
+proves the copy gives back a working instance. The instance does not see any of this: what its own pages
+say about the copy is in section 5.3.
 
 There are three places the data is, and they are kept apart:
 
