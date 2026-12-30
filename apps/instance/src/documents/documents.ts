@@ -32,7 +32,8 @@
  * with the hosted card (#3510), not from a URL typed here.
  */
 
-import { escapeHtml, htmlPage } from '../html.ts';
+import { escapeHtml } from '../html.ts';
+import { sitePage, type SiteLink } from '../site/page.ts';
 import { renderMarkdown } from './markdown.ts';
 
 /** The repository the documents are published from. */
@@ -270,18 +271,24 @@ export function builtDocumentsText(built: BuiltDocuments): string {
 }
 
 /**
- * A document's page: its body, and where its source and history are. With
- * the Consumer Health Data page off, the body that does not link to it.
+ * A document's page, in the site's frame (#5114): its body, and where its
+ * source and history are. With the Consumer Health Data page off, the body
+ * that does not link to it. `footer` is `site/links.ts` §`siteLinks`'.
  */
-export function documentPage(document: BuiltDocument, consumerHealthDataPage = true): string {
+export function documentPage(
+  document: BuiltDocument,
+  consumerHealthDataPage: boolean,
+  footer: readonly SiteLink[],
+): string {
   const body = consumerHealthDataPage
     ? document.body
     : (document.bodyWithoutConsumerHealthData ?? document.body);
-  return htmlPage(
-    document.title,
-    `<article class="doc">
+  return sitePage({
+    title: document.title,
+    footer,
+    body: `<article class="doc">
 ${body}
 <p class="source">This page is published from <a href="${escapeHtml(repositoryUrl(document.source))}">${escapeHtml(document.source)}</a> in the project’s public repository, where every change to it is a public commit.</p>
 </article>`,
-  );
+  });
 }
