@@ -48,7 +48,12 @@ const NOW = Date.parse('2026-11-14T21:00:00.000Z');
 /** Thirteen hours old on a six-hour interval: a row with a warning beside the low disk's. */
 const STATUS: OperateStatus = {
   ...SCRIPTED_STATUS,
-  lastBackup: { at: '2026-11-14T08:00:00.000Z', offBox: 'copied', intervalSeconds: 6 * 3600 },
+  lastBackup: {
+    at: '2026-11-14T08:00:00.000Z',
+    offBox: 'copied',
+    offBoxSeparate: false,
+    intervalSeconds: 6 * 3600,
+  },
 };
 
 /** What both must say, written out: the pin a change to the package's words breaks. */

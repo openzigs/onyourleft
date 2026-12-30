@@ -390,6 +390,20 @@ describe('the instance’s status — #2604', () => {
     }).status();
   }
 
+  it('reads who makes the off-box copy, and an instance older than the field as one that makes its own (#5117)', async () => {
+    const lastBackup = {
+      at: '2026-11-14T20:00:00.000Z',
+      offBox: 'not-configured',
+      intervalSeconds: 21_600,
+    };
+    const separate = asStatus(
+      await answeredWith({ ...GOOD, lastBackup: { ...lastBackup, offBoxSeparate: true } }),
+    );
+    expect(separate.lastBackup).toEqual({ ...lastBackup, offBoxSeparate: true });
+    const older = asStatus(await answeredWith({ ...GOOD, lastBackup }));
+    expect(older.lastBackup).toEqual({ ...lastBackup, offBoxSeparate: false });
+  });
+
   it('carries nothing the instance sent beyond its own fields', async () => {
     const read = asStatus(await answeredWith({ ...GOOD, secretKey: 'MARKER-2604' }));
     expect(read.tunnel).toEqual({ state: 'ready', connections: 4 });
@@ -409,6 +423,17 @@ describe('the instance’s status — #2604', () => {
     [
       'a backup whose time is not ISO 8601',
       { lastBackup: { at: 'today', offBox: 'copied', intervalSeconds: 1 } },
+    ],
+    [
+      'a word for who makes the off-box copy (#5117)',
+      {
+        lastBackup: {
+          at: '2026-11-14T20:00:00.000Z',
+          offBox: 'not-configured',
+          offBoxSeparate: 'restic',
+          intervalSeconds: 1,
+        },
+      },
     ],
   ] as const)('shows no status that holds %s', async (_name, change) => {
     // The control: the same answer, well-formed, is a status.
@@ -587,6 +612,21 @@ describe('the backups, and “back up now” — #2606, #2607', () => {
     expect(await answeredWith(body([GOOD, { ...GOOD, id: 2, ...change }]))).toEqual({
       kind: 'unreachable',
     });
+  });
+
+  it('reads who makes the off-box copy, an older instance as one that makes its own, and no other word (#5117)', async () => {
+    const saying = (more: object) =>
+      answeredWith(() => Response.json({ backups: [GOOD], pending: null, ...more }));
+    expect(await saying({ offBoxSeparate: true })).toMatchObject({
+      kind: 'backups',
+      offBoxSeparate: true,
+    });
+    expect(await saying({ offBoxSeparate: false })).toMatchObject({
+      kind: 'backups',
+      offBoxSeparate: false,
+    });
+    expect(await saying({})).toMatchObject({ kind: 'backups', offBoxSeparate: false });
+    expect(await saying({ offBoxSeparate: 'restic' })).toEqual({ kind: 'unreachable' });
   });
 
   it.each([

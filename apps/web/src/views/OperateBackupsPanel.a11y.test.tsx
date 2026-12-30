@@ -74,6 +74,14 @@ describe('the Operate area’s Backups — #2607', () => {
     expect(audit()).toBe('');
   });
 
+  it('passes the audit where the off-box copy is made separately (#5117)', async () => {
+    const separate = scriptedOperate();
+    separate.held.offBoxSeparate = true;
+    await open(separate);
+    expect(document.querySelector('main')?.textContent).toContain('sudo bash check.sh --inside');
+    expect(audit()).toBe('');
+  });
+
   it('passes the audit with the confirmation open', async () => {
     await open(scriptedOperate());
     await press('Back up now');

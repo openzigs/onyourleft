@@ -36,6 +36,8 @@ export interface OperateStatusLastBackup {
   /** ISO 8601, UTC. */
   readonly at: string;
   readonly offBox: OperateOffBox;
+  /** The off-box copy is made outside the instance, which cannot see how it went (#5117). */
+  readonly offBoxSeparate: boolean;
   /** The backup service's interval, in seconds. */
   readonly intervalSeconds: number;
 }
@@ -198,6 +200,13 @@ export const LAST_BACKUP_OFF_BOX_TEXT: Readonly<Record<OperateOffBox, string>> =
   'not-configured': 'no off-box copy is set up',
 };
 
+/**
+ * In place of "no off-box copy is set up" where the copy is made outside the
+ * instance (#5117): never that it worked, and where to read how to check it.
+ */
+export const LAST_BACKUP_OFF_BOX_SEPARATE_TEXT =
+  'any off-box copy is made separately and is not checked here. Backups says how to check it';
+
 /** The warning a disk under a tenth free is drawn with. */
 export const DISK_LOW_WARNING: OperateRowWarning = {
   label: 'Low',
@@ -242,9 +251,13 @@ export function lastBackupRow(
   if (backup === null) return row('Last backup', NOT_RECORDED);
   const ageSeconds = Math.max(0, Math.floor((now - Date.parse(backup.at)) / 1000));
   const stale = ageSeconds > 2 * backup.intervalSeconds;
+  const offBox =
+    backup.offBoxSeparate && backup.offBox === 'not-configured'
+      ? LAST_BACKUP_OFF_BOX_SEPARATE_TEXT
+      : LAST_BACKUP_OFF_BOX_TEXT[backup.offBox];
   return row(
     'Last backup',
-    `${momentText(backup.at, timeZone)}, ${durationText(ageSeconds)} ago; ${LAST_BACKUP_OFF_BOX_TEXT[backup.offBox]}.`,
+    `${momentText(backup.at, timeZone)}, ${durationText(ageSeconds)} ago; ${offBox}.`,
     stale
       ? {
           label: 'Stale',

@@ -262,7 +262,11 @@ export interface OperateWorld {
 
 /** An approval-required instance whose owner, deputy and one rider are each a device here. */
 export async function operatedWorld(
-  options: { readonly withoutOperate?: boolean } = {},
+  options: {
+    readonly withoutOperate?: boolean;
+    /** The deployment makes the off-box copy outside the instance (#5117). */
+    readonly offBoxSeparate?: boolean;
+  } = {},
 ): Promise<OperateWorld> {
   const testing = await identityTesting();
   const started: { world?: OperateInstance } = {};
@@ -294,6 +298,7 @@ export async function operatedWorld(
     registration: 'approval',
     moderators: { owner: owner.publicKey, deputy: deputy.publicKey },
     ...(options.withoutOperate === true ? { withoutOperate: true } : {}),
+    ...(options.offBoxSeparate === true ? { operateStatus: { offBoxSeparate: true } } : {}),
     operateRooms,
   });
   started.world = world;

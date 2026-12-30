@@ -67,12 +67,16 @@ async function world(
     readonly loopbackPort?: number;
     readonly routes?: readonly Route[];
     readonly startsAt?: number;
+    readonly offBoxSeparate?: boolean;
   } = {},
 ): Promise<ModerationWorld> {
   const made = await startModerationWorld({
     admin: options.loopbackPort === undefined ? {} : { loopbackPort: options.loopbackPort },
     ...(options.routes === undefined ? {} : { routes: options.routes }),
     ...(options.startsAt === undefined ? {} : { startsAt: options.startsAt }),
+    ...(options.offBoxSeparate === undefined
+      ? {}
+      : { operateStatus: { offBoxSeparate: options.offBoxSeparate } }),
   });
   worlds.push(made);
   return made;
@@ -167,8 +171,8 @@ async function backUpNow(browser: AdminBrowser, session: PasskeySession): Promis
  * A record's line as the page draws it, from the package's words: in the
  * table's Backup column (#2771), after the When column has taken its moment.
  */
-function lineHtml(record: OperateBackupLine): string {
-  const { rest } = backupLine(record, 'UTC');
+function lineHtml(record: OperateBackupLine, offBoxSeparate = false): string {
+  const { rest } = backupLine(record, 'UTC', offBoxSeparate);
   return `<td><p>${rest
     .map((part, index) =>
       typeof part === 'string'
@@ -221,7 +225,7 @@ describe('the Backups page is the route’s answer, and back up now is read back
     // Its further facts are the route's, inside the row's disclosure (#2771).
     const [row] = rows(html);
     expect(row?.details).toContain(`<code>${record?.databaseSha256 ?? 'none'}</code>`);
-    for (const fact of backupFactRows(record as OperateBackupFacts)) {
+    for (const fact of backupFactRows(record as OperateBackupFacts, false)) {
       expect(row?.details).toContain(factHtml(fact));
     }
     expect(html).not.toContain(escapeHtml(BACKUP_WAITING_TEXT));
@@ -259,7 +263,7 @@ describe('the Backups page is the route’s answer, and back up now is read back
       expect(row?.open).toBe(false);
       expect(row?.shown).toContain(lineHtml(record));
       expect(row?.shown).toContain(BACKUP_DETAILS_LABEL);
-      const facts = backupFactRows(record);
+      const facts = backupFactRows(record, false);
       expect(facts.map((fact) => fact.label)).toEqual([
         'Database SHA-256',
         'Old snapshots removed',
@@ -327,7 +331,11 @@ describe('the Backups page is the route’s answer, and back up now is read back
     }));
     const routes: readonly Route[] = ROUTES.map((route) =>
       route.path === '/v1/operate/backups' && route.method === 'GET'
-        ? { ...route, handle: () => Promise.resolve(json({ backups: records, pending: null })) }
+        ? {
+            ...route,
+            handle: () =>
+              Promise.resolve(json({ backups: records, offBoxSeparate: false, pending: null })),
+          }
         : route,
     );
     const made = await world({ routes });
@@ -350,12 +358,63 @@ describe('the Backups page is the route’s answer, and back up now is read back
     expect(every).not.toContain('Show older backups');
   });
 
+  it('says off-box copies are made separately and how to check them where the deployment makes them, and nothing of it elsewhere (#5117)', async () => {
+    for (const offBoxSeparate of [true, false]) {
+      const made = await world({ offBoxSeparate });
+      await made.freshRead((store) =>
+        store.recordBackup({
+          outcome: 'done',
+          at: Math.floor(made.clock.ms / 1000) - 60,
+          snapshot: 'snapshot-on-the-box',
+          rows: 1,
+          blobs: 0,
+          databaseSha256: '0'.repeat(64),
+          sizeBytes: 1,
+          offBox: 'not-configured',
+          removed: 0,
+          backupsFreeBytes: null,
+          offBoxFreeBytes: null,
+          intervalSeconds: 21_600,
+        }),
+      );
+      const html = await page(tunnel(made), await codeSession(made));
+      const [record] = (await backups(made)).backups;
+      expect(html).toContain(lineHtml(record as OperateBackupLine, offBoxSeparate));
+      expect(html.includes('no off-box copy is set up')).toBe(!offBoxSeparate);
+      expect(html.includes('any off-box copy is made separately')).toBe(offBoxSeparate);
+      // Its Details hold no "not recorded" for a place this server has none of.
+      expect(html.includes('Where snapshots go')).toBe(true);
+      expect(html.includes('Where off-box copies go')).toBe(!offBoxSeparate);
+      expect(html.includes('the server has no recent copy elsewhere that is known to work')).toBe(
+        offBoxSeparate,
+      );
+      expect(html.includes('Nothing here can see whether one is set up or worked')).toBe(
+        offBoxSeparate,
+      );
+      expect(html.includes('<code>sudo bash check.sh --inside</code>')).toBe(offBoxSeparate);
+    }
+  });
+
+  it('says the list could not be read when the route’s answer does not say who makes the off-box copy (#5117)', async () => {
+    const routes: readonly Route[] = ROUTES.map((route) =>
+      route.path === '/v1/operate/backups' && route.method === 'GET'
+        ? { ...route, handle: () => Promise.resolve(json({ backups: [], pending: null })) }
+        : route,
+    );
+    const made = await world({ routes });
+    const html = await page(tunnel(made), await codeSession(made));
+    expect(html).toContain('The backups could not be read from the instance');
+  });
+
   it('says the list could not be read when the route’s answer is not in its shape', async () => {
     const routes: readonly Route[] = ROUTES.map((route) =>
       route.path === '/v1/operate/backups' && route.method === 'GET'
         ? {
             ...route,
-            handle: () => Promise.resolve(json({ backups: [{ id: 'x' }], pending: null })),
+            handle: () =>
+              Promise.resolve(
+                json({ backups: [{ id: 'x' }], offBoxSeparate: false, pending: null }),
+              ),
           }
         : route,
     );

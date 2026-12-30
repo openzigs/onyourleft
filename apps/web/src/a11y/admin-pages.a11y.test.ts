@@ -153,7 +153,12 @@ interface RoomsView {
 /** `apps/instance` §`admin/pages.ts` §`BackupsView` (#2647), its records as the route answers them. */
 interface BackupsView {
   readonly backups:
-    { readonly records: readonly unknown[]; readonly pendingSince: string | null } | undefined;
+    | {
+        readonly records: readonly unknown[];
+        readonly offBoxSeparate: boolean;
+        readonly pendingSince: string | null;
+      }
+    | undefined;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
   readonly notice:
@@ -427,7 +432,7 @@ const backupsPage = (
     shell('/admin/backups', name, strength),
     'Backups',
     pages.backupsBody({
-      backups: { records: RECORDS, pendingSince: null },
+      backups: { records: RECORDS, offBoxSeparate: false, pendingSince: null },
       strength,
       csrf: 'a'.repeat(64),
       notice: null,
@@ -590,7 +595,11 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
       'a request waiting',
       () =>
         backupsPage('passkey', {
-          backups: { records: RECORDS, pendingSince: '2026-11-14T21:00:00.000Z' },
+          backups: {
+            records: RECORDS,
+            offBoxSeparate: false,
+            pendingSince: '2026-11-14T21:00:00.000Z',
+          },
           notice: { kind: 'asked', ok: true },
         }),
     ],
@@ -603,17 +612,37 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ],
     [
       'nothing recorded yet',
-      () => backupsPage('passkey', { backups: { records: [], pendingSince: null } }),
+      () =>
+        backupsPage('passkey', {
+          backups: { records: [], offBoxSeparate: false, pendingSince: null },
+        }),
     ],
     ['unreadable', () => backupsPage('passkey', { backups: undefined })],
     [
+      'the off-box copy made separately (#5117)',
+      () =>
+        backupsPage('passkey', {
+          backups: {
+            records: RECORDS.map((record) => ({ ...record, offBox: 'not-configured' })),
+            offBoxSeparate: true,
+            pendingSince: null,
+          },
+        }),
+    ],
+    [
       'more than 20: the newest, and a link to the rest (#2771)',
-      () => backupsPage('passkey', { backups: { records: MANY_RECORDS, pendingSince: null } }),
+      () =>
+        backupsPage('passkey', {
+          backups: { records: MANY_RECORDS, offBoxSeparate: false, pendingSince: null },
+        }),
     ],
     [
       'more than 20: every one (#2771)',
       () =>
-        backupsPage('code', { backups: { records: MANY_RECORDS, pendingSince: null }, all: true }),
+        backupsPage('code', {
+          backups: { records: MANY_RECORDS, offBoxSeparate: false, pendingSince: null },
+          all: true,
+        }),
     ],
   ],
   '/admin/rooms': [
