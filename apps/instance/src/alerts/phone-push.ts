@@ -17,7 +17,9 @@
  * per prefix over IPv6, which a provider's other customers can share.
  */
 
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import type { ClientRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { join } from 'node:path';
 
@@ -34,33 +36,55 @@ export type PhoneTopic =
   | { readonly kind: 'malformed' }
   | { readonly kind: 'unreadable' };
 
-/** The topic in `text`'s first line, as the box's scripts read the same file: an https URL naming a topic. */
+/**
+ * The topic in `text`'s first line, as the box's scripts read the same file:
+ * an https URL naming a topic, with no quote or backslash. ⚠️ One that no
+ * request can be made of is refused here, not by the request: `new URL` takes
+ * a `%` with no two hexadecimal digits after it, and `node:https` throws.
+ */
 export function topicFrom(text: string): PhoneTopic {
   const line = (text.split('\n', 1)[0] ?? '').replace(/\r$/, '');
-  if (!/^https:\/\/[\x21-\x7e]{1,500}$/.test(line)) return { kind: 'malformed' };
+  if (!/^https:\/\/[\x21-\x7e]{1,500}$/.test(line) || /["\\]/.test(line)) {
+    return { kind: 'malformed' };
+  }
   try {
     const url = new URL(line);
+    decodeURIComponent(url.href);
     return url.pathname === '/' ? { kind: 'malformed' } : { kind: 'set', url };
   } catch {
     return { kind: 'malformed' };
   }
 }
 
+/** The most of the topic's file that is read. */
+const TOPIC_FILE_BYTES = 4_096;
+
 /**
  * The topic in the secrets folder `directory`. Read again for every check
  * (`phone-alerts.ts`), so a new topic is used, and a removed file turns the
- * pushes off, with no restart. What a failed read said is dropped.
+ * pushes off, with no restart. What a failed read said is dropped. Opened so
+ * that nothing found there can block, and read only when it is a file: a pipe
+ * of that name would otherwise hold up every check after it.
  */
 export async function readPhoneTopic(directory: string): Promise<PhoneTopic> {
-  let text: string;
   try {
-    text = await readFile(join(directory, NTFY_URL_FILE), 'utf8');
+    const file = await open(
+      join(directory, NTFY_URL_FILE),
+      // Windows has no O_NONBLOCK, and no pipe in a folder.
+      constants.O_RDONLY | ((constants.O_NONBLOCK as number | undefined) ?? 0),
+    );
+    try {
+      if (!(await file.stat()).isFile()) return { kind: 'unreadable' };
+      const read = await file.read(new Uint8Array(TOPIC_FILE_BYTES), 0, TOPIC_FILE_BYTES, 0);
+      return topicFrom(new TextDecoder().decode(read.buffer.subarray(0, read.bytesRead)));
+    } finally {
+      await file.close();
+    }
   } catch (error) {
     return (error as { code?: unknown }).code === 'ENOENT'
       ? { kind: 'unset' }
       : { kind: 'unreadable' };
   }
-  return topicFrom(text);
 }
 
 /** What a push says. Both are fixed text, written in the source: ASCII, since the title is a header. */
@@ -91,6 +115,13 @@ export interface PushOptions {
   readonly ca?: string;
 }
 
+/**
+ * One try. ⚠️ It always answers, within `timeoutMs`: the limit is a timer of
+ * its own that rests on nothing the request does, since a request can end
+ * with neither an answer nor an `error`. A server that answers 101 is one
+ * such: Node destroys that socket in silence when nobody listens for
+ * `upgrade`.
+ */
 function attempt(
   url: URL,
   push: PhonePush,
@@ -98,51 +129,79 @@ function attempt(
   stop: AbortSignal | undefined,
   options: PushOptions,
 ): Promise<PushResult> {
-  const timeout = AbortSignal.timeout(options.timeoutMs ?? PUSH_TIMEOUT_MS);
   const body = new TextEncoder().encode(push.message);
   return new Promise((resolve) => {
-    const failed = (code: PushFailure): void => {
-      resolve({ taken: false, code });
+    let outgoing: ClientRequest | undefined;
+    let settled = false;
+    const settle = (result: PushResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(limit);
+      stop?.removeEventListener('abort', stopped);
+      resolve(result);
+      outgoing?.destroy();
     };
-    const outgoing = (options.request ?? httpsRequest)(
-      url,
-      {
-        method: 'POST',
-        family,
-        // A connection of its own, closed after it: a push is minutes from the next.
-        agent: false,
-        minVersion: 'TLSv1.2',
-        // Said, so that no environment variable turns it off.
-        rejectUnauthorized: true,
-        ...(options.ca === undefined ? {} : { ca: options.ca }),
-        signal: stop === undefined ? timeout : AbortSignal.any([timeout, stop]),
-        headers: {
-          title: push.title,
-          priority: 'high',
-          tags: 'warning',
-          'content-type': 'text/plain; charset=utf-8',
-          'content-length': String(body.byteLength),
+    const failed = (code: PushFailure): void => {
+      settle({ taken: false, code });
+    };
+    const stopped = (): void => {
+      failed('stopping');
+    };
+    const limit = setTimeout(() => {
+      failed('timeout');
+    }, options.timeoutMs ?? PUSH_TIMEOUT_MS);
+    if (stop?.aborted === true) {
+      failed('stopping');
+      return;
+    }
+    stop?.addEventListener('abort', stopped);
+    try {
+      outgoing = (options.request ?? httpsRequest)(
+        url,
+        {
+          method: 'POST',
+          family,
+          // A connection of its own, closed after it: a push is minutes from the next.
+          agent: false,
+          minVersion: 'TLSv1.2',
+          // Said, so that no environment variable turns it off.
+          rejectUnauthorized: true,
+          ...(options.ca === undefined ? {} : { ca: options.ca }),
+          headers: {
+            title: push.title,
+            priority: 'high',
+            tags: 'warning',
+            'content-type': 'text/plain; charset=utf-8',
+            'content-length': String(body.byteLength),
+          },
         },
-      },
-      (incoming) => {
-        // The status is the whole answer: a redirect is not followed, and the
-        // body, which can quote the topic, is never read.
-        const status = incoming.statusCode ?? 0;
-        incoming.on('error', () => undefined);
-        incoming.destroy();
-        if (status >= 200 && status < 300) resolve({ taken: true });
-        else failed(status === 429 ? 'quota' : 'refused-by-server');
-      },
-    );
-    outgoing.on('error', (error: Error & { code?: unknown }) => {
-      if (stop?.aborted === true) failed('stopping');
-      else if (timeout.aborted) failed('timeout');
-      else {
-        const { code } = error;
+        (incoming) => {
+          // The status is the whole answer: a redirect is not followed, and the
+          // body, which can quote the topic, is never read.
+          const status = incoming.statusCode ?? 0;
+          incoming.on('error', () => undefined);
+          incoming.destroy();
+          if (status >= 200 && status < 300) settle({ taken: true });
+          else failed(status === 429 ? 'quota' : 'refused-by-server');
+        },
+      );
+      outgoing.on('error', ({ code }: Error & { code?: unknown }) => {
         failed(typeof code === 'string' && CERTIFICATE_CODE.test(code) ? 'tls' : 'connection');
-      }
-    });
-    outgoing.end(body);
+      });
+      outgoing.on('upgrade', (_incoming, socket) => {
+        socket.on('error', () => undefined);
+        socket.destroy();
+        failed('refused-by-server');
+      });
+      // The last thing a request says, whatever came before it.
+      outgoing.on('close', () => {
+        failed('connection');
+      });
+      outgoing.end(body);
+    } catch {
+      // A URL no request can be made of: `topicFrom` refuses those it knows.
+      failed('topic-file');
+    }
   });
 }
 

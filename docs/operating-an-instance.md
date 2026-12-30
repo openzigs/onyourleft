@@ -83,11 +83,13 @@ backup. Only the main process's lines are kept: a room worker writes its own to 
 Optional, and off until you give the instance a topic ([#5124](https://github.com/openzigs/onyourleft/issues/5124)).
 With one, it pushes a fixed sentence to your phone, through [ntfy](https://ntfy.sh) or an ntfy server of
 your own, when somebody signs in to the [admin pages](#admin-pages), a passkey for them is added or
-confirmed, several sign-ins to them are refused, or a new report or notice arrives. Every sentence and
+confirmed, a signed-in session is refused a change, several sign-ins are refused, or a new report or
+notice arrives. Every sentence and
 its limit is in [the VPS guide, 7.5](self-hosting/vps.md#75-what-the-instance-pushes). A push never
 holds a name, an account id, an address, a link or a word of a report.
 
-On a VPS, `alerting.sh` sets it up. On any other machine, make a topic with a long random name (**whoever
+On a VPS, follow that section: the instance gets a topic of its own, never the one the box's login pushes
+go to. On any other machine, make a topic with a long random name, used for nothing else (**whoever
 knows it reads every push and can send their own**), subscribe your phone to it in the ntfy app, and
 write its `https` URL, alone on the first line, into the file `ntfy-url` in the instance's secrets folder,
 readable by the user the instance runs as. Then send a test:
@@ -2310,9 +2312,10 @@ has the instance's name, how you signed in and through which listener, the secti
   `admin_tunnel`, naming the owner; `code` or `passkey`), `admin_passkey_enrolled` (its algorithm),
   `admin_passkey_revoked` (how many sessions it ended; source `cli` from the command line),
   `admin_passkey_confirmed` (from the command line), and `admin_refused` **at most once a minute for
-  each kind** of refusal (a code, a passkey, a step-up, a signature counter that did not rise, a
-  missing or wrong form token, a foreign origin, a rate limit) with how many there
-  were and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts.
+  each kind** of refusal (a sign-in's code, passkey, signature counter that did not rise, address or rate
+  limit; a signed-in session's passkey it could not add (`enrol`), and its step-up, that step-up's
+  counter or its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong
+  form token; a foreign origin) with how many there were and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts.
   Sign-out and a session timing out are not logged. No entry names a code, a session, an address or
   a passkey. `migrate … down` refuses to undo migration 0044 while the log holds an admin entry.
 - ⚠️ **Through the tunnel, Cloudflare's edge sees these pages in full**, the cookie and every code

@@ -1654,7 +1654,7 @@ export async function phoneAlertsTest(
     throw new CommandError(
       topic.kind === 'unreadable'
         ? `The file ${NTFY_URL_FILE} in OYL_INSTANCE_SECRETS_DIR could not be read: it must be readable by the user the instance runs as. Nothing was sent.`
-        : `The file ${NTFY_URL_FILE} in OYL_INSTANCE_SECRETS_DIR must hold the https address of a topic on its first line. Nothing was sent.`,
+        : `The file ${NTFY_URL_FILE} in OYL_INSTANCE_SECRETS_DIR does not hold an address a push can be sent to: put the https address of a topic, alone, on its first line. Nothing was sent.`,
     );
   }
   const result = await (options.send ?? pushToNtfy())(topic.url, PHONE_ALERT_TEST);

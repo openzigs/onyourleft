@@ -48,6 +48,9 @@ bad() {
 }
 
 NTFY_URL='https://ntfy.example.org/your-topic'
+# The instance's own (#5124). Holds `your-topic` too, so every case that looks
+# for that in the output looks for both.
+INSTANCE_NTFY_URL='https://ntfy.example.org/another-your-topic'
 PING_URL='https://hc-ping.example.org/your-check'
 # What a session hands the hook, and what must never leave the box.
 FIXTURE_USER='fixture-rider7'
@@ -741,6 +744,7 @@ new_install() {
     '@include common-auth' '@include common-account' '@include common-session-noninteractive' > "${ROOT}/etc/pam.d/sudo"
   cp "${ROOT}/etc/pam.d/sudo" "${ROOT}/etc/pam.d/sudo-i"
   printf '%s\n' "${NTFY_URL}" > "${ROOT}/etc/onyourleft/ntfy-url"
+  printf '%s\n' "${INSTANCE_NTFY_URL}" > "${ROOT}/etc/onyourleft/ntfy-url-instance"
   printf '%s\n' "${PING_URL}" > "${ROOT}/etc/onyourleft/healthchecks-url"
   printf 'fixture-metrics-token-value\n' > "${DEPLOY}/secrets/metrics-token"
   mkdir -p "${DEPLOY}/secrets-alloy"
@@ -749,7 +753,7 @@ new_install() {
 
 STEPS=("preflight" "scripts installed" "login and sudo pushes hooked into PAM" "timers on"
   "ntfy and healthchecks URLs in root-only files" "a test push taken by ntfy"
-  "the instance pushes to the same topic" "host metrics folder" "Alloy's secrets in place")
+  "the instance pushes to a topic of its own" "host metrics folder" "Alloy's secrets in place")
 
 # install_expect <case> <changed: yes|no> <FAIL step...>
 install_expect() {
@@ -826,7 +830,7 @@ grep -qx 'OnCalendar=daily' "${ROOT}/etc/systemd/system/onyourleft-daily-check.t
 for timer in onyourleft-host-metrics.timer onyourleft-daily-check.timer; do
   grep -qx "enable --now ${timer}" "${F}/systemctl-calls" || problems="${problems} enable-${timer}"
 done
-for file in ntfy-url healthchecks-url; do
+for file in ntfy-url ntfy-url-instance healthchecks-url; do
   [ "$(owner_of "${ROOT}/etc/onyourleft/${file}") $(mode_of "${ROOT}/etc/onyourleft/${file}")" = '0 600' ] \
     || problems="${problems} root-only-${file}"
 done
@@ -895,78 +899,219 @@ else
   bad "alerting: Alloy's copy follows the instance's token"
 fi
 
-# The instance's own copy of the topic (#5124): uid 1000's, 0600, the same
-# content, made outside the folder the container can write to.
+# The instance's own topic (#5124): uid 1000's, 0600, the content of
+# ntfy-url-instance and never the box's topic, made outside the folder the
+# container can write to.
+TOPIC_STEP="the instance pushes to a topic of its own"
+TOPIC_OFF="PASS the instance's phone pushes are off: there is no /etc/onyourleft/ntfy-url-instance"
 topic_problems() {
   local problems="" copy="${DEPLOY}/secrets/ntfy-url"
   { [ -f "${copy}" ] && [ ! -L "${copy}" ]; } || problems="${problems} not-a-file"
-  cmp -s "${ROOT}/etc/onyourleft/ntfy-url" "${copy}" || problems="${problems} content"
+  # Compared only once it is a file: a pipe would hold the suite up.
+  [ -n "${problems}" ] || cmp -s "${ROOT}/etc/onyourleft/ntfy-url-instance" "${copy}" || problems="${problems} content"
   [ "$(mode_of "${copy}")" = 600 ] || problems="${problems} mode"
   # The fake chown keeps an owner by path: the copy's, before it was renamed.
-  grep -qx 1000 "${F}/owners/"*_deploy_.ntfy-url.*_ntfy-url 2> /dev/null || problems="${problems} owner"
-  [ -z "$(find "${DEPLOY}" -name '.ntfy-url*')" ] || problems="${problems} temporary-left"
+  grep -qx 1000 "${F}/owners/"*_deploy_secrets.ntfy-url.*_ntfy-url 2> /dev/null || problems="${problems} owner"
+  [ -z "$(temporary_left)" ] || problems="${problems} temporary-left"
   printf '%s' "${problems}"
+}
+# temporary_left: every folder the copy is made in that is still there.
+temporary_left() { find "${DEPLOY}" -mindepth 1 -maxdepth 1 -name '*ntfy-url*'; }
+# topic_case <case>: the instance holds its own topic, as topic_problems says.
+topic_case() {
+  local problems
+  problems="$(topic_problems)${2:-}"
+  if [ -z "${problems}" ]; then
+    ok "$1"
+  else
+    out="${problems}"
+    bad "$1"
+  fi
+}
+# no_topic <case>: the instance holds no topic at all.
+no_topic() {
+  if [ ! -e "${DEPLOY}/secrets/ntfy-url" ] && [ ! -L "${DEPLOY}/secrets/ntfy-url" ] && [ -z "$(temporary_left)" ]; then
+    ok "$1"
+  else
+    bad "$1"
+  fi
 }
 
 new_install
 run bash "${DEPLOY}/alerting.sh"
-problems="$(topic_problems)"
-if [ -z "${problems}" ]; then
-  ok "alerting: the instance is given the topic, in a file only its user reads"
+topic_case "alerting: the instance is given its own topic, in a file only its user reads"
+if ! grep -qrF "${NTFY_URL}" "${DEPLOY}/secrets"; then
+  ok "alerting: the box's topic is nowhere in the folder the container reads"
 else
-  out="${problems}"
-  bad "alerting: the instance is given the topic, in a file only its user reads"
+  bad "alerting: the box's topic is nowhere in the folder the container reads"
 fi
-printf 'https://ntfy.example.org/another-your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url"
+if ! grep -qxF "${INSTANCE_NTFY_URL}" <<< "$(sent)"; then
+  ok "alerting: the box pushes nothing to the instance's topic"
+else
+  bad "alerting: the box pushes nothing to the instance's topic"
+fi
+printf 'https://ntfy.example.org/a-newer-your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url-instance"
 run bash "${DEPLOY}/alerting.sh"
 install_expect "alerting: a new topic is copied again" yes
-problems="$(topic_problems)"
-if [ -z "${problems}" ]; then
-  ok "alerting: the instance's copy follows the topic"
-else
-  out="${problems}"
-  bad "alerting: the instance's copy follows the topic"
-fi
+topic_case "alerting: the instance's copy follows its topic"
 chmod 644 "${DEPLOY}/secrets/ntfy-url"
 run bash "${DEPLOY}/alerting.sh"
-problems="$(topic_problems)"
-if [ -z "${problems}" ]; then
-  ok "alerting: a copy others could read is made again"
+topic_case "alerting: a copy others could read is made again"
+
+# No second file: off, said plainly, and no failure.
+rm -f "${ROOT}/etc/onyourleft/ntfy-url-instance"
+run bash "${DEPLOY}/alerting.sh"
+install_expect "alerting: the instance's topic taken away is no failure" yes
+if grep -qxF "${TOPIC_OFF} (changed)" <<< "${out}"; then
+  ok "alerting: with the file gone, says that the pushes are off now"
 else
-  out="${problems}"
-  bad "alerting: a copy others could read is made again"
+  bad "alerting: with the file gone, says that the pushes are off now"
 fi
+no_topic "alerting: with the file gone, the instance's copy goes too"
+run bash "${DEPLOY}/alerting.sh"
+install_expect "alerting: with no topic for the instance, a second run changes nothing" no
+if grep -qxF "${TOPIC_OFF}" <<< "${out}"; then
+  ok "alerting: with no topic for the instance, says that the pushes are off"
+else
+  bad "alerting: with no topic for the instance, says that the pushes are off"
+fi
+
+# The box's topic, however it is written, is never given to the instance, and
+# a copy of it from before is taken away.
+for same in "${NTFY_URL}" 'https://ntfy.example.org/your-topic/' 'https://ntfy.example.org/your%2Dtopic' \
+  'https://NTFY.example.org:443/your-topic?up=1' 'https://another.example.org/Your-Topic'; do
+  new_install
+  printf '%s\n' "${same}" > "${ROOT}/etc/onyourleft/ntfy-url-instance"
+  printf '%s\n' "${NTFY_URL}" > "${DEPLOY}/secrets/ntfy-url"
+  run bash "${DEPLOY}/alerting.sh"
+  install_expect "alerting: the box's topic for the instance is a FAIL (${#same} characters)" yes "${TOPIC_STEP}"
+  no_topic "alerting: the box's topic is not left with the instance (${#same} characters)"
+done
+for unusable in '' 'http://ntfy.example.org/another-your-topic' 'https://ntfy.example.org/' \
+  'https://ntfy.example.org/another-your-topic%zz'; do
+  new_install
+  printf '%s\n' "${unusable}" > "${ROOT}/etc/onyourleft/ntfy-url-instance"
+  run bash "${DEPLOY}/alerting.sh"
+  install_expect "alerting: a file for the instance that names no topic is a FAIL (${#unusable} characters)" yes "${TOPIC_STEP}"
+  no_topic "alerting: it is not copied (${#unusable} characters)"
+done
 
 # What a compromised container could leave in the folder for root to follow.
 new_install
 printf 'a file of the host\n' > "${tmp}/host-file"
 ln -s "${tmp}/host-file" "${DEPLOY}/secrets/ntfy-url"
 run bash "${DEPLOY}/alerting.sh"
-problems="$(topic_problems)"
+problems=""
 [ "$(cat "${tmp}/host-file")" = 'a file of the host' ] || problems="${problems} followed"
 [ -z "$(owner_of "${tmp}/host-file")$(owner_of "${DEPLOY}/secrets/ntfy-url")" ] || problems="${problems} chown-by-that-name"
-if [ -z "${problems}" ]; then
-  ok "alerting: a link planted as the instance's copy is replaced, never followed"
-else
-  out="${problems}"
-  bad "alerting: a link planted as the instance's copy is replaced, never followed"
-fi
+topic_case "alerting: a link in the copy's place is replaced, never followed" "${problems}"
+new_install
+cp "${ROOT}/etc/onyourleft/ntfy-url-instance" "${tmp}/host-file"
+chmod 600 "${tmp}/host-file"
+ln -s "${tmp}/host-file" "${DEPLOY}/secrets/ntfy-url"
+run bash "${DEPLOY}/alerting.sh"
+topic_case "alerting: a link to the very same content is replaced too"
 new_install
 mkdir "${tmp}/host-folder"
 ln -s "${tmp}/host-folder" "${DEPLOY}/secrets/ntfy-url"
 run bash "${DEPLOY}/alerting.sh"
-problems="$(topic_problems)"
+problems=""
 [ -z "$(ls -A "${tmp}/host-folder")" ] || problems="${problems} written-into"
-if [ -z "${problems}" ]; then
-  ok "alerting: a link to a folder planted as the copy is replaced, and nothing is put in the folder"
-else
-  out="${problems}"
-  bad "alerting: a link to a folder planted as the copy is replaced, and nothing is put in the folder"
-fi
+topic_case "alerting: a link to a folder is replaced, and nothing is put in the folder" "${problems}"
 new_install
 mkdir "${DEPLOY}/secrets/ntfy-url"
 run bash "${DEPLOY}/alerting.sh"
-install_expect "alerting: a folder in the copy's place is a FAIL" yes "the instance pushes to the same topic"
+install_expect "alerting: a folder in the copy's place is a FAIL" yes "${TOPIC_STEP}"
+if [ -z "$(temporary_left)" ]; then
+  ok "alerting: a copy that failed leaves nothing behind"
+else
+  bad "alerting: a copy that failed leaves nothing behind"
+fi
+
+# run_waking <seconds> <pipe...>: run alerting.sh, and once the bound has passed
+# write to each pipe again and again, so that a script that waits on one is a failed case and
+# not a hung suite. ${took}: how long it ran.
+run_waking() {
+  local bound="$1" waker started pipe
+  shift
+  (sleep "${bound}" && while :; do
+    for pipe in "$@"; do [ ! -p "${pipe}" ] || printf 'late\n' 1<> "${pipe}"; done
+    sleep 1
+  done) > /dev/null 2>&1 &
+  waker=$!
+  started="${SECONDS}"
+  run bash "${DEPLOY}/alerting.sh"
+  took=$((SECONDS - started))
+  kill "${waker}" 2> /dev/null
+  wait "${waker}" 2> /dev/null
+}
+new_install
+mkfifo "${DEPLOY}/secrets/ntfy-url"
+run_waking 20 "${DEPLOY}/secrets/ntfy-url"
+problems=""
+[ "${took}" -lt 20 ] || problems=" waited"
+topic_case "alerting: a pipe in the copy's place is replaced, never waited on" "${problems}"
+new_install
+rm -f "${DEPLOY}/secrets/metrics-token"
+mkfifo "${DEPLOY}/secrets/metrics-token"
+run_waking 20 "${DEPLOY}/secrets/metrics-token"
+install_expect "alerting: a pipe in the metrics token's place is a FAIL" yes "Alloy's secrets in place"
+if [ "${took}" -lt 20 ]; then
+  ok "alerting: a pipe in the metrics token's place is not waited on"
+else
+  bad "alerting: a pipe in the metrics token's place is not waited on"
+fi
+new_install
+printf 'a file of the host\n' > "${tmp}/host-file"
+rm -f "${DEPLOY}/secrets/metrics-token"
+ln -s "${tmp}/host-file" "${DEPLOY}/secrets/metrics-token"
+run bash "${DEPLOY}/alerting.sh"
+install_expect "alerting: a link in the metrics token's place is a FAIL" yes "Alloy's secrets in place"
+if ! grep -rqF 'a file of the host' "${DEPLOY}/secrets-alloy"; then
+  ok "alerting: a link in the metrics token's place gives Alloy nothing"
+else
+  bad "alerting: a link in the metrics token's place gives Alloy nothing"
+fi
+
+# The folder the copy is made in goes on every way out: here a signal while
+# chown runs, with the topic already in it. And one an earlier run was killed
+# too hard to remove goes at the next.
+for signal in HUP INT TERM; do
+  new_install
+  # The suite's fake chown, by that name in another folder, for every other call.
+  mkdir "${tmp}/kept"
+  mv "${tmp}/bin/chown" "${tmp}/kept/chown"
+  ln -sf "${tmp}/bin/fake" "${tmp}/kept/chown"
+  printf '%s\n' "${signal}" > "${F}/signal"
+  cat > "${tmp}/bin/chown" << 'CHOWN'
+#!/usr/bin/env bash
+case "$2" in
+  *secrets.ntfy-url.*)
+    ls "$(dirname "$2")" > "${OYL_FAKE_FIX}/was-there"
+    kill -s "$(cat "${OYL_FAKE_FIX}/signal")" "${PPID}"
+    ;;
+  *) exec "$(dirname "$0")/../kept/chown" "$@" ;;
+esac
+CHOWN
+  chmod +x "${tmp}/bin/chown"
+  run bash "${DEPLOY}/alerting.sh"
+  if [ -s "${F}/was-there" ] && [ "${code}" -gt 128 ] && [ -z "$(temporary_left)" ]; then
+    ok "alerting: stopped by ${signal} half way, no copy of the topic is left"
+  else
+    out="exit ${code}, left: $(temporary_left)"
+    bad "alerting: stopped by ${signal} half way, no copy of the topic is left"
+  fi
+done
+new_install
+mkdir "${DEPLOY}/secrets.ntfy-url.abc123"
+printf '%s\n' "${INSTANCE_NTFY_URL}" > "${DEPLOY}/secrets.ntfy-url.abc123/ntfy-url"
+run bash "${DEPLOY}/alerting.sh"
+topic_case "alerting: what a killed run left is removed by the next"
+if git -C "${HERE}" check-ignore -q "${HERE}/secrets.ntfy-url.abc123/ntfy-url"; then
+  ok "alerting: git ignores the folder the copy is made in"
+else
+  bad "alerting: git ignores the folder the copy is made in"
+fi
 
 # The first version of alerting.sh appended the hook at the end, below
 # pam_env. A box it ran on gets the line moved, not a second one.
@@ -1012,12 +1157,8 @@ new_install
 : > "${ROOT}/etc/onyourleft/ntfy-url"
 run bash "${DEPLOY}/alerting.sh"
 install_expect "alerting: an empty topic file is a FAIL" yes "ntfy and healthchecks URLs in root-only files" "a test push taken by ntfy" \
-  "the instance pushes to the same topic"
-if [ ! -e "${DEPLOY}/secrets/ntfy-url" ]; then
-  ok "alerting: with no topic, the instance is given none"
-else
-  bad "alerting: with no topic, the instance is given none"
-fi
+  "${TOPIC_STEP}"
+no_topic "alerting: with no topic of the box's to compare with, the instance is given none"
 if [ "$(calls)" = 0 ]; then
   ok "alerting: with no topic, nothing is sent"
 else

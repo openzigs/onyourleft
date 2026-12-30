@@ -6,16 +6,20 @@
  * holds nothing of the topic, the server or its answer.
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import type { IncomingHttpHeaders } from 'node:http';
 import { createServer, request as httpsRequest, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer as createTlsServer, type Server as TlsServer } from 'node:tls';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { selfSignedCertificate, type TestCertificate } from '../mail/testing/smtp-fake.ts';
+import { createPhoneAlerts, PhoneAlertCounters, PHONE_ALERTS } from './phone-alerts.ts';
 import { NTFY_URL_FILE, pushToNtfy, readPhoneTopic, topicFrom } from './phone-push.ts';
 
 const PUSH = { title: 'On Your Left: a test', message: 'A fixed sentence.' };
@@ -28,8 +32,11 @@ interface Received {
 }
 
 let server: Server | undefined;
+let rawServer: TlsServer | undefined;
 let directory: string | undefined;
 afterEach(async () => {
+  await new Promise((resolve) => (rawServer === undefined ? resolve(0) : rawServer.close(resolve)));
+  rawServer = undefined;
   server?.closeAllConnections();
   await new Promise((resolve) => (server === undefined ? resolve(0) : server.close(resolve)));
   server = undefined;
@@ -58,6 +65,38 @@ async function pushServer(
   const { port } = started.address() as AddressInfo;
   return { url: new URL(`https://127.0.0.1:${String(port)}/your-topic`), received, certificate };
 }
+
+/**
+ * A TLS server that answers each connection's request with the next of
+ * `answers`, byte for byte, the last one again and again; `''` closes the
+ * connection with no answer.
+ */
+async function rawPushServer(
+  ...answers: readonly string[]
+): Promise<{ url: URL; certificate: TestCertificate; asked: () => number }> {
+  const certificate = selfSignedCertificate();
+  let asked = 0;
+  const started = createTlsServer({ cert: certificate.cert, key: certificate.key }, (socket) => {
+    socket.on('error', () => undefined);
+    socket.once('data', () => {
+      const answer = answers[Math.min(asked, answers.length - 1)] ?? '';
+      asked += 1;
+      if (answer === '') socket.destroy();
+      else socket.write(answer);
+    });
+  });
+  rawServer = started;
+  await new Promise<void>((resolve) => started.listen(0, '127.0.0.1', resolve));
+  const { port } = started.address() as AddressInfo;
+  return {
+    url: new URL(`https://127.0.0.1:${String(port)}/your-topic`),
+    certificate,
+    asked: () => asked,
+  };
+}
+
+const SWITCHING =
+  'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n';
 
 /** `node:https`' request with the address family each try asked for kept, and `refuse`d families failed. */
 function recording(refuse: readonly number[]) {
@@ -96,6 +135,13 @@ describe('the topic file (#5124)', () => {
       ' https://ntfy.example.org/your-topic',
       'https://ntfy.example.org/your topic',
       'your-topic',
+      // `new URL` takes each of these, and no request can be made of the first two.
+      'https://%zz@ntfy.example.org/your-topic',
+      'https://your-name:%4@ntfy.example.org/your-topic',
+      'https://ntfy.example.org/%zz',
+      'https://ntfy.example.org/your-topic%',
+      'https://ntfy.example.org/your\\topic',
+      'https://ntfy.example.org/your"topic',
     ]) {
       expect(topicFrom(text), JSON.stringify(text)).toEqual({ kind: 'malformed' });
     }
@@ -110,6 +156,18 @@ describe('the topic file (#5124)', () => {
     await writeFile(join(directory, NTFY_URL_FILE), 'https://ntfy.example.org/your-topic\n');
     expect(await readPhoneTopic(directory)).toMatchObject({ kind: 'set' });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'does not wait on a pipe in the file’s place, nor read a device, and calls each unreadable',
+    async () => {
+      directory = await mkdtemp(join(tmpdir(), 'oyl-phone-topic-'));
+      execFileSync('mkfifo', [join(directory, NTFY_URL_FILE)]);
+      expect(await readPhoneTopic(directory)).toEqual({ kind: 'unreadable' });
+      await rm(join(directory, NTFY_URL_FILE));
+      await symlink('/dev/zero', join(directory, NTFY_URL_FILE));
+      expect(await readPhoneTopic(directory)).toEqual({ kind: 'unreadable' });
+    },
+  );
 });
 
 describe('one push (#5124)', () => {
@@ -164,6 +222,85 @@ describe('one push (#5124)', () => {
     expect(await pushToNtfy({ ca: certificate.cert, timeoutMs: 50 })(url, PUSH)).toEqual({
       taken: false,
       code: 'timeout',
+    });
+  });
+
+  it('is a failure when the server answers 101, which Node ends with no error', async () => {
+    const { url, certificate, asked } = await rawPushServer(SWITCHING);
+    expect(await pushToNtfy({ ca: certificate.cert })(url, PUSH)).toEqual({
+      taken: false,
+      code: 'refused-by-server',
+    });
+    expect(asked()).toBe(2);
+  });
+
+  it('is a failure when the connection is closed with no answer', async () => {
+    const { url, certificate } = await rawPushServer('');
+    expect(await pushToNtfy({ ca: certificate.cert })(url, PUSH)).toEqual({
+      taken: false,
+      code: 'connection',
+    });
+  });
+
+  it('a 101 stops neither the next push nor a stop: it is one counted failure', async () => {
+    const { url, certificate } = await rawPushServer(
+      SWITCHING,
+      SWITCHING,
+      'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n',
+    );
+    const none = {
+      marks: { operatorLogId: 0, reportId: 0, noticeId: 0 },
+      adminSignIns: 0,
+      passkeysAdded: 0,
+      passkeysConfirmed: 0,
+      refusedSignIns: 0,
+      refusedAddresses: 0,
+      refusedChanges: 0,
+      reports: 0,
+      notices: 0,
+    };
+    let next = { ...none, adminSignIns: 1 };
+    const counters = new PhoneAlertCounters();
+    const send = pushToNtfy({ ca: certificate.cert });
+    const sent: string[] = [];
+    const alerts = createPhoneAlerts({
+      store: { alertActivity: () => Promise.resolve(next) },
+      topic: () => Promise.resolve({ kind: 'set', url }),
+      send: (to, push, stop) => {
+        sent.push(push.message);
+        return send(to, push, stop);
+      },
+      now: () => 0,
+      log: () => undefined,
+      counters,
+    });
+    await alerts.check();
+    expect({ ...counters }).toEqual({ sent: 0, failed: 1 });
+    next = { ...none, reports: 1 };
+    await alerts.check();
+    expect(sent.at(-1)).toBe(PHONE_ALERTS.report.one);
+    expect({ ...counters }).toEqual({ sent: 1, failed: 1 });
+    next = none;
+    await alerts.stop();
+    // The held sign-in, tried once more as the instance stopped.
+    expect({ ...counters }).toEqual({ sent: 2, failed: 1 });
+  });
+
+  it('is a failure at its limit though the request says nothing at all, not even when destroyed', async () => {
+    const silent = Object.assign(new EventEmitter(), {
+      end: () => undefined,
+      destroy: () => undefined,
+    });
+    const request = (() => silent) as unknown as typeof httpsRequest;
+    expect(
+      await pushToNtfy({ request, timeoutMs: 20 })(new URL('https://a.invalid/x'), PUSH),
+    ).toEqual({ taken: false, code: 'timeout' });
+  });
+
+  it('is a failure when no request can be made of the URL', async () => {
+    expect(await pushToNtfy()(new URL('https://%zz@ntfy.example.org/your-topic'), PUSH)).toEqual({
+      taken: false,
+      code: 'topic-file',
     });
   });
 

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { adminRequest, enrolWith, overHttp, signInWith } from '../admin/admin-testing.ts';
+import { adminRequest, csrfOn, enrolWith, overHttp, signInWith } from '../admin/admin-testing.ts';
 import { softwareAuthenticator } from '../admin/webauthn-testing.ts';
 import { TEST_ORIGIN } from '../auth/identity-testing.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
@@ -185,7 +185,7 @@ describe('the running instance pushes what happens to the owner’s phone (#5124
     await sendNotice(world.instance.url);
     await world.pass(PHONE_ALERT_PERIOD_MS);
     expect(new Set(saidBy(world.sent).slice(2))).toEqual(
-      new Set([PHONE_ALERTS['admin-passkey-confirmed'].one, PHONE_ALERTS.report.one]),
+      new Set([PHONE_ALERTS['admin-passkey-confirmed'].one, PHONE_ALERTS.notice.one]),
     );
 
     // Nothing the four were about is in a push, and the topic is in no line and no metric.
@@ -221,6 +221,26 @@ describe('the running instance pushes what happens to the owner’s phone (#5124
     }
     await world.pass(60_000 + PHONE_ALERT_PERIOD_MS);
     expect(saidBy(world.sent)).toEqual([PHONE_ALERTS['admin-sign-ins-refused'].one]);
+  });
+
+  it('a change a signed-in session was refused, at the first, and never as a refused sign-in', async () => {
+    const world = await start({ topic: TOPIC });
+    // A one-time code's session: it is signed in, and holds no passkey.
+    const token = await world.signIn();
+    await world.pass(PHONE_ALERT_PERIOD_MS);
+    const csrf = await csrfOn(world.handler, token);
+    const answer = await world.handler(
+      adminRequest('POST', '/admin/step-up', {
+        cookie: token,
+        form: { csrf, action: 'passkey_revoke', id: 'a'.repeat(16) },
+      }),
+    );
+    expect(answer.status).toBe(403);
+    await world.pass(60_000 + PHONE_ALERT_PERIOD_MS);
+    expect(saidBy(world.sent)).toEqual([
+      PHONE_ALERTS['admin-sign-in'].one,
+      PHONE_ALERTS['admin-change-refused'].one,
+    ]);
   });
 
   it('a push that never ends delays no sign-in and no notice, and a stop does not wait for it for good', async () => {

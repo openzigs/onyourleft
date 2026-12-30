@@ -603,6 +603,10 @@ alerting_fixtures() {
   printf 'https://ntfy.example.org/your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url"
   printf 'https://hc-ping.example.org/your-check\n' > "${ROOT}/etc/onyourleft/healthchecks-url"
   printf '0 600\n' | put stat-ntfy-url
+  printf 'https://ntfy.example.org/another-your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url-instance"
+  printf 'https://ntfy.example.org/another-your-topic\n' > "${ROOT}${DEPLOY}/secrets/ntfy-url"
+  printf '0 600\n' | put stat-ntfy-url-instance
+  printf '1000 600\n' | put stat-secrets-ntfy-url
   printf '0 600\n' | put stat-healthchecks-url
   printf 'enabled\n' | put systemctl-is-enabled-onyourleft-daily-check.timer
   printf 'enabled\n' | put systemctl-is-enabled-onyourleft-host-metrics.timer
@@ -746,6 +750,7 @@ INSIDE_NAMES=(
   "inside: sshd offers only hybrid post-quantum key exchange"
   "inside: mail links off until the App Link is verified (#3909)"
   "inside: sudo asks the ops user for a password"
+  "inside: the instance pushes to a topic of its own, not the box's"
 )
 SUDO_PASSWORD="inside: sudo asks the ops user for a password"
 SSHD_KEX="inside: sshd offers only hybrid post-quantum key exchange"
@@ -835,7 +840,7 @@ edit() {
 # so the whole suite and the five parts run each case alike.
 
 # The lines before the off-box backup's, which the three host parts run.
-LINES_BEFORE_BACKUP='check_ufw check_sshd check_sudo_password check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
+LINES_BEFORE_BACKUP='check_ufw check_sshd check_sudo_password check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_instance_topic check_alerting_timers check_alloy_secrets'
 
 if part host; then
 
@@ -1548,6 +1553,81 @@ new_inside
 rm -f "${ROOT}/etc/onyourleft/ntfy-url"
 run_inside
 expect "inside: no topic file" "${PUSHES_NAME}"
+
+# The instance's own topic (#5124).
+TOPIC_NAME="inside: the instance pushes to a topic of its own, not the box's"
+new_inside
+rm -f "${ROOT}/etc/onyourleft/ntfy-url-instance" "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: no topic for the instance is no failure"
+if grep -qxF "PASS inside: the instance's phone pushes are off: there is no /etc/onyourleft/ntfy-url-instance" <<< "${out}"; then
+  ok "inside: no topic for the instance is said plainly"
+else
+  bad "inside: no topic for the instance is said plainly"
+fi
+
+new_inside
+rm -f "${ROOT}/etc/onyourleft/ntfy-url-instance"
+run_inside
+expect "inside: the instance has a topic the box did not give it" "${TOPIC_NAME}"
+
+new_inside
+rm -f "${ROOT}/etc/onyourleft/ntfy-url-instance" "${ROOT}${DEPLOY}/secrets/ntfy-url"
+ln -s nowhere "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: a dead link in the copy's place, with no topic for the instance" "${TOPIC_NAME}"
+
+for same in 'https://ntfy.example.org/your-topic' 'https://ntfy.example.org/your%2Dtopic/' 'https://another.example.org/Your-Topic?up=1'; do
+  new_inside
+  printf '%s\n' "${same}" | tee "${ROOT}/etc/onyourleft/ntfy-url-instance" > "${ROOT}${DEPLOY}/secrets/ntfy-url"
+  run_inside
+  expect "inside: the instance was given the box's topic, as it can be written (${#same} characters)" "${TOPIC_NAME}"
+done
+
+new_inside
+printf '0 644\n' | put stat-ntfy-url-instance
+run_inside
+expect "inside: the instance's topic file readable by others" "${TOPIC_NAME}"
+
+new_inside
+printf 'http://ntfy.example.org/another-your-topic\n' | tee "${ROOT}/etc/onyourleft/ntfy-url-instance" > "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: the instance's topic is not https" "${TOPIC_NAME}"
+
+new_inside
+printf 'https://ntfy.example.org/an-older-your-topic\n' > "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: the instance's copy is not the topic it was given" "${TOPIC_NAME}"
+
+# In the folder the container can write to: a pipe must not hold the check up,
+# and a link to the right content is still a link. (A bound of the suite's own,
+# so that a check that waits is a failure and not a hung suite.)
+new_inside
+rm -f "${ROOT}${DEPLOY}/secrets/ntfy-url" "${ROOT}${DEPLOY}/secrets/metrics-token"
+mkfifo "${ROOT}${DEPLOY}/secrets/ntfy-url" "${ROOT}${DEPLOY}/secrets/metrics-token"
+(sleep 20 && while :; do
+  for pipe in ntfy-url metrics-token; do printf 'late\n' 1<> "${ROOT}${DEPLOY}/secrets/${pipe}"; done
+  sleep 1
+done) > /dev/null 2>&1 &
+waker=$!
+started="${SECONDS}"
+run_inside
+took=$((SECONDS - started))
+kill "${waker}" 2> /dev/null
+wait "${waker}" 2> /dev/null
+expect "inside: pipes in the instance's secrets folder are not read" "${TOPIC_NAME}" "${ALLOY_NAME}"
+if [ "${took}" -lt 20 ]; then
+  ok "inside: a pipe in the instance's secrets folder is not waited on"
+else
+  bad "inside: a pipe in the instance's secrets folder is not waited on"
+fi
+
+new_inside
+cp "${ROOT}/etc/onyourleft/ntfy-url-instance" "${tmp}/elsewhere"
+rm -f "${ROOT}${DEPLOY}/secrets/ntfy-url"
+ln -s "${tmp}/elsewhere" "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: a link in the copy's place is not followed" "${TOPIC_NAME}"
 
 new_inside
 printf 'disabled\n' | put systemctl-is-enabled-onyourleft-daily-check.timer

@@ -29,7 +29,10 @@ const NONE: Counts = {
   passkeysAdded: 0,
   passkeysConfirmed: 0,
   refusedSignIns: 0,
+  refusedAddresses: 0,
+  refusedChanges: 0,
   reports: 0,
+  notices: 0,
 };
 const MARKS: AlertMarks = { operatorLogId: 1, reportId: 1, noticeId: 1 };
 const TOPIC: PhoneTopic = { kind: 'set', url: new URL('https://ntfy.example.org/your-topic') };
@@ -40,8 +43,11 @@ const COUNT_OF: Readonly<Record<PhoneAlertKind, { count: keyof Counts; needs: nu
   'admin-sign-in': { count: 'adminSignIns', needs: 1 },
   'admin-passkey-added': { count: 'passkeysAdded', needs: 1 },
   'admin-passkey-confirmed': { count: 'passkeysConfirmed', needs: 1 },
+  'admin-change-refused': { count: 'refusedChanges', needs: 1 },
   'admin-sign-ins-refused': { count: 'refusedSignIns', needs: REFUSED_SIGN_INS },
+  'admin-addresses-refused': { count: 'refusedAddresses', needs: REFUSED_SIGN_INS },
   report: { count: 'reports', needs: 1 },
+  notice: { count: 'notices', needs: 1 },
 };
 const KINDS = Object.keys(PHONE_ALERTS) as PhoneAlertKind[];
 
@@ -117,11 +123,32 @@ describe('a burst is one push, for every kind (#5124)', () => {
     ]);
   });
 
-  it('what anybody can set off, a notice and a refused sign-in, is at most 72 pushes a day', () => {
-    const day = 24 * 60 * 60_000;
+  // What a stranger can fill, and what it must not hide.
+  it.each([
+    ['notice', 'report'],
+    ['admin-addresses-refused', 'admin-sign-ins-refused'],
+    ['admin-sign-ins-refused', 'admin-change-refused'],
+  ] as const)('a flood of %s does not hold back a %s', async (noise, serious) => {
+    const { happens } = world();
+    await happens({});
+    expect(await happens({ [COUNT_OF[noise].count]: 500 })).toEqual([PHONE_ALERTS[noise].several]);
     expect(
-      day / PHONE_ALERTS.report.quietMs + day / PHONE_ALERTS['admin-sign-ins-refused'].quietMs,
-    ).toBeLessThanOrEqual(72);
+      await happens(
+        { [COUNT_OF[noise].count]: 500, [COUNT_OF[serious].count]: COUNT_OF[serious].needs },
+        1_000,
+      ),
+    ).toEqual([PHONE_ALERTS[serious].one]);
+  });
+
+  it('what needs no sign-in to the admin pages is at most 108 pushes a day, and refused changes 96', () => {
+    const aDay = (kind: PhoneAlertKind) => (24 * 60 * 60_000) / PHONE_ALERTS[kind].quietMs;
+    expect(
+      aDay('report') +
+        aDay('notice') +
+        aDay('admin-sign-ins-refused') +
+        aDay('admin-addresses-refused'),
+    ).toBe(108);
+    expect(aDay('admin-change-refused')).toBe(96);
   });
 });
 
@@ -132,6 +159,28 @@ describe('repeated refused sign-ins (#5124)', () => {
     expect(await happens({ refusedSignIns: REFUSED_SIGN_INS - 1 })).toEqual([]);
     expect(await happens({ refusedSignIns: 1 }, 60_000)).toEqual([
       PHONE_ALERTS['admin-sign-ins-refused'].one,
+    ]);
+  });
+
+  it('counts the two kinds apart: neither makes up the other’s five', async () => {
+    const { happens } = world();
+    await happens({});
+    expect(
+      await happens({
+        refusedSignIns: REFUSED_SIGN_INS - 1,
+        refusedAddresses: REFUSED_SIGN_INS - 1,
+      }),
+    ).toEqual([]);
+    expect(await happens({ refusedAddresses: 1 }, 1_000)).toEqual([
+      PHONE_ALERTS['admin-addresses-refused'].one,
+    ]);
+  });
+
+  it('pushes at the FIRST change a signed-in session was refused', async () => {
+    const { happens } = world();
+    await happens({});
+    expect(await happens({ refusedChanges: 1 })).toEqual([
+      PHONE_ALERTS['admin-change-refused'].one,
     ]);
   });
 
@@ -196,6 +245,65 @@ describe('a push that is not taken (#5124)', () => {
     fail = false;
     await alerts.check();
     expect(lines).toHaveLength(1);
+  });
+});
+
+describe('a push that never ends (#5124)', () => {
+  /** Alerts whose sender answers nothing, whatever it is told, until `answers` is set. */
+  function stuck(sendLimitMs?: number) {
+    const state = { answers: false, counts: NONE, messages: [] as string[], lines: [] as string[] };
+    const counters = new PhoneAlertCounters();
+    const alerts = createPhoneAlerts({
+      store: { alertActivity: () => Promise.resolve({ marks: MARKS, ...state.counts }) },
+      topic: () => Promise.resolve(TOPIC),
+      send: (_url, { message }) => {
+        state.messages.push(message);
+        return state.answers ? Promise.resolve(TAKEN) : new Promise(() => undefined);
+      },
+      now: () => 0,
+      log: (line) => state.lines.push(line),
+      counters,
+      ...(sendLimitMs === undefined ? {} : { sendLimitMs }),
+    });
+    return { state, counters, alerts };
+  }
+
+  it('is a counted failure once its limit has passed, and the next check pushes', async () => {
+    const { state, counters, alerts } = stuck(20);
+    state.counts = { ...NONE, adminSignIns: 1 };
+    await alerts.check();
+    expect({ ...counters }).toEqual({ sent: 0, failed: 1 });
+    expect(state.lines).toEqual(['{"event":"phone-alert","state":"failed","code":"timeout"}']);
+    state.answers = true;
+    state.counts = { ...NONE, reports: 1 };
+    await alerts.check();
+    expect(state.messages.at(-1)).toBe(PHONE_ALERTS.report.one);
+    expect({ ...counters }).toEqual({ sent: 1, failed: 1 });
+  });
+
+  it('does not hold up a stop, though the sender ignores it', async () => {
+    const { state, counters, alerts } = stuck();
+    state.counts = { ...NONE, adminSignIns: 1 };
+    void alerts.check();
+    await alerts.stop(20);
+    expect(counters.failed).toBeGreaterThanOrEqual(1);
+    expect(state.lines.at(-1)).toBe('{"event":"phone-alert","state":"failed","code":"stopping"}');
+  });
+
+  it('a sender that throws is a counted failure too', async () => {
+    const counters = new PhoneAlertCounters();
+    const alerts = createPhoneAlerts({
+      store: { alertActivity: () => Promise.resolve({ marks: MARKS, ...NONE, reports: 1 }) },
+      topic: () => Promise.resolve(TOPIC),
+      send: () => {
+        throw new Error('https://ntfy.example.org/your-topic');
+      },
+      now: () => 0,
+      log: () => undefined,
+      counters,
+    });
+    await alerts.check();
+    expect(counters.failed).toBe(1);
   });
 });
 

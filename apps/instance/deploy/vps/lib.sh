@@ -498,6 +498,43 @@ vps_url_config() {
   printf 'url = "%s"\n' "${url}"
 }
 
+# vps_topic_name <file>: the name of the ntfy topic whose URL the file holds, to
+# compare with another's and never to print. False when the file holds no URL a
+# push can be sent to (vps_url_config), one that names no topic, or one with a
+# `%` that is no escape. The name is what makes a topic secret, whatever server
+# it is on, so it is compared alone: decoded, and in one case.
+vps_topic_name() {
+  local config
+  config="$(vps_url_config "$1")" || return 1
+  printf '%s\n' "${config}" | perl -ne '
+    m{^url = "https://[^/?#]+(/[^?#"]*)} or exit 1;
+    my $path = $1;
+    exit 1 if $path =~ /%(?![0-9A-Fa-f]{2})/;
+    $path =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ge;
+    $path =~ m{([^/]+)/*$} or exit 1;
+    print lc($1), "\n"; exit 0'
+}
+
+# vps_read_untrusted <path>: print a small file from a folder that a container
+# can write to (secrets/). Whoever holds that container chooses what is there,
+# so root reads it only when it is a regular file: a link is not followed, and
+# a pipe, a device or a folder is neither read nor waited on. Asked of the name
+# before it is opened, and of what was opened after, since it can be changed in
+# between. False, with nothing printed, for anything else, and past 64 KiB.
+vps_read_untrusted() {
+  perl -e '
+    use Fcntl qw(O_RDONLY O_NOFOLLOW O_NONBLOCK);
+    lstat($ARGV[0]) && -f _ or exit 1;
+    sysopen(my $file, $ARGV[0], O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
+    stat($file) && -f _ or exit 1;
+    my ($all, $some) = ("", "");
+    while (my $read = sysread($file, $some, 65536)) {
+      $all .= $some;
+      exit 1 if length($all) > 65536;
+    }
+    print $all;' "$1"
+}
+
 # vps_ping <file>: GET the URL the file holds (a healthchecks.io ping), and
 # true when it answered 2xx. Nothing of the URL is printed; without one
 # (vps_url_config) it is a failure and nothing is sent.

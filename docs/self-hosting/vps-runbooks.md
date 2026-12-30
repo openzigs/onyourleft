@@ -38,7 +38,7 @@ with `check.sh --inside` afterwards.
 | `secrets/instance-secret-key` | `OYL_INSTANCE_SECRET_KEY`: wraps the instance's own keys and riders' hosted model keys ([Operating](../operating-an-instance.md#the-instances-secrets)) | stop the instance; remove the file, and the next start makes a new one; run `instance-key reset` ([The instance's keys](../operating-an-instance.md#the-instances-keys)); download the new emergency kit | every device must pin again from the new instance card; sealed routes answer `unavailable` until the reset; every rider's hosted model key must be set again; snapshots taken before need the old secret for their keys |
 | `secrets/metrics-token` | `OYL_INSTANCE_METRICS_TOKEN`, which `/metrics` asks for | stop the instance, remove the file, and start it: it makes a new one. Then run `alerting.sh` again so Alloy's copy matches | Alloy's scrape of `/metrics` is refused until `alerting.sh` copies it, so the instance's alert rules fire on no data |
 | `secrets/smtp-password` | the mail relay's SMTP password, with email recovery on ([Email recovery](../operating-an-instance.md#email-recovery)) | make a new sending-only credential at the mail provider, write it here, restart the instance, then revoke the old one | no recovery or sign-in mail is sent between the revoke and the restart |
-| `secrets/ntfy-url` | the instance's copy of `/etc/onyourleft/ntfy-url`: where it pushes admin sign-ins, passkeys and new reports ([vps.md 7.5](vps.md#75-what-the-instance-pushes)) | `alerting.sh` writes it from the box's; never edit it by hand. The instance reads it again within ten seconds, with no restart | no push from the instance arrives until the file and the phone agree |
+| `secrets/ntfy-url` | the instance's copy of `/etc/onyourleft/ntfy-url-instance`, a topic of its own: where it pushes admin sign-ins, passkeys and new reports ([vps.md 7.5](vps.md#75-what-the-instance-pushes)). **Never the box's topic** | `alerting.sh` writes it from `ntfy-url-instance`; never edit it by hand. The instance reads it again within ten seconds, with no restart | no push from the instance arrives until the file and the phone agree |
 | `secrets/setup-code` | the first-run setup code, while the setup is open | the instance makes a new one at every start while the setup is open; `operator setup-code` makes one now | nothing: the old code stops working |
 | `secrets-alloy/remote-write-token` | the Grafana Cloud access policy token Alloy writes metrics with (`metrics:write` only) | make a new token with the same single scope, write it here, deploy the running tag again (it recreates Alloy), then delete the old token in Grafana Cloud | no metrics leave the box: every alert rule fires on no data |
 | `secrets-alloy/metrics-token` | Alloy's copy of `secrets/metrics-token` | `alerting.sh` writes it from the instance's; never edit it by hand | as `secrets/metrics-token` |
@@ -49,7 +49,8 @@ with `check.sh --inside` afterwards.
 | `secrets-restic/ping-forget` | the ping URL of the forget and prune | as `ping-backup` | as `ping-backup` |
 | `secrets-restic/ping-check` | the ping URL of the weekly `restic check` | as `ping-backup` | as `ping-backup` |
 | `secrets-restic/ping-drill` | the ping URL of the monthly restore drill, on the drill machine only | as `ping-backup` | as `ping-backup` |
-| `/etc/onyourleft/ntfy-url` | the ntfy topic's URL that login pushes and the daily check send to | make a new topic (a long random name), subscribe your phone to it, write its URL here, run `alerting.sh` so the instance's copy follows, unsubscribe from the old one, and change the ntfy contact point in Grafana Cloud | no login push arrives until the file and the phone agree |
+| `/etc/onyourleft/ntfy-url` | the ntfy topic's URL that login pushes and the daily check send to | make a new topic (a long random name), subscribe your phone to it, write its URL here, unsubscribe from the old one, and change the ntfy contact point in Grafana Cloud. `alerting.sh` sends it a test push | no login push arrives until the file and the phone agree |
+| `/etc/onyourleft/ntfy-url-instance` | the URL of the instance's own ntfy topic, a second one, optional ([vps.md 7.5](vps.md#75-what-the-instance-pushes)). The instance holds a copy, so **whoever took over the instance knows it** | make a new topic (a long random name, never the box's), subscribe your phone to it, write its URL here, run `alerting.sh`, unsubscribe from the old one, and send a test push (`phone-alerts test`) | no push from the instance arrives until the file, its copy and the phone agree |
 | `/etc/onyourleft/healthchecks-url` | the daily check's ping URL | as `ping-backup` | the daily check's healthchecks.io alert fires until the new URL is pinged |
 
 ### 1.2 Held off the box
@@ -100,8 +101,9 @@ for the disk image, from another machine.
 3. **Revoke the credentials the box holds that work from anywhere**, each in its provider's console,
    because cutting the box off does not stop a copy of them: the box's B2 key first (it can read the
    whole backup history), the Grafana Cloud metrics write token, the mail relay's credential, the
-   healthchecks.io checks whose ping URLs the box holds and the ntfy topic it pushes to, and the
-   instance's own model key at its AI provider if one is set (`model-key set`). Once these are revoked,
+   healthchecks.io checks whose ping URLs the box holds and **both** ntfy topics (the box's and the
+   instance's own: unsubscribe your phone from each, since anyone who read one can go on sending to
+   it), and the instance's own model key at its AI provider if one is set (`model-key set`). Once these are revoked,
    **tell every rider to revoke the hosted model key they set on the instance**, at their own model
    provider, by whatever channel you reach them: the old box held the secret that unwraps those keys,
    and a key revoked now cannot be spent while you restore. They set a new one once the restored
@@ -211,6 +213,28 @@ for the disk image, from another machine.
    likely to put them at high risk. Write what happened, what
    data, and what was done, with no value from the deployment in any public text.
 
+### 2.1 Only the instance is compromised
+
+When what you see points at the instance's container and nothing at the host (no login or `sudo` push
+you did not cause, `check.sh --inside` all `PASS`), assume that everything the container can read is
+known. **If you cannot tell which it is, treat the box as compromised**: section 2, from its first step.
+
+The box's own pushes can still be believed. The instance was never given their topic, and `alerting.sh`
+and `check.sh --inside` both fail if it is. One may not arrive: both topics share the box's daily quota
+at ntfy ([vps.md 7.4](vps.md#74-ntfys-free-quota-and-why-email-must-work)), so go by the email alerts too. **Pushes about the admin pages and about reports are not to be
+trusted**, nor is their silence: whoever holds the instance's topic can read them and send their own, and
+an instance they control need not send any. Do not rely on the instance's own logs either.
+
+1. Take a disk snapshot in the provider's console, as section 2 step 1 says, then
+   `sudo docker compose stop instance`.
+2. Change every secret the container could read: each `secrets/` row of [section 1.1](#11-files-on-the-box),
+   and `/etc/onyourleft/ntfy-url-instance` with them. Make the instance a **new topic**, subscribe your
+   phone to it and unsubscribe from the old one: a push on the old topic is nobody's from then on.
+   The box's topic (`/etc/onyourleft/ntfy-url`) can stay.
+3. Go on from section 2 step 4. The instance held riders' data and the secret that opens their hosted
+   model keys, so its steps 3, 6 and 8 (their model keys, their sessions, and who must be told) apply here
+   as they do there.
+
 ## 3. Egress allow-list
 
 Every destination the box sends traffic to, by role and not by account. Anything else leaving the box is
@@ -249,7 +273,7 @@ or a package changes, so measure again before you rely on it.
 | Grafana Cloud's Prometheus push endpoint | Alloy | always, every scrape interval | hybrid: Alloy (Go) and the endpoint both offer it |
 | healthchecks.io | the daily check, restic's timers | daily and every 6 hours | classical: the host's `curl` has no ML-KEM; the server offers hybrid |
 | the ntfy server | the login push, the daily check | at each SSH login, `sudo` or failed check | classical: the host's `curl` has no ML-KEM; the server offers hybrid |
-| the ntfy server | the instance, once it has the topic ([#5124](https://github.com/openzigs/onyourleft/issues/5124)) | at an admin sign-in, a passkey, repeated refused sign-ins or a new report, each kind limited ([vps.md 7.5](vps.md#75-what-the-instance-pushes)) | hybrid: Node 26 and the server both offer it |
+| the ntfy server | the instance, once it has a topic of its own ([#5124](https://github.com/openzigs/onyourleft/issues/5124)) | at an admin sign-in, a passkey, a refused change, repeated refused sign-ins, a new report or a new notice, each kind limited ([vps.md 7.5](vps.md#75-what-the-instance-pushes)) | hybrid: Node 26 and the server both offer it |
 | the mail provider's SMTP submission host, over TLS on 465 or 587 ([vps.md 5.5](vps.md#55-email-recovery-optional)) | the instance, with email recovery on ([#3508](https://github.com/openzigs/onyourleft/issues/3508)) | at each recovery or sign-in mail | hybrid: Node 26 and the provider, on 465 and with STARTTLS on 587 |
 | the AI model provider | the instance, for a rider's own hosted model key or the instance's analysis model ([#3513](https://github.com/openzigs/onyourleft/issues/3513)) | at each analysis job, when one is configured | hybrid: Node 26, and both providers ADR 0105 names offer it |
 

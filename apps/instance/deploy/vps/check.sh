@@ -1268,6 +1268,7 @@ check_mail_links_off() {
 # box's; the suites point the files at a scratch folder through ${R}.
 ALERTING_LIB=/usr/local/lib/onyourleft
 NTFY_URL_FILE=/etc/onyourleft/ntfy-url
+INSTANCE_NTFY_URL_FILE=/etc/onyourleft/ntfy-url-instance
 HEALTHCHECKS_URL_FILE=/etc/onyourleft/healthchecks-url
 HOST_METRICS_FILE=/var/lib/onyourleft/host-metrics/onyourleft.prom
 ALERTING_TIMERS="onyourleft-daily-check.timer onyourleft-host-metrics.timer"
@@ -1346,6 +1347,38 @@ check_alerting_timers() {
   fi
 }
 
+# The instance's own pushes (#5124): off, which is a PASS that says so, or to a
+# topic that is not the box's, in a root-only file, of which the instance holds
+# a copy. The box's topic carries the login and sudo pushes, so a container
+# that knew it could read them and send its own. The copy is in a folder the
+# container can write to, so it is read as vps_read_untrusted does.
+check_instance_topic() {
+  local name="inside: the instance pushes to a topic of its own, not the box's" source copy own box bad=0
+  source="$(secrets_source)"
+  copy="${R}${source}/ntfy-url"
+  if [ ! -e "${R}${INSTANCE_NTFY_URL_FILE}" ]; then
+    if [ -n "${source}" ] && { [ -e "${copy}" ] || [ -L "${copy}" ]; }; then
+      vps_fail "${name}" "it has a topic and there is no ${INSTANCE_NTFY_URL_FILE}; run alerting.sh"
+    else
+      vps_pass "inside: the instance's phone pushes are off: there is no ${INSTANCE_NTFY_URL_FILE}"
+    fi
+    return
+  fi
+  root_only "${INSTANCE_NTFY_URL_FILE}" || bad=$((bad + 1))
+  own="$(vps_topic_name "${R}${INSTANCE_NTFY_URL_FILE}")" || bad=$((bad + 1))
+  box="$(vps_topic_name "${R}${NTFY_URL_FILE}")"
+  [ "${own}" != "${box}" ] || bad=$((bad + 1))
+  # With no stack running, check_stack_secrets has said so.
+  if [ -n "${source}" ] && ! vps_read_untrusted "${copy}" | cmp -s "${R}${INSTANCE_NTFY_URL_FILE}" -; then
+    bad=$((bad + 1))
+  fi
+  if [ "${bad}" -eq 0 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "${bad} problem(s); run alerting.sh"
+  fi
+}
+
 # alloy_secrets_source: the host folder alloy mounts at ALLOY_SECRETS_TARGET.
 alloy_secrets_source() {
   local id service rest
@@ -1376,7 +1409,7 @@ check_alloy_secrets() {
   done < <(find "${R}${source}" -type f 2> /dev/null)
   [ -f "${R}${source}/remote-write-token" ] || bad=$((bad + 1))
   instance_source="$(secrets_source)"
-  if [ -z "${instance_source}" ] || ! cmp -s "${R}${source}/metrics-token" "${R}${instance_source}/metrics-token"; then
+  if [ -z "${instance_source}" ] || ! vps_read_untrusted "${R}${instance_source}/metrics-token" | cmp -s "${R}${source}/metrics-token" -; then
     bad=$((bad + 1))
   fi
   for id in $(docker ps -aq 2> /dev/null); do
@@ -1661,6 +1694,7 @@ inside() {
   check_mail_links_off
   check_no_trackers
   check_login_pushes
+  check_instance_topic
   check_alerting_timers
   check_alloy_secrets
   check_restic_snapshot

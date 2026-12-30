@@ -67,11 +67,18 @@ describe('phone-alerts test (#5124)', () => {
     for (const [folder, says] of [
       [undefined, /are off/],
       [await secretsFolder(), /are off/],
-      [await secretsFolder('http://ntfy.example.org/your-topic'), /must hold the https address/],
+      [
+        await secretsFolder('http://ntfy.example.org/your-topic'),
+        /put the https address of a topic/,
+      ],
+      [await secretsFolder('https://ntfy.example.org/%zz'), /put the https address of a topic/],
+      [await secretsFolder('https://%zz@ntfy.example.org/x'), /put the https address of a topic/],
     ] as const) {
       const { said, pushed } = await run(folder);
       const { refused } = said as { refused: Error };
+      expect(refused).toBeInstanceOf(CommandError);
       expect(refused.message).toMatch(says);
+      expect(refused.message).toContain('Nothing was sent.');
       expect(refused.message).not.toMatch(/your-topic|ntfy\.example/);
       expect(pushed).toEqual([]);
     }

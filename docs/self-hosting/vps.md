@@ -1357,8 +1357,9 @@ addresses. `check.sh --inside` fails if one is installed or running.
 - **`daily-check.sh`**, once a day on a timer: `check.sh --inside`. All `PASS` pings your healthchecks.io
   check; any `FAIL` sends a generic ntfy push instead and no ping, so healthchecks.io alerts too. Read
   what failed on the box, over the tailnet.
-- **The instance itself**, once `alerting.sh` has given it the topic: a push for what happens on the admin
-  pages and for a new report. Section 7.5 lists every one.
+- **The instance itself**, once you have given it a topic of its own: a push for what happens on the admin
+  pages and for a new report or notice. Optional, and off until then. Section 7.5 sets it up and lists
+  every push.
 
 ### 7.2 The alert rules
 
@@ -1420,8 +1421,8 @@ first start):
    on, makes `secrets-alloy/` and its files Alloy's (uid 473, mode 0400) with a copy of the instance's
    metrics token, and checks the two root-only files. Then it sends **one test push**, "On Your Left: a
    test", and FAILs if ntfy does not take it (section 7.4). Look for it on your phone: `PASS` says that
-   ntfy took it, not that your phone got it. It also copies the topic into the instance's `secrets/`
-   (uid 1000, mode 0600), which turns the pushes of section 7.5 on; the instance is not restarted. It prints `PASS`/`FAIL` lines and nothing else, and a second
+   ntfy took it, not that your phone got it. `PASS the instance's phone pushes are off` is right until
+   you give the instance a topic of its own (section 7.5). It prints `PASS`/`FAIL` lines and nothing else, and a second
    run changes nothing, though it sends the test push again:
 
    ```bash
@@ -1463,45 +1464,91 @@ has sent any.
 
 ### 7.5 What the instance pushes
 
-With the topic in `secrets/ntfy-url`, the instance pushes these to the same ntfy topic
-([#5124](https://github.com/openzigs/onyourleft/issues/5124)). **This is all of them, word for word**
-(`apps/instance/src/alerts/phone-alerts.ts`; a test holds this table to it):
+The instance can push what happens on its admin pages, and each new report or notice, to your phone
+([#5124](https://github.com/openzigs/onyourleft/issues/5124)). It is off until you give it **a topic of
+its own, a second one**.
+
+⚠️ **Never the box's topic.** Whoever knows an ntfy topic reads every push to it and can send their own,
+and the instance's container can read the one it is given. The box's topic carries the login and `sudo`
+pushes, which must stay good when the instance cannot be trusted. So the box's topic stays in a file only
+root can read, the instance is given another, and `alerting.sh` and `check.sh --inside` both fail when the
+two are the same.
+
+**To turn it on**, in this order:
+
+1. On your phone, in the ntfy app, subscribe to a new topic with a long random name (30 characters or
+   more; make it in your password manager and keep it there). Keep the box's topic subscribed. Give each
+   a name of its own in the app, so you can tell the two apart.
+2. On the box, over the tailnet, write its URL into a third root-only file, pasting it from your password
+   manager. End with Enter, then Ctrl-D:
+
+   ```bash
+   sudo tee /etc/onyourleft/ntfy-url-instance > /dev/null
+   ```
+
+3. Run `alerting.sh`. It makes the file root's (mode 0600), refuses it when it is the box's topic, and
+   copies it to the instance's `secrets/ntfy-url` (uid 1000, mode 0600). The instance reads it within ten
+   seconds and is not restarted. Look for `PASS the instance pushes to a topic of its own`:
+
+   ```bash
+   sudo bash apps/instance/deploy/vps/alerting.sh
+   ```
+
+4. Send one test push, from the instance and by the way its alerts go:
+
+   ```bash
+   sudo docker compose exec instance node src/operator/cli.ts phone-alerts test
+   ```
+
+   It prints `"taken":true` when ntfy took the push, and otherwise says why, never naming the topic. Look
+   for "A test push from the instance. Admin sign-ins, passkeys and new reports push here." on your phone,
+   **under the new topic**. The test push of `alerting.sh` answers for the box's own scripts, and arrives
+   under the other.
+
+**To turn it off**, remove `/etc/onyourleft/ntfy-url-instance` and run `alerting.sh`, which removes the
+instance's copy. With no such file both scripts say `PASS`, and that the instance's phone pushes are off.
+
+**This is all of them, word for word** (`apps/instance/src/alerts/phone-alerts.ts`; a test holds this
+table to it):
 
 | When | What the push says | More than one at once | At most one every |
 | --- | --- | --- | --- |
 | somebody signs in to the admin pages, with a passkey or a one-time code, on either listener | Somebody signed in to the admin pages. | Somebody signed in to the admin pages more than once. | 5 minutes |
 | a passkey is added on the admin pages | A passkey was added to the admin pages. | More than one passkey was added to the admin pages. | 5 minutes |
 | a passkey is confirmed on the server (`admin-passkeys confirm`) | A passkey for the admin pages was confirmed on the server. It can make changes now. | More than one passkey for the admin pages was confirmed on the server. They can make changes now. | 5 minutes |
-| five or more admin sign-ins are refused within an hour: a wrong code or passkey, too many tries, or an address you did not list | Several sign-ins to the admin pages were refused. | Several sign-ins to the admin pages were refused. | 60 minutes |
-| a rider reports somebody, a room flags a rider, or anybody sends a notice from `/report` | A new report or notice is waiting for you in Moderation. | New reports or notices are waiting for you in Moderation. | 30 minutes |
+| a session that is signed in is refused a change, **the first time**: its passkey check did not pass, it has no confirmed passkey, or it asked too often. Adding a passkey is a change too | Somebody signed in to the admin pages was refused a change. | Somebody signed in to the admin pages was refused more than one change. | 15 minutes |
+| five or more admin sign-ins are refused within an hour for a wrong code or passkey, or too many tries | Several sign-ins to the admin pages were refused. | Several sign-ins to the admin pages were refused. | 60 minutes |
+| five or more admin sign-ins are refused within an hour because they came from an address you did not list (`OYL_INSTANCE_ADMIN_ADDRESSES`) | Several sign-ins to the admin pages came from outside your address list and were refused. | Several sign-ins to the admin pages came from outside your address list and were refused. | 120 minutes |
+| a rider reports somebody, or a room flags a rider | A new report from a rider or a room is waiting for you in Moderation. | New reports from riders or rooms are waiting for you in Moderation. | 30 minutes |
+| anybody sends a notice from `/report` | A new notice from the public page is waiting for you in Moderation. | New notices from the public page are waiting for you in Moderation. | 60 minutes |
 
 - **Never** a name, an account id, an address, a link or a word of a report: ntfy is another company's
   server, and whoever knows the topic reads every push. Read what happened on the admin pages (*Log*)
   and in the app (*Moderation*).
 - **A push you did not cause is the alert.** For a sign-in or a passkey that was not you, start with the
-  admin sign-in's row of [the secrets table](vps-runbooks.md#12-held-off-the-box).
-- **A burst is one push.** The first goes within about ten seconds (a refused sign-in within about a
+  admin sign-in's row of [the secrets table](vps-runbooks.md#12-held-off-the-box). **Do the same for a
+  refused change that was not you**: somebody has a signed-in session and could not pass the passkey
+  check. Your own check that failed or ran out of time pushes it too.
+- **A burst is one push.** The first goes within about ten seconds (anything refused, within about a
   minute more). What follows inside the limit is held, and goes as one push when it ends; none is dropped.
-  What a stranger can cause, refused sign-ins and notices, is at most 72 pushes a day.
+- **Noise does not hide the serious kind.** Each kind has a limit of its own, so a flood of notices holds
+  back no report, and refusals for the address hold back none for a code or a passkey.
+- **What needs no admin sign-in is at most 108 pushes a day**: 48 for reports, 24 for notices, 24 for
+  refused codes and passkeys, 12 for refused addresses. Refused changes are at most 96 more, and need a
+  signed-in session. All of these count against the box's ntfy quota (section 7.4), whichever topic they
+  go to.
+- **A form that has expired, or that came from another site, pushes nothing.** It is refused before any
+  code, passkey or change is looked at. The *Log* counts both.
 - **A push that fails changes nothing else.** The instance reads its own log and queue to know what to
-  push, so no sign-in, passkey, report or notice waits for it. A failure is counted
+  push, so no sign-in, passkey, report or notice waits for it. Each push has a hard limit of about 20
+  seconds, whatever the push server does. A failure is counted
   (`oyl_phone_alerts_failed_total`, which `oyl-phone-alert-failed` alerts on), logged as `phone-alert` with
   a fixed code (`timeout`, `connection`, `tls`, `quota`, `refused-by-server`, `topic-file` or `stopping`),
   shown under *Recent problems*, and tried again when the limit allows.
 - **What is not pushed:** what happens while the instance is stopped, and up to the last ten seconds
   before a crash. The logs keep both.
-
-**Send one test push**, from the instance and by the way its alerts go:
-
-```bash
-sudo docker compose exec instance node src/operator/cli.ts phone-alerts test
-```
-
-It prints `"taken":true` when ntfy took the push, and otherwise says why, never naming the topic. It
-answers for the instance; the test push of `alerting.sh` answers for the box's own scripts. Look for
-"A test push from the instance. Admin sign-ins, passkeys and new reports push here." on your phone.
-
-**To turn these off**, remove `secrets/ntfy-url`; `alerting.sh` puts it back at its next run.
+- **After a compromise of the instance**, its topic is known: change it
+  ([runbooks 2.1](vps-runbooks.md#21-only-the-instance-is-compromised)).
 
 ## 8. The off-box backup and the restore drill
 

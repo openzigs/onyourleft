@@ -302,8 +302,14 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         /v1/operate/logs` as given, escaped, with no
                         redaction of its own and no second source.
                         Since #5124 `src/alerts/` pushes admin sign-ins,
-                        passkeys and new reports to the owner's ntfy topic,
-                        only with `ntfy-url` in the secrets folder. It POLLS
+                        passkeys, refused changes and new reports to an ntfy
+                        topic, only with `ntfy-url` in the secrets folder.
+                        ⚠️ On the box that is the instance's OWN topic
+                        (`ntfy-url-instance`), never the box's, which
+                        `alerting.sh` refuses to give it. ⚠️ What a stranger
+                        can cause never shares a kind with what only a rider
+                        or a signed-in session can, and an `admin_refused`
+                        kind is a sign-in's or a session's, never both. It POLLS
                         the operator log and the queue
                         (`SqlStore.alertActivity`, counts alone), so no
                         action knows of it or waits. ⚠️ Every sentence is
