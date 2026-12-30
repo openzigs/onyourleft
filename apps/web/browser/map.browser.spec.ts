@@ -1020,6 +1020,81 @@ test.describe('the place names and the view the map reports — #4014', () => {
   });
 });
 
+/**
+ * What `web-app.browser.spec.ts` cannot say, since every request is refused
+ * there: a host that answers for the archive and not for some of its tiles.
+ */
+test.describe('a basemap whose host does not give some of it — #5059', () => {
+  const failed = (page: import('@playwright/test').Page): Promise<boolean[] | undefined> =>
+    page.evaluate(() => window.__oylMapFailed);
+
+  test('is said to have failed until a tile arrives for a later move, and asks once a tile', async ({
+    page,
+  }) => {
+    // The first tile alone, then every one, then none.
+    let refuse: 'first' | 'all' | 'none' = 'first';
+    const tiles: string[] = [];
+    // ⚠️ A refusal is answered here before the map hears of it, and one heard
+    // after the next move has begun leaves that move nothing to clear (#5104).
+    // `maplibre.ts` logs each error it hears; the browser logs its own line for
+    // each 404 as well, at the archive's address.
+    let refused = 0;
+    let heard = 0;
+    page.on('console', (message) => {
+      if (message.type() === 'error' && message.location().url !== FIXTURE_URL) heard += 1;
+    });
+    const everyRefusalHeard = (): Promise<void> =>
+      expect.poll(() => refused - heard, 'refusals the map has not heard').toBe(0);
+    await page.route(FIXTURE_URL, async (route) => {
+      const range = (await route.request().headerValue('range')) ?? '';
+      if (range.startsWith('bytes=0-')) return route.continue();
+      tiles.push(range);
+      if (refuse === 'none') return route.continue();
+      if (refuse === 'first' && tiles.length > 1) {
+        // The refusal first, so the map asks for its tile's parent every time.
+        await everyRefusalHeard();
+        return route.continue();
+      }
+      refused += 1;
+      // Not a refusal, which would stop the app asking for any of them (#5060).
+      return route.fulfill({ status: 404 });
+    });
+    await page.goto(`/?archive=${encodeURIComponent(FIXTURE_URL)}&explorable`);
+    // The rest of the view draws, and one tile of it is still missing.
+    expect((await mapLoad(page)).painted).toBe(true);
+    expect(await failed(page)).toEqual([true]);
+    // The two tiles of the view, and the parent MapLibre asks for in place of
+    // the refused one, which can be asked for after the first paint. Left alone
+    // for a while, it asks for nothing again.
+    const once = 3;
+    await expect.poll(() => tiles.length).toBe(once);
+    await page.waitForTimeout(2000);
+    expect(tiles).toHaveLength(once);
+    expect(await failed(page)).toEqual([true]);
+
+    // A move that is refused as well is not said twice, and not taken back.
+    refuse = 'all';
+    const moves = await page.evaluate(() => window.__oylMapMoves ?? 0);
+    await page.evaluate(() => window.__oylMapMove?.('zoom out'));
+    await expect.poll(() => page.evaluate(() => window.__oylMapMoves ?? 0)).toBeGreaterThan(moves);
+    await expect.poll(() => tiles.length).toBeGreaterThan(once);
+    await everyRefusalHeard();
+    expect(await failed(page)).toEqual([true]);
+
+    // Refusing stops first, so none can be answered between the wait and the move.
+    refuse = 'none';
+    await everyRefusalHeard();
+    await page.evaluate(() => window.__oylMapMove?.('zoom out'));
+    await expect.poll(() => failed(page)).toEqual([true, false]);
+  });
+
+  test('control: a map that loads says nothing of the kind', async ({ page }) => {
+    await page.goto(`/?archive=${encodeURIComponent(FIXTURE_URL)}&explorable`);
+    expect((await mapLoad(page)).painted).toBe(true);
+    expect(await failed(page)).toEqual([]);
+  });
+});
+
 test.describe('a hosted archive, rendered and timed over the internet', () => {
   test.skip(
     hosted === undefined,

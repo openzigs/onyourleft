@@ -42,7 +42,7 @@ import { DAYS_IN_WEEK, type WeekProgress } from '../game/delivery/round';
 import type { GamePort } from '../game/GameView';
 import type { RidableRoute } from '../game/StageChooser';
 import { deviceStorage } from '../game/hud/announce-preference';
-import { coursesRouteFor, hrefFor } from '../shell/routes';
+import { coursesRouteFor, hrefFor, routeById } from '../shell/routes';
 
 /** The rider-facing words of the Games page: the project's own, naming no other game. */
 export const GAMES_TEXT = {
@@ -51,6 +51,9 @@ export const GAMES_TEXT = {
     'Throw parcels to the doorsteps of the houses on a round as you ride through a town.',
   lapRace: 'Lap race',
   lapRaceWhat: 'Race laps of one of your loops against bots, picking up items round the lap.',
+  // #5057: neither is a game with a course to choose, so a sentence and not a card.
+  company: 'To ride with a pacer or in a simulated group, open the',
+  companyLink: 'Trainer game',
   play: 'Play',
   loading: 'Reading your routes…',
 } as const;
@@ -153,24 +156,29 @@ export function GamesView(props: GamesViewProps): JSX.Element {
   return (
     // #2067's screen of sections, in #2197's halves: two cards share a
     // tablet's row rather than filling two thirds of it.
-    <div className="oyl-games oyl-sections oyl-sections--halves">
-      <GameCard
-        id="oyl-games-delivery"
-        heading={GAMES_TEXT.delivery}
-        what={GAMES_TEXT.deliveryWhat}
-        standing={deliveryWeekProgressText(week)}
-        href={hrefFor(coursesRouteFor('delivery'))}
-      />
-      <GameCard
-        id="oyl-games-lap-race"
-        heading={GAMES_TEXT.lapRace}
-        what={GAMES_TEXT.lapRaceWhat}
-        standing={
-          loops === undefined ? GAMES_TEXT.loading : lapRaceCoursesText(circuits, loops, best)
-        }
-        href={hrefFor(coursesRouteFor('lap-race'))}
-      />
-    </div>
+    <>
+      <p>
+        {GAMES_TEXT.company} <a href={hrefFor(routeById('game'))}>{GAMES_TEXT.companyLink}</a>.
+      </p>
+      <div className="oyl-games oyl-sections oyl-sections--halves">
+        <GameCard
+          id="oyl-games-delivery"
+          heading={GAMES_TEXT.delivery}
+          what={GAMES_TEXT.deliveryWhat}
+          standing={deliveryWeekProgressText(week)}
+          href={hrefFor(coursesRouteFor('delivery'))}
+        />
+        <GameCard
+          id="oyl-games-lap-race"
+          heading={GAMES_TEXT.lapRace}
+          what={GAMES_TEXT.lapRaceWhat}
+          standing={
+            loops === undefined ? GAMES_TEXT.loading : lapRaceCoursesText(circuits, loops, best)
+          }
+          href={hrefFor(coursesRouteFor('lap-race'))}
+        />
+      </div>
+    </>
   );
 }
 

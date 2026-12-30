@@ -639,8 +639,9 @@ for (const viewport of GROUP_SETUP_PHONES) {
       // so the buttons the group's setup holds are measured (#3628's review).
       await expect(page.getByRole('button', { name: /^Show me how it works/ })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Skip' })).toBeVisible();
+      // #5057: the group's switch is above Ride, and the rest is in Your ride.
       const controls = page.locator(
-        '.oyl-game__group-ride :is(input, select, button):not([type="hidden"])',
+        ':is(.oyl-chooser__company, .oyl-game__group-ride) :is(input, select, button):not([type="hidden"])',
       );
       const count = await controls.count();
       const seen: string[] = [];

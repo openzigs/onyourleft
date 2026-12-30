@@ -40,12 +40,15 @@
 import { HEIGHT_TILE_ZOOM, MAX_TILE_BYTES, type HeightTileId } from '@onyourleft/map-features';
 import { Compression, PMTiles, TileType, type Source } from 'pmtiles';
 
+import { mapHosts, MapHostPaused, type MapHosts } from '../map/map-host';
 import type { TerrainConfig } from './config';
 
 /** Why a read of the archive failed. Never a tile id, a coordinate or a URL. */
 export type TerrainFailure =
   | { readonly kind: 'aborted' }
   | { readonly kind: 'network' }
+  /** Not asked: the host refused a little while ago (`map/map-host.ts`). */
+  | { readonly kind: 'paused' }
   | { readonly kind: 'http'; readonly status: number }
   | { readonly kind: 'not-a-range' }
   | { readonly kind: 'changed' }
@@ -71,6 +74,8 @@ export function describeTerrainFailure(failure: TerrainFailure): string {
       return 'The terrain read was stopped before it finished.';
     case 'network':
       return 'The terrain archive could not be reached.';
+    case 'paused':
+      return 'The terrain archive’s host refused earlier and is not being asked for now.';
     case 'http':
       return `The terrain archive’s host answered with HTTP ${String(failure.status)}.`;
     case 'not-a-range':
@@ -134,9 +139,10 @@ export async function boundedTerrainDecompress(
 
 /**
  * A `pmtiles` source over this module's one `fetch`: a byte range of the one
- * archive file, and nothing else.
+ * archive file, and nothing else. It asks through the map host's gate, so a
+ * host that refuses is not asked again in a loop (#5060).
  */
-export function terrainRangeSource(url: string): Source {
+export function terrainRangeSource(url: string, hosts: MapHosts = mapHosts): Source {
   return {
     getKey: () => url,
     getBytes: async (offset, length, signal, etag) => {
@@ -148,15 +154,12 @@ export function terrainRangeSource(url: string): Source {
       });
       let response: Response;
       try {
-        response = await fetch(url, {
-          headers,
-          credentials: 'omit',
-          ...(signal === undefined ? {} : { signal }),
-        });
-      } catch {
-        throw new TerrainError(
-          signal?.aborted === true ? { kind: 'aborted' } : { kind: 'network' },
-        );
+        response = await hosts
+          .gate(url)
+          .ask((stop) => fetch(url, { headers, credentials: 'omit', signal: stop }), signal);
+      } catch (error) {
+        if (signal?.aborted === true) throw new TerrainError({ kind: 'aborted' });
+        throw new TerrainError({ kind: error instanceof MapHostPaused ? 'paused' : 'network' });
       }
       if (response.status !== 206 && response.status !== 200) {
         throw new TerrainError({ kind: 'http', status: response.status });
@@ -242,6 +245,6 @@ export function terrainArchiveFrom(source: Source): TerrainArchive {
 }
 
 /** The product's archive: the configured terrain URL, and nothing else. */
-export function terrainArchive(config: TerrainConfig): TerrainArchive {
-  return terrainArchiveFrom(terrainRangeSource(config.archiveUrl));
+export function terrainArchive(config: TerrainConfig, hosts: MapHosts = mapHosts): TerrainArchive {
+  return terrainArchiveFrom(terrainRangeSource(config.archiveUrl, hosts));
 }

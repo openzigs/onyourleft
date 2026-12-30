@@ -824,3 +824,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   carry that notice. **D-5's third caveat, GLO-30's maintenance to 2026, is not
   decided by this ruling and stays open**; it no longer bears on the instance's heights, only on
   that archive. ([#3138](https://github.com/openzigs/onyourleft/issues/3138))
+- **2026-12-29** — D-1's *Serving* row, *"a custom domain on the bucket; the … Worker **only if** …"*,
+  and open question 5 are taken up by
+  [ADR 0124](0124-a-hard-daily-ceiling-on-map-requests.md) (**Accepted**), for a reason neither
+  names: a Worker on the free plan stops at a daily number of requests, and a custom domain has no
+  stop. This entry is a pointer and decides nothing itself.
+  ([#5060](https://github.com/openzigs/onyourleft/issues/5060))

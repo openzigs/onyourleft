@@ -97,6 +97,7 @@ afterEach(async () => {
   harness = undefined;
   globalThis.location.hash = '';
   localStorage.clear();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -145,7 +146,7 @@ async function drawLoopAndSave(
   open: StoreHarness,
   target: string,
   name: string,
-): Promise<{ readonly readout: string; readonly page: string }> {
+): Promise<{ readonly readout: string; readonly page: string; readonly saved: string }> {
   const engine = stubMapPort();
   mounted = await mount(
     <main>
@@ -192,10 +193,10 @@ async function drawLoopAndSave(
   await typeInto(input, name);
   await submitForm(form);
   for (let turn = 0; turn < 5; turn += 1) await settle();
-  expect(text()).toContain(SAVED_LOOP_TEXT);
+  const saved = text();
   mounted.unmount();
   mounted = undefined;
-  return { readout, page };
+  return { readout, page, saved };
 }
 
 async function readBack(open: StoreHarness): Promise<RouteRecord> {
@@ -205,9 +206,18 @@ async function readBack(open: StoreHarness): Promise<RouteRecord> {
 }
 
 describe('a short loop drawn on the planner — #2102', () => {
+  it('names no room in the copy that opens in a browser — #5059', async () => {
+    vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', 'web');
+    const { saved } = await drawLoopAndSave(await openSeeded(), '3', 'Short loop');
+    expect(saved).toContain(
+      'It is a loop: choose it on the game’s route picker to race laps on it. Open it in Routes',
+    );
+  });
+
   it('reads back as a loop that passes the lap race’s test, as long as the readout said', async () => {
     const open = await openSeeded();
-    const { readout, page } = await drawLoopAndSave(open, '3', 'Short loop');
+    const { readout, page, saved } = await drawLoopAndSave(open, '3', 'Short loop');
+    expect(saved).toContain(SAVED_LOOP_TEXT);
     // About 1.9 km against 3 km: more than 15 % short, and said so.
     expect(page).toContain('Under the target');
     expect(page).toMatch(/It is 1\.1 km under the target/);

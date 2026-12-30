@@ -36,6 +36,7 @@ import {
   type BluetoothSupport,
   type CapabilityProbe,
 } from './bluetooth-support';
+import { APP_STORE_URL, GOOGLE_PLAY_URL } from './store-links';
 import { useBluetoothSupport } from './useBluetoothSupport';
 
 let mounted: Mounted | undefined;
@@ -82,6 +83,14 @@ describe('the Safari and Firefox path', () => {
     const text = await noticeFor({ bluetooth: undefined, secureContext: true });
     expect(text).toMatch(/iPhone/);
     expect(text).toContain('Safari underneath');
+  });
+
+  it('links the two apps, which are in their stores — #5059', async () => {
+    const text = await noticeFor({ bluetooth: undefined, secureContext: true });
+    expect(text).not.toMatch(/planned/);
+    const links = [...document.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    expect(links).toContain(APP_STORE_URL);
+    expect(links).toContain(GOOGLE_PLAY_URL);
   });
 
   it('offers no retry, because there is nothing to retry', async () => {

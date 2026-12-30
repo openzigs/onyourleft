@@ -317,6 +317,8 @@ declare global {
     __oylMapBounds?: () => TrackBounds;
     /** How many moves `MapView.onMoved` has reported since the map was created (#4014). */
     __oylMapMoves?: number;
+    /** Everything `MapView.onBasemapFailed` has said, in order (#5059). */
+    __oylMapFailed?: boolean[];
     __oylHarness?: HarnessResult;
     __oylMapLoad?: MapLoadResult;
     __oylLabels?: LabelLoadResult;
@@ -977,6 +979,9 @@ function run(): void {
     view.onMoved(() => {
       window.__oylMapMoves = (window.__oylMapMoves ?? 0) + 1;
     });
+    const failures: boolean[] = [];
+    window.__oylMapFailed = failures;
+    view.onBasemapFailed((failed) => failures.push(failed));
     window.__oylMapBounds = () => view.bounds();
     window.__oylMapPlaces = () =>
       view.places().map((place) => ({

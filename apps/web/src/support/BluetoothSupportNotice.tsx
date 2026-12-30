@@ -36,6 +36,7 @@ import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { hrefForFileJob } from '../shell/routes';
 import type { BluetoothSupport } from './bluetooth-support';
+import { StoreLinks } from './store-links';
 
 /**
  * The browsers Web Bluetooth actually ships in, without a flag.
@@ -56,10 +57,14 @@ const BLUETOOTH_ABSENT_WHY =
   'no setting that turns it on. Every browser on iPhone and iPad is Safari underneath, so ' +
   'this is the same answer there whichever one you use.';
 
-/** Where pairing works instead — kept on the screen (ADR 0003 D-7). */
+/**
+ * Where pairing works instead — kept on the screen (ADR 0003 D-7). Until #5059
+ * it said the native apps were planned; both are in their stores, and linked.
+ * ⚠️ Draft wording for the owner.
+ */
 export const BLUETOOTH_ABSENT_WHERE =
-  `To record a ride, open this app in ${WORKING_BROWSERS}. Native apps for iPhone and ` +
-  'Android are planned and are the only path that will ever work on an iPhone.';
+  `To record a ride, open this app in ${WORKING_BROWSERS}. On an iPhone or iPad no browser can, ` +
+  'and the app from the App Store is the way to ride.';
 
 /** What a rider can still do in this browser — kept on the screen. */
 export const BLUETOOTH_ABSENT_STILL_WORKS =
@@ -177,6 +182,9 @@ export function BluetoothSupportNotice({
               {BLUETOOTH_ABSENT_STILL_WORKS}
             </StatusMessage>
           </KeptVisible>
+          <p>
+            <StoreLinks />
+          </p>
         </>
       );
 

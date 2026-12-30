@@ -415,6 +415,9 @@ In the Cloudflare dashboard, for the zone and the R2 bucket serving
 3. **Web Analytics** is still limited to HTML pages — no beacon or rule covers
    the tile host — and no Logs or Log Explorer product stores its requests, and
    the bucket has no R2 event notification that records them.
+   If the Worker of `apps/map-host` is in front of the host
+   ([ADR 0124](../../docs/adr/0124-a-hard-daily-ceiling-on-map-requests.md)), its *Settings* →
+   *Observability* must still show logs and traces off: a Worker's log names every path asked for.
 4. **The kept record says no more about where than the filed answers do.** The
    record holds only what somebody asked for, so first use a build of the commit
    to be tagged, freshly installed so that nothing is cached. A fresh install

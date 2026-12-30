@@ -17,6 +17,7 @@ import { Compression, zxyToTileId } from 'pmtiles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { failureOf } from '../game/world-data/corridor';
+import { createMapHosts } from '../map/map-host';
 import {
   buildArchive,
   countingSource,
@@ -153,6 +154,9 @@ describe('boundedDecompress', () => {
 });
 
 describe('archiveSource: the one fetch', () => {
+  /** Through a gate of its own: one case's refusals must not close the next one's (#5060). */
+  const source = () => archiveSource(URL_, createMapHosts({ wait: () => Promise.resolve() }));
+
   const URL_ = 'https://tiles.example.org/basemap-us.pmtiles';
 
   function respond(status: number, body: Uint8Array, headers: Record<string, string> = {}) {
@@ -169,7 +173,7 @@ describe('archiveSource: the one fetch', () => {
 
   it('asks for a byte range of the configured URL, with no credential and nothing else', async () => {
     const calls = respond(206, new Uint8Array(10), { etag: '"e"' });
-    const answer = await archiveSource(URL_).getBytes(100, 10);
+    const answer = await source().getBytes(100, 10);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe(URL_);
     expect(calls[0]?.init.credentials).toBe('omit');
@@ -190,7 +194,7 @@ describe('archiveSource: the one fetch', () => {
 
   it('refuses a whole-file 200 larger than the range, unread', async () => {
     respond(200, new Uint8Array(50), { 'content-length': '50' });
-    const refused = await archiveSource(URL_)
+    const refused = await source()
       .getBytes(0, 10)
       .catch((e: unknown) => e);
     expect(failureOf(refused)).toStrictEqual({ kind: 'not-a-range' });
@@ -213,7 +217,7 @@ describe('archiveSource: the one fetch', () => {
         ),
       ),
     );
-    const refused = await archiveSource(URL_)
+    const refused = await source()
       .getBytes(0, 16_384)
       .catch((e: unknown) => e);
     expect(failureOf(refused)).toStrictEqual({ kind: 'not-a-range' });
@@ -222,12 +226,12 @@ describe('archiveSource: the one fetch', () => {
 
   it('accepts a 200 for a file no longer than the range', async () => {
     respond(200, new Uint8Array(8), { 'content-length': '8' });
-    expect((await archiveSource(URL_).getBytes(0, 16)).data.byteLength).toBe(8);
+    expect((await source().getBytes(0, 16)).data.byteLength).toBe(8);
   });
 
   it('refuses a range answered with more bytes than were asked for', async () => {
     respond(206, new Uint8Array(20));
-    const refused = await archiveSource(URL_)
+    const refused = await source()
       .getBytes(0, 10)
       .catch((e: unknown) => e);
     expect(failureOf(refused)).toStrictEqual({ kind: 'not-a-range' });
@@ -235,10 +239,11 @@ describe('archiveSource: the one fetch', () => {
 
   it('asks for no range longer than a tile may be, so no body that size is ever read', async () => {
     const calls = respond(206, new Uint8Array(10));
-    const refused = await archiveSource(URL_)
+    const refused = await source()
       .getBytes(0, MAX_TILE_BYTES + 1)
       .catch((e: unknown) => e);
-    expect(failureOf(refused)).toStrictEqual({ kind: 'not-a-range' });
+    // The archive's own fault, not the host's: asked again, it would be the same.
+    expect(failureOf(refused)).toStrictEqual({ kind: 'too-large', limit: MAX_TILE_BYTES });
     expect(calls).toHaveLength(0);
   });
 
@@ -246,7 +251,7 @@ describe('archiveSource: the one fetch', () => {
     respond(404, new Uint8Array(0));
     expect(
       failureOf(
-        await archiveSource(URL_)
+        await source()
           .getBytes(0, 10)
           .catch((e: unknown) => e),
       ),
@@ -255,7 +260,7 @@ describe('archiveSource: the one fetch', () => {
       status: 404,
     });
     respond(206, new Uint8Array(10), { etag: '"new"' });
-    const changed = await archiveSource(URL_)
+    const changed = await source()
       .getBytes(0, 10, undefined, '"old"')
       .catch((e: unknown) => e);
     expect(failureOf(changed)).toStrictEqual({ kind: 'changed' });
@@ -268,7 +273,7 @@ describe('archiveSource: the one fetch', () => {
     );
     expect(
       failureOf(
-        await archiveSource(URL_)
+        await source()
           .getBytes(0, 10)
           .catch((e: unknown) => e),
       ),
@@ -279,7 +284,7 @@ describe('archiveSource: the one fetch', () => {
     controller.abort();
     expect(
       failureOf(
-        await archiveSource(URL_)
+        await source()
           .getBytes(0, 10, controller.signal)
           .catch((e: unknown) => e),
       ),

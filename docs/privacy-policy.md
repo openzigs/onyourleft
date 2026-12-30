@@ -1,8 +1,8 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-24.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-29.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
-web client they are built from. It is the policy linked from the app's About page and from its
+web client they are built from, including the copy this project offers as a web page. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
 
 ## The short version
@@ -22,6 +22,13 @@ it, and it is not linked to your rides or to any account. You can turn map tiles
 and then no request is made and there is nothing to record. Apart from that map request,
 **on its own the app uploads nothing** — not a ride, not a heart rate, not a position, not a crash
 report, not a page view.
+
+**If you use the app as a web page**, at this project's own address, the page itself comes from
+Cloudflare, which hosts it for us. As with any web page, the host sees your IP address, the time, your
+browser type and which of the app's files your browser asked for. Some of those files show what you do
+in the app, such as which built-in route you ride. Your recorded rides, your heart rate and where you
+are are never sent to it. Your rides are kept in that browser, and we have no copy. See **The app as a
+web page** below.
 
 **If you connect the app to an instance.** An instance is a server that lets riders ride together.
 You choose whether to connect, and to which one: nothing is sent to any instance until you choose
@@ -228,6 +235,8 @@ the way** — `https://`, `wss://`, or an encrypted WebRTC link — **except** a
 own computer, which travels unencrypted when your computer's address starts with `http://` (see
 **Pictures sent to your own computer** below).
 
+- **The app's own files, if you use it as a web page.** Your browser asks our host for them. See
+  **The app as a web page** below. The Android and iOS apps hold theirs already and ask for none.
 - **A file you export.** FIT, GPX, TCX, a workout, or a whole-account export. It goes wherever you
   put it and it is then out of the app's hands.
 - **A route you choose to share.** A copy, trimmed by your privacy zones.
@@ -343,12 +352,47 @@ own computer, which travels unencrypted when your computer's address starts with
   your device: it is not in an export, not synced, and not sent to an instance, and it is erased
   with the rest of your data. With map tiles off an open-world ride cannot start, and asks for nothing.
   Indoor rides, the map drawn during a game ride, and every game ride but an open-world one request
-  nothing while you ride. The tiles cover the
+  nothing from the map host while you ride. If you use the app as a web page, a ride can still ask the page's own
+  host for the app's files (see **The app as a web page** below). The tiles cover the
   contiguous United States; elsewhere the map shows your line on a plain background, the game draws
   its towns without map data, and after
   reading the file's index the app requests no tiles at all. A build of the app can be pointed at another tile
   host — the map and the game's towns both read from it — or at none, in which case the game draws
   the world it always has.
+
+## The app as a web page
+
+The same app opens in a browser, at an address of this project's, with nothing to install. All of
+this policy covers it. Three things are different from the Android and iOS apps.
+
+**The page has a host.** Cloudflare serves the app's own files for us: its code, pictures and sounds.
+For each file your browser asks for, Cloudflare sees your IP address, the time, your browser type and
+the file's name. **Some names show what you do in the app or what you chose:**
+
+- **Which built-in route you ride, when, and roughly how far along it you are.** Some built-in routes
+  have light of their own for the realistic world, and the app asks for it a stretch at a time as you
+  ride.
+- **The paint on your bicycle**, which you choose in Settings.
+- **That you use one of three things**: the realistic world, the side camera's analysis in this
+  browser, or routes that follow roads. The app asks for the files of each when you use it.
+- **Which parts of the app you open**, until your browser has a copy of its own.
+
+No name holds anything you typed, where you are, or a number from a sensor. **The app never sends its
+host a ride you recorded, your heart rate or where you are**, and it sets no cookie. Cloudflare keeps
+a record of these requests that our Cloudflare account can see: your IP address, the time, your
+browser type and the file's name. Cloudflare decides how long it is kept, and we cannot delete it on
+request. We do not use it and we do not share it, and it is not linked to your rides or to any account.
+After the first visit your browser keeps its own copy of most of the app, and most visits ask for
+little.
+
+**Your rides are in that browser only.** They are kept in its storage for this one site, on that
+device. Another browser does not have them, and neither do we. Clearing that browser's browsing data
+deletes them. The app asks the browser not to remove them when the device is short of space; the
+browser may refuse, and Settings says which it answered. To keep a copy, use **Files → Take everything
+with you**.
+
+**This copy cannot connect to an instance**, and sends nothing to one. What this policy says about an
+instance does not apply to it.
 
 ## An instance you connect to
 
@@ -1097,7 +1141,8 @@ side camera's picture itself, in the Android app. What is different on an iPhone
   the pictures you choose to send to your own computer, what you send to an instance you choose to
   connect to — the side camera's pictures among it only if you switched that on — what that
   instance sends on to a service you agreed to, and the map tile requests described above, whose
-  record our Cloudflare account can see for up to 7 days and which we neither use nor share.
+  record our Cloudflare account can see for up to 7 days and which we neither use nor share; and, if you
+  use the app as a web page, the requests for its own files, whose record we neither use nor share.
 - No tracking across apps or sites.
 
 ## Deleting your data
@@ -1134,7 +1179,9 @@ to mask, and your privacy zones (their names, where they are and how large) — 
 from the Instance screen before you erase this device, or ask its operator to erase (see **Deleting
 what an instance holds**), and Cloudflare's record of recent map requests —
 your IP address, the time, and your device or browser type — which we cannot delete on request and
-which ages out of what our Cloudflare account can see after 7 days.
+which ages out of what our Cloudflare account can see after 7 days; and, if you use the app as a web page,
+its record of requests for the app's own files, which holds each file's name as well and which we
+cannot delete on request.
 
 **Asking us to delete what we hold.** What this project holds about you is your account on the
 project's own instance or on its hosted instance, if you connected to either: its device keys, your name there and any earlier
@@ -1152,7 +1199,8 @@ to appeal a refusal.
 ## Children
 
 The app is not directed at children. On its own it collects nothing from anybody, including them,
-beyond the map tile requests described above, which you can turn off. Public rooms on an instance
+beyond the map tile requests described above, which you can turn off, and, where the app is used as a
+web page, the requests for its own files. Public rooms on an instance
 are for adults aged 18 or over only, as described under **An instance you connect to**, and the
 project's hosted instance is for adults aged 18 or over only, as described under **The project's
 hosted instance**.

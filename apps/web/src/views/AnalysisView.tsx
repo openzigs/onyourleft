@@ -39,6 +39,7 @@ import { VisuallyHidden } from '../design/VisuallyHidden';
 import { pluralCount, formatDuration, formatPowerValue, POWER_UNIT } from '../format';
 import { rideChoiceLabels } from '../library/ride-title';
 import { FIND_THRESHOLD_ROUTE, hrefFor, hrefForFileJob, routeById } from '../shell/routes';
+import { inBrowserCopy } from '../support/release-channel';
 import { FIND_YOURS_BEFORE } from '../workouts/find-threshold/text';
 import { ScrollTable } from '../design/ScrollTable';
 
@@ -128,6 +129,9 @@ type LoadState =
  */
 export const THRESHOLDS_WHERE_THEY_GO =
   'They are stored on this device with your rides. Asking for a ride analysis sends your threshold power to the model you chose, and a re-plan during the ride sends your instance each block’s power as a share of it, never in watts. Your threshold heart rate is not sent.';
+
+/** All of it that is so in the copy that opens in a browser, which sends neither (#5059). */
+const THRESHOLDS_STAY_HERE = 'They are stored on this device with your rides.';
 
 /**
  * The sentences on this screen that are never tucked behind a section's ⓘ —
@@ -478,7 +482,9 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
             Your thresholds
           </SectionHeading>
           <KeptVisible>
-            <p className="oyl-muted">{THRESHOLDS_WHERE_THEY_GO}</p>
+            <p className="oyl-muted">
+              {inBrowserCopy() ? THRESHOLDS_STAY_HERE : THRESHOLDS_WHERE_THEY_GO}
+            </p>
           </KeptVisible>
 
           <div className="oyl-trainer__form">

@@ -53,7 +53,9 @@
  * DOM, the same shape `analysis/thresholds.ts` uses for its refusal.
  */
 
-import type { AthleteId, AthleteRecord } from '@onyourleft/store';
+import type { AthleteHoldings, AthleteId, AthleteRecord, WriteCondition } from '@onyourleft/store';
+
+import { inBrowserCopy } from '../support/release-channel';
 
 /** What a rider types to confirm. Lower-cased and trimmed before comparison. */
 export const ERASE_CONFIRMATION = 'erase everything';
@@ -258,8 +260,41 @@ export const ERASE_CANNOT_REACH: readonly string[] = [
   'your account on an instance you connected to, and anything it received or worked out for you, which is a copy that instance holds',
 ];
 
+/**
+ * {@link ERASE_CANNOT_REACH}, without what only an instance could hold or have
+ * sent on in the copy that opens in a browser, which reaches none (#5059).
+ */
+export function eraseCannotReach(): readonly string[] {
+  return inBrowserCopy()
+    ? ERASE_CANNOT_REACH.filter((line) => !/\binstance\b/.test(line))
+    : ERASE_CANNOT_REACH;
+}
+
 /** The reason an erase is refused, or `undefined` when it is not. */
-export type EraseRefusal = 'not-confirmed' | 'nothing-to-erase' | 'failed';
+export type EraseRefusal =
+  | 'not-confirmed'
+  | 'nothing-to-erase'
+  | 'export-running'
+  | 'import-running'
+  | 'copy-not-settled'
+  | 'copy-out-of-date'
+  | 'failed';
+
+/**
+ * What an app knows about a copy of what is about to go — #5068.
+ *
+ * - `exporting`: *Export everything* is still making or saving its file.
+ * - `importing`: rides are being written, so no copy holds them all.
+ * - `unknown`: no export of everything has been confirmed as saved, and the
+ *   rider has not said that they have a copy or want none.
+ * - `settled`: one or the other. ⚠️ A confirmed copy is still compared with
+ *   what the device holds when Erase is pressed (`held.ts`): a ride recorded,
+ *   imported, restored or edited since is not in it.
+ *
+ * ⚠️ A browser is never told whether a download was saved, so there it is
+ * always `settled` and the erase asks what it always asked.
+ */
+export type CopyState = 'exporting' | 'importing' | 'unknown' | 'settled';
 
 /** Whether an erase may go ahead, and why not when it may not. */
 export interface EraseDecision {
@@ -274,21 +309,123 @@ export interface EraseDecision {
  * it and a comparison that rejected them would be pedantry rather than safety.
  * Nothing else is accepted: a prefix, a suffix or an empty box is not
  * confirmation.
+ *
+ * ⚠️ **In the apps an erase never rests on an export nobody confirmed** — #5068.
+ * Until then an app said *Saved* over a file that was never written, and a rider
+ * who believed it and erased lost their only copy.
  */
-export function eraseDecision(typed: string, holds: boolean): EraseDecision {
+export function eraseDecision(
+  typed: string,
+  holds: boolean,
+  copy: CopyState = 'settled',
+): EraseDecision {
   if (!holds) {
     return { ready: false, refusal: 'nothing-to-erase' };
+  }
+  if (copy === 'exporting') {
+    return { ready: false, refusal: 'export-running' };
+  }
+  if (copy === 'importing') {
+    return { ready: false, refusal: 'import-running' };
   }
   if (typed.trim().toLowerCase() !== ERASE_CONFIRMATION) {
     return { ready: false, refusal: 'not-confirmed' };
   }
+  if (copy === 'unknown') {
+    return { ready: false, refusal: 'copy-not-settled' };
+  }
   return { ready: true, refusal: undefined };
 }
+
+/**
+ * Said wherever an app has not seen a copy of what `held.ts` compares: after an
+ * export that fell short, and beside the erase — #5068. ⚠️ Never *complete*: no
+ * copy holds all that an erase takes ({@link ERASE_NOT_IN_THE_COPY_TEXT}).
+ */
+export const COPY_NOT_CONFIRMED_TEXT =
+  'This app cannot confirm that you have a copy of all the rides, routes, workouts and pictures ' +
+  'on this device now.';
+
+/**
+ * What *Erase this device* says about a copy, in the apps — #5068. ⚠️ The second
+ * sentence is for a rider who exported with a version that said *Saved* and
+ * saved nothing: 0.10.0 and every one before it.
+ */
+export const ERASE_NO_COPY_TEXT =
+  `${COPY_NOT_CONFIRMED_TEXT} ` +
+  'Older versions of this app could say that an export was saved when it was not, so check that ' +
+  'you can find the file.';
+
+/** The box a rider without a confirmed copy ticks before the erase. */
+export const ERASE_COPY_SETTLED_LABEL = 'I have a copy of my rides, or I do not want one';
+
+/** Said instead once *Export everything* has saved all that `held.ts` compares. */
+export function eraseCopySavedText(time: string): string {
+  return `Export everything saved a copy of every ride on this device at ${time}, in the folder you chose.`;
+}
+
+/**
+ * All that an erase takes and the copy *Export everything* saves as FIT does not
+ * hold: the list behind the job's ⓘ. `not-in-the-copy.test.ts` holds it to a
+ * real export, table by table and field by field.
+ */
+export const ERASE_NOT_IN_THE_COPY = {
+  deleted: 'rides in Recently deleted',
+  draft: 'a route you have not finished drawing',
+  bots: 'what this app kept about AI group rides, races with AI riders and the AI pacer',
+  drafting: 'when a ride was in a draft, and how strong the draft was',
+  workout:
+    'whether a ride was a threshold test or in the open world, and the threshold power its workout used',
+  ride: 'each ride’s calories, load and route, whether it is public, and whether others may race it',
+  unsigned:
+    'for a ride with no signed record: its time zone, its average power, and any part of its name that a file name cannot hold',
+  file: 'which file a ride was imported from',
+  laps: 'each lap’s averages, highest values and climb',
+  recordings: 'the recording that a saved ride was made from',
+  efforts: 'your efforts on segments, and how far your rides were searched for them',
+  words: 'your list of words to mask',
+  keys: 'this device’s private signing key, its key for shared copies, and the keys of other devices you trust here',
+  signIn: 'this device’s sign-in to an instance',
+  instance:
+    'what this device and an instance last agreed on, which workouts that changed, and the analyses you are waiting for',
+  sensors:
+    'the sensors, trainer and steering controller you paired, and the last power target each trainer confirmed',
+  map: 'the map kept around your routes and open-world rides',
+  theme: 'your light or dark choice',
+} as const;
+
+/** Said over that list. */
+export const ERASE_NOT_IN_THE_COPY_LEAD = 'Not in the copy that Export everything saves as FIT:';
+
+/** And under it: what a copy does hold, though not as it is now. */
+export const ERASE_IN_THE_COPY_TEXT =
+  'Your goals, notes, documents, ride write-ups, thresholds, segments and privacy zones are in ' +
+  'the copy as they were when it was made.';
+
+/**
+ * What a saved copy lacks, said beside the button. ⚠️ Short, so that it is read:
+ * it names what a rider cannot get back and would look for, and
+ * {@link ERASE_NOT_IN_THE_COPY} has all of it.
+ */
+export const ERASE_NOT_IN_THE_COPY_TEXT =
+  'Not in the copy: rides in Recently deleted, a route you have not finished drawing, what this ' +
+  'app kept about AI group rides, this device’s sign-in and paired sensors, and some small ' +
+  'details. The ⓘ beside “Erase this device” lists them all.';
 
 /** What to tell a rider whose erase was refused. One sentence each. */
 export const ERASE_REFUSAL_TEXT: Readonly<Record<EraseRefusal, string>> = {
   'not-confirmed': `Type ${ERASE_CONFIRMATION} exactly, to confirm.`,
   'nothing-to-erase': 'There is nothing on this device to erase.',
+  'export-running':
+    'Nothing was erased. An export is still running. Wait until it is saved, or stop it.',
+  'import-running':
+    'Nothing was erased. An import is still running. Wait until it ends, or cancel it.',
+  'copy-out-of-date':
+    'Nothing was erased. This device now holds a ride, route, workout or picture that is not in ' +
+    'the copy you saved. ' +
+    'Export everything again, or tick the box to erase without it.',
+  'copy-not-settled':
+    'Nothing was erased. Tick the box first, to say that you have a copy or do not want one.',
   failed:
     'Nothing was erased — the device refused. Your data is still here, which is the safe way for ' +
     'this to fail.',
@@ -296,7 +433,10 @@ export const ERASE_REFUSAL_TEXT: Readonly<Record<EraseRefusal, string>> = {
 
 /** The store calls an erase makes. Narrowed so a test needs no ActivityStore. */
 export interface EraseStore {
-  deleteAthlete(id: AthleteId): Promise<{
+  deleteAthlete(
+    id: AthleteId,
+    condition?: WriteCondition<AthleteHoldings>,
+  ): Promise<{
     readonly activities: number;
     readonly routes: number;
     readonly workouts: number;
@@ -417,11 +557,21 @@ export async function eraseDevice(
      */
     readonly restorationHold?: EraseSideStores | undefined;
     readonly athlete?: AthleteRecord | undefined;
+    /**
+     * The copy this erase rests on, asked again in the transaction that removes
+     * everything (#5068, `held.ts` §`stillHolds`). A refusal is a
+     * `StoreConflictError`, and nothing in the store has gone.
+     *
+     * ⚠️ The two forgotten first cannot join that transaction. The hold names a
+     * recording and holds none of it, and a caller that rests on a copy has
+     * just found no snapshot waiting (`held.ts` §`heldInCopy`).
+     */
+    readonly copy?: WriteCondition<AthleteHoldings> | undefined;
   } = {},
 ): Promise<EraseOutcome> {
   options.restorationHold?.forget();
   options.heldSnapshots?.forget();
-  const counts = await store.deleteAthlete(athleteId);
+  const counts = await store.deleteAthlete(athleteId, options.copy);
   options.drafts?.forget();
   options.theme?.forget();
   options.retiredHostedKey?.forget();

@@ -6,7 +6,8 @@
  * The same seam as `packages/sensors`: `src/` names no platform API and
  * `web-bluetooth/` is the one place a `BluetoothDevice` exists. Here, every
  * module in `map/` but `maplibre.ts` is written against these interfaces, and
- * `maplibre.ts` is the one place `maplibre-gl` and `pmtiles` are named.
+ * `maplibre.ts` is the one place `maplibre-gl` is named, and `archive-reader.ts`
+ * beside it the map's one naming of `pmtiles`.
  *
  * ## Why a seam rather than a browser test
  *
@@ -121,6 +122,13 @@ export interface MapView {
    * first.
    */
   onMoved(moved: () => void): void;
+  /**
+   * Hear whether the basemap could be loaded (#5059): `true` when the archive
+   * or a tile of it is refused — a host that limits this visitor, or none that
+   * answers — and `false` once a tile arrives for a later move. Nothing is
+   * asked for again because of it. One listener per map, as {@link onMoved}.
+   */
+  onBasemapFailed(told: (failed: boolean) => void): void;
   /**
    * The named places in the basemap tiles the map has loaded so far (#4014):
    * the route planner's place search. Read from tiles the map already holds,

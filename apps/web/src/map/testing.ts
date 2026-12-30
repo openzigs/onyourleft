@@ -63,6 +63,8 @@ export interface RecordedMap {
   view: TrackBounds;
   /** The listener the map's owner gave `onMoved` (#4014), which a test fires as a move's end would. */
   moved: (() => void) | undefined;
+  /** The listener given to `onBasemapFailed` (#5059), which a test calls as a refused tile would. */
+  basemapFailed: ((failed: boolean) => void) | undefined;
   /** What `places()` answers (#4014): the places a test says the map has loaded. */
   loadedPlaces: MapPlace[];
   /** The handlers the map's owner gave `listen`, which a test fires as the pointer would (#2006). */
@@ -130,6 +132,7 @@ export function stubMapPort(): StubMapPort {
         shown: [],
         view: STUB_MAP_VIEW,
         moved: undefined,
+        basemapFailed: undefined,
         loadedPlaces: [],
         handlers: undefined,
         destroyed: false,
@@ -173,6 +176,9 @@ export function stubMapPort(): StubMapPort {
         },
         onMoved(moved: () => void): void {
           record.moved = moved;
+        },
+        onBasemapFailed(told: (failed: boolean) => void): void {
+          record.basemapFailed = told;
         },
         places(): readonly MapPlace[] {
           return record.loadedPlaces;

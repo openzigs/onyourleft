@@ -456,7 +456,7 @@ function transferPort(store: ActivityStore): TransferPort {
     now: () => now,
     timeZone: 'UTC',
     digest: webCryptoDigest,
-    save: () => undefined,
+    save: () => Promise.resolve('downloads'),
     drafts: { forget: () => undefined },
     instance: { forget: () => undefined },
     instanceAnalysis: { forget: () => undefined },
@@ -1944,7 +1944,8 @@ function applyShapeControl(): void {
 
 /**
  * `&kept=unrelated` — #1133's control. The chooser's *Your trainer* sentence
- * (#503's promise) is not safety text, and it stands above the first control;
+ * (#503's promise) is not safety text. Moved above the first control — which is
+ * the pacer's switch since #5057, so it no longer stands there by itself — and
  * marked kept-visible, the controls-first gate must fail the game for it even
  * though *Not released* beside it is allowed there.
  */
@@ -1956,6 +1957,7 @@ function markAnUnrelatedSentence(): void {
     throw new Error('reflow harness: the chooser shows no "Your trainer" sentence to mark');
   }
   promise.setAttribute('data-oyl-kept-visible', '');
+  promise.closest('.oyl-chooser__lead')?.prepend(promise);
 }
 
 /**

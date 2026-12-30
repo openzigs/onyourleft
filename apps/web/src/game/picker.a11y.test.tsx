@@ -22,6 +22,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { GameView, type GamePort, type RidableRoute } from './GameView';
+import { PACER_SETTINGS_TEXT } from './StageChooser';
 import type { CorridorState } from './world-data/corridor';
 import {
   auditAccessibility,
@@ -247,7 +248,9 @@ describe('the pacer refusal reaches the rider it stops (#255)', () => {
     const intensity = intensityBox(mounted.container);
     expect(intensity).toBeDefined();
     expect(intensity?.getAttribute('aria-invalid')).toBeNull();
-    expect(intensity?.getAttribute('aria-describedby')).toBeNull();
+    // #5057: only what number to start at, and no refusal.
+    const described = intensity?.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(described)?.textContent).toBe(PACER_SETTINGS_TEXT.hint);
   });
 
   it('with the pacer on, the intensity box is reachable and the tree audits clean (#2338)', async () => {
@@ -538,7 +541,9 @@ describe('the corridor’s line is announced politely, once — #1539', () => {
     await settle();
     settleWith({ kind: 'unavailable', why: 'offline' });
     await settle();
-    expect(statusOf()?.textContent).toBe('Towns from map data: not available for this route');
+    expect(statusOf()?.textContent).toBe(
+      'Towns from map data: the map could not be loaded, so this ride is without them',
+    );
     expect(statusOf()?.getAttribute('aria-live')).not.toBe('assertive');
     const violations = auditAccessibility(document);
     expect(violations, formatViolations(violations)).toEqual([]);

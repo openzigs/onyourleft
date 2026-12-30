@@ -486,6 +486,13 @@ bash scripts/check-commit-identity.test.sh
 # from, so run this before claiming a change compiles.
 pnpm run build
 
+# The copy of the app that opens in a browser (#5059, ADR 0123): the product
+# build in the mode `web-app`, into `apps/web/web-app/dist/` with the host's
+# `_headers`. The browser gate builds it itself; `web-app-release.yml` builds
+# a release's, by hand. `web-app:carry-over` adds an earlier build's files to a later one.
+pnpm --filter @onyourleft/web run build:web-app
+pnpm --filter @onyourleft/web run web-app:carry-over -- --from <earlier> --into <later>
+
 # The browser gate (#63). Builds `apps/web/` AND `apps/web/browser/` and drives
 # them in a real headless Chromium through Playwright. ⚠️ **Two builds and two
 # preview servers since #408**: an offline claim about the PRODUCT cannot be
@@ -1031,6 +1038,14 @@ bash scripts/make-instance-bundle.sh ghcr.io/openzigs/onyourleft-instance@sha256
 # copied, so Docker does not make it owned by root on Linux. The suite extracts
 # the zip and reads the folder's mode back.
 bash scripts/make-instance-bundle.test.sh
+
+# #5058: puts a tag on an image already in its registry, by copying the index
+# alone, and fails if the tag reads back as another digest (TAG001-002). Run by
+# instance-image.yml: on GHCR for a release, and on every other run against a
+# registry on the runner. By hand it needs skopeo, signed in to the registry.
+# Its suite has a fake skopeo and needs no network.
+bash scripts/tag-image-digest.sh ghcr.io/openzigs/onyourleft-instance sha256:<digest> <version>
+bash scripts/tag-image-digest.test.sh
 
 # Docker Hardened Images (#3776). verify-dhi-image.sh checks an image pinned by
 # digest against Docker's DHI key COMMITTED at scripts/dhi/dhi-2.pub (its

@@ -14,7 +14,21 @@ From the layout tree of CLAUDE.md §2, from `apps/` down to `apps/web/src/game/`
 
 ```
 apps/                 AGPL-3.0-or-later, without exception
+  map-host/           the Worker in front of the map host's bucket (#5060,
+                      ADR 0124): GET and HEAD for the files the shipped apps
+                      name, by a bounded byte range, on the free plan's daily
+                      allowance. No runtime dependency. ⚠️ Nothing here is
+                      deployed by CI; `README.md` is the maintainer's page.
+                      A new archive or routing release goes in
+                      `src/archives.ts` before the app that names it ships
   web/                browser client — the Phase 1 product (#48-#51)
+    web-app/dist/       the copy that opens in a browser (#5059, ADR 0123): the
+                        product build in the mode `web-app`
+                        (`build:web-app`), with a policy, a digest-named
+                        directory for the realistic set and the pose model,
+                        and a texture transcoder that makes no code from
+                        text (tools/web-app/). Ignored; never `dist/`,
+                        which the apps package. `docs/web-app.md`
     demo/               the demo page (#1645, epic #1643): its own build,
                         vite.demo.config.ts into demo/dist/, with its code in
                         src/demo/. No trainer, Bluetooth, network or storage
@@ -871,6 +885,14 @@ apps/                 AGPL-3.0-or-later, without exception
                         run, and the key half that is never written; and the
                         erase that is its pair, whose two lists say what goes
                         and what it cannot reach
+                        ⚠️ Every file a screen saves goes through
+                        `save-file.ts` (#5068): a `download` link in a browser,
+                        the system's save screen in the apps, which ignore such
+                        a link in silence. *Saved* may be said only of what it
+                        answers, and `save-file-callers.test.ts` fails a screen
+                        that makes a link of its own. `export-archive.ts` and
+                        `zip.ts` are *Export everything* in the apps: one
+                        `.zip`, written as it is made
     src/ride-analysis/  what a model is sent about a saved ride (#809, epic
                         #795) — `input.ts`, a PURE function from a ride, its
                         streams, laps and route profile to at most eight

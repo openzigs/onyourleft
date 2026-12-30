@@ -387,6 +387,13 @@
  * the parser's own under a Details toggle, both recorded. No other record
  * changes.
  *
+ * ⚠️ **Edited by #5068, awaiting the owner's approval of its wording**, on
+ * Files → Export everything on both walks: one line REWORDED, because it had
+ * become false. No export holds the rides in Recently deleted or a lap's
+ * figures, so it no longer says "a complete copy". And on Export a ride and
+ * Export everything the format's "FIT — carries everything stored" is "FIT —
+ * keeps the most", for the same reason.
+ *
  * #4387: the Credits screen's two walks lose the field life's "Modified by
  * this app" line and its path. The cows and sheep in `field_life.glb` are
  * now modelled by this repository's pipeline, and the screen credits only
@@ -428,9 +435,20 @@
  * line on both walks, which said that every ride has the two. A ride with no
  * workout on the Ride screen has neither, and none of these sounds.
  *
+ * ⚠️ **Edited by #5059, awaiting the owner's approval of its wording**, on
+ * Devices on both walks: one line REWORDED, because it had become false (it said
+ * the native apps were planned), and one added, which links both.
+ *
  * ⚠️ **Edited by #5046, awaiting the owner's approval of its wording**, on
  * Settings on both walks: You's own line now ends "kit and bicycle", and the
  * walk, which has no store, gains the three lines the bicycle's paint says there.
+ *
+ * ⚠️ **Edited by #5057, awaiting the owner's approval of its wording**, on Home,
+ * Games and the trainer game: the first two say where a pacer and a group ride
+ * are, and the game's own line and help name the group. On its chooser the two
+ * switches moved above *Ride* with a line under them; what a group ride is
+ * ("A line of riders takes turns…", "Nobody is left behind…") is said with the
+ * group's settings once its switch is on, and its ⓘ says it before that.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -852,11 +870,15 @@ describe('#666 — every sentence a route rendered on main still renders on it',
    * button beside a ride still says "Export", but a device with no ride has
    * none); and the export job's "import one above", which was false once
    * Import was a job of its own beside it rather than a section above it.
+   * And two #5068 reworded since: no export is a complete copy, FIT or not.
    */
   const REWORDED_BY_3648: Readonly<Record<string, string>> = {
     Export: 'Export a ride',
     'Record one, or import one above, and it can be exported from here.':
       'Record one, or import one, and it can be exported from here.',
+    'That is what makes it a complete copy, and it is why it deserves the same care as the rides themselves.':
+      'That is why it deserves the same care as the rides themselves.',
+    'FIT — carries everything stored': 'FIT — keeps the most',
   };
 
   for (const data of ['empty', 'populated'] as const) {

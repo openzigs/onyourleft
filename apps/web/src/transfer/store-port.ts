@@ -21,6 +21,7 @@ import type {
   AthleteId,
   AthleteRecord,
   AthleteDeletionCounts,
+  AthleteHoldings,
   CameraFrameRecord,
   DeviceKeyRecord,
   FramingReferenceRecord,
@@ -39,6 +40,7 @@ import type {
   StreamSet,
   WorkoutGoalsRead,
   WorkoutRecord,
+  WriteCondition,
 } from '@onyourleft/store';
 
 /**
@@ -78,8 +80,13 @@ export interface AccountStore {
    * anything else — and they are counts rather than names, because a route is
    * routinely called after a place and ADR 0004 decision D binds every layer
    * that formats one into a string.
+   *
+   * With a condition, only while it accepts what the athlete holds then (#5068).
    */
-  deleteAthlete(id: AthleteId): Promise<AthleteDeletionCounts>;
+  deleteAthlete(
+    id: AthleteId,
+    condition?: WriteCondition<AthleteHoldings>,
+  ): Promise<AthleteDeletionCounts>;
   /**
    * The rider's typed workout goals (#1236) — carried by the account export so
    * that ADR 0005 F's rollback (export → downgrade → re-import) keeps them.
@@ -185,6 +192,8 @@ export interface AccountStore {
    * about, #801's criterion. Read per ride, like the report.
    */
   getRideWriteUp(owner: AthleteId, activity: ActivityId): Promise<RideWriteUpRecord | undefined>;
+  /** What a copy has to hold before an erase may rest on it (#5068, `held.ts`). */
+  readHoldings(owner: AthleteId): Promise<AthleteHoldings>;
 }
 
 /**
@@ -231,11 +240,39 @@ export interface TransferStore {
   ): Promise<ActivitySummary[]>;
 }
 
-/** A file this client hands to the browser to save. */
+/** A file for the rider to save. @see SaveFile */
 export interface DownloadableFile {
   readonly fileName: string;
   readonly bytes: Uint8Array;
   readonly mediaType: string;
+}
+
+/**
+ * Where a file went.
+ *
+ * - `downloads`: handed to the browser, which saves it where it saves
+ *   everything. A page is told no more than that.
+ * - `chosen`: written to the place the rider chose on the system's save screen,
+ *   in the apps. ⚠️ The one answer an app may call *saved* (#5068).
+ * - `unchecked`: the system took it for the place the rider chose, and the app
+ *   could not see it there at its full size (iOS).
+ * - `cancelled`: the rider left that screen without choosing one.
+ */
+export type SavedTo = 'downloads' | 'chosen' | 'unchecked' | 'cancelled';
+
+/** Save a file. A rejection is a file that was not saved. @see `save-file.ts` */
+export type SaveFile = (file: DownloadableFile) => Promise<SavedTo>;
+
+/**
+ * A file being written in parts by one of the apps, and saved once — #5068.
+ * It ends with `save`, whatever that answers, or with `discard`.
+ */
+export interface AppFile {
+  readonly append: (bytes: Uint8Array) => Promise<void>;
+  /** Open the system's save screen for it. */
+  readonly save: () => Promise<SavedTo>;
+  /** Give it up. Nothing is saved. */
+  readonly discard: () => Promise<void>;
 }
 
 /**
@@ -269,7 +306,8 @@ export interface TransferPort {
   /** SHA-256 of a file's bytes, lowercase hex. @see webCryptoDigest */
   digest(bytes: Uint8Array): Promise<string>;
   /**
-   * Hands a file to the browser to save.
+   * Saves a file: the browser's download, or an app's save screen
+   * (`save-file.ts`). A screen says *saved* only of what this answers (#5068).
    *
    * ⚠️ Declared as a **property with a function type**, not as a method. Method
    * syntax makes the parameter bivariant and makes the reference unbound, so
@@ -278,7 +316,14 @@ export interface TransferPort {
    * routes screen needed the same downloader. A property type is both stricter
    * and passable.
    */
-  readonly save: (file: DownloadableFile) => void;
+  readonly save: SaveFile;
+  /**
+   * Starts one file written in parts, in the Android and iOS apps — #5068.
+   * `undefined` in a browser. ⚠️ Its presence is what makes *Export everything*
+   * one archive, and what makes *Erase* ask for a copy first: both are about a
+   * file the page can know was saved, which a browser never tells it.
+   */
+  readonly openFile?: ((fileName: string) => Promise<AppFile>) | undefined;
   /**
    * The half-drawn route in `localStorage`, so an erase can forget it.
    *
@@ -313,9 +358,10 @@ export interface TransferPort {
    * The side-camera snapshots this tab holds in memory, waiting for a ride's
    * save (#1063, `camera/snapshot-keeper.ts`), so an erase throws them away
    * before any of them is written (ADR 0044 D-3 rule 4). `undefined` where no
-   * keeper was built — there is then nothing held to forget.
+   * keeper was built — there is then nothing held to forget. How many are
+   * waiting is asked before an erase that rests on a copy: none is in it (#5068).
    */
-  readonly heldSnapshots?: DraftStore | undefined;
+  readonly heldSnapshots?: (DraftStore & { snapshotsWaiting(): number }) | undefined;
   /**
    * The iOS app's CoreBluetooth restoration hold (#1763), which keeps the
    * ride's sensors and the id of the recording they were held for on disk,

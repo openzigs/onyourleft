@@ -91,6 +91,8 @@ import type { SideSnapshotPort } from '../camera/side-snapshot-port';
 import type { HostedSettingsPort } from '../ride-analysis/hosted-settings-port';
 import type { InstanceAnalysisPort } from '../ride-analysis/instance-analysis-port';
 import type { BasemapConfig } from '../map/basemap';
+import type { MapHostNotice as MapHostNoticeSource } from '../map/map-host';
+import { MapHostNotice } from '../map/MapHostNotice';
 import type { MapPort } from '../map/port';
 import type { LibraryPort } from '../library/store-port';
 import type { TransferPort } from '../transfer/store-port';
@@ -145,14 +147,9 @@ import type { MenuSounds } from './menu-sounds';
 import type { OtherPlayer } from './other-player';
 import { OtherPlayerControls } from './OtherPlayerControls';
 import { useAndroidBack } from './android-back';
-import {
-  NOT_ON_IOS_YET_TEXT,
-  OfferedContext,
-  offeredOn,
-  routeOffered,
-  type Offered,
-} from './offered';
+import { notOfferedText, OfferedContext, offeredOn, routeOffered, type Offered } from './offered';
 import type { ShellKind } from '../support/capacitor';
+import { inBrowserCopy } from '../support/release-channel';
 import { rideBack, RideBackContext } from './ride-back';
 import { rideLeave, RideLeaveContext } from './ride-leave';
 import {
@@ -396,6 +393,12 @@ export interface AppShellProps {
    * watcher would need a `ServiceWorkerRegistration` to be audited.
    */
   readonly update?: UpdateWatcher | undefined;
+  /**
+   * That the map host refuses this app, told once (#5060): over a menu here,
+   * or on a ride's HUD, which this hands it to. `main.tsx` gives it
+   * `map/map-host.ts`' own.
+   */
+  readonly mapNotice?: MapHostNoticeSource | undefined;
   /**
    * `navigator.storage`, for the Settings panel that says whether this browser
    * may evict a rider's history (#409).
@@ -779,6 +782,9 @@ function viewFor(
           routes={props.routes}
           now={props.homeNow}
           battery={props.battery}
+          browserCopy={
+            inBrowserCopy() ? { bluetooth: props.capabilities.bluetooth !== undefined } : undefined
+          }
         />
       );
     case 'ride':
@@ -944,6 +950,8 @@ function viewFor(
           {...(props.madeTheRoom === undefined ? {} : { madeTheRoom: props.madeTheRoom })}
           {...(props.rooms === undefined ? {} : { rooms: props.rooms })}
           {...(props.tactics === undefined ? {} : { tactics: props.tactics })}
+          // #5060: said on the HUD when a ride has the screen.
+          {...(props.mapNotice === undefined ? {} : { mapNotice: props.mapNotice })}
         />
       );
     case 'games':
@@ -1200,7 +1208,7 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
     ? match.route.id === MORE_ROUTE.id
       ? { ...match.route, summary: moreSummary(offered) }
       : match.route
-    : { ...match.route, summary: NOT_ON_IOS_YET_TEXT, help: undefined, notes: undefined };
+    : { ...match.route, summary: notOfferedText(), help: undefined, notes: undefined };
   // ⚠️ Seeded from the prop and then owned here. See `AppShellProps.units`.
   const [units, setUnits] = useState<UnitSystem>(props.units ?? DEFAULT_UNIT_SYSTEM);
   // ⚠️ Seeded from the prop and then owned here, like `units` — and **not**
@@ -1470,6 +1478,10 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
           the moment the ride is over.
         */}
         {props.update === undefined || immersive ? null : <UpdateOffer watcher={props.update} />}
+        {/* #5060: a ride's HUD says it instead, when a ride has the screen. */}
+        {props.mapNotice === undefined || immersive ? null : (
+          <MapHostNotice notice={props.mapNotice} />
+        )}
 
         {/*
           #671: the header is the wordmark and, since #2056, the one-press

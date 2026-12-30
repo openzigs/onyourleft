@@ -146,6 +146,7 @@ import {
   hrefForGameRoute,
   routeById,
 } from '../shell/routes';
+import { NoTrainerNotice, RidesInThisBrowser } from '../support/BrowserCopyNotice';
 import { useUnits } from '../units/context';
 import {
   formatDistance,
@@ -170,6 +171,12 @@ export interface HomeViewProps {
    * shown at all.
    */
   readonly battery?: BatteryLevelPort | undefined;
+  /**
+   * Set in the copy that opens in a browser, and nowhere else — #5059: whether
+   * this browser can reach a trainer. `support/BrowserCopyNotice.tsx` says what
+   * is shown for it.
+   */
+  readonly browserCopy?: { readonly bluetooth: boolean } | undefined;
 }
 
 const wallClock = (): UnixSeconds => unixSeconds(Math.floor(Date.now() / 1000));
@@ -223,6 +230,7 @@ export function HomeView(props: HomeViewProps): JSX.Element {
   return (
     <div className="oyl-home-frame tw:@container">
       <div className="oyl-home">
+        {props.browserCopy?.bluetooth === false ? <NoTrainerNotice /> : null}
         {props.controller === undefined ? null : <LeftUnfinished controller={props.controller} />}
         {/* #2044: the modules in their reading order — quick-launch, sensors,
             the last ride (or, on a first open, the other ways to start), the
@@ -258,6 +266,7 @@ export function HomeView(props: HomeViewProps): JSX.Element {
             }}
           />
         )}
+        {props.browserCopy === undefined ? null : <RidesInThisBrowser />}
       </div>
     </div>
   );
@@ -300,7 +309,8 @@ function GettingStarted({
           </li>
         ) : null}
         <li>
-          <a href={hrefFor(routeById('game'))}>Ride a route</a> in the trainer game.
+          <a href={hrefFor(routeById('game'))}>Ride a route</a> in the trainer game, on your own,
+          with a pacer or in a group.
         </li>
         <li>
           <a href={hrefFor(routeById('workouts'))}>Follow a workout</a> on a smart trainer.

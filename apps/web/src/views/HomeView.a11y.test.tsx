@@ -208,7 +208,9 @@ describe('the home screen — #428', () => {
     // The words beside each link say where it goes.
     const line = (href: string): string =>
       main?.querySelector(`a[href="${href}"]`)?.closest('li')?.textContent ?? '';
-    expect(line(hrefFor(routeById('game')))).toBe('Ride a route in the trainer game.');
+    expect(line(hrefFor(routeById('game')))).toBe(
+      'Ride a route in the trainer game, on your own, with a pacer or in a group.',
+    );
     expect(line(hrefFor(routeById('workouts')))).toBe('Follow a workout on a smart trainer.');
     expect(line(hrefForFileJob('import'))).toBe('Bring rides in from a FIT, GPX or TCX file.');
     // No picture cards on a first open: they are what pushed the rest down.

@@ -1,0 +1,16 @@
+{
+  // What ships, with no Node: a `process`, a `Buffer` or a `node:` import here
+  // is a compile error, as it is a load error in the Workers runtime. The
+  // WebWorker library has the web's own classes; what the bucket binding looks
+  // like is written down in `serve.ts` rather than installed.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "WebWorker"],
+    "types": [],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.test.ts"]
+}

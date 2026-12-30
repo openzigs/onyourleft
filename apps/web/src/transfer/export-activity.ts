@@ -1069,7 +1069,29 @@ export function safeFileStem(name: string, fallback: string): string {
     // `..` is a path segment rather than a name.
     .replace(/^\.+/, '')
     .trim();
-  return safe === '' ? fallback : safe.slice(0, 120);
+  return safe === '' ? fallback : shortened(safe);
+}
+
+/** How long a stem may be, in JavaScript's own units and on the disk. */
+const STEM_UNITS = 120;
+
+/**
+ * A disk counts bytes and allows 255 for a whole name — #5068. This leaves room
+ * for what follows a stem: a second of its name, and `.record.json`.
+ */
+const STEM_BYTES = 200;
+
+/** The start of `name` that fits both, in whole characters. */
+function shortened(name: string): string {
+  const encoder = new TextEncoder();
+  let stem = '';
+  let bytes = 0;
+  for (const character of name) {
+    bytes += encoder.encode(character).length;
+    if (stem.length + character.length > STEM_UNITS || bytes > STEM_BYTES) break;
+    stem += character;
+  }
+  return stem;
 }
 
 /**

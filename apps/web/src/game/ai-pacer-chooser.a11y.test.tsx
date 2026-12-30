@@ -93,6 +93,8 @@ let mounted: Mounted | undefined;
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
+  // #5057: the device keeps the pacer's switch.
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 

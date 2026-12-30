@@ -13,7 +13,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { applyInsets, PIXEL_TABLET_LANDSCAPE_INSETS } from './insets';
+import { applyInsets, PIXEL_TABLET_LANDSCAPE_INSETS, resolvedInsets } from './insets';
 import { SUBPIXEL_TOLERANCE, openRide } from './ride-stage';
 import { PRODUCT_ORIGIN } from '../playwright.config';
 
@@ -133,9 +133,10 @@ async function openChooser(
 const CHOOSER_NOTICE_LABELS: Readonly<Record<ChooserNotices, readonly string[]>> = {
   promise: ['Your trainer'],
   release: ['Not released', 'Your trainer'],
-  // #1011: the realistic world is a compact line FIRST, so #503's promise —
+  // #5057: a trainer that was not released is ahead of the two switches too.
+  // #1011: under them the realistic world is a compact line FIRST, so #503's promise —
   // or here the trainer notice standing in its place — is last before Ride.
-  all: ['Realistic world', 'Not released', 'The road will not reach your trainer'],
+  all: ['Not released', 'Realistic world', 'The road will not reach your trainer'],
 };
 
 /**
@@ -874,7 +875,10 @@ test.describe('#1011 — route tiles, one full-width Ride, the realistic world i
       await openChooser(page, viewport, 'chooser', 'all');
       const line = await page.evaluate(() => {
         const world = document.querySelector<HTMLElement>('.oyl-chooser__world');
-        const notices = [...document.querySelectorAll('.oyl-chooser__notices > *')];
+        // #5057: of the notices under the two switches; *Not released* is above them.
+        const notices = [
+          ...document.querySelectorAll('.oyl-chooser__company ~ .oyl-chooser__notices > *'),
+        ];
         const summary = world?.querySelector('summary')?.getBoundingClientRect();
         const words = world?.querySelector('p');
         const range = document.createRange();
@@ -1017,6 +1021,164 @@ async function readRaceSwitch(
     };
   }, movedLast);
 }
+
+/*
+ * #5057 — THE PACER'S AND THE GROUP'S SWITCHES, BEFORE *RIDE*.
+ *
+ * At `scrollY === 0`, on every chooser viewport and with every stack of
+ * notices, both switches are whole on the screen, above *Ride*, the topmost
+ * thing at their own centres and 48 px targets. On an upright phone they were
+ * about 1200 px under the fold, below every route card. Turning one on in the other's
+ * place moves *Ride* nowhere; and under *Ride*, where the loadout is not beside
+ * the cards, a 48 px button leads to that one's settings and brings them into view.
+ * On a loop, what a lap race does to them is said in the same one line.
+ */
+test.describe('#5057 — the pacer and the group are chosen before Ride', () => {
+  const readCompany = (page: Page) =>
+    page.evaluate(() => {
+      const ride = document.querySelector('.oyl-chooser__go button');
+      if (ride === null) throw new Error('the chooser has no Ride');
+      const nav = document.querySelector<HTMLElement>('.oyl-nav')?.getBoundingClientRect();
+      const fold =
+        nav !== undefined && nav.width >= window.innerWidth - 1 ? nav.top : window.innerHeight;
+      return {
+        scrollY: window.scrollY,
+        fold,
+        rideTop: ride.getBoundingClientRect().top,
+        switches: [
+          ...document.querySelectorAll<HTMLInputElement>('.oyl-chooser__company input'),
+        ].map((input) => {
+          const row = input.closest('label');
+          if (row === null) throw new Error('a switch with no label');
+          const box = row.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return {
+            name: (row.textContent ?? '').trim(),
+            top: box.top,
+            bottom: box.bottom,
+            right: box.right,
+            height: box.height,
+            onTop: hit !== null && row.contains(hit),
+          };
+        }),
+      };
+    });
+
+  for (const notices of CHOOSER_NOTICE_STATES) {
+    for (const viewport of CHOOSER_VIEWPORTS) {
+      test(`notices ${notices}: both switches are whole on the screen above Ride — ${viewport.name}`, async ({
+        page,
+      }) => {
+        await openChooser(page, viewport, 'chooser', notices);
+        const seen = await readCompany(page);
+        console.log(
+          `#5057 notices ${notices} — ${viewport.name}: ${seen.switches.map((each) => `${each.name} ${each.top.toFixed(1)}–${each.bottom.toFixed(1)} px`).join('; ')}; Ride at ${seen.rideTop.toFixed(1)}, the fold at ${seen.fold.toFixed(1)}`,
+        );
+        expect(seen.scrollY).toBe(0);
+        expect(seen.switches.map((each) => each.name)).toEqual([
+          'Ride against a pacer',
+          'Ride with a group',
+        ]);
+        for (const each of seen.switches) {
+          expect(each.height, each.name).toBeGreaterThanOrEqual(48 - SUBPIXEL_TOLERANCE);
+          expect(each.top, each.name).toBeGreaterThanOrEqual(0);
+          expect(each.bottom, each.name).toBeLessThanOrEqual(seen.fold);
+          expect(each.bottom, each.name).toBeLessThanOrEqual(seen.rideTop);
+          expect(each.right, each.name).toBeLessThanOrEqual(viewport.width);
+          expect(each.onTop, `something covers ${each.name}`).toBe(true);
+        }
+      });
+    }
+  }
+
+  for (const viewport of CHOOSER_VIEWPORTS) {
+    test(`one in the other’s place moves Ride nowhere, and its settings are a press away — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openChooser(page, viewport, 'chooser');
+      await page.getByRole('switch', { name: 'Ride against a pacer' }).click();
+      const before = await readCompany(page);
+      await page.getByRole('switch', { name: 'Ride with a group' }).click();
+      await expect(page.getByText('The group has replaced the pacer on this ride.')).toBeVisible();
+      const after = await readCompany(page);
+      expect(after.rideTop + after.scrollY).toBeCloseTo(before.rideTop + before.scrollY, 0);
+      const speed = page.getByLabel(/^Group average speed/);
+      const toSettings = page.getByRole('button', { name: 'Set up the group' });
+      if (viewport.width >= 960) {
+        // Your ride stands beside the cards, so there is no way to it to offer.
+        await expect(toSettings).toBeHidden();
+        await expect(speed).toBeInViewport();
+        return;
+      }
+      await expect(speed).not.toBeInViewport();
+      expect((await toSettings.boundingBox())?.height).toBeGreaterThanOrEqual(48);
+      await toSettings.click();
+      await expect(page.getByRole('group', { name: 'The group', exact: true })).toBeFocused();
+      await expect(page.getByRole('heading', { name: 'The group' })).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  /*
+   * The press leaves a gap over the settings' heading, under the status bar
+   * where there is one. Flush with the top of the screen, a fraction of a
+   * pixel of the heading was cut off, at sizes that differ between Linux and a
+   * Mac, so the gap is measured: a whole pixel is the least that holds on both.
+   * ⚠️ The pacer's settings on the upright tablet are near the page's end, so
+   * the scroll stops short of the top there with or without the gap: the other
+   * five cases are the ones that go red without it.
+   */
+  for (const viewport of [
+    ...CHOOSER_VIEWPORTS.filter((each) => each.width < 960),
+    { name: 'an upright tablet, insets 36/32 — 800×1280', width: 800, height: 1280, insets: true },
+  ]) {
+    for (const [choice, way, heading] of [
+      ['Ride against a pacer', 'Set the pacer’s intensity', 'The pacer'],
+      ['Ride with a group', 'Set up the group', 'The group'],
+    ] as const) {
+      test(`${heading}: the way to its settings leaves a gap above them — ${viewport.name}`, async ({
+        page,
+      }) => {
+        await openChooser(page, viewport, 'chooser');
+        const covered = (await resolvedInsets(page)).top;
+        expect(covered).toBe(viewport.insets ? PIXEL_TABLET_LANDSCAPE_INSETS.top : 0);
+        await page.getByRole('switch', { name: choice }).click();
+        await page.getByRole('button', { name: way }).click();
+        await expect(page.getByRole('group', { name: heading, exact: true })).toBeFocused();
+        const title = page.getByRole('heading', { name: heading, exact: true });
+        await expect(title).toBeInViewport({ ratio: 1 });
+        const top = await title.evaluate((element) => element.getBoundingClientRect().top);
+        console.log(`#5057 ${heading} — ${viewport.name}: ${(top - covered).toFixed(2)} px of gap`);
+        expect(top - covered).toBeGreaterThanOrEqual(1);
+      });
+    }
+  }
+
+  for (const viewport of CHOOSER_VIEWPORTS) {
+    test(`a lap race and the pacer or the group, each said in the same line, and Ride does not move — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openChooser(page, viewport, 'chooser', 'promise', '&lap=riding');
+      const line = page.locator('.oyl-chooser__company-line');
+      const rideTop = async (): Promise<number> => {
+        const seen = await readCompany(page);
+        return seen.rideTop + seen.scrollY;
+      };
+      const pacer = page.getByRole('switch', { name: 'Ride against a pacer' });
+      await pacer.click();
+      const before = await rideTop();
+      await page.getByRole('switch', { name: 'Ride a lap race' }).click();
+      await expect(line).toHaveText('No pacer in a lap race. It stays on for your other rides.');
+      await expect(pacer).toBeChecked();
+      expect(await rideTop()).toBeCloseTo(before, 0);
+      await page.getByRole('switch', { name: 'Ride with a group' }).click();
+      await expect(line).toHaveText('The group has replaced the pacer and the lap race.');
+      expect(await rideTop()).toBeCloseTo(before, 0);
+      await page.getByRole('switch', { name: 'Ride a lap race' }).click();
+      await expect(line).toHaveText('The lap race has replaced the group on this ride.');
+      expect(await rideTop()).toBeCloseTo(before, 0);
+    });
+  }
+});
 
 test.describe('#1970 — the lap race’s switch is on the screen on a loop, on the tablet', () => {
   for (const notices of ['promise', 'all'] as const) {

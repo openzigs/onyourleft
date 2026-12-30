@@ -191,11 +191,17 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   `scripts/check-image-layers.sh`, and makes the pull-only bundle (`scripts/make-instance-bundle.sh`).
   A second job with **no checkout** brings the bundle up and requires `deploy.sh` to roll a
   never-ready image back to the published digest; only then, and only on a `v*` tag, does a third
-  job tag the digest `<version>` and attach the bundle to the release. It runs on a tag, by hand, and
-  on a same-repository pull request that touches the workflow, the Dockerfile, `deploy.sh` or either
-  script (pushing a candidate, promoting nothing). It is **not** a required check: the required
+  job tag the digest `<version>` (`scripts/tag-image-digest.sh`) and attach the bundle to the release.
+  It runs on a tag, by hand, and on a same-repository pull request that touches the workflow, the
+  Dockerfile, `deploy.sh` or one of the scripts (pushing a candidate, promoting nothing). Every run
+  that is not a release tag also tags its own digest in a scratch registry on the runner, with that
+  same script and the runner's own skopeo
+  ([#5058](https://github.com/openzigs/onyourleft/issues/5058)): v0.10.0 got no version tag because
+  its base had moved to zstd layers, and only a release ran the step. Before a release tag, run the
+  workflow by hand on the release branch, since the runner's tools change without a pull request
+  here. It is **not** a required check: the required
   `instance image` checker asks the layer question of every pull request's build as `IMG009`, and
-  the two scripts' suites run in the `checks` shard. ⚠️ Its GHCR package is private until the owner
+  the three scripts' suites run in the `checks` shard. ⚠️ Its GHCR package is private until the owner
   makes it public once, by hand, like the mirror's.
 - **An outage is named, not disguised.** The checker pulls the base image as its own step before it
   builds, so a registry that will not serve it fails as `IMG004`, naming the registry host (`ghcr.io`) and not
@@ -2687,6 +2693,17 @@ demo output `bake` built to GitHub Pages after `publish`; it alone holds `pages:
 as its source. [`docs/demo-embedding.md`](../demo-embedding.md) gives the release URLs and the
 Pages URL.
 
+[`.github/workflows/web-app-release.yml`](../../.github/workflows/web-app-release.yml) — **`Browser
+copy release`** ([#5059](https://github.com/openzigs/onyourleft/issues/5059),
+[ADR 0123](../adr/0123-a-copy-of-the-app-that-opens-in-a-browser.md) D-5) — on `workflow_dispatch`
+from `main` only, it builds a tagged release's browser copy, adds the files earlier releases' open
+pages may still ask for, and keeps it as the run's artifact. ⚠️ **It uploads nothing and holds no
+secret**: [`instance.md`](instance.md) section 5 lets no workflow hold a deploy credential, and
+`deploy.test.sh` refuses this one by name. The maintainer uploads the artifact. It has no pull-request
+trigger and no tag trigger, on purpose. It is not a required check and **has never run**;
+`tools/web-app/web-app-release.test.ts` holds its trigger, runner, pins and lack of secrets, and runs its
+input check over a repository of its own. [`docs/web-app.md`](../web-app.md) is the maintainer's page.
+
 [`.github/workflows/roadmap.yml`](../../.github/workflows/roadmap.yml) — **`Roadmap board sync`**
 ([#1348](https://github.com/openzigs/onyourleft/issues/1348)) — runs
 [`scripts/sync-roadmap.py`](../../scripts/sync-roadmap.py) at 04:41 UTC nightly and on
@@ -3845,6 +3862,15 @@ The cases are 472 + 379 + 497 + 587 + 967 + 566 = 3 468. Counted again on 2026-1
 has 499 (#4736 added two, 3 470 in all) and `browser-4` has 590: 3 473. The demo's two specs are still in
 `browser-3` with no spec that reaches the ride harness, and the `game` run still follows its part
 (`nightly-split.test.ts` holds both, as before).
+
+**The browser copy's spec is in `browser-4`** ([#5059](https://github.com/openzigs/onyourleft/issues/5059)):
+`web-app`, fourteen cases, 30 s alone on a Mac, two builds of the app among it. It sorts last, so it
+starts when a worker comes free. **Not read on a runner**: `browser-4` was at 69 % of its stop on the
+EPYC 7763, and 45 to 75 s more in one of its three workers is an estimate.
+
+**The map host's spec is in `browser-6`** ([#5060](https://github.com/openzigs/onyourleft/issues/5060)):
+`map-host`, five cases, 15 s alone in one worker on a Mac. **Not read on a
+runner.**
 
 **The tutorial film's cases are two files, in two parts.** On an EPYC 7763, the `chromium` run of
 `browser-6` took 426 to 450 s in six queue runs of 2026-12-27 and -28 without `tutorial` (#5009),

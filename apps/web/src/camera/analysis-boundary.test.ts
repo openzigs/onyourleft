@@ -55,6 +55,9 @@ const MAY_NAME_HTTP_TYPES: readonly string[] = [
   // reader above it (`terrain/route-heights.ts`) and the port the planner is
   // handed (`terrain/heights.ts`) name no HTTP type.
   join('terrain', 'terrain-source.ts'),
+  // #5060: test support, never shipped — a map host's refusals, as the
+  // `Response` a `fetch` would hand back.
+  join('map', 'map-host-testing.ts'),
 ];
 
 /**
