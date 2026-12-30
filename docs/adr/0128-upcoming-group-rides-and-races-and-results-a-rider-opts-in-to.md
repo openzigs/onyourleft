@@ -9,7 +9,8 @@
 - **Issue**: [#5111](https://github.com/openzigs/onyourleft/issues/5111), under
   [#16](https://github.com/openzigs/onyourleft/issues/16); the screens began in
   [#5109](https://github.com/openzigs/onyourleft/issues/5109)
-- **Number**: **0128**. 0127 is claimed by [#5106](https://github.com/openzigs/onyourleft/issues/5106)
+- **Number**: **0128**. 0127 is [ADR 0127](0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md), and
+  0129 is claimed by [#5116](https://github.com/openzigs/onyourleft/issues/5116)
 - **Revised** the same day, after a security review of the design and a code review
   ([the pull request](https://github.com/openzigs/onyourleft/pull/5113)), and again after a second round
   of both, with a new part the maintainer asked for: riders who choose to may compare race times
