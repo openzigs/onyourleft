@@ -748,7 +748,8 @@ Every new sentence, for approval. `{…}` is filled in.
 
 **For a server that asks for a membership** (D-16)
 
-- *Joining needs a membership on this server.* (no price, plan or link)
+- *Riding with others on this server is for members.* · *You can still ride everything on this device.* (ADR 0129
+  D-13's words, used here as they are)
 
 ### D-14 — Race times riders choose to share
 
@@ -903,7 +904,10 @@ ADR designs no payment.** It fixes what must hold here, whatever 0129 decides:
    the instance's own record and clock and never from what an app says. *Join*, *I'm in*, planning and the
    `me` side of D-14's reads all ask it, and nothing else does: whether a result is written follows from the
    answer at *Join*. It comes after D-2.1 and before any event or code is looked at, so a refusal is about
-   the caller alone and says nothing of any event.
+   the caller alone and says nothing of any event. **One exception is left room for, if the maintainer approves
+   guests (ADR 0129 Q3)**: at *Join* to a private room or a planned ride, by its code, the same function may
+   answer *yes, as a guest*. It then has to look at the code first, so a wrong code gets the answer it gets
+   today, the same for everybody, and only somebody who holds the right one learns that no guest place is left.
 2. **It is an operator's setting, and "everybody" is its default.** A server somebody runs themselves is
    untouched, and nothing here needs a paid service (ADR 0036 D-7). The first part may ship with the function
    answering yes.
@@ -911,8 +915,11 @@ ADR designs no payment.** It fixes what must hold here, whatever 0129 decides:
    and who came back. Shared times **stay as they are** when a membership ends, and the rider can still stop
    sharing. The only other choice this ADR leaves open is to clear them for good, as stopping does. A pause that
    can be undone is not open.
-4. **A lapse takes no seat.** It is read at *Join* and at no other time in a ride. A dropped connection and a
-   *Join* again to the same ride (D-9.2) are the same ride. The result of a race begun before the lapse is
+4. **A lapse takes no seat.** Membership is read at *Join* and at no other time in a ride, so it never takes
+   a seat from somebody who is riding. **Coming back to the same ride (D-9.2) needs no new check within 10
+   minutes** of the connection being lost or of leaving. After that, *Join* reads the membership again, as ADR
+   0129 D-4 has it; without a limit a rider could come back to an always-on ride for ever. A rider refused then
+   goes on riding alone, in the same gradient session, as in D-9.2. The result of a race begun before the lapse is
    written, and read, as if nothing had happened. No payment state has any path to a trainer.
 5. **A rider's own results are never held back.** With no membership they can still read, export and delete
    them, turn either switch off, turn a name off, withdraw a consent, block, report and erase the account.
@@ -921,7 +928,8 @@ ADR designs no payment.** It fixes what must hold here, whatever 0129 decides:
    on it. The answer is the same as ever. A lapse deletes nothing.
 6. **A lapse is not a suspension.** The two are separate states. What D-3.2, D-8.4 and D-14.4 do on a suspension
    does not happen on a lapse.
-7. **The app has no price, no plan and no payment link**, and *Join* starts no charge.
+7. **The app has no price, plan or payment link, unless ADR 0129's Q1 changes that for iOS**, and *Join*
+   starts no charge on any platform.
 8. **Nothing about a payment is stored near results**: no payer's name or address becomes a display name, and
    no payment id is in the event, result or sharing tables, in another rider's export, or in a log.
 9. **It replaces none of D-2.3**: the age statement, the week and the three rides stay for everybody.
