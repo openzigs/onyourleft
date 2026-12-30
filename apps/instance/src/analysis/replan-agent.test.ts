@@ -472,6 +472,21 @@ describe('budgets (ADR 0048 D-11): 4 turns, 3 tool calls, 45 s, 16 000 tokens', 
     expect(
       (await run(scriptedModel({ ok: false, failure: 'model-without-tools' }))).outcome,
     ).toStrictEqual({ kind: 'failed', why: 'model-without-tools' });
+    // #4002: no credit before any turn was billed releases the job; after one, it does not.
+    const noCredit = { ok: false, failure: 'no-credit' } as const;
+    expect((await run(scriptedModel(noCredit))).outcome).toStrictEqual({
+      kind: 'failed',
+      why: 'model-refused',
+      unbilled: true,
+    });
+    expect((await run(scriptedModel({ ok: false, failure: 'refused' }))).outcome).toStrictEqual({
+      kind: 'failed',
+      why: 'model-refused',
+    });
+    expect((await run(scriptedModel(calls(['ride_so_far', {}]), noCredit))).outcome).toStrictEqual({
+      kind: 'failed',
+      why: 'model-refused',
+    });
     const model = scriptedModel(calls(['set_resistance', { watts: 500 }]), text(ANSWER));
     const { outcome, events } = await run(model);
     expect(outcome.kind).toBe('proposed');

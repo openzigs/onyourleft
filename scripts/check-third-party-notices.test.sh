@@ -985,6 +985,31 @@ generate
 assert_exit 'a committed font file that is not in the repository fails' 1
 assert_says 'as NOT005, naming it' 'apps/web/src/design/fonts/gone.woff2'
 
+# A server's own fonts (#5114): the same reviewed entry, in the server's list
+# and the server's document, and in no other.
+new_fixture
+closure @onyourleft/instance '{}'
+mkdir -p "${tmp}/apps/instance/src/site" "${tmp}/apps/web/tools/fonts/face"
+printf '{}\n' > "${tmp}/apps/instance/src/site/built.json"
+printf 'Copyright 2017 The Face Project Authors\n\nSIL OPEN FONT LICENSE fixture text\n' \
+  > "${tmp}/apps/web/tools/fonts/face/OFL.txt"
+printf '%s\n' '{"committedFonts":[{"name":"Face","version":"1.0","licence":"OFL-1.1","files":["apps/instance/src/site/built.json"],"licenceFile":"apps/web/tools/fonts/face/OFL.txt","by":"a script"}]}' \
+  > "${tmp}/apps/instance/third-party-notices.json"
+generate
+assert_exit 'generates with a font a server serves' 0
+if grep -qF 'Face 1.0 — OFL-1.1: apps/instance/src/site/built.json (a script)' "${tmp}/${INSTANCE_DOCUMENT}" &&
+  grep -qF 'Copyright 2017 The Face Project Authors' "${tmp}/${INSTANCE_DOCUMENT}" &&
+  grep -qF 'SIL OPEN FONT LICENSE fixture text' "${tmp}/${INSTANCE_DOCUMENT}"; then
+  ok "the server's document lists it and reproduces its licence, verbatim"
+else
+  bad "the server's document lists it and reproduces its licence, verbatim" "$(cat "${tmp}/${INSTANCE_DOCUMENT}")"
+fi
+assert_document_lacks "and it is NOT in the app's notices" 'Name: Face'
+rm "${tmp}/apps/web/tools/fonts/face/OFL.txt"
+generate
+assert_exit "a server's font whose licence file is gone fails" 1
+assert_says 'as NOT005, naming the font' 'NOT005 the committed font Face 1.0 names files that are not in the repository'
+
 new_fixture
 generate
 assert_document_has 'says so when no font is committed, rather than leaving part 5 out' \

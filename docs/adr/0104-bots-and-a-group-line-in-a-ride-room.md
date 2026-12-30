@@ -571,3 +571,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   class is offered or selected, no video and no audio is served, and no course content is served
   from an instance. Row 4 is a note of risk and stays one; ADR 0115 D-7 clears nothing. Nothing
   else in this ADR changes. This entry is a pointer.
+- **2026-12-30** — **D-1.6, and D-8's rows *"no bot pacer in rooms"* and *"no keep-together in the first
+  group ride"*, are superseded in part by [ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**
+  ([#5111](https://github.com/openzigs/onyourleft/issues/5111)), **Accepted** by the maintainer on that date, for a ride with a pacer alone: it may have one
+  marked bot with no line, and may keep its riders near it by a bounded factor on how fast the road passes,
+  which is offered to nobody before it has been ridden on a real trainer. **A room with a line is
+  unchanged, D-4.2 included, and so is a ride with neither.** **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
+  points there; nothing else in this ADR changes.

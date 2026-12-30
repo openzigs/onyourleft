@@ -29,7 +29,7 @@ owner, and `git log` gives every commit to the same author.
 | `words.ts` | `durationText`, `bytesText`, `countText`, `momentText`: time, size, counts and a moment in the zone the caller names, with the zone named (#2917), in words |
 | `status.ts` | `statusRows` and the rows it is built from (`diskRow`, `lastBackupRow`), `compareWithMainUrl`, the closed-word tables (migrations, keys, disks, the newest backup's off-box copy, the tunnel), and Status's sentences |
 | `accounts.ts` | `REGISTRATION_MODE_TEXT`, the one table the registration mode's short line and sentence are read from, and `MODERATORS_ALWAYS_JOIN` |
-| `backups.ts` | The Backups section's sentences, a snapshot's off-box words, `backupsStaleText` and `snapshotPlace` |
+| `backups.ts` | The Backups section's sentences, a snapshot's off-box words, those of a deployment that makes the copy itself (#5117), `backupsStaleText` and `snapshotPlace` |
 | `analysis.ts` | AI backend's sentences, headings and closed-word tables (where the model is set, its state, the server's state, a tool check's outcome, the owner's own key), and the lines drawn from the routes' answers: `aiNowLines`, `modelLine`, `gpuFitText`, `jobLine`, `jobCountLines`, `ownKeyText`, and `analysisHolds`, which says whether a read-back holds a change. Moved from `OperateAnalysisPanel.tsx` by #2648; on 2026-11-16 `git blame` gives every line of that file to the owner |
 
 A row is `{ label, value, code, warning }`: `code` says the value is a machine name (the deployed

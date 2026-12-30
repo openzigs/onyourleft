@@ -91,7 +91,27 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         each ask `listHiddenItemsOfRoom`. Since
                         #909 `/terms` serves the operator's own terms file
                         (`src/terms.ts`, never a default), named by date in
-                        `GET /instance`. Behind a
+                        `GET /instance`. Since #5114 the project's
+                        hosted instance has a public site,
+                        `src/site/`: the welcome page at `/`
+                        (`welcome.ts`; a route with `served`,
+                        so on every other instance the path has
+                        NO route), one frame and one set of
+                        headers (`page.ts`) for it, the
+                        documents, `/legal` and `/terms`, and a
+                        page for a browser at an address that is
+                        not there (`handler.ts`
+                        §`isMissingPage`; every other caller's
+                        JSON is unchanged). ⚠️ Its pages carry
+                        their type and pictures as `data:`, and
+                        its sheet is admitted by hash, so an
+                        inline `style` is not drawn. `built.json`
+                        is `site:generate`'s (it needs `cwebp`,
+                        for the logo), and `scene.json`
+                        the web a11y gate's. ⚠️ It names no
+                        price, plan or sign-in, and nothing that
+                        says iOS or a browser can connect.
+                        Behind a
                         proxy the sign-in rate limits read the client's
                         address from `OYL_INSTANCE_CLIENT_ADDRESS_HEADER`
                         (`cf-connecting-ip` behind the tunnel), and only
@@ -269,6 +289,14 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         and log source are its own. ⚠️ It grants nothing
                         the tunnel does not: Docker Desktop lets the tunnel
                         container reach it.
+                        Since #5122 (ADR 0130 D-2.2) `handler.ts`
+                        §`mainListenerServesAdmin` says which MAIN listener
+                        has the pages: not the hosted instance's
+                        (`OYL_INSTANCE_PROJECT_DOCUMENTS`), nor one behind a
+                        funnel. There `/admin` matches no route and is
+                        answered AS a missing one, never in front of the
+                        table. ⚠️ A new admin route is red in
+                        `admin/every-route.test.ts` until it has a decision.
                         Since #2645 the pages: the shell (`admin/pages.ts`),
                         Status and the operator log, each the route's answer
                         through that seam and never a store read, answered
@@ -301,6 +329,21 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         Since #2651 Recent problems draws `GET
                         /v1/operate/logs` as given, escaped, with no
                         redaction of its own and no second source.
+                        Since #5124 `src/alerts/` pushes admin sign-ins,
+                        passkeys, refused changes and new reports to an ntfy
+                        topic, only with `ntfy-url` in the secrets folder.
+                        ⚠️ On the box that is the instance's OWN topic
+                        (`ntfy-url-instance`), never the box's, which
+                        `alerting.sh` refuses to give it. ⚠️ What a stranger
+                        can cause never shares a kind with what only a rider
+                        or a signed-in session can, and an `admin_refused`
+                        kind is a sign-in's or a session's, never both. It POLLS
+                        the operator log and the queue
+                        (`SqlStore.alertActivity`, counts alone), so no
+                        action knows of it or waits. ⚠️ Every sentence is
+                        fixed in `alerts/phone-alerts.ts` and listed in
+                        `docs/self-hosting/vps.md` 7.5: never add a name, an
+                        id, a count, an address or a link to one.
                         Since #2783 `admin/qr.ts` draws the card and a
                         claim or invite code as one SVG QR (`uqr`, ADR
                         0037's 2026-11-18 row) and `pages.ts`

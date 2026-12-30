@@ -212,15 +212,30 @@ case "${0##*/}" in
       *ips-v6*) cat "${F}/cf-v6" ;;
       # security.txt (#3733): the body, then curl's -w trailer, as one file.
       *'/.well-known/security.txt'*) cat "${F}/security-txt" 2> /dev/null || exit 22 ;;
+      # B2 (#5115): the body, then curl's -w trailer, the HTTP status. A
+      # `b2-<call>-status` file gives another status, and 000 is no answer.
+      # The sign-in answers 400 in any version but v4, as B2 does for a key
+      # made in its present format.
       *b2_authorize_account*)
         printf '%s\n' "$*" > "${F}/b2-args"
         cat > "${F}/b2-config"
-        cat "${F}/b2-authorize" 2> /dev/null
+        status="$(cat "${F}/b2-authorize-status" 2> /dev/null || printf 200)"
+        case "$*" in */b2api/v4/*) ;; *) status=400 ;; esac
+        case "${status}" in
+          000) ;;
+          200) cat "${F}/b2-authorize" 2> /dev/null ;;
+          *) printf '{ "code": "bad_request", "message": "fixture refusal", "status": %s }\n' "${status}" ;;
+        esac
+        printf '\n%s' "${status}"
+        [ "${status}" != 000 ] || exit 7
         ;;
       *b2_list_buckets*)
         printf '%s\n' "$*" > "${F}/b2-list-args"
         cat > "${F}/b2-list-config"
-        cat "${F}/b2-buckets" 2> /dev/null
+        status="$(cat "${F}/b2-list-status" 2> /dev/null || printf 200)"
+        [ "${status}" != 200 ] || cat "${F}/b2-buckets" 2> /dev/null
+        printf '\n%s' "${status}"
+        [ "${status}" != 000 ] || exit 7
         ;;
       *' http://'*) cat "${F}/http-redirect" 2> /dev/null ;;
       *' -D - '*) cat "${F}/https-headers" 2> /dev/null ;;
@@ -603,6 +618,10 @@ alerting_fixtures() {
   printf 'https://ntfy.example.org/your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url"
   printf 'https://hc-ping.example.org/your-check\n' > "${ROOT}/etc/onyourleft/healthchecks-url"
   printf '0 600\n' | put stat-ntfy-url
+  printf 'https://ntfy.example.org/another-your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url-instance"
+  printf 'https://ntfy.example.org/another-your-topic\n' > "${ROOT}${DEPLOY}/secrets/ntfy-url"
+  printf '0 600\n' | put stat-ntfy-url-instance
+  printf '1000 600\n' | put stat-secrets-ntfy-url
   printf '0 600\n' | put stat-healthchecks-url
   printf 'enabled\n' | put systemctl-is-enabled-onyourleft-daily-check.timer
   printf 'enabled\n' | put systemctl-is-enabled-onyourleft-host-metrics.timer
@@ -642,7 +661,7 @@ services:
     image: onyourleft-restic:0123456789ab
     read_only: true
 EOF
-  b2_answer '"writeFiles", "listBuckets", "listFiles", "readFiles"' '"fixturebucketid"'
+  b2_answer '"writeFiles", "listBuckets", "listFiles", "readFiles"' "${B2_BUCKET}"
   b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
 }
 
@@ -666,30 +685,47 @@ b2_rules() {
 EOF
 }
 
+# b2_says <case> <FAIL line>: the last run printed that whole line.
+b2_says() { if grep -qxF -- "FAIL $2" <<< "${out}"; then ok "$1"; else bad "$1"; fi; }
+
 # snapshot_at <time>: restic's `snapshots --json` with one snapshot at that time.
 snapshot_at() {
   printf '[{"time":"%s","tree":"aa11","paths":["/backups"],"hostname":"onyourleft","username":"","id":"bb22","short_id":"bb22"}]\n' \
     "$1" > "${F}/restic-snapshots"
 }
 
-# b2_answer <capabilities> <bucket id or null>: b2_authorize_account's answer.
+# b2_answer <capabilities> <buckets, a JSON list or null>:
+# b2_authorize_account's answer, in the shape v4 gives (#5115). groupsApi's own
+# `capabilities` comes first, where a reader that took the first would find it.
+B2_BUCKET='[ { "id": "fixturebucketid", "name": "fixture-bucket" } ]'
 b2_answer() {
   cat > "${F}/b2-authorize" << EOF
 {
-  "absoluteMinimumPartSize": 5000000,
   "accountId": "fixtureaccount",
-  "allowed": {
-    "bucketId": $2,
-    "bucketName": "fixture-bucket",
-    "capabilities": [
-      $1
-    ],
-    "namePrefix": null
+  "apiInfo": {
+    "groupsApi": {
+      "capabilities": [ "all" ],
+      "groupsApiUrl": "https://api000.backblazeb2.com",
+      "infoType": "groupsApi"
+    },
+    "storageApi": {
+      "absoluteMinimumPartSize": 5000000,
+      "allowed": {
+        "buckets": $2,
+        "capabilities": [
+          $1
+        ],
+        "namePrefix": null
+      },
+      "apiUrl": "https://api000.backblazeb2.com",
+      "downloadUrl": "https://f000.backblazeb2.example.org",
+      "infoType": "storageApi",
+      "recommendedPartSize": 100000000,
+      "s3ApiUrl": "https://s3.example.org"
+    }
   },
-  "apiUrl": "https://api000.backblazeb2.com",
-  "authorizationToken": "fixture-session-token",
-  "downloadUrl": "https://f000.backblazeb2.example.org",
-  "recommendedPartSize": 100000000
+  "applicationKeyExpirationTimestamp": null,
+  "authorizationToken": "fixture-session-token"
 }
 EOF
 }
@@ -746,6 +782,7 @@ INSIDE_NAMES=(
   "inside: sshd offers only hybrid post-quantum key exchange"
   "inside: mail links off until the App Link is verified (#3909)"
   "inside: sudo asks the ops user for a password"
+  "inside: the instance pushes to a topic of its own, not the box's"
 )
 SUDO_PASSWORD="inside: sudo asks the ops user for a password"
 SSHD_KEX="inside: sshd offers only hybrid post-quantum key exchange"
@@ -835,7 +872,7 @@ edit() {
 # so the whole suite and the five parts run each case alike.
 
 # The lines before the off-box backup's, which the three host parts run.
-LINES_BEFORE_BACKUP='check_ufw check_sshd check_sudo_password check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
+LINES_BEFORE_BACKUP='check_ufw check_sshd check_sudo_password check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_instance_topic check_alerting_timers check_alloy_secrets'
 
 if part host; then
 
@@ -1230,6 +1267,7 @@ INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 # The compose stack (#3729): each line has fixtures that turn it, and only it, red.
 STACK_PORTS_NAME="${INSIDE_NAMES[19]}"
 STACK_IMAGES_NAME="${INSIDE_NAMES[20]}"
+TOPIC_NAME="inside: the instance pushes to a topic of its own, not the box's"
 STACK_SECRETS_NAME="${INSIDE_NAMES[21]}"
 STACK_ENV_NAME="${INSIDE_NAMES[22]}"
 TRACKERS_NAME="${INSIDE_NAMES[24]}"
@@ -1318,8 +1356,9 @@ expect "inside: the secrets folder mounted on the backup" "${STACK_SECRETS_NAME}
 new_inside
 rm -f "${ROOT}${DEPLOY}/secrets/"*
 run_inside
-# Alloy's copy of the metrics token is now not the instance's (there is none).
-expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}" "${ALLOY_NAME}"
+# Alloy's copy of the metrics token is now not the instance's (there is none),
+# and the instance's topic is not the one it was given.
+expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}" "${TOPIC_NAME}" "${ALLOY_NAME}"
 
 new_inside
 printf 'OYL_INSTANCE_SECRET_KEY=0123456789abcdef\n' >> "${F}/container-c2.env"
@@ -1548,6 +1587,81 @@ new_inside
 rm -f "${ROOT}/etc/onyourleft/ntfy-url"
 run_inside
 expect "inside: no topic file" "${PUSHES_NAME}"
+
+# The instance's own topic (#5124).
+new_inside
+rm -f "${ROOT}/etc/onyourleft/ntfy-url-instance" "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: no topic for the instance is no failure"
+if grep -qxF "PASS inside: the instance's phone pushes are off: there is no /etc/onyourleft/ntfy-url-instance" <<< "${out}"; then
+  ok "inside: no topic for the instance is said plainly"
+else
+  bad "inside: no topic for the instance is said plainly"
+fi
+
+new_inside
+rm -f "${ROOT}/etc/onyourleft/ntfy-url-instance"
+run_inside
+expect "inside: the instance has a topic the box did not give it" "${TOPIC_NAME}"
+
+new_inside
+rm -f "${ROOT}/etc/onyourleft/ntfy-url-instance" "${ROOT}${DEPLOY}/secrets/ntfy-url"
+ln -s nowhere "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: a dead link in the copy's place, with no topic for the instance" "${TOPIC_NAME}"
+
+for same in 'https://ntfy.example.org/your-topic' 'https://ntfy.example.org/your%2Dtopic/' 'https://another.example.org/Your-Topic?up=1' \
+  'https://ntfy.example.org/your-topic/publish'; do
+  new_inside
+  printf '%s\n' "${same}" | tee "${ROOT}/etc/onyourleft/ntfy-url-instance" > "${ROOT}${DEPLOY}/secrets/ntfy-url"
+  run_inside
+  expect "inside: the instance was given the box's topic, as it can be written (${#same} characters)" "${TOPIC_NAME}"
+done
+
+new_inside
+printf '0 644\n' | put stat-ntfy-url-instance
+run_inside
+expect "inside: the instance's topic file readable by others" "${TOPIC_NAME}"
+
+new_inside
+printf 'http://ntfy.example.org/another-your-topic\n' | tee "${ROOT}/etc/onyourleft/ntfy-url-instance" > "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: the instance's topic is not https" "${TOPIC_NAME}"
+
+new_inside
+printf 'https://ntfy.example.org/an-older-your-topic\n' > "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: the instance's copy is not the topic it was given" "${TOPIC_NAME}"
+
+# In the folder the container can write to: a pipe must not hold the check up,
+# and a link to the right content is still a link. (A bound of the suite's own,
+# so that a check that waits is a failure and not a hung suite.)
+new_inside
+rm -f "${ROOT}${DEPLOY}/secrets/ntfy-url" "${ROOT}${DEPLOY}/secrets/metrics-token"
+mkfifo "${ROOT}${DEPLOY}/secrets/ntfy-url" "${ROOT}${DEPLOY}/secrets/metrics-token"
+(sleep 20 && while :; do
+  for pipe in ntfy-url metrics-token; do printf 'late\n' 1<> "${ROOT}${DEPLOY}/secrets/${pipe}"; done
+  sleep 1
+done) > /dev/null 2>&1 &
+waker=$!
+started="${SECONDS}"
+run_inside
+took=$((SECONDS - started))
+kill "${waker}" 2> /dev/null
+wait "${waker}" 2> /dev/null
+expect "inside: pipes in the instance's secrets folder are not read" "${TOPIC_NAME}" "${ALLOY_NAME}"
+if [ "${took}" -lt 20 ]; then
+  ok "inside: a pipe in the instance's secrets folder is not waited on"
+else
+  bad "inside: a pipe in the instance's secrets folder is not waited on"
+fi
+
+new_inside
+cp "${ROOT}/etc/onyourleft/ntfy-url-instance" "${tmp}/elsewhere"
+rm -f "${ROOT}${DEPLOY}/secrets/ntfy-url"
+ln -s "${tmp}/elsewhere" "${ROOT}${DEPLOY}/secrets/ntfy-url"
+run_inside
+expect "inside: a link in the copy's place is not followed" "${TOPIC_NAME}"
 
 new_inside
 printf 'disabled\n' | put systemctl-is-enabled-onyourleft-daily-check.timer
@@ -1868,7 +1982,7 @@ expect "inside: restic could not list the snapshots" "${RESTIC_AGE_NAME}"
 
 INSIDE_ONLY='check_b2'
 new_inside
-b2_answer '"deleteFiles", "listBuckets", "listFiles", "readFiles", "writeFiles"' '"fixturebucketid"'
+b2_answer '"deleteFiles", "listBuckets", "listFiles", "readFiles", "writeFiles"' "${B2_BUCKET}"
 run_inside
 expect "inside: a B2 key with deleteFiles" "${B2_KEY_NAME}"
 
@@ -1876,24 +1990,59 @@ new_inside
 b2_answer '"listBuckets", "listFiles", "readFiles", "writeFiles"' null
 run_inside
 expect "inside: a B2 key for every bucket" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+for among in '[]' '[ { "id": "fixturebucketid", "name": "fixture-bucket" }, { "id": "otherbucketid", "name": null } ]'; do
+  new_inside
+  b2_answer '"listBuckets", "listFiles", "readFiles", "writeFiles"' "${among}"
+  run_inside
+  expect "inside: a B2 key whose buckets are ${among:0:4}..." "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+  b2_says "inside: and it says the key is not limited to one bucket" "${B2_KEY_NAME} -- the key is not limited to one bucket"
+  if [ ! -e "${F}/b2-list-config" ]; then ok "inside: and no bucket of such a key is asked about"; else bad "inside: and no bucket of such a key is asked about"; fi
+done
+
+# A refused sign-in, an answer with no rights in it and no answer at all are
+# three different FAILs (#5115), and the status is all that is printed of one.
+for status in 400 401; do
+  new_inside
+  printf '%s' "${status}" > "${F}/b2-authorize-status"
+  run_inside
+  expect "inside: B2 answers the sign-in with ${status}" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+  b2_says "inside: and the FAIL names HTTP ${status}" "${B2_KEY_NAME} -- B2 refused the sign-in: HTTP ${status}"
+  if [ ! -e "${F}/b2-list-config" ]; then ok "inside: and nothing more is asked of B2 (${status})"; else bad "inside: and nothing more is asked of B2 (${status})"; fi
+done
+new_inside
+printf '{ "accountId": "fixtureaccount", "apiInfo": { "groupsApi": { "capabilities": [ "all" ] } } }\n' > "${F}/b2-authorize"
+run_inside
+expect "inside: B2 signs the key in and names no right of its storage API" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+b2_says "inside: and that is not called an HTTP error" "${B2_KEY_NAME} -- B2 signed the key in and did not say what it may do"
+new_inside
+printf 403 > "${F}/b2-list-status"
+run_inside
+expect "inside: B2 refuses to list the bucket" "${B2_RULE_NAME}"
+b2_says "inside: and the FAIL names HTTP 403" "${B2_RULE_NAME} -- B2 refused to list the bucket: HTTP 403"
 
 # An allow-list: any capability beyond the four is a FAIL, whichever it is,
 # and so is one of the four missing.
 for extra in writeBuckets bypassGovernance writeFileRetentions shareFiles; do
   new_inside
-  b2_answer "\"listBuckets\", \"listFiles\", \"readFiles\", \"writeFiles\", \"${extra}\"" '"fixturebucketid"'
+  b2_answer "\"listBuckets\", \"listFiles\", \"readFiles\", \"writeFiles\", \"${extra}\"" "${B2_BUCKET}"
   run_inside
   expect "inside: a B2 key with ${extra} as well" "${B2_KEY_NAME}"
 done
 new_inside
-b2_answer '"listBuckets", "listFiles", "writeFiles"' '"fixturebucketid"'
+b2_answer '"listBuckets", "listFiles", "writeFiles"' "${B2_BUCKET}"
 run_inside
 expect "inside: a B2 key without readFiles" "${B2_KEY_NAME}"
 
 new_inside
-: | put b2-authorize
+printf 000 > "${F}/b2-authorize-status"
 run_inside
 expect "inside: B2 did not answer" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+b2_says "inside: and it says so" "${B2_KEY_NAME} -- B2 did not answer the sign-in"
+new_inside
+printf 000 > "${F}/b2-list-status"
+run_inside
+expect "inside: B2 did not answer about the bucket" "${B2_RULE_NAME}"
+b2_says "inside: and it says so of the bucket" "${B2_RULE_NAME} -- B2 did not answer when asked for the bucket"
 
 new_inside
 rm "${ROOT}${DEPLOY}/secrets-restic/b2-credentials"
@@ -1952,7 +2101,7 @@ new_inside
 run_inside
 if grep -qxF 'header = "Authorization: fixture-session-token"' "${F}/b2-list-config" 2> /dev/null &&
   grep -qxF 'data = "{\"accountId\":\"fixtureaccount\",\"bucketId\":\"fixturebucketid\"}"' "${F}/b2-list-config" &&
-  ! grep -qF fixture-session-token "${F}/b2-list-args" && grep -qF 'https://api000.backblazeb2.com/b2api/v2/b2_list_buckets' "${F}/b2-list-args"; then
+  ! grep -qF fixture-session-token "${F}/b2-list-args" && grep -qF 'https://api000.backblazeb2.com/b2api/v4/b2_list_buckets' "${F}/b2-list-args"; then
   ok "inside: the bucket is listed with the session token on curl's stdin, never in its arguments"
 else
   bad "inside: the bucket is listed with the session token on curl's stdin, never in its arguments"
@@ -2038,7 +2187,7 @@ expect "inside: an old complete snapshot fails though a newer incomplete one exi
 INSIDE_ONLY='check_b2'
 new_inside
 run_inside
-if grep -qF 'fixture-application-key-value' "${F}/b2-args" || ! grep -qxF 'user = "K004fixturekeyid:fixture-application-key-value"' "${F}/b2-config"; then
+if grep -qF 'fixture-application-key-value' "${F}/b2-args" "${F}/b2-list-args" || ! grep -qxF 'user = "K004fixturekeyid:fixture-application-key-value"' "${F}/b2-config"; then
   bad "inside: the B2 key reaches curl on stdin, never in its arguments"
 else
   ok "inside: the B2 key reaches curl on stdin, never in its arguments"

@@ -148,7 +148,11 @@ describe('the tunnel row follows the remote path (#2859)', () => {
     );
     const built = statusSources({
       // The home template's address, set whatever the path (`instance.env.example`).
-      server: { ...PATHS, tunnelReadyUrl: new URL('http://172.30.88.10:20241/ready') },
+      server: {
+        ...PATHS,
+        tunnelReadyUrl: new URL('http://172.30.88.10:20241/ready'),
+        offBoxSeparate: false,
+      },
       remotePath,
       keys: { show: () => Promise.reject(new Error('not asked here')) },
       now: () => 0,
@@ -173,6 +177,24 @@ describe('the tunnel row follows the remote path (#2859)', () => {
       const { built, fetch } = sources(path);
       expect(await built.tunnel(), String(path)).toEqual({ state: 'ready', connections: 2 });
       expect(fetch, String(path)).toHaveBeenCalledOnce();
+    }
+  });
+});
+
+describe('who makes the off-box copy (#5117)', () => {
+  it('is what the server configuration says, either way', () => {
+    for (const offBoxSeparate of [true, false]) {
+      const built = statusSources({
+        server: { ...PATHS, tunnelReadyUrl: undefined, offBoxSeparate },
+        remotePath: null,
+        keys: { show: () => Promise.reject(new Error('not asked here')) },
+        now: () => 0,
+        startedAt: 0,
+        resolve: () => Promise.reject(new Error('nothing is looked up')),
+        fetch: () => Promise.reject(new Error('nothing is fetched')),
+        disk: disks({}),
+      });
+      expect(built.offBoxSeparate).toBe(offBoxSeparate);
     }
   });
 });

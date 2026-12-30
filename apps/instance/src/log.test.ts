@@ -303,6 +303,8 @@ describe('which written lines are problems (#2614)', () => {
     ['refusing to serve', { event: 'refusing' }, true],
     // #3991: a job on the rider's own key whose reservation could not be released.
     ['hosted-AI release failed', { event: 'hosted-ai-release-failed' }, true],
+    // #4002: the project's key has no credit left.
+    ['hosted-AI no credit', { event: 'hosted-ai-no-credit' }, true],
     ['analysis job failed', { event: 'analysis-job', state: 'failed' }, true],
     ['analysis job done', { event: 'analysis-job', state: 'done' }, false],
     // #2859: each is optional — not set is not a problem; set and not working is.
@@ -329,6 +331,7 @@ describe('which written lines are problems (#2614)', () => {
     ['mail failed', { event: 'mail', state: 'failed', code: 'tls' }, true],
     ['mail refused by the budget', { event: 'mail', state: 'refused', code: 'budget' }, true],
     ['mail sent', { event: 'mail', state: 'sent' }, false],
+    ['a phone alert not taken', { event: 'phone-alert', state: 'failed', code: 'quota' }, true],
     ['an event not on the list', { event: 'listening' }, false],
   ];
 

@@ -90,6 +90,8 @@ const http = readConfig({
   // #3512: the hosted instance, and the operator's key offered to other riders.
   hosted: process.env.OYL_INSTANCE_HOSTED,
   shareModelKey: process.env.OYL_INSTANCE_SHARED_MODEL,
+  // #4002: extra fields of every request on that key.
+  sharedModelRequest: process.env.OYL_INSTANCE_SHARED_MODEL_REQUEST,
   // #4318: what one rider may keep and make. Unset on a self-hosted instance.
   storagePerRiderMb: process.env.OYL_INSTANCE_STORAGE_PER_RIDER_MB,
   ridesPerMonth: process.env.OYL_INSTANCE_RIDES_PER_MONTH,
@@ -156,6 +158,7 @@ const server = readServerConfig(
     adminPages: process.env.OYL_INSTANCE_ADMIN_PAGES,
     sealedRefuseV1: process.env.OYL_INSTANCE_REFUSE_CLASSICAL_SEALING,
     refuseHostedReplans: process.env.OYL_INSTANCE_REFUSE_HOSTED_REPLANS,
+    offBoxSeparate: process.env.OYL_INSTANCE_OFFBOX_SEPARATE,
     adminLoopbackPort: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PORT,
     adminLoopbackPeers: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PEERS,
     adminAddresses: process.env.OYL_INSTANCE_ADMIN_ADDRESSES,

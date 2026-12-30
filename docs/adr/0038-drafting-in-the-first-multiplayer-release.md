@@ -481,3 +481,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   - **Unchanged, by name**: D-1 to D-7, every other bullet of the 2026-12-20 entry, the protocol
     and the room (no message, field or version is added), and trainer control, which the
     strength still does not reach.
+- **2026-12-30** — **One sentence of the 2026-11-28 entry above, *"A lone bot pacer is still not offered
+  in any room"*, is superseded in part by [ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**
+  ([#5111](https://github.com/openzigs/onyourleft/issues/5111)), **Accepted** by the maintainer on that date. A room of kind `ride` may have one pacer and
+  no line. **D-5's rule stands for it: nobody shelters behind that pacer.** Race rooms are unchanged. **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
+  points there; nothing else in this ADR changes.

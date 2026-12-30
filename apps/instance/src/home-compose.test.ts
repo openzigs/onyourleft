@@ -478,6 +478,11 @@ describe('deploy/home/compose.yaml — every setting the server reads reaches it
     expect(instance).toMatch(/^ {6}OYL_INSTANCE_PROJECT_DOCUMENTS: 'off'\r?$/m);
     expect(instance).toMatch(/^ {6}OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE: 'off'\r?$/m);
   });
+
+  it('never says the off-box copy is made elsewhere: its backup service makes it, so one missing is warned of (#5117)', () => {
+    expect(instance).toMatch(/^ {6}OYL_INSTANCE_OFFBOX_SEPARATE: 'off'\r?$/m);
+    expect(service('backup')).toMatch(/- --copy-to\s+- \/offbox/);
+  });
 });
 
 describe('deploy/home/compose.yaml — the tunnel’s readiness (#2604)', () => {

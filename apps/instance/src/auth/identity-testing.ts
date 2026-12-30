@@ -75,7 +75,7 @@ import { createOperate, type OperateRoomSources } from '../operate/operate.ts';
 import { diskSpace, keysState, tunnelReadiness, type StatusSources } from '../operate/status.ts';
 import { createSealed, sha256, type Sealed } from '../sealed/sealed.ts';
 import { currentHybridKey, sealFor } from '../sealed/sealed-testing.ts';
-import { matchPath } from '../handler.ts';
+import { mainListenerServesAdmin, matchPath } from '../handler.ts';
 import { ROUTES } from '../routes.ts';
 import {
   createIdentity,
@@ -748,6 +748,7 @@ export async function startIdentityInstance(
       origin: TEST_ORIGIN,
       ownerKey: rest.moderators?.owner,
       secretKeySet: keyless !== true,
+      mainServesAdmin: mainListenerServesAdmin(testConfig(config)),
       roleOf: (athleteId) => identity.moderation.roleOf(athleteId),
       now: () => clock.ms,
       name: config?.name ?? null,
@@ -805,6 +806,7 @@ export async function startIdentityInstance(
                   fetch: () => Promise.reject(new Error('a test reached for the network')),
                 }),
                 keys: keysState(instanceKeys),
+                offBoxSeparate: false,
                 ...operateStatus,
               },
               // #2609: as `instance.ts` builds them, over the world's store and clock.

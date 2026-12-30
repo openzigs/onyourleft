@@ -66,6 +66,16 @@
 # left; the backup still runs, and its check is not pinged, so a prune that
 # keeps failing is a missed ping.
 #
+# ONE BUILD AT A TIME (#5110): `build` holds deploy.sh's own lock, the flock(1)
+# on `.deployed.lock` beside this file, from before it reads `.deployed` until
+# it ends. A deploy checks out other files under a build that is reading them,
+# and two builds would each write `.env`. Whichever of the two scripts finds it
+# held stops at once with a FAIL. The kernel drops it when the run ends, however
+# it ends. A `docker buildx build` can outlive a run that was killed, and holds
+# no lock, so each run's working image name is its own (#5159): what the next
+# run checks and names is what that run built. `build` never removes another
+# run's working image, which may be in use; the guide's section 6.2 says how.
+#
 # OYL_VPS_TEST_ROOT is for the suite (restic.test.sh) and empty on the box: a
 # directory standing in for `/`.
 
@@ -105,9 +115,27 @@ CHECK_SUBSET='5%'
 CONNECTIONS=(-o s3.connections=2)
 # A command that finds the repository locked by another waits this long.
 LOCK_WAIT=(--retry-lock 30m)
+# deploy.sh's lock file, which it makes on its first run.
+LOCK="${HERE}/.deployed.lock"
 WORK=''
+# The working name of the image `build` is making, while there may be one.
+CANDIDATE=''
 
-trap 'if [ -n "${WORK}" ]; then rm -rf "${WORK}"; fi' EXIT
+# `build` holds the lock on fd 9, closed for every git and docker call and for
+# each script it runs, as deploy.sh does: a process they leave behind would
+# otherwise hold the lock after this run ends. In a subshell, because bash 3.2
+# (a Mac's, for the suite) gives what `command` starts a copy of fd 9 (#5159).
+git() { (exec git "$@") 9>&-; }
+docker() { (exec docker "$@") 9>&-; }
+
+# On every way out: the work directory, and the build's working name (#5110).
+# A refused image has no other name, so it leaves the disk; one that passed
+# keeps the name `.env` holds.
+on_exit() {
+  [ -z "${CANDIDATE}" ] || docker image rm "${CANDIDATE}" > /dev/null 2>&1
+  [ -z "${WORK}" ] || rm -rf "${WORK}"
+}
+trap on_exit EXIT
 
 pass() { printf 'PASS %s\n' "$1"; }
 stop() {
@@ -368,16 +396,24 @@ sha256_of() {
   fi
 }
 
-# set_env <name> <value>: the one line for name in `.env`, replaced or added.
-set_env() {
-  local file="${HERE}/.env" kept
-  kept="$(grep -v "^$1=" "${file}" 2> /dev/null)"
-  { [ -n "${kept}" ] && printf '%s\n' "${kept}"; printf '%s=%s\n' "$1" "$2"; } > "${file}.new" &&
-    mv "${file}.new" "${file}"
+# hold_lock: fd 9 stays open, and the lock held, until this process ends.
+# Opened to read, so that root never makes the file: a root-owned one would
+# shut the ops user's deploy.sh out. A symbolic link is not the file deploy.sh
+# makes, and could name another that no deploy.sh holds.
+hold_lock() {
+  command -v flock > /dev/null 2>&1 || stop 'build -- flock is not installed (util-linux)'
+  [ ! -L "${LOCK}" ] ||
+    stop 'build -- .deployed.lock is a symbolic link, not the file deploy.sh makes; remove the link, and the next deploy.sh makes the file'
+  [ -f "${LOCK}" ] ||
+    stop 'build -- there is no .deployed.lock to hold, which deploy.sh makes; deploy a signed tag first'
+  exec 9< "${LOCK}" || stop 'build -- .deployed.lock could not be opened'
+  flock -n 9 ||
+    stop 'build -- another restic.sh build, or a deploy.sh, is running on this box; wait for it to end, then run build again'
 }
 
 build() {
-  local deployed head version sha base bases image candidate document vex=()
+  local deployed head version sha base bases image document vex=()
+  hold_lock
   # Only at the commit deploy.sh verified: its signed tag is the only way code
   # reaches the box, and that includes the Dockerfile this builds.
   deployed="$( [ -f "${HERE}/.deployed" ] && sed -n 's/^commit=//p' "${HERE}/.deployed" | head -n 1)"
@@ -386,6 +422,10 @@ build() {
     stop 'build -- the checkout is not the commit deploy.sh verified; deploy a signed tag first'
   [ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=no 2> /dev/null)" ] ||
     stop 'build -- the clone has changes to tracked files; it builds the verified commit exactly'
+  # Refused now and not after the whole build: the last step replaces the file,
+  # and would leave the one the link names as it was.
+  [ ! -L "${HERE}/.env" ] ||
+    stop 'build -- .env is a symbolic link, and build replaces .env whole, so it would not reach the file the link names; put the file itself there'
   pass 'build -- the checkout is the commit deploy.sh verified'
 
   version="$(source_version)"
@@ -395,7 +435,7 @@ build() {
   # The build context is this folder and holds the tarball alone.
   mkdir "${WORK}/context"
   curl -fsSL --proto '=https' --tlsv1.2 --max-time 600 -o "${WORK}/context/restic-${version}.tar.gz" \
-    "https://github.com/restic/restic/releases/download/v${version}/restic-${version}.tar.gz" 2> /dev/null ||
+    "https://github.com/restic/restic/releases/download/v${version}/restic-${version}.tar.gz" 2> /dev/null 9>&- ||
     stop 'source -- the release tarball could not be fetched'
   [ "$(sha256_of "${WORK}/context/restic-${version}.tar.gz")" = "${sha}" ] ||
     stop 'source -- the tarball is not the one restic/Dockerfile pins'
@@ -409,28 +449,30 @@ build() {
   # VEX document is not kept, since it speaks for the compiler image only.
   while IFS= read -r image; do
     [ -n "${image}" ] && [ "${image}" != "${base}" ] || continue
-    bash "${ROOT}/scripts/verify-dhi-image.sh" "${image}" > /dev/null 2>&1 ||
+    bash "${ROOT}/scripts/verify-dhi-image.sh" "${image}" > /dev/null 2>&1 9>&- ||
       stop 'compiler image -- the Docker Hardened Image did not verify'
     pass 'compiler image -- verified'
   done <<< "${bases}"
-  bash "${ROOT}/scripts/verify-dhi-image.sh" --vex-dir "${WORK}/vex" "${base}" > /dev/null 2>&1 ||
+  bash "${ROOT}/scripts/verify-dhi-image.sh" --vex-dir "${WORK}/vex" "${base}" > /dev/null 2>&1 9>&- ||
     stop 'base image -- the Docker Hardened Image did not verify'
   pass 'base image -- verified, and its VEX document kept'
 
   image="${IMAGE_REPOSITORY}:${head:0:12}"
   # Built under a name of its own, and given the one `.env` may already hold
   # (a second build at this commit) only when every check has passed, so the
-  # timers never run an image that was refused (#5099).
-  candidate="${image}-candidate"
+  # timers never run an image that was refused (#5099). on_exit takes this
+  # name away, whether they pass or not. It ends in the random letters of this
+  # run's work directory, so no two runs share one (#5159).
+  CANDIDATE="${image}-candidate-${WORK##*.}"
   BUILDX_METADATA_PROVENANCE=max docker buildx build --quiet --load --metadata-file "${WORK}/metadata.json" \
-    -f "${DOCKERFILE}" -t "${candidate}" "${WORK}/context" > /dev/null 2>&1 ||
+    -f "${DOCKERFILE}" -t "${CANDIDATE}" "${WORK}/context" > /dev/null 2>&1 ||
     stop 'build -- the image did not build'
-  bash "${ROOT}/scripts/check-build-provenance.sh" "${WORK}/metadata.json" > /dev/null 2>&1 ||
+  bash "${ROOT}/scripts/check-build-provenance.sh" "${WORK}/metadata.json" > /dev/null 2>&1 9>&- ||
     stop 'build -- the build resolved an image that is not a verified Docker Hardened Image pin (scripts/check-build-provenance.sh)'
   pass 'build -- built, from verified Docker Hardened Image pins only'
   # The image that was built is read, layer by layer, as deploy.sh reads the
   # instance's (#4159, #5099).
-  bash "${ROOT}/scripts/check-image-layers.sh" "${candidate}" >&2 ||
+  bash "${ROOT}/scripts/check-image-layers.sh" "${CANDIDATE}" >&2 9>&- ||
     stop 'image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file, or could not be read: not used'
   pass 'image layers -- no env file, secret, setuid, setgid or capability file in any layer'
 
@@ -441,13 +483,18 @@ build() {
   # What the scan prints goes to stderr: on a refusal it names each CVE, its
   # package and the version that fixes it, all public, and the operator needs
   # them (#5099).
-  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${candidate}" >&2 ||
+  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${CANDIDATE}" >&2 9>&- ||
     stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run (stderr says which): not used; docs/self-hosting/vps.md section 8.3 says what to do'
   pass 'CVE scan -- no critical or high CVE with a fix'
 
-  docker tag "${candidate}" "${image}" > /dev/null 2>&1 || stop 'build -- the checked image could not be named'
-  docker image rm "${candidate}" > /dev/null 2>&1 # The extra name only; the image stays.
-  set_env OYL_RESTIC_IMAGE "${image}" || stop 'build -- could not write OYL_RESTIC_IMAGE into .env'
+  docker tag "${CANDIDATE}" "${image}" > /dev/null 2>&1 || stop 'build -- the checked image could not be named'
+  # scan-instance-image.yml builds in a clone with no .env; a box has one. Made
+  # only where there is nothing, and never through a link (noclobber).
+  if [ ! -e "${HERE}/.env" ] && [ ! -L "${HERE}/.env" ]; then
+    (set -o noclobber && : > "${HERE}/.env") 2> /dev/null
+  fi
+  # Keeps .env's owner (#5115): this runs as root, and the clone is not root's.
+  vps_set_env "${HERE}/.env" OYL_RESTIC_IMAGE "${image}" || stop 'build -- could not write OYL_RESTIC_IMAGE into .env'
   pass 'build -- .env names the new image'
 }
 
@@ -455,25 +502,20 @@ build() {
 
 UNIT_DIR="${R}/etc/systemd/system"
 # The guard each timer runs first, as root, from outside the clone.
-GUARD=/usr/local/sbin/onyourleft-restic-guard
-
-# owner_mode <path>: "uid gid mode" (Linux stat, or a Mac's for the suite).
-owner_mode() { stat -c '%u %g %a' "$1" 2> /dev/null || stat -f '%u %g %Lp' "$1" 2> /dev/null; }
+GUARD="${VPS_RESTIC_GUARD}"
 
 # write_guard: the guard script, with the clone's paths and owner fixed in it
 # now. It runs before restic.sh does, and refuses when any of those paths is
 # owned by someone other than root or that owner, or is writable by others, or
-# by a group that is not the owner's group.
+# by a group that is not the owner's group. It names each path it refuses, by
+# where it is in the clone (#5115).
 write_guard() {
   local uid gid path paths=''
-  read -r uid gid _ <<< "$(owner_mode "${ROOT}")"
+  read -r uid gid _ <<< "$(vps_owner_mode "${ROOT}")"
   [ -n "${uid}" ] || stop 'timers -- could not read who owns the clone'
-  # The clone, its .git, every folder from it down to this one (a writable
-  # one could swap this folder for another), and what a run reads here.
-  for path in "${ROOT}" "${ROOT}/.git" "${ROOT}/apps" "${ROOT}/apps/instance" "${ROOT}/apps/instance/deploy" "${HERE}" \
-    "${HERE}/restic.sh" "${HERE}/lib.sh" "${HERE}/restic.compose.yaml" "${HERE}/.env"; do
+  while IFS= read -r -d '' path; do
     paths+=" $(printf '%q' "${path}")"
-  done
+  done < <(vps_guard_paths "${ROOT}" "${HERE}")
   mkdir -p "${R}${GUARD%/*}" || return 1
   cat > "${R}${GUARD}.new" << EOF || return 1
 #!/usr/bin/env bash
@@ -481,17 +523,23 @@ write_guard() {
 # Refuses to let a timer run the clone's restic.sh as root unless every path
 # below is owned by root or uid ${uid}, and none is writable by others or by a
 # group other than gid ${gid}.
-bad=0
+refused=''
+clone=$(printf '%q' "${ROOT}")
 for path in${paths}; do
+  bad=0
   read -r uid gid mode <<< "\$(stat -c '%u %g %a' "\${path}" 2> /dev/null || stat -f '%u %g %Lp' "\${path}" 2> /dev/null)"
   case "\${uid}" in 0 | ${uid}) ;; *) bad=1 ;; esac
-  case "\${mode}" in '' | *[!0-7]*) bad=1; continue ;; esac
+  case "\${mode}" in '' | *[!0-7]*) bad=1; mode=0 ;; esac
   [ \$((8#\${mode} & 2)) -eq 0 ] || bad=1
   if [ \$((8#\${mode} & 16)) -ne 0 ]; then
     case "\${gid}" in 0 | ${gid}) ;; *) bad=1 ;; esac
   fi
+  [ "\${bad}" -eq 0 ] && continue
+  name="\${path#"\${clone}"/}"
+  [ "\${path}" != "\${clone}" ] || name="the clone's folder"
+  refused="\${refused:+\${refused}, }\${name}"
 done
-[ "\${bad}" -eq 0 ] || { printf 'FAIL timers -- the clone is not owned by root or its installer, or others can write to it: not run as root\n'; exit 1; }
+[ -z "\${refused}" ] || { printf 'FAIL timers -- not run as root: not there, not owned by root or the clone'"'"'s installer, or others can write to it: %s\n' "\${refused}"; exit 1; }
 EOF
   chmod 755 "${R}${GUARD}.new" && mv "${R}${GUARD}.new" "${R}${GUARD}"
 }
@@ -528,11 +576,14 @@ EOF
 }
 
 install_timers() {
+  local said
   [ -n "${R}" ] || [ "$(id -u)" = 0 ] || stop 'timers -- run it as root'
   mkdir -p "${UNIT_DIR}" || stop 'timers -- no systemd unit folder'
   write_guard || stop 'timers -- could not write the guard'
-  bash "${R}${GUARD}" > /dev/null 2>&1 ||
-    stop 'timers -- the clone is not owned by root or its owner, or others can write to it'
+  if ! said="$(bash "${R}${GUARD}" 2> /dev/null)"; then
+    printf '%s\n' "${said:-FAIL timers -- the guard did not run}"
+    exit 1
+  fi
   # A quarter past every sixth hour; the local snapshot is taken on the
   # service's own interval, and a snapshot still being written is skipped.
   unit onyourleft-restic-backup 'the off-box backup to B2 (restic backup)' backup '*-*-* 00/6:15:00' ||

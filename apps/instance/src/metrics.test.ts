@@ -73,6 +73,14 @@ describe('the metrics document — #791', () => {
       ceilingReached: false,
     });
     expect(room.split('\n')).toContain('oyl_hosted_ai_ceiling_reached 0');
+    // #4002: the refusals for no credit, only where the key is shared.
+    expect(room).not.toContain('oyl_hosted_ai_no_credit_total');
+    const shared = renderMetrics([], new HttpCounters(), undefined, undefined, undefined, {
+      ...spend,
+      ceilingReached: false,
+      noCredit: 2,
+    });
+    expect(shared.split('\n')).toContain('oyl_hosted_ai_no_credit_total 2');
     expect(renderMetrics([], new HttpCounters())).not.toContain('oyl_hosted_ai_');
   });
 

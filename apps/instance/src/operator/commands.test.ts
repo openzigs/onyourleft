@@ -10,8 +10,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFileSync, existsSync } from 'node:fs';
+import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDiskBlobStore } from '../blob/disk-blob-store.ts';
 import { createRooms } from '../rooms/rooms.ts';
 import { ROOM_GPX, roomBody } from '../rooms/rooms-testing.ts';
+import { openDatabase } from '../store/node-sqlite.ts';
 import { openServingStore } from '../store/serving.ts';
 import { ATHLETE_A, activityRecordFixture, seedWorld } from '../store/testing/index.ts';
 import { backupLoop } from './commands.ts';
@@ -412,6 +413,75 @@ describe('a restore is checked before it replaces anything — #895 review N1, N
     expect(restored.status, restored.stderr).toBe(0);
     expect((await inProcess(live, 'verify')).report.blobs).toBe(2);
   });
+
+  /**
+   * A rollback journal SQLite would play back into the snapshot's database:
+   * that of an unfinished transaction over a copy whose activities were all
+   * renamed first, so it holds the renamed pages.
+   */
+  async function leftoverJournal(root: string, snapshot: string): Promise<string> {
+    const copy = join(root, 'journal-copy.sqlite');
+    const journal = join(root, 'leftover-journal');
+    await cp(join(snapshot, 'instance.sqlite'), copy);
+    const database = openDatabase(copy);
+    try {
+      database.exec('PRAGMA journal_mode = DELETE');
+      // Written as it goes, so the file is whole while the transaction is open.
+      database.exec('PRAGMA synchronous = OFF');
+      database.exec("update athlete set display_name = 'Not the snapshot'");
+      database.exec('begin immediate');
+      database.exec("update athlete set display_name = 'Never committed'");
+      copyFileSync(`${copy}-journal`, journal);
+      database.exec('rollback');
+    } finally {
+      database.close();
+    }
+    return journal;
+  }
+
+  /** Every athlete's name in the database at `path`, read on a connection of its own. */
+  function namesIn(path: string): unknown[] {
+    const database = openDatabase(path);
+    try {
+      return database.prepare('select display_name from athlete order by id').all();
+    } finally {
+      database.close();
+    }
+  }
+
+  it.each(['instance.sqlite', 'instance.sqlite.restoring'])(
+    'restores the snapshot’s own content whatever file SQLite would read is left beside %s (#5124)',
+    async (beside) => {
+      const { directory: root, live, store } = await populated();
+      await store.close();
+      expect((await inProcess(live, 'backup', join(root, 'backups'))).status).toBe(0);
+      const [name] = await readdir(join(root, 'backups'));
+      const snapshot = join(root, 'backups', name ?? '');
+      const wanted = namesIn(live.database);
+      expect(wanted.length).toBeGreaterThan(0);
+
+      // The control: the same journal, beside a plain copy, does change it.
+      const journal = await leftoverJournal(root, snapshot);
+      const control = join(root, 'control.sqlite');
+      await cp(join(snapshot, 'instance.sqlite'), control);
+      await cp(journal, `${control}-journal`);
+      expect(namesIn(control)).not.toEqual(wanted);
+
+      const place = join(root, 'live', beside);
+      await cp(journal, `${place}-journal`);
+      const restored = await inProcess(live, 'restore', snapshot, '--force');
+      expect(restored.status, restored.stderr).toBe(0);
+      expect(namesIn(live.database)).toEqual(wanted);
+
+      // A link there is removed itself, and what it points at is left alone.
+      const before = await readFile(journal);
+      await symlink(journal, `${place}-journal`);
+      const again = await inProcess(live, 'restore', snapshot, '--force');
+      expect(again.status, again.stderr).toBe(0);
+      expect(namesIn(live.database)).toEqual(wanted);
+      expect(await readFile(journal)).toEqual(before);
+    },
+  );
 
   // One case per value (#2568): four child processes in one case took 3.3 s
   // under coverage on CI (nightly 43466611146, EPYC 7763).

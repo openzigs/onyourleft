@@ -12,6 +12,8 @@ import { readConfig } from '../config.ts';
 import {
   microDollars,
   readAllowanceSettings,
+  MAXIMUM_SHARED_MODEL_REQUEST_LENGTH,
+  readSharedModelRequest,
   readShareSettings,
   type RawAllowanceSettings,
   type RawShareSettings,
@@ -229,5 +231,79 @@ describe('Share mode, on the hosted instance only (#3512, ADR 0105 D-6.7)', () =
     expect(readConfig({ ...base, shareModelKey: 'on' }).ok).toBe(false);
     const off = readConfig({ ...base, hosted: 'true' });
     expect(off.ok && off.config.shareModelKey).toBeUndefined();
+  });
+});
+
+describe('extra request fields on the shared key (#4002)', () => {
+  const NAME = 'OYL_INSTANCE_SHARED_MODEL_REQUEST';
+  const BOTH = '{"provider":{"some_option":["value"]},"reasoning":{"another_option":false}}';
+
+  function request(text: string | undefined, shared: 'shared' | 'not shared' = 'shared') {
+    const problems: string[] = [];
+    return {
+      fields: readSharedModelRequest({ sharedModelRequest: text }, shared === 'shared', problems),
+      problems,
+    };
+  }
+
+  it('reads provider and reasoning as they are written, either or both, and nothing for an empty one', () => {
+    expect(request(BOTH)).toEqual({
+      fields: { provider: { some_option: ['value'] }, reasoning: { another_option: false } },
+      problems: [],
+    });
+    expect(request(' {"reasoning":{}} ')).toEqual({ fields: { reasoning: {} }, problems: [] });
+    for (const empty of [undefined, '', '  ']) {
+      expect(request(empty)).toEqual({ fields: undefined, problems: [] });
+      expect(request(empty, 'not shared')).toEqual({ fields: undefined, problems: [] });
+    }
+  });
+
+  it.each<readonly [string, string, string]>([
+    ['text that is not JSON', '{sk-secret-value', 'must be one JSON object, and is not JSON.'],
+    ['a list', '["sk-secret-value"]', 'must be one JSON object.'],
+    ['a string', '"sk-secret-value"', 'must be one JSON object.'],
+    ['null', 'null', 'must be one JSON object.'],
+    ...[
+      '{}',
+      ...['model', 'messages', 'tools', 'tool_choice', 'max_tokens', 'max_completion_tokens'],
+      ...['api_key', 'headers', 'stream', 'models', '__proto__', 'Provider'],
+    ].map(
+      (key) =>
+        [
+          key === '{}' ? 'no field at all' : `the field ${key}`,
+          key === '{}' ? key : `{"provider":{},"${key}":"sk-secret-value"}`,
+          'must hold provider, reasoning or both, and no other field.',
+        ] as const,
+    ),
+    [
+      'a field that is not an object',
+      '{"provider":"sk-secret-value"}',
+      'must give each of its fields a JSON object.',
+    ],
+    ['a field that is a list', '{"reasoning":[]}', 'must give each of its fields a JSON object.'],
+  ])('refuses %s, naming the setting and the reason and never the value', (_, text, reason) => {
+    expect(request(text)).toEqual({ fields: undefined, problems: [`${NAME} ${reason}`] });
+  });
+
+  it('takes a value at the length bound, and refuses one character more', () => {
+    const of = (length: number) => {
+      const empty = '{"provider":{"o":""}}';
+      return `{"provider":{"o":"${'x'.repeat(length - empty.length)}"}}`;
+    };
+    expect(request(of(MAXIMUM_SHARED_MODEL_REQUEST_LENGTH)).problems).toEqual([]);
+    expect(request(of(MAXIMUM_SHARED_MODEL_REQUEST_LENGTH + 1))).toEqual({
+      fields: undefined,
+      problems: [`${NAME} must be at most 2048 characters.`],
+    });
+  });
+
+  it('refuses it while the key is not shared, and reaches the config through readConfig when it is', () => {
+    expect(request(BOTH, 'not shared').problems).toEqual([
+      `${NAME} is read only with OYL_INSTANCE_SHARED_MODEL=on: empty it.`,
+    ]);
+    const base = { commit: 'a'.repeat(40), ...HOSTED, sharedModelRequest: BOTH };
+    const on = readConfig({ ...base, hosted: 'true', shareModelKey: 'on' });
+    expect(on.ok && on.config.sharedModelRequest).toEqual(JSON.parse(BOTH));
+    expect(readConfig(base)).toMatchObject({ ok: false });
   });
 });

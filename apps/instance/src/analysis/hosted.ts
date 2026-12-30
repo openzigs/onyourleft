@@ -45,7 +45,8 @@
 
 import { maskForHosted, type MaskingGuard } from '@onyourleft/analysis';
 
-import { createHostedModel } from './model.ts';
+import type { SharedModelRequest } from './allowance-settings.ts';
+import { createHostedModel, type SharedKeyCall } from './model.ts';
 import type {
   AgentMessage,
   ModelConnection,
@@ -53,6 +54,7 @@ import type {
   ToolCallRequest,
 } from './model-turn.ts';
 import { sentRequestOf, type SentRecorder } from './sent-log.ts';
+import type { SharedCredit } from './shared-credit.ts';
 import type { OpenedHostedKey } from './source.ts';
 
 import { MASKING_ITEM_KEY, parseMaskingItem, type MaskingItemBody } from './masking-item.ts';
@@ -168,17 +170,37 @@ export function maskedConnection(
   };
 }
 
+/** What every call on the project's key shares (#4002). */
+export interface SharedKeyUse {
+  /** The operator's extra request fields, when they set some. */
+  readonly request?: SharedModelRequest | undefined;
+  /** Told how each call was answered. */
+  readonly credit?: Pick<SharedCredit, 'answered' | 'refused'> | undefined;
+}
+
+/** What `jobId`'s calls on the project's key do. */
+function sharedCall(jobId: string, use: SharedKeyUse | undefined): SharedKeyCall {
+  return {
+    ...(use?.request === undefined ? {} : { request: use.request }),
+    answered: () => use?.credit?.answered(jobId),
+    noCredit: () => use?.credit?.refused(jobId),
+  };
+}
+
 /**
  * The hosted model on the held key, behind `guard`'s masking: the ONLY place
  * the hosted connection is built (`hosted-seam.test.ts`). It is what
  * `source.ts` §`SourceOptions.behindMasking` is. With `record`, every request
- * is recorded before it is sent (#1741).
+ * is recorded before it is sent (#1741). `shared` is what a call on the
+ * PROJECT's key does (#4002), and is used only for a key marked as it
+ * (`hosted-key.ts` §`jobHostedKeyState`): never for a rider's own.
  */
 export function hostedBehindMasking(
   key: OpenedHostedKey,
   guard: MaskingGuard,
   fetch?: typeof globalThis.fetch,
   record?: SentRecorder,
+  shared?: SharedKeyUse,
 ): ModelConnection {
   return maskedConnection(
     createHostedModel({
@@ -187,6 +209,7 @@ export function hostedBehindMasking(
       apiKey: key.key,
       ...(key.reasoningTokens === undefined ? {} : { reasoningTokens: key.reasoningTokens }),
       ...(fetch === undefined ? {} : { fetch }),
+      ...(key.shared === undefined ? {} : { shared: sharedCall(key.shared.jobId, shared) }),
     }),
     guard,
     record,

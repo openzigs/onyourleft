@@ -161,14 +161,14 @@ What it does, in short (the script's header says why for each):
    password and is not in the `sudo` group, so removing the rule first would leave no way to root. Do it
    in this order:
 
-   1. In the SSH session, open a root shell and **keep it open until the end of this step**. Set a long
-      random password on the ops user, keep it in your password manager, and add the user to the `sudo`
-      group:
+   1. In the SSH session, open a root shell and **keep it open until the end of this step**. Add the
+      ops user to the `sudo` group, then set a long random password on it and keep that in your password
+      manager. `passwd` comes last because it would read any line pasted after it:
 
       ```bash
       sudo -i
-      passwd <ops user>
       usermod -aG sudo <ops user>
+      passwd <ops user>
       ```
 
       Then list the user's groups, and take it out of `docker` and `lxd` (section 2) if either is there:
@@ -179,32 +179,100 @@ What it does, in short (the script's header says why for each):
       gpasswd -d <ops user> docker   # only if the list names it
       ```
 
-   2. In the same root shell, find every rule that asks for no password, and remove cloud-init's.
-      `visudo -c` must say the files parse:
+   2. **Prove the password from a second terminal**, while the rule is still there. Log in as in item 1 with
+      `-o ControlPath=none` added: without it, an SSH config that shares connections reuses the first
+      login and its old groups.
+
+      ```bash
+      ssh -o ControlPath=none <ops user>@<the box's address>
+      ```
+
+      Then, in that session:
+
+      ```bash
+      id -nG             # must name sudo, and neither docker nor lxd
+      sudo -k; sudo -v   # must ask for the password, take it, and print nothing
+      ```
+
+      `sudo -v` asks here although `sudo true` does not yet, because the `sudo` group's own rule wants the
+      password. If it refuses the password, set it again in the root shell. **If it asks for nothing, or
+      `id` does not name `sudo`, stop and leave the rule where it is**: put the group or the password right
+      in the root shell, log in again with that same `ssh` command, and prove it again.
+   3. Only then, in the root shell, find every rule that asks for no password. Check a copy of the rules
+      without cloud-init's file, and go on only if every line ends in `parsed OK`:
 
       ```bash
       grep -rnE 'NOPASSWD|!authenticate|exempt_group' /etc/sudoers /etc/sudoers.d
-      rm /etc/sudoers.d/90-cloud-init-users
-      visudo -c
+      rm -rf /root/sudoers-new /root/sudoers-new.conf   # a copy left by an earlier try
+      cp -a /etc/sudoers.d /root/sudoers-new
+      rm /root/sudoers-new/90-cloud-init-users
+      sed 's#/etc/sudoers\.d#/root/sudoers-new#' /etc/sudoers > /root/sudoers-new.conf
+      visudo -c -f /root/sudoers-new.conf
       ```
 
-      If `grep` names another file with a rule for the ops user, take that rule out too, with
-      `visudo -f <file>`.
-   3. **Prove it from a second terminal**, in a new SSH session, before you close the first:
+      Then move the real file out, which takes effect at once, and read what sudo now allows:
 
       ```bash
-      sudo -k; sudo -n true   # must fail: "sudo: a password is required"
-      sudo true               # must ask for the password, take it, and print nothing
-      id -nG                  # must name sudo, and neither docker nor lxd
+      mv /etc/sudoers.d/90-cloud-init-users /root/
+      visudo -c                # must still say parsed OK
+      sudo -l -U <ops user>    # must list (ALL : ALL) ALL, and none of the three words above
       ```
 
-      If the password is refused, set it again in the root shell, which is still root, and try again.
-      Only then leave the root shell.
+      If one of the three words is still there, another file has a rule for the ops user. Take it out with
+      `visudo -f <file>`, which checks the file before it saves it.
+   4. In the second terminal, prove that root now needs the password:
+
+      ```bash
+      sudo -k; sudo -n true   # must fail, and say a password (or authentication) is required
+      sudo true               # must ask for the password, take it, and print nothing
+      ```
+
+      If either is wrong, put the rule back from the root shell, which is still root:
+      `mv /root/90-cloud-init-users /etc/sudoers.d/`. Leave the root shell only when both are right, and
+      run `rm -r /root/sudoers-new /root/sudoers-new.conf` in it first.
+
+   **If you are ever locked out of `sudo`**, your provider's rescue system is the way back: it boots the
+   box from another disk and logs you in as root there. Mount the box's root partition at `/mnt`, and run
+   these **one at a time**:
+
+   ```bash
+   chroot /mnt usermod -aG sudo <ops user>
+   ```
+
+   ```bash
+   chroot /mnt visudo -c     # must say parsed OK
+   ```
+
+   ```bash
+   chroot /mnt passwd <ops user>
+   ```
+
+   Then unmount it and boot normally again.
+
+   To undo the whole step instead, run `mv /mnt/root/90-cloud-init-users /mnt/etc/sudoers.d/` there. That
+   makes the ops user root without a password again, so do this step again afterwards.
+
+   **After a restore or a move to a new server, a rebuild or `cloud-init clean`, run `check.sh --inside`
+   (section 4.2) before anything else**: cloud-init runs its first-boot steps again when the instance ID
+   changes, which can write the rule back and lock the password again. If the `sudo` line FAILs, do this
+   whole step again, with a new password.
+
+   Nothing the project runs needs `sudo` without a password: its timers run as root from systemd, the
+   login push runs from PAM, and `oyl-release` asks you for the password and sends it (section 6.4). What
+   changes for you is that every `sudo` you type asks for it, and a `sudo` in a one-line `ssh` command
+   needs `ssh -t`.
 
    The bootstrap **does not remove the rule for you**. It can see that a password is set, but not that
    the one in your password manager works. With a wrong one and the rule gone, the box would have no way
    to root. It prints `FAIL sudo asks the ops user for a password` until the rule is gone, and so does
    `check.sh --inside` (section 4.2), every day once section 7 is set up.
+
+   Both read sudo's own answer (`sudo -l -U <ops user>`), so a rule counts in whichever file it is and
+   however it names the user: by name, group, user ID, alias or `ALL`. A rule for one command counts too,
+   because many commands are a way to root. **They do not cover** other users' rules, the `docker` and
+   `lxd` groups (the bootstrap refuses those, `check.sh` does not look:
+   [#5084](https://github.com/openzigs/onyourleft/issues/5084)), changed PAM or polkit settings, or how long
+   sudo remembers a password.
 3. Sign the box in to your tailnet. This prints a sign-in link to open in your browser:
 
    ```bash
@@ -418,9 +486,8 @@ or with a contact it does not take, and `deploy.sh` refuses each of them first (
 passed, the file **answers 404** (the instance keeps running and logs one line naming the variable).
 `check.sh --inside`, which the daily check runs, and `check.sh --outside` fail once 30 days or fewer
 are left, and `deploy.sh` refuses to deploy with a date that close: set a later time in `.env`, then
-start the instance again so it reads it, with `OYL_INSTANCE_IMAGE`
-in `.env` set to the image `.deployed` names: `sudo docker compose up -d instance`. Put the
-date in your calendar too.
+start the instance again so it reads it: `sudo docker compose up -d instance` (`deploy.sh` keeps
+`OYL_INSTANCE_IMAGE` in `.env` at the image that runs, section 6.2). Put the date in your calendar too.
 
 The instance believes the `X-Forwarded-For` header only from Caddy's two fixed addresses. Caddy writes
 that header itself and throws away any copy a client sent, so each rider keeps their own rate-limit
@@ -471,6 +538,17 @@ It also reads a connection only from the host's own end of the compose network (
 so no other container on the network reaches `/setup` before the setup is done (#3815). If you change
 the subnet, change the gateways and that variable with it, and deploy that change with the stack down
 (section 6.2, "A tag that changes the compose network").
+
+**What the Backups step shows here** ([#5117](https://github.com/openzigs/onyourleft/issues/5117)). The
+instance's own backup stays on the box; restic makes the copy off it (section 8) and tells the instance
+nothing. `compose.yaml` says so with `OYL_INSTANCE_OFFBOX_SEPARATE: 'on'`, so the step says that the last
+backup was saved on this computer, and that any copy kept elsewhere is made separately and is not checked
+there. That is what a working box shows: it is not a fault, and it is not proof that the off-box copy works
+either. The *Finish* step, the admin pages' and the app's **Status** and **Backups** say the same. To check
+the copy, run `sudo bash check.sh --inside` beside `compose.yaml` (section 4.2): the line `inside: the
+newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old` must start with
+`PASS`. Until section 8 is done it is a `FAIL`, and the box has no copy elsewhere. An app older than this
+change goes on saying "no off-box copy is set up"; update it.
 
 ### 5.4 Prove it: `smoke.sh`
 
@@ -585,10 +663,11 @@ never in the repository, an issue or a pull request.
    465 or 587. Keep `OYL_INSTANCE_MAIL_DAILY_BUDGET` under the provider's daily limit: empty is 80,
    under Resend's 100, and 80 a day for a month is under its 3,000. Then apply it, in
    `apps/instance/deploy/vps/`, and read the box back. `compose.yaml` takes the image from
-   `OYL_INSTANCE_IMAGE` in `.env`, and `deploy.sh` never writes it there, so first set it to the image
-   `.deployed` names (`sed -n 's/^image=//p' .deployed`). Empty, the command stops with `required
-   variable missing` and no mail setting is applied. Left at an older image, it recreates the instance
-   on that image against a database the newer one has already migrated.
+   `OYL_INSTANCE_IMAGE` in `.env`, which `deploy.sh` keeps at the image that runs (section 6.2). On a box
+   whose last deploy was made before it did
+   ([#5115](https://github.com/openzigs/onyourleft/issues/5115)), or whose last one printed `FAIL env`,
+   first set it to the image `.deployed` names (`sed -n 's/^image=//p' .deployed`): an older image there
+   recreates the instance on that image against a database the newer one has already migrated.
 
    ```bash
    sudo docker compose up -d --wait instance
@@ -773,6 +852,13 @@ key) is a second one. Keep both until the shared key's consent covers re-plans, 
 write-ups, the AI pacer and the AI bots; turning the first off needs those pages changed in the same
 step.
 
+`OYL_INSTANCE_SHARED_MODEL_REQUEST` ([#4002](https://github.com/openzigs/onyourleft/issues/4002)) adds
+your model service's own `provider` and `reasoning` fields to every request on the shared key, as one JSON
+object in single quotes in `.env`. A value it does not accept stops the instance starting.
+[`operating-an-instance.md`](../operating-an-instance.md) gives its shape and says what happens when
+the key has no credit left: a `hosted-ai-no-credit` line, `oyl_hosted_ai_no_credit_total`, and that
+kind of call paused for five minutes. No alert rule reads that metric yet.
+
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
 with any of their calls counts once. Leave it empty, so that neither runs on the key, until the owner
@@ -855,7 +941,8 @@ brought: a clone whose origin served something other than the project's `main` c
 and accept a tag signed by it. The steps below check the clone against a commit you name, for that
 case. They run with the clone's own git configuration, so they do not cover a clone changed on the
 box itself: for that, first run the checks in section 6.3, step 2 (no replace refs, no graft file,
-nothing in its configuration that runs a program, only `.sample` hooks), and stop if any fails. Then,
+nothing in its configuration that runs a program, only `.sample` hooks; its comparison with a signed tag
+comes after the first deploy), and stop if any fails. Then,
 once, before the first `deploy.sh`: on your own computer, from your own clone, note the full commit id
 of the commit you will tag (`git rev-parse <commit>`). On the box, in the clone, with nothing changed
 in it:
@@ -926,7 +1013,7 @@ upload-pack or receive-pack program, `core.alternateRefsCommand`, `gc.recentObje
 (an `alias.remote-file` or `alias.remote-ssh` runs for a `file::` or `ssh::` remote) cannot be
 overridden, and a `protocol.` setting would only be ignored, so the preflight stops before the lock on
 any of them, in `.git/config` or in the
-worktree's `config.worktree`, with `nothing was changed`. `git config --list --show-origin` shows
+worktree's `config.worktree`, with `nothing was changed`. `git --no-pager config --list --show-origin` shows
 what to remove and which file it is in.
 
 Before it fetches the tag, it checks the way back `.deployed` records, which is the image, tag and commit
@@ -1017,6 +1104,49 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    `secrets-alloy/` exists (section 7.3), Alloy is not started, and its `PASS` line says so.
 6. It records the tag, the image and the previous image in `.deployed`, which git ignores.
 
+Two more things are done as soon as an image is up and recorded, by a deploy, by the same tag again and
+by a rollback ([#5115](https://github.com/openzigs/onyourleft/issues/5115)). A `FAIL` in either does not
+stop the rest: **the release stays up**, step 5 still runs, and the run ends with a non-zero exit and
+`FAIL deploy -- the release is up and stays up`, or, when it was a rollback (`--rollback`, or a deploy that
+rolled back by itself), `FAIL rollback -- the release is up and stays up`. Fix what the line above it
+names, then deploy the running tag again. After a rollback to an image that came from no tag (section
+6.3) there is no tag to deploy again, so check it by hand instead: `OYL_INSTANCE_IMAGE` in `.env` is the
+image `.deployed` names, and where section 8.3's timers are installed,
+`sudo bash /usr/local/sbin/onyourleft-restic-guard` prints nothing.
+
+- **`.env` names the image that runs.** `deploy.sh` sets `OYL_INSTANCE_IMAGE` there, so a
+  `docker compose up` typed by hand never starts an older image, and `check.sh --inside` compares the
+  running images with the right one. The file is replaced whole, with its owner, its mode and every other
+  line kept. (An `.env` that is root's, as `restic.sh build` used to leave it, becomes yours, as the clone
+  is.) An `.env` that is a symbolic link is not replaced: that is a `FAIL env`, and `restic.sh build` refuses
+  one before it builds.
+- **The backup timers' guard is asked**, where section 8.3's timers are installed. That guard refuses to
+  run the clone as root when another group can write to what it reads, and under `sudo -g docker` the files
+  a checkout writes belong to the `docker` group. So `deploy.sh` never gives a group write to a file it
+  makes, whatever your umask, and takes the `docker` group's write away where an earlier deploy left it. If
+  the guard would still refuse, `FAIL backup timers` names the file now, rather than a missed ping hours
+  later.
+- **`FAIL clone` means someone else can write to what root reads in the clone**: others, or a group that is
+  neither the clone's own nor the one the deploy ran with. No deploy leaves that, so it is not put right
+  for you, with or without the timers. **If it names `.git` or the clone's folder**, what git answers there
+  may have been changed too, so before anything else do the first check of section 6.3, step 2, which reads
+  git's own files without git, runs git so that it starts nothing they name, and compares the files with the
+  released ones. If it finds anything,
+  the files in this clone may not be yours: run no more git there, deploy nothing from it, and treat the box
+  as compromised ([Runbooks](vps-runbooks.md#2-incident-the-box-may-be-compromised)).
+  **Then check the content of each file it names**, `.env` by eye and the rest with these two, in the clone.
+  For a folder, look for files in it you did not put there. Only then take the write away, with
+  `chmod go-w <path>`.
+
+  ```bash
+  git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null status --ignore-submodules=dirty
+  git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null diff --ignore-submodules=dirty --no-ext-diff --no-textconv
+  ```
+
+The `deploy.sh` that runs is the one the *last* deploy brought. So the first deploy of a tag that carries
+this change still runs without it: **deploy that same tag once more** (`oyl-release --deploy <version>`),
+which rebuilds nothing, and both are put right.
+
 A tag whose commit `.deployed` already records as deployed is not built again, and `.deployed` stays
 as it was, so `--rollback` still goes back to the version before. `.deployed` is written before step 5,
 so a deploy whose last steps failed (Caddy did not reload, say) is recorded but not finished. Running
@@ -1058,8 +1188,9 @@ newest is hours old ([Backup](../operating-an-instance.md#backup)), and it stops
 keep a copy of the newest local snapshot somewhere else before going on.
 
 `down` keeps the volumes, and with no instance running the deploy's rooms check passes, so check the
-rooms list yourself first. On a box where `.deployed` records an image, `down` needs that image named,
-because the compose file refuses an empty `OYL_INSTANCE_IMAGE`: run
+rooms list yourself first. The compose file refuses an empty `OYL_INSTANCE_IMAGE`, and `deploy.sh` keeps
+it filled in in `.env`. Where `.deployed` records an image and `.env` still names none (a box last deployed
+before #5115), run
 `sudo env OYL_INSTANCE_IMAGE="$(sed -n 's/^image=//p' .deployed)" docker compose down`. On a box with no
 `.deployed`, use the plain `down` above, which takes the image from `.env` (section 5.1); do not pass an
 empty `env` override, which beats `.env` and makes `down` refuse.
@@ -1089,8 +1220,38 @@ Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.depl
 `.deployed` (`flock`, from util-linux, which Debian and Ubuntu install by default). A second run started
 while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
 that held it ends, however it ends: nothing `deploy.sh` starts is handed the lock. `deploy.sh` makes the
-lock file readable by its owner only. A lock file made by an earlier `deploy.sh` keeps the mode it was
+lock file readable by its owner only. `restic.sh build` (section 8.3) holds the same lock, so neither runs
+while the other does. A lock file made by an earlier `deploy.sh` keeps the mode it was
 made with until the next run, which makes it owner-only.
+
+**A `restic.sh build` that hangs refuses every deploy, and every rollback too**, with `FAIL lock`, for as
+long as it runs. When you need to roll back, do not wait for it: stop the build first, then roll back
+(section 6.3). Press Ctrl-C in the terminal it runs in. If that terminal is gone:
+
+```bash
+pgrep -af 'restic\.sh build'   # each line starts with a process ID
+sudo kill <process ID>         # each one it printed
+pgrep -af 'restic\.sh build'   # prints nothing once the build has stopped
+```
+
+If the last line still prints one after half a minute, use `sudo kill -KILL <process ID>`. Stopping a
+build is safe: `.env` keeps the restic image it named, the backups go on with it, and the lock goes with
+the run. Never remove `.deployed.lock` instead: that lets a second run start beside the one that hangs.
+Run `restic.sh build` again after the rollback.
+
+`kill` stops the script, but the image build it started can go on without it, and leave its image. That
+holds up neither the rollback nor the next `restic.sh build`, whose working image has a name of its own, so
+clean up afterwards, when `pgrep -af 'restic\.sh build'` prints nothing (a build that runs is using its own):
+
+```bash
+pgrep -af 'onyourleft-restic:.*-candidate'   # a step the stopped build left running
+sudo kill <process ID>                       # each one it printed, until it prints nothing
+sudo docker image ls --format '{{.Repository}}:{{.Tag}}' | grep 'onyourleft-restic:.*-candidate'
+sudo docker image rm <name>                  # each one it printed
+```
+
+No timer or container runs an image with `-candidate` in its name. After `-KILL` the build's work folder is
+left too: `/tmp/tmp.<the letters after "-candidate-">`, which you can remove.
 
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
 hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
@@ -1103,6 +1264,9 @@ output is lost when the connection drops.
 ```bash
 sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
 ```
+
+If it stops with `FAIL lock` because a `restic.sh build` is running or hangs, stop that build first
+(section 6.2), then roll back.
 
 This goes back to the previous image and the previous tag's checkout, and starts Alloy as a deploy
 does. It does not take `.deployed`'s
@@ -1172,24 +1336,46 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    fingerprint. Note what `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
    hosted-v<copy>^{commit}` print.
 2. On the box, in the clone, **first** check that nothing in it can change what git reads or runs, and
-   stop here if anything does:
-   - no replace refs: `git for-each-ref refs/replace/` prints nothing;
-   - no graft file: `git rev-parse --git-path info/grafts` names a file that does not exist;
-   - nothing in its configuration runs a program: `git config --list --show-origin` (every scope,
-     `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `credential`,
-     `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
-     `gc.recentobjectshook`, `protocol.`, `alias.`, `uploadpack` or `receivepack` key, and
-     `.git/hooks/` holds only the `.sample` files. *copy*'s `deploy.sh` may predate the pinned verifier
-     ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these.
+   stop here if anything does. Type each command as it is written: the options keep git from starting a
+   program the clone names.
+   - before any git, read its own files: `cat -v .git/config`, `cat -v .git/config.worktree` if there is one,
+     and `ls -A .git/hooks .git/info .git/refs/replace`. The first two set none of the keys listed below
+     (`core.askpass` is written there as `askpass` under `[core]`), `hooks` holds only the `.sample` files,
+     `info` holds only `exclude`, and `refs` once git has tidied the clone up by itself (or `refs_` and six
+     characters, if that was cut short), and `refs/replace` is not there or is empty;
+   - no replace refs: `git --no-pager for-each-ref refs/replace/` prints nothing;
+   - no graft file: `git --no-pager rev-parse --git-path info/grafts` names a file that does not exist;
+   - nothing in its configuration runs a program: `git --no-pager config --list --show-origin` (every
+     scope, `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `core.pager`,
+     `credential`, `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
+     `gc.recentobjectshook`, `protocol.`, `alias.`, `uploadpack` or `receivepack` key. *copy*'s
+     `deploy.sh` may predate the pinned verifier
+     ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these;
+   - its files are the released ones. Compare them with a fresh clone, in a new folder only you can open.
+     `<tag>` is the tag this clone is on, as you know it from your own computer, and `<the clone's folder>`
+     is the path `pwd -P` prints in the clone, so run that first:
 
-   Then check that the clone has no changes to tracked files: `git status --porcelain
-   --untracked-files=no` prints nothing. Check that the box's tags are the ones you checked: `git
-   rev-parse hosted-v<previous>^{commit}` and `git rev-parse hosted-v<copy>^{commit}` print the same
-   commits as on your computer, and the first is also the `previous_commit` in
+     ```bash
+     cd "$(mktemp -d)" && git clone --depth 1 --branch <tag> https://github.com/openzigs/onyourleft.git fresh && cd fresh
+     git tag -v <tag>
+     diff -rq --no-dereference --exclude=.git --exclude=.env --exclude=.deployed --exclude=.deployed.lock --exclude=secrets --exclude=secrets-restic --exclude=secrets-alloy . <the clone's folder>
+     ```
+
+     `git tag -v` shows a line `tag <tag>` and a good signature by the release key's fingerprint, as your
+     own computer shows it. `diff` prints nothing, except `Only in` for a file or folder you put in the
+     clone yourself. It leaves out the names that only the box has: your settings, the secrets and the
+     deploy's record. Then go back to the clone (`cd <the clone's folder>`), and remove the new folder.
+
+   Then check that the clone has no changes to tracked files: `git --no-pager
+   -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no
+   --ignore-submodules=dirty` prints nothing. Check that the box's tags are the ones you checked: `git
+   --no-pager rev-parse hosted-v<previous>^{commit}` and `git --no-pager rev-parse
+   hosted-v<copy>^{commit}` print the same commits as on your computer, and the first is also the `previous_commit` in
    `apps/instance/deploy/vps/.deployed` (`sed -n 's/^previous_commit=//p'
    apps/instance/deploy/vps/.deployed`). If any of them differs, stop here. Then check out the commit
-   you verified, not the name: `git checkout --detach "hosted-v<copy>^{commit}"`, and check that
-   `git rev-parse HEAD` prints the commit you noted for *copy*. A local branch named for the tag would
+   you verified, not the name: `git --no-pager -c core.fsmonitor=false
+   -c core.hooksPath=/dev/null checkout --detach "hosted-v<copy>^{commit}"`, and check that
+   `git --no-pager rev-parse HEAD` prints the commit you noted for *copy*. A local branch named for the tag would
    otherwise win.
 3. Run that copy's rollback: `sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
    [--interrupt-rides]`. It verifies the previous tag against the old key, restores the pre-deploy
@@ -1197,7 +1383,11 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    without any hardening added to the script since. **A copy older than
    [#3896](https://github.com/openzigs/onyourleft/issues/3896) rewrites `.deployed` without `tagged=`**,
    which resets the no-tag latch: after it, a later rollback or deploy will take an image from no tag
-   as the way back again. Add `tagged=1` to `.deployed` by hand after it.
+   as the way back again. Add `tagged=1` to `.deployed` by hand after it. **A copy older than
+   [#5115](https://github.com/openzigs/onyourleft/issues/5115) leaves `.env` naming the newer image** while
+   the previous one runs, and a `docker compose up` by hand would then start the newer one and migrate the
+   database again. Set `OYL_INSTANCE_IMAGE` in `.env` by hand to the image `.deployed` names
+   (`sed -n 's/^image=//p' apps/instance/deploy/vps/.deployed`).
 4. If step 3 refuses **before** it stops anything (a `FAIL rollback` line about the tag, the image or
    `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
    runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
@@ -1357,13 +1547,17 @@ addresses. `check.sh --inside` fails if one is installed or running.
 - **`daily-check.sh`**, once a day on a timer: `check.sh --inside`. All `PASS` pings your healthchecks.io
   check; any `FAIL` sends a generic ntfy push instead and no ping, so healthchecks.io alerts too. Read
   what failed on the box, over the tailnet.
+- **The instance itself**, once you have given it a topic of its own: a push for what happens on the admin
+  pages and for a new report or notice. Optional, and off until then. Section 7.5 sets it up and lists
+  every push.
 
 ### 7.2 The alert rules
 
 `apps/instance/deploy/alerting/rules.yaml` holds the rules, in Grafana's provisioning format: the instance
 down or not ready for 5 minutes, Caddy down, the disk over 80%, a container restart, image drift, a new
 public listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
-stale, a mail send failure and a mail budget refusal, and the month's committed spend (the hosting bill,
+stale, a mail send failure and a mail budget refusal, a push from the instance that was not taken
+(section 7.5), and the month's committed spend (the hosting bill,
 settled hosted AI and open reservations) at **50% and 80%** of the ceiling, and once the ceiling has no
 room for one more job's worst case and refuses new jobs (`oyl_hosted_ai_ceiling_reached`, section 5.6). **Every
 rule alerts on no data**: a metric that stops arriving is an alert, so a dead instance cannot hide
@@ -1378,6 +1572,9 @@ Grafana's messages (section 7.4).
 - **The two mail rules need a mailer** (#3856). `oyl-mail-failed` and `oyl-mail-budget-refused` read
   series that the instance writes only once email is set up (section 5.5). Until then they alert on no
   data, so import them only once the box sends mail.
+- **The phone push rule needs a build with [#5124](https://github.com/openzigs/onyourleft/issues/5124)**:
+  import `oyl-phone-alert-failed` once that build is deployed, or it alerts on no data. Send it by email:
+  it says that a push did not go.
 - **The listener rule counts public sockets only** (#3856): anything listening publicly other than 80
   and 443, and sshd off the tailnet. A socket on loopback, on the tailnet or on a Docker bridge is not
   counted.
@@ -1414,7 +1611,8 @@ first start):
    on, makes `secrets-alloy/` and its files Alloy's (uid 473, mode 0400) with a copy of the instance's
    metrics token, and checks the two root-only files. Then it sends **one test push**, "On Your Left: a
    test", and FAILs if ntfy does not take it (section 7.4). Look for it on your phone: `PASS` says that
-   ntfy took it, not that your phone got it. It prints `PASS`/`FAIL` lines and nothing else, and a second
+   ntfy took it, not that your phone got it. `PASS the instance's phone pushes are off` is right until
+   you give the instance a topic of its own (section 7.5). It prints `PASS`/`FAIL` lines and nothing else, and a second
    run changes nothing, though it sends the test push again:
 
    ```bash
@@ -1454,12 +1652,105 @@ has sent any.
   **Email is the contact point that must work**: point every rule at it, and treat ntfy as the faster
   extra.
 
+### 7.5 What the instance pushes
+
+The instance can push what happens on its admin pages, and each new report or notice, to your phone
+([#5124](https://github.com/openzigs/onyourleft/issues/5124)). It is off until you give it **a topic of
+its own, a second one**.
+
+⚠️ **Never the box's topic.** Whoever knows an ntfy topic reads every push to it and can send their own,
+and the instance's container can read the one it is given. The box's topic carries the login and `sudo`
+pushes, which must stay good when the instance cannot be trusted. So the box's topic stays in a file only
+root can read, the instance is given another, and `alerting.sh` and `check.sh --inside` both fail when the
+two are the same.
+
+**To turn it on**, in this order:
+
+1. On your phone, in the ntfy app, subscribe to a new topic with a long random name (30 characters or
+   more; make it in your password manager and keep it there). Keep the box's topic subscribed. Give each
+   a name of its own in the app, so you can tell the two apart.
+2. On the box, over the tailnet, write its URL into a third root-only file, pasting it from your password
+   manager. End with Enter, then Ctrl-D:
+
+   ```bash
+   sudo tee /etc/onyourleft/ntfy-url-instance > /dev/null
+   ```
+
+3. Run `alerting.sh`. It makes the file root's (mode 0600), refuses it when any part of its path is the
+   box's topic, and
+   copies it to the instance's `secrets/ntfy-url` (uid 1000, mode 0600). The instance reads it within ten
+   seconds and is not restarted. Look for `PASS the instance pushes to a topic of its own`:
+
+   ```bash
+   sudo bash apps/instance/deploy/vps/alerting.sh
+   ```
+
+4. Send one test push, from the instance and by the way its alerts go. `docker compose` works only in the
+   deploy folder, so go there first, and it needs the running image in `.env` (section 5.5 step 5):
+
+   ```bash
+   cd apps/instance/deploy/vps
+   sudo docker compose exec instance node src/operator/cli.ts phone-alerts test
+   ```
+
+   It prints `"taken":true` when ntfy took the push, and otherwise says why, never naming the topic. Look
+   for "A test push from the instance. Admin sign-ins, passkeys and new reports push here." on your phone,
+   **under the new topic**. The test push of `alerting.sh` answers for the box's own scripts, and arrives
+   under the other.
+
+**To turn it off**, remove `/etc/onyourleft/ntfy-url-instance` and run `alerting.sh`, which removes the
+instance's copy. A file that is empty, or that `alerting.sh` refuses, takes the copy away too, and is a
+`FAIL` until it is put right. With no such file both scripts say `PASS`, and that the instance's phone pushes are off.
+
+**This is all of them, word for word** (`apps/instance/src/alerts/phone-alerts.ts`; a test holds this
+table to it):
+
+| When | What the push says | More than one at once | At most one every |
+| --- | --- | --- | --- |
+| somebody signs in to the admin pages, with a passkey or a one-time code, on either listener | Somebody signed in to the admin pages. | Somebody signed in to the admin pages more than once. | 5 minutes |
+| a passkey is added on the admin pages | A passkey was added to the admin pages. | More than one passkey was added to the admin pages. | 5 minutes |
+| a passkey is confirmed on the server (`admin-passkeys confirm`) | A passkey for the admin pages was confirmed on the server. It can make changes now. | More than one passkey for the admin pages was confirmed on the server. They can make changes now. | 5 minutes |
+| a session that is signed in is refused a change, **the first time**: its passkey check did not pass (the passkey is not confirmed on the server, say, or was just used elsewhere), it was opened with a one-time code, it asked too often, or what it sent was not one of the changes. Adding a passkey is a change too, and is refused when the check fails or when a passkey opened the session | Somebody signed in to the admin pages was refused a change. | Somebody signed in to the admin pages was refused more than one change. | 15 minutes |
+| five or more admin sign-ins are refused within an hour for a wrong code or passkey, or too many tries | Several sign-ins to the admin pages were refused. | Several sign-ins to the admin pages were refused. | 60 minutes |
+| five or more admin sign-ins are refused within an hour because they came from an address you did not list (`OYL_INSTANCE_ADMIN_ADDRESSES`) | Several sign-ins to the admin pages came from outside your address list and were refused. | Several sign-ins to the admin pages came from outside your address list and were refused. | 120 minutes |
+| a rider reports somebody, or a room flags a rider | A new report from a rider or a room is waiting for you in Moderation. | New reports from riders or rooms are waiting for you in Moderation. | 30 minutes |
+| anybody sends a notice from `/report` | A new notice from the public page is waiting for you in Moderation. | New notices from the public page are waiting for you in Moderation. | 60 minutes |
+
+- **Never** a name, an account id, an address, a link or a word of a report: ntfy is another company's
+  server, and whoever knows the topic reads every push. Read what happened on the admin pages (*Log*)
+  and in the app (*Moderation*).
+- **A push you did not cause is the alert.** For a sign-in or a passkey that was not you, start with the
+  admin sign-in's row of [the secrets table](vps-runbooks.md#12-held-off-the-box). **Do the same for a
+  refused change that was not you**: somebody has a signed-in session and could not pass the passkey
+  check. Your own check that failed or ran out of time pushes it too.
+- **A burst is one push.** The first goes within about ten seconds (anything refused, within about a
+  minute more). What follows inside the limit is held, and goes as one push when it ends; none is dropped.
+- **Noise does not hide the serious kind.** Each kind has a limit of its own, so a flood of notices holds
+  back no report, and refusals for the address hold back none for a code or a passkey.
+- **What needs no admin sign-in is at most 108 pushes a day**: 48 for reports, 24 for notices, 24 for
+  refused codes and passkeys, 12 for refused addresses. Refused changes are at most 96 more, and need a
+  signed-in session. All of these count against the box's ntfy quota (section 7.4), whichever topic they
+  go to.
+- **A form that has expired, or that came from another site, pushes nothing.** It is refused before any
+  code, passkey or change is looked at. The *Log* counts both.
+- **A push that fails changes nothing else.** The instance reads its own log and queue to know what to
+  push, so no sign-in, passkey, report or notice waits for it. Each push has a hard limit of about 20
+  seconds, whatever the push server does. A failure is counted
+  (`oyl_phone_alerts_failed_total`, which `oyl-phone-alert-failed` alerts on), logged as `phone-alert` with
+  a fixed code (`timeout`, `connection`, `tls`, `quota`, `refused-by-server`, `topic-file` or `stopping`),
+  shown under *Recent problems*, and tried again when the limit allows.
+- **What is not pushed:** what happens while the instance is stopped, and up to the last ten seconds
+  before a crash. The logs keep both.
+- **After a compromise of the instance**, its topic is known: change it
+  ([runbooks 2.1](vps-runbooks.md#21-only-the-instance-is-compromised)).
+
 ## 8. The off-box backup and the restore drill
 
 The `backup` service keeps a few local snapshots on the box (section 5). **restic** copies them off the
 box every 6 hours, encrypted on the box before anything leaves it, to a **Backblaze B2** bucket over B2's
 S3 API ([#3731](https://github.com/openzigs/onyourleft/issues/3731)). Once a month, a **restore drill**
-proves the copy gives back a working instance.
+proves the copy gives back a working instance. The instance does not see any of this: what its own pages
+say about the copy is in section 5.3.
 
 There are three places the data is, and they are kept apart:
 
@@ -1534,7 +1825,10 @@ master key, which never goes on the box:
    `listFiles`, `readFiles` and `writeFiles`: **no `deleteFiles`**, and nothing else either (no
    `writeBuckets`, which could shorten the lifecycle rule, and none of the retention capabilities).
    Without `deleteFiles` the key can hide a file but never delete one, so a stolen key cannot destroy
-   the history. `check.sh --inside` FAILs a key with any capability but those four.
+   the history. `check.sh --inside` FAILs a key with any capability but those four, or with more than one
+   bucket. It asks B2's own API, version 4, which is the one that answers for a key made now. `B2 refused
+   the sign-in: HTTP 401` there means the key in `secrets-restic/b2-credentials` is wrong or was deleted;
+   any other status is B2's or the check's own trouble, not the key's rights.
 4. The **drill's key**, for the monthly drill (8.5) on your own computer: the same bucket, with only
    `listBuckets`, `listFiles` and `readFiles`. It cannot write, hide or delete anything, and the drill
    needs no more, because it restores with `--no-lock`. **Never copy the box's key off the box.**
@@ -1593,7 +1887,10 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   binary copied onto the DHI `static` image, which has no shell. The build is held as the instance
   image's is: both base images (the Go compiler's and the final one) verified on the box, the build's
   provenance checked against the mirror's pins, and the image refused if a layer holds a setuid, setgid
-  or capability file or if its CVE scan fails. It writes
+  or capability file or if its CVE scan fails. A refused image is removed (section 6.2 says what a
+  build you stopped can leave). One `build` runs at a time, and
+  never beside a `deploy.sh` ([#5110](https://github.com/openzigs/onyourleft/issues/5110)): the second
+  stops at once with a `FAIL` and changes nothing. It writes
   `OYL_RESTIC_IMAGE` into `.env`. A deploy does not rebuild it: `check.sh --inside` FAILs until `build`
   has run at the deployed commit, so a fix a deploy carries for restic reaches the backups.
 - **When `build` prints `FAIL CVE scan`**, the image it built is not used and `.env` keeps the restic
@@ -1626,7 +1923,10 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   writes a guard, `/usr/local/sbin/onyourleft-restic-guard`, which every timer runs first: it refuses to
   run the clone's `restic.sh` as root unless the clone, its `.git`, every folder from the clone down to
   the deploy folder, the scripts restic runs and `.env` are owned by root or by the clone's owner at
-  install time, and no one else can write to them.
+  install time, and no one else can write to them. `install-timers` runs it once itself, and its `FAIL`
+  names each path it refused, as every deploy's `FAIL backup timers` does (section 6.2). A guard written
+  before [#5115](https://github.com/openzigs/onyourleft/issues/5115) refuses the same things without
+  naming them: run `install-timers` again to replace it.
 - **A stopped backup service** is a `FAIL`, not a quiet copy of the same old data: `backup` refuses, and
   sends no ping, when the newest local snapshot is 7 hours old or more, and `check.sh --inside`'s age line
   checks the local snapshot as well as restic's. A local snapshot named 5 minutes or more ahead of the

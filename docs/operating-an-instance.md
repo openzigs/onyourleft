@@ -45,6 +45,7 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
 | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, mails the [daily budget](#email-recovery) refused before connecting, mails dropped because the mail queue was full (#3781), and recovery codes not mailed because one account reached its cap while the recovery share was under pressure (#3781). Alert on any failure, budget refusal, drop or cap |
+| `oyl_phone_alerts_sent_total`, `oyl_phone_alerts_failed_total` | with `OYL_INSTANCE_SECRETS_DIR` set only (#5124), and with no label at all: [pushes to your phone](#alerts-on-your-phone) that the push server took, and that it did not. Alert on any failure |
 
 ⚠️ **No label is ever an athlete id, a display name, a room id or a coordinate.** A label value is
 only a route pattern, a status, an error code or close reason, a worker's index or a quantile —
@@ -67,15 +68,39 @@ A line is a problem when it is one of a closed list (`log.ts` §`isProblem`): a 
 `5xx`, an `unhandled` exception, `room-worker-died`, `room-write-failed`, `rooms-sweep-failed`,
 `history-index-failed`, `voice-failed`, `refusing`, `hosted-ai-release-failed` (a job on a rider's
 own key whose reservation on the project's key could not be released; its own end settles it at
-zero, #3991), an `analysis-job` that `failed`, the
+zero, #3991), `hosted-ai-no-credit` (the model service refused a call on the project's shared key
+because it has no credit left, #4002), an `analysis-job` that `failed`, the
 `analysis-model`, `picture-model` or `history-index` `off` for a reason other than `not-set` (each is
 optional, so one never set is not a problem, #2859), `instance-keys` not `ready`, a
 `hosted-model-key` that is `no-secret` or `unreadable`, `voice` off for a reason other than
 `not-set`, a `room-socket-closed` for `room-lost`, and a `mail` that `failed` or was `refused` by the
-daily budget (#3734). Every other line, a `200` request included, is
+daily budget (#3734), and a `phone-alert` that `failed` (#5124). Every other line, a `200` request included, is
 not kept. They are **gone when the instance restarts**, and are never written to the database or a
 backup. Only the main process's lines are kept: a room worker writes its own to standard output, and
 `room-worker-died` is the main process's. Reading them is not an operator action and logs nothing.
+
+## Alerts on your phone
+
+Optional, and off until you give the instance a topic ([#5124](https://github.com/openzigs/onyourleft/issues/5124)).
+With one, it pushes a fixed sentence to your phone, through [ntfy](https://ntfy.sh) or an ntfy server of
+your own, when somebody signs in to the [admin pages](#admin-pages), a passkey for them is added or
+confirmed, a signed-in session is refused a change, several sign-ins are refused, or a new report or
+notice arrives. Every sentence and
+its limit is in [the VPS guide, 7.5](self-hosting/vps.md#75-what-the-instance-pushes). A push never
+holds a name, an account id, an address, a link or a word of a report.
+
+On a VPS, follow that section: the instance gets a topic of its own, never the one the box's login pushes
+go to. On any other machine, make a topic with a long random name, used for nothing else (**whoever
+knows it reads every push and can send their own**), subscribe your phone to it in the ntfy app, and
+write its `https` URL, alone on the first line, into the file `ntfy-url` in the instance's secrets folder,
+readable by the user the instance runs as. Then send a test:
+
+```bash
+docker compose exec instance node src/operator/cli.ts phone-alerts test
+```
+
+No restart is needed, then or after a new topic. Remove the file to turn the pushes off. With no file the
+instance contacts nobody for this.
 
 ## Behind Caddy on a VPS: the client's address and the logs
 
@@ -712,6 +737,52 @@ file size is recorded with it (migration 0067); a ride synced before that is mea
 the first time an instance with a storage limit counts that rider; one whose file is gone is
 recorded as holding nothing. The count leaves out a rider's tombstones (deleted items), the derived
 history index, analysis job rows and room routes: each is small or capped elsewhere.
+
+**Extra request fields on the shared key**
+([#4002](https://github.com/openzigs/onyourleft/issues/4002)). `OYL_INSTANCE_SHARED_MODEL_REQUEST` is
+one JSON object whose fields are added to every request sent on the operator's key in Share mode
+(below): write-ups, the AI pacer and the AI bots, the operator's own included. It is never added to a
+request on a rider's own key or to a local model. It takes `provider` and `reasoning` and no other
+field, each a JSON object, at most 2,048 characters in all. What goes in them is your model service's
+own, and this project does not check it: read its documentation, and check there that it took them. The
+shape, with made-up options:
+
+```
+OYL_INSTANCE_SHARED_MODEL_REQUEST='{"provider":{"some_option":"value"},"reasoning":{"some_option":"value"}}'
+```
+
+The model, the messages, the tools, the token limit and the key cannot be set here. The instance
+**refuses to start** on anything else, naming the setting and the reason and never what it held, and
+on a value set while Share mode is off. It is sent as it is written, so never put a key in it. A
+change needs a restart. Nothing set here raises a call's token limit, and a request for more reasoning
+is not in the worst case the ceiling reserves: the settled spend shows what it cost.
+
+The AI bots' answers are bounded at 48 tokens and the pacer's at 120. A model that reasons first can
+spend all of that and answer nothing: the call is billed and settled to what it used, the bots ride
+their own tactics and the pacer says nothing, and the device asks again. If your log shows
+`tactics-call` lines with `state` `invalid` and `tokensOut` near 48, turn reasoning off in the setting
+above, or use a model that does not reason first. The operator's key has no reasoning allowance to
+raise the bound with. A write-up needs none: it asks again once, with room to reason. The setting is one value for every
+call on the shared key, so turning reasoning off turns it off for write-ups too: ask for a few and
+read them before you open the instance to riders.
+
+**When the shared key has no credit left** (#4002). A model service answers `402`. The request was
+sent, so a write-up or re-plan ends as refused by the model server, and a pacer or bot call as one
+that gave no answer. The call is settled at zero, since nothing was run; a write-up refused before
+any of it was answered gives its count back, and a minute of the pacer or bots already counted is
+not given back. The instance writes one `hosted-ai-no-credit` line, with nothing of the rider's in
+it, adds one to `oyl_hosted_ai_no_credit_total` on `/metrics`, and pauses that kind of call on the
+shared key for 5 minutes: write-ups, re-plans, and the pacer and bots together are three kinds, each
+paused on its own, because a service may refuse a large request and still run a small one. In a
+pause nothing of that kind is sent: a new one is not admitted, and a job already queued is checked
+again before the key is opened and ends there. Those are told that the service is not available to
+them now, and on that the device stops asking for the pacer, the bots and re-plans for the rest of
+the ride. After it, one call goes through as a trial while the others are still refused: if it is
+answered the kind is open again, if it is refused `402` the pause starts over, and if it ends any
+other way the next one asked is the trial. So with the balance still empty each kind has at most one
+`402` every 5 minutes, and at most one write-up that was sent gives its count back in that time,
+whoever asks. After you add credit it starts again by itself. Any other failed pacer or bot call
+keeps its worst case, because it may have been billed.
 
 **Share mode, on the project's hosted instance only** (#3512, ADR 0105 D-6). There, and only
 there, the operator's key may serve other riders: `OYL_INSTANCE_HOSTED=true` declares the hosted
@@ -1466,6 +1537,20 @@ The snapshot stays, its record says the off-box copy `failed`, the off-box folde
 not pruned (so a drive that is full or gone keeps what it had), and the command prints its report,
 then a line on standard error, and exits 1.
 
+**When something else makes the off-box copy: `OYL_INSTANCE_OFFBOX_SEPARATE`** (`off` by default,
+[#5117](https://github.com/openzigs/onyourleft/issues/5117)). A deployment may take its backups with no
+`--copy-to` and copy them off the box by other means, as [the VPS deployment](self-hosting/vps.md) does with
+restic. Its records then say `not-configured`, which the pages would show as having no copy at all. With
+this `on`, the setup's **Backups** and **Finish** steps, the admin pages and the app's Operate area say that
+any copy is made separately, that the instance cannot see whether it is set up or worked, and how to check
+it. It changes words only: the instance copies nothing and checks nothing, a record keeps what the run
+itself did, and a copy the backup service did make, or failed to make, is still shown as it went. The answers
+of `GET /v1/operate/status` (in `lastBackup`) and `GET /v1/operate/backups` carry it as `offBoxSeparate`, to
+the owner alone, like the rest of each answer. **Turn it on only when the `backup` service has no
+`--copy-to`**: with both, the pages say the copy is made separately beside a copy the service made itself.
+The VPS deployment's compose file sets it `on`; the home deployment's sets it `off`, because its `backup`
+service makes the copy. Neither reads it from `.env`.
+
 ### Each backup is recorded in the database
 
 Every run of `backup` writes a record into the instance's own database (migration 0042), and the owner
@@ -1609,7 +1694,8 @@ node src/operator/cli.ts verify
 **Stop the instance and the backup service first** (`docker compose stop instance backup`): a
 restore writes where they keep their data, and the backup service opens the database every 30 seconds
 to look for a "back up now". `deploy.sh`'s rollback stops both. It refuses to write over a database that is there without `--force`, and refuses a snapshot
-whose database is not the one its manifest describes. After copying it **checks what it restored**
+whose database is not the one its manifest describes. It removes the database there with every file SQLite
+reads as part of it (`-journal`, `-wal` and `-shm`), so nothing left beside it reaches the restored one. After copying it **checks what it restored**
 — SQLite's integrity check, every table's row count and the blob count against the manifest, and
 every blob's content against its name — and fails loudly if anything differs. `verify` prints the
 same counts for the data in place, which is what to compare on a second machine.
@@ -1918,7 +2004,9 @@ D-6, D-7; [#2784](https://github.com/openzigs/onyourleft/issues/2784)).
      page makes, may download it once more (ADR 0080 D-4's "once" is per session; #2858).
   5. **Backups** — whether the last backup reached both folders ("on this computer" and "the copy kept
      elsewhere"), how long ago it ran by the server's clock ("14 minutes ago", never a UTC time), and
-     **Back up now**; while a backup waits the step has a *Check now* button. A backup made **before
+     **Back up now**; while a backup waits the step has a *Check now* button. Where something else makes
+     the copy, as on a VPS (`OYL_INSTANCE_OFFBOX_SEPARATE`, [Backup](#backup)), the step says that instead,
+     and how to check it, and claims nothing of how the copy went. A backup made **before
      the claim** — the backup service's start-up one, on a fresh install — does not hold the owner's
      account: the step says so, and *Back up now* is taken regardless of the 15-minute gap until a
      backup made since the claim has run (#2858). The folders
@@ -2288,9 +2376,10 @@ has the instance's name, how you signed in and through which listener, the secti
   `admin_tunnel`, naming the owner; `code` or `passkey`), `admin_passkey_enrolled` (its algorithm),
   `admin_passkey_revoked` (how many sessions it ended; source `cli` from the command line),
   `admin_passkey_confirmed` (from the command line), and `admin_refused` **at most once a minute for
-  each kind** of refusal (a code, a passkey, a step-up, a signature counter that did not rise, a
-  missing or wrong form token, a foreign origin, a rate limit) with how many there
-  were and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts.
+  each kind** of refusal (a sign-in's code, passkey, signature counter that did not rise, address or rate
+  limit; a signed-in session's passkey it could not add (`enrol`), and its step-up, that step-up's
+  counter or its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong
+  form token; a foreign origin) with how many there were and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts.
   Sign-out and a session timing out are not logged. No entry names a code, a session, an address or
   a passkey. `migrate … down` refuses to undo migration 0044 while the log holds an admin entry.
 - ⚠️ **Through the tunnel, Cloudflare's edge sees these pages in full**, the cookie and every code
@@ -2404,7 +2493,7 @@ Running an instance for other people is a set of duties as well as a box:
   | `OYL_INSTANCE_LEGAL_REPRESENTATIVE` | only if you have one: your EU legal representative's name, postal address, email and telephone, on one line (DSA Art. 13(4)) |
   | `OYL_INSTANCE_PRIVACY_POLICY_URL` | your own privacy policy, `https:` |
   | `OYL_INSTANCE_TERMS_FILE` and `OYL_INSTANCE_TERMS_VERSION` | your terms of service, served at `/terms` (#909): the file they are in, and the date that version took effect (`YYYY-MM-DD`). Set both or neither. If the file has a line `<!-- terms -->`, only what follows it is published. The project's draft (`docs/moderation/terms-of-service.md`) is a starting point, never a default. **Change the date for a change that matters to riders**: their app tells them, on the Instance screen, until they have read the new terms |
-  | `OYL_INSTANCE_PROJECT_DOCUMENTS` | leave it empty (`off`). Only the project's own hosted instance sets `on` (#4006): it then serves the project's privacy policy, Consumer Health Data page and deletion page at `/privacy`, `/consumer-health-data` and `/delete-account`, rendered from `docs/` when the image is built, lists them on `/legal`, and with no terms file serves the hosted terms at `/terms` from `OYL_INSTANCE_TERMS_VERSION`. They are the project's documents, never yours |
+  | `OYL_INSTANCE_PROJECT_DOCUMENTS` | leave it empty (`off`). Only the project's own hosted instance sets `on` (#4006): it then serves the project's privacy policy, Consumer Health Data page and deletion page at `/privacy`, `/consumer-health-data` and `/delete-account`, rendered from `docs/` when the image is built, lists them on `/legal`, and with no terms file serves the hosted terms at `/terms` from `OYL_INSTANCE_TERMS_VERSION`. It also answers `/` with a welcome page about that instance, draws these pages, `/legal` and `/terms` with that page's header and footer, and gives a browser a page rather than JSON at an address that is not there (#5114). And its main address then serves no admin pages, whatever `OYL_INSTANCE_ADMIN_PAGES` says: they open on the server machine's own listener alone (#5122). On your instance `/` has no route, as before. They are the project's documents, never yours |
   | `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE` | leave it empty (`off`). It stays off on the project's own hosted instance too until the page has had legal review (owner ruling of 2026-12-09, #3515); only then does that instance set `on`, and only with `OYL_INSTANCE_PROJECT_DOCUMENTS=on`: it then serves `/consumer-health-data` and lists it on `/legal`. Off, that path answers `not_found`, and the privacy policy at `/privacy` shows its links to the page as words, not links (#4052) |
   | `OYL_INSTANCE_PUBLIC_ROOMS` | `off` (the default) or `on`. **`on` refuses to start without the contact address and the accountable person.** On, an eligible adult can make a public room (at most 3 a day), and list and join them (#788); off, those routes answer as though they were not there |
 

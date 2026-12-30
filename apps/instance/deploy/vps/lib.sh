@@ -471,6 +471,132 @@ VPS_PRE_DEPLOY_KEEP_DAYS=21
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_PRE_DEPLOY_ROLLBACK_DAYS=$((VPS_PRE_DEPLOY_KEEP_DAYS - 1))
 
+# --- what root reads in the clone (#5115) --------------------------------------
+# The off-box backup's timers run the clone's restic.sh as root, behind a guard
+# restic.sh install-timers writes here. It refuses a path below that another
+# user owns, or that others, or a group not the clone's own, can write to.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_RESTIC_GUARD=/usr/local/sbin/onyourleft-restic-guard
+
+# vps_owner_mode <path>: "uid gid mode" (Linux stat, or a Mac's for the suites).
+vps_owner_mode() { stat -c '%u %g %a' "$1" 2> /dev/null || stat -f '%u %g %Lp' "$1" 2> /dev/null; }
+
+# vps_guard_paths <clone> <deploy dir>: every path the guard checks,
+# NUL-separated: the clone, its .git, every folder from it down to the deploy
+# folder (a writable one could swap that folder for another), and what a run
+# reads there. restic.sh writes the guard from this list, and deploy.sh leaves
+# each path as the guard takes it, so the two cannot name different files.
+vps_guard_paths() {
+  printf '%s\0' "$1" "$1/.git" "$1/apps" "$1/apps/instance" "$1/apps/instance/deploy" "$2" \
+    "$2/restic.sh" "$2/lib.sh" "$2/restic.compose.yaml" "$2/.env"
+}
+
+# vps_settle_guarded <clone> <deploy dir>: puts right, and says nothing about,
+# the one thing a deploy itself leaves that the guard refuses: a path the guard
+# checks that this run's own group can write to. Under `sudo -g docker` that is
+# the docker group, which a checkout's new files belong to. Everything else is
+# left as it is and named on stdout, comma-separated, by where it is in the
+# clone: a path that others, or any other group, can write to, or one that could
+# not be put right. Someone else may have written to it, so the caller says so
+# rather than making the guard pass. The clone's own group and root's are no
+# finding, since the guard takes both. Whether the group of the clone's folder
+# changed since the timers were installed is the guard's to know. A symbolic
+# link is left, for the guard to refuse: chmod would follow it.
+vps_settle_guarded() {
+  local path name gid mode clone_gid run_gid left=''
+  run_gid="$(id -g)"
+  read -r _ clone_gid _ <<< "$(vps_owner_mode "$1")"
+  while IFS= read -r -d '' path; do
+    [ ! -L "${path}" ] || continue
+    read -r _ gid mode <<< "$(vps_owner_mode "${path}")"
+    [[ "${mode}" =~ ^[0-7]+$ ]] || continue
+    if [ $((8#${mode} & 2)) -eq 0 ]; then
+      [ $((8#${mode} & 16)) -ne 0 ] || continue
+      if [ "${gid}" = "${run_gid}" ]; then
+        chmod g-w "${path}" 2> /dev/null && continue
+      fi
+      case "${gid}" in 0 | "${clone_gid}") continue ;; esac
+    fi
+    # The deploy folder may be reached by another name than the clone's (a link
+    # above it), and where the clone is, is never printed.
+    case "${path}" in
+      "$1") name="the clone's folder" ;;
+      "$2" | "$2"/*) name="apps/instance/deploy/vps${path#"$2"}" ;;
+      *) name="${path#"$1"/}" ;;
+    esac
+    left="${left:+${left}, }${name}"
+  done < <(vps_guard_paths "$1" "$2")
+  printf '%s' "${left}"
+}
+
+# vps_file_id: "device:inode uid gid mode" of the file open on stdin, which no
+# rename or link can change afterwards.
+vps_file_id() { stat -c '%d:%i %u %g %a' - 2> /dev/null || stat -f '%d:%i %u %g %Lp' 2> /dev/null; }
+
+# vps_set_env <file> <name> <value>: the one line for name in a `.env`, put
+# where the first line that sets it was (`NAME=`, `NAME:` or `export NAME=`,
+# as Compose reads them) or last, any other one dropped, and every other line
+# kept. Atomic: written beside the file and moved over it, so a reader sees
+# the whole old file or the whole new one. The mode is kept, and the owner and
+# group. One exception: a file of root's that the caller, who is not root,
+# cannot give back to root becomes the caller's, in the folder's group.
+# restic.sh build used to leave `.env` root's, in a folder that is not. False,
+# with the file as it was, when any of it fails.
+#
+# restic.sh runs it as root in a folder that is another user's, so no name in
+# that folder is trusted twice. The old file is opened once, and what was opened
+# must be what the name is, not what a link there leads to; its owner and mode
+# are the open file's. The new one is made inside a folder only the caller can
+# enter, checked from inside to be the one just made, and everything until the
+# move is done from there. The move replaces a link rather than following it.
+# A subshell, so the folder it moves to is its own; and what it starts is not
+# given the lock on fd 9.
+vps_set_env() (
+  exec 9>&-
+  umask 077
+  base="${1##*/}"
+  cd -P -- "$(dirname -- "$1")" 2> /dev/null || exit 1
+  [ -f "./${base}" ] && [ ! -L "./${base}" ] || exit 1
+  exec 7< "./${base}" || exit 1
+  read -r id uid gid mode <<< "$(vps_file_id <&7)"
+  [[ "${id}" =~ ^[0-9]+:[0-9]+$ ]] && [[ "${mode}" =~ ^[0-7]+$ ]] || exit 1
+  [ "$(stat -c '%d:%i' "./${base}" 2> /dev/null || stat -f '%d:%i' "./${base}" 2> /dev/null)" = "${id}" ] || exit 1
+  read -r _ folder_gid _ <<< "$(vps_owner_mode .)"
+  [ -n "${folder_gid}" ] || exit 1
+  # The x keeps a newline that ends a folder's name (#4258).
+  here="$(/bin/pwd -P; printf x)"
+  new="$(mktemp -d "./${base}.XXXXXX")" || exit 1
+  cd -P -- "${new}" 2> /dev/null || {
+    rmdir "${new}" 2> /dev/null
+    exit 1
+  }
+  # Somewhere else: nothing is written or removed there. 2700 is where the
+  # deploy folder is setgid, which Linux hands on.
+  [ "$(/bin/pwd -P; printf x)" = "${here%$'\n'x}/${new#./}"$'\n'x ] && [ -O . ] &&
+    [[ "$(vps_owner_mode .)" =~ \ 2?700$ ]] || exit 1
+  status=1
+  # The value goes in the environment: awk reads escapes in a `-v`.
+  # shellcheck disable=SC2016 # awk's $0, not the shell's
+  if SET_NAME="$2" SET_VALUE="$3" awk '
+      BEGIN { line = ENVIRON["SET_NAME"] "=" ENVIRON["SET_VALUE"]
+        sets = "^[[:space:]]*(export[[:space:]]+)?" ENVIRON["SET_NAME"] "[[:space:]]*[=:]" }
+      $0 ~ sets { if (!done) print line; done = 1; next }
+      { print }
+      END { if (!done) print line }' <&7 > new.env &&
+    { chown -h "${uid}:${gid}" new.env 2> /dev/null ||
+      { [ "${uid}" = 0 ] && chgrp -h "${folder_gid}" new.env 2> /dev/null; }; } &&
+    chmod "${mode}" new.env &&
+    # Never into a folder a link there leads to: GNU's -T, or a Mac's -h.
+    { mv -fT new.env "../${base}" 2> /dev/null || mv -fh new.env "../${base}" 2> /dev/null; }; then
+    status=0
+  else
+    rm -f new.env
+  fi
+  # Empty by now, and rmdir takes nothing that is not.
+  cd .. && rmdir "${new}" 2> /dev/null
+  exit "${status}"
+)
+
 # vps_restic <deploy dir> <restic args...>: one restic command, in its own
 # container, from restic.compose.yaml beside compose.yaml. The project
 # directory is the deploy folder, so `.env` there names the image and the
@@ -496,6 +622,64 @@ vps_url_config() {
   esac
   case "${url}" in *'"'* | *\\* | *' '*) return 1 ;; esac
   printf 'url = "%s"\n' "${url}"
+}
+
+# vps_topic_names <file>: every part of the path of the ntfy URL the file holds,
+# one a line and the topic's own name last, to compare with another's and never
+# to print. False when the file holds no URL a push can be sent to
+# (vps_url_config), one that names no topic, or one with a `%` that is no
+# escape. The name is what makes a topic secret, whatever server it is on, so it
+# is given alone: decoded, and in one case.
+vps_topic_names() {
+  local config
+  config="$(vps_url_config "$1")" || return 1
+  printf '%s\n' "${config}" | perl -ne '
+    m{^url = "https://[^/?#]+(/[^?#"]*)} or exit 1;
+    my $path = $1;
+    exit 1 if $path =~ /%(?![0-9A-Fa-f]{2})/;
+    $path =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ge;
+    my @names = grep { length } split m{[/,]}, $path;
+    @names or exit 1;
+    print lc($_), "\n" for @names; exit 0'
+}
+
+# vps_topic_name <file>: the name of the topic itself, the last of those.
+vps_topic_name() {
+  local names
+  names="$(vps_topic_names "$1")" || return 1
+  printf '%s\n' "${names##*$'\n'}"
+}
+
+# vps_names_topic <file> <name>: true when <name> is any part of the path of the
+# URL the file holds, not only the last: a path can say more than the topic.
+# Compared in this shell: a program's arguments can be read by every user.
+vps_names_topic() {
+  local names
+  names="$(vps_topic_names "$1")" || return 1
+  case $'\n'"${names}"$'\n' in
+    *$'\n'"$2"$'\n'*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# vps_read_untrusted <path>: print a small file from a folder that a container
+# can write to (secrets/). Whoever holds that container chooses what is there,
+# so root reads it only when it is a regular file: a link is not followed, and
+# a pipe, a device or a folder is neither read nor waited on. Asked of the name
+# before it is opened, and of what was opened after, since it can be changed in
+# between. False, with nothing printed, for anything else, and past 64 KiB.
+vps_read_untrusted() {
+  perl -e '
+    use Fcntl qw(O_RDONLY O_NOFOLLOW O_NONBLOCK);
+    lstat($ARGV[0]) && -f _ or exit 1;
+    sysopen(my $file, $ARGV[0], O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
+    stat($file) && -f _ or exit 1;
+    my ($all, $some) = ("", "");
+    while (my $read = sysread($file, $some, 65536)) {
+      $all .= $some;
+      exit 1 if length($all) > 65536;
+    }
+    print $all;' "$1"
 }
 
 # vps_ping <file>: GET the URL the file holds (a healthchecks.io ping), and

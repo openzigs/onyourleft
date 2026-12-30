@@ -1,7 +1,8 @@
 {
   "$comment": [
     "Reviewed inputs to the instance's third-party notices -- #1096. scripts/check-third-party-notices.mjs reads this file (SERVERS[].inputs); nothing else does.",
-    "noLicenceFile: packages in the instance's distributed closure whose installed tarball carries NO licence file. The generator fails closed on such a package (NOT003) unless an entry here, keyed by name@version, says where its notice comes from instead, so a version bump fails closed again until somebody re-reads the new version. 'upstream' is text read from the project's own repository at a named commit; 'licenceText' adds the canonical licence text this repository already pins (LIC005), once, at the end of the document."
+    "noLicenceFile: packages in the instance's distributed closure whose installed tarball carries NO licence file. The generator fails closed on such a package (NOT003) unless an entry here, keyed by name@version, says where its notice comes from instead, so a version bump fails closed again until somebody re-reads the new version. 'upstream' is text read from the project's own repository at a named commit; 'licenceText' adds the canonical licence text this repository already pins (LIC005), once, at the end of the document.",
+    "committedFonts: fonts the instance's own pages carry -- #5114. A font is a file and in no closure, so its notice is the upstream licence file committed beside its input (ADR 0043 D-2), as in apps/web/third-party-notices.json. 'files' is where the instance holds them, as base64."
   ],
   "noLicenceFile": {
     "@ai-sdk/provider-utils@5.0.56": {
@@ -13,5 +14,15 @@
       },
       "licenceText": "Apache-2.0"
     }
-  }
+  },
+  "committedFonts": [
+    {
+      "name": "Barlow",
+      "version": "1.408",
+      "licence": "OFL-1.1",
+      "files": ["apps/instance/src/site/built.json"],
+      "licenceFile": "apps/web/tools/fonts/barlow/OFL.txt",
+      "by": "apps/instance/tools/write-site-assets.ts"
+    }
+  ]
 }

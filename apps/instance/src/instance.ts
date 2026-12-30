@@ -5,11 +5,18 @@ import { mkdir, stat, statfs } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { createAdmin, isAdminPath, type Admin } from './admin/admin.ts';
+import {
+  createPhoneAlerts,
+  PHONE_ALERT_PERIOD_MS,
+  PhoneAlertCounters,
+  type PhoneAlerts,
+} from './alerts/phone-alerts.ts';
+import { pushToNtfy, readPhoneTopic, type SendPush } from './alerts/phone-push.ts';
 import { createIdentity, type Identity } from './auth/identity.ts';
 import { createRateLimiters, sweepPeriodMs, type RateLimiters } from './auth/rate-limit.ts';
 import { createDiskBlobStore } from './blob/disk-blob-store.ts';
 import { identitySettings, type Config } from './config.ts';
-import { createHandler, type Handler } from './handler.ts';
+import { createHandler, mainListenerServesAdmin, type Handler } from './handler.ts';
 import {
   HOSTED_KEY_NO_SECRET,
   HOSTED_KEY_UNREADABLE,
@@ -26,6 +33,7 @@ import {
 } from './analysis/hosted-key.ts';
 import { createHostedSettings, type HostedSettings } from './analysis/hosted-settings.ts';
 import { createHostedAllowance, type HostedAllowance } from './analysis/allowance.ts';
+import { createSharedCredit, type SharedCredit } from './analysis/shared-credit.ts';
 import { agentEngine, replanEngine } from './analysis/engine.ts';
 import { modelForSource, type SourceOptions, type SourcesForJob } from './analysis/source.ts';
 import { effectiveAnalysisSettings, type EffectiveAnalysisSettings } from './analysis/settings.ts';
@@ -237,9 +245,14 @@ export interface InstanceOptions {
   /**
    * `OYL_INSTANCE_SECRETS_DIR` (#2784, ADR 0080 D-2): where the setup code's
    * file is written at every start while the first-run setup is open, and
-   * removed from once the code is used or the setup is done.
+   * removed from once the code is used or the setup is done. And where the
+   * topic the owner's phone alerts are pushed to is read from (#5124).
    */
   readonly secretsDirectory?: string;
+  /** How an alert is pushed to the owner's phone (#5124): `pushToNtfy`, unless a test's. */
+  readonly sendPush?: SendPush;
+  /** How long a stop waits for the last of them: `PHONE_ALERT_DRAIN_MS` unless a test's. */
+  readonly phoneAlertDrainMs?: number;
 }
 
 export interface StartedInstance {
@@ -427,6 +440,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   let hostedSettings: HostedSettings | undefined;
   /** #3513: the hosted instance's AI allowance, once the store is open. */
   let hostedAllowance: HostedAllowance | undefined;
+  /** #4002: the shared key's credit, in Share mode only. */
+  let sharedCredit: SharedCredit | undefined;
   let tactics: Tactics | undefined;
   let sidePose: SidePose | undefined;
   let routing: InstanceRouting | undefined;
@@ -486,6 +501,12 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   const counters = new HttpCounters();
   // #3734: the mailer's counters, only where the operator configured one.
   const mailCounters = server.mail === undefined ? undefined : new MailCounters();
+  // #5124: the owner's phone alerts, only where there is a secrets folder to hold a topic.
+  const phoneCounters =
+    options.secretsDirectory === undefined ? undefined : new PhoneAlertCounters();
+  let phoneAlerts: PhoneAlerts | undefined;
+  let phoneAlertsReady: Promise<void> = Promise.resolve();
+  let stopPhoneAlerts = (): void => undefined;
 
   const lookup = async (roomId: string): Promise<RoomLookup> => {
     if (store === undefined) return { kind: 'unknown' };
@@ -623,6 +644,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           metrics: async (authorization: string | null) => {
             if (!bearerMatches(authorization, server.metricsToken)) return undefined;
             const workers = await router.metrics();
+            const spend = await hostedAllowance?.numbers();
             return renderMetrics(
               workers,
               counters,
@@ -633,7 +655,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
               },
               mailCounters,
               server.origin === null ? undefined : sealedVersions.numbers(),
-              await hostedAllowance?.numbers(),
+              spend === undefined || sharedCredit === undefined
+                ? spend
+                : { ...spend, noCredit: sharedCredit.refusals() },
+              phoneCounters,
             );
           },
         }
@@ -664,23 +689,15 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   // Until the store is open the handler has no accounts; it is replaced, not
   // mutated, once it does, so no request ever sees half of either.
   let handler: Handler = createHandler(handlerOptions);
-  // #2805 (ADR 0079 D-3): with Funnel on, the public listener is on the
-  // internet with no edge rule in front of it, so it answers every `/admin`
-  // path `not_found` — and this setting alone decides it, never a header. The
-  // loopback listener below calls the handler itself and is not asked.
-  const hideAdmin = options.config.remotePath === 'funnel';
-  const listening = await listen(
-    (request, client) =>
-      hideAdmin && isAdminPath(new URL(request.url).pathname)
-        ? Promise.resolve(errorResponse('not_found'))
-        : handler(request, client),
-    {
-      host: options.config.host,
-      port: options.config.port,
-      clientAddressHeader: options.config.clientAddressHeader,
-      trustedProxies: options.config.trustedProxies,
-    },
-  );
+  // The handler itself answers `/admin` as a missing route where this listener
+  // has no admin pages: with Funnel on (#2805, ADR 0079 D-3) and on the hosted
+  // instance (#5122, ADR 0130 D-2.2). Nothing is decided in front of it.
+  const listening = await listen((request, client) => handler(request, client), {
+    host: options.config.host,
+    port: options.config.port,
+    clientAddressHeader: options.config.clientAddressHeader,
+    trustedProxies: options.config.trustedProxies,
+  });
   // #2643 (ADR 0069 D-5): the admin pages' loopback listener, when the
   // operator set its port. It answers `/admin` and nothing else, marks every
   // request it reads `loopback` itself, believes no client-address header,
@@ -1064,6 +1081,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // operator's own account included: a picture is not counted against it.
       const hostedKey = async (athleteId: string): Promise<HostedKeyState> =>
         pictureHostedKeyState(reading, await secretKey, athleteId, metered);
+      // #4002: whether the shared key's service said it has no credit left.
+      const credit = shared ? createSharedCredit({ now, log }) : undefined;
+      sharedCredit = credit;
       // #3513 (ADR 0105 D-6.4): a job on the project's key — the operator's
       // one key, while no key of the rider's own is held — is admitted
       // against the rider's quota and the month's ceiling before it is
@@ -1075,6 +1095,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         onProjectKey: async (athleteId) =>
           (await jobKeyHolder(reading, athleteId, shared)).on === 'project',
         now,
+        ...(credit === undefined ? {} : { credit }),
         // #3991: a release that fails is said.
         log,
       });
@@ -1091,6 +1112,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
               }
             : undefined,
           shared,
+          credit?.mayUse,
         );
       const local = analysisModel;
       // #1229: the agent's history tool searches the index this instance keeps.
@@ -1142,7 +1164,11 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // #1223: every hosted request masked by the athlete's own guard (#1101).
         guard: (athleteId) => readMaskingGuard(reading, athleteId),
         behindMasking: (key, guard, record) =>
-          hostedBehindMasking(key, guard, options.hostedFetch, record),
+          // #4002: used for the project's key alone, whichever job it runs.
+          hostedBehindMasking(key, guard, options.hostedFetch, record, {
+            request: options.config.sharedModelRequest,
+            credit,
+          }),
         // #1251: a hosted job refused for no consent or key, after another device
         // sent the list again, deletes it as a withdrawal does.
         refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, now),
@@ -1416,6 +1442,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         origin: server.origin,
         ownerKey: options.config.moderators.owner,
         secretKeySet: server.secretKey !== undefined,
+        mainServesAdmin: mainListenerServesAdmin(options.config),
         roleOf:
           accounts === undefined ? undefined : (athleteId) => accounts.moderation.roleOf(athleteId),
         now,
@@ -1464,6 +1491,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         ownerClaim: identity.ownerClaim,
         instanceKeys: keys,
         kitSecrets: options.kitSecrets ?? [],
+        offBoxSeparate: server.offBoxSeparate,
         environmentRegistration: options.config.registration,
         secretsDirectory: options.secretsDirectory,
         claimCodesVoidedAtStart: () => claimCodesVoidedAtStart,
@@ -1488,6 +1516,26 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
             void wizard.flushRefusals();
           },
         },
+        options.sweepTimers,
+      );
+    }
+    // #5124: what happened, read from the store and pushed to the owner's
+    // phone. Nothing it reports calls it, so none of it can wait on a push.
+    if (options.secretsDirectory !== undefined && phoneCounters !== undefined) {
+      const { secretsDirectory } = options;
+      const alerts = createPhoneAlerts({
+        store,
+        topic: () => readPhoneTopic(secretsDirectory),
+        send: options.sendPush ?? pushToNtfy(),
+        now,
+        log,
+        counters: phoneCounters,
+      });
+      phoneAlerts = alerts;
+      // Now, so that what happens from here on is what is pushed.
+      phoneAlertsReady = alerts.check();
+      stopPhoneAlerts = sweepOnBoundaries(
+        { periodMs: PHONE_ALERT_PERIOD_MS, run: () => void alerts.check() },
         options.sweepTimers,
       );
     }
@@ -1654,7 +1702,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     listening,
     adminLoopback,
     router,
-    opened: opened.then(() => startWritten),
+    opened: opened.then(async () => {
+      await startWritten;
+      await phoneAlertsReady;
+    }),
     heldRateLimitKeys: () =>
       (identity?.heldRateLimitKeys() ?? 0) +
       (rooms?.heldRateLimitKeys() ?? 0) +
@@ -1679,6 +1730,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       stopRetrying();
       stopAdmin();
       stopSetup();
+      stopPhoneAlerts();
       // #1796: a test question out now is ended, not left for its 30 s bound.
       hostedSettings?.stop();
       // #2709: a tactics call or warm-up out now is ended, and the hold's timer cleared.
@@ -1697,6 +1749,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       await setup?.flushRefusals();
       // #2784: the start's own entries and the setup code are written before the store goes.
       await startWritten;
+      // #5124: after the refusals above, so the last push knows of them.
+      await phoneAlerts?.stop(options.phoneAlertDrainMs);
       await store?.close();
     },
   };

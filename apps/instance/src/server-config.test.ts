@@ -64,6 +64,19 @@ describe('readServerConfig (#780, #791)', () => {
     });
   });
 
+  it('says off-box copies are made outside the instance only when OYL_INSTANCE_OFFBOX_SEPARATE is the word on (#5117)', () => {
+    const unset = readServerConfig({}, 1);
+    expect(unset.ok && unset.config.offBoxSeparate).toBe(false);
+    const on = readServerConfig({ offBoxSeparate: ' On ' }, 1);
+    expect(on.ok && on.config.offBoxSeparate).toBe(true);
+    const off = readServerConfig({ offBoxSeparate: 'off' }, 1);
+    expect(off.ok && off.config.offBoxSeparate).toBe(false);
+    expect(readServerConfig({ offBoxSeparate: 'restic' }, 1)).toEqual({
+      ok: false,
+      problems: ['OYL_INSTANCE_OFFBOX_SEPARATE must be on or off.'],
+    });
+  });
+
   it('opens no loopback listener unless OYL_INSTANCE_ADMIN_LOOPBACK_PORT names a port (#2643), with the admin pages on or off (#2784)', () => {
     const unset = readServerConfig({ adminPages: 'on' }, 1);
     expect(unset.ok && unset.config.adminLoopbackPort).toBeUndefined();

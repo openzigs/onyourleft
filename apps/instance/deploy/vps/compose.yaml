@@ -92,6 +92,10 @@ services:
       # privacy policy, Consumer Health Data page and deletion page, which the
       # app and the store listings link to, and the hosted terms at /terms
       # from the date in `.env` (empty: no terms published).
+      # #5122 (ADR 0130 D-2.2): and so its main listener has no /admin and
+      # no /setup, whatever Caddy does: each is a path that does not exist.
+      # They are on the admin listener below alone. Fixed here for that too,
+      # never a line `.env` can change.
       OYL_INSTANCE_PROJECT_DOCUMENTS: 'on'
       OYL_INSTANCE_TERMS_VERSION: ${OYL_INSTANCE_TERMS_VERSION:-}
       # #3515: the Consumer Health Data page stays off at launch, until it
@@ -103,6 +107,11 @@ services:
       # client asks, as the hosted privacy pages say. Re-plans on the project's
       # key (#3513) need this off, and those pages changed, in the same step.
       OYL_INSTANCE_REFUSE_HOSTED_REPLANS: 'on'
+      # #5117: `backup` below copies nothing off the box; restic.sh does, on
+      # its own timers, and tells the instance nothing. So the setup, the admin
+      # pages and the app say the copy is made separately and how to check it,
+      # never that there is none.
+      OYL_INSTANCE_OFFBOX_SEPARATE: 'on'
       # The owner's rulings of 2026-12-05 on #3729 (#3749's ceilings): 200 room
       # sockets, 150 riders seated, 30 rooms running. The fourth ruling, 50
       # riders a room, is every room's own default capacity
@@ -124,7 +133,7 @@ services:
       # below (docs/self-hosting/vps.md), and the listener closes a
       # connection from Caddy's addresses unread. OYL_INSTANCE_ADMIN_ADDRESSES
       # is deliberately absent: no admin sign-in comes through Caddy, which
-      # answers /admin and /setup 404.
+      # answers /admin and /setup 404, as the instance itself does behind it.
       OYL_INSTANCE_ADMIN_LOOPBACK_PORT: '8788'
       # #3815: and it reads a connection from the HOST's own end of this
       # network alone, the networks' fixed gateways below, which is where the
@@ -196,6 +205,10 @@ services:
       # the provider is picked.
       OYL_INSTANCE_HOSTED: ${OYL_INSTANCE_HOSTED:-}
       OYL_INSTANCE_SHARED_MODEL: ${OYL_INSTANCE_SHARED_MODEL:-off}
+      # #4002: extra request fields for the model service on that shared key, as
+      # one JSON object: only `provider` and `reasoning`, each an object. From
+      # .env; read only with Share mode on, and anything else is a refusal to start.
+      OYL_INSTANCE_SHARED_MODEL_REQUEST: ${OYL_INSTANCE_SHARED_MODEL_REQUEST:-}
       # #4318 (ADR 0105 D-3.3): 2 GB of storage per rider, the owner's answer
       # of 2026-11-29, fixed here because changing it is an owner ruling. An
       # upload that would pass it is refused and nothing the rider holds is

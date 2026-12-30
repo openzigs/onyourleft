@@ -24,6 +24,8 @@ import type { Segments } from './segments/segments.ts';
 import type { InstanceRouting } from './routing/routing.ts';
 import type { Setup } from './setup/setup.ts';
 import { isSetupPath } from './setup/setup-routes.ts';
+import { siteResponse } from './site/page.ts';
+import { asksForAPage, NOT_FOUND_SHEET, notFoundPage } from './site/welcome.ts';
 import type { Sync } from './sync/sync.ts';
 import { ROUTES, type Route } from './routes.ts';
 import { SEALED_PATH } from '@onyourleft/domain';
@@ -78,6 +80,16 @@ import { SEALED_PATH } from '@onyourleft/domain';
  * 5. **The route's own answer**, and anything it throws is `internal` in the
  *    one error shape — no message, no stack, no path (#36, ADR 0004 D) — while
  *    the log gets the error's name alone (`log.ts`).
+ *
+ * ## A main listener that serves no admin pages — #5122
+ *
+ * On the project's hosted instance, and with Funnel on, the main listener has
+ * no `/admin` ({@link mainListenerServesAdmin}, ADR 0130 D-2.2), and no
+ * instance's main listener has a `/setup` (ADR 0080 D-1). Such a request goes
+ * the way of every other and finds no route, so its status, headers and body
+ * are those the same request gets for a path that does not exist, the page for
+ * a browser (#5114) included. It is never answered in front of the table: an
+ * answer made there is one more thing that can differ from a missing route's.
  *
  * ## A rider's app is on another origin — #777
  *
@@ -211,7 +223,8 @@ export interface HandlerOptions {
   /**
    * The instance's own admin pages (#2641, ADR 0069): mounted only when the
    * operator set `OYL_INSTANCE_ADMIN_PAGES=on`. Absent, `/admin` is
-   * `not_found`, as any path with no route is.
+   * `not_found`, as any path with no route is; and so it is on a main
+   * listener that has none ({@link mainListenerServesAdmin}).
    */
   readonly admin?: Admin;
   /**
@@ -221,6 +234,20 @@ export interface HandlerOptions {
    * as any path with no route is.
    */
   readonly setup?: Setup;
+}
+
+/**
+ * Whether this instance's MAIN listener has the admin pages (#5122, ADR 0130
+ * D-2.2). Not on the project's hosted instance, where they are reached on the
+ * admin listener alone, whatever stands in front of the main one; and not with
+ * Funnel on (#2805, ADR 0079 D-3). Every other instance keeps the way through
+ * its tunnel, as ADR 0069 has it. Read from the operator's configuration and
+ * from nothing a request carries.
+ */
+export function mainListenerServesAdmin(
+  config: Pick<Config, 'projectDocuments' | 'remotePath'>,
+): boolean {
+  return config.projectDocuments !== true && config.remotePath !== 'funnel';
 }
 
 /** A path parameter's value: one segment, of these characters only. */
@@ -365,16 +392,29 @@ function withHeaders(response: Response): Response {
 }
 
 export function createHandler(options: HandlerOptions): Handler {
-  const routes = options.routes ?? ROUTES;
+  const table = options.routes ?? ROUTES;
+  // #5114: a route this instance does not have is not in its table at all.
+  const routes = table.filter((route) => route.served?.(options.config) ?? true);
   // #1192 (ADR 0047 D-7): an instance with keys refuses a plaintext request to
   // a sealed-only route; one with none has no sealed routes at all.
   // Asked per request: a test's listener may be handed its keys once it has a port.
   const sealsRoutes = (): boolean =>
     options.sealed !== undefined && options.instanceKeys?.configured === true;
-  // An opened sealed request never reaches `/v1/sealed` again.
-  const innerRoutes = routes.filter((candidate) => candidate.path !== SEALED_PATH);
+  // An opened sealed request never reaches `/v1/sealed` again, nor an admin or
+  // a setup path on any listener (#5122): neither is ever a route in there.
+  const innerRoutes = routes.filter(
+    ({ path }) => path !== SEALED_PATH && !isAdminPath(path) && !isSetupPath(path),
+  );
   const now = options.now ?? (() => performance.now());
-  const specification = openApiDocument(routes);
+  const specification = openApiDocument(table);
+
+  /**
+   * Whether `client`'s listener has the admin pages. The listener is the
+   * ADAPTER's word, never a header's (ADR 0069 D-5): one it did not name is
+   * the main one.
+   */
+  const servesAdmin = (client: ClientInfo): boolean =>
+    client.listener === 'loopback' || mainListenerServesAdmin(options.config);
 
   /** Step 4: whether the caller may reach whom the route reaches. */
   async function reachable(
@@ -392,6 +432,24 @@ export function createHandler(options: HandlerOptions): Handler {
     if (reach === 'owner') return (await moderation.roleOf(caller.athleteId)) === 'owner';
     const subject = params[reach.athlete];
     return subject !== undefined && (await moderation.canSee(caller.athleteId, subject));
+  }
+
+  /**
+   * Whether this answer is a person's browser finding nothing at an address
+   * of the project's hosted instance (#5114): it gets a page, with the same
+   * status. Only where there is a site; only a `GET` or a `HEAD` that asks for
+   * HTML by name, which no app or API caller does; and only an address with no
+   * route, or one whose route is a page this instance does not serve. ⚠️ A
+   * route that answers `not_found` about an athlete is JSON to everybody.
+   */
+  function isMissingPage(request: Request, route: Route | undefined, response: Response): boolean {
+    return (
+      options.config.projectDocuments === true &&
+      response.status === 404 &&
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      (route === undefined || route.response.contentType === 'text/html') &&
+      asksForAPage(request.headers.get('accept'))
+    );
   }
 
   async function answer(
@@ -550,7 +608,8 @@ export function createHandler(options: HandlerOptions): Handler {
    * runs through {@link answer}, so its `reaches` check, its validation and
    * its log write run unchanged — the log's source the channel's, read from
    * the marker this sets (ADR 0069 D-8). `body` is the JSON the admin layer
-   * built from a form it checked.
+   * built from a form it checked. ⚠️ It asks for the listener again (#5122):
+   * for one that has no admin pages, every route is `not_found`.
    */
   async function dispatchAsOwner(
     method: 'GET' | 'POST' | 'DELETE',
@@ -559,6 +618,7 @@ export function createHandler(options: HandlerOptions): Handler {
     client: ClientInfo,
     body?: Readonly<Record<string, unknown>>,
   ): Promise<Response> {
+    if (!servesAdmin(client)) return errorResponse('not_found');
     // The origin the Node listener builds every request URL on, never a host anybody typed.
     const url = new URL(`http://instance.invalid${path}`);
     const admits = method === 'GET' ? 'read' : 'change';
@@ -660,7 +720,12 @@ export function createHandler(options: HandlerOptions): Handler {
 
   return async (request, client = { address: null }) => {
     const pathname = new URL(request.url).pathname;
-    if (options.admin !== undefined && isAdminPath(pathname)) {
+    // #5122: a path this listener does not have, whatever the table comes to
+    // hold. It is matched to no route below, and answered as any missing one.
+    const notHere =
+      (isAdminPath(pathname) && !servesAdmin(client)) ||
+      (isSetupPath(pathname) && client.listener !== 'loopback');
+    if (options.admin !== undefined && isAdminPath(pathname) && !notHere) {
       return answerAdmin(options.admin, request, client);
     }
     // The listener is the ADAPTER's word, never a header's (ADR 0069 D-5).
@@ -673,11 +738,15 @@ export function createHandler(options: HandlerOptions): Handler {
     let response: Response;
     try {
       const url = new URL(request.url);
-      const atPath = routes.flatMap((candidate) => {
+      const atPath = (notHere ? [] : routes).flatMap((candidate) => {
         const params = matchPath(candidate.path, url.pathname);
         return params === undefined ? [] : [{ candidate, params }];
       });
-      const found = atPath.find(({ candidate }) => candidate.method === request.method);
+      const found =
+        atPath.find(({ candidate }) => candidate.method === request.method) ??
+        (request.method === 'HEAD'
+          ? atPath.find(({ candidate }) => candidate.head === true)
+          : undefined);
       const limit = found?.candidate.bodyLimit?.(options.config) ?? options.config.bodyLimitBytes;
       // #1192: refused before a byte of the body is read or anything else asked.
       const refusedPlaintext = found?.candidate.sealed === 'only' && sealsRoutes();
@@ -706,7 +775,13 @@ export function createHandler(options: HandlerOptions): Handler {
         } else if (atPath.length > 0) {
           response = errorResponse('method_not_allowed', {
             headers: {
-              allow: [...new Set(atPath.map(({ candidate }) => candidate.method))].join(', '),
+              allow: [
+                ...new Set(
+                  atPath.flatMap(({ candidate }) =>
+                    candidate.head === true ? [candidate.method, 'HEAD'] : [candidate.method],
+                  ),
+                ),
+              ].join(', '),
             },
           });
         } else {
@@ -725,6 +800,14 @@ export function createHandler(options: HandlerOptions): Handler {
     });
     if (options.observe !== undefined) {
       options.observe(route?.path ?? null, response.status, await errorCodeOf(response));
+    }
+    // #5114: after the log and the count, which say what they always have.
+    if (isMissingPage(request, route, response)) {
+      response = await siteResponse(notFoundPage(options.config), response.status, NOT_FOUND_SHEET);
+    }
+    // A `HEAD` route's own answer is its `GET`'s, less the body.
+    if (request.method === 'HEAD' && route?.head === true) {
+      response = new Response(null, { status: response.status, headers: response.headers });
     }
     return withHeaders(response);
   };
