@@ -424,3 +424,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   the off for every racer, and with it off no racer drafts, the rider included, whatever this choice
   says. D-3's "every racer drafts" now reads "every racer drafts, except a rider who chose no draft
   for this ride". Nothing else in this ADR changes. (#2967)
+- **2026-12-30** — **D-5.1's *no bots in rooms* is superseded in part by [ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**
+  ([#5111](https://github.com/openzigs/onyourleft/issues/5111)), **Accepted** by the maintainer on that date: a room of kind `ride` may have one marked pacer
+  and no line. **No race in a room has a bot**, the lap race included. **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
+  points there; nothing else in this ADR changes.
