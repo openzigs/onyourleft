@@ -14,9 +14,11 @@ It has the same authority as the root file. Where the text below says "this file
 
   ⚠️ **0127 is [ADR 0127](../adr/0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md)**,
   taken by [#5106](https://github.com/openzigs/onyourleft/issues/5106) on 2026-12-30: a rider links
-  Strava once, and each finished ride uploads by itself. **Proposed**, so nothing in it is in force,
-  and ADR 0009, ADR 0125 and ADR 0036 get their `## Amendments` pointers when it is accepted.
-  The next free number is **0128**.
+  Strava once, and each finished ride uploads by itself. **Accepted** the same day, for building it
+  against a stand-in; signing up with Strava is a separate decision. It supersedes ADR 0009, ADR 0125 and ADR 0036 in part,
+  and each gained one dated `## Amendments` pointer. **0128 is claimed** by
+  [#5111](https://github.com/openzigs/onyourleft/issues/5111), in its pull request #5113.
+  The next free number is **0129**.
   ⚠️ **0126 is [ADR 0126](../adr/0126-the-huds-pause-eases-the-trainer-to-a-flat-road.md)**,
   taken by [#5056](https://github.com/openzigs/onyourleft/issues/5056) on 2026-12-29: the HUD's
   *Pause* eases the trainer to a flat road, and *Resume* walks the hill back. **Accepted** by the
