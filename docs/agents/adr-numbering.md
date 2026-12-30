@@ -14,12 +14,13 @@ It has the same authority as the root file. Where the text below says "this file
 
   ⚠️ **0128 is [ADR 0128](../adr/0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**,
   taken by [#5111](https://github.com/openzigs/onyourleft/issues/5111) on 2026-12-30: upcoming group
-  rides and races for members, pacer rides that always run, and results a rider opts in to.
-  **Proposed.** Once accepted it supersedes ADR 0028, ADR 0051, ADR 0060, ADR 0067, ADR 0104,
+  rides and races for riders with an account, pacer rides that always run, and results a rider opts in to.
+  **Proposed.** Once accepted it supersedes ADR 0028, ADR 0038, ADR 0051, ADR 0060, ADR 0067, ADR 0104,
   ADR 0105 and ADR 0115 in part, and
   each then gains one dated `## Amendments` pointer. **0127 is claimed** by
-  [#5106](https://github.com/openzigs/onyourleft/issues/5106) (a rider links Strava once).
-  The next free number is **0129**.
+  [#5106](https://github.com/openzigs/onyourleft/issues/5106) (a rider links Strava once), in its pull
+  request #5112, and **0129** by [#5116](https://github.com/openzigs/onyourleft/issues/5116) (a paid
+  membership on the hosted server), in its pull request #5118. The next free number is **0130**.
   ⚠️ **0126 is [ADR 0126](../adr/0126-the-huds-pause-eases-the-trainer-to-a-flat-road.md)**,
   taken by [#5056](https://github.com/openzigs/onyourleft/issues/5056) on 2026-12-29: the HUD's
   *Pause* eases the trainer to a flat road, and *Resume* walks the hill back. **Accepted** by the
