@@ -6511,8 +6511,12 @@ describe('the rider in Settings is the rider a ride draws — #5170', () => {
   }
 
   /** Every mesh a belt draws: its shape, its material, its maps, its instances and its bones. */
-  function drawn(belt: InstanceType<Renderer['RealisticRiderBelt']>): unknown[] {
-    const said: unknown[] = [];
+  function drawn(
+    belt: InstanceType<Renderer['RealisticRiderBelt']>,
+    body: 'female' | 'male',
+  ): unknown[] {
+    // The kit is a uniform of the body that is drawn, not on its mesh.
+    const said: unknown[] = [belt.kitColoursOf(body)[0]?.toArray()];
     belt.group.updateWorldMatrix(true, true);
     belt.group.traverseVisible((node) => {
       const mesh = node as unknown as {
@@ -6618,14 +6622,15 @@ describe('the rider in Settings is the rider a ride draws — #5170', () => {
           expect(riders.hasBody(choice.body ?? 'male')).toBe(true);
         });
         riders.place([marker]);
-        const ridden = drawn(riders);
+        const body = choice.body ?? 'male';
+        const ridden = drawn(riders, body);
         // Non-vacuity: a body, a helmet and a bicycle, and not the choice before.
         expect(ridden.length).toBeGreaterThan(2);
         const said = JSON.stringify(ridden);
         expect(seen.has(said)).toBe(false);
         seen.add(said);
         expect(
-          drawn(stage.belt as InstanceType<Renderer['RealisticRiderBelt']>),
+          drawn(stage.belt as InstanceType<Renderer['RealisticRiderBelt']>, body),
           JSON.stringify(choice),
         ).toEqual(ridden);
       } finally {
