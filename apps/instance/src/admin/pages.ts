@@ -532,7 +532,7 @@ ${facts}
 export function mainAddressLine(served: boolean): string {
   return served
     ? '<p>These admin pages open at this instance’s main address too.</p>'
-    : '<p>This instance’s main address has no admin pages. They open only on the server machine itself.</p>';
+    : '<p>This instance’s main address has no admin pages. They open only at the server’s own admin address, which starts with http://localhost.</p>';
 }
 
 /** One operator log entry as `GET /v1/operate/log` answers it, before it is checked. */

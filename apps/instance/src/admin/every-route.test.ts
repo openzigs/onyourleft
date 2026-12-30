@@ -14,13 +14,14 @@
  * request.
  *
  * A WRONG decision is a red test too. What can be asked of the instance is:
- * which passkey check each form takes, whether it then changes the database,
+ * which passkey check each form takes, whether the change is then made,
  * and whether an answer holds a planted rider, each compared with what the
  * decision says.
  *
  * ⚠️ What this file cannot see: a route under neither `/admin` nor `/setup`
  * in a table of its own, and a path put together from parts. The source is
- * read for every such path written out, and for every pattern that matches one.
+ * read for every such path written out, wherever in a string it stands, and
+ * for every pattern that matches one.
  *
  * An answer is compared whole, its status, headers and body. Every caller with
  * no live admin session gets, byte for byte, what nobody gets.
@@ -48,6 +49,7 @@ import {
   type ModerationWorld,
   type Rider,
 } from '../moderation/moderation-testing.ts';
+import { roomShortCode } from '../operate/operate.ts';
 import { fakeRoomRouter } from '../operate/rooms-testing.ts';
 import { adminCode, adminPasskeysRevoke } from '../operator/commands.ts';
 import { json, type ClientInfo, type Route } from '../route-kit.ts';
@@ -56,6 +58,7 @@ import { madeRoom } from '../rooms/rooms-testing.ts';
 import { sealedCall, sealedHandlerCall } from '../sealed/sealed-testing.ts';
 import { isSetupPath, SETUP_ROUTES } from '../setup/setup-routes.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
+import type { OperatorLogEntry } from '../store/sql-store.ts';
 import {
   ADMIN_COOKIE,
   ADMIN_IDLE_SECONDS,
@@ -107,8 +110,9 @@ type Decision =
    */
   | { readonly is: 'change'; readonly action: AdminChange; readonly namesARider: boolean };
 
+type Samples = Readonly<Record<AdminChange, Readonly<Record<string, string>>>>;
 /** Each change's form, whole but for the passkey check: what it names is there for nobody. */
-const SAMPLES: Readonly<Record<AdminChange, Readonly<Record<string, string>>>> = {
+const SAMPLES: Samples = {
   passkey_revoke: { id: NO_PASSKEY },
   analysis_offer: { offer: 'local', on: 'on' },
   analysis_check: { model: 'a-model' },
@@ -252,10 +256,11 @@ describe('no admin or setup path is served outside the tables this file reads (#
     const rows = new Set([...ADMIN_ROUTES, ...SETUP_ROUTES].map(({ path }) => path));
     const written = sources.flatMap(({ name, text }) =>
       [
+        // Wherever it stands in a string, whatever is before the slash; an import's path has a dot there.
         ...text.matchAll(
-          /['"`](\/(?:admin|setup)(?:\/(?:\$\{[^}]*\}|[^'"`?#\s$])*)?)(?=['"`?#$])/gi,
+          /(?<!\.)\/(?:admin|setup)(?:\/(?:\$\{[^}]*\}|[^'"`?#\s$<>\\)])*)?(?![\w-])/gi,
         ),
-      ].map(([, path = '']) => ({ name, path: path.replace(/\$\{[^}]*\}/g, '{id}') })),
+      ].map(([path]) => ({ name, path: path.replace(/\$\{[^}]*\}/g, '{id}') })),
     );
     // The control: the paths the dispatchers and the pages write are found.
     expect(written.length).toBeGreaterThan(80);
@@ -1031,61 +1036,122 @@ describe('inside a sealed request (#5122, ADR 0130 D-2.3)', () => {
   });
 });
 
+/** What the operator log holds from `where`'s pages, oldest first, but for the refusals counted. */
+async function entriesBy(where: Where): Promise<readonly OperatorLogEntry[]> {
+  await everybody.world.admin?.flushRefusals();
+  const page = await everybody.world.freshRead((store) =>
+    store.listOperatorLogPage(undefined, 10_000),
+  );
+  return page
+    .filter(({ source, action }) => source === `admin_${where}` && action !== 'admin_refused')
+    .reverse();
+}
+
+/**
+ * {@link SAMPLES}, each naming something that is there, so the change is made:
+ * two riders who wait, a room that is open and a passkey to revoke. The one
+ * that cannot succeed here is the check of a model, which needs a server to
+ * ask: it says that there is none, and changes nothing else.
+ */
+async function realSamples(where: Where): Promise<Samples> {
+  const { world, rider } = everybody;
+  const paths = { database: world.path, blobs: `${world.path}.blobs` };
+  const now = (): Date => new Date(world.clock.ms);
+  const [approved, refused] = [await world.rider('To approve'), await world.rider('To refuse')];
+  const { roomId } = await madeRoom(world, rider.token, { kind: 'group' });
+  const spare = await passkeySessionOn(everybody.browser[where], paths, now, { confirm: false });
+  await world.freshRead(async (store) => store.endAdminSession(await sha256Hex(spare.token)));
+  const id = (await world.freshRead((store) => store.listAdminPasskeys())).at(-1)?.id ?? '';
+  // One the other listener asked for may still wait, and then no second is taken.
+  const database = openDatabase(world.path);
+  try {
+    database.prepare('delete from backup_request').run();
+  } finally {
+    database.close();
+  }
+  return {
+    ...SAMPLES,
+    passkey_revoke: { id },
+    registration_approve: { athleteId: approved.athleteId, reason: 'Known to the club' },
+    registration_refuse: { athleteId: refused.athleteId, reason: 'Not known to the club' },
+    room_end: { roomId, reason: 'stuck', confirm: roomShortCode(roomId) },
+  };
+}
+
 // ⚠️ Last: it makes changes, each for real, in the world the rest of the file shares.
 describe.each(WHERE)('each decision is what the %s listener does (#5122)', (where) => {
+  let samples: Samples;
+  beforeAll(async () => {
+    samples = await realSamples(where);
+  });
+  /** Every change made, by which route: one each. */
+  const made: AdminChange[] = [];
+
   const holdsARider = (text: string): boolean =>
     text.includes('Marked-Rider') ||
     [everybody.rider, everybody.pending, everybody.suspended].some(({ athleteId }) =>
       text.includes(athleteId),
     );
+  const said = ({ key, decision }: Asked): boolean =>
+    (decision.is === 'page' || decision.is === 'change') &&
+    decision.namesARider &&
+    !NAMES_NONE_YET.includes(key);
+  const ON_IT = ASKED.filter(
+    (route) =>
+      route.decision.is !== 'open' && route.decision.is !== 'redirect' && isHere(where, route),
+  );
 
-  it('a page or a change is said to name a rider if its answer to the owner holds one, and a form to change what a passkey check made it change', async () => {
-    const { token, authenticator } = everybody.owner[where];
-    const browser = everybody.browser[where];
-    /** By route: the changes whose passkey check it took, and whether its answer then held a rider. */
-    const found: Record<string, { readonly takes: string[]; readonly holds: boolean }> = {};
-    const said: Record<string, { readonly takes: string[]; readonly holds: boolean }> = {};
-    for (const route of ASKED) {
-      const { decision, key } = route;
-      if (decision.is === 'open' || decision.is === 'redirect' || !isHere(where, route)) continue;
-      said[key] = {
-        takes: decision.is === 'change' ? [decision.action] : [],
-        holds:
-          (decision.is === 'page' || decision.is === 'change') &&
-          decision.namesARider &&
-          !NAMES_NONE_YET.includes(key),
-      };
-      if (route.method === 'GET') {
-        const answer = await ask(where, route, { cookie: token });
-        expect(answer.status, key).toBe(200);
-        found[key] = { takes: [], holds: holdsARider(await answer.text()) };
-        continue;
-      }
-      const takes: string[] = [];
-      let holds = false;
+  it.each(
+    ON_IT.filter(({ method }) => method === 'GET').map((route) => [route.key, route] as const),
+  )('%s names a rider to the owner if it is said to', async (key, route) => {
+    const answer = await ask(where, route, { cookie: everybody.owner[where].token });
+    expect(answer.status, key).toBe(200);
+    expect(holdsARider(await answer.text()), key).toBe(said(route));
+  });
+
+  it.each(
+    ON_IT.filter(({ method }) => method === 'POST').map((route) => [route.key, route] as const),
+  )(
+    '%s makes the change it is said to make, of all that a passkey check is made for',
+    async (key, route) => {
+      const { token, authenticator } = everybody.owner[where];
+      const { decision } = route;
+      const path = route.path.replace(NO_PASSKEY, samples.passkey_revoke.id ?? '');
+      const takes: AdminChange[] = [];
       for (const action of Object.keys(ADMIN_CHANGES) as AdminChange[]) {
         const form = await steppedUpForm(
-          browser,
+          everybody.browser[where],
           { token, authenticator },
           action,
-          SAMPLES[action],
+          samples[action],
           { page: '/admin/status' },
         );
+        const logged = await entriesBy(where);
         const before = everythingKept();
-        const answer = await keepingSessions(() => ask(where, route, { cookie: token, form }));
+        const answer = await keepingSessions(() =>
+          ask(where, { ...route, path }, { cookie: token, form }),
+        );
         const text = await answer.text();
-        if (everythingKept() !== before) {
-          takes.push(action);
-          holds ||= holdsARider(text);
-        } else {
-          expect(holdsARider(text), `${key} with a check for ${action}`).toBe(false);
+        const what = `${key} with a check for ${action}`;
+        if (everythingKept() === before) {
+          expect(holdsARider(text), what).toBe(false);
+          continue;
         }
+        // The change itself, and not a check that was used up or an entry for one that failed.
+        const entries = (await entriesBy(where)).slice(logged.length);
+        expect(
+          entries.map(({ outcome, detail }) => (outcome === 'done' ? outcome : detail)),
+          what,
+        ).toEqual([action === 'analysis_check' ? 'no_address' : 'done']);
+        expect(holdsARider(text), what).toBe(said(route));
+        takes.push(action);
       }
-      found[key] = { takes, holds };
-    }
-    expect(found).toEqual(said);
-    // The control: every change there is was made by one route here, but for the one through the tunnel.
-    const made = Object.values(found).flatMap(({ takes }) => takes);
+      expect(takes, key).toEqual(decision.is === 'change' ? [decision.action] : []);
+      made.push(...takes);
+    },
+  );
+
+  it('the control: every change there is was made by one route here, but for the one the tunnel has not', () => {
     expect(made.sort()).toEqual(
       Object.keys(ADMIN_CHANGES)
         .filter((action) => where === 'loopback' || action !== 'emergency_kit')

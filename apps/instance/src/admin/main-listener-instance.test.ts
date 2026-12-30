@@ -453,7 +453,7 @@ describe('a signed-in owner on the hosted instance (#5122)', () => {
       expect(there.status).toBe(200);
       // The owner can see that the lock is on.
       expect(there.body).toContain(
-        'This instance’s main address has no admin pages. They open only on the server machine itself.',
+        'This instance’s main address has no admin pages. They open only at the server’s own admin address, which starts with http://localhost.',
       );
       const asked: Asked = { method: 'GET', headers: { host: HOST, cookie, accept: BROWSER } };
       const missing = await send(main, MADE_UP, asked);
