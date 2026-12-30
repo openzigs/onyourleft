@@ -215,3 +215,14 @@ putting out now — the owner's ruling — from numbers the room is authoritativ
   rider whose own screen is corrected toward the room may briefly see their own place differ from where
   they are drawn. If owner rides find that confusing, the window of seven or the gap's definition is the
   thing to revisit, not where the numbers come from.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-30** — **D-1 is superseded in part by [ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**
+  ([#5111](https://github.com/openzigs/onyourleft/issues/5111)), **Accepted** by the maintainer on that date, for a race an instance plans, and no other: such a race sends no W/kg, live or in its result, and names a rider only while
+  their name is on for that race. **Every other race keeps D-1 whole**, W/kg and its warning included. **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
+  points there; nothing else in this ADR changes.

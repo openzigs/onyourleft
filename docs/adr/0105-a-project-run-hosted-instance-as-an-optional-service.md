@@ -817,3 +817,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   instance lets reach another rider — a published segment's path and a shared effort — and, since
   #4283, a zone added later takes those off on the next sync. Nothing about the hosted instance
   changes: D-5.3's other two rules stand.
+- **2026-12-30** — **D-9's row on ADR 0028 D-6.4 is superseded in part by [ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**
+  ([#5111](https://github.com/openzigs/onyourleft/issues/5111)), **Accepted** by the maintainer on that date: the hosted instance may offer group rides and
+  races its operator plans, once its terms and privacy text say so, and private ones riders plan by code.
+  **Public rooms that riders make stay off there.** What a membership covers is not decided by it. **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
+  points there; nothing else in this ADR changes.
