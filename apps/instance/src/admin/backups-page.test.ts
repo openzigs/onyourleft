@@ -40,6 +40,7 @@ import {
   type AdminBrowser,
   type HandlerOver,
   type PasskeySession,
+  expectNotSignedIn,
 } from './admin-testing.ts';
 import { BACKUP_DETAILS_LABEL, BACKUPS_READS_ONLY_TEXT } from './pages.ts';
 
@@ -496,7 +497,7 @@ describe('no request without a fresh passkey check made for it, on either listen
 });
 
 describe('owner-only, checked on the instance (#2647, the epic’s constraint)', () => {
-  it('with no session, sent to sign in; once the owner key names another athlete, refused and the session ended — nothing waits, read back', async () => {
+  it('with no session, told to sign in; once the owner key names another athlete, refused and the session ended — nothing waits, read back', async () => {
     const made = await world();
     const browser = tunnel(made);
     const session = await passkeySession(made);
@@ -509,8 +510,7 @@ describe('owner-only, checked on the instance (#2647, the epic’s constraint)',
     );
 
     const none = await browser.send('POST', '/admin/backups', { form });
-    expect(none.status).toBe(303);
-    expect(none.headers.get('location')).toBe('/admin/sign-in');
+    await expectNotSignedIn(none);
 
     const moved = await handlerOver(made.path, made.clock, {
       owner: made.deputy.device.publicKey,
@@ -520,8 +520,7 @@ describe('owner-only, checked on the instance (#2647, the epic’s constraint)',
       cookie: session.token,
       form,
     });
-    expect(refused.status).toBe(303);
-    expect(refused.headers.get('location')).toBe('/admin/sign-in');
+    await expectNotSignedIn(refused);
     expect(await waiting(made)).toBeUndefined();
     expect(
       await made.freshRead(async (store) => store.findAdminSession(await sha256Hex(session.token))),

@@ -136,7 +136,7 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   segment_flag: `INSERT INTO segment_flag VALUES (1, 'a', '${'a'.repeat(32)}', 'effort-a', 'a', 'sha-a', 'vehicle', 36)`,
   segment_integrity_log: `INSERT INTO segment_integrity_log VALUES (1, 37, 'flagged_effort', 'a', 'a', '${'a'.repeat(32)}', 'effort-a', 'vehicle')`,
   // #2602: a CLI entry, so it names no athlete.
-  operator_log: `INSERT INTO operator_log VALUES (1, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+  operator_log: `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (1, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
   // #2606: a snapshot the backup service made, and the request it served.
   backup_record: `INSERT INTO backup_record VALUES (1, 39, 'done', NULL, 'snapshot-x', 10, 2, '${'e'.repeat(64)}', 4096, 'copied', 0, 1000, 2000, 21600)`,
   backup_request: `INSERT INTO backup_request VALUES (1, 39, 1)`,
@@ -145,8 +145,9 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   analysis_setting: `INSERT INTO analysis_setting VALUES (1, 'http://ollama:11434/v1', 'm', 512, 1, 0, 1, 39, 'cli')`,
   // #2641: a code redeemed, and the session it opened for athlete 'a'.
   admin_code: `INSERT INTO admin_code VALUES ('${'a1'.repeat(32)}', 41, 641, 42, 'cli')`,
-  admin_session: `INSERT INTO admin_session VALUES ('${'a2'.repeat(32)}', 'a', 'key-a', 'tunnel', 'code', '${'a3'.repeat(32)}', 42, 43, 7242)`,
+  admin_session: `INSERT INTO admin_session (token_sha256, athlete_id, owner_key, listener, strength, csrf_sha256, created_at, last_seen_at, expires_at) VALUES ('${'a2'.repeat(32)}', 'a', 'key-a', 'tunnel', 'code', '${'a3'.repeat(32)}', 42, 43, 7242)`,
   // #2642: a passkey, the session above tied to it, and a sign-in's challenge.
+  admin_host: `INSERT INTO admin_host VALUES (1, 'oyl-test1234', 70)`,
   admin_passkey: `INSERT INTO admin_passkey VALUES ('p1', 'cred-1', 'ride.example', 'es256', '04ab', 0, 'aGFuZGxl', 'key-a', 'Laptop', 'tunnel', 44, NULL, NULL)`,
   admin_passkey_session: `INSERT INTO admin_passkey_session VALUES ('${'a2'.repeat(32)}', 'p1')`,
   admin_challenge: `INSERT INTO admin_challenge VALUES ('${'a4'.repeat(32)}', 'sign_in', NULL, NULL, NULL, NULL, 165)`,
@@ -536,15 +537,15 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO operator_log VALUES (1, 48, 'setup', NULL, 'setup_sign_in', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (1, 48, 'setup', NULL, 'setup_sign_in', NULL, 'done')`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (2, 48, 'start', NULL, 'secret_generated', 'metrics_token', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (2, 48, 'start', NULL, 'secret_generated', 'metrics_token', 'done')`,
       );
       for (const refused of [
-        `INSERT INTO operator_log VALUES (3, 48, 'setup', 'a', 'setup_sign_in', NULL, 'done')`,
-        `INSERT INTO operator_log VALUES (3, 48, 'start', 'a', 'secret_generated', NULL, 'done')`,
-        `INSERT INTO operator_log VALUES (3, 48, 'wizard', NULL, 'setup_sign_in', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (3, 48, 'setup', 'a', 'setup_sign_in', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (3, 48, 'start', 'a', 'secret_generated', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (3, 48, 'wizard', NULL, 'setup_sign_in', NULL, 'done')`,
         `INSERT INTO setup_state VALUES (2, 'claim', NULL, NULL, 48)`,
         `INSERT INTO setup_state VALUES (1, 'welcome', NULL, NULL, 48)`,
         `INSERT INTO setup_code VALUES ('x', 48, 648, NULL, 'app')`,
@@ -690,10 +691,10 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (9, 48, 'start', NULL, 'setup_code_minted', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (9, 48, 'start', NULL, 'setup_code_minted', NULL, 'done')`,
       );
     } finally {
       database.close();
@@ -709,7 +710,7 @@ describe('the migrations (#769)', () => {
     const seeded = openDatabase(other);
     try {
       seeded.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
       );
     } finally {
       seeded.close();
@@ -722,7 +723,7 @@ describe('the migrations (#769)', () => {
       ]);
       expect(() =>
         after.exec(
-          `INSERT INTO operator_log VALUES (8, 48, 'setup', NULL, 'setup_done', NULL, 'done')`,
+          `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (8, 48, 'setup', NULL, 'setup_done', NULL, 'done')`,
         ),
       ).toThrow(/CHECK constraint failed/);
       expect(() => after.exec(`DELETE FROM operator_log`)).toThrow(/append-only/);
@@ -738,7 +739,7 @@ describe('the migrations (#769)', () => {
     const before = openDatabase(path);
     try {
       before.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
       );
     } finally {
       before.close();
@@ -751,7 +752,7 @@ describe('the migrations (#769)', () => {
       ]);
       expect(() =>
         narrowed.exec(
-          `INSERT INTO operator_log VALUES (8, 51, 'cli', NULL, 'migrate', ${NUL_DETAIL}, 'done')`,
+          `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (8, 51, 'cli', NULL, 'migrate', ${NUL_DETAIL}, 'done')`,
         ),
       ).toThrow(/CHECK constraint failed/);
       expect(() => narrowed.exec(`DELETE FROM operator_log`)).toThrow(/append-only/);
@@ -765,7 +766,7 @@ describe('the migrations (#769)', () => {
     const undone = openDatabase(path);
     try {
       undone.exec(
-        `INSERT INTO operator_log VALUES (8, 51, 'cli', NULL, 'migrate', ${NUL_DETAIL}, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (8, 51, 'cli', NULL, 'migrate', ${NUL_DETAIL}, 'done')`,
       );
       expect(undone.prepare('SELECT id FROM operator_log').all()).toEqual([{ id: 7 }, { id: 8 }]);
     } finally {
@@ -948,19 +949,19 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO operator_log VALUES (1, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (1, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
       );
       // The admin sources, naming the owner or nobody.
       database.exec(
-        `INSERT INTO operator_log VALUES (2, 39, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (2, 39, 'admin_tunnel', 'a', 'admin_sign_in', 'code', 'done')`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (3, 40, 'admin_loopback', NULL, 'admin_refused', 'code,refused=2', 'refused')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (3, 40, 'admin_loopback', NULL, 'admin_refused', 'code,refused=2', 'refused')`,
       );
       for (const refused of [
-        `INSERT INTO operator_log VALUES (4, 41, 'web', NULL, 'migrate', NULL, 'done')`,
-        `INSERT INTO operator_log VALUES (4, 41, 'cli', 'a', 'migrate', NULL, 'done')`,
-        `INSERT INTO operator_log VALUES (4, 41, 'app', NULL, 'migrate', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (4, 41, 'web', NULL, 'migrate', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (4, 41, 'cli', 'a', 'migrate', NULL, 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (4, 41, 'app', NULL, 'migrate', NULL, 'done')`,
       ]) {
         expect(() => database.exec(refused), refused).toThrow(/CHECK constraint failed/);
       }
@@ -979,10 +980,10 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (9, 39, 'admin_tunnel', NULL, 'admin_refused', 'code,refused=1', 'refused')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (9, 39, 'admin_tunnel', NULL, 'admin_refused', 'code,refused=1', 'refused')`,
       );
     } finally {
       database.close();
@@ -1002,7 +1003,7 @@ describe('the migrations (#769)', () => {
     const seeded = openDatabase(other);
     try {
       seeded.exec(
-        `INSERT INTO operator_log VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (7, 38, 'cli', NULL, 'migrate', 'applied=1', 'done')`,
       );
     } finally {
       seeded.close();
@@ -1016,7 +1017,7 @@ describe('the migrations (#769)', () => {
       expect(() => after.exec(`UPDATE operator_log SET outcome = 'failed'`)).toThrow(/append-only/);
       expect(() =>
         after.exec(
-          `INSERT INTO operator_log VALUES (8, 39, 'admin_tunnel', NULL, 'admin_refused', NULL, 'refused')`,
+          `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (8, 39, 'admin_tunnel', NULL, 'admin_refused', NULL, 'refused')`,
         ),
       ).toThrow(/CHECK constraint failed/);
     } finally {
@@ -1038,10 +1039,10 @@ describe('the migrations (#769)', () => {
     const database = openDatabase(path);
     try {
       database.exec(
-        `INSERT INTO admin_session VALUES ('${'b2'.repeat(32)}', 'a', 'key-a', 'tunnel', 'code', '${'b3'.repeat(32)}', 50, 51, 7250)`,
+        `INSERT INTO admin_session (token_sha256, athlete_id, owner_key, listener, strength, csrf_sha256, created_at, last_seen_at, expires_at) VALUES ('${'b2'.repeat(32)}', 'a', 'key-a', 'tunnel', 'code', '${'b3'.repeat(32)}', 50, 51, 7250)`,
       );
       database.exec(
-        `INSERT INTO operator_log VALUES (11, 52, 'admin_tunnel', 'a', 'admin_passkey_enrolled', 'es256', 'done')`,
+        `INSERT INTO operator_log (id, at, source, actor_athlete_id, action, detail, outcome) VALUES (11, 52, 'admin_tunnel', 'a', 'admin_passkey_enrolled', 'es256', 'done')`,
       );
     } finally {
       database.close();
@@ -1082,6 +1083,91 @@ describe('the migrations (#769)', () => {
       admin_passkey_session: 0,
       admin_challenge: 0,
     });
+  });
+
+  it('makes room for the admin pages’ locks with 0070, carrying a ceremony under way across, down and up again (#5122)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0069-room-draft-strength');
+    seedEveryTable(path);
+    const before = snapshot(path);
+    expect(before.rows).toMatchObject({ admin_session: 1, admin_challenge: 1 });
+    await withKysely(path, (db) => migrateUpOne(db));
+    expect(snapshot(path).rows).toEqual({ ...before.rows, admin_host: 0 });
+    const database = openDatabase(path);
+    try {
+      // Every session open as it is applied is asked for its passkey once.
+      expect(
+        database.prepare('SELECT passkey_answered_at, read_page FROM admin_session').all(),
+      ).toEqual([{ passkey_answered_at: null, read_page: null }]);
+      const session = (
+        database.prepare('SELECT token_sha256 AS t FROM admin_session').get() as { t: string }
+      ).t;
+      const challenge = (purpose: string, action: string, id: string): string =>
+        `INSERT INTO admin_challenge (challenge_sha256, purpose, session_sha256, action, expires_at) VALUES ('${id}', '${purpose}', '${session}', ${action}, 99)`;
+      for (const refused of [
+        challenge('read', 'NULL', 'r1'),
+        challenge('read', `'backup_now'`, 'r1'),
+        challenge('write', `'read'`, 'r1'),
+        ...['oyl-Test1234', 'oyl-test123', 'oyl-test12345', 'xyl-test1234', 'oyl-test.123'].map(
+          (label) => `INSERT INTO admin_host VALUES (1, '${label}', 70)`,
+        ),
+        `INSERT INTO admin_host VALUES (2, 'oyl-test1234', 70)`,
+      ]) {
+        expect(() => database.exec(refused), refused).toThrow(/CHECK constraint failed/);
+      }
+      database.exec(challenge('read', `'read'`, 'r1'));
+      database.exec(`INSERT INTO admin_host VALUES (1, 'oyl-test1234', 70)`);
+      // One name, and no second.
+      expect(() => database.exec(`INSERT INTO admin_host VALUES (1, 'oyl-test5678', 70)`)).toThrow(
+        /UNIQUE constraint failed/,
+      );
+    } finally {
+      database.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    // The read check's challenge goes, for the version before knows none; the other stays.
+    expect(snapshot(path)).toEqual(before);
+  });
+
+  it('gives the operator log’s entries a passkey with 0071, append-only as before, and refuses to undo it while one names one (#5122)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0070-admin-page-locks');
+    seedEveryTable(path);
+    const before = snapshot(path);
+    await withKysely(path, (db) => migrateUpOne(db));
+    await withKysely(path, (db) => migrateDownOne(db));
+    expect(snapshot(path)).toEqual(before);
+    await withKysely(path, (db) => migrateUpOne(db));
+    const naming = (id: number, passkey: string): string =>
+      `INSERT INTO operator_log (id, at, source, action, detail, outcome, passkey_id) VALUES (${String(id)}, 60, 'admin_tunnel', 'admin_sign_in', 'passkey', 'done', ${passkey})`;
+    const database = openDatabase(path);
+    try {
+      expect(database.prepare('SELECT DISTINCT passkey_id FROM operator_log').all()).toEqual([
+        { passkey_id: null },
+      ]);
+      for (const passkey of [
+        `'0123456789abcde'`,
+        `'0123456789ABCDEF'`,
+        `'0123456789abcdef0'`,
+        `'0123456789abcdef' || char(0) || 'x'`,
+      ]) {
+        expect(() => database.exec(naming(50, passkey)), passkey).toThrow(
+          /CHECK constraint failed/,
+        );
+      }
+      database.exec(naming(50, `'0123456789abcdef'`));
+      expect(() => database.exec('UPDATE operator_log SET passkey_id = NULL')).toThrow(
+        /append-only/,
+      );
+      expect(() => database.exec('DELETE FROM operator_log WHERE id = 50')).toThrow(/append-only/);
+    } finally {
+      database.close();
+    }
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateDownOne(db))).rejects.toThrow(
+      /name the passkey they used/,
+    );
+    expect(snapshot(path)).toEqual(held);
   });
 
   it('admits a minute of the AI pacer and AI bots with 0062, and its down spends each open one’s worst case and keeps every other reservation (#4004)', async () => {

@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createAdmin, type Admin, type AdminLimits } from '../admin/admin.ts';
+import { adminHostName } from '../admin/host.ts';
 
 import {
   decodeFrame,
@@ -91,6 +92,10 @@ import { createRateLimiters, type RateLimit } from './rate-limit.ts';
 
 /** The origin every test instance states. */
 export const TEST_ORIGIN = 'https://ride.example';
+
+/** The name a test's admin listener is served at (#5122, ADR 0130 D-2.9). */
+export const TEST_ADMIN_LABEL = 'oyl-test1234';
+export const TEST_ADMIN_HOST = adminHostName(TEST_ADMIN_LABEL);
 
 /** A device: a key that cannot leave it, and a way to sign a statement with it. */
 export interface TestDevice {
@@ -461,7 +466,7 @@ export async function startIdentityInstance(
       readonly limits?: AdminLimits;
       /** What the admin layer sees in place of the real store — a spy on its lookups. */
       readonly storeSeenBy?: (store: SqlStore) => SqlStore;
-      /** The loopback listener's port (#2643): its origin is `http://localhost:<port>`. */
+      /** The loopback listener's port (#2643): its origin is `http://<TEST_ADMIN_HOST>:<port>`. */
       readonly loopbackPort?: number;
       /** `OYL_INSTANCE_ADMIN_ADDRESSES` (#2643). */
       readonly addresses?: readonly string[];
@@ -514,6 +519,8 @@ export async function startIdentityInstance(
   if (migrateHere !== true) await writeFile(path, await migratedDatabase());
   const openStore = unsynced ? openUnsyncedSqlStore : openSqlStore;
   const store = await openStore(path);
+  // #5122: a name every test knows, where an instance draws its own.
+  if (adminOptions !== undefined) await store.keepAdminHost(TEST_ADMIN_LABEL, 0);
   const clock: TestClock = { ms: startsAt ?? 1_790_000_000_000 };
   /** The problem lines the handler's sink keeps (#2614), stamped by the world's clock. */
   const problems = createRecentProblems(() => clock.ms);

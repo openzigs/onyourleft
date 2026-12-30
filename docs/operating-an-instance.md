@@ -881,7 +881,7 @@ need the old secret to read their key; the rest of a snapshot needs no secret at
   | `…"from":"file"` | read from the file an earlier start made |
 
 - **The emergency kit.** Once you are signed in to the admin pages **on the server machine**
-  (`http://localhost:8788`, [below](#admin-pages-on-the-server-machine)) with a passkey, the Keys
+  ([below](#admin-pages-on-the-server-machine)) with a passkey, the Keys
   page offers **Download the emergency kit**. It is one text file holding each secret read from
   `secrets/`, the `OYL_INSTANCE_ORIGIN` they are bound to, and the instance card. It asks your
   passkey again, writes `emergency_kit_downloaded` to the operator log, and is never offered
@@ -2267,7 +2267,8 @@ hosted key** on any admin page: set yours in the app or with `operator model-key
 in the log's own closed words is not drawn, and its row says so. The compare-with-main link is a
 link you open; the instance asks GitHub nothing. The pages for the other areas follow. Every page
 has the instance's name, how you signed in and through which listener, the section links and
-**Sign out**, and reads with no script; only a passkey ceremony needs the page's one script.
+**Sign out**, and, if it names no rider, reads with no script. A page that names a rider
+first asks for your passkey, which needs the page's one script.
 
 - **Off unless you turn them on.** Set `OYL_INSTANCE_ADMIN_PAGES=on` in the `.env` beside
   `compose.yaml` and run `docker compose up -d instance`. Off, `/admin` answers as any address with
@@ -2282,19 +2283,19 @@ has the instance's name, how you signed in and through which listener, the secti
   type. The deputy has no admin sign-in. The instance asks again on every request: change the owner
   (a reset and a new claim, or `OYL_INSTANCE_OWNER_KEY`) and every admin session ends on its next
   request.
-- **`operator admin-code`.** On the server machine, run
-  `docker compose exec instance node src/operator/cli.ts admin-code` (or
-  `node src/operator/cli.ts admin-code` beside the data). It prints a one-time code, four groups of
-  four letters and digits, once. Open `https://<your hostname>/admin` and type it, in either case,
-  with or without the hyphens. A code works **once, for 10 minutes**, and minting one voids any
-  unused one. The instance keeps only its SHA-256. A refused code is told one sentence that does not
-  say whether it was wrong, used or expired.
+- **`operator admin-code`.** On the server machine, run `docker compose exec instance node
+  src/operator/cli.ts admin-code` (or `node src/operator/cli.ts admin-code` beside the data). It
+  prints a one-time code, four groups of four letters and digits, once. With the server machine's
+  own listener on (below) it prints that address too, as `open`. Open it, or `https://<your
+  hostname>/admin`, and type the code, in either case, with or without the hyphens. A code works
+  **once, for 10 minutes**, and minting one voids any unused one. The instance keeps only its
+  SHA-256. A refused code is told one sentence that does not say whether it was wrong, used or
+  expired.
 - **The session.** A cookie, `__Host-oyl-admin` (`Secure`, `HttpOnly`, `SameSite=Strict`), with no
   lifetime of its own, so it goes when the browser closes. The instance ends it after **15 minutes
   without use** and **2 hours after sign-in** whatever its use, and on **Sign out**. It keeps only
-  the token's SHA-256. A session opened with a code can read every page and **add one passkey**,
-  and nothing else; the pages that read are Status and the operator log
-  ([#2645](https://github.com/openzigs/onyourleft/issues/2645)) so far.
+  the token's SHA-256. A session opened with a code can **add one passkey** and read the pages
+  that name no rider, and nothing else. The pages that name a rider are Accounts, Rooms and Log.
 - **Passkeys** ([#2642](https://github.com/openzigs/onyourleft/issues/2642), ADR 0069 D-1). Signed
   in with a code, open **Passkeys** and **Add a passkey**: the browser asks your authenticator (a
   phone, a security key, the computer's own) to make one, with user verification, Ed25519 or ES256
@@ -2302,17 +2303,27 @@ has the instance's name, how you signed in and through which listener, the secti
   passkey**, which proves it works. A passkey is bound to the instance's host name (the host of
   `OYL_INSTANCE_ORIGIN`) and to the `OYL_INSTANCE_OWNER_KEY` it was added under: change either and
   it is listed as not usable until you revoke it and add another.
-- ⚠️ **A passkey added through the tunnel reads, and changes nothing, until you confirm it on the
-  server machine** (the owner's answer to ADR 0069 Q-C): `node src/operator/cli.ts admin-passkeys
-  list` shows its id, and `node src/operator/cli.ts admin-passkeys confirm <id>` confirms it. An
-  edge that swapped its own passkey in while you enrolled cannot run that.
+- ⚠️ **Until you confirm it on the server machine, a passkey added on either listener reads only the
+  pages that name no rider, and changes nothing** (the owner's answer to ADR 0069 Q-C): `node
+  src/operator/cli.ts admin-passkeys list` shows its id, and `node src/operator/cli.ts
+  admin-passkeys confirm <id>` confirms it. An edge that swapped its own passkey in while you
+  enrolled cannot run that.
+- **A page that names a rider asks for your passkey every 15 minutes**
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-6). Accounts, Rooms and
+  Log open for 15 minutes after the passkey you signed in with has answered: at the sign-in, or at
+  the check the page then asks for. After the check you are back on the page you asked for. That check
+  changes nothing and is never taken for a change's. At most 60 such pages open in a minute.
+- **Open a page from the admin pages, by typing its address or from a bookmark.** A link on another
+  site, or on another port of the same machine, is answered *Open this page from the admin pages*,
+  and nothing is read. So is a browser that does not say where a page was opened from.
 - **Every change needs a fresh passkey check.** A change made from the admin pages asks your
   authenticator again, for that change and its fields, once, within two minutes, and only a
   confirmed passkey can answer. Revoking a passkey is such a change, and ends every session that
   passkey opened. On the host, `admin-passkeys revoke <id>` does the same with nothing but the
   shell; lost every passkey, mint a code and add one again.
-- **With no passkey support**, or with the page's script blocked, every page still reads with a
-  one-time code, and no change can be made.
+- **With no passkey support**, or with the page's script blocked, the pages that name no
+  rider still read with a one-time code. Accounts, Rooms and Log need a confirmed passkey, and no
+  change can be made.
 - **What protects it.** Every form carries the session's own token, and every `POST` must come from
   the instance's own page (`Origin` exactly `OYL_INSTANCE_ORIGIN`, and `Sec-Fetch-Site:
   same-origin` where the browser sends it), or it is refused and changes nothing. A request for
@@ -2328,13 +2339,17 @@ has the instance's name, how you signed in and through which listener, the secti
   (`voided_unused` when it voided a live one), `admin_sign_in` for each sign-in (source
   `admin_tunnel`, naming the owner; `code` or `passkey`), `admin_passkey_enrolled` (its algorithm),
   `admin_passkey_revoked` (how many sessions it ended; source `cli` from the command line),
-  `admin_passkey_confirmed` (from the command line), and `admin_refused` **at most once a minute for
-  each kind** of refusal (a sign-in's code, passkey, signature counter that did not rise, address or rate
-  limit; a signed-in session's passkey it could not add (`enrol`), and its step-up, that step-up's
-  counter or its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong
-  form token; a foreign origin) with how many there were and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts.
-  Sign-out and a session timing out are not logged. No entry names a code, a session, an address or
-  a passkey. `migrate … down` refuses to undo migration 0044 while the log holds an admin entry.
+  `admin_passkey_confirmed` (from the command line), `admin_address_changed` (`admin-address new`,
+  with how many sessions it ended), and `admin_refused` **at most once a minute for each kind** of
+  refusal (a sign-in's code, passkey, signature counter that did not rise, address or rate limit; a
+  signed-in session's passkey it could not add (`enrol`), and its step-up, that step-up's counter or
+  its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong form
+  token; a foreign origin; a passkey check for reading that did not pass (`read_check`, and
+  `read_check_counter` for its signature counter)) with how many there were and no athlete, so a
+  flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
+  out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
+  used, which is kept in the database and shown on no page. `migrate … down` refuses to undo
+  migration 0044 while the log holds an admin entry.
 - ⚠️ **Through the tunnel, Cloudflare's edge sees these pages in full**, the cookie and every code
   you type there included (ADR 0069 D-3). Use the app's sealed Operate area when that matters.
 
@@ -2342,16 +2357,40 @@ has the instance's name, how you signed in and through which listener, the secti
 
 [#2643](https://github.com/openzigs/onyourleft/issues/2643), ADR 0069 D-5.
 
-- **Turning it on.** Set `OYL_INSTANCE_ADMIN_LOOPBACK_PORT=8788` (with `OYL_INSTANCE_ADMIN_PAGES=on`).
-  A second listener then serves `/admin`, and nothing else, at `http://localhost:8788`. Every other
+- **Turning it on.** Set `OYL_INSTANCE_ADMIN_LOOPBACK_PORT=8788` (with
+  `OYL_INSTANCE_ADMIN_PAGES=on`). A second listener then serves `/admin`, and nothing else but the
+  first-run setup, at the address that `operator admin-code` prints, which looks like
+  `http://oyl-abcd1234.localhost:8788/admin`. Each instance has its own, so another program on this
+  computer is never sent your sign-in. `localhost:8788/admin` shows you the right one. Every other
   path there is `not_found`. The home compose file publishes it as `127.0.0.1:8788:8788`, on the
-  host's loopback only and on the same port on both sides: the instance checks that `Host` is
-  `localhost:<the port it listens on>`, so a remapped port would be refused. Open it as
-  **`localhost`**, not `127.0.0.1`. An IP address cannot be a passkey's RP ID, and the page answers
-  only to `localhost`. With the variable empty, the instance listens on no second port. ⚠️ The
-  compose file's `ports:` line still publishes `127.0.0.1:8788` then, and Docker binds that host
-  port anyway: a clash with another program fails `compose up`, and a connection to it is accepted
-  and then reset rather than refused. Free the port or set the variable to another free one.
+  host's loopback only and on the same port on both sides: the instance checks that `Host` is its
+  own name, `oyl-` and eight letters and digits and `.localhost`, with the port it listens on, so a
+  remapped port would be refused. Open it by that name, not as `127.0.0.1`: an IP address cannot be
+  a passkey's RP ID. `localhost` serves the first-run setup, and for `/admin` only tells you the
+  right address. With the variable empty, the instance listens on no second port. ⚠️ The compose
+  file's `ports:` line still publishes `127.0.0.1:8788` then, and Docker binds that host port
+  anyway: a clash with another program fails `compose up`, and a connection to it is accepted and
+  then reset rather than refused. Free the port or set the variable to another free one.
+- **If your passkey was added at `localhost`**
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122), ADR 0130 D-2.9): it does not work at
+  the new address. Everything else about your account is as it was. To get in again, once:
+  1. On the server machine, mint a code:
+     `docker compose exec instance node src/operator/cli.ts admin-code`. It prints the code and, as
+     `open`, the address.
+  2. Open that address in the browser you use for the admin pages, and sign in with the code. If you
+     open `localhost:8788/admin` from habit, the page shows the same address as a link.
+  3. On **Passkeys**, press **Add a passkey**. You are signed out.
+  4. Confirm it on the server machine: `… cli.ts admin-passkeys list` shows each passkey's id and when
+     it was added. Check that the newest is the one you just added, then run
+     `… cli.ts admin-passkeys confirm <id>`.
+  5. **Sign in with a passkey**. Accounts, Rooms and Log open, and changes can be made.
+  6. Revoke the old one: on **Passkeys**, where it is marked as made for another address, or with
+     `… cli.ts admin-passkeys revoke <id>`.
+- **Another name.** An instance restored from another's backup has that one's name. If both are used
+  from one computer, run `docker compose exec instance node src/operator/cli.ts admin-address new` on
+  one of them. It gives the listener a new name, signs everybody out of its pages and prints the
+  address. Passkeys made for the old name stop working: add one again, as above. Nothing else changes
+  the name.
 - **Trusted proxies.** The listener refuses any peer named in `OYL_INSTANCE_TRUSTED_PROXIES`. If
   `cloudflared` runs on the same machine as the instance (not in a container), it arrives from
   `127.0.0.1` like your browser, so do not list `127.0.0.1` there: your own connections would be
@@ -2362,18 +2401,19 @@ has the instance's name, how you signed in and through which listener, the secti
   network, which is where the operator's SSH forward arrives from.
 - **Allowlist.** `OYL_INSTANCE_ADMIN_ADDRESSES` limits tunnel sign-ins to the addresses it names.
   An IPv6 entry is matched by its /64, as the rate limits do, so it admits the whole /64.
-- **Not settled.** The owner has not yet ruled on the departures from ADR 0069 recorded in its
-  2026-11-15 amendment (a loopback passkey here needs `admin-passkeys confirm`, and the tunnel
-  container can reach this listener on Docker Desktop), nor approved screenshots at the server
-  machine and through the tunnel. Treat this section as provisional until that ruling.
-- **Not measured.** Microsoft Edge, and the dedicated `*.localhost` host name (deferred again).
+- **Settled on 2026-12-30** (ADR 0130). A passkey added here needs `admin-passkeys confirm`, as one
+  added through the tunnel does. The tunnel container can reach this listener on Docker Desktop, and
+  the owner accepted that, because the sign-in still stops it. The owner has not yet approved
+  screenshots at the server machine and through the tunnel.
+- **Not measured.** Microsoft Edge, and a real passkey on this listener's own name, in any browser.
 - **What it changes.** The listener marks its own requests as loopback; no header and no peer
-  address can do that, so a request on the main listener is a tunnel request whatever it carries.
-  It has its own origin (`http://localhost:8788`), its own session cookie (`oyl-admin-loopback`),
-  its own passkeys (RP ID `localhost`) and its own operator log source (`admin_loopback`). A
-  session or passkey from the tunnel is nothing here, and the reverse, so you add a passkey for
-  each place you use. Sign-in works as it does through the tunnel, and every change still needs a
-  passkey check: a code session here can read every page and add one passkey, and nothing else.
+  address can do that, so a request on the main listener is a tunnel request whatever it carries. It
+  has its own origin (the instance's own name under `localhost`, with the port), its own session
+  cookie (`oyl-admin-loopback`), its own passkeys (RP ID that same name) and its own operator log
+  source (`admin_loopback`). A session or passkey from the tunnel is nothing here, and the reverse,
+  so you add a passkey for each place you use. Sign-in works as it does through the tunnel, and
+  every change still needs a passkey check: a code session here can add one passkey and read the
+  pages that name no rider, and nothing else.
 - **The cookie, measured.** On 2026-11-15, with `apps/instance/tools/admin-cookie-probe.ts` on
   `http://localhost`, these browsers kept a `__Host-` cookie with `Secure`:
   - Chromium 153.0.8010.12 (Playwright): kept;
@@ -2390,10 +2430,10 @@ has the instance's name, how you signed in and through which listener, the secti
   on. It is Chromium, so it is expected to behave as Chrome does. Run the probe in it with `node
   apps/instance/tools/admin-cookie-probe.ts`, open `http://localhost:8788/set`, and add its line
   here.
-- ⚠️ **Other software on this machine.** Any page or program on the machine can reach
-  `localhost:8788`, and a `localhost` cookie is sent to every port (ADR 0069 D-3). Every `POST`
-  must come from exactly `http://localhost:8788`, so a page on another port is refused. A program
-  that copies the cookie can still read pages.
+- ⚠️ **Other software on this machine.** Any page or program on the machine can reach port 8788. The
+  sign-in cookie is sent to this listener's own name and to no other, and every `POST` must come from
+  exactly that address. A program that copies the cookie can still read pages, and those that name a
+  rider for as long as your last passkey check is fresh.
 - ⚠️ **On Docker Desktop, the tunnel container can reach this listener.** This was measured on
   2026-11-15 with Docker 29.5.3 on macOS. A container on any compose network reaches a port
   published on `127.0.0.1` through `host.docker.internal`, and arrives from Docker's own gateway
@@ -2406,13 +2446,12 @@ has the instance's name, how you signed in and through which listener, the secti
     `172.30.87.11` is in the same list, and on 2026-11-18 (Docker 29.5.3, macOS) a request from it
     to `instance:8788` was reset unread while one to `instance:8787` was answered. Through
     `host.docker.internal:8788` it got `421`, because it sent that name as `Host`; a client that
-    sent `Host: localhost:8788` would not. The serve file names `instance:8787` and nothing else,
+    sent this listener's own name would not. The serve file names `instance:8787` and nothing else,
     and it lives on the box.
   - ADR 0069 names this as a condition that makes the ADR wrong ("Docker networking that cannot
-    keep the tunnel container off the second listener"). Until the owner rules on it, **this
-    listener grants nothing the tunnel does not**. In particular, a passkey added here also needs
-    `admin-passkeys confirm` on the host before it can make a change, though the owner's Q-C
-    answer would have spared it that.
+    keep the tunnel container off the second listener"). An edge that did so would still have to sign
+    in. Before you confirm a passkey, check that its id and the time it was added are those of the one
+    you just added.
   - Not measured on Linux Docker Engine.
 
 ## Moderation and the operator's duties

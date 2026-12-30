@@ -26,9 +26,9 @@
  * An answer is compared whole, its status, headers and body. Every caller with
  * no live admin session gets, byte for byte, what nobody gets.
  *
- * ⚠️ {@link LIMITED} pins what the pages answer TODAY to a session that ADR
- * 0130 D-2.5 to D-2.8 will allow less. Those locks are the next pull request
- * of #5122, and that list is what it changes.
+ * {@link LIMITED} is the signed-in callers ADR 0130 D-2.5 to D-2.8 allow
+ * less: a one-time code's session, a passkey the host has not confirmed, one
+ * that last answered too long ago, and a page opened from somewhere else.
  *
  * The hosted main listener over real TCP, with the VPS file's own settings, is
  * `main-listener-instance.test.ts`'s.
@@ -39,6 +39,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { sha256Hex } from '../auth/crypto.ts';
+import { TEST_ADMIN_HOST } from '../auth/identity-testing.ts';
 import type { Caller } from '../auth/identity.ts';
 import { createHandler, type Handler } from '../handler.ts';
 import { testConfig } from '../instance-testing.ts';
@@ -61,10 +62,12 @@ import { openDatabase } from '../store/node-sqlite.ts';
 import type { OperatorLogEntry } from '../store/sql-store.ts';
 import {
   ADMIN_COOKIE,
+  ADMIN_FORM_LIMIT_BYTES,
   ADMIN_IDLE_SECONDS,
   ADMIN_LIFETIME_SECONDS,
   isAdminPath,
   LOOPBACK_COOKIE,
+  WITHOUT_SESSION,
   type Admin,
   type AdminSeam,
 } from './admin.ts';
@@ -169,7 +172,14 @@ const DECISIONS: Readonly<Record<string, Decision>> = {
     namesARider: false,
   },
   'POST /admin/step-up': { is: 'action' },
+  // ADR 0130 D-6: the passkey check a page that names a rider asks for.
+  'POST /admin/read-check/options': { is: 'action' },
+  'POST /admin/read-check': { is: 'action' },
 };
+
+/** Whether the page a route answers with names a rider: this test's own word on it. */
+const namesARider = ({ decision }: Asked): boolean =>
+  (decision.is === 'page' || decision.is === 'change') && decision.namesARider;
 
 /** The routes served on the admin listener only (ADR 0080 D-4): this test's own copy, too. */
 const ADMIN_LISTENER_ONLY: readonly string[] = ['POST /admin/keys/emergency-kit'];
@@ -202,6 +212,18 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
     const open = ASKED.filter(({ decision }) => decision.is === 'open').map(({ key }) => key);
     expect(open).toHaveLength(6);
     expect([...open].sort()).toEqual([...NO_SESSION].sort());
+  });
+
+  it('the dispatcher’s own list of them is the same six (ADR 0130 D-2.4)', () => {
+    expect([...WITHOUT_SESSION].sort()).toEqual([...NO_SESSION].sort());
+  });
+
+  it('the router’s table says of each what this test does: whether it names a rider', () => {
+    for (const route of ASKED) {
+      const row = ADMIN_ROUTES.find(({ path }) => filled(path) === route.path);
+      expect(row?.names, route.key).toBe(namesARider(route) ? 'riders' : 'nobody');
+    }
+    expect(ASKED.filter(namesARider).map(({ key }) => key)).toHaveLength(6);
   });
 
   it('those served on the admin listener only are the ones named', () => {
@@ -590,6 +612,15 @@ const NOT_SIGNED_IN: Readonly<Record<string, (where: Where) => AdminRequestOptio
   'another instance’s live session': () => ({ cookie: everybody.elsewhere }),
   'a cookie nobody issued': () => ({ cookie: 'A'.repeat(43) }),
   'a cookie that is no token': () => ({ cookie: 'not a token' }),
+  // Another local server can set a cookie for `localhost`, and WebKit sends it here too.
+  'the cookie’s name twice, the live session first': (where) =>
+    cookies(
+      `${cookieName(where)}=${everybody.sessions[where].fresh}; ${cookieName(where)}=${'A'.repeat(43)}`,
+    ),
+  'the cookie’s name twice, the live session last': (where) =>
+    cookies(
+      `${cookieName(where)}=; other=1; ${cookieName(where)}=${everybody.sessions[where].fresh}`,
+    ),
 };
 const bearer = (token: string): AdminRequestOptions => ({
   headers: { authorization: `Bearer ${token}` },
@@ -611,28 +642,52 @@ const isHere = (where: Where, { key }: Asked): boolean =>
   where === 'loopback' || !ADMIN_LISTENER_ONLY.includes(key);
 
 describe.each(WHERE)('on the %s listener of an instance that serves the pages on both', (where) => {
-  it('nobody is sent to sign in by every route but the six, with an empty body', async () => {
-    const missing = await whole(await ask(where, { method: 'GET', path: '/admin/no-such-page' }));
-    expect(missing.status).toBe(404);
-    for (const route of ASKED) {
-      const answer = await whole(await ask(where, route));
-      if (!isHere(where, route)) {
-        expect(answer, route.key).toEqual(missing);
-      } else if (route.decision.is === 'open') {
-        // A sign-in with no code, or with no passkey's answer, is refused; the rest are for everybody.
-        const refused = ['POST /admin/sign-in', 'POST /admin/sign-in/passkey'];
-        expect(answer.status, route.key).toBe(refused.includes(route.key) ? 400 : 200);
-        namesNobody(answer.body, route.key);
-      } else {
-        const { status, body, headers } = answer;
-        expect({ status, body }, route.key).toEqual({ status: 303, body: '' });
-        const sent = new Headers(headers.map(([name, value]) => [name, value]));
-        expect(sent.get('location'), route.key).toBe('/admin/sign-in');
-        for (const [name, value] of Object.entries(ADMIN_HEADERS)) {
-          expect(sent.get(name), `${name} on ${route.key}`).toBe(value);
+  it('nobody is sent to sign in by every path but the six’s, one that does not exist included', async () => {
+    const page = await whole(await ask(where, { method: 'GET', path: '/admin/no-such-page' }));
+    expect({ status: page.status, body: page.body }).toEqual({ status: 303, body: '' });
+    const sent = new Headers(page.headers.map(([name, value]) => [name, value]));
+    expect(sent.get('location')).toBe('/admin/sign-in');
+    for (const [name, value] of Object.entries(ADMIN_HEADERS)) {
+      expect(sent.get(name), name).toBe(value);
+    }
+    const form = await whole(await ask(where, { method: 'POST', path: '/admin/no-such-page' }));
+    expect(form.status).toBe(403);
+    expect(form.body).toContain('href="/admin/sign-in"');
+    namesNobody(form.body, 'the page for a form with no session');
+
+    const openPaths = new Map<string, string[]>();
+    for (const key of NO_SESSION) {
+      const [method = '', path = ''] = key.split(' ');
+      openPaths.set(path, [...(openPaths.get(path) ?? []), method]);
+    }
+    const paths = [...new Set(ASKED.map(({ path }) => path)), '/admin/no-such-page', '/admin/'];
+    for (const path of paths) {
+      for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS']) {
+        const what = `${method} ${path}`;
+        const answer = await whole(await ask(where, { method, path }));
+        const taken = openPaths.get(path);
+        if (taken === undefined) {
+          expect(answer, what).toEqual(method === 'GET' || method === 'HEAD' ? page : form);
+        } else if (!taken.includes(method)) {
+          expect(answer.status, what).toBe(405);
+          expect(new Headers(answer.headers.map(([n, v]) => [n, v])).get('allow'), what).toBe(
+            taken.join(', '),
+          );
+        } else {
+          // A sign-in with no code, or with no passkey's answer, is refused; the rest are for everybody.
+          const refused = ['POST /admin/sign-in', 'POST /admin/sign-in/passkey'];
+          expect(answer.status, what).toBe(refused.includes(what) ? 400 : 200);
+          namesNobody(answer.body, what);
         }
       }
     }
+    // Nor does its size say anything of a path: it is not told apart from any other.
+    const large = { form: { x: 'y'.repeat(ADMIN_FORM_LIMIT_BYTES) } };
+    for (const path of ['/admin/no-such-page', '/admin/accounts/approve', '/admin/status']) {
+      expect(await whole(await ask(where, { method: 'POST', path }, large)), path).toEqual(form);
+    }
+    const tooLarge = await ask(where, { method: 'POST', path: '/admin/sign-in' }, large);
+    expect(tooLarge.status).toBe(413);
   });
 
   it.each(Object.entries(NOT_SIGNED_IN))(
@@ -714,23 +769,25 @@ function seenAt(path: string): unknown {
   }
 }
 
-/**
- * Signed in, and allowed less by ADR 0130 D-2.5 to D-2.9 than the pages allow
- * today: what each sends. None may make a change.
- */
-const LIMITED: Readonly<Record<string, (where: Where) => AdminRequestOptions>> = {
-  'a one-time code’s session': (where) => ({ cookie: everybody.sessions[where].code }),
-  'a passkey nobody confirmed on the host': (where) => ({
-    cookie: everybody.sessions[where].unconfirmed,
-  }),
-  'a confirmed passkey that last answered more than 15 minutes ago': (where) => ({
-    cookie: everybody.sessions[where].stale,
-  }),
-  'the cookie’s name sent twice': (where) =>
-    cookies(
-      `${cookieName(where)}=${everybody.sessions[where].fresh}; ${cookieName(where)}=${'A'.repeat(43)}`,
-    ),
-  'no Sec-Fetch-Site': (where) => ({ cookie: everybody.sessions[where].fresh, site: null }),
+/** Signed in, and allowed no page that names a rider (ADR 0130 D-2.5 to D-2.7), and what each is told. */
+const LIMITED: Readonly<Record<string, { readonly by: keyof Sessions; readonly told: string }>> = {
+  'a one-time code’s session': { by: 'code', told: 'This page needs a confirmed passkey.' },
+  'a passkey nobody confirmed on the host': {
+    by: 'unconfirmed',
+    told: 'This page needs a confirmed passkey.',
+  },
+  'a confirmed passkey that last answered more than 15 minutes ago': {
+    by: 'stale',
+    told: 'data-passkey="read"',
+  },
+};
+
+/** What a signed-in `GET` carries when it was not opened from the pages (ADR 0130 D-2.8). */
+const FROM_ELSEWHERE: Readonly<Record<string, string | null>> = {
+  'no Sec-Fetch-Site': null,
+  'another port of this computer': 'same-site',
+  'another site': 'cross-site',
+  'a word no browser sends': 'Same-Origin',
 };
 
 /** The session's own token, from a page of it. */
@@ -741,36 +798,145 @@ const csrfOf = async (where: Where, options: AdminRequestOptions): Promise<strin
   return csrf;
 };
 
+/** The fresh session's own token, read once and kept: reading it is a use of the session. */
+const kept = new Map<Where, Promise<string>>();
+function csrfFor(where: Where): Promise<string> {
+  const token = kept.get(where) ?? csrfOf(where, { cookie: everybody.sessions[where].fresh });
+  kept.set(where, token);
+  return token;
+}
+
+/** The operator log as it is once the refusals counted so far are written: a refusal is an entry too. */
+async function loggedNow(): Promise<string> {
+  await everybody.world.admin?.flushRefusals();
+  return JSON.stringify(
+    await everybody.world.freshRead((store) => store.listOperatorLogPage(undefined, 10_000)),
+  );
+}
+
 describe.each(WHERE)('signed in on the %s listener', (where) => {
   it.each(Object.entries(LIMITED))(
-    '%s reads the pages as today, and with its own token and no fresh passkey check changes nothing',
-    async (_who, made) => {
-      const options = made(where);
+    '%s reads the pages that name no rider and no other, and changes nothing',
+    async (_who, { by, told }) => {
+      const options = { cookie: everybody.sessions[where][by] };
       const csrf = await csrfOf(where, options);
       const before = everythingKept();
+      let refusal: Whole | undefined;
       for (const route of ASKED) {
         if (route.decision.is === 'open' || !isHere(where, route)) continue;
         const { decision } = route;
         const form = decision.is === 'change' ? { csrf, ...SAMPLES[decision.action] } : { csrf };
-        const answer = await keepingSessions(() =>
-          ask(where, route, { ...options, ...(route.method === 'POST' ? { form } : {}) }),
+        everybody.world.clock.ms += 1_000;
+        const seen = seenAt(everybody.world.path);
+        const answer = await whole(
+          await keepingSessions(() =>
+            ask(where, route, { ...options, ...(route.method === 'POST' ? { form } : {}) }),
+          ),
         );
-        const text = await answer.text();
-        if (decision.is === 'page') {
+        if (namesARider(route)) {
+          refusal ??= answer;
+          expect(answer.status, route.key).toBe(403);
+          expect(answer.body, route.key).toContain(told);
+          // One page for them all: it says nothing of which was asked for.
+          expect(answer, route.key).toEqual(refusal);
+          expect(seenAt(everybody.world.path), route.key).toEqual(seen);
+        } else if (decision.is === 'page') {
           expect(answer.status, route.key).toBe(200);
-          if (!decision.namesARider) namesNobody(text, route.key);
         } else if (decision.is === 'redirect') {
-          expect(answer.headers.get('location'), route.key).toBe('/admin/status');
+          expect(answer.status, route.key).toBe(303);
         } else if (decision.is === 'change') {
           expect(answer.status, route.key).toBe(403);
-          namesNobody(text, route.key);
-        } else {
-          namesNobody(text, route.key);
         }
+        namesNobody(answer.body, route.key);
       }
+      expect(refusal).toBeDefined();
       expect(everythingKept()).toBe(before);
     },
   );
+
+  it.each(Object.entries(FROM_ELSEWHERE))(
+    'the owner’s own session is shown no page opened with %s, and nothing is read, logged or counted',
+    async (_what, site) => {
+      const options = { cookie: everybody.sessions[where].fresh, site };
+      const before = await loggedNow();
+      everybody.world.clock.ms += 1_000;
+      const seen = seenAt(everybody.world.path);
+      let refusal: Whole | undefined;
+      for (const route of ASKED) {
+        if (route.method !== 'GET' || route.decision.is === 'open') continue;
+        const answer = await whole(await ask(where, route, options));
+        refusal ??= answer;
+        expect(answer.status, route.key).toBe(403);
+        expect(answer.body, route.key).toContain('Open this page from the admin pages.');
+        expect(answer, route.key).toEqual(refusal);
+        namesNobody(answer.body, route.key);
+      }
+      expect(seenAt(everybody.world.path)).toEqual(seen);
+      expect(await loggedNow()).toBe(before);
+      // The six are not asked: a link to the sign-in works from anywhere, and lands on Status.
+      const signIn = await ask(where, { method: 'GET', path: '/admin/sign-in' }, options);
+      expect(signIn.headers.get('location')).toBe('/admin/status');
+      expect(seenAt(everybody.world.path)).toEqual(seen);
+    },
+  );
+
+  it('a typed address or a bookmark, which a browser marks `none`, opens every page', async () => {
+    const options = { cookie: everybody.sessions[where].fresh, site: 'none' };
+    for (const route of ASKED) {
+      if (route.decision.is !== 'page' || route.method !== 'GET') continue;
+      expect((await ask(where, route, options)).status, route.key).toBe(200);
+    }
+  });
+
+  it('the owner’s own session is told what a path, a method, a size and a form without its token lack, and the idle clock is not restarted', async () => {
+    const options = { cookie: everybody.sessions[where].fresh };
+    const missing = await whole(
+      await ask(where, { method: 'GET', path: '/admin/no-such-page' }, options),
+    );
+    expect(missing.status).toBe(404);
+    await csrfFor(where);
+    everybody.world.clock.ms += 1_000;
+    const seen = seenAt(everybody.world.path);
+    let refused: Whole | undefined;
+    for (const route of ASKED) {
+      if (route.decision.is === 'open') continue;
+      if (!isHere(where, route)) {
+        expect(await whole(await ask(where, route, options)), route.key).toEqual(missing);
+        continue;
+      }
+      const takes = KEYS.filter(({ path }) => filled(path) === route.path).map((key) => key.method);
+      for (const method of ['HEAD', 'PUT']) {
+        const answer = await ask(where, { method, path: route.path }, options);
+        expect(answer.status, `${method} ${route.path}`).toBe(405);
+        expect(answer.headers.get('allow'), `${method} ${route.path}`).toBe(takes.join(', '));
+      }
+      if (route.method !== 'POST') continue;
+      const large = { ...options, form: { x: 'y'.repeat(ADMIN_FORM_LIMIT_BYTES) } };
+      expect((await ask(where, route, large)).status, route.key).toBe(413);
+      const csrf = 'f'.repeat(64);
+      const own = await csrfFor(where);
+      const badly: readonly AdminRequestOptions[] = [
+        { form: {} },
+        { form: { csrf } },
+        { form: { csrf: own }, origin: null },
+        { form: { csrf: own }, origin: 'http://localhost:3000' },
+        { form: { csrf: own }, site: 'same-site' },
+        { form: { csrf: own }, site: 'none' },
+      ];
+      for (const bad of badly) {
+        const answer = await whole(await ask(where, route, { ...options, ...bad }));
+        expect(answer.status, route.key).toBe(403);
+        if (answer.body.startsWith('{')) {
+          expect(answer.body, route.key).toBe('{"error":"refused"}');
+        } else {
+          refused ??= answer;
+          expect(answer.body, route.key).toContain('That form was not accepted');
+          expect(answer, route.key).toEqual(refused);
+        }
+      }
+    }
+    expect(seenAt(everybody.world.path)).toEqual(seen);
+  });
 
   it('the control: the owner, with a confirmed passkey just used, is shown the riders the pages name', async () => {
     const options = { cookie: everybody.sessions[where].fresh };
@@ -847,12 +1013,12 @@ describe('the main listener of the hosted instance, for the same callers (#5122,
     const browser = adminBrowser(handler);
     const before = seenAt(everybody.world.path);
     everybody.world.clock.ms += 1_000;
-    const callers = [
+    const callers: readonly AdminRequestOptions[] = [
       {},
       ...Object.values(NOT_SIGNED_IN).map((of) => of('tunnel')),
-      ...Object.values(LIMITED).map((of) => of('tunnel')),
+      ...Object.values(LIMITED).map(({ by }) => ({ cookie: everybody.sessions.tunnel[by] })),
       { cookie: everybody.sessions.tunnel.fresh },
-      { host: `localhost:${String(PORT)}`, cookie: everybody.sessions.loopback.fresh },
+      { host: `${TEST_ADMIN_HOST}:${String(PORT)}`, cookie: everybody.sessions.loopback.fresh },
       { host: 'elsewhere.example' },
     ];
     const routes = [...ADMIN_ROUTES, ...SETUP_ROUTES].flatMap(({ path, methods }) =>
@@ -1086,6 +1252,8 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
   });
   /** Every change made, by which route: one each. */
   const made: AdminChange[] = [];
+  /** Every route whose case ran to its end. */
+  const asked = new Set<string>();
 
   const holdsARider = (text: string): boolean =>
     text.includes('Marked-Rider') ||
@@ -1107,6 +1275,7 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
     const answer = await ask(where, route, { cookie: everybody.owner[where].token });
     expect(answer.status, key).toBe(200);
     expect(holdsARider(await answer.text()), key).toBe(said(route));
+    asked.add(key);
   });
 
   it.each(
@@ -1148,10 +1317,12 @@ describe.each(WHERE)('each decision is what the %s listener does (#5122)', (wher
       }
       expect(takes, key).toEqual(decision.is === 'change' ? [decision.action] : []);
       made.push(...takes);
+      asked.add(key);
     },
   );
 
-  it('the control: every change there is was made by one route here, but for the one the tunnel has not', () => {
+  it('the control: every route was asked, and every change there is was made by one of them, but for the one the tunnel has not', () => {
+    expect([...asked].sort()).toEqual(ON_IT.map(({ key }) => key).sort());
     expect(made.sort()).toEqual(
       Object.keys(ADMIN_CHANGES)
         .filter((action) => where === 'loopback' || action !== 'emergency_kit')

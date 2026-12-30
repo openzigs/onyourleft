@@ -525,8 +525,12 @@ default capacity is 50 riders.
 
 They are never on the public origin. The instance's admin listener is not published either: reach it
 over SSH on the tailnet, forwarded to the instance's fixed address on the compose network
-(`172.30.90.20` unless you changed the subnet), then open `http://localhost:8788/setup` or `/admin` on
-your own computer:
+(`172.30.90.20` unless you changed the subnet), then open `http://localhost:8788/setup` on your own
+computer, or for the admin pages the address that `operator admin-code` prints, which looks like
+`http://oyl-abcd1234.localhost:8788/admin`. Each instance has its own, so another program on your computer
+is never sent your sign-in, and `localhost:8788/admin` shows you the right one. A passkey you added at
+`localhost` does not work there: the way in again is in
+[the operator guide](../operating-an-instance.md#admin-pages-on-the-server-machine).
 
 ```bash
 ssh -L 8788:172.30.90.20:8788 <ops user>@<the box's tailnet name>

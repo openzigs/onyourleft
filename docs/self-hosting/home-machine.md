@@ -191,8 +191,8 @@ yours with step 5's **Check it from a rider's device**.
 - ⚠️ **Anybody can reach it**, under a name anybody can find in the Certificate Transparency logs.
   No access rule is in front of it.
 - **The admin pages are not served there.** While `OYL_INSTANCE_REMOTE_PATH=funnel`, every `/admin`
-  path answers `404` to everybody, on the tailnet too. The admin pages on the server machine
-  (`http://localhost:8788`) and the card on them are unchanged.
+  path answers `404` to everybody, on the tailnet too. The admin pages on the server machine, at the
+  address `operator admin-code` prints, and the card on them are unchanged.
 - **Funnel's bandwidth is limited** by Tailscale, by an amount it does not publish, so a room may
   not fit through it. Nobody has measured a room or a write-up through Funnel yet.
 
@@ -227,7 +227,7 @@ deploy again. `deploy.sh` then serves `tailscale/serve-funnel.json` in place of
    for every change, and their own checks behind it.
 
    **If your home address changes**, the admin pages through the tunnel are blocked until you
-   update the rule. The pages on the server machine (`http://localhost:8788`, in
+   update the rule. The pages on the server machine (at the address `operator admin-code` prints, in
    [docs/operating-an-instance.md](../operating-an-instance.md), "Admin pages on the server
    machine") and every passkey keep working. Optionally, `OYL_INSTANCE_ADMIN_ADDRESSES` in `.env`
    makes the instance itself refuse a tunnel sign-in from any other address. It is off by default,
@@ -273,7 +273,7 @@ the setup page on this machine sets them up after the deploy, in step 5a, with n
 | `OYL_INSTANCE_REGISTRATION` | **leave it empty** on a fresh install, and choose on the setup page (step 5a), which wins over this line. Otherwise `approval` (you approve each new account; the default, and what an empty value means), `invite`, `open`, or `closed` — see [`docs/moderation.md`](../moderation.md). Your own device registers active in every mode once it is the owner. ⚠️ `closed` turns away **your other** devices too: the app says the instance is not taking new riders. Link them to your account from the app instead, or approve them |
 | `OYL_INSTANCE_OWNER_KEY` | **leave it empty** on a fresh install: you claim the instance with your tablet on the setup page (step 5a). The expert path: your device key, which the app shows — then the instance is yours from its first start and the setup page never opens |
 | `OYL_INSTANCE_DEPUTY_KEY` | leave it **empty**. An instance has one moderator ([`docs/moderation.md`](../moderation.md)); this names a second only if you want one |
-| `OYL_INSTANCE_ADMIN_PAGES` | `off`, as the template ships it. Set `on` (and run `docker compose up -d instance`) to use the admin pages at `http://localhost:8788/admin` on this machine: where the emergency kit can be downloaded again after setup, and where you add a passkey. Once your tablet has claimed the server they need nothing else ([#2859](https://github.com/openzigs/onyourleft/issues/2859)) |
+| `OYL_INSTANCE_ADMIN_PAGES` | `off`, as the template ships it. Set `on` (and run `docker compose up -d instance`) to use the admin pages on this machine, at the address that `docker compose exec instance node src/operator/cli.ts admin-code` prints with a one-time code, which looks like `http://oyl-abcd1234.localhost:8788/admin` (`localhost:8788/admin` shows you the right one): where the emergency kit can be downloaded again after setup, and where you add a passkey. Once your tablet has claimed the server they need nothing else ([#2859](https://github.com/openzigs/onyourleft/issues/2859)) |
 | `CLOUDFLARE_TUNNEL_TOKEN` | 3b only: the token from step 3b |
 | `TAILSCALE_HOSTNAME` | 3a only, optional: the machine's name on the tailnet, `onyourleft` when empty. It is public (step 3a) |
 | `TAILSCALE_AUTH_KEY` | 3a only, optional: empty, and the first deploy prints a sign-in link instead. A key from *Settings → Keys* (tagged `tag:onyourleft`) signs the machine in by itself; it is a secret, like the tunnel token |
@@ -412,8 +412,9 @@ were.
    the page gives the command for a new setup code: a new setup session can download it once more.
    After setup it can be downloaded again from the admin pages on this machine, once you have added
    a passkey there. ⚠️ **The admin pages are off until you turn them on**: set
-   `OYL_INSTANCE_ADMIN_PAGES=on` in `.env`, run `docker compose up -d instance`, then open
-   `http://localhost:8788/admin` ([#2859](https://github.com/openzigs/onyourleft/issues/2859)).
+   `OYL_INSTANCE_ADMIN_PAGES=on` in `.env`, run `docker compose up -d instance`, then open the
+   address that `docker compose exec instance node src/operator/cli.ts admin-code` prints with a
+   one-time code, which looks like `http://oyl-abcd1234.localhost:8788/admin` ([#2859](https://github.com/openzigs/onyourleft/issues/2859)).
 5. **Backups**: press *Back up now*, then *Check now* until the backup has run. The page says how
    long ago the last backup ran, and whether the snapshot reached **both** folders: the one on this
    computer and the copy kept elsewhere. The folders themselves are the `OYL_BACKUP_DIR` and

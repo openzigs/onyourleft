@@ -102,6 +102,15 @@ interface AdminPages {
     notice: 'code-refused' | 'passkey-refused' | 'enrolled' | null,
   ): string;
   passkeysBody(view: PasskeysView): string;
+  adminPage(title: string, body: string): string;
+  readonly NOT_SIGNED_IN_BODY: string;
+  readonly NOT_OPENED_HERE_BODY: string;
+  wrongAddressBody(origin: string): string;
+  readonly NEEDS_PASSKEY_HEADING: string;
+  needsPasskeyBody(): string;
+  readonly READ_CHECK_HEADING: string;
+  readCheckBody(csrf: string): string;
+  readCheckRefusedBody(csrf: string): string;
   statusBody(status: OperateStatusAnswer | undefined, now: number): string;
   logBody(view: LogView): string;
   analysisBody(view: AnalysisView): string;
@@ -875,6 +884,91 @@ describe.each(Object.entries(PAGES))('the admin page %s (#2645)', (path, states)
       },
     );
   }
+});
+
+/**
+ * The answers in place of a page (#5122, ADR 0130 D-2): no route of their own,
+ * so not in {@link PAGES}. The one that asks for the passkey has a ceremony,
+ * so it links the one script; the others have none.
+ */
+const INSTEAD: readonly (readonly [string, boolean, () => string])[] = [
+  [
+    'a page that needs a confirmed passkey',
+    false,
+    () =>
+      pages.shellPage(
+        shell('/admin/status', null, 'code'),
+        pages.NEEDS_PASSKEY_HEADING,
+        pages.needsPasskeyBody(),
+      ),
+  ],
+  [
+    'use your passkey to go on',
+    true,
+    () =>
+      pages.shellPage(
+        shell('/admin/status', AWKWARD_NAME, 'passkey'),
+        pages.READ_CHECK_HEADING,
+        pages.readCheckBody('a'.repeat(64)),
+        true,
+      ),
+  ],
+  [
+    'use your passkey to go on, a passkey refused',
+    true,
+    () =>
+      pages.shellPage(
+        shell('/admin/status', null, 'passkey'),
+        pages.READ_CHECK_HEADING,
+        pages.readCheckRefusedBody('a'.repeat(64)),
+        true,
+      ),
+  ],
+  [
+    'a form with no session',
+    false,
+    () => pages.adminPage('Not signed in', pages.NOT_SIGNED_IN_BODY),
+  ],
+  [
+    'a page opened from elsewhere',
+    false,
+    () => pages.adminPage('Not opened', pages.NOT_OPENED_HERE_BODY),
+  ],
+  [
+    'another address than the pages’ own',
+    false,
+    () =>
+      pages.adminPage(
+        'Wrong address',
+        pages.wrongAddressBody('http://oyl-test1234.localhost:8788'),
+      ),
+  ],
+];
+
+describe.each(INSTEAD)('in place of an admin page: %s (#5122)', (_state, scripted, render) => {
+  it('no accessibility violation, with its form as the script shows it and as it is without', () => {
+    for (const shown of [false, true]) {
+      const doc = parse(render());
+      if (shown) {
+        // What `passkey.js` does in a browser that has passkeys.
+        doc.querySelector('[data-passkey-supported]')?.removeAttribute('hidden');
+        doc.querySelector('[data-passkey-unsupported]')?.setAttribute('hidden', '');
+      }
+      const violations = auditAccessibility(doc);
+      expect(violations, formatViolations(violations)).toEqual([]);
+      expect(doc.querySelectorAll('h1')).toHaveLength(1);
+      // There is always a way on: the form, or a link.
+      expect(doc.querySelectorAll('main a, main button').length).toBeGreaterThan(0);
+    }
+  });
+
+  it('no inline script or style, and the one script only where a passkey is asked for', () => {
+    const html = render();
+    expect(html).not.toMatch(/<style|\sstyle=|\son[a-z]+=/i);
+    expect(
+      [...parse(html).querySelectorAll('script')].map((each) => each.getAttribute('src')),
+    ).toEqual(scripted ? ['/admin/passkey.js'] : []);
+  });
 });
 
 /**

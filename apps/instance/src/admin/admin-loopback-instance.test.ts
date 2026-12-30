@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { sha256Hex } from '../auth/crypto.ts';
-import { TEST_ORIGIN } from '../auth/identity-testing.ts';
+import { TEST_ADMIN_HOST, TEST_ADMIN_LABEL, TEST_ORIGIN } from '../auth/identity-testing.ts';
 import { REMOTE_PATH_ADDRESS_HEADER, type RemotePath } from '../config.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
 import { testConfig } from '../instance-testing.ts';
@@ -63,6 +63,8 @@ async function start(
   await migrateForDeploy(path);
   const store = await openSqlStore(path);
   await store.registerAthlete(registrationFixture(OWNER));
+  // A name every test here knows, where an instance draws its own (#5122).
+  await store.keepAdminHost(TEST_ADMIN_LABEL, 0);
   await store.close();
   const read = readServerConfig(
     {
@@ -158,7 +160,7 @@ async function sessionsIn(path: string, token: string) {
 describe('the loopback listener serves /admin and nothing else (#2643)', () => {
   it('answers the sign-in page on it, and not_found for the API, health, the sealed route and the report page — which the main listener still serves', async () => {
     const { instance, loopback } = await start();
-    const local = { host: `localhost:${String(loopback)}` };
+    const local = { host: `${TEST_ADMIN_HOST}:${String(loopback)}` };
     const page = await send(loopback, 'GET', '/admin/sign-in', local);
     expect(page.status).toBe(200);
     expect(page.body).toContain('One-time code');
@@ -180,7 +182,7 @@ describe('the loopback listener serves /admin and nothing else (#2643)', () => {
 
   it('signs in with a code there under its own cookie, and the session is the loopback’s — read back', async () => {
     const { path, loopback } = await start();
-    const local = `localhost:${String(loopback)}`;
+    const local = `${TEST_ADMIN_HOST}:${String(loopback)}`;
     const answer = await send(
       loopback,
       'POST',
@@ -227,7 +229,7 @@ describe('the loopback listener serves /admin and nothing else (#2643)', () => {
     // A loopback Host on the main listener is no loopback page either.
     const elsewhere = await send(portOf(instance), 'GET', '/admin/sign-in', {
       ...forged,
-      host: 'localhost:8788',
+      host: `${TEST_ADMIN_HOST}:8788`,
     });
     expect(elsewhere.status).toBe(421);
     // The code session can make no change: a revoke is refused, nothing changed.
@@ -254,6 +256,7 @@ describe('the loopback listener serves /admin and nothing else (#2643)', () => {
     const landing = await send(portOf(instance), 'GET', '/admin/status', {
       ...forged,
       cookie: `${ADMIN_COOKIE}=${token}`,
+      'sec-fetch-site': 'none',
     });
     // The session's real token, so the revoke is refused for being a code session's, not for a missing token.
     const csrf = /name="csrf" value="([0-9a-f]{64})"/.exec(landing.body)?.[1];
@@ -311,7 +314,7 @@ describe('with the port unset, and against the tunnel container (#2643, ADR 0069
     // 127.0.0.1 stands in for cloudflared's fixed address here: the peer every test connects from.
     const { instance, loopback } = await start({ trustedProxies: ['127.0.0.1'] });
     await expect(
-      send(loopback, 'GET', '/admin/sign-in', { host: `localhost:${String(loopback)}` }),
+      send(loopback, 'GET', '/admin/sign-in', { host: `${TEST_ADMIN_HOST}:${String(loopback)}` }),
     ).rejects.toThrow(/socket hang up|ECONNRESET/);
     const main = await send(portOf(instance), 'GET', '/admin/sign-in', { host: 'ride.example' });
     expect(main.status).toBe(200);
@@ -321,7 +324,7 @@ describe('with the port unset, and against the tunnel container (#2643, ADR 0069
     // Every test connects from 127.0.0.1: here it is a container the list leaves out.
     const { instance, loopback } = await start({ adminLoopbackPeers: '172.30.90.1, ::1' });
     await expect(
-      send(loopback, 'GET', '/admin/sign-in', { host: `localhost:${String(loopback)}` }),
+      send(loopback, 'GET', '/admin/sign-in', { host: `${TEST_ADMIN_HOST}:${String(loopback)}` }),
     ).rejects.toThrow(/socket hang up|ECONNRESET/);
     // The main listener is not asked.
     const main = await send(portOf(instance), 'GET', '/admin/sign-in', { host: 'ride.example' });
@@ -331,7 +334,7 @@ describe('with the port unset, and against the tunnel container (#2643, ADR 0069
   it('answers a peer the list names as it answers any peer with no list', async () => {
     const { loopback } = await start({ adminLoopbackPeers: '172.30.90.1,127.0.0.1' });
     const answer = await send(loopback, 'GET', '/admin/sign-in', {
-      host: `localhost:${String(loopback)}`,
+      host: `${TEST_ADMIN_HOST}:${String(loopback)}`,
     });
     expect(answer.status).toBe(200);
   });
@@ -342,7 +345,7 @@ describe('with the port unset, and against the tunnel container (#2643, ADR 0069
       adminLoopbackPeers: '127.0.0.1',
     });
     await expect(
-      send(loopback, 'GET', '/admin/sign-in', { host: `localhost:${String(loopback)}` }),
+      send(loopback, 'GET', '/admin/sign-in', { host: `${TEST_ADMIN_HOST}:${String(loopback)}` }),
     ).rejects.toThrow(/socket hang up|ECONNRESET/);
   });
 });
@@ -350,7 +353,7 @@ describe('with the port unset, and against the tunnel container (#2643, ADR 0069
 describe('with Funnel on, the public listener serves no /admin (#2805, ADR 0079 D-3)', () => {
   /** A loopback code session's cookie, signed in on the loopback listener. */
   async function loopbackSession(path: string, loopback: number): Promise<string> {
-    const local = `localhost:${String(loopback)}`;
+    const local = `${TEST_ADMIN_HOST}:${String(loopback)}`;
     const answer = await send(
       loopback,
       'POST',
@@ -401,8 +404,9 @@ describe('with Funnel on, the public listener serves no /admin (#2805, ADR 0079 
     expect(instance.adminLoopback).toBeDefined();
     const cookie = await loopbackSession(path, loopback);
     const keys = await send(loopback, 'GET', '/admin/keys', {
-      host: `localhost:${String(loopback)}`,
+      host: `${TEST_ADMIN_HOST}:${String(loopback)}`,
       cookie,
+      'sec-fetch-site': 'none',
     });
     expect(keys.status).toBe(200);
     expect(keys.body).toContain(`<code class="card">oyl-instance:${TEST_ORIGIN}#`);

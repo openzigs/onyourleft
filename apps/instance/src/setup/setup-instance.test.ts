@@ -971,9 +971,16 @@ describe('the first-run setup on a fresh install (#2784, ADR 0080)', () => {
     await expectAllNotFound(at.port);
     // #3015: the admin pages are told the port the listener holds, not the 0 it was asked for.
     expect((await register(at, owner)).status).toBe(200);
-    const signIn = await send(at.port, 'GET', '/admin/sign-in', {
+    // `localhost` is the setup's: there the admin pages only say where they are (#5122).
+    const moved = await send(at.port, 'GET', '/admin/sign-in', {
       host: `localhost:${String(at.port)}`,
     });
+    expect(moved.status).toBe(421);
+    const address = /<a href="(http:\/\/(oyl-[a-z0-9]{8}\.localhost:\d+)\/admin)">/.exec(
+      moved.body,
+    );
+    expect(address?.[2]).toContain(`:${String(at.port)}`);
+    const signIn = await send(at.port, 'GET', '/admin/sign-in', { host: address?.[2] ?? '' });
     expect(signIn.status).toBe(200);
   });
 
@@ -2015,6 +2022,11 @@ describe('the setup wizard’s snags from the trial of 2026-11-18 (#2858)', () =
     );
     await browser.post('/setup/next', { from: 'tailnet' });
     const passkey = (await browser.get('/setup/passkey')).body;
+    // The admin pages are at the instance's own name, which the step gives (#5122).
+    expect(passkey).toMatch(
+      new RegExp(`http://oyl-[a-z0-9]{8}\\.localhost:${String(at.port)}/admin`),
+    );
+    expect(passkey).not.toContain(`//localhost:${String(at.port)}/admin`);
     for (const command of [
       'docker compose up -d instance',
       'docker compose exec instance node src/operator/cli.ts admin-code',

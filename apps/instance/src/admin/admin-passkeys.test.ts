@@ -37,6 +37,7 @@ import {
   signInWith,
   stepUpWith,
   type HandlerOver,
+  expectNotSignedIn,
 } from './admin-testing.ts';
 import { bindingOf } from './step-up.ts';
 import { toBase64Url } from './webauthn.ts';
@@ -233,8 +234,7 @@ describe('enrolment from a code session, and sign-in with the passkey across a r
     const again = await handler(
       adminRequest('POST', '/admin/passkeys/options', { cookie: code, form: { csrf } }),
     );
-    expect(again.status).toBe(303);
-    expect(again.headers.get('location')).toBe('/admin/sign-in');
+    await expectNotSignedIn(again);
 
     // A passkey session is issued no enrolment.
     const authenticator = await softwareAuthenticator('ed25519');
@@ -969,8 +969,12 @@ describe('owner-only, checked on every request (#2642, the epic’s constraint)'
           method === 'POST' ? { form: { csrf: 'x', id: passkey.id } } : {},
         ),
       );
-      expect(answer.status, path).toBe(303);
-      expect(answer.headers.get('location'), path).toBe('/admin/sign-in');
+      if (method === 'POST') {
+        await expectNotSignedIn(answer, path);
+      } else {
+        expect(answer.status, path).toBe(303);
+        expect(answer.headers.get('location'), path).toBe('/admin/sign-in');
+      }
     }
     expect(await passkeysOf(world)).toHaveLength(1);
     expect(await ownersLog(world)).toEqual(before);
@@ -994,8 +998,7 @@ describe('owner-only, checked on every request (#2642, the epic’s constraint)'
     const revoked = await moved.handler(
       adminRequest('POST', `/admin/passkeys/${second.id}/revoke`, { cookie: token, form }),
     );
-    expect(revoked.status).toBe(303);
-    expect(revoked.headers.get('location')).toBe('/admin/sign-in');
+    await expectNotSignedIn(revoked);
     // The old owner's passkey signs the new owner in nowhere: it is bound to the
     // owner key it was enrolled under.
     const signIn = await moved.handler(

@@ -13,6 +13,13 @@
  * - `apps/web/src/a11y/admin-pages.a11y.test.ts` fails when a `page` or
  *   `sign-in` route here is missing from its list of pages to audit.
  *
+ * - `every-route.test.ts` asks every route here as every kind of caller, and
+ *   holds each to the decision it states itself.
+ *
+ * ⚠️ Nothing a row says can open its route to somebody with no session: the
+ * six that are answered without one are a list in the dispatcher (`admin.ts`
+ * §`WITHOUT_SESSION`), not a property here (#5122, ADR 0130 D-2.4).
+ *
  * A later page sub-issue (#2646 onwards) adds its row here, and its section
  * to {@link ADMIN_SECTIONS} if it is not there.
  */
@@ -42,6 +49,18 @@ export interface AdminRoute {
   readonly path: string;
   readonly methods: readonly ('GET' | 'POST')[];
   readonly kind: AdminRouteKind;
+  /**
+   * Whether what it answers names a rider (#5122, ADR 0130 D-2.5 to D-2.7):
+   * then it is answered only to a session whose passkey the host confirmed,
+   * and which answered in it lately. Never optional, so a new route says
+   * which it is. A form counts as the page it is answered with.
+   */
+  readonly names: 'riders' | 'nobody';
+  /**
+   * For a form that names riders: the page it is on, which a passkey check
+   * goes back to. A page goes back to itself.
+   */
+  readonly page?: string;
   /** A `page`'s link in the shell: one of {@link ADMIN_SECTIONS}. */
   readonly section?: AdminSection;
   /**
@@ -73,40 +92,90 @@ export const ADMIN_SECTIONS = [
 export type AdminSection = (typeof ADMIN_SECTIONS)[number];
 
 export const ADMIN_ROUTES: readonly AdminRoute[] = [
-  { path: '/admin', methods: ['GET'], kind: 'redirect' },
-  { path: '/admin/sign-in', methods: ['GET', 'POST'], kind: 'sign-in' },
-  { path: '/admin/sign-in/passkey-options', methods: ['POST'], kind: 'sign-in-action' },
-  { path: '/admin/sign-in/passkey', methods: ['POST'], kind: 'sign-in-action' },
-  { path: '/admin/sign-out', methods: ['POST'], kind: 'action' },
-  { path: '/admin/admin.css', methods: ['GET'], kind: 'stylesheet' },
-  { path: '/admin/passkey.js', methods: ['GET'], kind: 'script' },
-  { path: '/admin/status', methods: ['GET'], kind: 'page', section: 'Status' },
-  { path: '/admin/accounts', methods: ['GET'], kind: 'page', section: 'Accounts' },
-  { path: '/admin/accounts/approve', methods: ['POST'], kind: 'action' },
-  { path: '/admin/accounts/refuse', methods: ['POST'], kind: 'action' },
+  { path: '/admin', methods: ['GET'], kind: 'redirect', names: 'nobody' },
+  { path: '/admin/sign-in', methods: ['GET', 'POST'], kind: 'sign-in', names: 'nobody' },
+  {
+    path: '/admin/sign-in/passkey-options',
+    methods: ['POST'],
+    kind: 'sign-in-action',
+    names: 'nobody',
+  },
+  { path: '/admin/sign-in/passkey', methods: ['POST'], kind: 'sign-in-action', names: 'nobody' },
+  { path: '/admin/sign-out', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/admin.css', methods: ['GET'], kind: 'stylesheet', names: 'nobody' },
+  { path: '/admin/passkey.js', methods: ['GET'], kind: 'script', names: 'nobody' },
+  { path: '/admin/status', methods: ['GET'], kind: 'page', names: 'nobody', section: 'Status' },
+  { path: '/admin/accounts', methods: ['GET'], kind: 'page', names: 'riders', section: 'Accounts' },
+  {
+    path: '/admin/accounts/approve',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/accounts',
+  },
+  {
+    path: '/admin/accounts/refuse',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/accounts',
+  },
   // #2647: the page, and its one change, "back up now", posted to the page's own address.
-  { path: '/admin/backups', methods: ['GET', 'POST'], kind: 'page', section: 'Backups' },
-  { path: '/admin/analysis', methods: ['GET'], kind: 'page', section: 'AI backend' },
+  {
+    path: '/admin/backups',
+    methods: ['GET', 'POST'],
+    kind: 'page',
+    names: 'nobody',
+    section: 'Backups',
+  },
+  {
+    path: '/admin/analysis',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'nobody',
+    section: 'AI backend',
+  },
   // #2649: the page, and ending a room, the room named by a form field.
-  { path: '/admin/rooms', methods: ['GET'], kind: 'page', section: 'Rooms' },
-  { path: '/admin/rooms/end', methods: ['POST'], kind: 'action' },
+  { path: '/admin/rooms', methods: ['GET'], kind: 'page', names: 'riders', section: 'Rooms' },
+  {
+    path: '/admin/rooms/end',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'riders',
+    page: '/admin/rooms',
+  },
   // #2650: the page — the card on the loopback listener only — and rotating the encryption key.
-  { path: '/admin/keys', methods: ['GET'], kind: 'page', section: 'Keys' },
-  { path: '/admin/keys/rotate', methods: ['POST'], kind: 'action' },
+  { path: '/admin/keys', methods: ['GET'], kind: 'page', names: 'nobody', section: 'Keys' },
+  { path: '/admin/keys/rotate', methods: ['POST'], kind: 'action', names: 'nobody' },
   // #2781 (ADR 0080 D-4): the emergency kit, downloaded behind a fresh step-up, on the server machine only.
-  { path: '/admin/keys/emergency-kit', methods: ['POST'], kind: 'action', loopbackOnly: true },
-  { path: '/admin/analysis/offer', methods: ['POST'], kind: 'action' },
-  { path: '/admin/analysis/check', methods: ['POST'], kind: 'action' },
-  { path: '/admin/analysis/model', methods: ['POST'], kind: 'action' },
-  { path: '/admin/analysis/address', methods: ['POST'], kind: 'action' },
-  { path: '/admin/analysis/clear', methods: ['POST'], kind: 'action' },
-  { path: '/admin/log', methods: ['GET'], kind: 'page', section: 'Log' },
-  { path: '/admin/problems', methods: ['GET'], kind: 'page', section: 'Recent problems' },
-  { path: '/admin/passkeys', methods: ['GET'], kind: 'page', section: 'Passkeys' },
-  { path: '/admin/passkeys/options', methods: ['POST'], kind: 'action' },
-  { path: '/admin/passkeys/add', methods: ['POST'], kind: 'action' },
-  { path: '/admin/passkeys/{id}/revoke', methods: ['POST'], kind: 'action' },
-  { path: '/admin/step-up', methods: ['POST'], kind: 'action' },
+  {
+    path: '/admin/keys/emergency-kit',
+    methods: ['POST'],
+    kind: 'action',
+    names: 'nobody',
+    loopbackOnly: true,
+  },
+  { path: '/admin/analysis/offer', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/analysis/check', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/analysis/model', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/analysis/address', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/analysis/clear', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/log', methods: ['GET'], kind: 'page', names: 'riders', section: 'Log' },
+  {
+    path: '/admin/problems',
+    methods: ['GET'],
+    kind: 'page',
+    names: 'nobody',
+    section: 'Recent problems',
+  },
+  { path: '/admin/passkeys', methods: ['GET'], kind: 'page', names: 'nobody', section: 'Passkeys' },
+  { path: '/admin/passkeys/options', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/passkeys/add', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/passkeys/{id}/revoke', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/step-up', methods: ['POST'], kind: 'action', names: 'nobody' },
+  // #5122 (ADR 0130 D-6): the passkey check a page that names a rider asks for. It names no page.
+  { path: '/admin/read-check/options', methods: ['POST'], kind: 'action', names: 'nobody' },
+  { path: '/admin/read-check', methods: ['POST'], kind: 'action', names: 'nobody' },
 ];
 
 /** The page a sign-in lands on, and `/admin` sends a signed-in browser to. */

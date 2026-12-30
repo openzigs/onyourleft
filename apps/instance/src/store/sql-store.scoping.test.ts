@@ -532,6 +532,13 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead: 'authentication: the admin cookie’s token is what names the athlete (#2641)',
   },
   touchAdminSession: { notAScopedRead: 'a write, by the token (#2641)' },
+  noteAdminReadPage: { notAScopedRead: 'a write, by the token (#5122)' },
+  recordAdminReadCheck: {
+    notAScopedRead: 'a write, by the token and the passkey that opened its session (#5122)',
+  },
+  adminHost: { notAScopedRead: 'the instance’s own name for its admin listener (#5122)' },
+  keepAdminHost: { notAScopedRead: 'a write of that name (#5122)' },
+  replaceAdminHost: { notAScopedRead: 'a write of that name (#5122)' },
   endAdminSession: { notAScopedRead: 'a write, by the token (#2641)' },
   issueAdminChallenge: {
     notAScopedRead: 'a write; a challenge names a session at most, never an athlete (#2642)',

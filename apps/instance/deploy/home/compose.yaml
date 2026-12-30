@@ -86,8 +86,8 @@ services:
       # #5117: `backup` below makes the off-box copy itself (--copy-to), so a
       # backup without one is a fault to warn of. Off, and not from .env.
       OYL_INSTANCE_OFFBOX_SEPARATE: 'off'
-      # #2643: the admin pages on the server machine, at http://localhost:8788,
-      # on a listener of their own; the `ports:` line below publishes it.
+      # #2643: the admin pages on the server machine, at the address
+      # `operator admin-code` prints (#5122), on a listener of their own; the `ports:` line below publishes it.
       # #2784 (ADR 0080 D-1): 8788 unless .env says otherwise, the same as that
       # line, because the first-run setup is served there too, at
       # http://localhost:8788/setup, while the admin pages are still off.
@@ -255,7 +255,7 @@ services:
     #
     # #2643 (ADR 0069 D-5): the admin pages' loopback listener, published on
     # the HOST'S LOOPBACK ONLY, the same port both sides (the instance checks
-    # `Host: localhost:<port>` against the port it listens on). ⚠️ NEVER
+    # `Host`, its own name and <port>, against the port it listens on). ⚠️ NEVER
     # `0.0.0.0` and never a remote path's target. It refuses a connection from
     # cloudflared's and tailscale's own addresses (OYL_INSTANCE_TRUSTED_PROXIES),
     # but on Docker Desktop any container can still reach a loopback-published port

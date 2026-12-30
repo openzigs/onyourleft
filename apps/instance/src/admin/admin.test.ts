@@ -31,6 +31,7 @@ import {
   TEST_HOST,
   type AdminRequestOptions,
   type HandlerOver,
+  expectNotSignedIn,
 } from './admin-testing.ts';
 import type { AdminSessionRecord, SqlStore } from '../store/sql-store.ts';
 
@@ -234,8 +235,7 @@ describe('a session’s life is the instance’s to end, read from admin_session
           form: { csrf: 'x' },
         }),
       );
-      expect(out.status).toBe(303);
-      expect(out.headers.get('location')).toBe('/admin/sign-in');
+      await expectNotSignedIn(out);
     }
     expect(rowsOf(world, 'admin_session')).toEqual([]);
     expect(await ownersLog(world)).toEqual(before);
@@ -264,8 +264,7 @@ describe('the owner, asked on every request (#2641, ADR 0069 D-1)', () => {
     const out = await moved.handler(
       adminRequest('POST', '/admin/sign-out', { cookie: token, form: { csrf } }),
     );
-    expect(out.status).toBe(303);
-    expect(out.headers.get('location')).toBe('/admin/sign-in');
+    await expectNotSignedIn(out);
     // Read back: ended, and nothing else happened.
     expect(await sessionOf(world, token)).toBeUndefined();
     const landing = await moved.handler(adminRequest('GET', '/admin/status', { cookie: token }));
@@ -662,7 +661,7 @@ describe('every /admin response carries the admin headers exactly (#2641, ADR 00
       ).toEqual([]);
     }
     expect(answers.map((answer) => answer.status)).toEqual([
-      200, 303, 303, 200, 200, 404, 405, 405, 421, 400, 403, 403, 413,
+      200, 303, 303, 200, 200, 303, 403, 403, 421, 400, 403, 403, 413,
     ]);
     const css = answers[4] as Response;
     expect(css.headers.get('content-type')).toBe('text/css; charset=utf-8');

@@ -347,7 +347,10 @@ const PAGES: Readonly<Record<string, readonly (readonly [string, () => string])[
     ['no path named', step('tailnet', () => pages.tailnetBody(tailnet({ path: null })))],
   ],
   '/setup/passkey': [
-    ['explained', step('passkey', () => pages.passkeyBody('http://localhost:8788/admin'))],
+    [
+      'explained',
+      step('passkey', () => pages.passkeyBody('http://oyl-test1234.localhost:8788/admin')),
+    ],
   ],
   '/setup/secrets': [
     ['the kit offered', step('secrets', () => pages.secretsBody('offer', CSRF))],

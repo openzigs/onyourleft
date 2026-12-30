@@ -12,9 +12,10 @@
  * - Everything put into a page goes through `html.ts` §`escapeHtml`, the
  *   instance's name included.
  * - No inline style and no inline script: the stylesheet is `/admin/admin.css`
- *   (`style.ts`), and every page reads with no script at all. The one script,
- *   `/admin/passkey.js` (`passkey-script.ts`), is LINKED on the two pages with
- *   a passkey ceremony — the sign-in and Passkeys — and on no other.
+ *   (`style.ts`), and every page that names no rider reads with no script at
+ *   all. One that names a rider first asks for the passkey (#5122, ADR 0130
+ *   D-6), which needs the one script, `/admin/passkey.js`
+ *   (`passkey-script.ts`): LINKED on the pages with a passkey ceremony.
  * - A skip link, one `h1`, and the banner, navigation and main landmarks.
  * - **Status' words are `@onyourleft/operate-text`'s alone** (ADR 0069 D-7):
  *   {@link statusBody} draws {@link statusRows}, as the app's
@@ -291,7 +292,7 @@ const STRENGTH_TEXT: Readonly<Record<ShellView['strength'], string>> = {
 
 /** What a code session may do, said beside how it was opened (ADR 0069 Q-A). */
 const STRENGTH_LIMIT: Readonly<Record<ShellView['strength'], string>> = {
-  code: ' A one-time code’s session can read every page and add one passkey, and changes nothing else.',
+  code: ' A one-time code’s session can add one passkey and read the pages that name no rider, and nothing else.',
   passkey: '',
 };
 
@@ -358,7 +359,7 @@ export function signInPage(name: string | null, notice: SignInNotice): string {
   const title = name === null ? 'this instance' : name;
   const top =
     notice === 'enrolled'
-      ? '<p class="notice" role="status">Your passkey was added, and the one-time code’s session has ended. Sign in with the passkey now. A new passkey can read every page and changes nothing until you confirm it on the server machine: <code>operator admin-passkeys confirm &lt;id&gt;</code>, with the id <code>operator admin-passkeys list</code> shows.</p>\n'
+      ? '<p class="notice" role="status">Your passkey was added, and the one-time code’s session has ended. Sign in with the passkey now. Until you confirm it on the server machine, a new passkey reads only the pages that name no rider, and changes nothing: <code>operator admin-passkeys confirm &lt;id&gt;</code>, with the id <code>operator admin-passkeys list</code> shows.</p>\n'
       : notice === 'passkey-refused'
         ? '<p class="problem" role="alert">That passkey was not accepted, so you are not signed in. Try again, or sign in with a one-time code.</p>\n'
         : '';
@@ -372,7 +373,7 @@ ${card(`<h2>With a passkey</h2>
 <p data-passkey-status role="status"></p>
 </form>
 <p data-passkey-unsupported>This browser cannot use a passkey on this page, or the page’s script is blocked. Sign in with a one-time code instead.</p>`)}${card(`<h2>With a one-time code</h2>
-<p>On the server machine, run <code>node src/operator/cli.ts admin-code</code> (in the home deployment, <code>docker compose exec instance node src/operator/cli.ts admin-code</code>) and type the code it prints. A code works once, for 10 minutes. A code session can read every page and add one passkey; it changes nothing else.</p>
+<p>On the server machine, run <code>node src/operator/cli.ts admin-code</code> (in the home deployment, <code>docker compose exec instance node src/operator/cli.ts admin-code</code>) and type the code it prints. A code works once, for 10 minutes. A code session can add one passkey and read the pages that name no rider, and nothing else.</p>
 <form method="post" action="/admin/sign-in">
 <label for="code">One-time code</label>
 ${codeProblem ? '<p class="problem" id="code-problem">That code was not accepted. A code works once, for 10 minutes: mint a new one on the server machine.</p>\n' : ''}<input type="text" id="code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required${described}>
@@ -389,6 +390,45 @@ ${codeProblem ? '<p class="problem" id="code-problem">That code was not accepted
   );
 }
 
+/** A form sent with no session (#5122, ADR 0130 D-2.4): one answer, whichever form it was. */
+export const NOT_SIGNED_IN_BODY =
+  '<h1>You are not signed in</h1>\n<p>Nothing was changed. <a href="/admin/sign-in">Sign in</a>, then try again.</p>';
+
+/** A page opened from somewhere else (ADR 0130 D-2.8): one page, whichever it was. */
+export const NOT_OPENED_HERE_BODY =
+  '<h1>This page was not opened</h1>\n<p>Open this page from the admin pages. <a href="/admin/status">Go to Status</a>.</p>';
+
+/** At any other name than the listener's own: where the pages are (ADR 0130 D-2.9). */
+export const wrongAddressBody = (origin: string): string =>
+  `<h1>Open the admin pages at their own address</h1>\n<p>They are served at <a href="${escapeHtml(origin)}/admin">${escapeHtml(origin)}/admin</a> only.</p>`;
+
+/** The answer to a session that may read no page that names a rider (#5122, ADR 0130 D-2.5, D-2.6). */
+export const NEEDS_PASSKEY_HEADING = 'A confirmed passkey is needed';
+
+export function needsPasskeyBody(): string {
+  return card(`<p>This page needs a confirmed passkey.</p>
+<p>It names riders, so a one-time code’s session cannot read it, and neither can a passkey that has not been confirmed on the server machine. <a href="/admin/passkeys">Passkeys</a> shows each one and the command that confirms it.</p>`);
+}
+
+/** The page that asks for the passkey before one that names a rider (ADR 0130 D-2.7, D-6). */
+export const READ_CHECK_HEADING = 'Use your passkey to go on';
+
+const readCheckForm = (csrf: string): string =>
+  card(`<p>That page names riders. It opens for 15 minutes after the passkey you signed in with has answered here.</p>
+<form method="post" action="/admin/read-check" data-passkey="read" data-passkey-supported hidden aria-label="Use your passkey">
+<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
+<button type="submit">Use your passkey</button>
+<p data-passkey-status role="status"></p>
+</form>
+<p data-passkey-unsupported>This browser cannot use a passkey on this page, or the page’s script is blocked. The pages that name no rider still open.</p>`);
+
+/** Nothing of which page it was, so the page is the same for them all. */
+export const readCheckBody = (csrf: string): string =>
+  `<p>Nothing was read, and nothing was changed.</p>\n${readCheckForm(csrf)}`;
+
+export const readCheckRefusedBody = (csrf: string): string =>
+  `<p class="problem" role="alert">That passkey was not accepted, so nothing was read. Use the passkey you signed in with.</p>\n${readCheckForm(csrf)}`;
+
 /** One of the owner's passkeys as the Passkeys page lists it. */
 export interface PasskeyView {
   readonly id: string;
@@ -400,7 +440,8 @@ export interface PasskeyView {
   readonly rpId: string;
   /**
    * What it may do here: added under another owner key, added for another
-   * RP ID, unconfirmed (reads only), or confirmed (reads and changes).
+   * RP ID, unconfirmed (reads the pages that name no rider), or confirmed
+   * (reads every page and changes).
    */
   readonly standing: 'other-owner' | 'other-host' | 'unconfirmed' | 'confirmed';
 }
@@ -431,9 +472,9 @@ function standingText(passkey: PasskeyView): string {
     case 'other-host':
       return `Not usable at this address: it was added for ${escapeHtml(passkey.rpId)}. Revoke it, and add one here.`;
     case 'unconfirmed':
-      return `Can read, and change nothing until it is confirmed on the server machine: <code>operator admin-passkeys confirm ${escapeHtml(passkey.id)}</code>.`;
+      return `Until it is confirmed on the server machine it reads only the pages that name no rider, and changes nothing. Check that its id and the time it was added are those of the one you just added, then run: <code>operator admin-passkeys confirm ${escapeHtml(passkey.id)}</code>.`;
     case 'confirmed':
-      return 'Can read and make changes, with a fresh check each time.';
+      return 'Can read every page and make changes. It is asked again for each change, and every 15 minutes for a page that names a rider.';
   }
 }
 
@@ -483,7 +524,7 @@ ${revoke}
 <button type="submit">Add a passkey</button>
 <p data-passkey-status role="status"></p>
 </form>
-<p data-passkey-unsupported>This browser cannot use a passkey on this page, or the page’s script is blocked. You can keep using the admin pages with a one-time code, which reads every page and changes nothing.</p>`);
+<p data-passkey-unsupported>This browser cannot use a passkey on this page, or the page’s script is blocked. You can keep using the admin pages with a one-time code, which reads the pages that name no rider and changes nothing.</p>`);
   // Each passkey's name is an h3 under this, so the headings go 1, 2, 3 (WCAG 1.3.1).
   return `${card(`<h2>Your passkeys</h2>
 ${list}`)}${add}`;
@@ -532,7 +573,7 @@ ${facts}
 export function mainAddressLine(served: boolean): string {
   return served
     ? '<p>These admin pages open at this instance’s main address too.</p>'
-    : '<p>This instance’s main address has no admin pages. They open only at the server’s own admin address, which starts with http://localhost.</p>';
+    : '<p>This instance’s main address has no admin pages. They open only at the server’s own admin address, which operator admin-code prints.</p>';
 }
 
 /** One operator log entry as `GET /v1/operate/log` answers it, before it is checked. */
@@ -585,6 +626,7 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   admin_passkey_enrolled: 'Admin passkey added',
   admin_passkey_revoked: 'Admin passkey revoked',
   admin_passkey_confirmed: 'Admin passkey confirmed on the host',
+  admin_address_changed: 'Admin address changed on the host',
   room_ended: 'Room ended',
   registration_decided: 'Registration decided',
   emergency_kit_downloaded: 'Emergency kit downloaded',

@@ -81,6 +81,7 @@ import {
 } from '../analysis/settings.ts';
 import { adminCodeSha256 } from '../admin/code.ts';
 import { ADMIN_CONTENT_SECURITY_POLICY, adminResponse } from '../admin/headers.ts';
+import { adminAddress, adminHostLabel } from '../admin/host.ts';
 import { INVITE_LIFETIME_SECONDS, readableCode } from '../auth/identity.ts';
 import type { OwnerClaim } from '../auth/owner-claim.ts';
 import { clientKey, createRateLimiters, type RateLimit } from '../auth/rate-limit.ts';
@@ -654,8 +655,13 @@ export function createSetup(options: SetupOptions): Setup {
         });
         return page(stepPage(frame, body, { next: true }), 200);
       }
-      case 'passkey':
-        return page(stepPage(frame, passkeyBody(`${origin}/admin`), { next: true }), 200);
+      case 'passkey': {
+        // The admin pages are at the instance's own name, not this one (#5122, ADR 0130 D-2.9),
+        // so the step says it, and a new owner does not meet the page that sends them there.
+        const label = await adminHostLabel(store, seconds());
+        const address = adminAddress(label, options.port);
+        return page(stepPage(frame, passkeyBody(address), { next: true }), 200);
+      }
       case 'secrets': {
         const kit =
           options.kitSecrets.length === 0
