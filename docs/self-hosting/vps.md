@@ -195,6 +195,7 @@ What it does, in short (the script's header says why for each):
 
       ```bash
       grep -rnE 'NOPASSWD|!authenticate|exempt_group' /etc/sudoers /etc/sudoers.d
+      rm -rf /root/sudoers-new /root/sudoers-new.conf   # a copy left by an earlier try
       cp -a /etc/sudoers.d /root/sudoers-new
       rm /root/sudoers-new/90-cloud-init-users
       sed 's#/etc/sudoers\.d#/root/sudoers-new#' /etc/sudoers > /root/sudoers-new.conf
@@ -231,6 +232,11 @@ What it does, in short (the script's header says why for each):
    chroot /mnt usermod -aG sudo <ops user>
    chroot /mnt visudo -c     # must say parsed OK
    ```
+
+   **After a restore or a move to a new server, a rebuild or `cloud-init clean`, run `check.sh --inside`
+   (section 4.2) before anything else**: cloud-init runs its first-boot steps again when the instance ID
+   changes, which can write the rule back and lock the password again. If the `sudo` line FAILs, do this
+   whole step again, setting the password first.
 
    To undo the whole step instead, run `mv /mnt/root/90-cloud-init-users /mnt/etc/sudoers.d/` there. That
    makes the ops user root without a password again, so do this step again afterwards.
