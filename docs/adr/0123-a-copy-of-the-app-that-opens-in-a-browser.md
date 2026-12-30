@@ -1,11 +1,9 @@
 # ADR 0123: A full copy of the app opens in a browser, at a permanent address on Cloudflare Pages
 
-- **Status**: **Proposed, 2026-12-29.** That there is to be a public copy was decided by the
-  maintainer on 2026-12-29, on [#5059](https://github.com/openzigs/onyourleft/issues/5059), and so was
-  its address (D-1.1). The rest of D-1 to D-9 is proposed. [The questions](#questions-for-the-maintainer) say which need an answer, with a
-  recommendation for each
+- **Status**: **Accepted, 2026-12-29**, by the maintainer, who took the recommendation on each of
+  [the questions](#questions-for-the-maintainer)
 - **Date**: 2026-12-29
-- **Deciders**: **the maintainer**, for there being a copy and for its address. The rest awaits them
+- **Deciders**: **the maintainer**
 - **Issue**: [#5059](https://github.com/openzigs/onyourleft/issues/5059)
 - **Number**: **0123**, the next free number in the three numbering records on 2026-12-29
 - **Supersedes**: nothing
@@ -158,7 +156,8 @@ invitations and write-ups would each be refused after the rider had typed an add
   says why not. The side camera stays, because it needs no instance. About says: *"This copy in a browser cannot
   connect to a server, so riding with other people is not offered here."*
 - A browser that already holds a sign-in at this address gets nothing built over it: `signInStorage`
-  (`sign-in-ports.ts`) answers none here. *Erase everything* still removes it.
+  (`sign-in-ports.ts`) answers none here. *Erase everything* still removes it, except
+  where the browser holds nothing else to erase ([#5097](https://github.com/openzigs/onyourleft/issues/5097)).
 - `instance/instance-transport.ts`, the one module that reaches an instance, refuses in this copy before it
   sends a request or opens a socket. `no-server-in-this-copy.a11y.test.tsx` holds that, and reads every screen
   of this copy for a word that points at a server.
@@ -260,6 +259,8 @@ holds, and a block read in part is asked for again at most twice, at later cross
 Both were read in the code and not measured.
 
 ## Questions for the maintainer
+
+**Answered on 2026-12-29: the recommendation was taken on all six.** Each publication still needs the maintainer's word.
 
 1. **The host: Cloudflare Pages?** Recommended: yes (D-2).
 2. **The two draft paragraphs of the privacy policy**, and the sentence that our Cloudflare account can
