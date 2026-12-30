@@ -7,12 +7,17 @@
  *
  * ## One source each
  *
- * - `built.json` (read by `built.ts`) holds the bytes of {@link SITE_ASSET_SOURCES}, files of the
+ * - `built.json` (read by `built.ts`) holds {@link SITE_ASSET_SOURCES}, files of the
  *   app (`apps/web`, each a row in `ASSETS.toml`), as base64.
- *   `tools/write-site-assets.ts` writes it, and `site.test.ts` builds it again
- *   and fails when the committed file is not what that writes:
+ *   `tools/write-site-assets.ts` writes it:
  *
  *       pnpm --filter @onyourleft/instance run site:generate
+ *
+ *   The type and the icon are the files' own bytes, and `site.test.ts` builds
+ *   them again. The logo is encoded again ({@link LOGO_ENCODER}), because the
+ *   app's is lossless and three quarters of the welcome page. CI has no
+ *   encoder, so the test compares {@link logoRecord} instead: another source,
+ *   or other settings, fails until the tool is run.
  *
  * - `scene.json` holds the illustration kit's sky, hills and road
  *   (`apps/web/src/design/illustration/`) as the markup React draws.
@@ -31,13 +36,35 @@ export const SITE_ASSET_SOURCES = {
   logo: 'apps/web/src/brand/logo-dark.webp',
 } as const;
 
-export type SiteAssets = Readonly<Record<keyof typeof SITE_ASSET_SOURCES, string>>;
+/**
+ * How the logo is made smaller: libwebp's own `cwebp`, at every pixel of the
+ * source, lossy at a quality whose loss does not show at three times its size.
+ * The tool refuses any other version, because another makes other bytes.
+ */
+export const LOGO_ENCODER = {
+  version: '1.6.0',
+  options: ['-q', '82', '-alpha_q', '80', '-m', '6', '-sharp_yuv', '-metadata', 'none'],
+} as const;
 
-/** Every asset, from `read` (a file's bytes as base64, by its path in the repository). */
-export function buildSiteAssets(read: (source: string) => string): SiteAssets {
-  return Object.fromEntries(
-    Object.entries(SITE_ASSET_SOURCES).map(([name, source]) => [name, read(source)]),
-  ) as SiteAssets;
+/** What the committed logo was made from and how, given its source's SHA-256 in hex. */
+export const logoRecord = (sourceSha256: string): string =>
+  `cwebp ${LOGO_ENCODER.version} ${LOGO_ENCODER.options.join(' ')} of sha256:${sourceSha256}`;
+
+/** Each asset as base64, and `logoMade`, the {@link logoRecord} of the logo here. */
+export type SiteAssets = Readonly<Record<keyof typeof SITE_ASSET_SOURCES | 'logoMade', string>>;
+
+/** Every asset, from `read` (a file's bytes as base64, by its path in the repository) and the logo as encoded. */
+export function buildSiteAssets(
+  read: (source: string) => string,
+  { logo, logoMade }: Pick<SiteAssets, 'logo' | 'logoMade'>,
+): SiteAssets {
+  return {
+    barlow700: read(SITE_ASSET_SOURCES.barlow700),
+    barlow800: read(SITE_ASSET_SOURCES.barlow800),
+    favicon: read(SITE_ASSET_SOURCES.favicon),
+    logo,
+    logoMade,
+  };
 }
 
 /** `built.json`'s text, exactly as the tool writes it and the test compares it. */

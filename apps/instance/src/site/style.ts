@@ -12,6 +12,8 @@
  *   layout with it, and the columns fall into one before a line is cut.
  * - Every link that stands alone is at least 48 px high. One inside a
  *   sentence is the sentence's, as WCAG 2.2 SC 2.5.8 allows.
+ * - The logo is 512 px wide, so the hero is two columns from a tablet up: in
+ *   one, it was drawn at 600 px and more, which is soft on a sharp screen.
  * - Nothing moves, so there is no motion to reduce.
  * - Every colour is a token, and every pair drawn is in
  *   {@link SITE_CONTRAST_PAIRS}, held by
@@ -49,9 +51,11 @@ const illo = (scheme: AdminScheme): string =>
 const face = (weight: number, file: string): string =>
   `@font-face { font-family: 'Barlow'; font-style: normal; font-weight: ${String(weight)}; src: url(data:font/woff2;base64,${file}) format('woff2'); }`;
 
-const SITE_RULES = `
+const FACES = `
 ${face(700, SITE_ASSETS.barlow700)}
-${face(800, SITE_ASSETS.barlow800)}
+${face(800, SITE_ASSETS.barlow800)}`;
+
+const SITE_RULES = `
 :root { --site-width: 68rem; ${illo('dark')} }
 @media (prefers-color-scheme: light) { :root { ${illo('light')} } }
 
@@ -61,6 +65,7 @@ main { flex: 1 0 auto; width: 100%; overflow-wrap: break-word; }
 .shell-inner { padding-bottom: var(--oyl-space-sm); }
 .home { display: inline-flex; align-items: center; min-height: var(--admin-target); color: var(--oyl-color-ink); text-decoration: none; }
 .home:hover { color: var(--oyl-color-ink); text-decoration: underline; text-decoration-thickness: 3px; text-decoration-color: var(--oyl-color-accent-text); text-underline-offset: 0.4em; }
+.home .wordmark { white-space: normal; }
 .links { list-style: none; display: flex; flex-wrap: wrap; gap: 0 var(--oyl-space-lg); margin: 0; padding: 0; }
 .links li { margin: 0; }
 .links a { display: inline-flex; align-items: center; min-width: var(--admin-target); min-height: var(--admin-target); }
@@ -105,14 +110,31 @@ main { flex: 1 0 auto; width: 100%; overflow-wrap: break-word; }
   .help { padding-top: 0; }
   .welcome h2 { font-size: 1.953125rem; }
 }
+@media (min-width: 40rem) and (max-width: 58.99rem) {
+  .cards .panel:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+@media (min-width: 45rem) {
+  .hero { grid-template-columns: 1fr 1fr; }
+}
 @media (min-width: 60rem) {
   .hero { grid-template-columns: 1.1fr 1fr; gap: 4rem; }
   .hero h1 { font-size: 3.8147rem; }
 }
 `;
 
-/** The sheet of every page here, inline on each: `page.ts` names its SHA-256 in the policy. */
-export const SITE_STYLE = `${STYLE}${SITE_RULES}`;
+/**
+ * The sheet of every page here but one, inline on each: `page.ts` names its
+ * SHA-256 in the policy.
+ */
+export const SITE_STYLE = `${STYLE}${FACES}${SITE_RULES}`;
+
+/**
+ * The same sheet with no type in it, for the page for an address that is not
+ * there: that page goes to every scanner that says it is a browser, and the
+ * type was most of it. Its headings are in the system's face, which is wider:
+ * the name in the header wraps, or doubled text would be wider than a phone.
+ */
+export const SITE_STYLE_WITHOUT_TYPE = `${STYLE}${SITE_RULES}`;
 
 /** What {@link SITE_RULES} draws on what, by token. */
 const SITE_DRAWN: readonly (readonly [string, AdminColourName, AdminColourName, 4.5 | 3])[] = [

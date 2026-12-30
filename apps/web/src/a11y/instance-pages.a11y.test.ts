@@ -77,6 +77,7 @@ interface SiteSettings {
 }
 interface Site {
   readonly SITE_STYLE: string;
+  readonly SITE_STYLE_WITHOUT_TYPE: string;
   readonly SITE_CONTRAST_PAIRS: readonly ContrastPair[];
   readonly SITE_COLOURS: Readonly<Record<'light' | 'dark', Readonly<Record<string, string>>>>;
   readonly SITE_SCENE: string;
@@ -303,7 +304,7 @@ describe.each(PAGES)('the public page: %s (#4006)', (_name, render) => {
   });
 });
 
-describe.each(SITE_PAGES)('the hosted instance’s public page: %s (#5114)', (_name, render) => {
+describe.each(SITE_PAGES)('the hosted instance’s public page: %s (#5114)', (name, render) => {
   it('has no accessibility violation', () => {
     const violations = auditAccessibility(parse(render()));
     expect(violations, formatViolations(violations)).toEqual([]);
@@ -322,7 +323,9 @@ describe.each(SITE_PAGES)('the hosted instance’s public page: %s (#5114)', (_n
     expect(home?.textContent).toBe('On Your Left');
     expect(doc.querySelectorAll('footer nav a').length).toBeGreaterThan(4);
     expect(doc.querySelectorAll('style')).toHaveLength(1);
-    expect(doc.querySelector('style')?.textContent).toBe(site.SITE_STYLE);
+    expect(doc.querySelector('style')?.textContent).toBe(
+      name === 'an address that is not there' ? site.SITE_STYLE_WITHOUT_TYPE : site.SITE_STYLE,
+    );
     // The policy admits the one sheet by its hash, so an inline style is not drawn.
     expect(doc.querySelectorAll('[style], script, iframe, form, input, button')).toHaveLength(0);
     for (const [, address = ''] of markup.matchAll(/(?:\ssrc=["']?|url\(["']?)([^"')\s>]+)/gi)) {

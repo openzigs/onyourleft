@@ -83,7 +83,7 @@ export function welcomePage(settings: SiteSettings): string {
 </div>
 <div class="panel">
 <h3>iPhone and iPad</h3>
-<p>The app works here without this server, and cannot connect to it yet. The same is true of the app in a browser.</p>
+<p>The app works on iPhone and iPad without this server, and cannot connect to it yet. The same is true of the app in a browser.</p>
 <p>${anchor({ href: APP_LINKS.appStore, text: 'On Your Left on the App Store' }, 'alone')}</p>
 </div>
 </div>
@@ -95,10 +95,14 @@ export function welcomePage(settings: SiteSettings): string {
   });
 }
 
+/** {@link notFoundPage}'s sheet: it goes to every scanner that says it is a browser, so it is small. */
+export const NOT_FOUND_SHEET = 'withoutType';
+
 /** The page for an address that is not there: it never says which address was asked for. */
 export function notFoundPage(settings: SiteSettings): string {
   return sitePage({
     title: 'Page not found — On Your Left',
+    sheet: NOT_FOUND_SHEET,
     footer: siteLinks(settings),
     body: `<div class="short">
 <h1>There is no page here</h1>

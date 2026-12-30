@@ -19,10 +19,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Config } from '../config.ts';
 import { startTestInstance, testConfig, type TestInstance } from '../instance-testing.ts';
-import { buildSiteAssets, SITE_ASSET_SOURCES, siteAssetsText } from './assets.ts';
+import { buildSiteAssets, logoRecord, SITE_ASSET_SOURCES, siteAssetsText } from './assets.ts';
+import { SITE_ASSETS } from './built.ts';
 import { siteLinks } from './links.ts';
 import { SUPPORT_URL } from './page.ts';
-import { SITE_STYLE } from './style.ts';
+import { SITE_STYLE, SITE_STYLE_WITHOUT_TYPE } from './style.ts';
 import { APP_LINKS, asksForAPage, notFoundPage, welcomePage } from './welcome.ts';
 
 const ROOT = new URL('../../../../', import.meta.url);
@@ -231,9 +232,10 @@ describe('every page of the site (#5114)', () => {
 
   it('is sent with the strictest headers, sets no cookie, and admits its one sheet by hash', async () => {
     const { url } = await hosted();
-    const hash = createHash('sha256').update(SITE_STYLE).digest('base64');
     for (const path of PATHS) {
       const { headers, body } = await send(`${url}${path}`, 'GET', BROWSER);
+      const sheet = path === '/nothing-here' ? SITE_STYLE_WITHOUT_TYPE : SITE_STYLE;
+      const hash = createHash('sha256').update(sheet).digest('base64');
       expect(headers, path).toMatchObject({
         'content-security-policy': `default-src 'none'; style-src 'sha256-${hash}'; font-src data:; img-src data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
         'referrer-policy': 'no-referrer',
@@ -244,8 +246,20 @@ describe('every page of the site (#5114)', () => {
         'cross-origin-resource-policy': 'same-origin',
       });
       expect(headers['set-cookie'], path).toBeUndefined();
-      expect(/<style>([^<]*)<\/style>/.exec(body)?.[1], path).toBe(SITE_STYLE);
+      expect(/<style>([^<]*)<\/style>/.exec(body)?.[1], path).toBe(sheet);
     }
+  });
+
+  it('is no heavier than it was made: the welcome page, and the missing page with no type in it', async () => {
+    const { url } = await hosted();
+    const welcome = (await send(`${url}/`, 'GET', BROWSER)).body;
+    const missing = (await send(`${url}/nothing-here`, 'GET', BROWSER)).body;
+    expect(welcome).toContain('@font-face');
+    expect(missing).not.toMatch(/@font-face|url\(/);
+    // The system's face is wider, so the name must wrap where text is doubled.
+    expect(missing).toContain('.home .wordmark { white-space: normal; }');
+    expect(Buffer.byteLength(welcome)).toBeLessThan(130_000);
+    expect(Buffer.byteLength(missing)).toBeLessThan(28_000);
   });
 
   it('loads nothing from any origin, runs no script and has no form', async () => {
@@ -330,7 +344,7 @@ describe('what the welcome page says (#5114)', () => {
   it('says that only the Android app can connect, and that iPhone, iPad and a browser cannot', () => {
     expect(words(page)).toContain('only the Android app can connect to this server');
     expect(words(page)).toContain(
-      'iPhone and iPad The app works here without this server, and cannot connect to it yet. The same is true of the app in a browser.',
+      'iPhone and iPad The app works on iPhone and iPad without this server, and cannot connect to it yet. The same is true of the app in a browser.',
     );
   });
 
@@ -372,10 +386,27 @@ describe('what the welcome page says (#5114)', () => {
 });
 
 describe('what the pages carry (#5114)', () => {
-  it('is the app’s own files: run site:generate after one changes', () => {
+  it('is the app’s own files, and a logo made from the app’s: run site:generate after one changes', () => {
+    const source = readFileSync(new URL(SITE_ASSET_SOURCES.logo, ROOT));
+    const logoMade = logoRecord(createHash('sha256').update(source).digest('hex'));
     expect(readFileSync(new URL('./built.json', import.meta.url), 'utf8')).toBe(
-      siteAssetsText(buildSiteAssets((source) => readFileSync(new URL(source, ROOT), 'base64'))),
+      siteAssetsText(
+        buildSiteAssets((path) => readFileSync(new URL(path, ROOT), 'base64'), {
+          logo: SITE_ASSETS.logo,
+          logoMade,
+        }),
+      ),
     );
+  });
+
+  it('draws the logo with every pixel of the app’s, cut out, at the shape the page gives it', () => {
+    const logo = Buffer.from(SITE_ASSETS.logo, 'base64');
+    // An extended WebP: `VP8X`, its flags (0x10 is alpha), then its size less one.
+    expect(logo.toString('latin1', 0, 4) + logo.toString('latin1', 8, 16)).toBe('RIFFWEBPVP8X');
+    expect((logo[20] ?? 0) & 0x10).toBe(0x10);
+    const size = [logo.readUIntLE(24, 3) + 1, logo.readUIntLE(27, 3) + 1];
+    expect(size).toEqual([512, 408]);
+    expect(welcomePage(SETTINGS)).toContain('width="512" height="408"');
   });
 
   it('is named in ASSETS.toml, and the font in the notices this instance serves', async () => {

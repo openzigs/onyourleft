@@ -25,7 +25,7 @@ import type { InstanceRouting } from './routing/routing.ts';
 import type { Setup } from './setup/setup.ts';
 import { isSetupPath } from './setup/setup-routes.ts';
 import { siteResponse } from './site/page.ts';
-import { asksForAPage, notFoundPage } from './site/welcome.ts';
+import { asksForAPage, NOT_FOUND_SHEET, notFoundPage } from './site/welcome.ts';
 import type { Sync } from './sync/sync.ts';
 import { ROUTES, type Route } from './routes.ts';
 import { SEALED_PATH } from '@onyourleft/domain';
@@ -760,7 +760,7 @@ export function createHandler(options: HandlerOptions): Handler {
     }
     // #5114: after the log and the count, which say what they always have.
     if (isMissingPage(request, route, response)) {
-      response = await siteResponse(notFoundPage(options.config), response.status);
+      response = await siteResponse(notFoundPage(options.config), response.status, NOT_FOUND_SHEET);
     }
     // A `HEAD` route's own answer is its `GET`'s, less the body.
     if (request.method === 'HEAD' && route?.head === true) {

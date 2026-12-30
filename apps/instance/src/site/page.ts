@@ -19,7 +19,7 @@
 
 import { escapeHtml, htmlPage, PAGE_MAIN_ID, WORDMARK } from '../html.ts';
 import { SITE_ASSETS } from './built.ts';
-import { SITE_STYLE } from './style.ts';
+import { SITE_STYLE, SITE_STYLE_WITHOUT_TYPE } from './style.ts';
 
 /** A link by its words: a path on this instance, or a whole `https:` address. */
 export interface SiteLink {
@@ -61,10 +61,16 @@ export interface SitePage {
   readonly footer: readonly SiteLink[];
   /** The welcome page's own layout, whose `main` is the width of the window. */
   readonly welcome?: true;
+  /** The page's sheet, which {@link siteResponse} must be given too. */
+  readonly sheet?: SiteSheet;
 }
 
+/** The sheets a page here may have. */
+const SHEETS = { whole: SITE_STYLE, withoutType: SITE_STYLE_WITHOUT_TYPE } as const;
+export type SiteSheet = keyof typeof SHEETS;
+
 /** A whole page: the header, `main` with `body` in it, and the footer. */
-export function sitePage({ title, body, footer, welcome }: SitePage): string {
+export function sitePage({ title, body, footer, welcome, sheet = 'whole' }: SitePage): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -73,7 +79,7 @@ export function sitePage({ title, body, footer, welcome }: SitePage): string {
 <meta name="color-scheme" content="dark light">
 <title>${escapeHtml(title)}</title>
 <link rel="icon" type="image/png" href="data:image/png;base64,${SITE_ASSETS.favicon}">
-<style>${SITE_STYLE}</style>
+<style>${SHEETS[sheet]}</style>
 </head>
 <body${welcome === true ? ' class="welcome"' : ''}>
 <a class="skip" href="#${PAGE_MAIN_ID}">Skip to the page</a>
@@ -105,21 +111,28 @@ export function framedPage(title: string, body: string, footer?: readonly SiteLi
   return footer === undefined ? htmlPage(title, body) : sitePage({ title, body, footer });
 }
 
-/** The sheet's SHA-256, base64, as a `style-src` source names it. */
-const styleHash: Promise<string> = crypto.subtle
-  .digest('SHA-256', new TextEncoder().encode(SITE_STYLE))
-  .then((digest) => btoa(String.fromCharCode(...new Uint8Array(digest))));
+/** A sheet's SHA-256, base64, as a `style-src` source names it. */
+const hashOf = async (style: string): Promise<string> => {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(style));
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
+};
+const SHEET_HASHES: Readonly<Record<SiteSheet, Promise<string>>> = {
+  whole: hashOf(SHEETS.whole),
+  withoutType: hashOf(SHEETS.withoutType),
+};
 
 /**
  * The headers of every page here: `html.ts` §`PAGE_HEADERS`' and
  * `admin/headers.ts` §`ADMIN_HEADERS`', the stricter of the two for each. No
- * inline style but the sheet itself, no form at all, never framed, never
+ * inline style but the page's own `sheet`, no form at all, never framed, never
  * sniffed or cached, no referrer, and apart from other origins' windows.
  */
-export async function siteHeaders(): Promise<Readonly<Record<string, string>>> {
+export async function siteHeaders(
+  sheet: SiteSheet = 'whole',
+): Promise<Readonly<Record<string, string>>> {
   return {
     'content-type': 'text/html; charset=utf-8',
-    'content-security-policy': `default-src 'none'; style-src 'sha256-${await styleHash}'; font-src data:; img-src data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
+    'content-security-policy': `default-src 'none'; style-src 'sha256-${await SHEET_HASHES[sheet]}'; font-src data:; img-src data:; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
     'referrer-policy': 'no-referrer',
     'x-frame-options': 'DENY',
     'x-content-type-options': 'nosniff',
@@ -129,7 +142,11 @@ export async function siteHeaders(): Promise<Readonly<Record<string, string>>> {
   };
 }
 
-/** A page as a response, with {@link siteHeaders}. */
-export async function siteResponse(html: string, status = 200): Promise<Response> {
-  return new Response(html, { status, headers: await siteHeaders() });
+/** A page as a response, with {@link siteHeaders} for the `sheet` it was drawn with. */
+export async function siteResponse(
+  html: string,
+  status = 200,
+  sheet: SiteSheet = 'whole',
+): Promise<Response> {
+  return new Response(html, { status, headers: await siteHeaders(sheet) });
 }

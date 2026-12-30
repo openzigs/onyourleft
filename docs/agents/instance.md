@@ -106,7 +106,8 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         their type and pictures as `data:`, and
                         its sheet is admitted by hash, so an
                         inline `style` is not drawn. `built.json`
-                        is `site:generate`'s, and `scene.json`
+                        is `site:generate`'s (it needs `cwebp`,
+                        for the logo), and `scene.json`
                         the web a11y gate's. ⚠️ It names no
                         price, plan or sign-in, and nothing that
                         says iOS or a browser can connect.
