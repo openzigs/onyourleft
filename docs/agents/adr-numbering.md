@@ -15,7 +15,8 @@ It has the same authority as the root file. Where the text below says "this file
   ⚠️ **0128 is [ADR 0128](../adr/0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**,
   taken by [#5111](https://github.com/openzigs/onyourleft/issues/5111) on 2026-12-30: upcoming group
   rides and races for members, pacer rides that always run, and results a rider opts in to.
-  **Proposed.** Once accepted it supersedes ADR 0028, ADR 0051, ADR 0104 and ADR 0105 in part, and
+  **Proposed.** Once accepted it supersedes ADR 0028, ADR 0051, ADR 0060, ADR 0067, ADR 0104,
+  ADR 0105 and ADR 0115 in part, and
   each then gains one dated `## Amendments` pointer. **0127 is claimed** by
   [#5106](https://github.com/openzigs/onyourleft/issues/5106) (a rider links Strava once).
   The next free number is **0129**.
