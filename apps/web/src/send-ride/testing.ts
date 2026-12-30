@@ -81,6 +81,7 @@ export interface RecordingSendRidePort extends SendRidePort {
 export function recordingSendRidePort(
   harness: StoreHarness,
   save: SaveFile = () => Promise.resolve('chosen'),
+  rideInProgress: () => boolean = () => false,
 ): RecordingSendRidePort {
   const did: string[] = [];
   const files: DownloadableFile[] = [];
@@ -102,6 +103,7 @@ export function recordingSendRidePort(
         await harness.write(async (store) => store.putTrimKey(record));
       },
     },
+    rideInProgress,
     save: (file) => {
       did.push('save');
       files.push(file);

@@ -18,6 +18,11 @@ export interface SendRidePort {
   readonly store: SharedExportStore;
   /** `transfer/save-file.ts`'s, the one way a file is saved (#5068). */
   readonly save: SaveFile;
+  /**
+   * Whether a ride is being recorded. While one is, the page is not opened by
+   * itself: it would leave the ride, and `useRecordingGuard` would ask about it.
+   */
+  rideInProgress(): boolean;
   /** Open `address` in the rider's own browser. This app requests nothing. */
   openPage(address: string): void;
 }

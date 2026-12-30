@@ -855,6 +855,7 @@ const SEND_RIDE: SendRidePort = {
     putTrimKey: () => Promise.resolve(),
   },
   save: () => Promise.resolve('cancelled'),
+  rideInProgress: () => false,
   openPage: () => undefined,
 };
 

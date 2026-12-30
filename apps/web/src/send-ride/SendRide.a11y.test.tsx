@@ -19,7 +19,7 @@ import { stubActivity, stubDetail } from '../detail/testing';
 import { stubLibrary } from '../library/testing';
 import { ridingSnapshot, stubRideController } from '../ride/testing';
 import { AppShell } from '../shell/AppShell';
-import { hrefForActivity } from '../shell/routes';
+import { hrefForActivity, hrefForSelection, routeById } from '../shell/routes';
 // The shell loads these when their screen opens. Loaded here instead, so that no
 // case spends its own time on loading the Ride screen's modules.
 import '../shell/lazy/history';
@@ -81,7 +81,9 @@ async function showShell(
     });
   } else {
     globalThis.location.hash =
-      place === 'list' ? hrefForActivity(ride.id) : `#/activities/${ride.id}`;
+      place === 'list'
+        ? hrefForSelection(routeById('activities'), ride.id)
+        : hrefForActivity(ride.id);
   }
   mounted = await mount(
     <AppShell

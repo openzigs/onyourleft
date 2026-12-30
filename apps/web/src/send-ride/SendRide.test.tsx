@@ -231,6 +231,33 @@ describe('a press in an app, over its save screen', () => {
   });
 });
 
+describe('a press while a ride is being recorded', () => {
+  it('opens nothing by itself, says the file is saved, and has the page as a link', async () => {
+    const { ride } = await seedRideFromHome(harness);
+    const port = recordingSendRidePort(harness, undefined, () => true);
+    await press(port, ride.id);
+    expect(port.did).toStrictEqual(['save']);
+    expect(said()).toContain(`Saved: ${FILE_SAVED_TEXT}`);
+    expect(link()?.textContent).toBe(OPEN_UPLOAD_PAGE_LABEL);
+    expect(link()?.getAttribute('href')).toBe(UPLOAD_PAGE_URL);
+  });
+
+  it('is asked once the file is saved: a ride that ended meanwhile keeps nothing shut', async () => {
+    const { ride } = await seedRideFromHome(harness);
+    let riding = true;
+    const port = recordingSendRidePort(
+      harness,
+      () => {
+        riding = false;
+        return Promise.resolve('chosen');
+      },
+      () => riding,
+    );
+    await press(port, ride.id);
+    expect(port.did).toStrictEqual(['save', 'open']);
+  });
+});
+
 describe('a press that saves no file opens no page', () => {
   it.each([
     ['cancelled', 'when the rider left the save screen', NOT_SAVED.cancelled.text],

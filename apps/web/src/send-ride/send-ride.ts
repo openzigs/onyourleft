@@ -96,8 +96,9 @@ export async function sendRide(port: SendRidePort, id: ActivityId): Promise<Send
     return { said: NOT_SAVED[how], linked: false };
   }
   // ⚠️ Not for an `unchecked` file: the page would cover the words that ask the
-  // rider to look at it first. They get the link.
-  if (how !== 'unchecked') port.openPage(UPLOAD_PAGE_URL);
+  // rider to look at it first. Nor while a ride is being recorded, which it would
+  // leave. They get the link.
+  if (how !== 'unchecked' && !port.rideInProgress()) port.openPage(UPLOAD_PAGE_URL);
   const said: SaveSaid =
     how === 'chosen'
       ? { tone: 'success', label: 'Saved', text: FILE_SAVED_TEXT }
