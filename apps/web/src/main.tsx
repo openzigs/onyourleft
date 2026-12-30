@@ -146,6 +146,7 @@ import { changedBySyncEraser } from './workouts/changed-by-sync';
 import type { WorkoutPort } from './workouts/store-port';
 import type { DetailPort } from './detail/store-port';
 import { browserBasemapConfig } from './map/basemap';
+import { mapHosts } from './map/map-host';
 import { readMapTilesChoice } from './map/tiles-preference';
 import { readRealisticWorldChoice } from './game/world-preference';
 import { lazyWorldCorridorPort, readingCorridorOnSave } from './world-data/corridor-lazy';
@@ -1827,6 +1828,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           screenLock={browserScreenLockSource(platformWakeLock())}
           map={loadMapPort}
           basemap={browserBasemapConfig()}
+          mapNotice={mapHosts.notice}
         />
         {/* #2051: after `AppShell`, so its effect runs once the route has committed. */}
         <FirstRender onRendered={launch.rendered} />

@@ -14,6 +14,13 @@ From the layout tree of CLAUDE.md §2, from `apps/` down to `apps/web/src/game/`
 
 ```
 apps/                 AGPL-3.0-or-later, without exception
+  map-host/           the Worker in front of the map host's bucket (#5060,
+                      ADR 0124): GET and HEAD for the files the shipped apps
+                      name, by a bounded byte range, on the free plan's daily
+                      allowance. No runtime dependency. ⚠️ Nothing here is
+                      deployed by CI; `README.md` is the maintainer's page.
+                      A new archive or routing release goes in
+                      `src/archives.ts` before the app that names it ships
   web/                browser client — the Phase 1 product (#48-#51)
     demo/               the demo page (#1645, epic #1643): its own build,
                         vite.demo.config.ts into demo/dist/, with its code in

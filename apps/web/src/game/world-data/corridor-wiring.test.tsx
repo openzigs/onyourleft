@@ -43,7 +43,8 @@ import {
 import { stripComments } from '../../units/no-inline-units';
 import { buildArchive, countingSource } from '../../world-data/archive-testing';
 import { createWorldCorridorPort } from '../../world-data/corridor-port';
-import { corridorArchiveFrom } from '../../world-data/corridor-source';
+import { createMapHosts } from '../../map/map-host';
+import { corridorArchive, corridorArchiveFrom } from '../../world-data/corridor-source';
 import { mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import type { GameRenderer, SceneFrame } from '../port';
@@ -308,6 +309,67 @@ describe('the chosen route’s corridor reaches the scene — #1539', () => {
     expect(ringsSimplified).toBeGreaterThan(0);
     expect(ringsSimplifiedInFrame.length).toBe(inputs.length);
     expect(new Set(ringsSimplifiedInFrame)).toStrictEqual(new Set([0]));
+  });
+
+  it('says so when the map host refuses part way, keeps none of it, and rides what arrived — #5076', async () => {
+    const route = await savedRoute();
+    const bytes = await buildArchive({
+      tiles: corridorTileCover(
+        route.profile.positions,
+        CORRIDOR_HALF_WIDTH_METRES + 500,
+        2_000,
+      ).map((tile) => ({ x: tile.x, y: tile.y, bytes: residentialBlockTile() })),
+    });
+    let requests = 0;
+    let refused = 0;
+    vi.stubGlobal('fetch', (_: string, init: RequestInit) => {
+      requests += 1;
+      // The header, the metadata and the first tiles, and then the day's limit.
+      if (requests > 4) {
+        refused += 1;
+        return Promise.resolve(new Response(null, { status: 429 }));
+      }
+      const range = new Headers(init.headers).get('range') ?? '';
+      const [from, to] = range.replace('bytes=', '').split('-').map(Number) as [number, number];
+      const body = bytes.slice(from, to + 1);
+      return Promise.resolve(
+        new Response(body as BodyInit, { status: 206, headers: { etag: '"a1"' } }),
+      );
+    });
+    const store = openActivityStore(harness.databaseName);
+    stores.push(store);
+    const corridors = createWorldCorridorPort({
+      store,
+      owner: ATHLETE_A,
+      basemap: () => ({ archiveUrl: 'https://tiles.example.org/a.pmtiles', attribution: '' }),
+      archive: (config) => corridorArchive(config, createMapHosts({ online: () => true })),
+      mapTilesOn: () => true,
+      realisticOn: () => true,
+      recording: () => false,
+      now: () => new Date('2026-10-21T00:00:00Z'),
+      yieldToIdle: () => Promise.resolve(),
+    });
+    mounted = await mount(
+      <GameView
+        port={pedalling(ridable(route), (r, signal, progress) =>
+          corridors.load(r, signal, progress),
+        )}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+      />,
+    );
+    await until(() => text().includes('some of the map could not be loaded'));
+    expect(refused).toBeGreaterThan(0);
+    expect(text()).not.toContain('Towns from map data: ready');
+    expect(
+      await harness.read((fresh) => fresh.getWorldCorridor(ATHLETE_A, route.id)),
+    ).toBeUndefined();
+
+    await pressRide();
+    await pump(4);
+    const ride = inputs.filter((input) => input.state.ride.distance >= 0);
+    expect(ride.length).toBeGreaterThan(0);
+    expect(ride.at(-1)?.worldCorridor?.buildings.length).toBeGreaterThan(0);
   });
 
   it('hands no corridor to the scene with no port method — today’s game', async () => {

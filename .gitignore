@@ -166,3 +166,8 @@ deploy_ed25519.pub
 keystore.properties
 release-key.*
 upload-key.*
+
+# The map host's own deploy settings, which name the bucket (#5060). The
+# template beside it, `wrangler.example.jsonc`, is committed.
+apps/map-host/wrangler.jsonc
+apps/map-host/.wrangler/

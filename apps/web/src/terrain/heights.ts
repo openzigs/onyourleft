@@ -97,6 +97,7 @@ export function elevationFailureText(failure: TerrainFailure): string {
       return ELEVATION_NOT_READABLE_TEXT;
     case 'aborted':
     case 'network':
+    case 'paused':
     case 'http':
     case 'not-a-range':
     case 'changed':

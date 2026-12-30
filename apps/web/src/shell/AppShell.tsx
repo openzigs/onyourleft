@@ -91,6 +91,8 @@ import type { SideSnapshotPort } from '../camera/side-snapshot-port';
 import type { HostedSettingsPort } from '../ride-analysis/hosted-settings-port';
 import type { InstanceAnalysisPort } from '../ride-analysis/instance-analysis-port';
 import type { BasemapConfig } from '../map/basemap';
+import type { MapHostNotice as MapHostNoticeSource } from '../map/map-host';
+import { MapHostNotice } from '../map/MapHostNotice';
 import type { MapPort } from '../map/port';
 import type { LibraryPort } from '../library/store-port';
 import type { TransferPort } from '../transfer/store-port';
@@ -396,6 +398,12 @@ export interface AppShellProps {
    * watcher would need a `ServiceWorkerRegistration` to be audited.
    */
   readonly update?: UpdateWatcher | undefined;
+  /**
+   * That the map host refuses this app, told once (#5060): over a menu here,
+   * or on a ride's HUD, which this hands it to. `main.tsx` gives it
+   * `map/map-host.ts`' own.
+   */
+  readonly mapNotice?: MapHostNoticeSource | undefined;
   /**
    * `navigator.storage`, for the Settings panel that says whether this browser
    * may evict a rider's history (#409).
@@ -944,6 +952,8 @@ function viewFor(
           {...(props.madeTheRoom === undefined ? {} : { madeTheRoom: props.madeTheRoom })}
           {...(props.rooms === undefined ? {} : { rooms: props.rooms })}
           {...(props.tactics === undefined ? {} : { tactics: props.tactics })}
+          // #5060: said on the HUD when a ride has the screen.
+          {...(props.mapNotice === undefined ? {} : { mapNotice: props.mapNotice })}
         />
       );
     case 'games':
@@ -1470,6 +1480,10 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
           the moment the ride is over.
         */}
         {props.update === undefined || immersive ? null : <UpdateOffer watcher={props.update} />}
+        {/* #5060: a ride's HUD says it instead, when a ride has the screen. */}
+        {props.mapNotice === undefined || immersive ? null : (
+          <MapHostNotice notice={props.mapNotice} />
+        )}
 
         {/*
           #671: the header is the wordmark and, since #2056, the one-press
