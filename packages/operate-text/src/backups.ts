@@ -90,10 +90,14 @@ export const OFF_BOX_SEPARATE_TEXT =
   'On this server, off-box copies are made separately, not by these backups. Nothing here can see ' +
   'whether one is set up or worked, so check them yourself.';
 
-/** What a FAIL on that line means, and the section of `docs/self-hosting/vps.md` that sets the copy up. */
+/**
+ * What a FAIL on that line means, and the section of `docs/self-hosting/vps.md`
+ * that sets the copy up. True of every FAIL `check.sh` prints there: never set
+ * up, too old, or the stack stopped.
+ */
 export const OFF_BOX_CHECK_FAIL_TEXT =
-  'If it starts with FAIL, there is no working copy elsewhere yet: section 8 of the VPS guide, ' +
-  '“The off-box backup and the restore drill”, sets it up.';
+  'If it starts with FAIL, the server has no recent copy elsewhere that is known to work. If it was ' +
+  'never set up, section 8 of the VPS guide, “The off-box backup and the restore drill”, does that.';
 
 /** And how to check it: the VPS deployment's command, or wherever else the copy is made. */
 export const OFF_BOX_SEPARATE_CHECK: OperateLine = [

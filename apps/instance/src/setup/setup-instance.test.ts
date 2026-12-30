@@ -1832,7 +1832,7 @@ describe('the setup wizard’s snags from the trial of 2026-11-18 (#2858)', () =
     );
     expect(after).toContain('This page cannot see whether the copy kept elsewhere is set up');
     expect(after).toContain('<pre class="copy"><code>sudo bash check.sh --inside</code></pre>');
-    expect(after).toContain('there is no working copy elsewhere yet: section 8 of the VPS guide');
+    expect(after).toContain('the server has no recent copy elsewhere that is known to work.');
     expect(after).not.toMatch(claims);
     // The home deployment's advice, and its second folder, are not this server's.
     expect(after).not.toMatch(/USB|network share|OYL_OFFBOX_DIR/);

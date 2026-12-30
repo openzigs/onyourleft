@@ -385,7 +385,9 @@ describe('the Backups page is the route’s answer, and back up now is read back
       // Its Details hold no "not recorded" for a place this server has none of.
       expect(html.includes('Where snapshots go')).toBe(true);
       expect(html.includes('Where off-box copies go')).toBe(!offBoxSeparate);
-      expect(html.includes('there is no working copy elsewhere yet')).toBe(offBoxSeparate);
+      expect(html.includes('the server has no recent copy elsewhere that is known to work')).toBe(
+        offBoxSeparate,
+      );
       expect(html.includes('Nothing here can see whether one is set up or worked')).toBe(
         offBoxSeparate,
       );

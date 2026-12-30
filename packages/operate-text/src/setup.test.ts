@@ -187,9 +187,9 @@ describe('the setup wizard’s words (#2784)', () => {
     expect(setup.BACKUPS_SEPARATE_EXPERT_LINES[0]?.commands).toEqual([
       'sudo bash check.sh --inside',
     ]);
-    // Straight after it, what a FAIL means: a new VPS shows one until section 8 is done.
+    // Straight after it, what a FAIL means, true whether the copy was never set up, is too old or could not be read.
     expect(setup.BACKUPS_SEPARATE_EXPERT_LINES[1]?.text).toBe(
-      'If it starts with FAIL, there is no working copy elsewhere yet: section 8 of the VPS guide, “The off-box backup and the restore drill”, sets it up.',
+      'If it starts with FAIL, the server has no recent copy elsewhere that is known to work. If it was never set up, section 8 of the VPS guide, “The off-box backup and the restore drill”, does that.',
     );
     // Setup runs before that copy exists, so no sentence says flatly that one is made.
     const { BACKUPS_STEP_SEPARATE_LEAD: lead, BACKUPS_LAST_SEPARATE_TEXT: last } = setup;

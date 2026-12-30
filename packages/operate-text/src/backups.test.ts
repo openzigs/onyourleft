@@ -121,7 +121,7 @@ describe('where the off-box copy is made outside the instance (#5117)', () => {
     expect(OFF_BOX_SEPARATE_CHECK).toEqual([
       'If the server was installed with the VPS guide, run ',
       { code: 'sudo bash check.sh --inside' },
-      ' on it, in the folder that holds compose.yaml. The line about the newest complete restic snapshot must start with PASS. If it starts with FAIL, there is no working copy elsewhere yet: section 8 of the VPS guide, “The off-box backup and the restore drill”, sets it up. If something else makes the copies, check them there.',
+      ' on it, in the folder that holds compose.yaml. The line about the newest complete restic snapshot must start with PASS. If it starts with FAIL, the server has no recent copy elsewhere that is known to work. If it was never set up, section 8 of the VPS guide, “The off-box backup and the restore drill”, does that. If something else makes the copies, check them there.',
     ]);
   });
 });
