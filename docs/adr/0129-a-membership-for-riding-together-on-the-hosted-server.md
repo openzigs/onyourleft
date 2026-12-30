@@ -10,7 +10,7 @@
 - **Issue**: [#5116](https://github.com/openzigs/onyourleft/issues/5116), under the hosted-service
   epic [#3504](https://github.com/openzigs/onyourleft/issues/3504)
 - **Number**: **0129**. 0127 is [ADR 0127](0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md),
-  and 0128 is claimed by [#5113](https://github.com/openzigs/onyourleft/pull/5113)
+  and 0128 is [ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)
 - **Supersedes in part**, from the day the beta ends (each has one dated `## Amendments` pointer,
   [ADR 0013](0013-adr-amendments.md); no body is edited). D-12 has the clauses:
   - [ADR 0106](0106-paying-for-the-hosted-service-a-fee-buys-service-never-code.md) **D-1.2, D-1.4,
@@ -24,12 +24,17 @@
     the AI pacer's and AI bots' minutes after the beta
 - **Relates to**: [ADR 0036](0036-a-self-hostable-instance-server-now.md) D-3 and D-7,
   [ADR 0057](0057-store-fees-the-publisher-pays-are-outside-adr-0036-d-7.md) D-2 and D-3, and
-  ADR 0128 (Proposed, #5113), whose rides and races are what the membership is for
+  [ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)
+  (Accepted, 2026-12-30), whose rides and races are what the membership is for
 
 This is not legal or tax advice. No lawyer has read it.
 
 **Two words used here.** An **account** is a rider signed in to the hosted server. A **member** is an
-account with a paid membership or a free month. ADR 0128 uses both words the same way.
+account with a paid membership or a free month. ADR 0128 uses both words the same way. **On a server that
+asks for no membership, every rider with an account counts as a member.** That is every self-hosted server,
+unless its operator sets it otherwise, and the hosted server while the beta runs. So wherever this ADR or
+ADR 0128 gives something to a member alone, a saved result among them (D-16.1 there), each of those riders
+may have it, under the same switches as a member.
 
 ## What was accepted, and what is still open
 
@@ -266,13 +271,14 @@ by our fault.
 A guest needs an account, and to be 18 or over, and pays nothing.
 
 - Guests ride and race there like anybody else, and see that race's finish order for as long as the riders
-  in it can (ADR 0128 proposes 7 days). *My results*, comparing and *Upcoming* rides are for members.
+  in it can, which is 7 days (ADR 0128 D-5). *My results*, comparing and *Upcoming* rides are for members.
   **A place taken as a guest writes no *My results* row.** The server's answer at *Join* is therefore
   *member*, *guest* or *no*, and not only yes or no.
 - The places are the room maker's, and members in the room do not use them up. The fifth guest is told
   that the room has no guest place left.
 - **A guest is refused in the same words when the host has no membership now**, and the two answers are the
-  same byte for byte, so the answer does not say that a host stopped paying. A guest who is already riding stays.
+  same byte for byte, so the answer does not say that a host stopped paying. A guest who is already riding
+  stays.
 - **The code tells a stranger nothing.** The tests of the account, and of being 18 or over, come before the
   code is looked at. A wrong code, and the code of a cancelled ride, get the one answer they get today. Only
   somebody who holds a right code can be told that there is no guest place.
@@ -366,11 +372,11 @@ ADR 0106's Q5). It now is. A membership used in the app makes it sharper than wr
 | **C. A link for US riders** | Apple's commission on it was none when ADR 0106 was written, under appeal; not re-read. The app must know its storefront. It also reverses D-1.6 | The link is allowed. **The words do not say it replaces in-app purchase**, so it adds to B |
 | **D. Nothing a fee buys works in the iOS app** | No fee. On an iPhone a member has no rides with others, no new results, no comparing and nothing of the AI tier, neither its write-ups nor its pacer and bots | Nothing to unlock. What is free stays: riding alone, sync, history, export, deletion, the 3 write-ups and the rider's own key. Today's position is stricter: iOS hides the server ([#1773](https://github.com/openzigs/onyourleft/issues/1773)) |
 
-**Accepted: selling in the iOS app beside the web (B), later, and nothing a fee buys in the iOS app until that is
-built (D). Not the web only (A).** So once anything is sold, the iOS app has
-**none of what a fee buys** until it sells the same thing itself. If the AI tier is not on sale there, it does
-not work there. **B reverses D-1.6 for iOS**, from the day its own ADR is accepted. Had D-1.6 stayed for
-everybody, D would have been the only option that fits both it and Apple's words, for good.
+**Accepted: selling in the iOS app beside the web (B), later, and nothing a fee buys in the iOS app until
+that is built (D). Not the web only (A).** So once anything is sold, the iOS app has **none of what a fee
+buys** until it sells the same thing itself. If the AI tier is not on sale there, it does not work there.
+**B reverses D-1.6 for iOS**, from the day its own ADR is accepted. Had D-1.6 stayed for everybody, D would
+have been the only option that fits both it and Apple's words, for good.
 
 **An iOS build during the beta.** Nothing is sold then, so the author reads 3.1.1 as having nothing to act on,
 and a build that reaches the server could be submitted. It needs:
@@ -442,7 +448,9 @@ member saves $13 and leaves the project about $6 less.
 - a lapsed plan keeps results, and leaves shared times as they are (D-4.3).
   *Lowers limits* now means D-3's table;
 - the app has **no link to the account page**, and neither has any page the app opens (D-9);
-- off unless configured: a self-hosted server reads every rider as having everything (ADR 0106 D-7).
+- off unless configured: with no setting, and on the hosted server during the beta, every rider with an
+  account is a *member* to the test, so a *My results* row is written for any of them who turned that on. A
+  test reads one back on a server with no setting (ADR 0106 D-7, ADR 0128 D-16.2).
 
 **[#3518](https://github.com/openzigs/onyourleft/issues/3518)**: four products, or two until D-8, at the new
 prices, and changing between tiers. **A first charge
@@ -455,17 +463,15 @@ before the terms of sale promise them.**
 $4, $35, about $7 and about $60, not $3 and $25, with D-10's payer counts. It needs the tax assumption
 as an `inferred` input, a 15% store row, the free month, and D-8's $1.60 line. The AI rows wait on #3516.
 
-**ADR 0128's plan** (#5113; it is Proposed, so its own pull request changes, not this one). Read at
-`da6a4c928`, its D-16 agrees with this ADR: one test, held by the server and off by default; nothing hidden and
-shown again; no seat taken; the same 10 minutes; the same words; room for a guest and for Q1. Left there:
+**[ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)** is Accepted, and **its
+D-16 agrees with this ADR**: one test, held by the server and open to everybody by default; nothing hidden
+and shown again; no seat taken; the same 10 minutes, 24 hours and *Join* to a different ride; a guest who
+saves no result, with one refusal; and the same words. Nothing in it has to change. It left two things to
+this ADR, and both are answered: an account with no membership sees *Upcoming* (Q2), and a guest needs no
+membership (Q3). What is still to be built where the two meet:
 
-- D-16.4 needs the 24 hours and the *Join* to a different ride, as D-4 here has them, and D-16.1 the one refusal
-  for a guest (D-5);
-- its *yes, as a guest* (D-16.1) must say that it writes no *My results* row (D-5), since D-16.1 also has the
-  row follow from the answer at *Join*;
-- it leaves two things to this ADR: an account with no membership sees *Upcoming* (Q2), and a guest needs no
-  membership (Q3);
-- D-3.8: *Home*'s card shows to an account with no membership, and its bright button is not *Join*;
+- *Home*'s card (its D-3.8) shows to an account with no membership, and its bright button is then not *Join*;
+- the *Upcoming* list and an event's page are read by any account, with D-13's words in place of *Join*;
 - its build issues for joining, results and comparing each gain the test. **The first part can ship in the
   beta with the answer always yes**, since everybody has everything until it ends.
 
@@ -495,9 +501,9 @@ shown again; no seat taken; the same 10 minutes; the same words; room for a gues
 ### D-13 — Public sentences that become untrue
 
 ⚠️ **These words are not approved (Q11). None is changed by this ADR.** Each changes in the step that makes
-it untrue: the day the beta ends, or an iOS release that reaches the server. **A sentence inside the app needs a release before that day**, so its
-proposed words are true both before and after it. **The search is run again on the day**, because texts
-change until then.
+it untrue: the day the beta ends, or an iOS release that reaches the server. **A sentence inside the app
+needs a release before that day**, so its proposed words are true both before and after it. **The search is
+run again on the day**, because texts change until then.
 
 | Where | Now | Proposed |
 |---|---|---|

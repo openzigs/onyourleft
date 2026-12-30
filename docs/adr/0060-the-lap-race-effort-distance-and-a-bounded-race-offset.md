@@ -502,3 +502,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   an instance as course content"* is kept**, and D-11.2's reading of a bundled circuit in a room
   stands as written, as a note of risk that ADR 0115 D-7 keeps and does not answer. This entry only
   points there; nothing else in this ADR changes.
+- **2026-12-30** — **D-8 and D-14 Q3's *"Not now: no bots in rooms"* are superseded in part again, by
+  [ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**
+  ([#5111](https://github.com/openzigs/onyourleft/issues/5111)), **Accepted** by the maintainer on that date: a room of kind `ride` may have one marked pacer
+  and no line. **A room race and the lap race stay riders only.** D-3 is unchanged. **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
+  points there; nothing else in this ADR changes.
