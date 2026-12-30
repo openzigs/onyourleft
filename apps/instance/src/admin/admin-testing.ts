@@ -300,6 +300,7 @@ export async function handlerOver(
     origin: TEST_ORIGIN,
     ownerKey: moderators.owner,
     secretKeySet: true,
+    mainServesAdmin: true,
     roleOf: (athleteId) => identity.moderation.roleOf(athleteId),
     now,
     name: null,

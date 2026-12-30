@@ -16,7 +16,7 @@ import { createIdentity, type Identity } from './auth/identity.ts';
 import { createRateLimiters, sweepPeriodMs, type RateLimiters } from './auth/rate-limit.ts';
 import { createDiskBlobStore } from './blob/disk-blob-store.ts';
 import { identitySettings, type Config } from './config.ts';
-import { createHandler, type Handler } from './handler.ts';
+import { createHandler, mainListenerServesAdmin, type Handler } from './handler.ts';
 import {
   HOSTED_KEY_NO_SECRET,
   HOSTED_KEY_UNREADABLE,
@@ -1427,6 +1427,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         origin: server.origin,
         ownerKey: options.config.moderators.owner,
         secretKeySet: server.secretKey !== undefined,
+        mainServesAdmin: mainListenerServesAdmin(options.config),
         roleOf:
           accounts === undefined ? undefined : (athleteId) => accounts.moderation.roleOf(athleteId),
         now,

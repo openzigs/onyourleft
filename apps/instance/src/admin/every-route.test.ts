@@ -8,8 +8,19 @@
  * `SETUP_ROUTES` and `ROUTES`, never listed here. What IS written here is a
  * decision for each: {@link DECISIONS} says what a route is, and
  * {@link NO_SESSION} is this test's own copy of the six that answer without a
- * session. A route added to a table with no decision is a red test, and so is
- * a decision for a route that is gone.
+ * session. A route added to `ADMIN_ROUTES` with no decision is a red test, and
+ * so is a decision for a route that is gone. A row of `SETUP_ROUTES` needs no
+ * decision here: each is asked on the hosted main listener and inside a sealed
+ * request.
+ *
+ * A WRONG decision is a red test too. What can be asked of the instance is:
+ * which passkey check each form takes, whether it then changes the database,
+ * and whether an answer holds a planted rider, each compared with what the
+ * decision says.
+ *
+ * ⚠️ What this file cannot see: a route under neither `/admin` nor `/setup`
+ * in a table of its own, and a path put together from parts. The source is
+ * read for every such path written out, and for every pattern that matches one.
  *
  * An answer is compared whole, its status, headers and body. Every caller with
  * no live admin session gets, byte for byte, what nobody gets.
@@ -21,6 +32,8 @@
  * The hosted main listener over real TCP, with the VPS file's own settings, is
  * `main-listener-instance.test.ts`'s.
  */
+
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -40,7 +53,7 @@ import { adminCode, adminPasskeysRevoke } from '../operator/commands.ts';
 import { json, type ClientInfo, type Route } from '../route-kit.ts';
 import { ROUTES } from '../routes.ts';
 import { madeRoom } from '../rooms/rooms-testing.ts';
-import { sealedCall } from '../sealed/sealed-testing.ts';
+import { sealedCall, sealedHandlerCall } from '../sealed/sealed-testing.ts';
 import { isSetupPath, SETUP_ROUTES } from '../setup/setup-routes.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
 import {
@@ -58,10 +71,13 @@ import {
   cookieOf,
   csrfOnPage,
   passkeySessionOn,
+  steppedUpForm,
   type AdminBrowser,
   type AdminRequestOptions,
+  type PasskeySession,
 } from './admin-testing.ts';
 import { ADMIN_HEADERS } from './headers.ts';
+import { ADMIN_CHANGES, type AdminChange } from './step-up.ts';
 
 /** The six routes answered with no session, and no others (ADR 0130 D-2.4): this test's own copy. */
 const NO_SESSION: readonly string[] = [
@@ -85,8 +101,27 @@ type Decision =
   | { readonly is: 'page'; readonly namesARider: boolean }
   /** A signed-in form or ceremony that needs the session and its token, and no step-up. */
   | { readonly is: 'action' }
-  /** A change, which needs a fresh passkey check of its own: a form that is whole but for that. */
-  | { readonly is: 'change'; readonly fields: Readonly<Record<string, string>> };
+  /**
+   * A change, which needs a fresh passkey check made for `action`; and whether
+   * the page it is answered with names a rider.
+   */
+  | { readonly is: 'change'; readonly action: AdminChange; readonly namesARider: boolean };
+
+/** Each change's form, whole but for the passkey check: what it names is there for nobody. */
+const SAMPLES: Readonly<Record<AdminChange, Readonly<Record<string, string>>>> = {
+  passkey_revoke: { id: NO_PASSKEY },
+  analysis_offer: { offer: 'local', on: 'on' },
+  analysis_check: { model: 'a-model' },
+  analysis_model: { localModel: 'a-model' },
+  analysis_address: { localUrl: 'http://127.0.0.1:11434/v1' },
+  analysis_clear: {},
+  registration_approve: { athleteId: 'waiting', reason: 'Known to the club' },
+  registration_refuse: { athleteId: 'waiting', reason: 'Not known to the club' },
+  backup_now: {},
+  room_end: { roomId: 'room', reason: 'stuck', confirm: 'code' },
+  key_rotate: { confirm: 'rotate' },
+  emergency_kit: {},
+};
 
 /** What each admin route is. ⚠️ A new route is red until somebody decides here. */
 const DECISIONS: Readonly<Record<string, Decision>> = {
@@ -102,42 +137,41 @@ const DECISIONS: Readonly<Record<string, Decision>> = {
   'GET /admin/accounts': { is: 'page', namesARider: true },
   'POST /admin/accounts/approve': {
     is: 'change',
-    fields: { athleteId: 'waiting', reason: 'Known to the club' },
+    action: 'registration_approve',
+    namesARider: true,
   },
-  'POST /admin/accounts/refuse': {
-    is: 'change',
-    fields: { athleteId: 'waiting', reason: 'Not known to the club' },
-  },
+  'POST /admin/accounts/refuse': { is: 'change', action: 'registration_refuse', namesARider: true },
   'GET /admin/backups': { is: 'page', namesARider: false },
-  'POST /admin/backups': { is: 'change', fields: {} },
+  'POST /admin/backups': { is: 'change', action: 'backup_now', namesARider: false },
   'GET /admin/analysis': { is: 'page', namesARider: false },
-  'POST /admin/analysis/offer': { is: 'change', fields: { offer: 'local', on: 'on' } },
-  'POST /admin/analysis/check': { is: 'change', fields: { model: 'a-model' } },
-  'POST /admin/analysis/model': { is: 'change', fields: { localModel: 'a-model' } },
-  'POST /admin/analysis/address': {
-    is: 'change',
-    fields: { localUrl: 'http://127.0.0.1:11434/v1' },
-  },
-  'POST /admin/analysis/clear': { is: 'change', fields: {} },
+  'POST /admin/analysis/offer': { is: 'change', action: 'analysis_offer', namesARider: false },
+  'POST /admin/analysis/check': { is: 'change', action: 'analysis_check', namesARider: false },
+  'POST /admin/analysis/model': { is: 'change', action: 'analysis_model', namesARider: false },
+  'POST /admin/analysis/address': { is: 'change', action: 'analysis_address', namesARider: false },
+  'POST /admin/analysis/clear': { is: 'change', action: 'analysis_clear', namesARider: false },
   'GET /admin/rooms': { is: 'page', namesARider: true },
-  'POST /admin/rooms/end': {
-    is: 'change',
-    fields: { roomId: 'room', reason: 'stuck', confirm: 'code' },
-  },
+  'POST /admin/rooms/end': { is: 'change', action: 'room_end', namesARider: true },
   'GET /admin/keys': { is: 'page', namesARider: false },
-  'POST /admin/keys/rotate': { is: 'change', fields: { confirm: 'rotate' } },
-  'POST /admin/keys/emergency-kit': { is: 'change', fields: {} },
+  'POST /admin/keys/rotate': { is: 'change', action: 'key_rotate', namesARider: false },
+  'POST /admin/keys/emergency-kit': { is: 'change', action: 'emergency_kit', namesARider: false },
   'GET /admin/log': { is: 'page', namesARider: true },
   'GET /admin/problems': { is: 'page', namesARider: false },
   'GET /admin/passkeys': { is: 'page', namesARider: false },
   'POST /admin/passkeys/options': { is: 'action' },
   'POST /admin/passkeys/add': { is: 'action' },
-  'POST /admin/passkeys/{id}/revoke': { is: 'change', fields: { id: NO_PASSKEY } },
+  'POST /admin/passkeys/{id}/revoke': {
+    is: 'change',
+    action: 'passkey_revoke',
+    namesARider: false,
+  },
   'POST /admin/step-up': { is: 'action' },
 };
 
 /** The routes served on the admin listener only (ADR 0080 D-4): this test's own copy, too. */
 const ADMIN_LISTENER_ONLY: readonly string[] = ['POST /admin/keys/emergency-kit'];
+
+/** A page that ADR 0130 D-6 counts among those that name a rider, and that shows none today. */
+const NAMES_NONE_YET: readonly string[] = ['GET /admin/log'];
 
 interface Asked {
   readonly key: string;
@@ -183,6 +217,64 @@ describe('every admin route has a decision (#5122, ADR 0130 D-2)', () => {
         expect(route.sealed, route.operationId).toBe('only');
       }
     }
+  });
+});
+
+/** What the source writes that is no row: a prefix to compare with, or a link one word completes. */
+const PREFIXES: readonly string[] = [
+  'admin/admin.ts: /admin/',
+  // Approve or refuse, the two rows under it.
+  'admin/pages.ts: /admin/accounts/{id}',
+  'setup/setup-routes.ts: /setup/',
+  // Each of the wizard's steps.
+  'setup/setup-routes.ts: /setup/{id}',
+  'setup/setup.ts: /setup/',
+];
+/** The patterns that match an admin or a setup path. */
+const PATTERNS: readonly string[] = [
+  String.raw`admin/admin.ts: /^\/admin\/passkeys\/([^/]+)\/revoke$/`,
+  // What a log line may say the setup's address is: the log matches no request.
+  String.raw`log.ts: /^http:\/\/localhost:[0-9]{1,5}\/setup$/`,
+  String.raw`log.ts: /^http:\/\/localhost:[0-9]{1,5}\/setup$/`,
+];
+
+describe('no admin or setup path is served outside the tables this file reads (#5122)', () => {
+  const root = new URL('../', import.meta.url);
+  /** Each source file of the instance, its comments left out: whole lines, as this repository writes them. */
+  const sources = readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((name) => name.endsWith('.ts') && !/(\.test|testing)\.ts$/.test(name))
+    .map((name) => ({
+      name,
+      text: readFileSync(new URL(name, root), 'utf8').replace(/^\s*(\/\*\*?|\*|\/\/).*$/gm, ''),
+    }));
+
+  it('every one written out in the source is a row of one of them', () => {
+    const rows = new Set([...ADMIN_ROUTES, ...SETUP_ROUTES].map(({ path }) => path));
+    const written = sources.flatMap(({ name, text }) =>
+      [
+        ...text.matchAll(
+          /['"`](\/(?:admin|setup)(?:\/(?:\$\{[^}]*\}|[^'"`?#\s$])*)?)(?=['"`?#$])/gi,
+        ),
+      ].map(([, path = '']) => ({ name, path: path.replace(/\$\{[^}]*\}/g, '{id}') })),
+    );
+    // The control: the paths the dispatchers and the pages write are found.
+    expect(written.length).toBeGreaterThan(80);
+    // `isAdminPath`, `isSetupPath` and the wizard's own steps ask for the prefix alone.
+    const others = written.filter(({ path }) => !rows.has(path));
+    expect([...new Set(others.map(({ name, path }) => `${name}: ${path}`))].sort()).toEqual(
+      PREFIXES,
+    );
+  });
+
+  it('and one pattern matches a request for such a path: the one for a passkey’s id', () => {
+    const patterns = sources.flatMap(({ name, text }) =>
+      [
+        ...text.matchAll(
+          /\/(?:\[(?:[^\]\n\\]|\\.)*\]|[^/\n\\[]|\\.)*\\\/(?:admin|setup)(?:\[(?:[^\]\n\\]|\\.)*\]|[^/\n\\[]|\\.)*\//gi,
+        ),
+      ].map(([pattern]) => `${name}: ${pattern}`),
+    );
+    expect(patterns.sort()).toEqual(PATTERNS);
   });
 });
 
@@ -232,6 +324,8 @@ interface Population {
   readonly wayOut: string;
   readonly browser: Readonly<Record<Where, AdminBrowser>>;
   readonly sessions: Readonly<Record<Where, Sessions>>;
+  /** The owner’s own fresh session, and the authenticator it was opened with. */
+  readonly owner: Readonly<Record<Where, PasskeySession>>;
   /** A live session of another instance's admin pages. */
   readonly elsewhere: string;
 }
@@ -292,8 +386,10 @@ beforeAll(async () => {
     const answer = await browser[where].send('POST', '/admin/sign-in', { form: { code } });
     return cookieOf(answer, cookieName(where)) ?? '';
   };
+  const withAuthenticator = (where: Where, confirm: boolean): Promise<PasskeySession> =>
+    passkeySessionOn(browser[where], paths, now, { confirm });
   const passkeySession = async (where: Where, confirm: boolean): Promise<string> =>
-    (await passkeySessionOn(browser[where], paths, now, { confirm })).token;
+    (await withAuthenticator(where, confirm)).token;
   const minutes = (count: number): void => {
     world.clock.ms += count * 60_000;
   };
@@ -329,7 +425,7 @@ beforeAll(async () => {
     return token;
   });
   const unconfirmed = await onBoth((where) => passkeySession(where, false));
-  const fresh = await onBoth((where) => passkeySession(where, true));
+  const owner = await onBoth((where) => withAuthenticator(where, true));
   const code = await onBoth(codeSession);
   // Opened first and only then set back in the file: opening a session clears those that are
   // over, so one left to lapse would be gone before the check of its times was asked anything.
@@ -382,7 +478,7 @@ beforeAll(async () => {
     code: code[where],
     unconfirmed: unconfirmed[where],
     stale: stale[where],
-    fresh: fresh[where],
+    fresh: owner[where].token,
   });
   everybody = {
     world,
@@ -392,6 +488,7 @@ beforeAll(async () => {
     wayOut: (leave.body as { sessionToken: string }).sessionToken,
     browser,
     sessions: { loopback: of('loopback'), tunnel: of('tunnel') },
+    owner,
     elsewhere,
   };
   for (const token of [
@@ -567,28 +664,34 @@ describe.each(WHERE)('on the %s listener of an instance that serves the pages on
     expect(seenAt(everybody.world.path)).toEqual(before);
   });
 
-  it('other spellings of an admin path are never a page to somebody with no session', async () => {
+  it('each other spelling of an admin path has one answer to somebody with no session, and none is a page', async () => {
+    const answerTo = async (path: string): Promise<Whole> =>
+      whole(await ask(where, { method: 'GET', path }));
+    /** No admin path at all: what any path that does not exist is answered with. */
+    const nowhere = await answerTo('/no-such-page');
+    /** An admin path with no page. */
+    const noPage = await answerTo('/admin/no-such-page');
+    expect(nowhere).not.toEqual(noPage);
     for (const { path } of ADMIN_ROUTES) {
-      if (path === '/admin/admin.css' || path === '/admin/passkey.js') continue;
+      const own = await answerTo(filled(path));
       const rest = filled(path).slice('/admin'.length);
-      for (const spelling of [
-        `//admin${rest}`,
-        `/admin/${rest}`,
-        `/admin${rest}/`,
-        `/Admin${rest}`,
-        `/ADMIN${rest.toUpperCase()}`,
-        `/%61dmin${rest}`,
-        `/admin%2f${rest.slice(1)}`,
-        `/admin${rest}%00`,
-        `/admin${rest};x`,
-        `/admin/%2e${rest}`,
-        `/v1/../admin${rest}`,
-      ]) {
-        const answer = await whole(await ask(where, { method: 'GET', path: spelling }));
-        // The sign-in page itself, by a spelling the URL resolves to it.
-        if (path === '/admin/sign-in' && answer.status === 200) continue;
-        expect([303, 404, 405], spelling).toContain(answer.status);
-        namesNobody(answer.body, spelling);
+      const top = rest === '';
+      const expected: readonly (readonly [string, Whole])[] = [
+        [`//admin${rest}`, nowhere],
+        [`/admin/${rest}`, noPage],
+        [`/admin${rest}/`, noPage],
+        [`/Admin${rest}`, nowhere],
+        [`/ADMIN${rest.toUpperCase()}`, nowhere],
+        [`/%61dmin${rest}`, nowhere],
+        [`/admin%2f${rest.slice(1)}`, nowhere],
+        [`/admin${rest}%00`, top ? nowhere : noPage],
+        [`/admin${rest};x`, top ? nowhere : noPage],
+        // A URL resolves these two before anything is matched: they ARE the path.
+        [`/admin/%2e${rest}`, top ? noPage : own],
+        [`/v1/../admin${rest}`, own],
+      ];
+      for (const [spelling, answer] of expected) {
+        expect(await answerTo(spelling), spelling).toEqual(answer);
       }
     }
   });
@@ -643,7 +746,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
       for (const route of ASKED) {
         if (route.decision.is === 'open' || !isHere(where, route)) continue;
         const { decision } = route;
-        const form = decision.is === 'change' ? { csrf, ...decision.fields } : { csrf };
+        const form = decision.is === 'change' ? { csrf, ...SAMPLES[decision.action] } : { csrf };
         const answer = await keepingSessions(() =>
           ask(where, route, { ...options, ...(route.method === 'POST' ? { form } : {}) }),
         );
@@ -677,7 +780,7 @@ describe.each(WHERE)('signed in on the %s listener', (where) => {
 });
 
 describe('past a limit (#5122, ADR 0069 D-4)', () => {
-  it('each sign-in form answers 429 whatever it carries, a good code included, and so does a passkey check', async () => {
+  it('each sign-in form answers 429 whatever it carries, a good code included, and so does a passkey sign-in', async () => {
     const once = { limit: 1, windowMs: 60_000 };
     const made = await startModerationWorld({
       admin: { loopbackPort: PORT, limits: { perAddress: once, overall: MANY } },
@@ -791,7 +894,10 @@ describe('the main listener of the hosted instance, for the same callers (#5122,
       version: '9.8.7',
       notices: 'n',
       log: () => undefined,
-      routes: [...ROUTES, probe('/admin/probe'), probe('/setup/probe')],
+      identity: everybody.world.identity,
+      instanceKeys: everybody.world.instanceKeys,
+      sealed: everybody.world.sealed,
+      routes: [...ROUTES, probe('/admin/probe'), probe('/setup/probe'), probe('/v1/probe')],
     });
     const missing = await whole(await adminBrowser(handler).send('GET', '/no-such-page'));
     const local = adminBrowser(handler, { loopback: PORT });
@@ -799,6 +905,36 @@ describe('the main listener of the hosted instance, for the same callers (#5122,
       expect(await whole(await adminBrowser(handler).send('GET', path)), path).toEqual(missing);
       // The control: it is in the table, and another listener finds it there.
       expect((await local.send('GET', path)).status, path).toBe(200);
+    }
+    // Inside a sealed request it is a route on neither listener, not even to the owner.
+    const { world } = everybody;
+    for (const listener of ['main', 'loopback'] as const) {
+      const over: ModerationWorld = {
+        ...world,
+        instance: {
+          ...world.instance,
+          handler: (request, client) =>
+            handler(request, {
+              address: client?.address ?? null,
+              ...(listener === 'loopback' ? { listener } : {}),
+            }),
+        },
+      };
+      const inner = async (path: string) => {
+        const { status, reply, body } = await sealedHandlerCall(
+          over,
+          { path, token: world.owner.token, signer: world.owner.device.signingKey },
+          null,
+        );
+        return { status, inner: reply?.status, body };
+      };
+      const none = await inner('/v1/no-such-route');
+      expect(none.inner).toBe(404);
+      for (const path of ['/admin/probe', '/setup/probe']) {
+        expect(await inner(path), `${path} on the ${listener} listener`).toEqual(none);
+      }
+      // The control: a probe of the same table, under another path, answers there.
+      expect((await inner('/v1/probe')).inner).toBe(200);
     }
   });
 
@@ -892,5 +1028,68 @@ describe('inside a sealed request (#5122, ADR 0130 D-2.3)', () => {
         }
       }
     }
+  });
+});
+
+// ⚠️ Last: it makes changes, each for real, in the world the rest of the file shares.
+describe.each(WHERE)('each decision is what the %s listener does (#5122)', (where) => {
+  const holdsARider = (text: string): boolean =>
+    text.includes('Marked-Rider') ||
+    [everybody.rider, everybody.pending, everybody.suspended].some(({ athleteId }) =>
+      text.includes(athleteId),
+    );
+
+  it('a page or a change is said to name a rider if its answer to the owner holds one, and a form to change what a passkey check made it change', async () => {
+    const { token, authenticator } = everybody.owner[where];
+    const browser = everybody.browser[where];
+    /** By route: the changes whose passkey check it took, and whether its answer then held a rider. */
+    const found: Record<string, { readonly takes: string[]; readonly holds: boolean }> = {};
+    const said: Record<string, { readonly takes: string[]; readonly holds: boolean }> = {};
+    for (const route of ASKED) {
+      const { decision, key } = route;
+      if (decision.is === 'open' || decision.is === 'redirect' || !isHere(where, route)) continue;
+      said[key] = {
+        takes: decision.is === 'change' ? [decision.action] : [],
+        holds:
+          (decision.is === 'page' || decision.is === 'change') &&
+          decision.namesARider &&
+          !NAMES_NONE_YET.includes(key),
+      };
+      if (route.method === 'GET') {
+        const answer = await ask(where, route, { cookie: token });
+        expect(answer.status, key).toBe(200);
+        found[key] = { takes: [], holds: holdsARider(await answer.text()) };
+        continue;
+      }
+      const takes: string[] = [];
+      let holds = false;
+      for (const action of Object.keys(ADMIN_CHANGES) as AdminChange[]) {
+        const form = await steppedUpForm(
+          browser,
+          { token, authenticator },
+          action,
+          SAMPLES[action],
+          { page: '/admin/status' },
+        );
+        const before = everythingKept();
+        const answer = await keepingSessions(() => ask(where, route, { cookie: token, form }));
+        const text = await answer.text();
+        if (everythingKept() !== before) {
+          takes.push(action);
+          holds ||= holdsARider(text);
+        } else {
+          expect(holdsARider(text), `${key} with a check for ${action}`).toBe(false);
+        }
+      }
+      found[key] = { takes, holds };
+    }
+    expect(found).toEqual(said);
+    // The control: every change there is was made by one route here, but for the one through the tunnel.
+    const made = Object.values(found).flatMap(({ takes }) => takes);
+    expect(made.sort()).toEqual(
+      Object.keys(ADMIN_CHANGES)
+        .filter((action) => where === 'loopback' || action !== 'emergency_kit')
+        .sort(),
+    );
   });
 });

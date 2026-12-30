@@ -525,6 +525,16 @@ ${facts}
 </dl>`)}${purpose}`;
 }
 
+/**
+ * Whether the main address has these pages (#5122, ADR 0130 D-2.2), under the
+ * Status page's rows. The instance's own configuration, and in no route's answer.
+ */
+export function mainAddressLine(served: boolean): string {
+  return served
+    ? '<p>These admin pages open at this instance’s main address too.</p>'
+    : '<p>This instance’s main address has no admin pages. They open only on the server machine itself.</p>';
+}
+
 /** One operator log entry as `GET /v1/operate/log` answers it, before it is checked. */
 export interface LogEntryAnswer {
   readonly id: unknown;

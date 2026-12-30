@@ -33,7 +33,7 @@ import { SETUP_ROUTES } from '../setup/setup-routes.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import { migrateForDeploy } from '../store/serving.ts';
 import { registrationFixture } from '../store/testing/index.ts';
-import { ADMIN_COOKIE, isAdminPath, LOOPBACK_COOKIE } from './admin.ts';
+import { ADMIN_COOKIE, ADMIN_FORM_LIMIT_BYTES, isAdminPath, LOOPBACK_COOKIE } from './admin.ts';
 import { ADMIN_ROUTES } from './admin-routes.ts';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -144,7 +144,7 @@ interface Asked {
   readonly headers: Readonly<Record<string, string>>;
   readonly body?: string;
   /** Declare a body of this many bytes and send none of it. */
-  readonly declares?: number;
+  readonly declares?: number | undefined;
 }
 
 interface Answer {
@@ -192,6 +192,7 @@ function send(port: number, path: string, asked: Asked): Promise<Answer> {
 }
 
 const HOST = new URL(TEST_ORIGIN).host;
+const METRICS_TOKEN = 'm'.repeat(43);
 const BROWSER = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
 const FORM = { 'content-type': 'application/x-www-form-urlencoded', origin: TEST_ORIGIN };
 
@@ -257,7 +258,7 @@ describe('the instance with the VPS file’s own settings and no proxy in front 
     if (!http.ok) throw new Error(http.problems.join(' '));
     // The metrics token is a file on the box, not a line of the compose file.
     const server = readServerConfig(
-      { ...raw, database: '/data/x.sqlite', secretKey: undefined, metricsToken: 'm'.repeat(43) },
+      { ...raw, database: '/data/x.sqlite', secretKey: undefined, metricsToken: METRICS_TOKEN },
       1,
     );
     if (!server.ok) throw new Error(server.problems.join(' '));
@@ -341,6 +342,17 @@ describe('the instance with the VPS file’s own settings and no proxy in front 
     const missing = await send(main, MADE_UP, asked);
     expect(missing.status).toBe(413);
     expect(await send(main, '/admin/sign-in', asked)).toEqual(missing);
+    // And one between the admin pages' own limit and that one, which no missing path refuses.
+    const between: Asked = {
+      ...asked,
+      declares: undefined,
+      body: 'x'.repeat(ADMIN_FORM_LIMIT_BYTES + 1),
+    };
+    const read = await send(main, MADE_UP, between);
+    expect(read.status).toBe(404);
+    for (const path of ['/admin/sign-in', '/setup/sign-in']) {
+      expect(await send(main, path, between), path).toEqual(read);
+    }
   });
 
   it('logs and counts each as it does a missing path, naming no path', async () => {
@@ -357,6 +369,35 @@ describe('the instance with the VPS file’s own settings and no proxy in front 
     expect(missing).toEqual([expect.objectContaining({ route: null, status: 404 })]);
     for (const path of ['/admin', '/admin/sign-in', '/setup']) {
       expect(await logged(path), path).toEqual(missing);
+    }
+    /** What a request for `path` adds to each counter of `/metrics`. */
+    const counts = async (): Promise<ReadonlyMap<string, number>> => {
+      const { status, body } = await send(main, '/metrics', {
+        method: 'GET',
+        headers: { host: HOST, authorization: `Bearer ${METRICS_TOKEN}` },
+      });
+      expect(status).toBe(200);
+      return new Map(
+        [...body.matchAll(/^(oyl_http_[a-z_]+_total\{[^}]*\}) (\d+)$/gm)].map(
+          ([, name = '', count]) => [name, Number(count)],
+        ),
+      );
+    };
+    const counted = async (path: string): Promise<unknown> => {
+      const before = await counts();
+      await send(main, path, { method: 'GET', headers: { host: HOST } });
+      const after = await counts();
+      return [...after].flatMap(([name, count]) => {
+        const more = count - (before.get(name) ?? 0);
+        return more === 0 || name.includes('/metrics') ? [] : [[name, more]];
+      });
+    };
+    const once = await counted(MADE_UP);
+    expect(once).toEqual(
+      expect.arrayContaining([['oyl_http_requests_total{route="none",status="404"}', 1]]),
+    );
+    for (const path of ['/admin', '/admin/sign-in', '/setup']) {
+      expect(await counted(path), path).toEqual(once);
     }
   });
 
@@ -410,6 +451,10 @@ describe('a signed-in owner on the hosted instance (#5122)', () => {
         headers: { host: local, cookie },
       });
       expect(there.status).toBe(200);
+      // The owner can see that the lock is on.
+      expect(there.body).toContain(
+        'This instance’s main address has no admin pages. They open only on the server machine itself.',
+      );
       const asked: Asked = { method: 'GET', headers: { host: HOST, cookie, accept: BROWSER } };
       const missing = await send(main, MADE_UP, asked);
       for (const route of ADMIN_ROUTES) {

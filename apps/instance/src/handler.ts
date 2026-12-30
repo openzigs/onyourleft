@@ -400,8 +400,11 @@ export function createHandler(options: HandlerOptions): Handler {
   // Asked per request: a test's listener may be handed its keys once it has a port.
   const sealsRoutes = (): boolean =>
     options.sealed !== undefined && options.instanceKeys?.configured === true;
-  // An opened sealed request never reaches `/v1/sealed` again.
-  const innerRoutes = routes.filter((candidate) => candidate.path !== SEALED_PATH);
+  // An opened sealed request never reaches `/v1/sealed` again, nor an admin or
+  // a setup path on any listener (#5122): neither is ever a route in there.
+  const innerRoutes = routes.filter(
+    ({ path }) => path !== SEALED_PATH && !isAdminPath(path) && !isSetupPath(path),
+  );
   const now = options.now ?? (() => performance.now());
   const specification = openApiDocument(table);
 
