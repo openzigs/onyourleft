@@ -866,7 +866,8 @@ brought: a clone whose origin served something other than the project's `main` c
 and accept a tag signed by it. The steps below check the clone against a commit you name, for that
 case. They run with the clone's own git configuration, so they do not cover a clone changed on the
 box itself: for that, first run the checks in section 6.3, step 2 (no replace refs, no graft file,
-nothing in its configuration that runs a program, only `.sample` hooks), and stop if any fails. Then,
+nothing in its configuration that runs a program, only `.sample` hooks; its comparison with a signed tag
+comes after the first deploy), and stop if any fails. Then,
 once, before the first `deploy.sh`: on your own computer, from your own clone, note the full commit id
 of the commit you will tag (`git rev-parse <commit>`). On the box, in the clone, with nothing changed
 in it:
@@ -937,7 +938,7 @@ upload-pack or receive-pack program, `core.alternateRefsCommand`, `gc.recentObje
 (an `alias.remote-file` or `alias.remote-ssh` runs for a `file::` or `ssh::` remote) cannot be
 overridden, and a `protocol.` setting would only be ignored, so the preflight stops before the lock on
 any of them, in `.git/config` or in the
-worktree's `config.worktree`, with `nothing was changed`. `git config --list --show-origin` shows
+worktree's `config.worktree`, with `nothing was changed`. `git --no-pager config --list --show-origin` shows
 what to remove and which file it is in.
 
 Before it fetches the tag, it checks the way back `.deployed` records, which is the image, tag and commit
@@ -1265,7 +1266,8 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    - before any git, read its own files: `cat -v .git/config`, `cat -v .git/config.worktree` if there is one,
      and `ls -A .git/hooks .git/info .git/refs/replace`. The first two set none of the keys listed below
      (`core.askpass` is written there as `askpass` under `[core]`), `hooks` holds only the `.sample` files,
-     `info` holds only `exclude`, and `refs/replace` is not there or is empty;
+     `info` holds only `exclude`, and `refs` once git has tidied the clone up by itself (or `refs_` and six
+     characters, if that was cut short), and `refs/replace` is not there or is empty;
    - no replace refs: `git --no-pager for-each-ref refs/replace/` prints nothing;
    - no graft file: `git --no-pager rev-parse --git-path info/grafts` names a file that does not exist;
    - nothing in its configuration runs a program: `git --no-pager config --list --show-origin` (every
@@ -1275,7 +1277,8 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
      `deploy.sh` may predate the pinned verifier
      ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these;
    - its files are the released ones. Compare them with a fresh clone, in a new folder only you can open.
-     `<tag>` is the tag this clone is on, as you know it from your own computer:
+     `<tag>` is the tag this clone is on, as you know it from your own computer, and `<the clone's folder>`
+     is the path `pwd -P` prints in the clone, so run that first:
 
      ```bash
      cd "$(mktemp -d)" && git clone --depth 1 --branch <tag> https://github.com/openzigs/onyourleft.git fresh && cd fresh

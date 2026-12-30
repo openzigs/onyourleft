@@ -1393,6 +1393,14 @@ if [ "$(compared | grep -cE 'restic\.sh differ$|^Only in .*: compose\.override\.
 else
   bad "guide: and names a file that differs and one that is not released"
 fi
+# A link in a released file's place, to a copy that is the same for now.
+cp "${V}/restic.compose.yaml" "${F}/elsewhere"
+ln -sf "${F}/elsewhere" "${V}/restic.compose.yaml"
+if grep -qE 'restic\.compose\.yaml .*symbolic link' <<< "$(compared)"; then
+  ok "guide: and a link in a released file's place"
+else
+  bad "guide: and a link in a released file's place"
+fi
 # No released file has a name the comparison leaves out.
 left_out="$(grep -oE -- '--exclude=[^ ]+' <<< "${compare}" | sed 's/^--exclude=//')"
 if [ -n "${left_out}" ] && released="$(git -C "${HERE}/../../../.." ls-files | tr / '\n')" && [ -n "${released}" ] &&
