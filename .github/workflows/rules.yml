@@ -400,9 +400,9 @@ jobs:
       #   scripts/check-build-provenance.sh): the authoritative half of REL005,
       #   which cannot be misled by how the Dockerfile spells an image. The
       #   build provenance checker tests are its suite: jq, no Docker.
-      #   image layer checker and instance bundle script tests -- #2786. The
-      #   suites of the two scripts instance-image.yml runs on the published
-      #   image; plain bash, tar, zip and python3, no Docker. The instance image check
+      #   image layer checker, instance bundle and (#5058) image tag script
+      #   tests -- #2786. The suites of the scripts instance-image.yml runs on the
+      #   published image; plain bash, tar, zip and python3, no Docker. The instance image check
       #   above runs the layer checker for real, on its own build, as IMG009.
       #   DHI pins -- #3778 (#3779's review, F2). Every
       #   ghcr.io/openzigs/dhi/ image the Dockerfile and deploy/vps/ pin is
@@ -489,6 +489,7 @@ jobs:
           'build provenance checker tests' 'bash scripts/check-build-provenance.test.sh'
           'image layer checker tests' 'bash scripts/check-image-layers.test.sh'
           'instance bundle script tests' 'bash scripts/make-instance-bundle.test.sh'
+          'image tag script tests' 'bash scripts/tag-image-digest.test.sh'
           'DHI pins' 'bash scripts/verify-dhi-pins.sh'
           'DHI pins script tests' 'bash scripts/verify-dhi-pins.test.sh'
           'compose images' 'bash scripts/check-compose-images.sh'
