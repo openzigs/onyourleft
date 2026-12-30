@@ -8093,6 +8093,17 @@ select.oyl-input {
 }
 
 /*
+ * Where that button's scroll puts the settings: a small gap under the top of
+ * the screen, and under the status bar's band where there is one. Flush with
+ * the top, a fraction of a pixel of the heading was cut off
+ * (`pre-ride.browser.spec.ts` §"#5057"). A margin on the scroll, not on the
+ * box, so nothing on the page moves.
+ */
+:is(.oyl-game__pacer, .oyl-game__group-ride) {
+  scroll-margin-top: calc(var(--oyl-safe-top) + var(--oyl-space-sm));
+}
+
+/*
  * #3614: the line straight under *Ride* that says the group's plan is being
  * made (`StageChooser.tsx` §`usePlanningSaid`). Words in `ink` on `canvas`, no
  * new colour pair. Empty and no taller than nothing with the group's switch

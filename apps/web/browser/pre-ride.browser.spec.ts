@@ -13,7 +13,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { applyInsets, PIXEL_TABLET_LANDSCAPE_INSETS } from './insets';
+import { applyInsets, PIXEL_TABLET_LANDSCAPE_INSETS, resolvedInsets } from './insets';
 import { SUBPIXEL_TOLERANCE, openRide } from './ride-stage';
 import { PRODUCT_ORIGIN } from '../playwright.config';
 
@@ -1116,6 +1116,41 @@ test.describe('#5057 — the pacer and the group are chosen before Ride', () => 
       await expect(page.getByRole('group', { name: 'The group', exact: true })).toBeFocused();
       await expect(page.getByRole('heading', { name: 'The group' })).toBeInViewport({ ratio: 1 });
     });
+  }
+
+  /*
+   * The press leaves a gap over the settings' heading, under the status bar
+   * where there is one. Flush with the top of the screen, a fraction of a
+   * pixel of the heading was cut off, at sizes that differ between Linux and a
+   * Mac, so the gap is measured: a whole pixel is the least that holds on both.
+   * ⚠️ The pacer's settings on the upright tablet are near the page's end, so
+   * the scroll stops short of the top there with or without the gap: the other
+   * five cases are the ones that go red without it.
+   */
+  for (const viewport of [
+    ...CHOOSER_VIEWPORTS.filter((each) => each.width < 960),
+    { name: 'an upright tablet, insets 36/32 — 800×1280', width: 800, height: 1280, insets: true },
+  ]) {
+    for (const [choice, way, heading] of [
+      ['Ride against a pacer', 'Set the pacer’s intensity', 'The pacer'],
+      ['Ride with a group', 'Set up the group', 'The group'],
+    ] as const) {
+      test(`${heading}: the way to its settings leaves a gap above them — ${viewport.name}`, async ({
+        page,
+      }) => {
+        await openChooser(page, viewport, 'chooser');
+        const covered = (await resolvedInsets(page)).top;
+        expect(covered).toBe(viewport.insets ? PIXEL_TABLET_LANDSCAPE_INSETS.top : 0);
+        await page.getByRole('switch', { name: choice }).click();
+        await page.getByRole('button', { name: way }).click();
+        await expect(page.getByRole('group', { name: heading, exact: true })).toBeFocused();
+        const title = page.getByRole('heading', { name: heading, exact: true });
+        await expect(title).toBeInViewport({ ratio: 1 });
+        const top = await title.evaluate((element) => element.getBoundingClientRect().top);
+        console.log(`#5057 ${heading} — ${viewport.name}: ${(top - covered).toFixed(2)} px of gap`);
+        expect(top - covered).toBeGreaterThanOrEqual(1);
+      });
+    }
   }
 
   for (const viewport of CHOOSER_VIEWPORTS) {
