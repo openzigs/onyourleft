@@ -289,6 +289,14 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         and log source are its own. ⚠️ It grants nothing
                         the tunnel does not: Docker Desktop lets the tunnel
                         container reach it.
+                        Since #5122 (ADR 0130 D-2.2) `handler.ts`
+                        §`mainListenerServesAdmin` says which MAIN listener
+                        has the pages: not the hosted instance's
+                        (`OYL_INSTANCE_PROJECT_DOCUMENTS`), nor one behind a
+                        funnel. There `/admin` matches no route and is
+                        answered AS a missing one, never in front of the
+                        table. ⚠️ A new admin route is red in
+                        `admin/every-route.test.ts` until it has a decision.
                         Since #2645 the pages: the shell (`admin/pages.ts`),
                         Status and the operator log, each the route's answer
                         through that seam and never a store read, answered

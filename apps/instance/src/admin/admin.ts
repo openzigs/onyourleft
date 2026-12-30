@@ -163,6 +163,7 @@ import {
   passkeysBody,
   shellPage,
   signInPage,
+  mainAddressLine,
   statusBody,
   type AccountsNotice,
   type BackupRecordAnswer,
@@ -315,6 +316,8 @@ export interface AdminOptions {
   readonly ownerKey: string | undefined;
   /** Whether `OYL_INSTANCE_SECRET_KEY` is set. */
   readonly secretKeySet: boolean;
+  /** `handler.ts` §`mainListenerServesAdmin`: what the Status page says of it, and no check. */
+  readonly mainServesAdmin: boolean;
   /** The accounts' `moderation.roleOf`, or `undefined` with no accounts. */
   readonly roleOf: ((athleteId: string) => Promise<ModeratorRole | undefined>) | undefined;
   /** Unix milliseconds. */
@@ -1077,7 +1080,7 @@ export function createAdmin(options: AdminOptions): Admin {
       // An answer not in the route's shape is as good as none.
       body = statusBody(undefined, options.now());
     }
-    return shellPage(shell, 'Status', body);
+    return shellPage(shell, 'Status', `${body}\n${mainAddressLine(options.mainServesAdmin)}`);
   }
 
   /** The operator log: one page of `GET /v1/operate/log`, newest first, older by the route's cursor. */

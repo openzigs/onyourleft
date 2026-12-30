@@ -147,6 +147,8 @@ describe('the Status page is the status route’s answer, read through the seam 
     const facts = factsOf(page);
     expect(facts).toEqual(statusRows(answer, made.clock.ms, 'UTC'));
     expect(facts.length).toBeGreaterThan(10);
+    // #5122: the hosted instance's own sentence is `main-listener-instance.test.ts`'s.
+    expect(page).toContain('<p>These admin pages open at this instance’s main address too.</p>');
     expect(facts).toContainEqual({
       label: 'Accounts',
       value: '2 active, 2 awaiting approval, 0 suspended',
