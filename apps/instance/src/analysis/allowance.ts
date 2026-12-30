@@ -51,13 +51,14 @@
 
 import type { ErrorCode } from '../errors.ts';
 import { logEvent, type LogSink } from '../log.ts';
-import type { HostedAiCounter, SqlStore } from '../store/sql-store.ts';
+import type { HostedAiAdmission, HostedAiCounter, SqlStore } from '../store/sql-store.ts';
 import { AGENT_TOKEN_BUDGET } from './agent.ts';
 import type { AllowanceSettings } from './allowance-settings.ts';
 import { MAXIMUM_REASONING_TOKENS } from './model-turn.ts';
 import { PACER_MOST_TOKENS } from './pacer-prompt.ts';
 import { REPLAN_TOKEN_BUDGET } from './replan-agent.ts';
 import { TACTICS_MOST_TOKENS } from './tactics-prompt.ts';
+import type { SharedCredit } from './shared-credit.ts';
 import type { AnalysisSource } from './source.ts';
 
 /** The two kinds of job the project's key runs, and (#4004) one call of the AI pacer or AI bots. */
@@ -65,7 +66,7 @@ export type AllowanceKind = 'write-up' | 're-plan' | 'ride-ai';
 
 /** What a job's run came to, for its settlement. */
 export type JobSpend =
-  /** Nothing was sent to a model: release it all, and give the quota back. */
+  /** Nothing was sent to a model, or (#4002) nothing was billed: release it all, and give the quota back. */
   | 'nothing-sent'
   /** Unknown: keep the whole worst case. */
   | 'unknown'
@@ -118,6 +119,8 @@ export interface SpendNumbers {
   readonly reserved: number;
   /** Whether the month has no room for one more write-up's worst case: the ceiling refuses now. */
   readonly ceilingReached: boolean;
+  /** How many calls on the shared key the service refused for no credit since the start (#4002): in Share mode only. */
+  readonly noCredit?: number;
 }
 
 export interface HostedAllowance extends JobAllowance {
@@ -151,6 +154,8 @@ export interface HostedAllowanceOptions {
   readonly onProjectKey: (athleteId: string) => Promise<boolean>;
   /** ADR 0106 D-4's paid entitlement. Absent: nobody holds it (#3517 builds it). */
   readonly entitled?: (athleteId: string) => Promise<boolean>;
+  /** The shared key's credit (#4002, `shared-credit.ts`), in Share mode only: a kind it pauses is refused, and nothing reserved. */
+  readonly credit?: Pick<SharedCredit, 'admit' | 'ended'>;
   /** Where a failed release is said (#3991); absent, nowhere. */
   readonly log?: LogSink;
   /** Unix milliseconds. */
@@ -255,17 +260,24 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
       // Metered, and no price to reserve a worst case at: refused, never run unpriced.
       if (settings.price === undefined) return 'hosted_unavailable';
       const { counter, limit } = await counterFor(athleteId, kind, settings);
+      // #4002: paused for no credit. Nothing is counted or sent.
+      if (options.credit?.admit(kind, jobId) === false) return 'hosted_unavailable';
       const at = now();
-      const admitted = await store.reserveHostedAi({
-        jobId,
-        athleteId,
-        month: monthOf(at),
-        counter,
-        limit,
-        amount: worstCaseOf(kind, settings.price),
-        budget,
-        at,
-      });
+      let admitted: HostedAiAdmission | undefined;
+      try {
+        admitted = await store.reserveHostedAi({
+          jobId,
+          athleteId,
+          month: monthOf(at),
+          counter,
+          limit,
+          amount: worstCaseOf(kind, settings.price),
+          budget,
+          at,
+        });
+      } finally {
+        if (admitted !== 'reserved') options.credit?.ended(jobId);
+      }
       switch (admitted) {
         case 'reserved':
           return undefined;
@@ -309,6 +321,7 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
       } catch {
         // Left open, it keeps its worst case and settles so at the next start.
       }
+      options.credit?.ended(jobId);
     },
 
     async recover() {

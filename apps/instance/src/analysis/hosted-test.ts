@@ -94,6 +94,7 @@ function resultOf(failure: ModelFailure): HostedTestResult {
     case 'timed-out':
       return 'timed-out';
     case 'refused':
+    case 'no-credit':
     case 'model-without-tools':
       return 'refused';
     case 'server-error':

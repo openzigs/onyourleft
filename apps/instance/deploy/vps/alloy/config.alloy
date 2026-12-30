@@ -135,6 +135,7 @@ prometheus.relabel "allowlist" {
       "oyl_hosted_ai_spent_dollars",
       "oyl_hosted_ai_reserved_dollars",
       "oyl_hosted_ai_ceiling_reached",
+      "oyl_hosted_ai_no_credit_total",
       "oyl_host_metrics_written_seconds",
       "oyl_host_disk_used_ratio",
       "oyl_host_network_transmit_bytes_total",

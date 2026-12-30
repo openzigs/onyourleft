@@ -201,6 +201,10 @@ services:
       # the provider is picked.
       OYL_INSTANCE_HOSTED: ${OYL_INSTANCE_HOSTED:-}
       OYL_INSTANCE_SHARED_MODEL: ${OYL_INSTANCE_SHARED_MODEL:-off}
+      # #4002: extra request fields for the model service on that shared key, as
+      # one JSON object: only `provider` and `reasoning`, each an object. From
+      # .env; read only with Share mode on, and anything else is a refusal to start.
+      OYL_INSTANCE_SHARED_MODEL_REQUEST: ${OYL_INSTANCE_SHARED_MODEL_REQUEST:-}
       # #4318 (ADR 0105 D-3.3): 2 GB of storage per rider, the owner's answer
       # of 2026-11-29, fixed here because changing it is an owner ruling. An
       # upload that would pass it is refused and nothing the rider holds is

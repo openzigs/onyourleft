@@ -226,3 +226,72 @@ export function readShareSettings(
   }
   return { hosted, shareModelKey: true };
 }
+
+/** What `serve.ts` hands {@link readSharedModelRequest} (#4002). */
+export interface RawSharedModelRequest {
+  /** `OYL_INSTANCE_SHARED_MODEL_REQUEST`: a JSON object of extra request fields. */
+  readonly sharedModelRequest?: string | undefined;
+}
+
+/** The only fields the setting may add to a request. Neither is one the instance sends itself. */
+export const SHARED_MODEL_REQUEST_KEYS = ['provider', 'reasoning'] as const;
+
+/** The longest setting accepted, characters: a guard against a slip, well over a few fields. */
+export const MAXIMUM_SHARED_MODEL_REQUEST_LENGTH = 2_048;
+
+/** Extra fields of every request on the project's shared key, each sent as the operator wrote it. */
+export type SharedModelRequest = Readonly<
+  Partial<Record<(typeof SHARED_MODEL_REQUEST_KEYS)[number], Readonly<Record<string, unknown>>>>
+>;
+
+const isJsonObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * `OYL_INSTANCE_SHARED_MODEL_REQUEST` (#4002): the extra fields a model
+ * service takes to say where a request may be run and how much the model may
+ * reason, which the hosted instance's operator sets for its own service. This
+ * repository names no service (ADR 0105 D-6.6), so it checks which fields are
+ * there and never what is in them.
+ *
+ * Only `provider` and `reasoning`, each a JSON object: the model, the messages,
+ * the tools, the token limit and the key are other fields, and cannot be set
+ * here. Anything else is a refusal to start, naming the variable and the
+ * reason and never what it held. So is setting it while the key is not shared:
+ * it would otherwise be ignored without a word.
+ */
+export function readSharedModelRequest(
+  raw: RawSharedModelRequest,
+  shareModelKey: boolean,
+  problems: string[],
+): SharedModelRequest | undefined {
+  const NAME = 'OYL_INSTANCE_SHARED_MODEL_REQUEST';
+  const text = set(raw.sharedModelRequest);
+  if (text === undefined) return undefined;
+  const refuse = (reason: string): undefined => {
+    problems.push(`${NAME} ${reason}`);
+    return undefined;
+  };
+  if (!shareModelKey) {
+    return refuse('is read only with OYL_INSTANCE_SHARED_MODEL=on: empty it.');
+  }
+  if (text.length > MAXIMUM_SHARED_MODEL_REQUEST_LENGTH) {
+    return refuse(`must be at most ${String(MAXIMUM_SHARED_MODEL_REQUEST_LENGTH)} characters.`);
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return refuse('must be one JSON object, and is not JSON.');
+  }
+  if (!isJsonObject(value)) return refuse('must be one JSON object.');
+  const keys = Object.keys(value);
+  const allowed: readonly string[] = SHARED_MODEL_REQUEST_KEYS;
+  if (keys.length === 0 || keys.some((key) => !allowed.includes(key))) {
+    return refuse('must hold provider, reasoning or both, and no other field.');
+  }
+  if (keys.some((key) => !isJsonObject(value[key]))) {
+    return refuse('must give each of its fields a JSON object.');
+  }
+  return value;
+}

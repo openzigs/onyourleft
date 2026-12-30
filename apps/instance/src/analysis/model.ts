@@ -70,6 +70,7 @@ import type {
   PictureQuestion,
 } from '../camera/picture-model.ts';
 import { localAddressesOnly, type Resolver } from '../history/address.ts';
+import type { SharedModelRequest } from './allowance-settings.ts';
 import type {
   AgentMessage,
   ModelConnection,
@@ -191,8 +192,17 @@ const UNREADABLE = new Set([
   'AI_EmptyResponseBodyError',
 ]);
 
-/** Which closed failure an error from the SDK is. Never reads its message into the result. */
-export function failureOf(error: unknown, timedOut: boolean, aborted: boolean): ModelFailure {
+/**
+ * Which closed failure an error from the SDK is. Never reads its message into
+ * the result. `shared` says the call was on the project's key, where alone a
+ * 402 is a failure of its own (#4002).
+ */
+export function failureOf(
+  error: unknown,
+  timedOut: boolean,
+  aborted: boolean,
+  shared = false,
+): ModelFailure {
   if (aborted) return 'aborted';
   if (timedOut) return 'timed-out';
   if (APICallError.isInstance(error)) {
@@ -203,6 +213,7 @@ export function failureOf(error: unknown, timedOut: boolean, aborted: boolean): 
     if (status === 400 && WITHOUT_TOOLS.test(error.responseBody ?? '')) {
       return 'model-without-tools';
     }
+    if (status === 402 && shared) return 'no-credit';
     if (status >= 500) return 'server-error';
     return 'refused';
   }
@@ -276,8 +287,9 @@ export function pictureFailureOf(
     return 'model-without-pictures';
   }
   const failure = failureOf(error, timedOut, aborted);
-  // No tool is ever sent with a picture, so this cannot be the answer; it is a refusal.
-  return failure === 'model-without-tools' ? 'refused' : failure;
+  // No tool is ever sent with a picture, and no picture on the project's key, so
+  // neither can be the answer; each is a refusal.
+  return failure === 'model-without-tools' || failure === 'no-credit' ? 'refused' : failure;
 }
 
 /**
@@ -343,6 +355,16 @@ export interface HostedModelOptions {
   readonly fetch?: typeof globalThis.fetch;
 }
 
+/** What a call on the PROJECT's shared key does that no other call does (#4002). */
+export interface SharedKeyCall {
+  /** The operator's extra request fields (`allowance-settings.ts` §`readSharedModelRequest`). */
+  readonly request?: SharedModelRequest;
+  /** Told each time the service answers. */
+  readonly answered?: () => void;
+  /** Told each time it answers 402: no credit left. */
+  readonly noCredit?: () => void;
+}
+
 /**
  * A hosted model on a key the instance holds (#1097, ADR 0046 D-9): the
  * second OpenAI-compatible endpoint, with the same guard, the same one-host
@@ -357,24 +379,39 @@ export interface HostedModelOptions {
  * consent naming the endpoint exists (ADR 0046 Q10, the operator's included,
  * #1199) and the job engine calls it (#1095), a job asking for the hosted
  * source fails `hosted_unavailable` and sends nothing.
+ *
+ * `shared` is given for the project's key alone (#4002, `hosted.ts`): every
+ * request then carries the operator's extra fields, and a 402 is `no-credit`.
+ * What the SDK built wins over a field of the same name, so the setting can
+ * replace nothing even if its own check of the names were wrong.
  */
-export function createHostedModel(options: HostedModelOptions): ModelConnection {
+export function createHostedModel(
+  options: HostedModelOptions & { readonly shared?: SharedKeyCall | undefined },
+): ModelConnection {
   if (options.baseUrl.protocol !== 'https:') {
     throw new TypeError('A hosted model is reached over https: only.');
   }
   const send = options.fetch ?? globalThis.fetch.bind(globalThis);
   const base = options.baseUrl.href.replace(/\/+$/, '');
+  const { shared } = options;
+  const fields = shared?.request;
   const provider = createOpenAICompatible({
     name: 'hosted',
     baseURL: base,
     apiKey: options.apiKey,
     fetch: pinnedTo(base, send),
+    ...(fields === undefined
+      ? {}
+      : { transformRequestBody: (body: Record<string, unknown>) => ({ ...fields, ...body }) }),
   });
   return {
     ...(options.reasoningTokens === undefined ? {} : { reasoningTokens: options.reasoningTokens }),
     async turn(request: ModelTurnRequest): Promise<ModelTurn> {
       if (request.signal.aborted) return { ok: false, failure: 'aborted' };
-      return oneTurn(provider, options.model, request, false);
+      const turn = await oneTurn(provider, options.model, request, false, shared !== undefined);
+      if (turn.ok) shared?.answered?.();
+      else if (turn.failure === 'no-credit') shared?.noCredit?.();
+      return turn;
     },
   };
 }
@@ -433,13 +470,15 @@ function lookedUp(text: string, tools: readonly string[]): string | undefined {
 /**
  * One model step through `provider`, with every rule the file comment states.
  * `local` says the connection is to the rider's own box, which alone is sent
- * a request's `thinking: 'off'` and `answerSchema`.
+ * a request's `thinking: 'off'` and `answerSchema`; `shared`, that it is on the
+ * project's key (#4002).
  */
 async function oneTurn(
   provider: ReturnType<typeof createOpenAICompatible>,
   model: string,
   request: ModelTurnRequest,
   local: boolean,
+  shared = false,
 ): Promise<ModelTurn> {
   const held = local && request.answerSchema !== undefined;
   const looks = held ? lookable(request) : [];
@@ -516,7 +555,7 @@ async function oneTurn(
   } catch (error) {
     return {
       ok: false,
-      failure: failureOf(error, timeout.aborted, request.signal.aborted),
+      failure: failureOf(error, timeout.aborted, request.signal.aborted, shared),
     };
   }
 }

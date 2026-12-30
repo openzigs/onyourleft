@@ -218,7 +218,12 @@ export type AgentOutcome =
       readonly template: { readonly id: string; readonly version: string };
     }
   | { readonly kind: 'withheld'; readonly reasons: readonly ScreenReason[] }
-  | { readonly kind: 'failed'; readonly why: AgentFailure }
+  | {
+      readonly kind: 'failed';
+      readonly why: AgentFailure;
+      /** The service had no credit left and no turn before was billed (#4002): sent, and nothing to pay for. */
+      readonly unbilled?: true;
+    }
   | { readonly kind: 'cancelled' };
 
 /** The job, as the agent runs it: the athlete from the job's session, and the device-built input. */
@@ -320,7 +325,11 @@ export function messageCharacters(message: AgentMessage): number {
   }
 }
 
-/** Which failure a turn that gave no reply is. */
+/**
+ * Which failure a turn that gave no reply is. No credit on the project's key
+ * (#4002) is a refusal like any other to the rider, whose request was sent; the
+ * operator's log says why.
+ */
 export function turnFailure(failure: ModelFailure): AgentFailure | 'cancelled' {
   switch (failure) {
     case 'aborted':
@@ -335,6 +344,7 @@ export function turnFailure(failure: ModelFailure): AgentFailure | 'cancelled' {
     case 'unreachable':
       return 'model-unreachable';
     case 'refused':
+    case 'no-credit':
       return 'model-refused';
     case 'server-error':
       return 'model-error';
@@ -515,7 +525,10 @@ async function agentLoop(options: AgentOptions, count: RunCount): Promise<AgentO
     });
     if (!turn.ok) {
       const why = turnFailure(turn.failure);
-      return why === 'cancelled' || signal.aborted ? { kind: 'cancelled' } : failed(why);
+      if (why === 'cancelled' || signal.aborted) return { kind: 'cancelled' };
+      return turn.failure === 'no-credit' && modelCalls === 1
+        ? { kind: 'failed', why, unbilled: true }
+        : failed(why);
     }
     if (signal.aborted) return { kind: 'cancelled' };
     // What the turn cost, as the server reports it; where it reports nothing,

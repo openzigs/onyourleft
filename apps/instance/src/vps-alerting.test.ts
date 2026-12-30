@@ -239,6 +239,8 @@ describe('deploy/alerting/rules.yaml — the rules (#3732)', () => {
         /\)\s*\/\s*max\(oyl_hosted_ai_spend_ceiling_dollars\)$/,
       );
     }
+    // #4002: the refusals for no credit leave the box too, though no rule reads them yet.
+    expect(ALLOWED).toContain('oyl_hosted_ai_no_credit_total');
     // At 100%: the instance's own word that the ceiling refuses now.
     expect(ruleFor('oyl_hosted_ai_ceiling_reached').threshold).toEqual({ type: 'gt', params: [0] });
     // And a metric that stops arriving alerts, as every rule does: a dead instance cannot hide spend.

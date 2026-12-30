@@ -852,6 +852,13 @@ key) is a second one. Keep both until the shared key's consent covers re-plans, 
 write-ups, the AI pacer and the AI bots; turning the first off needs those pages changed in the same
 step.
 
+`OYL_INSTANCE_SHARED_MODEL_REQUEST` ([#4002](https://github.com/openzigs/onyourleft/issues/4002)) adds
+your model service's own `provider` and `reasoning` fields to every request on the shared key, as one JSON
+object in single quotes in `.env`. A value it does not accept stops the instance starting.
+[`operating-an-instance.md`](../operating-an-instance.md) gives its shape and says what happens when
+the key has no credit left: a `hosted-ai-no-credit` line, `oyl_hosted_ai_no_credit_total`, and that
+kind of call paused for five minutes. No alert rule reads that metric yet.
+
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
 with any of their calls counts once. Leave it empty, so that neither runs on the key, until the owner
