@@ -348,3 +348,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   still binds every rider-facing, recording and self-hosting path (ADR 0057 D-2); only work whose
   subject is the hosted instance itself may take its bill as a prerequisite (ADR 0105 D-1.5). This
   entry only points there. The body above is not edited.
+
+- **2026-12-30** — **D-7's *"No issue may take a paid service as a prerequisite"* has a second exception written down, and
+  it is not in force.** [ADR 0127](0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md) D-1.4
+  ([#5106](https://github.com/openzigs/onyourleft/issues/5106)) describes one Strava subscription, held by whoever
+  registers the project's Strava app. It takes effect only when the maintainer has decided to sign up and
+  a subscription is really needed for that. Until then D-7 stands whole, with the carve-out of ADR 0057 and ADR 0105's
+  answer above, and the link is built and tested without one. D-3's four invariants are unchanged; ADR 0127 D-3 answers them
+  one by one.
