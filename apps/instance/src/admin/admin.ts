@@ -168,7 +168,7 @@ import type { SecretFromFile } from '../setup/secrets.ts';
 import { ADMIN_LANDING, ADMIN_ROUTES, type AdminRoute } from './admin-routes.ts';
 import { adminCodeSha256 } from './code.ts';
 import { adminResponse, inlineStylePolicy } from './headers.ts';
-import { adminAddress, adminHostLabel } from './host.ts';
+import { adminAddress, adminHostLabel, adminHostName } from './host.ts';
 import {
   accountsBody,
   analysisBody,
@@ -1809,6 +1809,7 @@ export function createAdmin(options: AdminOptions): Admin {
 
     async function passkeysPage(owner: Owner, session: Session): Promise<Response> {
       const { rpId } = relyingParty();
+      const served = await servedRpIds();
       const passkeys = (await store.listAdminPasskeys()).map((passkey): PasskeyView => ({
         id: passkey.id,
         label: passkey.label,
@@ -1819,7 +1820,9 @@ export function createAdmin(options: AdminOptions): Admin {
           passkey.ownerKey !== owner.ownerKey
             ? 'other-owner'
             : passkey.rpId !== rpId
-              ? 'other-host'
+              ? served.includes(passkey.rpId)
+                ? 'other-listener'
+                : 'other-host'
               : passkey.confirmedAt === null
                 ? 'unconfirmed'
                 : 'confirmed',
@@ -2679,7 +2682,7 @@ export function createAdmin(options: AdminOptions): Admin {
     return async (request, body, client, seam) => {
       // Against DNS rebinding: the page is this listener's, or it is not served.
       if (request.headers.get('host') !== place.host) {
-        return standaloneAnswer(WRONG_ADDRESS, 421);
+        return standaloneAnswer(WRONG_ADDRESS[listener], 421);
       }
       const url = new URL(request.url);
       const path = url.pathname;
@@ -2833,6 +2836,17 @@ export function createAdmin(options: AdminOptions): Admin {
   const tunnel = expected === null ? undefined : placeFor('tunnel', expected, expected);
   /** The admin listener's pages, at the name they were last asked under. */
   let loopback: { readonly label: string; readonly handler: AdminSeamHandler } | undefined;
+
+  /** The RP IDs the admin pages are served at now, on either listener: a passkey for any other works nowhere. */
+  async function servedRpIds(): Promise<readonly string[]> {
+    return [
+      ...(expected !== null && options.mainServesAdmin ? [expected.hostname] : []),
+      ...(options.loopbackPort === undefined
+        ? []
+        : [adminHostName(await adminHostLabel(store, seconds()))]),
+    ];
+  }
+
   /**
    * The admin listener's pages, at the instance's own name (#5122, ADR 0130
    * D-2.9), read on every request: a command on the host may have changed it.

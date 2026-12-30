@@ -997,13 +997,7 @@ Answered by the maintainer on 2026-12-30, but for Q6. Q1 was the author's to set
 
 Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
 
-- **2026-12-30** — **The 421 does not say the admin listener's name.** D-2.9 has
-  `localhost:<port>/admin` "answers 421 with the new address", and D-2's table has "one page with the
-  right address". What #5122 builds says that the admin pages have an address of their own and which command
-  prints it on the host (`operator admin-code`), and gives neither the name nor a link. A browser keeps
-  cookies apart by name and not by port, so the name is what keeps the sign-in from another program on the
-  owner's computer, and the 421 is answered to anybody. No other answer on the listener gives the name to a
-  request with no session, and a test asks for it. D-2.9's "It is not a secret" stands: nothing is let in for
-  knowing it. The owner still learns it from the command, from the setup's passkey step once they have
-  claimed the instance, and from Status. The answer is still one page, the same for every path, and no cookie
-  is read.
+- **2026-12-30** — **[ADR 0131](0131-the-wrong-address-answer-gives-no-address.md) would supersede one part of
+  D-2.9: that the answer at a wrong address gives the right one**, and the same words in D-2's table
+  ([#5122](https://github.com/openzigs/onyourleft/issues/5122)). It is **Proposed**: until the maintainer
+  accepts it, D-2.9 stands as written. This entry only points there. The body above is not edited.

@@ -2503,6 +2503,7 @@ describe('what a device needs before it can reach the server, and an address nev
     expect(elsewhere.status).toBe(421);
     expect(elsewhere.body).toContain(`http://localhost:${String(at.port)}/setup`);
     expect(elsewhere.body).not.toContain(SETUP_EXAMPLE_ADDRESS_TEXT);
+    await expectStandalone(String(elsewhere.headers['content-security-policy']), elsewhere.body);
     // Through the tunnel's listener the setup is a path with no route, as it always is.
     await expectAllNotFound(portOf(at.instance));
   });

@@ -51,11 +51,13 @@ afterEach(async () => {
   await Promise.all(worlds.splice(0).map((each) => each.close()));
 });
 
-async function world(): Promise<ModerationWorld> {
+async function world(
+  config: NonNullable<Parameters<typeof startModerationWorld>[0]>['config'] = {},
+): Promise<ModerationWorld> {
   const made = await startModerationWorld({
     admin: { loopbackPort: PORT },
     registration: 'approval',
-    config: { registration: 'approval' },
+    config: { registration: 'approval', ...config },
     unsynced: true,
   });
   worlds.push(made);
@@ -576,6 +578,22 @@ describe('the admin listener’s own name (ADR 0130 D-2.9)', () => {
     const moved = onServer(made, report.name);
     const offered = await moved.send('POST', '/admin/sign-in/passkey-options', { form: {} });
     expect(await offered.json()).toMatchObject({ rpId: report.name, allowCredentials: [] });
+    // Each listener's Passkeys page says of the old one that it works nowhere, and of the other
+    // listener's, which does work there, that it does.
+    const passkeysAt = async (at: AdminBrowser, token: string) =>
+      (await at.send('GET', '/admin/passkeys', { cookie: token })).text();
+    const again = await passkeySessionOn(moved, paths(made), clockOf(made));
+    const dead = `This passkey was made for another address, ${TEST_ADMIN_HOST}, and does not work here. Revoke it, and add a new one.`;
+    const onMoved = await passkeysAt(moved, again.token);
+    expect(onMoved).toContain(dead);
+    expect(onMoved).toContain(
+      'This passkey works only at the address it was made for, ride.example.',
+    );
+    const onTunnel = await passkeysAt(tunnel, there.token);
+    expect(onTunnel).toContain(dead);
+    expect(onTunnel).toContain(
+      `This passkey works only at the address it was made for, ${report.name}.`,
+    );
   });
 
   it('is changed by that command alone, which takes `new` and nothing else', async () => {
@@ -615,7 +633,7 @@ describe('the admin listener’s own name (ADR 0130 D-2.9)', () => {
       await browser.send('GET', '/admin/passkeys', { cookie: session.token })
     ).text();
     expect(listed).toContain(
-      'This passkey was made for the old address, localhost, and does not work here.',
+      'This passkey was made for the old address, localhost, and does not work here. Revoke it, and add a new one.',
     );
     // And the old one is revoked from the page.
     const old = (await made.freshRead((store) => store.listAdminPasskeys())).find(
@@ -632,6 +650,23 @@ describe('the admin listener’s own name (ADR 0130 D-2.9)', () => {
     expect(
       (await made.freshRead((store) => store.listAdminPasskeys())).map(({ rpId }) => rpId),
     ).toEqual([TEST_ADMIN_HOST]);
+  });
+
+  it('a passkey made for the main address works nowhere once that address has no admin pages, and its row says so', async () => {
+    const sentences = [];
+    for (const remotePath of [null, 'funnel'] as const) {
+      const made = await world({ remotePath });
+      const browser = onServer(made);
+      await passkeySessionOn(browser, paths(made), clockOf(made));
+      inFile(made, `update admin_passkey set rp_id = 'ride.example' returning 1`);
+      const session = await passkeySessionOn(browser, paths(made), clockOf(made));
+      const page = await browser.send('GET', '/admin/passkeys', { cookie: session.token });
+      sentences.push(/This passkey [^<]*ride\.example[^<]*/.exec(await page.text())?.[0]);
+    }
+    expect(sentences).toEqual([
+      'This passkey works only at the address it was made for, ride.example. To sign in here with a passkey, add one here.',
+      'This passkey was made for another address, ride.example, and does not work here. Revoke it, and add a new one.',
+    ]);
   });
 });
 

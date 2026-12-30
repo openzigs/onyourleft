@@ -109,7 +109,7 @@ interface AdminPages {
   readonly NOT_SIGNED_IN: PlainPage;
   readonly NOT_OPENED_HERE: PlainPage;
   readonly NOTHING_HERE: PlainPage;
-  readonly WRONG_ADDRESS: PlainPage;
+  readonly WRONG_ADDRESS: Readonly<Record<'tunnel' | 'loopback', PlainPage>>;
   readonly NEEDS_PASSKEY_HEADING: string;
   needsPasskeyBody(): string;
   readonly READ_CHECK_HEADING: string;
@@ -930,7 +930,16 @@ const INSTEAD: readonly (readonly [string, boolean, () => string])[] = [
   ],
   ['a form with no session', false, () => pages.plainPage(pages.NOT_SIGNED_IN)],
   ['a page opened from elsewhere', false, () => pages.plainPage(pages.NOT_OPENED_HERE)],
-  ['another address than the pages’ own', false, () => pages.plainPage(pages.WRONG_ADDRESS, true)],
+  [
+    'another address than the admin listener’s own',
+    false,
+    () => pages.plainPage(pages.WRONG_ADDRESS.loopback, true),
+  ],
+  [
+    'another address than the main listener’s',
+    false,
+    () => pages.plainPage(pages.WRONG_ADDRESS.tunnel, true),
+  ],
   [
     'a path the admin listener does not have',
     false,

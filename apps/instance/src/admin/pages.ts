@@ -453,20 +453,26 @@ export const NOT_OPENED_HERE: PlainPage = {
 export const commandBlock = (command: string): string =>
   `<pre class="copy"><code>${escapeHtml(command)}</code></pre>`;
 
-/** Where whoever may run a command on the host learns the address. A page for anybody never says it. */
-const WHERE_THE_PAGES_ARE = `<p>To open them, run this on the server machine. It prints their address and a code to sign in with:</p>
-${commandBlock(SETUP_COMMANDS.adminCode)}`;
-
 /**
- * At any other name than the listener's own. ⚠️ Whoever asks is not known, so
- * it does not say the name (ADR 0130, the amendment of 2026-12-30): a browser
- * keeps cookies apart by name and not by port, so the name is what keeps
- * another program on the owner's computer from being sent the sign-in.
+ * At any other name than the listener's own, one page for each listener. ⚠️
+ * Whoever asks is not known, so neither gives an address (ADR 0131): a browser
+ * keeps cookies apart by name and not by port, so the admin listener's name is
+ * what keeps another program on the owner's computer from being sent the
+ * sign-in. Each says how the owner learns its own: only the admin listener's
+ * is printed by the command.
  */
-export const WRONG_ADDRESS: PlainPage = {
-  title: 'Another address',
-  heading: 'The admin pages have their own address',
-  text: WHERE_THE_PAGES_ARE,
+export const WRONG_ADDRESS: Readonly<Record<'tunnel' | 'loopback', PlainPage>> = {
+  loopback: {
+    title: 'Another address',
+    heading: 'The admin pages have their own address',
+    text: `<p>To open them, run this on the server machine. It prints their address and a code to sign in with:</p>
+${commandBlock(SETUP_COMMANDS.adminCode)}`,
+  },
+  tunnel: {
+    title: 'Another address',
+    heading: 'The admin pages do not open at this address',
+    text: '<p>Open them at your server’s web address, the one riders use, with <code>/admin</code> after it.</p>',
+  },
 };
 
 /** On the admin listener, any path but the admin pages' and the setup's, for a browser. */
@@ -498,8 +504,10 @@ const readCheckForm = (csrf: string): string =>
 </form>
 <p data-passkey-unsupported>This browser cannot use a passkey on this page, or the page’s script is blocked. The pages that show no information about riders still open.</p>`);
 
-/** Nothing of which page it was, so the page is the same for them all. */
-/** What a page about riders answers with in its place. `form`: it was a form's change that was sent. */
+/**
+ * What a page about riders answers with in its place: nothing of which page it
+ * was, so it is the same for them all. `form`: it was a form's change that was sent.
+ */
 export const readCheckBody = (csrf: string, form: boolean): string =>
   `${form ? '<p class="problem" role="alert">Your change was not made. Make it again after this check.</p>\n' : ''}${readCheckForm(csrf)}`;
 
@@ -516,11 +524,12 @@ export interface PasskeyView {
   readonly lastUsedAt: number | null;
   readonly rpId: string;
   /**
-   * What it may do here: added under another owner key, added for another
-   * RP ID, unconfirmed (reads the pages that name no rider), or confirmed
+   * What it may do here: added under another owner key; added for an RP ID
+   * nothing here is served at, or for the other listener's, where it works;
+   * unconfirmed (reads the pages that name no rider), or confirmed
    * (reads every page and changes).
    */
-  readonly standing: 'other-owner' | 'other-host' | 'unconfirmed' | 'confirmed';
+  readonly standing: 'other-owner' | 'other-host' | 'other-listener' | 'unconfirmed' | 'confirmed';
 }
 
 /** What the Passkeys page draws. */
@@ -547,11 +556,11 @@ function standingText(passkey: PasskeyView): string {
     case 'other-owner':
       return '<p>Not usable: it was added under another owner key than OYL_INSTANCE_OWNER_KEY names now. Revoke it.</p>';
     case 'other-host':
-      // The admin listener's pages were at `localhost` before #5122, and are no more; another
-      // address's passkey may be in use there.
       return passkey.rpId === 'localhost'
-        ? '<p>This passkey was made for the old address, localhost, and does not work here. Remove it, and add a new one.</p>'
-        : `<p>This passkey works only at the address it was made for, ${escapeHtml(passkey.rpId)}. To sign in here with a passkey, add one here.</p>`;
+        ? '<p>This passkey was made for the old address, localhost, and does not work here. Revoke it, and add a new one.</p>'
+        : `<p>This passkey was made for another address, ${escapeHtml(passkey.rpId)}, and does not work here. Revoke it, and add a new one.</p>`;
+    case 'other-listener':
+      return `<p>This passkey works only at the address it was made for, ${escapeHtml(passkey.rpId)}. To sign in here with a passkey, add one here.</p>`;
     case 'unconfirmed':
       return `<p>This passkey is not confirmed yet, so it cannot make changes, or open the pages that show information about riders. If you added it yourself at the time shown, confirm it by running this on the server machine:</p>\n${commandBlock(SETUP_COMMANDS.adminPasskeysConfirm.replace('<id>', passkey.id))}`;
     case 'confirmed':

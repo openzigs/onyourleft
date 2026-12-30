@@ -37,6 +37,7 @@ import {
   type PasskeySession,
   csrfOnPage,
   expectNotSignedIn,
+  expectStandalone,
 } from './admin-testing.ts';
 import {
   DECISION_NOT_SHOWN_TEXT,
@@ -557,7 +558,10 @@ describe('the operator log entry is the decision’s: a log that cannot be writt
       form,
     });
     expect(answer.status).toBe(500);
-    expect(await answer.text()).toContain('Nothing was changed.');
+    const said = await answer.text();
+    expect(said).toContain('Nothing was changed.');
+    // Its stylesheet is in it: what failed may be what serves one (#5122).
+    await expectStandalone(answer.headers.get('content-security-policy'), said);
     expect(await queue(made)).toEqual([rider.athleteId]);
     expect(
       await made.freshRead(

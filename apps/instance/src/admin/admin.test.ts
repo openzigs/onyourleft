@@ -697,7 +697,11 @@ describe('every /admin response carries the admin headers exactly (#2641, ADR 00
     );
     expect(answer.status).toBe(421);
     const page = await answer.text();
-    expect(page).toContain('operator/cli.ts admin-code');
+    // The command prints the other listener's address, or none, so it is not named here.
+    expect(page).not.toContain('admin-code');
+    expect(page).toContain(
+      'Open them at your server’s web address, the one riders use, with <code>/admin</code> after it.',
+    );
     expect(page).not.toContain(TEST_ORIGIN);
     expect(page).not.toContain('<form');
     expect(page).not.toContain('signed in');

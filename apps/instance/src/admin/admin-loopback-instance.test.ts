@@ -177,6 +177,13 @@ describe('what the loopback listener tells a browser it has no page for (#5122)'
       first ??= page.body;
       expect(page.body, path).toBe(first);
       expect(page.body, path).not.toContain(TEST_ADMIN_HOST);
+      // `HEAD` has the page's own headers, and no body.
+      const head = await send(loopback, 'HEAD', path, { ...local, accept: BROWSER });
+      expect(head.status, path).toBe(404);
+      expect(head.body, path).toBe('');
+      for (const name of ['content-type', 'content-security-policy', 'x-frame-options']) {
+        expect(head.headers[name], `${path} ${name}`).toBe(page.headers[name]);
+      }
       for (const headers of [local, { ...local, accept: 'application/json' }]) {
         const app = await send(loopback, 'GET', path, headers);
         expect(app.status, path).toBe(404);
@@ -210,17 +217,27 @@ describe('what the loopback listener tells a browser it has no page for (#5122)'
     expect(sheet.status).toBe(421);
   });
 
-  it('never tells the pages’ name to somebody with no session who did not ask for it by name, whatever they ask', async () => {
-    const { loopback } = await start();
-    const port = String(loopback);
-    const paths = [
-      ...new Set([...ADMIN_ROUTES, ...SETUP_ROUTES].map((route) => route.path)),
-      ...['/', '/admin', '/admin/', '/admin/no-such-page', '/setup/no-such-page', '/v1/server'],
-    ];
-    const hosts = ['localhost', `localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`];
-    const others = ['', 'ride.example', `oyl-other123.localhost:${port}`, `.localhost:${port}`];
-    let asked = 0;
-    for (const host of [...hosts, ...others]) {
+  // One case for each address, about 250 requests in each: all in one came near the time limit.
+  it.each([
+    ['localhost', () => 'localhost'],
+    ['localhost and the port', (port: string) => `localhost:${port}`],
+    ['127.0.0.1', (port: string) => `127.0.0.1:${port}`],
+    ['::1', (port: string) => `[::1]:${port}`],
+    ['no name', () => ''],
+    ['the public name', () => 'ride.example'],
+    ['another instance’s name', (port: string) => `oyl-other123.localhost:${port}`],
+    ['an empty label', (port: string) => `.localhost:${port}`],
+  ])(
+    'never tells the pages’ name to somebody with no session, whatever they ask at %s',
+    async (_name, hostAt) => {
+      const { loopback } = await start();
+      const port = String(loopback);
+      const host = hostAt(port);
+      const paths = [
+        ...new Set([...ADMIN_ROUTES, ...SETUP_ROUTES].map((route) => route.path)),
+        ...['/', '/admin', '/admin/', '/admin/no-such-page', '/setup/no-such-page', '/v1/server'],
+      ];
+      let asked = 0;
       for (const path of paths) {
         for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS']) {
           const answer = await send(
@@ -237,22 +254,23 @@ describe('what the loopback listener tells a browser it has no page for (#5122)'
             method === 'POST' ? 'code=AAAA-BBBB-CCCC-DDDD' : undefined,
           );
           const all = `${JSON.stringify(answer.headers)}${answer.body}`;
-          expect(all, `${method} ${path} at ${host}`).not.toContain(TEST_ADMIN_LABEL);
+          expect(all, `${method} ${path}`).not.toContain(TEST_ADMIN_LABEL);
           asked += 1;
         }
       }
-    }
-    expect(asked).toBeGreaterThan(1_000);
-    // The control: at the name itself a passkey is asked for by it, so the label looked for is the one served.
-    const own = `${TEST_ADMIN_HOST}:${port}`;
-    const options = await send(loopback, 'POST', '/admin/sign-in/passkey-options', {
-      host: own,
-      origin: `http://${own}`,
-      'sec-fetch-site': 'same-origin',
-      'content-type': 'application/x-www-form-urlencoded',
-    });
-    expect(options.body).toContain(TEST_ADMIN_LABEL);
-  });
+      expect(asked).toBe(paths.length * 6);
+      expect(asked).toBeGreaterThan(200);
+      // The control: at the name itself a passkey is asked for by it, so the label looked for is the one served.
+      const own = `${TEST_ADMIN_HOST}:${port}`;
+      const options = await send(loopback, 'POST', '/admin/sign-in/passkey-options', {
+        host: own,
+        origin: `http://${own}`,
+        'sec-fetch-site': 'same-origin',
+        'content-type': 'application/x-www-form-urlencoded',
+      });
+      expect(options.body).toContain(TEST_ADMIN_LABEL);
+    },
+  );
 });
 
 describe('the loopback listener serves /admin and nothing else (#2643)', () => {

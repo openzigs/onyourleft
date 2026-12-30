@@ -2374,7 +2374,7 @@ first asks for your passkey, which needs the page's one script.
 - **What protects it.** Every form carries the session's own token, and every `POST` must come from
   the instance's own page (`Origin` exactly `OYL_INSTANCE_ORIGIN`, and `Sec-Fetch-Site:
   same-origin` where the browser sends it), or it is refused and changes nothing. A request for
-  another host name is told that the pages have an address of their own, and not which. Every `/admin`
+  another host name is told that the pages do not open there and how you find the right address, and not the address. Every `/admin`
   answer carries a strict policy
   (no inline script or style, never framed, never cached) and **no** `Access-Control-Allow-Origin`.
   The API never reads the cookie: a `/v1/*` request carrying it is answered exactly as without it,
@@ -2466,9 +2466,9 @@ first asks for your passkey, which needs the page's one script.
     Tests of this repository add one and sign in with it in Chromium, with a software authenticator.
   - **Firefox**: it opened the name and accepted it for a passkey (Firefox 162, Playwright's build), and
     that build has no passkey to finish with.
-  - **Safari**: whether it opens the name depends on macOS. People report in [WebKit's
-    bug 160504](https://bugs.webkit.org/show_bug.cgi?id=160504) that it opens on macOS 26 and not on
-    macOS 15.7. Safari's engine opened it on macOS 26 when it was tried
+  - **Safari**: whether it opens the name depends on macOS. A report in [WebKit's
+    bug 160504](https://bugs.webkit.org/show_bug.cgi?id=160504) says that it opens on macOS 26 and not on
+    macOS 15.7, and a WebKit engineer says there that the change was made in macOS itself. Safari's engine opened it on macOS 26 when it was tried
     (WebKit 27.2, Playwright's build), with no passkey tried. Where the page does not open, or no passkey
     can be added, use Chrome.
   - **Not tried**: a real passkey on this name in any browser, and Edge and Safari themselves.

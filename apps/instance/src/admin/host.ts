@@ -6,9 +6,10 @@
  * eight characters random and different on every instance.
  *
  * A browser sends a `localhost` cookie to every port of the computer. It
- * sends one of this name to this name alone, so another local server, or a
- * second instance forwarded to the same computer, is never sent the admin
- * session.
+ * sends one of this name to this name alone, whatever the port, so another
+ * local server, or a second instance forwarded to the same computer, is not
+ * sent the admin session unless it is asked for by this name. So no answer
+ * gives the name to somebody who is not signed in (ADR 0131).
  *
  * The name is made once, by whatever needs it first, and kept in the
  * instance's database (`admin_host`), so the pages, `operator admin-code` and

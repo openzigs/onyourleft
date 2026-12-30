@@ -498,7 +498,9 @@ describe('a passkey sign-in, refused by name and changing nothing (#2642)', () =
     const page = await (
       await handler(adminRequest('GET', '/admin/passkeys', { cookie: await codeSession(world) }))
     ).text();
-    expect(page).toContain('This passkey works only at the address it was made for, old.example.');
+    expect(page).toContain(
+      'This passkey was made for another address, old.example, and does not work here. Revoke it, and add a new one.',
+    );
   });
 });
 
