@@ -246,9 +246,9 @@ trust the instance's pushes, their silence, or its logs**: whoever holds the ins
 send to it, or send nothing.
 
 **On the same box**, in this order. The instance stays stopped until step 9, and riders stay out until
-step 12. Work over the tailnet, in the deploy folder of the clone. The second command names the running
-image in `.env`, which every `docker compose` command below needs (skip it on a box with no `.deployed`,
-where `.env` names it already):
+step 12. Work over the tailnet, in the deploy folder of the clone. The second command makes
+sure that `.env` names the running image, which every `docker compose` command below needs. `deploy.sh`
+keeps it so, but an older one did not (skip it on a box with no `.deployed`):
 
 ```bash
 cd apps/instance/deploy/vps
@@ -356,7 +356,7 @@ sudo sed -i "s|^OYL_INSTANCE_IMAGE=.*|OYL_INSTANCE_IMAGE=$(sed -n 's/^image=//p'
    ([vps.md 6.2](vps.md#62-deploy); from this folder, `sudo -g docker bash deploy.sh <tag>`). A deploy
    starts the backups again too, which is why step 5 made a copy. If it ends in `FAIL` and goes back to the
    old image, stop both again (step 1's command) and wait for a tag that comes up. If it worked, run the
-   `sed` command above once more, so that `.env` names the new image. If the way in was not in the code,
+   `sed` command above once more: it changes nothing where the deploy already named the new image. If the way in was not in the code,
    start the image you had:
 
    ```bash
