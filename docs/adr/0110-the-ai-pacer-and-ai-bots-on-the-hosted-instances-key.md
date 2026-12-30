@@ -61,3 +61,14 @@ superseding ADR, so the ruling needs one.
    ADR 0105's entry of 2026-12-04 proposed, and move it on the measured cost per riding hour.
    **Answered 2026-12-09**: it ships at **0**; the owner sets the figure in `.env` after the #3516
    measurement on the server.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-30** — **[ADR 0129](0129-a-membership-for-riding-together-on-the-hosted-server.md)
+  supersedes point 1 in part, from the day the beta ends** ([#5116](https://github.com/openzigs/onyourleft/issues/5116)).
+  Until then nothing here changes. After it, the minutes of the AI pacer and the AI bots on the project's key
+  belong to the AI tier. Point 3 stands: each call is still admitted and counted one by one.

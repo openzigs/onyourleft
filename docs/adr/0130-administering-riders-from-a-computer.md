@@ -12,8 +12,7 @@
   [#5119](https://github.com/openzigs/onyourleft/issues/5119) (riders),
   [#5123](https://github.com/openzigs/onyourleft/issues/5123) (audit log) and
   [#5124](https://github.com/openzigs/onyourleft/issues/5124) (phone alerts)
-- **Number**: **0130**. The open pull request
-  [#5118](https://github.com/openzigs/onyourleft/pull/5118) claims 0129
+- **Number**: **0130**, the next free one after ADR 0129
 - **Supersedes in part, once accepted**: [ADR
   0069](0069-the-instances-own-admin-pages-and-a-tls-only-admin-channel.md) D-1, D-2, D-4, D-5, D-8 and D-9,
   [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md) D-5.2, and [ADR
