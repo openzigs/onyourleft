@@ -2334,7 +2334,8 @@ first asks for your passkey, which needs the page's one script.
 - **Rate limits.** At most 10 sign-in attempts a minute from one address (read through
   `OYL_INSTANCE_CLIENT_ADDRESS_HEADER` behind the tunnel) and 30 a minute from everybody — a code
   redeemed and a passkey sign-in begun or finished alike — counted before any code or passkey is
-  looked at; and at most 30 passkey checks for a change a minute in one session.
+  looked at; and at most 30 passkey checks a minute in one session, for a change or for reading, counted
+  together.
 - **What is logged** in the operator log (above): `admin_code_minted` when the CLI mints a code
   (`voided_unused` when it voided a live one), `admin_sign_in` for each sign-in (source
   `admin_tunnel`, naming the owner; `code` or `passkey`), `admin_passkey_enrolled` (its algorithm),
@@ -2350,7 +2351,7 @@ first asks for your passkey, which needs the page's one script.
   flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
   out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
   used, which is kept in the database and shown on no page. `migrate … down` refuses to undo
-  migration 0044 while the log holds an admin entry.
+  migration 0071 while an entry names a passkey, and before that 0044 while the log holds an admin entry.
 - ⚠️ **Through the tunnel, Cloudflare's edge sees these pages in full**, the cookie and every code
   you type there included (ADR 0069 D-3). Use the app's sealed Operate area when that matters.
 
@@ -2382,7 +2383,9 @@ first asks for your passkey, which needs the page's one script.
      `open`, the address.
   2. Open that address in the browser you use for the admin pages, and sign in with the code. `localhost:8788/admin`
      does not show it.
-  3. On **Passkeys**, press **Add a passkey**. You are signed out.
+  3. On **Passkeys**, press **Add a passkey**. You are signed out. If you hold ten passkeys already
+     there is no such button: revoke one on the server machine first, as in step 6, and open the page
+     again.
   4. Confirm it on the server machine: `… cli.ts admin-passkeys list` shows each passkey's id and when
      it was added. Check that the newest is the one you just added, then run
      `… cli.ts admin-passkeys confirm <id>`.
@@ -2417,7 +2420,9 @@ first asks for your passkey, which needs the page's one script.
     that build has no passkey to finish with.
   - **Safari**: whether it opens the name depends on macOS. People report in [WebKit's
     bug 160504](https://bugs.webkit.org/show_bug.cgi?id=160504) that it opens on macOS 26 and not on
-    macOS 15.7. Where the page does not open, or no passkey can be added, use Chrome.
+    macOS 15.7. Safari's engine opened it on macOS 26 when it was tried
+    (WebKit 27.2, Playwright's build), with no passkey tried. Where the page does not open, or no passkey
+    can be added, use Chrome.
   - **Not tried**: a real passkey on this name in any browser, and Edge and Safari themselves.
 - **What it changes.** The listener marks its own requests as loopback; no header and no peer
   address can do that, so a request on the main listener is a tunnel request whatever it carries. It

@@ -299,6 +299,37 @@ describe('the passkey check a page that names a rider asks for (ADR 0130 D-6)', 
     expect(await post(newer)).toBe(400);
   });
 
+  it('shares its limit of 30 a minute with the checks for a change, whichever used it up', async () => {
+    const made = await world();
+    const browser = onServer(made);
+    const session = await staleSession(made, browser);
+    const csrf = await csrfOnPage(browser, session.token, '/admin/status');
+    const ask = (path: string, form: Record<string, string>) =>
+      browser.send('POST', path, { cookie: session.token, form: { csrf, ...form } });
+    const toRead = () => ask('/admin/read-check/options', {});
+    const toChange = () => ask('/admin/step-up', { action: 'backup_now' });
+    for (const [first, then] of [
+      [toChange, toRead],
+      [toRead, toChange],
+    ] as const) {
+      for (let i = 0; i < 30; i += 1) expect((await first()).status, String(i)).toBe(200);
+      const refused = await then();
+      expect(refused.status).toBe(429);
+      if (then === toRead) expect(refused.headers.get('retry-after')).toBe('60');
+      expect(await opens(browser, session.token)).toBe(403);
+      made.clock.ms += 60_000;
+      expect((await then()).status).toBe(200);
+      made.clock.ms += 60_000;
+    }
+    // A minute on, the page opens again.
+    const checked = await browser.send('POST', '/admin/read-check', {
+      cookie: session.token,
+      form: await readForm(browser, session),
+    });
+    expect(checked.status).toBe(303);
+    expect(await opens(browser, session.token)).toBe(200);
+  });
+
   it('counts a page about riders that was refused for want of a check, and tells the owner’s phone of none', async () => {
     const made = await world();
     const browser = onServer(made);
