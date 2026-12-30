@@ -48,7 +48,8 @@
 #
 # The second form is how the release workflow reads each platform of a pushed
 # image (`skopeo copy ... docker-archive:FILE`); the first is how
-# scripts/check-instance-image.sh reads the image it built (IMG009).
+# scripts/check-instance-image.sh reads the image it built (IMG009), and
+# deploy/vps/restic.sh the off-box backup's restic image (#5099).
 #
 # Its own suite: bash scripts/check-image-layers.test.sh
 

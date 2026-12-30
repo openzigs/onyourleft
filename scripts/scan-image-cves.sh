@@ -30,7 +30,9 @@
 # image built from this public tree on a public base, which anyone can scan
 # for themselves. Trivy's JSON report is written where --report says.
 #
-# Run by .github/workflows/scan-instance-image.yml on the instance image.
+# Run by .github/workflows/scan-instance-image.yml on the instance image, by
+# deploy/vps/deploy.sh on the one it built, and by deploy/vps/restic.sh on the
+# off-box backup's restic image, which has no project VEX document (#5099).
 #
 # Rules:
 #   CVE001  the scan did not run (no Trivy, no image, no database)

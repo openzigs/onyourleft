@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Scan the instance image for CVEs (#3776).
+# Scan the instance image, and the off-box backup's restic image, for CVEs
+# (#3776, #5099).
 #
 # Builds apps/instance/Dockerfile and runs scripts/scan-image-cves.sh on it:
 # red on a CRITICAL or HIGH vulnerability that has a fix and that no VEX
@@ -34,6 +35,16 @@
 # TRIVY_* variable, so neither file can clear a finding; both are in `paths:`
 # all the same, so a pull request that adds one runs this scan.
 #
+# #5099: the restic image is scanned here too, in a job of its own (the
+# matrix), so one image's finding never hides the other's. Until then nothing
+# scanned it between deploys, and a box found out when its build refused. It
+# is built by `restic.sh build` itself, the only builder the box has, so what
+# is scanned, the VEX documents and the gate are the box's own. The runner
+# stands in for a deployed clone by naming its own checkout in `.deployed`;
+# no deployment is named or reached. The restic it built then runs the two
+# suites' real-restic halves: a backup, a check and a restore, each over a
+# throwaway local repository.
+#
 # No secret: `contents: read`. Trivy, cosign and regctl are pinned by version
 # and SHA-256, read on 2026-12-05 from each release's own checksum list.
 # Standard runner label only (CLAUDE.md section 8).
@@ -49,6 +60,16 @@ on:
       - pnpm-lock.yaml
       - scripts/scan-image-cves.sh
       - apps/instance/deploy/instance.vex.json
+      - apps/instance/deploy/vps/restic/Dockerfile
+      - apps/instance/deploy/vps/restic.sh
+      - apps/instance/deploy/vps/restic.compose.yaml
+      - apps/instance/deploy/vps/restic.test.sh
+      - apps/instance/deploy/vps/restore-drill.sh
+      - apps/instance/deploy/vps/restore-drill.test.sh
+      - apps/instance/deploy/vps/lib.sh
+      - scripts/check-build-provenance.sh
+      - scripts/check-image-layers.sh
+      - scripts/mirror-dhi-image.sh
       - scripts/verify-dhi-image.sh
       - scripts/dhi/dhi-2.pub
       - .trivyignore
@@ -61,6 +82,16 @@ on:
       - pnpm-lock.yaml
       - scripts/scan-image-cves.sh
       - apps/instance/deploy/instance.vex.json
+      - apps/instance/deploy/vps/restic/Dockerfile
+      - apps/instance/deploy/vps/restic.sh
+      - apps/instance/deploy/vps/restic.compose.yaml
+      - apps/instance/deploy/vps/restic.test.sh
+      - apps/instance/deploy/vps/restore-drill.sh
+      - apps/instance/deploy/vps/restore-drill.test.sh
+      - apps/instance/deploy/vps/lib.sh
+      - scripts/check-build-provenance.sh
+      - scripts/check-image-layers.sh
+      - scripts/mirror-dhi-image.sh
       - scripts/verify-dhi-image.sh
       - scripts/dhi/dhi-2.pub
       - .trivyignore
@@ -78,9 +109,13 @@ concurrency:
 
 jobs:
   scan:
-    name: Scan the instance image for CVEs
+    name: Scan the ${{ matrix.image }} image for CVEs
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [instance, restic]
     permissions:
       contents: read
     steps:
@@ -122,16 +157,19 @@ jobs:
       # The final stage's base: the image the scanned one is built on. Its
       # VEX document is the one that speaks for the packages this image runs.
       - name: Verify the base image and keep its VEX document
+        if: matrix.image == 'instance'
         run: |
           base="$(awk 'tolower($1) == "from" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { image = $i; break } } END { print image }' apps/instance/Dockerfile)"
           bash scripts/verify-dhi-image.sh --vex-dir "${RUNNER_TEMP}/vex" "${base}"
 
       - name: Build the image
+        if: matrix.image == 'instance'
         run: |
           docker build --quiet --build-arg "OYL_INSTANCE_COMMIT=${GITHUB_SHA}" \
             -f apps/instance/Dockerfile -t onyourleft-instance:scan .
 
       - name: Scan
+        if: matrix.image == 'instance'
         run: |
           # nullglob: with no document the glob is empty, not its own
           # pattern, so the guard below can fire (#3803's review).
@@ -141,3 +179,30 @@ jobs:
           [ "${#vex[@]}" -gt 0 ] || { echo '::error::No VEX document was kept for the base image.'; exit 1; }
           bash scripts/scan-image-cves.sh "${vex[@]}" \
             --project-vex apps/instance/deploy/instance.vex.json onyourleft-instance:scan
+
+      # The box's own build, scan and refusal. Its stdout is PASS and FAIL
+      # lines; on a red scan, stderr names each finding.
+      - name: Build and scan the restic image
+        if: matrix.image == 'restic'
+        run: |
+          printf 'commit=%s\n' "$(git rev-parse HEAD)" > apps/instance/deploy/vps/.deployed
+          bash apps/instance/deploy/vps/restic.sh build
+
+      # The suites SKIP these cases when they are given no restic 0.20, which
+      # here would be a pass that proved nothing, so a SKIP is a failure.
+      - name: Back up, check and restore with the restic it built
+        if: matrix.image == 'restic'
+        shell: bash
+        run: |
+          image="$(sed -n 's/^OYL_RESTIC_IMAGE=//p' apps/instance/deploy/vps/.env)"
+          container="$(docker create "${image}")"
+          docker cp "${container}:/usr/local/bin/restic" "${RUNNER_TEMP}/restic"
+          docker rm "${container}" > /dev/null
+          export OYL_TEST_RESTIC="${RUNNER_TEMP}/restic"
+          for suite in restic restore-drill; do
+            bash "apps/instance/deploy/vps/${suite}.test.sh" | tee "${RUNNER_TEMP}/${suite}.out"
+            if grep '^SKIP real restic' "${RUNNER_TEMP}/${suite}.out"; then
+              echo '::error::The suite did not run the restic this job built.'
+              exit 1
+            fi
+          done
