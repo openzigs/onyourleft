@@ -62,6 +62,8 @@ superseding ADR, so the ruling needs one.
    **Answered 2026-12-09**: it ships at **0**; the owner sets the figure in `.env` after the #3516
    measurement on the server.
 
+---
+
 ## Amendments
 
 Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.

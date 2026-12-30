@@ -36,17 +36,24 @@ account with a paid membership or a free month. ADR 0128 uses both words the sam
 **Accepted by the maintainer on 2026-12-30**, for the project's own hosted server:
 
 - the six decisions in D-1, and the plan built on them in D-2 to D-12;
-- **iOS** (Q1): both tiers are to be sold in the iOS app as well as on the web, **later**. Until that is built,
-  nothing a fee buys works in the iOS app;
+- **iOS** (Q1): **the membership is to be sold in the iOS app as well as on the web, later**. Until that is
+  built, what a fee buys is left out of the iOS app. In D-9's table this is option B, in-app purchase beside the
+  web, and it is not option A, the web only. As option B has it, the AI tier works there only once it is sold
+  there too;
 - **an account with no membership** keeps sync, backup, history, export and deletion, and sees *Upcoming* (Q2);
 - **guests** (Q3): 4 at a time in a member's private room, free. The number is a setting;
-- **a ride under way goes on to its end**, and the trainer is never disturbed (Q4);
+- **a ride under way goes on to its end**, and the trainer is never disturbed; coming back after more than 10
+  minutes away is checked again (Q4);
 - **3 AI write-ups**, once for each account (Q5), and **2 GB for everybody** (Q6);
 - **the free month needs no card** (Q7);
 - **the AI pacer and AI bots** belong to the AI tier after the beta (Q8);
 - **the ceiling stays at $20 a month** until the AI tier opens (Q9);
 - **60 days' notice** before the beta ends (Q10);
 - **race times already shared stay** when a membership ends, and the rider can stop sharing at any moment (Q12).
+
+**Settled by this ADR after the answers were given**, and not part of them: the check on a return when the last
+one is over 24 hours old, and on a *Join* to a different ride (D-4). It is the author's detail. It closes a gap
+in the 10 minutes and changes nothing that was answered.
 
 **Still open.** None of these follows from the acceptance:
 
@@ -94,8 +101,9 @@ Three things already decided still hold, and this ADR does not touch them:
 | 3.1.3(f) | A free companion to a paid web tool needs no in-app purchase. It names four: *"VoIP, Cloud Storage, Email Services, or Web Hosting"* | **We are none of the four** |
 | 3.1.2(a) | *"multiplayer support"* and *"cloud support"* are examples of a proper subscription | The membership could be sold as one |
 
-ADR 0106 had not read 3.1.3(b) and (f), and hoped one of them would allow an iOS app with no purchase
-in it. On their words, **neither does**.
+ADR 0106 had not read 3.1.3(b) and (f), and hoped that one of them would let the iOS app open what was bought
+on the web with no purchase in the app. On their words, **neither does**. An iOS app that opens nothing that was
+bought is another matter: ours has nothing to buy, and is in the store.
 
 **Google**, *Payments* policy
 (<https://support.google.com/googleplay/android-developer/answer/9858738>) and Google's own
@@ -232,9 +240,10 @@ the membership at *Join*, and the AI tier when the AI pacer or the AI bots start
   connection from a rider who left, so one time covers both. Without it, a lapsed member could come back
   to an always-on ride for ever. A rider who stays in one may ride until they leave;
 - **leaving and coming back does not stretch it.** The 10 minutes count from leaving, so by themselves they
-  could be used again and again. *Join* therefore also reads the membership again **when the last read is more
-  than 24 hours old**, however short the time away, and **at any *Join* to a different ride**. Only a *Join*
-  reads it: it never takes a seat from somebody who is riding, and never touches the trainer;
+  could be used again and again. This is a detail settled here, after Q4 was answered. *Join* therefore also
+  reads the membership again **when the last read is more than 24 hours old**, however short the time away,
+  and **at any *Join* to a different ride**. Only a *Join* reads it: it never takes a seat from somebody who
+  is riding, and never touches the trainer;
 - **a rider whose return is refused is still pedalling, so they go on riding alone**, in the same gradient
   session, as ADR 0128 D-9.2 and D-16.4 have it;
 - **an AI tier that ends mid-ride** leaves the AI pacer and AI bots as they are for that ride. Each call is
@@ -263,7 +272,7 @@ A guest needs an account, and to be 18 or over, and pays nothing.
 - The places are the room maker's, and members in the room do not use them up. The fifth guest is told
   that the room has no guest place left.
 - **A guest is refused in the same words when the host has no membership now**, and the two answers are the
-  same byte for byte, so nobody learns that a host stopped paying. A guest who is already riding stays.
+  same byte for byte, so the answer does not say that a host stopped paying. A guest who is already riding stays.
 - **The code tells a stranger nothing.** The tests of the account, and of being 18 or over, come before the
   code is looked at. A wrong code, and the code of a cancelled ride, get the one answer they get today. Only
   somebody who holds a right code can be told that there is no guest place.
@@ -275,7 +284,7 @@ something to try it once. If everybody must pay, that ride does not happen, and 
 membership is for. A guest costs almost nothing to serve. **Why a limit:** with none, one membership
 serves a whole club. *Instead*: members only, which is simpler to build and to explain; or any number.
 
-This is an exception to D-1.2, so it needs the maintainer's word.
+This is an exception to D-1.2, and the maintainer agreed to it on 2026-12-30 (Q3).
 
 ### D-6 — How the beta ends
 
@@ -288,7 +297,8 @@ This is an exception to D-1.2, so it needs the maintainer's word.
 4. **Each beta rider still gets the free month**, whenever they choose to start it. The beta does not use
    it up.
 5. The beta cannot end this way until the maintainer has recorded the risk acceptance, the terms of sale
-   are published and D-9 is settled for iOS. Until then it goes on, free.
+   are published and, if an iOS app reaches the hosted server by then, the server's switch for iOS works (D-9,
+   build issue j). Until then it goes on, free.
 
 ### D-7 — The free month needs no card
 
@@ -356,7 +366,8 @@ ADR 0106's Q5). It now is. A membership used in the app makes it sharper than wr
 | **C. A link for US riders** | Apple's commission on it was none when ADR 0106 was written, under appeal; not re-read. The app must know its storefront. It also reverses D-1.6 | The link is allowed. **The words do not say it replaces in-app purchase**, so it adds to B |
 | **D. Nothing a fee buys works in the iOS app** | No fee. On an iPhone a member has no rides with others, no new results, no comparing and nothing of the AI tier, neither its write-ups nor its pacer and bots | Nothing to unlock. What is free stays: riding alone, sync, history, export, deletion, the 3 write-ups and the rider's own key. Today's position is stricter: iOS hides the server ([#1773](https://github.com/openzigs/onyourleft/issues/1773)) |
 
-**Accepted: B, and D for as long as B is not built. Not A.** So once anything is sold, the iOS app has
+**Accepted: selling in the iOS app beside the web (B), later, and nothing a fee buys in the iOS app until that is
+built (D). Not the web only (A).** So once anything is sold, the iOS app has
 **none of what a fee buys** until it sells the same thing itself. If the AI tier is not on sale there, it does
 not work there. **B reverses D-1.6 for iOS**, from the day its own ADR is accepted. Had D-1.6 stayed for
 everybody, D would have been the only option that fits both it and Apple's words, for good.
@@ -523,7 +534,7 @@ change until then.
 | `docs/moderation/dsa-scope.md:177` | A question on taking payment stays open *"because no checkout opens"* | A new dated entry, written before a checkout opens. The dated entries of the beta stay as they are |
 | `docs/moderation/illegal-content-risk-assessment.md:426` | Lists *"any revenue, sponsorship or paid tier"* as a change that calls for a new look | The new look is made before a checkout opens, and recorded there with a date |
 | `apps/instance/src/errors.ts:226` | Free write-ups once, *"and a monthly allowance starts again next month"* | True as it stands. Read again when the tier is built |
-| [#5114](https://github.com/openzigs/onyourleft/issues/5114)'s welcome page, in the open pull request #5125 | *"Joining is free, and by invitation at present."* | True until the beta ends. Then: *"An account is free, and by invitation at present. Riding with others needs a membership."* Still no price there while the app can open it (D-9) |
+| [#5114](https://github.com/openzigs/onyourleft/issues/5114)'s welcome page, in the open pull request #5125 | That joining is by invitation, with nothing to pay during the test. Its words may still change | True until the beta ends. Then: *"An account is free, and by invitation at present. Riding with others needs a membership."* Still no price there while the app can open it (D-9) |
 | [#3504](https://github.com/openzigs/onyourleft/issues/3504)'s text | *"Sync, history and rooms are free within limits"* | *"Sync and history are free; riding with others is for members after the beta"* |
 
 **Still true**: *"The app is free, on the App Store and on Google Play"* (`store-links.tsx:19`), that files
@@ -585,21 +596,22 @@ enough.
 | d | The free month, and its count by address | 3 | a |
 | e | What a rider without a membership sees in the app | 3 | b, and D-13's words |
 | f | The end of the beta: the notice, and the switch from *everybody has everything* | 3 | a to e |
-| g | The AI tier's allowances and its closed-when-full checkout | 3 | #3516, Q8, Q9 |
+| g | The AI tier's allowances and its closed-when-full checkout | 3 | #3516, then the price and the new ceiling |
 | h | The public texts of D-13. Those inside the app ship in a release before the date | 3 | The date the beta ends |
-| i | An ADR for in-app purchase on iOS, then its build | 2, then 8 | Q1 |
-| j | What the server offers on each platform, told to the app and held by the server | 3 | Q1; **before the first iOS build that reaches the hosted server** |
+| i | An ADR for in-app purchase on iOS, then its build | 2, then 8 | Nothing. It comes before any price in that app |
+| j | What the server offers on each platform, told to the app and held by the server | 3 | a. **Before the first iOS build that reaches the hosted server** |
 
 ## What the maintainer was asked
 
-**Q1 to Q10 and Q12 were answered on 2026-12-30, each as recommended. Q11 is open.**
+**Q1 to Q10 and Q12 were answered on 2026-12-30, each as recommended. Q11 is open.** The
+questions stand as they were put.
 
 | | Question | Recommended | Instead |
 |---|---|---|---|
 | **Q1** | What does the iOS app do about **everything a fee buys**: rides with others, new results, comparing and the AI tier? **Settled before an iOS app that reaches the hosted server is submitted** | **Sell both tiers in the iOS app too, beside the web (B). ⚠️ This reverses D-1.6 for iOS: the app would show prices and take payment.** Until it is built, none of what a fee buys works on iOS (D) | Keep D-1.6 everywhere, and none of it ever works on iOS (D for good). Or web only, against Apple's words (A) |
 | **Q2** | What does an account with no membership keep? | **Sync, backup, history, export, delete, and seeing *Upcoming*** | Export and delete only |
 | **Q3** | Friends in a member's private room? | **Yes, up to 4 guests at a time, free, the number a setting** | Members only; or no limit |
-| **Q4** | A membership or an AI tier that ends mid-ride? | **The ride goes on to its end as it began, AI pacer and bots included, and the trainer is never disturbed. Coming back is checked again after more than 10 minutes away, or when the last check is over 24 hours old** | None: the author advises against any other |
+| **Q4** | A membership or an AI tier that ends mid-ride? | **The ride goes on to its end as it began, AI pacer and bots included, and the trainer is never disturbed. Coming back after more than 10 minutes away is checked again** | None: the author advises against any other |
 | **Q5** | The 3 free write-ups? | **Keep them, once for each account, member or not** | Only in the AI tier |
 | **Q6** | Sell more storage? | **No. Everybody gets the same 2 GB** | A higher limit for members |
 | **Q7** | Does the free month need a card? | **No. The server gives it and it ends by itself** | Paddle's trial with no card, once finished; or a card first |
