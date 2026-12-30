@@ -2374,7 +2374,8 @@ first asks for your passkey, which needs the page's one script.
 - **What protects it.** Every form carries the session's own token, and every `POST` must come from
   the instance's own page (`Origin` exactly `OYL_INSTANCE_ORIGIN`, and `Sec-Fetch-Site:
   same-origin` where the browser sends it), or it is refused and changes nothing. A request for
-  another host name is told that the pages have an address of their own, and not which. Every `/admin` answer carries a strict policy
+  another host name is told that the pages have an address of their own, and not which. Every `/admin`
+  answer carries a strict policy
   (no inline script or style, never framed, never cached) and **no** `Access-Control-Allow-Origin`.
   The API never reads the cookie: a `/v1/*` request carrying it is answered exactly as without it,
   and a plaintext `/v1/operate/*` request is still refused `sealed_required`.
@@ -2394,8 +2395,8 @@ first asks for your passkey, which needs the page's one script.
   its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong form
   token; a foreign origin; a passkey check for reading that did not pass (`read_check`, and
   `read_check_counter` for its signature counter); and a page that names a rider asked for with no
-  such check in the last 15 minutes, or without a confirmed passkey (`read_locked`)) with how many there were and no athlete, so a
-  flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
+  such check in the last 15 minutes, or without a confirmed passkey (`read_locked`)) with how many there were
+  and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts. Sign-out and a session timing
   out are not logged. No entry names a code, a session or an address. A sign-in names the passkey
   used, which is kept in the database and shown on no page. `migrate … down` refuses to undo
   migration 0071 while an entry names a passkey, and before that 0044 while the log holds an admin entry.
@@ -2413,8 +2414,8 @@ first asks for your passkey, which needs the page's one script.
   keep cookies apart by port, so the name is what keeps your sign-in from another program on this
   computer, as long as that program does not know it. No page shows it to somebody who is not signed
   in: `localhost:8788/admin` says only that the pages have an address of their own and which command
-  prints it. Every other path there is `not_found`, which a browser is shown as a page. The home compose file publishes it as `127.0.0.1:8788:8788`, on the
-  host's loopback only and on the same port on both sides: the instance checks that `Host` is its
+  prints it. Every other path there is `not_found`, which a browser is shown as a page. The home
+  compose file publishes it as `127.0.0.1:8788:8788`, on the host's loopback only and on the same port on both sides: the instance checks that `Host` is its
   own name, `oyl-` and eight letters and digits and `.localhost`, with the port it listens on, so a
   remapped port would be refused. Open it by that name, not as `127.0.0.1`: an IP address cannot be
   a passkey's RP ID. `localhost` serves the first-run setup, and for `/admin` only tells you how
@@ -2428,8 +2429,8 @@ first asks for your passkey, which needs the page's one script.
   1. On the server machine, mint a code:
      `docker compose exec instance node src/operator/cli.ts admin-code`. It prints the code and, as
      `open`, the address.
-  2. Open that address in the browser you use for the admin pages, and sign in with the code. `localhost:8788/admin`
-     does not show it.
+  2. Open that address in the browser you use for the admin pages, and sign in with the
+     code. `localhost:8788/admin` does not show it.
   3. On **Passkeys**, press **Add a passkey**. You are signed out. If you hold ten passkeys already
      there is no such button: revoke one on the server machine first, as in step 6, and open the page
      again.
@@ -2497,8 +2498,8 @@ first asks for your passkey, which needs the page's one script.
   here.
 - ⚠️ **Other software on this machine.** Any page or program on the machine can reach port 8788. The
   sign-in cookie is sent to this listener's own name and to no other, whatever the port, so a program
-  that learns the name can be sent it. Every `POST` must come from exactly that address. A program that copies the cookie can still read pages, and those that name a
-  rider for as long as your last passkey check is fresh.
+  that learns the name can be sent it. Every `POST` must come from exactly that address. A program that copies the cookie can still
+  read pages, and those that name a rider for as long as your last passkey check is fresh.
 - ⚠️ **On Docker Desktop, the tunnel container can reach this listener.** This was measured on
   2026-11-15 with Docker 29.5.3 on macOS. A container on any compose network reaches a port
   published on `127.0.0.1` through `host.docker.internal`, and arrives from Docker's own gateway
