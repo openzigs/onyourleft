@@ -493,6 +493,8 @@ const INSTANCE_NODE_ADAPTER_FILES = [
   // key file and Node's Ed25519, and its entry point.
   'apps/instance/src/operator/drill-client.ts',
   'apps/instance/src/operator/drill.ts',
+  // #5124: the topic's file and the push over `node:https`; `phone-alerts.ts` beside it names no builtin.
+  'apps/instance/src/alerts/phone-push.ts',
   // #2781: the secrets folder's files, made on the first start.
   'apps/instance/src/setup/secrets.ts',
   // #2784: the setup code's file in the secrets folder, written at a start and removed once used.

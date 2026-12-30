@@ -40,7 +40,7 @@
 #      a `su` run by root is already past a push. Hooking it would push again
 #      for something already pushed.
 #   3. The timers: host-metrics.sh every minute, daily-check.sh once a day.
-#   4. The owner's two root-only files: /etc/onyourleft/ntfy-url (the ntfy
+#   4. The owner's root-only files: /etc/onyourleft/ntfy-url (the ntfy
 #      topic's URL) and /etc/onyourleft/healthchecks-url (the daily check's
 #      ping URL). This script never writes them: the owner does, by hand, from
 #      the password manager. It sets their owner and mode, and FAILs when one
@@ -48,6 +48,18 @@
 #  4a. One test push to the topic on every run, and a FAIL when ntfy does not
 #      take it (#5070). login-push.sh prints nothing when its push is refused,
 #      so this is where a topic that takes nothing is seen.
+#  4b. The instance's OWN topic (#5124): /etc/onyourleft/ntfy-url-instance, a
+#      third root-only file the owner may write, copied to `secrets/ntfy-url`,
+#      uid 1000 and 0600. With it the instance pushes what happens on its admin
+#      pages, and a new report (docs/self-hosting/vps.md section 7.5); without
+#      it those pushes are off, which is a PASS that says so. ⚠️ Never the
+#      box's topic: whoever knows a topic reads every push to it and can send
+#      their own, and the box's carries the login and sudo pushes, which must
+#      stay out of the container's reach. The same topic in both is a FAIL,
+#      and nothing is copied. The instance reads the file again for each check,
+#      so nothing is restarted. The container can write to that folder, so root
+#      writes nothing IN it and reads only a plain file from it: see
+#      instance_topic, and vps_read_untrusted in lib.sh.
 #   5. Alloy's secrets, `secrets-alloy/` beside compose.yaml: uid 473 and
 #      0700, its files 0400. The instance's metrics token is copied in from
 #      `secrets/`; the Grafana Cloud token (`remote-write-token`, one that can
@@ -71,8 +83,11 @@ PAM_NOTE='# The login and sudo push (#3732), written by alerting.sh. First, abov
 PAM_FILES="/etc/pam.d/sshd /etc/pam.d/sudo /etc/pam.d/sudo-i"
 UNIT_DIR=/etc/systemd/system
 OWNER_FILES="/etc/onyourleft/ntfy-url /etc/onyourleft/healthchecks-url"
+BOX_TOPIC=/etc/onyourleft/ntfy-url
+INSTANCE_TOPIC=/etc/onyourleft/ntfy-url-instance
 HOST_METRICS_DIR=/var/lib/onyourleft/host-metrics
 ALLOY_UID=473
+INSTANCE_UID=1000
 ALLOY_SECRETS="${HERE}/secrets-alloy"
 INSTANCE_SECRETS="${HERE}/secrets"
 
@@ -275,6 +290,99 @@ test_push() {
   fi
 }
 
+# The folder the instance's topic is copied in, while there is one. Gone on
+# every way out of this script. Its name starts with `secrets`, which the
+# ignore rules cover (scripts/hosted-secret-paths.txt), so a run that was
+# killed outright leaves nothing git would add; the next run removes it.
+made=""
+cleanup() {
+  [ -z "${made}" ] || rm -rf -- "${made}"
+  made=""
+  rm -f -- "${ALLOY_SECRETS}/.metrics-token.new"
+}
+
+# instance_topic: the instance's own topic copied into its secrets folder, or
+# its pushes left off. That folder is uid 1000's and mounted writable in the
+# instance, so whatever is in it may have been put there by a compromised
+# container: a link named as the file would have a plain `cp` or `chown`, run
+# by root, follow it to any file on the host, and a pipe would have root wait
+# for good. So the copy is made whole in a folder of root's own beside it, and
+# then renamed over the name, which replaces a link or a pipe and never follows
+# or opens one. perl's rename and not `mv`, which moves INTO a folder, or a
+# link to one, of that name.
+instance_topic() {
+  local name="the instance pushes to a topic of its own" to="${INSTANCE_SECRETS}/ntfy-url" own="${R}${INSTANCE_TOPIC}"
+  local box_name
+  rm -rf -- "${HERE}"/secrets.ntfy-url.??????
+  if [ ! -e "${own}" ]; then
+    # Off, and a copy from before the owner took the file away goes too.
+    drop_instance_topic "${name}" "could not remove the old copy" || return
+    say_step "the instance's phone pushes are off: there is no ${INSTANCE_TOPIC}"
+    return
+  fi
+  if ! owned "${own}" 0 0600; then
+    vps_fail "${name}" "could not own ${INSTANCE_TOPIC}"
+    return
+  fi
+  if ! vps_topic_names "${own}" > /dev/null; then
+    refuse_instance_topic "${name}" "${INSTANCE_TOPIC} does not hold the https URL of a topic"
+    return
+  fi
+  if ! box_name="$(vps_topic_name "${R}${BOX_TOPIC}")"; then
+    refuse_instance_topic "${name}" "no topic of the box's to compare it with yet"
+    return
+  fi
+  if vps_names_topic "${own}" "${box_name}"; then
+    refuse_instance_topic "${name}" "it is the box's topic, so it was not given to the instance: make a second one"
+    return
+  fi
+  if [ ! -d "${INSTANCE_SECRETS}" ]; then
+    vps_fail "${name}" "no secrets/ folder yet; start the stack first"
+    return
+  fi
+  if vps_read_untrusted "${to}" | cmp -s "${own}" - \
+    && [ "$(stat -c '%u %a' "${to}" 2> /dev/null)" = "${INSTANCE_UID} 600" ]; then
+    say_step "${name}"
+    return
+  fi
+  made="$(mktemp -d "${HERE}/secrets.ntfy-url.XXXXXX")" || {
+    vps_fail "${name}" "could not make a folder to copy it in"
+    return
+  }
+  if (umask 077 && cp "${own}" "${made}/ntfy-url") \
+    && chmod 0600 "${made}/ntfy-url" && chown "${INSTANCE_UID}:${INSTANCE_UID}" "${made}/ntfy-url" \
+    && perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "${made}/ntfy-url" "${to}"; then
+    changed=1
+    say_step "${name}"
+  else
+    vps_fail "${name}" "could not copy it"
+  fi
+  cleanup
+}
+
+# drop_instance_topic <step> <why>: remove the instance's copy, whatever it is
+# but a folder: rm takes a link or a pipe itself, and opens neither. False,
+# with the step's FAIL said, when something of that name is still there.
+drop_instance_topic() {
+  local to="${INSTANCE_SECRETS}/ntfy-url"
+  [ -e "${to}" ] || [ -L "${to}" ] || return 0
+  rm -f -- "${to}" 2> /dev/null
+  if [ -e "${to}" ] || [ -L "${to}" ]; then
+    vps_fail "$1" "$2"
+    return 1
+  fi
+  changed=1
+}
+
+# refuse_instance_topic <step> <why>: the step's FAIL, with the pushes left off:
+# a copy from before goes too, so an emptied or mistyped file never leaves the
+# instance on the topic it had.
+refuse_instance_topic() {
+  drop_instance_topic "$1" "$2; and the old copy could not be removed" || return 0
+  changed=0
+  vps_fail "$1" "$2"
+}
+
 host_metrics_dir() {
   mkdir -p "${R}${HOST_METRICS_DIR}"
   if owned "${R}${HOST_METRICS_DIR}" 0 0755; then
@@ -286,8 +394,9 @@ host_metrics_dir() {
 
 alloy_secrets() {
   local name="Alloy's secrets in place"
-  if [ ! -s "${INSTANCE_SECRETS}/metrics-token" ]; then
-    vps_fail "${name}" "the instance has not made its metrics token yet; start the stack first"
+  # From the folder the container can write to: a plain file or nothing.
+  if [ "$(vps_read_untrusted "${INSTANCE_SECRETS}/metrics-token" | wc -c)" -eq 0 ]; then
+    vps_fail "${name}" "the instance has not made its metrics token yet, or it is not a plain file; start the stack first"
     return
   fi
   mkdir -p "${ALLOY_SECRETS}"
@@ -295,9 +404,9 @@ alloy_secrets() {
     vps_fail "${name}" "could not own secrets-alloy/"
     return
   }
-  if ! cmp -s "${INSTANCE_SECRETS}/metrics-token" "${ALLOY_SECRETS}/metrics-token"; then
+  if ! vps_read_untrusted "${INSTANCE_SECRETS}/metrics-token" | cmp -s - "${ALLOY_SECRETS}/metrics-token"; then
     # Made owner-only before the token goes in, and renamed into place.
-    if ! { (umask 077 && cp "${INSTANCE_SECRETS}/metrics-token" "${ALLOY_SECRETS}/.metrics-token.new") \
+    if ! { (umask 077 && vps_read_untrusted "${INSTANCE_SECRETS}/metrics-token" > "${ALLOY_SECRETS}/.metrics-token.new") \
       && chown "${ALLOY_UID}:${ALLOY_UID}" "${ALLOY_SECRETS}/.metrics-token.new" \
       && chmod 0400 "${ALLOY_SECRETS}/.metrics-token.new" \
       && mv -f "${ALLOY_SECRETS}/.metrics-token.new" "${ALLOY_SECRETS}/metrics-token"; }; then
@@ -325,11 +434,16 @@ alloy_secrets() {
 }
 
 preflight
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 scripts
 pam
 timers
 owner_files
 test_push
+instance_topic
 host_metrics_dir
 alloy_secrets
 

@@ -624,6 +624,64 @@ vps_url_config() {
   printf 'url = "%s"\n' "${url}"
 }
 
+# vps_topic_names <file>: every part of the path of the ntfy URL the file holds,
+# one a line and the topic's own name last, to compare with another's and never
+# to print. False when the file holds no URL a push can be sent to
+# (vps_url_config), one that names no topic, or one with a `%` that is no
+# escape. The name is what makes a topic secret, whatever server it is on, so it
+# is given alone: decoded, and in one case.
+vps_topic_names() {
+  local config
+  config="$(vps_url_config "$1")" || return 1
+  printf '%s\n' "${config}" | perl -ne '
+    m{^url = "https://[^/?#]+(/[^?#"]*)} or exit 1;
+    my $path = $1;
+    exit 1 if $path =~ /%(?![0-9A-Fa-f]{2})/;
+    $path =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ge;
+    my @names = grep { length } split m{[/,]}, $path;
+    @names or exit 1;
+    print lc($_), "\n" for @names; exit 0'
+}
+
+# vps_topic_name <file>: the name of the topic itself, the last of those.
+vps_topic_name() {
+  local names
+  names="$(vps_topic_names "$1")" || return 1
+  printf '%s\n' "${names##*$'\n'}"
+}
+
+# vps_names_topic <file> <name>: true when <name> is any part of the path of the
+# URL the file holds, not only the last: a path can say more than the topic.
+# Compared in this shell: a program's arguments can be read by every user.
+vps_names_topic() {
+  local names
+  names="$(vps_topic_names "$1")" || return 1
+  case $'\n'"${names}"$'\n' in
+    *$'\n'"$2"$'\n'*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# vps_read_untrusted <path>: print a small file from a folder that a container
+# can write to (secrets/). Whoever holds that container chooses what is there,
+# so root reads it only when it is a regular file: a link is not followed, and
+# a pipe, a device or a folder is neither read nor waited on. Asked of the name
+# before it is opened, and of what was opened after, since it can be changed in
+# between. False, with nothing printed, for anything else, and past 64 KiB.
+vps_read_untrusted() {
+  perl -e '
+    use Fcntl qw(O_RDONLY O_NOFOLLOW O_NONBLOCK);
+    lstat($ARGV[0]) && -f _ or exit 1;
+    sysopen(my $file, $ARGV[0], O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
+    stat($file) && -f _ or exit 1;
+    my ($all, $some) = ("", "");
+    while (my $read = sysread($file, $some, 65536)) {
+      $all .= $some;
+      exit 1 if length($all) > 65536;
+    }
+    print $all;' "$1"
+}
+
 # vps_ping <file>: GET the URL the file holds (a healthchecks.io ping), and
 # true when it answered 2xx. Nothing of the URL is printed; without one
 # (vps_url_config) it is a failure and nothing is sent.

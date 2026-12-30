@@ -1354,11 +1354,16 @@ export const OPERATOR_DETAILS: {
   // At most one a minute per kind, carrying how many were refused.
   // `counter` (#2642): a passkey whose signature counter did not rise — a
   // cloned authenticator, or a replay — counted apart from other refusals.
+  // `enrol` and the `step_up` ones (#5124) are a SIGNED-IN session's: a
+  // passkey it was not let add, and a change it was not let make.
   admin_refused: {
     words: [
       'code',
       'passkey',
+      'enrol',
       'step_up',
+      'step_up_counter',
+      'step_up_rate_limited',
       'counter',
       'csrf',
       'origin',
@@ -1653,6 +1658,57 @@ export interface PendingOwnerClaim {
   /** The claim code's end, which is the pending claim's too. */
   readonly expiresAt: number;
 }
+
+/**
+ * How far {@link SqlStore.alertActivity} has read (#5124): the newest id of
+ * each record it counts.
+ */
+export interface AlertMarks {
+  readonly operatorLogId: number;
+  readonly reportId: number;
+  readonly noticeId: number;
+}
+
+/**
+ * What has been recorded past a mark that the owner's phone is told of
+ * (#5124, `alerts/phone-alerts.ts`). ⚠️ Counts alone, and it stays so: a push
+ * goes to another company's server, so nothing that names a rider, a passkey
+ * or an address is read for it.
+ */
+export interface AlertActivity {
+  readonly marks: AlertMarks;
+  readonly adminSignIns: number;
+  readonly passkeysAdded: number;
+  readonly passkeysConfirmed: number;
+  /** Admin sign-ins refused for their code or passkey, or for being too many, as `admin_refused` counts them (#2641). */
+  readonly refusedSignIns: number;
+  /** Admin sign-ins refused for the caller's address, before any code or passkey was looked at. */
+  readonly refusedAddresses: number;
+  /** A passkey or a change that a signed-in admin session was refused, for whatever reason but its form token. */
+  readonly refusedChanges: number;
+  /** Reports waiting for a moderator: a rider's, or a room's flag. */
+  readonly reports: number;
+  /** Notices, which anybody can send. */
+  readonly notices: number;
+}
+
+/**
+ * What each `admin_refused` kind is counted as. Not `csrf` or `origin`: a
+ * stale page's form and one another site sent, which no code or passkey was
+ * tried with and no step-up asked for.
+ */
+const REFUSED_KINDS: ReadonlyMap<string, 'refusedSignIns' | 'refusedAddresses' | 'refusedChanges'> =
+  new Map([
+    ['code', 'refusedSignIns'],
+    ['passkey', 'refusedSignIns'],
+    ['counter', 'refusedSignIns'],
+    ['rate_limited', 'refusedSignIns'],
+    ['address', 'refusedAddresses'],
+    ['enrol', 'refusedChanges'],
+    ['step_up', 'refusedChanges'],
+    ['step_up_counter', 'refusedChanges'],
+    ['step_up_rate_limited', 'refusedChanges'],
+  ]);
 
 /**
  * How many of each thing the instance holds, for the owner's Status (#2604).
@@ -3373,6 +3429,12 @@ export interface SqlStore {
   listPendingAthletes(): Promise<readonly AthleteRecord[]>;
   /** How many athletes are in each standing, rooms are open and jobs wait or run (#2604). Counts only. */
   operateCounts(): Promise<OperateCounts>;
+  /**
+   * What has been recorded since `after` that the owner's phone is told of
+   * (#5124): counts only, with where this read reached. With no `after`,
+   * where the records stand now and every count 0.
+   */
+  alertActivity(after: AlertMarks | undefined): Promise<AlertActivity>;
   /**
    * The analysis queue for the owner's Operate area (#2610): the counts by
    * status — ended ones since `since`, Unix milliseconds — the failures by
@@ -5167,7 +5229,7 @@ function instanceKeyStatementValues(statement: InstanceKeyStatementRow) {
 }
 
 export function createSqlStore(db: Kysely<InstanceDatabase>): SqlStore {
-  return storeOver(db, undefined);
+  return storeOver(db, undefined, { id: 0 });
 }
 
 /**
@@ -5175,10 +5237,19 @@ export function createSqlStore(db: Kysely<InstanceDatabase>): SqlStore {
  * transaction (#2602, {@link SqlStore.recordOperatorAction}): there a scrub's
  * write-ahead-log checkpoint waits for the commit, which `inside.scrubbed`
  * asks for, and the store cannot be closed.
+ *
+ * `newestReport.id` is the highest report id this store has given a reader as
+ * its mark (#5124). A `report`'s id is a plain `INTEGER PRIMARY KEY`, so SQLite gives
+ * the newest row's id out again once an erasure has deleted that row, and a
+ * reader that goes on from the last id it saw would pass the new report over.
+ * `putReport` starts above this instead. In memory is enough: such a reader's
+ * mark ({@link AlertMarks}) lives no longer than the store that gave it, and
+ * the instance's one store files every report there is.
  */
 function storeOver(
   db: Kysely<InstanceDatabase>,
   inside: { readonly scrubbed: () => void } | undefined,
+  newestReport: { id: number },
 ): SqlStore {
   let queue: Promise<unknown> = Promise.resolve();
   function exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -7706,6 +7777,9 @@ function storeOver(
         const inserted = await db
           .insertInto('report')
           .values({
+            // Above every mark this store has given: SQLite would use the
+            // newest id again once an erasure took its row.
+            id: sql<number>`max(coalesce((select max(id) from report), 0), ${newestReport.id}) + 1`,
             athlete_id: report.athleteId,
             target_athlete_id: report.targetAthleteId,
             reason: report.reason,
@@ -8283,11 +8357,15 @@ function storeOver(
         try {
           return await db.transaction().execute(async (trx) => {
             const changed = await change(
-              storeOver(savepointsIn(trx), {
-                scrubbed: () => {
-                  scrubbed = true;
+              storeOver(
+                savepointsIn(trx),
+                {
+                  scrubbed: () => {
+                    scrubbed = true;
+                  },
                 },
-              }),
+                newestReport,
+              ),
             );
             const detail = changed.detail ?? null;
             if (detail !== null && !operatorDetailFits(entry.action, detail)) {
@@ -8697,6 +8775,78 @@ function storeOver(
           },
           roomsOpen: open,
           analysis: { queued, running },
+        };
+      }),
+
+    alertActivity: (after) =>
+      exclusive(async () => {
+        const newest = async (table: 'operator_log' | 'report' | 'notice'): Promise<number> => {
+          const read = await sql<{
+            id: number | null;
+          }>`select max(id) as id from ${sql.table(table)}`.execute(db);
+          return Number(read.rows[0]?.id ?? 0);
+        };
+        const marks: AlertMarks = {
+          operatorLogId: await newest('operator_log'),
+          reportId: await newest('report'),
+          noticeId: await newest('notice'),
+        };
+        newestReport.id = Math.max(newestReport.id, marks.reportId);
+        const none = {
+          adminSignIns: 0,
+          passkeysAdded: 0,
+          passkeysConfirmed: 0,
+          refusedSignIns: 0,
+          refusedAddresses: 0,
+          refusedChanges: 0,
+        };
+        if (after === undefined) return { marks, ...none, reports: 0, notices: 0 };
+        // Each read is bounded by the mark above, so an entry another process
+        // writes between the two is the next read's and counted once.
+        const entries = await db
+          .selectFrom('operator_log')
+          .select(['action', 'detail'])
+          .where('id', '>', after.operatorLogId)
+          .where('id', '<=', marks.operatorLogId)
+          .where((row) =>
+            row.or([
+              row('action', '=', 'admin_refused'),
+              row.and([
+                row('outcome', '=', 'done'),
+                row('action', 'in', [
+                  'admin_sign_in',
+                  'admin_passkey_enrolled',
+                  'admin_passkey_confirmed',
+                ]),
+              ]),
+            ]),
+          )
+          .execute();
+        const counted = { ...none };
+        for (const { action, detail } of entries) {
+          if (action === 'admin_sign_in') counted.adminSignIns += 1;
+          else if (action === 'admin_passkey_enrolled') counted.passkeysAdded += 1;
+          else if (action === 'admin_passkey_confirmed') counted.passkeysConfirmed += 1;
+          else {
+            const [, kind = '', count = '0'] =
+              /^([a-z_]+),refused=([0-9]+)$/.exec(detail ?? '') ?? [];
+            const counter = REFUSED_KINDS.get(kind);
+            if (counter !== undefined) counted[counter] += Number(count);
+          }
+        }
+        // A report about nobody is stored closed and never reaches the queue
+        // ({@link SqlStore.putReport}'s `closedAs`), so it is not counted.
+        const filed = await sql<{ reports: number; notices: number }>`select
+          (select count(*) from report
+            where id > ${after.reportId} and id <= ${marks.reportId} and closed_at is null)
+            as reports,
+          (select count(*) from notice
+            where id > ${after.noticeId} and id <= ${marks.noticeId}) as notices`.execute(db);
+        return {
+          marks,
+          ...counted,
+          reports: Number(filed.rows[0]?.reports ?? 0),
+          notices: Number(filed.rows[0]?.notices ?? 0),
         };
       }),
 

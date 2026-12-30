@@ -45,6 +45,7 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
 | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, mails the [daily budget](#email-recovery) refused before connecting, mails dropped because the mail queue was full (#3781), and recovery codes not mailed because one account reached its cap while the recovery share was under pressure (#3781). Alert on any failure, budget refusal, drop or cap |
+| `oyl_phone_alerts_sent_total`, `oyl_phone_alerts_failed_total` | with `OYL_INSTANCE_SECRETS_DIR` set only (#5124), and with no label at all: [pushes to your phone](#alerts-on-your-phone) that the push server took, and that it did not. Alert on any failure |
 
 ⚠️ **No label is ever an athlete id, a display name, a room id or a coordinate.** A label value is
 only a route pattern, a status, an error code or close reason, a worker's index or a quantile —
@@ -72,10 +73,33 @@ zero, #3991), an `analysis-job` that `failed`, the
 optional, so one never set is not a problem, #2859), `instance-keys` not `ready`, a
 `hosted-model-key` that is `no-secret` or `unreadable`, `voice` off for a reason other than
 `not-set`, a `room-socket-closed` for `room-lost`, and a `mail` that `failed` or was `refused` by the
-daily budget (#3734). Every other line, a `200` request included, is
+daily budget (#3734), and a `phone-alert` that `failed` (#5124). Every other line, a `200` request included, is
 not kept. They are **gone when the instance restarts**, and are never written to the database or a
 backup. Only the main process's lines are kept: a room worker writes its own to standard output, and
 `room-worker-died` is the main process's. Reading them is not an operator action and logs nothing.
+
+## Alerts on your phone
+
+Optional, and off until you give the instance a topic ([#5124](https://github.com/openzigs/onyourleft/issues/5124)).
+With one, it pushes a fixed sentence to your phone, through [ntfy](https://ntfy.sh) or an ntfy server of
+your own, when somebody signs in to the [admin pages](#admin-pages), a passkey for them is added or
+confirmed, a signed-in session is refused a change, several sign-ins are refused, or a new report or
+notice arrives. Every sentence and
+its limit is in [the VPS guide, 7.5](self-hosting/vps.md#75-what-the-instance-pushes). A push never
+holds a name, an account id, an address, a link or a word of a report.
+
+On a VPS, follow that section: the instance gets a topic of its own, never the one the box's login pushes
+go to. On any other machine, make a topic with a long random name, used for nothing else (**whoever
+knows it reads every push and can send their own**), subscribe your phone to it in the ntfy app, and
+write its `https` URL, alone on the first line, into the file `ntfy-url` in the instance's secrets folder,
+readable by the user the instance runs as. Then send a test:
+
+```bash
+docker compose exec instance node src/operator/cli.ts phone-alerts test
+```
+
+No restart is needed, then or after a new topic. Remove the file to turn the pushes off. With no file the
+instance contacts nobody for this.
 
 ## Behind Caddy on a VPS: the client's address and the logs
 
@@ -1623,7 +1647,8 @@ node src/operator/cli.ts verify
 **Stop the instance and the backup service first** (`docker compose stop instance backup`): a
 restore writes where they keep their data, and the backup service opens the database every 30 seconds
 to look for a "back up now". `deploy.sh`'s rollback stops both. It refuses to write over a database that is there without `--force`, and refuses a snapshot
-whose database is not the one its manifest describes. After copying it **checks what it restored**
+whose database is not the one its manifest describes. It removes the database there with every file SQLite
+reads as part of it (`-journal`, `-wal` and `-shm`), so nothing left beside it reaches the restored one. After copying it **checks what it restored**
 — SQLite's integrity check, every table's row count and the blob count against the manifest, and
 every blob's content against its name — and fails loudly if anything differs. `verify` prints the
 same counts for the data in place, which is what to compare on a second machine.
@@ -2304,9 +2329,10 @@ has the instance's name, how you signed in and through which listener, the secti
   `admin_tunnel`, naming the owner; `code` or `passkey`), `admin_passkey_enrolled` (its algorithm),
   `admin_passkey_revoked` (how many sessions it ended; source `cli` from the command line),
   `admin_passkey_confirmed` (from the command line), and `admin_refused` **at most once a minute for
-  each kind** of refusal (a code, a passkey, a step-up, a signature counter that did not rise, a
-  missing or wrong form token, a foreign origin, a rate limit) with how many there
-  were and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts.
+  each kind** of refusal (a sign-in's code, passkey, signature counter that did not rise, address or rate
+  limit; a signed-in session's passkey it could not add (`enrol`), and its step-up, that step-up's
+  counter or its rate limit (`step_up`, `step_up_counter`, `step_up_rate_limited`); a missing or wrong
+  form token; a foreign origin) with how many there were and no athlete, so a flood cannot grow the log. A crash loses at most a minute's counts.
   Sign-out and a session timing out are not logged. No entry names a code, a session, an address or
   a passkey. `migrate … down` refuses to undo migration 0044 while the log holds an admin entry.
 - ⚠️ **Through the tunnel, Cloudflare's edge sees these pages in full**, the cookie and every code
