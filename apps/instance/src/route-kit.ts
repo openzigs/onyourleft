@@ -252,6 +252,18 @@ export interface Route {
   readonly operationId: string;
   readonly summary: string;
   /**
+   * Whether this instance has the route at all (#5114), from its settings.
+   * Where it says no, the handler leaves the route out of its table, so the
+   * path is answered, and logged, byte for byte as one no route has: not
+   * `method_not_allowed`, and no preflight. Absent: every instance has it.
+   */
+  readonly served?: (config: Config) => boolean;
+  /**
+   * A `HEAD` is answered as the route's `GET` with no body (#5114). Every
+   * other path answers a `HEAD` `method_not_allowed`, as it always has.
+   */
+  readonly head?: true;
+  /**
    * The route needs the instance's accounts (#772). An instance handed no
    * identity answers `unavailable` without calling it.
    */

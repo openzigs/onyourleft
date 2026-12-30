@@ -24,6 +24,8 @@ import type { Segments } from './segments/segments.ts';
 import type { InstanceRouting } from './routing/routing.ts';
 import type { Setup } from './setup/setup.ts';
 import { isSetupPath } from './setup/setup-routes.ts';
+import { siteResponse } from './site/page.ts';
+import { asksForAPage, notFoundPage } from './site/welcome.ts';
 import type { Sync } from './sync/sync.ts';
 import { ROUTES, type Route } from './routes.ts';
 import { SEALED_PATH } from '@onyourleft/domain';
@@ -365,7 +367,9 @@ function withHeaders(response: Response): Response {
 }
 
 export function createHandler(options: HandlerOptions): Handler {
-  const routes = options.routes ?? ROUTES;
+  const table = options.routes ?? ROUTES;
+  // #5114: a route this instance does not have is not in its table at all.
+  const routes = table.filter((route) => route.served?.(options.config) ?? true);
   // #1192 (ADR 0047 D-7): an instance with keys refuses a plaintext request to
   // a sealed-only route; one with none has no sealed routes at all.
   // Asked per request: a test's listener may be handed its keys once it has a port.
@@ -374,7 +378,7 @@ export function createHandler(options: HandlerOptions): Handler {
   // An opened sealed request never reaches `/v1/sealed` again.
   const innerRoutes = routes.filter((candidate) => candidate.path !== SEALED_PATH);
   const now = options.now ?? (() => performance.now());
-  const specification = openApiDocument(routes);
+  const specification = openApiDocument(table);
 
   /** Step 4: whether the caller may reach whom the route reaches. */
   async function reachable(
@@ -392,6 +396,24 @@ export function createHandler(options: HandlerOptions): Handler {
     if (reach === 'owner') return (await moderation.roleOf(caller.athleteId)) === 'owner';
     const subject = params[reach.athlete];
     return subject !== undefined && (await moderation.canSee(caller.athleteId, subject));
+  }
+
+  /**
+   * Whether this answer is a person's browser finding nothing at an address
+   * of the project's hosted instance (#5114): it gets a page, with the same
+   * status. Only where there is a site; only a `GET` or a `HEAD` that asks for
+   * HTML by name, which no app or API caller does; and only an address with no
+   * route, or one whose route is a page this instance does not serve. ⚠️ A
+   * route that answers `not_found` about an athlete is JSON to everybody.
+   */
+  function isMissingPage(request: Request, route: Route | undefined, response: Response): boolean {
+    return (
+      options.config.projectDocuments === true &&
+      response.status === 404 &&
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      (route === undefined || route.response.contentType === 'text/html') &&
+      asksForAPage(request.headers.get('accept'))
+    );
   }
 
   async function answer(
@@ -677,7 +699,11 @@ export function createHandler(options: HandlerOptions): Handler {
         const params = matchPath(candidate.path, url.pathname);
         return params === undefined ? [] : [{ candidate, params }];
       });
-      const found = atPath.find(({ candidate }) => candidate.method === request.method);
+      const found =
+        atPath.find(({ candidate }) => candidate.method === request.method) ??
+        (request.method === 'HEAD'
+          ? atPath.find(({ candidate }) => candidate.head === true)
+          : undefined);
       const limit = found?.candidate.bodyLimit?.(options.config) ?? options.config.bodyLimitBytes;
       // #1192: refused before a byte of the body is read or anything else asked.
       const refusedPlaintext = found?.candidate.sealed === 'only' && sealsRoutes();
@@ -706,7 +732,13 @@ export function createHandler(options: HandlerOptions): Handler {
         } else if (atPath.length > 0) {
           response = errorResponse('method_not_allowed', {
             headers: {
-              allow: [...new Set(atPath.map(({ candidate }) => candidate.method))].join(', '),
+              allow: [
+                ...new Set(
+                  atPath.flatMap(({ candidate }) =>
+                    candidate.head === true ? [candidate.method, 'HEAD'] : [candidate.method],
+                  ),
+                ),
+              ].join(', '),
             },
           });
         } else {
@@ -725,6 +757,14 @@ export function createHandler(options: HandlerOptions): Handler {
     });
     if (options.observe !== undefined) {
       options.observe(route?.path ?? null, response.status, await errorCodeOf(response));
+    }
+    // #5114: after the log and the count, which say what they always have.
+    if (isMissingPage(request, route, response)) {
+      response = await siteResponse(notFoundPage(options.config), response.status);
+    }
+    // A `HEAD` route's own answer is its `GET`'s, less the body.
+    if (request.method === 'HEAD' && route?.head === true) {
+      response = new Response(null, { status: response.status, headers: response.headers });
     }
     return withHeaders(response);
   };
