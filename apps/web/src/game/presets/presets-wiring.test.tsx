@@ -47,6 +47,7 @@ import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import type { GameRenderer } from '../port';
 import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import type { SceneInput } from '../scene';
+import { GROUP_RIDE_STORAGE_KEY } from '../group-ride/choice';
 import { LAP_RACE_CHOICE_TEXT, PRESET_ROUTES_TEXT, type PresetCard } from '../StageChooser';
 import { gameTrainerPortOver, type GameTrainerPort } from '../trainer-port';
 import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from '../world-preference';
@@ -84,6 +85,7 @@ beforeEach(() => {
   pending = [];
   nowMs = 0;
   localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
+  localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     pending.push(callback);
     return pending.length;
@@ -315,7 +317,7 @@ describe('the built-in presets in the chooser — #4335', () => {
     expect(mounted?.container.querySelector('.oyl-game__delivery')).not.toBeNull();
     expect(text()).toContain('Preview without a trainer');
     await choose(CLIMB.route);
-    expect(mounted?.container.querySelector('.oyl-game__pacer')).not.toBeNull();
+    expect(text()).toContain('Ride against a pacer');
     expect(mounted?.container.querySelector('.oyl-game__ghost')).not.toBeNull();
     expect(mounted?.container.querySelector('.oyl-game__delivery')).toBeNull();
     expect(text()).not.toContain('Preview without a trainer');
@@ -404,20 +406,36 @@ describe('a ride on a preset — #4335, ADR 0112 D-3.2, D-5.3 and D-8', () => {
 });
 
 describe('what a preset is not offered, and not asked for — #4335, ADR 0112 D-3.2', () => {
-  const groupOffer = (): Element | null =>
-    mounted?.container.querySelector('.oyl-game__group-ride') ?? null;
-
   function switchNamed(words: string): HTMLInputElement | undefined {
     return queryAll<HTMLInputElement>(mounted?.container ?? document.body, 'input').find((box) =>
       (box.closest('label')?.textContent ?? '').includes(words),
     );
   }
 
-  it('offers no group ride on a preset, and does on the rider’s own route', async () => {
-    await open(port([OWN], CARDS));
-    expect(groupOffer(), 'the control: a group is offered on an own route').not.toBeNull();
-    await choose(CLIMB.route);
-    expect(groupOffer()).toBeNull();
+  it.each([
+    ['a loop', LOOP],
+    ['a segment', SEGMENT],
+  ])('rides with a group on %s, as on the rider’s own route — #5057', async (_kind, preset) => {
+    // The rider the issue is about: no route of their own.
+    await open(port([], CARDS));
+    await choose(preset.route);
+    await act(async () => {
+      switchNamed('Ride with a group')?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(switchNamed('Ride with a group')?.checked).toBe(true);
+    // Read back from the ride: the group's bots are on the road being drawn.
+    await until(
+      () =>
+        queryAll(mounted?.container ?? document.body, '.oyl-chooser__go button')[0]?.getAttribute(
+          'aria-disabled',
+        ) !== 'true',
+    );
+    await rideUntilRiding();
+    await pump(5);
+    expect(inputs.at(-1)?.profile.totalDistance).toBe(preset.route.profile.totalDistance);
+    expect(inputs.at(-1)?.groupRide).toBe(true);
   });
 
   it('asks for no other rider’s ghost on a preset, though the switch was left on from an own route', async () => {

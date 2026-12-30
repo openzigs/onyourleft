@@ -93,6 +93,7 @@ import {
   type LapRaceRide,
 } from './lap-race/ride-race';
 import { LAP_RACE_MOST_BOTS, type LapRaceChoice } from './lap-race/choice';
+import { PACER_STORAGE_KEY } from './pacer-preference';
 import type { GameRenderer, SceneFrame } from './port';
 import { lineOffsetAt, racingLine } from './racing-line';
 import {
@@ -1206,6 +1207,8 @@ describe('a solo lap race inside a game ride — #1906', () => {
     mounted?.unmount();
     mounted = undefined;
     // The control: the same chooser, the same pacer, no race, and the pacer rides.
+    // #5057: switched on afresh, as the first ride's was, and not as the device kept it.
+    localStorage.removeItem(PACER_STORAGE_KEY);
     pending = [];
     nowMs = START_MS;
     inputs.length = 0;

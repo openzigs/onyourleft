@@ -1179,7 +1179,7 @@ describe('the setup is remembered on the device — #3303', () => {
 
 describe('one mode a ride', () => {
   /** Each switch turns the group off as it goes on, and is turned off as the group goes on. */
-  async function expectEitherOr(other: string): Promise<void> {
+  async function expectEitherOr(other: string, groupKept: boolean): Promise<void> {
     await clickThrough(toggle(other));
     expect(toggle(other)?.checked).toBe(true);
     await clickThrough(groupSwitch());
@@ -1188,26 +1188,26 @@ describe('one mode a ride', () => {
     await clickThrough(toggle(other));
     expect(toggle(other)?.checked).toBe(true);
     expect(groupSwitch()?.checked).toBe(false);
-    // And the device remembers the group switched off by it.
+    // The pacer is kept in the group's place; a game is one ride's (#5057).
     expect(JSON.parse(localStorage.getItem(GROUP_RIDE_STORAGE_KEY) ?? '{}')).toMatchObject({
-      on: false,
+      on: groupKept,
     });
   }
 
   it('the pacer or the group', async () => {
     await open();
-    await expectEitherOr('Ride against a pacer');
+    await expectEitherOr('Ride against a pacer', false);
   });
 
   it('a lap race or the group, on a loop', async () => {
     await open({ route: LOOP });
-    await expectEitherOr('Ride a lap race');
+    await expectEitherOr('Ride a lap race', true);
   });
 
   it('a Delivery round or the group, in the realistic world', async () => {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     await open();
-    await expectEitherOr('Ride a Delivery round');
+    await expectEitherOr('Ride a Delivery round', true);
   });
 
   it('a course opened for a lap race starts with the group off, and forgets nothing', async () => {
