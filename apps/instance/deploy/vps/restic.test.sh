@@ -205,6 +205,8 @@ case "$(basename "$0")" in
   systemctl)
     printf 'systemctl %s\n' "$*" >> "${F}/calls"
     ;;
+  # The real git, past the look at fd 9 above.
+  git) PATH="${OYL_FAKE_PATH}" exec git "$@" ;;
   # Linked by a case only (#3998): the real find, then pre-deploy/ swapped
   # for a symlink to a whole copy of itself, between the prune's listing and
   # its rm. The listing is printed after the swap, so every name the prune
@@ -239,7 +241,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in docker curl systemctl stat date; do ln -s fake "${tmp}/bin/${name}"; done
+  for name in docker curl git systemctl stat date; do ln -s fake "${tmp}/bin/${name}"; done
   if ! command -v flock > /dev/null 2>&1; then
     # macOS has no flock(1): the same flock(2) call on the same open file, for
     # the one form restic.sh uses, `flock -n <fd>`.
@@ -1071,8 +1073,11 @@ fi
 run build
 expect "build: the lock goes with the run that held it" 0 '^PASS build -- \.env names the new image$'
 
-# deploy.sh's own lock, as a deploy holds it: opened to append, on fd 9.
+# deploy.sh's own lock, as a deploy holds it: opened to append. Partway through
+# one the clone and `.deployed` name different commits, so a build that read
+# `.deployed` before it took the lock would refuse for that instead.
 new_case
+printf 'commit=%s\n' 0000000000000000000000000000000000000000 > "${V}/.deployed"
 exec 8>> "${V}/.deployed.lock"
 PATH="${tmp}/bin:${PATH}" flock -n 8
 run build
@@ -1091,6 +1096,14 @@ rm "${V}/.deployed.lock"
 run build
 expect "build: refused with no lock file to hold" 1 '^FAIL build -- there is no \.deployed\.lock to hold'
 if [ -z "$(calls)" ] && [ ! -e "${V}/.deployed.lock" ]; then ok "build: and root does not make one"; else bad "build: and root does not make one"; fi
+
+# A link to a file that could be locked: not followed, and not replaced.
+new_case
+mv "${V}/.deployed.lock" "${F}/lock-elsewhere"
+ln -s "${F}/lock-elsewhere" "${V}/.deployed.lock"
+run build
+expect "build: refused when the lock file is a symbolic link" 1 '^FAIL build -- \.deployed\.lock is a symbolic link'
+if [ -z "$(calls)" ] && [ -L "${V}/.deployed.lock" ]; then ok "build: and the link is left, with nothing fetched or built"; else bad "build: and the link is left, with nothing fetched or built"; fi
 
 # Every refusal after the build takes the image it built off the disk, and says
 # what it said before.

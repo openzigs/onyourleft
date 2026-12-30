@@ -403,9 +403,12 @@ set_env() {
 
 # hold_lock: fd 9 stays open, and the lock held, until this process ends.
 # Opened to read, so that root never makes the file: a root-owned one would
-# shut the ops user's deploy.sh out.
+# shut the ops user's deploy.sh out. A symbolic link is not the file deploy.sh
+# makes, and could name another that no deploy.sh holds.
 hold_lock() {
   command -v flock > /dev/null 2>&1 || stop 'build -- flock is not installed (util-linux)'
+  [ ! -L "${LOCK}" ] ||
+    stop 'build -- .deployed.lock is a symbolic link, not the file deploy.sh makes; remove the link, and the next deploy.sh makes the file'
   [ -f "${LOCK}" ] ||
     stop 'build -- there is no .deployed.lock to hold, which deploy.sh makes; deploy a signed tag first'
   exec 9< "${LOCK}" || stop 'build -- .deployed.lock could not be opened'
