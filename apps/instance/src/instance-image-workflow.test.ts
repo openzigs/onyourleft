@@ -97,6 +97,13 @@ describe('instance-image.yml — the version tag is put on before a release need
     expect(job('promote')).toContain('DIGEST: ${{ needs.publish.outputs.digest }}');
   });
 
+  it('promote checks the repository out before it runs the script', () => {
+    const promote = job('promote');
+    const checkout = promote.search(/uses: actions\/checkout@[0-9a-f]{40}/);
+    expect(checkout).toBeGreaterThan(-1);
+    expect(checkout).toBeLessThan(promote.indexOf(TAGS));
+  });
+
   it('every other run puts a tag on the digest it pushed, with the same script, in a scratch registry', () => {
     const rehearsal = step('publish', 'The version tag can be put on this digest');
     expect(rehearsal).toContain("if: ${{ !startsWith(github.ref, 'refs/tags/v') }}");
@@ -105,6 +112,7 @@ describe('instance-image.yml — the version tag is put on before a release need
     expect(rehearsal).toMatch(/docker\.io\/library\/registry:[\w.-]+@sha256:[0-9a-f]{64}\n/);
     // The real package is only read from here: no version tag before promote.
     expect(rehearsal).not.toMatch(/--tag "?\$\{IMAGE\}/);
+    expect(rehearsal).not.toMatch(/tag-image-digest\.sh "?\$\{IMAGE\}/);
   });
 
   it('a pull request that changes the script or the image it tags runs the workflow', () => {
