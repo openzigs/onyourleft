@@ -1129,6 +1129,13 @@ riding it on a real one, so nothing here says how it feels or what a real traine
   first target is. A workout that opens with a free stretch is sent the trainer's lowest target there, not
   a flat road. If that lowest target is over 100 W it is sent nothing until its first block with a
   target, and may stay on the descent until then.
+- **Unless a target may have landed on that trainer since the descent**: one it never answered, also where
+  control was then lost and asked for again. The workout's free stretch is then sent the lowest target,
+  and a flat road once the trainer has confirmed it.
+  If the unanswered target in fact never landed, the trainer is still on the descent and **that lowest
+  target can be a step up**. It was judged the lesser harm: sent nothing, a trainer that did take the
+  target would hold it, however high, through a stretch the rider was told is free. The lowest target
+  is at or below the one it relieves.
 - A trainer that was in fact reset, or driven by another app in between, is walked from a lower grade
   than it holds, so the first seconds should be easier than the road, not harder.
 

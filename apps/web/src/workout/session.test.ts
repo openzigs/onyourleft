@@ -3850,6 +3850,38 @@ describe('a free stretch is a flat road, not the ERG floor, where the trainer ca
     expect(session.state().lastFault).toBe(FLAT_ROAD_REFUSED);
   });
 
+  it.each([
+    ['an ordinary floor', FLOOR_WATTS],
+    ['a floor over the ceiling of an ease', FLOOR_EASE_CEILING + 50],
+  ] as const)(
+    'a flat road the app did not send, on %s: the floor once, and not asked again while a release still runs',
+    async (_name, floor) => {
+      const { trainer } = await flatLoop([steady(1, 1.0)]);
+      let asked = 0;
+      const session = createWorkoutSession({
+        timeline: expandWorkout(workout([{ kind: 'free-ride', seconds: seconds(6) }])),
+        thresholdPower: THRESHOLD,
+        powerFloor: watts(floor),
+        control: {
+          // `true` throughout, as it is while a release is in progress.
+          ...workoutTrainerOver(trainer.control, true),
+          rideFlat: () => {
+            asked += 1;
+            // Bounded, so that asking without end fails here and does not hang.
+            return asked > 20 ? new Promise(() => undefined) : Promise.resolve(false);
+          },
+        },
+      });
+      const before = trainer.wire.length;
+      session.start(seconds(0));
+      await ride(session, 0, 5);
+
+      expect(asked).toBe(1);
+      expect(writesSince(trainer, before)).toStrictEqual([targetWrite(floor)]);
+      expect(session.state().lastFault).toBeUndefined();
+    },
+  );
+
   it('the only simulation a workout writes is grade 0', () => {
     expect(FLAT_ROAD.grade).toBe(0);
     expect(Object.isFrozen(FLAT_ROAD)).toBe(true);

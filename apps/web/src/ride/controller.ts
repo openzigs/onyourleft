@@ -2767,6 +2767,7 @@ export function createRideController(options: RideControllerOptions): RideContro
         // where a loss came after the attempt, which counted this one in.
         if (at !== -1 && lastSetpoint.get(id) === records) {
           heldSinceLoss.delete(id);
+          targetSinceLoss.delete(id);
         }
         return written;
       },
@@ -2801,6 +2802,14 @@ export function createRideController(options: RideControllerOptions): RideContro
     return lowest < 0 ? lowest : undefined;
   };
   /**
+   * Whether `id`'s trainer may be holding an ERG target of this app's: one it
+   * has not answered counts, and one from before a loss
+   * ({@link targetSinceLoss}).
+   */
+  const mayHoldATarget = (id: DeviceId): boolean =>
+    targetSinceLoss.has(id) ||
+    (lastSetpoint.get(id) ?? []).some(({ setpoint }) => setpoint.kind === 'erg');
+  /**
    * The descent a release has to walk `id`'s trainer up from
    * ({@link lowestHeldBy}), or `undefined` when there is none or the last thing
    * asked of it was no gradient.
@@ -2826,6 +2835,9 @@ export function createRideController(options: RideControllerOptions): RideContro
     const lowest = lowestHeldBy(id);
     if (lowest !== undefined) {
       heldSinceLoss.set(id, lowest);
+    }
+    if (mayHoldATarget(id)) {
+      targetSinceLoss.add(id);
     }
     lastSetpoint.delete(id);
     easedAndReleased.delete(id);
@@ -2873,6 +2885,13 @@ export function createRideController(options: RideControllerOptions): RideContro
    * at once, as every first target is (owner, 2026-12-19).
    */
   const heldSinceLoss = new Map<DeviceId, number>();
+  /**
+   * Trainers that may still hold an ERG target from before their
+   * {@link lastSetpoint} was forgotten. Beside {@link heldSinceLoss} it says
+   * the descent there may have been replaced, so that a workout's ease is
+   * written and does not leave the rider on that target. Dropped with it.
+   */
+  const targetSinceLoss = new Set<DeviceId>();
   /**
    * What this app last asked each trainer to hold — an ERG target or a
    * gradient — by device, recorded when the write is attempted. The release
@@ -6865,8 +6884,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       // rides the floor instead, and to its end: that floor takes the trainer
       // off the descent, and a flat road straight after it would be the same
       // step. Over once a target above the floor has landed — or any, where the
-      // floor is over `FLOOR_EASE_CEILING`: that one is never written as an
-      // ease from a descent, so what landed was a block's own target.
+      // floor is over `FLOOR_EASE_CEILING`: that one is written only as a
+      // block's own target, or to relieve one that may be on the trainer.
       let openedOnADescent = false;
       const flatIsAStepUp = (): boolean => {
         openedOnADescent ||= lowestHeldBy(trainerId) !== undefined;
@@ -6886,6 +6905,8 @@ export function createRideController(options: RideControllerOptions): RideContro
               : gatedTargets(bound.current.control, bound.current.powerRange.minimum)
                   .setTargetPower(target)
                   .then((landed) => {
+                    // The one this session eases to (`powerFloor`, below), and so
+                    // not a reconnected trainer's own where they differ.
                     const minimum = connection.powerRange.minimum;
                     if (target > minimum || minimum > FLOOR_EASE_CEILING) openedOnADescent = false;
                     return landed;
@@ -6944,8 +6965,10 @@ export function createRideController(options: RideControllerOptions): RideContro
                 ? Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET))
                 : simulate(to.control, FLAT_ROAD).then(() => true);
             }),
-          // Not once an ERG target may have replaced it, even one unanswered.
-          mayBeOnADescent: () => flatIsAStepUp() && lastSetpointOf(trainerId)?.kind !== 'erg',
+          // Not once an ERG target may have replaced it, even one unanswered or
+          // from before a loss: the ease is then written. Where that target
+          // never landed it is a step up, judged the lesser harm.
+          mayBeOnADescent: () => flatIsAStepUp() && !mayHoldATarget(trainerId),
         },
         // #441: what an ease writes — the machine's own reported minimum.
         powerFloor: connection.powerRange.minimum,
