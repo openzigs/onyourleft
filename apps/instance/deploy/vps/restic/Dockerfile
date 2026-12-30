@@ -23,19 +23,21 @@
 # A new version is a new pin, verified the same way and said so here.
 #
 # ⚠️ The images are pinned by digest from the project's mirror (REL005), as
-# apps/instance/Dockerfile's are: both mirrored and verified on GHCR, the Go
-# image by run 47691934714 and the static image by run 47682006865 (#3731's
-# comments). restic v0.20.0 needs Go 1.26.10 or later. The `glibc` variant of
-# `static` because the plain one carries no VEX document (DHI003); a binary
+# apps/instance/Dockerfile's are: both verified on dhi.io, mirrored, and
+# verified again on GHCR by mirror-base-image.yml's run 52745138120 of
+# 2026-12-30, which printed the two references below (#5099): Go 1.27.5 for its
+# standard library's fixes, and a `static` rebuilt with libc6
+# 2.41-12+deb13u6+dhi3. restic v0.20.0 needs Go 1.26.10 or later. The `glibc`
+# variant of `static` because the plain one carries no VEX document (DHI003); a binary
 # built with CGO_ENABLED=0 links nothing, so either runs it.
 #
 # Its build is held as the instance image's is: restic.sh verifies the final
 # base and keeps its VEX document, builds with BuildKit's provenance and runs
 # scripts/check-build-provenance.sh over it (IMG012's check), and refuses an
-# image with a setuid, setgid or capability file (LAYER004), which this image's
-# own VEX statement (deploy/restic.vex.json) rests on, or whose CVE scan fails.
+# image with a setuid, setgid or capability file (LAYER004), or whose CVE scan
+# fails.
 
-FROM ghcr.io/openzigs/dhi/golang:1.27.4-debian13-dev@sha256:9a8a57d2e4e8b8539d502f819a8fd9d2827b2fe9da344b0d9a10ecff708165cf AS build
+FROM ghcr.io/openzigs/dhi/golang:1.27.5-debian13-dev@sha256:6d6c36cd73b3d39f751174fc4bb75884085d6c69ab8d2f07be4ec571baa4c3eb AS build
 
 # The image has no gzip, so ADD unpacks the local tarball (a local archive,
 # never a URL: a URL would be a source outside the build context). The
@@ -49,8 +51,9 @@ RUN printf '%s  %s\n' 7def5bbe05e62640f7b030b865b6f304701fd876f7836f5a6a603b56e1
  && rm -r /tmp/restic-0.20.0.tar.gz /unpacked
 WORKDIR /src
 # ⚠️ Five modules are newer than restic's signed release asks for (#5099):
-# v0.20.0's go.mod names golang.org/x/net v0.62.0, whose HTTP/2 code has
-# CVE-2026-97044, fixed in v0.64.0, and v0.64.0 itself asks for the other four.
+# v0.20.0's go.mod names golang.org/x/net v0.62.0, whose hostname
+# conversion (`idna`) has CVE-2026-97044, fixed in v0.64.0, and v0.64.0 itself
+# asks for the other four.
 # Nothing else changes. Each is an exact version with its two go.sum hashes,
 # written here and never looked up at build time. Each hash is the one Go's
 # checksum database (sum.golang.org) records for that version: read on
@@ -88,7 +91,7 @@ RUN go build -ldflags '-s -w' -o /out/restic ./cmd/restic \
  && /out/restic version \
  && mkdir /out/cache
 
-FROM ghcr.io/openzigs/dhi/static:20250419-glibc-debian13@sha256:6bb8c68c03c10c1685f2aa349a01fec1d50c566b6feb1431f2dbefdde971f172
+FROM ghcr.io/openzigs/dhi/static:20250419-glibc-debian13@sha256:d0c4f2aa83bcc606bbad05545c3733ae4f78ce3fada63222df6ccecf08c4fb55
 
 COPY --from=build /out/restic /usr/local/bin/restic
 # restic's cache: a named volume in restic.compose.yaml, which Docker fills

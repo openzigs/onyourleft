@@ -14,9 +14,9 @@
 # When OYL_TEST_RESTIC names a restic binary (restic 0.20.0, the version
 # restic/Dockerfile pins), the last block runs the REAL restic through the
 # same fake `docker`, over a local repository, with /backups mapped to the
-# fixture's snapshot folder: what restic itself keeps out of a snapshot. CI
-# shard has no restic binary, so there it prints SKIP and the argument checks
-# above it stand alone; scan-instance-image.yml runs it with the restic it
+# fixture's snapshot folder: what restic itself keeps out of a snapshot. CI's
+# `vps` shard has no restic binary, so there it prints SKIP and the argument
+# checks above it stand alone; scan-instance-image.yml runs it with the restic it
 # has just built (#5099).
 #
 # Every case asserts that stdout is PASS/FAIL lines only and holds no
@@ -127,6 +127,7 @@ case "$(basename "$0")" in
   docker)
     printf 'docker %s\n' "$*" >> "${F}/calls"
     case "$*" in
+      tag\ *) [ ! -e "${F}/fail-tag-image" ] || exit 1 ;;
       ps\ -aq\ *) cat "${F}/leftovers" 2> /dev/null ;;
       buildx\ build*)
         [ -e "${F}/fail-build" ] && exit 1
@@ -910,18 +911,25 @@ if grep -qE '^verify-dhi-image ghcr\.io/openzigs/dhi/golang:' <<< "$(calls)" &&
   ! grep -qE '^verify-dhi-image --vex-dir .*golang' <<< "$(calls)" &&
   grep -qE '^verify-dhi-image --vex-dir .* ghcr\.io/openzigs/dhi/static:' <<< "$(calls)" &&
   grep -q '^check-build-provenance ' <<< "$(calls)" &&
-  grep -qE "^scan-image-cves --vex .*base\.vex\.json --project-vex ${REPO}/apps/instance/deploy/restic\.vex\.json onyourleft-restic:${COMMIT:0:12}$" <<< "$(calls)" &&
-  grep -qE "^docker buildx build --quiet --load --metadata-file .* -f ${V}/restic/Dockerfile -t onyourleft-restic:${COMMIT:0:12} " <<< "$(calls)"; then
-  ok "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document and restic's own"
+  grep -qE "^scan-image-cves --vex .*base\.vex\.json onyourleft-restic:${COMMIT:0:12}-candidate$" <<< "$(calls)" &&
+  grep -qE "^docker buildx build --quiet --load --metadata-file .* -f ${V}/restic/Dockerfile -t onyourleft-restic:${COMMIT:0:12}-candidate " <<< "$(calls)"; then
+  ok "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
 else
-  bad "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document and restic's own"
+  bad "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
 fi
-# The VEX statement rests on what the layer check reads, so it comes first.
 if [ "$(grep -E '^(check-image-layers|scan-image-cves) ' <<< "$(calls)" | cut -d ' ' -f 1 | tr '\n' ' ')" = 'check-image-layers scan-image-cves ' ] &&
-  grep -qxF "check-image-layers onyourleft-restic:${COMMIT:0:12}" <<< "$(calls)"; then
+  grep -qxF "check-image-layers onyourleft-restic:${COMMIT:0:12}-candidate" <<< "$(calls)"; then
   ok "build: the image's layers are read for a setuid, setgid or capability file before the scan"
 else
   bad "build: the image's layers are read for a setuid, setgid or capability file before the scan"
+fi
+# The name `.env` holds is given last, and the working name taken away.
+if [ "$(tail -n 3 "${F}/calls")" = "scan-image-cves --vex $(sed -n 's/^scan-image-cves --vex \([^ ]*\) .*/\1/p' "${F}/calls") onyourleft-restic:${COMMIT:0:12}-candidate
+docker tag onyourleft-restic:${COMMIT:0:12}-candidate onyourleft-restic:${COMMIT:0:12}
+docker image rm onyourleft-restic:${COMMIT:0:12}-candidate" ]; then
+  ok "build: the image gets the name .env holds only after the scan"
+else
+  bad "build: the image gets the name .env holds only after the scan"
 fi
 run build
 if [ "$(grep -c '^OYL_RESTIC_IMAGE=' "${V}/.env")" = 1 ]; then
@@ -974,12 +982,24 @@ printf 'scan-image-cves: CVE002 img: CVE-2026-0001 in p 1, fixed in 2 (HIGH)\n' 
 run build
 expect "build: an image whose CVE scan fails is not used" 1 '^FAIL CVE scan -- .*section 8\.3'
 if ! grep -q '^OYL_RESTIC_IMAGE=' "${V}/.env"; then ok "build: .env untouched after a failed scan"; else bad "build: .env untouched after a failed scan"; fi
+# A second build at one commit: `.env` already holds this name (#5099).
+if ! grep -qE "^docker .*onyourleft-restic:${COMMIT:0:12}( |$)" <<< "$(calls)"; then
+  ok "build: a refused image never gets the name .env may already hold"
+else
+  bad "build: a refused image never gets the name .env may already hold"
+fi
 # #5099: a refusal that names nothing gives the operator nothing to act on.
 if grep -qxF 'scan-image-cves: CVE002 img: CVE-2026-0001 in p 1, fixed in 2 (HIGH)' "${F}/stderr" && ! grep -q 'CVE-2026-0001' <<< "${out}"; then
   ok "build: a refused scan names its findings on stderr, and stdout stays PASS and FAIL lines"
 else
   bad "build: a refused scan names its findings on stderr, and stdout stays PASS and FAIL lines"
 fi
+
+new_case
+: > "${F}/fail-tag-image"
+run build
+expect "build: an image that cannot be named is not used" 1 '^FAIL build -- the checked image could not be named$'
+if ! grep -q '^OYL_RESTIC_IMAGE=' "${V}/.env"; then ok "build: .env untouched when the image could not be named"; else bad "build: .env untouched when the image could not be named"; fi
 
 new_case
 : > "${F}/fail-verify-static"

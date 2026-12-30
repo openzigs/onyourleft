@@ -1612,8 +1612,9 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
        fix, or, until there is one, the module's exact version and checksums in `restic/Dockerfile`,
        where the ones there now say how they were verified.
      - for a CVE whose code the image never runs, a dated `not_affected` statement with the evidence, for
-       that one package version, in `apps/instance/deploy/restic.vex.json`. Never a looser gate.
-  3. If they say `CVE003`, `restic.vex.json` itself was refused, which a pull request fixes too.
+       that one package version, in a new `apps/instance/deploy/restic.vex.json` that `restic.sh`
+       gives the scan with `--project-vex`, as `deploy.sh` gives it `instance.vex.json`. Never a
+       looser gate.
 
   The repository scans this image as well, every day and on each change to it
   (`.github/workflows/scan-instance-image.yml`, the `restic` job), so look at that job before a deploy:

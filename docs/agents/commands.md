@@ -1065,8 +1065,7 @@ bash scripts/tag-image-digest.test.sh
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
 # --vex document clears, printing the counts and, when red, each finding's
 # CVE, package and fixed version (CVE001-002, #4039); --project-vex
-# passes the project's own apps/instance/deploy/instance.vex.json (or, for the
-# off-box backup's image, restic.vex.json beside it: #5099), refused
+# passes the project's own apps/instance/deploy/instance.vex.json, refused
 # unless every statement is a justified not_affected for a versioned package
 # URL (CVE003, #3934) and read once; it reads no .trivyignore, trivy.yaml or
 # TRIVY_* variable (#3944); it needs Trivy and

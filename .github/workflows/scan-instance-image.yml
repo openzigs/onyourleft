@@ -60,9 +60,12 @@ on:
       - pnpm-lock.yaml
       - scripts/scan-image-cves.sh
       - apps/instance/deploy/instance.vex.json
-      - apps/instance/deploy/restic.vex.json
       - apps/instance/deploy/vps/restic/Dockerfile
       - apps/instance/deploy/vps/restic.sh
+      - apps/instance/deploy/vps/restic.compose.yaml
+      - apps/instance/deploy/vps/restic.test.sh
+      - apps/instance/deploy/vps/restore-drill.sh
+      - apps/instance/deploy/vps/restore-drill.test.sh
       - apps/instance/deploy/vps/lib.sh
       - scripts/check-build-provenance.sh
       - scripts/check-image-layers.sh
@@ -79,9 +82,12 @@ on:
       - pnpm-lock.yaml
       - scripts/scan-image-cves.sh
       - apps/instance/deploy/instance.vex.json
-      - apps/instance/deploy/restic.vex.json
       - apps/instance/deploy/vps/restic/Dockerfile
       - apps/instance/deploy/vps/restic.sh
+      - apps/instance/deploy/vps/restic.compose.yaml
+      - apps/instance/deploy/vps/restic.test.sh
+      - apps/instance/deploy/vps/restore-drill.sh
+      - apps/instance/deploy/vps/restore-drill.test.sh
       - apps/instance/deploy/vps/lib.sh
       - scripts/check-build-provenance.sh
       - scripts/check-image-layers.sh
