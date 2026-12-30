@@ -56,7 +56,7 @@ with `check.sh --inside` afterwards.
 | Secret | Where it lives | How to rotate | What stops meanwhile |
 | --- | --- | --- | --- |
 | the release signing key | your own computer and its backups ([vps.md 6.1](vps.md#61-once-the-release-key)) | make a new key; commit its fingerprint in `release-key-fingerprint.txt`; deploy a tag signed by the **old** key that carries the new fingerprint; import the new public key on the box | if the old key is compromised, do not deploy with it: rebuild the box (section 2) and set the new fingerprint by hand |
-| the ops user's sudo and break-glass password | the password manager | `sudo passwd <ops user>` over the tailnet | nothing |
+| the ops user's sudo and break-glass password | the password manager | over the tailnet, `passwd <ops user>` in a root shell (`sudo -i`) that you **keep open**; then log in from a second terminal with `ssh -o ControlPath=none`, and leave the root shell only when `sudo -k; sudo -v` there has taken the new password | nothing |
 | your SSH key | your own computer | add the new public key to `~/.ssh/authorized_keys`, log in with it, remove the old line | nothing, if the new key is added first |
 | the box's tailnet node key | Tailscale, on the box | remove the node in the Tailscale admin console and run `sudo tailscale up --ssh=false` on the console | SSH to the box until it joins again: use the provider's web console |
 | the B2 account's master key | the password manager only, never the box | make a new one in the B2 console; the box's key is separate and keeps working | nothing on the box |
