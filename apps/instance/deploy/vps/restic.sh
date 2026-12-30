@@ -393,14 +393,6 @@ sha256_of() {
   fi
 }
 
-# set_env <name> <value>: the one line for name in `.env`, replaced or added.
-set_env() {
-  local file="${HERE}/.env" kept
-  kept="$(grep -v "^$1=" "${file}" 2> /dev/null)"
-  { [ -n "${kept}" ] && printf '%s\n' "${kept}"; printf '%s=%s\n' "$1" "$2"; } > "${file}.new" &&
-    mv "${file}.new" "${file}"
-}
-
 # hold_lock: fd 9 stays open, and the lock held, until this process ends.
 # Opened to read, so that root never makes the file: a root-owned one would
 # shut the ops user's deploy.sh out. A symbolic link is not the file deploy.sh
@@ -427,6 +419,10 @@ build() {
     stop 'build -- the checkout is not the commit deploy.sh verified; deploy a signed tag first'
   [ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=no 2> /dev/null)" ] ||
     stop 'build -- the clone has changes to tracked files; it builds the verified commit exactly'
+  # Refused now and not after the whole build: the last step replaces the file,
+  # and would leave the one the link names as it was.
+  [ ! -L "${HERE}/.env" ] ||
+    stop 'build -- .env is a symbolic link, and build replaces .env whole, so it would not reach the file the link names; put the file itself there'
   pass 'build -- the checkout is the commit deploy.sh verified'
 
   version="$(source_version)"
@@ -488,7 +484,13 @@ build() {
   pass 'CVE scan -- no critical or high CVE with a fix'
 
   docker tag "${CANDIDATE}" "${image}" > /dev/null 2>&1 || stop 'build -- the checked image could not be named'
-  set_env OYL_RESTIC_IMAGE "${image}" || stop 'build -- could not write OYL_RESTIC_IMAGE into .env'
+  # scan-instance-image.yml builds in a clone with no .env; a box has one. Made
+  # only where there is nothing, and never through a link (noclobber).
+  if [ ! -e "${HERE}/.env" ] && [ ! -L "${HERE}/.env" ]; then
+    (set -o noclobber && : > "${HERE}/.env") 2> /dev/null
+  fi
+  # Keeps .env's owner (#5115): this runs as root, and the clone is not root's.
+  vps_set_env "${HERE}/.env" OYL_RESTIC_IMAGE "${image}" || stop 'build -- could not write OYL_RESTIC_IMAGE into .env'
   pass 'build -- .env names the new image'
 }
 
@@ -496,25 +498,20 @@ build() {
 
 UNIT_DIR="${R}/etc/systemd/system"
 # The guard each timer runs first, as root, from outside the clone.
-GUARD=/usr/local/sbin/onyourleft-restic-guard
-
-# owner_mode <path>: "uid gid mode" (Linux stat, or a Mac's for the suite).
-owner_mode() { stat -c '%u %g %a' "$1" 2> /dev/null || stat -f '%u %g %Lp' "$1" 2> /dev/null; }
+GUARD="${VPS_RESTIC_GUARD}"
 
 # write_guard: the guard script, with the clone's paths and owner fixed in it
 # now. It runs before restic.sh does, and refuses when any of those paths is
 # owned by someone other than root or that owner, or is writable by others, or
-# by a group that is not the owner's group.
+# by a group that is not the owner's group. It names each path it refuses, by
+# where it is in the clone (#5115).
 write_guard() {
   local uid gid path paths=''
-  read -r uid gid _ <<< "$(owner_mode "${ROOT}")"
+  read -r uid gid _ <<< "$(vps_owner_mode "${ROOT}")"
   [ -n "${uid}" ] || stop 'timers -- could not read who owns the clone'
-  # The clone, its .git, every folder from it down to this one (a writable
-  # one could swap this folder for another), and what a run reads here.
-  for path in "${ROOT}" "${ROOT}/.git" "${ROOT}/apps" "${ROOT}/apps/instance" "${ROOT}/apps/instance/deploy" "${HERE}" \
-    "${HERE}/restic.sh" "${HERE}/lib.sh" "${HERE}/restic.compose.yaml" "${HERE}/.env"; do
+  while IFS= read -r -d '' path; do
     paths+=" $(printf '%q' "${path}")"
-  done
+  done < <(vps_guard_paths "${ROOT}" "${HERE}")
   mkdir -p "${R}${GUARD%/*}" || return 1
   cat > "${R}${GUARD}.new" << EOF || return 1
 #!/usr/bin/env bash
@@ -522,17 +519,23 @@ write_guard() {
 # Refuses to let a timer run the clone's restic.sh as root unless every path
 # below is owned by root or uid ${uid}, and none is writable by others or by a
 # group other than gid ${gid}.
-bad=0
+refused=''
+clone=$(printf '%q' "${ROOT}")
 for path in${paths}; do
+  bad=0
   read -r uid gid mode <<< "\$(stat -c '%u %g %a' "\${path}" 2> /dev/null || stat -f '%u %g %Lp' "\${path}" 2> /dev/null)"
   case "\${uid}" in 0 | ${uid}) ;; *) bad=1 ;; esac
-  case "\${mode}" in '' | *[!0-7]*) bad=1; continue ;; esac
+  case "\${mode}" in '' | *[!0-7]*) bad=1; mode=0 ;; esac
   [ \$((8#\${mode} & 2)) -eq 0 ] || bad=1
   if [ \$((8#\${mode} & 16)) -ne 0 ]; then
     case "\${gid}" in 0 | ${gid}) ;; *) bad=1 ;; esac
   fi
+  [ "\${bad}" -eq 0 ] && continue
+  name="\${path#"\${clone}"/}"
+  [ "\${path}" != "\${clone}" ] || name="the clone's folder"
+  refused="\${refused:+\${refused}, }\${name}"
 done
-[ "\${bad}" -eq 0 ] || { printf 'FAIL timers -- the clone is not owned by root or its installer, or others can write to it: not run as root\n'; exit 1; }
+[ -z "\${refused}" ] || { printf 'FAIL timers -- not run as root: not there, not owned by root or the clone'"'"'s installer, or others can write to it: %s\n' "\${refused}"; exit 1; }
 EOF
   chmod 755 "${R}${GUARD}.new" && mv "${R}${GUARD}.new" "${R}${GUARD}"
 }
@@ -569,11 +572,14 @@ EOF
 }
 
 install_timers() {
+  local said
   [ -n "${R}" ] || [ "$(id -u)" = 0 ] || stop 'timers -- run it as root'
   mkdir -p "${UNIT_DIR}" || stop 'timers -- no systemd unit folder'
   write_guard || stop 'timers -- could not write the guard'
-  bash "${R}${GUARD}" > /dev/null 2>&1 ||
-    stop 'timers -- the clone is not owned by root or its owner, or others can write to it'
+  if ! said="$(bash "${R}${GUARD}" 2> /dev/null)"; then
+    printf '%s\n' "${said:-FAIL timers -- the guard did not run}"
+    exit 1
+  fi
   # A quarter past every sixth hour; the local snapshot is taken on the
   # service's own interval, and a snapshot still being written is skipped.
   unit onyourleft-restic-backup 'the off-box backup to B2 (restic backup)' backup '*-*-* 00/6:15:00' ||

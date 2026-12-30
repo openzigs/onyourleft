@@ -136,6 +136,23 @@
 #      the snapshot, in `.deployed` beside this file (git ignores it), and
 #      prints how long the deploy took.
 #
+# As soon as an image is up and recorded, by a deploy, a rollback or a tag
+# deployed again, two more things are done (after_release, #5115), and a FAIL
+# in either does not stop the rest: the release stays up, the backup service,
+# Caddy and Alloy are still started, and the run ends with a FAIL and a
+# non-zero exit.
+#   * `.env` is made to name that image (OYL_INSTANCE_IMAGE), so a
+#     `docker compose up` typed by hand starts what runs and not an older one.
+#   * Where the off-box backup's timers are installed, the guard they run
+#     first (restic.sh install-timers) is run here, and a clone it would
+#     refuse is a FAIL now, not a missed ping hours later. A deploy leaves what
+#     it checks as it takes it: under `sudo -g docker` a checkout's new files
+#     are the docker group's, so this script's umask never gives a group or
+#     others write, whatever the caller's, and it takes away that group's write
+#     where an earlier run left it. Any other write, others' or another
+#     group's, is not a deploy's doing: it is left, and is a FAIL that names
+#     the path, on a box without the timers too.
+#
 # One run at a time: a deploy or a rollback holds an flock(1) lock on
 # .deployed.lock beside this file (git ignores it; made owner-only, and made
 # so again if an earlier run left it otherwise, #3869), and a
@@ -731,6 +748,9 @@ check_out() {
     stop 'checkout -- the verified commit could not be checked out'
   [ "$(git -C "${ROOT}" rev-parse HEAD 2> /dev/null)" = "${commit}" ] ||
     stop 'checkout -- what is checked out is not the verified commit'
+  # Here and not only in after_release, so a run a FAIL ends before that one
+  # leaves it so too.
+  vps_settle_guarded "${ROOT}" "${HERE}" > /dev/null
   pass 'checkout -- the verified commit is checked out'
   prove_tree "${commit}"
 }
@@ -1021,6 +1041,48 @@ start() {
     wait_ready "$1"
 }
 
+# after_release <image>: the image is up and recorded (#5115; the header says
+# why). `.env` names it, then the timers' guard is asked about the clone as
+# this run leaves it. No FAIL here stops the run: it sets NEEDS_YOU, and
+# release_done ends the run with it.
+NEEDS_YOU=''
+after_release() {
+  local guard="${OYL_VPS_TEST_ROOT:-}${VPS_RESTIC_GUARD}" said open
+  if vps_set_env "${HERE}/.env" OYL_INSTANCE_IMAGE "$1"; then
+    pass 'env -- .env names the image that runs'
+  else
+    printf 'FAIL env -- .env could not be made to name the image that runs, so a docker compose up by hand may start an older one: set OYL_INSTANCE_IMAGE there to the image .deployed names\n'
+    NEEDS_YOU=1
+  fi
+  # A rollback to an image from no tag checked nothing out, so here as well.
+  open="$(vps_settle_guarded "${ROOT}" "${HERE}")"
+  if [ -n "${open}" ]; then
+    printf 'FAIL clone -- others, or a group that is not the clone'"'"'s own, can write to what root reads there, and may have changed it: check the content of each first, then take that write away (chmod go-w): %s\n' "${open}"
+    NEEDS_YOU=1
+  fi
+  # A box with no timers has no guard, and nothing here to say.
+  [ -f "${guard}" ] || return 0
+  if said="$(bash "${guard}" 2> /dev/null 9>&-)"; then
+    pass "backup timers -- their guard takes the clone as it is now"
+  else
+    said="$(sed -n 's/^FAIL timers -- //p' <<< "${said}" | head -n 1)"
+    printf 'FAIL backup timers -- their guard refuses the clone, so no off-box backup, forget or check runs until this is fixed: %s\n' \
+      "${said:-it did not say why}"
+    NEEDS_YOU=1
+  fi
+}
+
+# release_done <step> <PASS text>: the run's last line. An image that came from
+# no tag (.deployed, just written, records none) has none to deploy again.
+release_done() {
+  local next='then deploy the tag that is running again'
+  [ -n "$(state tag)" ] ||
+    next='and check that by hand, since the image that runs came from no tag to deploy again: docs/self-hosting/vps.md section 6.2'
+  [ -z "${NEEDS_YOU}" ] ||
+    stop "$1 -- the release is up and stays up, but a FAIL above needs you: fix what it names, ${next}"
+  pass "$1 -- $2"
+}
+
 # the_rest <image> <from>: the backup service and Caddy, Caddy's config
 # reloaded, then Alloy (alloy_up). `up` leaves a Caddy whose service did not
 # change running; the reload is what makes it read a changed Caddyfile, and
@@ -1087,8 +1149,9 @@ finish() {
       stop "ready -- the deployed image did not answer /ready within ${READY_SECONDS} s; see docker compose logs instance, or deploy.sh --rollback"
     pass 'ready -- the deployed image started again and answers /ready'
   fi
+  after_release "${image}"
   the_rest "${image}" "$(state previous_commit)"
-  pass 'deploy -- that tag is already deployed: nothing rebuilt, and the steps after the record run again'
+  release_done deploy 'that tag is already deployed: nothing rebuilt, and the steps after the record run again'
 }
 
 # no_tag_allowed: the no-tag rollback's one condition (#3869): this box has
@@ -1219,8 +1282,9 @@ back_to() {
   # the tag gone back to, deployed again, finishes the last steps (finish).
   write_state "tag=${tag}" "commit=${commit}" "image=${image}" 'previous=' 'previous_tag=' \
     'previous_commit=' 'snapshot=' "tagged=${tagged}"
+  after_release "${image}"
   the_rest "${image}" "${from}"
-  pass "rollback -- the previous image is ready, in $(elapsed) s"
+  release_done rollback "the previous image is ready, in $(elapsed) s"
 }
 
 # --- main ---------------------------------------------------------------------
@@ -1228,6 +1292,9 @@ back_to() {
 main() {
   local mode='' tag='' interrupt='' pinned commit image previous previous_tag previous_commit
   local snapshot='' taken caller_umask missing tagged
+  # No write for the group or others on anything made from here (#5115): the
+  # caller's umask, with those bits added.
+  umask "$(printf '%04o' $((8#$(umask) | 8#22)))"
   caller_umask="$(umask)"
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -1381,8 +1448,9 @@ main() {
   write_state "tag=${tag}" "commit=${commit}" "image=${image}" "previous=${previous}" \
     "previous_tag=${previous_tag}" "previous_commit=${previous_commit}" "snapshot=${snapshot}" \
     "tagged=${tagged}"
+  after_release "${image}"
   the_rest "${image}" "${previous_commit}"
-  pass "deploy -- done, in $(elapsed) s"
+  release_done deploy "done, in $(elapsed) s"
 }
 
 main "$@"

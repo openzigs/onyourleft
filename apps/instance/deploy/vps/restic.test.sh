@@ -185,6 +185,23 @@ case "$(basename "$0")" in
     # mode, that the suite cannot make with chown.
     line="$(grep -F "${*: -1}|" "${F}/stat-as" 2> /dev/null | head -n 1)"
     if [ -n "${line}" ]; then printf '%s\n' "${line#*|}"; exit 0; fi
+    # The open .env, which vps_set_env asks about by its descriptor: with
+    # env-as, its real identity and another "uid gid mode"; with
+    # env-swaps, once, .env is a link by the time its name is looked at.
+    case "$*" in
+      *'%d:%i %u'*)
+        real="$(PATH="${OYL_FAKE_PATH}" stat "$@")" || exit 1
+        [ ! -e "${F}/env-as" ] || real="${real%% *} $(cat "${F}/env-as")"
+        printf '%s\n' "${real}"
+        if [ -e "${F}/env-swaps" ]; then
+          PATH="${OYL_FAKE_PATH}"
+          mv .env "${F}/env-moved"
+          ln -s "${F}/env-moved" .env
+          rm "${F}/env-swaps"
+        fi
+        exit 0
+        ;;
+    esac
     PATH="${OYL_FAKE_PATH}" exec stat "$@"
     ;;
   curl)
@@ -204,6 +221,32 @@ case "$(basename "$0")" in
     ;;
   systemctl)
     printf 'systemctl %s\n' "$*" >> "${F}/calls"
+    ;;
+  chown)
+    # `chown-as-root`: succeeds, as root's does, and changes nothing.
+    printf 'chown %s\n' "$*" >> "${F}/calls"
+    # Run in the private folder the new .env is made in, with .env beside it:
+    # it becomes a link to a folder just before the move.
+    if [ -e "${F}/chown-swaps" ]; then
+      PATH="${OYL_FAKE_PATH}"
+      mv ../.env "${F}/env-moved"
+      ln -s "${F}/a-folder" ../.env
+    fi
+    [ ! -e "${F}/chown-as-root" ] || exit 0
+    PATH="${OYL_FAKE_PATH}" exec chown "$@"
+    ;;
+  # Linked by a case only: the folder the new .env is made in is swapped for
+  # a link to another as soon as it is there.
+  mktemp)
+    PATH="${OYL_FAKE_PATH}"
+    made="$(mktemp "$@")" || exit 1
+    case "${made}" in
+      */.env.*)
+        mv "${made}" "${F}/made-moved"
+        ln -s "${F}/a-folder" "${made}"
+        ;;
+    esac
+    printf '%s\n' "${made}"
     ;;
   # The real git, past the look at fd 9 above.
   git) PATH="${OYL_FAKE_PATH}" exec git "$@" ;;
@@ -241,7 +284,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in docker curl git systemctl stat date; do ln -s fake "${tmp}/bin/${name}"; done
+  for name in docker curl git systemctl stat date chown; do ln -s fake "${tmp}/bin/${name}"; done
   if ! command -v flock > /dev/null 2>&1; then
     # macOS has no flock(1): the same flock(2) call on the same open file, for
     # the one form restic.sh uses, `flock -n <fd>`.
@@ -883,10 +926,11 @@ guard
 if [ "${code}" -eq 0 ] && [ -z "${out}" ]; then ok "guard: passes the clone as installed"; else bad "guard: passes the clone as installed"; fi
 chmod o+w "${V}/restic.sh"
 guard
-if [ "${code}" -eq 1 ] && grep -q '^FAIL timers -- the clone is not owned by root' <<< "${out}"; then
-  ok "guard: refuses a restic.sh others can write to"
+GUARD_SAYS="FAIL timers -- not run as root: not there, not owned by root or the clone's installer, or others can write to it"
+if [ "${code}" -eq 1 ] && [ "${out}" = "${GUARD_SAYS}: apps/instance/deploy/vps/restic.sh" ]; then
+  ok "guard: refuses a restic.sh others can write to, and names it"
 else
-  bad "guard: refuses a restic.sh others can write to"
+  bad "guard: refuses a restic.sh others can write to, and names it"
 fi
 chmod o-w "${V}/restic.sh"
 for path in "${V}/.env" "${REPO}/apps" "${REPO}/apps/instance/deploy"; do
@@ -901,17 +945,32 @@ if [ "${code}" -eq 1 ]; then ok "guard: refuses a lib.sh owned by another user";
 read -r own_uid own_gid _ <<< "$(stat -c '%u %g %a' "${REPO}" 2> /dev/null || stat -f '%u %g %Lp' "${REPO}")"
 printf '%s|%s 4242 775\n' "${REPO}/.git" "${own_uid}" > "${F}/stat-as"
 guard
-if [ "${code}" -eq 1 ]; then ok "guard: refuses a .git a foreign group can write to"; else bad "guard: refuses a .git a foreign group can write to"; fi
+if [ "${code}" -eq 1 ] && [ "${out}" = "${GUARD_SAYS}: .git" ]; then ok "guard: refuses a .git a foreign group can write to"; else bad "guard: refuses a .git a foreign group can write to"; fi
 printf '%s|0 %s 775\n' "${REPO}/.git" "${own_gid}" > "${F}/stat-as"
 guard
 if [ "${code}" -eq 0 ]; then ok "guard: accepts root's, group-writable by the owner's own group"; else bad "guard: accepts root's, group-writable by the owner's own group"; fi
+rm "${F}/stat-as"
+mv "${V}/lib.sh" "${V}/lib.sh.away"
+guard
+if [ "${code}" -eq 1 ] && [ "${out}" = "${GUARD_SAYS}: apps/instance/deploy/vps/lib.sh" ]; then
+  ok "guard: refuses a path that is not there, and names it"
+else
+  bad "guard: refuses a path that is not there, and names it"
+fi
+mv "${V}/lib.sh.away" "${V}/lib.sh"
 
 new_case
-chmod o+w "${V}"
+chmod o+w "${V}" "${REPO}"
 run install-timers
-expect "timers: not installed over a clone others can write to" 1 '^FAIL timers -- the clone is not owned by root or its owner'
+expect "timers: not installed over a clone others can write to" 1 '^FAIL timers -- not run as root: '
+# #5115: which path, by where it is in the clone and never by where the clone is.
+if [ "${out}" = "${GUARD_SAYS}: the clone's folder, apps/instance/deploy/vps" ]; then
+  ok "timers: install-timers names every path it refused"
+else
+  bad "timers: install-timers names every path it refused"
+fi
 if ! grep -q '^systemctl' <<< "$(calls)"; then ok "timers: nothing enabled over such a clone"; else bad "timers: nothing enabled over such a clone"; fi
-chmod o-w "${V}"
+chmod o-w "${V}" "${REPO}"
 
 # --- build ------------------------------------------------------------------------
 
@@ -948,7 +1007,7 @@ else
 fi
 if [ ! -e "${F}/fd9" ]; then ok "build: nothing it runs is given the lock's fd"; else bad "build: nothing it runs is given the lock's fd"; fi
 # The name `.env` holds is given last, and the working name taken away.
-if [ "$(tail -n 3 "${F}/calls")" = "scan-image-cves --vex $(sed -n 's/^scan-image-cves --vex \([^ ]*\) .*/\1/p' "${F}/calls") onyourleft-restic:${COMMIT:0:12}-candidate
+if [ "$(grep -v '^chown ' "${F}/calls" | tail -n 3)" = "scan-image-cves --vex $(sed -n 's/^scan-image-cves --vex \([^ ]*\) .*/\1/p' "${F}/calls") onyourleft-restic:${COMMIT:0:12}-candidate
 docker tag onyourleft-restic:${COMMIT:0:12}-candidate onyourleft-restic:${COMMIT:0:12}
 docker image rm onyourleft-restic:${COMMIT:0:12}-candidate" ]; then
   ok "build: the image gets the name .env holds only after the scan"
@@ -960,6 +1019,104 @@ if [ "$(grep -c '^OYL_RESTIC_IMAGE=' "${V}/.env")" = 1 ]; then
   ok "build: a second build replaces the line rather than adding one"
 else
   bad "build: a second build replaces the line rather than adding one"
+fi
+
+# scan-instance-image.yml's own use: no .env, and it reads the name from one.
+new_case
+rm "${V}/.env"
+run build
+expect "build: with no .env, as CI's scan job runs it, one is made" 0 '^PASS build -- \.env names the new image$'
+if [ "$(cat "${V}/.env")" = "OYL_RESTIC_IMAGE=onyourleft-restic:${COMMIT:0:12}" ]; then
+  ok "build: and it names the image, and nothing else"
+else
+  bad "build: and it names the image, and nothing else"
+fi
+
+# #5115: `.env` keeps its owner and mode. This runs as root on the box, and it
+# used to leave root's file in a clone that is not root's.
+new_case
+chmod 640 "${V}/.env"
+: > "${F}/chown-as-root"
+printf '4242 4343 640\n' > "${F}/env-as"
+run build
+expect "build: over a .env another user owns, as root" 0 '^PASS build -- \.env names the new image$'
+mode="$(stat -c '%a' "${V}/.env" 2> /dev/null || stat -f '%Lp' "${V}/.env")"
+if grep -qxF 'chown -h 4242:4343 new.env' <<< "$(calls)" && [ "${mode}" = 640 ] && [ -z "$(find "${V}" -name '.env.*')" ]; then
+  ok "build: .env is given back to its owner and group, with its mode, and nothing is left beside it"
+else
+  bad "build: .env is given back to its owner and group, with its mode, and nothing is left beside it (${mode})"
+fi
+if [ "$(id -u)" != 0 ]; then
+  # Without root, a file that cannot be given back is left as it was.
+  new_case
+  printf '4242 4343 644\n' > "${F}/env-as"
+  before="$(cat "${V}/.env")"
+  run build
+  expect "build: a .env that cannot be given back to its owner is not replaced" 1 '^FAIL build -- could not write OYL_RESTIC_IMAGE into \.env$'
+  if [ "$(cat "${V}/.env")" = "${before}" ] && [ -z "$(find "${V}" -name '.env.*')" ]; then
+    ok "build: and .env is as it was, with nothing left beside it"
+  else
+    bad "build: and .env is as it was, with nothing left beside it"
+  fi
+  # But root's own, which an earlier build left, becomes the caller's.
+  new_case
+  printf '0 0 644\n' > "${F}/env-as"
+  run build
+  expect "build: a .env an earlier build left root's becomes the caller's" 0 '^PASS build -- \.env names the new image$'
+fi
+
+# A .env that is a link is refused before anything is fetched or built, with
+# the reason; one that leads nowhere is no "no .env" either.
+for to in file nowhere; do
+  new_case
+  [ "${to}" = nowhere ] || cp "${V}/.env" "${F}/env-elsewhere"
+  rm "${V}/.env"
+  ln -s "${F}/env-elsewhere" "${V}/.env"
+  run build
+  expect "build: a .env that is a symbolic link is refused (${to})" 1 '^FAIL build -- \.env is a symbolic link'
+  if [ -z "$(calls)" ] && [ -L "${V}/.env" ] && ! grep -q OYL_RESTIC_IMAGE "${F}/env-elsewhere" 2> /dev/null; then
+    ok "build: and nothing is fetched, built or written (${to})"
+  else
+    bad "build: and nothing is fetched, built or written (${to})"
+  fi
+done
+
+# The folder is not root's, so a name in it may change while root works there.
+# .env becomes a link between its opening and the look at its name:
+new_case
+: > "${F}/env-swaps"
+run build
+expect "build: a .env that is not the file that was opened is refused" 1 '^FAIL build -- could not write OYL_RESTIC_IMAGE into \.env$'
+if [ -L "${V}/.env" ] && ! grep -q OYL_RESTIC_IMAGE "${F}/env-moved" && [ -z "$(find "${V}" -name '.env.*')" ]; then
+  ok "build: and neither the link nor its file is written"
+else
+  bad "build: and neither the link nor its file is written"
+fi
+# the folder the new one is made in becomes a link to another:
+new_case
+mkdir "${F}/a-folder"
+chmod 700 "${F}/a-folder"
+: > "${F}/a-folder/new.env"
+before="$(cat "${V}/.env")"
+ln -s fake "${tmp}/bin/mktemp"
+run build
+rm "${tmp}/bin/mktemp"
+expect "build: nothing is written through a link in place of the new file's folder" 1 '^FAIL build -- could not write OYL_RESTIC_IMAGE into \.env$'
+if [ "$(cat "${V}/.env")" = "${before}" ] && ! grep -q '^chown' <<< "$(calls)" && [ "$(ls -A "${F}/a-folder")" = new.env ] && [ ! -s "${F}/a-folder/new.env" ]; then
+  ok "build: and .env is as it was"
+else
+  bad "build: and .env is as it was"
+fi
+# and .env becomes a link to a folder just before the move, which replaces it:
+new_case
+mkdir "${F}/a-folder"
+: > "${F}/chown-swaps"
+run build
+expect "build: a link to a folder is replaced by the new .env" 0 '^PASS build -- \.env names the new image$'
+if [ -f "${V}/.env" ] && [ ! -L "${V}/.env" ] && [ -z "$(ls -A "${F}/a-folder")" ]; then
+  ok "build: and nothing is moved into that folder"
+else
+  bad "build: and nothing is moved into that folder"
 fi
 
 new_case

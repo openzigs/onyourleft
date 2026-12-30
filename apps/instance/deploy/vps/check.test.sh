@@ -212,15 +212,30 @@ case "${0##*/}" in
       *ips-v6*) cat "${F}/cf-v6" ;;
       # security.txt (#3733): the body, then curl's -w trailer, as one file.
       *'/.well-known/security.txt'*) cat "${F}/security-txt" 2> /dev/null || exit 22 ;;
+      # B2 (#5115): the body, then curl's -w trailer, the HTTP status. A
+      # `b2-<call>-status` file gives another status, and 000 is no answer.
+      # The sign-in answers 400 in any version but v4, as B2 does for a key
+      # made in its present format.
       *b2_authorize_account*)
         printf '%s\n' "$*" > "${F}/b2-args"
         cat > "${F}/b2-config"
-        cat "${F}/b2-authorize" 2> /dev/null
+        status="$(cat "${F}/b2-authorize-status" 2> /dev/null || printf 200)"
+        case "$*" in */b2api/v4/*) ;; *) status=400 ;; esac
+        case "${status}" in
+          000) ;;
+          200) cat "${F}/b2-authorize" 2> /dev/null ;;
+          *) printf '{ "code": "bad_request", "message": "fixture refusal", "status": %s }\n' "${status}" ;;
+        esac
+        printf '\n%s' "${status}"
+        [ "${status}" != 000 ] || exit 7
         ;;
       *b2_list_buckets*)
         printf '%s\n' "$*" > "${F}/b2-list-args"
         cat > "${F}/b2-list-config"
-        cat "${F}/b2-buckets" 2> /dev/null
+        status="$(cat "${F}/b2-list-status" 2> /dev/null || printf 200)"
+        [ "${status}" != 200 ] || cat "${F}/b2-buckets" 2> /dev/null
+        printf '\n%s' "${status}"
+        [ "${status}" != 000 ] || exit 7
         ;;
       *' http://'*) cat "${F}/http-redirect" 2> /dev/null ;;
       *' -D - '*) cat "${F}/https-headers" 2> /dev/null ;;
@@ -642,7 +657,7 @@ services:
     image: onyourleft-restic:0123456789ab
     read_only: true
 EOF
-  b2_answer '"writeFiles", "listBuckets", "listFiles", "readFiles"' '"fixturebucketid"'
+  b2_answer '"writeFiles", "listBuckets", "listFiles", "readFiles"' "${B2_BUCKET}"
   b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
 }
 
@@ -666,30 +681,47 @@ b2_rules() {
 EOF
 }
 
+# b2_says <case> <FAIL line>: the last run printed that whole line.
+b2_says() { if grep -qxF -- "FAIL $2" <<< "${out}"; then ok "$1"; else bad "$1"; fi; }
+
 # snapshot_at <time>: restic's `snapshots --json` with one snapshot at that time.
 snapshot_at() {
   printf '[{"time":"%s","tree":"aa11","paths":["/backups"],"hostname":"onyourleft","username":"","id":"bb22","short_id":"bb22"}]\n' \
     "$1" > "${F}/restic-snapshots"
 }
 
-# b2_answer <capabilities> <bucket id or null>: b2_authorize_account's answer.
+# b2_answer <capabilities> <buckets, a JSON list or null>:
+# b2_authorize_account's answer, in the shape v4 gives (#5115). groupsApi's own
+# `capabilities` comes first, where a reader that took the first would find it.
+B2_BUCKET='[ { "id": "fixturebucketid", "name": "fixture-bucket" } ]'
 b2_answer() {
   cat > "${F}/b2-authorize" << EOF
 {
-  "absoluteMinimumPartSize": 5000000,
   "accountId": "fixtureaccount",
-  "allowed": {
-    "bucketId": $2,
-    "bucketName": "fixture-bucket",
-    "capabilities": [
-      $1
-    ],
-    "namePrefix": null
+  "apiInfo": {
+    "groupsApi": {
+      "capabilities": [ "all" ],
+      "groupsApiUrl": "https://api000.backblazeb2.com",
+      "infoType": "groupsApi"
+    },
+    "storageApi": {
+      "absoluteMinimumPartSize": 5000000,
+      "allowed": {
+        "buckets": $2,
+        "capabilities": [
+          $1
+        ],
+        "namePrefix": null
+      },
+      "apiUrl": "https://api000.backblazeb2.com",
+      "downloadUrl": "https://f000.backblazeb2.example.org",
+      "infoType": "storageApi",
+      "recommendedPartSize": 100000000,
+      "s3ApiUrl": "https://s3.example.org"
+    }
   },
-  "apiUrl": "https://api000.backblazeb2.com",
-  "authorizationToken": "fixture-session-token",
-  "downloadUrl": "https://f000.backblazeb2.example.org",
-  "recommendedPartSize": 100000000
+  "applicationKeyExpirationTimestamp": null,
+  "authorizationToken": "fixture-session-token"
 }
 EOF
 }
@@ -1868,7 +1900,7 @@ expect "inside: restic could not list the snapshots" "${RESTIC_AGE_NAME}"
 
 INSIDE_ONLY='check_b2'
 new_inside
-b2_answer '"deleteFiles", "listBuckets", "listFiles", "readFiles", "writeFiles"' '"fixturebucketid"'
+b2_answer '"deleteFiles", "listBuckets", "listFiles", "readFiles", "writeFiles"' "${B2_BUCKET}"
 run_inside
 expect "inside: a B2 key with deleteFiles" "${B2_KEY_NAME}"
 
@@ -1876,24 +1908,59 @@ new_inside
 b2_answer '"listBuckets", "listFiles", "readFiles", "writeFiles"' null
 run_inside
 expect "inside: a B2 key for every bucket" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+for among in '[]' '[ { "id": "fixturebucketid", "name": "fixture-bucket" }, { "id": "otherbucketid", "name": null } ]'; do
+  new_inside
+  b2_answer '"listBuckets", "listFiles", "readFiles", "writeFiles"' "${among}"
+  run_inside
+  expect "inside: a B2 key whose buckets are ${among:0:4}..." "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+  b2_says "inside: and it says the key is not limited to one bucket" "${B2_KEY_NAME} -- the key is not limited to one bucket"
+  if [ ! -e "${F}/b2-list-config" ]; then ok "inside: and no bucket of such a key is asked about"; else bad "inside: and no bucket of such a key is asked about"; fi
+done
+
+# A refused sign-in, an answer with no rights in it and no answer at all are
+# three different FAILs (#5115), and the status is all that is printed of one.
+for status in 400 401; do
+  new_inside
+  printf '%s' "${status}" > "${F}/b2-authorize-status"
+  run_inside
+  expect "inside: B2 answers the sign-in with ${status}" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+  b2_says "inside: and the FAIL names HTTP ${status}" "${B2_KEY_NAME} -- B2 refused the sign-in: HTTP ${status}"
+  if [ ! -e "${F}/b2-list-config" ]; then ok "inside: and nothing more is asked of B2 (${status})"; else bad "inside: and nothing more is asked of B2 (${status})"; fi
+done
+new_inside
+printf '{ "accountId": "fixtureaccount", "apiInfo": { "groupsApi": { "capabilities": [ "all" ] } } }\n' > "${F}/b2-authorize"
+run_inside
+expect "inside: B2 signs the key in and names no right of its storage API" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+b2_says "inside: and that is not called an HTTP error" "${B2_KEY_NAME} -- B2 signed the key in and did not say what it may do"
+new_inside
+printf 403 > "${F}/b2-list-status"
+run_inside
+expect "inside: B2 refuses to list the bucket" "${B2_RULE_NAME}"
+b2_says "inside: and the FAIL names HTTP 403" "${B2_RULE_NAME} -- B2 refused to list the bucket: HTTP 403"
 
 # An allow-list: any capability beyond the four is a FAIL, whichever it is,
 # and so is one of the four missing.
 for extra in writeBuckets bypassGovernance writeFileRetentions shareFiles; do
   new_inside
-  b2_answer "\"listBuckets\", \"listFiles\", \"readFiles\", \"writeFiles\", \"${extra}\"" '"fixturebucketid"'
+  b2_answer "\"listBuckets\", \"listFiles\", \"readFiles\", \"writeFiles\", \"${extra}\"" "${B2_BUCKET}"
   run_inside
   expect "inside: a B2 key with ${extra} as well" "${B2_KEY_NAME}"
 done
 new_inside
-b2_answer '"listBuckets", "listFiles", "writeFiles"' '"fixturebucketid"'
+b2_answer '"listBuckets", "listFiles", "writeFiles"' "${B2_BUCKET}"
 run_inside
 expect "inside: a B2 key without readFiles" "${B2_KEY_NAME}"
 
 new_inside
-: | put b2-authorize
+printf 000 > "${F}/b2-authorize-status"
 run_inside
 expect "inside: B2 did not answer" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+b2_says "inside: and it says so" "${B2_KEY_NAME} -- B2 did not answer the sign-in"
+new_inside
+printf 000 > "${F}/b2-list-status"
+run_inside
+expect "inside: B2 did not answer about the bucket" "${B2_RULE_NAME}"
+b2_says "inside: and it says so of the bucket" "${B2_RULE_NAME} -- B2 did not answer when asked for the bucket"
 
 new_inside
 rm "${ROOT}${DEPLOY}/secrets-restic/b2-credentials"
@@ -1952,7 +2019,7 @@ new_inside
 run_inside
 if grep -qxF 'header = "Authorization: fixture-session-token"' "${F}/b2-list-config" 2> /dev/null &&
   grep -qxF 'data = "{\"accountId\":\"fixtureaccount\",\"bucketId\":\"fixturebucketid\"}"' "${F}/b2-list-config" &&
-  ! grep -qF fixture-session-token "${F}/b2-list-args" && grep -qF 'https://api000.backblazeb2.com/b2api/v2/b2_list_buckets' "${F}/b2-list-args"; then
+  ! grep -qF fixture-session-token "${F}/b2-list-args" && grep -qF 'https://api000.backblazeb2.com/b2api/v4/b2_list_buckets' "${F}/b2-list-args"; then
   ok "inside: the bucket is listed with the session token on curl's stdin, never in its arguments"
 else
   bad "inside: the bucket is listed with the session token on curl's stdin, never in its arguments"
@@ -2038,7 +2105,7 @@ expect "inside: an old complete snapshot fails though a newer incomplete one exi
 INSIDE_ONLY='check_b2'
 new_inside
 run_inside
-if grep -qF 'fixture-application-key-value' "${F}/b2-args" || ! grep -qxF 'user = "K004fixturekeyid:fixture-application-key-value"' "${F}/b2-config"; then
+if grep -qF 'fixture-application-key-value' "${F}/b2-args" "${F}/b2-list-args" || ! grep -qxF 'user = "K004fixturekeyid:fixture-application-key-value"' "${F}/b2-config"; then
   bad "inside: the B2 key reaches curl on stdin, never in its arguments"
 else
   ok "inside: the B2 key reaches curl on stdin, never in its arguments"

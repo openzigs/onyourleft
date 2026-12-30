@@ -1397,7 +1397,8 @@ check_alloy_secrets() {
 # 6 hours, so one missed run is a FAIL here within the hour.
 RESTIC_MAX_AGE_SECONDS=$((7 * 3600))
 # B2's native sign-in, which answers what a key may do. The S3 API cannot say.
-B2_AUTHORIZE='https://api.backblazeb2.com/b2api/v2/b2_authorize_account'
+# v4 (#5115): B2 answers 400 to v2 and v3 for a key made in its present format.
+B2_AUTHORIZE='https://api.backblazeb2.com/b2api/v4/b2_authorize_account'
 
 # deploy_dir: the deploy folder on the box (no test root in front), from the
 # compose file a stack container was started from.
@@ -1461,12 +1462,26 @@ check_restic_snapshot() {
 # What it hides, the bucket keeps for VPS_B2_HIDDEN_DAYS days, and the second
 # line reads that rule back. Asked of B2 itself, with the key from its file.
 # The key and the session token reach curl on its standard input, never its
-# arguments, and nothing B2 answered is printed: the answers hold the token.
+# arguments, and of what B2 answered only an HTTP status is printed: the
+# answers hold the token.
 B2_CAPABILITIES='listBuckets,listFiles,readFiles,writeFiles'
+
+# b2_ask <url>: one call to B2, its curl configuration (with the key or the
+# token) on stdin. Prints the HTTP status, 000 when nothing answered, a space,
+# and the body with its white space closed up. For check_b2 only: the body
+# holds the token.
+b2_ask() {
+  local answer status
+  answer="$(curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - -w '\n%{http_code}' "$1" 2> /dev/null)"
+  status="${answer##*$'\n'}"
+  [[ "${status}" =~ ^[0-9]{3}$ ]] || status=000
+  printf '%s %s' "${status}" "$(printf '%s' "${answer%$'\n'*}" | tr -d ' \t\r\n')"
+}
+
 check_b2() {
   local key_name='inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket'
   local rule_name="inside: the B2 bucket deletes a hidden file after ${VPS_B2_HIDDEN_DAYS_MIN} to ${VPS_B2_HIDDEN_DAYS} days, and hides nothing itself"
-  local deploy file id key answer capabilities account bucket api token buckets rules days
+  local deploy file id key answer status storage allowed capabilities account bucket among api token buckets rules days
   deploy="$(deploy_dir)"
   file="${R}${deploy}/secrets-restic/b2-credentials"
   if [ -z "${deploy}" ] || [ ! -f "${file}" ]; then
@@ -1483,14 +1498,35 @@ check_b2() {
       return
       ;;
   esac
-  answer="$(printf 'user = "%s:%s"\n' "${id}" "${key}" |
-    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${B2_AUTHORIZE}" 2> /dev/null | tr -d ' \t\r\n')"
+  answer="$(printf 'user = "%s:%s"\n' "${id}" "${key}" | b2_ask "${B2_AUTHORIZE}")"
   key=''
-  capabilities="$(grep -oE '"capabilities":\[[^]]*\]' <<< "${answer}" | head -n 1 |
+  status="${answer%% *}"
+  answer="${answer#* }"
+  # A refused sign-in is not an answer that leaves the key's rights out
+  # (#5115): the first says to look at the key or at this check, the second
+  # that B2's answer has changed shape.
+  if [ "${status}" != 200 ]; then
+    if [ "${status}" = 000 ]; then
+      vps_fail "${key_name}" "B2 did not answer the sign-in"
+    else
+      vps_fail "${key_name}" "B2 refused the sign-in: HTTP ${status}"
+    fi
+    vps_fail "${rule_name}" "there was no sign-in to B2 to read it with"
+    return
+  fi
+  # What the key may do is in apiInfo.storageApi.allowed, its buckets a list
+  # (null for every bucket). Another suite's own `capabilities` (groupsApi's)
+  # is not this key's.
+  case "${answer}" in *'"storageApi":{'*) storage="${answer#*'"storageApi":{'}" ;; *) storage='' ;; esac
+  allowed="$(grep -oE '"allowed":\{([^{}]|\{[^{}]*\})*\}' <<< "${storage}" | head -n 1)"
+  capabilities="$(grep -oE '"capabilities":\[[^]]*\]' <<< "${allowed}" | head -n 1 |
     sed 's/^"capabilities":\[//; s/\]$//; s/"//g' | tr ',' '\n' | LC_ALL=C sort | paste -sd , -)"
-  bucket="$(grep -oE '"bucketId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  among="$(grep -oE '"buckets":\[[^]]*\]' <<< "${allowed}" | head -n 1)"
+  bucket=''
+  [ "$(grep -o '{' <<< "${among}" | wc -l | tr -d ' ')" = 1 ] &&
+    bucket="$(grep -oE '"id":"[A-Za-z0-9]+"' <<< "${among}" | head -n 1 | cut -d '"' -f 4)"
   if [ -z "${capabilities}" ]; then
-    vps_fail "${key_name}" "B2 did not say what the key may do"
+    vps_fail "${key_name}" "B2 signed the key in and did not say what it may do"
   elif [ "${capabilities}" != "${B2_CAPABILITIES}" ]; then
     vps_fail "${key_name}" "the key's capabilities are not exactly those four; make one as docs/self-hosting/vps.md section 8.1 says"
   elif [ -z "${bucket}" ]; then
@@ -1502,20 +1538,24 @@ check_b2() {
   # The lifecycle rule, from b2_list_buckets with the session the sign-in
   # gave. Its API host must be B2's own, so the token goes nowhere else.
   account="$(grep -oE '"accountId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
-  api="$(grep -oE '"apiUrl":"https://api[0-9]*\.backblazeb2\.com"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  api="$(grep -oE '"apiUrl":"https://api[0-9]*\.backblazeb2\.com"' <<< "${storage}" | head -n 1 | cut -d '"' -f 4)"
   token="$(grep -oE '"authorizationToken":"[^"\\]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
-  answer=''
+  answer='' storage=''
   if [ -z "${account}" ] || [ -z "${bucket}" ] || [ -z "${api}" ] || [ -z "${token}" ]; then
     vps_fail "${rule_name}" "B2's sign-in gave no session for one bucket"
     return
   fi
   buckets="$(printf 'header = "Authorization: %s"\ndata = "{\\"accountId\\":\\"%s\\",\\"bucketId\\":\\"%s\\"}"\n' \
-    "${token}" "${account}" "${bucket}" |
-    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${api}/b2api/v2/b2_list_buckets" 2> /dev/null | tr -d ' \t\r\n')"
+    "${token}" "${account}" "${bucket}" | b2_ask "${api}/b2api/v4/b2_list_buckets")"
   token=''
+  status="${buckets%% *}"
   rules="$(grep -oE '"lifecycleRules":\[[^]]*\]' <<< "${buckets}" | head -n 1)"
   days="$(grep -oE '"daysFromHidingToDeleting":[0-9]+' <<< "${rules}" | head -n 1 | cut -d : -f 2)"
-  if [ -z "${rules}" ]; then
+  if [ "${status}" = 000 ]; then
+    vps_fail "${rule_name}" "B2 did not answer when asked for the bucket"
+  elif [ "${status}" != 200 ]; then
+    vps_fail "${rule_name}" "B2 refused to list the bucket: HTTP ${status}"
+  elif [ -z "${rules}" ]; then
     vps_fail "${rule_name}" "B2 did not give the bucket's lifecycle rules"
   elif [ "$(grep -o '{' <<< "${rules}" | wc -l | tr -d ' ')" != 1 ] || ! grep -qF '"fileNamePrefix":""' <<< "${rules}" ||
     ! grep -qF '"daysFromUploadingToHiding":null' <<< "${rules}"; then
