@@ -305,8 +305,8 @@ belongs to the athlete, as the zones and the signing key do.
 3. **It goes from the device straight to Strava**, while the app is open and no ride is in progress.
 4. **What is sent**: the FIT file that *Send to Strava* makes (`exportSharedActivity`), a random name for
    the file, whether it was on a trainer, and for a game ride the sport *virtual ride*, so that a ride
-   indoors on a real road's line does not pass for one outdoors. **Not** the ride's name, a note, a
-   description or any write-up.
+   indoors on a real road's line does not pass for one outdoors. **Not** the ride's name
+   (today it is in the file's name and nowhere in the file), a note, a description or any write-up.
 5. **Privacy zones are trimmed on every upload, with no exception and no switch.** It is the same
    function and the same edge as the shared copy. If everything is inside a zone, nothing is sent.
 6. **Who sees it on Strava** is Q4.
@@ -429,8 +429,8 @@ Nothing below is decided.
 > Link your Strava account once, and each ride you finish on this device can go to Strava by itself.
 > Nothing is sent until you link and turn it on.
 >
-> **What goes to Strava.** The ride's file: its times, distance, power, heart rate, cadence, speed and
-> positions. The parts inside your privacy zones are always left out. Not the ride's name, your notes
+> **What goes to Strava.** The ride's file: its times, laps and distance, and what was recorded of
+> power, heart rate, cadence, speed, height, temperature and position. The parts inside your privacy zones are always left out. Not the ride's name, your notes
 > or an analysis. What Strava does with a ride is under Strava's own terms.
 >
 > **How it gets there.** Straight from this device to Strava. A small server of ours makes the link
@@ -470,8 +470,8 @@ Nothing below is decided.
 
 > **Rides sent to Strava, if you link it.** This is off until you link your Strava account and turn on
 > *Send each ride I finish*. Then, when you finish a ride on this device, the app sends its file to
-> Strava: its times, distance, power, heart rate, cadence, speed and positions, without the parts inside
-> your privacy zones. It goes straight from your device to Strava, which also sees your internet address.
+> Strava: its times, laps and distance, and what was recorded of power, heart rate, cadence, speed, height,
+> temperature and position, without the parts inside your privacy zones. It goes straight from your device to Strava, which also sees your internet address.
 > From then on Strava holds that copy under its own terms and privacy policy, and you delete it there.
 >
 > To make the link and renew it, the app talks to a small server of ours. The keys Strava gives you,
