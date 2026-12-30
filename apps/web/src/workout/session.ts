@@ -980,9 +980,13 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       try {
         const sent = await control.rideFlat();
         if (ask === flatAsks) {
-          // Not sent: nothing to say, and the next tick eases it instead.
           flat = sent ? 'landed' : undefined;
           lastFault = undefined;
+          if (!sent) {
+            // Eased at once, as after a refusal, but nothing was refused.
+            flatRefused = true;
+            ease();
+          }
         }
       } catch (error: unknown) {
         if (ask !== flatAsks) {

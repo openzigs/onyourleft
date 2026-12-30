@@ -3765,6 +3765,8 @@ describe('a release from a descent walks up to a flat road before its Stop', () 
         rig.fireTimeouts(RELEASE_EASE_ANSWER_SECONDS);
         await flushMicrotasks(30);
       }
+      // At once, without waiting for the next tick; and nothing more after it.
+      expect(said(rig.written).slice(4)).toStrictEqual(then);
       await second(rig, 2);
 
       expect(said(rig.written)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop', ...then]);
