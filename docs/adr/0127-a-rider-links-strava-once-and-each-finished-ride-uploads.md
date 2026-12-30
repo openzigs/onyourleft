@@ -26,9 +26,10 @@
 - **Relates to**: [ADR 0004](0004-privacy-and-location.md) D and E (coordinates in messages; a copy for a
   third party is trimmed), [ADR 0046](0046-ai-analysis-on-the-riders-instance-as-a-tool-calling-agent.md)
   (the AI write-up), [ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) (what a
-  tunnel can read), [ADR 0057](0057-store-fees-the-publisher-pays-are-outside-adr-0036-d-7.md) (the last
+  tunnel can read; D-6 and D-8 on links that open the app), [ADR 0093](0093-the-side-camera-pairs-with-one-scan-remembers-the-pair-and-may-meet-through-the-instance.md)
+  D-4 (the same, for pairing), [ADR 0057](0057-store-fees-the-publisher-pays-are-outside-adr-0036-d-7.md) (the last
   carve-out from D-7), [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md) (the hosted
-  box), [ADR 0123](0123-a-copy-of-the-app-that-opens-in-a-browser.md) (the browser copy)
+  box, and D-2.3 on verified links), [ADR 0123](0123-a-copy-of-the-app-that-opens-in-a-browser.md) (the browser copy)
 
 > **This is an engineering proposal written by engineers. It is not legal advice, and it draws no
 > legal conclusion.** It says what the documents say and what this project would do about it.
@@ -57,6 +58,12 @@ All on **2026-12-30**, on public pages. **Nothing called Strava's API, and nobod
 ⚠️ **They were read through a tool that converts a page and answers questions about it.** Words in quotation
 marks came back as quotations; everything else is a paraphrase, and a clause nobody asked about could be
 missing. **Whoever accepts the Agreement must read all of it, and the Policy, themselves first.**
+
+For the way back to the app (D-2), two more were read the same way on the same day: Android's
+[verifying App Links](https://developer.android.com/training/app-links/verify-applinks) and Apple's
+[`https` callback](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession/callback/https(host:path:)).
+What Android 11 and older do when the check has not passed, and that a browser does not send what follows a `#`,
+are the author's knowledge and were not looked up.
 
 ### What the documents say that shapes this
 
@@ -158,19 +165,22 @@ profile. If the rider unticks it, nothing is linked and the page says so.
 
 1. The rider reads what will happen and presses the button. The app makes a random *verifier*, keeps
    it in memory for at most 10 minutes, and opens the helper's `start` address with the verifier's
-   SHA-256 as `state`. The helper sends the browser to Strava's page with the client ID, the scope and
-   that `state`.
+   SHA-256 as `state`. The helper sends the browser to Strava's page with the client ID, the scope,
+   that `state`, and **`approval_prompt=force`**. Strava's own default, `auto`, sends a rider who has
+   approved once straight back without asking. `force` always asks, so no link is made in silence.
 2. The rider signs in and agrees **on Strava's own page, in their own browser**, never in a view this
    app controls. The app never sees a password.
 3. Strava sends the browser to the helper's `return` address, with a one-time code. The helper
    encrypts the code together with the `state` and a time limit, and passes only that sealed text to
-   the app.
+   the app, by an `https` address on the helper's own domain that only our app may open (*The way
+   back to the app*, below).
 4. The app checks that the `state` is one it is waiting for, and sends the sealed text and the
    verifier to the helper. The helper checks one against the other, exchanges the code with Strava,
    and answers with the tokens and the first name on the account.
 5. The app asks *"Is this you?"* with that name, **once, and keeps it nowhere**. On *yes* it stores
-   the tokens. On *no* it ends the link at Strava. On a shared tablet the browser may be signed in as
-   somebody else, and every ride would go to them.
+   the tokens. On *no* it throws them away and stores nothing, **and does not end the link at Strava**,
+   because that could end the account owner's own link on another device (D-4). On a
+   shared tablet the browser may be signed in as somebody else, and every ride would go to them.
 6. **Linked is not yet sending.** A switch, *Send each ride I finish*, is off until the rider turns it on.
 
 **Why the code is sealed.** Strava documents no PKCE. Without it, a hostile app on the same phone that
@@ -179,21 +189,66 @@ tokens. Sealing gives the same protection with no help from Strava: what comes b
 the verifier, which never left our app. The sealing key is random, made when the helper starts and held in
 memory, so a restart costs a rider one more press.
 
+**What sealing does not do.** It protects a link that **our** app started. A hostile app can start one of
+its own, with its own verifier, because anybody may call the helper (D-3). If it could also receive the
+answer, the verifier would match and it would hold the rider's tokens, and *"Is this you?"* would not help,
+because our app would not be involved. Two things stand against that: the rider is always asked, and the
+answer goes back only to our app.
+
 | Somebody tries | What happens |
 | --- | --- |
-| Another app takes the return address | It gets sealed text it cannot use |
+| Another app reads the answer to a link **our** app started | It gets sealed text it cannot use |
+| Another app **starts** a link itself, to get your tokens | Strava's page always asks. If you agree, the answer opens **our** app, which was not waiting for it and refuses it. ⚠️ This holds only as far as the verified return does |
+| Another app shows Strava's page in a view **it** controls | ⚠️ It can read the answer, and the password typed there too. Nothing we build can stop that. Accepted |
 | A page or a message links **their** account to **your** app, to collect your rides | Refused: the app takes only a return it started, within 10 minutes, and asks *"Is this you?"* |
-| Somebody gets you to approve a link that **they** started | The code comes back to your device, not theirs, and your app was not waiting for it |
+| Somebody gets you to approve a link that **they** started | The answer comes back to your device, not theirs, and your app was not waiting for it |
 | Somebody reads the code from the browser at that moment | ⚠️ They could use it first. The code works once and briefly, and only the browser and the helper see it. Accepted |
 
-**Each platform:**
+#### The way back to the app
 
-- **Android**: the browser opens as *Send to Strava* opens it. The app is called back by a scheme of
-  its own, made from its identifier. The manifest gains one intent filter, the app's
-  first beyond the launcher's, so `MainActivity` treats what arrives as untrusted.
-- **iOS**: Apple's `ASWebAuthenticationSession`, as Strava's page says, which returns only to the app that
-  opened it.
+Something outside the app has to open it. **This project has refused a custom URL scheme each time it was
+asked**, and a test holds that:
+
+| Recorded | What it says | Here |
+| --- | --- | --- |
+| ADR 0047 D-6 and D-8 | No registered scheme for an instance's card, and none for a mailed token: any app on the phone may claim the same one. D-8 refuses an App Link too, because an unverified one opens in a browser and hands the token to whoever serves the page | **Followed** on the scheme. D-8's second reason is about a token anybody can use. Ours is sealed, travels after the `#`, which a browser does not send, and is useless without the verifier |
+| ADR 0093 D-4 | No scheme for a pairing code, for the same reason. No App Link either: no domain for it | **Followed** on the scheme. The helper has a domain |
+| ADR 0105 D-2.3 | An `https` link on the hosted instance's own origin, verified as an Android App Link and an iOS Universal Link. *"A custom URL scheme stays refused"* | **Followed**, for the helper's domain |
+| `apps/web/src/instance/no-url-handler.test.ts` | Fails on any scheme, `VIEW` or `BROWSABLE` in the manifest and on any `appUrlOpen` listener, *"so a new scheme is a decision someone makes here"* | **This is that decision**, for one address. The change is listed below |
+
+| Option | |
+| --- | --- |
+| A custom scheme, as Strava's own iOS sample has | Sealed text is not a recovery code or a card: another app that catches the answer to **our** link gains nothing. But a hostile app that starts its **own** link and registers our scheme gets the rider's tokens. **Refused**, as before |
+| **A verified `https` address on the helper's domain (recommended)** | The phone opens our app for it only after finding, on that domain, that the app is ours. No other app can pass that check |
+| A code the rider types | ADR 0047 D-8's answer for mail. Safe from another app, but sealed text is too long to type, and a short code would make the helper store something |
+
+- **The address.** One fixed path, apart from the five in D-3, with the sealed text after the `#`. It must not
+  match the helper's own `return`, or the unsealed code would open the app. Opened in a browser, it shows a
+  fixed page that says to go back to the app and try again. **It fails closed**: with no proof, there is no link.
+- **Android**: the browser opens as *Send to Strava* opens it. The manifest gains **one** intent filter, with
+  `autoVerify`, `https`, that one host and that one path. It is the app's first beyond the launcher's, so
+  `MainActivity` treats what arrives as untrusted. ⚠️ On Android 11 and older, where the check has not passed, the
+  phone may offer a choice of apps, and a hostile one could be in it.
+- **iOS**: Apple's `ASWebAuthenticationSession`, as Strava's page says, with its `https` callback, which asks for
+  the domain to be associated with the app. A callback by scheme would return to whichever app opened the
+  session, a hostile one included, so it is not used. The `https` one needs **iOS 17.4** and the app runs from 17.0:
+  **on 17.0 to 17.3 the link is not offered**, and *Send to Strava* stays.
 - **In a browser**: **not offered** (Q5). See D-4.
+
+**What it costs.** The helper's host name is built into the app, so moving it needs a release. The domain
+serves two fixed files, one for each system, naming the app and its signing certificates: Google Play's and the
+direct download's. A test build is signed with another key, which goes in the test helper's file and never in the
+released one's. For the maintainer's test the helper needs a name the internet can reach.
+
+**What #5108 changes in `no-url-handler.test.ts`**, in the same pull request as the filter. It narrows and does
+not go:
+
+1. The manifest has exactly **one** `VIEW` filter, with `autoVerify`; its only scheme is `https`, with one host
+   and one exact path. A second filter, a custom scheme, `http`, a wildcard, or a path that matches `return`
+   is red.
+2. Exactly **one** named module listens for `appUrlOpen`; any other is red.
+3. `Info.plist` declares no URL type, and the iOS entitlements name that one domain. The test reads neither today.
+4. `oyl-instance` is refused everywhere, as now, and so is a handler in the web manifest or Capacitor's configuration.
 
 Opening Strava's own app instead of its web page, which it documents for both systems, is left out of
 the first version: it is another path to test, and by the page the web address works without that app (M-1).
@@ -214,12 +269,14 @@ instance for released apps (Q2). For the test it runs on the maintainer's own ma
 tunnel, the tunnel's operator can read what passes, tokens among it (ADR 0047). That is acceptable for the
 maintainer's own account and for nobody else's.
 
-**Five addresses, and no others.** Names are #5107's to settle, and none carries Strava's name.
+**Five addresses, and no others.** Names are #5107's to settle, and none carries Strava's name. Beside them are
+three fixed public files, the same for everybody, which take nothing in: the page at the app's own address and
+the two that prove the app (D-2).
 
 | | It takes | It does | It answers |
 | --- | --- | --- | --- |
-| `start` | `state` | — | a redirect to Strava's page |
-| `return` | Strava's `code`, `state` and scope, or a refusal | seals the code | a redirect to the app, with a page and a button if that does not open |
+| `start` | `state` | — | a redirect to Strava's page, always with `approval_prompt=force` |
+| `return` | Strava's `code`, `state` and scope, or a refusal | seals the code | a redirect to the app's `https` address, with a page and a button if that does not open |
 | `finish` | the sealed code, the verifier | the exchange | both tokens, when they expire, the scope, a first name |
 | `renew` | a refresh token | the refresh | both tokens and when they expire |
 | `end` | a refresh token | the revoke | done, or not reached |
@@ -254,7 +311,8 @@ log.
 **What a stolen token can do.** With a refresh token anybody can use the helper as the app does, until the
 rider unlinks: put activities on that rider's Strava account, and edit those the app can see. It cannot read
 their rides through a scope we never asked for. When a thief's refresh changes the token, the rider's own
-copy stops working and the app says that the link has ended, which is the sign.
+copy stops working and the app says that the link has ended, which is the sign. (A second device on the same
+account may look the same: D-4, M-9.)
 
 **What a stolen secret can do**: ask for approvals in our name, and use a stolen refresh token without the
 helper. It opens nobody's account by itself. We would have to tell Strava within 24 hours. ⚠️ Whether the
@@ -262,7 +320,9 @@ secret can be changed without ending every link is not in the pages read.
 
 **What a hostile caller can do**: use up the limits, so that linking and sending wait. No ride is lost.
 Somebody could also point their own program at the helper and link its users in our name. Nothing here can
-tell them apart: what answers it is the limits, and switching the helper off.
+tell them apart. What stands in the way is that Strava always asks and that the answer opens only our app
+(D-2). What is left is a program that shows Strava's page itself, or a person who copies the address out of a
+browser for it. What answers those is the limits, and switching the helper off.
 
 **ADR 0036 D-3's four invariants, one by one:**
 
@@ -283,9 +343,26 @@ belongs to the athlete, as the zones and the signing key do.
 | **Export** | Never in it. `not-in-the-copy.test.ts` is typed by the tables, so a new one does not compile until somebody says where it is |
 | **Sync** | Never sent: not to an instance and not to another device |
 | **Erase** | Removed with the athlete, whether or not there is a connection. The app first asks Strava to end the link, for a few seconds at most, and an erase never waits longer or fails for it |
-| **Unlink** | Removed here at once, always, and ended at Strava through the helper. If Strava was not reached, the page says so and how to do it in Strava's settings |
-| **Strava ends it** | On a refusal that says so, the tokens are deleted and the page says that the link has ended |
+| **Unlink** | Removed here at once, always, and ended at Strava through the helper. If Strava was not reached, the page says so and how to do it in Strava's settings. Every *waiting* note is cleared with it (D-5) |
+| **Strava ends it** | On a refusal that says so, the tokens are deleted, every *waiting* note is cleared, and the page says that the link has ended |
 | **A new refresh token** | Written before the access token that came with it is used, and one refresh at a time. If the answer is lost on the way, the link may be lost with it, and the rider links again |
+
+**Two devices, one Strava account.** Each device links for itself and holds its own tokens, which are never
+passed between them. ⚠️ **Whether Strava keeps a separate approval for each, or one for the account, is not in the
+pages read**: they speak of *"the refresh token for this user"*, and do not say what a second approval does to
+the first. M-9 measures it. Until then the app assumes the worse case, that they share one:
+
+- ***No* at *"Is this you?"* never ends anything at Strava.** The tokens are thrown away here, and the page says
+  how the account's owner can remove the app if they do not use it. If the approval is shared, making it may
+  already have ended their link elsewhere, which M-9 also looks at.
+- ***Unlink* and *Erase* do end it at Strava**, because that is what the rider asked for, and both say first that
+  the same account's link on another device may end too.
+- **A device whose link was ended by another says that it has ended**, clears what was waiting and does not try
+  again by itself, so two devices cannot take the link from each other in turn.
+- **If M-9 shows one shared approval**, only one device at a time can stay linked, and the link screen says so
+  before the button. #5108 does not reach other riders with that unanswered.
+
+**Where that row is kept:**
 
 - **Android**: the app's private storage, which it already tells Android not to back up or transfer (#1451).
 - **iOS**: the same storage. ⚠️ The privacy policy already says that an iCloud or computer backup may
@@ -322,8 +399,15 @@ belongs to the athlete, as the zones and the signing key do.
 | *already there* | Strava says it is a duplicate | nothing | that Strava has it, and nothing was added |
 | *not known* | it may or may not have arrived | ⚠️ **never sent again by itself** | to look on Strava first, with *Send again* as their own press |
 | *refused* | Strava could not use the file | not by itself | that Strava did not take it, that the ride is whole here, and the *Send to Strava* button |
-| *not sent* | under a minute, or all inside a zone | nothing | which of the two |
+| *not sent* | under a minute, all inside a zone, or sending stopped before it went | nothing | which of the three, with the *Send to Strava* button for the last |
 
+- **Turning the switch off, *Unlink*, and a link that ends each clear every *waiting* note**, to *not sent*, in the
+  same write that turns the switch off or deletes the tokens. Turning it on again, or linking again, sends **none**
+  of those rides: the rider may have changed their mind, or linked another account. The step from *waiting* to
+  *sending* is one write that also finds the switch on, so a press of *off* cannot lose to a try that is about to
+  start. A request already on its way cannot be called back: it, and an *accepted* one that can no longer be asked
+  about, becomes *not known*. *Send again* shows only while linked. Being offline, a limit, and the helper being
+  switched off end nothing: those rides stay *waiting*.
 - **Why *not known* stops.** Strava refuses a duplicate, but not by which rule, and asking what is there
   needs a scope we do not ask for. If M-6 below shows that the same bytes are refused every time, sending
   the same bytes again can be made automatic, and #5108 may do that.
@@ -363,6 +447,7 @@ and the maintainer approves the words first (Q8). A sentence is false from the f
 | *What the app holds* | the table, and *"none of it leaves except by your own action"* | The tokens and the notes need rows. Turning it on is the rider's action; each ride after that is not |
 | the same | *"Nothing here is linked to an identity unless you connect to an instance"* | A token stands for a Strava account |
 | *Location* | *"A ride's positions leave the device only if you sync your rides with an instance"* | They go to Strava, trimmed |
+| the same | *"Otherwise they are never transmitted — not to us and not to anybody else"* | The same: they are, to Strava, and not by a sync |
 | *What leaves the device* | *"Only these, and only when you do them"* | Two rows are missing, the helper and Strava, and the second half stops being true |
 | *On an iPhone or iPad* | on the label: *"the rest only when you connect to an instance"*; on backups | A ride leaves with no instance; a backup may hold the link |
 | *What the app does not do* | *"The only sharing is what your instance sends"*, *"Nothing is transmitted to us or to anybody else except"* | Both lists leave this out |
@@ -376,13 +461,24 @@ and the maintainer approves the words first (Q8). A sentence is false from the f
 | ADR 0125 D-3 | *"The app makes no request to Strava, holds no key, and reads nothing back"* | False for a linked rider. ADR 0125 gets a dated pointer; its body is not edited |
 | ADR 0125 D-1 | *Sync*, *connect*, *link* and *upload* *"stay out: each says that this app does something it does not"* | *Link* and *upload* become true. *Sync* does not: nothing comes back |
 | `send-ride/send-ride.ts`, header | *"There is no Strava API here, no key and no account link"* | True of that directory, not of the app |
+| `instance/no-url-handler.test.ts` | no `VIEW`, `BROWSABLE` or scheme in the manifest, no `appUrlOpen` | One verified address and one listener, as D-2 lists |
+| About page, *Where your data lives*, `AboutView.tsx` | *"nothing is uploaded unless you sync with a server you chose to connect to. Rides leave this device only when you export them yourself, or sync them with that server"* | ⚠️ False twice for a linked rider. **`AboutView.test.tsx` pins these words, so leaving them would stay green**: #5108 changes the test with them |
+| the same, on iPhone and iPad, `ABOUT_DATA_WITHOUT_INSTANCE` | *"nothing is uploaded: rides are recorded, stored and read back locally, and they leave this device only when you export them yourself"* | The same, and pinned the same way. The browser copy shows this too, where it stays true if Q5 is yes, so the two need different words |
+| About page, *Privacy* | *"Nothing is sent to us unless you connect to this project's instance"*, and rides, heart rate or position go *"nowhere unless you connect to an instance"* | The helper is ours and is sent the link's keys; a ride goes to Strava |
+| the same, `ABOUT_PRIVACY_WITHOUT_INSTANCE` | *"Nothing is sent to us"*, and *"the app sends your rides, your heart rate or your position nowhere"* | The same |
+| App Store description, `apps/mobile/APP_STORE.md` | *"Your rides are kept on this device, and they leave it only when you export them yourself."* | False from the release that can link. It is typed into App Store Connect by hand, so it changes there with that release |
+| Google Play's full description | Only one paragraph of it is in this repository (`RELEASE.md`, *What the owner enters in Play Console*), and that one stays true | ⚠️ **Not checked.** #5108 reads the rest in Play Console against this table |
+| App Store review notes, the same file | *"the app has no sign-up or sign-in anywhere"* | The rider signs in on Strava's page, which the app opens. *"Nothing in the app needs a sign-in"* and *"it creates no account"* stay true. A reviewer needs to be told how to see the link |
+| `README.md`, *Privacy* | *"the app sends no ride, heart rate or position anywhere except to an instance you choose to sign in to"* | Strava is a second place |
 | Files, *Why this is a file and not a connection* | *"This project integrates with no other platform's API"* | False |
 | `README.md`, *Relationship to other cycling apps* | *"It does not use their APIs, code, assets or data"* | False for Strava's API, and for one asset if Q3 is yes |
 | Erase, `ERASE_CANNOT_REACH` and `ERASE_REMOVES` | both lists | Rides on Strava; the link itself |
 | Instance screen | *"Your rides stay on this device."* | Too broad once rides go elsewhere by themselves |
 
 **Checked, and still true:** the Ride screen's *"Nothing is sent unless you switched that on"*; *"No
-tracking"*, *"never sell"* and *"no analytics"*; and *"nothing is sent to any instance until you choose
+tracking"*, *"never sell"* and *"no analytics"*; *"There is no account to make and no subscription"* in the App Store
+description and *"There is no account unless you connect the app to an instance"* in the policy, because linking
+makes no account with us; and *"nothing is sent to any instance until you choose
 it"*, because the helper is not an instance. The Consumer Health Data page is about what the hosted instance
 holds, and the helper gets no health data; #5108 reads it again.
 
@@ -396,7 +492,7 @@ that goes with Q1.
 **No test calls Strava, ever.** #5107 and #5108 are built against a small local server that answers as the
 documentation says. It proves our half:
 
-- the flow, a refusal, an unticked scope, a late or foreign return, a restart half-way;
+- the flow, a refusal, an unticked scope, a late or foreign return, a restart half-way, `force` on every `start`;
 - each limit, each refusal and each row of D-5's table, a lost answer and a closed app among them;
 - the bytes sent, trimmed; the logs, read back; the erase, the unlink and the export, read back.
 
@@ -405,7 +501,7 @@ account, with **made-up rides** from the test corpus and never a real one:
 
 | | To measure |
 | --- | --- |
-| M-1 | The whole flow on Android and iOS: does the browser come back to the app, signed in or not, with Strava's app installed or not |
+| M-1 | The whole flow on Android and iOS: does the browser come back to the app, signed in or not, with Strava's app installed or not; the verified address on each, and the page at it when the check has not passed |
 | M-2 | Does `activity:write` work alone, for the upload **and** for asking after it |
 | M-3 | Does the upload work from the app's web view, or does it need the phone's own HTTP |
 | M-4 | Does Strava accept our FIT files, indoor and outdoor ([#138](https://github.com/openzigs/onyourleft/issues/138)), and is a game ride shown as virtual |
@@ -413,9 +509,10 @@ account, with **made-up rides** from the test corpus and never a real one:
 | M-6 | What counts as a duplicate: the same bytes, the same ride trimmed otherwise, the same ride by hand |
 | M-7 | Does the revoke also remove the app from the rider's Strava settings. The page says that only of the old address |
 | M-8 | Do `renew` calls count against the app's limits, and what a limit looks like |
+| M-9 | Whether two links to one account share an approval: link two devices, then renew, unlink and press *No* on one, and look at the other each time (D-4) |
 
 **The order**: this ADR accepted → the helper → the rider's side, both against the stand-in → the maintainer
-makes the Strava app and runs M-1 to M-8 → **Strava's answer and #138's result** → anybody else. Until that
+makes the Strava app and runs M-1 to M-9 → **Strava's answer and #138's result** → anybody else. Until that
 last step a released app does not show the link.
 
 ## Draft wording, for the maintainer to change or approve
@@ -448,6 +545,11 @@ Nothing below is decided.
 
 - *This Strava account belongs to \<first name\>. Is this you?* — *Yes, link it* · *No, do not link*
 - *Send each ride I finish* (a switch)
+- On *No*: *Nothing was linked. If you do not use On Your Left with that Strava account, you can remove it from the
+  apps in that account's Strava settings.*
+- Before *Unlink* and *Erase*: *If you linked the same Strava account on another device, its link may end too.*
+- *Rides that were waiting to go to Strava will not be sent. You can still send each one yourself, from its page.*
+  (after the switch is turned off, after *Unlink*, and when the link has ended, if any were waiting)
 - *Nothing was linked. Strava's page was closed, or permission to add rides was not given.*
 - *Unlinked. The link is deleted from this device, and Strava has ended it.*
 - *The link is deleted from this device. Strava could not be reached, so also remove On Your Left from
@@ -513,7 +615,8 @@ not in this pull request, because until acceptance they would say something untr
   documents in full, and before the test**, which is when they are accepted. A lawyer's hour on D-1.1
   and D-1.2 is worth having before anybody else links.
 - **Q2 — Where does the helper run for released apps?** *Recommended: as its own container on the hosted
-  box*, whose proxy keeps no access log and which no tunnel reads. It is then a hosted deploy change, with
+  box*, whose proxy keeps no access log and which no tunnel reads, under a host name of its own, which is built into
+  the app (D-2). It is then a hosted deploy change, with
   that review.
 - **Q3 — Use Strava's own *Connect with Strava* button?** The guidelines speak of apps that *"choose to
   use"* it, and the form for more than 10 riders asks for a picture of it. *Recommended: a plain
@@ -541,7 +644,9 @@ public repository?
 
 - **Strava says no**, or says yes and later changes its terms. D-1.3 is what happens then.
 - **Strava documents PKCE.** The helper would have nothing left to do, and should go.
+- **The verified return does not work in M-1**, on a system or a browser riders use. The way back is then a new
+  decision. It does not fall back to a custom scheme.
 - **M-2, M-3 or M-4 fails.** A second scope, or a ride passing through a server of ours, is a new
   decision and not a repair to this one.
-- **The helper gains a sixth address, a database or a ride.** Then D-3's answers are no longer true.
+- **The helper gains a sixth address that takes something in, a database or a ride.** Then D-3's answers are no longer true.
 - **Which of this a machine checks today: nothing.** The tests in D-3 to D-6 are owed by #5107 and #5108.
