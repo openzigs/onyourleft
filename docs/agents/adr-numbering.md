@@ -12,11 +12,16 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0130 is [ADR 0130](../adr/0130-administering-riders-from-a-computer.md)**,
+  taken by [#5121](https://github.com/openzigs/onyourleft/issues/5121) on 2026-12-30: administering
+  riders from a computer, with a riders page, sign-in records and an audit log. Accepted the same day,
+  but for its published words. It supersedes ADR 0069, ADR 0105, ADR 0047 and ADR 0080 in
+  part, and each gained one dated `## Amendments` pointer. The next free number is **0131**.
   ⚠️ **0129 is [ADR 0129](../adr/0129-a-membership-for-riding-together-on-the-hosted-server.md)**,
   taken by [#5116](https://github.com/openzigs/onyourleft/issues/5116) on 2026-12-30: a membership
   for riding together on the hosted server, and a higher tier for AI. **Accepted** the same day, but for its public
   wording. From the day the beta ends it supersedes ADR 0105, ADR 0106 and ADR 0110 in part, and each
-  gained one dated `## Amendments` pointer. The next free number is **0130**.
+  gained one dated `## Amendments` pointer. The next free number was then 0130.
   ⚠️ **0128 is [ADR 0128](../adr/0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**,
   taken by [#5111](https://github.com/openzigs/onyourleft/issues/5111) on 2026-12-30: upcoming group
   rides and races for riders with an account, pacer rides that always run, and results a rider opts in to.

@@ -828,3 +828,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   needs a paid membership or a member's invitation, and the monthly AI allowance belongs to a higher tier. It
   also answers the part of Q5 on a paying rider's storage: the same 2 GB as everybody. A self-hosted instance is
   not touched. No checkout is open, and this entry opens none.
+- **2026-12-30** — **[ADR 0130](0130-administering-riders-from-a-computer.md) supersedes D-5.2 in part**
+  ([#5121](https://github.com/openzigs/onyourleft/issues/5121)), **Accepted** by the maintainer on that date, but for its published words. The reasons for reading a
+  rider's data stand. The actions that are logged are to include the owner looking a rider up, and the operator
+  log is to be kept 3 years. Point 7 of the 2026-12-04 entry stays true. **Nothing of it is built, and nothing
+  of it is switched on for the hosted instance before the maintainer has approved the words and they are
+  published**, so what that instance does today is unchanged. This entry only points there; nothing else in this
+  ADR changes.

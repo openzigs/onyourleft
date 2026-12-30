@@ -161,14 +161,14 @@ What it does, in short (the script's header says why for each):
    password and is not in the `sudo` group, so removing the rule first would leave no way to root. Do it
    in this order:
 
-   1. In the SSH session, open a root shell and **keep it open until the end of this step**. Set a long
-      random password on the ops user, keep it in your password manager, and add the user to the `sudo`
-      group:
+   1. In the SSH session, open a root shell and **keep it open until the end of this step**. Add the
+      ops user to the `sudo` group, then set a long random password on it and keep that in your password
+      manager. `passwd` comes last because it would read any line pasted after it:
 
       ```bash
       sudo -i
-      passwd <ops user>
       usermod -aG sudo <ops user>
+      passwd <ops user>
       ```
 
       Then list the user's groups, and take it out of `docker` and `lxd` (section 2) if either is there:
@@ -179,32 +179,100 @@ What it does, in short (the script's header says why for each):
       gpasswd -d <ops user> docker   # only if the list names it
       ```
 
-   2. In the same root shell, find every rule that asks for no password, and remove cloud-init's.
-      `visudo -c` must say the files parse:
+   2. **Prove the password from a second terminal**, while the rule is still there. Log in as in item 1 with
+      `-o ControlPath=none` added: without it, an SSH config that shares connections reuses the first
+      login and its old groups.
+
+      ```bash
+      ssh -o ControlPath=none <ops user>@<the box's address>
+      ```
+
+      Then, in that session:
+
+      ```bash
+      id -nG             # must name sudo, and neither docker nor lxd
+      sudo -k; sudo -v   # must ask for the password, take it, and print nothing
+      ```
+
+      `sudo -v` asks here although `sudo true` does not yet, because the `sudo` group's own rule wants the
+      password. If it refuses the password, set it again in the root shell. **If it asks for nothing, or
+      `id` does not name `sudo`, stop and leave the rule where it is**: put the group or the password right
+      in the root shell, log in again with that same `ssh` command, and prove it again.
+   3. Only then, in the root shell, find every rule that asks for no password. Check a copy of the rules
+      without cloud-init's file, and go on only if every line ends in `parsed OK`:
 
       ```bash
       grep -rnE 'NOPASSWD|!authenticate|exempt_group' /etc/sudoers /etc/sudoers.d
-      rm /etc/sudoers.d/90-cloud-init-users
-      visudo -c
+      rm -rf /root/sudoers-new /root/sudoers-new.conf   # a copy left by an earlier try
+      cp -a /etc/sudoers.d /root/sudoers-new
+      rm /root/sudoers-new/90-cloud-init-users
+      sed 's#/etc/sudoers\.d#/root/sudoers-new#' /etc/sudoers > /root/sudoers-new.conf
+      visudo -c -f /root/sudoers-new.conf
       ```
 
-      If `grep` names another file with a rule for the ops user, take that rule out too, with
-      `visudo -f <file>`.
-   3. **Prove it from a second terminal**, in a new SSH session, before you close the first:
+      Then move the real file out, which takes effect at once, and read what sudo now allows:
 
       ```bash
-      sudo -k; sudo -n true   # must fail: "sudo: a password is required"
-      sudo true               # must ask for the password, take it, and print nothing
-      id -nG                  # must name sudo, and neither docker nor lxd
+      mv /etc/sudoers.d/90-cloud-init-users /root/
+      visudo -c                # must still say parsed OK
+      sudo -l -U <ops user>    # must list (ALL : ALL) ALL, and none of the three words above
       ```
 
-      If the password is refused, set it again in the root shell, which is still root, and try again.
-      Only then leave the root shell.
+      If one of the three words is still there, another file has a rule for the ops user. Take it out with
+      `visudo -f <file>`, which checks the file before it saves it.
+   4. In the second terminal, prove that root now needs the password:
+
+      ```bash
+      sudo -k; sudo -n true   # must fail, and say a password (or authentication) is required
+      sudo true               # must ask for the password, take it, and print nothing
+      ```
+
+      If either is wrong, put the rule back from the root shell, which is still root:
+      `mv /root/90-cloud-init-users /etc/sudoers.d/`. Leave the root shell only when both are right, and
+      run `rm -r /root/sudoers-new /root/sudoers-new.conf` in it first.
+
+   **If you are ever locked out of `sudo`**, your provider's rescue system is the way back: it boots the
+   box from another disk and logs you in as root there. Mount the box's root partition at `/mnt`, and run
+   these **one at a time**:
+
+   ```bash
+   chroot /mnt usermod -aG sudo <ops user>
+   ```
+
+   ```bash
+   chroot /mnt visudo -c     # must say parsed OK
+   ```
+
+   ```bash
+   chroot /mnt passwd <ops user>
+   ```
+
+   Then unmount it and boot normally again.
+
+   To undo the whole step instead, run `mv /mnt/root/90-cloud-init-users /mnt/etc/sudoers.d/` there. That
+   makes the ops user root without a password again, so do this step again afterwards.
+
+   **After a restore or a move to a new server, a rebuild or `cloud-init clean`, run `check.sh --inside`
+   (section 4.2) before anything else**: cloud-init runs its first-boot steps again when the instance ID
+   changes, which can write the rule back and lock the password again. If the `sudo` line FAILs, do this
+   whole step again, with a new password.
+
+   Nothing the project runs needs `sudo` without a password: its timers run as root from systemd, the
+   login push runs from PAM, and `oyl-release` asks you for the password and sends it (section 6.4). What
+   changes for you is that every `sudo` you type asks for it, and a `sudo` in a one-line `ssh` command
+   needs `ssh -t`.
 
    The bootstrap **does not remove the rule for you**. It can see that a password is set, but not that
    the one in your password manager works. With a wrong one and the rule gone, the box would have no way
    to root. It prints `FAIL sudo asks the ops user for a password` until the rule is gone, and so does
    `check.sh --inside` (section 4.2), every day once section 7 is set up.
+
+   Both read sudo's own answer (`sudo -l -U <ops user>`), so a rule counts in whichever file it is and
+   however it names the user: by name, group, user ID, alias or `ALL`. A rule for one command counts too,
+   because many commands are a way to root. **They do not cover** other users' rules, the `docker` and
+   `lxd` groups (the bootstrap refuses those, `check.sh` does not look:
+   [#5084](https://github.com/openzigs/onyourleft/issues/5084)), changed PAM or polkit settings, or how long
+   sudo remembers a password.
 3. Sign the box in to your tailnet. This prints a sign-in link to open in your browser:
 
    ```bash

@@ -743,3 +743,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   listener only. A passkey enrolled during setup is unconfirmed until it is confirmed on the host,
   as the entry above says. D-3, D-4 and the ban on an address or header check for locality stand.
   This entry only points there. The body above is not edited. (#2780)
+- **2026-12-30** — **[ADR 0130](0130-administering-riders-from-a-computer.md) supersedes D-1, D-2, D-4, D-5, D-8
+  and D-9 in part** ([#5121](https://github.com/openzigs/onyourleft/issues/5121)), **Accepted** by the maintainer on that date, but for its published words. The
+  loopback listener is to serve four new pages that name riders, and a page that names a rider is to need a
+  passkey confirmed on the host. The answer to Q-C, and the 2026-11-15 entry's points on Docker Desktop and the
+  `*.localhost` name, change with it. ADR 0130 D-10 has the exact clauses. **Nothing of it is built yet, so what
+  the admin pages do today is unchanged.** This entry only points there; nothing else in this ADR changes.
