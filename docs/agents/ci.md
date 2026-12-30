@@ -178,7 +178,9 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   and daily. Since #3778 it passes the final stage's base's VEX document (`--vex`), fetched and
   verified by `verify-dhi-image.sh --vex-dir` (since #3860 every VEX attestation of the base, each
   verified, merged into that one document); since #3934 also the project's own,
-  `apps/instance/deploy/instance.vex.json` (`--project-vex`, held to `CVE003`).
+  `apps/instance/deploy/instance.vex.json` (`--project-vex`, held to `CVE003`). Since #5099 its second
+  job scans the off-box backup's restic image, which nothing scanned between deploys: it runs
+  `restic.sh build` itself, then a backup, a check and a restore with the restic it built.
 - **The published image is its own workflow, and not a gate**
   ([#2786](https://github.com/openzigs/onyourleft/issues/2786)).
   [`.github/workflows/instance-image.yml`](../../.github/workflows/instance-image.yml) builds the

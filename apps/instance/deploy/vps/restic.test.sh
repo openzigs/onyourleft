@@ -6,17 +6,18 @@
 # Each case runs the real restic.sh, copied with lib.sh and restic/Dockerfile
 # into a FIXTURE repository (real git), with fake `docker`, `curl` and
 # `systemctl` first on PATH that log every call and answer from the case's
-# settings, and fake scripts/verify-dhi-image.sh, check-build-provenance.sh
-# and scan-image-cves.sh in the fixture. The fixture's Dockerfile pins the
+# settings, and fake scripts/verify-dhi-image.sh, check-build-provenance.sh,
+# check-image-layers.sh and scan-image-cves.sh in the fixture. The fixture's Dockerfile pins the
 # SHA-256 of a small synthetic tarball in place of restic's, so the source
 # check is the real one over bytes this suite controls.
 #
 # When OYL_TEST_RESTIC names a restic binary (restic 0.20.0, the version
 # restic/Dockerfile pins), the last block runs the REAL restic through the
 # same fake `docker`, over a local repository, with /backups mapped to the
-# fixture's snapshot folder: what restic itself keeps out of a snapshot. CI
-# has no restic binary, so there it prints SKIP and the argument checks above
-# it stand alone.
+# fixture's snapshot folder: what restic itself keeps out of a snapshot. CI's
+# `vps` shard has no restic binary, so there it prints SKIP and the argument
+# checks above it stand alone; scan-instance-image.yml runs it with the restic it
+# has just built (#5099).
 #
 # Every case asserts that stdout is PASS/FAIL lines only and holds no
 # credential and no ping URL; the ping cases also assert that the URL reached
@@ -70,9 +71,9 @@ new_case() {
   sha="$(shasum -a 256 "${F}/tarball" 2> /dev/null | cut -d ' ' -f 1)"
   [ -n "${sha}" ] || sha="$(sha256sum "${F}/tarball" | cut -d ' ' -f 1)"
   sed -E "s/^(RUN printf '%s  %s\\\\n' )[0-9a-f]{64} /\1${sha} /" "${HERE}/restic/Dockerfile" > "${V}/restic/Dockerfile"
-  for script in verify-dhi-image check-build-provenance scan-image-cves; do
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "$*" >> "%s/calls"\n[ ! -e "%s/fail-%s" ]\n' \
-      "${script}" "${F}" "${F}" "${script}" > "${REPO}/scripts/${script}.sh"
+  for script in verify-dhi-image check-build-provenance check-image-layers scan-image-cves; do
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "$*" >> "%s/calls"\ncat "%s/say-%s" >&2 2> /dev/null\n[ ! -e "%s/fail-%s" ]\n' \
+      "${script}" "${F}" "${F}" "${script}" "${F}" "${script}" > "${REPO}/scripts/${script}.sh"
   done
   # verify-dhi-image.sh keeps a VEX document where --vex-dir says, and fails
   # for the compiler (golang) or the final base (static) on its own flag.
@@ -126,6 +127,7 @@ case "$(basename "$0")" in
   docker)
     printf 'docker %s\n' "$*" >> "${F}/calls"
     case "$*" in
+      tag\ *) [ ! -e "${F}/fail-tag-image" ] || exit 1 ;;
       ps\ -aq\ *) cat "${F}/leftovers" 2> /dev/null ;;
       buildx\ build*)
         [ -e "${F}/fail-build" ] && exit 1
@@ -232,7 +234,7 @@ FAKE
 run() {
   local real_path="${PATH}"
   out="$(OYL_FAKE_PATH="${real_path}" PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_FAKE_BACKUPS="${B}" \
-    OYL_VPS_TEST_ROOT="${tmp}/root" bash "${V}/restic.sh" "$@" 2> /dev/null)"
+    OYL_VPS_TEST_ROOT="${tmp}/root" bash "${V}/restic.sh" "$@" 2> "${F}/stderr")"
   code=$?
 }
 
@@ -909,11 +911,25 @@ if grep -qE '^verify-dhi-image ghcr\.io/openzigs/dhi/golang:' <<< "$(calls)" &&
   ! grep -qE '^verify-dhi-image --vex-dir .*golang' <<< "$(calls)" &&
   grep -qE '^verify-dhi-image --vex-dir .* ghcr\.io/openzigs/dhi/static:' <<< "$(calls)" &&
   grep -q '^check-build-provenance ' <<< "$(calls)" &&
-  grep -qE "^scan-image-cves --vex .*base\.vex\.json onyourleft-restic:${COMMIT:0:12}$" <<< "$(calls)" &&
-  grep -qE "^docker buildx build --quiet --load --metadata-file .* -f ${V}/restic/Dockerfile -t onyourleft-restic:${COMMIT:0:12} " <<< "$(calls)"; then
+  grep -qE "^scan-image-cves --vex .*base\.vex\.json onyourleft-restic:${COMMIT:0:12}-candidate$" <<< "$(calls)" &&
+  grep -qE "^docker buildx build --quiet --load --metadata-file .* -f ${V}/restic/Dockerfile -t onyourleft-restic:${COMMIT:0:12}-candidate " <<< "$(calls)"; then
   ok "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
 else
   bad "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
+fi
+if [ "$(grep -E '^(check-image-layers|scan-image-cves) ' <<< "$(calls)" | cut -d ' ' -f 1 | tr '\n' ' ')" = 'check-image-layers scan-image-cves ' ] &&
+  grep -qxF "check-image-layers onyourleft-restic:${COMMIT:0:12}-candidate" <<< "$(calls)"; then
+  ok "build: the image's layers are read for a setuid, setgid or capability file before the scan"
+else
+  bad "build: the image's layers are read for a setuid, setgid or capability file before the scan"
+fi
+# The name `.env` holds is given last, and the working name taken away.
+if [ "$(tail -n 3 "${F}/calls")" = "scan-image-cves --vex $(sed -n 's/^scan-image-cves --vex \([^ ]*\) .*/\1/p' "${F}/calls") onyourleft-restic:${COMMIT:0:12}-candidate
+docker tag onyourleft-restic:${COMMIT:0:12}-candidate onyourleft-restic:${COMMIT:0:12}
+docker image rm onyourleft-restic:${COMMIT:0:12}-candidate" ]; then
+  ok "build: the image gets the name .env holds only after the scan"
+else
+  bad "build: the image gets the name .env holds only after the scan"
 fi
 run build
 if [ "$(grep -c '^OYL_RESTIC_IMAGE=' "${V}/.env")" = 1 ]; then
@@ -951,10 +967,39 @@ expect "build: a provenance that is not the verified pins is refused" 1 '^FAIL b
 if ! grep -q '^OYL_RESTIC_IMAGE=' "${V}/.env"; then ok "build: .env untouched after a refused provenance"; else bad "build: .env untouched after a refused provenance"; fi
 
 new_case
+: > "${F}/fail-check-image-layers"
+run build
+expect "build: an image whose layers fail the check is not used" 1 '^FAIL image layers -- '
+if ! grep -q '^OYL_RESTIC_IMAGE=' "${V}/.env" && ! grep -q '^scan-image-cves ' <<< "$(calls)"; then
+  ok "build: .env untouched, and nothing scanned, after a failed layer check"
+else
+  bad "build: .env untouched, and nothing scanned, after a failed layer check"
+fi
+
+new_case
+printf 'scan-image-cves: CVE002 img: CVE-2026-0001 in p 1, fixed in 2 (HIGH)\n' > "${F}/say-scan-image-cves"
 : > "${F}/fail-scan-image-cves"
 run build
-expect "build: an image whose CVE scan fails is not used" 1 '^FAIL CVE scan -- '
+expect "build: an image whose CVE scan fails is not used" 1 '^FAIL CVE scan -- .*section 8\.3'
 if ! grep -q '^OYL_RESTIC_IMAGE=' "${V}/.env"; then ok "build: .env untouched after a failed scan"; else bad "build: .env untouched after a failed scan"; fi
+# A second build at one commit: `.env` already holds this name (#5099).
+if ! grep -qE "^docker .*onyourleft-restic:${COMMIT:0:12}( |$)" <<< "$(calls)"; then
+  ok "build: a refused image never gets the name .env may already hold"
+else
+  bad "build: a refused image never gets the name .env may already hold"
+fi
+# #5099: a refusal that names nothing gives the operator nothing to act on.
+if grep -qxF 'scan-image-cves: CVE002 img: CVE-2026-0001 in p 1, fixed in 2 (HIGH)' "${F}/stderr" && ! grep -q 'CVE-2026-0001' <<< "${out}"; then
+  ok "build: a refused scan names its findings on stderr, and stdout stays PASS and FAIL lines"
+else
+  bad "build: a refused scan names its findings on stderr, and stdout stays PASS and FAIL lines"
+fi
+
+new_case
+: > "${F}/fail-tag-image"
+run build
+expect "build: an image that cannot be named is not used" 1 '^FAIL build -- the checked image could not be named$'
+if ! grep -q '^OYL_RESTIC_IMAGE=' "${V}/.env"; then ok "build: .env untouched when the image could not be named"; else bad "build: .env untouched when the image could not be named"; fi
 
 new_case
 : > "${F}/fail-verify-static"
@@ -1002,6 +1047,8 @@ if [ -n "${REAL_RESTIC}" ] && grep -q '^restic 0\.20\.' <<< "$("${REAL_RESTIC}" 
   # A nested folder named pre-deploy is data, not deploy.sh's: kept.
   mkdir -p "${B}/snapshot-2026-12-01T18-00-00-000Z/blobs/pre-deploy"
   printf 'kept\n' > "${B}/snapshot-2026-12-01T18-00-00-000Z/blobs/pre-deploy/f"
+  # Two hours after that one: since #3877 a snapshot ahead of the clock is refused.
+  printf '1796155200\n' > "${F}/now"
   run backup
   listed="$(RESTIC_REPOSITORY="${F}/repo" RESTIC_PASSWORD=fixture-restic-password "${OYL_TEST_RESTIC}" ls --no-lock latest 2> /dev/null)"
   if grep -q '/blobs/pre-deploy/f$' <<< "${listed}"; then
@@ -1011,6 +1058,8 @@ if [ -n "${REAL_RESTIC}" ] && grep -q '^restic 0\.20\.' <<< "$("${REAL_RESTIC}" 
   fi
   run forget
   expect "real restic: forget with the retention and --max-unused 0 runs" 0 '^PASS forget -- its check pinged$'
+  run check
+  expect "real restic: the weekly check passes over what is left" 0 '^PASS check -- its check pinged$'
   unset OYL_TEST_RESTIC
 else
   printf 'SKIP real restic: set OYL_TEST_RESTIC to a restic 0.20 binary to run it\n'
