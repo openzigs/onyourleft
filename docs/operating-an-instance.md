@@ -1471,13 +1471,14 @@ then a line on standard error, and exits 1.
 `--copy-to` and copy them off the box by other means, as [the VPS deployment](self-hosting/vps.md) does with
 restic. Its records then say `not-configured`, which the pages would show as having no copy at all. With
 this `on`, the setup's **Backups** and **Finish** steps, the admin pages and the app's Operate area say that
-the copy is made separately, that the instance cannot see whether it is set up or worked, and how to check
+any copy is made separately, that the instance cannot see whether it is set up or worked, and how to check
 it. It changes words only: the instance copies nothing and checks nothing, a record keeps what the run
 itself did, and a copy the backup service did make, or failed to make, is still shown as it went. The answers
 of `GET /v1/operate/status` (in `lastBackup`) and `GET /v1/operate/backups` carry it as `offBoxSeparate`, to
-the owner alone, like the rest of each answer. The VPS deployment's compose file sets it
-`on`; the home deployment's sets it `off`, because its `backup` service makes the copy. Neither reads it from
-`.env`.
+the owner alone, like the rest of each answer. **Turn it on only when the `backup` service has no
+`--copy-to`**: with both, the pages say the copy is made separately beside a copy the service made itself.
+The VPS deployment's compose file sets it `on`; the home deployment's sets it `off`, because its `backup`
+service makes the copy. Neither reads it from `.env`.
 
 ### Each backup is recorded in the database
 

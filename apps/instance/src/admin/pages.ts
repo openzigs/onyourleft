@@ -1269,7 +1269,7 @@ function backupItem(backup: BackupRecordAnswer, offBoxSeparate: boolean): string
 ${warning}<details>
 <summary>${escapeHtml(BACKUP_DETAILS_LABEL)}</summary>
 <dl class="compact">
-${backupFactRows(backup).map(fact).join('\n')}
+${backupFactRows(backup, offBoxSeparate).map(fact).join('\n')}
 </dl>
 </details></td>
 </tr>`;

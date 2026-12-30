@@ -14,7 +14,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -1788,13 +1788,14 @@ describe('the setup wizard’s snags from the trial of 2026-11-18 (#2858)', () =
   }
 
   /** One backup by the backup service's own loop, at `when`. */
-  async function backUp(at: World, when: Date): Promise<void> {
+  async function backUp(at: World, when: Date, copyTo?: string): Promise<void> {
     const stop = new AbortController();
     await backupLoop(
       { database: at.path, blobs: join(at.path, '..', 'blobs') },
       join(at.path, '..', 'backups-dir'),
       {
         intervalSeconds: 21_600,
+        ...(copyTo === undefined ? {} : { copyTo }),
         signal: stop.signal,
         now: () => when,
         wait: () => {
@@ -1827,10 +1828,11 @@ describe('the setup wizard’s snags from the trial of 2026-11-18 (#2858)', () =
     await backUp(at, new Date());
     const after = (await browser.get('/setup/backups')).body;
     expect(after).toContain(
-      '<p class="notice">The last backup was saved on this computer. The copy kept elsewhere is made separately, so this page does not know whether this backup is in it.</p>',
+      '<p class="notice">The last backup was saved on this computer. Any copy kept elsewhere is made separately and is not checked here.</p>',
     );
     expect(after).toContain('This page cannot see whether the copy kept elsewhere is set up');
     expect(after).toContain('<pre class="copy"><code>sudo bash check.sh --inside</code></pre>');
+    expect(after).toContain('there is no working copy elsewhere yet: section 8 of the VPS guide');
     expect(after).not.toMatch(claims);
     // The home deployment's advice, and its second folder, are not this server's.
     expect(after).not.toMatch(/USB|network share|OYL_OFFBOX_DIR/);
@@ -1840,9 +1842,28 @@ describe('the setup wizard’s snags from the trial of 2026-11-18 (#2858)', () =
     for (const from of ['invite', 'ai']) await browser.post('/setup/next', { from });
     const finish = (await browser.get('/setup/finish')).body;
     expect(summaryOf(finish)).toContain(
-      'Backups: working on this computer. The copy kept elsewhere is made separately and is not checked here: the Backups step says how to check it.',
+      'Backups: working on this computer. Any copy kept elsewhere is made separately and is not checked here. The Backups step says how to check it.',
     );
     expect(finish).not.toMatch(claims);
+  });
+
+  it('says on Finish that a copy the backup service failed to make is not working, with the copy said to be made separately (#5117)', async () => {
+    const at = await world({ offBoxSeparate: 'on' });
+    const { browser } = await claimed(at);
+    // A real run whose off-box folder cannot be made: a file is where its parent should be.
+    const file = join(at.path, '..', 'not-a-folder');
+    await writeFile(file, '');
+    await backUp(at, new Date(), join(file, 'off-box'));
+    for (const from of ['claim', 'tailnet', 'passkey', 'secrets', 'backups']) {
+      await browser.post('/setup/next', { from });
+    }
+    await browser.post('/setup/registration/mode', { mode: 'invite' });
+    for (const from of ['invite', 'ai']) await browser.post('/setup/next', { from });
+    const finish = (await browser.get('/setup/finish')).body;
+    expect(summaryOf(finish)).toContain(
+      'Backups: on this computer only. The copy kept elsewhere is not working.',
+    );
+    expect(finish).not.toContain('made separately');
   });
 
   it('still says a copy the backup service made, or failed to make, went as it went (#5117)', () => {

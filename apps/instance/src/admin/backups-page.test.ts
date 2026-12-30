@@ -225,7 +225,7 @@ describe('the Backups page is the route’s answer, and back up now is read back
     // Its further facts are the route's, inside the row's disclosure (#2771).
     const [row] = rows(html);
     expect(row?.details).toContain(`<code>${record?.databaseSha256 ?? 'none'}</code>`);
-    for (const fact of backupFactRows(record as OperateBackupFacts)) {
+    for (const fact of backupFactRows(record as OperateBackupFacts, false)) {
       expect(row?.details).toContain(factHtml(fact));
     }
     expect(html).not.toContain(escapeHtml(BACKUP_WAITING_TEXT));
@@ -263,7 +263,7 @@ describe('the Backups page is the route’s answer, and back up now is read back
       expect(row?.open).toBe(false);
       expect(row?.shown).toContain(lineHtml(record));
       expect(row?.shown).toContain(BACKUP_DETAILS_LABEL);
-      const facts = backupFactRows(record);
+      const facts = backupFactRows(record, false);
       expect(facts.map((fact) => fact.label)).toEqual([
         'Database SHA-256',
         'Old snapshots removed',
@@ -382,6 +382,10 @@ describe('the Backups page is the route’s answer, and back up now is read back
       expect(html).toContain(lineHtml(record as OperateBackupLine, offBoxSeparate));
       expect(html.includes('no off-box copy is set up')).toBe(!offBoxSeparate);
       expect(html.includes('any off-box copy is made separately')).toBe(offBoxSeparate);
+      // Its Details hold no "not recorded" for a place this server has none of.
+      expect(html.includes('Where snapshots go')).toBe(true);
+      expect(html.includes('Where off-box copies go')).toBe(!offBoxSeparate);
+      expect(html.includes('there is no working copy elsewhere yet')).toBe(offBoxSeparate);
       expect(html.includes('Nothing here can see whether one is set up or worked')).toBe(
         offBoxSeparate,
       );

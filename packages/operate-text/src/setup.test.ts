@@ -110,7 +110,7 @@ describe('the setup wizard’s words (#2784)', () => {
         ai: 'off',
       })[2],
     ).toBe(
-      'Backups: working on this computer. The copy kept elsewhere is made separately and is not checked here: the Backups step says how to check it.',
+      'Backups: working on this computer. Any copy kept elsewhere is made separately and is not checked here. The Backups step says how to check it.',
     );
   });
 
@@ -187,6 +187,18 @@ describe('the setup wizard’s words (#2784)', () => {
     expect(setup.BACKUPS_SEPARATE_EXPERT_LINES[0]?.commands).toEqual([
       'sudo bash check.sh --inside',
     ]);
+    // Straight after it, what a FAIL means: a new VPS shows one until section 8 is done.
+    expect(setup.BACKUPS_SEPARATE_EXPERT_LINES[1]?.text).toBe(
+      'If it starts with FAIL, there is no working copy elsewhere yet: section 8 of the VPS guide, “The off-box backup and the restore drill”, sets it up.',
+    );
+    // Setup runs before that copy exists, so no sentence says flatly that one is made.
+    const { BACKUPS_STEP_SEPARATE_LEAD: lead, BACKUPS_LAST_SEPARATE_TEXT: last } = setup;
+    for (const sentence of [lead, last]) {
+      expect(sentence).toContain(
+        'Any copy kept elsewhere is made separately and is not checked here.',
+      );
+      expect(sentence).not.toMatch(/the copy kept elsewhere/i);
+    }
     expect(setup.BACKUPS_SEPARATE_EXPERT_LINES.map((line) => line.text).join(' ')).not.toContain(
       'OYL_OFFBOX_DIR',
     );

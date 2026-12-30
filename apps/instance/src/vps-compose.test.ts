@@ -14,7 +14,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import { OFF_BOX_CHECK_COMMAND } from '@onyourleft/operate-text';
+import { OFF_BOX_CHECK_COMMAND, OFF_BOX_CHECK_FAIL_TEXT } from '@onyourleft/operate-text';
 import { describe, expect, it } from 'vitest';
 
 import { clientAddress } from './client-address.ts';
@@ -395,6 +395,11 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     expect(OFF_BOX_CHECK_COMMAND).toBe('sudo bash check.sh --inside');
     expect(read('../deploy/vps/check.sh')).toContain(
       "'inside: the newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old'",
+    );
+    // And the section they send a FAIL to is the guide's own, by number and by name.
+    const section = /section (\d+) of the VPS guide, “([^”]+)”/.exec(OFF_BOX_CHECK_FAIL_TEXT);
+    expect(read('../../../docs/self-hosting/vps.md').split(/\r?\n/)).toContain(
+      `## ${section?.[1] ?? 'none'}. ${section?.[2] ?? 'none'}`,
     );
     // #4006: the project's instance serves the project's documents, which the
     // app links to, and the hosted terms from the date the owner gives.

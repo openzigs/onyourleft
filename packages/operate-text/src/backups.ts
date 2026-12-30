@@ -90,12 +90,17 @@ export const OFF_BOX_SEPARATE_TEXT =
   'On this server, off-box copies are made separately, not by these backups. Nothing here can see ' +
   'whether one is set up or worked, so check them yourself.';
 
+/** What a FAIL on that line means, and the section of `docs/self-hosting/vps.md` that sets the copy up. */
+export const OFF_BOX_CHECK_FAIL_TEXT =
+  'If it starts with FAIL, there is no working copy elsewhere yet: section 8 of the VPS guide, ' +
+  '“The off-box backup and the restore drill”, sets it up.';
+
 /** And how to check it: the VPS deployment's command, or wherever else the copy is made. */
 export const OFF_BOX_SEPARATE_CHECK: OperateLine = [
   'If the server was installed with the VPS guide, run ',
   { code: OFF_BOX_CHECK_COMMAND },
   ' on it, in the folder that holds compose.yaml. The line about the newest complete restic snapshot ' +
-    'must start with PASS. If something else makes the copies, check them there.',
+    `must start with PASS. ${OFF_BOX_CHECK_FAIL_TEXT} If something else makes the copies, check them there.`,
 ];
 
 /**
@@ -227,8 +232,16 @@ export interface OperateBackupFacts {
   readonly intervalSeconds: number | null;
 }
 
-/** The facts of a record beyond its line, as rows: what the route answers and the line does not say. */
-export function backupFactRows(facts: OperateBackupFacts): readonly OperateRow[] {
+/**
+ * The facts of a record beyond its line, as rows: what the route answers and
+ * the line does not say. Where the off-box copy is made outside the instance
+ * (#5117) no free space is recorded for it, and that is not a gap: the row is
+ * left out.
+ */
+export function backupFactRows(
+  facts: OperateBackupFacts,
+  offBoxSeparate: boolean,
+): readonly OperateRow[] {
   const row = (label: string, value: string, code = false): OperateRow => ({
     label,
     value,
@@ -241,7 +254,9 @@ export function backupFactRows(facts: OperateBackupFacts): readonly OperateRow[]
     ...(facts.databaseSha256 === null ? [] : [row('Database SHA-256', facts.databaseSha256, true)]),
     row('Old snapshots removed', facts.removed === null ? 'not recorded' : String(facts.removed)),
     row('Where snapshots go', free(facts.freeBytes.backups)),
-    row('Where off-box copies go', free(facts.freeBytes.offBox)),
+    ...(offBoxSeparate && facts.freeBytes.offBox === null
+      ? []
+      : [row('Where off-box copies go', free(facts.freeBytes.offBox))]),
     row(
       'Backup interval',
       facts.intervalSeconds === null

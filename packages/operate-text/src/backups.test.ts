@@ -121,7 +121,7 @@ describe('where the off-box copy is made outside the instance (#5117)', () => {
     expect(OFF_BOX_SEPARATE_CHECK).toEqual([
       'If the server was installed with the VPS guide, run ',
       { code: 'sudo bash check.sh --inside' },
-      ' on it, in the folder that holds compose.yaml. The line about the newest complete restic snapshot must start with PASS. If something else makes the copies, check them there.',
+      ' on it, in the folder that holds compose.yaml. The line about the newest complete restic snapshot must start with PASS. If it starts with FAIL, there is no working copy elsewhere yet: section 8 of the VPS guide, “The off-box backup and the restore drill”, sets it up. If something else makes the copies, check them there.',
     ]);
   });
 });
@@ -201,12 +201,15 @@ describe('a record’s line, its facts and the restore steps (#2647)', () => {
 
   it('lists the facts the line does not say, a missing one as not recorded', () => {
     expect(
-      backupFactRows({
-        databaseSha256: 'ab',
-        removed: null,
-        freeBytes: { backups: 2_000_000_000, offBox: null },
-        intervalSeconds: 6 * HOUR,
-      }).map((row) => [row.label, row.value]),
+      backupFactRows(
+        {
+          databaseSha256: 'ab',
+          removed: null,
+          freeBytes: { backups: 2_000_000_000, offBox: null },
+          intervalSeconds: 6 * HOUR,
+        },
+        false,
+      ).map((row) => [row.label, row.value]),
     ).toEqual([
       ['Database SHA-256', 'ab'],
       ['Old snapshots removed', 'not recorded'],
@@ -214,5 +217,24 @@ describe('a record’s line, its facts and the restore steps (#2647)', () => {
       ['Where off-box copies go', 'not recorded'],
       ['Backup interval', 'every 6 hours'],
     ]);
+  });
+
+  it('leaves out where off-box copies go when they are made separately, unless this run recorded it (#5117)', () => {
+    const labels = (offBox: number | null): readonly string[] =>
+      backupFactRows(
+        {
+          databaseSha256: null,
+          removed: 0,
+          freeBytes: { backups: null, offBox },
+          intervalSeconds: null,
+        },
+        true,
+      ).map((row) => row.label);
+    expect(labels(null)).toEqual([
+      'Old snapshots removed',
+      'Where snapshots go',
+      'Backup interval',
+    ]);
+    expect(labels(1_000)).toContain('Where off-box copies go');
   });
 });

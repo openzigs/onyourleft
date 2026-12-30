@@ -19,7 +19,7 @@
  */
 
 import type { OperateGpuFit } from './analysis';
-import { OFF_BOX_CHECK_COMMAND } from './backups';
+import { OFF_BOX_CHECK_COMMAND, OFF_BOX_CHECK_FAIL_TEXT } from './backups';
 import { bytesText, durationText } from './words';
 
 /** The wizard's steps, in order: `apps/instance`'s `SETUP_STEPS`, which its tests hold this to. */
@@ -394,10 +394,11 @@ export const BACKUPS_LAST_NOT_CONFIGURED_TEXT =
  * The words of a server whose copy kept elsewhere is made outside the
  * instance (#5117, `OYL_INSTANCE_OFFBOX_SEPARATE`), as the VPS guide's is.
  * Nothing tells the instance how that copy went, so none of them says it
- * worked, nor that there is none: each says to check it, and where.
+ * worked, nor that there is one, nor that there is none: a new VPS runs the
+ * setup before its off-box backup exists.
  */
 export const BACKUPS_STEP_SEPARATE_LEAD =
-  'Every six hours the server saves a backup in a folder on this computer. The copy kept elsewhere, so a backup survives if this computer fails, is made separately, not by this backup.';
+  'Every six hours the server saves a backup in a folder on this computer. If this computer fails, only a copy kept elsewhere survives. Any copy kept elsewhere is made separately and is not checked here.';
 export const BACKUPS_FOLDER_TEXT =
   'This page cannot choose the folder: it is set when the server is installed. It checks that the folder works.';
 export const OFFBOX_SEPARATE_CHECK_TEXT =
@@ -405,7 +406,7 @@ export const OFFBOX_SEPARATE_CHECK_TEXT =
 export const BACKUPS_NONE_YET_SEPARATE_TEXT =
   'No backup has run yet. Back up now to check that the folder works.';
 export const BACKUPS_LAST_SEPARATE_TEXT =
-  'The last backup was saved on this computer. The copy kept elsewhere is made separately, so this page does not know whether this backup is in it.';
+  'The last backup was saved on this computer. Any copy kept elsewhere is made separately and is not checked here.';
 export const BACKUPS_LAST_FAILED_TEXT =
   'The last backup failed: it could not be saved on this computer.';
 /** Before {@link ranAgoText}: "The last backup ran 14 minutes ago." */
@@ -441,9 +442,10 @@ export const BACKUPS_EXPERT_LINES: readonly SetupHowLine[] = [
 /** The command-line details where the copy is made separately (#5117): how to check it comes first. */
 export const BACKUPS_SEPARATE_EXPERT_LINES: readonly SetupHowLine[] = [
   {
-    text: 'If this server was installed with the VPS guide, restic makes the copy, on its own timers. To check it, run this beside compose.yaml. The line about the newest complete restic snapshot must start with PASS:',
+    text: 'If this server was installed with the VPS guide, restic makes any copy kept elsewhere, on its own timers. To check it, run this beside compose.yaml. The line about the newest complete restic snapshot must start with PASS:',
     commands: [OFF_BOX_CHECK_COMMAND],
   },
+  { text: OFF_BOX_CHECK_FAIL_TEXT, commands: [] },
   {
     text: 'If something else makes the copy, check it there: when it last ran, and that it did not fail.',
     commands: [],
@@ -661,7 +663,7 @@ export function setupSummaryLines(summary: SetupSummary): readonly string[] {
       'this-computer-only':
         'Backups: on this computer only. The copy kept elsewhere is not working.',
       'copied-separately':
-        'Backups: working on this computer. The copy kept elsewhere is made separately and is not checked here: the Backups step says how to check it.',
+        'Backups: working on this computer. Any copy kept elsewhere is made separately and is not checked here. The Backups step says how to check it.',
       failed: 'Backups: not working. The last backup failed.',
       'none-yet': 'Backups: not checked yet. No backup has run.',
     }[summary.backups],
