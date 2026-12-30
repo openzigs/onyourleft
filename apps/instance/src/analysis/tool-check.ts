@@ -135,6 +135,7 @@ function outcomeOf(failure: ModelFailure): ToolCheckOutcome {
       return 'stopped';
     case 'unresolved':
     case 'unreachable':
+    case 'no-credit':
     case 'refused':
     case 'server-error':
     case 'malformed':

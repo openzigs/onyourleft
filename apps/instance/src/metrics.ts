@@ -19,6 +19,7 @@
  * | `oyl_sealed_classical_requests`, `oyl_sealed_probes` | `app_version`: a version that passed `isAppVersion`'s grammar, `older` or `other` — this UTC day's counts (#3913, ADR 0109 D-7, `sealed/version-counts.ts`). ⚠️ A `v: 1` request is counted before its signature is checked, so anyone can fill the day's 64 versions (#3935) |
  * | `oyl_sealed_counts_period_start_seconds` | none — when the day those counts are for began |
  * | `oyl_hosted_ai_spend_ceiling_dollars`, `oyl_hosted_ai_hosting_bill_dollars`, `oyl_hosted_ai_spent_dollars`, `oyl_hosted_ai_reserved_dollars`, `oyl_hosted_ai_ceiling_reached` | none — this UTC month's hosted-AI ceiling, hosting bill, settled spend and open reservations (#3513, `analysis/allowance.ts`), only where the operator set a ceiling. The alert rules divide the bill, spend and reservations by the ceiling |
+ * | `oyl_hosted_ai_no_credit_total` | none — calls on the project's key the service answered 402, no credit left, since the instance started (#4002, `analysis/shared-credit.ts`), only in Share mode |
  *
  * ⚠️ **No label is ever an athlete id, a display name, a room id or a
  * coordinate.** A label value is only ever one of: a route PATTERN from the
@@ -273,6 +274,13 @@ export function renderMetrics(
     ] as const) {
       gauge(name, help);
       out.push(`${name} ${String(value)}`);
+    }
+    if (spend.noCredit !== undefined) {
+      counter(
+        'oyl_hosted_ai_no_credit_total',
+        'Calls on the project’s key the model service refused because the key has no credit left.',
+      );
+      out.push(`oyl_hosted_ai_no_credit_total ${String(spend.noCredit)}`);
     }
   }
   return `${out.join('\n')}\n`;

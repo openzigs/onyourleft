@@ -2220,6 +2220,10 @@ once), and refuses one that would run unmetered. Since #3512 the operator's key 
 on the declared hosted instance (`OYL_INSTANCE_SHARED_MODEL`, read only beside
 `OYL_INSTANCE_HOSTED=true` and a ceiling): `hosted-key.ts` §`jobHostedKeyState` for the job sources
 alone, and `source.ts` accepting that one other key under the rider's own consent and guard.
+Since #4002 a call on that shared key carries the operator's extra `provider` and `reasoning` fields
+(`allowance-settings.ts` §`readSharedModelRequest`, sent by `model.ts`), and a 402 is a failure of its
+own, `no-credit`: settled at zero, logged, counted, and followed by five minutes in which `allowance.ts`
+admits nothing on it (`shared-credit.ts`).
 
 #### Bot-tactics decisions and the model slot — #2709
 

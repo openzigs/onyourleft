@@ -218,7 +218,7 @@ export type AgentOutcome =
       readonly template: { readonly id: string; readonly version: string };
     }
   | { readonly kind: 'withheld'; readonly reasons: readonly ScreenReason[] }
-  | { readonly kind: 'failed'; readonly why: AgentFailure }
+  | { readonly kind: 'failed'; readonly why: AgentFailure | 'hosted_unavailable' }
   | { readonly kind: 'cancelled' };
 
 /** The job, as the agent runs it: the athlete from the job's session, and the device-built input. */
@@ -320,9 +320,17 @@ export function messageCharacters(message: AgentMessage): number {
   }
 }
 
-/** Which failure a turn that gave no reply is. */
-export function turnFailure(failure: ModelFailure): AgentFailure | 'cancelled' {
+/**
+ * Which failure a turn that gave no reply is. No credit on the project's key
+ * (#4002) is the source's own `hosted_unavailable`: a rider is told the service
+ * is not available to them, and the operator's log says why.
+ */
+export function turnFailure(
+  failure: ModelFailure,
+): AgentFailure | 'hosted_unavailable' | 'cancelled' {
   switch (failure) {
+    case 'no-credit':
+      return 'hosted_unavailable';
     case 'aborted':
       return 'cancelled';
     case 'timed-out':
@@ -486,7 +494,10 @@ async function agentLoop(options: AgentOptions, count: RunCount): Promise<AgentO
   let reasoningModel = model.reasoningTokens !== undefined;
   const reasoningAllowance = model.reasoningTokens ?? AGENT_TURN_REASONING_TOKENS;
 
-  const failed = (why: AgentFailure): AgentOutcome => ({ kind: 'failed', why });
+  const failed = (why: AgentFailure | 'hosted_unavailable'): AgentOutcome => ({
+    kind: 'failed',
+    why,
+  });
 
   for (;;) {
     if (signal.aborted) return { kind: 'cancelled' };

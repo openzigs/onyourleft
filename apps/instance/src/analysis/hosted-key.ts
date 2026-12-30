@@ -205,6 +205,12 @@ export type HostedKeyState =
       readonly key: string;
       /** What the rider says a turn may spend reasoning (#1268), when they did. */
       readonly reasoningTokens?: number;
+      /**
+       * The project's key, in Share mode (#4002): set by
+       * {@link jobHostedKeyState} alone, for any athlete's job on it, the
+       * operator's own included. Absent on every other key.
+       */
+      readonly shared?: true;
     };
 
 /** The held key, opened with `secret` if it can be. Never throws for a key it cannot read. */
@@ -405,5 +411,8 @@ export async function jobHostedKeyState(
       return { kind: 'unadmitted' };
     }
   }
-  return opened(holder.row, secret);
+  const state = await opened(holder.row, secret);
+  return state.kind === 'held' && holder.on === 'project' && shared
+    ? { ...state, shared: true }
+    : state;
 }

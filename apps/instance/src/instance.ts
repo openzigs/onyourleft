@@ -26,6 +26,7 @@ import {
 } from './analysis/hosted-key.ts';
 import { createHostedSettings, type HostedSettings } from './analysis/hosted-settings.ts';
 import { createHostedAllowance, type HostedAllowance } from './analysis/allowance.ts';
+import { createSharedCredit, type SharedCredit } from './analysis/shared-credit.ts';
 import { agentEngine, replanEngine } from './analysis/engine.ts';
 import { modelForSource, type SourceOptions, type SourcesForJob } from './analysis/source.ts';
 import { effectiveAnalysisSettings, type EffectiveAnalysisSettings } from './analysis/settings.ts';
@@ -427,6 +428,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   let hostedSettings: HostedSettings | undefined;
   /** #3513: the hosted instance's AI allowance, once the store is open. */
   let hostedAllowance: HostedAllowance | undefined;
+  /** #4002: the shared key's credit, in Share mode only. */
+  let sharedCredit: SharedCredit | undefined;
   let tactics: Tactics | undefined;
   let sidePose: SidePose | undefined;
   let routing: InstanceRouting | undefined;
@@ -623,6 +626,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           metrics: async (authorization: string | null) => {
             if (!bearerMatches(authorization, server.metricsToken)) return undefined;
             const workers = await router.metrics();
+            const spend = await hostedAllowance?.numbers();
             return renderMetrics(
               workers,
               counters,
@@ -633,7 +637,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
               },
               mailCounters,
               server.origin === null ? undefined : sealedVersions.numbers(),
-              await hostedAllowance?.numbers(),
+              spend === undefined || sharedCredit === undefined
+                ? spend
+                : { ...spend, noCredit: sharedCredit.refusals() },
             );
           },
         }
@@ -1064,6 +1070,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // operator's own account included: a picture is not counted against it.
       const hostedKey = async (athleteId: string): Promise<HostedKeyState> =>
         pictureHostedKeyState(reading, await secretKey, athleteId, metered);
+      // #4002: whether the shared key's service said it has no credit left.
+      const credit = shared ? createSharedCredit({ now, log }) : undefined;
+      sharedCredit = credit;
       // #3513 (ADR 0105 D-6.4): a job on the project's key — the operator's
       // one key, while no key of the rider's own is held — is admitted
       // against the rider's quota and the month's ceiling before it is
@@ -1075,6 +1084,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         onProjectKey: async (athleteId) =>
           (await jobKeyHolder(reading, athleteId, shared)).on === 'project',
         now,
+        ...(credit === undefined ? {} : { paused: credit.paused }),
         // #3991: a release that fails is said.
         log,
       });
@@ -1142,7 +1152,13 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // #1223: every hosted request masked by the athlete's own guard (#1101).
         guard: (athleteId) => readMaskingGuard(reading, athleteId),
         behindMasking: (key, guard, record) =>
-          hostedBehindMasking(key, guard, options.hostedFetch, record),
+          // #4002: used for the project's key alone, whichever job it runs.
+          hostedBehindMasking(key, guard, options.hostedFetch, record, {
+            ...(options.config.sharedModelRequest === undefined
+              ? {}
+              : { request: options.config.sharedModelRequest }),
+            ...(credit === undefined ? {} : { noCredit: credit.refused }),
+          }),
         // #1251: a hosted job refused for no consent or key, after another device
         // sent the list again, deletes it as a withdrawal does.
         refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, now),

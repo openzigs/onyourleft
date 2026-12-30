@@ -45,7 +45,7 @@
 
 import { maskForHosted, type MaskingGuard } from '@onyourleft/analysis';
 
-import { createHostedModel } from './model.ts';
+import { createHostedModel, type SharedKeyCall } from './model.ts';
 import type {
   AgentMessage,
   ModelConnection,
@@ -172,13 +172,16 @@ export function maskedConnection(
  * The hosted model on the held key, behind `guard`'s masking: the ONLY place
  * the hosted connection is built (`hosted-seam.test.ts`). It is what
  * `source.ts` §`SourceOptions.behindMasking` is. With `record`, every request
- * is recorded before it is sent (#1741).
+ * is recorded before it is sent (#1741). `shared` is what a call on the
+ * PROJECT's key does (#4002), and is used only for a key marked as it
+ * (`hosted-key.ts` §`jobHostedKeyState`): never for a rider's own.
  */
 export function hostedBehindMasking(
   key: OpenedHostedKey,
   guard: MaskingGuard,
   fetch?: typeof globalThis.fetch,
   record?: SentRecorder,
+  shared?: SharedKeyCall,
 ): ModelConnection {
   return maskedConnection(
     createHostedModel({
@@ -187,6 +190,7 @@ export function hostedBehindMasking(
       apiKey: key.key,
       ...(key.reasoningTokens === undefined ? {} : { reasoningTokens: key.reasoningTokens }),
       ...(fetch === undefined ? {} : { fetch }),
+      ...(key.shared === true ? { shared: shared ?? {} } : {}),
     }),
     guard,
     record,

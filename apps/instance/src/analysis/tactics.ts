@@ -543,9 +543,16 @@ export function createTactics(options: TacticsOptions): Tactics {
     } catch {
       answered = { ok: false, failure: 'unreachable' };
     }
+    // #4002: the service has no credit left, so it ran and billed nothing. At
+    // zero, and with the code the device stops asking on for the rest of the ride.
+    if (!answered.ok && answered.failure === 'no-credit') {
+      await hosted.settle(athleteId, id, 'nothing-sent');
+      return { refused: 'hosted_unavailable' };
+    }
     const usage = answered.ok ? answered.usage : {};
     const { inputTokens, outputTokens } = usage;
-    // What the service said the call read and wrote, or its whole worst case.
+    // What the service said the call read and wrote, or its whole worst case:
+    // no other failure proves that nothing was billed.
     await hosted.settle(
       athleteId,
       id,

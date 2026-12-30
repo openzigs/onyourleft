@@ -65,7 +65,7 @@ export type AllowanceKind = 'write-up' | 're-plan' | 'ride-ai';
 
 /** What a job's run came to, for its settlement. */
 export type JobSpend =
-  /** Nothing was sent to a model: release it all, and give the quota back. */
+  /** Nothing was sent to a model, or (#4002) nothing was billed: release it all, and give the quota back. */
   | 'nothing-sent'
   /** Unknown: keep the whole worst case. */
   | 'unknown'
@@ -118,6 +118,8 @@ export interface SpendNumbers {
   readonly reserved: number;
   /** Whether the month has no room for one more write-up's worst case: the ceiling refuses now. */
   readonly ceilingReached: boolean;
+  /** How many calls on the shared key the service refused for no credit since the start (#4002): in Share mode only. */
+  readonly noCredit?: number;
 }
 
 export interface HostedAllowance extends JobAllowance {
@@ -151,6 +153,8 @@ export interface HostedAllowanceOptions {
   readonly onProjectKey: (athleteId: string) => Promise<boolean>;
   /** ADR 0106 D-4's paid entitlement. Absent: nobody holds it (#3517 builds it). */
   readonly entitled?: (athleteId: string) => Promise<boolean>;
+  /** Whether the shared key had no credit a moment ago (#4002, `shared-credit.ts`): refused, and nothing reserved. */
+  readonly paused?: () => boolean;
   /** Where a failed release is said (#3991); absent, nowhere. */
   readonly log?: LogSink;
   /** Unix milliseconds. */
@@ -252,6 +256,8 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
       const unmetered = kind === 'ride-ai' ? 'hosted_unavailable' : undefined;
       if (settings === undefined || source !== 'instance-hosted') return unmetered;
       if (!(await options.onProjectKey(athleteId))) return unmetered;
+      // #4002: the service said the key has no credit. Nothing is counted or sent.
+      if (options.paused?.() === true) return 'hosted_unavailable';
       // Metered, and no price to reserve a worst case at: refused, never run unpriced.
       if (settings.price === undefined) return 'hosted_unavailable';
       const { counter, limit } = await counterFor(athleteId, kind, settings);

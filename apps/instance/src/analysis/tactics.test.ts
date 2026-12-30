@@ -976,6 +976,63 @@ describe('the AI pacer and AI bots on the project’s key, on the hosted instanc
     expect(hosted.settled).toEqual(['unknown']);
   });
 
+  const pace = (w: IdentityInstance, token: string) =>
+    w.call('POST', '/v1/analysis/pacer/decide', { token, body: { input: PACER_INPUT } });
+
+  it('settles a call the service had no credit for at zero, and answers the code the device stops asking on (#4002)', async () => {
+    const hosted = hostedPort({ answer: { ok: false, failure: 'no-credit' } });
+    const { w, riders, agree } = await hostedWorld(hosted.port);
+    const { token } = riders[0]!;
+    await agree(token);
+    expect(codeOf(await decide(w, token))).toBe('hosted_unavailable');
+    expect(codeOf(await pace(w, token))).toBe('hosted_unavailable');
+    expect(hosted.settled).toEqual(['nothing-sent', 'nothing-sent']);
+  });
+
+  it.each([
+    'refused',
+    'server-error',
+    'malformed',
+    'unreachable',
+    'unresolved',
+    'aborted',
+  ] as const)(
+    'keeps the worst case of a call that failed %s: nothing proves it was not billed (#4002)',
+    async (failure) => {
+      const hosted = hostedPort({ answer: { ok: false, failure } });
+      const { w, riders, agree } = await hostedWorld(hosted.port);
+      const { token } = riders[0]!;
+      await agree(token);
+      expect(codeOf(await decide(w, token))).toBe('tactics_failed');
+      expect(codeOf(await pace(w, token))).toBe('tactics_failed');
+      expect(hosted.settled).toEqual(['unknown', 'unknown']);
+    },
+  );
+
+  it('answers tactics_invalid for a model that reasoned away its whole bound and wrote nothing, and settles what it used (#4002)', async () => {
+    const hosted = hostedPort({
+      answer: {
+        ok: true,
+        text: '',
+        calls: [],
+        finish: 'length',
+        usage: { inputTokens: 900, outputTokens: 48 },
+        reasoning: { tokens: 48 },
+      },
+    });
+    const { w, riders, lines, agree } = await hostedWorld(hosted.port);
+    const { token } = riders[0]!;
+    await agree(token);
+    expect(codeOf(await decide(w, token))).toBe('tactics_invalid');
+    expect(codeOf(await pace(w, token))).toBe('tactics_invalid');
+    expect(hosted.settled).toEqual([
+      { tokensIn: 900, tokensOut: 48 },
+      { tokensIn: 900, tokensOut: 48 },
+    ]);
+    // A bot's call says so in the log; the pacer's writes no line.
+    expect(lines).toEqual([expect.objectContaining({ state: 'invalid', tokensOut: 48 })]);
+  });
+
   it('takes no slot: another rider’s local race does not refuse it, a start loads nothing, and write-ups do not wait', async () => {
     const hosted = hostedPort();
     const hold = createRaceHold({ now: () => Date.now() });
