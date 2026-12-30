@@ -69,7 +69,7 @@ function vpsEnvironment(): ReadonlyMap<string, string> {
   );
 }
 
-/** What `serve.ts` hands a config reader: each `field: process.env.NAME` of it, from `environment`. */
+/** What `serve.ts` hands a config reader: each field it reads a variable for, from `environment`. */
 function asServeReads(
   environment: ReadonlyMap<string, string>,
 ): Readonly<Record<string, string | undefined>> {
