@@ -10,23 +10,29 @@
   [#16](https://github.com/openzigs/onyourleft/issues/16); the screens began in
   [#5109](https://github.com/openzigs/onyourleft/issues/5109)
 - **Number**: **0128**. 0127 is claimed by [#5106](https://github.com/openzigs/onyourleft/issues/5106)
+- **Revised** the same day, after a security review of the design and a code review
+  ([the pull request](https://github.com/openzigs/onyourleft/pull/5113)). The security review runs
+  again on this text
 - **Supersedes in part, once accepted** (each then gains one dated `## Amendments` pointer,
-  [ADR 0013](0013-adr-amendments.md); none is edited by this proposal):
-  - [ADR 0028](0028-racing-fairness.md) **D-7.1**, for a timetable alone: an instance may list a ride
-    of its own. Q5's deferral of categories ends, and D-4 is taken up
-  - [ADR 0051](0051-live-race-standings.md) **D-1**, for an event race alone: no live W/kg (D-6.5)
-  - [ADR 0104](0104-bots-and-a-group-line-in-a-ride-room.md) **D-1.6**, *"No lone bot pacer in a
-    room"*, for a pacer ride alone
+  [ADR 0013](0013-adr-amendments.md); none is edited by this proposal). D-11 has the clause by clause:
+  - [ADR 0028](0028-racing-fairness.md) **D-7.1**, for a timetable alone; **D-4.4**, on who says the
+    category; and its Q5, which put categories off
+  - [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md) **D-3.4** and **D-7**, on an
+    instance that *"never offers, features, orders or schedules a course"*
+  - [ADR 0051](0051-live-race-standings.md) **D-1**, for an event race: no live W/kg, and a name only
+    where its rider chose to show it
+  - [ADR 0104](0104-bots-and-a-group-line-in-a-ride-room.md) **D-1.6** and two rows of **D-8**;
+    [ADR 0060](0060-the-lap-race-effort-distance-and-a-bounded-race-offset.md) **D-8** and D-14 Q3; and
+    [ADR 0067](0067-lap-race-bots-race-with-a-strategy-that-reads-the-race.md) **D-5.1**: no bot, and no
+    keep-together, in a plain room. For a ride with a pacer alone
   - [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md) **D-9**'s row on ADR 0028
-    D-6.4, for events alone: riders there may meet in an event's room, not in a rider-made public one
+    D-6.4, for events alone
 - **Relates to**: [ADR 0009](0009-clean-room-posture.md),
   [ADR 0036](0036-a-self-hostable-instance-server-now.md),
   [ADR 0037](0037-instance-runtime-hosting-and-transport.md),
   [ADR 0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md),
-  [ADR 0060](0060-the-lap-race-effort-distance-and-a-bounded-race-offset.md),
   [ADR 0100](0100-a-saved-route-ride-names-the-street-it-is-on.md),
-  [ADR 0101](0101-the-ai-group-ride.md),
-  [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md)
+  [ADR 0101](0101-the-ai-group-ride.md)
 
 ## Context
 
@@ -44,10 +50,14 @@ Line numbers are at `8b5335e63`.
 |---|---|---|
 | A room is made by a rider; the instance *"never makes, picks or schedules a room of its own"* | `apps/instance/src/rooms/rooms.ts:62` | An event is a new kind of thing |
 | A public room starts at most 12 hours ahead, and an unridden room is swept 24 hours after it was made | `rooms.ts:261`, `:251`, `:1070` | The limit exists so a room outlives its listed start |
-| `startsAt` orders a list. No clock starts a race: its creator does, or any seated rider in an operator's room | `apps/instance/src/room/room-plan.ts:41` | An event race needs a third starter |
+| `startsAt` orders a list. No clock starts anything. A race is started by its creator, or by any seated rider in an operator's room | `apps/instance/src/room/room-plan.ts:41` | An event race needs a third starter |
+| **A group ride starts itself**: the first rider in ends its lobby and it runs 10 seconds later. Only a race is told a countdown | `apps/instance/src/room/core/room.ts:622`, `:535` | A ride planned for 19:00 would start at 18:30, with the first to join |
+| A room's length and grade steps come from the app of the rider who makes it. The instance holds no courses and cannot check one | ADR 0115 D-3.4, `apps/instance/src/operator/commands.ts:70` | Somebody must supply an event's (D-1.3) |
+| Every sealed request a device makes sets the time that device was last used | `apps/instance/src/sealed/routes.ts:503` | A list read by itself would record when a rider is home (D-2.6) |
+| The room's limits count the rooms a rider made. Nothing stops one account having a seat in several | `sql-store.ts:7290`, `apps/instance/src/room/node/router.ts:325` | Events need limits of their own (D-1.8) |
 | A sweep ends a room whose creator is gone, or whose race a restart interrupted | `rooms.ts:1070` to `:1089` | An event's room must not depend on a rider's account |
 | A race takes nobody once it runs. A group ride takes riders at any time, at distance 0 | `apps/instance/src/room/core/room.ts:571`, `:602` | A late rider in a pacer ride would start far behind |
-| No bot pacer can be in a room | `room.ts:39` | [#3434](https://github.com/openzigs/onyourleft/issues/3434) comes first |
+| No bot pacer can be in a room, though a frame can already mark a rider as a bot | `room.ts:39`, `packages/protocol/src/messages.ts:455` | A small part of [#3434](https://github.com/openzigs/onyourleft/issues/3434) comes first (D-7.8) |
 | **Every** race rider's result is stored, with no opt-in and no end date, until the account is erased | `apps/instance/src/store/sql-store.ts:7565`, `:9472` | A history already grows that nobody asked for (D-5.6) |
 | A finished race's result is readable by the riders with a result in it, and by nobody else | `rooms.ts:1000` | Reused, with an end date |
 | A `GET` route is open to an unconfirmed account unless it says otherwise | `apps/instance/src/handler.ts:457` to `:472` | Every event route must say so |
@@ -57,29 +67,56 @@ Line numbers are at `8b5335e63`.
 
 ### D-1 — An event is a row, and a room is made from it
 
-1. **An event is a row on the instance**, not a room: a random id, a name, a kind (`ride` or `race`),
-   a built-in course by id with its length and climb, a number of laps or minutes, the start as a UTC
-   instant, a state (`planned`, `moved`, `cancelled`, `over`), whether it keeps the group together,
-   and for a race its categories. It names no athlete.
-2. **Its course is one the app ships**, named by id as ADR 0115 has it. The instance is sent no
-   geometry and serves none, so an event exposes no road of any rider's, and the kept street names of
-   ADR 0100 stay on the device.
-3. **The room is made at the first *Join***, no earlier than 30 minutes before the start (Q4), by the
-   existing room code: same sockets, same tick, same physics, same moderation. There is one room per
-   event, held by a unique key, so two riders pressing at once meet. A full room says so.
-4. **The 12-hour limit stays for rooms riders list themselves** and does not apply to an event, which
-   may be planned up to 8 weeks ahead. The reason for the limit is met another way: the event waits
-   as a row, and its room is never more than 30 minutes older than its start.
-5. **The room's clock starts it.** `RaceStarter` gains `'at-its-time'`. No rider can start, hold or
-   delay an event. The room sends the time left as a duration, as `countdownTo` does (`room.ts:534`).
-6. **An event's room has no creator.** The sweep's *"creator gone"* rule does not read it; the
+1. **An event is a row on the instance**, not a room. It holds:
+   - a random id, a name, a kind (`ride` or `race`) and a state (`planned`, `moved`, `cancelled`,
+     `over`);
+   - the start, as a UTC instant, and a length in laps or minutes;
+   - the course (point 2), whether it has a **pacer** and at what pace, and whether the group is kept
+     together;
+   - for a race, its categories; and for a ride a member planned, its **planner**.
+
+   **The planner is stored and never sent to anybody**, and that column is in the store's
+   scoping sweep. An operator's event names no athlete.
+2. **Its course is one the app ships.** The row carries the course's **id, length, climb, grade steps
+   and digest**, and no geometry and no place (ADR 0115 D-3.7).
+3. **The operator supplies those figures, from the project's own files.** A script beside the courses in
+   `apps/web` writes one file at each release with the figures for every built-in course, and the operator
+   command reads one course from it. **No member ever supplies the grades of a public event.** Each app
+   works the same figures out from the course it holds and rides **only if the digest, the length and
+   every grade step are equal**. If not, it says that the copies differ and to update (ADR 0115 D-5.3).
+   So a wrong or hostile instance can stop a ride and cannot change its road.
+4. **The room is made at the first *Join***, no earlier than 30 minutes before the start (Q4), by the
+   existing room code. There is **one open room for each event**, held by a unique key on open rooms. When
+   the room closes and the event is not over, the next *Join* makes another.
+5. **The room's clock starts it, a ride as well as a race.** The room is made with its start time, and
+   holds every rider on the line until then. This is new for a ride. The time left goes to every rider
+   as a duration, which is today's race message and so a protocol change for rides. No rider can start,
+   hold or delay an event. While it waits:
+   - a room that empties closes, as today, and the next *Join* makes another;
+   - a seat whose connection drops is kept for 60 seconds, **across the start**, so a rider whose link
+     fails at the wrong moment is not shut out of a race. Today a lobby seat goes at once
+     (`room.ts:1161`);
+   - a race whose time comes with nobody in it is over, and says nobody rode.
+6. **The 12-hour limit stays for rooms riders list themselves.** An event may be up to 8 weeks ahead. The
+   limit's reason is met another way: the event waits as a row, and its room is never more than 30
+   minutes older than its start.
+7. **An event's room has no creator.** The sweep's *"creator gone"* rule does not read it; the
    unridden and interrupted rules still do.
-7. **Operators make events first**, from the operator command. Riders come at step 4 (D-8).
+8. **Limits of its own**, because the existing ones count creators:
+   - for an operator's event, a running room and 50 seats are **kept back** from 30 minutes before the
+     start, inside the instance's ceilings, so filling the server cannot take its place. The command
+     refuses an event that would keep back more than half of either ceiling;
+   - an event that still cannot open **waits up to 15 minutes and says so**. It is not cancelled;
+   - **one account has one seat on the instance.** Joining elsewhere gives up the first;
+   - a member's planned ride counts against its planner's own limits on rooms (D-8.2).
+9. **Operators make events first**, and until W/kg is hidden (D-6.5) the command **refuses the kind
+   `race`**.
 
 **Considered.** *(a)* Lengthen `startsAt` to weeks and list rooms: rejected, since a room holds a
 route file, a creator and a sweep date, and a rider erasing their account would cancel everybody's
-Tuesday. *(b)* Make every room in advance: rejected, for rows and files nobody may use. *(c)* The row
-above, **chosen**.
+Tuesday. *(b)* The first member to join supplies the grades: rejected, since one rider would choose the
+road everybody is simulated on. *(c)* Every course's figures built into the instance: rejected for now.
+It would be a catalogue, which ADR 0115 warns of, and has to match each app version.
 
 ### D-2 — Members only, and the instance is what enforces it
 
@@ -89,8 +126,8 @@ above, **chosen**.
 2. **Each route is `auth: 'session'`, `sealed: 'only'` and `whileUnconfirmed: 'held'`**, the last
    written on the `GET` routes too, since a `GET` that says nothing is open to an unconfirmed account.
    Each is added to `PHASE_TWO_SEALED_ROUTES` (`apps/instance/src/sealed/phase-two.ts:60`).
-3. **Joining needs more than seeing.** A ride, which names nobody, needs the rider's statement that
-   they are 18 or over. A race, which shows names, needs the whole public-room test
+3. **Saying *I'm in* and joining need the same test, and more than seeing does.** A ride, which names
+   nobody, needs the rider's statement that they are 18 or over. A race needs the whole public-room test
    (`moderation/eligibility.ts:71`): 18 or over, an account a week old and three synced rides (Q3).
 4. **The instance offers events only where its operator turned them on**, by a new
    `OYL_INSTANCE_EVENTS`, off by default and apart from `OYL_INSTANCE_PUBLIC_ROOMS` (Q2).
@@ -98,49 +135,78 @@ above, **chosen**.
    and no invitation to sign up. Calls go through the one permitted instance module, so
    `no-network.test.ts:373` stays unmodified. ADR 0036 D-3 holds: (a) nothing that works today starts
    to need an instance; (b) and (c) the device keeps the ride itself; (d) no withheld data is sent.
-6. **Opening *Home* now sends a request**, for a member. It tells the instance that this rider has the
-   app open. It is asked once when *Home* opens, then at most every five minutes while it shows, and
-   the instance does not store or log who read the list.
+6. **Opening *Home* now sends a request**, for a member, then at most one every five minutes while it
+   shows. **It must leave no trace of when.** A sealed request sets the device's *last used* time today,
+   so the list read is marked as one that does not. A test asks for the list and then reads every
+   table back unchanged. No log names who asked. The instance also limits how often one account may ask.
 
 ### D-3 — What a member sees, and what others see of them
 
-1. **Who is coming is a count and never a list.** Below five it reads *A few riders are in*, so a
-   count of one cannot be watched for one person. There is no route that returns names, to anybody,
-   the event's planner included.
+1. **Who is coming is a size and never a list or an exact number**: *Fewer than 10*, *10 or more*, *25
+   or more*, *50 or more*. None and nine read the same, so nobody can watch the number change by one. The
+   waiting area uses the same steps. No route returns names, to anybody, the planner included. ⚠️ On a
+   server with a handful of members even *10 or more* says something.
 2. ***I'm in* is one row**: athlete, event, and for a race the category. It holds no seat and is a
-   promise to nobody. It goes when the rider changes their mind, when the account is erased, and 24
-   hours after the event ends. It is in the rider's export while it exists.
-3. **Blocks hold in the room**: two riders with a block between them are not named to each other, as
-   today (`room.ts`, `nameTo`). An event is not hidden because a blocked rider said they are in: the
-   change in the list would say so. This differs from a public room, which is hidden
-   (`rooms.ts:924`), and is deliberate.
-4. **Who was in an event's room is deleted 7 days after it ends.** `room_member` keeps such rows for
+   promise to nobody. It goes when the rider changes their mind, when the account is erased or
+   **suspended**, and 24 hours after the event ends. It is in the rider's export while it exists.
+   Suspending an account also takes its seat in an event's room, which it does not do today.
+3. **In a race, a rider is *A rider* unless they turn their name on for that race** (Q15). Nobody is
+   named in the waiting area, so a look inside tells nothing.
+4. **A block is never visible to the rider who was blocked, and never tells the one who made it
+   anything either.** Today two riders with a block between them ride unnamed to each other, and where
+   everybody else is named, an unnamed rider **is** the one who blocked you. Point 3 is the answer:
+   being unnamed is the ordinary state and is a choice open to all.
+   - A blocked rider sees the other as *A rider*, as they see everybody who did not turn a name on.
+   - **The result has no row for an unnamed rider, for any reader but that rider.** To a rider with a
+     block between them, a named rider counts as unnamed, so their row is left out too. One fixed line,
+     always there, says that riders who did not show a name are left out. So a place missing from the
+     list never says which reason it was.
+   - ⚠️ This is weaker the more riders show their names. If everybody else in a race does, the one
+     *A rider* on the road stands out again, and that rider's best protection is that unnamed is where
+     everybody starts.
+   - A block made while in the room takes effect in it at once. Today it waits for a rejoin
+     (`room.ts:591`).
+   - An event is not hidden from either of them, unlike a public room (`rooms.ts:924`): a ride that
+     vanished from the list would say so.
+5. **Considered for blocks.** *(b)* Tell the rider who made the block that the other is in, before
+   they join: **rejected**. Anybody can block anybody, so a stalker could block a person and be told each
+   time that person was riding, even in a group ride, which names nobody. *(c)* Keep the two apart:
+   **rejected**. The refusal, or an empty second room, tells the blocked rider, and blocking somebody
+   would shut them out of races. ⚠️ Nothing here stops a second account. The week and three rides are
+   its only cost.
+6. **Who was in an event's room is deleted 7 days after it ends.** `room_member` keeps such rows for
    good today, which for a timetable would become a record of when somebody rides.
-5. **Nothing is kept on the device.** With no connection the full list says it cannot be reached, and
+7. **Nothing is kept on the device.** With no connection the full list says it cannot be reached, and
    *Home* draws no card. An old list is never shown as today's.
-6. **Where it stands.** On *Home* the card holds the next two, below the week, so the four modules a
+8. **Where it stands.** On *Home* the card holds the next two, below the week, so the four modules a
    tablet's first screen must hold stay there (#2044). On a phone that is a long way down, so **while
-   *Join* is open for something the rider is in, the card is first on the page** (Q14). The full list
-   is a page under *Ride*, beside the rooms, with three filters: *Group rides*, *Races* and *Mine*.
-   *My results* is a page under *History*.
+   *Join* is open for something the rider is in, the card is first on the page**, and its *Join* is the
+   page's bright button (Q14). The full list is a page under *Ride*, with the filters *Group rides*,
+   *Mine* and, once there are races, *Races*. *My results* is a page under *History*.
 
 ### D-4 — Time
 
-1. **One event is a UTC instant**, shown in the device's own time zone with the day in words.
-2. **A repeating event keeps its planner's wall-clock time and zone**, and each date's instant is
-   worked out from them. *Every Tuesday at 19:00* stays 19:00 through a clock change. A time the change
-   skips moves to the first minute that exists; a time that happens twice is the first of the two. A
-   test crosses both changes in one zone, reading as a rider in another.
-3. **A wrong device clock changes no countdown and no start.** Every answer carries the instance's
+1. **One event is a UTC instant**, shown in the device's own time zone: *Today*, and *Tonight* from
+   17:00, then *Tomorrow*, then the day.
+2. **A repeating event is a row of its own, a series**: the wall-clock time, the zone, the weekday and
+   the event it repeats. A daily job makes its dates 8 weeks ahead as ordinary events, each of which can
+   be moved or cancelled alone. *Every Tuesday at 19:00* stays 19:00 through a clock change. A time the
+   change skips moves to the first minute that exists; a time that happens twice is the first of the
+   two. A test crosses both changes, reading as a rider in another zone.
+3. **The zone is never sent to a rider.** Routes answer instants. A zone names a city, and a member's
+   would say roughly where they live. It is checked against the runtime's own list when it is given.
+4. **A wrong device clock changes no countdown and no start.** Every answer carries the instance's
    own time, and the app counts down the difference on a clock that only runs forward. The time of day
    shown may still look wrong beside a wrong clock.
-4. **A moved or cancelled event** keeps its row and says so, on *Home* and on its own page, to a rider
+5. **A moved or cancelled event** keeps its row and says so, on *Home* and on its own page, to a rider
    who said *I'm in*, until its old start has passed. *I'm in* is cleared by a move, because it was
    said about another time. The app sends no notification: a rider with the app shut is not told (Q12).
-5. **A restart.** The event is a row and survives. Before the start, the next *Join* makes the room
-   again. A race running when it stopped is over with no result, which is today's rule and today's
-   words. If the instance is down at the start, a ride opens late, and a race not begun within 5
-   minutes of its time is cancelled.
+6. **A restart.** The event is a row and survives.
+   - *Before the start*: the next *Join* makes the room again.
+   - *A race under way* is over with no result, which is today's rule and today's words.
+   - *A ride under way with a pacer*: each rider's app rides on alone, and says so. *Join* opens the
+     ride again, where the pacer has got to.
+   - *A ride with no pacer* is over: there would be nobody to place a rider beside.
 
 ### D-5 — Results a rider opts in to
 
@@ -150,81 +216,113 @@ There are two different things, and they are kept apart.
 |---|---|---|
 | What | The finish order of one race | One rider's own past events |
 | Who asked | Nobody: it is the race | The rider, by a switch that is **off** until they turn it on |
-| Who can read it | The riders who finished in that race | That rider alone |
+| Who can read it | The riders who finished in that race | That rider, and whoever runs the server |
 | How long | **7 days**, then deleted (Q9) | Until the rider deletes it |
+| Which rides | A race | Races and group rides, **private ones too** |
 | Other riders in it | Yes, as in any race | **None** |
 
 1. **The row.** *My results* is a new table holding only: a random id, the athlete, the event's name
-   and kind, the date, the course's name and length, this rider's time and distance, and for a race
-   their category, place and *how many finished*. **It holds no other rider's name, id, time or
-   place, and neither the event's id nor the room's.** A finish count is a number of people and names
-   nobody. A group ride's row has no place.
-2. **It is written at the finish, and only if the switch is on then.** Turning it on later fetches
-   nothing from the past.
-3. **One rider's switch never touches another's data.** Turning it on copies one row, the rider's own.
-   A race with one opted-in rider and forty who are not leaves one row after 7 days. The code that
-   writes it is given that rider's figures alone, not the finish order, and a test asserts that every
-   other rider's name, id and time is absent from every table after the seventh day.
-4. **How it goes.** Turning the switch off deletes every row at once, after the app says so and asks.
-   One row can be deleted alone. Deleting a ride deletes its row: by a foreign key on the synced
-   ride, the `segment_effort` precedent, and for a ride never synced by a delete the app sends, kept in
-   its queue until it is heard. Erasing the account deletes them all (`eraseAthlete` finds the table
-   through its key to `athlete`).
-5. **A backup** made earlier still holds a deleted row until that backup is deleted, within the 30 days
-   the privacy policy states. A backup put back would bring back rows and a switch the rider has since
-   turned off, and the instance cannot know it. So the app remembers that the rider turned it off and
-   says so again when it next finds the switch on. The build issue tests a restore.
-6. **The race's result gets an end date.** Today it has none, and with a timetable that would be a
+   and kind, the date, the course's name and length, this rider's time and distance, for a race
+   their category, **their place in that category and how many finished in it**, and one link to the
+   rider's own synced ride. **It holds no other rider's name, id, time or place, and neither the
+   event's id nor the room's.** A finish count is a number of people and names nobody. A group ride's
+   row has no place. A private room gives *Private race* or *Private ride* and a length: the name of a
+   rider's own route is not sent to the instance and is not in the row.
+2. **The link** is empty at first. The rider's own app sets it when the ride syncs. It is a pair, the
+   athlete and the ride, with a composite foreign key, so it can only ever name that athlete's own ride.
+3. **When it is written.** A race's, when the rider finishes. A group ride has no finish, so its row is
+   written when the rider leaves or the ride ends, if they rode for 10 minutes. The same holds for a
+   pacer ride joined at any minute.
+4. **It is written only if two things agree: the switch stored on the instance is on, and the app said
+   so in the *Join* of that ride**, from the device's own setting. So an old backup put back, with the
+   switch on again, writes nothing by itself. Turning it on later fetches nothing from the past.
+5. **One rider's switch never touches another's data.** Turning it on writes one row, the rider's own.
+   The code that writes it is given that rider's figures alone, not the finish order. After the seventh
+   day a test looks in every table that names the race or its room, and in this one, and finds nobody
+   else. **The one exception is moderation**: a reported row is kept for the moderators until the report
+   is closed, then for the 6 months such notices are kept
+   (`apps/instance/src/moderation/notice-retention.ts:26`). The moderation log and any block a rider made
+   from a result keep their own rules. Riders cannot read any of it but their own blocks.
+6. **How it goes.** Turning the switch off deletes every row at once, after the app says so and asks.
+   One row can be deleted alone. Deleting a synced ride deletes its row through the link. For a ride
+   never synced, the app keeps the row's id beside the ride and sends the delete, from a queue that waits
+   until it is heard. Erasing the account deletes them all. Every one of these is a secure delete, as an
+   erasure is (`sql-store.ts:9472`).
+7. **A backup.** A deleted row stays in a backup made earlier until that backup is deleted, within the
+   30 days the privacy policy states. If a backup is put back:
+   - the 7-day and 24-hour deletions, and the one for who was in a room, are sweeps by age that run as
+     the instance starts, so old rows do not come back;
+   - rows of *My results* the rider had deleted, or a switch they had turned off, **do come back**. The
+     instance cannot know. The app remembers what it asked for and asks again when it next connects. A
+     new device cannot, and the page says how many results are stored so a rider can see it.
+8. **The race's result gets an end date.** Today it has none, and with a timetable that would be a
    history of every racer, kept without asking. Seven days leaves time to read it and to report a row.
-   The recommendation is one rule for **every** race, private ones included (Q9).
-7. **Nobody else can see *My results*.** There is no public page, no link, no switch to share. A later
-   ADR would have to add one.
-8. **The export** gains these rows and the switch. Its line *"Other riders’ results in the rooms you
-   rode in: they are theirs"* (`apps/instance/src/sync/sync.ts:428`) stays true.
-9. **What an operator could still do.** Somebody with the database can match two opted-in riders' rows
-   by event name and date. No route does it, and the app says who can read what. This is the limit of a
-   store the operator runs.
-10. On the hosted instance the row is health data under ADR 0105 D-4.5: it is written only while that
-    consent stands, and the published page gains it before the switch is offered.
+   The recommendation is one rule for **every** race, private ones included (Q9). A rider who opted in
+   keeps their own line from those too. Results already stored get 30 days from the update, said in
+   the privacy policy and the release notes. **Each rider's own device already keeps their place and
+   the number who finished with the ride** (`packages/store/src/records.ts:1196`), and still will.
+9. **No other rider can see *My results*.** There is no public page, no link, no switch to share.
+   ⚠️ **Whoever runs the server can**, and could match two opted-in riders by event and date. No route
+   does it, and the page says it in plain words.
+10. **The export** gains these rows and the switch. Its line *"Other riders’ results in the rooms you
+    rode in: they are theirs"* (`apps/instance/src/sync/sync.ts:428`) stays true.
+11. **Consent, on the hosted instance.** The row, and the category wherever it is stored (*I'm in*, a
+    race's result, this row), are health data under ADR 0105 D-4.5. They are written only while that
+    consent stands, and withdrawing it deletes them. The published page and the privacy policy change
+    before each is switched on.
 
 ### D-6 — Categories
 
-1. **Four bands of watts per kilogram, named by their own numbers**, as ADR 0028 D-4 has it: *Under
-   2*, *2 to 3*, *3 to 4*, *4 and over*. They are whole numbers and nobody's table (Q7).
-2. **The number is the rider's best 20 minutes of average power in the last 90 days, divided by the
-   weight in their settings. The device works it out.** It sends the chosen band alone. With no such
-   ride the rider chooses, and the page says that is what happened.
-3. **A rider may enter a harder band, never an easier one.** The app offers no easier one; the instance
-   cannot, because it is deliberately not told the number.
+1. **Four bands of watts per kilogram, named by their own numbers**: *Under 2*, *2 to 3*, *3 to 4*, *4
+   and over*. They are whole numbers and nobody's table (Q7).
+2. **The device works it out**: the rider's best 20 minutes of average power in the last 90 days,
+   divided by the weight in their settings. **The best 20 minutes never leave the device**; it sends the
+   chosen band alone. With no such ride the rider chooses, and the page says that is what happened.
+   ⚠️ The room does know the declared weight and the power ridden, as for every room: it simulates the
+   rider from them.
+3. **A rider may enter a harder band, never an easier one.** The app offers no easier one. **The
+   instance cannot check it**, because it is not told the 20 minutes. ADR 0028 D-4.4 had the room say the
+   category; this gives that up, for privacy, and there are no prizes.
 4. **What is kept and shown.** The band is on *I'm in*, in the race's result for 7 days, and in the
-   rider's own row. Other riders see it beside the name.
+   rider's own row. Other riders see it beside the name, or beside *A rider* while the race runs. An
+   event race's result row **stores no W/kg**; the column that holds it today (`sql-store.ts:7571`)
+   stays empty.
 5. **Weight is never shown, and an event race stops it being worked out so easily.** A race today
    sends live W/kg, from which others can estimate a weight, and says so
-   (`apps/web/src/rooms/RoomPanel.tsx:359`). That was decided for people who share a code. **In an
-   event race no W/kg is sent, live or in the result**: the list has place, name, band and time gap
-   (Q8). Heart rate is never sent to a room at all. ⚠️ The limit, plainly: a rider's speed up a hill
+   (`apps/web/src/rooms/RoomPanel.tsx:359`). The maintainer kept that, with the warning, in ADR 0051 D-1,
+   before races among strangers were planned. **In an event race no W/kg is sent, live or in the
+   result** (Q8). Every other race is unchanged and keeps its warning, one a rider lists publicly
+   included. Heart rate is never sent to a room at all. ⚠️ The limit, plainly: a rider's speed up a hill
    and on the flat still allows a rough estimate, and a band narrows it. Speed cannot be hidden in a
    race.
 6. **A false weight.** Too heavy puts a rider in an easier band and makes them slower uphill, which is
    most of its own penalty. Too light makes them faster uphill and moves them to a harder band. The
-   room's existing ceilings flag what no person can do. After a race, a rider whose average over 20
-   minutes or more was above their band's top is marked *Rode above this category*: a mark, never a
-   removal (ADR 0028 D-2). A careful cheat inside the ceilings is not caught, and there are no prizes.
-7. **One room, one start, an order in each band.** Splitting a small field into four rooms would leave
-   riders alone.
+   room's existing ceilings flag what no person can do. In a race of 20 minutes or more, a rider whose
+   20-minute average was **more than a tenth** above their band's top is told so, and is asked to choose
+   the next band. **Only that rider and the moderators see it**: shown to all, it would give away the
+   very figure point 5 hides. A tenth, because a race is where people beat their best. A careful cheat
+   is not caught.
+7. **One room, one start, an order in each band.** A place is the place in the band, and *of 11* is
+   how many finished in the band.
 
-### D-7 — Pacer rides that always run
+### D-7 — Pacer rides that always run, and keeping the group together
 
-1. **Four paces, a new hour-long ride at each on every hour** (Q5): 1.5, 2.0, 2.5 and 3.0 W/kg, on
-   gentle built-in circuits. A rider may join at any minute.
-2. **An empty one costs nothing, because it does not exist.** The timetable is a rule, not rows. The
-   pacer's place is worked out from the time, the pace and the course alone. The first *Join* makes the
-   room; it closes 60 seconds after the last rider leaves (`room/core/settings.ts:46`). Coming back
-   later finds the pacer where it would have been.
-3. **A rider joins beside the pacer**, not at the start line. That is a new starting place in the room
-   core. Distance ridden still counts from nought. D-9.4 has what that means for the trainer.
+1. **Four paces, all day, with no start and no end** (Q5): 1.5, 2.0, 2.5 and 3.0 W/kg, each going round
+   one built-in circuit. A rider joins at any minute and leaves when they like. Nobody can arrive in the
+   last five minutes, because there are none. Rides at set times are the planned ones, with or without a
+   pacer.
+2. **An empty one costs nothing, because it does not exist.** The timetable is four rows and a rule.
+   **The pacer is a 75 kg rider** (`BOT_MASS_KILOGRAMS`, the solo pacer's) on the hoods, in no draft, at
+   a steady power. One lap is worked out once, and its place is then a look-up from the time alone. The
+   first *Join* makes the room; it closes 60 seconds after the last rider leaves
+   (`room/core/settings.ts:46`). Coming back later finds the pacer where it would have been.
+3. **A rider joins beside the pacer**, not at the start line. **The app works that place out itself**, from
+   the course it holds, the pace, and one reading of the instance's clock taken as it joins. D-9.2 has
+   what that means for the trainer. A planned ride with a pacer works the same way for a rider who comes
+   late; with no pacer, a late rider starts at the line, as today.
 4. **The pacer is a machine and is called one**, on the list and on the road. It has no person's name,
-   is not in a count, and is never recorded as a ride (ADR 0007 D4).
+   is in no count, is never called a leader (ADR 0104 D-9.1), and is never recorded as a ride
+   (ADR 0007 D4).
 5. **What it costs.** Measured for this ADR, the room core alone for an hour of ride, on a fast
    desktop core and with no sockets: **0.11 s of processor time with one rider, 0.6 s with eight, 1.4
    s with twenty, 3.6 s with fifty.** With sockets, one 50-rider room took 59.65 s, or 1.66 % of such
@@ -235,35 +333,68 @@ There are two different things, and they are kept apart.
 6. ⚠️ **None of that was measured on the small server the hosted instance uses**, and the pacer's own
    arithmetic is not in it. [#3516](https://github.com/openzigs/onyourleft/issues/3516) is that
    measurement, and it blocks turning pacer rides on there.
-7. **The ceiling.** At most 4 pacer rooms run at once. They count towards the instance's existing
-   limits of 30 rooms and 150 riders (`apps/instance/deploy/vps/compose.yaml:111`, `:112`), so they
-   cannot crowd out private rooms without limit. At the limit *Join* says it is full.
+7. **The ceiling.** At most 4 pacer rooms, one for each pace, inside the instance's limits of 30
+   rooms and 150 riders (`apps/instance/deploy/vps/compose.yaml:111`, `:112`). One account can hold one
+   seat (D-1.8), so nobody keeps all four awake alone. At the limit *Join* says it is full.
+8. **What it needs of #3434.** One small thing: a room that carries one bot, with the mark a frame
+   already has for one. It needs none of that issue's line, turns or several riders, so it is split out
+   as its own issue.
 
-**Keeping the group together**
+**Keeping the group together** (Q6)
 
-8. **An option an event has or does not have, set when it is made and shown before joining.** Never
-   for a race.
-9. **What is drawn is moved; what is ridden is not.** Each rider has two distances, as in ADR 0060
-   D-3: the distance their own legs earned, and the place they are **drawn**, beside the group. The
-   difference is one new number in the room's frame that the drawing reads and nothing else does.
-   Speed, distance and the saved ride are the rider's own, and the screen says so.
-10. **Only on a nearly flat course**, where no 100 m is steeper than 2.5 %. Drawn and ridden places
-    can be far apart, so on a hill the rider would see one slope and feel another. Of the four
-    built-in circuits, one passes today (Bellwether Loop, 2.2 %, worked out from its file for this
-    ADR).
-11. **It ends by time**, so everybody finishes together.
+9. **What a rider feels.** They pedal as hard as they like and stay with the group, on ordinary roads
+   with hills. It needs a pacer, and is on for the four that always run. For a planned ride with a pacer
+   it is chosen when it is made, and shown before joining. Never in a race.
+10. **How.** The rider's speed is worked out from their power as in every ride, on the road where they
+    are. **How far that carries them along the road is multiplied by a factor between 0.75 and 1.25.**
+    Behind the pacer it is above 1 and ahead of it below 1.
+    - Within 15 m of the pacer it is exactly 1.
+    - Beyond that it grows evenly, and is at its limit 75 m away.
+    - It changes by at most 0.05 a second.
+    - It multiplies speed, so **a rider who stops, stops**. Nobody is towed, and nobody moves backwards.
+11. **The app works the factor out alone**, from its own place and the pacer's place it works out itself.
+    No number from the instance or from another rider is in it. The room does the same sum, from the same
+    shared code, so the two agree; the ordinary correction is there for when they do not.
+12. **Does it hold a group?** Worked out for this ADR with the game's own physics in a throwaway run,
+    one step a second and with slopes taken over 50 m, an hour behind the
+    2.0 W/kg pacer on each of the four circuits, whose steepest 100 m run from 2.2 % to 9.6 %:
 
-**Considered for keeping together.** *(a)* The pacer waits, as the solo group ride does: honest, but
-the slowest rider sets everybody's pace, and one person can stop a public ride by not pedalling.
-*(b)* The road's slope is read where the group is: **rejected**, because it would send the trainer
-something new. *(c)* Draw together, on flat courses: **chosen** (Q6).
+    | Rider | Furthest from the pacer, flattest to hilliest circuit | With no factor |
+    |---|---|---|
+    | 60 kg at the same 2.0 W/kg | 28 to 57 m behind | about 1.9 to 2.2 km behind |
+    | 75 kg at 1.5 W/kg | 44 to 308 m behind, and back within 45 m by the end | 3.2 to 4.3 km behind |
+    | 75 kg at 3.0 W/kg | 64 to 302 m ahead, and back within 60 m by the end | 5.0 to 6.1 km ahead |
+    | 75 kg at 1.2 W/kg | 92 m on the flattest; 1.4 to 2.4 km behind on the others | 5.5 to 7.2 km behind |
+
+    So it holds riders from about three quarters of the pace upwards, and lets them drift apart on a
+    climb and come back. **It does not hold everybody**: a rider far below the pace falls behind on hills
+    and is told to try an easier one. The pacer does not wait.
+13. **What the figures then mean.** The speed on screen is what the rider's power gives on that road.
+    The road goes by up to a quarter faster or slower than that, and the page says so. **The saved
+    ride is untouched**: its speed and distance are the trainer's own, as for every game ride
+    (`apps/web/src/recording/laps.ts:62`). Laps in the saved ride are the exception, being the road's, so
+    this ride's laps and its row in *My results* use the distance the legs earned, which both the app
+    and the room keep beside the place. The ride is marked as kept together and is left out of ghosts and
+    of any best on that course.
+
+**Considered.** *(a)* **The factor**, above, recommended. *(b)* **Move the drawing only**: the
+rider is drawn with the group and everything else is their own. It touches no place the slope is
+read at. But drawn and ridden places can be kilometres apart, so it is honest only where it hardly
+matters which slope is felt: no 100 m steeper than 2.5 %. **One of the 14 courses the app ships
+passes**, a 3.3 km loop. *(c)* **Read the slope where the group is**, with everything else the
+rider's own: the drawing and the feel agree, but a rider's trainer would then follow a place their
+own legs never move, even standing still. Rejected. *(d)* **The pacer waits**, as the solo group ride
+does: one person not pedalling would stop a public ride. Rejected.
 
 ### D-8 — Rides members plan
 
-1. **Private first.** A planned ride has a code, as a private room does: the same 75 bits, stored as a
-   hash, the same limits on guessing. It shows under *Mine* to its planner and to riders who entered
-   the code, and to nobody else. Its name is seen by those riders only.
-2. **At most 3 planned at a time, and 3 made in a day** (Q11).
+1. **Private first**, and planning needs the same test as joining a race (D-2.3). A planned ride has a
+   code, as a private room does: the same 75 bits, stored as a hash, the same limits on guessing. It
+   shows under *Mine* to its planner and to riders who entered the code, and to nobody else. Its name
+   is seen by those riders only.
+2. **At most 3 planned at a time, and 3 made in a day** (Q11), counted by the stored planner. Each open
+   one also counts towards the five rooms a rider may have open (`rooms.ts:243`). The planner's app
+   supplies the course's figures, as for any private room, and every joiner's app checks them.
 3. **Listing a member's ride for everybody** is not in this step. It would need a person to approve
    each name, and gets its own issue and decision.
 4. If the planner erases their account or is suspended, their planned rides are cancelled.
@@ -273,65 +404,98 @@ across two places also meets ADR 0028 D-7.6.
 
 ### D-9 — Trainer safety
 
-A trainer applies force to a person who is pedalling. **Nothing in this ADR sends a trainer anything
-it is not sent today.**
+A trainer applies force to a person who is pedalling. **What is sent stays the same: the slope of the
+road at the rider's own place, and nothing else.** Two things are new in **where that place is**, and
+both are worked out on the device.
 
-1. **One thing drives it: the slope of the road at the rider's own ridden place** (`GameView.tsx:6756`
-   samples `simulation.state.ride.distance`), through the one bounded path in `gradient.ts`, at the
-   existing step and rate limits.
-2. **No event, timetable, category, count, pacer or result has a path to it.** No message gains a
-   field for a slope, a resistance or a power target. No pacer sets one.
-3. **Keeping together cannot reach it.** The drawn place is a separate field. It is never added to the
-   ridden place, never fed to the room's correction (which *does* move the place the slope is read
-   at: `apps/web/src/net/correction.ts:40`), and never returned by the function the slope is sampled
-   from. A build that broke this would fail the first new gate below.
-4. **Joining beside a pacer** makes the first slope that of the road there, not of the start line. It
-   is reached as any ride's first slope is, walked up from flat at 2 % a second, on courses whose
-   slopes are gentle by D-7.1.
-5. **The waiting area** changes nothing: the rider is held on the line and the trainer has the line's
-   slope, as in a race's lobby today. The start is the room's first frame and sends no jump.
+1. **One path.** The slope is read at one place (`apps/web/src/game/GameView.tsx:6756`) and leaves
+   through the one bounded path in `gradient.ts`: at most one write a second, never outside ±25 %,
+   never changing by more than 2 % a second, or 1 % a second while a room's correction runs.
+2. **The start place** (D-7.3). In a ride with a pacer the rider's place starts beside it, so it chooses
+   which slope comes first. Said exactly: **the instance supplies a course the app already holds and has
+   checked, a pace, and one reading of its clock. The app works out the place.** A false clock could
+   therefore choose where on that loop the ride begins, and nothing more.
+   - It is taken **once, before the first slope is written**, and must be inside the course.
+   - The first slope is walked up to from flat, at 2 % a second, as any ride's is.
+   - Nothing later in the ride can set it again. Later clock readings are not used.
+   - If the room's first frame puts the rider more than 100 m from there, the app leaves and says so.
+   - **A rejoin never takes a new one.** Inside the 60 seconds a seat is kept, the rider goes on from
+     their own local place with the ordinary bounded correction. After that they ride on alone. Joining
+     again is a new ride, from flat.
+3. **The factor** (D-7.10). It changes how fast the road goes by, never what is read from it.
+   - Every slope sent is still one that exists on that course, at the rider's own place.
+   - The road passes at most a quarter faster, so a hill may arrive a quarter sooner. The limit on each
+     write is unchanged, so the trainer's fastest change is too.
+   - A weaker rider is carried **sooner** over a climb. A stronger one is held on it longer, at the same
+     slope, at a power they choose.
+   - Power stopped or lost coasts to a stop, as today. At rest the factor multiplies nought.
+   - It is inside what the app already allows a room to move a rider: a quarter faster plus 2 m/s
+     (`apps/web/src/net/correction.ts:93`). A hostile instance gains nothing, since it does not supply it.
+4. **No message gains a field for a slope, a resistance, a power target, a start place or a factor.** No
+   event, category, count or pacer has a path to the trainer.
+5. **The waiting area** holds the rider on the line with the line's slope, as a race's lobby does today.
+   The start sends no jump.
 6. **An event ending, being cancelled, or losing its connection** uses the existing end-of-room path
    and its gate.
-7. **Gates.** Every existing `*cannot-reach-trainer*` test stays green **unmodified**. New cases beside
-   them: *(i)* the drawn offset swung between −5 km and +5 km changes no byte written; *(ii)* the
-   pacer's place and pace changed at random change no byte written; *(iii)* a join at the steepest
-   place on the course never steps faster than an ordinary start; *(iv)* a cancel and a restart
-   mid-ride write what the room-end gate allows. Each is shown to fail with the offset or the pacer
-   wired in.
+7. **Words never urge effort** (ADR 0101 D-6.8). A rider who falls behind is offered an easier pace.
+8. **Gates.** Every existing `*cannot-reach-trainer*` test stays green **unmodified**. New cases beside
+   them, each shown to fail with the fault put in:
+   - *(i)* with the factor held at 1, every byte written equals the same ride with no factor;
+   - *(ii)* with the factor swung between its limits at its fastest, every write is the course's slope at
+     the rider's place through the same limiter, and the place never moves backwards, never at rest,
+     and never more than 1.25 times the rider's own speed;
+   - *(iii)* a factor of 0, 5, −1 or not a number, forced into the sum, is held to the limits;
+   - *(iv)* frames with any pacer place, any bot and a changing clock change no factor and no byte;
+   - *(v)* a second start place, or a second clock reading, mid-ride changes no byte;
+   - *(vi)* a start place outside the course is refused before anything is written;
+   - *(vii)* the start place and the earned distance swapped turns a test red;
+   - *(viii)* a join at the steepest place on the course never steps faster than an ordinary start;
+   - *(ix)* 20 drops and rejoins, long and short, never write a slope faster than the correction's limit;
+   - *(x)* a cancel and a restart mid-ride write what the room-end gate allows.
+
+   Before it is offered, the maintainer's own trainer rides it once on the hilliest circuit.
 
 ### D-10 — Attacks, and the answer to each
 
 | Attack | Answer |
 |---|---|
-| A member makes many events | They cannot until step 4; then 3 planned, 3 a day, and the existing limit on making rooms (`rooms.ts:243`) |
+| A member makes many events | They cannot until step 4; then the race test, 3 planned, 3 a day, and their room limits, counted by the stored planner (D-8.2) |
+| Filling the server so an event cannot open | Its room and 50 seats are kept back, one account has one seat, and an event that cannot open waits (D-1.8) |
 | An offensive name | Operators write the first names. A member's is seen only by riders with the code, is bounded and cleaned as a display name is, and can be reported and hidden (#83) |
 | Joining a private ride | A 75-bit code, compared by hash, 10 joins in 15 minutes for each account. A wrong code and a cancelled ride give the same answer |
-| Reading who is in | No route returns it. The count is vague below five. A guess at an event id tells nothing |
-| Learning when somebody is at home | No list of who is coming; blocked riders are not named; membership goes in 7 days, results are the rider's own. ⚠️ Riders **in** a race see the names of the others in it while it runs. Somebody who always races on Tuesdays can be learned by racing them. The race page says names are shown |
-| Making a throwaway account to disturb a race | D-2.3's week and three rides; an operator removes a rider from the room |
+| Reading who is in | No route returns it. The size moves in steps of 10 or more, and a guess at an event id tells nothing. Friends or spare accounts can still push it across a step (D-3.1) |
+| Learning when somebody is at home | Nobody is named in a list, a waiting area or a group ride. In a race a name shows only if its rider turned it on. Reading the list leaves no time behind (D-2.6). ⚠️ Somebody who always shows their name in the Tuesday race can be learned by racing it, and the page says names are shown |
+| Using a block to find somebody | Being unnamed is ordinary, unnamed riders are left out of every result, and neither side is told anything (D-3.4) |
+| A member or instance bending the road | The operator supplies the figures, and each app rides only a course equal to its own (D-1.3) |
+| A throwaway account to disturb a race | The week and three rides; an operator removes a rider from the room |
 | Reading another member's results by id | Every query filters on the owning athlete, and the table joins the derived scoping sweep |
-| Flooding *Join* at the start | One room per event by a unique key; the limits on tickets and sockets stand; past the ceiling riders are told it is full |
-| A hostile instance | The app treats each answer as untrusted: bounded lengths, known course ids only, no link or markup in a name. It can already place riders in a room, and D-9 is why it cannot reach a trainer |
+| A hostile instance | The app treats each answer as untrusted: bounded lengths, known course ids only, no link or markup in a name. D-9 has what it can and cannot do to a trainer |
 
 ### D-11 — Earlier decisions, one by one
 
 | ADR | What happens to it |
 |---|---|
 | **0028** D-1, D-2, D-3 | Stand. One physics, the room decides, weight is declared and never shown |
-| **0028** D-4 and Q5 | Taken up. Q5 said no categories in the first cut; this is the second |
+| **0028** D-4.1 to D-4.3, Q5 | Taken up. Q5 said no categories in the first cut; this is the second |
+| **0028** D-4.4 | **Superseded in part.** It has the mass and power decide the category and the room say which. Here the device says it, a rider with no 20-minute ride chooses, and the instance cannot enforce the harder-only rule (D-6.3) |
 | **0028** D-5 | Drafting stays as the later decisions left it, set per event |
 | **0028** D-6 | Stands. D-6.4's conditions, moderation and an identity that costs something, are met by D-2.3 for races, and in the lighter form of Q3 for rides |
 | **0028** D-7.1 | **Superseded in part.** An instance may list rides at set times, on courses the app already holds. Kept: no exercise class, no course content served |
 | **0028** D-7.2 | Stands. A pacer sets a pace and instructs nobody |
 | **0028** D-7.3 to D-7.6 | Stand. No recorded rider is raced; a band is not a leaderboard of power zones; no teams |
 | **0037** D-1 to D-9 | Stand, all of them: Node, the two adapters, WebSocket, 2 Hz in and 1 Hz out, one writer to the database, migrations with a tested `down`, the process model |
-| **0047** | Stands. Event and result routes are sealed only. Room sockets stay as D-7 has them, carrying no position on the earth |
-| **0051** D-1 | **Superseded in part**: an event race sends no W/kg. Kept for a race joined by a code |
-| **0051** D-3 | Stands: a group ride has no list |
-| **0101** D-4.5, **0104** D-4.2 | Their physics stands: nobody's ride is tethered. A keep-together ride moves the drawing only |
-| **0104** D-1.6 | **Superseded in part**, for a pacer ride |
-| **0105** D-9 | **Superseded in part**: events are allowed on the hosted instance once its terms and privacy text say so. Rider-made public rooms stay off |
 | **0036** D-3 | Stands, all four parts (D-2.5) |
+| **0047** | Stands. Event and result routes are sealed only, and each new group of them gains its dated entry in D-7's list with the pull request that builds it. Room sockets stay as they are, carrying no position on the earth |
+| **0051** D-1 | **Superseded in part**, for an event race: no W/kg, and names by choice. Kept for every other race |
+| **0051** D-3 | Stands: a group ride has no list |
+| **0060** D-3 | Stands, for the lap race: its slope is read at the distance earned. A kept-together ride is not one, and reads it at the place (D-7.10) |
+| **0060** D-8 and D-14 Q3, **0067** D-5.1 | **Superseded in part.** No bots in rooms, already lifted by ADR 0104 for a room with a line, is lifted for one pacer in a ride. A race still has none |
+| **0101** D-4.5 | Not reached: it is the solo mode's, and stays whole there. *"No rubber band … what the screen shows is what the legs did"* is **the opposite of D-7.10**, which is why the page says so before a rider joins |
+| **0104** D-4.2 | Not reached, for a room with a line: nobody there is tethered. Here a rider's place is; their speed, power and draft are not |
+| **0104** D-1.6 | **Superseded in part**, for a pacer ride |
+| **0104** D-8 | **Superseded in part**: the rows *"no bot pacer in rooms"* and *"a plain group ride still has no keep-together"*, for a ride with a pacer |
+| **0105** D-9 | **Superseded in part**: events are allowed on the hosted instance once its terms and privacy text say so. Rider-made public rooms stay off |
+| **0115** D-3.4, D-7 | **Superseded in part.** An instance may schedule a course, and holds the figures of the ones in its own events. Kept: no geometry, height or place; no answer to which courses exist; a rider rides only the course their app holds and has checked, now against the grade steps as well as the digest (D-4.3) |
 
 ### D-12 — What is taken from elsewhere, and what is not claimed
 
@@ -352,11 +516,13 @@ Every new sentence, for approval. `{…}` is filled in.
 **Upcoming, on *Home* and the full list**
 
 - *Upcoming* · *See all* · *Group rides* · *Races* · *Mine*
-- *Group rides and races on your server.* (the line under the title)
-- *Tonight, {time}* · *Tomorrow, {time}* · *{Day}, {time}* · *Starts in {n} min* · *Every hour* ·
-  *Join at any time.*
-- *A few riders are in* · *{n} riders are in* · *You’re in*
-- *A pacer leads this ride. It is not a person.* · *Keeps the group together* · *{pace} W/kg*
+- *Group rides and races on your server.* (the line under the title; *Group rides on your server.* until
+  there are races)
+- *Today, {time}* · *Tonight, {time}* · *Tomorrow, {time}* · *{Day}, {time}* · *Starts in {n} min*
+- *Always on* · *Join and leave when you like. There is no start and no end.*
+- *A pacer sets the pace. It is not a person.* · *Keeps the group together* · *{pace} W/kg*
+- *Fewer than 10 riders are in* · *10 or more riders are in* · *25 or more riders are in* · *50 or more
+  riders are in* · *You’re in*
 - *Nothing is planned yet.* · *No races are planned yet.* · *You have not said you are in for
   anything.*
 - *Your server could not be reached, so this list cannot be shown.*
@@ -364,28 +530,40 @@ Every new sentence, for approval. `{…}` is filled in.
 **An event**
 
 - *I’m in* · *I can’t make it* · *Join* · *Join opens {time}* · *Remove*
-- *Time* · *Distance* · *Course* · *Laps* · *Pace* · *{distance} a lap*
-- *Only the number of riders who are in is shown, never who.*
-- *You are drawn with the group, however fast you ride. Your speed, distance and saved ride are your
-  own.*
+- *Length* · *Distance* · *Course* · *Laps* · *Pace* · *{distance} a lap*
+- *Only roughly how many riders are in is shown, never who.*
+- *You stay with the group even if you ride a little harder or easier than it does. To do that, the
+  road may pass up to a quarter faster or slower than your own speed. Your trainer still follows the
+  hill you are on. Your saved ride keeps your own speed and distance.*
+- *You are a long way behind the pacer. An easier pace may suit you better.*
 - *Your category* · *Under 2 W/kg* · *2 to 3 W/kg* · *3 to 4 W/kg* · *4 W/kg and over*
 - *Worked out on this device from your best 20 minutes in the last 90 days. You can choose a harder
   one.*
 - *You have no ride of 20 minutes or more in the last 90 days, so choose for yourself.*
-- *In this race the others see your name, your category and how far apart you are. Your weight, watts
-  and heart rate are not shown. From how fast you ride, somebody could still guess roughly what you
-  weigh.*
-- *This has moved to {day}, {time}. Say you’re in again if that suits you.* · *This has been
-  cancelled.*
-- *This ride is full.* · *This ride has ended.*
-- *To join, confirm that you are 18 or over.* · *Races open to you after a week and three synced
-  rides.*
+- *Show my name in this race* · *Off. The others see “A rider”, and the result leaves you out of its
+  list.* · *On. The others see your name while you race and in the result.*
+- *The others see your category and how far apart you are. Your weight, watts and heart rate are not
+  shown. From how fast you ride, somebody could still guess roughly what you weigh.*
+- *Moved to {day}, {time}. Say you’re in again if that suits you.* · *This has been cancelled.*
+- *This ride is full.* · *This ride has ended.* · *Waiting for room on the server. This will start as
+  soon as it can.*
+- *You can’t race yet* · *You need:* · *to confirm that you are 18 or over* · *an account at least a week
+  old. Yours will be on {day}* · *3 rides synced to your server. You have {n}* · *You can join group rides
+  now.*
+- *To join, confirm that you are 18 or over.*
+- *This course is not the same in this version of the app. Update the app to ride it.*
 
-**The waiting area**
+**The waiting area, and the ride**
 
-- *You’re in the waiting area* · *Starts in* · *{n} riders here*
+- *You’re in the waiting area* · *Starts in* · *Fewer than 10 riders here*
 - *Pedal to warm up. You stay on the start line until it begins.*
 - *It starts by itself. Nobody has to press anything.* · *Leave*
+- *The group has gone. You are riding on alone, and your ride is still being saved.*
+
+**A race’s result**
+
+- *Riders who chose not to show their name are not in this list.*
+- *You rode well above your category. Next time, choose {category}.* (to that rider alone)
 
 **My results**
 
@@ -393,13 +571,12 @@ Every new sentence, for approval. `{…}` is filled in.
 - *Off. When this is on, your server keeps your own time and place from group rides and races you
   finish from then on.*
 - *On. Your server keeps your own time and place from group rides and races you finish.*
-- *Only you can see these. Nobody else who rode is named here.*
-- *{place} of {n}* · *Group ride* · *Delete this result*
-- *Turn this off and delete your results? {n} results will be deleted from your server. Your rides on
-  this device stay.* · *Turn off and delete* · *Keep them*
-- *Backups made before now keep them for up to 30 days.*
+- *Other riders cannot see these. Whoever runs your server can.*
+- *{place} of {n}* · *Group ride* · *Private race* · *Private ride* · *Delete this result*
+- *Turn off and delete your results?* · *{n} results will be deleted from your server. Your rides on
+  this device stay.* · *Backups made before now keep them for up to 30 days.* · *Turn off and delete* ·
+  *Keep them*
 - *No results yet. They appear here after your next group ride or race.*
-- *Rode above this category* (on a race’s result)
 
 ## Consequences
 
@@ -407,14 +584,18 @@ Every new sentence, for approval. `{…}` is filled in.
 race groups like with like. A rider keeps their own history if they want one, and by default there is
 less stored about racers than there is today.
 
-**What it costs.** Several new tables, each with a migration, a protocol change for the pacer
-and the drawn place, new privacy text, and the first request *Home* makes. A small community may see
-quiet races. Keeping together works on one circuit at first. An event race shows less about each rider
-than a private one does. The operator has events to write.
+**What it costs.** Several new tables, each with a migration; a protocol change for a ride's
+countdown and for the pacer; new privacy text; and the first request *Home* makes. A small community
+may see quiet races, and an event race shows less of each rider than a private one does. In a ride kept
+together, the road no longer passes at exactly the speed on the screen. The operator has events to
+write.
 
 **Constraints on the build issues.** Each gets its own security review. Nothing in step 2 goes on at
-the hosted instance before #3516 has figures. The hosted privacy text and terms change before events
-are turned on there. A migration takes the next number free on the day.
+the hosted instance before #3516 has figures. The hosted privacy text and terms change before each part
+is turned on there. A migration takes the next number free on the day.
+
+**What goes first.** Group rides an operator plans, with the list, the waiting area and *Join*, and
+nothing else. That is useful alone. *I'm in*, the *Home* card and repeating rides follow.
 
 ## What the maintainer has not decided
 
@@ -422,24 +603,28 @@ The recommendation is first in each.
 
 | | Question | Recommended | Instead |
 |---|---|---|---|
-| **Q1** | May the server list rides and races of its own, at set times? | **Yes.** The rest depends on it | Members' rides only |
+| **Q1** | May the server list rides and races of its own, at set times, on courses that come with the app? | **Yes.** The rest depends on it | Members' rides only |
 | **Q2** | A switch of its own for events? | **Yes, off until you turn it on.** Riders' public rooms stay off | One switch for both |
-| **Q3** | Who may join? | **Rides: any member who says they are 18 or over. Races: also an account a week old with three synced rides**, because races show names | The stricter test for both |
+| **Q3** | Who may join? | **Rides: any member who says they are 18 or over. Races: also an account a week old with three synced rides** | The stricter test for both |
 | **Q4** | When does *Join* open? | **30 minutes before** | 15, 60 or 90 |
-| **Q5** | Which pacer rides? | **Four paces, 1.5, 2.0, 2.5 and 3.0 W/kg, each starting every hour for an hour** | Fewer paces, or every half hour |
-| **Q6** | Keeping the group together? | **Yes, drawn together on flat courses only** | The pacer waits; or leave it out |
+| **Q5** | Which pacer rides? | **Four paces, 1.5, 2.0, 2.5 and 3.0 W/kg, always on, with no start or end** | One-hour rides, one pace starting each quarter of an hour, with the time left shown |
+| **Q6** | Keeping the group together? | **Yes, on ordinary roads: the road passes up to a quarter faster or slower to hold the group** (D-7.10) | Drawn together only, on the one flat course; or leave it out |
 | **Q7** | The categories? | **Under 2, 2 to 3, 3 to 4, 4 and over** | Other numbers |
 | **Q8** | Hide watts per kilogram from other riders in these races? | **Yes.** They are strangers, and it gives a weight away | Show it, with today's warning |
-| **Q9** | How long is a race's finish order kept? | **7 days, for every race, private ones too** | 7 days for events only; or as today, until an account is erased |
+| **Q9** | How long is a race's finish order kept? | **7 days, for every race, private ones too.** A rider who turned on *Keep my results* keeps their own line from both | 7 days for events only; or as today, until an account is erased |
 | **Q10** | Turning *Keep my results* off? | **Deletes them at once, after asking** | Stops adding and keeps the old |
 | **Q11** | How many rides may a member plan? | **3 at a time, private, by code** | More; or none yet |
 | **Q12** | Reminders when the app is shut? | **None for now.** They need a company's notification service | Design them later |
 | **Q13** | The words in D-13? | **Approve as written** | Changes |
 | **Q14** | Where does the card stand on *Home*? | **Below the week, and first on the page while *Join* is open for a ride you are in** | Always first; or always below the week |
+| **Q15** | Are names shown in these races? | **Only for a rider who turns their name on for that race.** It is what keeps a block from giving a rider away | Shown unless turned off, which makes an unnamed rider stand out |
+| **Q16** | Ship the first part early? | **Yes: planned group rides, the list and *Join*, before the rest is built** | Wait for the whole of step 1 |
 
 ## What would make this ADR wrong
 
 - #3516 finds the small server cannot hold four pacer rooms beside its private rooms.
-- Riders find that being drawn with the group while their legs did less feels false.
+- Riders find a road that passes faster or slower than their own speed feels false, or a trainer's rider
+  finds the hills arriving oddly. Then D-7's drawing-only choice, or none, is the answer.
+- Nobody turns their name on, and races feel empty.
 - With W/kg hidden, races lose the check riders keep on each other, and cheating is common.
 - Members do not come, and the timetable is a row of empty rides.
