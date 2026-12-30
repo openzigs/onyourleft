@@ -25,7 +25,8 @@ import { FLAT_ROAD, type WorkoutTrainer } from './session';
 export function workoutTrainerOver(control: TrainerControl, canRideFlat = false): WorkoutTrainer {
   return {
     canRideFlat: () => canRideFlat,
-    rideFlat: () => control.setSimulationParameters(FLAT_ROAD),
+    rideFlat: () => control.setSimulationParameters(FLAT_ROAD).then(() => true),
+    mayBeOnADescent: () => false,
     setTargetPower: (target) => control.setTargetPower(target),
     stop: () => control.stop(),
     targetPower: () => control.targetPower(),

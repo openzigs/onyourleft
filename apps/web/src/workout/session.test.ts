@@ -115,8 +115,9 @@ const MEASURED_TRAINER = (grid = 1) =>
  * cannot ride a flat road, so a free stretch is eased to the floor, which is
  * what every double here was written against.
  */
-const NO_FLAT_ROAD: Pick<WorkoutTrainer, 'canRideFlat' | 'rideFlat'> = {
+const NO_FLAT_ROAD: Pick<WorkoutTrainer, 'canRideFlat' | 'rideFlat' | 'mayBeOnADescent'> = {
   canRideFlat: () => false,
+  mayBeOnADescent: () => false,
   rideFlat: () => Promise.reject(new Error('this double cannot ride a flat road')),
 };
 

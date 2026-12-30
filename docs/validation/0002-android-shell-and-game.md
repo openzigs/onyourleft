@@ -1115,19 +1115,22 @@ target, nothing after nothing (and after a descent, where flat is the heavier ro
 second apart, each at most 2 % up from the one before, until that flat road) — so a retaining trainer
 keeps the easy setting rather than the ride's last climb or target.
 
-⚠️ **What ending on a descent does not cover — and none of it is measured on a trainer yet:**
+⚠️ **What ending on a descent does not cover.** Everything here about a descent, the walk up included,
+is what the app SENDS, checked against the simulated trainer. As of 2026-12-30 nobody has reported
+riding it on a real one, so nothing here says how it feels or what a real trainer holds afterwards:
 
 - A trainer that takes **longer than one second to answer a step** still gets the single step to flat
   that every descent ended in before. So does one whose app goes to the background part-way.
 - When control or the link is lost part-way, the trainer is sent its Stop and **may keep the part-walked
   descent**. The next game ride walks up from there. The app remembers it only while it runs: closed or
-  killed in between, the next ride's first gradient is walked from flat, so a trainer that kept the
-  descent takes the whole of it in one step.
+  killed in between, the next ride's first gradient is within 2 % of flat, so a trainer that kept the
+  descent would take about the whole of it in one step.
 - **A target set by hand, or a workout's first target, is written at once** after such a loss, as every
-  first target is. A workout that opens with a free stretch rides it at the trainer's lowest target, not
-  on a flat road.
+  first target is. A workout that opens with a free stretch is sent the trainer's lowest target there, not
+  a flat road. If that lowest target is over 100 W it is sent nothing until its first block with a
+  target, and may stay on the descent until then.
 - A trainer that was in fact reset, or driven by another app in between, is walked from a lower grade
-  than it holds: the first seconds are easier than they need be.
+  than it holds, so the first seconds should be easier than the road, not harder.
 
 ⚠️ **Why L5 is a pedal-through test and not "turn the cranks by hand" — do not simplify it back.**
 L5's old expected result was *"confirm by turning the cranks by hand"*, and that **cannot tell a

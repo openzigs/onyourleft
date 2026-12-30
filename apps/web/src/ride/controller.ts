@@ -1336,11 +1336,6 @@ const RELEASE_WALK_LIMIT_SECONDS = 20;
 const RELEASE_STEP_SECONDS = 0.9 * SIMULATION_SETPOINT_INTERVAL_SECONDS;
 
 /**
- * Why a workout's flat road was not written. For a log: the session words it
- * for the rider itself (`workout/session.ts` §`FLAT_ROAD_REFUSED`).
- */
-const FLAT_ROAD_IS_A_STEP_UP = 'the trainer may still be on a descent, and flat is a step up';
-/**
  * Why a write that waited for a release's walk is not made: the trainer was
  * let go again before its turn came. For a log; `held-back.ts` words the hold.
  */
@@ -6869,11 +6864,13 @@ export function createRideController(options: RideControllerOptions): RideContro
       // a descent the trainer may still hold (@see lowestHeldBy). The stretch
       // rides the floor instead, and to its end: that floor takes the trainer
       // off the descent, and a flat road straight after it would be the same
-      // step. Over once a target above the floor has landed.
-      let onTheFloorForADescent = false;
+      // step. Over once a target above the floor has landed — or any, where the
+      // floor is over `FLOOR_EASE_CEILING`: that one is never written as an
+      // ease from a descent, so what landed was a block's own target.
+      let openedOnADescent = false;
       const flatIsAStepUp = (): boolean => {
-        onTheFloorForADescent ||= lowestHeldBy(trainerId) !== undefined;
-        return onTheFloorForADescent;
+        openedOnADescent ||= lowestHeldBy(trainerId) !== undefined;
+        return openedOnADescent;
       };
       const session = createWorkoutSession({
         timeline,
@@ -6889,7 +6886,8 @@ export function createRideController(options: RideControllerOptions): RideContro
               : gatedTargets(bound.current.control, bound.current.powerRange.minimum)
                   .setTargetPower(target)
                   .then((landed) => {
-                    if (target > connection.powerRange.minimum) onTheFloorForADescent = false;
+                    const minimum = connection.powerRange.minimum;
+                    if (target > minimum || minimum > FLOOR_EASE_CEILING) openedOnADescent = false;
                     return landed;
                   }),
           // While a release is still walking up from a descent the Stop it is
@@ -6940,12 +6938,14 @@ export function createRideController(options: RideControllerOptions): RideContro
                 return Promise.reject(unbound());
               }
               if (flatIsAStepUp()) {
-                return Promise.reject(new Error(FLAT_ROAD_IS_A_STEP_UP));
+                return Promise.resolve(false);
               }
               return mustWaitForForget(to.control, 'workout')
                 ? Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET))
-                : simulate(to.control, FLAT_ROAD);
+                : simulate(to.control, FLAT_ROAD).then(() => true);
             }),
+          // Not once an ERG target may have replaced it, even one unanswered.
+          mayBeOnADescent: () => flatIsAStepUp() && lastSetpointOf(trainerId)?.kind !== 'erg',
         },
         // #441: what an ease writes — the machine's own reported minimum.
         powerFloor: connection.powerRange.minimum,

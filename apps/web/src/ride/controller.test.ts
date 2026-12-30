@@ -3624,6 +3624,93 @@ describe('a release from a descent walks up to a flat road before its Stop', () 
       expect(mixed).toContain('150 W');
       expect(mixed.at(-1)).toBe('0 %');
     });
+
+    describe('on a trainer whose lowest target is over the ceiling of an ease', () => {
+      const HIGH = FLOOR_EASE_CEILING + 50;
+      const machine = { minTargetPower: watts(HIGH) };
+      const free = (length: number): WorkoutBlock => ({
+        kind: 'free-ride',
+        seconds: seconds(length),
+      });
+      const begin = (rig: Bench, ...blocks: readonly WorkoutBlock[]): void => {
+        const one: WorkoutRecord = {
+          id: workoutId('w-high-floor'),
+          createdBy: ATHLETE_A,
+          name: 'High floor',
+          workout: { name: 'High floor', blocks },
+          createdAt: unixSeconds(1),
+          updatedAt: unixSeconds(1),
+        };
+        expect(rig.controller.startWorkout(one, watts(250))).toBe(true);
+      };
+
+      it('an opening free stretch writes nothing: that target and a flat road are both a step up', async () => {
+        const rig = await leftOnADescent('control taken', { machine }, true);
+        begin(rig, free(600));
+        await second(rig, 5);
+        await rig.controller.pause();
+        await second(rig, 3);
+        await rig.controller.resume();
+        await second(rig, 3);
+
+        expect(said(rig.written)).toStrictEqual([]);
+        expect(ftms(rig)?.simulation?.grade).toBe(-8);
+        expect(rig.controller.getSnapshot().workout?.fault).toBeUndefined();
+        rig.controller.dispose();
+      });
+
+      it('its first block with a target writes that target, and a later free stretch a flat road', async () => {
+        const rig = await leftOnADescent('control taken', { machine }, true);
+        // 0.6 of 250 W: exactly the trainer's lowest target.
+        begin(
+          rig,
+          free(3),
+          { kind: 'steady', seconds: seconds(6), target: thresholdShare(0.6) },
+          free(600),
+        );
+        await second(rig, 16);
+
+        expect(said(rig.written)).toStrictEqual([`${String(HIGH)} W`, '0 %']);
+        rig.controller.dispose();
+      });
+
+      it('ended in that stretch: its Stop alone, whatever target was set before the descent', async () => {
+        const rig = await holding(0, { reacquireControl: true, machine }, 5, true);
+        await rig.controller.setTargetPower(watts(250));
+        await rig.controller
+          .simulationControl()
+          ?.setSimulationParameters({ grade: gradePercent(-10) });
+        rig.permissionLost();
+        await flushMicrotasks(60);
+        await rig.controller.requestTrainerControl();
+        await second(rig, 2);
+        rig.written.splice(0);
+        begin(rig, free(600));
+        await second(rig, 3);
+        rig.controller.endWorkout();
+        await flushMicrotasks(60);
+
+        expect(said(rig.written)).toStrictEqual(['stop']);
+        rig.controller.dispose();
+      });
+
+      it('a target that may have landed since is still eased from', async () => {
+        const rig = await leftOnADescent(
+          'control taken',
+          { machine, manualTimeouts: true, holdTargetAnswer: true },
+          true,
+        );
+        const unanswered = rig.controller.setTargetPower(watts(250));
+        await flushMicrotasks(20);
+        rig.fireTimeouts(5);
+        await unanswered;
+        begin(rig, free(600));
+        await second(rig, 2);
+
+        expect(said(rig.written).slice(0, 2)).toStrictEqual(['250 W', `${String(HIGH)} W`]);
+        rig.controller.dispose();
+      });
+    });
   });
 
   it('a flat road the walk ended in and the trainer never answered: a ride begun meanwhile walks up from below it', async () => {
@@ -3652,32 +3739,42 @@ describe('a release from a descent walks up to a flat road before its Stop', () 
     rig.controller.dispose();
   });
 
-  it('a flat road the walk ended in and the trainer never answered: the next free stretch is the floor', async () => {
-    const rig = await holding(-6, { manualTimeouts: true }, 5, true);
-    await letGo(rig);
-    rig.controller.startWorkout(
-      {
-        id: workoutId('w-unanswered-flat'),
-        createdBy: ATHLETE_A,
-        name: 'Free',
-        workout: { name: 'Free', blocks: [{ kind: 'free-ride', seconds: seconds(600) }] },
-        createdAt: unixSeconds(1),
-        updatedAt: unixSeconds(1),
-      },
-      watts(250),
-    );
-    rig.holdSimulationAnswers();
-    await second(rig);
-    for (let each = 0; each < 3; each += 1) {
-      rig.fireTimeouts(RELEASE_EASE_ANSWER_SECONDS);
-      await flushMicrotasks(30);
-    }
-    await second(rig, 2);
+  it.each([
+    ['the floor', 0, ['0 W']],
+    ['nothing, where that is over the ceiling', FLOOR_EASE_CEILING + 50, []],
+  ])(
+    'a flat road the walk ended in and the trainer never answered: the next free stretch is %s',
+    async (_name, minimum, then) => {
+      const machine = { minTargetPower: watts(minimum) };
+      const rig = await holding(-6, { manualTimeouts: true, machine }, 5, true);
+      await letGo(rig);
+      rig.controller.startWorkout(
+        {
+          id: workoutId('w-unanswered-flat'),
+          createdBy: ATHLETE_A,
+          name: 'Free',
+          workout: { name: 'Free', blocks: [{ kind: 'free-ride', seconds: seconds(600) }] },
+          createdAt: unixSeconds(1),
+          updatedAt: unixSeconds(1),
+        },
+        watts(250),
+      );
+      rig.holdSimulationAnswers();
+      await second(rig);
+      for (let each = 0; each < 3; each += 1) {
+        rig.fireTimeouts(RELEASE_EASE_ANSWER_SECONDS);
+        await flushMicrotasks(30);
+      }
+      await second(rig, 2);
 
-    expect(said(rig.written).slice(0, 5)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop', '0 W']);
-    rig.dropHeldSimulationAnswers();
-    rig.controller.dispose();
-  });
+      expect(said(rig.written)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop', ...then]);
+      // The app did not send it a second flat road: the trainer refused nothing.
+      expect(rig.controller.getSnapshot().workout?.fault).toBeUndefined();
+      expect(rig.controller.getSnapshot().workout?.flatRoad).toBe(false);
+      rig.dropHeldSimulationAnswers();
+      rig.controller.dispose();
+    },
+  );
 
   it('a forget that holds control back ends the walk with its Stop, and the next ride goes on from there', async () => {
     const rig = benchWith({
