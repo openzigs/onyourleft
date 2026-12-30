@@ -120,6 +120,11 @@ export interface SideSnapshotPort {
    */
   forget(): void;
   /**
+   * How many snapshots {@link forget} would lose: those that wait for a ride, or
+   * for their write to end. An erase that rests on a saved copy asks (#5068).
+   */
+  snapshotsWaiting(): number;
+  /**
    * How many snapshots this tab held for a ride that was saved and then could
    * not write (#1063's review): a full device, or a ride the store refused.
    * A count and nothing else — no picture, and nothing of the store's error

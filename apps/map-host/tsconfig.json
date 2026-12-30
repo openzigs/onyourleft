@@ -1,0 +1,14 @@
+{
+  // The whole package, tests included, for the editor and ESLint's project
+  // service. `tsconfig.worker.json` is the one that holds what ships to the
+  // Workers runtime.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["src/**/*.ts", "vitest.config.ts"]
+}

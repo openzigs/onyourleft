@@ -687,6 +687,10 @@ describe('#2294 — what each route card says it holds for a Delivery round', ()
         { kind: 'unread', state: { kind: 'unavailable', why: 'refused' } },
         'its map could not be read',
       ],
+      [
+        { kind: 'unread', state: { kind: 'unavailable', why: 'partial' } },
+        'its map could not be read',
+      ],
       [{ kind: 'failed' }, 'its houses could not be counted'],
     ];
     for (const [course, reason] of reasons) {

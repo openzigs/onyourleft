@@ -26,6 +26,7 @@ import {
   type BasemapConfig,
   type BasemapStyle,
 } from './basemap';
+import { createMapHosts } from './map-host';
 import { MAP_NOT_LOADED_TEXT, MAP_OFFLINE_TEXT, MapPanel, type MapEditing } from './MapPanel';
 import type { MapView, MapWaypoint } from './port';
 import { countingMutationObservers, stubMapPort, type StubMapPort } from './testing';
@@ -664,6 +665,35 @@ describe('#5059 — a basemap that could not be loaded is said', () => {
     expect(said()).toBe('');
     // A sentence is not a rebuild, which would ask the host again.
     expect(port.created).toHaveLength(1);
+  });
+
+  it('says nothing once the app has said that the host refuses, before it or after — #5060', async () => {
+    const hosts = createMapHosts({ online: () => true });
+    const port = stubMapPort();
+    mounted = await mount(
+      <MapPanel port={port} basemap={BASEMAP} track={aTrack()} hostNotice={hosts.notice} />,
+    );
+    await settle();
+    await act(async () => {
+      port.created[0]?.basemapFailed?.(true);
+      await Promise.resolve();
+    });
+    // One tile of a host that still answers: the app says nothing, so the map does.
+    expect(hosts.notice.state()).toBe('none');
+    expect(said()).toBe(MAP_NOT_LOADED_TEXT);
+    await act(async () => {
+      await hosts
+        .gate('https://tiles.example.org/basemap.pmtiles')
+        .ask(() => Promise.resolve(new Response(null, { status: 429 })));
+    });
+    expect(hosts.notice.state()).toBe('due');
+    expect(said()).toBe('');
+    // Nor once the rider has read it, which said that the app will try again.
+    await act(async () => {
+      hosts.notice.dismiss();
+      await Promise.resolve();
+    });
+    expect(said()).toBe('');
   });
 });
 

@@ -9,6 +9,7 @@ import {
 } from '@onyourleft/domain';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createMapHosts, FIRST_PAUSE_MS } from '../map/map-host';
 import {
   addWaypoint,
   emptyDraft,
@@ -533,6 +534,169 @@ describe('what a refused leg becomes (#2734)', () => {
       failure: { message: OUTSIDE_GRAPH_TEXT, retryable: true },
     });
     expect(settled.legs[0]?.shape).toHaveLength(2);
+  });
+});
+
+describe('when the map host refuses (#5060)', () => {
+  const LEG_REQUEST = {
+    waypoints: [{ position: at(0.05, 0.05) }, { position: at(0.06, 0.06) }],
+    preferences: RIDING_DEFAULTS,
+  };
+
+  it.each([
+    ['a 403', 'ACCESS_DENIED'],
+    ['a 429, the daily limit’s page or a dead host, once the SDK has tried three times', 'NETWORK'],
+  ])('%s: the leg is straight and says why, and the next legs ask nothing', async (_, code) => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    const real = engine.answer;
+    engine.answer = () => Promise.reject(sdkError(code));
+    for (let edit = 0; edit < 20; edit += 1) {
+      await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NOT_LOADED_TEXT);
+    }
+    expect(engine.requests).toHaveLength(1);
+    expect(hosts.notice.state()).toBe('due');
+
+    now += FIRST_PAUSE_MS;
+    engine.answer = real;
+    await expect(provider.route(LEG_REQUEST)).resolves.toHaveLength(1);
+  });
+
+  it('is heard when it answers a leg, so a later refusal starts from the shortest pause', async () => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const gate = hosts.gate(GRAPH.manifestUrl);
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    const real = engine.answer;
+    const refused = async (): Promise<void> => {
+      engine.answer = () => Promise.reject(sdkError('NETWORK'));
+      await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NOT_LOADED_TEXT);
+      engine.answer = real;
+    };
+    await refused();
+    now += FIRST_PAUSE_MS;
+    await expect(provider.route(LEG_REQUEST)).resolves.toHaveLength(1);
+    await refused();
+    now += FIRST_PAUSE_MS;
+    expect(gate.closed).toBe(false);
+  });
+
+  it.each([
+    ['answered: it is routed', 206, 1],
+    ['refused: it is straight, and asks nothing', 429, 0],
+  ])('waits for the one request another reader is trying, which is %s', async (_, status, sent) => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const gate = hosts.gate(GRAPH.manifestUrl);
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    gate.found('refused');
+    now += FIRST_PAUSE_MS;
+    let answer: (response: Response) => void = () => undefined;
+    const trial = gate.ask(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const leg = provider.route(LEG_REQUEST).catch((error: unknown) => error);
+    await new Promise((done) => setTimeout(done, 0));
+    expect(engine.requests).toHaveLength(0);
+    answer(new Response(null, { status }));
+    await trial;
+    const outcome = await leg;
+    expect(engine.requests).toHaveLength(sent);
+    if (sent === 0) expect(outcome).toMatchObject({ message: NOT_LOADED_TEXT });
+    else expect(outcome).toHaveLength(1);
+  });
+
+  it('is not said to have answered a leg that failed for another reason', async () => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const gate = hosts.gate(GRAPH.manifestUrl);
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    gate.found('refused');
+    now += FIRST_PAUSE_MS;
+    engine.answer = () => Promise.reject(sdkError('NO_ROUTE'));
+    await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NO_PATH_TEXT);
+    gate.found('refused');
+    // The second pause running, so twice the first.
+    now += 2 * FIRST_PAUSE_MS - 1;
+    expect(gate.closed).toBe(true);
+  });
+
+  it('a planner closed while its leg waits for another reader loads no engine', async () => {
+    const engine = fakeEngine();
+    let now = 0;
+    const hosts = createMapHosts({ now: () => now, random: () => 0, online: () => true });
+    const gate = hosts.gate(GRAPH.manifestUrl);
+    let created = 0;
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: () => {
+        created += 1;
+        return engine.createRouter();
+      },
+      hosts,
+    });
+    gate.found('refused');
+    now += FIRST_PAUSE_MS;
+    let answer: (response: Response) => void = () => undefined;
+    const trial = gate.ask(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const leg = provider.route(LEG_REQUEST).catch((error: unknown) => error);
+    await new Promise((done) => setTimeout(done, 0));
+    provider.release();
+    answer(new Response(null, { status: 206 }));
+    await trial;
+    expect(await leg).toMatchObject({ message: RELEASED_TEXT });
+    expect(created).toBe(0);
+  });
+
+  it('is not blamed for a leg with no path, nor for an engine that did not load', async () => {
+    const engine = fakeEngine();
+    const hosts = createMapHosts({ online: () => true });
+    const provider = valhallaBrowserProvider({
+      graph: GRAPH,
+      mapTilesOn: () => true,
+      createRouter: engine.createRouter,
+      hosts,
+    });
+    engine.failCreate = sdkError('NETWORK');
+    await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NOT_LOADED_TEXT);
+    engine.failCreate = undefined;
+    engine.answer = () => Promise.reject(sdkError('NO_ROUTE'));
+    await expect(provider.route(LEG_REQUEST)).rejects.toThrow(NO_PATH_TEXT);
+    expect(hosts.gate(GRAPH.manifestUrl).closed).toBe(false);
   });
 });
 

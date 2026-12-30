@@ -263,12 +263,16 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
       case 'aborted':
         return { kind: 'unavailable', why: 'refused' };
       case 'offline':
+      case 'turned-away':
         if (matches) {
           // The record's archive moved on, and there is no network to read the
           // new one: the old features are still the best this device has.
           const state = await fromKept(route, record);
           if (state !== undefined) return state;
         }
+        // One answer for a host that refuses and one that is silent (#5059): a
+        // choice made while the gate pauses is `turned-away` whichever it was,
+        // and what the rider is told must not change with it.
         return { kind: 'unavailable', why: 'offline' };
       case 'read':
         break;
@@ -288,6 +292,15 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
       features: await packCorridorFeatures(read.features),
       licence: 'ODbL-1.0',
     };
+    // #5060: a read the map host cut short has holes that are not the map's. A
+    // kept one is never read again, so it would leave them in this route for
+    // good: this ride has what arrived, and the next choice reads the rest.
+    if (read.cutShort) {
+      const state = await fromRecord(route, made);
+      return state.kind === 'ready'
+        ? { ...state, partial: true }
+        : { kind: 'unavailable', why: 'partial' };
+    }
     try {
       await options.store.putWorldCorridor(made);
     } catch (error) {

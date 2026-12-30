@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 
 import { PUBLISHED_BASEMAP_URL } from '../src/map/basemap';
-import { MAP_NOT_LOADED_TEXT } from '../src/map/MapPanel';
+import { MAP_NOTICE_LABEL, MAP_NOTICE_TEXT } from '../src/map/MapHostNotice';
 import { APP_STORE_URL, GOOGLE_PLAY_URL } from '../src/support/store-links';
 import { hrefFor, routeById } from '../src/shell/routes';
 import { carryOver } from '../tools/web-app/carry-over';
@@ -237,7 +237,7 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
     expect(await violations()).toEqual([]);
   });
 
-  test('says the map could not be loaded when its host limits the visitor, asks once, and rides on', async ({
+  test('says once that the map is not available when its host limits the visitor, asks once, and rides on', async ({
     page,
   }) => {
     const asked: string[] = [];
@@ -250,17 +250,20 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
       });
     });
     await page.goto(`${server.origin}/#/routes/new`);
-    const notice = page.locator('.oyl-map__load');
-    await expect(notice).toHaveText(MAP_NOT_LOADED_TEXT);
+    const notice = page.getByRole('region', { name: MAP_NOTICE_LABEL, exact: true });
+    await expect(notice).toContainText(MAP_NOTICE_TEXT);
     // Moving the map, and longer than `retry-after` says, asks for nothing more.
     for (const name of ['Zoom in', 'Move east', 'Zoom out']) {
       await page.getByRole('button', { name, exact: true }).click();
       await page.waitForTimeout(700);
     }
-    await expect(notice).toHaveText(MAP_NOT_LOADED_TEXT);
+    await expect(page.getByText(MAP_NOTICE_TEXT)).toHaveCount(1);
+    // The map's own words say to close the app, and the app says it tries again itself.
+    await expect(page.locator('.oyl-map__load')).toHaveText('');
     expect(asked).toEqual([PUBLISHED_BASEMAP_URL]);
 
-    // A mapped route: its own one request, the words, and the ride all the same.
+    // A mapped route, in the same page: no request while the host is left alone,
+    // the words, and the ride all the same.
     // A small window: the gate's renderer draws on the processor.
     asked.length = 0;
     await page.setViewportSize({ width: 640, height: 400 });
@@ -272,7 +275,7 @@ test.describe('the browser copy under its host’s headers — #5059', () => {
     await page.getByRole('button', { name: /^Ride / }).click();
     await expect(page.getByRole('region', { name: 'Ride metrics' })).toBeVisible();
     await drawn(page);
-    expect(asked).toEqual([PUBLISHED_BASEMAP_URL]);
+    expect(asked).toEqual([]);
   });
 
   test('says which version it is, where its source is and who made the map', async ({ page }) => {

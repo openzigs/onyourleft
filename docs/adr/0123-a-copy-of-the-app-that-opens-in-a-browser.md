@@ -302,3 +302,15 @@ Both were read in the code and not measured.
   not what a page asks for. On 2026-12-29 two builds of one tree were the same byte for byte.
 - An old page fails after a publication although its files are there, because of a precached file that keeps its name and
   changed. The document, icons, sounds and label glyphs do; no script does.
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-29** — D-9's account of a host that limits a visitor describes the app before
+  [ADR 0124](0124-a-hard-daily-ceiling-on-map-requests.md) D-4, which came to `main` first and now
+  governs it, here as in the apps: the app says once that the map is not available, on a page or on the ride
+  screen, stops asking, and tries again after a pause without being reloaded. The sentence under a map
+  is left for a host that still answers and does not give some of the tiles. A route whose map was read in part is
+  not kept, and is read again when it is next chosen. This entry is a pointer and decides nothing itself.
+  ([#5059](https://github.com/openzigs/onyourleft/issues/5059))

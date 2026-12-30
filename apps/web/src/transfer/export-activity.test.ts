@@ -62,7 +62,9 @@ import {
   LOSSY_CHANNELS,
   lossyChannelName,
   lossyChannelNames,
+  safeFileStem,
 } from './export-activity';
+import { SIGNED_RECORD_SUFFIX } from './export-everything';
 import type { ActivityFileFormat } from './file-format';
 import { FIT_APPLICATION_ID, FIT_LAP_KIND_NAME, fitLapKindsOf } from './fit-lap-mark';
 import { readActivityFile } from './read-activity-file';
@@ -562,6 +564,22 @@ describe('fileStemOf', () => {
     // them.
     expect(fileStemOf({ ...ride, name: 'a/b', visibility: 'private' })).toBe('a-b');
     expect(fileStemOf({ ...ride, name: 'a*b?c', visibility: 'private' })).toBe('a-b-c');
+  });
+
+  it.each([
+    ['three bytes a character', '\u5c71'],
+    ['four bytes a character, and two of JavaScript’s own', '\u{1f6b4}'],
+    ['one byte a character', 'a'],
+  ])('leaves a name short enough for a disk, in whole characters: %s — #5068', (_, character) => {
+    // One, two and three before them, so that the cut falls at every place in a character.
+    for (const before of ['x', 'xx', 'xxx']) {
+      const stem = safeFileStem(`${before}${character.repeat(300)}`, 'none');
+      // The longest thing put after one: a second of its name, and a signed record.
+      const name = `${stem} (20000)${SIGNED_RECORD_SUFFIX}`;
+      expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255);
+      expect([...stem].slice(before.length).every((each) => each === character)).toBe(true);
+      expect(stem.length).toBeGreaterThan(50);
+    }
   });
 });
 

@@ -2533,6 +2533,7 @@ function unreadReason(state: Exclude<CorridorState, { kind: 'ready' }>): string 
         case 'outside-coverage':
           return 'there is no map data for it';
         case 'refused':
+        case 'partial':
           return 'its map could not be read';
       }
       break;

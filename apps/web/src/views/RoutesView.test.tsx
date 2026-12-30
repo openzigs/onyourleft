@@ -41,6 +41,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FILE_FIELD, LOOP_FIELD, loopChosen, routeFromImportForm } from '../routes/import-form';
 import { LOOP_CHECKBOX_LABEL } from '../routes/save';
 import { loopGpx, routeStub, stubRouteId, type RouteStub } from '../routes/testing';
+import { scriptedAppFiles } from '../testing/app-files';
 import type { DownloadableFile } from '../transfer/store-port';
 import { PUBLIC_ROUTE_WARNING, PUBLIC_ROUTE_ZONE_NOTE } from '../routes/share';
 import { ROUTES_IMPORT_MEANS } from '../routes/two-importers';
@@ -139,6 +140,7 @@ async function renderWithSave(
       selected={selected}
       save={(file) => {
         saved.push(file);
+        return Promise.resolve('downloads');
       }}
     />,
   );
@@ -881,5 +883,37 @@ describe('#2003 — a chosen route on the map', () => {
     // to three places or more is anywhere on the page.
     expect(everything).not.toMatch(/51\.5\d\d/);
     expect(everything).not.toMatch(/0\.127/);
+  });
+});
+
+describe('a route’s file, in an app — #5068', () => {
+  it.each([
+    [
+      'choose',
+      'The file was saved in the folder you chose. Copy it to your head unit. Gradient is not written',
+      1,
+    ],
+    ['leave', 'The file was not saved.', 0],
+    ['fail', 'The file was not saved. This device could not write it.', 0],
+  ] as const)('is called saved only when it was: %s', async (how, said, files) => {
+    const app = scriptedAppFiles(() => how);
+    mounted = await mount(
+      <RoutesView
+        port={routeStub(ATHLETE, [route()])}
+        now={() => 1_700_000_500}
+        selected="route-1"
+        save={app.saver.save}
+      />,
+    );
+    await settle();
+    await activateWithKeyboard(buttonSaying(mounted.container, 'Download TCX') as HTMLElement);
+    await settle();
+    await settle();
+    const text = mounted.container.textContent ?? '';
+    expect(text).toContain(said);
+    expect(text).not.toContain('is ready');
+    expect(app.saved.map((each) => each.name)).toStrictEqual(
+      files === 1 ? ['Old mill loop.tcx'] : [],
+    );
   });
 });

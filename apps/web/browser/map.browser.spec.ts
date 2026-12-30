@@ -1022,9 +1022,9 @@ test.describe('the place names and the view the map reports — #4014', () => {
 
 /**
  * What `web-app.browser.spec.ts` cannot say, since every request is refused
- * there: a host that answers the archive's header and then refuses its tiles.
+ * there: a host that answers for the archive and not for some of its tiles.
  */
-test.describe('a basemap whose host refuses some of it — #5059', () => {
+test.describe('a basemap whose host does not give some of it — #5059', () => {
   const failed = (page: import('@playwright/test').Page): Promise<boolean[] | undefined> =>
     page.evaluate(() => window.__oylMapFailed);
 
@@ -1039,7 +1039,8 @@ test.describe('a basemap whose host refuses some of it — #5059', () => {
       if (range.startsWith('bytes=0-')) return route.continue();
       tiles.push(range);
       if (refuse === 'none' || (refuse === 'first' && tiles.length > 1)) return route.continue();
-      return route.fulfill({ status: 429 });
+      // Not a refusal, which would stop the app asking for any of them (#5060).
+      return route.fulfill({ status: 404 });
     });
     await page.goto(`/?archive=${encodeURIComponent(FIXTURE_URL)}&explorable`);
     // The rest of the view draws, and one tile of it is still missing.

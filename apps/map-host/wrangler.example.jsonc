@@ -1,0 +1,29 @@
+// The map host's Worker, as `wrangler deploy` reads it (README.md says how).
+//
+// Copy this to `wrangler.jsonc`, which Git ignores, and put the bucket's name
+// in. The name is not in this repository.
+{
+  "name": "map-host",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+
+  // ⚠️ NO `routes` HERE. This file cannot say what a route does once the day's
+  // allowance is spent, and one that fails OPEN sends every request straight to
+  // the bucket, to be billed: the one thing this Worker is here to stop. So the
+  // route is made by hand and set to fail closed (README.md, step 3).
+
+  // No second address: the Worker answers on the map host's name alone.
+  "workers_dev": false,
+  "preview_urls": false,
+
+  // ⚠️ Off, in so many words: a new Worker keeps a log of every request unless
+  // it is told not to, and the privacy policy says no such log is turned on.
+  "logpush": false,
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false, "invocation_logs": false },
+    "traces": { "enabled": false },
+  },
+
+  "r2_buckets": [{ "binding": "MAPS", "bucket_name": "PUT-THE-BUCKET-NAME-HERE" }],
+}

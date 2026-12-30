@@ -126,8 +126,19 @@ export type CorridorState =
       readonly why: 'stylised-world' | 'map-tiles-off' | 'no-archive' | 'wrong-schema';
     }
   | { readonly kind: 'reading'; readonly done: number; readonly of: number }
-  | { readonly kind: 'ready'; readonly corridor: WorldCorridor }
-  | { readonly kind: 'unavailable'; readonly why: 'offline' | 'outside-coverage' | 'refused' };
+  | {
+      readonly kind: 'ready';
+      readonly corridor: WorldCorridor;
+      /** Some of its tiles could not be loaded (#5076): ridden, not kept, and read again. */
+      readonly partial?: true;
+    }
+  | {
+      readonly kind: 'unavailable';
+      /**
+       * `offline`: nothing came from the host, which refused or did not answer.
+       * `partial`: what arrived holds no map, and some of its tiles could not be loaded (#5076). */
+      readonly why: 'offline' | 'outside-coverage' | 'refused' | 'partial';
+    };
 
 /**
  * A corridor's street — #3245, ADR 0100: a {@link StreetFeature}
@@ -273,6 +284,8 @@ export type CorridorFailure =
   | { readonly kind: 'timeout' }
   | { readonly kind: 'aborted' }
   | { readonly kind: 'network' }
+  /** Not asked: the map host refused a little while ago (`map/map-host.ts`). */
+  | { readonly kind: 'paused' }
   | { readonly kind: 'store'; readonly name: string };
 
 /**
@@ -300,6 +313,8 @@ export function describeCorridorFailure(failure: CorridorFailure): string {
       return 'Towns from map data: the read was stopped.';
     case 'network':
       return 'Towns from map data: the archive could not be reached.';
+    case 'paused':
+      return 'Towns from map data: the archive’s host refused earlier and is not being asked for now.';
     case 'store':
       return `Towns from map data: the corridor could not be kept (${failure.name}).`;
   }
@@ -313,6 +328,29 @@ export function failureOf(error: unknown): CorridorFailure {
   return { kind: 'network' };
 }
 
+/** Whether the host said no, now or a little while ago, rather than not answering. */
+function turnedAway(failure: CorridorFailure): boolean {
+  return failure.kind === 'http' || failure.kind === 'paused';
+}
+
+/**
+ * Whether a tile is missing for the moment's sake, and not for what the archive
+ * holds there: asked for again, it may come (#5060).
+ */
+function mayComeYet(failure: CorridorFailure): boolean {
+  switch (failure.kind) {
+    case 'http':
+    case 'paused':
+    case 'network':
+    case 'timeout':
+    case 'changed':
+    case 'not-a-range':
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** An `Error` carrying a {@link CorridorFailure} — what a {@link CorridorArchive} throws. */
 export function corridorError(failure: CorridorFailure): Error {
   return new Error(describeCorridorFailure(failure), { cause: failure });
@@ -320,14 +358,17 @@ export function corridorError(failure: CorridorFailure): Error {
 
 // --- The chooser's line ---------------------------------------------------
 
+const PARTLY_LOADED_TEXT = 'Towns from map data: some of the map could not be loaded';
+
 /** The one line the stage chooser shows. It names no place (#1539 behaviour 5). */
 export function corridorStateText(state: CorridorState): string {
   switch (state.kind) {
     case 'ready':
-      return 'Towns from map data: ready';
+      return state.partial === true ? PARTLY_LOADED_TEXT : 'Towns from map data: ready';
     case 'reading':
       return `Towns from map data: reading (${String(state.done)} of ${String(state.of)})`;
     case 'unavailable':
+      if (state.why === 'partial') return PARTLY_LOADED_TEXT;
       // #5059: nothing came from the host, which may be limiting this visitor.
       return state.why === 'offline'
         ? 'Towns from map data: the map could not be loaded, so this ride is without them'
@@ -521,8 +562,17 @@ export type CorridorRead =
       readonly features: CorridorFeatures;
       /** Every decoded tile's streets, in the plan's order (#2896). */
       readonly tileStreets: readonly TileStreets[];
+      /**
+       * Whether a tile is missing because the host refused it, could not be
+       * reached, was too slow with it or gave something else (#5060), and not
+       * for what it held: such a read is ridden, and is not the last word on
+       * the route.
+       */
+      readonly cutShort: boolean;
     }
   | { readonly kind: 'wrong-schema' }
+  /** The host refused, so not one tile came back: nothing to keep (#5060). */
+  | { readonly kind: 'turned-away' }
   /** The archive could not be opened, or not one tile came back: nothing to keep. */
   | { readonly kind: 'offline' }
   | { readonly kind: 'aborted' };
@@ -601,8 +651,10 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
     try {
       opening = await archive.open(whole.signal);
     } catch (error) {
-      log(describeCorridorFailure(failureOf(error)));
-      return whole.signal.aborted ? { kind: 'aborted' } : { kind: 'offline' };
+      const failure = failureOf(error);
+      log(describeCorridorFailure(failure));
+      if (whole.signal.aborted) return { kind: 'aborted' };
+      return { kind: turnedAway(failure) ? 'turned-away' : 'offline' };
     }
     if (opening.kind === 'wrong-schema') return { kind: 'wrong-schema' };
 
@@ -620,6 +672,8 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
     const decodedTiles: (DecodedTile | undefined)[] = [];
     let done = 0;
     let arrived = 0;
+    let refusedByHost = false;
+    let cutShort = false;
     const of = queue.length;
     options.progress(done, of);
 
@@ -649,6 +703,8 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
           own.signal.aborted && !whole.signal.aborted
             ? { kind: 'timeout' as const }
             : failureOf(error);
+        refusedByHost ||= turnedAway(failure);
+        cutShort ||= mayComeYet(failure);
         log(describeCorridorFailure(failure));
       } finally {
         own.done();
@@ -671,7 +727,7 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
     if (whole.signal.aborted || options.mustStop?.() === true) return { kind: 'aborted' };
     // Not one tile arrived, and some were asked for: the network is not there,
     // and an all-refused corridor is not worth keeping over a later read.
-    if (of > 0 && arrived === 0) return { kind: 'offline' };
+    if (of > 0 && arrived === 0) return { kind: refusedByHost ? 'turned-away' : 'offline' };
 
     const landUse: LandUseFeature[] = [];
     const buildings: BuildingFeature[] = [];
@@ -706,6 +762,7 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
       tiles,
       features: { landUse, buildings, paths, streets, places, waterLines, rails, signals },
       tileStreets,
+      cutShort,
     };
   } finally {
     whole.done();

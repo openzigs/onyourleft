@@ -68,8 +68,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  corridorError,
   CORRIDOR_HALF_WIDTH_METRES,
   CORRIDOR_READER_VERSION,
+  corridorStateText,
   packCorridorFeatures,
   type CorridorState,
 } from '../game/world-data/corridor';
@@ -1065,6 +1067,115 @@ describe('offline', () => {
     const port = portOver(freshStore(), source, on());
     expect(await load(port, fresh)).toStrictEqual({ kind: 'unavailable', why: 'offline' });
     expect((await load(port, kept)).kind).toBe('ready');
+  });
+});
+
+describe('a map host that refuses — #5060', () => {
+  /** `source`, whose requests from the `from`th on fail as `failure`. */
+  function refusingFrom(source: CountingSource, from: number, failure: () => Error) {
+    const real = source.getBytes.bind(source);
+    const host = { refusing: true };
+    source.getBytes = (offset, length, ...rest) => {
+      if (host.refusing && source.calls.length >= from) {
+        source.calls.push({ offset, length });
+        return Promise.reject(failure());
+      }
+      return real(offset, length, ...rest);
+    };
+    return host;
+  }
+
+  const FAILURES = [
+    { name: 'refused', failure: () => corridorError({ kind: 'http', status: 429 }) },
+    { name: 'not asked', failure: () => corridorError({ kind: 'paused' }) },
+    { name: 'not reached', failure: () => corridorError({ kind: 'network' }) },
+    { name: 'too slow', failure: () => corridorError({ kind: 'timeout' }) },
+    { name: 'of another archive', failure: () => corridorError({ kind: 'changed' }) },
+    { name: 'not the range', failure: () => corridorError({ kind: 'not-a-range' }) },
+  ];
+
+  it.each(FAILURES)(
+    'does not keep a corridor with a tile $name, so the holes are not in the route for good',
+    async ({ failure }) => {
+      const route = await savedRoute();
+      const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
+      const host = refusingFrom(source, 4, failure);
+      const cut = await load(portOver(freshStore(), source, on()), route);
+      // This ride has what arrived, and the chooser does not call it ready (#5076).
+      expect(featuresOf(cut).buildings.length).toBeGreaterThan(0);
+      expect(corridorStateText(cut)).toBe(
+        'Towns from map data: some of the map could not be loaded',
+      );
+      expect(await freshStore().getWorldCorridor(ATHLETE_A, route.id)).toBeUndefined();
+
+      host.refusing = false;
+      const whole = await load(portOver(freshStore(), source, on()), route);
+      expect(featuresOf(whole).buildings.length).toBeGreaterThan(featuresOf(cut).buildings.length);
+      expect(corridorStateText(whole)).toBe('Towns from map data: ready');
+      const kept = await freshStore().getWorldCorridor(ATHLETE_A, route.id);
+      expect(kept?.tiles.some((tile) => tile.state === 'refused')).toBe(false);
+    },
+  );
+
+  it('asks for each missing tile once when the route is chosen again, and then for nothing — #5076', async () => {
+    const route = await savedRoute();
+    const tiles = corridorTiles(route.profile);
+    const bytes = await buildArchive({ tiles });
+    const source = countingSource(bytes);
+    const host = refusingFrom(source, 4, () => corridorError({ kind: 'http', status: 429 }));
+    await load(portOver(freshStore(), source, on()), route);
+    const refused = tilesRequested(tiles, bytes, source.calls.splice(0).slice(4));
+    expect(refused.length).toBeGreaterThan(0);
+
+    host.refusing = false;
+    await load(portOver(freshStore(), source, on()), route);
+    const again = tilesRequested(tiles, bytes, source.calls).map(({ x, y }) => `${x}/${y}`);
+    expect(new Set(again).size).toBe(again.length);
+    expect(again).toStrictEqual(expect.arrayContaining(refused.map(({ x, y }) => `${x}/${y}`)));
+    const calls = source.calls.map(({ offset }) => offset);
+    expect(new Set(calls).size).toBe(calls.length);
+
+    // Read back from a fresh connection: whole now, and nothing more is asked.
+    source.calls.splice(0);
+    expect(corridorStateText(await load(portOver(freshStore(), source, on()), route))).toBe(
+      'Towns from map data: ready',
+    );
+    expect(source.calls).toStrictEqual([]);
+  });
+
+  it('with nothing but empty tiles before the refusal, is a map partly loaded and not a route without one', async () => {
+    const route = await savedRoute();
+    // The archive holds the last tile alone: what arrives first is that there is none here.
+    const covered = corridorTiles(route.profile, 0);
+    const source = countingSource(await buildArchive({ tiles: covered.slice(-1) }));
+    refusingFrom(source, 2, () => corridorError({ kind: 'http', status: 429 }));
+    const state = await load(portOver(freshStore(), source, on()), route);
+    expect(state).toStrictEqual({ kind: 'unavailable', why: 'partial' });
+    expect(corridorStateText(state)).toBe(
+      'Towns from map data: some of the map could not be loaded',
+    );
+    expect(await freshStore().getWorldCorridor(ATHLETE_A, route.id)).toBeUndefined();
+  });
+
+  it('that sends nothing says that the map could not be loaded, as a silent one does', async () => {
+    const route = await savedRoute();
+    const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
+    for (const from of [0, 3]) {
+      refusingFrom(source, from, () => corridorError({ kind: 'http', status: 429 }));
+      const state = await load(portOver(freshStore(), source, on()), route);
+      expect(state).toStrictEqual({ kind: 'unavailable', why: 'offline' });
+      expect(corridorStateText(state)).toBe(
+        'Towns from map data: the map could not be loaded, so this ride is without them',
+      );
+    }
+  });
+
+  it('leaves a corridor already kept as it is, and rides it', async () => {
+    const route = await savedRoute();
+    const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
+    await load(portOver(freshStore(), source, on()), route);
+    refusingFrom(source, 0, () => corridorError({ kind: 'http', status: 429 }));
+    expect((await load(portOver(freshStore(), source, on()), route)).kind).toBe('ready');
   });
 });
 

@@ -307,6 +307,42 @@ describe('a snapshot taken during setup (D-3 rules 2 to 4)', () => {
     });
   });
 
+  it('is counted until it is on this device, so an erase that rests on a copy can ask — #5068', async () => {
+    const rides = scriptedRides();
+    let land: () => void = () => undefined;
+    const keeper = sideSnapshotKeeper({
+      rides: rides.source,
+      store: {
+        putCameraFrame: async (record: CameraFrameRecord) =>
+          new Promise<CameraFrameId>((resolve) => {
+            land = () => {
+              resolve(record.id);
+            };
+          }),
+      },
+      athleteId: ATHLETE_A,
+      newFrameId: () => 'snapshot-waiting',
+      now: () => unixSeconds(1_760_000_000),
+    });
+    expect(keeper.snapshotsWaiting()).toBe(0);
+    keeper.holdSideSnapshot(taken(1));
+    expect(keeper.snapshotsWaiting()).toBe(1);
+    rides.start();
+    keeper.holdSideSnapshot(taken(2));
+    expect(keeper.snapshotsWaiting()).toBe(2);
+    rides.stopAndSave(activityId('a-ride-being-saved'));
+    // Both are being written, one after the other.
+    for (let left = 2; left > 0; left -= 1) {
+      expect(keeper.snapshotsWaiting()).toBeGreaterThan(0);
+      land();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(keeper.snapshotsWaiting()).toBe(0);
+    keeper.holdSideSnapshot(taken(3));
+    keeper.forget();
+    expect(keeper.snapshotsWaiting()).toBe(0);
+  });
+
   it('is thrown away by forget — the erase — and nothing is written afterwards', async () => {
     const rides = scriptedRides();
     const keeper = keeperOver(rides);

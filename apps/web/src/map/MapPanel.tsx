@@ -138,16 +138,18 @@
  *
  * The tile host may limit a visitor, or not answer. The line is still drawn,
  * on the plain background, and {@link MAP_NOT_LOADED_TEXT} is said under the
- * map (`MapView.onBasemapFailed`). ADR 0123 D-9 has what was measured.
+ * map (`MapView.onBasemapFailed`), unless the app has said it of the host already
+ * ({@link MapPanelProps.hostNotice}). ADR 0123 D-9 has what was measured.
  */
 
 import { LocateFixed, MapPinPlus, Minus, Plus } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type JSX } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type JSX } from 'react';
 
 import { Button } from '../design/Button';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { basemapStyle, MAP_COLOURS, type BasemapConfig } from './basemap';
 import { viewHasCoverage } from './coverage';
+import { mapHosts, type MapHostNotice } from './map-host';
 import type { MapPointerHandlers, MapPort, MapView, MapWaypoint } from './port';
 import { createThemedMap } from './themed-map';
 import { trackBounds, trackFeature, type TrackBounds, type TrackGeometry } from './track';
@@ -188,6 +190,8 @@ export const DIRECT_MAP_KEYS_TEXT =
 const ACTION_ICONS = { pin: MapPinPlus, recentre: LocateFixed } as const;
 
 export interface MapPanelProps {
+  /** Whether the app itself has told the rider that the map host refuses: the page's, but in a test. */
+  readonly hostNotice?: MapHostNotice | undefined;
   /**
    * The renderer and the protocol registry, or `undefined` where there is none.
    *
@@ -343,8 +347,10 @@ export const MAP_OFFLINE_TEXT =
   'you are online.';
 
 /**
- * What the panel says when the basemap could not be loaded (#5059): the tile
- * host limits this visitor, or did not answer. Whatever the line is.
+ * What the panel says when some of the basemap could not be loaded (#5059),
+ * whatever the line is: a tile the host would not give, while it gives others.
+ * A host that is not being asked at all is `MapHostNotice.tsx`' to say (#5060),
+ * which says that the app will try again: the two are never both shown.
  *
  * ⚠️ It does not say that the rest of the page works: the planner's place
  * search looks only through places the map has loaded, and an open-world ride
@@ -375,6 +381,7 @@ export function MapPanel({
   offline = false,
   editing,
   coverage,
+  hostNotice = mapHosts.notice,
 }: MapPanelProps): JSX.Element | null {
   const container = useRef<HTMLDivElement>(null);
   const view = useRef<MapView | undefined>(undefined);
@@ -397,6 +404,8 @@ export function MapPanel({
   const [outside, setOutside] = useState(false);
   /** Whether the basemap was refused or did not answer (#5059). */
   const [notLoaded, setNotLoaded] = useState(false);
+  /** The rider hears of a host that refuses once, from the app itself (#5060), and not here too. */
+  const told = useSyncExternalStore(hostNotice.subscribe, hostNotice.state) !== 'none';
   const covered = useRef(coverage);
   covered.current = watchesCoverage ? coverage : undefined;
   /** Ask again whether the view has streets in it, if this panel was given where they are. */
@@ -534,7 +543,7 @@ export function MapPanel({
   // they arrive. After the credit, which stays the map's next sibling.
   const loadNotice = (
     <div className="oyl-map__load" aria-live="polite">
-      {notLoaded ? <p className="oyl-muted">{MAP_NOT_LOADED_TEXT}</p> : null}
+      {notLoaded && !told ? <p className="oyl-muted">{MAP_NOT_LOADED_TEXT}</p> : null}
     </div>
   );
 

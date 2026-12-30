@@ -5,7 +5,7 @@
  * #1539, ADR 0054 D-2.5.
  *
  * Outside `game/` on purpose (ADR 0054 D-1.1: `game/` names no network
- * primitive), and the only file under `apps/web/src/` besides `map/maplibre.ts`
+ * primitive), and the only file under `apps/web/src/` besides `map/archive-reader.ts`
  * that imports `pmtiles` — `game/world-data/corridor-origin.test.ts` fails if
  * a second appears.
  *
@@ -40,7 +40,9 @@ import {
   type ArchiveOpening,
   type CorridorArchive,
 } from '../game/world-data/corridor';
+import { ForgetfulCache } from '../map/archive-reader';
 import type { BasemapConfig } from '../map/basemap';
+import { mapHosts, MapHostPaused, type MapHosts } from '../map/map-host';
 
 /**
  * Decompresses a part of the archive, refusing at {@link MAX_TILE_BYTES}.
@@ -86,28 +88,29 @@ export async function boundedDecompress(
 
 /**
  * A `pmtiles` source over this module's one `fetch`: a byte range of the one
- * archive file, and nothing else.
+ * archive file, and nothing else. It asks through the map host's gate, so a
+ * host that refuses is not asked for the next tile (#5060).
  */
-export function archiveSource(url: string): Source {
+export function archiveSource(url: string, hosts: MapHosts = mapHosts): Source {
   return {
     getKey: () => url,
     getBytes: async (offset, length, signal, etag) => {
       // The length comes from the archive's own directory, which is untrusted:
       // no body longer than a tile may be is ever asked for, or read.
-      if (length > MAX_TILE_BYTES) throw corridorError({ kind: 'not-a-range' });
+      if (length > MAX_TILE_BYTES) {
+        throw corridorError({ kind: 'too-large', limit: MAX_TILE_BYTES });
+      }
       const headers = new Headers({
         Range: `bytes=${String(offset)}-${String(offset + length - 1)}`,
       });
       let response: Response;
       try {
-        response = await fetch(url, {
-          headers,
-          credentials: 'omit',
-          ...(signal === undefined ? {} : { signal }),
-        });
+        response = await hosts
+          .gate(url)
+          .ask((stop) => fetch(url, { headers, credentials: 'omit', signal: stop }), signal);
       } catch (error) {
         if (signal?.aborted === true) throw corridorError({ kind: 'aborted' });
-        void error;
+        if (error instanceof MapHostPaused) throw corridorError({ kind: 'paused' });
         throw corridorError({ kind: 'network' });
       }
       if (response.status !== 206 && response.status !== 200) {
@@ -177,8 +180,9 @@ async function headerIdentity(source: Source): Promise<string> {
  */
 export function corridorArchiveFrom(source: Source): CorridorArchive {
   // One reader per archive, so its header and directory cache serve every
-  // tile of a read and are dropped with it.
-  const reader = new PMTiles(source, undefined, (buffer, compression) =>
+  // tile of a read and are dropped with it. A read that failed is forgotten
+  // (#5060): an open-world ride holds one archive for hours.
+  const reader = new PMTiles(source, new ForgetfulCache(), (buffer, compression) =>
     boundedDecompress(buffer, compression),
   );
   return {
@@ -207,6 +211,9 @@ export function corridorArchiveFrom(source: Source): CorridorArchive {
 }
 
 /** The product's archive: the configured basemap's URL, and nothing else. */
-export function corridorArchive(config: BasemapConfig): CorridorArchive {
-  return corridorArchiveFrom(archiveSource(config.archiveUrl));
+export function corridorArchive(
+  config: BasemapConfig,
+  hosts: MapHosts = mapHosts,
+): CorridorArchive {
+  return corridorArchiveFrom(archiveSource(config.archiveUrl, hosts));
 }

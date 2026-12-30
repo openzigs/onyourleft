@@ -75,6 +75,10 @@ the check the script works end to end. It is not a measurement.
 
 ## 2. Upload it (the owner's OK first)
 
+⚠️ If `apps/map-host`'s Worker is in front of the map host, list the new release
+there and deploy it first ([its page](../../../map-host/README.md)): until then
+the check below gets a 404 for every object.
+
 ```bash
 pnpm --filter @onyourleft/web valhalla:upload -- ~/.cache/onyourleft/valhalla/releases/<release>             # the plan
 OYL_R2_BUCKET=… OYL_R2_ENDPOINT=https://<account>.r2.cloudflarestorage.com \
