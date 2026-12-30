@@ -1,11 +1,12 @@
 # ADR 0130: Administering riders from a computer: a riders page, sign-in records, and an audit log
 
-- **Status**: **Proposed**, 2026-12-30. D-1 records what the maintainer decided that day, and the rule
-  he set for access. Everything else is the author's proposal, or a question in *Questions for the
-  maintainer*. Nothing is built by this ADR, and no published word changes with it
+- **Status**: **Accepted**, 2026-12-30, by the maintainer, **but for the published words in D-11**. What was
+  accepted, what is open and what waits for it is under *What was accepted*. Nothing is built by this ADR, and
+  no published word changes with it
 - **Date**: 2026-12-30
-- **Deciders**: **the maintainer**, for the six decisions and the access rule in D-1. **The author**
-  wrote the rest
+- **Deciders**: **the maintainer**, for the six decisions and the access rule in D-1, and for the answers to Q2
+  to Q5, Q7 and Q8, each as recommended. The answers were given in conversation, so they are recorded here in
+  the author's words. **The author** wrote the rest, which was accepted with them
 - **Issue**: [#5121](https://github.com/openzigs/onyourleft/issues/5121), under the epic
   [#5120](https://github.com/openzigs/onyourleft/issues/5120). Built by
   [#5122](https://github.com/openzigs/onyourleft/issues/5122) (sign-in records),
@@ -13,12 +14,12 @@
   [#5123](https://github.com/openzigs/onyourleft/issues/5123) (audit log) and
   [#5124](https://github.com/openzigs/onyourleft/issues/5124) (phone alerts)
 - **Number**: **0130**, the next free one after ADR 0129
-- **Supersedes in part, once accepted**: [ADR
+- **Supersedes in part**: [ADR
   0069](0069-the-instances-own-admin-pages-and-a-tls-only-admin-channel.md) D-1, D-2, D-4, D-5, D-8 and D-9,
   [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md) D-5.2, and [ADR
   0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-7. D-10 has the exact clauses.
-  Each then gains one dated `## Amendments` pointer ([ADR 0013](0013-adr-amendments.md)); none is edited by
-  this proposal
+  Each has gained one dated `## Amendments` pointer ([ADR 0013](0013-adr-amendments.md)), and no other word of
+  it is changed
 - **Relates to**: [ADR 0014](0014-portable-identity.md) (the device key),
   [ADR 0036](0036-a-self-hostable-instance-server-now.md) D-3, and
   [ADR 0080](0080-first-run-setup-and-owner-claim-on-the-loopback-listener.md) (the loopback listener)
@@ -34,6 +35,31 @@ reaches over their own private connection. The **owner** is the one athlete who 
 **Log**. (Log shows no rider's name or id. It is one of the seven because it shows when riders were looked
 up.) Accounts, Rooms and Log are the three of these a tunnel may still serve. The pages that name no rider
 are Status, Backups, AI backend, Keys, Recent problems and Passkeys.
+
+## What was accepted, and what is still open
+
+**Accepted by the maintainer on 2026-12-30:**
+
+- the six decisions and the access rule in D-1, and the plan built on them in D-2 to D-10;
+- **the moderation log keeps no end date for now** (Q2). Its term is decided with reports and appeals;
+- **reading in the app is not logged** (Q3). Look-ups on the admin pages are;
+- **the passkey is asked for every 15 minutes** to read, and every time for an email address or a change (Q4);
+- **a sign-in is declared as activity** in both stores' forms (Q5);
+- **the words typed in reports, appeals and decisions are shown** to the owner, within D-7's limits (Q7).
+  ⚠️ **This is the one exception to decision 2**: somebody may have written about a ride, a place or health,
+  and no query can tell;
+- **the exposure on Docker Desktop is accepted** (Q8), and the operator guide is to say what it is (item 21).
+
+**Still open: the published words in D-11 (Q6).** The maintainer has the list and has not answered. Until they
+do:
+
+- nothing in D-11 is published: not the policy, the health-data page, the terms, the guides or the store forms;
+- **nothing here is switched on for the hosted instance**;
+- the code can be built, reviewed and merged. ⚠️ Only the sign-in records and the country file have a setting of
+  their own. The new pages come with the build wherever the admin pages are on, so a build that has them does not
+  run on the hosted instance with the admin pages on until the words are published.
+
+The answers to Q5, Q7 and Q8 decide what the words have to say. They do not approve the words.
 
 ## Context
 
@@ -380,7 +406,7 @@ own, and the owner answers a rider who asks. A suspended rider's export follows 
 | Hourly counts of failures with no account | 90 days | the same sweep |
 | Sessions that have ended or lapsed | until the next sweep | the same sweep |
 | Operator log (admin actions and look-ups) | **3 years** from the entry | the same sweep, once a day |
-| Moderation log | as today: no term (Q2) | nothing |
+| Moderation log | no end date for now, as today (Q2) | nothing |
 
 **The operator log is append-only today**: one SQLite trigger refuses any update and another any delete.
 The update trigger stays. The delete trigger is replaced by one that still refuses to delete an entry
@@ -582,8 +608,8 @@ an activity report.
 | The detail words and counts; for a moderation entry, its reason | what was done, and why |
 
 Filter by date, who, action and outcome, and search by account id or an entry's words, all on the server. The
-words searched are the action, the detail and a moderation entry's reason, as Q7 allows. The
-page has no form that changes or deletes an entry.
+words searched are the action, the detail and a moderation entry's reason. The page has no form that changes or
+deletes an entry.
 
 **Never on any of them**: a ride, a route, a place, a segment, a race result, heart rate, power, weight, a
 note, a goal, a document, a write-up, a picture, a model key, a recovery code, the words a rider masks,
@@ -591,10 +617,8 @@ or a privacy zone. The queries name the columns they read.
 
 ⚠️ **One thing no query can promise: what somebody typed.** A reporter's words, an appeal's grounds, a
 moderator's reason and the answer to an appeal are free text, and any of them can name a ride, a street or
-an illness. Whether these pages show them is Q7. **If this ADR is accepted with Q7 unanswered, none of the
-four is shown**: the pages say that a report, an appeal or a decision exists, its dates, who and its
-outcome, and that its words are in the app's Moderation screen. If Q7 is accepted, they are shown under
-these limits:
+an illness. **The maintainer decided that these pages show them (Q7)**, because a case cannot be judged
+without them. It is the one exception to decision 2, and it has these limits:
 
 - A reporter's words and an appeal's grounds appear only on **one rider**. A moderator's reason appears
   there and on **Audit**, and so does the answer to an appeal, because the moderation log keeps it as the
@@ -606,7 +630,7 @@ these limits:
 full. It is given the list of columns each page may show, so a column nobody listed fails. It covers three
 cases by name: a room's own report, whose two figures and stored reason are on no page; a rider's report and
 an appeal, whose words are on **one rider** and on no other page; and a moderator's reason or answer, which
-is there and on Audit, and nowhere else. If Q7 is not accepted, all of these are on no page.
+is there and on Audit, and nowhere else.
 
 **No deletion.** Each rider's page says so, and points to the rule: a rider deletes their account in the app.
 
@@ -630,7 +654,7 @@ in memory and forgotten with the session.
 | **Another person at the operator's computer** | 15 minutes without use ends the session, and the passkey asks for a fingerprint or a PIN. *Sign out* is on every page. The guide says to close the private connection when finished |
 | **A hostile display name, reason or report text** | Text is always drawn as text: escaped by one function on the way out, never placed in a script, a style or a link's address. Control characters and characters that reverse the reading direction are shown as marks, so a name cannot disguise itself or its neighbour. The policy header forbids inline script. A test puts such text in every field |
 | **A misconfigured or altered proxy, on the hosted instance** | The main listener refuses by itself (D-2). The admin listener reads a connection only from the host's own end of the network (`OYL_INSTANCE_ADMIN_LOOPBACK_PEERS`), and closes one from the proxy or any other container unread |
-| **An altered tunnel, on a self-hosted instance** | The main listener has none of the four new pages. The admin listener refuses the tunnel's own address, which closes the direct path. ⚠️ **On Docker Desktop that is not enough.** Measured on 2026-11-15: through `host.docker.internal` the tunnel's container arrives from Docker's own gateway, exactly as the operator's browser does, and the listener cannot tell them apart. Linux Docker Engine was not measured. **So there the sign-in is the lock.** The operator's cookie is never sent to the tunnel's address, a passkey made for the admin listener's own name does not answer on another site, and one the operator has not confirmed on the host reads no page that names a rider (D-2.6). **What is left** is an operator who confirms a passkey that is not theirs, so the guide says to compare its id and time first. Whether to accept this is Q8 |
+| **An altered tunnel, on a self-hosted instance** | The main listener has none of the four new pages. The admin listener refuses the tunnel's own address, which closes the direct path. ⚠️ **On Docker Desktop that is not enough.** Measured on 2026-11-15: through `host.docker.internal` the tunnel's container arrives from Docker's own gateway, exactly as the operator's browser does, and the listener cannot tell them apart. Linux Docker Engine was not measured. **So there the sign-in is the lock.** The operator's cookie is never sent to the tunnel's address, a passkey made for the admin listener's own name does not answer on another site, and one the operator has not confirmed on the host reads no page that names a rider (D-2.6). **What is left** is an operator who confirms a passkey that is not theirs, so the guide says to compare its id and time first. **The maintainer accepted this (Q8)** |
 | **A deputy** | Not an admin. Has no page, no route and no different answer |
 | **A malicious page the owner visits** | ADR 0069 D-4's three checks on every change: the form's own token, the exact origin, and the browser's own note of where a request came from. A look-up is a `GET`, or a `POST` for a search. Another site could never read the answer, and since D-2.8 it cannot cause the look-up either: nothing is read, logged or counted. **What is left** is a link in another program, or an address that redirects here: it can make the owner's own browser open a page, which is logged as opened from outside. Nobody else reads anything |
 | **A copied backup** | It holds what the database holds: names, email addresses, 90 days of sign-ins, the logs, and the rides. The copy off the server is encrypted. A snapshot on the server's own disk is not. No session or code can be used from it, as only hashes are stored, and there is no address in it. This is a reason to keep sign-in records short, and it is a breach like any other (`docs/hosted/breach-notification.md`) |
@@ -640,7 +664,7 @@ in memory and forgotten with the session.
 ### D-9 — What a self-hosted instance gets
 
 - **The same pages**, on the admin listener only, with the same locks, and on Docker Desktop with the
-  exposure in D-8 and the answer to Q8. An operator who reaches the admin pages through a tunnel keeps
+  exposure in D-8, which is accepted (Q8). An operator who reaches the admin pages through a tunnel keeps
   today's pages there, and gets the new ones on the server machine. The Log page never shows the account or
   the passkey an entry names, on either listener (D-6). On the server machine, Audit does.
 - **Sign-in records are off until the operator turns them on**, and so is the country file: with records
@@ -667,7 +691,7 @@ list in `docs/self-hosting/vps-runbooks.md` gains a line for it.
 | ADR 0069, the answer to **Q-C**, and its amendment of 2026-11-15 | *"A passkey enrolled through the tunnel can read but not change until"* the host confirms it, and one enrolled on the loopback listener is now held to the same | until then it reads only the pages that name no rider, on either listener (D-2.6) |
 | ADR 0069 **D-2**, and its amendment on `cursor` | the pages reach *"the **same** route handlers"* through *"the route table"*; nothing of the browser's query is passed on, but for one checked `cursor` | the new pages' routes are in a table of their own (D-2.3), which the public one does not include. `moderation/choke-point.test.ts` walks the public table, so the test in D-2 walks this one. Each filter and each search field is a named value, checked for shape one by one. A search comes in a form's body |
 | ADR 0069 **D-5**, and its amendment on ADR 0080 | the loopback listener allows *"exactly one thing"* the tunnel does not, and the first-run setup | it also serves the four new pages, and they are served nowhere else |
-| ADR 0069's amendment of **2026-11-15**, point (2) | the tunnel's container can reach the loopback listener on Docker Desktop. The maintainer accepted that while the listener gave nothing the tunnel did not, but for the instance card and, later, the first-run setup and the emergency kit | the listener now gives riders' data the tunnel does not, so that acceptance does not cover it. Q8 asks again |
+| ADR 0069's amendment of **2026-11-15**, point (2) | the tunnel's container can reach the loopback listener on Docker Desktop. The maintainer accepted that while the listener gave nothing the tunnel did not, but for the instance card and, later, the first-run setup and the emergency kit | the listener now gives riders' data the tunnel does not, so that acceptance did not cover it. The maintainer accepted it again for this, on 2026-12-30 (Q8) |
 | ADR 0069 **D-8** | *"No detail names an athlete, a passkey's id, a code or an address."* | an entry may name the account it is about, and an admin sign-in the passkey. Both are fields of their own, so the *detail* still names neither. A code or an address is still never there. Some reads are now logged |
 | ADR 0069 **D-9** | *"The admin layer reaches exactly three moderation routes"*; *"the four the Moderation screen shows, and nothing more"*; *"No email, no address, no device, no ride, no other field of the athlete row"*; *"the one place the admin pages show other riders' personal data"* | the admin layer also reaches suspending and lifting a suspension. Reports, appeals and the moderation log it reads with its own queries, and those routes stay closed to it (D-7). It also ends one account's sessions and revokes one device, which are new routes in its own table. Riders shows the fields in D-7. **Still no ride and no internet address.** The Accounts page keeps its four fields |
 | ADR 0105 **D-5.2** | reading only *"to run the service they asked for, to answer their own request, or under a legal duty"*; *"each action in the operator log"* | the reasons stand. *Action* now includes looking a rider up, and the entries are kept 3 years |
@@ -679,8 +703,9 @@ sign-in limits), its D-6 and D-7 (how the pages are built), and ADR 0105 D-5.3 (
 
 ### D-11 — Published words that have to change, proposed
 
-**None is changed by this ADR's pull request.** The maintainer reads these first (Q6). They are published
-before anything here is switched on for the hosted instance, with the *Last updated* date moved.
+**None is changed by this ADR's pull request.** The maintainer has them and has not answered (Q6), so
+every sentence here is a draft. They are published before anything here is switched on for the hosted
+instance, with the *Last updated* date moved.
 
 **`docs/privacy-policy.md`**
 
@@ -726,6 +751,16 @@ before anything here is switched on for the hosted instance, with the *Last upda
    Proposed:
    > Coarse Location is that internet address, and the country the project's hosted instance keeps for 90 days when you sign in.
 
+**8a.** The same paragraph's list. Now:
+
+> Photos or Videos, and Other User Content.
+
+Proposed:
+> Photos or Videos, Other User Content, and Other Usage Data.
+
+And added after item 8's sentence:
+> Other Usage Data is the record of each sign-in that the project's hosted instance keeps for 90 days.
+
 These stay true and stay as they are: *"holds it in memory only, for at most an hour"* for the project's own
 instance, the paragraph on *no error tracker*, and *"The app contains no analytics, no telemetry, no crash
 reporting and no session recording."* The app sends nothing new.
@@ -737,10 +772,6 @@ reporting and no session recording."* The app sends nothing new.
 
    Proposed:
    > The server's admin pages show none of your consumer health data, except where somebody wrote about it in a report, an appeal or a decision. Looking up a rider's account there is logged. The owner, who signs in to the server itself, can also read its database and backup files directly, which leaves no entry anywhere.
-
-   If Q7 is not accepted, items 4 and 9 lose their exceptions. In 4, *", in the words they were written in"* becomes
-   *", with their dates and outcomes and not their words"*, and *", except where somebody wrote about one in a report, an appeal or a
-   decision"* goes. In 9, *", except where somebody wrote about it in a report, an appeal or a decision"* goes.
 
    The sentence before it, *"A moderation decision, such as a suspension, is written to…"*, changes as in 4.
 
@@ -777,13 +808,13 @@ the Act and not legal advice.
 | 18 | *"every page still reads with a one-time code, and no change can be made."* | *"the pages that name no rider still read with a one-time code. Riders, Sign-ins, Audit, Accounts, Rooms and Log need a confirmed passkey, and no change can be made."* |
 | 19 | *"No entry names a code, a session, an address or a passkey."* | *"No entry names a code, a session or an address. A sign-in names the passkey used, and a look-up or a change names the account id it is about."* |
 | 20 | *"a code session here can read every page and add one passkey, and nothing else."* | *"a code session here can add one passkey and read the pages that name no rider, and nothing else."* |
-| 21 | *"Until the owner rules on it, **this listener grants nothing the tunnel does not**."* | if Q8 is accepted: *"An edge that did so would still have to sign in. **Riders, Sign-ins and Audit are on this listener and not on the tunnel, so here the sign-in is what protects them**: they open only for a passkey made for this listener's own address and confirmed on the host. Before you confirm a passkey, check that its id and the time it was added are those of the one you just added."* The measurement before it stays as it is. If Q8 is not accepted: *"Riders, Sign-ins and Audit are not served on Docker Desktop, because of this."* |
+| 21 | *"Until the owner rules on it, **this listener grants nothing the tunnel does not**."* | *"An edge that did so would still have to sign in. **Riders, Sign-ins and Audit are on this listener and not on the tunnel, so here the sign-in is what protects them**: they open only for a passkey made for this listener's own address and confirmed on the host. Before you confirm a passkey, check that its id and the time it was added are those of the one you just added."* The measurement before it stays as it is.  |
 
-21a. **The address of the admin pages on the server machine.** Everywhere the guide gives `http://localhost:8788` for `/admin`
-    (and `docs/self-hosting/home-machine.md` and `docs/self-hosting/vps.md` do too), it becomes:
-    > *"the address that `operator admin-code` prints, which looks like `http://oyl-abcd1234.localhost:8788/admin`. Each instance has its own, so another program on this computer is never sent your sign-in. `localhost:8788/admin` shows you the right one. A passkey you added at `localhost` does not work here: mint a code, add one again, confirm it on the host, and revoke the old one."*
+**21a. The address of the admin pages on the server machine.** Everywhere the guide gives `http://localhost:8788` for `/admin`
+(and `docs/self-hosting/home-machine.md` and `docs/self-hosting/vps.md` do too), it becomes:
+> *"the address that `operator admin-code` prints, which looks like `http://oyl-abcd1234.localhost:8788/admin`. Each instance has its own, so another program on this computer is never sent your sign-in. `localhost:8788/admin` shows you the right one. A passkey you added at `localhost` does not work here: mint a code, add one again, confirm it on the host, and revoke the old one."*
 
-    The first-run setup stays at `http://localhost:8788/setup`.
+The first-run setup stays at `http://localhost:8788/setup`.
 
 22. And a new section, *Riders, sign-ins and the audit log*: what each page shows; the two settings (sign-in
     records, and the country file with its credit), both off; that an operator who turns records on should tell
@@ -801,7 +832,7 @@ which #5124 writes.
 | 22a | *"Every device key the rider holds is refused at sign-in, every session they had ends at once, and other riders stop seeing them. **Nothing they own is deleted.**"* | the same, and *"You can also do this from **Riders** on the admin pages. It is the same action, with the same notice to the rider and the same entry in this log."* |
 | 22b | *"The rider can sign in again and is visible again."* | the same, and *"This too can be done from **Riders**."* |
 | 22c | *"The **operator log** (#2602, migration 0040) — what the owner did as the instance's operator, from the app's Operate area or the CLI — is kept the same way: append-only in the schema, **kept when an account is erased**, and refused to `migrate … down` while it holds an entry"* | *"The **operator log** (#2602, migration 0040) is what the owner did as the instance's operator, from the app's Operate area, the admin pages or the CLI, and which riders the owner looked up on the admin pages. It is append-only in the schema too, **kept when an account is erased**, and refused to `migrate … down` while it holds an entry. Unlike the moderation log, **each entry is cleared after 3 years**, and the instance logs that it did so"* |
-| 22d | *"It also means **do not write a rider's personal details into a reason**. Write what they did."* | the same, and, if Q7 is accepted, *"The admin pages show the reason too, to the owner alone."* |
+| 22d | *"It also means **do not write a rider's personal details into a reason**. Write what they did."* | the same, and *"The admin pages show the reason too, to the owner alone."* |
 
 **Google Play's Data safety form** (`apps/mobile/src/android/data-safety.ts`)
 
@@ -809,7 +840,7 @@ which #5124 writes.
 | --- | --- | --- | --- |
 | 23 | Location — approximate location | collected, not shared, optional; *App functionality* | the same, and the purpose *Fraud prevention, security, and compliance*. The reason gains: *"The project's hosted instance works out the country from the address when the rider signs in, keeps the country with the account for 90 days, and never the address"* |
 | 24 | Personal info — User IDs | *App functionality*, *Account management* | the same, and *Fraud prevention, security, and compliance*. The reason gains: *"The project's hosted instance keeps when and how each device signed in, for 90 days"* |
-| 25 | App activity | not collected | Q5 |
+| 25 | App activity — Other actions | not collected, in the one row *App activity* | a row of its own (Q5): collected, not shared, optional; *Fraud prevention, security, and compliance*. The reason: *"The project's hosted instance keeps when and how each device signed in, for 90 days. It is not a record of what the rider does in the app"*. The rest of *App activity* stays not collected, but for *Other user-generated content*, which has its row |
 
 **Apple's App Privacy label** (`apps/mobile/src/ios/app-privacy.ts`)
 
@@ -817,54 +848,41 @@ which #5124 writes.
 | --- | --- | --- | --- |
 | 26 | Coarse Location | collected, linked to you, *App Functionality* | no change to the answer: Apple counts security under *App Functionality*. The reason gains the sentence in 23 |
 | 27 | User ID | collected, linked to you, *App Functionality* | no change to the answer. The reason gains the sentence in 24 |
-| 28 | Product Interaction, and Other Usage Data | not collected | Q5 |
+| 28 | Other Usage Data | not collected | collected, linked to you, not used for tracking, *App Functionality*, where Apple counts security (Q5). The reason is the one in 25 |
+| 29 | Product Interaction | not collected | no change: nothing records what a rider does in the app |
 
 The forms are filed again with the app version that follows, and not later than the day records are
 switched on, because the answers are about the service as well as the app.
 
-## Questions for the maintainer
+## The questions, and the answers
 
-Each says what is built if this ADR is accepted and the question is not answered.
+Answered by the maintainer on 2026-12-30, but for Q6. Q1 was the author's to settle.
 
 - **Q1 — The country file.** Settled in D-4 as a technical choice: DB-IP's, with its credit line. The other file
   needs no credit but depends on one person.
-- **Q2 — The moderation log.** Decision 5 keeps *admin actions* 3 years. The moderation log has no term, and
-  the policy names none. *Recommended*: leave it as it is here, and decide its term with reports and
-  appeals. It is the evidence a suspended rider's appeal rests on. The Audit page says which log an entry is
-  from, so the difference can be seen. **Unanswered: no term, as today.**
-- **Q3 — Reading in the app.** *Recommended*: do not log it. The app's screens show open reports and riders who
-  wait, and the proposed words say that reading there is not logged. **Unanswered: not logged.**
-- **Q4 — How often the passkey is asked for.** *Recommended*: 15 minutes for reading, and every time for an
-  email address or a change. Shorter is safer against a stolen cookie and more tiring. **Unanswered: 15
-  minutes.**
+- **Q2 — How long is the moderation log kept?** Decision 5 keeps *admin actions* 3 years, and the policy names
+  no term for the other log. **Answer: no end date for now.** It is the evidence a suspended rider's appeal
+  rests on, so its term is decided with reports and appeals. The Audit page says which log an entry is from.
+- **Q3 — Is reading in the app logged?** The app's screens show open reports and riders who wait. **Answer:
+  no**, and the proposed words say so.
+- **Q4 — How often is the passkey asked for?** **Answer: every 15 minutes** for reading, and every time for an
+  email address or a change. Shorter is safer against a stolen cookie and more tiring.
 - **Q5 — Is a sign-in *activity* for the stores?** Google has *Other actions* and Apple *Other Usage Data*, and
-  neither names a sign-in. *Recommended*: declare it in both, as collected, linked to the account and
-  for security, because declaring too much is the smaller mistake. The policy's list of Apple's types
-  then gains *Other Usage Data*. **Unanswered: declared in both.**
-- **Q6 — The words in D-11.** Read them, and say which to change. **Unanswered: nothing is published, so
-  nothing here is switched on for the hosted instance.**
-- **Q7 — Words typed in reports and appeals.** Decision 2 says the Riders page never shows a ride, a place
-  or health data. No query fetches any, but a reporter or a rider can write about one. *Recommended*: show
-  their words on one rider's page, within D-7's limits, and say so in the policy as items 4 and 9 do. The
-  other way is to leave the words to the app's Moderation screen, and show here only that a report or an
-  appeal exists. Decision 2 then holds with no exception, and a case cannot be judged from the computer.
-  **Unanswered: the second is what is built.** The pages show that a report, an appeal or a decision exists,
-  its dates and its outcome, and none of the typed words, a moderator's reason and the answer to an appeal
-  included.
-- **Q8 — Docker Desktop.** On a self-hosted instance there, a tunnel that somebody altered can connect to
-  the admin listener, and the sign-in is then what stops it (D-8). *Recommended*: accept it, for these
-  reasons: it would need a passkey the operator confirmed on the host, the hosted instance is not affected,
-  and the guide says it. The other way is to serve the four new pages only where the operator has set
-  `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS`, as the hosted instance does. **Unanswered: the second is what is
-  built.**
-
-  **What the second does on Docker Desktop.** With the setting empty, as it is there, the four new pages are
-  not served to anybody, so an altered tunnel cannot reach them and neither can the operator. **What it does
-  not do**: it does not keep the tunnel off the listener. Accounts, Rooms, Log, Keys and the rest are still
-  there, with the sign-in as their lock, as today. And it cannot help an operator who sets the variable on
-  Docker Desktop to get the pages back: the tunnel and the operator's browser arrive from one address there,
-  so a list that admits one admits the other. The instance cannot tell that it runs on Docker Desktop. The
-  guide has to say not to set it there, and nothing enforces that.
+  neither names a sign-in. **Answer: declare it in both**, as collected, linked to the account and for
+  security, because declaring too much is the smaller mistake. Items 8a, 25 and 28 have it.
+- **Q6 — The words in D-11.** ⚠️ **Open.** Nothing is published and nothing here is switched on for the hosted
+  instance until the maintainer has read them and answered.
+- **Q7 — Are the words typed in reports and appeals shown?** Decision 2 says the Riders page never shows a ride,
+  a place or health data. No query fetches any, but a reporter or a rider can write about one. **Answer: yes,
+  within D-7's limits**, as a stated exception to decision 2, and the policy is to say so (items 4 and 9). The
+  other way was to leave the words to the app's Moderation screen. Decision 2 would then have no exception,
+  and a case could not be judged from the computer.
+- **Q8 — Is the exposure on Docker Desktop acceptable?** On a self-hosted instance there, a tunnel that somebody
+  altered can connect to the admin listener, and the sign-in is then what stops it (D-8). **Answer: yes, with
+  the guide saying so** (item 21). It would need a passkey the operator confirmed on the host, and the hosted
+  instance is not affected. The other way was to serve the four new pages only where the operator has set
+  `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS`. On Docker Desktop that would have kept the operator out as well, and it
+  would not have kept the tunnel off the listener.
 
 ## Consequences
 
