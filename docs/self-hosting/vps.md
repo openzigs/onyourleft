@@ -161,14 +161,14 @@ What it does, in short (the script's header says why for each):
    password and is not in the `sudo` group, so removing the rule first would leave no way to root. Do it
    in this order:
 
-   1. In the SSH session, open a root shell and **keep it open until the end of this step**. Set a long
-      random password on the ops user, keep it in your password manager, and add the user to the `sudo`
-      group:
+   1. In the SSH session, open a root shell and **keep it open until the end of this step**. Add the
+      ops user to the `sudo` group, then set a long random password on it and keep that in your password
+      manager. `passwd` comes last because it would read any line pasted after it:
 
       ```bash
       sudo -i
-      passwd <ops user>
       usermod -aG sudo <ops user>
+      passwd <ops user>
       ```
 
       Then list the user's groups, and take it out of `docker` and `lxd` (section 2) if either is there:
@@ -179,7 +179,15 @@ What it does, in short (the script's header says why for each):
       gpasswd -d <ops user> docker   # only if the list names it
       ```
 
-   2. **Prove the password from a second terminal**, in a new SSH session, while the rule is still there:
+   2. **Prove the password from a second terminal**, while the rule is still there. Log in as in item 1 with
+      `-o ControlPath=none` added: without it, an SSH config that shares connections reuses the first
+      login and its old groups.
+
+      ```bash
+      ssh -o ControlPath=none <ops user>@<the box's address>
+      ```
+
+      Then, in that session:
 
       ```bash
       id -nG             # must name sudo, and neither docker nor lxd
@@ -189,7 +197,7 @@ What it does, in short (the script's header says why for each):
       `sudo -v` asks here although `sudo true` does not yet, because the `sudo` group's own rule wants the
       password. If it refuses the password, set it again in the root shell. **If it asks for nothing, or
       `id` does not name `sudo`, stop and leave the rule where it is**: put the group or the password right
-      in the root shell, open another new session, and prove it again.
+      in the root shell, log in again with that same `ssh` command, and prove it again.
    3. Only then, in the root shell, find every rule that asks for no password. Check a copy of the rules
       without cloud-init's file, and go on only if every line ends in `parsed OK`:
 
@@ -224,22 +232,30 @@ What it does, in short (the script's header says why for each):
       run `rm -r /root/sudoers-new /root/sudoers-new.conf` in it first.
 
    **If you are ever locked out of `sudo`**, your provider's rescue system is the way back: it boots the
-   box from another disk and logs you in as root there. Mount the box's root partition at `/mnt`, set a
-   new password, unmount it and boot normally again:
+   box from another disk and logs you in as root there. Mount the box's root partition at `/mnt`, and run
+   these **one at a time**:
+
+   ```bash
+   chroot /mnt usermod -aG sudo <ops user>
+   ```
+
+   ```bash
+   chroot /mnt visudo -c     # must say parsed OK
+   ```
 
    ```bash
    chroot /mnt passwd <ops user>
-   chroot /mnt usermod -aG sudo <ops user>
-   chroot /mnt visudo -c     # must say parsed OK
    ```
+
+   Then unmount it and boot normally again.
+
+   To undo the whole step instead, run `mv /mnt/root/90-cloud-init-users /mnt/etc/sudoers.d/` there. That
+   makes the ops user root without a password again, so do this step again afterwards.
 
    **After a restore or a move to a new server, a rebuild or `cloud-init clean`, run `check.sh --inside`
    (section 4.2) before anything else**: cloud-init runs its first-boot steps again when the instance ID
    changes, which can write the rule back and lock the password again. If the `sudo` line FAILs, do this
-   whole step again, setting the password first.
-
-   To undo the whole step instead, run `mv /mnt/root/90-cloud-init-users /mnt/etc/sudoers.d/` there. That
-   makes the ops user root without a password again, so do this step again afterwards.
+   whole step again, with a new password.
 
    Nothing the project runs needs `sudo` without a password: its timers run as root from systemd, the
    login push runs from PAM, and `oyl-release` asks you for the password and sends it (section 6.4). What
