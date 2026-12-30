@@ -224,7 +224,7 @@ Then the log entry is written, and only then is anything about a rider read.
 
 | Who asks | Where | The answer |
 | --- | --- | --- |
-| Anybody, with any cookie, token, method or header | the hosted main listener, and a self-hosted one behind a funnel (`OYL_INSTANCE_REMOTE_PATH=funnel`) | exactly what the instance gives for a path that does not exist: status 404, `not_found`, the same body **and the same headers** |
+| Anybody, with any cookie, token, method or header | the hosted main listener, and a self-hosted one behind a funnel (`OYL_INSTANCE_REMOTE_PATH=funnel`) | exactly what the instance gives the same request for a path that does not exist: status 404, the same body **and the same headers**. That is `not_found` as JSON, or, on the hosted instance, the page a browser gets there (#5114) |
 | Anybody | through the hosted proxy | the proxy's own 404, one answer for every path under `/admin` |
 | Anybody, with a `Host` that is not this listener's | a listener that serves admin pages | 421: one page with the right address, the same for every path. No cookie is read |
 | Anybody, while the pages lack a setting they need | the same | 503: one page, the same for every path but the stylesheet and the script. It may name the setting, never its value. With no origin set there is no `Host` to compare, so this comes first |
