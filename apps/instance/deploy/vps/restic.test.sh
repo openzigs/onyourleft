@@ -1395,8 +1395,8 @@ else
 fi
 # No released file has a name the comparison leaves out.
 left_out="$(grep -oE -- '--exclude=[^ ]+' <<< "${compare}" | sed 's/^--exclude=//')"
-if [ -n "${left_out}" ] && released="$(git -C "${HERE}/../../../.." ls-files)" && [ -n "${released}" ] &&
-  ! tr / '\n' <<< "${released}" | grep -qxF "${left_out}"; then
+if [ -n "${left_out}" ] && released="$(git -C "${HERE}/../../../.." ls-files | tr / '\n')" && [ -n "${released}" ] &&
+  ! grep -qxF "${left_out}" <<< "${released}"; then
   ok "guide: and leaves out no released file"
 else
   bad "guide: and leaves out no released file"
