@@ -285,6 +285,46 @@ describe('a block’s handle and the name it was made under (#1529)', () => {
   });
 });
 
+describe('whether a block was made by id (migration 0070)', () => {
+  it('is kept from how it was made, and giving the id later changes that alone', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write(async (store) => {
+      await store.putAthlete({
+        id: ATHLETE_A,
+        displayName: ATHLETE_A,
+        createdAt: 1,
+        registrationState: 'active',
+      });
+      await store.putBlock(ATHLETE_A, 'by-id', 2);
+      await store.putBlock(ATHLETE_A, 'by-row', 3, 'Bea');
+      // A row whose name went between two reads: still not an id the rider gave.
+      await store.putBlock(ATHLETE_A, 'by-row-unnamed', 4, null);
+    });
+    const read = async () =>
+      new Map(
+        (await h.read((store) => store.listBlocks(ATHLETE_A))).map((each) => [
+          each.blockedAthleteId,
+          each,
+        ]),
+      );
+    const first = await read();
+    expect([...first].map(([id, each]) => [id, each.byId, each.shownName])).toEqual([
+      ['by-id', true, null],
+      ['by-row', false, 'Bea'],
+      ['by-row-unnamed', false, null],
+    ]);
+
+    await h.write(async (store) => {
+      await store.putBlock(ATHLETE_A, 'by-row', 9);
+      await store.putBlock(ATHLETE_A, 'by-id', 9, 'Cy');
+    });
+    const second = await read();
+    expect(second.get('by-row')).toEqual({ ...first.get('by-row'), byId: true });
+    expect(second.get('by-id')).toEqual(first.get('by-id'));
+  });
+});
+
 describe('the moderators’ two lists, read a page at a time (#961, #1166)', () => {
   it('reads every entry of a log longer than one page, oldest first, through the paged read', async () => {
     const h = await seeded();

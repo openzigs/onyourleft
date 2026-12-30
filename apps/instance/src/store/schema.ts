@@ -454,6 +454,8 @@ export interface BlockTable {
   readonly handle: Generated<string>;
   /** The name a race's result showed the blocker on the row they blocked from, or `NULL` (#1529). */
   readonly shown_name: string | null;
+  /** 1 when the blocker gave the blocked athlete's id themselves, else 0 (migration 0070). */
+  readonly by_id: Generated<number>;
 }
 
 /** A report (#83): the reporter's row, or the room's own for a flag (#789, migration 0031). */
