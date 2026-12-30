@@ -172,9 +172,10 @@ on rides synced a month. *Higher limits* goes from what is sold.
    device keeps its own copy, as always (ADR 0036 D-3).
 2. **They lose** joining and planning, new results, comparing, and the AI allowance.
 3. **Race times they already share stay as they are** (Q12, ADR 0128 D-14 and D-16.3). Riders who could see
-   them still can. The rider sees nobody else's until they are a member again, and nothing new is added. They
-   can **stop sharing at any moment**, which clears the times for good, or delete a result. They are told so
-   when the membership or the free month ends. **Shared times are never hidden and shown again later**:
+   them still can. The rider sees nobody else's until they are a member again. **Nothing after the ride they
+   are in is added**: a race begun before the membership ended is written and may be shared as if nothing had
+   happened (ADR 0128 D-16.4). They can **stop sharing at any moment**, which clears the times for good,
+   or delete a result. They are told so when the membership or the free month ends. **Shared times are never hidden and shown again later**:
    times that vanish and come back would tell other riders who stopped paying, and when. *Instead*: clear
    them for good when a membership ends. That also tells others that something changed, though not what, and
    a rider who comes back has lost them.
@@ -193,13 +194,16 @@ the membership at *Join*, and the AI tier when the AI pacer or the AI bots start
 - **coming back** to the same ride needs no new check within **10 minutes** of the connection being lost or
   the rider leaving. After that, *Join* reads the membership again. The server cannot tell a dropped
   connection from a rider who left, so one time covers both. Without it, a lapsed member could come back
-  to an always-on ride for ever. A rider who stays in one may ride until they leave;
+  to an always-on ride for ever. A rider who stays in one may ride until they leave. **A rider refused after
+  the 10 minutes is still pedalling, so they go on riding alone**, in the same gradient session, as ADR 0128
+  D-9.2 and D-16.4 have it;
 - **an AI tier that ends mid-ride** leaves the AI pacer and AI bots as they are for that ride. Each call is
   still admitted and counted one by one (ADR 0110 point 3). If the minutes or the ceiling run out, the ride
   goes on with the app's own pacer and bots and says so, as today;
 - **what the trainer is holding is never disturbed.** None of these changes the slope or the power target
   it was given, and no payment state has any path to a trainer. The build proves it with a test that ends
-  each tier mid-ride and compares every byte sent to the trainer with the same ride left alone;
+  each tier mid-ride and compares every byte sent to the trainer with the same ride left alone. It has a
+  second case, a return refused after 11 minutes, compared with a return that failed for any other reason;
 - nothing from a payment closes a room, ends a connection or empties a seat, and a member's room goes on
   for everybody in it;
 - a ride planned while its planner was a member still takes place.
@@ -214,6 +218,8 @@ A guest needs an account, and to be 18 or over, and pays nothing.
 
 - Guests ride and race there like anybody else, and see that race's finish order for as long as the riders
   in it can (ADR 0128 proposes 7 days). *My results*, comparing and *Upcoming* rides are for members.
+  **A place taken as a guest writes no *My results* row.** The server's answer at *Join* is therefore
+  *member*, *guest* or *no*, and not only yes or no.
 - The places are the room maker's, and members in the room do not use them up. The fifth guest is told
   that the room has no guest place left.
 - **The number is a setting of the server's operator**, and 4 is the hosted server's first value. It is a
@@ -321,7 +327,7 @@ and a build that reaches the server could be submitted **once** the maintainer h
 - **a plain warning before a rider pays on the web**, on the account page, that none of it works on an iPhone
   or iPad yet;
 - **careful review notes.** Guideline 2.2 says that betas and trial versions *"don't belong on the App
-  Store"*. The app is not a beta, the server's membership is. The notes say that the app is complete, that
+  Store"*. The app is not a beta. The server is in a test. The notes say that the app is complete, that
   nothing is on sale, and what will change.
 
 B needs an ADR of its own, because it puts a price in an app for the first time, and it answers:
@@ -366,7 +372,8 @@ member saves $13 and leaves the project about $6 less.
 - it is read at three places: *Join* and planning; the comparing reads; and the AI allowance, which for the AI
   pacer and AI bots is **once, as they start**, and is then held for that ride (D-4). Tests: a tier that ends
   mid-ride closes no seat, stops no pacer and changes no byte to the trainer; a rider without one is
-  refused; a return after 11 minutes is checked again;
+  refused; a guest's race writes no *My results* row; a return refused after 11 minutes leaves the rider
+  riding alone, with the same bytes to the trainer as any failed return;
 - a guest place on a member's private room, its number a setting (D-5);
 - what the server offers on each platform, told to the app and held by the server (D-9);
 - a deletion whose cancellation failed: the one row of D-4.5, and its end;
@@ -389,18 +396,15 @@ before the terms of sale promise them.**
 $4, $35, about $7 and about $60, not $3 and $25, with D-10's payer counts. It needs the tax assumption
 as an `inferred` input, a 15% store row, the free month, and D-8's $1.60 line. The AI rows wait on #3516.
 
-**ADR 0128's plan** (#5113; it is Proposed, so its own pull request changes, not this one). Its D-16 already
-has the one test, held by the server and off by default, with nothing hidden and shown again, and no seat
-taken. Still to settle there:
+**ADR 0128's plan** (#5113; it is Proposed, so its own pull request changes, not this one). Read at
+`da6a4c928`, its D-16 agrees with this ADR: one test, held by the server and off by default; nothing hidden and
+shown again; no seat taken; the same 10 minutes; the same words; room for a guest and for Q1. Left there:
 
-- **D-16.4 counts a second *Join* to the same ride as the same ride, with no limit.** D-4 here sets 10
-  minutes, for the always-on rides above all. The two must say the same;
-- D-16 leaves two things to this ADR: an account with no membership sees *Upcoming* (Q2), and a guest needs
-  none (D-5, Q3). So the test at *Join* must let a guest in;
+- its *yes, as a guest* (D-16.1) must say that it writes no *My results* row (D-5), since D-16.1 also has the
+  row follow from the answer at *Join*;
+- it leaves two things to this ADR: an account with no membership sees *Upcoming* (Q2), and a guest needs no
+  membership (Q3);
 - D-3.8: *Home*'s card shows to an account with no membership, and its bright button is not *Join*;
-- D-16.7 says that the app has no price. Under option B that stops being true on iOS (Q1);
-- its D-13 has *"Joining needs a membership on this server."*, and D-13 below has other words for the same
-  moment. One of the two is used;
 - its build issues for joining, results and comparing each gain the test. **The first part can ship in the
   beta with the answer always yes**, since everybody has everything until it ends.
 
@@ -431,7 +435,8 @@ taken. Still to settle there:
 
 **None is changed by this ADR.** Each changes in the step that makes it untrue: the day the beta ends, or
 an iOS release that reaches the server. **A sentence inside the app needs a release before that day**, so its
-proposed words are true both before and after it.
+proposed words are true both before and after it. **The search is run again on the day**, because texts
+change until then.
 
 | Where | Now | Proposed |
 |---|---|---|
@@ -444,7 +449,7 @@ proposed words are true both before and after it.
 | The Google Play listing, whose text is not in this repository | To be read on the day | Say which features need payment, as the policy asks |
 | **In the app:** `apps/web/src/views/AboutView.tsx:166` | The project's server *"is in a beta, by invitation only, for adults in the United States"* | *"it is by invitation only, for adults in the United States"* |
 | **In the app:** `apps/web/src/views/InstanceView.tsx:149` | The same | The same words |
-| **In the app:** `apps/web/src/ride-analysis/hosted-consent.ts:200` | The consent offers *"a new account's free write-ups, given once, and … some minutes a month"* | A new version of the consent for a member with AI. Every rider it reaches is asked again |
+| **In the app:** `apps/web/src/ride-analysis/hosted-consent.ts:200` | The consent offers *"a new account's free write-ups, given once, and … some minutes a month"* | A draft for that sentence: *"…and only for what your instance gives you on it: a new account's free write-ups, given once, and, where your instance offers them to you, a number of write-ups and some minutes of the AI pacer and AI bots each month."* The rest stays. It is a new version, so riders who agreed are asked again, which needs #3982 first. **Its final text is approved separately** (Q11) |
 | `docs/privacy-policy.md:53`, `:558` | *"It is in a beta: by invitation only"* | *"It is by invitation only"*, the rest as it is |
 | `docs/hosted/consumer-health-data.md:17` | *"in a beta that is by invitation only"* | *"The hosted instance is by invitation only"* |
 | `docs/hosted/terms-of-service.md` section 1 | *"It is a beta. It may change, stop for a while or close."* | *"It may change, stop for a while or close."*, with the notice that follows |
@@ -459,9 +464,16 @@ proposed words are true both before and after it.
 | `terms-of-service.md` section 11 | *"This server is a free beta"* | *"This server is run by a small open-source project."* |
 | `docs/hosted/terms-of-sale.md` sections 2, 3 and 6 (never published) | Paying buys AI and *"higher limits"*, *"not a feature"*; $3 and $25; *"drops to the free limits"* | *"Paying buys riding with others on this server, and in the higher tier AI on our key. All of it is free on a server you run yourself."* D-1's prices, D-7's month, and D-4's words on what is kept |
 | `docs/operating-an-instance.md:672`, `:722` | *"a paying rider's write-ups"*, and that nobody holds the entitlement | *"a member with AI's"* |
+| `docs/privacy-policy.md:632`, `docs/hosted/consumer-health-data.md:112`, `docs/hosted/processing-agreements.md:22` | The mail sent is codes, and notices that *"something about your account changed"* | Add: *"and mail about the server and your membership: when the beta test ends, when your free month is about to end, before a yearly renewal, and when your membership has ended"* |
+| `docs/privacy-policy.md:1186` | What the project holds about a rider: *"your account on the project's own instance or on its hosted instance"* and what is in it | Add: *"and, on the hosted instance, your membership: which kind it is, whether it is a free month, whether it is active, when it ends, and the payment company's reference for it. It never holds your card."* |
+| `docs/privacy-policy.md:644` | What is kept for as long as the account is | Add: *"Your membership's record, for as long as your account is kept."* |
 | `docs/hosted/processing-agreements.md:24` | Paddle's agreement is not needed yet | In place before the first charge |
+| `docs/self-hosting/vps.md:711`, `:720` | *"Before the beta grows past its first invites"*, *"The invite-only first beta"* | *"The hosted server"* for *"the beta"*, or removed once #3514 is built |
+| `docs/self-hosting/vps.md:727` | 30 write-ups a month for *"a rider holding the paid entitlement, which nobody does while checkout is closed"* | *"a member with AI"* |
+| `docs/moderation/dsa-scope.md:177` | A question on taking payment stays open *"because no checkout opens"* | A new dated entry, written before a checkout opens. The dated entries of the beta stay as they are |
+| `docs/moderation/illegal-content-risk-assessment.md:426` | Lists *"any revenue, sponsorship or paid tier"* as a change that calls for a new look | The new look is made before a checkout opens, and recorded there with a date |
 | `apps/instance/src/errors.ts:226` | Free write-ups once, *"and a monthly allowance starts again next month"* | True as it stands. Read again when the tier is built |
-| [#5114](https://github.com/openzigs/onyourleft/issues/5114)'s page, not yet built | Its issue has it say there is nothing to pay **during the test**, and never that this will stay | True until the beta ends. Then: *"An account is free. Riding with others needs a membership."* Still no price there while the app can open it (D-9) |
+| [#5114](https://github.com/openzigs/onyourleft/issues/5114)'s welcome page, in the open pull request #5125 | *"Joining is free, and by invitation at present."* | True until the beta ends. Then: *"An account is free, and by invitation at present. Riding with others needs a membership."* Still no price there while the app can open it (D-9) |
 | [#3504](https://github.com/openzigs/onyourleft/issues/3504)'s text | *"Sync, history and rooms are free within limits"* | *"Sync and history are free; riding with others is for members after the beta"* |
 
 **Still true**: *"The app is free, on the App Store and on Google Play"* (`store-links.tsx:19`), that files
@@ -479,8 +491,28 @@ website is not in this repository and needs the same reading.
 - *The beta test ends on {date}. After that, riding with others on this server is for members.*
 - *This is not available on iPhone or iPad on this server.*
 - *Your membership has ended. Your rides and results are still here, and you can export or delete them.*
-- *Race times you already share can still be seen by riders who share theirs. You can stop sharing at any
-  moment.* (Shown only to a rider who shares.)
+- *Riders who rode the same race, and who share their own times, can still see the times you share. You can
+  stop sharing at any moment.* (Shown only to a rider who shares.)
+- *You are riding on alone.* (Before the first sentence above, when a return is refused in a ride.)
+
+**New mail**, for approval. Mail may give the price; the app may not:
+
+- **The beta ends**: *The beta test of the On Your Left server ends on {date}. Nothing you synced is deleted,
+  and riding alone stays free. After that day, group rides, races, results and comparing need a membership:
+  $4 a month or $35 a year, tax included. Your first month is free and needs no card. You do not have to do
+  anything, and you will not be charged unless you choose to pay.*
+- **The free month is ending**: *Your free month ends on {date}. Nothing will be charged. To go on riding with
+  others after that, choose a plan on your account page.*
+- **Before a yearly renewal**: *Your membership renews on {date} for {price}, tax included. You can cancel
+  before then on your account page.*
+- **The membership has ended**: *Your membership has ended. Your rides and results are still there, and you can
+  export or delete them at any time, for nothing.* And to a rider who shares race times, the app's sentence on
+  sharing.
+
+**New words on the account page**, where a rider pays:
+
+- *Your membership does not work on an iPhone or iPad yet.* (Until option B is built.)
+- *You are in your free month. If you pay now, your first charge is on {date}.*
 
 ## Consequences
 
@@ -522,7 +554,7 @@ enough.
 | **Q8** | The AI pacer's and AI bots' minutes after the beta? | **In the AI tier, set from the measurement** | Some for every member |
 | **Q9** | The monthly spend ceiling once memberships are sold? | **Keep $20 until the AI tier opens, then raise it by a ruling to what the sold allowances need** | ADR 0105's $50 at once |
 | **Q10** | How long is the notice that ends the beta? | **60 days** | 30, or 90 |
-| **Q11** | The words in D-13? | **Approve as written** | Changes |
+| **Q11** | The words in D-13, for the public texts, the app, the mail and the account page? **Not the AI consent**: its final text is put to you separately, when the AI tier is built | **Approve as written** | Changes |
 | **Q12** | Race times a rider already shares, when their membership ends? | **They stay as they are, and the rider can stop sharing at any moment** | Clear them for good. Hiding them and showing them again later is not offered (ADR 0128 D-16.3) |
 
 Donations (ADR 0106 Q7) stay as they were: not decided, and none recommended.
