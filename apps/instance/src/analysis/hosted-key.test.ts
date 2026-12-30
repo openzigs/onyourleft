@@ -457,6 +457,50 @@ describe('the key a job runs on, where the project’s key is metered (#3513)', 
     );
   });
 
+  it('marks the project’s key as the shared one in Share mode only, and asks for its credit before it is opened (#4002)', async () => {
+    const opener = await secret(7);
+    const { url, model } = row('op');
+    const held = (athleteId: string) => async () => ({
+      ...row(athleteId),
+      ...(await sealHostedKey(opener, { athleteId, url, model, key: KEY })),
+    });
+    const project = { ...store(false), getHostedModelKey: held('op') };
+    const read = (shared: boolean, mayUse?: (jobId: string) => boolean) =>
+      jobHostedKeyState(project, opener, 'op', 'job-1', reserved(['job-1']), shared, mayUse);
+    expect(await read(true)).toMatchObject({ kind: 'held', shared: { jobId: 'job-1' } });
+    const alone = await read(false, () => false);
+    expect(alone.kind).toBe('held');
+    expect(alone).not.toHaveProperty('shared');
+
+    // Refused before the key is opened: with no secret, opening it would say so.
+    const mayUse = vi.fn(() => false);
+    const refused = await jobHostedKeyState(
+      project,
+      undefined,
+      'op',
+      'job-1',
+      reserved(['job-1']),
+      true,
+      mayUse,
+    );
+    expect(refused).toEqual({ kind: 'unadmitted' });
+    expect(mayUse).toHaveBeenCalledExactlyOnceWith('job-1');
+
+    // A key of the rider's own is opened whatever the shared key's credit is.
+    const own = await jobHostedKeyState(
+      { ...project, getAthleteHostedKey: held('op') },
+      opener,
+      'op',
+      'job-1',
+      reserved([]),
+      true,
+      mayUse,
+    );
+    expect(own.kind).toBe('held');
+    expect(own).not.toHaveProperty('shared');
+    expect(mayUse).toHaveBeenCalledOnce();
+  });
+
   it('checks the reservation before it decrypts the project’s key, and decrypts nothing for a job without one', async () => {
     const opener = await secret(7);
     const sealed = {

@@ -857,6 +857,13 @@ key) is a second one. Keep both until the shared key's consent covers re-plans, 
 write-ups, the AI pacer and the AI bots; turning the first off needs those pages changed in the same
 step.
 
+`OYL_INSTANCE_SHARED_MODEL_REQUEST` ([#4002](https://github.com/openzigs/onyourleft/issues/4002)) adds
+your model service's own `provider` and `reasoning` fields to every request on the shared key, as one JSON
+object in single quotes in `.env`. A value it does not accept stops the instance starting.
+[`operating-an-instance.md`](../operating-an-instance.md) gives its shape and says what happens when
+the key has no credit left: a `hosted-ai-no-credit` line, `oyl_hosted_ai_no_credit_total`, and that
+kind of call paused for five minutes. No alert rule reads that metric yet.
+
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
 with any of their calls counts once. Leave it empty, so that neither runs on the key, until the owner
@@ -939,7 +946,8 @@ brought: a clone whose origin served something other than the project's `main` c
 and accept a tag signed by it. The steps below check the clone against a commit you name, for that
 case. They run with the clone's own git configuration, so they do not cover a clone changed on the
 box itself: for that, first run the checks in section 6.3, step 2 (no replace refs, no graft file,
-nothing in its configuration that runs a program, only `.sample` hooks), and stop if any fails. Then,
+nothing in its configuration that runs a program, only `.sample` hooks; its comparison with a signed tag
+comes after the first deploy), and stop if any fails. Then,
 once, before the first `deploy.sh`: on your own computer, from your own clone, note the full commit id
 of the commit you will tag (`git rev-parse <commit>`). On the box, in the clone, with nothing changed
 in it:
@@ -1010,7 +1018,7 @@ upload-pack or receive-pack program, `core.alternateRefsCommand`, `gc.recentObje
 (an `alias.remote-file` or `alias.remote-ssh` runs for a `file::` or `ssh::` remote) cannot be
 overridden, and a `protocol.` setting would only be ignored, so the preflight stops before the lock on
 any of them, in `.git/config` or in the
-worktree's `config.worktree`, with `nothing was changed`. `git config --list --show-origin` shows
+worktree's `config.worktree`, with `nothing was changed`. `git --no-pager config --list --show-origin` shows
 what to remove and which file it is in.
 
 Before it fetches the tag, it checks the way back `.deployed` records, which is the image, tag and commit
@@ -1125,9 +1133,20 @@ image `.deployed` names, and where section 8.3's timers are installed,
   later.
 - **`FAIL clone` means someone else can write to what root reads in the clone**: others, or a group that is
   neither the clone's own nor the one the deploy ran with. No deploy leaves that, so it is not put right
-  for you, with or without the timers. **Check the content of each file it names first**, `.env` by eye and
-  the rest with `git status` and `git diff` in the clone. For a folder, look for files in it you did not put
-  there. Only then take the write away, with `chmod go-w <path>`.
+  for you, with or without the timers. **If it names `.git` or the clone's folder**, what git answers there
+  may have been changed too, so before anything else do the first check of section 6.3, step 2, which reads
+  git's own files without git, runs git so that it starts nothing they name, and compares the files with the
+  released ones. If it finds anything,
+  the files in this clone may not be yours: run no more git there, deploy nothing from it, and treat the box
+  as compromised ([Runbooks](vps-runbooks.md#2-incident-the-box-may-be-compromised)).
+  **Then check the content of each file it names**, `.env` by eye and the rest with these two, in the clone.
+  For a folder, look for files in it you did not put there. Only then take the write away, with
+  `chmod go-w <path>`.
+
+  ```bash
+  git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null status --ignore-submodules=dirty
+  git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null diff --ignore-submodules=dirty --no-ext-diff --no-textconv
+  ```
 
 The `deploy.sh` that runs is the one the *last* deploy brought. So the first deploy of a tag that carries
 this change still runs without it: **deploy that same tag once more** (`oyl-release --deploy <version>`),
@@ -1225,6 +1244,20 @@ build is safe: `.env` keeps the restic image it named, the backups go on with it
 the run. Never remove `.deployed.lock` instead: that lets a second run start beside the one that hangs.
 Run `restic.sh build` again after the rollback.
 
+`kill` stops the script, but the image build it started can go on without it, and leave its image. That
+holds up neither the rollback nor the next `restic.sh build`, whose working image has a name of its own, so
+clean up afterwards, when `pgrep -af 'restic\.sh build'` prints nothing (a build that runs is using its own):
+
+```bash
+pgrep -af 'onyourleft-restic:.*-candidate'   # a step the stopped build left running
+sudo kill <process ID>                       # each one it printed, until it prints nothing
+sudo docker image ls --format '{{.Repository}}:{{.Tag}}' | grep 'onyourleft-restic:.*-candidate'
+sudo docker image rm <name>                  # each one it printed
+```
+
+No timer or container runs an image with `-candidate` in its name. After `-KILL` the build's work folder is
+left too: `/tmp/tmp.<the letters after "-candidate-">`, which you can remove.
+
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
 hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
 it carries on, and you reattach to see how it ended. Without one, a dropped session can stop
@@ -1308,24 +1341,46 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    fingerprint. Note what `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
    hosted-v<copy>^{commit}` print.
 2. On the box, in the clone, **first** check that nothing in it can change what git reads or runs, and
-   stop here if anything does:
-   - no replace refs: `git for-each-ref refs/replace/` prints nothing;
-   - no graft file: `git rev-parse --git-path info/grafts` names a file that does not exist;
-   - nothing in its configuration runs a program: `git config --list --show-origin` (every scope,
-     `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `credential`,
-     `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
-     `gc.recentobjectshook`, `protocol.`, `alias.`, `uploadpack` or `receivepack` key, and
-     `.git/hooks/` holds only the `.sample` files. *copy*'s `deploy.sh` may predate the pinned verifier
-     ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these.
+   stop here if anything does. Type each command as it is written: the options keep git from starting a
+   program the clone names.
+   - before any git, read its own files: `cat -v .git/config`, `cat -v .git/config.worktree` if there is one,
+     and `ls -A .git/hooks .git/info .git/refs/replace`. The first two set none of the keys listed below
+     (`core.askpass` is written there as `askpass` under `[core]`), `hooks` holds only the `.sample` files,
+     `info` holds only `exclude`, and `refs` once git has tidied the clone up by itself (or `refs_` and six
+     characters, if that was cut short), and `refs/replace` is not there or is empty;
+   - no replace refs: `git --no-pager for-each-ref refs/replace/` prints nothing;
+   - no graft file: `git --no-pager rev-parse --git-path info/grafts` names a file that does not exist;
+   - nothing in its configuration runs a program: `git --no-pager config --list --show-origin` (every
+     scope, `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `core.pager`,
+     `credential`, `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
+     `gc.recentobjectshook`, `protocol.`, `alias.`, `uploadpack` or `receivepack` key. *copy*'s
+     `deploy.sh` may predate the pinned verifier
+     ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these;
+   - its files are the released ones. Compare them with a fresh clone, in a new folder only you can open.
+     `<tag>` is the tag this clone is on, as you know it from your own computer, and `<the clone's folder>`
+     is the path `pwd -P` prints in the clone, so run that first:
 
-   Then check that the clone has no changes to tracked files: `git status --porcelain
-   --untracked-files=no` prints nothing. Check that the box's tags are the ones you checked: `git
-   rev-parse hosted-v<previous>^{commit}` and `git rev-parse hosted-v<copy>^{commit}` print the same
-   commits as on your computer, and the first is also the `previous_commit` in
+     ```bash
+     cd "$(mktemp -d)" && git clone --depth 1 --branch <tag> https://github.com/openzigs/onyourleft.git fresh && cd fresh
+     git tag -v <tag>
+     diff -rq --no-dereference --exclude=.git --exclude=.env --exclude=.deployed --exclude=.deployed.lock --exclude=secrets --exclude=secrets-restic --exclude=secrets-alloy . <the clone's folder>
+     ```
+
+     `git tag -v` shows a line `tag <tag>` and a good signature by the release key's fingerprint, as your
+     own computer shows it. `diff` prints nothing, except `Only in` for a file or folder you put in the
+     clone yourself. It leaves out the names that only the box has: your settings, the secrets and the
+     deploy's record. Then go back to the clone (`cd <the clone's folder>`), and remove the new folder.
+
+   Then check that the clone has no changes to tracked files: `git --no-pager
+   -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no
+   --ignore-submodules=dirty` prints nothing. Check that the box's tags are the ones you checked: `git
+   --no-pager rev-parse hosted-v<previous>^{commit}` and `git --no-pager rev-parse
+   hosted-v<copy>^{commit}` print the same commits as on your computer, and the first is also the `previous_commit` in
    `apps/instance/deploy/vps/.deployed` (`sed -n 's/^previous_commit=//p'
    apps/instance/deploy/vps/.deployed`). If any of them differs, stop here. Then check out the commit
-   you verified, not the name: `git checkout --detach "hosted-v<copy>^{commit}"`, and check that
-   `git rev-parse HEAD` prints the commit you noted for *copy*. A local branch named for the tag would
+   you verified, not the name: `git --no-pager -c core.fsmonitor=false
+   -c core.hooksPath=/dev/null checkout --detach "hosted-v<copy>^{commit}"`, and check that
+   `git --no-pager rev-parse HEAD` prints the commit you noted for *copy*. A local branch named for the tag would
    otherwise win.
 3. Run that copy's rollback: `sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
    [--interrupt-rides]`. It verifies the previous tag against the old key, restores the pre-deploy
@@ -1337,7 +1392,7 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    [#5115](https://github.com/openzigs/onyourleft/issues/5115) leaves `.env` naming the newer image** while
    the previous one runs, and a `docker compose up` by hand would then start the newer one and migrate the
    database again. Set `OYL_INSTANCE_IMAGE` in `.env` by hand to the image `.deployed` names
-   (`sed -n 's/^image=//p' .deployed`).
+   (`sed -n 's/^image=//p' apps/instance/deploy/vps/.deployed`).
 4. If step 3 refuses **before** it stops anything (a `FAIL rollback` line about the tag, the image or
    `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
    runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
@@ -1838,7 +1893,8 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   binary copied onto the DHI `static` image, which has no shell. The build is held as the instance
   image's is: both base images (the Go compiler's and the final one) verified on the box, the build's
   provenance checked against the mirror's pins, and the image refused if a layer holds a setuid, setgid
-  or capability file or if its CVE scan fails. A refused image is removed. One `build` runs at a time, and
+  or capability file or if its CVE scan fails. A refused image is removed (section 6.2 says what a
+  build you stopped can leave). One `build` runs at a time, and
   never beside a `deploy.sh` ([#5110](https://github.com/openzigs/onyourleft/issues/5110)): the second
   stops at once with a `FAIL` and changes nothing. It writes
   `OYL_RESTIC_IMAGE` into `.env`. A deploy does not rebuild it: `check.sh --inside` FAILs until `build`

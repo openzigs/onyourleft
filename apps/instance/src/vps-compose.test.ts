@@ -429,6 +429,12 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     expect(instance.get('OYL_INSTANCE_HOSTED')).toBe('${OYL_INSTANCE_HOSTED:-}');
     expect(instance.get('OYL_INSTANCE_SHARED_MODEL')).toBe('${OYL_INSTANCE_SHARED_MODEL:-off}');
     expect(ENV_TEMPLATE).toMatch(/^OYL_INSTANCE_HOSTED=$/m);
+    // #4002: the shared key's extra request fields, from .env and empty in the template.
+    expect(instance.get('OYL_INSTANCE_SHARED_MODEL_REQUEST')).toBe(
+      '${OYL_INSTANCE_SHARED_MODEL_REQUEST:-}',
+    );
+    expect(SERVE).toContain('sharedModelRequest: process.env.OYL_INSTANCE_SHARED_MODEL_REQUEST,');
+    expect(ENV_TEMPLATE).toMatch(/^OYL_INSTANCE_SHARED_MODEL_REQUEST=$/m);
   });
 
   it('sets the owner’s room ceilings of 2026-12-05: 200 sockets, 150 seated, 30 rooms, 50 a room', () => {

@@ -100,6 +100,12 @@ export type ModelFailure =
   | 'aborted'
   /** The server said this model cannot take tools (#1092 Q5: say so and stop). */
   | 'model-without-tools'
+  /**
+   * The service answered 402 on the PROJECT's shared key (#4002): it has no
+   * credit left, and ran nothing. Never said of a rider's own key or of a
+   * local model, whose 402 is `refused` as any other 4xx.
+   */
+  | 'no-credit'
   /** Any other 4xx. */
   | 'refused'
   /** Any 5xx. */

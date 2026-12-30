@@ -2509,6 +2509,8 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly allowance?: Config['allowance'];
     /** Share mode (#3512): the operator's key offered to other riders. Off unless said. */
     readonly share?: boolean;
+    /** The shared key's extra request fields (#4002): none unless said. */
+    readonly request?: Config['sharedModelRequest'];
     /** Remove the rider's own key right after the job is queued, before it runs (#3513). */
     readonly dropOwnKeyAfterQueue?: boolean;
     /**
@@ -2666,6 +2668,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           config: {
             ...(options.allowance === undefined ? {} : { allowance: options.allowance }),
             ...(options.share === true ? { shareModelKey: true as const } : {}),
+            ...(options.request === undefined ? {} : { sharedModelRequest: options.request }),
           },
         },
       );
@@ -2960,7 +2963,83 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     expect(metered.month).toEqual({ reserved: 0, spent: 0 });
   });
 
+  /** The service's answer when the key's balance is used up (#4002). */
+  const NO_CREDIT: ScriptedReply = {
+    kind: 'status',
+    status: 402,
+    body: JSON.stringify({ error: { message: `no credit for ${PLANTED_TEXT}` } }),
+  };
+  const REQUEST_FIELDS = {
+    provider: { some_option: 'value' },
+    reasoning: { another_option: false },
+  };
+
   describe('Share mode on the hosted instance (#3512, ADR 0105 D-6)', () => {
+    const rider = {
+      consent: true,
+      masking: GUARD_BODY,
+      athleteId: RIDER,
+      allowance: ALLOWANCE,
+      share: true,
+      request: REQUEST_FIELDS,
+    } as const;
+
+    it.each([
+      ['a rider’s', RIDER],
+      ['the operator’s', OPERATOR],
+    ] as const)(
+      'sends the extra request fields with every request of %s write-up on the shared key (#4002)',
+      async (_, athleteId) => {
+        const { events, requests } = await hostedJob({ ...rider, athleteId });
+        expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+        expect(requests).toHaveLength(2);
+        for (const request of requests) expect(request).toMatchObject(REQUEST_FIELDS);
+      },
+    );
+
+    it('sends none of them on a rider’s own key, whose 402 is a refusal as before (#4002)', async () => {
+      const { events, requests } = await hostedJob({
+        ...rider,
+        key: 'both',
+        script: [{ kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] }, NO_CREDIT],
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'model-refused' });
+      expect(requests).toHaveLength(2);
+      for (const request of requests) {
+        expect(request).not.toHaveProperty('provider');
+        expect(request).not.toHaveProperty('reasoning');
+      }
+    });
+
+    it('gives a free write-up back, and spends nothing, when the service has no credit for its first request (#4002)', async () => {
+      const { events, requests, metered } = await hostedJob({ ...rider, script: [NO_CREDIT] });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'model-refused' });
+      expect(requests).toHaveLength(1);
+      expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('keeps the count of a write-up its service refused for any other reason (#4002)', async () => {
+      const { events, metered } = await hostedJob({
+        ...rider,
+        script: [{ kind: 'status', status: 429, body: '{}' }],
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'model-refused' });
+      expect(metered.usage).toMatchObject({ freeWriteUps: 1 });
+    });
+
+    it('settles what was billed before the credit ran out, and counts the write-up (#4002)', async () => {
+      const { events, metered } = await hostedJob({
+        ...rider,
+        script: [{ kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] }, NO_CREDIT],
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'model-refused' });
+      expect(metered.usage).toMatchObject({ freeWriteUps: 1 });
+      expect(metered.month.reserved).toBe(0);
+      expect(metered.month.spent).toBeGreaterThan(0);
+      expect(metered.month.spent).toBeLessThan(160_000);
+    });
+
     it('an instance with Share mode off never runs another rider’s job on the operator’s key, and sends nothing', async () => {
       const { events, bodies, requests, metered } = await hostedJob({
         consent: true,
@@ -3368,6 +3447,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
    * `serviceConsent` is false — their consent to the key's service; started
    * with `allowance` and Share mode as said, on a clock the test moves.
    */
+  const METRICS = 'm'.repeat(40);
   async function hostedRide(options: {
     readonly allowance?: Config['allowance'];
     readonly share: boolean;
@@ -3387,6 +3467,14 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly athleteId?: string;
     /** #4106: the origin the consent names; the key's service unless said. */
     readonly consentOrigin?: string;
+    /** What the service answers, in order: a pick, a line and two picks unless said. */
+    readonly script?: readonly ScriptedReply[];
+    /** The shared key's extra request fields (#4002): none unless said. */
+    readonly request?: Config['sharedModelRequest'];
+    /** The operator can ask for a write-up too (#4002): their masking list and consent. */
+    readonly operatorToo?: boolean;
+    /** Nothing reaches the service before this resolves (#4002). */
+    readonly gate?: Promise<void>;
   }) {
     const who = options.athleteId ?? RIDER;
     // A bot's pick, then a pacer's line, then picks: each reporting what it read and wrote.
@@ -3396,22 +3484,28 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       text: PACER_ANSWER,
       usage: { prompt: 700, completion: 10 },
     };
-    const model = await startFakeModelServer([pick, line, pick, pick]);
-    const { bodies, fetch: hostedFetch } = internet(model.baseUrl);
+    const model = await startFakeModelServer([...(options.script ?? [pick, line, pick, pick])]);
+    const { bodies, fetch: open } = internet(model.baseUrl);
+    const hostedFetch: typeof globalThis.fetch = async (input, init) => {
+      await options.gate;
+      return open(input, init);
+    };
     const path = join(await freshDirectory(), 'instance.sqlite');
     await migrateForDeploy(path);
     const write = openServingStore(path);
     try {
       await write.registerAthlete(registrationFixture(OPERATOR));
       await write.registerAthlete(registrationFixture(RIDER));
-      await write.putSyncItem({
-        athleteId: who,
-        kind: 'masking',
-        key: MASKING_ITEM_KEY,
-        body: new TextEncoder().encode(GUARD_BODY),
-        digest: '1'.padStart(64, '0'),
-        now: 1_790_000_000,
-      });
+      for (const athleteId of options.operatorToo === true ? [who, OPERATOR] : [who]) {
+        await write.putSyncItem({
+          athleteId,
+          kind: 'masking',
+          key: MASKING_ITEM_KEY,
+          body: new TextEncoder().encode(GUARD_BODY),
+          digest: '1'.padStart(64, '0'),
+          now: 1_790_000_000,
+        });
+      }
     } finally {
       await write.close();
     }
@@ -3437,6 +3531,13 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         ...(options.share && options.consentBeforeShare !== true && who !== OPERATOR
           ? { shared: true }
           : {}),
+      });
+    }
+    if (options.operatorToo === true) {
+      await writeHostedConsentRow(path, {
+        athleteId: OPERATOR,
+        origin: HOSTED.origin,
+        recordedAt: 1,
       });
     }
     if (options.sweepFails === true) {
@@ -3484,15 +3585,16 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       }
     }
     const clock = { ms: Date.UTC(2026, 11, 9, 12, 0, 5) };
-    const { instance } = await start(
+    const { instance, lines } = await start(
       path,
-      { secretKey: new Uint8Array(32).fill(SECRET_FILL) },
+      { secretKey: new Uint8Array(32).fill(SECRET_FILL), metrics: true, metricsToken: METRICS },
       {
         hosted: { hostedFetch },
         timing: { now: () => clock.ms },
         config: {
           ...(options.allowance === undefined ? {} : { allowance: options.allowance }),
           ...(options.share ? { shareModelKey: true as const } : {}),
+          ...(options.request === undefined ? {} : { sharedModelRequest: options.request }),
         },
       },
     );
@@ -3501,18 +3603,18 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     if (tactics === undefined) throw new Error('no tactics');
     const caller = { athleteId: who } as Caller;
     /** What the store holds of December's spend and the rider's counters. */
-    const metered = async () => {
+    const metered = async (athleteId = who) => {
       const read = openServingStore(path);
       try {
         return {
           month: await read.hostedAiMonth('2026-12'),
-          usage: await read.hostedAiUsage(who, '2026-12'),
+          usage: await read.hostedAiUsage(athleteId, '2026-12'),
         };
       } finally {
         await read.close();
       }
     };
-    return { model, bodies, instance, tactics, caller, clock, metered };
+    return { model, bodies, instance, lines, tactics, caller, clock, metered };
   }
 
   describe('the AI pacer and AI bots on the project’s key (#4004)', () => {
@@ -3566,6 +3668,157 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         const read = await ride.instance.hostedSettings()?.status(caller);
         expect(read?.allowance?.rideMinutes).toEqual({ limit: 2, used: 1 });
       } finally {
+        await ride.model.close();
+      }
+    });
+
+    it('sends the extra request fields with a bot’s call and a pacer’s (#4002)', async () => {
+      const ride = await hostedRide({ allowance: MINUTES, share: true, request: REQUEST_FIELDS });
+      try {
+        const { tactics, caller } = ride;
+        await tactics.recordConsent(caller, { instance: TEST_ORIGIN, modelAddress: HOSTED.origin });
+        expect((await tactics.decide(caller, { input: TACTICS_INPUT })).ok).toBe(true);
+        expect((await tactics.pace(caller, { input: PACER_INPUT })).ok).toBe(true);
+        expect(ride.model.requests).toHaveLength(2);
+        for (const request of ride.model.requests) expect(request).toMatchObject(REQUEST_FIELDS);
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it('spends nothing on a call refused for no credit, says so to the operator with nothing of the rider’s, and sends nothing more for five minutes (#4002)', async () => {
+      const pick: ScriptedReply = {
+        kind: 'text',
+        text: ATTACK,
+        usage: { prompt: 900, completion: 12 },
+      };
+      const ride = await hostedRide({ allowance: MINUTES, share: true, script: [NO_CREDIT, pick] });
+      const refused = { ok: false, code: 'hosted_unavailable' };
+      const numbers = async () => {
+        const answer = await fetch(`${ride.instance.url}/metrics`, {
+          headers: { authorization: `Bearer ${METRICS}` },
+        });
+        return (await answer.text()).split('\n');
+      };
+      try {
+        const { tactics, caller } = ride;
+        await tactics.recordConsent(caller, { instance: TEST_ORIGIN, modelAddress: HOSTED.origin });
+        expect(await numbers()).toContain('oyl_hosted_ai_no_credit_total 0');
+        // Sent, so never the code that says nothing was; the next ask gets that one, unsent.
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'tactics_failed',
+        });
+        expect(await ride.metered()).toMatchObject({
+          month: { reserved: 0, spent: 0 },
+          usage: { rideMinutes: 1 },
+        });
+        // One line, whole; one on the counter.
+        expect(ride.lines.filter((line) => line.includes('no-credit'))).toEqual([
+          JSON.stringify({ event: 'hosted-ai-no-credit' }),
+        ]);
+        expect(await numbers()).toContain('oyl_hosted_ai_no_credit_total 1');
+
+        // The pause: neither kind of call is sent, and no other minute is counted.
+        ride.clock.ms += 5 * 60_000 - 1;
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual(refused);
+        expect(await tactics.pace(caller, { input: PACER_INPUT })).toEqual(refused);
+        expect(ride.bodies).toHaveLength(1);
+        expect((await ride.metered()).usage.rideMinutes).toBe(1);
+        // And it ends by itself.
+        ride.clock.ms += 1;
+        expect((await tactics.decide(caller, { input: TACTICS_INPUT })).ok).toBe(true);
+        expect(ride.bodies).toHaveLength(2);
+        expect(await numbers()).toContain('oyl_hosted_ai_no_credit_total 1');
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it('pauses write-ups alone after one is refused for no credit: a queued one is not sent, then one trial at a time (#4002)', async () => {
+      const steady: ScriptedReply = { kind: 'text', text: 'A steady ride.' };
+      const pick: ScriptedReply = {
+        kind: 'text',
+        text: ATTACK,
+        usage: { prompt: 900, completion: 12 },
+      };
+      let release = (): void => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const ride = await hostedRide({
+        allowance: MINUTES,
+        share: true,
+        operatorToo: true,
+        gate,
+        script: [NO_CREDIT, pick, NO_CREDIT, steady, steady],
+      });
+      try {
+        const jobs = ride.instance.analysisJobs();
+        if (jobs === undefined) throw new Error('no analysis jobs');
+        const ask = (athleteId: string) =>
+          jobs.start({ athleteId } as Caller, {
+            ...jobBody(),
+            source: 'instance-hosted',
+            endpoint: HOSTED.origin,
+          });
+        const endOf = async (athleteId: string, started: Awaited<ReturnType<typeof ask>>) => {
+          if (!started.ok) throw new Error('not started');
+          const stream = await jobs.events({ athleteId } as Caller, started.value.jobId, null);
+          return parseStream((await stream?.text()) ?? '').events.at(-1)?.data;
+        };
+        // Told apart: one was sent and refused by the service, one was never sent.
+        const sent = { status: 'failed', failure: 'model-refused' };
+        const unsent = { status: 'failed', failure: 'hosted_unavailable' };
+        const refused = { ok: false, code: 'hosted_unavailable' };
+        const counts = async () => [
+          (await ride.metered(RIDER)).usage.freeWriteUps,
+          (await ride.metered(OPERATOR)).usage.freeWriteUps,
+        ];
+
+        // Two admitted, the first at the service and the second queued behind it.
+        const first = await ask(RIDER);
+        const second = await ask(OPERATOR);
+        expect(await counts()).toEqual([1, 1]);
+        release();
+        await jobs.idle();
+        expect(await endOf(RIDER, first)).toEqual(sent);
+        expect(await endOf(OPERATOR, second)).toEqual(unsent);
+        expect(ride.bodies).toHaveLength(1);
+        expect(await counts()).toEqual([0, 0]);
+        expect((await ride.metered()).month).toEqual({ reserved: 0, spent: 0 });
+
+        // In the pause: no write-up of anybody's, while a bot's call is run.
+        expect(await ask(RIDER)).toEqual(refused);
+        expect(await ask(OPERATOR)).toEqual(refused);
+        await ride.tactics.recordConsent(ride.caller, {
+          instance: TEST_ORIGIN,
+          modelAddress: HOSTED.origin,
+        });
+        expect((await ride.tactics.decide(ride.caller, { input: TACTICS_INPUT })).ok).toBe(true);
+        expect(ride.bodies).toHaveLength(2);
+
+        // After it, with the balance still empty: one trial, and the pause again.
+        ride.clock.ms += 5 * 60_000;
+        const trial = await ask(RIDER);
+        await jobs.idle();
+        expect(await endOf(RIDER, trial)).toEqual(sent);
+        expect(await ask(OPERATOR)).toEqual(refused);
+        expect(await ask(RIDER)).toEqual(refused);
+        expect(ride.bodies).toHaveLength(3);
+        expect(await counts()).toEqual([0, 0]);
+
+        // With credit: the trial is written, and the next one is admitted at once.
+        ride.clock.ms += 5 * 60_000;
+        const written = await ask(OPERATOR);
+        await jobs.idle();
+        expect(await endOf(OPERATOR, written)).toMatchObject({ status: 'succeeded' });
+        const next = await ask(RIDER);
+        await jobs.idle();
+        expect(await endOf(RIDER, next)).toMatchObject({ status: 'succeeded' });
+        expect(await counts()).toEqual([1, 1]);
+      } finally {
+        release();
         await ride.model.close();
       }
     });

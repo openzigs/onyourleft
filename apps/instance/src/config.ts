@@ -64,10 +64,13 @@
 
 import {
   readAllowanceSettings,
+  readSharedModelRequest,
   readShareSettings,
   type AllowanceSettings,
   type RawAllowanceSettings,
+  type RawSharedModelRequest,
   type RawShareSettings,
+  type SharedModelRequest,
 } from './analysis/allowance-settings.ts';
 import { readRiderLimits, type RawRiderLimits, type RiderLimits } from './rider-limits.ts';
 import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './analysis/model-turn.ts';
@@ -139,6 +142,7 @@ export interface RawConfig
     RawSecurityTxtSettings,
     RawAllowanceSettings,
     RawShareSettings,
+    RawSharedModelRequest,
     RawRiderLimits {
   readonly host?: string | undefined;
   readonly port?: string | undefined;
@@ -391,6 +395,12 @@ export interface Config {
    * allowance. Absent: a hosted job runs on the rider's own key alone.
    */
   readonly shareModelKey?: true;
+  /**
+   * Extra fields of every request on that shared key (#4002,
+   * `analysis/allowance-settings.ts` §`readSharedModelRequest`): only with it
+   * offered. Absent: none.
+   */
+  readonly sharedModelRequest?: SharedModelRequest;
   /**
    * What one rider may keep and make (#4318, `rider-limits.ts`): absent on an
    * instance whose operator set none of them, which limits nothing.
@@ -646,6 +656,8 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
   const allowance = readAllowanceSettings(raw, problems);
   // #3512: Share mode, honoured only on the declared hosted instance.
   const share = readShareSettings(raw, allowance, problems);
+  // #4002: extra request fields, for that shared key only.
+  const sharedModelRequest = readSharedModelRequest(raw, share.shareModelKey, problems);
   // #4318: a rider's storage, rides a month and rooms a day; unset, no limit.
   const riderLimits = readRiderLimits(raw, problems);
 
@@ -690,6 +702,7 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
       securityTxt,
       ...(allowance === undefined ? {} : { allowance }),
       ...(share.shareModelKey ? { shareModelKey: true as const } : {}),
+      ...(sharedModelRequest === undefined ? {} : { sharedModelRequest }),
       ...(riderLimits === undefined ? {} : { riderLimits }),
     },
   };
