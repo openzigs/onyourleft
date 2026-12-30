@@ -160,7 +160,7 @@ import { rideTitle } from '../library/ride-title';
 import { MAXIMUM_RIDE_NOTE_CHARACTERS } from '@onyourleft/store';
 import { RiderTextBox } from '../rider-text/RiderTextBox';
 import type { RiderTextPort } from '../rider-text/rider-text-port';
-import { NOTE_WORDS } from '../rider-text/words';
+import { noteWords } from '../rider-text/words';
 import type { InstanceAnalysisPort } from '../ride-analysis/instance-analysis-port';
 import { loadLibraryBests, loadRideZones, type RideZoneAnalysis } from '../analysis/load';
 import type { AnalysisPort } from '../analysis/store-port';
@@ -1365,7 +1365,7 @@ function OneRide({
             kind="note"
             textKey={activity.id}
             maximum={MAXIMUM_RIDE_NOTE_CHARACTERS}
-            words={NOTE_WORDS}
+            words={noteWords()}
             headingLevel={3}
             // #4009: the lead sentence here, the rest one press away.
             disclosure="brief"

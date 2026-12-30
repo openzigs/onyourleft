@@ -1640,3 +1640,28 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   as a press's is. `GROUP_RIDE_CODE_VERSION` is 27 (25 is #3633's and 26 is #3445's). Built in
   `apps/web/src/game/group-ride/choice.ts` and `ride-group.ts`, `apps/web/src/game/audio-cues.ts`
   and `GameView.tsx`, and `packages/store` (`GroupRidePress` `chosen-speed`). (#3486)
+- **2026-12-29** — **The choice is above *Ride*, and says where a group is not offered**
+  ([#5057](https://github.com/openzigs/onyourleft/issues/5057)). **Accepted by the maintainer,
+  2026-12-29**, with the words and the pictures of its pull request (#5080). Q9 put the
+  choice in *Your ride* beside *Ride against a pacer*. On an upright phone that was about 1200 px
+  under the fold, below *Ride* and every route card, so a rider who did not already know of the
+  group did not meet it.
+  **What is changed:**
+  1. **The place (Q9).** The two switches, still side by side, are the first controls on the
+     chooser, above *Ride*. A trainer that was not released is still said ahead of them. Each one's
+     settings stay in *Your ride*, drawn while its switch is on. A line under the two says that
+     turning one on turns the other off, and afterwards which replaced which.
+  2. **A famous road (ADR 0112) and each of its segments offer the group.** This is D-1.1's "any
+     route the rider can already ride" and ADR 0112 D-8.1, applied; the code left them out.
+  3. **Where there is no group, the chooser says so and why**: a built-in circuit, the open world
+     and a Delivery level.
+  4. **One lap race or Delivery round leaves the kept group on.** It turns the group off for that
+     ride, says so, and the next visit opens with the group again, as it does with a kept pacer.
+  **What the maintainer ruled, 2026-12-29:**
+  1. **The new place: as built**, above *Ride*. It replaces Q9's answer.
+  2. **A built-in circuit, solo: not here.** A later issue, which supersedes ADR 0064 D-8.1, offers
+     the pacer and the group on one. The plan can ride a loop, but ADR 0064 D-8.1 makes a circuit a
+     race against bots and nothing else. The ruling of 2026-12-20, *"All courses should allow group
+     rides"*, was about a room's course (ADR 0115).
+  Nothing here sets, moves or reads a trainer target (D-6.1), and nothing a bot rides is changed.
+  Built in `apps/web/src/game/StageChooser.tsx` and `apps/web/src/game/pacer-preference.ts`. (#5057)

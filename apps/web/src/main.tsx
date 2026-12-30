@@ -102,8 +102,6 @@ import {
 import { readAnalysisEndpoint } from './camera/analysis-endpoint';
 import { riderAnalysisPort, riderAnalysisSource } from './camera/analysis-transport';
 import { instanceAnalysisEraser, pendingJobForgetter } from './ride-analysis/instance-analysis';
-import { jobSessionOf } from './ride-analysis/instance-job';
-import { createReplanPort, type ReplanPort } from './workout/replan-port';
 import { keepThisRide } from './camera/keep';
 import { discardKeptFramesWithTheRide } from './camera/kept-frame-discard';
 import {
@@ -167,11 +165,16 @@ import type { CalorieInputsPort } from './athlete/calorie-inputs-port';
 import { calorieRiderFor } from './athlete/calorie-inputs';
 import type { WorkoutGoalsPort } from './workout-goals/workout-goals-port';
 import type { RiderTextPort } from './rider-text/rider-text-port';
-import { heldInstanceSession, heldSealedSession, instanceEraser } from './instance/instance-port';
+import { instanceEraser } from './instance/instance-port';
 import { loadedFromShell, type LoadedFrom } from './instance/instance-pin';
 import type { GhostPort } from './instance/ghost-port';
 import type { PacerPort } from './instance/pacer-port';
-import { createRoutingPort, type RoutingPort } from './instance/routing-port';
+import {
+  deviceReplanPort,
+  deviceRoutingPort,
+  signInStorage,
+  type SignInParts,
+} from './sign-in-ports';
 import { browserRoutingGraphConfig } from './routing/browser-graph';
 import { routingTiers } from './routing/tiers';
 import { valhallaBrowserProvider } from './routing/valhalla-browser-provider';
@@ -360,7 +363,7 @@ async function buildPlatform(
   probe: CapabilityProbe,
   camera: CameraController | undefined,
 ): Promise<ClientPlatform> {
-  const replan = buildReplanPort();
+  const replan = deviceReplanPort(signInParts());
   const shared = {
     // #390. The camera answers "is anybody on the bike" for every recorder the
     // ride controller builds — advisory to its auto-pause and nothing else,
@@ -1303,34 +1306,6 @@ function buildRiderTextPort(): RiderTextPort {
   };
 }
 
-/**
- * Re-plans during the ride (#1244, ADR 0048 D-10): the ONE production place
- * the port is built, so `check:wiring` reports `createReplanPort` if this
- * goes. Over the sealed session the Connect screen keeps (#1192) and the one
- * instance module (ADR 0036 D-3 (a)): the re-plan routes are sealed-only, so
- * a device with no sealed session sends nothing.
- *
- * `undefined` where there is no `localStorage` or no WebCrypto, as the
- * Connect screen's port. A rider there rides the workout they loaded.
- */
-function buildReplanPort(): ReplanPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  const storage = localStorage;
-  const sealed = heldSealedSession({
-    storage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-  return createReplanPort({
-    store: localStore(),
-    athleteId: LOCAL_ATHLETE,
-    connected: () => heldInstanceSession(storage) !== undefined,
-    session: async () => jobSessionOf(await sealed()),
-  });
-}
-
 /** The workout goals panel's port (#1237): the local store, scoped to the local athlete. */
 function buildWorkoutGoalsPort(): WorkoutGoalsPort {
   return {
@@ -1347,6 +1322,16 @@ function buildWorkoutGoalsPort(): WorkoutGoalsPort {
  */
 function loadedFrom(): LoadedFrom {
   return loadedFromShell(platformCapacitor(), globalThis.location.href);
+}
+
+/** What `sign-in-ports.ts` builds over: this tab's store, athlete and key. */
+function signInParts(): SignInParts {
+  return {
+    store: localStore,
+    athleteId: LOCAL_ATHLETE,
+    loadedFrom: loadedFrom(),
+    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
+  };
 }
 
 /**
@@ -1377,29 +1362,6 @@ const STORED_PORTS = {
 } as const satisfies { readonly [K in keyof StoredPorts]-?: string };
 
 /**
- * The route planner's roads (#2008): the ONE production place a routing port
- * is built, so `check:wiring` reports `createRoutingPort` if this goes. Over
- * the sealed session the Connect screen keeps, through the one instance
- * module (ADR 0036 D-3 (a)), and only when this device is connected to an
- * instance it can seal to: with none, the planner is handed no provider and
- * draws straight lines, sending nothing. Read when the shell is drawn, so a
- * rider who connects an instance has roads the next time the app starts.
- */
-function buildRoutingPort(): RoutingPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  const port = createRoutingPort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-    // A waypoint inside one of this device's zones is never sent.
-    zones: () => localStore().listPrivacyZones(LOCAL_ATHLETE),
-  });
-  return port.offered() ? port : undefined;
-}
-
-/**
  * The route planner's engine (#2734, ADR 0097 D-1): the rider's instance when
  * this device can seal to one, else Valhalla in the browser on the graph the
  * build names, else nothing and straight lines. The in-browser engine is made
@@ -1411,7 +1373,7 @@ function buildRouting(): RoutingProvider | undefined {
   const graph = browserRoutingGraphConfig();
   const mapTilesOn = (): boolean => readMapTilesChoice(deviceStorage());
   return routingTiers({
-    instance: buildRoutingPort(),
+    instance: deviceRoutingPort(signInParts()),
     browser: graph === undefined ? undefined : () => valhallaBrowserProvider({ graph, mapTilesOn }),
     heights: buildRouteHeights(),
   });
@@ -1653,10 +1615,11 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
   // ports where there is a `localStorage`, and the side camera's pairing where
   // there is WebRTC — #529, and both side-camera screens say so where there is
   // none.
-  const signInStorage = typeof localStorage === 'undefined' ? undefined : localStorage;
+  // The copy that opens in a browser keeps no sign-in to build over (#5059).
+  const signedIn = signInStorage();
   const lateParts: LateParts = {
-    sealed: globalThis.crypto?.subtle === undefined ? undefined : signInStorage,
-    stored: signInStorage,
+    sealed: globalThis.crypto?.subtle === undefined ? undefined : signedIn,
+    stored: signedIn,
     sidePairing: sideLinkAvailable(),
   };
   const sealed = lateParts.sealed === undefined ? undefined : lateSlots<SealedPorts>(SEALED_PORTS);

@@ -886,6 +886,8 @@ import {
 } from './realistic-budget';
 import type { GuardRailPart } from './roadside-safety';
 import { MAXIMUM_DRAWN_SET } from '../net/interest';
+import { buildReleaseChannel } from '../support/release-channel';
+import { realisticDirectory } from '../support/versioned-files';
 import {
   FOLIAGE_TINT,
   MASONRY_TINT,
@@ -10354,7 +10356,7 @@ function probedCompressionExtensions(): CompressionExtensions {
  */
 export function compressedRealisticLoaders(
   extensions: CompressionExtensions,
-  transcoderPath: string = `${import.meta.env.BASE_URL}${REALISTIC_TRANSCODER_DIRECTORY}`,
+  transcoderPath: string = `${import.meta.env.BASE_URL}${realisticDirectory(REALISTIC_TRANSCODER_DIRECTORY)}`,
 ): RealisticLoaders & { readonly dispose: () => void; readonly abort: () => void } {
   // #1683: a transcoder that cannot start fails the load instead of hanging it.
   // `KTX2Loader` reads its worker's source off this static, which three's
@@ -11360,8 +11362,65 @@ export async function loadRealisticWorldPainted(
   const scheme = bicycleSchemeFor(paint);
   realisticBicycleScheme = scheme;
   const outcome = await loadRealisticWorldOnce(loaders, signal);
-  if (outcome.loaded) await repaintRealisticBicycle(scheme, loaders);
+  if (outcome.loaded) {
+    await repaintRealisticBicycle(scheme, loaders);
+    if (asksForEveryBody()) holdEveryOtherBody();
+  }
   return outcome;
+}
+
+/**
+ * Whether this build asks its host for every rider body on every ride — #5059,
+ * ADR 0123 D-8: the copy that opens in a browser, and no other. There the
+ * files come from a website's host, and the body a ride draws follows the one
+ * choice that also sets the sex calories are worked out with, which stays on
+ * the device (the owner's ruling of 2026-11-20). A native app reads its files
+ * from inside itself, and an instance's page from the rider's own server.
+ */
+function asksForEveryBody(): boolean {
+  return buildReleaseChannel() === 'web';
+}
+
+/** The other bodies' files, as bytes, for {@link asksForEveryBody}'s build. @see holdEveryOtherBody */
+const heldBodies = new Map<RiderBody, Promise<Blob>>();
+
+/**
+ * Asks the host for every body the realistic set does not already bring, in
+ * {@link REALISTIC_BODY_ORDER}, and holds the bytes for the visit — #5059.
+ *
+ * ⚠️ **Called at one moment of every ride's start, before a frame says who is
+ * drawn**, so that neither which files are asked for nor when says whom the
+ * rider chose. For the same reason {@link riderBodyOfWorld} never asks for one
+ * itself in this build, and a file that failed is asked for again here alone,
+ * at the next ride's start, whoever that ride draws.
+ *
+ * Nobody waits for it: the world has loaded, and the ride starts. The bytes are
+ * not decoded, and hold no graphics memory, until a ride draws that body; one
+ * that fails leaves the ride as it is.
+ */
+function holdEveryOtherBody(): void {
+  for (const body of REALISTIC_BODY_ORDER) {
+    if (body === REALISTIC_DEFAULT_BODY || heldBodies.has(body)) continue;
+    const held = readFileBytes(realisticUrl(REALISTIC_RIDER_BODIES[body])).then(
+      (bytes) => new Blob([bytes]),
+    );
+    heldBodies.set(body, held);
+    held.catch(() => {
+      heldBodies.delete(body);
+    });
+  }
+}
+
+/** A body's model, made from the bytes {@link holdEveryOtherBody} holds. Asks the host for nothing. */
+async function modelOfHeldBody(body: RiderBody, loaders: RealisticLoaders): Promise<Object3D> {
+  const held = heldBodies.get(body);
+  if (held === undefined) throw new Error('that rider body is not held');
+  const url = URL.createObjectURL(await held);
+  try {
+    return await loaders.model(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /**
@@ -11729,6 +11788,10 @@ function releaseRealisticWorld(world: RealisticWorld): void {
  * which is a rider in the wrong shape and not a ride that stops. Offline, the
  * file comes from the same cache the rest of the realistic set does.
  *
+ * ⚠️ **In the copy that opens in a browser it asks the host for nothing**
+ * (#5059): the model is made from bytes every ride's start asks for, whoever it
+ * draws. @see holdEveryOtherBody
+ *
  * `loaders` are the product's unless a caller hands its own, as
  * {@link loadRealisticWorld}'s are.
  */
@@ -11741,9 +11804,11 @@ export function riderBodyOfWorld(
   if (asked !== undefined) return asked;
   // `started`: the ask is made while a frame is placed, which a loader that
   // throws rather than rejecting must not stop.
-  const load = started(() => loaders.model(realisticUrl(REALISTIC_RIDER_BODIES[body]))).finally(
-    () => loaders.dispose?.(),
-  );
+  const load = started(() =>
+    asksForEveryBody()
+      ? modelOfHeldBody(body, loaders)
+      : loaders.model(realisticUrl(REALISTIC_RIDER_BODIES[body])),
+  ).finally(() => loaders.dispose?.());
   world.otherBodies.set(body, load);
   load.catch(() => {
     world.otherBodies.delete(body);

@@ -435,9 +435,20 @@
  * line on both walks, which said that every ride has the two. A ride with no
  * workout on the Ride screen has neither, and none of these sounds.
  *
+ * ⚠️ **Edited by #5059, awaiting the owner's approval of its wording**, on
+ * Devices on both walks: one line REWORDED, because it had become false (it said
+ * the native apps were planned), and one added, which links both.
+ *
  * ⚠️ **Edited by #5046, awaiting the owner's approval of its wording**, on
  * Settings on both walks: You's own line now ends "kit and bicycle", and the
  * walk, which has no store, gains the three lines the bicycle's paint says there.
+ *
+ * ⚠️ **Edited by #5057, awaiting the owner's approval of its wording**, on Home,
+ * Games and the trainer game: the first two say where a pacer and a group ride
+ * are, and the game's own line and help name the group. On its chooser the two
+ * switches moved above *Ride* with a line under them; what a group ride is
+ * ("A line of riders takes turns…", "Nobody is left behind…") is said with the
+ * group's settings once its switch is on, and its ⓘ says it before that.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';

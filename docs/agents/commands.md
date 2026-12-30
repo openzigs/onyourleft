@@ -483,6 +483,13 @@ bash scripts/check-commit-identity.test.sh
 # from, so run this before claiming a change compiles.
 pnpm run build
 
+# The copy of the app that opens in a browser (#5059, ADR 0123): the product
+# build in the mode `web-app`, into `apps/web/web-app/dist/` with the host's
+# `_headers`. The browser gate builds it itself; `web-app-release.yml` builds
+# a release's, by hand. `web-app:carry-over` adds an earlier build's files to a later one.
+pnpm --filter @onyourleft/web run build:web-app
+pnpm --filter @onyourleft/web run web-app:carry-over -- --from <earlier> --into <later>
+
 # The browser gate (#63). Builds `apps/web/` AND `apps/web/browser/` and drives
 # them in a real headless Chromium through Playwright. ⚠️ **Two builds and two
 # preview servers since #408**: an offline claim about the PRODUCT cannot be

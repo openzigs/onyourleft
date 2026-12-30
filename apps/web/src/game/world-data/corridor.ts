@@ -134,7 +134,9 @@ export type CorridorState =
     }
   | {
       readonly kind: 'unavailable';
-      /** `partial`: what arrived holds no map, and some of its tiles could not be loaded (#5076). */
+      /**
+       * `offline`: nothing came from the host, which refused or did not answer.
+       * `partial`: what arrived holds no map, and some of its tiles could not be loaded (#5076). */
       readonly why: 'offline' | 'outside-coverage' | 'refused' | 'partial';
     };
 
@@ -366,8 +368,10 @@ export function corridorStateText(state: CorridorState): string {
     case 'reading':
       return `Towns from map data: reading (${String(state.done)} of ${String(state.of)})`;
     case 'unavailable':
-      return state.why === 'partial'
-        ? PARTLY_LOADED_TEXT
+      if (state.why === 'partial') return PARTLY_LOADED_TEXT;
+      // #5059: nothing came from the host, which may be limiting this visitor.
+      return state.why === 'offline'
+        ? 'Towns from map data: the map could not be loaded, so this ride is without them'
         : 'Towns from map data: not available for this route';
     case 'off':
       switch (state.why) {

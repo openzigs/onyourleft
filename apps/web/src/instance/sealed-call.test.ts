@@ -177,7 +177,7 @@ async function playInstance(
   return played;
 }
 
-async function client(played: Played, deviceSecondsBehind = 0) {
+async function client(played: Played, deviceSecondsBehind = 0, send?: 'platform') {
   const clock = createInstanceClock();
   const signingKey = await deviceKey();
   const http = sealedInstance(
@@ -191,13 +191,36 @@ async function client(played: Played, deviceSecondsBehind = 0) {
       now: () => (T0_SECONDS - deviceSecondsBehind) * 1000,
       hybrid: negativeAnswer(),
     },
-    played.send,
+    // `'platform'`: no sender handed in, so the platform's own is used.
+    send === 'platform' ? undefined : played.send,
   );
   return { http, clock };
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe('the copy that opens in a browser — #5059', () => {
+  it.each([
+    ['web', 0],
+    ['', 2],
+  ])('in a “%s” build, %i sealed requests leave of a call and a stream', async (channel, sent) => {
+    vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', channel);
+    const played = await playInstance();
+    vi.stubGlobal('fetch', played.send);
+    const { http } = await client(played, 0, 'platform');
+    const answers = await Promise.allSettled([
+      http.call('POST', '/v1/sync', { token: 'tok', body: {} }),
+      http.stream('/v1/stream', { token: 'tok', onEvent: () => undefined }),
+    ]);
+    expect(played.send).toHaveBeenCalledTimes(sent);
+    expect(answers.map((answer) => answer.status)).toEqual(
+      sent === 0 ? ['rejected', 'rejected'] : ['fulfilled', 'fulfilled'],
+    );
+  });
 });
 
 describe('a sealed call — #1191', () => {

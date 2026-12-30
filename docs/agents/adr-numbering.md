@@ -16,13 +16,16 @@ It has the same authority as the root file. Where the text below says "this file
   taken by [#5056](https://github.com/openzigs/onyourleft/issues/5056) on 2026-12-29: the HUD's
   *Pause* eases the trainer to a flat road, and *Resume* walks the hill back. **Accepted** by the
   maintainer the same day. It
-  supersedes ADR 0087 D-5's title in part; ADR 0087 gained one dated `## Amendments` pointer. ⚠️ 0123
-  is not free: it is claimed by the open pull request for
-  [#5059](https://github.com/openzigs/onyourleft/issues/5059). The next free number is **0127**.
+  supersedes ADR 0087 D-5's title in part; ADR 0087 gained one dated `## Amendments` pointer.
+  The next free number is **0127**.
   ⚠️ **0125 is [ADR 0125](../adr/0125-a-button-may-name-the-service-a-ride-is-saved-for.md)**,
   taken by [#5064](https://github.com/openzigs/onyourleft/issues/5064) on 2026-12-29: a button may
   name the service a ride's file is saved for. **Proposed.** It would supersede ADR 0009 L1 and R3 in
   part; ADR 0009 gained one dated `## Amendments` pointer.
+  ⚠️ **0123 is [ADR 0123](../adr/0123-a-copy-of-the-app-that-opens-in-a-browser.md)**,
+  taken by [#5059](https://github.com/openzigs/onyourleft/issues/5059) on 2026-12-29: a full copy of
+  the app opens in a browser, at a permanent address on Cloudflare Pages. **Accepted**
+  the same day. It supersedes nothing.
   ⚠️ **0124 is [ADR 0124](../adr/0124-a-hard-daily-ceiling-on-map-requests.md)**,
   given to [#5060](https://github.com/openzigs/onyourleft/issues/5060) on 2026-12-29: a Worker on the
   free plan in front of the map host, so that a day's requests have a ceiling. **Accepted** the same day, and not switched on. It

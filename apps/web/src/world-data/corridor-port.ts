@@ -270,8 +270,10 @@ export function createWorldCorridorPort(options: WorldCorridorPortOptions): Worl
           const state = await fromKept(route, record);
           if (state !== undefined) return state;
         }
-        // #5060: a host that refuses is not this device being offline.
-        return { kind: 'unavailable', why: read.kind === 'offline' ? 'offline' : 'refused' };
+        // One answer for a host that refuses and one that is silent (#5059): a
+        // choice made while the gate pauses is `turned-away` whichever it was,
+        // and what the rider is told must not change with it.
+        return { kind: 'unavailable', why: 'offline' };
       case 'read':
         break;
     }

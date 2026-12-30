@@ -132,6 +132,7 @@ import {
   writeGroupRideKept,
 } from '../src/game/group-ride/choice';
 import { writeDeliveryProgress } from '../src/game/delivery/delivery-progress';
+import { PACER_STORAGE_KEY } from '../src/game/pacer-preference';
 import { RIDER_DRAFT_STORAGE_KEY, writeRiderDraftChoice } from '../src/game/rider-draft-preference';
 import { deliveryTown } from '../src/game/delivery/delivery-town-testing';
 import type { CapabilityProbe } from '../src/support/bluetooth-support';
@@ -1907,6 +1908,7 @@ async function run(): Promise<void> {
   // #3495: a shared page's origin keeps the group's setup between queries,
   // and the group writes it as it rides, so absent means off here too.
   localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
+  localStorage.removeItem(PACER_STORAGE_KEY);
   // #2967: and the rider's own Draft, on unless `?draft=off` asks.
   localStorage.removeItem(RIDER_DRAFT_STORAGE_KEY);
   if (RIDER_DRAFT_OFF) {

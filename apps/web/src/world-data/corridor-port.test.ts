@@ -1157,15 +1157,16 @@ describe('a map host that refuses — #5060', () => {
     expect(await freshStore().getWorldCorridor(ATHLETE_A, route.id)).toBeUndefined();
   });
 
-  it('is not this device being offline: the route’s map could not be read', async () => {
+  it('that sends nothing says that the map could not be loaded, as a silent one does', async () => {
     const route = await savedRoute();
     const source = countingSource(await buildArchive({ tiles: corridorTiles(route.profile) }));
     for (const from of [0, 3]) {
       refusingFrom(source, from, () => corridorError({ kind: 'http', status: 429 }));
-      expect(await load(portOver(freshStore(), source, on()), route)).toStrictEqual({
-        kind: 'unavailable',
-        why: 'refused',
-      });
+      const state = await load(portOver(freshStore(), source, on()), route);
+      expect(state).toStrictEqual({ kind: 'unavailable', why: 'offline' });
+      expect(corridorStateText(state)).toBe(
+        'Towns from map data: the map could not be loaded, so this ride is without them',
+      );
     }
   });
 

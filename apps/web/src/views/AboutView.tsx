@@ -3,10 +3,11 @@
 import type { JSX } from 'react';
 
 import { FullLogo } from '../brand/Brand';
+import { APP_VERSION } from '../instance/app-version';
 import type { InstancePort } from '../instance/instance-port';
 import { PRIVACY_POLICY_URL, SOURCE_CODE_URL } from '../privacy/policy';
 import { MAX_DATA_LOSS_SECONDS } from '../recording/recorder';
-import { useOffered } from '../shell/offered';
+import { NO_SERVER_IN_BROWSER_COPY_TEXT, useOffered } from '../shell/offered';
 import { hrefFor, routeById } from '../shell/routes';
 import {
   buildReleaseChannel,
@@ -86,7 +87,8 @@ import { useInstanceKnown, whereRidesAreText } from './where-rides-are';
  * TestFlight in the iOS app — read from the build
  * (`support/release-channel.ts`), and says the two cannot update each other
  * and that switching means an uninstall that deletes the rides on the device.
- * A browser has neither channel, so it is not shown there.
+ * A browser has neither channel, so it is not shown there — except in the copy
+ * that opens in a browser (#5059), which is a release of its own.
  */
 /**
  * Where the data lives, where no instance is offered — #1780, the iOS app's
@@ -105,6 +107,13 @@ export const ABOUT_DATA_WITHOUT_INSTANCE =
 export const ABOUT_PRIVACY_WITHOUT_INSTANCE =
   'Nothing is sent to us. There are no analytics, and the app sends your rides, your heart rate ' +
   'or your position nowhere.';
+
+/** The one thing the app can send with no instance: said wherever the camera is offered. */
+const ABOUT_CAMERA_PICTURES =
+  'The one other thing it can send is a picture from the camera, to a computer of your own on ' +
+  'your own network — and only if you set that computer up on the Camera page, switch it on, and ' +
+  'press the button that sends the picture. A side camera’s pictures go there too, as they are ' +
+  'taken, only if you also switch that on.';
 
 export function AboutView({
   instance,
@@ -160,7 +169,10 @@ export function AboutView({
               </p>
             </>
           ) : (
-            <p>{ABOUT_DATA_WITHOUT_INSTANCE}</p>
+            <>
+              <p>{ABOUT_DATA_WITHOUT_INSTANCE}</p>
+              {releaseChannel === 'web' ? <p>{NO_SERVER_IN_BROWSER_COPY_TEXT}</p> : null}
+            </>
           )}
           <p>
             Your data is local, and so is the app. The first visit needs a connection, because that
@@ -175,10 +187,25 @@ export function AboutView({
           <p>{whereRidesAreText(nativeShell, instanceKnown)}</p>
         </div>
 
-        {nativeShell ? (
+        {nativeShell || releaseChannel === 'web' ? (
           <div>
             <h2>Which copy of the app this is</h2>
             <p>{releaseChannelText(releaseChannel, undefined, offered.instance)}</p>
+            {/* #5059: a web page has no store listing to say which version it is,
+              and AGPL-3.0 section 6 is about THIS version's source. */}
+            {releaseChannel === 'web' && APP_VERSION !== undefined ? (
+              <p>
+                It is version {APP_VERSION}.{' '}
+                <a
+                  href={`${SOURCE_CODE_URL}/tree/v${APP_VERSION}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Get this version&rsquo;s source code
+                </a>{' '}
+                (opens in a new tab).
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -220,11 +247,7 @@ export function AboutView({
               <p>
                 Nothing is sent to us unless you connect to this project&rsquo;s instance. There are
                 no analytics, and the app sends your rides, your heart rate or your position nowhere
-                unless you connect to an instance, as described below. The one other thing it can
-                send is a picture from the camera, to a computer of your own on your own network —
-                and only if you set that computer up on the Camera page, switch it on, and press the
-                button that sends the picture. A side camera&rsquo;s pictures go there too, as they
-                are taken, only if you also switch that on.
+                unless you connect to an instance, as described below. {ABOUT_CAMERA_PICTURES}
               </p>
               {/* #777, #778: an instance is the one other place something goes, and only
                 when the rider connects. ⚠️ Draft wording awaiting the owner's approval
@@ -247,7 +270,10 @@ export function AboutView({
               </p>
             </>
           ) : (
-            <p>{ABOUT_PRIVACY_WITHOUT_INSTANCE}</p>
+            <p>
+              {ABOUT_PRIVACY_WITHOUT_INSTANCE}
+              {offered.sideCamera ? ` ${ABOUT_CAMERA_PICTURES}` : ''}
+            </p>
           )}
           <p>
             {/* target="_blank" so that following it inside the Android shell hands

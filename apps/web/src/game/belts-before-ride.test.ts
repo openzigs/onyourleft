@@ -23,6 +23,9 @@
  * And that the bicycle is in the paint its rider chose from a view's first
  * frame, whichever ride of a visit loaded the world (#5046).
  *
+ * And that in the browser copy the files a ride asks its host for do not say
+ * which rider it draws (#5059).
+ *
  * And that a frame's own lamps and benches reach the blobs under its scenery
  * (#4876).
  *
@@ -73,6 +76,7 @@ import {
   REALISTIC_DELIVERY_CAR,
   REALISTIC_BICYCLE,
   REALISTIC_RIDER,
+  REALISTIC_RIDER_FEMALE,
   REALISTIC_VEGETATION,
   realisticBicycleMaps,
   realisticUrl,
@@ -266,6 +270,9 @@ function loaders(): RealisticLoaders {
     dispose: committed.dispose,
   };
 }
+
+/** Node's own, for a model read from bytes the page holds; every file is answered by a stand-in. */
+const fetchOfNode = globalThis.fetch;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -2230,5 +2237,211 @@ describe('the bicycle wears the paint chosen for it from a view’s first frame 
     expect(stalled.disposed).toBe(1);
     expect(drawnNow('green-white')).toMatchObject(FILES['green-white']);
     expect(own.bicycle.every((map) => map.released === 0)).toBe(true);
+  });
+});
+
+describe('which rider body a ride draws, and what the host is asked for — #5059', () => {
+  const HER_FILE = `/realistic/${REALISTIC_RIDER_FEMALE}`;
+  const refusal = (): Promise<never> => Promise.reject(new TypeError('Failed to fetch'));
+
+  /**
+   * One visit: a renderer of its own, so that nothing an earlier case held is
+   * here, under the release channel's build. `answer` is how the host answers
+   * for her file, and `asked` every request the host sees after the world.
+   */
+  async function visit(channel: string) {
+    vi.resetModules();
+    const renderer = await import('./three-renderer');
+    const files = loaders();
+    vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', channel);
+    // The host the product's own loaders ask; `files` know theirs by path.
+    vi.stubEnv('BASE_URL', `${ORIGIN}/`);
+    const served = globalThis.fetch as unknown as (input: Request) => Promise<Response>;
+    const host = {
+      asked: [] as string[],
+      /** How often a model was read from bytes this page already held. */
+      parsed: 0,
+      answer: served,
+    };
+    const real = fetchOfNode;
+    vi.stubGlobal('fetch', (input: Request) => {
+      if (input.url.startsWith('blob:')) {
+        host.parsed += 1;
+        return real(input);
+      }
+      if (!input.url.endsWith(HER_FILE)) return served(input);
+      host.asked.push(input.url.slice(ORIGIN.length));
+      return host.answer(input);
+    });
+    const world: RealisticLoaders = {
+      ...files,
+      model: (url) => files.model(url.slice(ORIGIN.length)),
+    };
+    /** Lets what has been answered run to its end. */
+    const settled = async (): Promise<void> => {
+      for (let turn = 0; turn < 20; turn += 1) await new Promise((next) => setTimeout(next));
+    };
+    /** A ride, from the ask for its world to its first frames, and what it drew the rider in. */
+    const ride = async (body: 'female' | 'male' | undefined) => {
+      await expect(
+        renderer.loadRealisticWorldPainted(undefined, undefined, world),
+      ).resolves.toEqual({ loaded: true });
+      const atStart = [...host.asked];
+      const riders = renderer.realisticRidersOfLoadedWorld();
+      if (riders === undefined) throw new Error('no realistic world is loaded');
+      const marker: RiderMarker = {
+        kind: 'rider',
+        x: 0,
+        y: 0,
+        z: 0,
+        headingX: 0,
+        headingZ: 1,
+        lean: 0,
+        bodyLean: 0,
+        pedalling: 0,
+        crankAngle: 0,
+        rideSeconds: 1,
+        ...(body === undefined ? {} : { body }),
+      };
+      riders.place([marker]);
+      return { atStart, riders, again: () => riders.place([marker]) };
+    };
+    return { host, served, ride, settled };
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('in the browser copy asks for both bodies at every rider’s start, and draws from what it holds', async () => {
+    for (const body of ['female', 'male', undefined] as const) {
+      const { host, ride, settled } = await visit('web');
+      const first = await ride(body);
+      // Asked before a frame says who is drawn.
+      expect(first.atStart, body).toEqual([HER_FILE]);
+      if (body === 'female') {
+        await vi.waitFor(() => {
+          expect(first.riders.hasBody('female')).toBe(true);
+        });
+      } else {
+        await settled();
+        expect(first.riders.hasBody('female'), body).toBe(false);
+      }
+      first.riders.dispose();
+      // Held as bytes: a model is made of them only for a ride that draws her.
+      expect(host.parsed, body).toBe(body === 'female' ? 1 : 0);
+
+      const second = await ride(body);
+      await settled();
+      second.riders.dispose();
+      expect(host.asked, body).toEqual([HER_FILE]);
+    }
+  });
+
+  it('lets go of the address it reads her from, whether or not the model can be made', async () => {
+    const made = vi.spyOn(URL, 'createObjectURL');
+    const released = vi.spyOn(URL, 'revokeObjectURL');
+    try {
+      for (const readable of [true, false]) {
+        made.mockClear();
+        released.mockClear();
+        const { host, ride, settled } = await visit('web');
+        if (!readable) host.answer = () => Promise.resolve(new Response('not a model'));
+        const { riders } = await ride('female');
+        await vi.waitFor(() => {
+          expect(host.parsed).toBeGreaterThan(0);
+        });
+        await settled();
+        expect(riders.hasBody('female')).toBe(readable);
+        riders.dispose();
+        const addresses = made.mock.results.map((result) => result.value as string);
+        expect(addresses.length).toBeGreaterThan(0);
+        expect(released.mock.calls.map(([address]) => address)).toEqual(
+          expect.arrayContaining(addresses),
+        );
+      }
+    } finally {
+      made.mockRestore();
+      released.mockRestore();
+    }
+  });
+
+  it('draws her in a later ride of a visit that did not, and asks the host for nothing', async () => {
+    const { host, ride } = await visit('web');
+    (await ride('male')).riders.dispose();
+    const later = await ride('female');
+    await vi.waitFor(() => {
+      expect(later.riders.hasBody('female')).toBe(true);
+    });
+    later.riders.dispose();
+    expect(host.asked).toEqual([HER_FILE]);
+  });
+
+  it('in the browser copy starts the ride without waiting for the second body', async () => {
+    const { host, served, ride, settled } = await visit('web');
+    let arrive = (): void => undefined;
+    const arrived = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    host.answer = async (input) => {
+      await arrived;
+      return served(input);
+    };
+    // `ride` answers only once the world's load has.
+    const { riders, again } = await ride('female');
+    await settled();
+    expect(riders.hasBody('female')).toBe(false);
+    arrive();
+    await vi.waitFor(() => {
+      expect(riders.hasBody('female')).toBe(true);
+    });
+    again();
+    riders.dispose();
+    expect(host.asked).toEqual([HER_FILE]);
+  });
+
+  it('in the browser copy rides on when the second body is refused, and asks again at the next start, whoever is drawn', async () => {
+    for (const body of ['female', 'male'] as const) {
+      const { host, served, ride, settled } = await visit('web');
+      host.answer = refusal;
+      const first = await ride(body);
+      await settled();
+      first.again();
+      await settled();
+      // Drawn in the default body, and no frame asks for the other.
+      expect(first.riders.hasBody('female'), body).toBe(false);
+      expect(host.asked, body).toEqual([HER_FILE]);
+      first.riders.dispose();
+
+      host.answer = served;
+      const second = await ride(body);
+      expect(second.atStart, body).toEqual([HER_FILE, HER_FILE]);
+      if (body === 'female') {
+        await vi.waitFor(() => {
+          expect(second.riders.hasBody('female')).toBe(true);
+        });
+      }
+      await settled();
+      second.riders.dispose();
+      expect(host.asked, body).toEqual([HER_FILE, HER_FILE]);
+    }
+  });
+
+  it('in every other build asks for her file when a ride draws her, and never otherwise', async () => {
+    for (const channel of ['', 'play', 'app-store']) {
+      const { host, ride, settled } = await visit(channel);
+      const his = await ride('male');
+      await settled();
+      his.riders.dispose();
+      expect(host.asked, channel).toEqual([]);
+
+      const hers = await ride('female');
+      expect(hers.atStart, channel).toEqual([]);
+      await vi.waitFor(() => {
+        expect(hers.riders.hasBody('female')).toBe(true);
+      });
+      hers.riders.dispose();
+      expect(host.asked, channel).toEqual([HER_FILE]);
+    }
   });
 });

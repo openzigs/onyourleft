@@ -41,6 +41,8 @@ import {
 } from '../../testing/mount';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { circuitRoute, northRoute } from '../route-fixtures-testing';
+import { hrefForSettingsGroup } from '../../shell/routes';
+import { COMPANY_TEXT } from '../StageChooser';
 import { SOLO_DRAFT_STORAGE_KEY } from '../solo-draft-preference';
 import { NO_GAME_TRAINER, type GameTrainerPort } from '../trainer-port';
 
@@ -167,7 +169,8 @@ describe('the group ride on the picker — #3303', () => {
     expect(control.getAttribute('role')).toBe('switch');
     expect(control.checked).toBe(false);
     expect(control.disabled).toBe(false);
-    expect(description(control)).toContain('Nobody is left behind');
+    // #5057: that its riders are simulated, and that it is this or the pacer.
+    expect(description(control)).toBe(COMPANY_TEXT.either);
     expect(keyboardReachableElements(document)).toContain(control);
     expect(labelled(mounted.container, 'Group average speed, km/h')).toBeUndefined();
     expectClean();
@@ -298,6 +301,12 @@ describe('the group ride on the picker — #3303', () => {
     const control = groupSwitch(mounted.container);
     expect(control.disabled).toBe(true);
     expect(description(control)).toBe(GROUP_RIDE_UNAVAILABLE_TEXT['draft-off']);
+    // #5057: and the way to the switch that causes it, beside it.
+    const link = queryAll<HTMLAnchorElement>(mounted.container, 'a').find(
+      (each) => each.textContent === COMPANY_TEXT.draftSetting,
+    );
+    expect(link?.getAttribute('href')).toBe(hrefForSettingsGroup('games-and-world'));
+    expect(keyboardReachableElements(document)).toContain(link);
     expectClean();
   });
 
@@ -310,7 +319,9 @@ describe('the group ride on the picker — #3303', () => {
     const control = groupSwitch(mounted.container);
     expect(control.disabled).toBe(false);
     expect(control.checked).toBe(true);
-    expect(description(control)).toContain('Nobody is left behind');
+    const setup = mounted.container.querySelector('.oyl-game__group-ride') ?? undefined;
+    expect(description(setup)).toContain('Nobody is left behind');
+    expect(description(setup)).toContain('simulated riders');
     const speed = labelled<HTMLInputElement>(mounted.container, 'Group average speed, km/h');
     expect(speed?.value).toBe('30');
     expect(speed?.getAttribute('aria-invalid')).toBeNull();

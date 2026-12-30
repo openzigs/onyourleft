@@ -5,9 +5,11 @@
 import type { JSX } from 'react';
 
 import { KeptVisible } from '../design/KeptVisible';
+import { inBrowserCopy } from '../support/release-channel';
 import {
   RIDER_TEXT_DISCLOSURE_DETAIL,
   RIDER_TEXT_DISCLOSURE_LEAD,
+  RIDER_TEXT_KEPT_HERE,
   RIDER_TEXT_MODEL_WARNING,
 } from './disclosure';
 
@@ -55,6 +57,14 @@ export function RiderTextDisclosure({
  * ({@link RiderTextDisclosure}).
  */
 export function RiderTextDisclosureBrief(): JSX.Element {
+  // #5059: no instance and no model reads it there, so where it is kept is all.
+  if (inBrowserCopy()) {
+    return (
+      <KeptVisible>
+        <p className="oyl-muted">{RIDER_TEXT_KEPT_HERE}</p>
+      </KeptVisible>
+    );
+  }
   return (
     <>
       <KeptVisible>

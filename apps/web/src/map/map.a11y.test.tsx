@@ -16,6 +16,7 @@
  */
 
 import { degreesLatitude, degreesLongitude, geographicPosition } from '@onyourleft/domain';
+import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -29,7 +30,7 @@ import type { TrackSegment } from '../detail/privacy';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
 import { OSM_ATTRIBUTION, type BasemapConfig } from './basemap';
-import { MapPanel } from './MapPanel';
+import { MAP_NOT_LOADED_TEXT, MapPanel } from './MapPanel';
 import { stubMapPort } from './testing';
 import { trackGeometry, type TrackGeometry } from './track';
 
@@ -96,6 +97,17 @@ describe('the map panel passes the audit in every state', () => {
   it('with a map', async () => {
     await openPanel(<MapPanel port={stubMapPort()} basemap={BASEMAP} track={aTrack()} />);
     expectClean('the map panel with a map');
+  });
+
+  it('with a basemap that could not be loaded', async () => {
+    const port = stubMapPort();
+    await openPanel(<MapPanel port={port} basemap={BASEMAP} track={aTrack()} />);
+    await act(async () => {
+      port.created[0]?.basemapFailed?.(true);
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain(MAP_NOT_LOADED_TEXT);
+    expectClean('the map panel whose basemap could not be loaded');
   });
 
   it('with no basemap configured', async () => {

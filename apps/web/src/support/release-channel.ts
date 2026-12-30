@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/// <reference types="vite/client" />
+// The line above: `apps/mobile` reaches this file through `shell/offered.ts`, and
+// its own TypeScript project does not know the bundler's environment.
 
 /**
  * Which channel this copy of the app came from — #1745, and the iOS app's
@@ -15,20 +18,28 @@
  * ⚠️ **Read from the build, never typed.** `.github/workflows/release.yml`
  * builds the web client once per channel with `VITE_OYL_RELEASE_CHANNEL` set,
  * and packages the `direct` build into the APK and the `play` build into the
- * App Bundle. A build that sets nothing — a browser deployment, `cap run` on a
+ * App Bundle. A build that sets nothing — an instance's own page, `cap run` on a
  * developer's machine — reads as `undefined`, and the About page says so rather
  * than guessing.
  */
 
 import { platformCapacitor, shellKind, type ShellKind } from './capacitor';
 
-export type ReleaseChannel = 'play' | 'direct' | 'app-store' | 'testflight';
+export type ReleaseChannel = 'play' | 'direct' | 'app-store' | 'testflight' | 'web';
 
 /**
  * Every name {@link readReleaseChannel} accepts. #3239 added the iOS app's two:
- * `app-store` and `testflight`, which the iOS release build sets (#1778).
+ * `app-store` and `testflight`, which the iOS release build sets (#1778). #5059
+ * added `web`, the copy that opens in a browser, which `vite build --mode
+ * web-app` sets itself (`tools/web-app/web-app-build.ts`).
  */
-const RELEASE_CHANNELS: readonly ReleaseChannel[] = ['play', 'direct', 'app-store', 'testflight'];
+const RELEASE_CHANNELS: readonly ReleaseChannel[] = [
+  'play',
+  'direct',
+  'app-store',
+  'testflight',
+  'web',
+];
 
 /** The bundler environment this reads, named so a test can supply it. */
 export interface ReleaseChannelEnvironment {
@@ -36,7 +47,7 @@ export interface ReleaseChannelEnvironment {
 }
 
 /**
- * The channel a build was made for. Anything but the four names reads as none,
+ * The channel a build was made for. Anything but the five names reads as none,
  * so a misspelt value in the workflow says "not a release" rather than
  * claiming a channel.
  */
@@ -52,6 +63,16 @@ export function buildReleaseChannel(): ReleaseChannel | undefined {
   return readReleaseChannel({
     VITE_OYL_RELEASE_CHANNEL: import.meta.env.VITE_OYL_RELEASE_CHANNEL as string | undefined,
   });
+}
+
+/**
+ * Whether this is the copy that opens in a browser — #5059. It offers no
+ * instance (`shell/offered.ts`, ADR 0123 D-7), and the few sentences of the
+ * screens it does have that would speak of one ask this as they are drawn;
+ * `no-server-in-this-copy.a11y.test.tsx` reads every screen for the next.
+ */
+export function inBrowserCopy(): boolean {
+  return buildReleaseChannel() === 'web';
 }
 
 const SWITCHING =
@@ -71,8 +92,8 @@ function iosSwitching(instanceOffered: boolean): string {
 }
 
 /**
- * What the About page tells a rider in a native app about where their copy
- * came from.
+ * What the About page tells a rider in a native app, or in the copy that opens
+ * in a browser (#5059), about where their copy came from.
  *
  * @param kind which native shell (#3239), read from the real Capacitor global
  * unless a caller says: it decides only what a build with no channel says,
@@ -108,6 +129,13 @@ export function releaseChannelText(
         'This copy is the direct download: an APK file, installed from outside Google Play. The ' +
         'copy on Google Play and this one cannot update each other, because each is signed with a ' +
         `different key. ${SWITCHING}`
+      );
+    case 'web':
+      // ⚠️ Draft wording for the owner (#5059).
+      return (
+        'This is the copy that opens in a browser, at this address. The apps from the App Store ' +
+        'and Google Play keep their own rides and cannot see the ones here. To move your rides to ' +
+        'one of them, export them here and import them there.'
       );
     case undefined:
       if (kind === 'ios') {

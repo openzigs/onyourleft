@@ -234,6 +234,30 @@ async function copyOf(hit: Response): Promise<Response> {
   });
 }
 
+/**
+ * The hashed files the cached document asks for and this precache has not —
+ * #5059.
+ *
+ * `index.html` keeps its name from build to build, so a site replaced between
+ * the browser reading this worker's script and filling its cache hands an old
+ * worker the new document. Nothing fails then: every request is answered. The
+ * precache holds a page whose scripts it never fetched, and the app opens
+ * online and not offline. The document names its own scripts, so it is asked;
+ * a worker that finds another build's refuses to install, and the browser tries
+ * again with the new worker on the next visit.
+ */
+async function shellStrays(
+  cache: Cache,
+  shell: string,
+  precached: ReadonlySet<string>,
+  scope: string,
+): Promise<readonly string[]> {
+  const html = (await (await cache.match(shell))?.text()) ?? '';
+  return [...html.matchAll(/\s(?:src|href)="([^"]+)"/g)]
+    .map((match) => new URL(match[1] ?? '', shell).toString())
+    .filter((url) => refetchable(url, scope) && !precached.has(url));
+}
+
 export interface WorkerOptions {
   /** The precache, relative to the scope. Injected by the build (#406). */
   readonly precache: readonly string[];
@@ -302,6 +326,14 @@ export function attachWorker(scope: WorkerScope, options: WorkerOptions): void {
         // renderer. A half-populated precache is the "wrong storage" cause of
         // docs/agents/quality-gate.md §5's defect shape, and it would report success.
         await cache.addAll([...urls]);
+        // #5059: a site is replaced between this script's request and those.
+        const strays = await shellStrays(cache, shell, precached, scope.registration.scope);
+        if (strays.length > 0) {
+          await scope.caches.delete(cacheName);
+          throw new Error(
+            `the site changed while this version was installing: ${strays.join(', ')}`,
+          );
+        }
       })(),
     );
     // ⚠️ And no `skipWaiting()`. See this function's own comment.

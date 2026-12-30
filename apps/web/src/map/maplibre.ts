@@ -635,6 +635,39 @@ const renderer: MapRenderer = {
     map.on('moveend', () => {
       moved?.();
     });
+    /**
+     * Who hears that the basemap failed (#5059), if anybody, and what they
+     * were last told. A tile that arrives clears it only after a later move,
+     * so a view that got some of its tiles still says that others are missing.
+     *
+     * ⚠️ MapLibre does not ask again for a tile that failed, nor for the
+     * archive once its header has, so a host that refuses the first request is
+     * asked once however this map is moved. The next map made asks again, when
+     * the host's gate lets it (`map-host.ts`).
+     */
+    let toldFailed: ((failed: boolean) => void) | undefined;
+    let failed = false;
+    let movedSince = false;
+    const tell = (now: boolean): void => {
+      if (failed === now) return;
+      failed = now;
+      toldFailed?.(now);
+    };
+    map.on('movestart', () => {
+      movedSince = true;
+    });
+    map.on('error', (event) => {
+      // As MapLibre does itself for an error nobody listens to.
+      console.error(event.error);
+      if ((event as { sourceId?: unknown }).sourceId !== BASEMAP_SOURCE_ID) return;
+      movedSince = false;
+      tell(true);
+    });
+    map.on('sourcedata', (event) => {
+      if (event.sourceId === BASEMAP_SOURCE_ID && event.tile !== undefined && movedSince) {
+        tell(false);
+      }
+    });
     /** The planner's pointer, on an editable map only (#2006). */
     const edit = editable ? editing(map, direct !== undefined) : undefined;
     // #3183: the chevron is made here rather than fetched (`direction-arrows.ts`),
@@ -755,6 +788,10 @@ const renderer: MapRenderer = {
       },
       onMoved(listener: () => void): void {
         moved = listener;
+      },
+      onBasemapFailed(told: (failed: boolean) => void): void {
+        toldFailed = told;
+        if (failed) told(true);
       },
       places(): readonly MapPlace[] {
         // With map tiles off the style has no source, and asking for one
