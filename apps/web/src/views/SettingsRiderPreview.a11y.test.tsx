@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// @vitest-environment jsdom
+
+/**
+ * Settings → You with its picture of the rider — #5170, in the real shell at
+ * the real route. The renderer is stood in for: what it draws is held in
+ * `game/rider-preview.test.ts` and `game/realistic-textures.test.ts`, and what
+ * a screen of it looks like in `browser/rider-preview.browser.spec.ts`. Here
+ * is when it is asked for, what it is told, and what the page says.
+ */
+
+import {
+  athleteId as toAthleteId,
+  type AthleteRecord,
+  type BicyclePaint,
+  type KitColour,
+} from '@onyourleft/store';
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type {
+  RiderPreviewChoice,
+  RiderPreviewPicture,
+  RiderPreviewWorld,
+} from '../game/rider-preview';
+import { PREVIEW_FIRST_TURN, PREVIEW_TURN_STEP } from '../game/rider-preview';
+import { auditAccessibility, formatViolations } from '../a11y/audit';
+import { AppShell } from '../shell/AppShell';
+import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { RIDER_PREVIEW_WORDS as WORDS } from './settings/RiderPreview';
+
+const renderer = vi.hoisted(() => ({
+  imported: 0,
+  made: [] as {
+    readonly world: string;
+    readonly shown: unknown[];
+    readonly turns: number[];
+    destroyed: number;
+  }[],
+  /** What a picture answers it was drawn in, or `none` for a device with no graphics context. */
+  answers: undefined as 'realistic' | 'stylised' | 'none' | undefined,
+}));
+
+vi.mock('../game/three-renderer', () => {
+  renderer.imported += 1;
+  return {
+    createRiderPreview: (
+      _canvas: HTMLCanvasElement,
+      world: RiderPreviewWorld,
+    ): RiderPreviewPicture | undefined => {
+      const { answers } = renderer;
+      if (answers === 'none') return undefined;
+      const made = { world, shown: [] as unknown[], turns: [] as number[], destroyed: 0 };
+      renderer.made.push(made);
+      return {
+        show: (choice: RiderPreviewChoice) => {
+          made.shown.push(choice);
+          return Promise.resolve(answers ?? world);
+        },
+        turnTo: (radians) => void made.turns.push(radians),
+        resize: () => undefined,
+        destroy: () => {
+          made.destroyed += 1;
+        },
+      };
+    },
+  };
+});
+
+/** The observers a page made, whose element is out of view until {@link comeIntoView}. */
+let watching: { readonly tell: (seen: boolean) => void; live: boolean }[] = [];
+
+class FakeIntersectionObserver {
+  readonly #entry: { readonly tell: (seen: boolean) => void; live: boolean };
+  constructor(callback: (entries: { readonly isIntersecting: boolean }[]) => void) {
+    this.#entry = {
+      live: true,
+      tell: (seen) => {
+        callback([{ isIntersecting: seen }]);
+      },
+    };
+    watching.push(this.#entry);
+  }
+  observe(): void {
+    /* Nothing is laid out here: the test says when. */
+  }
+  disconnect(): void {
+    this.#entry.live = false;
+  }
+}
+
+async function comeIntoView(seen = true): Promise<void> {
+  await act(async () => {
+    for (const each of watching) if (each.live) each.tell(seen);
+    await Promise.resolve();
+  });
+  await vi.waitFor(async () => {
+    await settle();
+    if (seen) expect(document.body.textContent).not.toContain(WORDS.loading);
+  });
+}
+
+const OWNER = toAthleteId('athlete-a');
+const saved = (over: Partial<AthleteRecord>): Promise<AthleteRecord> =>
+  Promise.resolve({ id: OWNER, displayName: 'You', createdAt: 0 as never, ...over });
+
+let refuses = false;
+let mounted: Mounted | undefined;
+
+async function open(): Promise<void> {
+  globalThis.location.hash = '#/settings/selected/you';
+  mounted = await mount(
+    <AppShell
+      capabilities={{ bluetooth: undefined, secureContext: true }}
+      athleteKit={{
+        athleteId: OWNER,
+        store: {
+          setAthleteKitColour: (_id: unknown, kitColour: KitColour) =>
+            refuses ? Promise.reject(new Error('the store is full')) : saved({ kitColour }),
+        },
+      }}
+      athleteBicycle={{
+        athleteId: OWNER,
+        store: {
+          setAthleteBicyclePaint: (_id: unknown, bicyclePaint: BicyclePaint) =>
+            saved({ bicyclePaint }),
+        },
+      }}
+    />,
+  );
+  await settle();
+}
+
+function inShell(): void {
+  vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' });
+}
+
+function button(name: string): HTMLButtonElement {
+  const found = queryAll<HTMLButtonElement>(document.body, 'button').find(
+    (each) => each.textContent === name,
+  );
+  if (found === undefined) throw new Error(`no button ${name}`);
+  return found;
+}
+
+async function choose(value: string): Promise<void> {
+  await act(async () => {
+    document.querySelector<HTMLInputElement>(`input[value="${value}"]`)?.click();
+    await Promise.resolve();
+  });
+  await settle();
+}
+
+/** The picture's accessible description, by the id its canvas names. */
+function description(): string | null | undefined {
+  const canvas = document.querySelector('canvas[role="img"]');
+  return document.getElementById(canvas?.getAttribute('aria-labelledby') ?? '')?.textContent;
+}
+
+function expectClean(where: string): void {
+  const violations = auditAccessibility(document);
+  expect(violations.length === 0 ? '' : `${where}\n${formatViolations(violations)}`).toBe('');
+}
+
+beforeEach(() => {
+  renderer.made.length = 0;
+  renderer.answers = undefined;
+  watching = [];
+  refuses = false;
+  localStorage.clear();
+  vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {
+        /* Nothing is laid out here. */
+      }
+      disconnect(): void {
+        /* Nothing was observed. */
+      }
+    },
+  );
+});
+
+afterEach(() => {
+  mounted?.unmount();
+  mounted = undefined;
+  globalThis.location.hash = '';
+  vi.unstubAllGlobals();
+});
+
+describe('the rider in Settings — #5170', () => {
+  // First, while this file has asked for no picture yet.
+  it('asks for no renderer until the picture comes into view', async () => {
+    await open();
+    await comeIntoView(false);
+    expect(renderer.imported).toBe(0);
+    expect(document.body.textContent).toContain(WORDS.loading);
+    expectClean('Settings, before the picture');
+    await comeIntoView();
+    expect(renderer.imported).toBe(1);
+    expect(renderer.made).toHaveLength(1);
+  });
+
+  it('describes the rider, kit and bicycle in words, and draws what each choice saved', async () => {
+    inShell();
+    await open();
+    await comeIntoView();
+    const picture = renderer.made[0];
+    expect(picture?.world).toBe('realistic');
+    expect(description()).toBe(
+      'Male rider. Kit: Teal, the On Your Left house kit. Road bike: Green and white.',
+    );
+    await choose('purple');
+    await choose('black-green');
+    expect(picture?.shown.at(-1)).toEqual({ body: undefined, kit: 'purple', paint: 'black-green' });
+    expect(description()).toBe('Male rider. Kit: Purple. Road bike: Carbon black.');
+    expect(renderer.made, 'one picture, redrawn').toHaveLength(1);
+    expectClean('Settings, with the picture');
+  });
+
+  it('keeps what was saved when the store refuses a choice', async () => {
+    await open();
+    await comeIntoView();
+    refuses = true;
+    const before = renderer.made[0]?.shown.length;
+    await choose('purple');
+    expect(document.body.textContent).toContain('the store is full');
+    expect(renderer.made[0]?.shown).toHaveLength(before ?? -1);
+    expect(description()).toContain('Teal');
+  });
+
+  it('turns the rider with two named buttons and by dragging, and never by itself', async () => {
+    await open();
+    await comeIntoView();
+    const turns = renderer.made[0]?.turns ?? [];
+    expect(turns).toEqual([PREVIEW_FIRST_TURN]);
+    act(() => button(WORDS.turnRight).click());
+    expect(turns.at(-1)).toBeCloseTo(PREVIEW_FIRST_TURN + PREVIEW_TURN_STEP);
+    act(() => button(WORDS.turnLeft).click());
+    act(() => button(WORDS.turnLeft).click());
+    expect(turns.at(-1)).toBeCloseTo(PREVIEW_FIRST_TURN - PREVIEW_TURN_STEP);
+
+    const canvas = document.querySelector('canvas');
+    if (canvas === null) throw new Error('no picture');
+    canvas.setPointerCapture = () => undefined;
+    Object.defineProperty(canvas, 'clientWidth', { value: 300 });
+    const pointer = (type: string, clientX: number, pointerId = 1): void => {
+      const event = new MouseEvent(type, { bubbles: true, clientX });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      act(() => void canvas.dispatchEvent(event));
+    };
+    const from = turns.at(-1) ?? 0;
+    const count = turns.length;
+    pointer('pointermove', 10);
+    expect(turns, 'a finger that is not down').toHaveLength(count);
+    pointer('pointerdown', 100);
+    pointer('pointermove', 250, 2);
+    expect(turns, 'another finger').toHaveLength(count);
+    pointer('pointermove', 250);
+    expect(turns.at(-1)).toBeCloseTo(from + Math.PI / 2);
+    pointer('pointerup', 250);
+    pointer('pointermove', 0);
+    expect(turns).toHaveLength(count + 1);
+  });
+
+  it('gives the picture up when the screen is left', async () => {
+    await open();
+    await comeIntoView();
+    expect(renderer.made[0]?.destroyed).toBe(0);
+    await act(async () => {
+      globalThis.location.hash = '#/settings/selected/maps';
+      globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(document.querySelector('canvas')).toBeNull();
+    expect(renderer.made[0]?.destroyed).toBe(1);
+  });
+
+  it('says why the bicycle’s paint is not in a browser’s picture, and never asks for the realistic rider there', async () => {
+    await open();
+    await comeIntoView();
+    expect(renderer.made[0]?.world).toBe('stylised');
+    expect(document.body.textContent).toContain(WORDS.inBrowser);
+    expectClean('Settings, in a browser');
+  });
+
+  it('draws the standard rider for a rider who turned the realistic world off', async () => {
+    inShell();
+    localStorage.setItem('oyl.game.realisticWorld.v1', 'off');
+    await open();
+    await comeIntoView();
+    expect(renderer.made[0]?.world).toBe('stylised');
+    expect(document.body.textContent).toContain(WORDS.standard);
+  });
+
+  it('says so when the realistic rider could not be loaded', async () => {
+    inShell();
+    renderer.answers = 'stylised';
+    await open();
+    await comeIntoView();
+    expect(renderer.made[0]?.world).toBe('realistic');
+    expect(document.body.textContent).toContain(WORDS.notLoaded);
+  });
+
+  it.each(['with no graphics context', 'when the system takes the context back'])(
+    'says there is no picture, and leaves the choices, %s',
+    async (when) => {
+      if (when === 'with no graphics context') renderer.answers = 'none';
+      await open();
+      await comeIntoView();
+      if (when !== 'with no graphics context') {
+        act(
+          () => void document.querySelector('canvas')?.dispatchEvent(new Event('webglcontextlost')),
+        );
+      }
+      expect(document.body.textContent).toContain(WORDS.none);
+      expect(document.querySelector('canvas'), 'no empty box').toBeNull();
+      expect(queryAll(document.body, 'button').map((each) => each.textContent)).not.toContain(
+        WORDS.turnLeft,
+      );
+      await choose('purple');
+      expect(document.querySelector<HTMLInputElement>('input[value="purple"]')?.checked).toBe(true);
+      expectClean('Settings, with no picture');
+    },
+  );
+});

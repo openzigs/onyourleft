@@ -953,6 +953,13 @@ import {
 import { RiderDetail, realisticFade, standInFade, type Dissolving } from './rider-detail';
 import { riderBodyFor, riderSkinFor } from './rider-body';
 import {
+  PREVIEW_FIRST_TURN,
+  previewMarker,
+  type RiderPreviewChoice,
+  type RiderPreviewPicture,
+  type RiderPreviewWorld,
+} from './rider-preview';
+import {
   GRASS_TONE_FADE_METRES,
   GRASS_TONE_GLSL,
   gradedToneMapping,
@@ -11069,11 +11076,7 @@ async function loadEveryRealisticFile(
     }
     const riderTextures = {} as Record<RealisticRiderMap, Texture>;
     for (const each of riderMaps) {
-      const map = await each.texture;
-      // The body's own texture coordinates, which never repeat.
-      map.minFilter = LinearMipmapLinearFilter;
-      if (each.map === 'colour') map.colorSpace = SRGBColorSpace;
-      riderTextures[each.map] = map;
+      riderTextures[each.map] = asRiderMap(each.map, await each.texture);
     }
     const worn = {} as Record<RealisticBicycleMap, Texture>;
     for (const each of bicycleMaps) {
@@ -11494,6 +11497,13 @@ async function repaintRealisticBicycle(
   } finally {
     clearTimeout(limit);
   }
+}
+
+/** One of the rider's maps, told how it is read: at the body's own coordinates, which never repeat. */
+function asRiderMap(name: RealisticRiderMap, map: Texture): Texture {
+  map.minFilter = LinearMipmapLinearFilter;
+  if (name === 'colour') map.colorSpace = SRGBColorSpace;
+  return map;
 }
 
 /** One of the bicycle's maps, told how it is read. */
@@ -42667,6 +42677,391 @@ async function viewInParts(
     return undefined;
   }
   return view;
+}
+
+/* ----------------------------------------------------------------------------
+ * The rider in Settings — #5170
+ * ------------------------------------------------------------------------- */
+
+/**
+ * The light the picture is taken in: from over the viewer's left shoulder and
+ * high, so that the side turned to the viewer is lit whichever way the rider
+ * is turned. `ambient` and `direct` are the stylised pair's shares, on
+ * `world.ts` §`SunStyle`'s scale.
+ */
+const PREVIEW_SUN: SunStyle = { x: -0.42, y: 0.74, z: 0.525, ambient: 0.52, direct: 0.5 };
+
+/**
+ * The realistic rider's light: the lamp as a share of its scale, and the room
+ * round them ({@link previewRoom}). This picture's own numbers, judged by eye.
+ */
+const PREVIEW_REALISTIC = { lamp: 0.95, room: 0.72 };
+
+/** The camera: a long lens at about the height of the bars, so that no wheel swells toward it. */
+const PREVIEW_CAMERA = {
+  fieldOfViewDegrees: 16,
+  eyeMetres: 1.35,
+  /** The middle of what is drawn, and what has to fit round it whichever way the rider is turned. */
+  middleMetres: 0.85,
+  halfHeightMetres: 0.96,
+  halfWidthMetres: 0.95,
+};
+
+/**
+ * Draws with the uniforms a ride's view writes set to an open, clear place,
+ * and puts back what they held. Those are module state every view of the game
+ * shares: without this the picture was lit by the last ride's shade and dusk,
+ * and with it nothing a ride wrote is changed.
+ */
+function drawnInTheOpen(draw: () => void): void {
+  const open: readonly (readonly [{ value: unknown }, unknown])[] = [
+    [SHADE.oylShadeSun, NO_SHADE],
+    [SHADE.oylShadeAbove, NO_SHADE],
+    [SHADE.oylShadeShare, 0],
+    [LIGHT.oylStoredShare, new Vector2(0, 0)],
+    [LIGHT.oylStoredRider, new Vector2(0, 0)],
+    [RIDER_BOUNCE.oylBounceSun, new Vector3(0.1, 0.1, 0.1)],
+    [RIDER_BOUNCE.oylBounceSky, new Vector3(0.12, 0.12, 0.12)],
+    [DUSK_GLOWS.oylTailLampGlow, new Vector3(0, 0, 0)],
+    [REALISTIC_TEXTURE_LOD_BIAS, 0],
+  ];
+  const held = open.map(([uniform]) => uniform.value);
+  for (const [uniform, value] of open) uniform.value = value;
+  try {
+    draw();
+  } finally {
+    open.forEach(([uniform], at) => {
+      uniform.value = held[at];
+    });
+  }
+}
+
+/**
+ * The room the realistic rider stands in, as the light it throws on them: a
+ * pale ceiling, a darker floor, and one bright window high on the lamp's
+ * side, which is what the paint's gloss and the glasses show. Made here from
+ * numbers, so the picture needs none of the sky's files.
+ */
+function previewRoom(renderer: WebGLRenderer): Texture {
+  const room = new Scene();
+  const geometry = new SphereGeometry(10, 32, 24);
+  const position = geometry.getAttribute('position');
+  const colours = new Float32Array(position.count * 3);
+  const { x, y, z } = PREVIEW_SUN;
+  for (let at = 0; at < position.count; at += 1) {
+    const up = position.getY(at) / 10;
+    const toward = (position.getX(at) * x + up * 10 * y + position.getZ(at) * z) / 10;
+    const window = Math.max(0, toward - 0.8) * 14;
+    const light = 0.28 + 0.72 * Math.min(1, Math.max(0, up + 0.35)) + window;
+    colours.set([light, light, light], at * 3);
+  }
+  geometry.setAttribute('color', new BufferAttribute(colours, 3));
+  const material = new MeshBasicMaterial({ vertexColors: true, side: BackSide, toneMapped: false });
+  room.add(new Mesh(geometry, material));
+  const generator = new PMREMGenerator(renderer);
+  const target = generator.fromScene(room);
+  generator.dispose();
+  geometry.dispose();
+  material.dispose();
+  target.texture.addEventListener('dispose', () => {
+    target.dispose();
+  });
+  return target.texture;
+}
+
+/**
+ * The realistic rider's files for a picture, and the belt a ride would build
+ * out of them: the same body, bicycle and maps, by the same functions as
+ * {@link loadEveryRealisticFile} — and none of the world round them.
+ *
+ * Every file is asked for once and held until {@link dispose}. ⚠️ **A load is
+ * never aborted**: three joins a request for a URL already in flight, and a
+ * ride that starts meanwhile would fail with it. One that lands after
+ * `dispose` is let go of then.
+ */
+export class RiderPreviewModels {
+  readonly #loaders: RealisticLoaders;
+  readonly #textures = new Map<string, Promise<Texture>>();
+  readonly #models = new Map<string, Promise<Object3D>>();
+  readonly #bodies = new Map<RiderBody, Promise<Object3D>>();
+  #shapes: AeroBikeShapes | undefined;
+  #belt: RealisticRiderBelt | undefined;
+  #scheme: AeroBikeScheme | undefined;
+
+  constructor(loaders: RealisticLoaders) {
+    this.#loaders = loaders;
+  }
+
+  #texture(file: string): Promise<Texture> {
+    return heldOnce(this.#textures, file, () => this.#loaders.texture(realisticUrl(file)));
+  }
+
+  #model(file: string): Promise<Object3D> {
+    return heldOnce(this.#models, file, () => this.#loaders.model(realisticUrl(file)));
+  }
+
+  /**
+   * The belt with `choice`'s body in it on a bicycle in `choice`'s paint, or
+   * `undefined` where `wanted` says, once the files are here, that another
+   * choice has been made since. ⚠️ A change of paint is a new belt, and the
+   * one before it is disposed: a belt handed out is good until the next.
+   */
+  async beltFor(
+    { body, paint }: RiderPreviewChoice,
+    wanted: () => boolean,
+  ): Promise<RealisticRiderBelt | undefined> {
+    const chosen = riderBodyFor(body);
+    const scheme = bicycleSchemeFor(paint);
+    const files = realisticBicycleMaps(scheme);
+    const dressed = {} as Record<RealisticRiderMap, Texture>;
+    const worn = {} as Record<RealisticBicycleMap, Texture>;
+    const [usual, own, bicycle] = await Promise.all([
+      this.#model(REALISTIC_RIDER_BODIES[REALISTIC_DEFAULT_BODY]),
+      this.#model(REALISTIC_RIDER_BODIES[chosen]),
+      this.#model(REALISTIC_BICYCLE),
+      ...REALISTIC_RIDER_MAP_NAMES.map(async (map) => {
+        dressed[map] = asRiderMap(map, await this.#texture(REALISTIC_RIDER_MAPS[map]));
+      }),
+      ...REALISTIC_BICYCLE_MAP_NAMES.map(async (map) => {
+        worn[map] = asBicycleMap(map, await this.#texture(files[map]));
+      }),
+    ]);
+    if (!wanted()) return undefined;
+    if (this.#belt === undefined || this.#scheme !== scheme) {
+      this.#shapes ??= aeroBikeShapesOf(bicycle, scheme);
+      const shapes = this.#shapes;
+      this.#belt?.dispose();
+      this.#belt = new RealisticRiderBelt(usual, { shapes, maps: worn, scheme }, dressed, {
+        otherBodies: this.#bodies,
+      });
+      this.#scheme = scheme;
+    }
+    // Before a frame names it: a belt asked to draw a body it has not got
+    // fetches it by itself, and draws the default until then.
+    this.#belt.addBody(chosen, own);
+    return this.#belt;
+  }
+
+  dispose(): void {
+    this.#belt?.dispose();
+    this.#belt = undefined;
+    if (this.#shapes !== undefined) disposeAeroBike(this.#shapes);
+    const held = [...this.#textures.values(), ...this.#models.values()];
+    for (const texture of this.#textures.values()) {
+      void texture.then((each) => each.dispose()).catch(() => undefined);
+    }
+    for (const model of this.#models.values()) {
+      void model.then(releaseLoadedScene).catch(() => undefined);
+    }
+    // The transcoder's workers last: a file they are still on would never settle.
+    void Promise.allSettled(held).then(() => this.#loaders.dispose?.());
+  }
+}
+
+/** `key`'s load, started the first time it is asked for. */
+function heldOnce<T>(
+  held: Map<string, Promise<T>>,
+  key: string,
+  load: () => Promise<T>,
+): Promise<T> {
+  const found = held.get(key) ?? started(load);
+  held.set(key, found);
+  return found;
+}
+
+/**
+ * The scene of the picture: one rider on the ground, by the belts the game
+ * draws a rider with ({@link RiderBelt}, {@link RealisticRiderBelt}), their
+ * blob of shadow ({@link ContactShadowBelt}) and one lamp. No GPU, so the
+ * suite can read what it holds.
+ */
+export class RiderPreviewScene {
+  readonly scene = new Scene();
+  readonly #stylised = new RiderBelt();
+  readonly #shadow = new ContactShadowBelt();
+  readonly #ambient = new AmbientLight(0xffffff, 0);
+  readonly #lamp = new DirectionalLight(0xffffff, 0);
+  readonly #models: RiderPreviewModels | undefined;
+  #realistic: RealisticRiderBelt | undefined;
+  #choice: RiderPreviewChoice | undefined;
+  #turn = PREVIEW_FIRST_TURN;
+
+  /** @param models the realistic rider's, or `undefined` for a picture in the standard world. */
+  constructor(models: RiderPreviewModels | undefined) {
+    this.#models = models;
+    this.#stylised.addTo(this.scene);
+    this.#shadow.addTo(this.scene);
+    this.#lamp.position.set(PREVIEW_SUN.x, PREVIEW_SUN.y, PREVIEW_SUN.z);
+    this.scene.add(this.#ambient, this.#lamp);
+  }
+
+  /** The belt the rider is in, once there is one. @see show */
+  get belt(): RiderBelt | RealisticRiderBelt {
+    return this.#realistic ?? this.#stylised;
+  }
+
+  /** Puts `choice` in the scene, and says in which world. `undefined` where another was asked for since. */
+  async show(choice: RiderPreviewChoice): Promise<RiderPreviewWorld | undefined> {
+    this.#choice = choice;
+    const wanted = (): boolean => this.#choice === choice;
+    let belt: RealisticRiderBelt | undefined;
+    try {
+      belt = await this.#models?.beltFor(choice, wanted);
+    } catch {
+      // A file that is missing or cannot be read: the standard world's rider.
+      belt = undefined;
+    }
+    if (!wanted()) return undefined;
+    if (belt !== this.#realistic) {
+      if (this.#realistic !== undefined) this.scene.remove(this.#realistic.group);
+      belt?.addTo(this.scene);
+      this.#realistic = belt;
+    }
+    const world = belt === undefined ? 'stylised' : 'realistic';
+    this.#stylised.setShown(belt === undefined);
+    this.#ambient.intensity =
+      belt === undefined ? PREVIEW_SUN.ambient * LAMBERT_IRRADIANCE_SCALE : 0;
+    this.#lamp.intensity =
+      (belt === undefined ? PREVIEW_SUN.direct : PREVIEW_REALISTIC.lamp) * LAMBERT_IRRADIANCE_SCALE;
+    this.#place();
+    return world;
+  }
+
+  turnTo(radians: number): void {
+    this.#turn = radians;
+    this.#place();
+  }
+
+  #place(): void {
+    if (this.#choice === undefined) return;
+    const markers = [previewMarker(this.#turn, this.#choice)];
+    this.belt.setRiderKit(riderKitFor(this.#choice.kit));
+    this.belt.place(markers);
+    // Straight down: thrown to one side, it left the wheels looking off the ground.
+    this.#shadow.place(markers, { ...PREVIEW_SUN, x: 0, y: 1, z: 0 });
+  }
+
+  dispose(): void {
+    this.#choice = undefined;
+    this.#models?.dispose();
+    this.#stylised.dispose();
+    this.#shadow.dispose();
+    this.#ambient.dispose();
+    this.#lamp.dispose();
+  }
+}
+
+/** The picture on a canvas. Draws when something changed, and never otherwise. */
+class ThreeRiderPreview implements RiderPreviewPicture {
+  readonly #renderer: WebGLRenderer;
+  readonly #stage: RiderPreviewScene;
+  readonly #camera = new PerspectiveCamera(PREVIEW_CAMERA.fieldOfViewDegrees, 1, 0.5, 60);
+  #shown = false;
+  #frame: number | undefined;
+  #destroyed = false;
+
+  constructor(renderer: WebGLRenderer, stage: RiderPreviewScene) {
+    this.#renderer = renderer;
+    this.#stage = stage;
+    renderer.debug.checkShaderErrors = import.meta.env.DEV;
+    renderer.setClearColor(0x000000, 0);
+  }
+
+  async show(choice: RiderPreviewChoice): Promise<RiderPreviewWorld> {
+    const world = await this.#stage.show(choice);
+    // Another was asked for since, or the screen was left: that one answers for the picture.
+    if (world === undefined || this.#destroyed) return this.#world();
+    const { scene } = this.#stage;
+    if (world === 'realistic') scene.environment ??= previewRoom(this.#renderer);
+    scene.environmentIntensity = PREVIEW_REALISTIC.room;
+    // As a ride draws each world: the realistic one graded, the other as it is painted.
+    this.#renderer.toneMapping = world === 'realistic' ? CustomToneMapping : NoToneMapping;
+    this.#renderer.toneMappingExposure = REALISTIC_EXPOSURE;
+    // Linked off the main thread where the driver can, so that a ride being
+    // recorded is not held up while the shaders are made. @see programsLinked
+    const renderer = this.#renderer;
+    renderer.compile(scene, this.#camera);
+    await programsLinked(
+      renderer.getContext(),
+      () => renderer.info.programs ?? [],
+      () => this.#destroyed,
+    );
+    if (this.#destroyed) return world;
+    this.#shown = true;
+    this.#ask();
+    return world;
+  }
+
+  #world(): RiderPreviewWorld {
+    return this.#stage.belt instanceof RealisticRiderBelt ? 'realistic' : 'stylised';
+  }
+
+  turnTo(radians: number): void {
+    this.#stage.turnTo(radians);
+    this.#ask();
+  }
+
+  resize(widthCssPixels: number, heightCssPixels: number, devicePixelRatio: number): void {
+    if (widthCssPixels < 1 || heightCssPixels < 1) return;
+    this.#renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.#renderer.setSize(widthCssPixels, heightCssPixels, false);
+    const camera = this.#camera;
+    const { eyeMetres, middleMetres, halfHeightMetres, halfWidthMetres } = PREVIEW_CAMERA;
+    camera.aspect = widthCssPixels / heightCssPixels;
+    const slope = Math.tan((camera.fov * Math.PI) / 360);
+    // As far as holds all of the rider, and half a metre for the wheel that is nearer.
+    const away =
+      Math.max(halfHeightMetres / slope, halfWidthMetres / (slope * camera.aspect)) + 0.5;
+    camera.position.set(0, eyeMetres, away);
+    camera.lookAt(0, middleMetres, 0);
+    camera.updateProjectionMatrix();
+    this.#ask();
+  }
+
+  #ask(): void {
+    if (!this.#shown || this.#destroyed) return;
+    this.#frame ??= requestAnimationFrame(() => {
+      this.#frame = undefined;
+      drawnInTheOpen(() => {
+        this.#renderer.render(this.#stage.scene, this.#camera);
+      });
+    });
+  }
+
+  destroy(): void {
+    if (this.#destroyed) return;
+    this.#destroyed = true;
+    if (this.#frame !== undefined) cancelAnimationFrame(this.#frame);
+    this.#stage.scene.environment?.dispose();
+    this.#stage.dispose();
+    this.#renderer.dispose();
+    // As a ride's view does: a context is not collected promptly, and a browser allows a handful.
+    this.#renderer.forceContextLoss();
+  }
+}
+
+/**
+ * The picture of the rider in Settings on `canvas` — #5170, or `undefined`
+ * where there is no graphics context to draw it with. `loaders` are the
+ * product's unless a caller hands its own.
+ */
+export function createRiderPreview(
+  canvas: HTMLCanvasElement,
+  world: RiderPreviewWorld,
+  loaders?: RealisticLoaders,
+): RiderPreviewPicture | undefined {
+  let renderer: WebGLRenderer;
+  try {
+    renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
+  } catch {
+    // Not an error: a device without WebGL 2, or one out of contexts.
+    return undefined;
+  }
+  const models =
+    world === 'realistic'
+      ? new RiderPreviewModels(loaders ?? productRealisticLoaders())
+      : undefined;
+  return new ThreeRiderPreview(renderer, new RiderPreviewScene(models));
 }
 
 /** The renderer this app ships. @see GameRenderer */

@@ -38,6 +38,7 @@ import { FIND_THRESHOLD_ROUTE, hrefFor, routeById } from '../../shell/routes';
 import { formatMass, massIn, massUnit, measurementText } from '../../units/format';
 import { KIT_PALETTE } from '../../game/bicycle';
 import { BicyclePanel } from './BicyclePanel';
+import { RiderPreview } from './RiderPreview';
 import { type PanelMessage } from './shared';
 import type { SettingsViewProps } from '../SettingsView';
 
@@ -933,33 +934,36 @@ export function YouGroup({
         onRiderMassChange={onRiderMassChange}
       />
 
-      {/*
-          #2839, and the owner's ruling of 2026-11-20: the rider's one Female /
-          Male choice, which is both the rider drawn and the calorie estimate's
-          sex. Above the calorie panel, which says it uses this choice.
-        */}
-      <RiderBodyPanel
-        {...(rider === undefined ? {} : { port: rider })}
-        {...(riderBody === undefined ? {} : { riderBody })}
-        {...(onRiderBodyChange === undefined ? {} : { onRiderBodyChange })}
-      />
+      {/* #5170: the rider as these choices dress them, in view while they are made. */}
+      <RiderPreview body={riderBody} kit={kitColour} paint={bicyclePaint}>
+        {/*
+              #2839, and the owner's ruling of 2026-11-20: the rider's one Female /
+              Male choice, which is both the rider drawn and the calorie estimate's
+              sex. Above the calorie panel, which says it uses this choice.
+            */}
+        <RiderBodyPanel
+          {...(rider === undefined ? {} : { port: rider })}
+          {...(riderBody === undefined ? {} : { riderBody })}
+          {...(onRiderBodyChange === undefined ? {} : { onRiderBodyChange })}
+        />
 
-      {/* #2432. Beside the weight: the heart-rate calorie estimate needs all three. */}
-      <CalorieInputsPanel port={calorieInputs} riderMass={riderMass} riderSex={riderBody} />
+        {/* #2432. Beside the weight: the heart-rate calorie estimate needs all three. */}
+        <CalorieInputsPanel port={calorieInputs} riderMass={riderMass} riderSex={riderBody} />
 
-      {/* #623. Beside the weight: both are about the rider, and both are kept on the athlete. */}
-      <KitPanel
-        {...(kit === undefined ? {} : { port: kit })}
-        {...(kitColour === undefined ? {} : { kitColour })}
-        {...(onKitColourChange === undefined ? {} : { onKitColourChange })}
-      />
+        {/* #623. Beside the weight: both are about the rider, and both are kept on the athlete. */}
+        <KitPanel
+          {...(kit === undefined ? {} : { port: kit })}
+          {...(kitColour === undefined ? {} : { kitColour })}
+          {...(onKitColourChange === undefined ? {} : { onKitColourChange })}
+        />
 
-      {/* #5046. Beside the kit: the bicycle under it. */}
-      <BicyclePanel
-        port={bicycle}
-        bicyclePaint={bicyclePaint}
-        onBicyclePaintChange={onBicyclePaintChange}
-      />
+        {/* #5046. Beside the kit: the bicycle under it. */}
+        <BicyclePanel
+          port={bicycle}
+          bicyclePaint={bicyclePaint}
+          onBicyclePaintChange={onBicyclePaintChange}
+        />
+      </RiderPreview>
 
       {/* #3645: riders look for their thresholds here; they are set on Analysis. */}
       <ThresholdsPointer />
