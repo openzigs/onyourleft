@@ -45,6 +45,7 @@
 
 import { maskForHosted, type MaskingGuard } from '@onyourleft/analysis';
 
+import type { SharedModelRequest } from './allowance-settings.ts';
 import { createHostedModel, type SharedKeyCall } from './model.ts';
 import type {
   AgentMessage,
@@ -53,6 +54,7 @@ import type {
   ToolCallRequest,
 } from './model-turn.ts';
 import { sentRequestOf, type SentRecorder } from './sent-log.ts';
+import type { SharedCredit } from './shared-credit.ts';
 import type { OpenedHostedKey } from './source.ts';
 
 import { MASKING_ITEM_KEY, parseMaskingItem, type MaskingItemBody } from './masking-item.ts';
@@ -168,6 +170,23 @@ export function maskedConnection(
   };
 }
 
+/** What every call on the project's key shares (#4002). */
+export interface SharedKeyUse {
+  /** The operator's extra request fields, when they set some. */
+  readonly request?: SharedModelRequest | undefined;
+  /** Told how each call was answered. */
+  readonly credit?: Pick<SharedCredit, 'answered' | 'refused'> | undefined;
+}
+
+/** What `jobId`'s calls on the project's key do. */
+function sharedCall(jobId: string, use: SharedKeyUse | undefined): SharedKeyCall {
+  return {
+    ...(use?.request === undefined ? {} : { request: use.request }),
+    answered: () => use?.credit?.answered(jobId),
+    noCredit: () => use?.credit?.refused(jobId),
+  };
+}
+
 /**
  * The hosted model on the held key, behind `guard`'s masking: the ONLY place
  * the hosted connection is built (`hosted-seam.test.ts`). It is what
@@ -181,7 +200,7 @@ export function hostedBehindMasking(
   guard: MaskingGuard,
   fetch?: typeof globalThis.fetch,
   record?: SentRecorder,
-  shared?: SharedKeyCall,
+  shared?: SharedKeyUse,
 ): ModelConnection {
   return maskedConnection(
     createHostedModel({
@@ -190,7 +209,7 @@ export function hostedBehindMasking(
       apiKey: key.key,
       ...(key.reasoningTokens === undefined ? {} : { reasoningTokens: key.reasoningTokens }),
       ...(fetch === undefined ? {} : { fetch }),
-      ...(key.shared === true ? { shared: shared ?? {} } : {}),
+      ...(key.shared === undefined ? {} : { shared: sharedCall(key.shared.jobId, shared) }),
     }),
     guard,
     record,

@@ -218,7 +218,12 @@ export type AgentOutcome =
       readonly template: { readonly id: string; readonly version: string };
     }
   | { readonly kind: 'withheld'; readonly reasons: readonly ScreenReason[] }
-  | { readonly kind: 'failed'; readonly why: AgentFailure | 'hosted_unavailable' }
+  | {
+      readonly kind: 'failed';
+      readonly why: AgentFailure;
+      /** The service had no credit left and no turn before was billed (#4002): sent, and nothing to pay for. */
+      readonly unbilled?: true;
+    }
   | { readonly kind: 'cancelled' };
 
 /** The job, as the agent runs it: the athlete from the job's session, and the device-built input. */
@@ -322,15 +327,11 @@ export function messageCharacters(message: AgentMessage): number {
 
 /**
  * Which failure a turn that gave no reply is. No credit on the project's key
- * (#4002) is the source's own `hosted_unavailable`: a rider is told the service
- * is not available to them, and the operator's log says why.
+ * (#4002) is a refusal like any other to the rider, whose request was sent; the
+ * operator's log says why.
  */
-export function turnFailure(
-  failure: ModelFailure,
-): AgentFailure | 'hosted_unavailable' | 'cancelled' {
+export function turnFailure(failure: ModelFailure): AgentFailure | 'cancelled' {
   switch (failure) {
-    case 'no-credit':
-      return 'hosted_unavailable';
     case 'aborted':
       return 'cancelled';
     case 'timed-out':
@@ -343,6 +344,7 @@ export function turnFailure(
     case 'unreachable':
       return 'model-unreachable';
     case 'refused':
+    case 'no-credit':
       return 'model-refused';
     case 'server-error':
       return 'model-error';
@@ -494,10 +496,7 @@ async function agentLoop(options: AgentOptions, count: RunCount): Promise<AgentO
   let reasoningModel = model.reasoningTokens !== undefined;
   const reasoningAllowance = model.reasoningTokens ?? AGENT_TURN_REASONING_TOKENS;
 
-  const failed = (why: AgentFailure | 'hosted_unavailable'): AgentOutcome => ({
-    kind: 'failed',
-    why,
-  });
+  const failed = (why: AgentFailure): AgentOutcome => ({ kind: 'failed', why });
 
   for (;;) {
     if (signal.aborted) return { kind: 'cancelled' };
@@ -526,7 +525,10 @@ async function agentLoop(options: AgentOptions, count: RunCount): Promise<AgentO
     });
     if (!turn.ok) {
       const why = turnFailure(turn.failure);
-      return why === 'cancelled' || signal.aborted ? { kind: 'cancelled' } : failed(why);
+      if (why === 'cancelled' || signal.aborted) return { kind: 'cancelled' };
+      return turn.failure === 'no-credit' && modelCalls === 1
+        ? { kind: 'failed', why, unbilled: true }
+        : failed(why);
     }
     if (signal.aborted) return { kind: 'cancelled' };
     // What the turn cost, as the server reports it; where it reports nothing,

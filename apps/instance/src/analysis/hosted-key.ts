@@ -208,9 +208,9 @@ export type HostedKeyState =
       /**
        * The project's key, in Share mode (#4002): set by
        * {@link jobHostedKeyState} alone, for any athlete's job on it, the
-       * operator's own included. Absent on every other key.
+       * operator's own included, with that job's id. Absent on every other key.
        */
-      readonly shared?: true;
+      readonly shared?: { readonly jobId: string };
     };
 
 /** The held key, opened with `secret` if it can be. Never throws for a key it cannot read. */
@@ -348,7 +348,8 @@ export interface JobReservations {
 
 /**
  * A job that would run on the project's key, and was not admitted on it: no
- * reservation (#3513), or, on the shared key, no consent given to it (#3991).
+ * reservation (#3513), or, on the shared key, no consent given to it (#3991)
+ * or no credit left on it (#4002).
  */
 export interface UnadmittedKey {
   readonly kind: 'unadmitted';
@@ -379,6 +380,7 @@ export async function jobHostedKeyState(
   jobId: string | undefined,
   reservations: JobReservations | undefined,
   shared = false,
+  mayUse?: (jobId: string) => boolean,
 ): Promise<HostedKeyState | UnadmittedKey> {
   const holder = await jobKeyHolder(store, athleteId, shared);
   if (holder.on === 'none') return { kind: 'none' };
@@ -411,8 +413,10 @@ export async function jobHostedKeyState(
       return { kind: 'unadmitted' };
     }
   }
+  if (holder.on !== 'project' || !shared) return opened(holder.row, secret);
+  // #4002: the last thing asked before the shared key is opened, so a job
+  // admitted before the key ran out of credit sends nothing after it.
+  if (jobId === undefined || mayUse?.(jobId) === false) return { kind: 'unadmitted' };
   const state = await opened(holder.row, secret);
-  return state.kind === 'held' && holder.on === 'project' && shared
-    ? { ...state, shared: true }
-    : state;
+  return state.kind === 'held' ? { ...state, shared: { jobId } } : state;
 }

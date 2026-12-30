@@ -359,7 +359,9 @@ export interface HostedModelOptions {
 export interface SharedKeyCall {
   /** The operator's extra request fields (`allowance-settings.ts` §`readSharedModelRequest`). */
   readonly request?: SharedModelRequest;
-  /** Told each time the service answers 402: no credit left. */
+  /** Told each time the service answers. */
+  readonly answered?: () => void;
+  /** Told each time it answers 402: no credit left. */
   readonly noCredit?: () => void;
 }
 
@@ -407,7 +409,8 @@ export function createHostedModel(
     async turn(request: ModelTurnRequest): Promise<ModelTurn> {
       if (request.signal.aborted) return { ok: false, failure: 'aborted' };
       const turn = await oneTurn(provider, options.model, request, false, shared !== undefined);
-      if (!turn.ok && turn.failure === 'no-credit') shared?.noCredit?.();
+      if (turn.ok) shared?.answered?.();
+      else if (turn.failure === 'no-credit') shared?.noCredit?.();
       return turn;
     },
   };

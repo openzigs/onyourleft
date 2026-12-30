@@ -543,11 +543,12 @@ export function createTactics(options: TacticsOptions): Tactics {
     } catch {
       answered = { ok: false, failure: 'unreachable' };
     }
-    // #4002: the service has no credit left, so it ran and billed nothing. At
-    // zero, and with the code the device stops asking on for the rest of the ride.
+    // #4002: the service has no credit left, so it ran and billed nothing. It
+    // was sent, so it is a call that gave no answer; the next one is refused at
+    // admission, unsent, with the code the device stops asking on.
     if (!answered.ok && answered.failure === 'no-credit') {
       await hosted.settle(athleteId, id, 'nothing-sent');
-      return { refused: 'hosted_unavailable' };
+      return { text: undefined };
     }
     const usage = answered.ok ? answered.usage : {};
     const { inputTokens, outputTokens } = usage;

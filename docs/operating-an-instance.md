@@ -738,16 +738,27 @@ spend all of that and answer nothing: the call is billed and settled to what it 
 their own tactics and the pacer says nothing, and the device asks again. If your log shows
 `tactics-call` lines with `state` `invalid` and `tokensOut` near 48, turn reasoning off in the setting
 above, or use a model that does not reason first. The operator's key has no reasoning allowance to
-raise the bound with. A write-up needs none: it asks again once, with room to reason.
+raise the bound with. A write-up needs none: it asks again once, with room to reason. The setting is one value for every
+call on the shared key, so turning reasoning off turns it off for write-ups too: ask for a few and
+read them before you open the instance to riders.
 
-**When the shared key has no credit left** (#4002). A model service answers `402`. The rider is told
-the service is not available to them, and their device stops asking for the rest of that ride. The
-call is settled at zero, since nothing was run; a write-up refused before any of it was answered gives
-its count back, and a minute of the pacer or bots already counted is not given back. The instance
-writes one `hosted-ai-no-credit` line, with nothing of the rider's in it, adds one to
-`oyl_hosted_ai_no_credit_total` on `/metrics`, and admits nothing more on the shared key for 5
-minutes: after you add credit it starts again by itself. Any other failed pacer or bot call keeps its
-worst case, because it may have been billed.
+**When the shared key has no credit left** (#4002). A model service answers `402`. The request was
+sent, so a write-up or re-plan ends as refused by the model server, and a pacer or bot call as one
+that gave no answer. The call is settled at zero, since nothing was run; a write-up refused before
+any of it was answered gives its count back, and a minute of the pacer or bots already counted is
+not given back. The instance writes one `hosted-ai-no-credit` line, with nothing of the rider's in
+it, adds one to `oyl_hosted_ai_no_credit_total` on `/metrics`, and pauses that kind of call on the
+shared key for 5 minutes: write-ups, re-plans, and the pacer and bots together are three kinds, each
+paused on its own, because a service may refuse a large request and still run a small one. In a
+pause nothing of that kind is sent: a new one is not admitted, and a job already queued is checked
+again before the key is opened and ends there. Those are told that the service is not available to
+them now, and on that the device stops asking for the pacer, the bots and re-plans for the rest of
+the ride. After it, one call goes through as a trial while the others are still refused: if it is
+answered the kind is open again, if it is refused `402` the pause starts over, and if it ends any
+other way the next one asked is the trial. So with the balance still empty each kind has at most one
+`402` every 5 minutes, and at most one write-up that was sent gives its count back in that time,
+whoever asks. After you add credit it starts again by itself. Any other failed pacer or bot call
+keeps its worst case, because it may have been billed.
 
 **Share mode, on the project's hosted instance only** (#3512, ADR 0105 D-6). There, and only
 there, the operator's key may serve other riders: `OYL_INSTANCE_HOSTED=true` declares the hosted

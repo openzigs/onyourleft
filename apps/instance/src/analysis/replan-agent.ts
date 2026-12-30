@@ -136,7 +136,12 @@ export type ReplanOutcome =
   | { readonly kind: 'proposed'; readonly proposal: Proposal }
   /** The model answered that the workout should stay as it is. */
   | { readonly kind: 'kept' }
-  | { readonly kind: 'failed'; readonly why: ReplanFailure | 'hosted_unavailable' }
+  | {
+      readonly kind: 'failed';
+      readonly why: ReplanFailure;
+      /** The service had no credit left and no turn before was billed (#4002): sent, and nothing to pay for. */
+      readonly unbilled?: true;
+    }
   | { readonly kind: 'cancelled' };
 
 /** The job, as the agent runs it: the athlete from the job's session, and the device-built input. */
@@ -268,10 +273,7 @@ export async function runReplanAgent(options: ReplanOptions): Promise<ReplanOutc
   let toolCalls = 0;
   let tokens = 0;
 
-  const failed = (why: ReplanFailure | 'hosted_unavailable'): ReplanOutcome => ({
-    kind: 'failed',
-    why,
-  });
+  const failed = (why: ReplanFailure): ReplanOutcome => ({ kind: 'failed', why });
 
   for (;;) {
     if (signal.aborted) return { kind: 'cancelled' };
@@ -301,11 +303,12 @@ export async function runReplanAgent(options: ReplanOptions): Promise<ReplanOutc
     });
     if (!turn.ok) {
       const why = turnFailure(turn.failure);
-      // #4002: no credit on the FIRST turn proves nothing was billed, and
-      // `hosted_unavailable` releases the reservation (`jobs.ts`). After a turn
-      // that was billed, and a re-plan reports no tokens, it keeps its worst case.
-      if (why === 'hosted_unavailable' && modelCalls > 1) return failed('model-refused');
-      return why === 'cancelled' || signal.aborted ? { kind: 'cancelled' } : failed(why);
+      if (why === 'cancelled' || signal.aborted) return { kind: 'cancelled' };
+      // #4002: no credit on the FIRST turn proves nothing was billed. After a
+      // turn that was, and a re-plan reports no tokens, it keeps its worst case.
+      return turn.failure === 'no-credit' && modelCalls === 1
+        ? { kind: 'failed', why, unbilled: true }
+        : failed(why);
     }
     if (signal.aborted) return { kind: 'cancelled' };
     tokens += (turn.usage.inputTokens ?? sent) + (turn.usage.outputTokens ?? allowance);

@@ -571,11 +571,16 @@ describe('the hosted model on the instance’s key (#1097)', () => {
       status: code,
       body: JSON.stringify({ error: { message: `no credit for ${KEY}` } }),
     });
-    const model = await fake(status(402), status(402), status(429));
+    const model = await fake(status(402), status(402), status(429), {
+      kind: 'text',
+      text: 'ok',
+    });
     const { fetch } = hostedFetch(model);
     const base = { baseUrl: HOSTED, model: 'm', apiKey: KEY, fetch };
     let told = 0;
+    const answered = vi.fn();
     const shared = {
+      answered,
       noCredit: () => {
         told += 1;
       },
@@ -587,6 +592,11 @@ describe('the hosted model on the instance’s key (#1097)', () => {
     expect(await connection.turn(request())).toStrictEqual({ ok: false, failure: 'no-credit' });
     expect(told).toBe(1);
     expect(await connection.turn(request())).toStrictEqual(refused);
+    expect(told).toBe(1);
+    // Told of an answer too, and of no failure as one.
+    expect(answered).not.toHaveBeenCalled();
+    expect((await connection.turn(request())).ok).toBe(true);
+    expect(answered).toHaveBeenCalledOnce();
     expect(told).toBe(1);
   });
 });

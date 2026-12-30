@@ -1084,7 +1084,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         onProjectKey: async (athleteId) =>
           (await jobKeyHolder(reading, athleteId, shared)).on === 'project',
         now,
-        ...(credit === undefined ? {} : { paused: credit.paused }),
+        ...(credit === undefined ? {} : { credit }),
         // #3991: a release that fails is said.
         log,
       });
@@ -1101,6 +1101,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
               }
             : undefined,
           shared,
+          credit?.mayUse,
         );
       const local = analysisModel;
       // #1229: the agent's history tool searches the index this instance keeps.
@@ -1154,10 +1155,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         behindMasking: (key, guard, record) =>
           // #4002: used for the project's key alone, whichever job it runs.
           hostedBehindMasking(key, guard, options.hostedFetch, record, {
-            ...(options.config.sharedModelRequest === undefined
-              ? {}
-              : { request: options.config.sharedModelRequest }),
-            ...(credit === undefined ? {} : { noCredit: credit.refused }),
+            request: options.config.sharedModelRequest,
+            credit,
           }),
         // #1251: a hosted job refused for no consent or key, after another device
         // sent the list again, deletes it as a withdrawal does.

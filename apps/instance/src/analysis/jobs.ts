@@ -226,7 +226,8 @@ export type EngineEnding =
   /** A re-plan's: one proposal, or `null` when the model kept the workout as it is. */
   | { readonly kind: 'proposed'; readonly proposal: Proposal | null }
   | { readonly kind: 'withheld'; readonly reasons: readonly ScreenReason[] }
-  | { readonly kind: 'failed'; readonly why: JobFailure }
+  /** `unbilled` (#4002): sent, and refused by the service for no credit before anything was billed. */
+  | { readonly kind: 'failed'; readonly why: JobFailure; readonly unbilled?: true }
   | { readonly kind: 'cancelled' };
 
 /** How a write-up's run ended: never a proposal. */
@@ -712,16 +713,18 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     // and its reservation, if any, left for that start to settle (#3513).
     if (stopping) return;
     // #3513: what the run came to. Refused by its source's own gate, it sent
-    // nothing, and (#4002) refused for no credit before any turn answered, it
-    // was billed nothing: both release it, and give the count back. A run that reported its tokens settles to them; any other keeps
-    // its whole worst case. So does a run the rider cancelled: the agent
-    // counts a turn only once it returns, so a turn in flight when the signal
-    // aborted was sent, and billed, without being reported.
+    // nothing, and (#4002) refused by the service for no credit before any turn
+    // was billed, it cost nothing: both release it, and give the count back. A
+    // run that reported its tokens settles to them; any other keeps its whole
+    // worst case. So does a run the rider cancelled: the agent counts a turn
+    // only once it returns, so a turn in flight when the signal aborted was
+    // sent, and billed, without being reported.
     await settle(
       job,
       outcome.kind === 'failed' &&
-        (outcome.why === 'hosted_unavailable' || outcome.why === 'local_unavailable') &&
-        (usage === undefined || usage.tokensIn + usage.tokensOut === 0)
+        (outcome.why === 'hosted_unavailable' ||
+          outcome.why === 'local_unavailable' ||
+          outcome.unbilled === true)
         ? 'nothing-sent'
         : usage === undefined || controller.signal.aborted
           ? 'unknown'
