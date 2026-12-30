@@ -34,7 +34,9 @@ import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
 import { Stepper } from '../design/Stepper';
 import { ZoneKey, zonesPainted } from '../design/ZoneKey';
-import type { DownloadableFile } from '../transfer/store-port';
+import { FILE_SAVED_TEXT, saidOf, trySave, type SaveSaid } from '../transfer/save-file';
+import { SaveMessage } from '../transfer/SaveMessage';
+import type { SaveFile } from '../transfer/store-port';
 import {
   blockFromDraft,
   EMPTY_DRAFT,
@@ -134,7 +136,7 @@ export interface WorkoutsViewProps {
    * no way to save one, and the export control is then not offered at all
    * rather than offered and inert — `RoutesView.tsx`'s rule.
    */
-  readonly save?: ((file: DownloadableFile) => void) | undefined;
+  readonly save?: SaveFile | undefined;
   /**
    * The selected workout's id, from `#/workouts/selected/<id>` — #670. Since
    * #2304 it may name a built-in (`workouts/built-in.ts` §`BUILT_IN_ID_PREFIX`),
@@ -373,7 +375,7 @@ export function WorkoutsView({
   const [pendingDelete, setPendingDelete] = useState<WorkoutRow | undefined>(undefined);
   const [fileFault, setFileFault] = useState<string | undefined>(undefined);
   const [fileNote, setFileNote] = useState<string | undefined>(undefined);
-  const [exported, setExported] = useState<string | undefined>(undefined);
+  const [exported, setExported] = useState<SaveSaid | undefined>(undefined);
   const [fetched, setFetched] = useState<Fetched | undefined>(undefined);
   const listCaptionId = useId();
 
@@ -565,8 +567,16 @@ export function WorkoutsView({
     (record: WorkoutRecord): void => {
       if (save === undefined) return;
       const file = exportedWorkout(record);
-      save(file);
-      setExported(`${file.fileName} is ready. It holds the workout, not any ride you did of it.`);
+      setExported(undefined);
+      void trySave(save, file).then((how) => {
+        const holds = 'It holds the workout, not any ride you did of it.';
+        setExported(
+          saidOf(how, {
+            chosen: `${FILE_SAVED_TEXT} ${holds}`,
+            downloads: `${file.fileName} is ready. ${holds}`,
+          }),
+        );
+      });
     },
     [save],
   );
@@ -825,11 +835,7 @@ export function WorkoutsView({
             <ActionOn action="Delete" name={shown.entry.row.name} />
           </Button>
         </p>
-        {exported === undefined ? null : (
-          <StatusMessage tone="success" live>
-            {exported}
-          </StatusMessage>
-        )}
+        <SaveMessage said={exported} />
         <ConfirmDialog
           open={pendingDelete !== undefined}
           onOpenChange={(open) => {

@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SCRIPTED_FINGERPRINT, SCRIPTED_MAILED_CODE, scriptedInstance } from '../instance/testing';
 import type { InstanceDevice, RecoveryAddress } from '../instance/instance-port';
 import { buttonNamed, fieldLabelled, pressNamed, saidUnder } from '../testing/connect-flow';
+import { appShell, scriptedAppFiles } from '../testing/app-files';
 import {
   mount,
   settle,
@@ -313,6 +314,7 @@ describe('the recovery codes, hard to lose — #3742', () => {
       },
       save: (fileName, value) => {
         saved.push([fileName, value]);
+        return Promise.resolve('downloads');
       },
       ...overrides,
     };
@@ -730,4 +732,51 @@ describe('recovery addresses — #3742', () => {
     await settle();
     expect(text()).not.toContain(RECOVERY_ADDRESSES_TEXT.heading);
   });
+});
+
+describe('the recovery codes’ file, in an app — #5068', () => {
+  it('says that it could not be checked, when the system does not answer for it', async () => {
+    const app = scriptedAppFiles(() => 'unchecked');
+    mounted = await mount(
+      <RecoveryCodesPanel
+        codes={CODES}
+        onDone={() => undefined}
+        out={browserCodesOut(appShell(), undefined, app.saver.save)}
+      />,
+    );
+    await pressNamed(RECOVERY_CODES_TEXT.save);
+    await settle();
+    await settle();
+    expect(text()).toContain('this app could not check that all of it is there');
+    expect(text()).not.toContain(RECOVERY_CODES_TEXT.saved);
+    expect(text()).not.toContain(RECOVERY_CODES_TEXT.notSaved);
+  });
+
+  it.each(['choose', 'leave', 'fail', 'damage'] as const)(
+    'is called saved only when it was: %s',
+    async (how) => {
+      const app = scriptedAppFiles(() => how);
+      mounted = await mount(
+        <RecoveryCodesPanel
+          codes={CODES}
+          origin="https://ride.example"
+          onDone={() => undefined}
+          out={browserCodesOut(appShell(), undefined, app.saver.save)}
+        />,
+      );
+      await pressNamed(RECOVERY_CODES_TEXT.save);
+      await settle();
+      await settle();
+      const saved = how === 'choose';
+      expect(text()).toContain(saved ? RECOVERY_CODES_TEXT.saved : RECOVERY_CODES_TEXT.notSaved);
+      expect(text()).not.toContain(
+        saved ? RECOVERY_CODES_TEXT.notSaved : RECOVERY_CODES_TEXT.saved,
+      );
+      expect(
+        app.saved.map((each) => [each.name, new TextDecoder().decode(each.bytes)]),
+      ).toStrictEqual(
+        saved ? [[RECOVERY_CODES_TEXT.fileName, codesText(CODES, 'https://ride.example')]] : [],
+      );
+    },
+  );
 });

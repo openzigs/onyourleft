@@ -102,9 +102,12 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         expiring pasteboard (`SensitiveClipboardPlugin.swift`);
                         it takes the text and answers nothing
     src/save-file/      a file saved through the system's own save screen, in a
-                        folder the rider chooses (#5064): a `download` anchor
+                        folder the rider chooses (#5068): a `download` anchor
                         saves nothing in either WebView (`SaveFilePlugin.java`,
-                        `SaveFilePlugin.swift`); it answers whether, never where
+                        `SaveFilePlugin.swift`); it answers whether, never where.
+                        Handed over in parts of 512 KiB and kept in a private
+                        folder until it is saved (#5068), so no whole file is
+                        held in memory
     src/http/           the ONE native HTTP request the shell makes (#553): a
                         picture to the rider's own computer, outside the
                         WebView that blocks it as mixed content. What limits

@@ -17,6 +17,10 @@
  * rider who left the save screen, open nothing: a page asking for a file nobody
  * has is worse than no page.
  *
+ * In the apps *saved* is said only of a file seen on the rider's disk (#5068).
+ * One that iOS took and could not be checked opens nothing by itself either: the
+ * rider is asked to look at it, and the page is a link beside that.
+ *
  * ## The words
  *
  * ADR 0125 is where Strava's name may be used here, and how: the plain word on
@@ -30,6 +34,7 @@ import type { ActivityId } from '@onyourleft/store';
 
 import { ActivityExportError, type ExportFaultCode } from '../transfer/export-activity';
 import { exportSharedActivity, type SharedExport } from '../transfer/export-shared';
+import { FILE_SAVED_TEXT, NOT_SAVED, trySave, type SaveSaid } from '../transfer/save-file';
 
 import type { SendRidePort } from './send-ride-port';
 
@@ -50,12 +55,12 @@ export const ZONES_LEFT_OUT_TEXT = 'The parts inside your privacy zones are not 
 export const UNPLACED_LEFT_OUT_TEXT =
   'The part of this ride before the first recorded position, or after the last, is not in it.';
 
-export const NOT_SAVED_TEXT = 'The file was not saved, so Strava’s page was not opened.';
-
 /** How a press ended. */
-export type SendRideOutcome =
-  | { readonly kind: 'saved'; readonly text: string }
-  | { readonly kind: 'cancelled' | 'failed'; readonly text: string };
+export interface SendRideOutcome {
+  readonly said: SaveSaid;
+  /** Whether there is a file to give to the page, so that its link is drawn. */
+  readonly linked: boolean;
+}
 
 const FAULT_TEXT: Readonly<Record<ExportFaultCode, string>> = {
   'no-such-activity': 'This ride is no longer on this device.',
@@ -64,7 +69,9 @@ const FAULT_TEXT: Readonly<Record<ExportFaultCode, string>> = {
 };
 
 const COULD_NOT_READ = 'This device could not read the ride.';
-const COULD_NOT_SAVE = 'This device could not save a file. Check that it has free space.';
+
+/** Said of a browser's, which tells a page no more than that it has the file. */
+const BROWSER_HAS_IT = 'Your browser has this ride’s file, and usually saves it in Downloads.';
 
 /** Do what the button says, for one ride, and say how it ended. */
 export async function sendRide(port: SendRidePort, id: ActivityId): Promise<SendRideOutcome> {
@@ -78,32 +85,33 @@ export async function sendRide(port: SendRidePort, id: ActivityId): Promise<Send
   } catch (error) {
     // The code's own words and never the error's: a message from deeper down
     // may be about a coordinate (ADR 0004 decision D).
-    return failed(error instanceof ActivityExportError ? FAULT_TEXT[error.code] : COULD_NOT_READ);
+    const why = error instanceof ActivityExportError ? FAULT_TEXT[error.code] : COULD_NOT_READ;
+    return {
+      said: { ...NOT_SAVED.failed, text: `${NOT_SAVED.cancelled.text} ${why}` },
+      linked: false,
+    };
   }
-  let where: Awaited<ReturnType<SendRidePort['save']>>;
-  try {
-    where = await port.save(made.file);
-  } catch {
-    return failed(COULD_NOT_SAVE);
+  const how = await trySave(port.save, made.file);
+  if (how === 'cancelled' || how === 'failed' || how === 'damaged') {
+    return { said: NOT_SAVED[how], linked: false };
   }
-  if (where === 'cancelled') {
-    return { kind: 'cancelled', text: NOT_SAVED_TEXT };
-  }
-  port.openPage(UPLOAD_PAGE_URL);
-  return { kind: 'saved', text: savedText(made, where) };
+  // ⚠️ Not for an `unchecked` file: the page would cover the words that ask the
+  // rider to look at it first. They get the link.
+  if (how !== 'unchecked') port.openPage(UPLOAD_PAGE_URL);
+  const said: SaveSaid =
+    how === 'chosen'
+      ? { tone: 'success', label: 'Saved', text: FILE_SAVED_TEXT }
+      : how === 'downloads'
+        ? { tone: 'info', text: BROWSER_HAS_IT }
+        : NOT_SAVED.unchecked;
+  return { said: { ...said, text: `${said.text} ${aboutTheFile(made)}` }, linked: true };
 }
 
-function failed(why: string): SendRideOutcome {
-  return { kind: 'failed', text: `${NOT_SAVED_TEXT} ${why}` };
-}
-
-function savedText(made: SharedExport, where: 'downloads' | 'chosen'): string {
-  const place =
-    where === 'chosen' ? 'in the folder you chose' : 'by your browser, usually in Downloads';
+function aboutTheFile(made: SharedExport): string {
   return [
     // The name is the one offered. A rider may type another on the save screen,
     // and a system adds “(1)” to one that is taken; neither says so to this app.
-    `This ride’s file was saved ${place}. Its name is “${made.file.fileName}”, unless it was changed as it was saved.`,
+    `Its name is “${made.file.fileName}”, unless it was changed as it was saved.`,
     'On Strava’s page, choose that file.',
     ...(made.trimmed ? [ZONES_LEFT_OUT_TEXT] : []),
     ...(made.unplacedLeftOut ? [UNPLACED_LEFT_OUT_TEXT] : []),

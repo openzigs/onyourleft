@@ -20,11 +20,12 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { TRIM_JITTER_FRACTION } from '../detail/privacy';
+import { scriptedAppFiles } from '../testing/app-files';
 import { activateWithKeyboard, mount, queryAll, settledWhen, type Mounted } from '../testing/mount';
+import { FILE_SAVED_TEXT, NOT_SAVED } from '../transfer/save-file';
 
 import {
   NOT_AFFILIATED_TEXT,
-  NOT_SAVED_TEXT,
   OPEN_UPLOAD_PAGE_LABEL,
   SEND_RIDE_LABEL,
   UNPLACED_LEFT_OUT_TEXT,
@@ -101,7 +102,7 @@ describe('a press that saves the file', () => {
   it('says where the file is, what to do on the page, and that the zones are left out', async () => {
     const { ride } = await seedRideFromHome(harness);
     await press(recordingSendRidePort(harness), ride.id);
-    expect(said()).toContain('This ride’s file was saved in the folder you chose.');
+    expect(said()).toContain(FILE_SAVED_TEXT);
     // The name it was offered under, and no promise that it was kept.
     expect(said()).toContain(
       'Its name is “Tuesday loop.fit”, unless it was changed as it was saved.',
@@ -115,15 +116,17 @@ describe('a press that saves the file', () => {
     expect(link()?.rel).toBe('noreferrer');
   });
 
-  it('says a browser saved it where a browser saves, and says nothing of zones it met none of', async () => {
+  it('says a browser has the file and never that it is saved, and says nothing of zones it met none of', async () => {
     const { ride, home } = await seedRideFromHome(harness);
     const elsewhere = geographicPosition(degreesLatitude(0), degreesLongitude(0));
     await harness.write(async (store) => store.putPrivacyZone({ ...home, centre: elsewhere }));
-    await press(
-      recordingSendRidePort(harness, () => Promise.resolve('downloads')),
-      ride.id,
+    const port = recordingSendRidePort(harness, () => Promise.resolve('downloads'));
+    await press(port, ride.id);
+    expect(port.did).toStrictEqual(['save', 'open']);
+    expect(said()).toContain(
+      'Your browser has this ride’s file, and usually saves it in Downloads.',
     );
-    expect(said()).toContain('This ride’s file was saved by your browser, usually in Downloads.');
+    expect(said()).not.toContain('Saved');
     expect(said()).not.toContain('privacy zones');
     expect(said()).not.toContain(UNPLACED_LEFT_OUT_TEXT);
   });
@@ -180,23 +183,72 @@ describe('a press that saves the file', () => {
   });
 });
 
-describe('a press that saves no file opens no page', () => {
-  it('when the rider left the save screen', async () => {
-    const { ride } = await seedRideFromHome(harness);
-    const port = recordingSendRidePort(harness, () => Promise.resolve('cancelled'));
-    await press(port, ride.id);
+describe('a press in an app, over its save screen', () => {
+  it('says saved and opens the page only once the file is on the rider’s disk', async () => {
+    const { ride, home } = await seedRideFromHome(harness);
+    let choose: () => void = () => undefined;
+    const app = scriptedAppFiles(
+      async () =>
+        new Promise((resolve) => {
+          choose = () => {
+            resolve('choose');
+          };
+        }),
+    );
+    const port = recordingSendRidePort(harness, app.saver.save);
+    mounted = await mount(<SendRide port={port} id={ride.id} />);
+    await activateWithKeyboard(button());
+    await settledWhen(() => app.screens.length === 1, 'the save screen being opened');
     expect(port.opened).toStrictEqual([]);
-    expect(said()).toContain(NOT_SAVED_TEXT);
-    expect(link()).toBeNull();
+    expect(said()).toBe('');
+
+    choose();
+    await settledWhen(() => said() !== '', 'the outcome being said');
+    expect(port.did).toStrictEqual(['save', 'open']);
+    expect(said()).toContain(`Saved: ${FILE_SAVED_TEXT}`);
+    expect(app.saved.map((file) => file.name)).toStrictEqual(['Tuesday loop.fit']);
+    const { activity } = decodeFitActivity(app.saved[0]?.bytes ?? new Uint8Array());
+    const positions = activity.records.flatMap(({ position }) =>
+      position === undefined ? [] : [position],
+    );
+    expect(positions.length).toBeGreaterThan(200);
+    expect(nearestTo(home, positions)).toBeGreaterThan(home.radius * (1 - TRIM_JITTER_FRACTION));
   });
 
-  it('when the save failed, and says why', async () => {
+  it('opens no page over a file it could not check, never calls it saved, and links the page', async () => {
     const { ride } = await seedRideFromHome(harness);
-    const port = recordingSendRidePort(harness, () => Promise.reject(new Error('EIO /storage/x')));
+    const app = scriptedAppFiles(() => 'unchecked', { platform: 'ios' });
+    const port = recordingSendRidePort(harness, app.saver.save);
     await press(port, ride.id);
+    expect(app.saved).toHaveLength(1);
     expect(port.opened).toStrictEqual([]);
-    expect(said()).toContain(NOT_SAVED_TEXT);
-    expect(said()).toContain('This device could not save a file.');
+    expect(said()).toContain(`Not checked: ${NOT_SAVED.unchecked.text}`);
+    expect(said()).not.toContain('Saved');
+    // What the file does not hold is said of this one too.
+    expect(said()).toContain(ZONES_LEFT_OUT_TEXT);
+    expect(link()?.getAttribute('href')).toBe(UPLOAD_PAGE_URL);
+    expect(document.body.textContent).toContain(NOT_AFFILIATED_TEXT);
+  });
+});
+
+describe('a press that saves no file opens no page', () => {
+  it.each([
+    ['cancelled', 'when the rider left the save screen', NOT_SAVED.cancelled.text],
+    ['failed', 'when the save failed, and says why', NOT_SAVED.failed.text],
+    ['damaged', 'when an older file may be damaged, and says so', NOT_SAVED.damaged.text],
+  ] as const)('%s: %s', async (how, _when, text) => {
+    const { ride } = await seedRideFromHome(harness);
+    const app = scriptedAppFiles(
+      () => (({ cancelled: 'leave', failed: 'fail', damaged: 'damage' }) as const)[how],
+    );
+    const port = recordingSendRidePort(harness, app.saver.save);
+    await press(port, ride.id);
+    expect(app.screens).toStrictEqual(['Tuesday loop.fit']);
+    expect(app.saved).toStrictEqual([]);
+    expect(port.opened).toStrictEqual([]);
+    expect(said()).toMatch(/Not saved:/);
+    expect(said()).toContain(text);
+    // No word of the error's own, and nothing to press for a file that is not there.
     expect(said()).not.toContain('EIO');
     expect(link()).toBeNull();
   });
@@ -215,7 +267,8 @@ describe('a press that saves no file opens no page', () => {
     const port = recordingSendRidePort(harness);
     await press(port, activityId('no-such-ride'));
     expect(port.did).toStrictEqual([]);
-    expect(said()).toContain('This ride is no longer on this device.');
+    expect(said()).toContain('Not saved: ');
+    expect(said()).toContain('The file was not saved. This ride is no longer on this device.');
     mounted?.unmount();
 
     const unreadable: RecordingSendRidePort = {

@@ -1,0 +1,17 @@
+{
+  "name": "@onyourleft/map-host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "description": "The Worker in front of the map host's bucket (ADR 0124, #5060): it answers byte ranges of the archives the shipped apps name, and nothing else, so that a day's map requests stop at the free plan's allowance. No runtime dependency.",
+  "scripts": {
+    "typecheck": "tsc --noEmit --project tsconfig.json && tsc --noEmit --project tsconfig.worker.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}

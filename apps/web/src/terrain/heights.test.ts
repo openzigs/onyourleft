@@ -126,6 +126,7 @@ describe('what the rider is told when the terrain cannot be read', () => {
     for (const failure of [
       { kind: 'aborted' },
       { kind: 'network' },
+      { kind: 'paused' },
       { kind: 'http', status: 503 },
       { kind: 'not-a-range' },
       { kind: 'changed' },

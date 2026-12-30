@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * The one file that names MapLibre GL JS and `pmtiles`.
+ * The one file that names MapLibre GL JS. `archive-reader.ts` hands it `pmtiles`.
  *
  * The transport boundary, in the sense `packages/sensors/web-bluetooth` is one:
  * every other module under `map/` is written against `port.ts` and can be read,
@@ -90,14 +90,15 @@ import {
 } from '@onyourleft/domain';
 // The worker, bundled by Vite and addressed by URL. @see the setWorkerUrl note
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import { Protocol } from 'pmtiles';
 
+import { archiveProtocol } from './archive-reader';
 import { BASEMAP_SOURCE_ID, TRACK_LAYER_ID, TRACK_SOURCE_ID } from './basemap';
 import {
   DIRECTION_ARROW_IMAGE,
   directionArrowImage,
   directionArrowLayer,
 } from './direction-arrows';
+import { mapHosts } from './map-host';
 import type {
   MapCreateOptions,
   MapPanDirection,
@@ -801,6 +802,6 @@ export const mapLibrePort: MapPort = {
     },
     // A thunk: building the `Protocol` allocates a tile cache, and a build that
     // never shows a map should never pay for one.
-    () => new Protocol().tile,
+    () => archiveProtocol(mapHosts),
   ),
 };

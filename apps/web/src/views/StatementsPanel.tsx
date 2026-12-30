@@ -5,6 +5,7 @@ import { usePanelHeading } from '../design/panel-heading';
 
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
+import { SaveText } from '../transfer/SaveMessage';
 import { ERASE_ACCOUNT_TEXT, EraseAccountControl } from './EraseAccount';
 import {
   MAXIMUM_APPEAL_GROUNDS,
@@ -244,16 +245,10 @@ function YourData({
   readonly port: StatementsPort;
   readonly onErased: () => void;
 }): JSX.Element {
-  const [href, setHref] = useState<string | undefined>(undefined);
+  const [copy, setCopy] = useState<string | undefined>(undefined);
   const [unreadable, setUnreadable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [erased, setErased] = useState(false);
-  useEffect(
-    () => () => {
-      if (href !== undefined) URL.revokeObjectURL(href);
-    },
-    [href],
-  );
   if (erased) {
     return (
       <StatusMessage tone="success" live>
@@ -274,22 +269,14 @@ function YourData({
           void port.exportAccount().then((text) => {
             setBusy(false);
             setUnreadable(text === undefined);
-            setHref(
-              text === undefined
-                ? undefined
-                : URL.createObjectURL(new Blob([text], { type: 'application/json' })),
-            );
+            setCopy(text);
           });
         }}
       >
         {YOUR_DATA_TEXT.save}
       </Button>
-      {href === undefined ? null : (
-        <p>
-          <a href={href} download={YOUR_DATA_TEXT.file}>
-            {YOUR_DATA_TEXT.link}
-          </a>
-        </p>
+      {copy === undefined ? null : (
+        <SaveText text={copy} fileName={YOUR_DATA_TEXT.file} label={YOUR_DATA_TEXT.link} />
       )}
       {unreadable ? (
         <StatusMessage tone="warning" label="Not saved" live>

@@ -2147,7 +2147,7 @@ describe('the terrain archive is disclosed — #2013', () => {
       stripComments(readFileSync(join(SOURCE_ROOT, path), 'utf8'));
     const reader = read(join('terrain', 'terrain-source.ts'));
     expect(reader).not.toMatch(/['"`]https?:/);
-    expect(reader).toMatch(/terrainRangeSource\(config\.archiveUrl\)/);
+    expect(reader).toMatch(/terrainRangeSource\(config\.archiveUrl, hosts\)/);
     const lazy = read(join('terrain', 'heights.ts'));
     expect(lazy).toMatch(/source\.terrainArchive\(options\.config\)/);
     const main = read('main.tsx');

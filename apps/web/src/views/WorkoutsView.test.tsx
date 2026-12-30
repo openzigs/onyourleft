@@ -39,7 +39,7 @@ import {
   type Mounted,
 } from '../testing/mount';
 import { liveRegionsSaying, timesSaid } from '../testing/said-once';
-import type { DownloadableFile } from '../transfer/store-port';
+import type { DownloadableFile, SaveFile } from '../transfer/store-port';
 import {
   markChangedBySync,
   SYNC_CHANGED_WORKOUTS_STORAGE_KEY,
@@ -48,6 +48,7 @@ import {
 import { hrefForRidingSaved } from '../workouts/saved-ride';
 import { WORKOUT_LIST_LIMIT } from '../workouts/store-port';
 import { workoutStub, type WorkoutStub } from '../workouts/testing';
+import { scriptedAppFiles } from '../testing/app-files';
 import { WorkoutsView } from './WorkoutsView';
 
 const ATHLETE = toAthleteId('athlete-a');
@@ -101,6 +102,7 @@ async function renderWithSave(
       selected="workout-1"
       save={(file) => {
         saved.push(file);
+        return Promise.resolve('downloads');
       }}
     />,
   );
@@ -1129,8 +1131,9 @@ describe('#670 — a selected workout', () => {
       workout({ id: workoutId('workout-2'), name: 'Threshold', createdAt: unixSeconds(1) }),
     ]);
     const files: DownloadableFile[] = [];
-    const saveFile = (file: DownloadableFile): void => {
+    const saveFile: SaveFile = (file) => {
       files.push(file);
+      return Promise.resolve('downloads');
     };
     const view = await renderWithSave(stub, files);
     await activateWithKeyboard(buttonSaying(view.container, 'Export: Sweet spot') as HTMLElement);
@@ -1265,5 +1268,39 @@ describe('each message is said once, in one live region', () => {
       .find((text) => text.includes('Add at least one block'));
     expect(refusal).toBeDefined();
     saidOnce(view.container, 'Add at least one block');
+  });
+});
+
+describe('a workout’s file, in an app — #5068', () => {
+  it.each([
+    [
+      'choose',
+      'The file was saved in the folder you chose. It holds the workout, not any ride you did of it.',
+      1,
+    ],
+    ['leave', 'The file was not saved.', 0],
+    ['fail', 'The file was not saved. This device could not write it.', 0],
+  ] as const)('is called saved only when it was: %s', async (how, said, files) => {
+    const app = scriptedAppFiles(() => how);
+    mounted = await mount(
+      <WorkoutsView
+        port={workoutStub(ATHLETE, [workout()])}
+        now={() => 1_700_000_500}
+        selected="workout-1"
+        save={app.saver.save}
+      />,
+    );
+    await settle();
+    await activateWithKeyboard(
+      buttonSaying(mounted.container, 'Export: Sweet spot') as HTMLElement,
+    );
+    await settle();
+    await settle();
+    const text = mounted.container.textContent ?? '';
+    expect(text).toContain(said);
+    expect(text).not.toContain('is ready');
+    expect(app.saved.map((each) => each.name)).toStrictEqual(
+      files === 1 ? ['Sweet spot.oylworkout.json'] : [],
+    );
   });
 });

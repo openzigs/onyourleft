@@ -22,6 +22,7 @@ import {
   type BlockId,
 } from '../game/world-data/area';
 import { describeCorridorFailure } from '../game/world-data/corridor';
+import { createMapHosts } from '../map/map-host';
 import { buildArchive, pmtilesTileId, type ArchiveTile } from './archive-testing';
 import { archiveSource, corridorArchiveFrom } from './corridor-source';
 import { HOSTILE_TILES } from './hostile-tiles-testing';
@@ -87,7 +88,8 @@ function tilesAround(
 
 function areaReader(log: string[] = []) {
   return createAreaReader({
-    archive: corridorArchiveFrom(archiveSource(URL_)),
+    // A gate of its own: one case's refusals must not close the next one's (#5060).
+    archive: corridorArchiveFrom(archiveSource(URL_, createMapHosts())),
     frame: FRAME,
     mapTilesOn: () => true,
     random: () => 0,

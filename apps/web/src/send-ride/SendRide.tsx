@@ -16,7 +16,7 @@ import { useEffect, useRef, useState, type JSX } from 'react';
 import type { ActivityId } from '@onyourleft/store';
 
 import { Button, ButtonLink } from '../design/Button';
-import { StatusMessage } from '../design/StatusMessage';
+import { SaveMessage } from '../transfer/SaveMessage';
 
 import {
   NOT_AFFILIATED_TEXT,
@@ -27,9 +27,6 @@ import {
   type SendRideOutcome,
 } from './send-ride';
 import type { SendRidePort } from './send-ride-port';
-
-const TONE = { saved: 'success', cancelled: 'info', failed: 'warning' } as const;
-const LABEL = { saved: 'Saved', cancelled: 'Not saved', failed: 'Not saved' } as const;
 
 export function SendRide({
   port,
@@ -76,10 +73,8 @@ export function SendRide({
       </Button>
       {outcome === undefined ? null : (
         <div ref={said} className="oyl-send-ride__said">
-          <StatusMessage tone={TONE[outcome.kind]} label={LABEL[outcome.kind]} live>
-            {outcome.text}
-          </StatusMessage>
-          {outcome.kind === 'saved' ? (
+          <SaveMessage said={outcome.said} />
+          {outcome.linked ? (
             <>
               <ButtonLink variant="secondary" href={UPLOAD_PAGE_URL} external>
                 {OPEN_UPLOAD_PAGE_LABEL}

@@ -20,9 +20,9 @@ import {
   type StoreHarness,
 } from '@onyourleft/store/testing';
 
-import type { DownloadableFile } from '../transfer/store-port';
+import type { DownloadableFile, SaveFile } from '../transfer/store-port';
 
-import type { SavedTo, SendRidePort } from './send-ride-port';
+import type { SendRidePort } from './send-ride-port';
 
 export interface SeededRide {
   readonly ride: NewActivity;
@@ -80,7 +80,7 @@ export interface RecordingSendRidePort extends SendRidePort {
 
 export function recordingSendRidePort(
   harness: StoreHarness,
-  save: () => Promise<SavedTo> = () => Promise.resolve('chosen'),
+  save: SaveFile = () => Promise.resolve('chosen'),
 ): RecordingSendRidePort {
   const did: string[] = [];
   const files: DownloadableFile[] = [];
@@ -105,7 +105,7 @@ export function recordingSendRidePort(
     save: (file) => {
       did.push('save');
       files.push(file);
-      return save();
+      return save(file);
     },
     openPage: (address) => {
       did.push('open');

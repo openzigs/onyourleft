@@ -33,7 +33,7 @@ export const HOSTILE_TILES: readonly HostileTile[] = [
     gzip: false,
     bytes: () => new Uint8Array(MAX_TILE_BYTES + 1),
     // `archiveSource` refuses a range longer than a tile may be before it asks.
-    refusedAs: { kind: 'not-a-range' },
+    refusedAs: { kind: 'too-large', limit: MAX_TILE_BYTES },
   },
   {
     name: 'a malformed protobuf: a length-delimited field whose length varint is cut off',

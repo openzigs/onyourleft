@@ -15,7 +15,7 @@ public class MainActivity extends BridgeActivity {
     /**
      * ⚠️ {@link RecordingServicePlugin}, {@link SecureWindowPlugin}
      * (#1061), {@link OtherPlayerPlugin} (#2073), {@link AutoplayPlugin} (#2357),
-     * {@link SensitiveClipboardPlugin} (#3788) and {@link SaveFilePlugin} (#5064) are registered
+     * {@link SensitiveClipboardPlugin} (#3788) and {@link SaveFilePlugin} (#5068) are registered
      * here, BEFORE
      * {@code super.onCreate}. Capacitor
      * auto-discovers plugins that ship as packages; one that lives in the application's own source

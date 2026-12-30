@@ -84,6 +84,18 @@ describe('planTutorial — the picture waits for its line', () => {
     );
   });
 
+  it('gives a choice from a list the time a tap has — #5011', () => {
+    const length = (step: TutorialScene['steps'][number]): number =>
+      planTutorial(
+        { id: 'a', title: 'A', scenes: [{ id: 'one', open: '#/', steps: [step] }] },
+        [],
+        FPS,
+      ).scenes[0]?.steps[0]?.frames ?? 0;
+    const from = { field: 'Length' };
+    expect(length({ choose: { from, option: '30 min' } })).toBe(length({ tap: from }));
+    expect(length({ choose: { from, option: '30 min' } })).toBeGreaterThan(length({}));
+  });
+
   it('runs on with no frame missed or used twice, each scene a whole number of seconds', () => {
     let next = 0;
     for (const scene of PLAN.scenes) {

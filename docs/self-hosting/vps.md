@@ -41,13 +41,16 @@ account names, not the provider's account or project IDs (the hosted deploy rule
 
 - A VPS running **Ubuntu 24.04 LTS** (or a later LTS), with an IPv4 and an IPv6 address.
 - An **ops user** on it that you log in as: the image's default user, or one you create. It needs your
-  SSH public key in `~/.ssh/authorized_keys` and membership of the `sudo` group. The bootstrap creates
-  no user and touches no key.
-- The ops user **must not be in the `docker` group**. That group is root without a password: anyone in
-  it can start a container that mounts `/`. Outside it, a stolen SSH key is not root on its own. Root
-  also takes the sudo password, which is in your password manager, and every `sudo` sends a push
-  (section 7). That is why every Docker command below runs with `sudo`. The bootstrap stops if the
-  ops user is in the group.
+  SSH public key in `~/.ssh/authorized_keys` and membership of the `sudo` group, which a provider's
+  default user often lacks (section 3.1, step 2 adds it). The bootstrap creates no user, changes no
+  group and touches no key.
+- The ops user **must not be in the `docker` group or the `lxd` group**. Each is root without a
+  password: anyone in it can start a container that mounts `/`. That is why every Docker command below
+  runs with `sudo`. `lxd` counts even with no LXD on the box, because Ubuntu ships `lxd-installer`,
+  which installs it on demand. The bootstrap stops if the ops user is in either group (section 3.1,
+  step 2 takes it out). Outside them, a stolen SSH key is not root on its own: root also takes the sudo
+  password, which is in your password manager, and every `sudo` sends a push (section 7). **A provider's stock image does not start that way**: its default user is root without a
+  password until you do section 3.1, step 2.
 - A **Tailscale** account (the free Personal plan is enough) and Tailscale on the computer you work
   from. After the bootstrap, SSH to the box works **only over the tailnet**. A tailnet node's key
   **expires** by default, and when the box's key expires it drops off the tailnet and SSH is gone until
@@ -136,7 +139,9 @@ What it does, in short (the script's header says why for each):
   (`/usr/sbin/ip6tables-nft`), then reboot. Caddy also closes a connection that sends no request
   header within 10 seconds;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
-- hardens sshd: keys only, no root login, only the ops user;
+- hardens sshd: keys only, no root login, only the ops user. It runs sshd as `ssh.service` instead of from
+  Ubuntu's `ssh.socket`, ends an old sshd that still holds port 22, and keeps open sessions. Then it asks
+  the new sshd for its host key, and if none comes it puts the previous arrangement back;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
   incoming, allow 80/tcp and 443/tcp, allow 22/tcp **only on the tailnet**, logging off. It compares
   rules by what they mean, not by how ufw words them, and never deletes the tailnet SSH rule;
@@ -145,11 +150,61 @@ What it does, in short (the script's header says why for each):
 ### 3.1 The first run
 
 1. Log in to the box as the ops user, the way the provider gives you (public SSH).
-2. **Break-glass password first.** In the provider's web console, set a long random password on the
-   ops user (`sudo passwd <ops user>`), and keep it in your password manager. SSH password login stays
-   off: the password is only for the console. The bootstrap checks that a password is set, never reads
-   it, and **does not close public port 22 without it**: the console is your way in if the tailnet ever
-   fails.
+2. **Break-glass password first, then make root need it**
+   ([#5067](https://github.com/openzigs/onyourleft/issues/5067)). SSH password login stays off: the
+   password is for `sudo` and for the provider's web console, your way in if the tailnet ever fails.
+   The bootstrap checks that one is set, never reads it, and **does not close public port 22 without
+   it**.
+
+   A stock Ubuntu image gives its default user a sudo rule with **no password** (cloud-init writes it to
+   `/etc/sudoers.d/90-cloud-init-users`), so a stolen SSH key alone is root. The same user has a locked
+   password and is not in the `sudo` group, so removing the rule first would leave no way to root. Do it
+   in this order:
+
+   1. In the SSH session, open a root shell and **keep it open until the end of this step**. Set a long
+      random password on the ops user, keep it in your password manager, and add the user to the `sudo`
+      group:
+
+      ```bash
+      sudo -i
+      passwd <ops user>
+      usermod -aG sudo <ops user>
+      ```
+
+      Then list the user's groups, and take it out of `docker` and `lxd` (section 2) if either is there:
+
+      ```bash
+      id -nG <ops user>
+      gpasswd -d <ops user> lxd      # only if the list names it
+      gpasswd -d <ops user> docker   # only if the list names it
+      ```
+
+   2. In the same root shell, find every rule that asks for no password, and remove cloud-init's.
+      `visudo -c` must say the files parse:
+
+      ```bash
+      grep -rnE 'NOPASSWD|!authenticate|exempt_group' /etc/sudoers /etc/sudoers.d
+      rm /etc/sudoers.d/90-cloud-init-users
+      visudo -c
+      ```
+
+      If `grep` names another file with a rule for the ops user, take that rule out too, with
+      `visudo -f <file>`.
+   3. **Prove it from a second terminal**, in a new SSH session, before you close the first:
+
+      ```bash
+      sudo -k; sudo -n true   # must fail: "sudo: a password is required"
+      sudo true               # must ask for the password, take it, and print nothing
+      id -nG                  # must name sudo, and neither docker nor lxd
+      ```
+
+      If the password is refused, set it again in the root shell, which is still root, and try again.
+      Only then leave the root shell.
+
+   The bootstrap **does not remove the rule for you**. It can see that a password is set, but not that
+   the one in your password manager works. With a wrong one and the rule gone, the box would have no way
+   to root. It prints `FAIL sudo asks the ops user for a password` until the rule is gone, and so does
+   `check.sh --inside` (section 4.2), every day once section 7 is set up.
 3. Sign the box in to your tailnet. This prints a sign-in link to open in your browser:
 
    ```bash
@@ -189,6 +244,27 @@ From then on the bootstrap ends with `PASS bootstrap window closed`, and a run c
 run that finds an address in `auth.log` or the login records purges them again. The state file
 (`/var/lib/onyourleft/bootstrap-window`) is not the only record of the window: if it is lost, a run
 that finds sshd on the tailnet and no public 22 rule keeps the window closed.
+
+### 3.2 If the sshd step fails
+
+When the new sshd does not answer, the `FAIL sshd hardened` line ends in one of two ways
+([#5069](https://github.com/openzigs/onyourleft/issues/5069)):
+
+- **`the previous arrangement is back, and sshd answers`.** You can still log in. Prove it from a second
+  terminal before you close the first, read `sudo journalctl -u ssh.service -n 50`, and run the bootstrap
+  again.
+- **`the previous arrangement does not answer either`.** No new SSH login works, on the public address
+  or over the tailnet: a connection opens and is dropped at once, or is refused. **Keep your open
+  session.** The journal shows why; `Bind to port 22 ... Address already in use` and `Missing privilege
+  separation directory: /run/sshd` mean an old sshd still holds the port.
+
+A bootstrap from before #5069 could leave a stock Ubuntu 24.04 box that way with no warning but
+`ssh.service did not restart`. With no session open, there are two ways back in:
+
+1. **Restart the box from the provider's website.** sshd then starts alone, with the same configuration.
+   Log in and run the bootstrap again.
+2. **The provider's web console**, as the ops user with the break-glass password (section 3.1, step 2).
+   Run the bootstrap again there: it ends the old sshd and starts the new one.
 
 ## 4. Run the checklist
 
@@ -261,7 +337,8 @@ sudo bash apps/instance/deploy/vps/check.sh --inside
 
 It checks ufw (deny incoming, logging off, only the three rules, and each of them for IPv6 too with
 `IPV6=yes`), sshd (no password or root login, hybrid post-quantum key exchange only (section 10),
-listening on the tailnet only), Tailscale SSH off, that
+listening on the tailnet only), that `sudo` asks the ops user (the one name in sshd's `AllowUsers`)
+for a password whatever it runs (section 3.1, step 2), Tailscale SSH off, that
 nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
 two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
 the per-source connection cap on 80 and 443 for both families (its rules whole and first in

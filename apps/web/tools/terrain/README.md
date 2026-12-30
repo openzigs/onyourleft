@@ -144,6 +144,10 @@ it. On 2026-11-24 the object was uploaded this way, with
 
 ### 4. Verify it (run on 2026-11-24 by the maintainer's session)
 
+⚠️ If `apps/map-host`'s Worker is in front of the map host, list the new name
+there and deploy it first ([its page](../../../map-host/README.md)): until then
+the address below answers 404.
+
 ```bash
 pnpm --filter @onyourleft/web terrain:check -- verify \
   terrain-us-mapterhorn-20260911.pmtiles \

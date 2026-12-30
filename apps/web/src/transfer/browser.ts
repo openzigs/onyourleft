@@ -6,8 +6,9 @@
  *
  * Both are behind {@link TransferPort} so that everything above them is
  * testable without a DOM and without Web Crypto. This file is where the real
- * ones live, and `main.tsx` is its caller — with, since #3742, the recovery
- * codes panel's *Save to a file* (`views/RecoveryCodes.tsx`).
+ * ones live. `main.tsx` calls the first, and `save-file.ts` alone calls the
+ * second: ⚠️ neither app's WebView does anything with a `download` anchor
+ * (#5068), so a screen saves through that module and never through this one.
  */
 
 import type { DownloadableFile } from './store-port';
@@ -58,7 +59,7 @@ export async function webCryptoDigest(bytes: Uint8Array): Promise<string> {
 const OBJECT_URL_LIFETIME_MS = 60_000;
 
 /**
- * Save a file, through the only mechanism a page has: an anchor with a
+ * Save a file **in a browser**, through the only mechanism a page has: an anchor with a
  * `download` attribute, clicked.
  *
  * `showSaveFilePicker` would be nicer and is Chromium-only, which for a feature

@@ -26,8 +26,10 @@ import '../shell/lazy/history';
 import '../shell/lazy/ride';
 import { activateWithKeyboard, mount, queryAll, settledWhen, type Mounted } from '../testing/mount';
 
-import { NOT_SAVED_TEXT, OPEN_UPLOAD_PAGE_LABEL, SEND_RIDE_LABEL } from './send-ride';
-import type { SavedTo } from './send-ride-port';
+import type { SavedTo } from '../transfer/store-port';
+import { NOT_SAVED } from '../transfer/save-file';
+
+import { OPEN_UPLOAD_PAGE_LABEL, SEND_RIDE_LABEL } from './send-ride';
 import { recordingSendRidePort, seedRideFromHome } from './testing';
 
 const CAPABILITIES = { bluetooth: undefined, secureContext: true } as const;
@@ -123,7 +125,7 @@ describe.each(['list', 'page', 'card'] as const)('on the %s', (place) => {
     await showShell(place, () => Promise.reject(new Error('no space')));
     await activateWithKeyboard(buttons()[0] as HTMLButtonElement);
     await settledWhen(
-      () => document.body.textContent.includes(NOT_SAVED_TEXT),
+      () => document.body.textContent.includes(NOT_SAVED.failed.text),
       'the outcome being said',
     );
     audit();

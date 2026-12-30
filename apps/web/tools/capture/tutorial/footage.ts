@@ -34,11 +34,21 @@ interface Clip {
    */
   readonly top: number;
   readonly height: number;
+  /**
+   * #5011: the footage's own frames, the first and the last, that are shown there
+   * and back for as long as the clip is up. Absent, it is shown from its start.
+   */
+  readonly swing?: readonly [number, number];
 }
 
-/** The clips a card may show. `hello`: she turns, waves, and from 1.03 s to 2.1 s says her name. */
+/**
+ * The clips a card may show. `hello`: she turns, waves, and from 1.03 s to 2.1 s
+ * says her name. `bye` (#5011): the one part of that wave in which her mouth is
+ * closed, her hand going from one side to the other: nothing is said over it.
+ */
 export const CLIPS = {
   hello: { file: 'hello.mov', middle: 0.5, top: 0.1278, height: 0.7444 },
+  bye: { file: 'hello.mov', middle: 0.5, top: 0.1278, height: 0.7444, swing: [40, 47] },
 } as const satisfies Readonly<Record<string, Clip>>;
 
 export type ClipName = keyof typeof CLIPS;
@@ -67,6 +77,22 @@ export interface ClipWanted {
 /** A clip's frame, from 0, as a PNG. */
 export type ClipFrame = (clip: ClipName, frame: number) => Buffer;
 
+/** The film's own frames a second. */
+const FILM_FPS = 30;
+
+/** `ffmpeg`'s filters for the frames `from` to `to`, there and back without end. */
+function swingFilters([from, to]: readonly [number, number]): string {
+  const there = to - from + 1;
+  const back = there - 2;
+  return [
+    `trim=start_frame=${String(from)}:end_frame=${String(to + 1)},split[there][again]`,
+    // Neither end twice, or the hand would stop there.
+    `[again]reverse,trim=start_frame=1:end_frame=${String(back + 1)}[back]`,
+    `[there]setpts=PTS-STARTPTS[one];[back]setpts=PTS-STARTPTS[two]`,
+    `[one][two]concat=n=2,loop=loop=-1:size=${String(there + back)}:start=0,setpts=N/(${String(FILM_FPS)}*TB)`,
+  ].join(';');
+}
+
 /** `ffmpeg`'s arguments to write a clip's first `frames`, at `fps` and filling `shape`, as `out`. */
 export function clipArgs(
   source: string,
@@ -75,7 +101,7 @@ export function clipArgs(
   shape: Shape,
   out: string,
 ): string[] {
-  const { top, height, middle } = CLIPS[clip];
+  const { top, height, middle, swing }: Clip = CLIPS[clip];
   const wide = `ih*${String(height)}*${String(shape.width)}/${String(shape.height)}`;
   return [
     '-hide_banner',
@@ -85,6 +111,7 @@ export function clipArgs(
     source,
     '-vf',
     [
+      ...(swing === undefined ? [] : [swingFilters(swing)]),
       `fps=${String(fps)}`,
       `crop=w=${wide}:h=ih*${String(height)}:x=iw*${String(middle)}-ow/2:y=ih*${String(top)}`,
       // The footage does not say that it is BT.709, and `ffmpeg` would guess otherwise.

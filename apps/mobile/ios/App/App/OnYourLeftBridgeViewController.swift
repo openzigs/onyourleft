@@ -24,7 +24,7 @@ class OnYourLeftBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(RideRestorationPlugin())
         // #3788: the recovery codes' copy, marked sensitive, `SensitiveClipboard` to the web side.
         bridge?.registerPluginInstance(SensitiveClipboardPlugin())
-        // #5064: the system's save screen, `SaveFile` to the web side.
+        // #5068: the system's save screen, `SaveFile` to the web side.
         bridge?.registerPluginInstance(SaveFilePlugin())
     }
 }

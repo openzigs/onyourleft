@@ -776,6 +776,25 @@ check_sshd() {
   fi
 }
 
+# #5067: a cloud image's own sudoers rule lets its first user be root without
+# a password, so a stolen SSH key alone is root. The ops user is the one name
+# bootstrap.sh gives sshd's AllowUsers.
+check_sudo_password() {
+  local name="inside: sudo asks the ops user for a password" user
+  user="$(sshd -T 2> /dev/null | sed -n 's/^allowusers //p')"
+  case "${user}" in
+    '' | *[!a-z0-9_-]*)
+      vps_fail "${name}" "sshd's AllowUsers does not name one user: run bootstrap.sh"
+      return
+      ;;
+  esac
+  if vps_sudo_asks_password "${user}"; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "a rule gives root without one, or no rule gives it at all: docs/self-hosting/vps.md section 3.1, step 2"
+  fi
+}
+
 # listeners: one `PROTO ADDRESS PORT PROCESS` line per listening socket, from
 # `ss -Htulpn`. ADDRESS is `*` for every interface (0.0.0.0, ::, *), and
 # loses its brackets and any `%interface`.
@@ -1626,6 +1645,7 @@ inside() {
   fi
   check_ufw
   check_sshd
+  check_sudo_password
   check_listeners
   check_unattended
   check_core_and_swap

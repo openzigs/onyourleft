@@ -41,6 +41,7 @@ import { corridorOrigin } from '../terrain';
 import { urbanClassMap } from '../urban-class';
 import type { CorridorState, WorldCorridor } from '../world-data/corridor';
 
+import { FEWEST_DELIVERY_HOUSES } from './round';
 import { countRoundHouses } from './targets';
 
 /** A saved route as the count needs it. */
@@ -85,7 +86,9 @@ function nextTask(): Promise<void> {
  * as it comes; stops, handing nothing more, once `signal` is aborted.
  * `known` keeps a count by its profile, so a rider who switches the round
  * off and on again is not made to wait for the same count twice; a corridor
- * that was not ready is asked again next time.
+ * that was not ready is asked again next time, and so is one some of whose
+ * tiles could not be loaded (#5076): its houses are the fewest there are, so
+ * they can say that a round fits and never that none does.
  */
 export async function countCourses<Route extends CourseRoute>(
   routes: readonly Route[],
@@ -128,6 +131,15 @@ export async function countCourses<Route extends CourseRoute>(
       houses = roundHousesOn(state.corridor, route.profile);
     } catch {
       counted(route.id, { kind: 'failed' });
+      continue;
+    }
+    if (state.partial === true) {
+      counted(
+        route.id,
+        houses < FEWEST_DELIVERY_HOUSES
+          ? { kind: 'unread', state: { kind: 'unavailable', why: 'partial' } }
+          : { kind: 'counted', houses },
+      );
       continue;
     }
     known.set(route.profile, houses);
