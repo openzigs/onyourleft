@@ -593,6 +593,14 @@ export function renderServerNotices(root, server) {
       }),
     );
   }
+  const { fontLines, fontEntries } = renderFonts(
+    root,
+    server.inputs !== undefined && existsSync(join(root, server.inputs))
+      ? (readJson(root, server.inputs).committedFonts ?? [])
+      : [],
+    problems,
+    'the server serves',
+  );
   for (const key of Object.keys(reviewedList)) {
     if (!inClosure.has(key)) {
       problems.push(
@@ -633,10 +641,59 @@ export function renderServerNotices(root, server) {
         )
       : ['  (none — the instance runs on Node alone)']),
     '',
+    ...(fontLines.length > 0 ? ['Fonts its own pages carry', ...fontLines, ''] : []),
     ...entries,
+    ...fontEntries,
     ...appendixText,
   ].join('\n');
   return { problems: [], document, packages: union.length };
+}
+
+/**
+ * The notice of each font this repository COMMITS and the app or a server
+ * serves (#991, ADR 0043 D-2; a server's since #5114). No closure lists one —
+ * it is a file, not a package — so the reviewed list names each, and its
+ * notice is the licence file committed beside its upstream input, read
+ * verbatim. `apps/web/tools/fonts/fonts.test.ts` holds the app's list to the
+ * files the subsetting step writes; `apps/instance/src/site/site.test.ts`
+ * holds the instance's to the fonts its pages carry.
+ */
+function renderFonts(root, fonts, problems, served) {
+  const fontLines = [];
+  const fontEntries = [];
+  for (const font of fonts) {
+    const missing = [...(font.files ?? []), font.licenceFile].filter(
+      (file) => typeof file !== 'string' || !existsSync(join(root, file)),
+    );
+    if (missing.length > 0 || (font.files ?? []).length === 0) {
+      problems.push(
+        `NOT005 the committed font ${String(font.name)} ${String(font.version)} names ` +
+          (missing.length > 0
+            ? `files that are not in the repository: ${missing.map(String).join(', ')}`
+            : `no file ${served}`) +
+          '.',
+      );
+      continue;
+    }
+    fontLines.push(
+      `  ${font.name} ${font.version} — ${font.licence}: ${font.files.join(', ')} (${font.by})`,
+    );
+    fontEntries.push(
+      entry({
+        name: font.name,
+        version: font.version,
+        licence: font.licence,
+        part: 'font',
+        sections: [
+          {
+            heading: `${basename(font.licenceFile)} (committed with the font, at ${font.licenceFile})`,
+            text: normalised(readFileSync(join(root, font.licenceFile), 'utf8')),
+          },
+        ],
+      }),
+    );
+  }
+  return { fontLines, fontEntries };
 }
 
 /**
@@ -1114,45 +1171,12 @@ export function renderNotices(root) {
     noticeVendored(`${source.name}/${file.file}`, source, file.vendored);
   }
 
-  // #991, ADR 0043 D-2: a font this repository COMMITS and the app serves.
-  // No closure lists it — it is a file, not a package — so the reviewed list
-  // names each one, and its notice is the licence file committed beside its
-  // upstream input, read verbatim. `apps/web/tools/fonts/fonts.test.ts` holds
-  // the list to the files the subsetting step writes.
-  const fontLines = [];
-  const fontEntries = [];
-  for (const font of web.committedFonts ?? []) {
-    const missing = [...(font.files ?? []), font.licenceFile].filter(
-      (file) => typeof file !== 'string' || !existsSync(join(root, file)),
-    );
-    if (missing.length > 0 || (font.files ?? []).length === 0) {
-      problems.push(
-        `NOT005 the committed font ${String(font.name)} ${String(font.version)} names ` +
-          (missing.length > 0
-            ? `files that are not in the repository: ${missing.map(String).join(', ')}`
-            : 'no file the app serves') +
-          '.',
-      );
-      continue;
-    }
-    fontLines.push(
-      `  ${font.name} ${font.version} — ${font.licence}: ${font.files.join(', ')} (${font.by})`,
-    );
-    fontEntries.push(
-      entry({
-        name: font.name,
-        version: font.version,
-        licence: font.licence,
-        part: 'font',
-        sections: [
-          {
-            heading: `${basename(font.licenceFile)} (committed with the font, at ${font.licenceFile})`,
-            text: normalised(readFileSync(join(root, font.licenceFile), 'utf8')),
-          },
-        ],
-      }),
-    );
-  }
+  const { fontLines, fontEntries } = renderFonts(
+    root,
+    web.committedFonts ?? [],
+    problems,
+    'the app serves',
+  );
 
   const nativeEntries = [];
   const nativeLibraries = [...(native.libraries ?? [])].sort((left, right) =>

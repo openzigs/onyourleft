@@ -19,7 +19,8 @@ import {
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { readConfig } from '../config.ts';
-import { escapeHtml, PAGE_HEADERS } from '../html.ts';
+import { escapeHtml } from '../html.ts';
+import { siteHeaders } from '../site/page.ts';
 import { startTestInstance, TEST_COMMIT, type TestInstance } from '../instance-testing.ts';
 import { BUILT_DOCUMENTS } from './built.ts';
 import {
@@ -98,7 +99,7 @@ describe('built.json (#4006)', () => {
   it('gives every link in every page an href and nothing else, read by an HTML parser (#4047)', () => {
     let anchors = 0;
     for (const document of Object.values(buildDocuments(read).documents)) {
-      for (const page of [documentPage(document, true), documentPage(document, false)]) {
+      for (const page of [documentPage(document, true, []), documentPage(document, false, [])]) {
         const article = articleOf(parse(page));
         expect(article, document.source).not.toBeNull();
         for (const names of anchorsIn(article ?? parse(''))) {
@@ -456,7 +457,7 @@ describe('a page while the Consumer Health Data page is off (#4052, #4083)', () 
     // On, each is a link, as before.
     expect(policy.body.match(/<a /g)).toHaveLength(9);
     // Off, through the page a rider is served: only their words.
-    const off = articleOf(parse(documentPage(policy, false)));
+    const off = articleOf(parse(documentPage(policy, false, [])));
     const html = off === null ? '' : serializeOuter(off);
     expect(html).toContain(
       '<p>anchor query plain capitals raw escaped page</p>\n<p><a href="https://github.com/openzigs/onyourleft/blob/main/docs/leaderboard-integrity.md">kept</a> <a href="#consumer-health-data">here</a></p>',
@@ -500,7 +501,7 @@ describe('a page while the Consumer Health Data page is off (#4052, #4083)', () 
     let pages = 0;
     for (const document of Object.values(buildDocuments(read).documents)) {
       if (document.source === draft) continue;
-      const page = documentPage(document, false);
+      const page = documentPage(document, false, []);
       for (const [, href = ''] of page.matchAll(/href="([^"#][^"]*)"/g)) {
         expect(decodeURIComponent(href).toLowerCase(), document.source).not.toContain(
           'consumer-health-data',
@@ -602,15 +603,16 @@ describe('the pages, through the real listener (#4006)', () => {
     for (const { path, source } of PROJECT_DOCUMENTS) {
       const response = await fetch(`${instance.url}${path}`);
       expect(response.status, path).toBe(200);
-      for (const [name, value] of Object.entries(PAGE_HEADERS)) {
+      for (const [name, value] of Object.entries(await siteHeaders())) {
         expect(response.headers.get(name)).toBe(value);
       }
       const html = await response.text();
       expect(html).toContain(BUILT_DOCUMENTS.documents[path]?.body);
       expect(html).toContain('<span class="wordmark">');
       expect(html).toContain(`<a href="${REPOSITORY_URL}/blob/main/${source}">${source}</a>`);
-      // Nothing fetched: no script, stylesheet, image, frame or font.
-      expect(html).not.toMatch(/<script|<link|<img|<iframe|@import|@font-face|url\(/i);
+      // Nothing fetched (`site/site.test.ts` reads every page's loads): no script,
+      // image, frame or sheet, and the page's icon and type are in it.
+      expect(html).not.toMatch(/<script|<img|<iframe|@import|rel="stylesheet"/i);
     }
   });
 
@@ -668,9 +670,10 @@ describe('the pages, through the real listener (#4006)', () => {
       config: { projectDocuments: true, consumerHealthDataPage: true },
     });
     const on = await (await fetch(`${instance.url}/privacy`)).text();
-    // The policy's four links to it (#4052), and every other link as it was.
+    // The policy's four links to it (#4052) and the footer's one (#5114), and
+    // every other link as it was.
     const toPage = pageLinks(on).filter((path) => path === CONSUMER_HEALTH_DATA_PATH);
-    expect(toPage).toHaveLength(4);
+    expect(toPage).toHaveLength(5);
     expect(pageLinks(off)).toEqual(
       pageLinks(on).filter((path) => path !== CONSUMER_HEALTH_DATA_PATH),
     );

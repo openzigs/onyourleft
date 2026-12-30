@@ -91,7 +91,27 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         each ask `listHiddenItemsOfRoom`. Since
                         #909 `/terms` serves the operator's own terms file
                         (`src/terms.ts`, never a default), named by date in
-                        `GET /instance`. Behind a
+                        `GET /instance`. Since #5114 the project's
+                        hosted instance has a public site,
+                        `src/site/`: the welcome page at `/`
+                        (`welcome.ts`; a route with `served`,
+                        so on every other instance the path has
+                        NO route), one frame and one set of
+                        headers (`page.ts`) for it, the
+                        documents, `/legal` and `/terms`, and a
+                        page for a browser at an address that is
+                        not there (`handler.ts`
+                        §`isMissingPage`; every other caller's
+                        JSON is unchanged). ⚠️ Its pages carry
+                        their type and pictures as `data:`, and
+                        its sheet is admitted by hash, so an
+                        inline `style` is not drawn. `built.json`
+                        is `site:generate`'s (it needs `cwebp`,
+                        for the logo), and `scene.json`
+                        the web a11y gate's. ⚠️ It names no
+                        price, plan or sign-in, and nothing that
+                        says iOS or a browser can connect.
+                        Behind a
                         proxy the sign-in rate limits read the client's
                         address from `OYL_INSTANCE_CLIENT_ADDRESS_HEADER`
                         (`cf-connecting-ip` behind the tunnel), and only

@@ -32,7 +32,8 @@
  * §`escapeHtml` before any of that is recognised.
  */
 
-import { escapeHtml, htmlPage } from './html.ts';
+import { escapeHtml } from './html.ts';
+import { framedPage, type SiteLink } from './site/page.ts';
 
 /** The terms an instance publishes. */
 export interface TermsSettings {
@@ -164,22 +165,31 @@ export function renderTerms(text: string): string {
 /** The terms page's heading when the terms give none. */
 export const TERMS_PAGE_HEADING = 'Terms of service';
 
-/** The terms page, for an instance called `instanceName`. */
-export function termsPage(terms: TermsSettings | null, instanceName: string | null): string {
+/**
+ * The terms page, for an instance called `instanceName`: in the site's frame
+ * with its `footer`, on the project's hosted instance alone (#5114).
+ */
+export function termsPage(
+  terms: TermsSettings | null,
+  instanceName: string | null,
+  footer?: readonly SiteLink[],
+): string {
   const title = `${TERMS_PAGE_HEADING} — ${instanceName ?? 'On Your Left instance'}`;
   if (terms === null) {
-    return htmlPage(
+    return framedPage(
       title,
       `<h1>${escapeHtml(TERMS_PAGE_HEADING)}</h1>
 <p>This instance has published no terms of service. The legal page (<a href="/legal">/legal</a>) says how to contact the person who runs it.</p>`,
+      footer,
     );
   }
   const body = renderTerms(terms.text);
   const heading = body.startsWith('<h1>') ? '' : `<h1>${escapeHtml(TERMS_PAGE_HEADING)}</h1>\n`;
   const [first, ...rest] = body.split('\n');
   const since = `<p><strong>In force since ${escapeHtml(terms.version)}.</strong></p>`;
-  return htmlPage(
+  return framedPage(
     title,
     heading === '' ? [first, since, ...rest].join('\n') : `${heading}${since}\n${body}`,
+    footer,
   );
 }
