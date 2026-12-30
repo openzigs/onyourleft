@@ -1053,13 +1053,18 @@ image `.deployed` names, and where section 8.3's timers are installed,
 - **`FAIL clone` means someone else can write to what root reads in the clone**: others, or a group that is
   neither the clone's own nor the one the deploy ran with. No deploy leaves that, so it is not put right
   for you, with or without the timers. **If it names `.git` or the clone's folder**, what git answers there
-  may have been changed too, so before anything else do the first check of section 6.3, step 2 (that nothing
-  can change what git reads or runs). If that finds anything, stop: run no more git in that clone, deploy
-  nothing from it, and treat the box as compromised
-  ([Runbooks](vps-runbooks.md#2-incident-the-box-may-be-compromised)).
-  **Then check the content of each file it names**, `.env` by eye and the rest with `git status` and
-  `git diff` in the clone. For a folder, look for files in it you did not put there. Only then take the
-  write away, with `chmod go-w <path>`.
+  may have been changed too, so before anything else do the first check of section 6.3, step 2, which reads
+  git's own files without git and then runs git so that it starts nothing they name. If it finds anything,
+  the files in this clone may not be yours: run no more git there, deploy nothing from it, and treat the box
+  as compromised ([Runbooks](vps-runbooks.md#2-incident-the-box-may-be-compromised)).
+  **Then check the content of each file it names**, `.env` by eye and the rest with these two, in the clone.
+  For a folder, look for files in it you did not put there. Only then take the write away, with
+  `chmod go-w <path>`.
+
+  ```bash
+  git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null status --ignore-submodules=dirty
+  git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null diff --ignore-submodules=dirty --no-ext-diff --no-textconv
+  ```
 
 The `deploy.sh` that runs is the one the *last* deploy brought. So the first deploy of a tag that carries
 this change still runs without it: **deploy that same tag once more** (`oyl-release --deploy <version>`),
@@ -1254,20 +1259,26 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    fingerprint. Note what `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
    hosted-v<copy>^{commit}` print.
 2. On the box, in the clone, **first** check that nothing in it can change what git reads or runs, and
-   stop here if anything does:
-   - no replace refs: `git for-each-ref refs/replace/` prints nothing;
-   - no graft file: `git rev-parse --git-path info/grafts` names a file that does not exist;
-   - nothing in its configuration runs a program: `git config --list --show-origin` (every scope,
-     `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `credential`,
+   stop here if anything does. Type each command as it is written: the options keep git from starting a
+   program the clone names.
+   - before any git, read its own files: `cat -v .git/config`, `cat -v .git/config.worktree` if there is one,
+     and `ls -A .git/hooks .git/info .git/refs/replace`. The first two set none of the keys listed below
+     (`core.askpass` is written there as `askpass` under `[core]`), `hooks` holds only the `.sample` files,
+     `info` holds only `exclude`, and `refs/replace` is not there or is empty;
+   - no replace refs: `git --no-pager for-each-ref refs/replace/` prints nothing;
+   - no graft file: `git --no-pager rev-parse --git-path info/grafts` names a file that does not exist;
+   - nothing in its configuration runs a program: `git --no-pager config --list --show-origin` (every
+     scope, `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `credential`,
      `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
-     `gc.recentobjectshook`, `protocol.`, `alias.`, `uploadpack` or `receivepack` key, and
-     `.git/hooks/` holds only the `.sample` files. *copy*'s `deploy.sh` may predate the pinned verifier
+     `gc.recentobjectshook`, `protocol.`, `alias.`, `uploadpack` or `receivepack` key. *copy*'s
+     `deploy.sh` may predate the pinned verifier
      ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these.
 
-   Then check that the clone has no changes to tracked files: `git status --porcelain
-   --untracked-files=no` prints nothing. Check that the box's tags are the ones you checked: `git
-   rev-parse hosted-v<previous>^{commit}` and `git rev-parse hosted-v<copy>^{commit}` print the same
-   commits as on your computer, and the first is also the `previous_commit` in
+   Then check that the clone has no changes to tracked files: `git --no-pager
+   -c core.fsmonitor=false -c core.hooksPath=/dev/null status --porcelain --untracked-files=no
+   --ignore-submodules=dirty` prints nothing. Check that the box's tags are the ones you checked: `git
+   --no-pager rev-parse hosted-v<previous>^{commit}` and `git --no-pager rev-parse
+   hosted-v<copy>^{commit}` print the same commits as on your computer, and the first is also the `previous_commit` in
    `apps/instance/deploy/vps/.deployed` (`sed -n 's/^previous_commit=//p'
    apps/instance/deploy/vps/.deployed`). If any of them differs, stop here. Then check out the commit
    you verified, not the name: `git checkout --detach "hosted-v<copy>^{commit}"`, and check that
