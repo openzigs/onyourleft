@@ -33,6 +33,7 @@ import { SectionHeading } from '../../design/SectionHelp';
 import { StatusMessage } from '../../design/StatusMessage';
 import { Stepper } from '../../design/Stepper';
 import type { StorageManagerLike } from '../../support/persistent-storage';
+import { inBrowserCopy } from '../../support/release-channel';
 import { FIND_THRESHOLD_ROUTE, hrefFor, routeById } from '../../shell/routes';
 import { formatMass, massIn, massUnit, measurementText } from '../../units/format';
 import { KIT_PALETTE } from '../../game/bicycle';
@@ -120,6 +121,9 @@ export function assumedWeightStart(units: UnitSystem): number {
  */
 export const WEIGHT_WHERE_IT_GOES =
   'It is stored on this device with your rides. Joining a private room sends it to that room’s instance, and asking for a ride analysis sends it to the model you chose. A ride you sync with an instance carries your power per kilogram.';
+
+/** All of it that is so in the copy that opens in a browser, which sends it nowhere (#5059). */
+const WEIGHT_STAYS_HERE = 'It is stored on this device with your rides.';
 
 /**
  * What the one choice is for and where it is kept — the owner's ruling of
@@ -366,7 +370,7 @@ function WeightPanel({
         Your weight
       </SectionHeading>
       <KeptVisible>
-        <p className="oyl-muted">{WEIGHT_WHERE_IT_GOES}</p>
+        <p className="oyl-muted">{inBrowserCopy() ? WEIGHT_STAYS_HERE : WEIGHT_WHERE_IT_GOES}</p>
       </KeptVisible>
 
       {port === undefined ? (
@@ -559,7 +563,8 @@ function RiderBodyPanel({
         <>
           <KeptVisible>
             <p className="oyl-muted">{RIDER_BODY_IS_ONE_CHOICE}</p>
-            <p className="oyl-muted">{RIDER_BODY_SEEN_IN_A_ROOM}</p>
+            {/* #5059: the copy that opens in a browser offers no room. */}
+            {inBrowserCopy() ? null : <p className="oyl-muted">{RIDER_BODY_SEEN_IN_A_ROOM}</p>}
           </KeptVisible>
           <fieldset className="oyl-segmented">
             <legend>Are you a female or a male rider?</legend>

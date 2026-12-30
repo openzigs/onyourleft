@@ -2684,6 +2684,17 @@ demo output `bake` built to GitHub Pages after `publish`; it alone holds `pages:
 as its source. [`docs/demo-embedding.md`](../demo-embedding.md) gives the release URLs and the
 Pages URL.
 
+[`.github/workflows/web-app-release.yml`](../../.github/workflows/web-app-release.yml) — **`Browser
+copy release`** ([#5059](https://github.com/openzigs/onyourleft/issues/5059),
+[ADR 0123](../adr/0123-a-copy-of-the-app-that-opens-in-a-browser.md) D-5) — on `workflow_dispatch`
+from `main` only, it builds a tagged release's browser copy, adds the files earlier releases' open
+pages may still ask for, and keeps it as the run's artifact. ⚠️ **It uploads nothing and holds no
+secret**: [`instance.md`](instance.md) section 5 lets no workflow hold a deploy credential, and
+`deploy.test.sh` refuses this one by name. The maintainer uploads the artifact. It has no pull-request
+trigger and no tag trigger, on purpose. It is not a required check and **has never run**;
+`tools/web-app/web-app-release.test.ts` holds its trigger, runner, pins and lack of secrets, and runs its
+input check over a repository of its own. [`docs/web-app.md`](../web-app.md) is the maintainer's page.
+
 [`.github/workflows/roadmap.yml`](../../.github/workflows/roadmap.yml) — **`Roadmap board sync`**
 ([#1348](https://github.com/openzigs/onyourleft/issues/1348)) — runs
 [`scripts/sync-roadmap.py`](../../scripts/sync-roadmap.py) at 04:41 UTC nightly and on
@@ -3842,6 +3853,11 @@ The cases are 472 + 379 + 497 + 587 + 967 + 566 = 3 468. Counted again on 2026-1
 has 499 (#4736 added two, 3 470 in all) and `browser-4` has 590: 3 473. The demo's two specs are still in
 `browser-3` with no spec that reaches the ride harness, and the `game` run still follows its part
 (`nightly-split.test.ts` holds both, as before).
+
+**The browser copy's spec is in `browser-4`** ([#5059](https://github.com/openzigs/onyourleft/issues/5059)):
+`web-app`, fourteen cases, 30 s alone on a Mac, two builds of the app among it. It sorts last, so it
+starts when a worker comes free. **Not read on a runner**: `browser-4` was at 69 % of its stop on the
+EPYC 7763, and 45 to 75 s more in one of its three workers is an estimate.
 
 **The map host's spec is in `browser-6`** ([#5060](https://github.com/openzigs/onyourleft/issues/5060)):
 `map-host`, five cases, 15 s alone in one worker on a Mac. **Not read on a

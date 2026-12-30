@@ -57,6 +57,7 @@
  */
 
 import { isNativeShell, platformCapacitor } from '../support/capacitor';
+import { realisticDirectory } from '../support/versioned-files';
 
 import type { BicyclePaint, RiderBody } from '@onyourleft/store';
 
@@ -73,7 +74,7 @@ export const REALISTIC_DIRECTORY = 'realistic/';
  * The URL one realistic file is served at, under whatever base the build has.
  */
 export function realisticUrl(file: string): string {
-  return `${import.meta.env.BASE_URL}${REALISTIC_DIRECTORY}${file}`;
+  return `${import.meta.env.BASE_URL}${realisticDirectory(REALISTIC_DIRECTORY)}${file}`;
 }
 
 /**
@@ -673,6 +674,9 @@ export const REALISTIC_RIDER = 'rider.glb';
  *
  * ⚠️ **Loaded only when a ride draws a female rider** (`three-renderer.ts`
  * §`loadRealisticWorld`), so a ride with none downloads and holds what it did.
+ * ⚠️ Except in the copy that opens in a browser (#5059), where every realistic
+ * ride downloads it, so that its host cannot tell which rider was chosen
+ * (`three-renderer.ts` §`holdEveryOtherBody`).
  */
 export const REALISTIC_RIDER_FEMALE = 'rider_female.glb';
 

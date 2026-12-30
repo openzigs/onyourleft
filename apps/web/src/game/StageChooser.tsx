@@ -2653,7 +2653,9 @@ function unreadReason(state: Exclude<CorridorState, { kind: 'ready' }>): string 
     case 'unavailable':
       switch (state.why) {
         case 'offline':
-          return 'its map cannot be read while this device is offline';
+          // #5059: nothing came from the host, which may be limiting this
+          // visitor. `corridor.ts` §`corridorStateText` says it the same way.
+          return 'its map could not be loaded';
         case 'outside-coverage':
           return 'there is no map data for it';
         case 'refused':

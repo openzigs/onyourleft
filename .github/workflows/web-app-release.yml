@@ -1,0 +1,153 @@
+# The browser copy of a release, built and ready to upload — #5059, ADR 0123.
+#
+# By hand only (`workflow_dispatch`, from `main`): checks out a release's tag,
+# builds the copy of the app that opens in a browser (`build:web-app`), adds the
+# files earlier releases' open pages may still ask for, and keeps the result as
+# the run's artifact. `docs/web-app.md` is the maintainer's page: the steps only
+# they can take, the upload among them.
+#
+# ⚠️ It does not upload anything, and holds no credential. Section 5 of the
+# hosted deploy rules (docs/agents/instance.md) lets no workflow hold one, and
+# `deploy.test.sh` refuses the token by name. ADR 0123 D-5 asks the maintainer
+# whether this may be an exception; until they say so, they upload the artifact.
+#
+# ⚠️ No pull-request trigger of any kind, and no tag trigger: a release is on the
+# web when the maintainer puts it there. `tools/web-app/web-app-release.test.ts`
+# reads this file and holds it to that, to its pins and to holding no secret, and
+# runs the step that checks the inputs. Standard runners only (CLAUDE.md
+# section 8), every action pinned to a full commit SHA, and each input reaches a
+# script as an environment variable, never pasted into it.
+
+name: Browser copy release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to build, vX.Y.Z
+        required: true
+      previous:
+        description: Releases published here before it that a rider may still have open, newest first and separated by spaces, or "none"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the browser copy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Refuse a ref other than main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != 'refs/heads/main' ]; then
+            echo "::error::Run this from main, not $REF: the release is chosen by its tag"
+            exit 1
+          fi
+
+      # Every tag and the whole history, for the check below.
+      - name: Check out the repository
+        # Pinned to a full commit SHA, as in rules.yml:
+        #   gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq .object.sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Before anything is installed. A tag is a release's when it is vX.Y.Z,
+      # is on main, and is the version the app says it is there.
+      - name: Check the releases named
+        env:
+          TAG: ${{ inputs.tag }}
+          PREVIOUS: ${{ inputs.previous }}
+        run: |
+          set -euo pipefail
+          refuse() { echo "::error::$1"; exit 1; }
+          read -r -a previous <<< "$PREVIOUS"
+          if [ "${#previous[@]}" -eq 0 ]; then
+            refuse 'Name the releases published before this one, or "none"'
+          fi
+          if [ "$PREVIOUS" = none ]; then previous=(); fi
+          for tag in "$TAG" ${previous[@]+"${previous[@]}"}; do
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              refuse "$tag is not a release's tag, vX.Y.Z"
+            fi
+            commit=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || refuse "There is no tag $tag"
+            git merge-base --is-ancestor "$commit" HEAD || refuse "$tag is not on main"
+            version=$(git show "$commit:apps/mobile/package.json" | sed -n 's/^  "version": "\(.*\)",$/\1/p')
+            if [ "v$version" != "$tag" ]; then refuse "$tag names a build of version $version"; fi
+          done
+          for tag in ${previous[@]+"${previous[@]}"}; do
+            if [ "$tag" = "$TAG" ]; then refuse "$TAG cannot come before itself"; fi
+          done
+          # The app refuses a database a newer build wrote (packages/store,
+          # `assertNotDowngraded`), so going back to a release whose schema is
+          # older would keep riders from their rides until a newer one is out.
+          schema() {
+            git show "refs/tags/$1:packages/store/src/schema.ts" |
+              sed -n 's/^export const SCHEMA_VERSION = \([0-9][0-9]*\);$/\1/p'
+          }
+          ours=$(schema "$TAG")
+          if [ -z "$ours" ]; then refuse "$TAG does not say which database schema it has"; fi
+          for tag in ${previous[@]+"${previous[@]}"}; do
+            theirs=$(schema "$tag")
+            if [ -z "$theirs" ]; then refuse "$tag does not say which database schema it has"; fi
+            if [ "$ours" -lt "$theirs" ]; then
+              refuse "$TAG has database schema $ours and $tag has $theirs: a browser that opened $tag could not open its rides in $TAG"
+            fi
+          done
+
+      - name: Set up Node
+        #   gh api repos/actions/setup-node/git/ref/tags/v7.2.0 --jq .object.sha
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Enable pnpm through corepack
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          npm install --global --ignore-scripts corepack@0.36.0
+          corepack enable pnpm
+          pnpm --version
+
+      # Each release from its own tag, in this same directory, so that a build
+      # made again writes the names it wrote the first time. The one published
+      # is built last, and its own tool adds what the earlier ones had.
+      - name: Build each release, and keep the earlier ones’ files
+        env:
+          TAG: ${{ inputs.tag }}
+          PREVIOUS: ${{ inputs.previous }}
+        run: |
+          set -euo pipefail
+          kept="$RUNNER_TEMP/releases"
+          mkdir -p "$kept"
+          read -r -a previous <<< "$PREVIOUS"
+          if [ "$PREVIOUS" = none ]; then previous=(); fi
+          for tag in ${previous[@]+"${previous[@]}"} "$TAG"; do
+            git checkout --quiet --detach "refs/tags/$tag"
+            pnpm install --frozen-lockfile
+            pnpm --filter @onyourleft/web run build:web-app
+            mv apps/web/web-app/dist "$kept/$tag"
+          done
+          for tag in ${previous[@]+"${previous[@]}"}; do
+            pnpm --filter @onyourleft/web run web-app:carry-over -- \
+              --from "$kept/$tag" --into "$kept/$TAG"
+          done
+          mv "$kept/$TAG" "$RUNNER_TEMP/web-app"
+
+      #   gh api repos/actions/upload-artifact/git/ref/tags/v7.0.2 --jq .object.sha
+      - name: Keep what is to be uploaded
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-app
+          path: ${{ runner.temp }}/web-app/
+          if-no-files-found: error
+          retention-days: 7

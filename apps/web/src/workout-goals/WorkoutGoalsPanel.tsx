@@ -54,7 +54,7 @@ import {
   WORKOUT_GOALS_HEADING,
   WORKOUT_GOALS_HELP,
   WORKOUT_GOALS_LEAD,
-  WORKOUT_GOALS_SYNC_TEXT,
+  workoutGoalsKeptText,
   type GoalField,
 } from './wording';
 
@@ -180,7 +180,7 @@ export function WorkoutGoalsPanel({
       </SectionHeading>
       <p className="oyl-muted">{WORKOUT_GOALS_LEAD}</p>
       <KeptVisible>
-        <p className="oyl-muted">{WORKOUT_GOALS_SYNC_TEXT}</p>
+        <p className="oyl-muted">{workoutGoalsKeptText()}</p>
       </KeptVisible>
 
       {port === undefined ? (

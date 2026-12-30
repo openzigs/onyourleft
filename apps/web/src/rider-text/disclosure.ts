@@ -16,8 +16,10 @@
  */
 
 /** The bold lead: where the text is kept, and where it goes. */
+export const RIDER_TEXT_KEPT_HERE = 'What you write here is kept on this device.';
 export const RIDER_TEXT_DISCLOSURE_LEAD =
-  'What you write here is kept on this device. If you connect an instance, it goes there too, and to the model you chose.';
+  RIDER_TEXT_KEPT_HERE +
+  ' If you connect an instance, it goes there too, and to the model you chose.';
 
 /** The rest of the first paragraph: what the instance does with it, and what is sent. */
 export const RIDER_TEXT_DISCLOSURE_DETAIL =

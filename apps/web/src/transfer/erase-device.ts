@@ -55,6 +55,8 @@
 
 import type { AthleteHoldings, AthleteId, AthleteRecord, WriteCondition } from '@onyourleft/store';
 
+import { inBrowserCopy } from '../support/release-channel';
+
 /** What a rider types to confirm. Lower-cased and trimmed before comparison. */
 export const ERASE_CONFIRMATION = 'erase everything';
 
@@ -257,6 +259,16 @@ export const ERASE_CANNOT_REACH: readonly string[] = [
   // list is kept visible and #1026 holds the Files rows to 2x.
   'your account on an instance you connected to, and anything it received or worked out for you, which is a copy that instance holds',
 ];
+
+/**
+ * {@link ERASE_CANNOT_REACH}, without what only an instance could hold or have
+ * sent on in the copy that opens in a browser, which reaches none (#5059).
+ */
+export function eraseCannotReach(): readonly string[] {
+  return inBrowserCopy()
+    ? ERASE_CANNOT_REACH.filter((line) => !/\binstance\b/.test(line))
+    : ERASE_CANNOT_REACH;
+}
 
 /** The reason an erase is refused, or `undefined` when it is not. */
 export type EraseRefusal =

@@ -59,6 +59,38 @@ describe('install', () => {
     expect(scope.cached(cacheNameFor(VERSION))).toEqual([]);
   });
 
+  /** An install whose document asks for `script`, over a network that has everything. */
+  function installing(script: string): FakeWorkerScope {
+    const scope = new FakeWorkerScope({
+      scope: SCOPE,
+      network: new Map([
+        ...network(),
+        [
+          `${SCOPE}index.html`,
+          new Response(
+            `<link href="/manifest.webmanifest" /><script type="module" src="${script}"></script>`,
+          ),
+        ],
+      ]),
+    });
+    attachWorker(scope, { precache: PRECACHE, version: VERSION });
+    return scope;
+  }
+
+  it('refuses the next release’s document, whose scripts it never fetched — #5059', async () => {
+    const scope = installing('/assets/index-NEXT.js');
+    await expect(scope.dispatchLifecycle('install')).rejects.toThrow(
+      /site changed while this version was installing: \S+assets\/index-NEXT\.js/,
+    );
+    expect(scope.cacheNames()).toEqual([]);
+  });
+
+  it('installs its own document, whose scripts are in the precache — #5059', async () => {
+    const scope = installing('/assets/index-abc.js');
+    await scope.dispatchLifecycle('install');
+    expect(scope.cached(cacheNameFor(VERSION))).toHaveLength(PRECACHE.length);
+  });
+
   it('resolves every entry against the scope, not against the origin root', async () => {
     // A deployment under a subdirectory registers a worker scoped to it, and a
     // precache resolved against `/` would cache URLs nothing ever requests.

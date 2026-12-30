@@ -31,6 +31,7 @@ import { withoutUnoffered, type AppShellProps } from './AppShell';
 import {
   EVERYTHING_OFFERED,
   IOS_OFFERED,
+  NO_SERVER_IN_BROWSER_COPY_TEXT,
   NOT_ON_IOS_YET_TEXT,
   offeredOn,
   routeOffered,
@@ -239,6 +240,8 @@ describe.each(PLATFORMS)('#1780 — on %s', (platform) => {
 
   it('About links to an instance only where one is offered', async () => {
     await open('about', platform);
+    // #5059: that sentence is the browser copy's alone.
+    expect(text()).not.toContain(NO_SERVER_IN_BROWSER_COPY_TEXT);
     expect(hiddenLinks().length > 0).toBe(!hidden);
     expect(text().includes('connect to an instance')).toBe(!hidden);
     // Every sentence, not only the data paragraph: the release-channel one too.

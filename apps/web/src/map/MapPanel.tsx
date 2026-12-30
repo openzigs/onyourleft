@@ -133,15 +133,23 @@
  * line on a plain box. The page says the map is unavailable instead, and draws
  * it when the device is back online. A rider who turned map tiles off has no
  * streets to fetch, so offline changes nothing for them.
+ *
+ * ## A basemap that is refused is said, and not asked for again — #5059
+ *
+ * The tile host may limit a visitor, or not answer. The line is still drawn,
+ * on the plain background, and {@link MAP_NOT_LOADED_TEXT} is said under the
+ * map (`MapView.onBasemapFailed`), unless the app has said it of the host already
+ * ({@link MapPanelProps.hostNotice}). ADR 0123 D-9 has what was measured.
  */
 
 import { LocateFixed, MapPinPlus, Minus, Plus } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type JSX } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type JSX } from 'react';
 
 import { Button } from '../design/Button';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { basemapStyle, MAP_COLOURS, type BasemapConfig } from './basemap';
 import { viewHasCoverage } from './coverage';
+import { mapHosts, type MapHostNotice } from './map-host';
 import type { MapPointerHandlers, MapPort, MapView, MapWaypoint } from './port';
 import { createThemedMap } from './themed-map';
 import { trackBounds, trackFeature, type TrackBounds, type TrackGeometry } from './track';
@@ -182,6 +190,8 @@ export const DIRECT_MAP_KEYS_TEXT =
 const ACTION_ICONS = { pin: MapPinPlus, recentre: LocateFixed } as const;
 
 export interface MapPanelProps {
+  /** Whether the app itself has told the rider that the map host refuses: the page's, but in a test. */
+  readonly hostNotice?: MapHostNotice | undefined;
   /**
    * The renderer and the protocol registry, or `undefined` where there is none.
    *
@@ -336,6 +346,20 @@ export const MAP_OFFLINE_TEXT =
   'The map is unavailable offline: its streets are not stored on this device. It is drawn once ' +
   'you are online.';
 
+/**
+ * What the panel says when some of the basemap could not be loaded (#5059),
+ * whatever the line is: a tile the host would not give, while it gives others.
+ * A host that is not being asked at all is `MapHostNotice.tsx`' to say (#5060),
+ * which says that the app will try again: the two are never both shown.
+ *
+ * ⚠️ It does not say that the rest of the page works: the planner's place
+ * search looks only through places the map has loaded, and an open-world ride
+ * does not start without it. Draft wording for the owner.
+ */
+export const MAP_NOT_LOADED_TEXT =
+  'The map could not be loaded, so some or all of it is missing. To try again, close the app and ' +
+  'open it again later.';
+
 /** The buttons an explorable map is moved with (#2003), in the order they are read. */
 const MOVES: readonly { readonly label: string; readonly move: (view: MapView) => void }[] = [
   { label: 'Zoom in', move: (view) => view.zoom('in') },
@@ -357,6 +381,7 @@ export function MapPanel({
   offline = false,
   editing,
   coverage,
+  hostNotice = mapHosts.notice,
 }: MapPanelProps): JSX.Element | null {
   const container = useRef<HTMLDivElement>(null);
   const view = useRef<MapView | undefined>(undefined);
@@ -377,6 +402,10 @@ export function MapPanel({
    */
   const watchesCoverage = coverage !== undefined && tiles;
   const [outside, setOutside] = useState(false);
+  /** Whether the basemap was refused or did not answer (#5059). */
+  const [notLoaded, setNotLoaded] = useState(false);
+  /** The rider hears of a host that refuses once, from the app itself (#5060), and not here too. */
+  const told = useSyncExternalStore(hostNotice.subscribe, hostNotice.state) !== 'none';
   const covered = useRef(coverage);
   covered.current = watchesCoverage ? coverage : undefined;
   /** Ask again whether the view has streets in it, if this panel was given where they are. */
@@ -435,6 +464,8 @@ export function MapPanel({
     created.onMoved(() => {
       askCoverage.current(created);
     });
+    setNotLoaded(false);
+    created.onBasemapFailed(setNotLoaded);
     if (editable) {
       created.listen({
         tap: (position) => {
@@ -508,6 +539,14 @@ export function MapPanel({
     return <p className="oyl-muted">{MAP_OFFLINE_TEXT}</p>;
   }
 
+  // #5059: on the page from the start, so that its words are announced when
+  // they arrive. After the credit, which stays the map's next sibling.
+  const loadNotice = (
+    <div className="oyl-map__load" aria-live="polite">
+      {notLoaded && !told ? <p className="oyl-muted">{MAP_NOT_LOADED_TEXT}</p> : null}
+    </div>
+  );
+
   if (direct !== undefined) {
     return (
       <>
@@ -562,6 +601,7 @@ export function MapPanel({
         </div>
         {/* Directly under the map, as ordinary text: see the module note and ODbL §4.3. */}
         <p className="oyl-map__attribution">{basemap.attribution}</p>
+        {loadNotice}
       </>
     );
   }
@@ -587,6 +627,7 @@ export function MapPanel({
         than a credit — see the module note and ODbL §4.3.
       */}
       <p className="oyl-map__attribution">{basemap.attribution}</p>
+      {loadNotice}
       {movable && (
         // After the credit, so the credit stays the map's next sibling.
         <div className="oyl-map__moves" role="group" aria-label="Move the map">

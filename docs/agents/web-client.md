@@ -22,6 +22,13 @@ apps/                 AGPL-3.0-or-later, without exception
                       A new archive or routing release goes in
                       `src/archives.ts` before the app that names it ships
   web/                browser client — the Phase 1 product (#48-#51)
+    web-app/dist/       the copy that opens in a browser (#5059, ADR 0123): the
+                        product build in the mode `web-app`
+                        (`build:web-app`), with a policy, a digest-named
+                        directory for the realistic set and the pose model,
+                        and a texture transcoder that makes no code from
+                        text (tools/web-app/). Ignored; never `dist/`,
+                        which the apps package. `docs/web-app.md`
     demo/               the demo page (#1645, epic #1643): its own build,
                         vite.demo.config.ts into demo/dist/, with its code in
                         src/demo/. No trainer, Bluetooth, network or storage

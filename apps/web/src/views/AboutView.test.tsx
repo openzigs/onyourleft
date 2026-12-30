@@ -441,6 +441,27 @@ describe('the About page names the channel the Android app came from', () => {
     }
   });
 
+  it('says which copy and which version it is in the one that opens in a browser — #5059', async () => {
+    vi.stubEnv('VITE_OYL_RELEASE_CHANNEL', 'web');
+    try {
+      expect(await section({ nativeShell: false })).toBe(
+        'This is the copy that opens in a browser, at this address. The apps from the App Store ' +
+          'and Google Play keep their own rides and cannot see the ones here. To move your rides ' +
+          'to one of them, export them here and import them there.',
+      );
+      const { version } = JSON.parse(
+        readFileSync(join(import.meta.dirname, '../../../mobile/package.json'), 'utf8'),
+      ) as { version: string };
+      const mounted = await mount(<AboutView />);
+      const link = queryAll(mounted.container, 'a').find((a) => /this version/.test(a.textContent));
+      expect(link?.getAttribute('href')).toBe(`${SOURCE_CODE_URL}/tree/v${version}`);
+      expect(mounted.container.textContent).toContain(`It is version ${version}.`);
+      mounted.unmount();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('is not shown in a browser, which has neither channel', async () => {
     expect(await section({ nativeShell: false, releaseChannel: 'play' })).toBeUndefined();
   });

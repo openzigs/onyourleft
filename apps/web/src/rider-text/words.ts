@@ -2,6 +2,8 @@
 
 /** The words of the two boxes of the rider's own text (#836): the goals, and a ride's note. */
 
+import { inBrowserCopy } from '../support/release-channel';
+
 import type { RiderTextBoxWords } from './RiderTextBox';
 
 /** The goals, on the Settings screen. */
@@ -21,3 +23,8 @@ export const NOTE_WORDS: RiderTextBoxWords = {
   cleared: 'Cleared. The note is removed from your instance at the next sync.',
   save: 'Save note',
 };
+
+/** {@link NOTE_WORDS}, which in the copy that opens in a browser (#5059) name no instance. */
+export function noteWords(): RiderTextBoxWords {
+  return inBrowserCopy() ? { ...NOTE_WORDS, cleared: 'Cleared.' } : NOTE_WORDS;
+}

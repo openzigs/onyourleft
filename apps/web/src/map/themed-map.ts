@@ -81,6 +81,9 @@ export function createThemedMap(
     onMoved: (moved) => {
       view.onMoved(moved);
     },
+    onBasemapFailed: (told) => {
+      view.onBasemapFailed(told);
+    },
     places: () => view.places(),
     listen: (handlers) => {
       view.listen(handlers);

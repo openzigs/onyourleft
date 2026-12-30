@@ -123,6 +123,13 @@ export interface MapView {
    */
   onMoved(moved: () => void): void;
   /**
+   * Hear whether the basemap could be loaded (#5059): `true` when the archive
+   * or a tile of it is refused — a host that limits this visitor, or none that
+   * answers — and `false` once a tile arrives for a later move. Nothing is
+   * asked for again because of it. One listener per map, as {@link onMoved}.
+   */
+  onBasemapFailed(told: (failed: boolean) => void): void;
+  /**
    * The named places in the basemap tiles the map has loaded so far (#4014):
    * the route planner's place search. Read from tiles the map already holds,
    * so a search asks no host anything, and empty with map tiles off, where
