@@ -57,7 +57,12 @@ describe('the Operate area’s Status — #2604', () => {
       ...SCRIPTED_STATUS,
       ready: false,
       checks: { database: false, migrations: 'unknown', rooms: false },
-      lastBackup: { at: '2026-11-14T08:00:00.000Z', offBox: 'failed', intervalSeconds: 21_600 },
+      lastBackup: {
+        at: '2026-11-14T08:00:00.000Z',
+        offBox: 'failed',
+        offBoxSeparate: false,
+        intervalSeconds: 21_600,
+      },
       tunnel: { state: 'not_ready' },
     });
     expect(audit()).toBe('');

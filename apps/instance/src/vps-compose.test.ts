@@ -14,6 +14,7 @@
 
 import { readFileSync } from 'node:fs';
 
+import { OFF_BOX_CHECK_COMMAND } from '@onyourleft/operate-text';
 import { describe, expect, it } from 'vitest';
 
 import { clientAddress } from './client-address.ts';
@@ -385,6 +386,16 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     expect(instance.get('OYL_INSTANCE_REFUSE_HOSTED_REPLANS')).toBe('on');
     // And `serve.ts` reads it into the setting `readServerConfig` parses.
     expect(SERVE).toContain('refuseHostedReplans: process.env.OYL_INSTANCE_REFUSE_HOSTED_REPLANS,');
+    // #5117: `backup` makes no off-box copy and restic.sh does, which the
+    // instance cannot see: its pages say so, and never that there is none.
+    expect(instance.get('OYL_INSTANCE_OFFBOX_SEPARATE')).toBe('on');
+    expect(SERVE).toContain('offBoxSeparate: process.env.OYL_INSTANCE_OFFBOX_SEPARATE,');
+    expect(service('backup')).not.toContain('--copy-to');
+    // The command and the line those pages name are check.sh's own.
+    expect(OFF_BOX_CHECK_COMMAND).toBe('sudo bash check.sh --inside');
+    expect(read('../deploy/vps/check.sh')).toContain(
+      "'inside: the newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old'",
+    );
     // #4006: the project's instance serves the project's documents, which the
     // app links to, and the hosted terms from the date the owner gives.
     expect(instance.get('OYL_INSTANCE_PROJECT_DOCUMENTS')).toBe('on');

@@ -9,6 +9,8 @@ import {
   backupLine,
   BACKUP_OFF_BOX_TEXT,
   backupsStaleText,
+  OFF_BOX_SEPARATE_CHECK,
+  OFF_BOX_SEPARATE_TEXT,
   RESTORE_ONE_OFF_TEXT,
   restoreSteps,
   snapshotPlace,
@@ -92,6 +94,38 @@ describe('the package’s sentences (ADR 0004 D)', () => {
   });
 });
 
+describe('where the off-box copy is made outside the instance (#5117)', () => {
+  const rest = (backup: Parameters<typeof backupLine>[0], offBoxSeparate: boolean): string =>
+    backupLine(backup, 'UTC', offBoxSeparate)
+      .rest.map((part) => (typeof part === 'string' ? part : part.code))
+      .join('');
+
+  it('says a snapshot with no copy of its own is copied separately, a one-off too, and never that there is none or that it worked', () => {
+    for (const snapshot of [SCHEDULED, ONE_OFF]) {
+      const none = { ...snapshot, offBox: 'not-configured' } as const;
+      expect(rest(none, true)).toContain('; any off-box copy is made separately. ');
+      expect(rest(none, true)).not.toMatch(/no off-box copy|copy made|succeeded/);
+      expect(rest(none, false)).toContain('; no off-box copy is set up. ');
+    }
+  });
+
+  it('still says how a copy the run made itself went', () => {
+    expect(rest(SCHEDULED, true)).toBe(rest(SCHEDULED, false));
+    expect(rest({ ...SCHEDULED, offBox: 'failed' }, true)).toContain('; off-box copy FAILED. ');
+  });
+
+  it('says it cannot see the copy, and names the command and the line that check it', () => {
+    expect(OFF_BOX_SEPARATE_TEXT).toBe(
+      'On this server, off-box copies are made separately, not by these backups. Nothing here can see whether one is set up or worked, so check them yourself.',
+    );
+    expect(OFF_BOX_SEPARATE_CHECK).toEqual([
+      'If the server was installed with the VPS guide, run ',
+      { code: 'sudo bash check.sh --inside' },
+      ' on it, in the folder that holds compose.yaml. The line about the newest complete restic snapshot must start with PASS. If something else makes the copies, check them there.',
+    ]);
+  });
+});
+
 describe('a record’s line, its facts and the restore steps (#2647)', () => {
   const text = (line: readonly (string | { readonly code: string })[]): string =>
     line.map((part) => (typeof part === 'string' ? part : part.code)).join('');
@@ -123,11 +157,13 @@ describe('a record’s line, its facts and the restore steps (#2647)', () => {
         requested: true,
       },
       'UTC',
+      false,
     );
     expect(done.moment).toBe('2026-11-14 18:00 UTC');
     // #2917: in the zone it is given, named.
     expect(
-      backupLine({ ...doneRecord, at: '2026-11-14T18:00:00.000Z' }, 'America/New_York').moment,
+      backupLine({ ...doneRecord, at: '2026-11-14T18:00:00.000Z' }, 'America/New_York', false)
+        .moment,
     ).toBe('2026-11-14 13:00 EST');
     expect(text(done.rest)).toBe(
       ', 3 hours ago, asked for from the app, a one-off: 48 MB, 1 row, 2 blobs; off-box copy FAILED. snapshot-a',
@@ -142,6 +178,7 @@ describe('a record’s line, its facts and the restore steps (#2647)', () => {
         requested: false,
       },
       'UTC',
+      false,
     );
     expect(failed.rest).toEqual([
       ', 1 minute ago: no snapshot was made (',

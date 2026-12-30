@@ -103,6 +103,11 @@ services:
       # client asks, as the hosted privacy pages say. Re-plans on the project's
       # key (#3513) need this off, and those pages changed, in the same step.
       OYL_INSTANCE_REFUSE_HOSTED_REPLANS: 'on'
+      # #5117: `backup` below copies nothing off the box; restic.sh does, on
+      # its own timers, and tells the instance nothing. So the setup, the admin
+      # pages and the app say the copy is made separately and how to check it,
+      # never that there is none.
+      OYL_INSTANCE_OFFBOX_SEPARATE: 'on'
       # The owner's rulings of 2026-12-05 on #3729 (#3749's ceilings): 200 room
       # sockets, 150 riders seated, 30 rooms running. The fourth ruling, 50
       # riders a room, is every room's own default capacity

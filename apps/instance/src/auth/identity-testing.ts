@@ -805,6 +805,7 @@ export async function startIdentityInstance(
                   fetch: () => Promise.reject(new Error('a test reached for the network')),
                 }),
                 keys: keysState(instanceKeys),
+                offBoxSeparate: false,
                 ...operateStatus,
               },
               // #2609: as `instance.ts` builds them, over the world's store and clock.

@@ -106,7 +106,10 @@ function factsOf(page: string) {
   });
 }
 
-async function seed(made: ModerationWorld): Promise<void> {
+async function seed(
+  made: ModerationWorld,
+  offBox: 'copied' | 'not-configured' = 'copied',
+): Promise<void> {
   // Two riders awaiting approval: the instance requires it.
   await made.rider('Pending one');
   await made.rider('Pending two');
@@ -119,7 +122,7 @@ async function seed(made: ModerationWorld): Promise<void> {
       blobs: 2,
       databaseSha256: 'e'.repeat(64),
       sizeBytes: 4096,
-      offBox: 'copied',
+      offBox,
       removed: 0,
       backupsFreeBytes: 1_000_000,
       offBoxFreeBytes: null,
@@ -163,6 +166,23 @@ describe('the Status page is the status route’s answer, read through the seam 
     // No probes in this world: the route says not ready, and so does the page.
     expect(answer.ready).toBe(false);
     expect(page).toContain('<strong>Not ready:</strong> The instance is up but not ready');
+  });
+
+  it('says a copy made outside the instance is not checked here, and otherwise that none is set up (#5117)', async () => {
+    for (const [offBoxSeparate, said] of [
+      [
+        true,
+        'any off-box copy is made separately and is not checked here. Backups says how to check it.',
+      ],
+      [false, 'no off-box copy is set up.'],
+    ] as const) {
+      const made = await world({ operateStatus: { offBoxSeparate } });
+      await seed(made, 'not-configured');
+      const facts = factsOf(await statusPage(made, await signedIn(made)));
+      const last = facts.find((fact) => fact.label === 'Last backup');
+      expect(last?.value.endsWith(`1 hour ago; ${said}`), last?.value).toBe(true);
+      expect(last?.warning).toBeNull();
+    }
   });
 
   it('follows the route when the route and the store disagree — the control that the page never reads the store', async () => {

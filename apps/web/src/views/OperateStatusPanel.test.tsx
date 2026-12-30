@@ -113,7 +113,12 @@ describe('the Status panel — #2604', () => {
     const at = (hoursAgo: number) => new Date(NOW - hoursAgo * HOUR * 1000).toISOString();
     await show({
       ...SCRIPTED_STATUS,
-      lastBackup: { at: at(13), offBox: 'copied', intervalSeconds: 6 * HOUR },
+      lastBackup: {
+        at: at(13),
+        offBox: 'copied',
+        offBoxSeparate: false,
+        intervalSeconds: 6 * HOUR,
+      },
     });
     expect(fact('Last backup')).toContain('13 hours ago');
     expect(fact('Last backup')).toContain('its off-box copy succeeded');
@@ -121,7 +126,7 @@ describe('the Status panel — #2604', () => {
     mounted?.unmount();
     await show({
       ...SCRIPTED_STATUS,
-      lastBackup: { at: at(5), offBox: 'failed', intervalSeconds: 6 * HOUR },
+      lastBackup: { at: at(5), offBox: 'failed', offBoxSeparate: false, intervalSeconds: 6 * HOUR },
     });
     expect(fact('Last backup')).toContain('5 hours ago');
     expect(fact('Last backup')).toContain('its off-box copy FAILED');

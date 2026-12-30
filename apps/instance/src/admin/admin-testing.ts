@@ -322,6 +322,7 @@ export async function handlerOver(
         disk: () => Promise.resolve([]),
         tunnel: () => Promise.resolve({ state: 'unknown' }),
         keys: keysState(instanceKeys),
+        offBoxSeparate: false,
       },
       analysis: {
         environment: config,

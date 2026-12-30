@@ -99,6 +99,19 @@ describe('the setup wizard’s words (#2784)', () => {
       'Invites made: none.',
       'AI write-ups: off. Everything else works without them.',
     ]);
+    // #5117: a copy made outside the instance is not called missing, broken or working.
+    expect(
+      setupSummaryLines({
+        ownerClaimed: true,
+        kit: 'none',
+        backups: 'copied-separately',
+        mode: 'invite',
+        invites: 0,
+        ai: 'off',
+      })[2],
+    ).toBe(
+      'Backups: working on this computer. The copy kept elsewhere is made separately and is not checked here: the Backups step says how to check it.',
+    );
   });
 
   it('says how a model fits the graphics card in plain words, and a download in numbers alone (#2792)', () => {
@@ -143,6 +156,7 @@ describe('the setup wizard’s words (#2784)', () => {
   it('keeps settings names and commands out of the plain sentences, in the expert block only', () => {
     const expert = new Set<unknown>([
       BACKUPS_EXPERT_LINES,
+      setup.BACKUPS_SEPARATE_EXPERT_LINES,
       setup.passkeyStepHow,
       // The locked page's, read before there is any session: where the code is, and how to get one.
       setup.SETUP_NEW_CODE_TEXT,
@@ -160,13 +174,22 @@ describe('the setup wizard’s words (#2784)', () => {
     // #2858: a command is never inside a line's words; the page draws it in a block to copy.
     for (const line of [
       ...BACKUPS_EXPERT_LINES,
+      ...setup.BACKUPS_SEPARATE_EXPERT_LINES,
       ...setup.TAILNET_CHANGE_EXPERT_LINES,
       ...setup.TAILNET_CHANGE_CLOUDFLARE_LINES,
       ...setup.passkeyStepHow('http://localhost:8788/admin'),
     ]) {
       // #2920: `bash deploy.sh` too, which a sentence once named inline.
-      expect(line.text).not.toMatch(/docker compose|operator\/cli|\bbash\s|deploy\.sh/);
+      expect(line.text).not.toMatch(/docker compose|operator\/cli|\bbash\s|deploy\.sh|check\.sh/);
     }
+    // #5117: where the copy is made separately, how to check it comes first, and
+    // a folder that deployment does not have is not named.
+    expect(setup.BACKUPS_SEPARATE_EXPERT_LINES[0]?.commands).toEqual([
+      'sudo bash check.sh --inside',
+    ]);
+    expect(setup.BACKUPS_SEPARATE_EXPERT_LINES.map((line) => line.text).join(' ')).not.toContain(
+      'OYL_OFFBOX_DIR',
+    );
     expect(setup.AI_EXPERT_LINES.join(' ')).toContain('COMPOSE_PROFILES=analysis');
     expect(SETUP_EXPERT_SUMMARY).toBe('For people comfortable with the command line');
   });

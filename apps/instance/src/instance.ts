@@ -1464,6 +1464,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         ownerClaim: identity.ownerClaim,
         instanceKeys: keys,
         kitSecrets: options.kitSecrets ?? [],
+        offBoxSeparate: server.offBoxSeparate,
         environmentRegistration: options.config.registration,
         secretsDirectory: options.secretsDirectory,
         claimCodesVoidedAtStart: () => claimCodesVoidedAtStart,

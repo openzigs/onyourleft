@@ -43,6 +43,7 @@ export interface RawServerConfig {
   readonly adminPages?: string | undefined;
   readonly sealedRefuseV1?: string | undefined;
   readonly refuseHostedReplans?: string | undefined;
+  readonly offBoxSeparate?: string | undefined;
   readonly adminLoopbackPort?: string | undefined;
   readonly adminLoopbackPeers?: string | undefined;
   readonly adminAddresses?: string | undefined;
@@ -157,6 +158,15 @@ export interface ServerConfig {
    * sets it, because its privacy pages say so; a write-up is unchanged.
    */
   readonly refuseHostedReplans: boolean;
+  /**
+   * `OYL_INSTANCE_OFFBOX_SEPARATE` (#5117): OFF unless the operator says so.
+   * On, the deployment copies its backups off the box itself, outside the
+   * instance (the VPS deployment's restic), so a backup recorded with no
+   * off-box copy is shown as copied separately and not checked, never as
+   * having none. It changes words only: nothing tells the instance how that
+   * copy went, and a copy the backup service did make is shown as it went.
+   */
+  readonly offBoxSeparate: boolean;
   /**
    * `OYL_INSTANCE_ADMIN_LOOPBACK_PORT` (#2643, ADR 0069 D-5): the port of a
    * SECOND listener that serves `/admin` and nothing else, at
@@ -332,6 +342,8 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
     'OYL_INSTANCE_REFUSE_HOSTED_REPLANS',
     problems,
   );
+
+  const offBoxSeparate = onOff(raw.offBoxSeparate, 'OYL_INSTANCE_OFFBOX_SEPARATE', problems);
 
   let adminLoopbackPort: number | undefined;
   if (present(raw.adminLoopbackPort)) {
@@ -510,6 +522,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       adminPages,
       sealedRefuseV1,
       refuseHostedReplans,
+      offBoxSeparate,
       adminLoopbackPort,
       adminLoopbackPeers,
       adminAddresses,

@@ -156,6 +156,7 @@ const server = readServerConfig(
     adminPages: process.env.OYL_INSTANCE_ADMIN_PAGES,
     sealedRefuseV1: process.env.OYL_INSTANCE_REFUSE_CLASSICAL_SEALING,
     refuseHostedReplans: process.env.OYL_INSTANCE_REFUSE_HOSTED_REPLANS,
+    offBoxSeparate: process.env.OYL_INSTANCE_OFFBOX_SEPARATE,
     adminLoopbackPort: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PORT,
     adminLoopbackPeers: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PEERS,
     adminAddresses: process.env.OYL_INSTANCE_ADMIN_ADDRESSES,

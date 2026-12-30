@@ -10618,7 +10618,7 @@
     "/v1/operate/backups": {
       "get": {
         "operationId": "getOperateBackups",
-        "summary": "The instance’s backups (#2606), read from the records the `backup` service writes — the instance never reads the backup folders: the newest 50, newest first, each with when it ran and its age, whether it made a snapshot (a failed run names its error, never its message), the snapshot directory’s name, its row and blob counts and database SHA-256 from its manifest, its size, how its off-box copy went, how many old snapshots it removed, the free space where snapshots and their off-box copies go, and the backup service’s interval (`null` for a one-off run); and the “back up now” still waiting, if any. No host path. Restore is not here: it stays on the CLI. Changes nothing, so it logs nothing. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
+        "summary": "The instance’s backups (#2606), read from the records the `backup` service writes — the instance never reads the backup folders: the newest 50, newest first, each with when it ran and its age, whether it made a snapshot (a failed run names its error, never its message), the snapshot directory’s name, its row and blob counts and database SHA-256 from its manifest, its size, how its off-box copy went, how many old snapshots it removed, the free space where snapshots and their off-box copies go, and the backup service’s interval (`null` for a one-off run); the “back up now” still waiting, if any; and whether the off-box copy is made outside the instance, which cannot see how it went (#5117). No host path. Restore is not here: it stays on the CLI. Changes nothing, so it logs nothing. The owner’s alone: anybody else, the deputy included, is answered as though there were no such route. `unavailable` on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
         "security": [
           {
             "session": []
@@ -10754,6 +10754,9 @@
                         "additionalProperties": false
                       }
                     },
+                    "offBoxSeparate": {
+                      "type": "boolean"
+                    },
                     "pending": {
                       "type": [
                         "object",
@@ -10772,6 +10775,7 @@
                   },
                   "required": [
                     "backups",
+                    "offBoxSeparate",
                     "pending"
                   ],
                   "additionalProperties": false
@@ -11666,6 +11670,9 @@
                             "not-configured"
                           ]
                         },
+                        "offBoxSeparate": {
+                          "type": "boolean"
+                        },
                         "intervalSeconds": {
                           "type": "integer"
                         }
@@ -11673,6 +11680,7 @@
                       "required": [
                         "at",
                         "offBox",
+                        "offBoxSeparate",
                         "intervalSeconds"
                       ],
                       "additionalProperties": false

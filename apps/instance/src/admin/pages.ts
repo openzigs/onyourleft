@@ -81,6 +81,8 @@ import {
   NO_BACKUP_TEXT,
   NO_SNAPSHOT_TO_RESTORE_TEXT,
   OFF_BOX_FAILED_TEXT,
+  OFF_BOX_SEPARATE_CHECK,
+  OFF_BOX_SEPARATE_TEXT,
   RESTORE_HEADING,
   RESTORE_ONE_OFF_TEXT,
   RESTORE_PREFACE_TEXT,
@@ -1204,7 +1206,12 @@ export type BackupsNotice =
 /** What the Backups page draws: the route's read, the session, and the last request's notice. */
 export interface BackupsView {
   readonly backups:
-    | { readonly records: readonly BackupRecordAnswer[]; readonly pendingSince: string | null }
+    | {
+        readonly records: readonly BackupRecordAnswer[];
+        /** The off-box copy is made outside the instance (#5117). */
+        readonly offBoxSeparate: boolean;
+        readonly pendingSince: string | null;
+      }
     | undefined;
   readonly strength: 'code' | 'passkey';
   readonly csrf: string;
@@ -1248,8 +1255,8 @@ export const BACKUP_DETAILS_LABEL = 'Details';
  * takes about one line until its facts are asked for. No script: the browser
  * opens and closes it.
  */
-function backupItem(backup: BackupRecordAnswer): string {
-  const { rest } = backupLine(backup, ADMIN_TIME_ZONE);
+function backupItem(backup: BackupRecordAnswer, offBoxSeparate: boolean): string {
+  const { rest } = backupLine(backup, ADMIN_TIME_ZONE, offBoxSeparate);
   const warning =
     backup.outcome === 'failed'
       ? `<p class="warning"><strong>Failed:</strong> ${escapeHtml(BACKUP_FAILED_TEXT)}</p>\n`
@@ -1331,7 +1338,7 @@ export function backupsBody(view: BackupsView): string {
   if (view.backups === undefined) {
     return `<p class="problem">${escapeHtml(BACKUPS_UNREADABLE_TEXT)}</p>`;
   }
-  const { records, pendingSince } = view.backups;
+  const { records, offBoxSeparate, pendingSince } = view.backups;
   const newest = records.find(
     (each): each is Snapshot => each.outcome === 'done' && each.intervalSeconds !== null,
   );
@@ -1341,6 +1348,9 @@ export function backupsBody(view: BackupsView): string {
     newest.ageSeconds > 2 * newest.intervalSeconds
       ? `<p class="warning"><strong>Stale:</strong> ${escapeHtml(backupsStaleText(newest.ageSeconds, newest.intervalSeconds))}</p>\n`
       : '';
+  const separate = offBoxSeparate
+    ? `<p>${escapeHtml(OFF_BOX_SEPARATE_TEXT)}</p>\n<p class="hint">${lineHtml(OFF_BOX_SEPARATE_CHECK)}</p>\n`
+    : '';
   const shown = view.all ? records : records.slice(0, BACKUPS_SHOWN);
   const list =
     records.length === 0
@@ -1349,12 +1359,12 @@ export function backupsBody(view: BackupsView): string {
           'backups-caption',
           'Backups, newest first',
           BACKUP_COLUMNS,
-          shown.map(backupItem),
+          shown.map((backup) => backupItem(backup, offBoxSeparate)),
         );
   const snapshots = records.filter((each): each is Snapshot => each.outcome === 'done');
   return `${backUpNowPart(view, pendingSince !== null)}${card(`<h2>Snapshots</h2>
 <p>${escapeHtml(BACKUPS_LIST_TEXT)}</p>
-${stale}${list}${backupsPager(view, records.length)}`)}${restorePart(snapshots)}`;
+${separate}${stale}${list}${backupsPager(view, records.length)}`)}${restorePart(snapshots)}`;
 }
 
 /** One open room as `GET /v1/operate/rooms` answers it (#2649): never a place, a speed or a power. */

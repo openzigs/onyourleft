@@ -116,6 +116,8 @@ export interface LastBackup {
   /** ISO 8601, UTC. */
   readonly at: string;
   readonly offBox: 'copied' | 'failed' | 'not-configured';
+  /** The off-box copy is made outside the instance, which cannot see how it went (#5117). */
+  readonly offBoxSeparate: boolean;
   readonly intervalSeconds: number;
 }
 
@@ -144,6 +146,8 @@ export const BACKUPS_SHOWN = 50;
 /** The owner's view of the backups (#2606). */
 export interface BackupsView {
   readonly records: readonly BackupRecord[];
+  /** The off-box copy is made outside the instance, which cannot see how it went (#5117). */
+  readonly offBoxSeparate: boolean;
   /** The "back up now" still waiting, Unix seconds, or `null`. */
   readonly pendingSince: number | null;
   /** Now, Unix seconds: what each record's age is from. */
@@ -771,6 +775,7 @@ export function createOperate(options: {
             : {
                 at: new Date(backup.at * 1000).toISOString(),
                 offBox: backup.offBox,
+                offBoxSeparate: status.offBoxSeparate,
                 intervalSeconds: backup.intervalSeconds,
               },
         tunnel,
@@ -783,7 +788,12 @@ export function createOperate(options: {
         store.listBackupRecords(BACKUPS_SHOWN),
         store.pendingBackupRequest(),
       ]);
-      return { records, pendingSince: pending?.requestedAt ?? null, now: seconds() };
+      return {
+        records,
+        offBoxSeparate: status.offBoxSeparate,
+        pendingSince: pending?.requestedAt ?? null,
+        now: seconds(),
+      };
     },
     async requestBackup(owner) {
       const at = seconds();

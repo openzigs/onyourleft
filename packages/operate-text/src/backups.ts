@@ -76,6 +76,29 @@ export const BACKUP_OFF_BOX_TEXT: Readonly<Record<OperateOffBox, string>> = {
 };
 
 /**
+ * In place of "no off-box copy is set up" where the copy is made outside the
+ * instance (#5117, `OYL_INSTANCE_OFFBOX_SEPARATE`): nothing tells the instance
+ * how it went, or whether this snapshot is in it, so neither is said.
+ */
+export const BACKUP_OFF_BOX_SEPARATE_TEXT = 'any off-box copy is made separately';
+
+/** What checks the VPS deployment's own off-box copy, in the folder that holds compose.yaml. */
+export const OFF_BOX_CHECK_COMMAND = 'sudo bash check.sh --inside';
+
+/** Above the list where the copy is made outside the instance (#5117): what the list cannot say. */
+export const OFF_BOX_SEPARATE_TEXT =
+  'On this server, off-box copies are made separately, not by these backups. Nothing here can see ' +
+  'whether one is set up or worked, so check them yourself.';
+
+/** And how to check it: the VPS deployment's command, or wherever else the copy is made. */
+export const OFF_BOX_SEPARATE_CHECK: OperateLine = [
+  'If the server was installed with the VPS guide, run ',
+  { code: OFF_BOX_CHECK_COMMAND },
+  ' on it, in the folder that holds compose.yaml. The line about the newest complete restic snapshot ' +
+    'must start with PASS. If something else makes the copies, check them there.',
+];
+
+/**
  * The warning the list is drawn with when the newest scheduled snapshot is
  * older than two of the backup service's intervals: at least one run was
  * missed.
@@ -126,11 +149,14 @@ export type OperateBackupLine =
  * A record's line in the list (moved by #2647): when it ran, drawn strong,
  * and the rest — its age, whether the owner asked for it or it was a one-off,
  * its size, rows, blobs and off-box copy, and its directory's name; or, for a
- * failed run, the error's code.
+ * failed run, the error's code. `offBoxSeparate` is the answer's: whether the
+ * off-box copy is made outside the instance (#5117). It changes only what a
+ * record with no copy of its own says.
  */
 export function backupLine(
   backup: OperateBackupLine,
   timeZone: string,
+  offBoxSeparate: boolean,
 ): {
   readonly moment: string;
   readonly rest: OperateLine;
@@ -142,10 +168,14 @@ export function backupLine(
   }
   const asked = backup.requested ? ', asked for from the app' : '';
   const oneOff = backup.intervalSeconds === null ? ', a one-off' : '';
+  const offBox =
+    offBoxSeparate && backup.offBox === 'not-configured'
+      ? BACKUP_OFF_BOX_SEPARATE_TEXT
+      : BACKUP_OFF_BOX_TEXT[backup.offBox];
   return {
     moment,
     rest: [
-      `, ${age}${asked}${oneOff}: ${bytesText(backup.sizeBytes)}, ${countText(backup.rows, 'row', 'rows')}, ${countText(backup.blobs, 'blob', 'blobs')}; ${BACKUP_OFF_BOX_TEXT[backup.offBox]}. `,
+      `, ${age}${asked}${oneOff}: ${bytesText(backup.sizeBytes)}, ${countText(backup.rows, 'row', 'rows')}, ${countText(backup.blobs, 'blob', 'blobs')}; ${offBox}. `,
       { code: backup.snapshot },
     ],
   };

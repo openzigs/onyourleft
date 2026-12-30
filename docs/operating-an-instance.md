@@ -1466,6 +1466,18 @@ The snapshot stays, its record says the off-box copy `failed`, the off-box folde
 not pruned (so a drive that is full or gone keeps what it had), and the command prints its report,
 then a line on standard error, and exits 1.
 
+**When something else makes the off-box copy: `OYL_INSTANCE_OFFBOX_SEPARATE`** (`off` by default,
+[#5117](https://github.com/openzigs/onyourleft/issues/5117)). A deployment may take its backups with no
+`--copy-to` and copy them off the box by other means, as [the VPS deployment](self-hosting/vps.md) does with
+restic. Its records then say `not-configured`, which the pages would show as having no copy at all. With
+this `on`, the setup's **Backups** and **Finish** steps, the admin pages and the app's Operate area say that
+the copy is made separately, that the instance cannot see whether it is set up or worked, and how to check
+it. It changes words only: the instance copies nothing and checks nothing, a record keeps what the run
+itself did, and a copy the backup service did make, or failed to make, is still shown as it went. The answers
+of `GET /v1/operate/status` (in `lastBackup`) and `GET /v1/operate/backups` carry it as `offBoxSeparate`, to
+the owner alone, like the rest of each answer. The VPS deployment sets it; the home deployment does not, because
+its `backup` service makes the copy.
+
 ### Each backup is recorded in the database
 
 Every run of `backup` writes a record into the instance's own database (migration 0042), and the owner
@@ -1918,7 +1930,9 @@ D-6, D-7; [#2784](https://github.com/openzigs/onyourleft/issues/2784)).
      page makes, may download it once more (ADR 0080 D-4's "once" is per session; #2858).
   5. **Backups** — whether the last backup reached both folders ("on this computer" and "the copy kept
      elsewhere"), how long ago it ran by the server's clock ("14 minutes ago", never a UTC time), and
-     **Back up now**; while a backup waits the step has a *Check now* button. A backup made **before
+     **Back up now**; while a backup waits the step has a *Check now* button. Where something else makes
+     the copy, as on a VPS (`OYL_INSTANCE_OFFBOX_SEPARATE`, [Backup](#backup)), the step says that instead,
+     and how to check it, and claims nothing of how the copy went. A backup made **before
      the claim** — the backup service's start-up one, on a fresh install — does not hold the owner's
      account: the step says so, and *Back up now* is taken regardless of the 15-minute gap until a
      backup made since the claim has run (#2858). The folders
