@@ -27,7 +27,10 @@
 # The fixture's compose.yaml requires values from .env as the real one does
 # (`${NAME:?...}`): hosted-v1.0.0's the hostname, and hosted-v1.1.0's the two
 # Alloy values as well, as #3840 added them. Its alloy/config.alloy is the
-# same at both commits before hosted-v1.1.0 and changed there (#3866).
+# same at both commits before hosted-v1.1.0 and changed there (#3866). The
+# real restic.sh and its compose file are in it too, and hosted-v1.1.0 changes
+# them and lib.sh, so its checkout writes them again: the backup timers' real
+# guard, which restic.sh writes, reads them after a deploy (#5115).
 # hosted-v1.1.0 also adds a symbolic link, and every commit has a path with a
 # newline in it and a Dockerfile.dockerignore that lets apps/instance/src and
 # packages/domain/src into the build (#3961). The last cases add three more
@@ -136,7 +139,7 @@ fixture_git init --quiet --initial-branch=main "${SEED}"
 V="${SEED}/apps/instance/deploy/vps"
 mkdir -p "${V}" "${SEED}/scripts"
 cp "${DEPLOY}" "${V}/deploy.sh"
-cp "${HERE}/lib.sh" "${V}/lib.sh"
+cp "${HERE}/lib.sh" "${HERE}/restic.sh" "${HERE}/restic.compose.yaml" "${V}/"
 printf '# The pinned test key.\n%s\n' "$(printf '%s' "${PINNED}" | sed 's/..../& /g')" > "${V}/release-key-fingerprint.txt"
 # Compose's ${NAME:?...} in each, not the shell's.
 # shellcheck disable=SC2016
@@ -203,6 +206,9 @@ printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/i
     printf '%s\n' "${COMPOSE_THREE}" > apps/instance/deploy/vps/compose.yaml &&
     printf '// config three\n' > apps/instance/deploy/vps/alloy/config.alloy &&
     ln -s three.txt three-link &&
+    for file in restic.sh lib.sh restic.compose.yaml; do
+      printf '# three\n' >> "apps/instance/deploy/vps/${file}" || exit 1
+    done &&
     fixture_git add three.txt three-link apps/instance/deploy/vps && fixture_git commit --quiet -m three &&
     signed "${PINNED}" hosted-v1.1.0 &&
     fixture_git update-ref refs/tags/hosted-v1.0.5 "$(fixture_git rev-parse refs/tags/hosted-v1.0.0)" &&
@@ -219,7 +225,7 @@ GOOD2="$(commit_of hosted-v1.1.0)"
 
 BIN="${tmp}/bin"
 mkdir -p "${BIN}"
-for tool in trivy jq cosign regctl zstd; do
+for tool in trivy jq cosign regctl zstd systemctl; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "${BIN}/${tool}"
 done
 cat > "${BIN}/docker" << 'FAKE'
@@ -2921,6 +2927,214 @@ fi
 new_box
 expect_refused 'an archive an export-ignore attribute in the signed tree changed is refused before the build' \
   "${CONTEXT_REFUSAL}" hosted-v1.4.0
+
+# --- what a deploy leaves: the backup timers' guard, and .env (#5115) ----------
+
+VPS=apps/instance/deploy/vps
+OLD_UMASK="$(umask)"
+mode_of() { stat -c '%a' "$1" 2> /dev/null || stat -f '%Lp' "$1"; }
+gid_of() { stat -c '%g' "$1" 2> /dev/null || stat -f '%g' "$1"; }
+inode_of() { stat -c '%i' "$1" 2> /dev/null || stat -f '%i' "$1"; }
+named_image() { sed -n 's/^OYL_INSTANCE_IMAGE=//p' "${BOX}/${VPS}/.env" | tail -n 1; }
+
+# timers_box: a box on hosted-v1.0.0 whose backup timers are installed: the
+# real restic.sh install-timers wrote the real guard, under the test root.
+# A <running> of 1: with an instance from no tag already up, the image a
+# rollback then goes back to.
+timers_box() {
+  new_box
+  FAKE_RUNNING="${1:-}" run_deploy hosted-v1.0.0
+  : > "${FAKE_LOG}"
+  export OYL_VPS_TEST_ROOT="${BOX}.root"
+  PATH="${BIN}:${PATH}" bash "${BOX}/${VPS}/restic.sh" install-timers > "${ERR}" 2>&1 || {
+    out="$(cat "${ERR}")"
+    bad 'the fixture could not install the timers'
+  }
+}
+guard_takes() { bash "${OYL_VPS_TEST_ROOT}/usr/local/sbin/onyourleft-restic-guard" > "${ERR}" 2>&1; }
+
+new_box
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && ! grep -q 'backup timers' <<< "${out}"; then
+  ok 'a box with no backup timers has no guard, and no line about one'
+else
+  bad 'a box with no backup timers has no guard, and no line about one'
+fi
+
+# Another group than the clone's, as `sudo -g docker` gives a checkout's new
+# files: the deploy's folders are given to one of this user's other groups and
+# made setgid, so a new file there is that group's on Linux as on a Mac.
+OTHER_GID=''
+for gid in $(id -G); do
+  [ "${gid}" = 0 ] || [ "${gid}" = "$(gid_of "${BOX}")" ] || [ "${gid}" = "$(id -g)" ] || {
+    OTHER_GID="${gid}"
+    break
+  }
+done
+other_group() {
+  chgrp "${OTHER_GID}" "${BOX}/apps/instance/deploy" "${BOX}/${VPS}" "${BOX}/${VPS}/"* "${BOX}/${VPS}/.env" &&
+    chmod g+s "${BOX}/apps/instance/deploy" "${BOX}/${VPS}"
+}
+if [ -n "${OTHER_GID}" ]; then
+  # The control: git's own checkout, with that group and a 0002 umask, is what
+  # the guard refuses.
+  timers_box
+  other_group
+  umask 0002
+  git -C "${BOX}" checkout --quiet --detach "${GOOD2}"
+  umask "${OLD_UMASK}"
+  out="$(cat "${ERR}")"
+  if [ "$(gid_of "${BOX}/${VPS}/restic.sh")" = "${OTHER_GID}" ] && ! guard_takes; then
+    ok "the fixture: a plain checkout with another group and a 0002 umask is refused by the timers' guard"
+  else
+    bad "the fixture: a plain checkout with another group and a 0002 umask is refused by the timers' guard"
+  fi
+
+  timers_box
+  other_group
+  umask 0002
+  run_deploy hosted-v1.1.0
+  umask "${OLD_UMASK}"
+  if [ "${code}" -eq 0 ] && clean_output && [ "$(gid_of "${BOX}/${VPS}/restic.sh")" = "${OTHER_GID}" ] && guard_takes &&
+    grep -qxF 'PASS backup timers -- their guard takes the clone as it is now' <<< "${out}"; then
+    ok "a deploy with another group and a 0002 umask leaves a clone the timers' guard takes"
+  else
+    bad "a deploy with another group and a 0002 umask leaves a clone the timers' guard takes"
+  fi
+  # Every file it checked out, not only the ones the guard reads.
+  if [ -z "$(cd "${BOX}" && git diff --name-only --diff-filter=AM "${GOOD}" "${GOOD2}" | while IFS= read -r file; do
+    [ -L "${file}" ] || find "${file}" -perm -020
+  done)" ]; then
+    ok 'and no file it checked out can be written by a group'
+  else
+    bad 'and no file it checked out can be written by a group'
+  fi
+
+  # What an earlier deploy left, in files this run does not touch, is put
+  # right by each way a run can end: the same tag again; that, with an
+  # instance that does not come back; a new tag that is refused; and a
+  # rollback to an image from no tag, which checks nothing out.
+  for how in again unfinished refused no-tag; do
+    timers_box "$([ "${how}" != no-tag ] || printf 1)"
+    other_group
+    chmod g+w "${BOX}/${VPS}/restic.sh" "${BOX}/${VPS}/.env" "${BOX}/${VPS}"
+    guard_takes && bad "the fixture: the guard refuses what an earlier deploy left (${how})"
+    want=1
+    case "${how}" in
+      again) run_deploy hosted-v1.0.0 && want=0 ;;
+      unfinished) FAKE_NEVER_READY="onyourleft-instance:${GOOD}" run_deploy hosted-v1.0.0 ;;
+      refused) FAKE_CVE=fail run_deploy hosted-v1.1.0 ;;
+      no-tag) run_deploy --rollback && want=0 ;;
+    esac
+    if [ "${code}" -eq "${want}" ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ] && guard_takes; then
+      ok "group write an earlier deploy left is taken away (${how})"
+    else
+      bad "group write an earlier deploy left is taken away (${how})"
+    fi
+  done
+elif [ -n "${CI:-}" ]; then
+  out="$(id)"
+  bad 'this user is in one group only, so the other-group cases did not run'
+else
+  printf 'SKIP the other-group cases: this user is in one group only\n'
+fi
+
+# A clone the guard refuses for a reason deploy.sh cannot put right (a file
+# another user owns, as a stat that says so): a FAIL that names it, now, and
+# the release stays up with everything after it done.
+mkdir -p "${tmp}/foreign"
+REAL_STAT="$(command -v stat)"
+export REAL_STAT
+cat > "${tmp}/foreign/stat" << 'FAKE'
+#!/usr/bin/env bash
+case "${@: -1}" in */restic.compose.yaml) printf '4242 4242 644\n'; exit 0 ;; esac
+exec "${REAL_STAT}" "$@"
+FAKE
+chmod +x "${tmp}/foreign/stat"
+timers_box
+OLD_BIN="${BIN}"
+BIN="${tmp}/foreign:${BIN}" run_deploy hosted-v1.1.0
+if [ "${code}" -eq 1 ] && clean_output &&
+  grep -qF "FAIL backup timers -- their guard refuses the clone, so no off-box backup, forget or check runs until this is fixed: " <<< "${out}" &&
+  grep -q '^FAIL backup timers .*: apps/instance/deploy/vps/restic\.compose\.yaml$' <<< "${out}" &&
+  grep -q '^FAIL deploy -- the release is up and stays up' <<< "$(tail -n 1 <<< "${out}")" &&
+  [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD2}" ] && [ "$(box_state commit)" = "${GOOD2}" ] &&
+  [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD2}" ] && [ "$(named_image)" = "onyourleft-instance:${GOOD2}" ] &&
+  log_has 'caddy reload' && log_has 'up -d --no-deps' && ! log_has ' stop instance'; then
+  ok "a clone the timers' guard refuses is a FAIL that names the file, and the release stays up and is finished"
+else
+  bad "a clone the timers' guard refuses is a FAIL that names the file, and the release stays up and is finished"
+fi
+BIN="${OLD_BIN}"
+unset OYL_VPS_TEST_ROOT
+
+# .env names the image that runs, after a deploy, the same tag again and a
+# rollback, by hand or by itself. It is replaced whole: the hard link still
+# holds every byte of the old one.
+new_box
+printf '# the image\nexport OYL_INSTANCE_IMAGE="onyourleft-instance:older" # by hand\n%s\n%s\n#OYL_INSTANCE_IMAGE=a comment\nOYL_INSTANCE_IMAGE=onyourleft-instance:oldest\nOYL_BACKUP_DIR=C:\\n&x\n' \
+  "${ENV_BASE}" "${ENV_ALLOY}" > "${BOX}/${VPS}/.env"
+chmod 640 "${BOX}/${VPS}/.env"
+ln "${BOX}/${VPS}/.env" "${tmp}/env-before"
+cp "${tmp}/env-before" "${tmp}/env-copy"
+printf '# the image\nOYL_INSTANCE_IMAGE=onyourleft-instance:%s\n%s\n%s\n#OYL_INSTANCE_IMAGE=a comment\nOYL_BACKUP_DIR=C:\\n&x\n' \
+  "${GOOD}" "${ENV_BASE}" "${ENV_ALLOY}" > "${tmp}/env-want"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && grep -qxF 'PASS env -- .env names the image that runs' <<< "${out}" &&
+  cmp -s "${BOX}/${VPS}/.env" "${tmp}/env-want"; then
+  ok 'after a deploy .env names the image that runs, once, and every other line is as it was'
+else
+  out="${out}"$'\n'"$(cat "${BOX}/${VPS}/.env")"
+  bad 'after a deploy .env names the image that runs, once, and every other line is as it was'
+fi
+if [ "$(mode_of "${BOX}/${VPS}/.env")" = 640 ] && [ "$(gid_of "${BOX}/${VPS}/.env")" = "$(gid_of "${tmp}/env-before")" ] &&
+  [ "$(inode_of "${BOX}/${VPS}/.env")" != "$(inode_of "${tmp}/env-before")" ] && cmp -s "${tmp}/env-before" "${tmp}/env-copy" &&
+  [ -z "$(find "${BOX}/${VPS}" -name '.env.*')" ]; then
+  ok 'and .env is replaced whole, with its mode and group, and nothing left beside it'
+else
+  bad 'and .env is replaced whole, with its mode and group, and nothing left beside it'
+fi
+run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && [ "$(named_image)" = "onyourleft-instance:${GOOD2}" ]; then
+  ok 'the next deploy names its own image in .env'
+else
+  bad 'the next deploy names its own image in .env'
+fi
+printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:older\n%s\n%s\n' "${ENV_BASE}" "${ENV_ALLOY}" > "${BOX}/${VPS}/.env"
+run_deploy hosted-v1.1.0
+if [ "${code}" -eq 0 ] && [ "$(named_image)" = "onyourleft-instance:${GOOD2}" ]; then
+  ok 'the same tag again puts a .env that names an older image right'
+else
+  bad 'the same tag again puts a .env that names an older image right'
+fi
+run_deploy --rollback
+if [ "${code}" -eq 0 ] && [ "$(named_image)" = "onyourleft-instance:${GOOD}" ] && [ "$(cat "${FAKE_CURRENT}")" = "$(named_image)" ]; then
+  ok 'after a rollback .env names the image it went back to'
+else
+  bad 'after a rollback .env names the image it went back to'
+fi
+FAKE_NEVER_READY="onyourleft-instance:${GOOD2}" run_deploy hosted-v1.1.0
+if [ "${code}" -ne 0 ] && [ "$(cat "${FAKE_CURRENT}")" = "onyourleft-instance:${GOOD}" ] &&
+  [ "$(named_image)" = "onyourleft-instance:${GOOD}" ]; then
+  ok 'after a deploy that did not come up and rolled back by itself .env names the image that runs'
+else
+  bad 'after a deploy that did not come up and rolled back by itself .env names the image that runs'
+fi
+
+# A .env that cannot be replaced (a symbolic link: the move would put a file in
+# its place): a FAIL, the link and its file as they were, the release up.
+new_box
+mv "${BOX}/${VPS}/.env" "${tmp}/env-elsewhere"
+ln -s "${tmp}/env-elsewhere" "${BOX}/${VPS}/.env"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 1 ] && clean_output && grep -q '^FAIL env -- \.env could not be made to name the image' <<< "${out}" &&
+  grep -q '^FAIL deploy -- the release is up and stays up' <<< "$(tail -n 1 <<< "${out}")" &&
+  [ -L "${BOX}/${VPS}/.env" ] && ! grep -q OYL_INSTANCE_IMAGE "${tmp}/env-elsewhere" &&
+  [ "$(box_state commit)" = "${GOOD}" ] && log_has 'caddy reload'; then
+  ok 'a .env that cannot be replaced is a FAIL, and the release stays up and is finished'
+else
+  bad 'a .env that cannot be replaced is a FAIL, and the release stays up and is finished'
+fi
 
 # --- no workflow reaches the box ----------------------------------------------
 

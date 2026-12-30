@@ -471,6 +471,74 @@ VPS_PRE_DEPLOY_KEEP_DAYS=21
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_PRE_DEPLOY_ROLLBACK_DAYS=$((VPS_PRE_DEPLOY_KEEP_DAYS - 1))
 
+# --- what root reads in the clone (#5115) --------------------------------------
+# The off-box backup's timers run the clone's restic.sh as root, behind a guard
+# restic.sh install-timers writes here. It refuses a path below that another
+# user owns, or that others, or a group not the clone's own, can write to.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_RESTIC_GUARD=/usr/local/sbin/onyourleft-restic-guard
+
+# vps_owner_mode <path>: "uid gid mode" (Linux stat, or a Mac's for the suites).
+vps_owner_mode() { stat -c '%u %g %a' "$1" 2> /dev/null || stat -f '%u %g %Lp' "$1" 2> /dev/null; }
+
+# vps_guard_paths <clone> <deploy dir>: every path the guard checks,
+# NUL-separated: the clone, its .git, every folder from it down to the deploy
+# folder (a writable one could swap that folder for another), and what a run
+# reads there. restic.sh writes the guard from this list, and deploy.sh leaves
+# each path as the guard takes it, so the two cannot name different files.
+vps_guard_paths() {
+  printf '%s\0' "$1" "$1/.git" "$1/apps" "$1/apps/instance" "$1/apps/instance/deploy" "$2" \
+    "$2/restic.sh" "$2/lib.sh" "$2/restic.compose.yaml" "$2/.env"
+}
+
+# vps_settle_guarded <clone> <deploy dir>: takes write away from the group and
+# from others on every path the guard checks that gives it, whichever group
+# that is: only the owner writes them. A symlink is left, for the guard to
+# refuse. Prints nothing: what could not be changed, the guard names.
+vps_settle_guarded() {
+  local path mode
+  while IFS= read -r -d '' path; do
+    [ ! -L "${path}" ] || continue
+    mode="$(vps_owner_mode "${path}")"
+    mode="${mode##* }"
+    [[ "${mode}" =~ ^[0-7]+$ ]] || continue
+    [ $((8#${mode} & 8#22)) -eq 0 ] || chmod go-w "${path}" 2> /dev/null
+  done < <(vps_guard_paths "$1" "$2")
+}
+
+# vps_set_env <file> <name> <value>: the one line for name in a `.env`, put
+# where the first line that sets it was (`NAME=`, `NAME:` or `export NAME=`,
+# as Compose reads them) or last, any other one dropped, and every other line
+# kept. Atomic: written beside the file and moved over it, so a reader sees
+# the whole old file or the whole new one. The mode is kept, and the owner and
+# group. One exception: a file of root's that the caller, who is not root,
+# cannot give back to root becomes the caller's, in the folder's group.
+# restic.sh build used to leave `.env` root's, in a folder that is not. False,
+# with the file as it was, when any of it fails.
+vps_set_env() {
+  local file="$1" new uid gid mode folder
+  [ -f "${file}" ] && [ ! -L "${file}" ] || return 1
+  read -r uid gid mode <<< "$(vps_owner_mode "${file}")"
+  read -r _ folder _ <<< "$(vps_owner_mode "$(dirname "${file}")")"
+  [ -n "${mode}" ] && [ -n "${folder}" ] || return 1
+  new="$(mktemp "${file}.XXXXXX")" || return 1
+  # The value goes in the environment: awk reads escapes in a `-v`.
+  # shellcheck disable=SC2016 # awk's $0, not the shell's
+  if SET_NAME="$2" SET_VALUE="$3" awk '
+      BEGIN { line = ENVIRON["SET_NAME"] "=" ENVIRON["SET_VALUE"]
+        sets = "^[[:space:]]*(export[[:space:]]+)?" ENVIRON["SET_NAME"] "[[:space:]]*[=:]" }
+      $0 ~ sets { if (!done) print line; done = 1; next }
+      { print }
+      END { if (!done) print line }' "${file}" > "${new}" &&
+    { chown "${uid}:${gid}" "${new}" 2> /dev/null ||
+      { [ "${uid}" = 0 ] && chgrp "${folder}" "${new}" 2> /dev/null; }; } &&
+    chmod "${mode}" "${new}" && mv -f "${new}" "${file}"; then
+    return 0
+  fi
+  rm -f "${new}"
+  return 1
+}
+
 # vps_restic <deploy dir> <restic args...>: one restic command, in its own
 # container, from restic.compose.yaml beside compose.yaml. The project
 # directory is the deploy folder, so `.env` there names the image and the
