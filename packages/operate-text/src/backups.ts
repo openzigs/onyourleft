@@ -87,8 +87,8 @@ export const OFF_BOX_CHECK_COMMAND = 'sudo bash check.sh --inside';
 
 /** Above the list where the copy is made outside the instance (#5117): what the list cannot say. */
 export const OFF_BOX_SEPARATE_TEXT =
-  'On this server, off-box copies are made separately, not by these backups. Nothing here can see ' +
-  'whether one is set up or worked, so check them yourself.';
+  'On this server, any off-box copy is made separately, not by these backups. Nothing here can see ' +
+  'whether one is set up or worked, so check it yourself.';
 
 /**
  * What a FAIL on that line means, and the section of `docs/self-hosting/vps.md`

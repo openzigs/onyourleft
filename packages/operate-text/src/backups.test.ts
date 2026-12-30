@@ -116,7 +116,7 @@ describe('where the off-box copy is made outside the instance (#5117)', () => {
 
   it('says it cannot see the copy, and names the command and the line that check it', () => {
     expect(OFF_BOX_SEPARATE_TEXT).toBe(
-      'On this server, off-box copies are made separately, not by these backups. Nothing here can see whether one is set up or worked, so check them yourself.',
+      'On this server, any off-box copy is made separately, not by these backups. Nothing here can see whether one is set up or worked, so check it yourself.',
     );
     expect(OFF_BOX_SEPARATE_CHECK).toEqual([
       'If the server was installed with the VPS guide, run ',
