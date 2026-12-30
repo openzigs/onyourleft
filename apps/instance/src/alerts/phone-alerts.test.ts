@@ -218,6 +218,18 @@ describe('with no topic (#5124)', () => {
     expect(await happens({ adminSignIns: 1 })).toEqual([PHONE_ALERTS['admin-sign-in'].one]);
     expect(state.asked).toEqual([undefined, MARKS]);
   });
+
+  it('turned off and on again, pushes nothing from while it was off', async () => {
+    const { happens, state } = world();
+    await happens({});
+    await happens({ reports: 1 });
+    await happens({ reports: 1 }, 1_000);
+    state.topic = { kind: 'unset' };
+    await happens({});
+    state.topic = TOPIC;
+    expect(await happens({ adminSignIns: 9 }, PHONE_ALERTS.report.quietMs)).toEqual([]);
+    expect(state.asked.at(-1)).toBeUndefined();
+  });
 });
 
 describe('a stop (#5124)', () => {
