@@ -3920,8 +3920,11 @@ a.oyl-button {
   justify-content: stretch;
   border-radius: var(--oyl-radius-card);
   overflow: hidden;
-  /* The one token of a middle lightness in both palettes: a black bicycle and a white one both show on it. */
-  background: var(--oyl-color-illo-road);
+  /*
+   * The menus' own sky over their own road. The road is the one token of a
+   * middle lightness in both palettes, so the bicycle, black or white, is on it.
+   */
+  background: linear-gradient(var(--oyl-color-illo-sky), var(--oyl-color-illo-road) 62%);
 }
 
 /* A finger across it turns the rider, and one up or down it still scrolls the page. */

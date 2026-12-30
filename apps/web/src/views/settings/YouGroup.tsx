@@ -937,18 +937,15 @@ export function YouGroup({
       {/* #5170: the rider as these choices dress them, in view while they are made. */}
       <RiderPreview body={riderBody} kit={kitColour} paint={bicyclePaint}>
         {/*
-              #2839, and the owner's ruling of 2026-11-20: the rider's one Female /
-              Male choice, which is both the rider drawn and the calorie estimate's
-              sex. Above the calorie panel, which says it uses this choice.
-            */}
+          #2839, and the owner's ruling of 2026-11-20: the rider's one Female /
+          Male choice, which is both the rider drawn and the calorie estimate's
+          sex. Above the calorie panel, which says it uses this choice.
+        */}
         <RiderBodyPanel
           {...(rider === undefined ? {} : { port: rider })}
           {...(riderBody === undefined ? {} : { riderBody })}
           {...(onRiderBodyChange === undefined ? {} : { onRiderBodyChange })}
         />
-
-        {/* #2432. Beside the weight: the heart-rate calorie estimate needs all three. */}
-        <CalorieInputsPanel port={calorieInputs} riderMass={riderMass} riderSex={riderBody} />
 
         {/* #623. Beside the weight: both are about the rider, and both are kept on the athlete. */}
         <KitPanel
@@ -964,6 +961,13 @@ export function YouGroup({
           onBicyclePaintChange={onBicyclePaintChange}
         />
       </RiderPreview>
+
+      {/*
+        #2432: the heart-rate calorie estimate needs the weight and the rider
+        too, and says so. After them all since #5170, so that the three choices
+        the picture shows stand together.
+      */}
+      <CalorieInputsPanel port={calorieInputs} riderMass={riderMass} riderSex={riderBody} />
 
       {/* #3645: riders look for their thresholds here; they are set on Analysis. */}
       <ThresholdsPointer />

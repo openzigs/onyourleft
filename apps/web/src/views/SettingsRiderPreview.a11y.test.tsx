@@ -219,6 +219,20 @@ describe('the rider in Settings — #5170', () => {
     expectClean('Settings, with the picture');
   });
 
+  it('stands beside the rider, the kit and the bicycle together, and the calorie estimate comes after', async () => {
+    await open();
+    const headings = queryAll(document.body, 'h3, h2').map((each) => each.textContent);
+    const from = headings.indexOf('Your rider');
+    expect(headings.slice(from, from + 4)).toEqual([
+      'Your rider',
+      'Your kit',
+      'Your bicycle',
+      'Calorie estimate from heart rate',
+    ]);
+    const beside = queryAll(document.body, '.oyl-rider-look h3, .oyl-rider-look h2');
+    expect(beside.map((each) => each.textContent)).toEqual(headings.slice(from, from + 3));
+  });
+
   it('keeps what was saved when the store refuses a choice', async () => {
     await open();
     await comeIntoView();
