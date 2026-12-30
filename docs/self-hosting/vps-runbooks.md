@@ -215,25 +215,136 @@ for the disk image, from another machine.
 
 ### 2.1 Only the instance is compromised
 
-When what you see points at the instance's container and nothing at the host (no login or `sudo` push
-you did not cause, `check.sh --inside` all `PASS`), assume that everything the container can read is
-known. **If you cannot tell which it is, treat the box as compromised**: section 2, from its first step.
+When what you see points at the instance's container and at nothing on the host. Assume that everything
+the container can read is known: riders' data, and every file in `secrets/`.
 
-The box's own pushes can still be believed. The instance was never given their topic, and `alerting.sh`
-and `check.sh --inside` both fail if it is. One may not arrive: both topics share the box's daily quota
-at ntfy ([vps.md 7.4](vps.md#74-ntfys-free-quota-and-why-email-must-work)), so go by the email alerts too. **Pushes about the admin pages and about reports are not to be
-trusted**, nor is their silence: whoever holds the instance's topic can read them and send their own, and
-an instance they control need not send any. Do not rely on the instance's own logs either.
+**First decide: the same box, or a new one?** The same box is enough only when **all four** are true:
 
-1. Take a disk snapshot in the provider's console, as section 2 step 1 says, then
-   `sudo docker compose stop instance`.
-2. Change every secret the container could read: each `secrets/` row of [section 1.1](#11-files-on-the-box),
-   and `/etc/onyourleft/ntfy-url-instance` with them. Make the instance a **new topic**, subscribe your
-   phone to it and unsubscribe from the old one: a push on the old topic is nobody's from then on.
-   The box's topic (`/etc/onyourleft/ntfy-url`) can stay.
-3. Go on from section 2 step 4. The instance held riders' data and the secret that opens their hosted
-   model keys, so its steps 3, 6 and 8 (their model keys, their sessions, and who must be told) apply here
-   as they do there.
+- No login or `sudo` push came that you did not cause, and `check.sh --inside` says `PASS` for everything
+  about the host.
+- You know how somebody got in, and it ends inside the container.
+- You can close that way in: a signed tag that fixes it, or, if it was not in the code, a change you
+  have made.
+- The box still holds a snapshot of the data from **before** it began (step 4 shows how to look).
+
+**If one is not true, or you are not sure, use a new box**: leave this section and follow section 2 from
+its first step. The new box needs nothing from the steps below. If you had begun them, what you did in the
+providers' consoles and on your phone still holds (the disk snapshot, the revoked credentials, the new
+topic). What you wrote or restored on the old box does not: every file is made again on the new one.
+
+**What to believe meanwhile.** The box's own pushes can still be believed: the instance was never given
+their topic, and `alerting.sh` and `check.sh --inside` both fail if it is. One may not arrive, since both
+topics share the box's daily quota at ntfy
+([vps.md 7.4](vps.md#74-ntfys-free-quota-and-why-email-must-work)), so go by the email alerts too. **Do not
+trust the instance's pushes, their silence, or its logs**: whoever holds the instance can read its topic,
+send to it, or send nothing.
+
+**On the same box**, in this order. The instance stays stopped until step 7, and riders stay out until
+step 10. Work over the tailnet, in the deploy folder of the clone. The second command names the running
+image in `.env`, which every `docker compose` command below needs (skip it on a box with no `.deployed`,
+where `.env` names it already):
+
+```bash
+cd apps/instance/deploy/vps
+sudo sed -i "s|^OYL_INSTANCE_IMAGE=.*|OYL_INSTANCE_IMAGE=$(sed -n 's/^image=//p' .deployed)|" .env
+```
+
+1. **Take a disk snapshot** in the provider's console, as section 2 step 1 says.
+2. **Stop the instance and the backups**, which would otherwise replace the good snapshots with new ones:
+
+   ```bash
+   sudo docker compose stop instance backup
+   ```
+
+   Then **close the edge**: a firewall rule at the provider that drops 80 and 443 in, over IPv4 and IPv6.
+   Check it from outside with the commands in section 2 step 5. Leave Caddy, its certificates and DNS
+   alone: the container could not read their keys.
+3. **Revoke what works from anywhere**, in each provider's console: the mail relay's credential, and the
+   instance's own model key if one is set. Tell every rider to revoke the hosted model key they set on the
+   instance, at their own model provider. The B2 key, the Grafana Cloud token, the healthchecks.io checks
+   and the box's own topic can stay: the container could not read them.
+4. **Restore the data from before it began.** List the snapshots; each name holds the time it was taken,
+   in UTC, and those in `pre-deploy/` count too. Take the newest from before it began. If there is none,
+   use a new box.
+
+   ```bash
+   backups="$(sed -n 's/^OYL_BACKUP_DIR=//p' .env)"
+   sudo ls "${backups}" "${backups}/pre-deploy"
+   ```
+
+   Restore it, with its name in place of `<snapshot>` (`pre-deploy/<snapshot>` for one of those):
+
+   ```bash
+   sudo docker compose run --rm --no-deps --entrypoint node backup \
+     src/operator/cli.ts restore "/backups/<snapshot>" --force
+   ```
+
+5. **Empty `secrets/`**, all of it. The container could write there, so a file of a name you know may be a
+   link to somewhere else: write into none of them. This also removes the old `instance-secret-key` and
+   `metrics-token`, which the instance makes again at its next start:
+
+   ```bash
+   sudo find secrets -mindepth 1 -delete
+   ```
+
+6. **Write the new secrets.** With email recovery on, a new sending-only credential from the mail provider
+   goes in its file. End each `tee` with Enter, then Ctrl-D:
+
+   ```bash
+   sudo tee secrets/smtp-password > /dev/null
+   sudo chown 1000:1000 secrets/smtp-password
+   sudo chmod 600 secrets/smtp-password
+   ```
+
+   For the pushes, if you use them: subscribe your phone to a **new topic**, unsubscribe from the old one,
+   and write the new URL. `alerting.sh` copies it to the instance in step 9:
+
+   ```bash
+   sudo tee /etc/onyourleft/ntfy-url-instance > /dev/null
+   ```
+
+7. **Start the instance again**, with the edge still closed. With a tag that fixes it, deploy that tag
+   ([vps.md 6.2](vps.md#62-deploy); from this folder, `sudo -g docker bash deploy.sh <tag>`). If the deploy ends in `FAIL` and goes back to the old image, stop the
+   instance again (`sudo docker compose stop instance`) and wait for a tag that comes up. If the deploy
+   worked, run the `sed` command above once more, so that `.env` names the new image. If the way in was not
+   in the code, start the image you had:
+
+   ```bash
+   sudo docker compose up -d --wait instance
+   ```
+
+8. **End every session and make new instance keys**, before any rider is back:
+
+   ```bash
+   sudo docker compose exec instance node src/operator/cli.ts rider-tokens revoke
+   sudo docker compose exec instance node src/operator/cli.ts instance-key reset
+   sudo docker compose restart instance
+   ```
+
+   If the restored snapshot is less than two hours old, wait until it is: an admin session, or a recovery
+   mail, from just before it still works until then. If you use the admin pages, check that
+   `admin-passkeys list` names only your own passkeys, and rotate the admin sign-in as its row in
+   [section 1.2](#12-held-off-the-box) says if one is not yours. Set the instance's own model key again if
+   it had one (`model-key set`).
+9. **Put the box's copies right and check.** `alerting.sh` gives Alloy the new metrics token and the
+   instance its new topic. The push of the third command must arrive on your phone under the new topic; skip
+   it if you use no topic. The last must say `PASS` throughout, but for the age of the off-box backup, which
+   is put right by the next one:
+
+   ```bash
+   sudo docker compose up -d --no-deps backup
+   sudo bash alerting.sh
+   sudo docker compose exec instance node src/operator/cli.ts phone-alerts test
+   sudo bash check.sh --inside
+   ```
+
+10. **Open the edge**: remove the provider's rule from step 2, and run `check.sh --outside <host>` from your
+    own computer. Riders can reach the instance again.
+11. **Tell the riders**: every device must pin the instance again from its new card
+    (`instance-key show`), every rider replaces their recovery codes with the full reset, and sets their
+    hosted model key again. Send again any invite you still want used. Download the new emergency kit and
+    destroy every copy of the old one. Then **notify** as section 2 step 8 says: the instance held riders'
+    data, so it applies here as it does there.
 
 ## 3. Egress allow-list
 

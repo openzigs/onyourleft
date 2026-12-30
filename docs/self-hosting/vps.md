@@ -1486,7 +1486,8 @@ two are the same.
    sudo tee /etc/onyourleft/ntfy-url-instance > /dev/null
    ```
 
-3. Run `alerting.sh`. It makes the file root's (mode 0600), refuses it when it is the box's topic, and
+3. Run `alerting.sh`. It makes the file root's (mode 0600), refuses it when any part of its path is the
+   box's topic, and
    copies it to the instance's `secrets/ntfy-url` (uid 1000, mode 0600). The instance reads it within ten
    seconds and is not restarted. Look for `PASS the instance pushes to a topic of its own`:
 
@@ -1494,9 +1495,11 @@ two are the same.
    sudo bash apps/instance/deploy/vps/alerting.sh
    ```
 
-4. Send one test push, from the instance and by the way its alerts go:
+4. Send one test push, from the instance and by the way its alerts go. `docker compose` works only in the
+   deploy folder, so go there first, and it needs the running image in `.env` (section 5.5 step 5):
 
    ```bash
+   cd apps/instance/deploy/vps
    sudo docker compose exec instance node src/operator/cli.ts phone-alerts test
    ```
 
@@ -1506,7 +1509,8 @@ two are the same.
    under the other.
 
 **To turn it off**, remove `/etc/onyourleft/ntfy-url-instance` and run `alerting.sh`, which removes the
-instance's copy. With no such file both scripts say `PASS`, and that the instance's phone pushes are off.
+instance's copy. A file that is empty, or that `alerting.sh` refuses, takes the copy away too, and is a
+`FAIL` until it is put right. With no such file both scripts say `PASS`, and that the instance's phone pushes are off.
 
 **This is all of them, word for word** (`apps/instance/src/alerts/phone-alerts.ts`; a test holds this
 table to it):
@@ -1516,7 +1520,7 @@ table to it):
 | somebody signs in to the admin pages, with a passkey or a one-time code, on either listener | Somebody signed in to the admin pages. | Somebody signed in to the admin pages more than once. | 5 minutes |
 | a passkey is added on the admin pages | A passkey was added to the admin pages. | More than one passkey was added to the admin pages. | 5 minutes |
 | a passkey is confirmed on the server (`admin-passkeys confirm`) | A passkey for the admin pages was confirmed on the server. It can make changes now. | More than one passkey for the admin pages was confirmed on the server. They can make changes now. | 5 minutes |
-| a session that is signed in is refused a change, **the first time**: its passkey check did not pass, it has no confirmed passkey, or it asked too often. Adding a passkey is a change too | Somebody signed in to the admin pages was refused a change. | Somebody signed in to the admin pages was refused more than one change. | 15 minutes |
+| a session that is signed in is refused a change, **the first time**: its passkey check did not pass (the passkey is not confirmed on the server, say, or was just used elsewhere), it was opened with a one-time code, it asked too often, or what it sent was not one of the changes. Adding a passkey is a change too, and is refused when the check fails or when a passkey opened the session | Somebody signed in to the admin pages was refused a change. | Somebody signed in to the admin pages was refused more than one change. | 15 minutes |
 | five or more admin sign-ins are refused within an hour for a wrong code or passkey, or too many tries | Several sign-ins to the admin pages were refused. | Several sign-ins to the admin pages were refused. | 60 minutes |
 | five or more admin sign-ins are refused within an hour because they came from an address you did not list (`OYL_INSTANCE_ADMIN_ADDRESSES`) | Several sign-ins to the admin pages came from outside your address list and were refused. | Several sign-ins to the admin pages came from outside your address list and were refused. | 120 minutes |
 | a rider reports somebody, or a room flags a rider | A new report from a rider or a room is waiting for you in Moderation. | New reports from riders or rooms are waiting for you in Moderation. | 30 minutes |

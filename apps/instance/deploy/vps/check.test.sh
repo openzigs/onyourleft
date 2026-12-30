@@ -1578,7 +1578,8 @@ ln -s nowhere "${ROOT}${DEPLOY}/secrets/ntfy-url"
 run_inside
 expect "inside: a dead link in the copy's place, with no topic for the instance" "${TOPIC_NAME}"
 
-for same in 'https://ntfy.example.org/your-topic' 'https://ntfy.example.org/your%2Dtopic/' 'https://another.example.org/Your-Topic?up=1'; do
+for same in 'https://ntfy.example.org/your-topic' 'https://ntfy.example.org/your%2Dtopic/' 'https://another.example.org/Your-Topic?up=1' \
+  'https://ntfy.example.org/your-topic/publish'; do
   new_inside
   printf '%s\n' "${same}" | tee "${ROOT}/etc/onyourleft/ntfy-url-instance" > "${ROOT}${DEPLOY}/secrets/ntfy-url"
   run_inside

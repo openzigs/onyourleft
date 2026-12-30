@@ -1684,7 +1684,7 @@ export interface AlertActivity {
   readonly refusedSignIns: number;
   /** Admin sign-ins refused for the caller's address, before any code or passkey was looked at. */
   readonly refusedAddresses: number;
-  /** A passkey or a change that a signed-in admin session was refused: its holder does not hold the passkey. */
+  /** A passkey or a change that a signed-in admin session was refused, for whatever reason but its form token. */
   readonly refusedChanges: number;
   /** Reports waiting for a moderator: a rider's, or a room's flag. */
   readonly reports: number;

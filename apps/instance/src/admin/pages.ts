@@ -569,7 +569,7 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   analysis_model_checked: 'Model checked for tool calling',
   admin_code_minted: 'Admin sign-in code made',
   admin_sign_in: 'Signed in to the admin pages',
-  admin_refused: 'Admin sign-in attempts refused',
+  admin_refused: 'Refused on the admin pages',
   admin_passkey_enrolled: 'Admin passkey added',
   admin_passkey_revoked: 'Admin passkey revoked',
   admin_passkey_confirmed: 'Admin passkey confirmed on the host',

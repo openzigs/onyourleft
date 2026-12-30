@@ -312,7 +312,7 @@ cleanup() {
 # link to one, of that name.
 instance_topic() {
   local name="the instance pushes to a topic of its own" to="${INSTANCE_SECRETS}/ntfy-url" own="${R}${INSTANCE_TOPIC}"
-  local own_name box_name
+  local box_name
   rm -rf -- "${HERE}"/secrets.ntfy-url.??????
   if [ ! -e "${own}" ]; then
     # Off, and a copy from before the owner took the file away goes too.
@@ -324,17 +324,16 @@ instance_topic() {
     vps_fail "${name}" "could not own ${INSTANCE_TOPIC}"
     return
   fi
-  if ! own_name="$(vps_topic_name "${own}")"; then
-    vps_fail "${name}" "${INSTANCE_TOPIC} does not hold the https URL of a topic"
+  if ! vps_topic_names "${own}" > /dev/null; then
+    refuse_instance_topic "${name}" "${INSTANCE_TOPIC} does not hold the https URL of a topic"
     return
   fi
   if ! box_name="$(vps_topic_name "${R}${BOX_TOPIC}")"; then
-    vps_fail "${name}" "no topic of the box's to compare it with yet"
+    refuse_instance_topic "${name}" "no topic of the box's to compare it with yet"
     return
   fi
-  if [ "${own_name}" = "${box_name}" ]; then
-    drop_instance_topic "${name}" "it is the box's topic, and the old copy could not be removed" || return
-    vps_fail "${name}" "it is the box's topic, so it was not given to the instance: make a second one"
+  if vps_names_topic "${own}" "${box_name}"; then
+    refuse_instance_topic "${name}" "it is the box's topic, so it was not given to the instance: make a second one"
     return
   fi
   if [ ! -d "${INSTANCE_SECRETS}" ]; then
@@ -373,6 +372,15 @@ drop_instance_topic() {
     return 1
   fi
   changed=1
+}
+
+# refuse_instance_topic <step> <why>: the step's FAIL, with the pushes left off:
+# a copy from before goes too, so an emptied or mistyped file never leaves the
+# instance on the topic it had.
+refuse_instance_topic() {
+  drop_instance_topic "$1" "$2; and the old copy could not be removed" || return 0
+  changed=0
+  vps_fail "$1" "$2"
 }
 
 host_metrics_dir() {

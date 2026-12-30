@@ -979,7 +979,9 @@ fi
 # The box's topic, however it is written, is never given to the instance, and
 # a copy of it from before is taken away.
 for same in "${NTFY_URL}" 'https://ntfy.example.org/your-topic/' 'https://ntfy.example.org/your%2Dtopic' \
-  'https://NTFY.example.org:443/your-topic?up=1' 'https://another.example.org/Your-Topic'; do
+  'https://NTFY.example.org:443/your-topic?up=1' 'https://another.example.org/Your-Topic' \
+  'https://ntfy.example.org/your-topic/publish' 'https://ntfy.example.org/prefix/your%2dtopic/json' \
+  'https://ntfy.example.org/another-one,your-topic'; do
   new_install
   printf '%s\n' "${same}" > "${ROOT}/etc/onyourleft/ntfy-url-instance"
   printf '%s\n' "${NTFY_URL}" > "${DEPLOY}/secrets/ntfy-url"
@@ -991,10 +993,27 @@ for unusable in '' 'http://ntfy.example.org/another-your-topic' 'https://ntfy.ex
   'https://ntfy.example.org/another-your-topic%zz'; do
   new_install
   printf '%s\n' "${unusable}" > "${ROOT}/etc/onyourleft/ntfy-url-instance"
+  # The copy of the topic it had before.
+  printf '%s\n' "${INSTANCE_NTFY_URL}" > "${DEPLOY}/secrets/ntfy-url"
   run bash "${DEPLOY}/alerting.sh"
   install_expect "alerting: a file for the instance that names no topic is a FAIL (${#unusable} characters)" yes "${TOPIC_STEP}"
-  no_topic "alerting: it is not copied (${#unusable} characters)"
+  no_topic "alerting: it is not copied, and the topic from before is taken away (${#unusable} characters)"
 done
+# On an install that is up to date, so the copy taken away is the only change:
+# no later step says that it made one.
+for refused in "${NTFY_URL}" ''; do
+  new_install
+  run bash "${DEPLOY}/alerting.sh"
+  printf '%s\n' "${refused}" > "${ROOT}/etc/onyourleft/ntfy-url-instance"
+  run bash "${DEPLOY}/alerting.sh"
+  install_expect "alerting: a topic refused later is a FAIL that no other step claims as its change (${#refused} characters)" no "${TOPIC_STEP}"
+  no_topic "alerting: a topic refused later leaves the instance with none (${#refused} characters)"
+done
+new_install
+printf '%s\n' "${INSTANCE_NTFY_URL}" > "${DEPLOY}/secrets/ntfy-url"
+: > "${ROOT}/etc/onyourleft/ntfy-url"
+run bash "${DEPLOY}/alerting.sh"
+no_topic "alerting: with no topic of the box's to compare it with, the instance is left with none"
 
 # What a compromised container could leave in the folder for root to follow.
 new_install

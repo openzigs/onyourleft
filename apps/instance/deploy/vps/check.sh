@@ -1353,7 +1353,7 @@ check_alerting_timers() {
 # that knew it could read them and send its own. The copy is in a folder the
 # container can write to, so it is read as vps_read_untrusted does.
 check_instance_topic() {
-  local name="inside: the instance pushes to a topic of its own, not the box's" source copy own box bad=0
+  local name="inside: the instance pushes to a topic of its own, not the box's" source copy box bad=0
   source="$(secrets_source)"
   copy="${R}${source}/ntfy-url"
   if [ ! -e "${R}${INSTANCE_NTFY_URL_FILE}" ]; then
@@ -1365,9 +1365,11 @@ check_instance_topic() {
     return
   fi
   root_only "${INSTANCE_NTFY_URL_FILE}" || bad=$((bad + 1))
-  own="$(vps_topic_name "${R}${INSTANCE_NTFY_URL_FILE}")" || bad=$((bad + 1))
-  box="$(vps_topic_name "${R}${NTFY_URL_FILE}")"
-  [ "${own}" != "${box}" ] || bad=$((bad + 1))
+  vps_topic_names "${R}${INSTANCE_NTFY_URL_FILE}" > /dev/null || bad=$((bad + 1))
+  # With no topic of the box's, check_login_pushes has said so.
+  if box="$(vps_topic_name "${R}${NTFY_URL_FILE}")" && vps_names_topic "${R}${INSTANCE_NTFY_URL_FILE}" "${box}"; then
+    bad=$((bad + 1))
+  fi
   # With no stack running, check_stack_secrets has said so.
   if [ -n "${source}" ] && ! vps_read_untrusted "${copy}" | cmp -s "${R}${INSTANCE_NTFY_URL_FILE}" -; then
     bad=$((bad + 1))

@@ -498,12 +498,13 @@ vps_url_config() {
   printf 'url = "%s"\n' "${url}"
 }
 
-# vps_topic_name <file>: the name of the ntfy topic whose URL the file holds, to
-# compare with another's and never to print. False when the file holds no URL a
-# push can be sent to (vps_url_config), one that names no topic, or one with a
-# `%` that is no escape. The name is what makes a topic secret, whatever server
-# it is on, so it is compared alone: decoded, and in one case.
-vps_topic_name() {
+# vps_topic_names <file>: every part of the path of the ntfy URL the file holds,
+# one a line and the topic's own name last, to compare with another's and never
+# to print. False when the file holds no URL a push can be sent to
+# (vps_url_config), one that names no topic, or one with a `%` that is no
+# escape. The name is what makes a topic secret, whatever server it is on, so it
+# is given alone: decoded, and in one case.
+vps_topic_names() {
   local config
   config="$(vps_url_config "$1")" || return 1
   printf '%s\n' "${config}" | perl -ne '
@@ -511,8 +512,24 @@ vps_topic_name() {
     my $path = $1;
     exit 1 if $path =~ /%(?![0-9A-Fa-f]{2})/;
     $path =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ge;
-    $path =~ m{([^/]+)/*$} or exit 1;
-    print lc($1), "\n"; exit 0'
+    my @names = grep { length } split m{[/,]}, $path;
+    @names or exit 1;
+    print lc($_), "\n" for @names; exit 0'
+}
+
+# vps_topic_name <file>: the name of the topic itself, the last of those.
+vps_topic_name() {
+  local names
+  names="$(vps_topic_names "$1")" || return 1
+  printf '%s\n' "${names##*$'\n'}"
+}
+
+# vps_names_topic <file> <name>: true when <name> is any part of the path of the
+# URL the file holds, not only the last: a path can say more than the topic.
+vps_names_topic() {
+  local names
+  names="$(vps_topic_names "$1")" || return 1
+  grep -qxF -e "$2" <<< "${names}"
 }
 
 # vps_read_untrusted <path>: print a small file from a folder that a container
