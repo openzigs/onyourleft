@@ -526,10 +526,14 @@ vps_topic_name() {
 
 # vps_names_topic <file> <name>: true when <name> is any part of the path of the
 # URL the file holds, not only the last: a path can say more than the topic.
+# Compared in this shell: a program's arguments can be read by every user.
 vps_names_topic() {
   local names
   names="$(vps_topic_names "$1")" || return 1
-  grep -qxF -e "$2" <<< "${names}"
+  case $'\n'"${names}"$'\n' in
+    *$'\n'"$2"$'\n'*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # vps_read_untrusted <path>: print a small file from a folder that a container

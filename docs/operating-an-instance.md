@@ -1633,7 +1633,8 @@ node src/operator/cli.ts verify
 **Stop the instance and the backup service first** (`docker compose stop instance backup`): a
 restore writes where they keep their data, and the backup service opens the database every 30 seconds
 to look for a "back up now". `deploy.sh`'s rollback stops both. It refuses to write over a database that is there without `--force`, and refuses a snapshot
-whose database is not the one its manifest describes. After copying it **checks what it restored**
+whose database is not the one its manifest describes. It removes the database there with every file SQLite
+reads as part of it (`-journal`, `-wal` and `-shm`), so nothing left beside it reaches the restored one. After copying it **checks what it restored**
 — SQLite's integrity check, every table's row count and the blob count against the manifest, and
 every blob's content against its name — and fails loudly if anything differs. `verify` prints the
 same counts for the data in place, which is what to compare on a second machine.

@@ -1015,6 +1015,27 @@ printf '%s\n' "${INSTANCE_NTFY_URL}" > "${DEPLOY}/secrets/ntfy-url"
 run bash "${DEPLOY}/alerting.sh"
 no_topic "alerting: with no topic of the box's to compare it with, the instance is left with none"
 
+# A program's arguments can be read by every user of the box, so neither topic
+# is ever one: the programs that read or compare text, with what each was given.
+new_install
+for name in grep perl cmp sed awk head tr cp cat; do
+  real="$(command -v "${name}")"
+  cat > "${tmp}/bin/${name}" << SPY
+#!/bin/bash
+printf '%s\\n' "${name} \$*" >> '${F}/arguments'
+exec '${real}' "\$@"
+SPY
+  chmod +x "${tmp}/bin/${name}"
+done
+run bash "${DEPLOY}/alerting.sh"
+printf '%s\n' "${NTFY_URL}" > "${ROOT}/etc/onyourleft/ntfy-url-instance"
+run bash "${DEPLOY}/alerting.sh"
+if grep -q '^perl ' "${F}/arguments" && ! grep -qiF -e your-topic "${F}/arguments"; then
+  ok "alerting: no topic is an argument of a program"
+else
+  bad "alerting: no topic is an argument of a program"
+fi
+
 # What a compromised container could leave in the folder for root to follow.
 new_install
 printf 'a file of the host\n' > "${tmp}/host-file"

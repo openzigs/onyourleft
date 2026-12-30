@@ -1096,6 +1096,21 @@ export async function restore(
   return { ...value, logged };
 }
 
+/**
+ * Every file SQLite reads as part of the database at `path`: itself, its
+ * write-ahead log and that log's index, and its rollback journal. ⚠️ A journal
+ * left beside a restored copy is played back into it at the first open
+ * (#5124), whatever mode the database is in. SQLite reads no other file by
+ * name: a super-journal is named only from inside a journal.
+ */
+const DATABASE_SUFFIXES = ['', '-journal', '-wal', '-shm'] as const;
+
+/** Remove the database at `path` and each of those: a link itself, never what it points at. */
+async function removeDatabase(path: string): Promise<void> {
+  for (const suffix of DATABASE_SUFFIXES)
+    await rm(`${path}${suffix}`, { recursive: true, force: true });
+}
+
 async function placeRestore(
   paths: DataPaths,
   snapshot: string,
@@ -1121,8 +1136,7 @@ async function placeRestore(
   await mkdir(dirname(paths.database), { recursive: true });
   const stagedDatabase = `${paths.database}.restoring`;
   const stagedBlobs = `${paths.blobs}.restoring`;
-  for (const suffix of ['', '-wal', '-shm'])
-    await rm(`${stagedDatabase}${suffix}`, { force: true });
+  await removeDatabase(stagedDatabase);
   await rm(stagedBlobs, { recursive: true, force: true });
   await cp(source, stagedDatabase);
   const blobSource = join(snapshot, BLOBS_DIRECTORY, 'objects');
@@ -1143,8 +1157,7 @@ async function placeRestore(
   const rowsMatch = JSON.stringify(rows) === JSON.stringify(manifest.rows);
   const blobsMatch = blobs.length === manifest.blobs && mismatched.length === 0;
   if (!integrity || !rowsMatch || !blobsMatch) {
-    for (const suffix of ['', '-wal', '-shm'])
-      await rm(`${stagedDatabase}${suffix}`, { force: true });
+    await removeDatabase(stagedDatabase);
     await rm(stagedBlobs, { recursive: true, force: true });
     throw new CommandError(
       `The restore does not match its snapshot: integrity ${String(integrity)}, rows ${String(rowsMatch)}, blobs ${String(blobsMatch)}. Nothing in place was changed.`,
@@ -1152,8 +1165,7 @@ async function placeRestore(
   }
   // Into place: the database by a rename, and the blob directory REPLACED —
   // not merged, so a blob the snapshot does not hold is not left behind.
-  for (const suffix of ['', '-wal', '-shm'])
-    await rm(`${paths.database}${suffix}`, { force: true });
+  await removeDatabase(paths.database);
   await rename(stagedDatabase, paths.database);
   await rm(paths.blobs, { recursive: true, force: true });
   await rename(stagedBlobs, paths.blobs);
