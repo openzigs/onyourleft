@@ -29,6 +29,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GUIDE="${HERE}/../../../../docs/self-hosting/vps.md"
 # The real restic is for the last block only; every other case is the stub's.
 REAL_RESTIC="${OYL_TEST_RESTIC:-}"
 unset OYL_TEST_RESTIC
@@ -139,7 +140,7 @@ case "$(basename "$0")" in
         # otherwise. Only the first: a second that got this far goes on, so a
         # lock that did not hold is a red case and not a suite that hangs.
         if [ -e "${F}/hold-build" ] && [ ! -e "${F}/building" ]; then
-          : > "${F}/building"
+          printf '%s %s\n' "$$" "${PPID}" > "${F}/building"
           while [ -e "${F}/hold-build" ]; do sleep 0.1; done
         fi
         args=("$@")
@@ -343,6 +344,12 @@ expect() {
 }
 
 calls() { cat "${F}/calls" 2> /dev/null; }
+
+# working_names: the name each build so far gave its image while making it, one
+# a line. One that is not of the expected form is left out (#5159).
+working_names() {
+  sed -nE "s/^docker buildx build .* -t (onyourleft-restic:${COMMIT:0:12}-candidate-[A-Za-z0-9]{6,}) .*/\\1/p" "${F}/calls"
+}
 
 # --- backup, forget, check ------------------------------------------------------
 
@@ -989,27 +996,28 @@ if [ "$(cat "${F}/context" 2> /dev/null)" = restic-0.20.0.tar.gz ]; then
 else
   bad "build: the build context holds the source tarball and nothing else"
 fi
-if grep -qE '^verify-dhi-image ghcr\.io/openzigs/dhi/golang:' <<< "$(calls)" &&
+name="$(working_names)"
+if [ -n "${name}" ] && grep -qE '^verify-dhi-image ghcr\.io/openzigs/dhi/golang:' <<< "$(calls)" &&
   ! grep -qE '^verify-dhi-image --vex-dir .*golang' <<< "$(calls)" &&
   grep -qE '^verify-dhi-image --vex-dir .* ghcr\.io/openzigs/dhi/static:' <<< "$(calls)" &&
   grep -q '^check-build-provenance ' <<< "$(calls)" &&
-  grep -qE "^scan-image-cves --vex .*base\.vex\.json onyourleft-restic:${COMMIT:0:12}-candidate$" <<< "$(calls)" &&
-  grep -qE "^docker buildx build --quiet --load --metadata-file .* -f ${V}/restic/Dockerfile -t onyourleft-restic:${COMMIT:0:12}-candidate " <<< "$(calls)"; then
+  grep -qE "^scan-image-cves --vex .*base\.vex\.json ${name}$" <<< "$(calls)" &&
+  grep -qE "^docker buildx build --quiet --load --metadata-file .* -f ${V}/restic/Dockerfile -t ${name} " <<< "$(calls)"; then
   ok "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
 else
   bad "build: verifies the compiler and the final base, checks the provenance, scans with the base's VEX document"
 fi
 if [ "$(grep -E '^(check-image-layers|scan-image-cves) ' <<< "$(calls)" | cut -d ' ' -f 1 | tr '\n' ' ')" = 'check-image-layers scan-image-cves ' ] &&
-  grep -qxF "check-image-layers onyourleft-restic:${COMMIT:0:12}-candidate" <<< "$(calls)"; then
+  grep -qxF "check-image-layers ${name}" <<< "$(calls)"; then
   ok "build: the image's layers are read for a setuid, setgid or capability file before the scan"
 else
   bad "build: the image's layers are read for a setuid, setgid or capability file before the scan"
 fi
 if [ ! -e "${F}/fd9" ]; then ok "build: nothing it runs is given the lock's fd"; else bad "build: nothing it runs is given the lock's fd"; fi
 # The name `.env` holds is given last, and the working name taken away.
-if [ "$(grep -v '^chown ' "${F}/calls" | tail -n 3)" = "scan-image-cves --vex $(sed -n 's/^scan-image-cves --vex \([^ ]*\) .*/\1/p' "${F}/calls") onyourleft-restic:${COMMIT:0:12}-candidate
-docker tag onyourleft-restic:${COMMIT:0:12}-candidate onyourleft-restic:${COMMIT:0:12}
-docker image rm onyourleft-restic:${COMMIT:0:12}-candidate" ]; then
+if [ "$(grep -v '^chown ' "${F}/calls" | tail -n 3)" = "scan-image-cves --vex $(sed -n 's/^scan-image-cves --vex \([^ ]*\) .*/\1/p' "${F}/calls") ${name}
+docker tag ${name} onyourleft-restic:${COMMIT:0:12}
+docker image rm ${name}" ]; then
   ok "build: the image gets the name .env holds only after the scan"
 else
   bad "build: the image gets the name .env holds only after the scan"
@@ -1230,6 +1238,57 @@ fi
 run build
 expect "build: the lock goes with the run that held it" 0 '^PASS build -- \.env names the new image$'
 
+# A script stopped with kill leaves its `docker buildx build` running, and the
+# lock is free (#5159). The next build shares no name with it, and removes only
+# its own: the first one's may still be in use.
+new_case
+: > "${F}/hold-build"
+run build &
+first=$!
+waited=0
+while [ ! -s "${F}/building" ] && [ "${waited}" -lt 300 ]; do
+  sleep 0.1
+  waited=$((waited + 1))
+done
+read -r left_running script < "${F}/building"
+kill "${script}"
+wait "${first}"
+run build
+expect "build: runs beside one that outlived its stopped script" 0 '^PASS build -- \.env names the new image$'
+kill -0 "${left_running}" 2> /dev/null && [ -e "${F}/hold-build" ]
+outlived=$?
+own="$(working_names | tail -n 1)"
+other="$(working_names | head -n 1)"
+if [ "${outlived}" -eq 0 ] && [ "$(working_names | wc -l | tr -d ' ')" = 2 ] && [ "${own}" != "${other}" ]; then
+  ok "build: and its working image name is its own"
+else
+  bad "build: and its working image name is its own"
+fi
+# The first line is the stopped script's own way out, before the next began.
+if [ "$(grep -E '^docker (image|tag|rmi|system|builder)' "${F}/calls")" = "docker image rm ${other}
+docker tag ${own} onyourleft-restic:${COMMIT:0:12}
+docker image rm ${own}" ]; then
+  ok "build: and it names and removes only the image it built"
+else
+  bad "build: and it names and removes only the image it built"
+fi
+# The guide finds what is left by these two patterns.
+pattern="$(sed -nE "s/^pgrep -af '(onyourleft-restic[^']*)'.*/\\1/p" "${GUIDE}")"
+listed="$(sed -nE "s/^sudo docker image ls .* \\| grep '(onyourleft-restic[^']*)'.*/\\1/p" "${GUIDE}")"
+if [ -n "${pattern}" ] && [ "$(grep -c "^docker buildx build .*${pattern}" "${F}/calls")" = 2 ] &&
+  [ -n "${listed}" ] && grep -q "${listed}" <<< "${other}" &&
+  ! grep -q "${listed}" "${V}/.env"; then
+  ok "build: and the guide's patterns find it, and not the image .env names"
+else
+  bad "build: and the guide's patterns find it, and not the image .env names"
+fi
+rm "${F}/hold-build"
+waited=0
+while kill -0 "${left_running}" 2> /dev/null && [ "${waited}" -lt 300 ]; do
+  sleep 0.1
+  waited=$((waited + 1))
+done
+
 # deploy.sh's own lock, as a deploy holds it: opened to append. Partway through
 # one the clone and `.deployed` name different commits, so a build that read
 # `.deployed` before it took the lock would refuse for that instead.
@@ -1270,7 +1329,7 @@ for refusal in 'fail-check-build-provenance|build --' 'fail-check-image-layers|i
   : > "${F}/${refusal%%|*}"
   run build
   expect "build: ${refusal%%|*} is refused, as before" 1 "^FAIL ${refusal#*|}"
-  if [ "$(tail -n 1 "${F}/calls")" = "docker image rm onyourleft-restic:${COMMIT:0:12}-candidate" ]; then
+  if [ "$(tail -n 1 "${F}/calls")" = "docker image rm $(working_names)" ]; then
     ok "build: and its candidate image is removed (${refusal%%|*})"
   else
     bad "build: and its candidate image is removed (${refusal%%|*})"

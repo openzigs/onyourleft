@@ -1052,9 +1052,14 @@ image `.deployed` names, and where section 8.3's timers are installed,
   later.
 - **`FAIL clone` means someone else can write to what root reads in the clone**: others, or a group that is
   neither the clone's own nor the one the deploy ran with. No deploy leaves that, so it is not put right
-  for you, with or without the timers. **Check the content of each file it names first**, `.env` by eye and
-  the rest with `git status` and `git diff` in the clone. For a folder, look for files in it you did not put
-  there. Only then take the write away, with `chmod go-w <path>`.
+  for you, with or without the timers. **If it names `.git` or the clone's folder**, what git answers there
+  may have been changed too, so before anything else do the first check of section 6.3, step 2 (that nothing
+  can change what git reads or runs). If that finds anything, stop: run no more git in that clone, deploy
+  nothing from it, and treat the box as compromised
+  ([Runbooks](vps-runbooks.md#2-incident-the-box-may-be-compromised)).
+  **Then check the content of each file it names**, `.env` by eye and the rest with `git status` and
+  `git diff` in the clone. For a folder, look for files in it you did not put there. Only then take the
+  write away, with `chmod go-w <path>`.
 
 The `deploy.sh` that runs is the one the *last* deploy brought. So the first deploy of a tag that carries
 this change still runs without it: **deploy that same tag once more** (`oyl-release --deploy <version>`),
@@ -1151,6 +1156,20 @@ If the last line still prints one after half a minute, use `sudo kill -KILL <pro
 build is safe: `.env` keeps the restic image it named, the backups go on with it, and the lock goes with
 the run. Never remove `.deployed.lock` instead: that lets a second run start beside the one that hangs.
 Run `restic.sh build` again after the rollback.
+
+`kill` stops the script, but the image build it started can go on without it, and leave its image. That
+holds up neither the rollback nor the next `restic.sh build`, whose working image has a name of its own, so
+clean up afterwards, when `pgrep -af 'restic\.sh build'` prints nothing (a build that runs is using its own):
+
+```bash
+pgrep -af 'onyourleft-restic:.*-candidate'   # a step the stopped build left running
+sudo kill <process ID>                       # each one it printed, until it prints nothing
+sudo docker image ls --format '{{.Repository}}:{{.Tag}}' | grep 'onyourleft-restic:.*-candidate'
+sudo docker image rm <name>                  # each one it printed
+```
+
+No timer or container runs an image with `-candidate` in its name. After `-KILL` the build's work folder is
+left too: `/tmp/tmp.<the letters after "-candidate-">`, which you can remove.
 
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
 hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
@@ -1264,7 +1283,7 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    [#5115](https://github.com/openzigs/onyourleft/issues/5115) leaves `.env` naming the newer image** while
    the previous one runs, and a `docker compose up` by hand would then start the newer one and migrate the
    database again. Set `OYL_INSTANCE_IMAGE` in `.env` by hand to the image `.deployed` names
-   (`sed -n 's/^image=//p' .deployed`).
+   (`sed -n 's/^image=//p' apps/instance/deploy/vps/.deployed`).
 4. If step 3 refuses **before** it stops anything (a `FAIL rollback` line about the tag, the image or
    `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
    runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
@@ -1664,7 +1683,8 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   binary copied onto the DHI `static` image, which has no shell. The build is held as the instance
   image's is: both base images (the Go compiler's and the final one) verified on the box, the build's
   provenance checked against the mirror's pins, and the image refused if a layer holds a setuid, setgid
-  or capability file or if its CVE scan fails. A refused image is removed. One `build` runs at a time, and
+  or capability file or if its CVE scan fails. A refused image is removed (section 6.2 says what a
+  build you stopped can leave). One `build` runs at a time, and
   never beside a `deploy.sh` ([#5110](https://github.com/openzigs/onyourleft/issues/5110)): the second
   stops at once with a `FAIL` and changes nothing. It writes
   `OYL_RESTIC_IMAGE` into `.env`. A deploy does not rebuild it: `check.sh --inside` FAILs until `build`

@@ -68,11 +68,13 @@
 #
 # ONE BUILD AT A TIME (#5110): `build` holds deploy.sh's own lock, the flock(1)
 # on `.deployed.lock` beside this file, from before it reads `.deployed` until
-# it ends. Two builds at one commit share a working name, so one could name the
-# image the other had just built and not yet scanned; and a deploy checks out
-# other files under a build that is reading them. Whichever of the two scripts
-# finds it held stops at once with a FAIL. The kernel drops it when the run
-# ends, however it ends.
+# it ends. A deploy checks out other files under a build that is reading them,
+# and two builds would each write `.env`. Whichever of the two scripts finds it
+# held stops at once with a FAIL. The kernel drops it when the run ends, however
+# it ends. A `docker buildx build` can outlive a run that was killed, and holds
+# no lock, so each run's working image name is its own (#5159): what the next
+# run checks and names is what that run built. `build` never removes another
+# run's working image, which may be in use; the guide's section 6.2 says how.
 #
 # OYL_VPS_TEST_ROOT is for the suite (restic.test.sh) and empty on the box: a
 # directory standing in for `/`.
@@ -458,8 +460,9 @@ build() {
   # Built under a name of its own, and given the one `.env` may already hold
   # (a second build at this commit) only when every check has passed, so the
   # timers never run an image that was refused (#5099). on_exit takes this
-  # name away, whether they pass or not.
-  CANDIDATE="${image}-candidate"
+  # name away, whether they pass or not. It ends in the random letters of this
+  # run's work directory, so no two runs share one (#5159).
+  CANDIDATE="${image}-candidate-${WORK##*.}"
   BUILDX_METADATA_PROVENANCE=max docker buildx build --quiet --load --metadata-file "${WORK}/metadata.json" \
     -f "${DOCKERFILE}" -t "${CANDIDATE}" "${WORK}/context" > /dev/null 2>&1 ||
     stop 'build -- the image did not build'
