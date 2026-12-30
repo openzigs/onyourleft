@@ -1320,6 +1320,7 @@ describe('snapshots a saved ride could not keep — #1063’s review', () => {
     const snapshots: SideSnapshotPort = {
       holdSideSnapshot: () => ({ kind: 'refused', reason: 'none-on-screen' }),
       forget: () => undefined,
+      snapshotsWaiting: () => 0,
       snapshotsNotKept: () => 2,
       onSnapshotsNotKept: () => () => undefined,
     };

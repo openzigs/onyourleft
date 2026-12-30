@@ -65,7 +65,7 @@ export async function emptyTransferPort(options: { readonly withRide?: boolean }
     now: () => unixSeconds(1_760_000_000),
     timeZone: 'Europe/London',
     digest: webCryptoDigest,
-    save: () => undefined,
+    save: () => Promise.resolve('downloads'),
     drafts: { forget: () => undefined },
     theme: { forget: () => undefined },
     retiredHostedKey: { forget: () => undefined },

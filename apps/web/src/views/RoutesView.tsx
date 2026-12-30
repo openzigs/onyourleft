@@ -36,7 +36,9 @@ import { checkName, editRoute, LOOP_CHECKBOX_LABEL, type SaveRefusal } from '../
 import { FILE_FIELD, LOOP_FIELD, routeFromImportForm } from '../routes/import-form';
 import { PUBLIC_ROUTE_WARNING, PUBLIC_ROUTE_ZONE_NOTE } from '../routes/share';
 import { exportedFrom, ROUTE_FILE_FORMATS, type RouteFileFormat } from '../routes/export';
-import type { DownloadableFile } from '../transfer/store-port';
+import { FILE_SAVED_TEXT, saidOf, trySave, type SaveSaid } from '../transfer/save-file';
+import { SaveMessage } from '../transfer/SaveMessage';
+import type { SaveFile } from '../transfer/store-port';
 import { ROUTE_LIST_LIMIT, type RoutePort } from '../routes/store-port';
 import { ROUTES_IMPORT_MEANS } from '../routes/two-importers';
 import {
@@ -168,7 +170,7 @@ export interface RoutesViewProps {
    * Absent means export is unavailable and the buttons are not rendered — the
    * same shape as an absent `port`, and better than a button that does nothing.
    */
-  readonly save?: ((file: DownloadableFile) => void) | undefined;
+  readonly save?: SaveFile | undefined;
   /** The selected route's id, from `#/routes/selected/<id>` — #670. */
   readonly selected?: string | undefined;
   /**
@@ -216,7 +218,7 @@ export function RoutesView({
   const [refusal, setRefusal] = useState<SaveRefusal | undefined>(undefined);
   const [saved, setSaved] = useState<string | undefined>(undefined);
   const [pendingDelete, setPendingDelete] = useState<RouteRecord | undefined>(undefined);
-  const [exported, setExported] = useState<string | undefined>(undefined);
+  const [exported, setExported] = useState<SaveSaid | undefined>(undefined);
   const [fetched, setFetched] = useState<Fetched | undefined>(undefined);
   const [engine, setEngine] = useState<MapEngine>({ kind: 'loading' });
   // Read once, when the screen opens: the switch is on the Settings screen, so
@@ -284,7 +286,7 @@ export function RoutesView({
   /**
    * Write one route to a file.
    *
-   * ⚠️ **Synchronous, and it re-encodes from the row already in hand rather
+   * ⚠️ **It re-encodes from the row already in hand rather
    * than reading the store again.** The list read already decoded the whole
    * profile — that is what `ROUTE_LIST_LIMIT` budgets for — so a second read
    * would decode the same megabytes to produce the same bytes. `exportRoute`
@@ -297,8 +299,15 @@ export function RoutesView({
     (route: RouteRecord, format: RouteFileFormat): void => {
       if (save === undefined) return;
       const { file, lost } = exportedFrom(route, format);
-      save(file);
-      setExported([`${file.fileName} is ready. Copy it to your head unit.`, ...lost].join(' '));
+      setExported(undefined);
+      void trySave(save, file).then((how) => {
+        setExported(
+          saidOf(how, {
+            chosen: [`${FILE_SAVED_TEXT} Copy it to your head unit.`, ...lost].join(' '),
+            downloads: [`${file.fileName} is ready. Copy it to your head unit.`, ...lost].join(' '),
+          }),
+        );
+      });
     },
     [save],
   );
@@ -782,10 +791,10 @@ interface SelectedRouteProps {
   /** The route's map, or what is said instead of one (#2003). */
   readonly mapPanel: ReactNode;
   readonly units: UnitSystem;
-  readonly save: ((file: DownloadableFile) => void) | undefined;
+  readonly save: SaveFile | undefined;
   readonly onExport: (route: RouteRecord, format: RouteFileFormat) => void;
   readonly onEdit: (event: FormEvent<HTMLFormElement>, route: RouteRecord) => Promise<void>;
-  readonly exported: string | undefined;
+  readonly exported: SaveSaid | undefined;
   readonly pendingDelete: RouteRecord | undefined;
   readonly setPendingDelete: (route: RouteRecord | undefined) => void;
   readonly onDelete: (route: RouteRecord) => Promise<void>;
@@ -856,11 +865,7 @@ function SelectedRoute({
           ))
         )}
       </p>
-      {exported !== undefined && (
-        <StatusMessage tone="success" live>
-          {exported}
-        </StatusMessage>
-      )}
+      <SaveMessage said={exported} />
       <h3>Change</h3>
       {/* #2007: its line, kept, with a stretch redrawn, in the planner. */}
       <p>
