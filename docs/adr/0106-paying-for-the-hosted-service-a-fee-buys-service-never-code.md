@@ -428,3 +428,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      the write-ups back after it.
   4. **Sub-addresses.** *Recommended:* treat `name+tag@` as its own address for now; folding them
      would wrongly join two people at a provider that does not treat `+` as a tag.
+- **2026-12-30** — **[ADR 0129](0129-a-membership-for-riding-together-on-the-hosted-server.md)
+  supersedes D-1.2, D-1.4, D-2, D-3, D-4.1, D-4.4, D-5.3 and D-6.4 in part, from the day the beta ends** ([#5116](https://github.com/openzigs/onyourleft/issues/5116)).
+  Until then nothing here changes. After it, the fee is for a membership to ride with others on the hosted
+  instance, at $4 a month or $35 a year, with a higher tier for AI whose price is not set. The 3 free write-ups
+  and the rider's own key stay as they are. **Q5 is answered**: Apple's words do not allow an iOS app with nothing
+  to buy, so both tiers are to be sold there too, later, under an ADR of its own. Until that one is accepted D-5.3
+  stands for iOS as well: no price, payment or link in the app. **The maintainer's recorded acceptance of the
+  risk of selling without counsel is still missing, so no checkout may open** (the entry of 2026-12-04).

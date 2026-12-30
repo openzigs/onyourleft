@@ -817,3 +817,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   instance lets reach another rider — a published segment's path and a shared effort — and, since
   #4283, a zone added later takes those off on the next sync. Nothing about the hosted instance
   changes: D-5.3's other two rules stand.
+- **2026-12-30** — **[ADR 0129](0129-a-membership-for-riding-together-on-the-hosted-server.md)
+  supersedes D-3.1, D-3.2, D-3.3, D-6.3 and D-6.4 in part, from the day the beta ends** ([#5116](https://github.com/openzigs/onyourleft/issues/5116)).
+  Until then nothing here changes, and rooms on the hosted instance are free. After it, riding with others there
+  needs a paid membership or a member's invitation, and the monthly AI allowance belongs to a higher tier. It
+  also answers the part of Q5 on a paying rider's storage: the same 2 GB as everybody. A self-hosted instance is
+  not touched. No checkout is open, and this entry opens none.

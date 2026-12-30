@@ -1,21 +1,22 @@
 # ADR 0129: A membership for riding together on the hosted server, and a higher tier for AI
 
-- **Status**: **Proposed**, 2026-12-30. D-1 records what the maintainer decided that day. Everything
-  else is the author's proposal or a question in *What the maintainer has not decided*. Nothing is
-  built by this ADR, nothing takes money, and no build issue is opened until it is accepted
+- **Status**: **Accepted**, 2026-12-30, by the maintainer, **but for the words in D-13**. What was accepted,
+  what is open and when each part takes effect is under *What was accepted*. Nothing is built by this ADR,
+  nothing takes money, and nothing changes for anybody while the beta runs
 - **Date**: 2026-12-30
-- **Deciders**: **the maintainer**, for the six decisions in D-1, given in conversation and recorded
-  in the author's words. **The author** wrote the rest
+- **Deciders**: **the maintainer**, for the six decisions in D-1, and for the answers to Q1 to Q10 and Q12, each
+  as recommended. Both were given in conversation, so they are recorded here in the author's words. **The
+  author** wrote the rest, which was accepted with them
 - **Issue**: [#5116](https://github.com/openzigs/onyourleft/issues/5116), under the hosted-service
   epic [#3504](https://github.com/openzigs/onyourleft/issues/3504)
 - **Number**: **0129**. 0127 is [ADR 0127](0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md),
   and 0128 is claimed by [#5113](https://github.com/openzigs/onyourleft/pull/5113)
-- **Supersedes in part, once accepted** (each then gains one dated `## Amendments` pointer,
-  [ADR 0013](0013-adr-amendments.md); none is edited by this proposal). D-12 has the clauses:
+- **Supersedes in part**, from the day the beta ends (each has one dated `## Amendments` pointer,
+  [ADR 0013](0013-adr-amendments.md); no body is edited). D-12 has the clauses:
   - [ADR 0106](0106-paying-for-the-hosted-service-a-fee-buys-service-never-code.md) **D-1.2, D-1.4,
     D-2, D-3, D-4.1, D-4.4, D-5.3** and **D-6.4**: what a fee buys, what a rider who never pays keeps,
-    the prices, who has which limits, and what the app may say. If Q1 is answered as recommended,
-    **D-5.3** goes much further for the iOS app, which would then sell
+    the prices, who has which limits, and what the app may say. The iOS app
+    is to sell too, later, and the ADR for that supersedes the rest of **D-5.3** for iOS
   - [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md) **D-3.1, D-3.2, D-3.3,
     D-6.3** and **D-6.4**: rooms are no longer free after the beta, the AI allowance belongs to a tier,
     and a paying rider gets no more storage
@@ -29,6 +30,40 @@ This is not legal or tax advice. No lawyer has read it.
 
 **Two words used here.** An **account** is a rider signed in to the hosted server. A **member** is an
 account with a paid membership or a free month. ADR 0128 uses both words the same way.
+
+## What was accepted, and what is still open
+
+**Accepted by the maintainer on 2026-12-30**, for the project's own hosted server:
+
+- the six decisions in D-1, and the plan built on them in D-2 to D-12;
+- **iOS** (Q1): both tiers are to be sold in the iOS app as well as on the web, **later**. Until that is built,
+  nothing a fee buys works in the iOS app;
+- **an account with no membership** keeps sync, backup, history, export and deletion, and sees *Upcoming* (Q2);
+- **guests** (Q3): 4 at a time in a member's private room, free. The number is a setting;
+- **a ride under way goes on to its end**, and the trainer is never disturbed (Q4);
+- **3 AI write-ups**, once for each account (Q5), and **2 GB for everybody** (Q6);
+- **the free month needs no card** (Q7);
+- **the AI pacer and AI bots** belong to the AI tier after the beta (Q8);
+- **the ceiling stays at $20 a month** until the AI tier opens (Q9);
+- **60 days' notice** before the beta ends (Q10);
+- **race times already shared stay** when a membership ends, and the rider can stop sharing at any moment (Q12).
+
+**Still open.** None of these follows from the acceptance:
+
+| | What waits for it |
+|---|---|
+| **Q11, the words in D-13** | Every sentence there is a draft. None is published, mailed or shown in an app |
+| **The final text of the AI consent** | The AI tier. It is put to the maintainer when the tier is built |
+| **The price and the allowances of the AI tier** | The AI tier. They are set after #3516 measures the cost, and so is the new ceiling |
+| **Accepting the risk of taking money without counsel** (ADR 0106, amendment of 2026-12-04) | Any checkout |
+| **Opening a checkout**, and the terms of sale | The end of the beta. It is a decision of its own |
+| **The date the beta ends** | The notice of 60 days |
+| **The ADR for selling in the iOS app** | Any price or purchase in that app |
+
+**When it takes effect.** For the beta, nothing changes: everybody on the hosted server has everything it offers
+them today, for nothing. The parts of earlier ADRs that this one supersedes stay true until the day the beta
+ends. What is built before then is built switched off. **D-1.6 stands for the iOS app too, until the ADR for
+selling there is accepted.** A self-hosted server never changes.
 
 ## Context
 
@@ -126,12 +161,13 @@ On the project's own hosted server:
    nothing for anything on it. The code stays free.
 6. **It is sold on the web, and the apps say nothing about price or payment** (kept from ADR 0106 D-5.3).
 
-**Q1 recommends changing point 6 for the iOS app**, because of Apple's wording. Until the maintainer
-answers it, point 6 stands for every app.
+**The answer to Q1 changes point 6 for the iOS app, later**, because of Apple's wording. Until an ADR for
+selling there is accepted, point 6 stands for every app.
 
 *Everything* in point 1 is about money. The beta's allowances and its spend ceiling still bind.
 
-**Everything below is the author's proposal**, and the points marked Q are for the maintainer.
+**Everything below was the author's proposal, and was accepted with it**, but for the words in D-13. The points
+marked Q were put to the maintainer, and all but Q11 are answered.
 
 ### D-2 — It is still a fee for service, and what that rests on
 
@@ -256,7 +292,7 @@ This is an exception to D-1.2, so it needs the maintainer's word.
 
 ### D-7 — The free month needs no card
 
-**Recommended** (Q7): the server gives it, and the payment provider is not involved unless the rider
+**Accepted** (Q7): the server gives it, and the payment provider is not involved unless the rider
 chooses to pay.
 
 - The rider starts it, in the app or on the account page, once. It is one calendar month, and **ends by
@@ -289,7 +325,7 @@ chooses to pay.
    | | Amount | Cost at today's estimates, **not measured** |
    |---|---|---|
    | Write-ups | 30 a month (ADR 0105 D-6.4, kept) | $0.06, or $0.18 if each used its whole token limit |
-   | AI pacer and AI bots | Minutes, none until measured. **Who gets them after the beta is Q8**; recommended: this tier | $0.10 to $0.20 a riding hour, so the $1.42 left buys 7 to 14 hours |
+   | AI pacer and AI bots | Minutes, none until measured. **After the beta they are this tier's** (Q8) | $0.10 to $0.20 a riding hour, so the $1.42 left buys 7 to 14 hours |
    | Re-plans on the project's key, fit checks | None, as today | |
 
 4. **What has been sold must be deliverable.** The beta's ceiling of $20 a month covers hosting too. With
@@ -310,8 +346,8 @@ paying is this project's choice, not Google's rule. Two consequences are easy to
   repository. The header those pages share under #5114 is included. Where one must mention the terms of sale
   or the account page, it does so in plain words with no link.
 
-**iOS: this must be settled before an iOS app that reaches the hosted server is submitted** (Q1; it was
-ADR 0106's Q5). A membership used in the app makes it sharper than write-ups did.
+**iOS: this had to be settled before an iOS app that reaches the hosted server is submitted** (Q1; it was
+ADR 0106's Q5). It now is. A membership used in the app makes it sharper than write-ups did.
 
 | Option | What it costs | On Apple's written rules |
 |---|---|---|
@@ -320,13 +356,13 @@ ADR 0106's Q5). A membership used in the app makes it sharper than write-ups did
 | **C. A link for US riders** | Apple's commission on it was none when ADR 0106 was written, under appeal; not re-read. The app must know its storefront. It also reverses D-1.6 | The link is allowed. **The words do not say it replaces in-app purchase**, so it adds to B |
 | **D. Nothing a fee buys works in the iOS app** | No fee. On an iPhone a member has no rides with others, no new results, no comparing and nothing of the AI tier, neither its write-ups nor its pacer and bots | Nothing to unlock. What is free stays: riding alone, sync, history, export, deletion, the 3 write-ups and the rider's own key. Today's position is stricter: iOS hides the server ([#1773](https://github.com/openzigs/onyourleft/issues/1773)) |
 
-**Recommended: B, and D for as long as B is not built. Not A.** So once anything is sold, the iOS app has
+**Accepted: B, and D for as long as B is not built. Not A.** So once anything is sold, the iOS app has
 **none of what a fee buys** until it sells the same thing itself. If the AI tier is not on sale there, it does
-not work there. **This asks the maintainer to reverse D-1.6 for iOS.** If D-1.6 is to stand everywhere, D is
-the only option that fits both it and Apple's words, and it is then permanent.
+not work there. **B reverses D-1.6 for iOS**, from the day its own ADR is accepted. Had D-1.6 stayed for
+everybody, D would have been the only option that fits both it and Apple's words, for good.
 
 **An iOS build during the beta.** Nothing is sold then, so the author reads 3.1.1 as having nothing to act on,
-and a build that reaches the server could be submitted **once** the maintainer has answered Q1. It needs:
+and a build that reaches the server could be submitted. It needs:
 
 - **a switch the server controls, in its first version.** Copies already installed do not update on the day
   the beta ends. So the hosted server tells each app what it offers on that platform, and the app shows no
@@ -433,22 +469,22 @@ shown again; no seat taken; the same 10 minutes; the same words; room for a gues
 | **0106** D-3 | **Superseded**: the prices, the plans and the arithmetic. Kept: yearly below twelve months, tax included |
 | **0106** D-4.1, D-4.4 | **Superseded in part**: a tier and a source are added, it is read in the three places of D-11, and the provider's reference may outlive the account by up to 30 days when a cancellation failed (D-4.5) |
 | **0106** D-4.2, D-4.3, D-5.1, D-5.2 | Stand: the signed webhook, the opaque reference, the account page with no ride data, Paddle |
-| **0106** D-5.3 | **Superseded in part.** The app may also say that a thing is for members, start the first month, and say that it ends. That is more than the plan state and the quota D-5.3 allows. Kept on every platform until Q1 is answered: no price, no payment, no link and no word on where to pay |
-| **0106** Q5 | It is Q1 here. Option B would reverse D-5.3 for iOS |
+| **0106** D-5.3 | **Superseded in part.** The app may also say that a thing is for members, start the first month, and say that it ends. That is more than the plan state and the quota D-5.3 allows. Kept on every platform, and on iOS until the ADR for option B is accepted: no price, no payment, no link and no word on where to pay |
+| **0106** Q5 | Answered by Q1 here: Apple's words do not allow it. Option B, once its own ADR is accepted, reverses D-5.3 for iOS |
 | **0106** D-6.1 to D-6.3, D-6.5 | Stand: cancel at any time, a refund within 14 days, a reminder before a yearly renewal |
 | **0106** D-6.4 | **Superseded in part**: what a lapsed account has is D-3. Kept: no data is lost |
 | **0106** D-7, D-8 | Stand |
 | **0106** amendments | Stand: no checkout before the risk acceptance, US only, the address fingerprint |
 | **0105** D-3.1, D-3.2 | **Superseded in part**: rooms are free in the beta and for guests only |
-| **0105** D-3.3 | **Superseded in part**: its *30 hosted write-ups a month per paying rider* are for a member with AI, and the question it left open is answered, if Q6 is: a paying rider's storage is the same 2 GB. Kept: limits are settings, and a self-hosted server has none |
+| **0105** D-3.3 | **Superseded in part**: its *30 hosted write-ups a month per paying rider* are for a member with AI, and the question it left open is answered (Q6): a paying rider's storage is the same 2 GB. Kept: limits are settings, and a self-hosted server has none |
 | **0105** D-6.3, D-6.4 | **Superseded in part**: *a paying rider* is a member with AI |
-| **0110** point 1 | **Superseded in part**, if Q8 is answered as recommended: after the beta the minutes are the AI tier's. Point 3 stands: each call is admitted and counted |
+| **0110** point 1 | **Superseded in part** (Q8): after the beta the minutes are the AI tier's. Point 3 stands: each call is admitted and counted |
 | **0036** D-3, D-7; **0057** D-2, D-3 | Stand, unchanged |
 
 ### D-13 — Public sentences that become untrue
 
-**None is changed by this ADR.** Each changes in the step that makes it untrue: the day the beta ends, or
-an iOS release that reaches the server. **A sentence inside the app needs a release before that day**, so its
+⚠️ **These words are not approved (Q11). None is changed by this ADR.** Each changes in the step that makes
+it untrue: the day the beta ends, or an iOS release that reaches the server. **A sentence inside the app needs a release before that day**, so its
 proposed words are true both before and after it. **The search is run again on the day**, because texts
 change until then.
 
@@ -495,7 +531,7 @@ move in and out with *"no account, no paid tier"* (`TransferView.tsx:587`), and 
 account and no server"* (`AboutView.tsx:158`; line 166 of that file does change, above). The project's
 website is not in this repository and needs the same reading.
 
-**New words in the app**, for approval, on Android and with no price or link:
+**New words in the app**, not approved yet, on Android and with no price or link:
 
 - *Riding with others on this server is for members.* · *You can still ride everything on this device.*
 - *You can join a member’s private ride with their code.* · *This room has no guest place left.*
@@ -509,7 +545,7 @@ website is not in this repository and needs the same reading.
   stop sharing at any moment.* (Shown only to a rider who shares.)
 - *You are riding on alone.* (Before the first sentence above, when a return is refused in a ride.)
 
-**New mail**, for approval. Mail may give the price; the app may not:
+**New mail**, not approved yet. Mail may give the price; the app may not:
 
 - **The beta ends**: *The beta test of the On Your Left server ends on {date}. Nothing you synced is deleted,
   and riding alone stays free. After that day, group rides, races, results and comparing need a membership:
@@ -523,7 +559,7 @@ website is not in this repository and needs the same reading.
   export or delete them at any time, for nothing.* And to a rider who shares race times, the app's sentence on
   sharing.
 
-**New words on the account page**, where a rider pays:
+**New words on the account page**, not approved yet, where a rider pays:
 
 - *Your membership does not work on an iPhone or iPad yet.* (Until option B is built.)
 - *You are in your free month. If you pay now, your first charge is on {date}.*
@@ -539,7 +575,7 @@ what a fee buys. **And fewer riders**: a price on group rides, beside a free com
 empty. The guests, the free month and an open *Upcoming* list are the answer to that, and may not be
 enough.
 
-**Proposed build issues**, not opened. Sizes are story points.
+**Build issues**, not opened yet. Sizes are story points.
 
 | | Issue | Points | Waits for |
 |---|---|---|---|
@@ -554,13 +590,15 @@ enough.
 | i | An ADR for in-app purchase on iOS, then its build | 2, then 8 | Q1 |
 | j | What the server offers on each platform, told to the app and held by the server | 3 | Q1; **before the first iOS build that reaches the hosted server** |
 
-## What the maintainer has not decided
+## What the maintainer was asked
+
+**Q1 to Q10 and Q12 were answered on 2026-12-30, each as recommended. Q11 is open.**
 
 | | Question | Recommended | Instead |
 |---|---|---|---|
-| **Q1** | What does the iOS app do about **everything a fee buys**: rides with others, new results, comparing and the AI tier? **Settled before an iOS app that reaches the hosted server is submitted** | **Sell both tiers in the iOS app too, beside the web (B). ⚠️ This reverses your decision D-1.6 for iOS: the app would show prices and take payment.** Until it is built, none of what a fee buys works on iOS (D) | Keep D-1.6 everywhere, and none of it ever works on iOS (D for good). Or web only, against Apple's words (A) |
+| **Q1** | What does the iOS app do about **everything a fee buys**: rides with others, new results, comparing and the AI tier? **Settled before an iOS app that reaches the hosted server is submitted** | **Sell both tiers in the iOS app too, beside the web (B). ⚠️ This reverses D-1.6 for iOS: the app would show prices and take payment.** Until it is built, none of what a fee buys works on iOS (D) | Keep D-1.6 everywhere, and none of it ever works on iOS (D for good). Or web only, against Apple's words (A) |
 | **Q2** | What does an account with no membership keep? | **Sync, backup, history, export, delete, and seeing *Upcoming*** | Export and delete only |
-| **Q3** | Friends in a member's private room? | **Yes, up to 4 guests at a time, free, the number a setting you can change** | Members only; or no limit |
+| **Q3** | Friends in a member's private room? | **Yes, up to 4 guests at a time, free, the number a setting** | Members only; or no limit |
 | **Q4** | A membership or an AI tier that ends mid-ride? | **The ride goes on to its end as it began, AI pacer and bots included, and the trainer is never disturbed. Coming back is checked again after more than 10 minutes away, or when the last check is over 24 hours old** | None: the author advises against any other |
 | **Q5** | The 3 free write-ups? | **Keep them, once for each account, member or not** | Only in the AI tier |
 | **Q6** | Sell more storage? | **No. Everybody gets the same 2 GB** | A higher limit for members |
@@ -568,7 +606,7 @@ enough.
 | **Q8** | The AI pacer's and AI bots' minutes after the beta? | **In the AI tier, set from the measurement** | Some for every member |
 | **Q9** | The monthly spend ceiling once memberships are sold? | **Keep $20 until the AI tier opens, then raise it by a ruling to what the sold allowances need** | ADR 0105's $50 at once |
 | **Q10** | How long is the notice that ends the beta? | **60 days** | 30, or 90 |
-| **Q11** | The words in D-13, for the public texts, the app, the mail and the account page? **Not the AI consent**: its final text is put to you separately, when the AI tier is built | **Approve as written** | Changes |
+| **Q11, open** | The words in D-13, for the public texts, the app, the mail and the account page? **Not the AI consent**: its final text is put to the maintainer separately, when the AI tier is built | **Approve as written** | Changes |
 | **Q12** | Race times a rider already shares, when their membership ends? | **They stay as they are, and the rider can stop sharing at any moment** | Clear them for good. Hiding them and showing them again later is not offered (ADR 0128 D-16.3) |
 
 Donations (ADR 0106 Q7) stay as they were: not decided, and none recommended.

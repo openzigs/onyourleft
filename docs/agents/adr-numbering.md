@@ -14,9 +14,9 @@ It has the same authority as the root file. Where the text below says "this file
 
   ⚠️ **0129 is [ADR 0129](../adr/0129-a-membership-for-riding-together-on-the-hosted-server.md)**,
   taken by [#5116](https://github.com/openzigs/onyourleft/issues/5116) on 2026-12-30: a membership
-  for riding together on the hosted server, and a higher tier for AI. **Proposed.** Once accepted it
-  supersedes ADR 0105, ADR 0106 and ADR 0110 in part, and each then gains one dated `## Amendments`
-  pointer. **0128 is claimed** by [#5111](https://github.com/openzigs/onyourleft/issues/5111), in its
+  for riding together on the hosted server, and a higher tier for AI. **Accepted** the same day, but for its public
+  wording. From the day the beta ends it supersedes ADR 0105, ADR 0106 and ADR 0110 in part, and each
+  gained one dated `## Amendments` pointer. **0128 is claimed** by [#5111](https://github.com/openzigs/onyourleft/issues/5111), in its
   pull request #5113. The next free number is **0130**.
   ⚠️ **0127 is [ADR 0127](../adr/0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md)**,
   taken by [#5106](https://github.com/openzigs/onyourleft/issues/5106) on 2026-12-30: a rider links
