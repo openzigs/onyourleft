@@ -1089,7 +1089,8 @@ Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.depl
 `.deployed` (`flock`, from util-linux, which Debian and Ubuntu install by default). A second run started
 while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
 that held it ends, however it ends: nothing `deploy.sh` starts is handed the lock. `deploy.sh` makes the
-lock file readable by its owner only. A lock file made by an earlier `deploy.sh` keeps the mode it was
+lock file readable by its owner only. `restic.sh build` (section 8.3) holds the same lock, so neither runs
+while the other does. A lock file made by an earlier `deploy.sh` keeps the mode it was
 made with until the next run, which makes it owner-only.
 
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
@@ -1593,7 +1594,9 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   binary copied onto the DHI `static` image, which has no shell. The build is held as the instance
   image's is: both base images (the Go compiler's and the final one) verified on the box, the build's
   provenance checked against the mirror's pins, and the image refused if a layer holds a setuid, setgid
-  or capability file or if its CVE scan fails. It writes
+  or capability file or if its CVE scan fails. A refused image is removed. One `build` runs at a time, and
+  never beside a `deploy.sh` ([#5110](https://github.com/openzigs/onyourleft/issues/5110)): the second
+  stops at once with a `FAIL` and changes nothing. It writes
   `OYL_RESTIC_IMAGE` into `.env`. A deploy does not rebuild it: `check.sh --inside` FAILs until `build`
   has run at the deployed commit, so a fix a deploy carries for restic reaches the backups.
 - **When `build` prints `FAIL CVE scan`**, the image it built is not used and `.env` keeps the restic

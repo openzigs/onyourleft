@@ -72,13 +72,14 @@ new_case() {
   [ -n "${sha}" ] || sha="$(sha256sum "${F}/tarball" | cut -d ' ' -f 1)"
   sed -E "s/^(RUN printf '%s  %s\\\\n' )[0-9a-f]{64} /\1${sha} /" "${HERE}/restic/Dockerfile" > "${V}/restic/Dockerfile"
   for script in verify-dhi-image check-build-provenance check-image-layers scan-image-cves; do
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %s "$*" >> "%s/calls"\ncat "%s/say-%s" >&2 2> /dev/null\n[ ! -e "%s/fail-%s" ]\n' \
-      "${script}" "${F}" "${F}" "${script}" "${F}" "${script}" > "${REPO}/scripts/${script}.sh"
+    printf '#!/usr/bin/env bash\n{ : <&9; } 2> /dev/null && printf "fd9-open\\n" >> "%s/fd9"\nprintf "%%s %%s\\n" %s "$*" >> "%s/calls"\ncat "%s/say-%s" >&2 2> /dev/null\n[ ! -e "%s/fail-%s" ]\n' \
+      "${F}" "${script}" "${F}" "${F}" "${script}" "${F}" "${script}" > "${REPO}/scripts/${script}.sh"
   done
   # verify-dhi-image.sh keeps a VEX document where --vex-dir says, and fails
   # for the compiler (golang) or the final base (static) on its own flag.
   cat > "${REPO}/scripts/verify-dhi-image.sh" << STANDIN
 #!/usr/bin/env bash
+{ : <&9; } 2> /dev/null && printf 'fd9-open\\n' >> "${F}/fd9"
 printf 'verify-dhi-image %s\\n' "\$*" >> "${F}/calls"
 case "\$*" in *dhi/golang:*) which=golang ;; *) which=static ;; esac
 [ ! -e "${F}/fail-verify-\${which}" ] || exit 1
@@ -92,6 +93,7 @@ STANDIN
   )
   COMMIT="$(git -C "${REPO}" rev-parse HEAD)"
   printf 'tag=v1\ncommit=%s\nimage=onyourleft-instance:v1\n' "${COMMIT}" > "${V}/.deployed"
+  : > "${V}/.deployed.lock"
   printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_BACKUP_DIR=/srv/backups\n' > "${V}/.env"
   # The backup service's folder, under the test root: two complete local
   # snapshots, one being written, and deploy.sh's pre-deploy copies (one,
@@ -123,6 +125,8 @@ write_fakes() {
   cat > "${tmp}/bin/fake" << 'FAKE'
 #!/usr/bin/env bash
 F="${OYL_FAKE_FIX}"
+# The build's lock is fd 9 in restic.sh: nothing it starts may be given it.
+{ : <&9; } 2> /dev/null && printf 'fd9-open %s\n' "$(basename "$0")" >> "${F}/fd9"
 case "$(basename "$0")" in
   docker)
     printf 'docker %s\n' "$*" >> "${F}/calls"
@@ -131,6 +135,13 @@ case "$(basename "$0")" in
       ps\ -aq\ *) cat "${F}/leftovers" 2> /dev/null ;;
       buildx\ build*)
         [ -e "${F}/fail-build" ] && exit 1
+        # The case's first build is still running until the case says
+        # otherwise. Only the first: a second that got this far goes on, so a
+        # lock that did not hold is a red case and not a suite that hangs.
+        if [ -e "${F}/hold-build" ] && [ ! -e "${F}/building" ]; then
+          : > "${F}/building"
+          while [ -e "${F}/hold-build" ]; do sleep 0.1; done
+        fi
         args=("$@")
         n="${#args[@]}"
         ls -A "${args[n - 1]}" > "${F}/context"
@@ -229,6 +240,16 @@ FAKE
   chmod +x "${tmp}/bin/fake"
   local name
   for name in docker curl systemctl stat date; do ln -s fake "${tmp}/bin/${name}"; done
+  if ! command -v flock > /dev/null 2>&1; then
+    # macOS has no flock(1): the same flock(2) call on the same open file, for
+    # the one form restic.sh uses, `flock -n <fd>`.
+    cat > "${tmp}/bin/flock" << 'FAKE'
+#!/usr/bin/env bash
+[ "${1:-}" = -n ] || exit 64
+exec perl -e 'use Fcntl qw(:flock); open(my $fh, "<&=", $ARGV[0]) or exit 2; flock($fh, LOCK_EX | LOCK_NB) or exit 1; exit 0' "$2"
+FAKE
+    chmod +x "${tmp}/bin/flock"
+  fi
 }
 
 run() {
@@ -923,6 +944,7 @@ if [ "$(grep -E '^(check-image-layers|scan-image-cves) ' <<< "$(calls)" | cut -d
 else
   bad "build: the image's layers are read for a setuid, setgid or capability file before the scan"
 fi
+if [ ! -e "${F}/fd9" ]; then ok "build: nothing it runs is given the lock's fd"; else bad "build: nothing it runs is given the lock's fd"; fi
 # The name `.env` holds is given last, and the working name taken away.
 if [ "$(tail -n 3 "${F}/calls")" = "scan-image-cves --vex $(sed -n 's/^scan-image-cves --vex \([^ ]*\) .*/\1/p' "${F}/calls") onyourleft-restic:${COMMIT:0:12}-candidate
 docker tag onyourleft-restic:${COMMIT:0:12}-candidate onyourleft-restic:${COMMIT:0:12}
@@ -1012,6 +1034,86 @@ new_case
 run build
 expect "build: a compiler image that does not verify is refused before the build" 1 '^FAIL compiler image -- '
 if ! grep -q '^docker buildx' <<< "$(calls)"; then ok "build: nothing built with an unverified compiler"; else bad "build: nothing built with an unverified compiler"; fi
+
+# --- one build at a time, and nothing left behind (#5110) -------------------------
+
+# Two builds at one commit: the first still building, the second refused before
+# it fetches or builds anything, and the first then done as if it were alone.
+new_case
+: > "${F}/hold-build"
+(
+  run build
+  printf '%s\n%s\n' "${code}" "${out}" > "${F}/first"
+) &
+first=$!
+waited=0
+while [ ! -e "${F}/building" ] && [ "${waited}" -lt 300 ]; do
+  sleep 0.1
+  waited=$((waited + 1))
+done
+before="$(calls)"
+run build
+expect "build: refused while another build runs" 1 '^FAIL build -- another restic\.sh build, or a deploy\.sh, is running on this box'
+if [ -e "${F}/building" ] && [ "$(calls)" = "${before}" ] && [ ! -e "${F}/first" ]; then
+  ok "build: the refused one fetches, builds and removes nothing"
+else
+  bad "build: the refused one fetches, builds and removes nothing"
+fi
+rm "${F}/hold-build"
+wait "${first}"
+out="$(cat "${F}/first")"
+if [ "$(head -n 1 "${F}/first")" = 0 ] && grep -qxF "OYL_RESTIC_IMAGE=onyourleft-restic:${COMMIT:0:12}" "${V}/.env" &&
+  [ "$(grep -c '^docker buildx build ' <<< "$(calls)")" = 1 ]; then
+  ok "build: and the first one ends as it would have alone"
+else
+  bad "build: and the first one ends as it would have alone"
+fi
+run build
+expect "build: the lock goes with the run that held it" 0 '^PASS build -- \.env names the new image$'
+
+# deploy.sh's own lock, as a deploy holds it: opened to append, on fd 9.
+new_case
+exec 8>> "${V}/.deployed.lock"
+PATH="${tmp}/bin:${PATH}" flock -n 8
+run build
+exec 8>&-
+expect "build: refused while a deploy.sh runs" 1 '^FAIL build -- another restic\.sh build, or a deploy\.sh, is running on this box'
+if [ -z "$(calls)" ]; then ok "build: nothing fetched, built or removed beside a deploy"; else bad "build: nothing fetched, built or removed beside a deploy"; fi
+# shellcheck disable=SC2016 # deploy.sh's own text
+if grep -qxF 'LOCK="${HERE}/.deployed.lock"' "${HERE}/deploy.sh"; then
+  ok "build: and that is the file deploy.sh locks"
+else
+  bad "build: and that is the file deploy.sh locks"
+fi
+
+new_case
+rm "${V}/.deployed.lock"
+run build
+expect "build: refused with no lock file to hold" 1 '^FAIL build -- there is no \.deployed\.lock to hold'
+if [ -z "$(calls)" ] && [ ! -e "${V}/.deployed.lock" ]; then ok "build: and root does not make one"; else bad "build: and root does not make one"; fi
+
+# Every refusal after the build takes the image it built off the disk, and says
+# what it said before.
+for refusal in 'fail-check-build-provenance|build --' 'fail-check-image-layers|image layers --' \
+  'fail-scan-image-cves|CVE scan --' 'fail-tag-image|build --'; do
+  new_case
+  : > "${F}/${refusal%%|*}"
+  run build
+  expect "build: ${refusal%%|*} is refused, as before" 1 "^FAIL ${refusal#*|}"
+  if [ "$(tail -n 1 "${F}/calls")" = "docker image rm onyourleft-restic:${COMMIT:0:12}-candidate" ]; then
+    ok "build: and its candidate image is removed (${refusal%%|*})"
+  else
+    bad "build: and its candidate image is removed (${refusal%%|*})"
+  fi
+done
+new_case
+printf 'commit=%s\n' 0000000000000000000000000000000000000000 > "${V}/.deployed"
+run build
+if [ "${code}" -eq 1 ] && ! grep -q 'image rm' <<< "$(calls)"; then
+  ok "build: a refusal before the build removes no image"
+else
+  bad "build: a refusal before the build removes no image"
+fi
 
 # --- usage ------------------------------------------------------------------------
 

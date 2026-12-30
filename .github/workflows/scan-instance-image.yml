@@ -186,6 +186,8 @@ jobs:
         if: matrix.image == 'restic'
         run: |
           printf 'commit=%s\n' "$(git rev-parse HEAD)" > apps/instance/deploy/vps/.deployed
+          # The lock a build holds, which deploy.sh makes on a box (#5110).
+          : > apps/instance/deploy/vps/.deployed.lock
           bash apps/instance/deploy/vps/restic.sh build
 
       # The suites SKIP these cases when they are given no restic 0.20, which
