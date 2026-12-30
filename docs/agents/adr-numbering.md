@@ -12,12 +12,19 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0129 is [ADR 0129](../adr/0129-a-membership-for-riding-together-on-the-hosted-server.md)**,
+  taken by [#5116](https://github.com/openzigs/onyourleft/issues/5116) on 2026-12-30: a membership
+  for riding together on the hosted server, and a higher tier for AI. **Proposed.** Once accepted it
+  supersedes ADR 0105, ADR 0106 and ADR 0110 in part, and each then gains one dated `## Amendments`
+  pointer. **0127 is claimed** by [#5106](https://github.com/openzigs/onyourleft/issues/5106), in its
+  pull request #5112, and **0128** by [#5111](https://github.com/openzigs/onyourleft/issues/5111), in
+  its pull request #5113. The next free number is **0130**.
   ⚠️ **0126 is [ADR 0126](../adr/0126-the-huds-pause-eases-the-trainer-to-a-flat-road.md)**,
   taken by [#5056](https://github.com/openzigs/onyourleft/issues/5056) on 2026-12-29: the HUD's
   *Pause* eases the trainer to a flat road, and *Resume* walks the hill back. **Accepted** by the
   maintainer the same day. It
   supersedes ADR 0087 D-5's title in part; ADR 0087 gained one dated `## Amendments` pointer.
-  The next free number is **0127**.
+  The next free number was then 0127.
   ⚠️ **0125 is [ADR 0125](../adr/0125-a-button-may-name-the-service-a-ride-is-saved-for.md)**,
   taken by [#5064](https://github.com/openzigs/onyourleft/issues/5064) on 2026-12-29: a button may
   name the service a ride's file is saved for. **Accepted.** It supersedes ADR 0009 L1 and R3 in
