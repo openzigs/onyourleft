@@ -1100,8 +1100,24 @@ Only one `deploy.sh` runs at a time. A deploy or rollback holds a lock on `.depl
 `.deployed` (`flock`, from util-linux, which Debian and Ubuntu install by default). A second run started
 while the first holds it stops at once with `FAIL lock`, and changes nothing. The lock goes when the run
 that held it ends, however it ends: nothing `deploy.sh` starts is handed the lock. `deploy.sh` makes the
-lock file readable by its owner only. A lock file made by an earlier `deploy.sh` keeps the mode it was
+lock file readable by its owner only. `restic.sh build` (section 8.3) holds the same lock, so neither runs
+while the other does. A lock file made by an earlier `deploy.sh` keeps the mode it was
 made with until the next run, which makes it owner-only.
+
+**A `restic.sh build` that hangs refuses every deploy, and every rollback too**, with `FAIL lock`, for as
+long as it runs. When you need to roll back, do not wait for it: stop the build first, then roll back
+(section 6.3). Press Ctrl-C in the terminal it runs in. If that terminal is gone:
+
+```bash
+pgrep -af 'restic\.sh build'   # each line starts with a process ID
+sudo kill <process ID>         # each one it printed
+pgrep -af 'restic\.sh build'   # prints nothing once the build has stopped
+```
+
+If the last line still prints one after half a minute, use `sudo kill -KILL <process ID>`. Stopping a
+build is safe: `.env` keeps the restic image it named, the backups go on with it, and the lock goes with
+the run. Never remove `.deployed.lock` instead: that lets a second run start beside the one that hangs.
+Run `restic.sh build` again after the rollback.
 
 A deploy can take several minutes, most of it the image build. When you run it in an SSH session by
 hand, run it inside a terminal multiplexer on the box (`tmux` or `screen`). If the connection drops,
@@ -1114,6 +1130,9 @@ output is lost when the connection drops.
 ```bash
 sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
 ```
+
+If it stops with `FAIL lock` because a `restic.sh build` is running or hangs, stop that build first
+(section 6.2), then roll back.
 
 This goes back to the previous image and the previous tag's checkout, and starts Alloy as a deploy
 does. It does not take `.deployed`'s
@@ -1605,7 +1624,9 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   binary copied onto the DHI `static` image, which has no shell. The build is held as the instance
   image's is: both base images (the Go compiler's and the final one) verified on the box, the build's
   provenance checked against the mirror's pins, and the image refused if a layer holds a setuid, setgid
-  or capability file or if its CVE scan fails. It writes
+  or capability file or if its CVE scan fails. A refused image is removed. One `build` runs at a time, and
+  never beside a `deploy.sh` ([#5110](https://github.com/openzigs/onyourleft/issues/5110)): the second
+  stops at once with a `FAIL` and changes nothing. It writes
   `OYL_RESTIC_IMAGE` into `.env`. A deploy does not rebuild it: `check.sh --inside` FAILs until `build`
   has run at the deployed commit, so a fix a deploy carries for restic reaches the backups.
 - **When `build` prints `FAIL CVE scan`**, the image it built is not used and `.env` keeps the restic

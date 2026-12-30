@@ -1249,7 +1249,7 @@ held="$(
 )"
 out="$(tail -n +2 <<< "${held}")"
 if [ -n "${held}" ] && [ "$(head -n 1 <<< "${held}")" -ne 0 ] &&
-  grep -qF 'FAIL lock -- another deploy.sh is running on this box' <<< "${out}" && clean_output &&
+  grep -qF 'FAIL lock -- another deploy.sh, or a restic.sh build, is running on this box' <<< "${out}" && clean_output &&
   ! log_has '|build ' && ! log_has ' up ' && ! log_has ' stop ' &&
   [ "$(cat "${BOX}/apps/instance/deploy/vps/.deployed")" = "${recorded}" ]; then
   ok 'a second deploy.sh while one holds the lock stops at once, changing nothing'

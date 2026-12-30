@@ -66,6 +66,14 @@
 # left; the backup still runs, and its check is not pinged, so a prune that
 # keeps failing is a missed ping.
 #
+# ONE BUILD AT A TIME (#5110): `build` holds deploy.sh's own lock, the flock(1)
+# on `.deployed.lock` beside this file, from before it reads `.deployed` until
+# it ends. Two builds at one commit share a working name, so one could name the
+# image the other had just built and not yet scanned; and a deploy checks out
+# other files under a build that is reading them. Whichever of the two scripts
+# finds it held stops at once with a FAIL. The kernel drops it when the run
+# ends, however it ends.
+#
 # OYL_VPS_TEST_ROOT is for the suite (restic.test.sh) and empty on the box: a
 # directory standing in for `/`.
 
@@ -105,9 +113,26 @@ CHECK_SUBSET='5%'
 CONNECTIONS=(-o s3.connections=2)
 # A command that finds the repository locked by another waits this long.
 LOCK_WAIT=(--retry-lock 30m)
+# deploy.sh's lock file, which it makes on its first run.
+LOCK="${HERE}/.deployed.lock"
 WORK=''
+# The working name of the image `build` is making, while there may be one.
+CANDIDATE=''
 
-trap 'if [ -n "${WORK}" ]; then rm -rf "${WORK}"; fi' EXIT
+# `build` holds the lock on fd 9, closed for every git and docker call and for
+# each script it runs, as deploy.sh does: a process they leave behind would
+# otherwise hold the lock after this run ends.
+git() { command git "$@" 9>&-; }
+docker() { command docker "$@" 9>&-; }
+
+# On every way out: the work directory, and the build's working name (#5110).
+# A refused image has no other name, so it leaves the disk; one that passed
+# keeps the name `.env` holds.
+on_exit() {
+  [ -z "${CANDIDATE}" ] || docker image rm "${CANDIDATE}" > /dev/null 2>&1
+  [ -z "${WORK}" ] || rm -rf "${WORK}"
+}
+trap on_exit EXIT
 
 pass() { printf 'PASS %s\n' "$1"; }
 stop() {
@@ -376,8 +401,24 @@ set_env() {
     mv "${file}.new" "${file}"
 }
 
+# hold_lock: fd 9 stays open, and the lock held, until this process ends.
+# Opened to read, so that root never makes the file: a root-owned one would
+# shut the ops user's deploy.sh out. A symbolic link is not the file deploy.sh
+# makes, and could name another that no deploy.sh holds.
+hold_lock() {
+  command -v flock > /dev/null 2>&1 || stop 'build -- flock is not installed (util-linux)'
+  [ ! -L "${LOCK}" ] ||
+    stop 'build -- .deployed.lock is a symbolic link, not the file deploy.sh makes; remove the link, and the next deploy.sh makes the file'
+  [ -f "${LOCK}" ] ||
+    stop 'build -- there is no .deployed.lock to hold, which deploy.sh makes; deploy a signed tag first'
+  exec 9< "${LOCK}" || stop 'build -- .deployed.lock could not be opened'
+  flock -n 9 ||
+    stop 'build -- another restic.sh build, or a deploy.sh, is running on this box; wait for it to end, then run build again'
+}
+
 build() {
-  local deployed head version sha base bases image candidate document vex=()
+  local deployed head version sha base bases image document vex=()
+  hold_lock
   # Only at the commit deploy.sh verified: its signed tag is the only way code
   # reaches the box, and that includes the Dockerfile this builds.
   deployed="$( [ -f "${HERE}/.deployed" ] && sed -n 's/^commit=//p' "${HERE}/.deployed" | head -n 1)"
@@ -395,7 +436,7 @@ build() {
   # The build context is this folder and holds the tarball alone.
   mkdir "${WORK}/context"
   curl -fsSL --proto '=https' --tlsv1.2 --max-time 600 -o "${WORK}/context/restic-${version}.tar.gz" \
-    "https://github.com/restic/restic/releases/download/v${version}/restic-${version}.tar.gz" 2> /dev/null ||
+    "https://github.com/restic/restic/releases/download/v${version}/restic-${version}.tar.gz" 2> /dev/null 9>&- ||
     stop 'source -- the release tarball could not be fetched'
   [ "$(sha256_of "${WORK}/context/restic-${version}.tar.gz")" = "${sha}" ] ||
     stop 'source -- the tarball is not the one restic/Dockerfile pins'
@@ -409,28 +450,29 @@ build() {
   # VEX document is not kept, since it speaks for the compiler image only.
   while IFS= read -r image; do
     [ -n "${image}" ] && [ "${image}" != "${base}" ] || continue
-    bash "${ROOT}/scripts/verify-dhi-image.sh" "${image}" > /dev/null 2>&1 ||
+    bash "${ROOT}/scripts/verify-dhi-image.sh" "${image}" > /dev/null 2>&1 9>&- ||
       stop 'compiler image -- the Docker Hardened Image did not verify'
     pass 'compiler image -- verified'
   done <<< "${bases}"
-  bash "${ROOT}/scripts/verify-dhi-image.sh" --vex-dir "${WORK}/vex" "${base}" > /dev/null 2>&1 ||
+  bash "${ROOT}/scripts/verify-dhi-image.sh" --vex-dir "${WORK}/vex" "${base}" > /dev/null 2>&1 9>&- ||
     stop 'base image -- the Docker Hardened Image did not verify'
   pass 'base image -- verified, and its VEX document kept'
 
   image="${IMAGE_REPOSITORY}:${head:0:12}"
   # Built under a name of its own, and given the one `.env` may already hold
   # (a second build at this commit) only when every check has passed, so the
-  # timers never run an image that was refused (#5099).
-  candidate="${image}-candidate"
+  # timers never run an image that was refused (#5099). on_exit takes this
+  # name away, whether they pass or not.
+  CANDIDATE="${image}-candidate"
   BUILDX_METADATA_PROVENANCE=max docker buildx build --quiet --load --metadata-file "${WORK}/metadata.json" \
-    -f "${DOCKERFILE}" -t "${candidate}" "${WORK}/context" > /dev/null 2>&1 ||
+    -f "${DOCKERFILE}" -t "${CANDIDATE}" "${WORK}/context" > /dev/null 2>&1 ||
     stop 'build -- the image did not build'
-  bash "${ROOT}/scripts/check-build-provenance.sh" "${WORK}/metadata.json" > /dev/null 2>&1 ||
+  bash "${ROOT}/scripts/check-build-provenance.sh" "${WORK}/metadata.json" > /dev/null 2>&1 9>&- ||
     stop 'build -- the build resolved an image that is not a verified Docker Hardened Image pin (scripts/check-build-provenance.sh)'
   pass 'build -- built, from verified Docker Hardened Image pins only'
   # The image that was built is read, layer by layer, as deploy.sh reads the
   # instance's (#4159, #5099).
-  bash "${ROOT}/scripts/check-image-layers.sh" "${candidate}" >&2 ||
+  bash "${ROOT}/scripts/check-image-layers.sh" "${CANDIDATE}" >&2 9>&- ||
     stop 'image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file, or could not be read: not used'
   pass 'image layers -- no env file, secret, setuid, setgid or capability file in any layer'
 
@@ -441,12 +483,11 @@ build() {
   # What the scan prints goes to stderr: on a refusal it names each CVE, its
   # package and the version that fixes it, all public, and the operator needs
   # them (#5099).
-  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${candidate}" >&2 ||
+  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${CANDIDATE}" >&2 9>&- ||
     stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run (stderr says which): not used; docs/self-hosting/vps.md section 8.3 says what to do'
   pass 'CVE scan -- no critical or high CVE with a fix'
 
-  docker tag "${candidate}" "${image}" > /dev/null 2>&1 || stop 'build -- the checked image could not be named'
-  docker image rm "${candidate}" > /dev/null 2>&1 # The extra name only; the image stays.
+  docker tag "${CANDIDATE}" "${image}" > /dev/null 2>&1 || stop 'build -- the checked image could not be named'
   set_env OYL_RESTIC_IMAGE "${image}" || stop 'build -- could not write OYL_RESTIC_IMAGE into .env'
   pass 'build -- .env names the new image'
 }

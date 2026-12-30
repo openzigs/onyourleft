@@ -139,7 +139,8 @@
 # One run at a time: a deploy or a rollback holds an flock(1) lock on
 # .deployed.lock beside this file (git ignores it; made owner-only, and made
 # so again if an earlier run left it otherwise, #3869), and a
-# second run that finds it held stops at once with a FAIL. The kernel drops
+# second run that finds it held stops at once with a FAIL. restic.sh build holds
+# the same lock (#5110), so neither runs under the other. The kernel drops
 # the lock when the run ends, however it ends. The lock is fd 9, and no git,
 # docker or step-4 script is given it, so nothing they leave running (git's
 # background gc, say) holds it after this run ends.
@@ -1271,7 +1272,7 @@ main() {
   chmod 600 "${LOCK}" 2> /dev/null ||
     stop 'lock -- the lock file beside .deployed could not be made owner-only'
   flock -n 9 ||
-    stop 'lock -- another deploy.sh is running on this box; wait for it to end, then read .deployed'
+    stop 'lock -- another deploy.sh, or a restic.sh build, is running on this box; wait for it to end, then read .deployed'
 
   state_ids
   save_running_compose
