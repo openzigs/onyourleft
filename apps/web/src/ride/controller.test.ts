@@ -218,6 +218,7 @@ import { loadOwnTrack, loadSharedTrack } from '../detail/load';
 import type { RideTotals } from '../recording/totals';
 import { formatDuration } from '../format';
 import { createGradientSession } from '../game/gradient';
+import { northRoute } from '../game/route-fixtures-testing';
 import { TargetHeldBack } from './held-back';
 import {
   BLOCK_START_GRACE_SECONDS,
@@ -335,6 +336,8 @@ interface Bench {
   /** Deliver, or lose for good, the gradient answers `holdSimulationAnswer` held back, in order. */
   readonly deliverHeldSimulationAnswers: () => void;
   readonly dropHeldSimulationAnswers: () => void;
+  /** Hold every gradient answer back from now on, as `holdSimulationAnswer` does from the start. */
+  readonly holdSimulationAnswers: () => void;
   /**
    * Let the first `openTrainer` held by {@link BenchOptions.holdOpenTrainer}
    * answer (#713). A no-op when nothing is held.
@@ -522,6 +525,7 @@ function benchWith(options: BenchOptions = {}): Bench {
   const statusListeners: Array<(value: DataView) => void> = [];
   const heldStopAnswers: Array<() => void> = [];
   const heldTargetAnswers: Array<() => void> = [];
+  let holdSimulationAnswer = options.holdSimulationAnswer === true;
   const heldSimulationAnswers: Array<() => void> = [];
   const heldControlAnswers: Array<() => void> = [];
   let requestControlRefused = false;
@@ -588,7 +592,7 @@ function benchWith(options: BenchOptions = {}): Bench {
                 });
                 return;
               }
-              if (options.holdSimulationAnswer === true && octets.getUint8(1) === SET_SIMULATION) {
+              if (holdSimulationAnswer && octets.getUint8(1) === SET_SIMULATION) {
                 heldSimulationAnswers.push(() => {
                   listener(octets);
                 });
@@ -752,6 +756,9 @@ function benchWith(options: BenchOptions = {}): Bench {
       for (const deliver of heldSimulationAnswers.splice(0)) {
         deliver();
       }
+    },
+    holdSimulationAnswers: () => {
+      holdSimulationAnswer = true;
     },
     dropHeldSimulationAnswers: () => {
       heldSimulationAnswers.splice(0);
@@ -3435,7 +3442,332 @@ describe('a release from a descent walks up to a flat road before its Stop', () 
     },
   );
 
+  describe('a trainer left part-way up a descent by a loss is walked up from there by the next ride', () => {
+    /** A game ride's own gradient session over the controller's handle, on a road of `grade`. */
+    const rideOn = (rig: Bench, grade: number, realHeights = false) => {
+      const control = rig.controller.simulationControl();
+      if (control === undefined) throw new Error('no gradient control');
+      const session = createGradientSession({
+        profile: northRoute(5_000, (along) => 1_000 + (along * grade) / 100),
+        control,
+        ...(realHeights ? { walkFrom: gradePercent(0) } : {}),
+      });
+      let ridden = 0;
+      return {
+        session,
+        for: async (count: number) => {
+          for (let each = 0; each < count; each += 1) {
+            ridden += 1;
+            session.sample(seconds(ridden), 100 + ridden);
+            await second(rig);
+          }
+        },
+      };
+    };
+    /** Every gradient, rounded as a rider would say it. */
+    const grades = (rig: Bench): number[] =>
+      rig.written.filter((write) => write[0] === SET_SIMULATION).map((w) => Math.round(GRADE(w)));
+    /** −8 % on the trainer, its walk cut there, the Stop paid, and control the rider's again. */
+    async function leftOnADescent(
+      how: 'control taken' | 'link dropped' | 'forgotten and paired again' = 'control taken',
+      options: BenchOptions = {},
+      benchsClock = false,
+    ): Promise<Bench> {
+      const rig = await holding(-10, { reacquireControl: true, ...options }, 5, benchsClock);
+      await letGo(rig);
+      if (how === 'control taken') {
+        rig.permissionLost();
+        await flushMicrotasks(60);
+      } else {
+        rig.controller.armStop();
+        await rig.controller.confirmStop();
+        rig.bench.device(TRAINER).script({ kind: 'disconnect' });
+        await flushMicrotasks(60);
+        await rig.controller.unpair(TRAINER);
+        await rig.controller.pair('trainer');
+        await flushMicrotasks(60);
+      }
+      if (how === 'forgotten and paired again') {
+        await rig.controller.unpair(TRAINER);
+        await rig.controller.pair('trainer');
+        await flushMicrotasks(60);
+      }
+      // The Stop is on the wire, and the trainer kept its grade through it.
+      expect(said(rig.written).slice(0, 3)).toStrictEqual(['-8 %', 'ask for control', 'stop']);
+      expect(ftms(rig)?.simulation?.grade).toBe(-8);
+      await rig.controller.requestTrainerControl();
+      await second(rig, 2);
+      rig.written.splice(0);
+      return rig;
+    }
+
+    it.each(['control taken', 'link dropped', 'forgotten and paired again'] as const)(
+      '%s: no write is more than 2 % above what it holds',
+      async (how) => {
+        const rig = await leftOnADescent(how);
+        const ride = rideOn(rig, 6);
+        await ride.for(10);
+
+        expect(grades(rig)).toStrictEqual([-6, -4, -2, 0, 2, 4, 6]);
+        rig.controller.dispose();
+      },
+    );
+
+    it('on a road whose rides start at 1 % a second, at that rate', async () => {
+      const rig = await leftOnADescent();
+      await rideOn(rig, -4, true).for(6);
+
+      // The last is the road's own, written once more as a correction's end is.
+      expect(grades(rig)).toStrictEqual([-7, -6, -5, -4, -4]);
+      rig.controller.dispose();
+    });
+
+    it('once the trainer has confirmed a grade, that one is what it holds', async () => {
+      const rig = await leftOnADescent();
+      expect(rig.controller.simulationControl()?.startsFrom()).toBe(-8);
+      await rideOn(rig, 0).for(8);
+      await letGo(rig);
+      expect(said(rig.written)).toStrictEqual(['-6 %', '-4 %', '-2 %', '0 %', '0 %', 'stop']);
+      expect(rig.controller.simulationControl()?.startsFrom()).toBe(0);
+      rig.written.splice(0);
+
+      await rideOn(rig, 6).for(5);
+      expect(grades(rig)).toStrictEqual([2, 4, 6]);
+      rig.controller.dispose();
+    });
+
+    it('a first write the trainer did not answer is made again from the same grade', async () => {
+      const rig = await leftOnADescent('control taken', { manualTimeouts: true });
+      const step = rig.controller.simulationControl();
+      // On the wire and never answered: it may be on −8 % or on −6 %.
+      rig.holdSimulationAnswers();
+      const unanswered = step
+        ?.setSimulationParameters({ grade: gradePercent(-6) })
+        .catch(() => undefined);
+      await flushMicrotasks(20);
+      rig.fireTimeouts(5);
+      await unanswered;
+
+      expect(rig.controller.simulationControl()?.startsFrom()).toBe(-8);
+      rig.dropHeldSimulationAnswers();
+      rig.controller.dispose();
+    });
+
+    it('lost twice, it is still the lowest it may hold', async () => {
+      const rig = await leftOnADescent();
+      rig.permissionLost();
+      await flushMicrotasks(60);
+      await rig.controller.requestTrainerControl();
+
+      expect(rig.controller.simulationControl()?.startsFrom()).toBe(-8);
+      rig.controller.dispose();
+    });
+
+    it('and a ride that lost control on the descent itself, never let go', async () => {
+      const rig = await holding(-10);
+      rig.permissionLost();
+      await flushMicrotasks(60);
+      await rig.controller.requestTrainerControl();
+      await second(rig);
+      rig.written.splice(0);
+      await rideOn(rig, 2).for(8);
+
+      expect(grades(rig)).toStrictEqual([-8, -6, -4, -2, 0, 2]);
+      rig.controller.dispose();
+    });
+
+    it('a target set by hand is written as asked, and takes it off the descent', async () => {
+      const rig = await leftOnADescent();
+      await rig.controller.setTargetPower(watts(150));
+      expect(said(rig.written)).toStrictEqual(['150 W']);
+
+      expect(rig.controller.simulationControl()?.startsFrom()).toBe(0);
+      rig.controller.dispose();
+    });
+
+    it('a workout’s first target too; a workout’s free stretch is its floor, not a step to flat', async () => {
+      const ridden = async (...blocks: readonly WorkoutBlock[]): Promise<readonly string[]> => {
+        const rig = await leftOnADescent('control taken', {}, true);
+        const one: WorkoutRecord = {
+          id: workoutId('w-left-on-a-descent'),
+          createdBy: ATHLETE_A,
+          name: 'After',
+          workout: { name: 'After', blocks },
+          createdAt: unixSeconds(1),
+          updatedAt: unixSeconds(1),
+        };
+        expect(rig.controller.startWorkout(one, watts(250))).toBe(true);
+        await second(rig, 24);
+        const written = said(rig.written);
+        // Nothing was refused, and nothing says so.
+        expect(rig.controller.getSnapshot().workout?.fault).toBeUndefined();
+        rig.controller.dispose();
+        return written;
+      };
+      const target = await ridden({
+        kind: 'steady',
+        seconds: seconds(600),
+        target: thresholdShare(0.6),
+      });
+      expect(target[0]).toBe('150 W');
+
+      const free = await ridden({ kind: 'free-ride', seconds: seconds(600) });
+      expect(free).toStrictEqual(['0 W']);
+
+      // A target landed in between: the next stretch is a flat road, as ever.
+      const mixed = await ridden(
+        { kind: 'free-ride', seconds: seconds(3) },
+        { kind: 'steady', seconds: seconds(14), target: thresholdShare(0.6) },
+        { kind: 'free-ride', seconds: seconds(600) },
+      );
+      expect(mixed[0]).toBe('0 W');
+      expect(mixed).toContain('150 W');
+      expect(mixed.at(-1)).toBe('0 %');
+    });
+  });
+
+  it('a flat road the walk ended in and the trainer never answered: a ride begun meanwhile walks up from below it', async () => {
+    const screen = pageOnScreen();
+    const rig = await holding(-10, { manualTimeouts: true, page: screen.page });
+    await letGo(rig);
+    const control = rig.controller.simulationControl();
+    if (control === undefined) throw new Error('no gradient control');
+    const session = createGradientSession({
+      profile: northRoute(5_000, (along) => along * 0.06),
+      control,
+    });
+    // Begun during the walk, as the picker lets a rider do at once.
+    session.sample(seconds(1), 100);
+    rig.holdSimulationAnswers();
+    screen.hide();
+    await flushMicrotasks(30);
+    rig.fireTimeouts(RELEASE_EASE_ANSWER_SECONDS);
+    await flushMicrotasks(60);
+    rig.dropHeldSimulationAnswers();
+    session.sample(seconds(5), 104);
+    await flushMicrotasks(30);
+
+    // It may still be on −8 %: 2 % here would be a step of 10.
+    expect(said(rig.written)).toStrictEqual(['-8 %', '0 %', 'stop', '-6 %']);
+    rig.controller.dispose();
+  });
+
+  it('a flat road the walk ended in and the trainer never answered: the next free stretch is the floor', async () => {
+    const rig = await holding(-6, { manualTimeouts: true }, 5, true);
+    await letGo(rig);
+    rig.controller.startWorkout(
+      {
+        id: workoutId('w-unanswered-flat'),
+        createdBy: ATHLETE_A,
+        name: 'Free',
+        workout: { name: 'Free', blocks: [{ kind: 'free-ride', seconds: seconds(600) }] },
+        createdAt: unixSeconds(1),
+        updatedAt: unixSeconds(1),
+      },
+      watts(250),
+    );
+    rig.holdSimulationAnswers();
+    await second(rig);
+    for (let each = 0; each < 3; each += 1) {
+      rig.fireTimeouts(RELEASE_EASE_ANSWER_SECONDS);
+      await flushMicrotasks(30);
+    }
+    await second(rig, 2);
+
+    expect(said(rig.written).slice(0, 5)).toStrictEqual(['-4 %', '-2 %', '0 %', 'stop', '0 W']);
+    rig.dropHeldSimulationAnswers();
+    rig.controller.dispose();
+  });
+
+  it('a forget that holds control back ends the walk with its Stop, and the next ride goes on from there', async () => {
+    const rig = benchWith({
+      devices: 'two-trainers',
+      machine: { retainsTargetsThroughStop: true },
+      reacquireControl: true,
+      frameOffset: () => 0,
+    });
+    onTheBenchsClock = true;
+    await rig.controller.pair('trainer');
+    // Control the client took back by itself, which is the kind a forget holds.
+    rig.permissionLost();
+    await flushMicrotasks(20);
+    await rig.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(-10) });
+    const discover = rig.transport.discover.bind(rig.transport);
+    vi.spyOn(rig.transport, 'discover').mockImplementationOnce((request) =>
+      discover({ ...request, namePrefix: 'NEO' }),
+    );
+    await rig.controller.pair('power-meter');
+    const neo = rig.controller.getSnapshot().sensors.find((each) => each.id !== TRAINER)?.id;
+    if (neo === undefined) throw new Error('no second trainer');
+    await second(rig, 3);
+    rig.written.splice(0);
+    await letGo(rig);
+    expect(said(rig.written)).toStrictEqual(['-8 %']);
+
+    let forgotten: () => void = () => undefined;
+    const forget = rig.transport.forget.bind(rig.transport);
+    vi.spyOn(rig.transport, 'forget').mockImplementationOnce(
+      (id) =>
+        new Promise<void>((resolve, reject) => {
+          forgotten = () => void forget(id).then(resolve, reject);
+        }),
+    );
+    const unpairing = rig.controller.unpair(neo);
+    await flushMicrotasks(20);
+    await second(rig, 3);
+
+    // No step more, no flat road refused in silence, and the Stop.
+    expect(said(rig.written)).toStrictEqual(['-8 %', 'stop']);
+    expect(rig.controller.simulationControl()?.startsFrom()).toBe(-8);
+    forgotten();
+    await unpairing;
+    rig.controller.dispose();
+  });
+
   describe('what is asked for during the walk waits for its Stop', () => {
+    it('a ride begun during the walk offers nothing until it is over, and starts from flat', async () => {
+      const rig = await holding(-6);
+      await letGo(rig);
+      const road = rig.controller.simulationControl();
+      expect(road?.startsFrom()).toBeUndefined();
+      await second(rig, 4);
+      expect(road?.startsFrom()).toBe(0);
+      rig.controller.dispose();
+    });
+
+    it('a workout that is replaced, or a target a workout replaces, leaves nothing waiting', async () => {
+      const block = (what: WorkoutBlock, name: string): WorkoutRecord => ({
+        id: workoutId(name),
+        createdBy: ATHLETE_A,
+        name,
+        workout: { name, blocks: [what] },
+        createdAt: unixSeconds(1),
+        updatedAt: unixSeconds(1),
+      });
+      const steady: WorkoutBlock = {
+        kind: 'steady',
+        seconds: seconds(600),
+        target: thresholdShare(0.9),
+      };
+      for (const first of ['a workout', 'a target set by hand']) {
+        const screen = pageOnScreen();
+        const rig = await holding(-10, { page: screen.page }, 5, true);
+        await letGo(rig);
+        const byHand =
+          first === 'a workout' ? undefined : rig.controller.setTargetPower(watts(180));
+        if (byHand === undefined) rig.controller.startWorkout(block(steady, 'first'), watts(200));
+        await second(rig);
+        rig.controller.startWorkout(block(steady, 'second'), watts(100));
+        // The walk ends before the second workout has asked for anything.
+        screen.hide();
+        await flushMicrotasks(60);
+        await byHand;
+
+        expect(said(rig.written), first).toStrictEqual(['-8 %', '-6 %', '0 %', 'stop']);
+        rig.controller.dispose();
+      }
+    });
+
     it('the next game ride’s first gradient', async () => {
       const rig = await holding(-6);
       await letGo(rig);

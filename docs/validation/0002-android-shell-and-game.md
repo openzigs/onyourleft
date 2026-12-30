@@ -1112,8 +1112,22 @@ the app can take control again — which it can. These steps record what a train
 expect it to let go. ⚠️ **The owner reversed that acceptance on 2026-12-15**: every release now writes
 an ease immediately before its Stop — a flat road after a gradient, the machine's floor after an ERG
 target, nothing after nothing (and after a descent, where flat is the heavier road, `0x11` writes a
-second apart, each at most 2 % up from the one before, until that flat road) — so a retaining trainer keeps the easy setting rather than the ride's
-last climb or target.
+second apart, each at most 2 % up from the one before, until that flat road) — so a retaining trainer
+keeps the easy setting rather than the ride's last climb or target.
+
+⚠️ **What ending on a descent does not cover — and none of it is measured on a trainer yet:**
+
+- A trainer that takes **longer than one second to answer a step** still gets the single step to flat
+  that every descent ended in before. So does one whose app goes to the background part-way.
+- When control or the link is lost part-way, the trainer is sent its Stop and **may keep the part-walked
+  descent**. The next game ride walks up from there. The app remembers it only while it runs: closed or
+  killed in between, the next ride's first gradient is walked from flat, so a trainer that kept the
+  descent takes the whole of it in one step.
+- **A target set by hand, or a workout's first target, is written at once** after such a loss, as every
+  first target is. A workout that opens with a free stretch rides it at the trainer's lowest target, not
+  on a flat road.
+- A trainer that was in fact reset, or driven by another app in between, is walked from a lower grade
+  than it holds: the first seconds are easier than they need be.
 
 ⚠️ **Why L5 is a pedal-through test and not "turn the cranks by hand" — do not simplify it back.**
 L5's old expected result was *"confirm by turning the cranks by hand"*, and that **cannot tell a

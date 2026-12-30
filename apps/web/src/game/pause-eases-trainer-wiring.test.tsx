@@ -441,6 +441,32 @@ describe('a ride that ends on a descent walks the trainer up to a flat road, the
     clock.unmount();
   });
 
+  it('cut off by a lost link: the next ride climbs from the grade the trainer was left on', async () => {
+    const { bench, clock } = await descending();
+    mounted?.unmount();
+    mounted = undefined;
+    await settle();
+    expect(bench.told()).toStrictEqual(['-4 %']);
+    bench.trainer.script({ kind: 'disconnect' });
+    await settle();
+    await bench.controller.unpair(deviceId('kickr'));
+    await bench.controller.pair('trainer');
+    for (let turn = 0; turn < 6; turn += 1) await settle();
+    // The recording goes on, so the Stop is owed until its end; and no grade goes out.
+    expect(bench.told()).toStrictEqual([]);
+
+    await start(bench, CLIMB);
+    await rideFor(8);
+    expect(bench.told().slice(0, 5)).toStrictEqual([
+      'ask for control',
+      '-2 %',
+      '0 %',
+      '2 %',
+      '4 %',
+    ]);
+    clock.unmount();
+  });
+
   it('and the next ride, started during the walk, climbs from the flat road after the Stop', async () => {
     const { bench, clock } = await descending();
     mounted?.unmount();
