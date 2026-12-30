@@ -1,11 +1,15 @@
 # ADR 0128: Upcoming group rides and races for riders with an account, pacer rides that always run, and results a rider opts in to
 
-- **Status**: **Proposed**, 2026-12-30. Nothing is built by this ADR, and no build issue is opened
-  until it is accepted. A security review of the design comes before that
+- **Status**: **Accepted**, 2026-12-30, by the maintainer, with the recommended answer to every question
+  below. Nothing is built by this ADR. **Building starts after release 0.11**, and three things still wait:
+  - **the keep-together factor (D-7.10) is offered to no rider until it has been ridden on a real trainer**;
+  - **pacer rides stay off on the hosted instance** until
+    [#3516](https://github.com/openzigs/onyourleft/issues/3516) has measured the small server;
+  - **guests, and everything about a paid membership**, are decided in ADR 0129 (D-16), not here
 - **Date**: 2026-12-30
 - **Deciders**: **the maintainer**, for the five-step order and the results opt-in recorded in
-  [#5111](https://github.com/openzigs/onyourleft/issues/5111), and for every question in *What the
-  maintainer has not decided*. Everything else is the author's proposal
+  [#5111](https://github.com/openzigs/onyourleft/issues/5111), and for the nineteen answers in *What the
+  maintainer decided*. Everything else is the author's work, reviewed before it was accepted
 - **Issue**: [#5111](https://github.com/openzigs/onyourleft/issues/5111), under
   [#16](https://github.com/openzigs/onyourleft/issues/16); the screens began in
   [#5109](https://github.com/openzigs/onyourleft/issues/5109)
@@ -15,9 +19,9 @@
   ([the pull request](https://github.com/openzigs/onyourleft/pull/5113)), and again after a second round
   of both, with a new part the maintainer asked for: riders who choose to may compare race times
   (D-14). A third round followed on that part, with room for a paid
-  membership (D-16). The security review runs again on this text
-- **Supersedes in part, once accepted** (each then gains one dated `## Amendments` pointer,
-  [ADR 0013](0013-adr-amendments.md); none is edited by this proposal). D-11 has the clause by clause:
+  membership (D-16). The security review of the design ended with nothing blocking
+- **Supersedes in part** (each gained one dated `## Amendments` pointer on 2026-12-30,
+  [ADR 0013](0013-adr-amendments.md)). D-11 has the clause by clause:
   - [ADR 0028](0028-racing-fairness.md) **D-7.1**, for a timetable alone; **D-4.4**, on who says the
     category; and its Q5, which put categories off
   - [ADR 0115](0115-every-built-in-course-may-be-a-rooms-course.md) **D-3.4** and **D-7**, on an
@@ -274,16 +278,23 @@ There are two different things, and they are kept apart.
 2. **The link** is empty at first. The rider's own app sets it when the ride syncs. It is a pair, the
    athlete and the ride, with a composite foreign key, so it can only ever name that athlete's own ride.
 3. **When it is written.** A race's, **when the race ends**, because how many finished is not known before;
-   a rider who finished and left gets theirs then too. **One rider cannot hold it back**: a race ends when
-   nobody is still riding, and at the latest 30 minutes after the first rider of any category finishes, when
-   everybody still on the road is out of it (`apps/instance/src/room/core/room.ts:319`, `:1221`), and an event
-   race keeps that rule. ⚠️ Before anybody has finished there is no longest time. No row is waiting then, but
-   one rider who stays connected keeps that race's room open. A race that a restart ends first has no result
-   (D-4.6) and so writes no row. A group ride has no finish, so its row is written when the rider leaves or
-   the ride ends, if they rode for 10 minutes. The same holds for a pacer ride joined at any minute. **One
-   sitting is one row**: a rider who drops out and joins the same ride again sends the row's id, and the
-   instance adds to that row only if it is theirs, of the same day and of the same kind. The row does not
-   know its event, so a rider could join two sittings into one, in their own diary and nowhere else.
+   a rider who finished and left gets theirs then too. **One rider cannot hold it back**: an event race ends
+   when nobody is still riding, and three things take riders off the road:
+   - they stop, or drop out for longer than their seat is kept;
+   - **30 minutes after the first finisher of their own category**, those of that category still riding are
+     out. A room today counts from the first finisher of any (`apps/instance/src/room/core/room.ts:319`,
+     `:1221`), which would cut a slower category short in a long race. Every other race keeps today's rule;
+   - **the race's longest time has passed**: what its whole distance takes at 10 km/h, and never less than an
+     hour, from the start. The instance works it out from the event's own row. It ends a category, or a whole
+     race, that nobody finishes, which today one connected rider could keep open. A race that nobody finished
+     has no result and writes no row.
+
+   A race that a restart ends first has no result (D-4.6) and so writes no row. A group ride has no finish,
+   so its row is written when the rider leaves or the ride ends, if they rode for 10 minutes. The same holds
+   for a pacer ride joined at any minute. **One sitting is one row**: a rider who drops out and joins the
+   same ride again sends the row's id, and the instance adds to that row only if it is theirs, of the same
+   day and of the same kind. The row does not know its event, so a rider could join two sittings into one,
+   in their own diary and nowhere else.
 4. **It is written only if two things agree at the moment of writing**: the switch stored on the instance is
    on, and the app said so in the *Join* of that ride, from the device's own setting. The process that
    writes the row reads the stored switch and the consent of point 11 in the same transaction. So a switch
@@ -549,10 +560,11 @@ both are worked out on the device.
    - *(ix)* 20 drops and rejoins, short and long, from the steepest climb and the steepest descent. It
      **reads every byte written to the control point**, of any kind and from any code, from the first drop
      to the last rejoin, and no two change the slope faster than the correction's limit;
-   - *(x)* a cancel, a restart, a rejoin the app gives up, and riding on alone mid-ride write what the
-     room-end gate allows, with the factor returning to 1. For the rejoin given up, it is judged as *(ix)* is:
-     **every byte written to the control point is read, through the limiter**, from the drop until the rider
-     is riding on alone;
+   - *(x)* a cancel, a restart, a rejoin the app gives up, a rejoin the instance refuses, and riding on
+     alone mid-ride write what the room-end gate allows, with the factor returning to 1. For the rejoin
+     given up, and for **a rejoin the instance refuses** (a full ride, a removal, or a membership that has
+     ended, D-16.4), it is judged as *(ix)* is: **every byte written to the control point is read, through
+     the limiter**, from the drop until the rider is riding on alone;
    - *(xi)* the factor at 1.25 with a room at the top of its allowance: every write is a slope of the
      course, through the same limiter;
    - *(xii)* a pause of 10 minutes and a resume write what the same pause writes in a solo ride;
@@ -970,11 +982,11 @@ built screen matches the approved picture at tablet, phone and iPad size, and wa
 app at those sizes before merge.* A screen that draws a course also carries: *the map credit is on the
 page.*
 
-## What the maintainer has not decided
+## What the maintainer decided
 
-The recommendation is first in each.
+Answered on 2026-12-30, each as recommended. The last column is what was not taken.
 
-| | Question | Recommended | Instead |
+| | Question | Decided | Not taken |
 |---|---|---|---|
 | **Q1** | May the server list rides and races of its own, at set times, on courses that come with the app? | **Yes.** The rest depends on it | Only rides that riders plan |
 | **Q2** | A switch of its own for events? | **Yes, off until you turn it on.** Riders' public rooms stay off | One switch for both |
@@ -988,7 +1000,7 @@ The recommendation is first in each.
 | **Q10** | Turning *Keep my results* off? | **Deletes them at once, after asking** | Stops adding and keeps the old |
 | **Q11** | How many rides may a rider plan? | **3 at a time, private, by code** | More; or none yet |
 | **Q12** | Reminders when the app is shut? | **None for now.** They need a company's notification service | Design them later |
-| **Q13** | The words in D-13? | **Approve as written** | Changes |
+| **Q13** | The words in D-13? | **Approved as written** | Changes |
 | **Q14** | Where does the card stand on *Home*? | **Below the week, and first on the page while *Join* is open for a ride you are in** | Always first; or always below the week |
 | **Q15** | Are names shown in these races? | **Only for a rider whose name is on for that race: off at first, and on at the start for a rider who shares race times (Q17).** Anybody may turn it off at any moment. That being unnamed is ordinary is what keeps a block from giving a rider away | Off for everybody each time, so that comparing needs a third choice at every race; or on for everybody, which makes an unnamed rider stand out |
 | **Q16** | Ship in parts, and in which order? | **First: planned group rides, a plain *Home* card, the list and *Join*.** No *I'm in*, no numbers, no repeating rides, no pacer. **Second: a rider's own history** | Wait for the whole of step 1; or own history after the pacer rides |

@@ -266,3 +266,17 @@ Each of these needs a superseding ADR first.
 - **Anything in a room on a built-in course reaches the trainer that a room on a rider's own route
   would not send.**
 - **A level is offered in a room** before D-9 Q1 is answered yes.
+
+---
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-30** — **D-3.4 and D-7 are superseded in part by [ADR 0128](0128-upcoming-group-rides-and-races-and-results-a-rider-opts-in-to.md)**
+  ([#5111](https://github.com/openzigs/onyourleft/issues/5111)), **Accepted** by the maintainer on that date: an instance may schedule rides and races on
+  built-in courses, and holds the id, length, climb, grade steps and digest of the courses of its own events,
+  given by its operator from the project's files. **Kept**: no geometry, height or place is held or served,
+  the instance does not answer which courses exist, and a rider rides only the course their own app holds and
+  has checked. **Nothing of it is built yet, so what the app and an instance do today is unchanged.** This entry only
+  points there; nothing else in this ADR changes.
