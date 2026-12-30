@@ -123,9 +123,10 @@ CANDIDATE=''
 
 # `build` holds the lock on fd 9, closed for every git and docker call and for
 # each script it runs, as deploy.sh does: a process they leave behind would
-# otherwise hold the lock after this run ends.
-git() { command git "$@" 9>&-; }
-docker() { command docker "$@" 9>&-; }
+# otherwise hold the lock after this run ends. In a subshell, because bash 3.2
+# (a Mac's, for the suite) gives what `command` starts a copy of fd 9 (#5159).
+git() { (exec git "$@") 9>&-; }
+docker() { (exec docker "$@") 9>&-; }
 
 # On every way out: the work directory, and the build's working name (#5110).
 # A refused image has no other name, so it leaves the disk; one that passed
