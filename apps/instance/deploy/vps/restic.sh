@@ -439,6 +439,8 @@ build() {
 
   docker tag "${candidate}" "${image}" > /dev/null 2>&1 || stop 'build -- the checked image could not be named'
   docker image rm "${candidate}" > /dev/null 2>&1 # The extra name only; the image stays.
+  # scan-instance-image.yml builds in a clone with no .env; a box has one.
+  [ -e "${HERE}/.env" ] || : > "${HERE}/.env"
   # Keeps .env's owner (#5115): this runs as root, and the clone is not root's.
   vps_set_env "${HERE}/.env" OYL_RESTIC_IMAGE "${image}" || stop 'build -- could not write OYL_RESTIC_IMAGE into .env'
   pass 'build -- .env names the new image'

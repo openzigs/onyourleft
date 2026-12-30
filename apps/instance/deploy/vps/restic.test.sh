@@ -960,6 +960,17 @@ else
   bad "build: a second build replaces the line rather than adding one"
 fi
 
+# scan-instance-image.yml's own use: no .env, and it reads the name from one.
+new_case
+rm "${V}/.env"
+run build
+expect "build: with no .env, as CI's scan job runs it, one is made" 0 '^PASS build -- \.env names the new image$'
+if [ "$(cat "${V}/.env")" = "OYL_RESTIC_IMAGE=onyourleft-restic:${COMMIT:0:12}" ]; then
+  ok "build: and it names the image, and nothing else"
+else
+  bad "build: and it names the image, and nothing else"
+fi
+
 # #5115: `.env` keeps its owner and mode. This runs as root on the box, and it
 # used to leave root's file in a clone that is not root's.
 new_case
