@@ -1235,6 +1235,7 @@ INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 # The compose stack (#3729): each line has fixtures that turn it, and only it, red.
 STACK_PORTS_NAME="${INSIDE_NAMES[19]}"
 STACK_IMAGES_NAME="${INSIDE_NAMES[20]}"
+TOPIC_NAME="inside: the instance pushes to a topic of its own, not the box's"
 STACK_SECRETS_NAME="${INSIDE_NAMES[21]}"
 STACK_ENV_NAME="${INSIDE_NAMES[22]}"
 TRACKERS_NAME="${INSIDE_NAMES[24]}"
@@ -1323,8 +1324,9 @@ expect "inside: the secrets folder mounted on the backup" "${STACK_SECRETS_NAME}
 new_inside
 rm -f "${ROOT}${DEPLOY}/secrets/"*
 run_inside
-# Alloy's copy of the metrics token is now not the instance's (there is none).
-expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}" "${ALLOY_NAME}"
+# Alloy's copy of the metrics token is now not the instance's (there is none),
+# and the instance's topic is not the one it was given.
+expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}" "${TOPIC_NAME}" "${ALLOY_NAME}"
 
 new_inside
 printf 'OYL_INSTANCE_SECRET_KEY=0123456789abcdef\n' >> "${F}/container-c2.env"
@@ -1555,7 +1557,6 @@ run_inside
 expect "inside: no topic file" "${PUSHES_NAME}"
 
 # The instance's own topic (#5124).
-TOPIC_NAME="inside: the instance pushes to a topic of its own, not the box's"
 new_inside
 rm -f "${ROOT}/etc/onyourleft/ntfy-url-instance" "${ROOT}${DEPLOY}/secrets/ntfy-url"
 run_inside

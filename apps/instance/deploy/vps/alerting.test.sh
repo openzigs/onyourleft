@@ -1094,7 +1094,10 @@ case "$2" in
 esac
 CHOWN
   chmod +x "${tmp}/bin/chown"
-  run bash "${DEPLOY}/alerting.sh"
+  # A suite started in the background has INT ignored, and a script cannot trap
+  # a signal it was started with ignored: put the default back first.
+  # shellcheck disable=SC2016 # perl's own variables
+  run perl -e '$SIG{$_} = "DEFAULT" for qw(HUP INT TERM); exec @ARGV or exit 127' bash "${DEPLOY}/alerting.sh"
   if [ -s "${F}/was-there" ] && [ "${code}" -gt 128 ] && [ -z "$(temporary_left)" ]; then
     ok "alerting: stopped by ${signal} half way, no copy of the topic is left"
   else
