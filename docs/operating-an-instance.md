@@ -1475,8 +1475,9 @@ the copy is made separately, that the instance cannot see whether it is set up o
 it. It changes words only: the instance copies nothing and checks nothing, a record keeps what the run
 itself did, and a copy the backup service did make, or failed to make, is still shown as it went. The answers
 of `GET /v1/operate/status` (in `lastBackup`) and `GET /v1/operate/backups` carry it as `offBoxSeparate`, to
-the owner alone, like the rest of each answer. The VPS deployment sets it; the home deployment does not, because
-its `backup` service makes the copy.
+the owner alone, like the rest of each answer. The VPS deployment's compose file sets it
+`on`; the home deployment's sets it `off`, because its `backup` service makes the copy. Neither reads it from
+`.env`.
 
 ### Each backup is recorded in the database
 
