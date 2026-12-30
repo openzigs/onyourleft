@@ -21,8 +21,8 @@
     **L4**, for its API addresses alone; **L1**, for Strava's name as a plain word, and **R3** point 3, both for the
     link's own screens; and **R5**'s *"the only channel"* (D-1.5 lists each)
   - [ADR 0125](0125-a-button-may-name-the-service-a-ride-is-saved-for.md): **D-1**, which keeps the
-    words *link* and *upload* out, and **D-3**'s *"makes no request to Strava, holds no key"*, both
-    for a rider who has linked
+    words *link* and *upload* out, for the link's own screens; and **D-3**'s *"makes no request to Strava,
+    holds no key"*, for a rider who has linked
   - [ADR 0036](0036-a-self-hostable-instance-server-now.md) **D-7**, for one subscription the
     publisher holds, **not in force yet** (D-1.4)
 - **Relates to**: [ADR 0004](0004-privacy-and-location.md) D and E (coordinates in messages; a copy for a
@@ -41,14 +41,19 @@
 **Accepted on 2026-12-30**: the link is built, #5107 and then #5108, and tested against a stand-in (D-8). Neither
 issue needs a Strava account, a client ID or a secret to be finished.
 
+⚠️ **One thing comes before #5107 starts**: the maintainer confirms that they have read the point about *documentation* in
+D-1.1, and that the build goes ahead with it. It is about the build itself, and not only about signing up.
+
 **Not accepted: signing up with Strava.** This ADR takes signing up as what accepts Strava's agreement (D-1.1 has the
 one doubt about that), so it is a separate
 decision of the maintainer's. It comes after they have read the API Agreement and the API Policy in full, and
 preferably after Strava has answered the project's question about the two open clauses (D-1.2). Until that is
 settled no real account is linked. After it, nobody but the maintainer links before the rest of D-8's order is done.
 
-**Adopted for the build, and changeable.** These are the recommendations below, taken so that the work can start. None
-is a final answer, and changing one before a release costs a change in #5107 or #5108 and no new ADR:
+**Adopted for the build.** These are the recommendations below, taken so that the work can start. None
+is a final answer. **Q4 and Q6 can change without a new ADR.** Q2, Q3 and Q5 can change only within what was accepted.
+Moving the helper into the instance or to a third party, using Strava's artwork, or offering the link in the browser
+version each needs a decision of the maintainer's, recorded in a new ADR:
 
 | | For the build |
 | --- | --- |
@@ -131,14 +136,20 @@ are the author's knowledge and were not looked up.
 #### D-1.1 — What an owner accepts by making a developer app
 
 Using the API *is* accepting: *"By accessing or using the Strava API Materials, you acknowledge that
-you have read, and agree to abide by, this Agreement."* ⚠️ **So signing up for the maintainer's own
+you have read, and agree to abide by, this Agreement including the Service Terms and the Policy."* ⚠️ **So signing up for the maintainer's own
 test is the moment of acceptance, not the release.** Building against a stand-in
 makes no request to Strava and uses no key of its. ⚠️ **One thing is not settled.** The Agreement's own definition of
 *"Strava API Materials"* names *"documentation"* beside the interface, so a strict reader could say that using the developer
-pages, as this ADR and a stand-in do, is already *"accessing or using"* them. This ADR takes the sign-up as the
-moment, and does not claim that Strava would agree. It goes with Q1's reading of the whole text, and with a lawyer's.
+pages, as this ADR and a stand-in do, is already *"accessing or using"* them. **On that reading the terms would apply
+already, to the build, and not only after a sign-up**, the two open clauses of D-1.2 among them. This ADR takes the sign-up as
+the moment, does not claim that Strava would agree, and draws no conclusion about which reading is right. It changes nothing in what is
+built: the stand-in needs no key and calls nobody. Whether to build with that open is the maintainer's to
+confirm **before #5107 starts**.
+
 In plain words, the person or organisation accepts that:
 
+- **Three more documents come with it**: Strava's Terms of Service and its Privacy Policy, which the Agreement calls
+  the *"Service Terms"*, and the API Policy. The brand guidelines are included by reference too.
 - **Access is a favour, and can end at any time.** It is *"a privilege granted to you by Strava, not a
   right"*. Strava can change it, stop it or start charging for it (§2.1, §3.1, §3.2).
 - **Strava decides whether we comply**: *"in its sole discretion"* (Policy §5).
@@ -200,7 +211,7 @@ If Strava asked for one from riders, this carve-out would not cover it.
 | ADR 0009 | |
 | --- | --- |
 | **D1**, *"We are not one of them, so it does not bind us"* | **Superseded from the day somebody registers the app**, who is then bound. Nobody has. The rest of D1, that the concepts are free to build, stands |
-| **L1**, no logo and no mark | **Superseded for the plain word on the link's own screens**, as ADR 0125 did for its button. **No image for the build** (Q3): Strava's own *Connect with Strava* button would be the one exception, if the maintainer later chooses it. No name in a product, package, directory, file, domain or store listing field |
+| **L1**, no logo and no mark | **Superseded for the plain word on the link's own screens**, as ADR 0125 did for its button. **No image for the build** (Q3): Strava's own *Connect with Strava* button would be the one exception, and needs a decision of its own. No name in a product, package, directory, file, domain or store listing field |
 | **L4**, no HTTP client pointed at `strava.com` | **Superseded for the API's documented addresses.** They may be in the source; nothing calls them before the sign-up. No scraping, of anybody, stands |
 | **R3** point 3, *"'Connect to Strava' [is] false here"* | **Superseded on the link's screens**, because there it becomes true. They ship to nobody before D-8's order allows it. Nothing may still suggest that Strava endorses the app, and point 4, the non-affiliation sentence, stands |
 | **R5**, files are *"the only channel"* | **Superseded** for a finished ride going out, once a release offers the link. Nothing comes **in** from Strava's API |
@@ -333,7 +344,9 @@ the two that prove the app (D-2).
 - **Every answer but the two proof files** sends `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, the
   redirects and the errors too. The page at `return` and the page at the app's own address follow the rest of ADR 0105 D-2.3
   as well: they **load nothing from another origin** and run no script, and a `Content-Security-Policy` of
-  `default-src 'none'` holds them to it, with an exception for a style of their own at most. It matters most at `return`, where the
+  `default-src 'none'` holds them to it, with an exception for a style of their own at most. The policy also sets
+  `frame-ancestors`, `base-uri` and `form-action` to `'none'`, which `default-src` does not cover, so no other site can show
+  either page in a frame. It matters most at `return`, where the
   address bar still holds Strava's unsealed code. #5107 owes a test that reads these headers off each answer.
 - **It stores nothing**: no database, no file, no cache. The secret comes from the secrets folder.
 - **Everything else Strava's answer holds is dropped there**: the athlete's number, picture, town.
@@ -348,8 +361,9 @@ prove that it is the app. What limits a caller:
 | --- | --- |
 | `start` and `return` | 20 an hour for each internet address |
 | `finish` | 10 an hour for each address |
-| `renew` | 30 an hour for each address |
+| `renew` | 10 an hour for each address |
 | `end` | 10 an hour for each address |
+| `finish`, `renew` and `end` together | **20 a day for each address**, the same day as below |
 | All calls to Strava together | **50 in 15 minutes and 500 a day**, the day starting at midnight UTC as Strava's does |
 | A request | 4 KB, known fields only, each checked for shape and length before Strava is called |
 | Strava's answer | 10 seconds, 16 KB, no redirect followed, fixed addresses only |
@@ -361,8 +375,12 @@ smaller pair, which the app's own question after each upload uses too. So the he
 **At the cap** the helper calls nobody and answers *try later*. The app treats that as *not reached*: the link is kept,
 and rides stay *waiting*. The counts are in memory, so a restart starts them again.
 
-These are the author's figures. A linked rider needs about one `renew` for each ride day. An address
-is held in memory for at most an hour, to count, and is written nowhere.
+**Why 20 a day for each address.** Without it, one address could use up the whole day's 500 by itself, since a made-up
+token of the right shape still costs a call. A linked rider needs about one `renew` for each ride day, so 20 leaves room for
+a household behind one address. An IPv6 address counts by its first 64 bits, as in the instance's own limiter. An address that reaches it gets *try later*, as at the cap, until midnight UTC.
+
+These are the author's figures. An address is held in memory to count, until midnight UTC and so for at most a day, and is
+written nowhere.
 
 **What it logs**: which of the five, the status and how long it took. **Never** a token, a code, a `state`,
 a name, an internet address, a query string or Strava's own words. The query string matters most, because
@@ -379,8 +397,9 @@ account may look the same: D-4, M-9.)
 helper. It opens nobody's account by itself. We would have to tell Strava within 24 hours. ⚠️ Whether the
 secret can be changed without ending every link is not in the pages read.
 
-**What a hostile caller can do**: use up the limits, so that linking and renewing wait. With many internet addresses,
-that can be the whole day's 500, until midnight UTC. No ride is lost, a device whose access token is still good goes on sending,
+**What a hostile caller can do**: use up the limits, so that linking and renewing wait. One internet address
+can use 20 of the day's 500 calls. It takes 25 addresses to use all of them, until midnight UTC, and somebody who has those can do it
+every day. No ride is lost, a device whose access token is still good goes on sending,
 and Strava's own daily limit is not used up by it.
 Somebody could also point their own program at the helper and link its users in our name. Nothing here can
 tell them apart. What stands in the way is that Strava always asks and that the answer opens only our app
@@ -554,11 +573,12 @@ that goes with Q1.
 
 **No test calls Strava, ever.** #5107 and #5108 are built against a small local server that answers as the
 documentation says. It needs no account: the client ID and secret in a test are made up. **The stand-in's address is
-handed over in test code.** No setting and no environment variable can point the helper or the app at another host, because
-that would be a way to send the secret or a ride there. It proves our half:
+handed over in test code.** No setting and no environment variable can replace Strava's addresses with another host, in the helper or in the
+app, because that would be a way to send the secret or a ride there. The app's one build value names the helper only, and
+is fixed when the app is built. It proves our half:
 
 - the flow, a refusal, an unticked scope, a late or foreign return, a restart half-way, `force` on every `start`;
-- each limit, the day's among them, the headers on each answer, each refusal and each row of D-5's table, a lost answer and a closed app among them;
+- each limit, both of the day's among them, the headers on each answer, each refusal and each row of D-5's table, a lost answer and a closed app among them;
 - the bytes sent, trimmed; the logs, read back; the erase, the unlink and the export, read back.
 
 **A stand-in proves only that we match what we read.** These need the real one, on the maintainer's own
@@ -644,7 +664,7 @@ Nothing below is decided.
 >
 > To make the link and renew it, the app talks to a small server of ours. The keys Strava gives you,
 > the first name on your Strava account and your internet address pass through it. It writes none of them
-> down: it holds the address in memory for at most an hour, to limit how many requests one address can
+> down: it holds the address in memory for at most a day, to limit how many requests one address can
 > make. The app shows you the name once, to check that it is your account, and keeps it nowhere. It never receives a ride. Strava
 > collects data about how this app uses its service.
 >
@@ -659,7 +679,8 @@ turn on sending your rides there**"*.
 - **A rider with no instance can link**, which the ruling of 2026-12-29 asks for and that of 2026-09-30 did
   not.
 - **Whoever signs up becomes a party to Strava's terms**, with what D-1.1 lists. This is the real cost. It is not
-  taken by accepting this ADR. It is taken when the Strava app is made, before a rider has used anything.
+  taken by accepting this ADR, as this ADR reads the Agreement. It is taken when the Strava app is made, before a rider
+  has used anything. D-1.1 has the doubt about that.
 - **The build may be for nothing.** If the maintainer decides not to sign up, or Strava says no, the code is taken out
   or stays switched off, and *Send to Strava* is what riders have.
 - **The project runs one more thing** that riders depend on. When it is down rides wait.
@@ -677,14 +698,13 @@ into force adds it there.
 
 ## Questions for the maintainer
 
-Q0 is answered. Q2 to Q6 are adopted for the build and can be changed. **Q1, Q7 and Q8 are open** (*What was accepted,
-and what is still open*).
+Q0 is answered. Q2 to Q6 are adopted for the build; *What was accepted, and what is still open* says how far each can change. **Q1, Q7 and Q8 are open.**
 
 - **Q0 — Accept this ADR?** **Answered 2026-12-30: yes, for the build against a stand-in.**
   Signing up with Strava was left out of that yes, and so was everything that follows from it.
 - **Q1 (open) — Who becomes the party to the Agreement: the maintainer in person, or the publisher's
   organisation?** *Recommended: the organisation*, because of the indemnity, **after reading both
-  documents in full, and before signing up**, which is when they are accepted. A lawyer's hour on D-1.1
+  documents in full, and before signing up**, which is when this ADR takes them as accepted (D-1.1 has the doubt). A lawyer's hour on D-1.1
   and D-1.2 is worth having before anybody else links.
 - **Q2 (for the build: as recommended) — Where does the helper run for released apps?** *Recommended: as its own container on the hosted
   box*, whose proxy keeps no access log and which no tunnel reads, under a host name of its own, which is built into

@@ -97,7 +97,7 @@ been made. No sentence in the app says that it will.
 Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
 
 - **2026-12-30** — **[ADR 0127](0127-a-rider-links-strava-once-and-each-finished-ride-uploads.md) supersedes D-1's rule against the words *link* and *upload*, for the
-  screens of a linked Strava account alone, and D-3's *"The app makes no request to Strava, holds no key"*, for a rider
+  link's own screens alone, those a rider reads before linking among them, and D-3's *"The app makes no request to Strava, holds no key"*, for a rider
   who has linked** ([#5106](https://github.com/openzigs/onyourleft/issues/5106)). It is accepted for building the link
   against a stand-in. No release offers it, so **D-3 is still true of the app today**. The button *Send to
   Strava*, its words, and D-2 and D-4 are unchanged.
