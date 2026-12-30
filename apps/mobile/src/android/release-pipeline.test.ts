@@ -689,6 +689,7 @@ describe('the app version (#3221)', () => {
   const VERSION_CODES: readonly { readonly name: string; readonly code: number }[] = [
     { name: '0.9.0', code: 1 },
     { name: '0.10.0', code: 2 },
+    { name: '0.10.1', code: 3 },
   ];
 
   it('declares the version and the versionCode of the last recorded release', () => {
