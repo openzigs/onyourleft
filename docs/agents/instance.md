@@ -607,8 +607,8 @@ value it is, not the value.
     for the bucket in a clone on the owner's computer, for the drill only.
   - **`secrets-alloy/`** (#3732, accepted by the owner on 2026-12-06): Alloy's remote-write token and
     its own copy of the instance's metrics token, uid 473 and files 0400, mounted on Alloy alone.
-    `check.sh --inside` holds the owner, modes and mounts of both. Any further exception is written here,
-    with its issue, and needs the owner's acceptance too.
+  `check.sh --inside` holds the owner, modes and mounts of both. Any further exception is written here,
+  with its issue, and needs the owner's acceptance too.
 - `.env` holds **no secret**. `.env.example` holds placeholders (root `CLAUDE.md` §7 on ignore rules).
 - MCP credentials go in **user-scope** configuration, never in a committed `.mcp.json`.
 
