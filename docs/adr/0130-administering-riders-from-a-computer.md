@@ -16,8 +16,9 @@
 - **Number**: **0130**, the next free one after ADR 0129
 - **Supersedes in part**: [ADR
   0069](0069-the-instances-own-admin-pages-and-a-tls-only-admin-channel.md) D-1, D-2, D-4, D-5, D-8 and D-9,
-  [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md) D-5.2, and [ADR
-  0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-7. D-10 has the exact clauses.
+  [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md) D-5.2, [ADR
+  0047](0047-end-to-end-encryption-between-the-app-and-its-instance.md) D-7, and [ADR
+  0080](0080-first-run-setup-and-owner-claim-on-the-loopback-listener.md) D-1 and D-7. D-10 has the exact clauses.
   Each has gained one dated `## Amendments` pointer ([ADR 0013](0013-adr-amendments.md)), and no other word of
   it is changed
 - **Relates to**: [ADR 0014](0014-portable-identity.md) (the device key),
@@ -53,11 +54,13 @@ are Status, Backups, AI backend, Keys, Recent problems and Passkeys.
 **Still open: the published words in D-11 (Q6).** The maintainer has the list and has not answered. Until they
 do:
 
-- nothing in D-11 is published: not the policy, the health-data page, the terms, the guides or the store forms;
+- nothing in D-11 is published: not the policy, the health-data page, the terms, the guides or the store
+  forms. The one exception is the few operator guide items marked *with the code* there (21b to 21h, but not 21e);
 - **nothing here is switched on for the hosted instance**;
-- the code can be built, reviewed and merged. ⚠️ Only the sign-in records and the country file have a setting of
-  their own. The new pages come with the build wherever the admin pages are on, so a build that has them does not
-  run on the hosted instance with the admin pages on until the words are published.
+- the code can be built, reviewed and merged. The four new pages, their routes, their actions and the look-up
+  entries have one setting of their own, `OYL_INSTANCE_ADMIN_RIDER_PAGES`, off unless set (D-2.10). The VPS
+  compose file states it `off` as a fixed value, not a line an `.env` file can change, until the words are
+  published. Turning it on there is a reviewed change to that file.
 
 The answers to Q5, Q7 and Q8 decide what the words have to say. They do not approve the words.
 
@@ -106,15 +109,19 @@ pages is locked.** The tablet app is kept for urgent things only.
 moderator who is not the owner (the *deputy*), a rider and a suspended rider are not. A second admin
 needs a new ADR.
 
-These are requirements on every page and route this ADR adds, and 4 to 9 on the pages that exist too:
+These are requirements on every page and route this ADR adds, and 4 to 9 on the pages that exist too.
+The locks in 4 to 9 do not depend on the setting in 10:
 
 1. **Only on the admin listener, on every instance.** Each new page is `loopbackOnly`, hosted or
    self-hosted. The adapter that accepted the connection says which listener it was. No header, host
    name, peer address or proxy setting can.
-2. **The hosted main listener refuses every `/admin` and `/setup` path itself.** The VPS compose file
-   states it as a fixed value, not as a line an `.env` file can change. If the proxy's rule were
-   removed, the instance's answer would still be *not found*. A test starts the instance with the VPS
-   file's own settings and calls it with no proxy in front.
+2. **The hosted main listener refuses every `/admin` and `/setup` path itself.** The VPS compose file states
+   it as a fixed value, not as a line an `.env` file can change. If the proxy's rule were removed, the
+   instance's answer would still be *not found*. **The refusal is made where a missing route is answered, not
+   in front of it**, so the status, headers and body are those the same request gets for a path that does not
+   exist: the page for a browser, `not_found` as JSON for anything else, `HEAD` included. A test starts the
+   instance with the VPS file's own settings and no proxy in front, and compares each such path with a made-up
+   one, once as a browser and once as an app.
 3. **The data routes are not in the public route table.** The routes behind these pages live in a table
    of their own, with the same shape and the same checks, that only the admin layer can dispatch into,
    in-process. That dispatch is told which listener the request came in on, and refuses anything but the
@@ -151,6 +158,13 @@ These are requirements on every page and route this ADR adds, and 4 to 9 on the 
    Otherwise it is refused before anything is read, logged or counted against a limit, and the session's
    idle clock is not restarted. The six routes are not asked.
 9. **The admin listener has a host name of its own**, `<name>.localhost`, different on every instance (below).
+10. **The new parts have a switch, `OYL_INSTANCE_ADMIN_RIDER_PAGES`.** It covers the four new pages, their
+    data routes, their actions, and every look-up entry in D-6, those for Accounts and Rooms included. Only
+    `on` turns it on. Any other value is off: unset, empty, unknown or unreadable. An unknown word also stops
+    the instance at start and is named there, as for the other on/off settings. **Off, each page, route and
+    action answers as a path this listener does not have, and nothing is read or logged.** It adds to
+    `OYL_INSTANCE_ADMIN_PAGES` and never stands in for it: with the admin pages off, there is none of this.
+    #5122 builds the switch before any page it covers.
 
 **How 8 works in practice.** Measured on 2026-12-30 with a throwaway page in Chromium 160, Firefox 162 and
 WebKit 27.2 (Playwright's builds), on `localhost` and on a name under it:
@@ -190,7 +204,8 @@ open. It is not a secret, and never the instance's display name.
   `localhost` on a name under it. It stays on the Passkeys page, marked as made for another address, until it is
   revoked. The owner mints one code, adds a passkey at the new address and confirms it on the host, once.
 - `localhost:<port>/admin` answers 421 with the new address. The first-run setup stays on `localhost`,
-  because it runs before there is an owner and shows no rider.
+  because it runs before there is an owner and shows no rider. **Its passkey step gives the owner the new
+  address itself**, not `localhost`, so a new owner does not meet the 421 page.
 - **The server holds to the name too**, and does not leave it to the browser. Each passkey's record has the
   name it was made for. One made for another name is not offered at sign-in, at a read check or for a
   change, and is refused if it answers.
@@ -206,7 +221,8 @@ open. It is not a secret, and never the instance's display name.
 
 **The order of the checks.** The first that fails gives the answer, and nothing after it runs:
 
-1. **The listener's own refusal**: a main listener that serves no admin pages stops here.
+1. **The listener's own refusal**: a main listener that serves no admin pages stops here, with a
+   missing route's answer.
 2. **`Host`**, before any cookie is read.
 3. **The settings the pages need** (503). With no origin set there is no `Host` to compare, so this comes
    before 2.
@@ -224,13 +240,13 @@ Then the log entry is written, and only then is anything about a rider read.
 
 | Who asks | Where | The answer |
 | --- | --- | --- |
-| Anybody, with any cookie, token, method or header | the hosted main listener, and a self-hosted one behind a funnel (`OYL_INSTANCE_REMOTE_PATH=funnel`) | exactly what the instance gives the same request for a path that does not exist: status 404, the same body **and the same headers**. That is `not_found` as JSON, or, on the hosted instance, the page a browser gets there (#5114) |
-| Anybody | through the hosted proxy | the proxy's own 404, one answer for every path under `/admin` |
+| Anybody, with any cookie, token, method or header | the hosted main listener, and a self-hosted one behind a funnel (`OYL_INSTANCE_REMOTE_PATH=funnel`) | exactly what the instance gives the same request for a path that does not exist: status 404, the same body **and the same headers**. That is the page for a browser on the hosted instance (#5114), and `not_found` as JSON otherwise, `HEAD` included |
+| Anybody | through the hosted proxy | the proxy's own empty 404, one answer for every path under `/admin`. **It differs from the answer for another missing address, and that is accepted**, as a technical decision of 2026-12-30. It shows only that the proxy has a rule, which the public `Caddyfile` already shows, and it is the same for every path under it. Keeping the proxy's own refusal is worth more than making the two look alike |
 | Anybody, with a `Host` that is not this listener's | a listener that serves admin pages | 421: one page with the right address, the same for every path. No cookie is read |
 | Anybody, while the pages lack a setting they need | the same | 503: one page, the same for every path but the stylesheet and the script. It may name the setting, never its value. With no origin set there is no `Host` to compare, so this comes first |
-| Nobody; a rider, a suspended rider or a deputy, with an API token or without; an ended or lapsed admin session, one whose passkey has been revoked included; the other listener's cookie; another instance's session | the admin listener, or a self-hosted main listener that serves admin pages, `GET` or `HEAD` of anything but the six | 303 to `/admin/sign-in`, with an empty body, **for a path that exists and for one that does not**. The path asked for is not repeated |
+| Nobody; a rider, a suspended rider or a deputy, with an API token or without; an ended or lapsed admin session, one whose passkey has been revoked included; the other listener's cookie; another instance's session; a request that carries the admin cookie's name twice | the admin listener, or a self-hosted main listener that serves admin pages, `GET` or `HEAD` of anything but the six | 303 to `/admin/sign-in`, with an empty body, **for a path that exists and for one that does not**. The path asked for is not repeated |
 | The same | the same, any other method, of any size | one 403 page with a link to the sign-in, the same for every path |
-| Any signed-in session | a path this listener does not have. Through a tunnel that includes the four new pages | 404, one page |
+| Any signed-in session | a path this listener does not have. Through a tunnel that includes the four new pages, and with `OYL_INSTANCE_ADMIN_RIDER_PAGES` off it includes them on every listener, with their forms | 404, one page |
 | Any signed-in session | a page there is, with a method it does not take, `HEAD` included | 405, with the methods it takes |
 | Any signed-in session, with a form over the limit of 4 KiB | any form | 413, and nothing is changed |
 | Any signed-in session, with a missing or wrong form token, a wrong or missing `Origin`, or a `Sec-Fetch-Site` that is there and is not `same-origin` | any form | one 403 page: *"That form was not accepted"* |
@@ -264,12 +280,14 @@ told apart, and a listener that refuses `/admin` leaves out three headers. Neith
 because the page names are in this public repository. #5122 makes the table true.
 
 **The order of building.** Two things land before any new page, in #5122: **the server's own refusal of
-`/admin` on the main listener, and the test over every route**. The other locks above come next, and then
-the pages.
+`/admin` on the main listener, and the test over every route**. The other locks above come next, then the
+switch (D-2.10), and then the pages.
 
 **The test that holds it.** One test reads every admin route from the router's own tables, never from a
 list written by hand. It calls each one, on each listener, as every caller in the table above, and
-compares status, headers and body with the answer named there. A route with no entry fails. It also:
+compares status, headers and body with the answer named there. A route with no entry fails. **It runs twice,
+with `OYL_INSTANCE_ADMIN_RIDER_PAGES` on and with it off.** Off, every route the setting covers must answer as a
+made-up path does, and no request, one for Accounts or Rooms included, may write a look-up entry. It also:
 
 - holds its own copy of the six routes, and fails if the dispatcher's differs;
 - follows a passkey from the day it is added to the day it is confirmed, and finds all seven pages
@@ -485,8 +503,8 @@ working device cannot be revoked here**, because the rider would be left with on
 mailed code to get back in. The devices that still work are counted inside the transaction that revokes, so two
 revocations at once cannot each see the other's device and leave none. The page says so and points to *Suspend*.
 
-**What a look-up writes.** The entry is written **before** the page is answered. If it cannot be
-written, the page is not shown.
+**What a look-up writes**, with `OYL_INSTANCE_ADMIN_RIDER_PAGES` on (off, there is no such entry). The entry
+is written **before** the page is answered. If it cannot be written, the page is not shown.
 
 | What the owner does | The entry |
 | --- | --- |
@@ -502,10 +520,10 @@ An entry for a look-up also has the word `outside` when the browser said the pag
 admin pages (D-2.8): typed, from a bookmark, or from a link in another program.
 
 **What an entry may hold**: the time, the source, the owner's account id, an action and an outcome from a
-closed list, closed words and counts, and two new fields: **the account the entry is about**, and, for an
-admin sign-in, **which passkey was used**, by the id the Passkeys page lists. **It never holds** a name, an
-email address, a search, an internet address, a country, a written reason or any other free text. A written
-reason goes in the moderation log, as today.
+closed list, closed words and counts, for an accepted clock change the two times (D-5), and two new fields:
+**the account the entry is about**, and, for an admin sign-in, **which passkey was used**, by the id the
+Passkeys page lists. **It never holds** a name, an email address, a search, an internet address, a country, a
+written reason or any other free text. A written reason goes in the moderation log, as today.
 
 **Who adds what to the log's table.** #5122 adds the passkey field, #5119 the account field, and #5123
 replaces the delete trigger. Each has its own migration, and each extends the test in D-2 for what it adds.
@@ -513,8 +531,9 @@ replaces the delete trigger. Each has its own migration, and each extends the te
 **Who reads the two new fields.** The routes behind Audit and one rider's page read both, and the one behind
 Sign-ins the passkey. All three are in the admin listener's own table (D-2.3). **Nothing else returns
 either.** `GET /v1/operate/log` answers what it answers today, and so do the app's Operate screen and the
-Log page, on both listeners. The store read behind that route names its columns and does not name these. The
-test in D-2 plants both and reads every route.
+Log page, on both listeners. The store read behind that route takes every column today. **It is to be changed to name
+its columns, and not to name these**: #5122 does that in the change that adds the first of them. The test in
+D-2 plants both and reads every route.
 
 **Look-ups are not in the rider's export**, and that follows from the same rule: only the owner reads who
 was looked up. A thief with one of the rider's devices would also see that the owner is looking into the
@@ -583,6 +602,13 @@ how long the rider was over it, and its stored reason repeats both in words. Tha
 weight. The page says only *"The room reported this itself: a riding figure looked implausible."* For such
 a report the query reads neither the two figures nor the reason, nor how far into the ride it was. The app's
 Moderation screen, where a report is decided, shows the ceiling as it does today.
+
+**The moderation log does not repeat those figures.** Checked in the code on 2026-12-30: the sentence with the
+ceiling is written to the report alone. The instance writes three reasons of its own in the log: a moderator's
+key made active, an invitation from the setup page, and what was done to a room's voice channel. All three are
+fixed sentences, and the only number in any is a log entry's id. Every other reason is typed by a person. The
+test in this section decides a room's own report and finds neither figure in its log entry, so a later sentence
+that repeats one fails.
 
 **So reports, appeals and the moderation log are read by the admin table's own queries, never through the
 moderation routes.** Those routes return the figures, and a page that asked them and then left the figures
@@ -663,21 +689,23 @@ in memory and forgotten with the session.
 
 ### D-9 — What a self-hosted instance gets
 
-- **The same pages**, on the admin listener only, with the same locks, and on Docker Desktop with the
-  exposure in D-8, which is accepted (Q8). An operator who reaches the admin pages through a tunnel keeps
-  today's pages there, and gets the new ones on the server machine. The Log page never shows the account or
-  the passkey an entry names, on either listener (D-6). On the server machine, Audit does.
+- **The same pages, once the operator sets `OYL_INSTANCE_ADMIN_RIDER_PAGES=on`**, on the admin listener only,
+  with the same locks, and on Docker Desktop with the exposure in D-8, which is accepted (Q8). An operator who
+  reaches the admin pages through a tunnel keeps today's pages there, and gets the new ones on the server
+  machine. The Log page never shows the account or the passkey an entry names, on either listener (D-6). On
+  the server machine, Audit does.
 - **Sign-in records are off until the operator turns them on**, and so is the country file: with records
   off nothing is fetched. The setting's text says what will be kept, and that the operator should tell
   their riders. Turned off again, records already kept still clear at 90 days.
 - With records off, the pages say *not kept here*, not *never*.
 - The admin listener's own host name (D-2.9) is on every instance, so an operator adds and confirms one new
   passkey there.
-- Look-ups are logged and the operator log is cleared at 3 years on every instance. A self-hoster who
-  wants to keep the log longer has their backups.
+- Look-ups are logged wherever the new pages are on, and the operator log is cleared at 3 years on every
+  instance. A self-hoster who wants to keep the log longer has their backups.
 
-**On the hosted instance nothing here is switched on before the changed policy is published.** The go/no-go
-list in `docs/self-hosting/vps-runbooks.md` gains a line for it.
+**On the hosted instance nothing here is switched on before the changed policy is published.** The VPS compose
+file holds `OYL_INSTANCE_ADMIN_RIDER_PAGES` at `off` as a fixed value until then, and turning it on is a
+reviewed change to that file. The go/no-go list in `docs/self-hosting/vps-runbooks.md` gains a line for it.
 
 ### D-10 — What this changes in earlier ADRs, exactly
 
@@ -690,22 +718,24 @@ list in `docs/self-hosting/vps-runbooks.md` gains a line for it.
 | ADR 0069 **D-4** | the step-up is *"bound to each change"* | there is a second kind, for reading, bound to `read` and to the session. The step-up for a change is as it was |
 | ADR 0069, the answer to **Q-C**, and its amendment of 2026-11-15 | *"A passkey enrolled through the tunnel can read but not change until"* the host confirms it, and one enrolled on the loopback listener is now held to the same | until then it reads only the pages that name no rider, on either listener (D-2.6) |
 | ADR 0069 **D-2**, and its amendment on `cursor` | the pages reach *"the **same** route handlers"* through *"the route table"*; nothing of the browser's query is passed on, but for one checked `cursor` | the new pages' routes are in a table of their own (D-2.3), which the public one does not include. `moderation/choke-point.test.ts` walks the public table, so the test in D-2 walks this one. Each filter and each search field is a named value, checked for shape one by one. A search comes in a form's body |
-| ADR 0069 **D-5**, and its amendment on ADR 0080 | the loopback listener allows *"exactly one thing"* the tunnel does not, and the first-run setup | it also serves the four new pages, and they are served nowhere else |
+| ADR 0069 **D-5**, and its amendment on ADR 0080 | the loopback listener allows *"exactly one thing"* the tunnel does not, and the first-run setup | it also serves the four new pages, where `OYL_INSTANCE_ADMIN_RIDER_PAGES` is on, and they are served nowhere else |
 | ADR 0069's amendment of **2026-11-15**, point (2) | the tunnel's container can reach the loopback listener on Docker Desktop. The maintainer accepted that while the listener gave nothing the tunnel did not, but for the instance card and, later, the first-run setup and the emergency kit | the listener now gives riders' data the tunnel does not, so that acceptance did not cover it. The maintainer accepted it again for this, on 2026-12-30 (Q8) |
 | ADR 0069 **D-8** | *"No detail names an athlete, a passkey's id, a code or an address."* | an entry may name the account it is about, and an admin sign-in the passkey. Both are fields of their own, so the *detail* still names neither. A code or an address is still never there. Some reads are now logged |
 | ADR 0069 **D-9** | *"The admin layer reaches exactly three moderation routes"*; *"the four the Moderation screen shows, and nothing more"*; *"No email, no address, no device, no ride, no other field of the athlete row"*; *"the one place the admin pages show other riders' personal data"* | the admin layer also reaches suspending and lifting a suspension. Reports, appeals and the moderation log it reads with its own queries, and those routes stay closed to it (D-7). It also ends one account's sessions and revokes one device, which are new routes in its own table. Riders shows the fields in D-7. **Still no ride and no internet address.** The Accounts page keeps its four fields |
 | ADR 0105 **D-5.2** | reading only *"to run the service they asked for, to answer their own request, or under a legal duty"*; *"each action in the operator log"* | the reasons stand. *Action* now includes looking a rider up, and the entries are kept 3 years |
 | ADR 0105, amendment of 2026-12-04, **point 7** | the address is held in memory only; anything that would make that false *"needs a privacy-policy change first"* | **it stays true.** The address gains one more use while in memory. The policy changes first all the same, because a country is kept |
 | ADR 0047 **D-7** | the suspend routes, the moderator reads, the device list and the recovery address travel sealed, and *"a payload in phase 1 has no plaintext route at all"* | every such route stays sealed-only for an app. The admin listener shows the same facts through its own routes, over the operator's private connection, with no company in between |
+| ADR 0080 **D-1** | ADR 0069 serves *"the loopback pages on `localhost` only"* | the setup stays there. The admin pages move to the instance's own name (D-2.9) |
+| ADR 0080 **D-7** | the passkey step: *"a passkey enrolled in the wizard reads and changes nothing until it is confirmed on the host"* | until then it reads only the pages that name no rider, as ADR 0069 Q-C's row says. The step gives the owner the new address directly, and not `localhost` with `/admin` after it |
 
-Everything else in the three stands: the rest of ADR 0069 D-4 (the cookies, the form's token, the headers, the
+Everything else in the four stands: the rest of ADR 0069 D-4 (the cookies, the form's token, the headers, the
 sign-in limits), its D-6 and D-7 (how the pages are built), and ADR 0105 D-5.3 (no coordinate in any log).
 
 ### D-11 — Published words that have to change, proposed
 
-**None is changed by this ADR's pull request.** The maintainer has them and has not answered (Q6), so
-every sentence here is a draft. They are published before anything here is switched on for the hosted
-instance, with the *Last updated* date moved.
+**None is changed by this ADR's pull request.** The maintainer has them and has not answered (Q6), so every
+sentence here is a draft, but for the guide items marked *with the code*. They are published before anything
+here is switched on for the hosted instance, with the *Last updated* date moved.
 
 **`docs/privacy-policy.md`**
 
@@ -816,10 +846,26 @@ the Act and not legal advice.
 
 The first-run setup stays at `http://localhost:8788/setup`.
 
-22. And a new section, *Riders, sign-ins and the audit log*: what each page shows; the two settings (sign-in
-    records, and the country file with its credit), both off; that an operator who turns records on should tell
-    their riders, with words they may copy; what is logged and for how long; and how to work safely: a browser
-    profile for these pages alone, *Sign out*, and closing the private connection.
+**21b to 21h. More of the guide that the locks make untrue.** These are guide text about how the pages are
+opened, and not policy. *With the code* means that the sentence says what the software does and nothing about
+riders, so it changes in the pull request that makes it true. **Of these, only 21e needs the maintainer's approval**,
+because it speaks for them.
+
+| | Now | Proposed | Approval |
+| --- | --- | --- | --- |
+| 21b | *"and reads with no script; only a passkey ceremony needs the page's one script."* | *"and, if it names no rider, reads with no script. A page that names a rider first asks for your passkey, which needs the page's one script."* | with the code |
+| 21c | *"the instance checks that `Host` is `localhost:<the port it listens on>`, so a remapped port would be refused. Open it as **`localhost`**, not `127.0.0.1`. An IP address cannot be a passkey's RP ID, and the page answers only to `localhost`."* | *"the instance checks that `Host` is its own name, `oyl-` and eight letters and digits and `.localhost`, with the port it listens on, so a remapped port would be refused. Open it by that name, not as `127.0.0.1`: an IP address cannot be a passkey's RP ID. `localhost` serves the first-run setup, and for `/admin` only tells you the right address."* | with the code |
+| 21d | *"It has its own origin (`http://localhost:8788`)"* and *"its own passkeys (RP ID `localhost`)"* | *"It has its own origin (the instance's own name under `localhost`, with the port)"* and *"its own passkeys (RP ID that same name)"* | with the code |
+| 21e | *"**Not settled.** The owner has not yet ruled on the departures from ADR 0069 recorded in its 2026-11-15 amendment (a loopback passkey here needs `admin-passkeys confirm`, and the tunnel container can reach this listener on Docker Desktop), nor approved screenshots at the server machine and through the tunnel. Treat this section as provisional until that ruling."* | *"**Settled on 2026-12-30** (ADR 0130). A passkey added here needs `admin-passkeys confirm`, as one added through the tunnel does. The tunnel container can reach this listener on Docker Desktop, and the owner accepted that, because the sign-in still stops it. The owner has not yet approved screenshots at the server machine and through the tunnel."* | **the maintainer** |
+| 21f | *"**Not measured.** Microsoft Edge, and the dedicated `*.localhost` host name (deferred again)."* | *"**Measured with a real passkey on this listener's own name**:"* and the browsers in which #5122's trial worked, then *"**Not measured**:"* and the rest | with the code |
+| 21g | *"Any page or program on the machine can reach `localhost:8788`, and a `localhost` cookie is sent to every port (ADR 0069 D-3). Every `POST` must come from exactly `http://localhost:8788`, so a page on another port is refused. A program that copies the cookie can still read pages."* | *"Any page or program on the machine can reach port 8788. The sign-in cookie is sent to this listener's own name and to no other, and every `POST` must come from exactly that address. A program that copies the cookie can still read pages, and those that name a rider for as long as your last passkey check is fresh."* | with the code |
+| 21h | the setup page's own step: *"On the Passkeys page, add a passkey. It reads every page, and changes nothing until you confirm it: the first command shows its id, the second confirms it."* | *"On the Passkeys page, add a passkey. Until you confirm it, it reads only the pages that name no rider, and changes nothing: the first command shows its id, the second confirms it."* | with the code |
+
+22. And a new section, *Riders, sign-ins and the audit log*: what each page shows; the three settings (the
+    pages themselves, `OYL_INSTANCE_ADMIN_RIDER_PAGES`; sign-in records; and the country file with its
+    credit), all off; that an operator who turns records on should tell their riders, with words they may
+    copy; what is logged and for how long; and how to work safely: a browser profile for these pages alone,
+    *Sign out*, and closing the private connection.
 
 **`docs/self-hosting/vps-runbooks.md`**: a row for the monthly file in section 3's table of what the server
 sends out, and the line in section 4 that D-9 names. **`docs/self-hosting/vps.md`** gains the list of alerts sent,
@@ -903,7 +949,8 @@ Answered by the maintainer on 2026-12-30, but for Q6. Q1 was the author's to set
 
 **What would make this wrong**
 
-- One of the four new pages answering on a main listener, for anybody.
+- One of the four new pages answering on a main listener, for anybody, or on any listener with their setting
+  off.
 - Any page that names a rider opening for a code, or for a passkey the host has not confirmed.
 - A route on no session that is not one of the six, or a second place where the log's two new fields are read.
 - An internet address found in the database, a log or a backup.
